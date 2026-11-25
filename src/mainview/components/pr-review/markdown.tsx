@@ -175,7 +175,8 @@ export function MarkdownContent({
 			// Only a mention the task text minted (label = token): `[x](docs/a.md#2)` stays a relative link.
 			const githubRef = taskText && target && children === target ? parseGitHubRef(target) : null;
 			if (githubRef) return <GitHubRefLink githubRef={githubRef} label={target} />;
-			const pathRef = target ? parsePathRefUri(target) : null;
+			// Tokens are dev3's own task text; PR Markdown from outside authors never probes the disk.
+			const pathRef = taskText && target ? parsePathRefUri(target) : null;
 			if (pathRef) {
 				const { line, ...file } = pathRef;
 				// Always the real path: link text from an untrusted author must not disguise the file.
