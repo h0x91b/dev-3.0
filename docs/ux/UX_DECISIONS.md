@@ -772,4 +772,6 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 
 2026-11-24 — Library: one menu-only route for every artifact and shown media, a projection of task records (no index file) — bible §4/§5. Why: `decisions/2026/11/24/library-is-a-projection-not-an-index.md`.
 
+2026-11-24 - A file path in task text (description, note, overview, traffic body) is a chip only when it exists on disk; click opens the file preview at its line, hover shows the full path; table cells and sidebar rows stay plain (bible §10). Why: decisions/2026/11/24/file-path-links-in-task-text.md.
+
 2026-12-02 - `owner/repo#N` in task text is the same chip, opening on GitHub; hover reads it through gh as the board's account. Bare `#N` stays text (bible §10). Why: decisions/2026/12/02/github-issue-refs-in-task-text.md.
