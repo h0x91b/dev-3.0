@@ -15,6 +15,7 @@ import { isRelativeUrl, remarkProtectRelativeUrls, safeLinkHref, unprotect } fro
 import { parsePathLinkUrl, remarkBarePathLinks, remarkBareTaskRefs, remarkHtmlAsText } from "./markdown-task-text";
 import { pathLinkLabel } from "../../text-path-links";
 import { parseRefUri } from "../../../shared/task-refs";
+import { parsePathRefUri, pathRefUri } from "../../../shared/path-refs";
 import { GitHubRefLink, PathLink, TaskRefLink, TaskRefScopeContext } from "../TaskRefText";
 import { parseGitHubRef } from "../../../shared/github-refs";
 
@@ -174,6 +175,14 @@ export function MarkdownContent({
 			// Only a mention the task text minted (label = token): `[x](docs/a.md#2)` stays a relative link.
 			const githubRef = taskText && target && children === target ? parseGitHubRef(target) : null;
 			if (githubRef) return <GitHubRefLink githubRef={githubRef} label={target} />;
+			const pathRef = target ? parsePathRefUri(target) : null;
+			if (pathRef) {
+				const { line, ...file } = pathRef;
+				// An author's own link text stays; the token itself (bare or in code) shows its path.
+				const text = typeof children === "string" ? children : undefined;
+				const label = text === undefined || parsePathRefUri(text) ? `${file.path}${line ? `:${line}` : ""}` : undefined;
+				return <PathLink path={pathRefUri(file)} line={line} label={label}>{children}</PathLink>;
+			}
 			if (taskText && target && isRelativeUrl(target) && !target.startsWith("#")) {
 				const { path, line } = parsePathLinkUrl(target);
 				const text = typeof children === "string" ? children : undefined;

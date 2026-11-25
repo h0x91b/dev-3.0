@@ -10,6 +10,7 @@ import { TaskRefHoverCard } from "./TaskRefPreviewCard";
 import TaskPrStatusPopover from "./TaskPrStatusPopover";
 import Tooltip from "./Tooltip";
 import { findPathCandidates } from "../../shared/path-candidates";
+import { findPathRefsInText, pathRefUri } from "../../shared/path-refs";
 import { activateTerminalPath } from "../terminal-path-open";
 import { pathLinkLabel, useResolvedTextPath } from "../text-path-links";
 
@@ -190,9 +191,9 @@ export type TextPart =
 	| string
 	| { kind: "ref"; ref: TaskPrRef; key: number }
 	| { kind: "github"; github: GitHubRef; raw: string; key: number }
-	| { kind: "path"; raw: string; path: string; line?: number; key: number };
+	| { kind: "path"; raw: string; path: string; line?: number; key: number; label?: string };
 
-/** Split plain text into strings, task / PR references, GitHub mentions and path candidates. Pure, so it is unit-testable. */
+/** Split plain text into strings, task / PR references, GitHub mentions, path tokens and path candidates. Pure, so it is unit-testable. */
 export function splitTaskText(text: string, paths = true): TextPart[] {
 	const parts: TextPart[] = [];
 	const pushText = (chunk: string, offset: number) => {
@@ -212,7 +213,18 @@ export function splitTaskText(text: string, paths = true): TextPart[] {
 	const tokens: Array<{ start: number; end: number; part: TextPart }> = [
 		...findRefsInText(text).map((m) => ({ start: m.start, end: m.end, part: { kind: "ref" as const, ref: m.ref, key: m.start } })),
 		...findGitHubRefsInText(text).map((m) => ({ start: m.start, end: m.end, part: { kind: "github" as const, github: m.ref, raw: m.raw, key: m.start } })),
-	].sort((a, b) => a.start - b.start);
+	];
+	if (paths) {
+		for (const match of findPathRefsInText(text)) {
+			const { line, ...file } = match.ref;
+			tokens.push({
+				start: match.start,
+				end: match.end,
+				part: { kind: "path", raw: match.raw, path: pathRefUri(file), line, key: match.start, label: `${file.path}${line ? `:${line}` : ""}` },
+			});
+		}
+	}
+	tokens.sort((a, b) => a.start - b.start);
 	let cursor = 0;
 	for (const token of tokens) {
 		if (token.start < cursor) continue;
@@ -249,7 +261,7 @@ export function TaskRefText({ text, contextProjectId, taskId, preview, pathLinks
 		if (part.kind === "github") {
 			return <GitHubRefLink key={`g${part.key}`} githubRef={part.github} label={part.raw} contextProjectId={contextProjectId} preview={preview} />;
 		}
-		const label = pathLinkLabel(part.raw);
+		const label = part.label ?? pathLinkLabel(part.raw);
 		return (
 			<PathLink key={`p${part.key}`} path={part.path} line={part.line} contextProjectId={contextProjectId} taskId={taskId} label={label === part.raw ? undefined : label}>
 				{part.raw}
