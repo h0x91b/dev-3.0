@@ -13761,6 +13761,45 @@ describe("routePaneExited routes by pane id as well as by session", () => {
 		expect(pty.listPaneIds).toHaveBeenCalledWith("task-b", expect.any(String));
 	});
 
+	describe("which pane owners are reconciled besides the session's task", () => {
+		const owner = (id: string, extra: Partial<Task> = {}) => makeTask({ id, sessionState: { panes: [{ ...entry("%7"), main: true }] }, ...extra });
+
+		function arrangeOwners(session: Task) {
+			const tasks = [
+				session,
+				owner("active-same"),
+				owner("completed-stale", { status: "completed" }),
+				owner("cancelled-stale", { status: "cancelled" }),
+				owner("hibernated", { hibernated: true }),
+				owner("other-socket", { tmuxSocket: "dev3-side" }),
+			];
+			mockTaskWrites(...tasks);
+			vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+			vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+			vi.mocked(data.loadTasks).mockResolvedValue(tasks);
+			vi.mocked(pty.listPaneIds).mockResolvedValue(["%1"]);
+		}
+		const reconciled = () => vi.mocked(pty.listPaneIds).mock.calls.map((call) => call[0]).sort();
+
+		it("skips stale, hibernated and other-socket tasks holding the same pane id, keeps an active same-socket one", async () => {
+			arrangeOwners(makeTask({ id: "session-task", sessionState: { panes: [mainA] } }));
+			await routePaneExited("session-task", "%7");
+			expect(reconciled()).toEqual(["active-same", "session-task"]);
+		});
+
+		it("uses the default socket when the session is unknown", async () => {
+			arrangeOwners(makeTask({ id: "session-task", sessionState: { panes: [mainA] } }));
+			await routePaneExited(null, "%7");
+			expect(reconciled()).toEqual(["active-same"]);
+		});
+
+		it("follows the session task's own socket", async () => {
+			arrangeOwners(makeTask({ id: "session-task", tmuxSocket: "dev3-side", sessionState: { panes: [mainA] } }));
+			await routePaneExited("session-task", "%7");
+			expect(reconciled()).toEqual(["other-socket", "session-task"]);
+		});
+	});
+
 	it("still reconciles the session's task when the owner lookup fails", async () => {
 		arrange();
 		vi.mocked(data.loadTasks).mockRejectedValue(new Error("disk"));
@@ -13788,6 +13827,20 @@ describe("handlePaneExited restores the task-level agent from the main pane", ()
 		const { project, task } = arrange([main, extra], "claude-kimi", ["%0"]);
 		await handlePaneExited(task.id, "%1");
 		expect(await data.getTask(project, task.id)).toMatchObject({ agentId: "builtin-claude", configId: "claude-opus" });
+	});
+
+	it("does not adopt a null-pane entry when a shell in another tab is also live (live panes span every window)", async () => {
+		const unplaced = { ...main, paneId: null };
+		const { project, task } = arrange([unplaced], "claude-opus", ["%1", "%9"]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([unplaced]);
+	});
+
+	it("adopts a null-pane entry when it is the only live pane", async () => {
+		const unplaced = { ...main, paneId: null };
+		const { project, task } = arrange([unplaced], "claude-opus", ["%1"]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...unplaced, paneId: "%1" }]);
 	});
 
 	it("keeps both entries when a shell pane exits in window 0 while an agent runs in another window", async () => {

@@ -51,7 +51,7 @@ export async function handleAgent(subcommand: string | undefined, args: ParsedAr
 	let prompt = singleTextInput(args, "prompt");
 	if (prompt === "-") prompt = await readStdin();
 	if (prompt !== undefined && !prompt.trim()) return exitUsage("--prompt must not be empty.");
-	// A bare `--window` parses as "true": the shared default tab.
+	// A bare `--window` parses as "true": the shared default tab (a literal `--window true` too).
 	const windowName = "window" in args.flags ? (args.flags.window === "true" ? "Agents" : args.flags.window.trim()) : undefined;
 	if (windowName === "") return exitUsage("--window needs a name or no value (the default tab is Agents).");
 	const projectId = resolveProjectId(args.flags.project, context);

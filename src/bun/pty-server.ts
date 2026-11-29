@@ -1071,7 +1071,7 @@ function paneExitedHookCommand(tmuxSessionName: string): string {
 /**
  * Give EVERY window of a session the pane-exited hook: tmux resolves it from the CURRENT window,
  * so one unhooked tab silences it. `window-linked` covers windows that appear later (any command);
- * the loop covers those that exist. The text is stored as-is: set-hook never expands it.
+ * the loop covers those that exist. Why: decisions/2026/11/29/tmux-pane-exited-hook-every-window.md
  */
 export async function installPaneExitedHooks(tmuxSessionName: string, socket: string): Promise<void> {
 	const command = paneExitedHookCommand(tmuxSessionName);

@@ -1,7 +1,7 @@
 import { forgetPaneExitState } from "../../extra-agent-exit-state";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import type { AgentFamily, ColumnAgentConfig, PaneSessionEntry, PermissionMode, Project, Task } from "../../../shared/types";
-import { getPrimaryStopTarget, isCoordinatorTask, taskProtocolMode } from "../../../shared/types";
+import { ACTIVE_STATUSES, getPrimaryStopTarget, isCoordinatorTask, taskProtocolMode } from "../../../shared/types";
 import { rootProjectFor } from "../../ops-worktree";
 import { coordinatorLaunchDefault } from "../../../shared/coordinator-launch";
 import * as data from "../../data";
@@ -1016,16 +1016,23 @@ export function cleanupTaskTmuxState(taskId: string): void {
 
 /**
  * When a window's last pane exits, tmux runs the CURRENT window's hook, so the URL's session
- * may be another task's or none: every task recording the pane is reconciled too (idempotent).
+ * may be another task's or none: other tasks recording the pane are reconciled too, when they are
+ * active, awake and on the same tmux socket (pane ids are per server). Idempotent.
  */
 export async function routePaneExited(sessionTaskId: string | null, paneId: string): Promise<void> {
 	const taskIds = new Set<string>(sessionTaskId ? [sessionTaskId] : []);
 	try {
+		const owners: Task[] = [];
+		let socket = DEFAULT_TMUX_SOCKET;
 		const projects = [...await data.loadProjects(), ...await data.loadVirtualProjects()];
 		for (const project of projects) {
 			for (const task of await data.loadTasks(project)) {
-				if (task.sessionState?.panes.some((pane) => pane.paneId === paneId)) taskIds.add(task.id);
+				if (task.id === sessionTaskId) socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
+				if (task.sessionState?.panes.some((pane) => pane.paneId === paneId)) owners.push(task);
 			}
+		}
+		for (const task of owners) {
+			if (ACTIVE_STATUSES.includes(task.status) && !task.hibernated && (task.tmuxSocket ?? DEFAULT_TMUX_SOCKET) === socket) taskIds.add(task.id);
 		}
 	} catch (err) {
 		log.warn("Could not look up the owner of an exited pane (non-fatal)", { paneId, error: String(err) });
@@ -1065,7 +1072,8 @@ export async function handlePaneExited(taskId: string, exitedPaneId: string): Pr
 		// Step 1: remove entries with a known paneId that is no longer alive
 		let surviving = panes.filter(p => p.parked || !p.paneId || livePaneIds.has(p.paneId));
 
-		// Step 2: try to assign paneId to null entries via 1:1 matching
+		// Step 2: try to assign paneId to null entries via 1:1 matching. The live set spans every
+		// window, so a shell in a user's extra tab is "unmatched" and deliberately blocks the adoption.
 		const matchedIds = new Set(surviving.filter(p => p.paneId).map(p => p.paneId!));
 		const unmatchedLive = [...livePaneIds].filter(id => !matchedIds.has(id));
 		const nullEntries = surviving.filter(p => !p.paneId && !p.parked);

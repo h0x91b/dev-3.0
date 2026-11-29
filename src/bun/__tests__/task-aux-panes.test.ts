@@ -544,13 +544,13 @@ describe("openTaskPaneInNamedWindow", () => {
 		await expect(openTaskPaneInNamedWindow({ ...spec(tmuxTask), windowName: "Agents" })).resolves.toEqual({ backend: "tmux", paneId: "%12" });
 	});
 
-	it("splits into the existing window and evens out only that window", async () => {
+	it("splits into the existing window and tiles only that window", async () => {
 		mocks.tmuxListWindows.mockResolvedValue([row("@1", 0, "main", "", true), row("@5", 2, "Agents")]);
 		const handle = await openTaskPaneInNamedWindow({ ...spec(tmuxTask, { placement: "right", size: "" }), windowName: "Agents" });
 		expect(handle).toEqual({ backend: "tmux", paneId: "%7" });
 		expect(mocks.tmuxSplitWindow).toHaveBeenCalledWith(expect.objectContaining({ target: "@5", orientation: "horizontal", printPaneId: true }));
 		expect(mocks.tmuxSplitWindow.mock.calls[0][0].focus).toBeUndefined();
-		expect(mocks.tmuxSelectLayout).toHaveBeenCalledWith("@5", "even-horizontal", { socket: SOCKET });
+		expect(mocks.tmuxSelectLayout).toHaveBeenCalledWith("@5", "tiled", { socket: SOCKET });
 		expect(mocks.tmuxNewWindow).not.toHaveBeenCalled();
 		expect(mocks.tmuxSetWindowOption).not.toHaveBeenCalled();
 	});

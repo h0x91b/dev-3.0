@@ -577,7 +577,7 @@ export async function openTaskPaneInNamedWindow(spec: TaskPaneLaunch & { windowN
 		return handle;
 	}
 	const handle = await splitTaskPane({ ...spec, tmuxTarget: windowId });
-	await tmux.selectLayout(windowId, "even-horizontal", { socket }).catch(() => {});
+	await tmux.selectLayout(windowId, "tiled", { socket }).catch(() => {});
 	return handle;
 }
 
