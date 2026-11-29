@@ -94,6 +94,7 @@ describe("OpenCode V2 managed server", () => {
 			["/opt/opencode/bin/opencode", "serve", "--hostname", "127.0.0.1", "--port", expect.any(String)],
 			expect.objectContaining({
 				detached: true,
+				windowsHide: true,
 				env: expect.objectContaining({ PROVIDER_TOKEN: "test-token", OPENCODE_PASSWORD: expect.any(String) }),
 			}),
 		);

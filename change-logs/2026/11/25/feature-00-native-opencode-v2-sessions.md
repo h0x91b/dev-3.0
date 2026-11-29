@@ -1,5 +1,5 @@
 Short: Native OpenCode V2 sessions
 
-An OpenCode agent can now opt into the V2 protocol in Settings → Agents: dev3 then opens the full TUI with the preset's model, variant and agent, sends the task brief once, and resumes each pane's exact conversation. Managed servers survive app quit or update and are adopted on reconnect; closing the pane or task stops its server. Agents left on the default keep the V1 CLI unchanged.
+An OpenCode agent can now opt into the V2 protocol in Settings → Agents: dev3 then opens the full TUI with the preset's model, variant and agent, sends the task brief once, and resumes each pane's exact conversation. Managed servers survive app quit or update and are adopted on reconnect; closing the pane or task stops its server. On Windows, the managed server starts without a visible console window. Agents left on the default keep the V1 CLI unchanged.
 
 Contributed by @gonpra (h0x91b/dev-3.0#2468)

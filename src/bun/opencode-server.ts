@@ -262,6 +262,7 @@ async function startServer(owner: ServerOwner, binary: string, cwd: string, env:
 		stdout: "ignore",
 		stderr: "ignore",
 		detached: true,
+		windowsHide: true,
 	});
 	owner.child = child;
 	owner.pid = child.pid;
