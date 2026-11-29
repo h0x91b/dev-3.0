@@ -30,10 +30,8 @@ interface UseTaskBranchStatusParams {
 	isTaskActive: boolean;
 	/**
 	 * When false the hook is inert: no status polling, no git-op refresh
-	 * listener, `branchStatus` stays null. Lets a component that renders on
-	 * both desktop and narrow viewports own a single hook instance for the
-	 * narrow layout without double-polling next to `TaskGitActions` (which
-	 * runs its own instance on desktop). Defaults to true.
+	 * listener, `branchStatus` stays null. The task header turns it off for a
+	 * task with no Git bar. Defaults to true.
 	 */
 	enabled?: boolean;
 }
@@ -150,6 +148,8 @@ export function useTaskBranchStatus({
 				checks: TaskPRBadgeInfo["checks"];
 				prTitle: TaskPRBadgeInfo["prTitle"];
 				isDraft: TaskPRBadgeInfo["isDraft"];
+				authorLogin?: TaskPRBadgeInfo["authorLogin"];
+				lastCommitAt?: TaskPRBadgeInfo["lastCommitAt"];
 			};
 			if (detail.projectId !== project.id || detail.taskId !== task.id || detail.prNumber == null) return;
 			setPrStatusEntry({
@@ -166,6 +166,8 @@ export function useTaskBranchStatus({
 					checks: detail.checks ?? [],
 					prTitle: detail.prTitle,
 					isDraft: detail.isDraft,
+					authorLogin: detail.authorLogin,
+					lastCommitAt: detail.lastCommitAt,
 				},
 			});
 		}
@@ -345,6 +347,9 @@ export function useTaskBranchStatus({
 				posthog.capture("pull_request_created", { auto_merge: autoMerge });
 			} else if (delivery.status === "unconfirmed") {
 				toast.info(t("infoPanel.createPRAgentUnconfirmed"), { taskId: task.id });
+			} else if (delivery.status === "held") {
+				// The pane shows a prompt: the app's own toast says it waits for the answer.
+				posthog.capture("pull_request_created", { auto_merge: autoMerge });
 			} else {
 				toast.error(t(undeliveredMessageKey(delivery, "infoPanel.createPRAgentNoPane")), { taskId: task.id });
 			}
@@ -475,7 +480,7 @@ export function useTaskBranchStatus({
 					toast.info(t("infoPanel.rebaseAgentStarted"), { taskId: task.id });
 				} else if (delivery.status === "unconfirmed") {
 					toast.info(t("infoPanel.rebaseAgentUnconfirmed"), { taskId: task.id });
-				} else {
+				} else if (delivery.status !== "held") {
 					toast.error(t(undeliveredMessageKey(delivery, "infoPanel.rebaseAgentNoPane")), { taskId: task.id });
 				}
 			} else {
@@ -512,6 +517,8 @@ export function useTaskBranchStatus({
 				posthog.capture("task_commit_requested");
 			} else if (delivery.status === "unconfirmed") {
 				toast.info(t("infoPanel.commitAgentUnconfirmed"), { taskId: task.id });
+			} else if (delivery.status === "held") {
+				posthog.capture("task_commit_requested");
 			} else {
 				toast.error(t(undeliveredMessageKey(delivery, "infoPanel.commitAgentNoPane")), { taskId: task.id });
 			}
@@ -662,7 +669,7 @@ export function useTaskBranchStatus({
 
 /**
  * Everything `useTaskBranchStatus` returns — status data plus the git action
- * handlers. Passed as a prop where a parent owns the single hook instance
- * (narrow-viewport TaskInfoPanel → TaskGitActionsSheet).
+ * handlers. The task header owns the single instance and shares it through its
+ * scope with the Git bar's items and the narrow sheet (`task-header/scope.tsx`).
  */
 export type TaskBranchStatusController = ReturnType<typeof useTaskBranchStatus>;

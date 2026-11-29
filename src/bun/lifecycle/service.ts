@@ -1,6 +1,7 @@
 import type { BranchStatus, CustomColumn, Project, Task, TaskStatus } from "../../shared/types";
 import * as data from "../data";
 import { forgetAgyTask } from "../agy-session-state";
+import { agentPromptLedger } from "../agent-prompt-ledger";
 import { forgetTaskPreparation, markTaskPreparationCancelled } from "../preparation-runtime";
 import { log } from "../rpc-handlers/shared";
 import { TaskActorRegistry } from "./actor";
@@ -14,6 +15,7 @@ import type { LifecycleEvent } from "./events";
 import { activitiesFor, transition, type LifecycleActivity } from "./machine";
 import { lifecycleStateFromTask } from "./state";
 import { claudeSessionWatches } from "../claude-session-watch";
+import { claudeApprovals } from "../claude-approval-state";
 import { codexTurnWatches } from "../codex-turn-watch";
 import { forgetTaskActivity } from "../task-activity";
 
@@ -255,7 +257,9 @@ class LifecycleService {
 				},
 				clearTaskRuntime: (id) => {
 					forgetAgyTask(id);
+					agentPromptLedger.forgetTask(id);
 					claudeSessionWatches.forgetTask(id);
+					claudeApprovals.forgetTask(id);
 					codexTurnWatches.forgetTask(id);
 					const runtime = this.actors.runtime(id);
 					delete runtime.mergePromptReservation;

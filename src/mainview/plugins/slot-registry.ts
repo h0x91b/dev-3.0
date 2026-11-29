@@ -1,7 +1,8 @@
 import { Context, Service } from "cordis";
 
 /**
- * What every slot item carries. `region` names a sub-area of a contribution slot;
+ * What every slot item carries. `region` names a sub-area of a contribution slot, or
+ * keys a replace slot shared by several surfaces (`destinationBodies`: the destination);
  * `order` sorts within the slot (missing = 0), ties keep registration order.
  */
 export interface SlotItem {
@@ -10,7 +11,10 @@ export interface SlotItem {
 	order?: number;
 }
 
-/** A replace slot shows one item at a time; a contribution slot shows many. */
+/**
+ * A replace slot shows one item at a time; a contribution slot shows many. Metadata
+ * for hosts: the registry holds any number of items either way, `<SlotHost>` picks one.
+ */
 export type SlotKind = "replace" | "contribute";
 
 /** A registered item and the context of the plugin that registered it. */

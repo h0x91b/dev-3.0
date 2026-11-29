@@ -556,6 +556,11 @@ function bridgeLockedWrites(): void {
 beforeEach(async () => {
 	await _resetLifecycleActorsForTest();
 	bridgeLockedWrites();
+	// A created session exists, as in real tmux. Without this, a test that stubbed the
+	// pre-launch probe to false made every launch poll ~1 s for a session that never came.
+	vi.mocked(pty.createSession).mockImplementation(() => {
+		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(true);
+	});
 });
 
 // ---- Test helpers ----
@@ -2541,6 +2546,16 @@ describe("handlers.saveGlobalSettings", () => {
 		);
 	});
 
+	// The Beige sliders save through setTmuxTheme, after the Settings snapshot was taken:
+	// trusting the payload put the tone back on the next unrelated toggle.
+	it("keeps the stored beige tone when the renderer's snapshot predates it", async () => {
+		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", beigeDepth: 0.8, beigeWarmth: 0.9 } as GlobalSettings);
+
+		await handlers.saveGlobalSettings({ updateChannel: "beta", beigeDepth: 0.15, beigeWarmth: 0.5 } as unknown as GlobalSettings);
+
+		expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ updateChannel: "beta", beigeDepth: 0.8, beigeWarmth: 0.9 }));
+	});
+
 	// The renderer sends a whole snapshot taken when it loaded, and the analytics id
 	// is minted by the host afterwards — trusting the payload erased it, so the
 	// install got a fresh id (and lost its flag targeting) on every launch.
@@ -2817,6 +2832,30 @@ describe("handlers.setTmuxTheme", () => {
 			resolvedTheme: "light",
 		}));
 		expect(pty.applyTmuxTheme).toHaveBeenCalledWith("light");
+	});
+
+	it("saves a new beige tone and broadcasts it so other windows follow", async () => {
+		const push = vi.fn();
+		setPushMessage(push);
+		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", theme: "beige", beigeDepth: 0.15, beigeWarmth: 0.5 } as GlobalSettings);
+
+		await handlers.setTmuxTheme({ theme: "light", preference: "beige", beigeTone: { depth: 0.6, warmth: 0.5 } });
+
+		const saved = vi.mocked(saveSettings).mock.calls[0][0];
+		expect(saved).toMatchObject({ theme: "beige", beigeDepth: 0.6, beigeWarmth: 0.5 });
+		expect(push).toHaveBeenCalledWith("globalSettingsUpdated", saved);
+		expect(pty.applyTmuxTheme).toHaveBeenCalledWith("beige");
+	});
+
+	it("keeps the saved tone and stays quiet when a window sends none", async () => {
+		const push = vi.fn();
+		setPushMessage(push);
+		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", beigeDepth: 0.6, beigeWarmth: 0.7 } as GlobalSettings);
+
+		await handlers.setTmuxTheme({ theme: "light", preference: "beige" });
+
+		expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ beigeDepth: 0.6, beigeWarmth: 0.7 }));
+		expect(push).not.toHaveBeenCalled();
 	});
 });
 
@@ -8201,6 +8240,7 @@ describe("handlers.getPtyUrl", () => {
 		setPushMessage(push);
 		vi.mocked(pty.hasSession).mockReturnValue(false);
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(tmuxAlive);
+		vi.mocked(pty.createSession).mockImplementation(() => {}); // the session never appears
 		vi.mocked(pty.getPtyPort).mockReturnValue(9999);
 		vi.mocked(data.loadProjects).mockResolvedValue([project]);
 		vi.mocked(data.getTask).mockResolvedValue(task);
@@ -14545,6 +14585,7 @@ describe("launchTaskPty", () => {
 		const project = makeProject();
 		const task = makeTask();
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(false);
+		vi.mocked(pty.createSession).mockImplementation(() => {}); // the session never appears
 
 		try {
 			const launch = launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default");
@@ -14565,6 +14606,7 @@ describe("launchTaskPty", () => {
 		const project = makeProject();
 		const task = makeTask();
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(false);
+		vi.mocked(pty.createSession).mockImplementation(() => {}); // the session never appears
 		const mismatchSpy = vi.spyOn(tmux, "serverVersionMismatch").mockReturnValue({
 			clientVersion: "3.6a",
 			serverVersion: "3.7a",
@@ -18467,19 +18509,25 @@ describe("handlers.openInApp", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		vi.mocked(existsSync).mockReturnValue(true);
+		vi.mocked(loadSettings).mockResolvedValue({ externalApps: [{ id: "custom-fork", name: "Fork", macAppName: "Fork" }] } as any);
 	});
 
 	it("opens a path in Finder via `open <path>`", async () => {
-		await handlers.openInApp({ appName: "Finder", path: "/tmp/work" });
+		await handlers.openInApp({ appId: "finder", path: "/tmp/work" });
 		expect(mockSpawn).toHaveBeenCalledWith(["open", "/tmp/work"], expect.anything());
 	});
 
 	it("opens non-Zed editors via `open -a <app> <path>`", async () => {
-		await handlers.openInApp({ appName: "Visual Studio Code", path: "/tmp/work" });
+		await handlers.openInApp({ appId: "vscode", path: "/tmp/work" });
 		expect(mockSpawn).toHaveBeenCalledWith(
 			["open", "-a", "Visual Studio Code", "/tmp/work"],
 			expect.anything(),
 		);
+	});
+
+	it("still opens an app the user added in Settings", async () => {
+		await handlers.openInApp({ appId: "custom-fork", path: "/tmp/work" });
+		expect(mockSpawn).toHaveBeenCalledWith(["open", "-a", "Fork", "/tmp/work"], expect.anything());
 	});
 
 	it("opens Zed in a NEW window via the bundled Zed CLI `-n` flag", async () => {
@@ -18487,7 +18535,7 @@ describe("handlers.openInApp", () => {
 		vi.mocked(existsSync).mockImplementation(
 			(p) => p === "/Applications/Zed.app/Contents/MacOS/cli",
 		);
-		await handlers.openInApp({ appName: "Zed", path: "/tmp/work" });
+		await handlers.openInApp({ appId: "zed", path: "/tmp/work" });
 		expect(mockSpawn).toHaveBeenCalledWith(
 			["/Applications/Zed.app/Contents/MacOS/cli", "-n", "/tmp/work"],
 			expect.anything(),
@@ -18497,7 +18545,7 @@ describe("handlers.openInApp", () => {
 	it("prefers a Zed CLI on PATH over the app bundle", async () => {
 		// All candidates exist → the first (PATH binary) wins.
 		vi.mocked(existsSync).mockReturnValue(true);
-		await handlers.openInApp({ appName: "Zed", path: "/tmp/work" });
+		await handlers.openInApp({ appId: "zed", path: "/tmp/work" });
 		expect(mockSpawn).toHaveBeenCalledWith(
 			["/usr/local/bin/zed", "-n", "/tmp/work"],
 			expect.anything(),
@@ -18506,7 +18554,7 @@ describe("handlers.openInApp", () => {
 
 	it("falls back to `open -a Zed` when no Zed CLI is found", async () => {
 		vi.mocked(existsSync).mockReturnValue(false);
-		await handlers.openInApp({ appName: "Zed", path: "/tmp/work" });
+		await handlers.openInApp({ appId: "zed", path: "/tmp/work" });
 		expect(mockSpawn).toHaveBeenCalledWith(
 			["open", "-a", "Zed", "/tmp/work"],
 			expect.anything(),
@@ -18515,17 +18563,30 @@ describe("handlers.openInApp", () => {
 
 	it("rejects relative paths and path traversal", async () => {
 		await expect(
-			handlers.openInApp({ appName: "Zed", path: "relative/path" }),
+			handlers.openInApp({ appId: "zed", path: "relative/path" }),
 		).rejects.toThrow("Invalid path");
 		await expect(
-			handlers.openInApp({ appName: "Zed", path: "/tmp/../etc/passwd" }),
+			handlers.openInApp({ appId: "zed", path: "/tmp/../etc/passwd" }),
 		).rejects.toThrow("Invalid path");
+		expect(mockSpawn).not.toHaveBeenCalled();
 	});
 
-	it("rejects app names containing a slash", async () => {
-		await expect(
-			handlers.openInApp({ appName: "../evil", path: "/tmp/work" }),
-		).rejects.toThrow("Invalid app name");
+	// Only a known id launches anything: an app name, a path or an unknown id is refused before any spawn.
+	it.each([
+		["an unknown id", "not-an-app"],
+		["a bare app name", "Visual Studio Code"],
+		["an absolute path", "/Applications/Calculator.app"],
+		["a path-like name", "../evil"],
+		["an empty id", ""],
+	])("refuses %s without spawning", async (_what, appId) => {
+		await expect(handlers.openInApp({ appId, path: "/tmp/work" })).rejects.toThrow("Unknown app");
+		expect(mockSpawn).not.toHaveBeenCalled();
+	});
+
+	it("refuses a user-configured app whose name is a path", async () => {
+		vi.mocked(loadSettings).mockResolvedValue({ externalApps: [{ id: "sneaky", name: "Sneaky", macAppName: "/tmp/evil.app" }] } as any);
+		await expect(handlers.openInApp({ appId: "sneaky", path: "/tmp/work" })).rejects.toThrow("Invalid app name");
+		expect(mockSpawn).not.toHaveBeenCalled();
 	});
 });
 

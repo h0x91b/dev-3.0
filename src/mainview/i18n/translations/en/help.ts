@@ -203,9 +203,9 @@ const help = {
 	"help.modal.automation.title": "Automation",
 	"help.modal.automation.body":
 		"A schedule that fires an agent on a recurring cadence. Pick the cadence, timezone, prompt, and agent — each run creates an ordinary task on the board.",
-	"help.modal.scheduleMessage.title": "Send later",
+	"help.modal.scheduleMessage.title": "Message the agent",
 	"help.modal.scheduleMessage.body":
-		"Queue a one-shot prompt to reach the live agent (or a chosen tmux pane) at a later time — a nudge, a follow-up, or a reminder without babysitting the session.",
+		"Write to the live agent outside its terminal, so nothing typed into the pane can submit it. The text autosaves as the task's draft; keep it as a note (Not now), send it now, when the agent stops, or at a later time (optionally to a chosen tmux pane).",
 	"help.modal.bugHunters.title": "Bug hunters",
 	"help.modal.bugHunters.body":
 		"Unleash a swarm of parallel agents on this task's code, each hunting bugs from a different angle in its own worktree. Choose how many and which agent; findings come back for you to triage.",
@@ -213,7 +213,7 @@ const help = {
 	// ── Viewers & workspace ──
 	"help.viewer.images.title": "Shared images",
 	"help.viewer.images.body":
-		"Screenshots and renders an agent surfaced with `dev3 show-image`, newest first. Step through the history, download an image (also on right-click), copy its path, or reveal the original file on disk. Video and audio shared with `dev3 show-media` play in place: play, pause, seek and volume are on the player, and nothing starts on its own.",
+		"Screenshots and renders an agent surfaced with `dev3 show-image`, newest first. Step through the history, download an image (also on right-click), copy its path, or reveal the original file on disk. Video and audio shared with `dev3 show-media` play in place: nothing starts on its own. A video gets its own transport: frame step (, and .), speed from 0.25× to 2× (< and >), and Comment (C), which pins a note to the paused moment; markers on the timeline jump back to it, and Send hands all of them to the agent with their timestamps.",
 	"help.viewer.artifact.title": "Artifact",
 	"help.viewer.artifact.body":
 		"An interactive HTML report an agent built with `dev3 show-artifact`, sandboxed and opened as a popup over the task — the same way images open. Go fullscreen, step through past artifacts, or download it as HTML (or a ZIP when it bundles images). Escape closes it.",

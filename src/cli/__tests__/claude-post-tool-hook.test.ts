@@ -1,7 +1,7 @@
 /**
  * Claude Code's `PostToolUse` adapter: one request moves the status and drains
  * the pane's held messages. A subagent's tool call (payload carries `agent_id`)
- * moves the status only.
+ * must only clear approval waits that it owns.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -62,7 +62,9 @@ describe("handleClaudePostTool", () => {
 		expect(mockSend).toHaveBeenCalledWith(SOCKET, "task.claudePostToolUse", {
 			taskId: "task-1",
 			projectId: "project-1",
+			event: "PostToolUse", sessionId: "session-1",
 			paneId: "%3",
+			toolName: "Bash",
 		});
 		// No custom timeout: the default the plain `task move` hook waited on.
 		expect(mockSend.mock.calls[0]).toHaveLength(3);
@@ -87,11 +89,19 @@ describe("handleClaudePostTool", () => {
 		expect(stderr).toBe("");
 	});
 
-	it("never asks for the pane's mail from inside a subagent or teammate", async () => {
+	it("reports background completion without claiming the parent mailbox", async () => {
 		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
 		await handleClaudePostTool(JSON.stringify({ ...PAYLOAD, agent_id: "agent-7", agent_type: "Explore" }), SOCKET, CONTEXT, PANE_ENV);
-		const [, , params] = mockSend.mock.calls[0]!;
-		expect(params).not.toHaveProperty("paneId");
+		expect(mockSend).toHaveBeenCalledWith(SOCKET, "task.claudePostToolUse", {
+			taskId: "task-1", projectId: "project-1", event: "PostToolUse", sessionId: "session-1", agentId: "agent-7", toolName: "Bash",
+		});
+
+		// It names the call it reports on, a subagent's too, so dev3 can close its prompt.
+		await handleClaudePostTool(JSON.stringify({ ...PAYLOAD, tool_use_id: "toolu_9", agent_id: "agent-a" }), SOCKET, CONTEXT, PANE_ENV);
+		expect(mockSend).toHaveBeenLastCalledWith(SOCKET, "task.claudePostToolUse", {
+			taskId: "task-1", projectId: "project-1", event: "PostToolUse", sessionId: "session-1",
+			toolName: "Bash", toolUseId: "toolu_9", agentId: "agent-a",
+		});
 	});
 
 	it("never asks for mail from a `claude -p` run inside the pane: it is not the pane's conversation", async () => {
@@ -101,10 +111,11 @@ describe("handleClaudePostTool", () => {
 		expect(params).not.toHaveProperty("paneId");
 	});
 
-	it("still moves the status when the payload is not readable, without a pane", async () => {
-		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
-		await handleClaudePostTool("not json", SOCKET, CONTEXT, PANE_ENV);
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "task.claudePostToolUse", { taskId: "task-1", projectId: "project-1" });
+	it("does not move status or drain mail for malformed or unrelated payloads", async () => {
+		for (const raw of [' {"hook_event_name":"PostToolUse","agent_id":42}', "not json", "null", "[]", "{}", '{"hook_event_name":"PreToolUse"}']) {
+			await handleClaudePostTool(raw, SOCKET, CONTEXT, PANE_ENV);
+			expect(mockSend, raw).not.toHaveBeenCalled();
+		}
 	});
 
 	it("shows the user a notice line, since hook context never appears in the pane", async () => {

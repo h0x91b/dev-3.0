@@ -10,16 +10,18 @@ import { I18nProvider, resolveInitialLocale } from "./i18n";
 import { MobileProvider, detectMobile } from "./hooks/useMobile";
 import { initAnalytics } from "./analytics";
 import { initFeatureFlags } from "./feature-flags";
+import type { GlobalSettings } from "../shared/types";
 import { debugLog } from "./debug-log";
 import { api, isElectrobun } from "./rpc";
 import { initAutoFullscreen } from "./fullscreen";
-import { initKeyboardLock } from "./keyboard-lock";
+import { initKeyboardLock, isKeyboardLockSupported } from "./keyboard-lock";
+import { initTabCloseGuard } from "./tab-close-guard";
 import { bootstrapZoom } from "./zoom";
 import { bootstrapScrollSpeed } from "./scroll-speed";
 import { bootstrapTerminalFont } from "./terminal-font";
 import { startViewportDiagnostics } from "./viewport-diagnostics";
 import { startRendererHeartbeat } from "./renderer-heartbeat";
-import { getInitialThemeState, getWindowInjectedThemeState } from "./theme-bootstrap";
+import { adoptHostBeigeTone, applyThemeToDocument, getInitialThemeState, getWindowInjectedThemeState } from "./theme-bootstrap";
 import { initThemeColorSync } from "./theme-color";
 import { initStreamerMode } from "./streamer-mode";
 import { buildChannelTitlePrefix } from "../shared/update-channel";
@@ -27,7 +29,8 @@ import RootErrorBoundary from "./components/RootErrorBoundary";
 import MobilePortraitGate from "./components/MobilePortraitGate";
 import { recordError, recordRejection } from "./diagnostics";
 import { startPlugins } from "./plugins/runtime";
-import { BUILTIN_BOARD_VIEWS } from "./board-views/builtins";
+import { BUILTIN_PLUGINS } from "./builtin-plugins";
+import { TaskMarkersProvider } from "./task-markers/TaskMarkers";
 
 // ── Global crash handlers (renderer) ──
 // Catch unhandled errors that would otherwise silently kill the page. Besides
@@ -79,12 +82,18 @@ function applySavedTheme() {
 		...injectedThemeState,
 	});
 	injectedThemeState = {};
-	document.documentElement.dataset.theme = resolved;
+	applyThemeToDocument(preference, resolved);
 	localStorage.setItem("dev3-theme", preference);
+	// No tone here: the host's saved one is the truth, and a window's cache may be stale.
 	api.request.setTmuxTheme({ theme: resolved, preference }).catch(() => {});
 }
 
 applySavedTheme();
+// The cached tone painted the first frame; the host's tone, now and on every change, wins.
+api.request.getGlobalSettings().then(adoptHostBeigeTone).catch(() => {});
+window.addEventListener("rpc:globalSettingsUpdated", (e) => {
+	adoptHostBeigeTone((e as CustomEvent<GlobalSettings>).detail);
+});
 systemThemeMq.addEventListener("change", applySavedTheme);
 initThemeColorSync();
 
@@ -94,15 +103,23 @@ bootstrapZoom();
 // Apply saved streamer mode (privacy masking) before React mounts
 initStreamerMode();
 
-// Mobile remote mode: enter fullscreen on the first tap after load (browser
-// chrome wastes a big share of a phone screen). Desktop/Electrobun only get
-// the fullscreenchange subscription for the menu toggle. See fullscreen.ts.
-initAutoFullscreen({ mobile: !isElectrobun && detectMobile() });
+// Remote mode: enter fullscreen on the first tap after load — on a phone for the
+// screen space, on a desktop Chromium so Keyboard Lock can hand ⌘W / Ctrl+W to
+// the page (setting `remoteAutoFullscreen`). The Electrobun shell only gets the
+// fullscreenchange subscription for the menu toggle. See fullscreen.ts.
+initAutoFullscreen({
+	mobile: !isElectrobun && detectMobile(),
+	desktop: !isElectrobun && isKeyboardLockSupported(),
+});
 
 // Browser remote mode: while fullscreen, ask the browser for its own combos
 // (⌘W, ⌘T, ⌘1–9, zoom) so the desktop keymap works verbatim. Chromium-only and
 // a pure upgrade — everything still works without it. See keyboard-lock.ts.
 initKeyboardLock();
+
+// Browser remote mode: a stray ⌘W / Ctrl+W asks before closing the tab
+// (the browser's own beforeunload prompt). See tab-close-guard.ts.
+initTabCloseGuard();
 
 // Start the PostHog feature-flag refresh loop (desktop renderer only)
 initFeatureFlags();
@@ -165,8 +182,8 @@ async function bootstrap() {
 		document.title = "dev-3.0";
 	}
 
-	// The board-view runtime (Cordis root + built-in views) is up before the first board renders.
-	startPlugins(BUILTIN_BOARD_VIEWS);
+	// The plugin runtime (Cordis root + every built-in plugin, see builtin-plugins.ts) is up before the first render.
+	startPlugins(BUILTIN_PLUGINS);
 
 	debugLog("boot", "[main] Rendering React app...");
 	// RootErrorBoundary wraps the providers (not just <App/>) so a crash in
@@ -178,7 +195,9 @@ async function bootstrap() {
 				<MobileProvider>
 					<I18nProvider>
 						<MobilePortraitGate>
-							<App />
+							<TaskMarkersProvider>
+								<App />
+							</TaskMarkersProvider>
 						</MobilePortraitGate>
 					</I18nProvider>
 				</MobileProvider>

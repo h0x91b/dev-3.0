@@ -12,9 +12,9 @@ import type { BoardRef } from "../../shared/board-view-state";
 import KanbanBoardSkeleton from "./KanbanBoardSkeleton";
 import BoardLoadFailed from "./BoardLoadFailed";
 import { useRpcStatus } from "../hooks/useDiagnostics";
-import TaskInfoPanel from "./TaskInfoPanel";
+import TaskHeader from "./TaskHeader";
 import SplitLayout from "./SplitLayout";
-import ActiveTasksSidebar from "./ActiveTasksSidebar";
+import { Sidebar } from "../sidebar/Sidebar";
 import { useState } from "react";
 import { useT } from "../i18n";
 import TaskWorkspacePane from "./TaskWorkspacePane";
@@ -49,8 +49,6 @@ interface ProjectViewProps {
 	activeTaskId?: string;
 	taskView?: boolean;
 	navigationGuardRef?: MutableRefObject<NavigationGuard | null>;
-	/** An artifact of the open task should use the docked panel. */
-	dockArtifact?: boolean;
 	isTerminalFullscreen?: boolean;
 	onToggleTerminalFullscreen?: () => void;
 	skipCopyModeReset?: boolean;
@@ -79,7 +77,6 @@ function ProjectView({
 	activeTaskId,
 	taskView,
 	navigationGuardRef,
-	dockArtifact,
 	isTerminalFullscreen,
 	onToggleTerminalFullscreen,
 	skipCopyModeReset,
@@ -337,7 +334,6 @@ function ProjectView({
 				inlineDiffRequest={inlineDiff.request}
 				onCloseInlineDiff={inlineDiff.close}
 				navigationGuardRef={navigationGuardRef}
-				dockArtifact={dockArtifact}
 				skipCopyModeReset={skipCopyModeReset}
 			/>
 		) : (
@@ -355,7 +351,7 @@ function ProjectView({
 			return (
 				<div className="flex-1 min-h-0 flex flex-col">
 					{activeTask && (
-						<TaskInfoPanel
+						<TaskHeader
 							task={activeTask}
 							project={project}
 							dispatch={dispatch}
@@ -378,7 +374,7 @@ function ProjectView({
 		return (
 			<div className="flex-1 min-h-0 flex flex-col">
 				{activeTask && (
-					<TaskInfoPanel
+					<TaskHeader
 						task={activeTask}
 						project={project}
 						dispatch={dispatch}
@@ -393,7 +389,7 @@ function ProjectView({
 				)}
 				<SplitLayout
 					kanbanContent={
-						<ActiveTasksSidebar
+						<Sidebar
 							project={project}
 							spaceId={spaceId}
 							tasks={currentTasks}

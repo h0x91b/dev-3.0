@@ -197,9 +197,9 @@ const help = {
 	"help.modal.automation.title": "Automatización",
 	"help.modal.automation.body":
 		"Un horario que dispara un agente con una cadencia recurrente. Elige la cadencia, la zona horaria, el prompt y el agente — cada ejecución crea una tarea normal en el tablero.",
-	"help.modal.scheduleMessage.title": "Enviar más tarde",
+	"help.modal.scheduleMessage.title": "Mensaje al agente",
 	"help.modal.scheduleMessage.body":
-		"Pon en cola un prompt único para que llegue al agente vivo (o a un panel tmux elegido) más tarde — un empujón, un seguimiento o un recordatorio sin vigilar la sesión.",
+		"Escribe al agente vivo fuera de su terminal, así nada escrito en el panel puede enviarlo. El texto se guarda solo como borrador de la tarea; guárdalo como nota («Ahora no»), envíalo ahora, cuando el agente pare o más tarde (opcionalmente a un panel tmux elegido).",
 	"help.modal.bugHunters.title": "Cazadores de bugs",
 	"help.modal.bugHunters.body":
 		"Suelta un enjambre de agentes paralelos sobre el código de esta tarea, cada uno cazando bugs desde un ángulo distinto en su propio worktree. Elige cuántos y qué agente; los hallazgos vuelven para que los tries.",
@@ -207,7 +207,7 @@ const help = {
 	// ── Viewers & workspace ──
 	"help.viewer.images.title": "Imágenes compartidas",
 	"help.viewer.images.body":
-		"Capturas y renders que un agente compartió con `dev3 show-image`, las más nuevas primero. Recorre el historial, descarga una imagen (también con clic derecho), copia su ruta o revela el archivo original en disco. El vídeo y el audio compartidos con `dev3 show-media` se reproducen aquí mismo: reproducir, pausar, buscar y volumen están en el reproductor, y nada empieza por sí solo.",
+		"Capturas y renders que un agente compartió con `dev3 show-image`, las más nuevas primero. Recorre el historial, descarga una imagen (también con clic derecho), copia su ruta o revela el archivo original en disco. El vídeo y el audio compartidos con `dev3 show-media` se reproducen aquí mismo: nada empieza por sí solo. Un vídeo tiene su propia barra: paso por fotograma (, y .), velocidad de 0.25× a 2× (< y >) y Comentar (C), que fija una nota al momento en pausa; las marcas de la línea de tiempo vuelven a él, y Enviar entrega todas al agente con sus marcas de tiempo.",
 	"help.viewer.artifact.title": "Artefacto",
 	"help.viewer.artifact.body":
 		"Un informe HTML interactivo que un agente construyó con `dev3 show-artifact`, aislado y abierto como una ventana emergente sobre la tarea, igual que las imágenes. Ponlo a pantalla completa, recorre artefactos pasados o descárgalo como HTML (o un ZIP cuando incluye imágenes). Escape lo cierra.",

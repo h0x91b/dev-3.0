@@ -1,10 +1,11 @@
 import AutoHibernateSuggestions from "./components/AutoHibernateSuggestions";
 import InterfaceOnboarding from "./components/InterfaceOnboarding";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { useAppState, canGoBack, routeTaskId, routeShowsTaskWorkspace, projectIdForRoute, routeSpaceId, routeAfterTaskClosed, taskOpenRoute, getTaskOpenMode, OPEN_SETTINGS_SECTION_EVENT, type OpenSettingsSectionDetail, type NavigateOptions, type Route } from "./state";
+import { useAppState, canGoBack, routeTaskId, routeShowsTaskWorkspace, projectIdForRoute, routeSpaceId, routeAfterTaskClosed, routeIsTaskView, taskOpenRoute, getTaskOpenMode, OPEN_SETTINGS_SECTION_EVENT, type OpenSettingsSectionDetail, type NavigateOptions, type Route } from "./state";
 import { lastProjectForSpace, rememberProjectForSpace } from "./utils/spaceBoardMemory";
 import { digitTargets, isDigitTargetOnScreen, mixedEntryId, type MixedEntry } from "./utils/digitOrder";
-import { useMixedPending, withPendingMixedOrder } from "./mixed-order-store";
+import { digitCoordinator, hasListedActiveTask } from "./utils/coordinatorFinder";
+import { useDigitSpacesFile } from "./mixed-order-store";
 import { api, isElectrobun, getRpcConnectionState } from "./rpc";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
@@ -16,7 +17,7 @@ import { columnAgentFailureCopy } from "./utils/columnAgentFailureToast";
 import { preparationFailureMessage } from "./utils/preparationFailureMessage";
 import { handleMenuAction } from "./menuRouter";
 import { trackPageView, trackEvent, registerAgents } from "./analytics";
-import type { AgentLaunchChoice, AgentLaunchRequest, AppRPCSchema, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus, UpdateChangelog } from "../shared/types";
+import type { AgentLaunchChoice, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus, UpdateChangelog } from "../shared/types";
 import { ACTIVE_STATUSES, DEFAULT_COMPLETION_OFFER_STYLE, hasGitWorkflow, orderProjectsForDisplay, getTaskTitle } from "../shared/types";
 import type { DeepLinkNav } from "../shared/deep-link";
 import { useGlobalShortcut } from "./hooks/useGlobalShortcut";
@@ -34,7 +35,6 @@ import { useAndroidBackGuard } from "./hooks/useAndroidBackGuard";
 import GlobalHeader from "./components/GlobalHeader";
 import AppMenuBar from "./components/AppMenuBar";
 import GlobalSettings from "./components/GlobalSettings";
-import Dashboard from "./components/Dashboard";
 import AddProjectModal from "./components/AddProjectModal";
 import ImportConversationsModal from "./components/ImportConversationsModal";
 import CreateTaskModal from "./components/CreateTaskModal";
@@ -46,10 +46,8 @@ import ProjectTerminal from "./components/ProjectTerminal";
 import ProjectSettings from "./components/ProjectSettings";
 import RequirementsCheck from "./components/RequirementsCheck";
 import GhWarningBanner, { isGhWarningDismissed } from "./components/GhWarningBanner";
-import Changelog from "./components/Changelog";
 import GaugeDemo from "./components/gauges/GaugeDemo";
-import ProductivityStatsView from "./components/ProductivityStatsView";
-import SessionsScreen from "./components/SessionsScreen";
+import { DestinationBody } from "./destination-bodies/DestinationBody";
 import ViewportLab from "./components/ViewportLab";
 import NativePaneLayoutLab from "./labs/native-pane/NativePaneLayoutLab";
 import { setToastSuppressed, taskToastContext, ToastHost, toast, type ToastEntry, type ToastOrigin } from "./toast";
@@ -58,8 +56,8 @@ import { getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, 
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
 import { agentMessageToast, type AgentMessageDetail, type AgentToastEnd } from "./agent-message-toast";
 import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agent-path-toast";
+import { showAgentsStoreNoticeToast } from "./agents-store-notice-toast";
 import { useSpaces } from "./useSpaces";
-import AgentTrafficScreen from "./components/agent-traffic/AgentTrafficScreen";
 import { noteTrafficArrival } from "./agent-traffic";
 import {
 	OPEN_AGENT_TRAFFIC_LOG_EVENT,
@@ -69,6 +67,7 @@ import {
 import { getAgentTrafficEnabled, syncAgentTrafficFromGlobalSettings } from "./agent-traffic-flag";
 import { useAgentTrafficEnabled } from "./hooks/useAgentTrafficEnabled";
 import { isControlHidden, syncHiddenControlsFromGlobalSettings } from "./hidden-controls";
+import { syncTaskHeaderLayout } from "./task-header/layout";
 import { useIsControlHidden } from "./hooks/useIsControlHidden";
 import { syncGlobalSettingsCache } from "./global-settings-cache";
 import { DEFAULT_GLOBAL_SETTINGS } from "./components/global-settings/utils";
@@ -106,11 +105,13 @@ import { useTaskSwitcher } from "./hooks/useTaskSwitcher";
 import TaskSwitcherOverlay from "./components/TaskSwitcherOverlay";
 import GoToPalette, { type GoToMode } from "./components/GoToPalette";
 import CommandPaletteModal from "./components/CommandPaletteModal";
+import { runCommandSafely, type CommandItem } from "./commands/registry";
 import { isBoardMounted, runBoardViewCommand } from "./board-views/view-commands";
 import CoordinatorFinderModal from "./components/CoordinatorFinderModal";
 import OpenInPickerModal from "./components/OpenInPickerModal";
 import TaskImageViewer from "./components/TaskImageViewer";
-import TaskArtifactViewer from "./components/TaskArtifactViewer";
+import TaskPanelInstances from "./task-panels/TaskPanelInstances";
+import { isArtifactViewerShowing, setArtifactPopupPreference, showArtifactViewer } from "./task-panels/artifact-panel";
 import HintOverlay from "./components/HintOverlay";
 import HelpOverlay from "./components/HelpOverlay";
 import TourOverlay from "./components/TourOverlay";
@@ -130,6 +131,8 @@ import { restoreFocusAfterViewer } from "./utils/viewer-focus";
 import { sharedArrivalNoun, type SharedArrivalKind } from "./utils/sharedArrivalNoun";
 import PushEnrollmentInvite from "./components/PushEnrollmentInvite";
 import ArtifactFreezeNotice from "./components/ArtifactFreezeNotice";
+import { setTabCloseGuardEnabled } from "./tab-close-guard";
+import { setDesktopAutoFullscreen } from "./fullscreen";
 
 /** Command shown when cloudflared is missing (Cloudflare Tunnel remote access). */
 const CLOUDFLARED_INSTALL_CMD = "brew install cloudflared";
@@ -504,13 +507,6 @@ function App() {
 	// vanish on the same tick. It only ever grows while the viewer stays open.
 	const [imageViewer, setImageViewer] = useState<{ taskId: string; projectId: string; images: SharedImage[]; index: number; newIds: string[] } | null>(null);
 	const [filePreview, setFilePreview] = useState<OpenFilePreviewDetail | null>(null);
-	// Lightbox for artifacts an agent surfaced via `dev3 show-artifact`. Hosted
-	// here — never inside a task pane — so every surface that can open one (task
-	// workspace, archived task modal, a toast) gets the identical popup.
-	// `paneless`: opened from a surface that has no workspace pane behind it (the
-	// task detail modal). Such a viewer is a popup for its whole life — it neither
-	// docks nor hides with the route, because there is no task screen it belongs to.
-	const [artifactViewer, setArtifactViewer] = useState<{ taskId: string; projectId?: string; taskStatus?: TaskStatus; artifacts: SharedArtifact[]; index: number; paneless?: boolean; live?: LiveArtifact } | null>(null);
 	const markSharedItemsRead = useCallback((
 		projectId: string,
 		taskId: string,
@@ -552,13 +548,6 @@ function App() {
 			};
 		});
 	}, [markSharedItemsRead]);
-	const closeArtifactViewer = useCallback(() => {
-		const taskId = artifactViewerRef.current?.taskId;
-		setArtifactViewer(null);
-		const focusBadge = () => document.querySelector<HTMLButtonElement>("[data-testid='shared-artifacts-badge']")?.focus();
-		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId, focusBadge);
-		else requestAnimationFrame(focusBadge);
-	}, []);
 	const closeImageViewer = useCallback(() => {
 		const taskId = imageViewerRef.current?.taskId;
 		setImageViewer(null);
@@ -569,23 +558,10 @@ function App() {
 	// snapshot hid presets seeded or renamed after the first New Task modal.
 	const agents = useAgents();
 	const [globalSettings, setGlobalSettings] = useState<GlobalSettingsType>(DEFAULT_GLOBAL_SETTINGS);
-	// Which task's workspace pane may dock the artifact panel. Docking is the
-	// default; the popup is the explicit opt-in. Every surface with no pane of its
-	// own — the archived task modal, immersive fullscreen, a toast for a task that
-	// is not on screen — falls back to the popup because nothing publishes a slot
-	// there, and so does a narrow viewport, which the pane itself refuses.
-	const artifactDockTaskId = artifactViewer && !artifactViewer.paneless && globalSettings.openArtifactsInPopup !== true
-		? artifactViewer.taskId
-		: null;
-	// A docked panel belongs to its task's screen. Leaving that screen — or covering
-	// it with the inline diff — used to clear the dock slot and re-host the same
-	// viewer as a centred popup; instead it waits offscreen — still mounted, so the
-	// document, the version pick and an unsent draft come back with it — until the
-	// task's workspace is on screen again or the user closes it.
-	const artifactOffscreen = artifactViewer !== null
-		&& !artifactViewer.paneless
-		&& globalSettings.openArtifactsInPopup !== true
-		&& !routeShowsTaskWorkspace(state.route, artifactViewer.taskId);
+	// The artifact viewer lives in the task dock's artifact panel; it only needs the popup preference.
+	useEffect(() => {
+		setArtifactPopupPreference(globalSettings.openArtifactsInPopup === true);
+	}, [globalSettings.openArtifactsInPopup]);
 	// Auth failure for browser remote access (expired/invalid session).
 	// Seeded from the transport: with a dead session the expired verdict lands
 	// BEFORE React mounts (the boot probe on localhost beats the app bootstrap),
@@ -1096,9 +1072,7 @@ function App() {
 		(projectId: string, spaceId?: string) => {
 			const route = state.route;
 			const taskOpenMode = getTaskOpenMode();
-			const inTaskView =
-				route.screen === "task" ||
-				(route.screen === "project" && (Boolean(route.activeTaskId) || Boolean(route.taskView)));
+			const inTaskView = routeIsTaskView(route);
 			navigate(
 				inTaskView && taskOpenMode === "split"
 					? { screen: "project", projectId, ...(spaceId ? { spaceId } : {}), taskView: true }
@@ -1242,10 +1216,10 @@ function App() {
 	// ⌘1..9, ⇧⌘1..9 and `g` + digit share this list; a space target opens its board
 	// anchored on the member last used there, else the first one.
 	const followSpaces = globalSettings.digitsFollowSpaces === true;
-	const mixedPending = useMixedPending();
+	const digitSpacesFile = useDigitSpacesFile(spacesFile);
 	const digitTargetList = useMemo(
-		() => digitTargets(state.projects, withPendingMixedOrder(spacesFile, mixedPending), followSpaces),
-		[state.projects, spacesFile, mixedPending, followSpaces],
+		() => digitTargets(state.projects, digitSpacesFile, followSpaces),
+		[state.projects, digitSpacesFile, followSpaces],
 	);
 	const digitTargetBoard = useCallback((target: MixedEntry): { projectId: string; spaceId?: string } => {
 		if (target.kind === "project") return { projectId: target.project.id };
@@ -1262,16 +1236,53 @@ function App() {
 		},
 		[navigate, state.route, state.projects, goToProjectView],
 	);
-	const goToProjectIndex = useCallback(
-		(n: number, view: "project" | "task" | "preserve") => {
-			const target = digitTargetList[n - 1];
-			if (!target) return; // out of range — no-op
+	// From a task view (Active Tasks or a full-page task) the digit opens the target's
+	// most recent coordinator; with none, or when it is the task already open, it keeps the
+	// view, and a target with no listed active task lands on its board. A lookup is dropped once a
+	// later digit press or any navigation since the press has overtaken it.
+	const digitJumpRef = useRef(0);
+	const goToProjectBoardIndex = useCallback(
+		(target: MixedEntry, view: "project" | "task" | "preserve") => {
 			if (view === "preserve" && isDigitTargetOnScreen(target, state.route)) return;
 			const { projectId, spaceId } = digitTargetBoard(target);
 			if (view === "preserve") navigateToProject(projectId, spaceId);
 			else goToProjectView(projectId, view, spaceId);
 		},
-		[digitTargetList, digitTargetBoard, navigateToProject, goToProjectView, state.route],
+		[digitTargetBoard, navigateToProject, goToProjectView, state.route],
+	);
+	const goToProjectIndex = useCallback(
+		(n: number, view: "project" | "task" | "preserve") => {
+			const target = digitTargetList[n - 1];
+			if (!target) return; // out of range — no-op
+			const token = ++digitJumpRef.current;
+			const pressedRoute = state.route;
+			if (view !== "preserve" || !routeIsTaskView(pressedRoute)) return goToProjectBoardIndex(target, view);
+			const projectIds = target.kind === "project" ? [target.project.id] : target.projects.map((p) => p.id);
+			const currentTaskId = routeTaskId(pressedRoute);
+			const mru = state.taskMru;
+			const loadActiveTasks = async (): Promise<Task[] | null> => {
+				try {
+					return (await api.request.getAllProjectTasks()).flatMap((r) => r.tasks);
+				} catch {
+					return null; // unreadable boards: keep the view, as before the lookup existed
+				}
+			};
+			void loadActiveTasks().then((tasks) => {
+				if (token !== digitJumpRef.current || routeRef.current !== pressedRoute) return;
+				if (!tasks) return goToProjectBoardIndex(target, view);
+				const coordinator = digitCoordinator(tasks, projectIds, currentTaskId, mru);
+				if (!coordinator || coordinator.id === currentTaskId) {
+					// Nothing the task view would list on the target: show its board instead.
+					const hasSomethingToPick = hasListedActiveTask(tasks, projectIds) || isDigitTargetOnScreen(target, pressedRoute);
+					const landingView = hasSomethingToPick ? view : "project";
+					return goToProjectBoardIndex(target, landingView);
+				}
+				const route = taskOpenRoute(coordinator.id, coordinator.projectId, getTaskOpenMode(), false);
+				const spaceId = target.kind === "space" ? target.space.id : undefined;
+				navigate(spaceId && (route.screen === "task" || route.screen === "project") ? { ...route, spaceId } : route, { inheritSpace: false });
+			});
+		},
+		[digitTargetList, goToProjectBoardIndex, navigate, state.route, state.taskMru],
 	);
 	const armGoToVerb = useCallback(() => {
 		goToModeRef.current = { stage: "verb" };
@@ -1333,7 +1344,7 @@ function App() {
 		// would disagree with its shortcut. Spaces carry a badge too (mixed mode).
 		const shortcutIndexById: Record<string, number> = {};
 		digitTargetList.forEach((target, i) => {
-			shortcutIndexById[mixedEntryId(target)] = i;
+			if (target) shortcutIndexById[mixedEntryId(target)] = i;
 		});
 		// Pin the builtin Operations board first (consistent with the dashboard,
 		// header switcher, and sidebar), then recency, then board order. Any "Go to"
@@ -1386,21 +1397,17 @@ function App() {
 		navigate({ screen: "dashboard" });
 	}, [navigate, state.route.screen]);
 
-	// Run a command from the Cmd+Shift+P action palette. Every command dispatches
-	// through the same `handleMenuAction` router the native menu uses, so the
-	// palette is a DOM mirror of the menu rather than a second command runner.
+	// Run a command from the Cmd+Shift+P action palette against the current route.
 	const runCommand = useCallback(
-		(actionId: string) => {
+		(command: CommandItem) => {
 			closeNavPalette("command");
-			handleMenuAction(actionId, { state, dispatch, setLocale, t }).catch((err) => {
-				console.error("[App] runCommand failed", err);
-			});
+			runCommandSafely(command, { state, dispatch, setLocale, t });
 		},
 		[state, dispatch, setLocale, closeNavPalette],
 	);
 
 	// Browser-mode menu bar (`AppMenuBar`) dispatches through the same router as
-	// the native menu and the command palette.
+	// the native menu.
 	const handleMenuBarAction = useCallback(
 		(actionId: string) => {
 			handleMenuAction(actionId, { state, dispatch, setLocale, t }).catch((err) => {
@@ -1722,9 +1729,7 @@ function App() {
 					e.preventDefault();
 					e.stopPropagation();
 					const { route } = state;
-					const inTaskView =
-						route.screen === "task" ||
-						(route.screen === "project" && (Boolean(route.activeTaskId) || Boolean(route.taskView)));
+					const inTaskView = routeIsTaskView(route);
 					const { projectId, spaceId } = digitTargetBoard(target);
 					navigate(
 						{
@@ -1749,8 +1754,9 @@ function App() {
 				//  - "fullscreen" users have no task to show full-page after a switch, so
 				//                 dropping them into a split they never use is jarring —
 				//                 land on the Kanban board instead (pre-#619 behavior).
-				// The board already on screen is a no-op, so the selection stays; a
-				// full-page task is not a board, so its own digit still leads to one.
+				// From a task view the digit first tries the target's coordinator
+				// (`goToProjectIndex`); otherwise the board already on screen is a no-op,
+				// so the selection stays, and a full-page task's own digit leads to a board.
 				// Built-in Operations board is reached via Cmd+0, not Cmd+1..9.
 				const n = parseInt(e.key, 10);
 				if (digitTargetList[n - 1]) {
@@ -1941,6 +1947,16 @@ function App() {
 		return () => window.removeEventListener("rpc:taskRemoved", onTaskRemoved);
 	}, [dispatch]);
 
+	const confirmTabClose = globalSettings.remoteConfirmTabClose !== false;
+	useEffect(() => {
+		setTabCloseGuardEnabled(confirmTabClose);
+	}, [confirmTabClose]);
+
+	const autoFullscreen = globalSettings.remoteAutoFullscreen !== false;
+	useEffect(() => {
+		setDesktopAutoFullscreen(autoFullscreen);
+	}, [autoFullscreen]);
+
 	const completionOfferStyle = globalSettings.completionOfferStyle ?? DEFAULT_COMPLETION_OFFER_STYLE;
 	useEffect(() => {
 		setCompletionOfferStyle(completionOfferStyle);
@@ -1975,6 +1991,7 @@ function App() {
 		// The cache is a save base, so it never holds the pre-load placeholder.
 		if (settingsLoaded) syncGlobalSettingsCache(globalSettings);
 		syncHiddenControlsFromGlobalSettings(globalSettings);
+		syncTaskHeaderLayout(globalSettings.taskHeaderLayout);
 	}, [globalSettings, settingsLoaded]);
 
 	useEffect(() => {
@@ -2032,6 +2049,16 @@ function App() {
 		return () => window.removeEventListener("rpc:staleAgentPath", onStaleAgentPath);
 	}, [t]);
 
+	useEffect(() => {
+		const onAgentsStoreNotice = (e: Event) => showAgentsStoreNoticeToast((e as CustomEvent).detail as AgentsStoreNotice, t);
+		window.addEventListener("rpc:agentsStoreNotice", onAgentsStoreNotice);
+		// The host may have hit the problem before this page mounted.
+		Promise.resolve().then(() => api.request.getAgentsStoreNotice()).then((notice) => {
+			if (notice) showAgentsStoreNoticeToast(notice, t);
+		}).catch(() => {});
+		return () => window.removeEventListener("rpc:agentsStoreNotice", onAgentsStoreNotice);
+	}, [t]);
+
 	// CLI-initiated in-app toast (`dev3 notify`). When a task is attached the toast
 	// is clickable and opens that task, honoring the user's task-open-mode.
 	useEffect(() => {
@@ -2040,7 +2067,7 @@ function App() {
 				taskId: string | null;
 				projectId: string | null;
 				message: string;
-				messageKey?: "kanban.launchAccountRemoved" | "kanban.launchAwsProfileMissing" | "kanban.awsProfilesChangedFromCli";
+				messageKey?: CliToastMessageKey;
 				level: "info" | "success" | "error";
 				durationMs?: number;
 				taskSeq?: number;
@@ -2172,10 +2199,6 @@ function App() {
 	// re-subscribing it every time the viewer opens/closes.
 	const imageViewerRef = useRef(imageViewer);
 	imageViewerRef.current = imageViewer;
-	const artifactViewerRef = useRef(artifactViewer);
-	artifactViewerRef.current = artifactViewer;
-	const artifactOffscreenRef = useRef(artifactOffscreen);
-	artifactOffscreenRef.current = artifactOffscreen;
 
 	// CLI-shared images (`dev3 show-image`). Always raise the attention badge; auto-open
 	// the lightbox ONLY when the user is already looking at this task (never steal focus).
@@ -2260,12 +2283,12 @@ function App() {
 			// A viewer waiting offscreen is not "already open" — republishing into it
 			// would update a panel nobody can see and swallow the toast that is the
 			// only signal left.
-			const alreadyOpenForTask = artifactViewerRef.current?.taskId === taskId && !artifactOffscreenRef.current;
+			const alreadyOpenForTask = isArtifactViewerShowing(taskId);
 			if (alreadyOpenForTask || (viewingThisTask && foreground)) {
 				markSharedItemsRead(projectId, taskId, "artifacts", artifacts);
 				// A republish keeps the presentation the open viewer already had; a
 				// fresh one lands on the task the user is looking at, so it can dock.
-				setArtifactViewer((prev) => ({
+				showArtifactViewer((prev) => ({
 					taskId,
 					projectId,
 					artifacts,
@@ -2282,7 +2305,7 @@ function App() {
 					// in its pane rather than as a popup over the board it came from.
 					openTaskFromNotification(taskId, projectId);
 					markSharedItemsRead(projectId, taskId, "artifacts", artifacts);
-					setArtifactViewer({ taskId, projectId, artifacts, index: artifacts.length - 1, paneless: false });
+					showArtifactViewer({ taskId, projectId, artifacts, index: artifacts.length - 1, paneless: false });
 				},
 			});
 		}
@@ -2307,7 +2330,7 @@ function App() {
 			// pane offers a slot for it, so it lives as a popup — only a viewer that
 			// started docked may later hide itself when the route walks away from it.
 			const noPane = paneless === true || !routeShowsTaskWorkspace(routeRef.current, taskId);
-			setArtifactViewer({ taskId, projectId, taskStatus, artifacts: artifacts ?? [], index: index ?? artifacts.length - 1, paneless: noPane, live });
+			showArtifactViewer({ taskId, projectId, taskStatus, artifacts: artifacts ?? [], index: index ?? artifacts.length - 1, paneless: noPane, live });
 		}
 		window.addEventListener("dev3:openArtifactViewer", onOpenArtifactViewer);
 		return () => window.removeEventListener("dev3:openArtifactViewer", onOpenArtifactViewer);
@@ -3395,6 +3418,7 @@ function App() {
 			case "changelog": return t("changelog.screenTitle");
 			case "stats": return t("stats.title");
 			case "sessions": return t("sessions.title");
+			case "library": return t("library.title");
 			case "agent-traffic": return t("traffic.label");
 			default: return "";
 		}
@@ -4060,19 +4084,6 @@ function App() {
 				onClose={() => setShortcutsModal((s) => ({ ...s, open: false }))}
 			/>
 			{updatePreviewOpen && <UpdatePopoverSimulatorModal onClose={() => setUpdatePreviewOpen(false)} />}
-			{artifactViewer && (
-				<TaskArtifactViewer
-					taskId={artifactViewer.taskId}
-					projectId={artifactViewer.projectId}
-					task={state.currentProjectTasks.find((candidate) => candidate.id === artifactViewer.taskId)}
-					taskStatus={artifactViewer.taskStatus}
-					live={state.currentProjectTasks.find((candidate) => candidate.id === artifactViewer.taskId)?.liveArtifact ?? artifactViewer.live}
-					artifacts={artifactViewer.artifacts}
-					initialIndex={artifactViewer.index}
-					offscreen={artifactOffscreen}
-					onClose={closeArtifactViewer}
-				/>
-			)}
 			{imageViewer && (
 				<TaskImageViewer
 					taskId={imageViewer.taskId}
@@ -4110,6 +4121,8 @@ function App() {
 			</>
 			)}
 			{launchLocationIssue && <LaunchLocationGate issue={launchLocationIssue} />}
+			{/* Task panels outlive immersive fullscreen: there they wait parked, still mounted. */}
+			<TaskPanelInstances tasks={state.currentProjectTasks} />
 			{/* Agents block on these answers, and confirm() declines when no host is
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />
@@ -4176,16 +4189,19 @@ function App() {
 		switch (route.screen) {
 			case "dashboard":
 				return (
-					<Dashboard
-						projects={state.projects}
-						dispatch={dispatch}
-						navigate={navigate}
-						bellCounts={state.bellCounts}
-						onOpenAddProject={(spaceIds) => {
-							setAddProjectSpaceIds(spaceIds ?? []);
-							setShowAddProjectModal(true);
+					<DestinationBody
+						destination="dashboard"
+						props={{
+							projects: state.projects,
+							dispatch,
+							navigate,
+							bellCounts: state.bellCounts,
+							onOpenAddProject: (spaceIds) => {
+								setAddProjectSpaceIds(spaceIds ?? []);
+								setShowAddProjectModal(true);
+							},
+							digitsFollowSpaces: followSpaces,
 						}}
-						digitsFollowSpaces={followSpaces}
 					/>
 				);
 			case "project":
@@ -4207,7 +4223,6 @@ function App() {
 						activeTaskId={route.activeTaskId}
 						taskView={route.taskView}
 						navigationGuardRef={navigationGuardRef}
-						dockArtifact={artifactDockTaskId !== null && artifactDockTaskId === route.activeTaskId}
 						isTerminalFullscreen={terminalImmersiveVisible}
 						onToggleTerminalFullscreen={toggleTerminalImmersive}
 						skipCopyModeReset={skipTerminalCopyReset}
@@ -4240,7 +4255,6 @@ function App() {
 						navigate={navigate}
 						dispatch={dispatch}
 						navigationGuardRef={navigationGuardRef}
-						dockArtifact={artifactDockTaskId !== null && artifactDockTaskId === route.taskId}
 						isTerminalFullscreen={terminalImmersiveVisible}
 						onToggleTerminalFullscreen={toggleTerminalImmersive}
 						skipCopyModeReset={skipTerminalCopyReset}
@@ -4264,28 +4278,37 @@ function App() {
 				return <GlobalSettings section={route.section} anchor={route.anchor} preset={route.preset} />;
 			case "changelog":
 				return (
-					<Changelog
-						navigate={navigate}
-						goBack={() => dispatch({ type: "goBack" })}
-						canGoBack={state.historyIndex > 0}
+					<DestinationBody
+						destination="changelog"
+						props={{ navigate, goBack: () => dispatch({ type: "goBack" }), canGoBack: state.historyIndex > 0 }}
 					/>
 				);
 			case "stats":
 				return (
-					<ProductivityStatsView
-						navigate={navigate}
-						goBack={() => dispatch({ type: "goBack" })}
-						canGoBack={state.historyIndex > 0}
+					<DestinationBody
+						destination="stats"
+						props={{ navigate, goBack: () => dispatch({ type: "goBack" }), canGoBack: state.historyIndex > 0 }}
 					/>
 				);
 			case "sessions":
 				return (
-					<SessionsScreen
+					<DestinationBody
 						// A new entry is a new scope: remount so the old scope state does not survive it.
 						key={route.scopeProjectId ?? "all"}
-						projectId={route.scopeProjectId ?? null}
-						projectName={state.projects.find((p) => p.id === route.scopeProjectId)?.name ?? null}
-						onOpenTask={openTaskFromNotification}
+						destination="sessions"
+						props={{
+							projectId: route.scopeProjectId ?? null,
+							projectName: state.projects.find((p) => p.id === route.scopeProjectId)?.name ?? null,
+							onOpenTask: openTaskFromNotification,
+						}}
+					/>
+				);
+			case "library":
+				return (
+					<DestinationBody
+						key={route.scopeProjectId ?? "all"}
+						destination="library"
+						props={{ projectId: route.scopeProjectId ?? null, onOpenTask: openTaskFromNotification }}
 					/>
 				);
 			case "agent-traffic":
@@ -4293,14 +4316,16 @@ function App() {
 				// nothing here keeps that single frame from showing a screen the user
 				// just switched off.
 				return agentTrafficOn ? (
-					<AgentTrafficScreen
-						projectId={route.scopeProjectId ?? null}
-						focus={
-							route.focusTaskId && route.focusProjectId
-								? { taskId: route.focusTaskId, projectId: route.focusProjectId }
-								: null
-						}
-						onOpenTask={openTaskFromNotification}
+					<DestinationBody
+						destination="agent-traffic"
+						props={{
+							projectId: route.scopeProjectId ?? null,
+							focus:
+								route.focusTaskId && route.focusProjectId
+									? { taskId: route.focusTaskId, projectId: route.focusProjectId }
+									: null,
+							onOpenTask: openTaskFromNotification,
+						}}
 					/>
 				) : null;
 			case "gauge-demo":
