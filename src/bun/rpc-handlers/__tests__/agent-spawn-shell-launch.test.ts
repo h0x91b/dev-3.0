@@ -245,7 +245,7 @@ describe("spawnAgentInTask --window", () => {
 		await tmuxPtyHandlers.spawnAgentInTask({ ...base, window: "Agents" });
 		expect(order).toEqual(["hooks", "sweep", "window"]);
 		expect(mocks.installPaneExitedHooks).toHaveBeenCalledWith("dev3-abcdef12", "dev3");
-		expect(mocks.refreshStalePaneExitedHooks).toHaveBeenCalledWith(["dev3", "dev3"], "dev3-abcdef12");
+		expect(mocks.refreshStalePaneExitedHooks).toHaveBeenCalledWith("dev3", "dev3-abcdef12");
 
 		mocks.installPaneExitedHooks.mockClear();
 		mocks.refreshStalePaneExitedHooks.mockClear();

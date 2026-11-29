@@ -734,11 +734,11 @@ describe("pty-server", () => {
 		});
 		afterEach(() => vi.unstubAllGlobals());
 
-		it("re-points a task session with no hook, with this app's own port, or with a dead port", async () => {
+		it("re-points a task session with no hook or a dead port, and leaves one already on this app's port", async () => {
 			hooks["dev3-bbbbbbbb"] = hookOn(getPtyPort());
 			hooks["dev3-cccccccc"] = hookOn(1);
-			await refreshStalePaneExitedHooks(["dev3"]);
-			expect(refreshed().sort()).toEqual(["dev3-aaaaaaaa", "dev3-bbbbbbbb", "dev3-cccccccc", "dev3-dddddddd"]);
+			await refreshStalePaneExitedHooks("dev3");
+			expect(refreshed().sort()).toEqual(["dev3-aaaaaaaa", "dev3-cccccccc", "dev3-dddddddd", "dev3-pt-eeeeeeee"]);
 		});
 
 		it("leaves a session alone when another live dev3 instance serves its hook", async () => {
@@ -746,38 +746,46 @@ describe("pty-server", () => {
 			hooks["dev3-aaaaaaaa"] = hookOn(54321);
 			hooks["dev3-bbbbbbbb"] = hookOn(54321);
 			hooks["dev3-cccccccc"] = hookOn(1);
-			await refreshStalePaneExitedHooks(["dev3"]);
+			await refreshStalePaneExitedHooks("dev3");
 			expect(refreshed()).toEqual(expect.not.arrayContaining(["dev3-aaaaaaaa", "dev3-bbbbbbbb"]));
 			expect(refreshed()).toContain("dev3-cccccccc");
 			// Each distinct port is probed once per sweep, and a probe says nothing but "ok" to be live.
 			expect(probes.filter((port) => port === 54321)).toHaveLength(1);
 		});
 
-		it("touches only task sessions, never the skipped target, and survives a missing server", async () => {
-			await refreshStalePaneExitedHooks(["dev3"], "dev3-aaaaaaaa");
+		it("touches task and project-terminal sessions only, never the skipped target, and survives a missing server", async () => {
+			await refreshStalePaneExitedHooks("dev3", "dev3-aaaaaaaa");
 			expect(refreshed()).not.toContain("dev3-aaaaaaaa");
-			expect(refreshed()).not.toContain("dev3-pt-eeeeeeee");
+			expect(refreshed()).toContain("dev3-pt-eeeeeeee");
 			expect(refreshed()).not.toContain("dev3-dev-ffffffff");
 			expect(refreshed()).not.toContain("main");
 
 			mockSpawn.mockImplementation((() => ({ pid: 1, kill: vi.fn(), stdout: new Response("").body, stderr: new Response("no server").body, exited: Promise.resolve(1) })) as any);
-			await expect(refreshStalePaneExitedHooks(["dev3", "dev3-side"])).resolves.toBeUndefined();
+			await expect(refreshStalePaneExitedHooks("dev3-side")).resolves.toBeUndefined();
 		});
 
 		it("reads the window hook of a session an older app set up, which has no window-linked hook", async () => {
 			live.add(54323);
 			hooks["@w-dev3-aaaaaaaa"] = hookOn(54323);
 			hooks["@w-dev3-bbbbbbbb"] = hookOn(1);
-			await refreshStalePaneExitedHooks(["dev3"]);
+			await refreshStalePaneExitedHooks("dev3");
 			expect(refreshed()).not.toContain("dev3-aaaaaaaa");
 			expect(refreshed()).toEqual(expect.arrayContaining(["dev3-bbbbbbbb", "dev3-cccccccc", "dev3-dddddddd"]));
+		});
+
+		it("treats a non-2xx answer with an ok body as not alive", async () => {
+			live.add(54324);
+			vi.stubGlobal("fetch", vi.fn(async () => new Response("ok", { status: 502 })));
+			hooks["dev3-aaaaaaaa"] = hookOn(54324);
+			await refreshStalePaneExitedHooks("dev3");
+			expect(refreshed()).toContain("dev3-aaaaaaaa");
 		});
 
 		it("treats an answer other than ok as not alive", async () => {
 			live.add(54322);
 			vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>not dev3</html>")));
 			hooks["dev3-aaaaaaaa"] = hookOn(54322);
-			await refreshStalePaneExitedHooks(["dev3"]);
+			await refreshStalePaneExitedHooks("dev3");
 			expect(refreshed()).toContain("dev3-aaaaaaaa");
 		});
 	});

@@ -493,7 +493,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 			if (panes.slice(1).some((pane) => pane.window)) {
 				const session = taskSessionName(params.taskId);
 				await pty.installPaneExitedHooks(session, socket);
-				await pty.refreshStalePaneExitedHooks([socket, DEFAULT_TMUX_SOCKET], session);
+				await pty.refreshStalePaneExitedHooks(socket, session);
 			}
 			for (let i = 1; i < panes.length; i++) {
 				const pane = panes[i];

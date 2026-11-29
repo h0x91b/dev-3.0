@@ -1109,7 +1109,7 @@ const HOOK_PORT = /:\/\/[^/:'"\s]+:(\d+)\/pane-exited/;
 async function pingPaneExitedPort(port: number): Promise<boolean> {
 	try {
 		const res = await fetch(ptyHttpUrl(port, "/pane-exited"), { signal: AbortSignal.timeout(300) });
-		return (await res.text()) === "ok";
+		return res.ok && (await res.text()) === "ok";
 	} catch {
 		return false;
 	}
@@ -1127,26 +1127,26 @@ async function hookPortOf(session: string, socket: string): Promise<number> {
 }
 
 /**
- * tmux runs the hook of its best session, so a task session with no hook or one on a dead
+ * tmux runs the hook of its best session, so a task or project-terminal session with no hook or one on a dead
  * app port can swallow another task's exit. Re-point such sessions at this app; a live
  * foreign instance keeps its own. `skipSession` was just refreshed by the caller. Best-effort.
  */
-export async function refreshStalePaneExitedHooks(sockets: string[] = [DEFAULT_TMUX_SOCKET], skipSession?: string): Promise<void> {
+export async function refreshStalePaneExitedHooks(socket: string = DEFAULT_TMUX_SOCKET, skipSession?: string): Promise<void> {
 	const alive = new Map<number, Promise<boolean>>();
-	for (const socket of new Set(sockets)) {
-		const rows = await tmux.listSessions(SESSION_OVERVIEW_FORMAT, { socket }).catch(() => []);
-		for (const { name } of rows) {
-			if (name === skipSession || parseDev3SessionName(name)?.kind !== "task") continue;
-			try {
-				const port = await hookPortOf(name, socket);
-				if (port && port !== ptyWsPort) {
-					if (!alive.has(port)) alive.set(port, pingPaneExitedPort(port));
-					if (await alive.get(port)) continue;
-				}
-				await installPaneExitedHooks(name, socket);
-			} catch (err) {
-				log.warn("Failed to check a session's pane-exited hook (non-fatal)", { tmuxSession: name, error: String(err) });
+	const rows = await tmux.listSessions(SESSION_OVERVIEW_FORMAT, { socket }).catch(() => []);
+	for (const { name } of rows) {
+		const kind = parseDev3SessionName(name)?.kind;
+		if (name === skipSession || (kind !== "task" && kind !== "project-terminal")) continue;
+		try {
+			const port = await hookPortOf(name, socket);
+			if (port === ptyWsPort) continue;
+			if (port) {
+				if (!alive.has(port)) alive.set(port, pingPaneExitedPort(port));
+				if (await alive.get(port)) continue;
 			}
+			await installPaneExitedHooks(name, socket);
+		} catch (err) {
+			log.warn("Failed to check a session's pane-exited hook (non-fatal)", { tmuxSession: name, error: String(err) });
 		}
 	}
 }
@@ -2346,7 +2346,7 @@ const ptyServer = Bun.serve({
 			// Handle pane-exited notifications from tmux hook
 			if (url.pathname === "/pane-exited") {
 				const sessionName = url.searchParams.get("session");
-				const paneId = rawPaneIdParam(url.search) ?? url.searchParams.get("pane");
+				const paneId = rawPaneIdParam(url.search);
 				if (sessionName && paneId) {
 					// tmux resolves the hook from the current window, so the session may be absent or
 					// another task's: the pane id is routed on its own.

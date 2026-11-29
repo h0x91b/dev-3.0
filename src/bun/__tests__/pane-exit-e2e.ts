@@ -265,7 +265,7 @@ async function main() {
 		const otherHook = (): string => hooksOf(otherSession, "").concat(hooksOf(`${otherSession}:`, "-w"));
 		const startOther = (): void => {
 			tmuxOut(["new-session", "-d", "-s", otherSession, "-x", "80", "-y", "24", "sleep 999"]);
-			assert(tmuxOut(["has-session", "-t", otherSession]) === "", "setup: the second session should exist");
+			assert(tmuxSync(["-L", TEST_SOCKET, "has-session", "-t", otherSession]).status === 0, "setup: the second session should exist");
 		};
 
 		startOther();
@@ -274,7 +274,7 @@ async function main() {
 		tmuxOut(["select-window", "-t", `${otherSession}:`]);
 		const strayA = newWindow("Agents", "bash -c 'sleep 3'");
 		await pty.installPaneExitedHooks(session, TEST_SOCKET);
-		await pty.refreshStalePaneExitedHooks([TEST_SOCKET], session);
+		await pty.refreshStalePaneExitedHooks(TEST_SOCKET, session);
 		assert(!otherHook().includes("127.0.0.1:1/"), "the sweep should re-point a dead-port session at this app");
 		await expectAgentsExitCleansUp("Agents exits while another task session is the tmux fallback", strayA, true);
 		tmuxOut(["kill-session", "-t", otherSession]);
@@ -286,8 +286,9 @@ async function main() {
 			startOther();
 			const foreignPort = foreign.port!;
 			pointOtherAt(foreignPort);
-			await pty.refreshStalePaneExitedHooks([TEST_SOCKET], session);
+			await pty.refreshStalePaneExitedHooks(TEST_SOCKET, session);
 			assert(otherHook().includes(`127.0.0.1:${foreignPort}/`), "a session served by a live foreign listener should stay untouched");
+			assert(foreignHits.length > 0, "the sweep should have probed the foreign listener");
 			console.log("PASS — a session owned by another live instance is left on its own port");
 		} finally {
 			void foreign.stop(true);

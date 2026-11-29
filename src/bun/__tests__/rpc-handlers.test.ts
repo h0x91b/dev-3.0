@@ -13840,6 +13840,15 @@ describe("handlePaneExited restores the task-level agent from the main pane", ()
 		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...unplaced, paneId: "%1" }]);
 	});
 
+	it("adopts the main pane in the initial window although the only recorded live pane is an agent in a tab", async () => {
+		const unplaced = { ...main, paneId: null };
+		const tabbed = { ...extra, paneId: "%12", window: "Agents" };
+		const { project, task } = arrange([unplaced, tabbed], "claude-opus", ["%1", "%12", "%9"]);
+		vi.mocked(pty.listPaneWindows).mockResolvedValue([{ paneId: "%1", windowId: "@1" }, { paneId: "%12", windowId: "@4" }, { paneId: "%9", windowId: "@6" }]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...unplaced, paneId: "%1" }, tabbed]);
+	});
+
 	it("does not adopt a null-pane entry when a second unmatched pane lives in the same window", async () => {
 		const unplaced = { ...main, paneId: null };
 		const { project, task } = arrange([unplaced], "claude-opus", ["%1", "%9"]);
@@ -13868,6 +13877,12 @@ describe("handlePaneExited restores the task-level agent from the main pane", ()
 		await handlePaneExited(task.id, "%5");
 		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([main, tabbed]);
 		expect(pty.listPaneIds).toHaveBeenCalledWith(task.id, expect.any(String));
+	});
+
+	it("does not list the pane-to-window map on an exit with no unplaced entry", async () => {
+		const { task } = arrange([main, extra], "claude-opus", ["%0", "%1", "%9"]);
+		await handlePaneExited(task.id, "%5");
+		expect(pty.listPaneWindows).not.toHaveBeenCalled();
 	});
 
 	it("drops only the agent of the window that exited", async () => {

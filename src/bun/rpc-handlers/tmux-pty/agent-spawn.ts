@@ -22,7 +22,6 @@ import { type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery"
 import { handoffPrompt, prepareTaskHandoff, previewTaskHandoff } from "../../conversation-handoff";
 import type { HandoffPreview, SpawnAgentResult } from "../../../shared/conversation-handoff-model";
 import { splitTaskPane, openTaskPaneInNamedWindow, AuxPaneUnavailableError, type AuxPaneHandle } from "../../task-aux-panes";
-import { DEFAULT_TMUX_SOCKET } from "../../tmux";
 import { getPushMessage, AGENT_ENV_DEFAULTS, buildAgentEnv, buildCmdScript, generatedScriptLaunch, generatedScriptName, log, writeLaunchScript } from "../shared-pure";
 import { applyAgentHooksToCommand, applyModelVersionNotice, ensureAgentTrust, notifyBedrockProfileMissing } from "./task-launch";
 import { rootProjectFor } from "../../ops-worktree";
@@ -191,7 +190,7 @@ export async function spawnAgentInTask(params: {
 		if (params.window && taskTerminalBackendIdentity(task) === "tmux") {
 			const session = pty.getSessionTmuxName(task.id);
 			await pty.installPaneExitedHooks(session, socket);
-			await pty.refreshStalePaneExitedHooks([socket, DEFAULT_TMUX_SOCKET], session);
+			await pty.refreshStalePaneExitedHooks(socket, session);
 		}
 		const launch = {
 			task,

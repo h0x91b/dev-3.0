@@ -1041,17 +1041,15 @@ export async function routePaneExited(sessionTaskId: string | null, paneId: stri
 }
 
 /**
- * The panes of `candidates` that sit in a window of this task: one holding a live recorded pane or,
- * with none, the session's first window (where a launch starts). Unknown windows keep every candidate.
+ * The panes of `candidates` that sit in a window of this task: one holding a live recorded pane, or the
+ * session's first window (where a launch starts, so the main pane lives there). Unknown windows keep every candidate.
  */
 async function inTaskWindows(candidates: string[], recorded: PaneSessionEntry[], taskId: string, socket: string): Promise<string[]> {
 	const windowOf = new Map((await pty.listPaneWindows(taskId, socket)).map((row) => [row.paneId, row.windowId]));
 	if (windowOf.size === 0) return candidates;
 	const taskWindows = new Set(recorded.flatMap((p) => (p.paneId && windowOf.get(p.paneId) ? [windowOf.get(p.paneId)!] : [])));
-	if (taskWindows.size === 0) {
-		const first = [...windowOf.values()].reduce((a, b) => (Number(b.slice(1)) < Number(a.slice(1)) ? b : a));
-		taskWindows.add(first);
-	}
+	const first = [...windowOf.values()].reduce((a, b) => (Number(b.slice(1)) < Number(a.slice(1)) ? b : a));
+	taskWindows.add(first);
 	return candidates.filter((id) => !windowOf.has(id) || taskWindows.has(windowOf.get(id)!));
 }
 
@@ -1090,9 +1088,9 @@ export async function handlePaneExited(taskId: string, exitedPaneId: string): Pr
 		// Step 2: try to assign paneId to null entries via 1:1 matching
 		const matchedIds = new Set(surviving.filter(p => p.paneId).map(p => p.paneId!));
 		const unmatchedLive = [...livePaneIds].filter(id => !matchedIds.has(id));
-		// Adopt only among panes of the task's own windows: a shell in a user's extra tab must not block it.
-		const unmatchedInTaskWindows = await inTaskWindows(unmatchedLive, surviving, taskId, socket);
 		const nullEntries = surviving.filter(p => !p.paneId && !p.parked);
+		// Adopt only among panes of the task's own windows: a shell in a user's extra tab must not block it.
+		const unmatchedInTaskWindows = nullEntries.length === 1 && unmatchedLive.length > 0 ? await inTaskWindows(unmatchedLive, surviving, taskId, socket) : [];
 
 		let adoptedFrom: (typeof panes)[number] | undefined;
 		if (nullEntries.length === 1 && unmatchedInTaskWindows.length === 1) {

@@ -279,7 +279,7 @@ describe("resume of an extra pane opened with --window", () => {
 		expect(pty.installPaneExitedHooks).toHaveBeenCalledWith("dev3-t1", expect.any(String));
 		expect(vi.mocked(pty.installPaneExitedHooks).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(openTaskPaneInNamedWindow).mock.invocationCallOrder[0]);
 		expect(pty.refreshStalePaneExitedHooks).toHaveBeenCalledTimes(1);
-		expect(pty.refreshStalePaneExitedHooks).toHaveBeenCalledWith([expect.any(String), "dev3"], "dev3-t1");
+		expect(pty.refreshStalePaneExitedHooks).toHaveBeenCalledWith(expect.any(String), "dev3-t1");
 		const saved = vi.mocked(data.updateTask).mock.calls.find((call) => "sessionState" in call[2])![2].sessionState!.panes;
 		expect(saved[1]).toMatchObject({ paneId: "%30", window: "Agents" });
 		expect(saved[2]).toMatchObject({ paneId: "%2" });
