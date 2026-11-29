@@ -1,0 +1,1 @@
+Windows OpenCode V2 teardown now checks process creation identity and endpoint shutdown instead of trusting `taskkill`'s exit code, and logs sanitized taskkill diagnostics. Failed stops remain retryable, while task lifecycle cleanup still aborts until the server is verified gone.

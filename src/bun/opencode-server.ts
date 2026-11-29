@@ -6,6 +6,7 @@ import { buildOpenCodeTuiCommand, openCodeBinary, validateOpenCodeTuiArgs } from
 import { unregisterPreparationSpawn } from "./preparation-runtime";
 import { isPidAlive, terminatePidsVerified, waitForPidsGone } from "./process-reaper";
 import { writeLaunchScript } from "./rpc-handlers/shared-pure";
+import { createLogger } from "./logger";
 import { spawn } from "./spawn";
 import { runBounded } from "./tmux/bounded-spawn";
 import { DEV3_TEMP_ROOT, dev3TaskTempPath } from "./temp-paths";
@@ -15,10 +16,24 @@ const STARTUP_TIMEOUT_MS = 12_000;
 const HTTP_REQUEST_TIMEOUT_MS = 15_000;
 const SERVER_TERM_GRACE_MS = 1_500;
 const SERVER_KILL_WAIT_MS = 2_000;
+const WINDOWS_PROCESS_QUERY_TIMEOUT_MS = 5_000;
+const WINDOWS_ENDPOINT_CLOSE_WAIT_MS = 1_000;
+
+const log = createLogger("opencode-server");
 
 interface OpenCodeServer {
 	url: string;
 	password: string;
+}
+
+interface WindowsProcessIdentity {
+	createdAt: string;
+	executablePath: string;
+	commandLineHash: string;
+}
+
+interface InspectedWindowsProcess extends WindowsProcessIdentity {
+	commandLine: string;
 }
 
 /** One task/session-scoped `opencode serve`, owned until its termination is verified. */
@@ -30,6 +45,7 @@ interface ServerOwner {
 	ready: Promise<OpenCodeServer>;
 	server?: OpenCodeServer;
 	child?: ReturnType<typeof spawn>;
+	windowsIdentity?: WindowsProcessIdentity;
 	prompt?: Promise<void>;
 	scripts: Set<string>;
 	recordPath?: string;
@@ -44,6 +60,7 @@ interface PersistedServerOwner {
 	url: string;
 	password: string;
 	scripts: string[];
+	windowsIdentity?: WindowsProcessIdentity;
 }
 
 const owners = new Map<string, ServerOwner>();
@@ -91,6 +108,7 @@ function writeOwnerRecord(owner: ServerOwner): void {
 			url: owner.server.url,
 			password: owner.server.password,
 			scripts: [...owner.scripts],
+			...(owner.windowsIdentity ? { windowsIdentity: owner.windowsIdentity } : {}),
 		} satisfies PersistedServerOwner));
 	} catch (error) {
 		rmSync(tempPath, { force: true });
@@ -132,7 +150,8 @@ function readOwnerRecord(path: string, taskId: string, expectedSessionId?: strin
 		|| (expectedSessionId && record.sessionId !== expectedSessionId)
 		|| !Number.isSafeInteger(record.pid) || (record.pid ?? 0) <= 0
 		|| typeof record.url !== "string" || typeof record.password !== "string" || !record.password
-		|| !Array.isArray(record.scripts) || !record.scripts.every((script) => typeof script === "string")) {
+		|| !Array.isArray(record.scripts) || !record.scripts.every((script) => typeof script === "string")
+		|| (record.windowsIdentity !== undefined && !isWindowsProcessIdentity(record.windowsIdentity))) {
 		throw new Error("OpenCode owner record does not match its task and session.");
 	}
 	const url = new URL(record.url);
@@ -159,11 +178,30 @@ async function adoptStoredOwner(taskId: string, sessionId: string): Promise<Serv
 	const adoption = (async () => {
 		const record = readOwnerRecord(path, taskId, sessionId);
 		if (!record) return null;
-		if (!isPidAlive(record.pid)) {
+		const server = { url: record.url, password: record.password };
+		let windowsIdentity = record.windowsIdentity;
+		if (process.platform === "win32") {
+			const inspected = await inspectWindowsProcess(record.pid);
+			if (!inspected) {
+				if (await windowsEndpointResponds(server)) {
+					throw new Error(`Saved OpenCode endpoint for process ${record.pid} is still responding after its root exited.`);
+				}
+				removeOwnerRecord(path, record);
+				return null;
+			}
+			if (!isExpectedOpenCodeProcess(inspected, server.url)
+				|| (windowsIdentity && !sameWindowsProcess(windowsIdentity, inspected))) {
+				if (!await windowsEndpointResponds(server)) {
+					removeOwnerRecord(path, record);
+					return null;
+				}
+				throw new Error(`Saved OpenCode process ${record.pid} no longer matches its recorded identity.`);
+			}
+			windowsIdentity = identityOf(inspected);
+		} else if (!isPidAlive(record.pid)) {
 			removeOwnerRecord(path, record);
 			return null;
 		}
-		const server = { url: record.url, password: record.password };
 		const response = await request(server, "/api/info", new AbortController().signal, {}, 1_000);
 		if (!response.ok) throw new Error(`Saved OpenCode server ${sessionId} could not be authenticated (${response.status}).`);
 		const owner: ServerOwner = {
@@ -173,10 +211,12 @@ async function adoptStoredOwner(taskId: string, sessionId: string): Promise<Serv
 			controller: new AbortController(),
 			ready: Promise.resolve(server),
 			server,
+			...(windowsIdentity ? { windowsIdentity } : {}),
 			scripts: new Set(record.scripts),
 			recordPath: path,
 		};
 		owners.set(key, owner);
+		if (windowsIdentity && !record.windowsIdentity) writeOwnerRecord(owner);
 		return owner;
 	})().finally(() => ownerAdoptions.delete(key));
 	ownerAdoptions.set(key, adoption);
@@ -234,26 +274,173 @@ async function requestJson<T>(server: OpenCodeServer, path: string, signal: Abor
 	return await response.json() as T;
 }
 
-async function terminate(pid: number): Promise<void> {
-	if (process.platform === "win32") {
-		const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
-		const taskkill = systemRoot ? `${systemRoot}\\System32\\taskkill.exe` : "taskkill.exe";
-		const runTaskkill = async (force: boolean): Promise<boolean> => {
-			const proc = spawn([taskkill, "/T", "/PID", String(pid), ...(force ? ["/F"] : [])], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-			const result = await runBounded(proc, { timeoutMs: 5_000 });
-			return result.kind === "done" && result.value.exitCode === 0;
-		};
-		const requested = await runTaskkill(false);
-		await new Promise((resolve) => setTimeout(resolve, SERVER_TERM_GRACE_MS));
-		const forced = await runTaskkill(true);
-		if (!forced && !requested) throw new Error(`Could not verify termination of OpenCode process tree ${pid}.`);
-		if ((await waitForPidsGone([pid], SERVER_KILL_WAIT_MS, 100)).length > 0) {
-			throw new Error(`OpenCode process tree ${pid} survived forced termination.`);
-		}
-		return;
-	}
+async function terminate(owner: ServerOwner): Promise<void> {
+	const pid = owner.pid!;
+	if (process.platform === "win32") return terminateWindows(owner);
 	const survivors = await terminatePidsVerified([-pid], { termGraceMs: SERVER_TERM_GRACE_MS, killWaitMs: SERVER_KILL_WAIT_MS });
 	if (survivors.length > 0) throw new Error(`OpenCode process group ${pid} survived SIGKILL; ownership is retained.`);
+}
+
+function isWindowsProcessIdentity(value: unknown): value is WindowsProcessIdentity {
+	if (!value || typeof value !== "object") return false;
+	const identity = value as Partial<WindowsProcessIdentity>;
+	return typeof identity.createdAt === "string" && !!identity.createdAt
+		&& typeof identity.executablePath === "string" && !!identity.executablePath
+		&& typeof identity.commandLineHash === "string" && /^[a-f0-9]{64}$/.test(identity.commandLineHash);
+}
+
+function identityOf(processInfo: InspectedWindowsProcess): WindowsProcessIdentity {
+	return {
+		createdAt: processInfo.createdAt,
+		executablePath: processInfo.executablePath,
+		commandLineHash: processInfo.commandLineHash,
+	};
+}
+
+function sameWindowsProcess(identity: WindowsProcessIdentity, processInfo: InspectedWindowsProcess): boolean {
+	return identity.createdAt === processInfo.createdAt
+		&& windowsPath.normalize(identity.executablePath).toLowerCase() === windowsPath.normalize(processInfo.executablePath).toLowerCase()
+		&& identity.commandLineHash === processInfo.commandLineHash;
+}
+
+function isExpectedOpenCodeProcess(processInfo: InspectedWindowsProcess, url: string, executablePath?: string): boolean {
+	const port = new URL(url).port;
+	const normalizedCommand = processInfo.commandLine.replaceAll('"', "").replaceAll("'", "").replace(/\s+/g, " ").toLowerCase();
+	const expectedArgs = ` serve --hostname 127.0.0.1 --port ${port}`;
+	return windowsPath.basename(processInfo.executablePath).toLowerCase() === "opencode.exe"
+		&& (!executablePath || windowsPath.normalize(processInfo.executablePath).toLowerCase() === windowsPath.normalize(executablePath).toLowerCase())
+		&& normalizedCommand.includes(expectedArgs);
+}
+
+async function inspectWindowsProcess(pid: number): Promise<InspectedWindowsProcess | null> {
+	const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
+	const powershell = systemRoot ? `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe` : "powershell.exe";
+	const command = [
+		`$process = Get-CimInstance -ClassName Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction Stop`,
+		`if ($null -eq $process) { Write-Output '{\"missing\":true}'; exit 0 }`,
+		"[ordered]@{ createdAt = $process.CreationDate.ToUniversalTime().ToString('o'); executablePath = $process.ExecutablePath; commandLine = $process.CommandLine } | ConvertTo-Json -Compress",
+	].join("; ");
+	const child = spawn([powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
+		stdin: "ignore",
+		stdout: "pipe",
+		stderr: "pipe",
+		windowsHide: true,
+	});
+	const result = await runBounded(child, { timeoutMs: WINDOWS_PROCESS_QUERY_TIMEOUT_MS });
+	if (result.kind !== "done") throw new Error(`Windows process identity query timed out for OpenCode PID ${pid}.`);
+	if (result.value.exitCode !== 0) {
+		throw new Error(`Windows process identity query failed for OpenCode PID ${pid} (exit ${result.value.exitCode}): ${safeProcessDiagnostic(result.value.stderr)}.`);
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(result.value.stdout.trim().replace(/^\uFEFF/, "")) as unknown;
+	} catch {
+		throw new Error(`Windows process identity query returned invalid data for OpenCode PID ${pid}.`);
+	}
+	if (parsed && typeof parsed === "object" && (parsed as { missing?: unknown }).missing === true) return null;
+	if (!parsed || typeof parsed !== "object") throw new Error(`Windows process identity query returned invalid data for OpenCode PID ${pid}.`);
+	const value = parsed as { createdAt?: unknown; executablePath?: unknown; commandLine?: unknown };
+	if (typeof value.createdAt !== "string" || typeof value.executablePath !== "string" || typeof value.commandLine !== "string") {
+		throw new Error(`Windows process identity query omitted required fields for OpenCode PID ${pid}.`);
+	}
+	return {
+		createdAt: value.createdAt,
+		executablePath: value.executablePath,
+		commandLine: value.commandLine,
+		commandLineHash: createHash("sha256").update(value.commandLine).digest("hex"),
+	};
+}
+
+function safeProcessDiagnostic(output: string, owner?: ServerOwner): string {
+	let sanitized = output;
+	if (owner?.server?.password) sanitized = sanitized.replaceAll(owner.server.password, "[redacted]");
+	return sanitized
+		.replace(/\b(password|token|secret|authorization)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]")
+		.replace(/[\r\n\t]+/g, " ")
+		.trim()
+		.slice(0, 500);
+}
+
+async function windowsEndpointResponds(server?: OpenCodeServer): Promise<boolean> {
+	if (!server) return false;
+	try {
+		await request(server, "/api/info", new AbortController().signal, {}, 250);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function verifyWindowsEndpointClosed(owner: ServerOwner, pid: number): Promise<void> {
+	const deadline = Date.now() + WINDOWS_ENDPOINT_CLOSE_WAIT_MS;
+	while (Date.now() < deadline) {
+		if (!await windowsEndpointResponds(owner.server)) return;
+		await new Promise((resolve) => setTimeout(resolve, 100));
+	}
+	throw new Error(`OpenCode server endpoint for process ${pid} is still responding after termination.`);
+}
+
+async function terminateWindows(owner: ServerOwner): Promise<void> {
+	const pid = owner.pid!;
+	let identity = owner.windowsIdentity;
+	const inspectOwnedProcess = async (allowInitialAdoption = false): Promise<InspectedWindowsProcess | null> => {
+		const current = await inspectWindowsProcess(pid);
+		if (!current) return null;
+		if (!identity && allowInitialAdoption) {
+			if (!owner.server || !isExpectedOpenCodeProcess(current, owner.server.url)) {
+				throw new Error(`Cannot verify the identity of OpenCode process ${pid} before termination.`);
+			}
+			identity = owner.windowsIdentity = identityOf(current);
+		}
+		if (!identity || !sameWindowsProcess(identity, current)) return null;
+		if (!owner.server || !isExpectedOpenCodeProcess(current, owner.server.url, identity.executablePath)) {
+			throw new Error(`OpenCode process ${pid} no longer has its expected server command line.`);
+		}
+		return current;
+	};
+	const initial = await inspectOwnedProcess(true);
+	if (!initial) {
+		await verifyWindowsEndpointClosed(owner, pid);
+		return;
+	}
+
+	const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
+	const taskkill = systemRoot ? `${systemRoot}\\System32\\taskkill.exe` : "taskkill.exe";
+	const runTaskkill = async (force: boolean): Promise<void> => {
+		const current = await inspectOwnedProcess();
+		if (!current) return;
+		const child = spawn([taskkill, "/T", "/PID", String(pid), ...(force ? ["/F"] : [])], {
+			stdin: "ignore",
+			stdout: "pipe",
+			stderr: "pipe",
+			windowsHide: true,
+		});
+		const outcome = await runBounded(child, { timeoutMs: 5_000 });
+		if (outcome.kind !== "done") {
+			log.warn("Windows OpenCode taskkill did not exit before its deadline", { pid, force, output: "[unavailable: timed out]" });
+			return;
+		}
+		if (outcome.value.exitCode !== 0) {
+			log.warn("Windows OpenCode taskkill returned a nonzero exit code", {
+				pid,
+				force,
+				exitCode: outcome.value.exitCode,
+				stdout: safeProcessDiagnostic(outcome.value.stdout, owner),
+				stderr: safeProcessDiagnostic(outcome.value.stderr, owner),
+			});
+		}
+	};
+
+	await runTaskkill(false);
+	await new Promise((resolve) => setTimeout(resolve, SERVER_TERM_GRACE_MS));
+	if (!await inspectOwnedProcess()) {
+		await verifyWindowsEndpointClosed(owner, pid);
+		return;
+	}
+	await runTaskkill(true);
+	await waitForPidsGone([pid], SERVER_KILL_WAIT_MS, 100);
+	if (await inspectOwnedProcess()) throw new Error(`OpenCode process tree ${pid} survived forced termination.`);
+	await verifyWindowsEndpointClosed(owner, pid);
 }
 
 async function reservePort(): Promise<number> {
@@ -279,6 +466,18 @@ async function startServer(owner: ServerOwner, binary: string, cwd: string, env:
 	});
 	owner.child = child;
 	owner.pid = child.pid;
+	owner.server = server;
+	if (process.platform === "win32") {
+		let inspected: InspectedWindowsProcess | null = null;
+		for (let attempt = 0; attempt < 5 && !inspected; attempt++) {
+			inspected = await inspectWindowsProcess(child.pid);
+			if (!inspected && attempt < 4) await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+		if (!inspected || !isExpectedOpenCodeProcess(inspected, server.url, binary)) {
+			throw new Error(`Could not verify the identity of the OpenCode server process ${child.pid}.`);
+		}
+		owner.windowsIdentity = identityOf(inspected);
+	}
 	const exited = child.exited.then((code) => ({ code }));
 	const deadline = Date.now() + STARTUP_TIMEOUT_MS;
 	while (Date.now() < deadline) {
@@ -292,7 +491,6 @@ async function startServer(owner: ServerOwner, binary: string, cwd: string, env:
 			// A long-lived server must not hold the task's preparation open.
 			unregisterPreparationSpawn(owner.taskId, child.pid);
 			child.unref();
-			owner.server = server;
 			return server;
 		}
 		await new Promise((resolve) => setTimeout(resolve, 100));
@@ -304,7 +502,15 @@ function stopOwner(owner: ServerOwner): Promise<void> {
 	owner.stopping ??= (async () => {
 		owner.controller.abort();
 		await Promise.allSettled([owner.ready, owner.prompt]);
-		if (owner.pid) await terminate(owner.pid);
+		try {
+			if (owner.pid) await terminate(owner);
+		} catch (error) {
+			if (process.platform === "win32") {
+				owner.controller = new AbortController();
+				if (owner.server) owner.ready = Promise.resolve(owner.server);
+			}
+			throw error;
+		}
 		for (const [key, entry] of owners) if (entry === owner) owners.delete(key);
 		for (const path of owner.scripts) rmSync(path, { force: true });
 		if (owner.recordPath) rmSync(owner.recordPath, { force: true });
@@ -335,7 +541,8 @@ export async function prepareOpenCodeLaunch(input: {
 	const createdHere = !owner;
 	if (!owner) {
 		owner = { taskId: input.taskId, ...(saved ? { sessionId: saved } : {}), controller: new AbortController(), scripts: new Set() } as ServerOwner;
-		owner.ready = startServer(owner, resolveWindowsOpenCodeShim(binary), input.cwd, input.env);
+		const serverBinary = resolveWindowsOpenCodeShim(binary);
+		owner.ready = startServer(owner, serverBinary, input.cwd, input.env);
 		owners.set(key, owner);
 	}
 	try {

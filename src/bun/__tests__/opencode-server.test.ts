@@ -5,9 +5,17 @@ import { tmpdir } from "node:os";
 import { join, win32 as windowsPath } from "node:path";
 import { dev3TaskTempPath } from "../temp-paths";
 
-const mocks = vi.hoisted(() => ({ spawn: vi.fn(), whichSync: vi.fn((binary: string) => binary), kill: vi.fn(), isPidAlive: vi.fn(() => false), terminatePidsVerified: vi.fn(async () => [] as number[]) }));
+const mocks = vi.hoisted(() => ({
+	spawn: vi.fn(),
+	whichSync: vi.fn((binary: string) => binary),
+	kill: vi.fn(),
+	isPidAlive: vi.fn(() => false),
+	terminatePidsVerified: vi.fn(async () => [] as number[]),
+	logWarn: vi.fn(),
+}));
 vi.mock("../spawn", () => ({ spawn: mocks.spawn }));
 vi.mock("../which", () => ({ whichSync: mocks.whichSync }));
+vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: mocks.logWarn, error: vi.fn() }) }));
 vi.mock("../process-reaper", () => ({
 	isPidAlive: mocks.isPidAlive,
 	waitForPidsGone: vi.fn(async () => []),
@@ -25,31 +33,84 @@ function stalled(signal: AbortSignal): Promise<Response> {
 	return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
 }
 
+function outputStream(text: string): ReadableStream<Uint8Array> {
+	return new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode(text)); controller.close(); } });
+}
+
 describe("OpenCode V2 managed server", () => {
 	let requests: Array<{ path: string; method: string; body?: Record<string, unknown>; authorization?: string }>;
 	let originalServe: unknown;
 	let nextPort: number;
 	let serveCalls: number;
+	let windowsProcess: { createdAt: string; executablePath: string; commandLine: string } | null;
+	let windowsServerReachable: boolean;
+	let windowsTaskkill: ((force: boolean) => void) | undefined;
+	let taskkillExitCode: number;
+	let taskkillStderr: string;
 
 	beforeEach(() => {
 		requests = [];
 		nextPort = 49152;
 		serveCalls = 0;
+		windowsProcess = null;
+		windowsServerReachable = true;
+		windowsTaskkill = undefined;
+		taskkillExitCode = 0;
+		taskkillStderr = "";
 		originalServe = (globalThis as any).Bun.serve;
 		(globalThis as any).Bun.serve = () => { serveCalls++; return { port: nextPort++, stop: async () => {} }; };
 		mocks.kill.mockReset();
 		mocks.whichSync.mockReset().mockImplementation((binary: string) => binary);
 		mocks.isPidAlive.mockReset().mockReturnValue(false);
 		mocks.terminatePidsVerified.mockReset().mockResolvedValue([]);
-		mocks.spawn.mockReset().mockImplementation((_argv: string[], options: { env: Record<string, string> }) => ({
-			pid: 1234,
-			exited: new Promise<number>(() => {}),
-			kill: mocks.kill,
-			unref: vi.fn(),
-			options,
-		}));
+		mocks.logWarn.mockReset();
+		mocks.spawn.mockReset().mockImplementation((argv: string[], options: { env: Record<string, string> }) => {
+			const executable = argv[0] ?? "";
+			if (/powershell\.exe$/i.test(executable)) {
+				return {
+					pid: 5678,
+					stdout: outputStream(windowsProcess ? JSON.stringify(windowsProcess) : '{"missing":true}'),
+					stderr: outputStream(""),
+					exited: Promise.resolve(0),
+					kill: vi.fn(),
+					unref: vi.fn(),
+					options,
+				};
+			}
+			if (/taskkill\.exe$/i.test(executable)) {
+				const force = argv.includes("/F");
+				windowsTaskkill?.(force);
+				return {
+					pid: 5679,
+					stdout: outputStream("taskkill diagnostic"),
+					stderr: outputStream(taskkillStderr),
+					exited: Promise.resolve(taskkillExitCode),
+					kill: vi.fn(),
+					unref: vi.fn(),
+					options,
+				};
+			}
+			if (vi.mocked(process).platform === "win32") {
+				const port = argv[5];
+				windowsProcess = {
+					createdAt: "2026-11-29T21:00:00.0000000Z",
+					executablePath: executable,
+					commandLine: `"${executable}" serve --hostname 127.0.0.1 --port ${port}`,
+				};
+			}
+			return {
+				pid: 1234,
+				exited: new Promise<number>(() => {}),
+				kill: mocks.kill,
+				unref: vi.fn(),
+				options,
+			};
+		});
 		vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
 			const url = new URL(String(input));
+			if (process.platform === "win32" && url.pathname === "/api/info" && !windowsServerReachable) {
+				throw new Error("connection refused");
+			}
 			const entry = {
 				path: url.pathname,
 				method: init.method ?? "GET",
@@ -285,6 +346,173 @@ describe("OpenCode V2 managed server", () => {
 		await expect(stopOpenCodeServers("task-stop-all-unverified")).resolves.toBeUndefined();
 	});
 
+	it("treats a dead Windows PID as already terminated without taskkill", async () => {
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+		try {
+			mocks.whichSync.mockReturnValue("C:\\OpenCode\\opencode.exe");
+			const prepared = await prepareOpenCodeLaunch({
+				taskId: "task-windows-already-dead",
+				baseCommand: "opencode",
+				cwd: "C:\\worktree",
+				env: {},
+				spec: { sessionId: "ses_saved", additionalArgs: [] },
+			});
+			windowsProcess = null;
+			windowsServerReachable = false;
+
+			await expect(stopOpenCodeServer("task-windows-already-dead", prepared.sessionId)).resolves.toBeUndefined();
+			expect(mocks.spawn.mock.calls.some(([argv]) => /taskkill\.exe$/i.test(argv[0] ?? ""))).toBe(false);
+		} finally {
+			platform.mockRestore();
+		}
+	});
+
+	it("verifies Windows pane-server exit even when taskkill reports an error", async () => {
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+		try {
+			mocks.whichSync.mockReturnValue("C:\\OpenCode\\opencode.exe");
+			const prepared = await prepareOpenCodeLaunch({
+				taskId: "task-windows-pane-close",
+				baseCommand: "opencode",
+				cwd: "C:\\worktree",
+				env: {},
+				spec: { sessionId: "ses_saved", additionalArgs: [] },
+			});
+			taskkillExitCode = 128;
+			taskkillStderr = "password=must-not-be-logged";
+			windowsTaskkill = () => {
+				windowsProcess = null;
+				windowsServerReachable = false;
+			};
+
+			await expect(stopOpenCodeServer("task-windows-pane-close", prepared.sessionId)).resolves.toBeUndefined();
+			expect(mocks.logWarn).toHaveBeenCalledWith("Windows OpenCode taskkill returned a nonzero exit code", expect.objectContaining({
+				exitCode: 128,
+				stderr: "password=[redacted]",
+			}));
+			expect(JSON.stringify(mocks.logWarn.mock.calls)).not.toContain("must-not-be-logged");
+			expect(mocks.spawn.mock.calls.some(([argv]) => /taskkill\.exe$/i.test(argv[0] ?? ""))).toBe(true);
+		} finally {
+			platform.mockRestore();
+		}
+	});
+
+	it("waits for verified Windows server exit before task cancellation cleanup returns", async () => {
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+		try {
+			mocks.whichSync.mockReturnValue("C:\\OpenCode\\opencode.exe");
+			await prepareOpenCodeLaunch({
+				taskId: "task-windows-cancel",
+				baseCommand: "opencode",
+				cwd: "C:\\worktree",
+				env: {},
+				spec: { sessionId: "ses_saved", additionalArgs: [] },
+			});
+			windowsTaskkill = () => {
+				windowsProcess = null;
+				windowsServerReachable = false;
+			};
+
+			await expect(stopOpenCodeServers("task-windows-cancel")).resolves.toBeUndefined();
+			expect(mocks.spawn.mock.calls.filter(([argv]) => /taskkill\.exe$/i.test(argv[0] ?? ""))).toHaveLength(1);
+		} finally {
+			platform.mockRestore();
+		}
+	});
+
+	it("does not kill a reused Windows PID and leaves a failed stop retryable", async () => {
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+		try {
+			mocks.whichSync.mockReturnValue("C:\\OpenCode\\opencode.exe");
+			const prepared = await prepareOpenCodeLaunch({
+				taskId: "task-windows-retry",
+				baseCommand: "opencode",
+				cwd: "C:\\worktree",
+				env: {},
+				spec: { sessionId: "ses_saved", additionalArgs: [] },
+			});
+			const ownedIdentity = windowsProcess!;
+			windowsProcess = { ...ownedIdentity, createdAt: "2026-11-29T22:00:00.0000000Z" };
+			await expect(stopOpenCodeServer("task-windows-retry", prepared.sessionId)).rejects.toThrow("still responding");
+			expect(mocks.spawn.mock.calls.some(([argv]) => /taskkill\.exe$/i.test(argv[0] ?? ""))).toBe(false);
+
+			windowsProcess = ownedIdentity;
+			windowsTaskkill = (force) => {
+				if (force) {
+					windowsProcess = null;
+					windowsServerReachable = false;
+				}
+			};
+			await expect(prepareOpenCodeLaunch({
+				taskId: "task-windows-retry",
+				baseCommand: "opencode",
+				cwd: "C:\\worktree",
+				env: {},
+				spec: { sessionId: prepared.sessionId, additionalArgs: [] },
+			})).resolves.toMatchObject({ sessionId: prepared.sessionId });
+			await expect(stopOpenCodeServers("task-windows-retry")).resolves.toBeUndefined();
+		} finally {
+			platform.mockRestore();
+		}
+	});
+
+	it("treats a persisted Windows PID reused by another process as gone when its endpoint is closed", async () => {
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+		try {
+			mocks.whichSync.mockReturnValue("C:\\OpenCode\\opencode.exe");
+			const prepared = await prepareOpenCodeLaunch({
+				taskId: "task-windows-pid-reuse",
+				baseCommand: "opencode",
+				cwd: "C:\\worktree",
+				env: {},
+				spec: { sessionId: "ses_saved", additionalArgs: [] },
+			});
+			resetOpenCodeServerStateForTests(true);
+			mocks.isPidAlive.mockReturnValue(true);
+			windowsProcess = { ...windowsProcess!, createdAt: "2026-11-29T22:00:00.0000000Z" };
+			windowsServerReachable = false;
+
+			await expect(stopOpenCodeServer("task-windows-pid-reuse", prepared.sessionId)).resolves.toBeUndefined();
+			expect(mocks.spawn.mock.calls.some(([argv]) => /taskkill\.exe$/i.test(argv[0] ?? ""))).toBe(false);
+		} finally {
+			platform.mockRestore();
+		}
+	});
+
+	it("allows a Windows owner to resume and retry after taskkill cannot stop it", async () => {
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+		try {
+			mocks.whichSync.mockReturnValue("C:\\OpenCode\\opencode.exe");
+			const prepared = await prepareOpenCodeLaunch({
+				taskId: "task-windows-stop-retry",
+				baseCommand: "opencode",
+				cwd: "C:\\worktree",
+				env: {},
+				spec: { sessionId: "ses_saved", additionalArgs: [] },
+			});
+			taskkillExitCode = 128;
+
+			await expect(stopOpenCodeServer("task-windows-stop-retry", prepared.sessionId)).rejects.toThrow("survived forced termination");
+			await expect(prepareOpenCodeLaunch({
+				taskId: "task-windows-stop-retry",
+				baseCommand: "opencode",
+				cwd: "C:\\worktree",
+				env: {},
+				spec: { sessionId: prepared.sessionId, additionalArgs: [] },
+			})).resolves.toMatchObject({ sessionId: prepared.sessionId });
+
+			windowsTaskkill = (force) => {
+				if (force) {
+					windowsProcess = null;
+					windowsServerReachable = false;
+				}
+			};
+			await expect(stopOpenCodeServers("task-windows-stop-retry")).resolves.toBeUndefined();
+		} finally {
+			platform.mockRestore();
+		}
+	});
+
 	it("validates the executable and reserved arguments before starting a server", async () => {
 		for (const additionalArg of ["--standalone=true", "--dir=/other", "--continue=true"]) {
 			await expect(prepareOpenCodeLaunch({
@@ -362,11 +590,18 @@ describe("OpenCode V2 managed server", () => {
 			spec: { prompt: "first turn", additionalArgs: [] },
 		});
 		const recordPath = dev3TaskTempPath(taskId, `opencode-${createHash("sha256").update(fresh.sessionId).digest("hex")}.json`);
+		const port = new URL(fresh.command.match(/--server '([^']+)'/)![1]!).port;
 		chmodSync(recordPath, 0o666);
 		resetOpenCodeServerStateForTests(true);
 		mocks.isPidAlive.mockReturnValue(true);
+		windowsProcess = {
+			createdAt: "2026-11-29T21:00:00.0000000Z",
+			executablePath: "C:\\OpenCode\\opencode.exe",
+			commandLine: `"C:\\OpenCode\\opencode.exe" serve --hostname 127.0.0.1 --port ${port}`,
+		};
 		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
 		try {
+			mocks.whichSync.mockReturnValue("C:\\OpenCode\\opencode.exe");
 			const resumed = await prepareOpenCodeLaunch({
 				taskId,
 				baseCommand: "opencode",
@@ -375,7 +610,7 @@ describe("OpenCode V2 managed server", () => {
 				spec: { sessionId: fresh.sessionId, additionalArgs: [] },
 			});
 			expect(resumed.sessionId).toBe(fresh.sessionId);
-			expect(mocks.spawn).toHaveBeenCalledTimes(1);
+			expect(mocks.spawn.mock.calls.filter(([argv]) => argv[1] === "serve")).toHaveLength(1);
 		} finally {
 			platform.mockRestore();
 		}
