@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { dev3TaskTempPath } from "../temp-paths";
 
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), kill: vi.fn(), isPidAlive: vi.fn(() => false), terminatePidsVerified: vi.fn(async () => [] as number[]) }));
 vi.mock("../spawn", () => ({ spawn: mocks.spawn }));
@@ -312,6 +314,61 @@ describe("OpenCode V2 managed server", () => {
 		expect(resumed.command).toContain(serverUrl);
 		expect(mocks.spawn).toHaveBeenCalledTimes(1);
 		expect(requests[requests.length - 1]?.authorization).toBe(`Basic ${Buffer.from(`opencode:${originalPassword}`).toString("base64")}`);
+	});
+
+	it("accepts Windows owner records whose POSIX mode bits appear permissive", async () => {
+		const taskId = "task-windows-owner-record";
+		const fresh = await prepareOpenCodeLaunch({
+			taskId,
+			baseCommand: "opencode",
+			cwd: "/worktree",
+			env: {},
+			spec: { prompt: "first turn", additionalArgs: [] },
+		});
+		const recordPath = dev3TaskTempPath(taskId, `opencode-${createHash("sha256").update(fresh.sessionId).digest("hex")}.json`);
+		chmodSync(recordPath, 0o666);
+		resetOpenCodeServerStateForTests(true);
+		mocks.isPidAlive.mockReturnValue(true);
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+		try {
+			const resumed = await prepareOpenCodeLaunch({
+				taskId,
+				baseCommand: "opencode",
+				cwd: "/worktree",
+				env: {},
+				spec: { sessionId: fresh.sessionId, additionalArgs: [] },
+			});
+			expect(resumed.sessionId).toBe(fresh.sessionId);
+			expect(mocks.spawn).toHaveBeenCalledTimes(1);
+		} finally {
+			platform.mockRestore();
+		}
+	});
+
+	it("restarts a dead managed server and resumes its exact saved session", async () => {
+		const taskId = "task-dead-server-resume";
+		const fresh = await prepareOpenCodeLaunch({
+			taskId,
+			baseCommand: "opencode",
+			cwd: "/worktree",
+			env: {},
+			spec: { prompt: "first turn", additionalArgs: [] },
+		});
+		resetOpenCodeServerStateForTests(true);
+		mocks.isPidAlive.mockReturnValue(false);
+
+		const resumed = await prepareOpenCodeLaunch({
+			taskId,
+			baseCommand: "opencode",
+			cwd: "/worktree",
+			env: {},
+			spec: { sessionId: fresh.sessionId, additionalArgs: [] },
+		});
+
+		expect(resumed.sessionId).toBe(fresh.sessionId);
+		expect(mocks.spawn).toHaveBeenCalledTimes(2);
+		expect(requests.filter((request) => request.method === "POST" && request.path === "/api/session")).toHaveLength(1);
+		expect(requests.some((request) => request.method === "GET" && request.path === `/api/session/${fresh.sessionId}`)).toBe(true);
 	});
 
 	it("cancels startup during port reservation and waits before task cleanup returns", async () => {

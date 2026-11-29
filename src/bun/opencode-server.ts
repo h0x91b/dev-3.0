@@ -108,7 +108,10 @@ function readOwnerRecord(path: string, taskId: string, expectedSessionId?: strin
 	let raw: unknown;
 	try {
 		const stat = fstatSync(fd);
-		if (!stat.isFile() || (stat.mode & 0o077) !== 0) throw new Error("OpenCode owner record is not a private regular file.");
+		// NTFS permissions are ACL-based; POSIX group/other mode bits do not apply there.
+		if (!stat.isFile() || (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
+			throw new Error("OpenCode owner record is not a private regular file.");
+		}
 		raw = JSON.parse(readFileSync(fd, "utf8")) as unknown;
 	} finally {
 		closeSync(fd);
