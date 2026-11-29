@@ -287,6 +287,7 @@ const terminal = {
 	"quickShell.open": "Quick Shell",
 	"quickShell.tooltipWithShortcut": "Quick Shell \u2014 new scratch in Operations (\u2318\u21e7`)",
 	"fileDrop.uploadFailed": "File upload failed: {error}",
+	"fileDrop.tooLargePathInserted": "{name} is over 100 MB, so it was not uploaded. Its original path was inserted instead.",
 	"imagePaste.failed": "Couldn't paste the image from the clipboard. Save it as a file and drag it in instead.",
 
 	// Touch composer (mobile input mode)
@@ -342,6 +343,7 @@ const terminal = {
 	"terminal.linkSheetCopyFailed": "Couldn't copy. Select the text above and copy it by hand.",
 	"terminal.filePreviewLoading": "Loading preview…",
 	"terminal.filePreviewNotFound": "File not found — it may have been moved or deleted.",
+	"terminal.filePreviewOutsideAllowed": "This file is outside the folders dev3 can open.",
 	"terminal.filePreviewViewerCrashed": "This file viewer crashed and cannot show this file.",
 	"terminal.filePreviewViewerCrashedFallback": "This file viewer crashed, so the built-in preview is shown instead.",
 	"terminal.filePreviewBinary": "Binary file ({size}) — no preview available.",
