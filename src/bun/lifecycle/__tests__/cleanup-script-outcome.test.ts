@@ -63,7 +63,7 @@ import { addNote } from "../../board-operations/task-notes";
 import { resolveOperationalProjectConfig } from "../../rpc-handlers/settings-config";
 import { tmux } from "../../tmux";
 import { runCleanupScript } from "../executor";
-import { CLEANUP_LOG_READ_BYTES, CLEANUP_SCRIPT_HARD_TIMEOUT_MS, buildCleanupWrapper, cleanupScriptFiles, readCleanupExitCode, readCleanupLogTail, redactSecrets } from "../cleanup-script-run";
+import { CLEANUP_LOG_READ_BYTES, CLEANUP_LOG_TOO_LONG, CLEANUP_SCRIPT_HARD_TIMEOUT_MS, buildCleanupWrapper, cleanupScriptFiles, readCleanupExitCode, readCleanupLogTail, redactSecrets } from "../cleanup-script-run";
 import { launchDialect } from "../../../shared/platform-launch";
 
 const TASK_ID = "aabbccdd-1111-2222-3333-444444444444";
@@ -324,8 +324,9 @@ describe("redactSecrets", () => {
 	it.each([
 		["NAME=value", "GITHUB_TOKEN=ghp_x1", "GITHUB_TOKEN=[redacted]"],
 		["lowercase name", "db_password=s3cret", "db_password=[redacted]"],
-		["each secret word", "A_SECRET=1 B_PASSWD=2 C_PASS=3 D_APIKEY=4 E_API_KEY=5 F_PRIVATE_KEY=6 G_ACCESS_KEY=7 H_CREDENTIAL=8", "A_SECRET=[redacted] B_PASSWD=[redacted] C_PASS=[redacted] D_APIKEY=[redacted] E_API_KEY=[redacted] F_PRIVATE_KEY=[redacted] G_ACCESS_KEY=[redacted] H_CREDENTIAL=[redacted]"],
+		["each secret word", "A_SECRET=1 B_PASSWD=2 D_APIKEY=4 E_API_KEY=5 F_PRIVATE_KEY=6 G_ACCESS_KEY=7 H_CREDENTIAL=8", "A_SECRET=[redacted] B_PASSWD=[redacted] D_APIKEY=[redacted] E_API_KEY=[redacted] F_PRIVATE_KEY=[redacted] G_ACCESS_KEY=[redacted] H_CREDENTIAL=[redacted]"],
 		["double-quoted value with spaces", 'DB_PASSWORD="correct horse battery"', "DB_PASSWORD=[redacted]"],
+		["escaped quote inside a quoted value", 'API_KEY="abc\\"def ghi" ok', "API_KEY=[redacted] ok"],
 		["single-quoted value with spaces", "API_TOKEN='a b c' next", "API_TOKEN=[redacted] next"],
 		["JSON key", '"password": "abc"', '"password": [redacted]'],
 		["compact JSON", '{"token":"abc","ok":1}', '{"token": [redacted],"ok":1}'],
@@ -338,6 +339,9 @@ describe("redactSecrets", () => {
 		["UPPER_SNAKE colon, quoted value", 'NPM_SECRET: "a b"', "NPM_SECRET: [redacted]"],
 		["prose: docker error", "docker: error: secret: not found", "docker: error: secret: not found"],
 		["prose: invalid token", "invalid token: expired", "invalid token: expired"],
+		["passed is not PASS", "passed=12 bypass=1", "passed=12 bypass=1"],
+		["quoted header", '"Authorization": "Bearer abc"', '"Authorization": "Bearer [redacted]"'],
+		["quoted X- header", "'X-Api-Key': 'abc'", "'X-Api-Key': '[redacted]'"],
 		["prose: read secret", "Failed to read secret: permission denied", "Failed to read secret: permission denied"],
 		["separator on the next line", "Error: missing GITHUB_TOKEN:\ndocker compose down failed", "Error: missing GITHUB_TOKEN:\ndocker compose down failed"],
 		["assignment split over a line", "DB_PASSWORD=\nnext line", "DB_PASSWORD=\nnext line"],
@@ -346,14 +350,18 @@ describe("redactSecrets", () => {
 		expect(redactSecrets(input)).toBe(expected);
 	});
 
-	it("masks a value whose key a mid-file cut would have split", async () => {
+	it("never shows the value of a key the read boundary split", async () => {
 		const files = cleanupScriptFiles(TASK_ID);
-		const filler = `${"x".repeat(CLEANUP_LOG_READ_BYTES)}\n`;
-		writeFileSync(files.log, `${filler}MY_TOKEN=supersecret\nlast\n`);
+		const rest = "EN=supersecret\n";
+		const end = "\nlast\n";
+		// The read starts right after "MY_TOK", inside the key name.
+		const filler = "x".repeat(CLEANUP_LOG_READ_BYTES - rest.length - end.length);
+		writeFileSync(files.log, `MY_TOK${rest}${filler}${end}`);
 
 		const tail = await readCleanupLogTail(files);
 
-		expect(tail).toBe("MY_TOKEN=[redacted]\nlast");
+		expect(tail).not.toContain("supersecret");
+		expect(tail.endsWith("\nlast")).toBe(true);
 	});
 });
 
@@ -370,6 +378,18 @@ describe("cleanup wrapper", () => {
 		expect(readFileSync(files.status, "utf8")).toBe("3");
 		expect(await readCleanupExitCode(files)).toBe(3);
 		expect(await readCleanupLogTail(files)).toBe("hi");
+	});
+
+	it("records the status even when BASH_ENV turns errexit on", async () => {
+		const files = cleanupScriptFiles(TASK_ID);
+		const bashEnv = join(tempRoot.dir, "bash-env");
+		writeFileSync(bashEnv, "set -e\n");
+		writeFileSync(files.body, "#!/bin/bash\nexit 7\n");
+		writeFileSync(files.wrapper, buildCleanupWrapper(files, launchDialect().runScript(files.body, { shellPath: "/bin/bash" })));
+
+		spawnSync("/bin/sh", ["-c", realRunnerCommand(files.wrapper)], { encoding: "utf8", env: { ...process.env, BASH_ENV: bashEnv } });
+
+		expect(readFileSync(files.status, "utf8")).toBe("7");
 	});
 
 	it("keeps the last 20 lines of the output, without escape sequences", async () => {
@@ -409,12 +429,10 @@ describe("cleanup wrapper", () => {
 		expect(await readCleanupLogTail(files)).toBe("last line");
 	});
 
-	it("keeps the tail of a single final line longer than the read range", async () => {
+	it("shows a marker instead of a single final line longer than the read range", async () => {
 		const files = cleanupScriptFiles(TASK_ID);
 		writeFileSync(files.log, `early output\n${"x".repeat(CLEANUP_LOG_READ_BYTES + 4000)}diagnostic-tail\n`);
 
-		const tail = await readCleanupLogTail(files);
-		expect(tail.endsWith("diagnostic-tail")).toBe(true);
-		expect(tail.length).toBe(2000);
+		expect(await readCleanupLogTail(files)).toBe(CLEANUP_LOG_TOO_LONG);
 	});
 });

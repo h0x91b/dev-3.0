@@ -38,18 +38,18 @@ export function cleanupScriptFiles(taskId: string): CleanupScriptFiles {
 }
 
 /**
- * POSIX only: the tmux client exits 0 whatever the script did, so the wrapper records
- * the script's status and output. A file, not `| tee` (a leftover child would hold a
- * pipe open and stall the teardown), so the script sees no TTY.
+ * POSIX only: the tmux client exits 0 whatever the script did, so the wrapper records the
+ * status (errexit-proof: a BASH_ENV may `set -e`) and the output, to a file, not `| tee`: a
+ * leftover child would hold a pipe open and stall the teardown. So the script has no TTY.
  */
 export function buildCleanupWrapper(files: CleanupScriptFiles, runBody: string): string {
 	const dialect = launchDialect();
 	const rc = "__DEV3_CLEANUP_RC";
 	return `${[
 		...dialect.header(),
+		"set +e",
 		"{",
-		runBody,
-		dialect.captureExitCode(rc),
+		`if ${runBody}; then ${rc}=0; else ${rc}=$?; fi`,
 		dialect.writeExitCodeFile(rc, files.status),
 		`} > ${dialect.quote(files.log)} 2>&1`,
 	].join("\n")}\n`;
@@ -86,6 +86,8 @@ export async function readCleanupExitCode(files: CleanupScriptFiles): Promise<nu
 /** Only this much of the log's end is read, however large the script made it. */
 export const CLEANUP_LOG_READ_BYTES = 16 * 1024;
 
+export const CLEANUP_LOG_TOO_LONG = "(the last output line is too long to show)";
+
 export async function readCleanupLogTail(files: CleanupScriptFiles): Promise<string> {
 	try {
 		const handle = await open(files.log, "r");
@@ -96,11 +98,11 @@ export async function readCleanupLogTail(files: CleanupScriptFiles): Promise<str
 			const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
 			// Redacted before the cut: a line cut through a key name would leak its value.
 			let text = redactSecrets(buffer.subarray(0, bytesRead).toString("utf8").replace(ANSI_PATTERN, "").replace(/\r/g, ""));
-			// A read that began mid-file starts on a cut line (and maybe a cut character).
-			// Keep that line when it is all there is: the 2000-char cap trims its cut head.
-			const rest = text.slice(text.indexOf("\n") + 1);
-			if (start > 0 && rest.trim() !== "") text = rest;
+			// A read that began mid-file starts on a cut line, which can hold the unmasked
+			// tail of a credential whose key fell before the read: always drop it.
+			if (start > 0) text = text.includes("\n") ? text.slice(text.indexOf("\n") + 1) : "";
 			const tail = text.split("\n").filter((line) => line.trim() !== "").slice(-TAIL_LINES).join("\n");
+			if (start > 0 && tail === "") return CLEANUP_LOG_TOO_LONG;
 			return tail.length > TAIL_CHARS ? tail.slice(-TAIL_CHARS) : tail;
 		} finally {
 			await handle.close();
@@ -147,8 +149,8 @@ export function cleanupToastContent(
 	};
 }
 
-const SECRET_NAME = "(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|API_?KEY|PRIVATE_KEY|ACCESS_KEY|CREDENTIAL)";
-const VALUE = `"[^"\\n]*"|'[^'\\n]*'|\\S+`;
+const SECRET_NAME = "(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|CREDENTIAL)";
+const VALUE = `"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|\\S+`;
 const SECRET_PATTERNS: Array<[RegExp, string | ((...match: string[]) => string)]> = [
 	// NAME=value, any case, bare or quoted.
 	[new RegExp(`\\b([A-Za-z0-9_]*${SECRET_NAME}[A-Za-z0-9_]*)[ \\t]*=[ \\t]*(?:${VALUE})`, "gi"), "$1=[redacted]"],
@@ -156,8 +158,8 @@ const SECRET_PATTERNS: Array<[RegExp, string | ((...match: string[]) => string)]
 	[new RegExp(`(["'])([A-Za-z0-9_.-]*${SECRET_NAME}[A-Za-z0-9_.-]*)\\1[ \\t]*:[ \\t]*(?:"(?:[^"\\\\\\n]|\\\\.)*"|'[^'\\n]*'|[^\\s,}\\]]+)`, "gi"), `$1$2$1: [redacted]`],
 	// X-Api-Key: abc, Authorization: Bearer abc.
 	[
-		/\b(X-[A-Za-z0-9-]*(?:Api-?Key|Token|Secret|Password|Auth)[A-Za-z0-9-]*|(?:Proxy-)?Authorization)[ \t]*:[ \t]*(?:(Bearer|Basic|Digest|Token)[ \t]+)?[^\s]+/gi,
-		(_all, name, scheme) => `${name}: ${scheme ? `${scheme} ` : ""}[redacted]`,
+		/\b(X-[A-Za-z0-9-]*(?:Api-?Key|Token|Secret|Password|Auth)[A-Za-z0-9-]*|(?:Proxy-)?Authorization)(["']?)[ \t]*:[ \t]*(["']?)(?:(Bearer|Basic|Digest|Token)[ \t]+)?[^\s"']+/gi,
+		(_all, name, nameQuote, valueQuote, scheme) => `${name}${nameQuote}: ${valueQuote}${scheme ? `${scheme} ` : ""}[redacted]`,
 	],
 	// KEY: value only for an UPPER_SNAKE key; lowercase prose like "invalid token: expired" stays.
 	[new RegExp(`\\b([A-Z0-9_]*${SECRET_NAME}[A-Z0-9_]*)[ \\t]*:[ \\t]*(?:${VALUE})`, "g"), "$1: [redacted]"],

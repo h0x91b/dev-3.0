@@ -2779,6 +2779,22 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(await screen.findByText("This task no longer exists")).toBeInTheDocument();
 		});
 
+		it("opens a CLI toast's task as its board card while it is still tearing down", async () => {
+			mockBoards({ p1: [{ id: "t-closing", status: "review-by-user", runtimeState: { runtime: "tearing-down" } } as never] });
+			await renderWithBoard();
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:cliToast", {
+					detail: { taskId: "t-closing", projectId: "p1", message: "Cleanup failed", level: "error", taskSeq: 9 },
+				}));
+			});
+
+			await userEvent.click(await screen.findByRole("button", { name: /Cleanup failed/ }));
+
+			await waitFor(() => {
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-task-detail-id", "t-closing");
+			});
+		});
+
 		it("opens a completed task's CLI toast as its board card", async () => {
 			mockBoards({ p1: [{ id: "t-done", status: "completed" }] });
 			await renderWithBoard();
