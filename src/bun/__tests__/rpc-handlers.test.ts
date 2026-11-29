@@ -192,6 +192,9 @@ vi.mock("../pty-server", () => ({
 	tmuxSessionExists: vi.fn(() => true),
 	splitAndRunCommand: vi.fn(async () => "%6"),
 	listPaneIds: vi.fn(() => Promise.resolve(["%5"])),
+	listPaneWindows: vi.fn(() => Promise.resolve([])),
+	installPaneExitedHooks: vi.fn(() => Promise.resolve()),
+	refreshStalePaneExitedHooks: vi.fn(() => Promise.resolve()),
 	getPtyPort: vi.fn(() => 9999),
 	getSessionProjectId: vi.fn(() => null),
 	getSessionSocket: vi.fn(() => "dev3"),
@@ -13829,7 +13832,23 @@ describe("handlePaneExited restores the task-level agent from the main pane", ()
 		expect(await data.getTask(project, task.id)).toMatchObject({ agentId: "builtin-claude", configId: "claude-opus" });
 	});
 
-	it("does not adopt a null-pane entry when a shell in another tab is also live (live panes span every window)", async () => {
+	it("adopts a null-pane entry although a shell of an extra tab is also live", async () => {
+		const unplaced = { ...main, paneId: null };
+		const { project, task } = arrange([unplaced], "claude-opus", ["%1", "%9"]);
+		vi.mocked(pty.listPaneWindows).mockResolvedValue([{ paneId: "%1", windowId: "@1" }, { paneId: "%9", windowId: "@4" }]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...unplaced, paneId: "%1" }]);
+	});
+
+	it("does not adopt a null-pane entry when a second unmatched pane lives in the same window", async () => {
+		const unplaced = { ...main, paneId: null };
+		const { project, task } = arrange([unplaced], "claude-opus", ["%1", "%9"]);
+		vi.mocked(pty.listPaneWindows).mockResolvedValue([{ paneId: "%1", windowId: "@1" }, { paneId: "%9", windowId: "@1" }]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([unplaced]);
+	});
+
+	it("does not adopt when the pane-to-window map is unknown and several panes are live", async () => {
 		const unplaced = { ...main, paneId: null };
 		const { project, task } = arrange([unplaced], "claude-opus", ["%1", "%9"]);
 		await handlePaneExited(task.id, "%5");

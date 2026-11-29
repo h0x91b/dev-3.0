@@ -63,6 +63,10 @@ import {
 	capturePane,
 	listPaneIds,
 	installPaneExitedHooks,
+	refreshStalePaneExitedHooks,
+	rawPaneIdParam,
+	listPaneWindows,
+	getPtyPort,
 	getTmuxLayout,
 	getSessionProjectId,
 	getSessionSocket,
@@ -699,6 +703,103 @@ describe("pty-server", () => {
 			const inner = session[session.length - 1];
 			expect(inner).toMatch(/^set-hook -w pane-exited "run-shell \\"curl -s '.*\/pane-exited\?session=dev3-abc&pane=#\{hook_pane\}' \|\| true\\""$/);
 			expect(inner).not.toContain("##{");
+		});
+	});
+
+	describe("refreshStalePaneExitedHooks", () => {
+		const proc = (stdout: string) => ({ pid: 1, kill: vi.fn(), stdout: new Response(stdout).body, stderr: new Response("").body, exited: Promise.resolve(0) }) as any;
+		const hookOn = (port: number) => `window-linked[0] set-hook -w pane-exited "run-shell \\"curl -s 'http://127.0.0.1:${port}/pane-exited?session=x&pane=#{hook_pane}' || true\\""\n`;
+		const SESSIONS = "dev3-aaaaaaaa\t1\t0\t/\ndev3-bbbbbbbb\t1\t0\t/\ndev3-cccccccc\t1\t0\t/\ndev3-dddddddd\t1\t0\t/\ndev3-pt-eeeeeeee\t1\t0\t/\ndev3-dev-ffffffff\t1\t0\t/\nmain\t1\t0\t/\n";
+		let hooks: Record<string, string>;
+		let live: Set<number>;
+		const probes: number[] = [];
+		const refreshed = () => mockSpawn.mock.calls.map((c) => c[0] as string[]).filter((cmd) => cmd.includes("set-hook") && cmd.includes("window-linked")).map((cmd) => cmd[cmd.indexOf("-t") + 1]);
+
+		beforeEach(() => {
+			probes.length = 0;
+			live = new Set();
+			hooks = {};
+			vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+				const port = Number(new URL(url).port);
+				probes.push(port);
+				if (!live.has(port)) throw new Error("ECONNREFUSED");
+				return new Response("ok");
+			}));
+			mockSpawn.mockImplementation(((cmd: string[]) => {
+				if (cmd.includes("list-sessions")) return proc(SESSIONS);
+				if (cmd.includes("show-hooks")) return proc(hooks[cmd[cmd.indexOf("-t") + 1]] ?? "");
+				if (cmd.includes("list-windows")) return proc(`@w-${cmd[cmd.indexOf("-t") + 1]}\t0\t0\t\tmain\n`);
+				return proc("");
+			}) as any);
+		});
+		afterEach(() => vi.unstubAllGlobals());
+
+		it("re-points a task session with no hook, with this app's own port, or with a dead port", async () => {
+			hooks["dev3-bbbbbbbb"] = hookOn(getPtyPort());
+			hooks["dev3-cccccccc"] = hookOn(1);
+			await refreshStalePaneExitedHooks(["dev3"]);
+			expect(refreshed().sort()).toEqual(["dev3-aaaaaaaa", "dev3-bbbbbbbb", "dev3-cccccccc", "dev3-dddddddd"]);
+		});
+
+		it("leaves a session alone when another live dev3 instance serves its hook", async () => {
+			live.add(54321);
+			hooks["dev3-aaaaaaaa"] = hookOn(54321);
+			hooks["dev3-bbbbbbbb"] = hookOn(54321);
+			hooks["dev3-cccccccc"] = hookOn(1);
+			await refreshStalePaneExitedHooks(["dev3"]);
+			expect(refreshed()).toEqual(expect.not.arrayContaining(["dev3-aaaaaaaa", "dev3-bbbbbbbb"]));
+			expect(refreshed()).toContain("dev3-cccccccc");
+			// Each distinct port is probed once per sweep, and a probe says nothing but "ok" to be live.
+			expect(probes.filter((port) => port === 54321)).toHaveLength(1);
+		});
+
+		it("touches only task sessions, never the skipped target, and survives a missing server", async () => {
+			await refreshStalePaneExitedHooks(["dev3"], "dev3-aaaaaaaa");
+			expect(refreshed()).not.toContain("dev3-aaaaaaaa");
+			expect(refreshed()).not.toContain("dev3-pt-eeeeeeee");
+			expect(refreshed()).not.toContain("dev3-dev-ffffffff");
+			expect(refreshed()).not.toContain("main");
+
+			mockSpawn.mockImplementation((() => ({ pid: 1, kill: vi.fn(), stdout: new Response("").body, stderr: new Response("no server").body, exited: Promise.resolve(1) })) as any);
+			await expect(refreshStalePaneExitedHooks(["dev3", "dev3-side"])).resolves.toBeUndefined();
+		});
+
+		it("reads the window hook of a session an older app set up, which has no window-linked hook", async () => {
+			live.add(54323);
+			hooks["@w-dev3-aaaaaaaa"] = hookOn(54323);
+			hooks["@w-dev3-bbbbbbbb"] = hookOn(1);
+			await refreshStalePaneExitedHooks(["dev3"]);
+			expect(refreshed()).not.toContain("dev3-aaaaaaaa");
+			expect(refreshed()).toEqual(expect.arrayContaining(["dev3-bbbbbbbb", "dev3-cccccccc", "dev3-dddddddd"]));
+		});
+
+		it("treats an answer other than ok as not alive", async () => {
+			live.add(54322);
+			vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>not dev3</html>")));
+			hooks["dev3-aaaaaaaa"] = hookOn(54322);
+			await refreshStalePaneExitedHooks(["dev3"]);
+			expect(refreshed()).toContain("dev3-aaaaaaaa");
+		});
+	});
+
+	describe("rawPaneIdParam", () => {
+		it("keeps a two-digit pane id that a URL decoder would turn into a control character", () => {
+			expect(rawPaneIdParam("?session=dev3-a&pane=%10")).toBe("%10");
+			expect(rawPaneIdParam("?pane=%123&session=dev3-a")).toBe("%123");
+			expect(rawPaneIdParam("?session=dev3-a&pane=%8")).toBe("%8");
+			expect(rawPaneIdParam("?session=dev3-a&pane=abc")).toBeNull();
+		});
+	});
+
+	describe("listPaneWindows", () => {
+		it("reads pane and window ids of the whole session, and [] when tmux fails", async () => {
+			const proc = (stdout: string, exitCode = 0) => ({ pid: 1, kill: vi.fn(), stdout: new Response(stdout).body, stderr: new Response("").body, exited: Promise.resolve(exitCode) }) as any;
+			mockSpawn.mockImplementation((() => proc("%1\t@1\n%9\t@4\n")) as any);
+			expect(await listPaneWindows("task-lw-01", "sock")).toEqual([{ paneId: "%1", windowId: "@1" }, { paneId: "%9", windowId: "@4" }]);
+			const cmd = mockSpawn.mock.calls.map((c) => c[0] as string[]).find((c) => c.includes("list-panes"))!;
+			expect(cmd).toEqual(expect.arrayContaining(["list-panes", "-s", "-t"]));
+			mockSpawn.mockImplementation((() => proc("", 1)) as any);
+			expect(await listPaneWindows("task-lw-01", "sock")).toEqual([]);
 		});
 	});
 

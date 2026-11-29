@@ -281,7 +281,7 @@ log.info("CLI socket server ready", { path: cliSocketPath });
 }
 
 // ── PTY / port scanner / resource monitor (dynamic import so PATH is patched first) ──
-const { setOnPtyDied, setOnBell, setOnPaneExited, setOnOsc52Copy, getActiveSessionIds, getPtyPort, registerBackpressureProbe } = await import("./pty-server");
+const { setOnPtyDied, setOnBell, setOnPaneExited, setOnOsc52Copy, getActiveSessionIds, getPtyPort, registerBackpressureProbe, refreshStalePaneExitedHooks } = await import("./pty-server");
 const { setNativeDevServerProbe, setNativePaneRecordsReader, startPortScanPoller, stopPortScanPoller } = await import("./port-scanner");
 const { startResourceMonitor, stopResourceMonitor } = await import("./resource-monitor");
 const { startRateLimitMonitor, stopRateLimitMonitor } = await import("./rate-limit-monitor");
@@ -595,6 +595,9 @@ setOnPaneExited((taskId, paneId) => {
 		log.error("routePaneExited failed", { error: String(err) });
 	});
 });
+
+// Task sessions outlive the app: re-point those whose pane-exited hook is missing or on a dead port.
+void refreshStalePaneExitedHooks().catch((err) => log.warn("Refreshing stale pane-exited hooks failed", { error: String(err) }));
 
 // ── Graceful shutdown ──
 const SHUTDOWN_FLUSH_TIMEOUT_MS = 2_000;

@@ -329,6 +329,12 @@ export const WINDOW_NAME_FORMAT = tmuxFormat()
 	.tail("name", "window_name")
 	.build();
 
+/** Which window each pane of a session sits in (`list-panes -s`). */
+export const PANE_WINDOW_FORMAT = tmuxFormat()
+	.string("paneId", "pane_id")
+	.string("windowId", "window_id")
+	.build();
+
 /** Session overview for the tmux sessions screen. */
 export const SESSION_OVERVIEW_FORMAT = tmuxFormat()
 	.string("name", "session_name")

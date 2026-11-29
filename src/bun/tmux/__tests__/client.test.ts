@@ -484,6 +484,22 @@ describe("command methods build the documented argv", () => {
 	});
 });
 
+describe("showHooks", () => {
+	it("returns the session's hook lines as printed", async () => {
+		const line = `window-linked[0] set-hook -w pane-exited "run-shell \\"curl -s 'http://127.0.0.1:61806/pane-exited?session=dev3-a&pane=#{hook_pane}' || true\\""\n`;
+		const { client } = makeClient({ stdout: line });
+		expect(await client.showHooks("dev3-a")).toBe(line);
+	});
+});
+
+describe("showHooks window scope", () => {
+	it("passes -w for a window target", async () => {
+		const { client, spawnFn } = makeClient({ stdout: "" });
+		await client.showHooks("@3", { window: true });
+		expect(argvOf(spawnFn)).toEqual(expect.arrayContaining(["show-hooks", "-w", "-t", "@3"]));
+	});
+});
+
 describe("showOption", () => {
 	it("reads one value with -v -q and trims the trailing newline", async () => {
 		const { client, spawnFn } = makeClient({ stdout: "%3\n" });

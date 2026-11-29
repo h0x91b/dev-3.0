@@ -197,10 +197,14 @@ async function main() {
 		};
 		const activeWindowId = (): string => tmuxOut(["display-message", "-p", "-t", session, "#{window_id}"]);
 
-		const expectAgentsExitCleansUp = async (label: string, agentPane: string): Promise<void> => {
+		const expectAgentsExitCleansUp = async (label: string, agentPane: string, anySession = false): Promise<void> => {
 			(globalThis as any).__e2eSessionState = { panes: [mainEntry, agentEntry(agentPane)] };
-			await waitFor(() => !getSessionState()!.panes.some(p => p.paneId === agentPane), 15_000);
-			assert(exitCallbacks.some(c => c.paneId === agentPane && c.taskId === TASK_ID), `${label}: the callback should reach with the Agents pane id`);
+			// A hook of another session names no task here, and the fixture's own socket is not the default one
+			// the router assumes for it: that scenario checks the callback only.
+			if (anySession) await waitFor(() => exitCallbacks.some(c => c.paneId === agentPane), 15_000);
+			else await waitFor(() => !getSessionState()!.panes.some(p => p.paneId === agentPane), 15_000);
+			assert(exitCallbacks.some(c => c.paneId === agentPane && (anySession || c.taskId === TASK_ID)), `${label}: the callback should reach with the Agents pane id`);
+			if (anySession) { console.log(`PASS — ${label}`); return; }
 			const left = getSessionState()!.panes;
 			assert(left.length === 1 && left[0].paneId === mainEntry.paneId, `${label}: only the Agents entry should be removed`);
 			console.log(`PASS — ${label}`);
@@ -248,6 +252,47 @@ async function main() {
 		await pty.installPaneExitedHooks(session, TEST_SOCKET);
 		assert(!hooksOf(activeWindowId(), "-w").includes("127.0.0.1:1/"), "the spawn preflight should re-point an existing window at this app");
 		await expectAgentsExitCleansUp("Agents exits in a window opened after a restart", newWindow("Agents", "bash -c 'sleep 3'"));
+
+		// Another task's session on the same server, current for tmux when the pane exits: tmux falls back to
+		// ITS window, so a hook left on a dead port there loses the callback unless the sweep re-points it.
+		const otherSession = "dev3-e2eother";
+		const hookAt = (port: number) => `run-shell "curl -s 'http://127.0.0.1:${port}/pane-exited?session=${otherSession}&pane=#{hook_pane}' || true"`;
+		const pointOtherAt = (port: number): void => {
+			const command = hookAt(port);
+			for (const row of tmuxOut(["list-windows", "-t", otherSession, "-F", "#{window_id}"]).split("\n")) tmuxOut(["set-hook", "-w", "-t", row, "pane-exited", command]);
+			tmuxOut(["set-hook", "-t", otherSession, "window-linked", `set-hook -w pane-exited "${command.replace(/["\\]/g, "\\$&")}"`]);
+		};
+		const otherHook = (): string => hooksOf(otherSession, "").concat(hooksOf(`${otherSession}:`, "-w"));
+		const startOther = (): void => {
+			tmuxOut(["new-session", "-d", "-s", otherSession, "-x", "80", "-y", "24", "sleep 999"]);
+			assert(tmuxOut(["has-session", "-t", otherSession]) === "", "setup: the second session should exist");
+		};
+
+		startOther();
+		pointOtherAt(1);
+		assert(otherHook().includes("127.0.0.1:1/"), "setup: the second session should start on a dead port");
+		tmuxOut(["select-window", "-t", `${otherSession}:`]);
+		const strayA = newWindow("Agents", "bash -c 'sleep 3'");
+		await pty.installPaneExitedHooks(session, TEST_SOCKET);
+		await pty.refreshStalePaneExitedHooks([TEST_SOCKET], session);
+		assert(!otherHook().includes("127.0.0.1:1/"), "the sweep should re-point a dead-port session at this app");
+		await expectAgentsExitCleansUp("Agents exits while another task session is the tmux fallback", strayA, true);
+		tmuxOut(["kill-session", "-t", otherSession]);
+
+		// A session a LIVE other dev3 instance owns is left alone: re-pointing it would steal that app's callbacks.
+		const foreignHits: string[] = [];
+		const foreign = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => { foreignHits.push(new URL(req.url).search); return new Response("ok"); } });
+		try {
+			startOther();
+			const foreignPort = foreign.port!;
+			pointOtherAt(foreignPort);
+			await pty.refreshStalePaneExitedHooks([TEST_SOCKET], session);
+			assert(otherHook().includes(`127.0.0.1:${foreignPort}/`), "a session served by a live foreign listener should stay untouched");
+			console.log("PASS — a session owned by another live instance is left on its own port");
+		} finally {
+			void foreign.stop(true);
+		}
+		tmuxOut(["kill-session", "-t", otherSession]);
 
 		console.log("\nPASS — surviving main pane kept, exited Agents-window entries removed");
 	} catch (err) {

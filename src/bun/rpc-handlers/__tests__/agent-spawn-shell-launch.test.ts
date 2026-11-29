@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 	splitTaskPane: vi.fn(),
 	openTaskPaneInNamedWindow: vi.fn(),
 	installPaneExitedHooks: vi.fn(async () => {}),
+	refreshStalePaneExitedHooks: vi.fn(async () => {}),
 	resolveCommandForAgent: vi.fn(),
 	writeLaunchScript: vi.fn(async () => {}),
 	writeNativeAgentAttribution: vi.fn(async () => {}),
@@ -71,7 +72,7 @@ vi.mock("../../agent-prompt", () => ({ markAgentPane: vi.fn() }));
 vi.mock("../../settings", () => ({ loadSettings: vi.fn(), recordFavoriteUsages: vi.fn() }));
 vi.mock("../../spawn", () => ({ spawn: vi.fn(), spawnSync: vi.fn() }));
 vi.mock("../../port-pool", () => ({ getPortAssignments: vi.fn(() => []), buildPortEnv: vi.fn(() => ({})) }));
-vi.mock("../../pty-server", () => ({ getSessionSocket: mocks.getSessionSocket, getSessionTmuxName: () => "dev3-abcdef12", installPaneExitedHooks: mocks.installPaneExitedHooks }));
+vi.mock("../../pty-server", () => ({ getSessionSocket: mocks.getSessionSocket, getSessionTmuxName: () => "dev3-abcdef12", installPaneExitedHooks: mocks.installPaneExitedHooks, refreshStalePaneExitedHooks: mocks.refreshStalePaneExitedHooks }));
 vi.mock("../../native-task-panes", () => ({
 	nativeTaskPanesAlive: vi.fn(async () => false),
 	// How a native task's live dev servers are enumerated: each pane carries its
@@ -239,15 +240,19 @@ describe("spawnAgentInTask --window", () => {
 		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
 		const order: string[] = [];
 		mocks.installPaneExitedHooks.mockImplementation(async () => { order.push("hooks"); });
+		mocks.refreshStalePaneExitedHooks.mockImplementation(async () => { order.push("sweep"); });
 		mocks.openTaskPaneInNamedWindow.mockImplementation(async () => { order.push("window"); return { backend: "tmux", paneId: "%50" }; });
 		await tmuxPtyHandlers.spawnAgentInTask({ ...base, window: "Agents" });
-		expect(order).toEqual(["hooks", "window"]);
+		expect(order).toEqual(["hooks", "sweep", "window"]);
 		expect(mocks.installPaneExitedHooks).toHaveBeenCalledWith("dev3-abcdef12", "dev3");
+		expect(mocks.refreshStalePaneExitedHooks).toHaveBeenCalledWith(["dev3", "dev3"], "dev3-abcdef12");
 
 		mocks.installPaneExitedHooks.mockClear();
+		mocks.refreshStalePaneExitedHooks.mockClear();
 		mocks.splitTaskPane.mockResolvedValue({ backend: "tmux", paneId: "%51" });
 		await tmuxPtyHandlers.spawnAgentInTask(base);
 		expect(mocks.installPaneExitedHooks).not.toHaveBeenCalled();
+		expect(mocks.refreshStalePaneExitedHooks).not.toHaveBeenCalled();
 	});
 
 	it("leaves the hooks alone on a native task, which has no tmux windows", async () => {
@@ -255,6 +260,7 @@ describe("spawnAgentInTask --window", () => {
 		mocks.openTaskPaneInNamedWindow.mockResolvedValue({ backend: "tmux", paneId: "%50" });
 		await tmuxPtyHandlers.spawnAgentInTask({ ...base, window: "Agents" });
 		expect(mocks.installPaneExitedHooks).not.toHaveBeenCalled();
+		expect(mocks.refreshStalePaneExitedHooks).not.toHaveBeenCalled();
 	});
 
 	it("records no window and splits the current one without the option", async () => {

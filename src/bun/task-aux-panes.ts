@@ -556,7 +556,7 @@ async function nameCreatedWindow(paneId: string, name: string, socket: string): 
 
 /**
  * tmux only: open the pane in the task session's window called `windowName`.
- * Found, the pane splits into that window (then only that window is evened out);
+ * Found, the pane splits into that window (then only that window is tiled);
  * missing, a new background window with that name is created and named.
  */
 export async function openTaskPaneInNamedWindow(spec: TaskPaneLaunch & { windowName: string }): Promise<AuxPaneHandle> {

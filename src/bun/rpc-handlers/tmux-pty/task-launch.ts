@@ -1015,9 +1015,9 @@ export function cleanupTaskTmuxState(taskId: string): void {
 }
 
 /**
- * When a window's last pane exits, tmux runs the CURRENT window's hook, so the URL's session
- * may be another task's or none: other tasks recording the pane are reconciled too, when they are
- * active, awake and on the same tmux socket (pane ids are per server). Idempotent.
+ * On ANY pane exit the pane is already gone when the hook runs, so tmux runs the CURRENT window's
+ * hook and the URL's session may be another task's or none: other tasks recording the pane are
+ * reconciled too, when active, not hibernated and on the same tmux socket (pane ids are per server).
  */
 export async function routePaneExited(sessionTaskId: string | null, paneId: string): Promise<void> {
 	const taskIds = new Set<string>(sessionTaskId ? [sessionTaskId] : []);
@@ -1038,6 +1038,21 @@ export async function routePaneExited(sessionTaskId: string | null, paneId: stri
 		log.warn("Could not look up the owner of an exited pane (non-fatal)", { paneId, error: String(err) });
 	}
 	await Promise.all([...taskIds].map((id) => handlePaneExited(id, paneId)));
+}
+
+/**
+ * The panes of `candidates` that sit in a window of this task: one holding a live recorded pane or,
+ * with none, the session's first window (where a launch starts). Unknown windows keep every candidate.
+ */
+async function inTaskWindows(candidates: string[], recorded: PaneSessionEntry[], taskId: string, socket: string): Promise<string[]> {
+	const windowOf = new Map((await pty.listPaneWindows(taskId, socket)).map((row) => [row.paneId, row.windowId]));
+	if (windowOf.size === 0) return candidates;
+	const taskWindows = new Set(recorded.flatMap((p) => (p.paneId && windowOf.get(p.paneId) ? [windowOf.get(p.paneId)!] : [])));
+	if (taskWindows.size === 0) {
+		const first = [...windowOf.values()].reduce((a, b) => (Number(b.slice(1)) < Number(a.slice(1)) ? b : a));
+		taskWindows.add(first);
+	}
+	return candidates.filter((id) => !windowOf.has(id) || taskWindows.has(windowOf.get(id)!));
 }
 
 /**
@@ -1072,19 +1087,20 @@ export async function handlePaneExited(taskId: string, exitedPaneId: string): Pr
 		// Step 1: remove entries with a known paneId that is no longer alive
 		let surviving = panes.filter(p => p.parked || !p.paneId || livePaneIds.has(p.paneId));
 
-		// Step 2: try to assign paneId to null entries via 1:1 matching. The live set spans every
-		// window, so a shell in a user's extra tab is "unmatched" and deliberately blocks the adoption.
+		// Step 2: try to assign paneId to null entries via 1:1 matching
 		const matchedIds = new Set(surviving.filter(p => p.paneId).map(p => p.paneId!));
 		const unmatchedLive = [...livePaneIds].filter(id => !matchedIds.has(id));
+		// Adopt only among panes of the task's own windows: a shell in a user's extra tab must not block it.
+		const unmatchedInTaskWindows = await inTaskWindows(unmatchedLive, surviving, taskId, socket);
 		const nullEntries = surviving.filter(p => !p.paneId && !p.parked);
 
 		let adoptedFrom: (typeof panes)[number] | undefined;
-		if (nullEntries.length === 1 && unmatchedLive.length === 1) {
+		if (nullEntries.length === 1 && unmatchedInTaskWindows.length === 1) {
 			adoptedFrom = nullEntries[0];
 			// High confidence: the one unmatched live pane is the one null entry's agent
-			const adopted = { ...nullEntries[0], paneId: unmatchedLive[0] };
+			const adopted = { ...nullEntries[0], paneId: unmatchedInTaskWindows[0] };
 			surviving = surviving.map(p => p === nullEntries[0] ? adopted : p);
-			log.info("Reconciled paneId for unmatched entry", { taskId: taskId.slice(0, 8), paneId: unmatchedLive[0] });
+			log.info("Reconciled paneId for unmatched entry", { taskId: taskId.slice(0, 8), paneId: unmatchedInTaskWindows[0] });
 		} else if (unmatchedLive.length === 0 && nullEntries.length > 0) {
 			// No live panes left to match — these agents are dead
 			surviving = surviving.filter(p => p.parked || !!p.paneId);

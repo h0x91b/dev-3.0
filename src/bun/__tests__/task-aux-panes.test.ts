@@ -583,7 +583,7 @@ describe("openTaskPaneInNamedWindow", () => {
 		expect(mocks.tmuxNewWindow).toHaveBeenCalledWith(expect.objectContaining({ name: "Agents" }));
 	});
 
-	it("still succeeds when the layout cannot be evened out", async () => {
+	it("still succeeds when the layout cannot be tiled", async () => {
 		mocks.tmuxListWindows.mockResolvedValue([row("@5", 2, "Agents")]);
 		mocks.tmuxSelectLayout.mockRejectedValue(new Error("no layout"));
 		await expect(openTaskPaneInNamedWindow({ ...spec(tmuxTask), windowName: "Agents" })).resolves.toEqual({ backend: "tmux", paneId: "%7" });

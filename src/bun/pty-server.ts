@@ -63,6 +63,9 @@ import {
 	PANE_ID_FORMAT,
 	WINDOW_OVERVIEW_FORMAT,
 	WINDOW_NAME_FORMAT,
+	PANE_WINDOW_FORMAT,
+	SESSION_OVERVIEW_FORMAT,
+	parseDev3SessionName,
 	PANE_GEOMETRY_FORMAT,
 	STATUS_GEOMETRY_FORMAT,
 	TMUX_TASK_TITLE_OPTION,
@@ -1059,6 +1062,15 @@ export async function listPaneIds(taskId: string, socket: string = DEFAULT_TMUX_
 	}
 }
 
+/** Pane id and window id of every pane of a task's session; [] on failure or a gone session. */
+export async function listPaneWindows(taskId: string, socket: string = DEFAULT_TMUX_SOCKET): Promise<Array<{ paneId: string; windowId: string }>> {
+	try {
+		return await tmux.listPanes(PANE_WINDOW_FORMAT, { target: computeTmuxSessionName(taskId, "task"), scope: "session", socket });
+	} catch {
+		return [];
+	}
+}
+
 /**
  * The pane-exited hook command: tell the app over HTTP that a pane exited, so its dead
  * entry leaves sessionState. `#{hook_pane}` is the exited pane (`#{pane_id}` would be the
@@ -1083,6 +1095,59 @@ export async function installPaneExitedHooks(tmuxSessionName: string, socket: st
 		}
 	} catch (err) {
 		log.warn("Failed to set pane-exited hooks (non-fatal)", { tmuxSession: tmuxSessionName, error: String(err) });
+	}
+}
+
+/** `#{hook_pane}` reaches the URL unescaped, so a decoder turns "%10" into a control character: read it raw. */
+export function rawPaneIdParam(search: string): string | null {
+	return search.match(/[?&]pane=(%\d+)(?:&|$)/)?.[1] ?? null;
+}
+
+const HOOK_PORT = /:\/\/[^/:'"\s]+:(\d+)\/pane-exited/;
+
+/** A dev3 app answers a bare GET /pane-exited with "ok" and does nothing. */
+async function pingPaneExitedPort(port: number): Promise<boolean> {
+	try {
+		const res = await fetch(ptyHttpUrl(port, "/pane-exited"), { signal: AbortSignal.timeout(300) });
+		return (await res.text()) === "ok";
+	} catch {
+		return false;
+	}
+}
+
+/** The app port a session's hook names: its `window-linked` hook, or else the first window hook (older apps set only that). */
+async function hookPortOf(session: string, socket: string): Promise<number> {
+	const fromSession = HOOK_PORT.exec(await tmux.showHooks(session, { socket }))?.[1];
+	if (fromSession) return Number(fromSession);
+	for (const { windowId } of await tmux.listWindows(WINDOW_NAME_FORMAT, { target: session, socket })) {
+		const fromWindow = HOOK_PORT.exec(await tmux.showHooks(windowId, { socket, window: true }))?.[1];
+		if (fromWindow) return Number(fromWindow);
+	}
+	return 0;
+}
+
+/**
+ * tmux runs the hook of its best session, so a task session with no hook or one on a dead
+ * app port can swallow another task's exit. Re-point such sessions at this app; a live
+ * foreign instance keeps its own. `skipSession` was just refreshed by the caller. Best-effort.
+ */
+export async function refreshStalePaneExitedHooks(sockets: string[] = [DEFAULT_TMUX_SOCKET], skipSession?: string): Promise<void> {
+	const alive = new Map<number, Promise<boolean>>();
+	for (const socket of new Set(sockets)) {
+		const rows = await tmux.listSessions(SESSION_OVERVIEW_FORMAT, { socket }).catch(() => []);
+		for (const { name } of rows) {
+			if (name === skipSession || parseDev3SessionName(name)?.kind !== "task") continue;
+			try {
+				const port = await hookPortOf(name, socket);
+				if (port && port !== ptyWsPort) {
+					if (!alive.has(port)) alive.set(port, pingPaneExitedPort(port));
+					if (await alive.get(port)) continue;
+				}
+				await installPaneExitedHooks(name, socket);
+			} catch (err) {
+				log.warn("Failed to check a session's pane-exited hook (non-fatal)", { tmuxSession: name, error: String(err) });
+			}
+		}
 	}
 }
 
@@ -2281,7 +2346,7 @@ const ptyServer = Bun.serve({
 			// Handle pane-exited notifications from tmux hook
 			if (url.pathname === "/pane-exited") {
 				const sessionName = url.searchParams.get("session");
-				const paneId = url.searchParams.get("pane");
+				const paneId = rawPaneIdParam(url.search) ?? url.searchParams.get("pane");
 				if (sessionName && paneId) {
 					// tmux resolves the hook from the current window, so the session may be absent or
 					// another task's: the pane id is routed on its own.

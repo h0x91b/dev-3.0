@@ -9,6 +9,7 @@ vi.mock("../pty-server", () => ({
 	splitAndRunCommand: vi.fn(async () => "%2"),
 	getPtyPort: vi.fn(() => 9999),
 	installPaneExitedHooks: vi.fn(async () => {}),
+	refreshStalePaneExitedHooks: vi.fn(async () => {}),
 }));
 vi.mock("../agents", () => ({
 	isClaudeCommand: vi.fn((cmd: string) => cmd === "claude"),
@@ -277,6 +278,8 @@ describe("resume of an extra pane opened with --window", () => {
 		expect(pty.installPaneExitedHooks).toHaveBeenCalledTimes(1);
 		expect(pty.installPaneExitedHooks).toHaveBeenCalledWith("dev3-t1", expect.any(String));
 		expect(vi.mocked(pty.installPaneExitedHooks).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(openTaskPaneInNamedWindow).mock.invocationCallOrder[0]);
+		expect(pty.refreshStalePaneExitedHooks).toHaveBeenCalledTimes(1);
+		expect(pty.refreshStalePaneExitedHooks).toHaveBeenCalledWith([expect.any(String), "dev3"], "dev3-t1");
 		const saved = vi.mocked(data.updateTask).mock.calls.find((call) => "sessionState" in call[2])![2].sessionState!.panes;
 		expect(saved[1]).toMatchObject({ paneId: "%30", window: "Agents" });
 		expect(saved[2]).toMatchObject({ paneId: "%2" });
@@ -304,5 +307,17 @@ describe("claudeResumePickTarget", () => {
 		vi.mocked(resolveResumableSessionIds).mockReturnValueOnce([{ sessionId: null, substituted: false, startFresh: true, verified: false }] as never);
 		expect(claudeResumePickTarget(arrange([claudePane]))).toEqual({ sessionId: null, agentLatest: false, savedAccountId: "acct-old" });
 		expect(claudeResumePickTarget(arrange([codexPane]))).toBeNull();
+	});
+
+	it("runs the hook preflight once even when several saved panes have a window", async () => {
+		const tabs = [1, 2].map((n) => ({ ...claudePane, main: false, sessionId: `s-tab${n}`, window: `Tab${n}`, paneId: `%old${n}` }));
+		const task = arrange([codexPane, ...tabs]);
+		vi.mocked(data.getTask).mockResolvedValue(task);
+		vi.mocked(pty.installPaneExitedHooks).mockClear();
+		vi.mocked(pty.refreshStalePaneExitedHooks).mockClear();
+		await resumeTaskSession("t1");
+		expect(openTaskPaneInNamedWindow).toHaveBeenCalledTimes(2);
+		expect(pty.installPaneExitedHooks).toHaveBeenCalledTimes(1);
+		expect(pty.refreshStalePaneExitedHooks).toHaveBeenCalledTimes(1);
 	});
 });
