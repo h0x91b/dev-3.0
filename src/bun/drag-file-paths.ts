@@ -1,7 +1,6 @@
-// Host paths for files dropped into the webview, read back from the macOS drag
-// pasteboard (src/native/macos/dev3-drag-paths.m). Used only for drops too large
-// to upload: the renderer pastes the original path instead of a copy.
-// See decisions/2026/11/28/oversized-drop-path-from-drag-pasteboard.md.
+// The host path of a file dropped into the webview, read back from the macOS drag
+// pasteboard (src/native/macos/dev3-drag-paths.m). Used only for drops too large to
+// upload. See decisions/2026/11/28/oversized-drop-path-from-drag-pasteboard.md.
 
 import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -12,76 +11,38 @@ import { isRemoteRpcCall } from "./rpc-origin";
 
 const log = createLogger("drag-file-paths");
 
-/** What the renderer knows about a dropped `File`. */
-export interface DroppedFileDescriptor {
+/** What the renderer knows about a dropped `File`; `lastModified` is in ms. */
+export interface DroppedFile {
 	name: string;
 	size: number;
-	/** `File.lastModified` in ms; 0 when the webview did not report one, which refuses the match. */
 	lastModified: number;
 }
 
-export interface FileFacts {
-	isFile: boolean;
-	size: number;
-	mtimeMs: number;
-}
-
-/** mtime is compared at second granularity: webviews round `lastModified` differently. */
-const MTIME_TOLERANCE_MS = 1000;
-
-/**
- * C0/C1 controls in a name are refused: the path is typed into the pty as raw
- * keystrokes, where they act as line-editing keys and can break out of any quoting.
- */
+/** The path is typed into the pty as keystrokes, where these edit the line and escape any quoting. */
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
-/**
- * Pairs each dropped file with the one pasteboard path that has the same name,
- * byte size and mtime. Zero or several candidates give null: a guessed path is
- * worse than none, because the agent would act on the wrong file. A file with no
- * reported mtime, or a path with control characters, is never matched.
- */
-export function matchDroppedFiles(
-	files: DroppedFileDescriptor[],
-	candidates: string[],
-	stat: (path: string) => FileFacts | null,
-): (string | null)[] {
-	const facts = new Map<string, FileFacts | null>();
-	const factsFor = (path: string) => {
-		if (!facts.has(path)) facts.set(path, stat(path));
-		return facts.get(path) ?? null;
-	};
-	const safeCandidates = candidates.filter((path) => !CONTROL_CHARS.test(path));
-	return files.map((file) => {
-		if (!(file.lastModified > 0)) return null;
-		const name = file.name.normalize("NFC");
-		const matches = safeCandidates.filter((path) => {
-			if (basename(path).normalize("NFC") !== name) return false;
-			const f = factsFor(path);
-			if (!f || !f.isFile || f.size !== file.size) return false;
-			return Math.abs(f.mtimeMs - file.lastModified) < MTIME_TOLERANCE_MS;
-		});
-		return matches.length === 1 ? matches[0] : null;
-	});
-}
-
-/** Splits the shim's NUL-separated UTF-8 buffer into paths. */
-export function decodePathList(bytes: Uint8Array): string[] {
-	return new TextDecoder().decode(bytes).split("\0").filter(Boolean);
-}
-
-type ReadDragPaths = () => string[];
-
-function statFacts(path: string): FileFacts | null {
+function sameFile(path: string, file: DroppedFile): boolean {
+	if (CONTROL_CHARS.test(path) || basename(path).normalize("NFC") !== file.name.normalize("NFC")) return false;
 	try {
 		const s = statSync(path);
-		return { isFile: s.isFile(), size: s.size, mtimeMs: s.mtimeMs };
+		// Webviews round `lastModified` differently, so mtime is compared to the second.
+		return s.isFile() && s.size === file.size && Math.abs(s.mtimeMs - file.lastModified) < 1000;
 	} catch {
-		return null;
+		return false;
 	}
 }
 
-function loadReader(): ReadDragPaths | null {
+/**
+ * The one pasteboard path with the dropped file's name, size and mtime, else null.
+ * The pasteboard can be stale, and a guessed path is worse than none.
+ */
+export function matchDroppedFile(file: DroppedFile, candidates: string[]): string | null {
+	if (!(file.lastModified > 0)) return null;
+	const matches = candidates.filter((path) => sameFile(path, file));
+	return matches.length === 1 ? matches[0] : null;
+}
+
+function loadReader(): (() => string[]) | null {
 	if (process.platform !== "darwin" || process.env.DEV3_HEADLESS === "1") return null;
 	const dylib = join(PATHS.VIEWS_FOLDER, "..", "native", "dev3-drag-paths.dylib");
 	if (!existsSync(dylib)) {
@@ -89,17 +50,11 @@ function loadReader(): ReadDragPaths | null {
 		return null;
 	}
 	try {
-		const lib = dlopen(dylib, {
-			dev3_drag_file_paths: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
-		});
+		const lib = dlopen(dylib, { dev3_drag_file_paths: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.i32 } });
 		return () => {
-			let buffer = new Uint8Array(64 * 1024);
-			let written = lib.symbols.dev3_drag_file_paths(ptr(buffer), buffer.length);
-			if (written < 0) {
-				buffer = new Uint8Array(-written);
-				written = lib.symbols.dev3_drag_file_paths(ptr(buffer), buffer.length);
-			}
-			return written > 0 ? decodePathList(buffer.subarray(0, written)) : [];
+			const buffer = new Uint8Array(1024 * 1024);
+			const written = lib.symbols.dev3_drag_file_paths(ptr(buffer), buffer.length);
+			return new TextDecoder().decode(buffer.subarray(0, written)).split("\0").filter(Boolean);
 		};
 	} catch (err) {
 		log.warn("drag-paths shim failed to load", { error: String(err) });
@@ -107,20 +62,17 @@ function loadReader(): ReadDragPaths | null {
 	}
 }
 
-let reader: ReadDragPaths | null | undefined;
+let reader: (() => string[]) | null | undefined;
 
-/**
- * Host paths for dropped files, in order; null where none could be proven. Always
- * null off macOS, and for a remote viewer, whose files are on its own device.
- */
-export function resolveDroppedFilePaths(files: DroppedFileDescriptor[]): (string | null)[] {
-	if (isRemoteRpcCall()) return files.map(() => null);
+/** Null off macOS and for a remote viewer, whose file is on its own device. */
+export function resolveDroppedFilePath(file: DroppedFile): string | null {
+	if (isRemoteRpcCall()) return null;
 	if (reader === undefined) reader = loadReader();
-	if (!reader || files.length === 0) return files.map(() => null);
+	if (!reader) return null;
 	try {
-		return matchDroppedFiles(files, reader(), statFacts);
+		return matchDroppedFile(file, reader());
 	} catch (err) {
 		log.warn("reading the drag pasteboard failed", { error: String(err) });
-		return files.map(() => null);
+		return null;
 	}
 }

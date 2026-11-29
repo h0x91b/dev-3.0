@@ -12,7 +12,7 @@
 #include <string.h>
 
 // Writes the paths as NUL-terminated UTF-8 strings back to back into `buffer`.
-// Returns the byte count written, or -(bytes needed) when `capacity` is too small.
+// Returns the byte count written, or 0 (no paths) when they do not fit.
 // Runs on the Bun thread, not the AppKit main thread; an Objective-C exception
 // escaping here would abort the app, so any one reads as "no paths".
 int32_t dev3_drag_file_paths(char *buffer, int32_t capacity) {
@@ -27,11 +27,9 @@ int32_t dev3_drag_file_paths(char *buffer, int32_t capacity) {
 			if (path == NULL) continue;
 			[out appendBytes:path length:strlen(path) + 1];
 		}
-		if (out.length > INT32_MAX) return 0;
-		int32_t needed = (int32_t)out.length;
-		if (needed > capacity) return -needed;
-		if (needed > 0) memcpy(buffer, out.bytes, out.length);
-		return needed;
+		if (capacity < 0 || out.length > (NSUInteger)capacity) return 0;
+		memcpy(buffer, out.bytes, out.length);
+		return (int32_t)out.length;
 	}
 	} @catch (NSException *exception) {
 		return 0;
