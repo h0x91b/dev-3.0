@@ -160,6 +160,8 @@ export interface TerminalFocusToastPayload {
 	taskSeq?: number;
 	taskTitle?: string;
 	projectName?: string;
+	/** A click opens the task as its board card, whatever its status or runtime says yet. */
+	openAsCard?: true;
 }
 
 export interface TerminalFocusAttentionPayload {

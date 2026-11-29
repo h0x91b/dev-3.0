@@ -2403,6 +2403,8 @@ export type AppRPCSchema = {
 				taskSeq?: number;
 				taskTitle?: string;
 				projectName?: string;
+				/** A click opens the task as its board card, whatever its status or runtime says yet. */
+				openAsCard?: true;
 			};
 			/**
 			 * One agent typed a message into ANOTHER task's agent (`dev3 message` run

@@ -689,6 +689,8 @@ async function surfaceCleanupFailure(
 			taskId: transition.toStatus === "deleted" ? null : task.id,
 			projectId: project.id,
 			...cleanupToastContent(outcome, transition.toStatus !== "deleted"),
+			// Reset and preparation failure run cleanup before status or runtime is saved.
+			...(transition.toStatus === "deleted" ? {} : { openAsCard: true as const }),
 			level: "error",
 			taskSeq: task.seq,
 			taskTitle: getTaskTitle(task),

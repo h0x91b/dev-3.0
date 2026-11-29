@@ -142,6 +142,7 @@ describe("cleanup script outcome", () => {
 			message: "Cleanup script failed (exit 3). Leftovers may remain — see the task's notes.",
 			messageKey: "kanban.cleanupFailed",
 			messageParams: { code: 3 },
+			openAsCard: true,
 		}));
 		const content = vi.mocked(addNote).mock.calls[0][3];
 		expect(content).toContain("Cleanup script failed with exit code 3.");
@@ -307,6 +308,7 @@ describe("cleanup script outcome", () => {
 		await runCleanupScript(task(), project(), transitionTo("deleted"));
 
 		expect(vi.mocked(pushCliToast).mock.calls[0][0]).toMatchObject({ taskId: null, taskSeq: 7, projectName: "Project" });
+		expect(vi.mocked(pushCliToast).mock.calls[0][0]).not.toHaveProperty("openAsCard");
 	});
 
 	it("does not let a failing toast or note break the teardown", async () => {
@@ -340,6 +342,10 @@ describe("redactSecrets", () => {
 		["prose: docker error", "docker: error: secret: not found", "docker: error: secret: not found"],
 		["prose: invalid token", "invalid token: expired", "invalid token: expired"],
 		["passed is not PASS", "passed=12 bypass=1", "passed=12 bypass=1"],
+		["Digest keeps no response", 'Authorization: Digest username="u", response="abc123"', "Authorization: Digest [redacted]"],
+		["Bearer", "Proxy-Authorization: Bearer abc.def\nnext", "Proxy-Authorization: Bearer [redacted]\nnext"],
+		["Basic", "Authorization: Basic dXNlcjpwYXNz", "Authorization: Basic [redacted]"],
+		["escaped apostrophe", "{'secret': 'ab\\'cd ef'}", "{'secret': [redacted]}"],
 		["quoted header", '"Authorization": "Bearer abc"', '"Authorization": "Bearer [redacted]"'],
 		["quoted X- header", "'X-Api-Key': 'abc'", "'X-Api-Key': '[redacted]'"],
 		["prose: read secret", "Failed to read secret: permission denied", "Failed to read secret: permission denied"],
@@ -352,17 +358,15 @@ describe("redactSecrets", () => {
 
 	it("never shows the value of a key the read boundary split", async () => {
 		const files = cleanupScriptFiles(TASK_ID);
-		const rest = "EN=supersecret\n";
-		const end = "\nlast\n";
-		// The read starts right after "MY_TOK", inside the key name.
-		const filler = "x".repeat(CLEANUP_LOG_READ_BYTES - rest.length - end.length);
-		writeFileSync(files.log, `MY_TOK${rest}${filler}${end}`);
+		// The read starts right after "MY_TOK", so its only line is the cut one.
+		writeFileSync(files.log, `MY_TOK${"EN=supersecret".padEnd(CLEANUP_LOG_READ_BYTES - 1, "x")}\n`);
 
 		const tail = await readCleanupLogTail(files);
 
+		expect(tail).toBe(CLEANUP_LOG_TOO_LONG);
 		expect(tail).not.toContain("supersecret");
-		expect(tail.endsWith("\nlast")).toBe(true);
 	});
+
 });
 
 describe("cleanup wrapper", () => {
@@ -390,6 +394,19 @@ describe("cleanup wrapper", () => {
 		spawnSync("/bin/sh", ["-c", realRunnerCommand(files.wrapper)], { encoding: "utf8", env: { ...process.env, BASH_ENV: bashEnv } });
 
 		expect(readFileSync(files.status, "utf8")).toBe("7");
+	});
+
+	it("records the body's own status when SHELLOPTS exports errexit", async () => {
+		const files = cleanupScriptFiles(TASK_ID);
+		writeFileSync(files.body, "#!/bin/bash\nfalse\nexit 0\n");
+		writeFileSync(files.wrapper, buildCleanupWrapper(files, launchDialect().runScript(files.body, { shellPath: "/bin/bash" })));
+		const env = { ...process.env, SHELLOPTS: "errexit" };
+		const direct = spawnSync("/bin/bash", [files.body], { env }).status;
+
+		spawnSync("/bin/sh", ["-c", realRunnerCommand(files.wrapper)], { encoding: "utf8", env });
+
+		expect(direct).toBe(1);
+		expect(readFileSync(files.status, "utf8")).toBe(String(direct));
 	});
 
 	it("keeps the last 20 lines of the output, without escape sequences", async () => {

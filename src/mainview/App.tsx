@@ -1007,7 +1007,7 @@ function App() {
 	// The task a toast points at, looked up at click time (the toast can outlive it):
 	// gone says so, finished or tearing down opens its board card. Never wakes it.
 	const openToastTask = useCallback(
-		async (end: AgentToastEnd) => {
+		async (end: AgentToastEnd, opts?: { asCard?: boolean }) => {
 			const gone = () =>
 				toast.info(end.seq ? t("toast.agent.taskGone", { seq: end.seq }) : t("toast.agent.taskGoneUnnumbered"), {
 					context: [end.seq ? `#${end.seq}` : "", end.title].filter(Boolean).join(" "),
@@ -1029,7 +1029,8 @@ function App() {
 				return;
 			}
 			// A task still tearing down keeps an active status but has no workspace to open.
-			const archived = task ? !ACTIVE_STATUSES.includes(task.status) || task.runtimeState?.runtime === "tearing-down" : false;
+			const archived = opts?.asCard
+				|| (task ? !ACTIVE_STATUSES.includes(task.status) || task.runtimeState?.runtime === "tearing-down" : false);
 			openTaskFromNotification(end.taskId, end.projectId, { archived });
 		},
 		[openTaskFromNotification, t],
@@ -2062,7 +2063,7 @@ function App() {
 	// is clickable and opens that task, honoring the user's task-open-mode.
 	useEffect(() => {
 		function onCliToast(e: Event) {
-			const { taskId, projectId, message, messageKey, messageParams, level, durationMs, taskSeq, taskTitle, projectName } = (e as CustomEvent).detail as {
+			const { taskId, projectId, message, messageKey, messageParams, level, durationMs, taskSeq, taskTitle, projectName, openAsCard } = (e as CustomEvent).detail as {
 				taskId: string | null;
 				projectId: string | null;
 				message: string;
@@ -2073,12 +2074,13 @@ function App() {
 				taskSeq?: number;
 				taskTitle?: string;
 				projectName?: string;
+				openAsCard?: true;
 			};
 			if (!message) return;
 			if (isProjectSilencedForDisplay(projectId)) return;
 			const onClick =
 				taskId && projectId
-					? () => void openToastTask({ taskId, projectId, seq: String(taskSeq ?? ""), title: taskTitle })
+					? () => void openToastTask({ taskId, projectId, seq: String(taskSeq ?? ""), title: taskTitle }, { asCard: openAsCard })
 					: undefined;
 			const context = taskToastContext(taskSeq, projectName, taskTitle);
 			toast[level](messageKey ? t(messageKey, messageParams) : message, { durationMs, onClick, context, taskId: taskId ?? undefined });

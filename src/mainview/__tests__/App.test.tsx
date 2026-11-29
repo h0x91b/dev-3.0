@@ -2795,6 +2795,23 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			});
 		});
 
+		it("opens a CLI toast that names the card as its card, though the task still looks active", async () => {
+			mockBoards({ p1: [{ id: "t-reset", status: "in-progress", runtimeState: { runtime: "idle" } } as never] });
+			await renderWithBoard();
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:cliToast", {
+					detail: { taskId: "t-reset", projectId: "p1", message: "Cleanup failed", level: "error", taskSeq: 9, openAsCard: true },
+				}));
+			});
+
+			await userEvent.click(await screen.findByRole("button", { name: /Cleanup failed/ }));
+
+			await waitFor(() => {
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-task-detail-id", "t-reset");
+			});
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-active-task-id", "");
+		});
+
 		it("opens a completed task's CLI toast as its board card", async () => {
 			mockBoards({ p1: [{ id: "t-done", status: "completed" }] });
 			await renderWithBoard();
