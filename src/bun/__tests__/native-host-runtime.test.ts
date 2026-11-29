@@ -9,8 +9,9 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const { logWarn } = vi.hoisted(() => ({ logWarn: vi.fn() }));
 vi.mock("../logger", () => ({
-	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: logWarn, error: vi.fn() }),
 }));
 
 vi.mock("node:child_process", () => ({
@@ -25,7 +26,7 @@ vi.mock("../native-terminal-registry/host-images/packaged-image", () => ({
 }));
 
 // Never let a launch test prune the real staging root.
-vi.mock("../native-terminal-registry/host-images/prune", () => ({ pruneHostImages: vi.fn(async () => null) }));
+vi.mock("../native-terminal-registry/host-images/prune", () => ({ pruneHostImages: vi.fn(async () => ({ status: "busy" })) }));
 
 // The source-checkout probe must be switchable: this repo genuinely has the
 // registry CLI on disk, and one case needs a build that does not.
@@ -44,6 +45,7 @@ import {
 	nativeHostLauncher,
 	packagedHostImageRoots,
 	PACKAGED_HOST_SESSION_VERB,
+	pruneStagedHostImages,
 	resolveNativeHostRuntime,
 } from "../native-host-runtime";
 import { discoverPackagedImage, stagePackagedImage } from "../native-terminal-registry/host-images/packaged-image";
@@ -271,6 +273,29 @@ describe("staged image last-used marker and prune trigger", () => {
 		resolveNativeHostRuntime();
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		expect(pruneHostImages).not.toHaveBeenCalled();
+	});
+});
+
+describe("pruneStagedHostImages", () => {
+	beforeEach(() => logWarn.mockClear());
+
+	it("warns with the session and problem when the sessions cannot be read", async () => {
+		vi.mocked(pruneHostImages).mockResolvedValueOnce({
+			status: "sessions-unreadable",
+			sessionId: "s-1",
+			problem: "invalid-json",
+		});
+		await pruneStagedHostImages();
+		expect(logWarn).toHaveBeenCalledWith("Skipped pruning staged native host images: sessions unreadable", {
+			sessionId: "s-1",
+			problem: "invalid-json",
+		});
+	});
+
+	it("stays silent when another prune is already running", async () => {
+		vi.mocked(pruneHostImages).mockResolvedValueOnce({ status: "busy" });
+		await pruneStagedHostImages();
+		expect(logWarn).not.toHaveBeenCalled();
 	});
 });
 

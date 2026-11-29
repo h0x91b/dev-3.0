@@ -145,8 +145,16 @@ function markImageUsed(imageDir: string): void {
 /** Remove stale staged host images. Detached and never throws; see `prune.ts` for the rule. */
 export async function pruneStagedHostImages(): Promise<void> {
 	try {
-		const report = await pruneHostImages();
-		if (!report) return;
+		const result = await pruneHostImages();
+		if (result.status === "busy") return;
+		if (result.status === "sessions-unreadable") {
+			log.warn("Skipped pruning staged native host images: sessions unreadable", {
+				sessionId: result.sessionId,
+				problem: result.problem,
+			});
+			return;
+		}
+		const { report } = result;
 		const changed = report.deleted.length > 0 || report.deletedStaging.length > 0 || report.failed.length > 0;
 		if (changed) {
 			log.info("Pruned staged native host images", {
@@ -192,7 +200,7 @@ function packagedImageRuntime(diagnostics: string[]): NativeHostRuntime | null {
 	const staged = stagePackagedImage({ sourceImageDir: discovered.imageDir, stagingRoot, expectations });
 	if (staged.status === "failed") {
 		diagnostics.push(`Staging the packaged host image into ${stagingRoot} failed: ${staged.reason}`);
-		// A half-deleted image blocks staging until a prune removes it.
+		// A prune removes an image whose files are missing, which otherwise blocks staging.
 		setTimeout(() => void pruneStagedHostImages(), 0);
 		return null;
 	}

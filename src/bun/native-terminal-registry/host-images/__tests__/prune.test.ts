@@ -16,7 +16,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { OwnershipVerdict } from "../../ownership";
 import { NATIVE_SESSIONS_DIR_ENV, recordFile, sessionDir } from "../../paths";
 import { NATIVE_SESSION_SCHEMA_VERSION, writeRecordAtomic, type NativeSessionRecord } from "../../record";
-import { KEEP_RECENT_MS, pruneHostImageRoot, pruneHostImages, removeImageDirectory, STALE_STAGING_MS } from "../prune";
+import {
+	KEEP_RECENT_MS,
+	pruneHostImageRoot,
+	pruneHostImages,
+	removeImageDirectory,
+	STALE_STAGING_MS,
+	type PruneResult,
+} from "../prune";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 10, 25, 12, 0, 0);
@@ -34,7 +41,11 @@ function makeDir(parent: string, name: string, ageMs: number): string {
 	writeFileSync(join(dir, "dev3-terminal-host.js"), "//");
 	writeFileSync(
 		join(dir, "host-image.json"),
-		JSON.stringify({ runtimeCarrier: "dev3-terminal-host", artifact: { entrypoint: "dev3-terminal-host.js" } }),
+		JSON.stringify({
+			imageSchemaVersion: 1,
+			runtimeCarrier: "dev3-terminal-host",
+			artifact: { entrypoint: "dev3-terminal-host.js" },
+		}),
 	);
 	setAge(dir, ageMs);
 	return dir;
@@ -75,6 +86,8 @@ function writeSession(sessionId: string, executable: string, hostPid = 4242): vo
 	};
 	writeRecordAtomic(record);
 }
+
+const deleted = (result: PruneResult): string[] => (result.status === "done" ? result.report.deleted : []);
 
 const verdicts =
 	(byId: Record<string, OwnershipVerdict>) =>
@@ -295,6 +308,42 @@ describe("an image is whole or gone", () => {
 		expect(existsSync(join(root, tag(2)))).toBe(true);
 	});
 
+	describe("a manifest of another schema version", () => {
+		const foreign = (dir: string): void =>
+			writeFileSync(join(dir, "host-image.json"), JSON.stringify({ imageSchemaVersion: 2, carrier: "renamed", entry: "renamed.js" }));
+
+		it("is complete: kept while among the newest two, even when old", () => {
+			const dir = makeDir(root, tag(1), 30 * DAY);
+			foreign(dir);
+			makeDir(root, tag(2), 20 * DAY);
+			const report = pruneHostImageRoot({ root, now: NOW, liveExecutables: [] });
+			expect(report.deleted).toEqual([]);
+			expect(existsSync(dir)).toBe(true);
+		});
+
+		it("is deleted by the age rule once outside the newest two and older than 7 days", () => {
+			makeNewestTwo();
+			const dir = makeDir(root, tag(3), OLD);
+			foreign(dir);
+			expect(pruneHostImageRoot({ root, now: NOW, liveExecutables: [] }).deleted).toEqual([tag(3)]);
+		});
+
+		it("is kept while recent", () => {
+			makeNewestTwo();
+			const dir = makeDir(root, tag(3), 3 * DAY);
+			foreign(dir);
+			expect(pruneHostImageRoot({ root, now: NOW, liveExecutables: [] }).deleted).toEqual([]);
+			expect(existsSync(dir)).toBe(true);
+		});
+
+		it("still counts as incomplete when the manifest is not a JSON object", () => {
+			makeNewestTwo();
+			const dir = makeDir(root, tag(3), 0);
+			writeFileSync(join(dir, "host-image.json"), "[1]");
+			expect(pruneHostImageRoot({ root, now: NOW, liveExecutables: [] }).deleted).toEqual([tag(3)]);
+		});
+	});
+
 	it("keeps an incomplete image a live session runs from", () => {
 		makeNewestTwo();
 		const dir = makeDir(root, tag(3), 0);
@@ -331,25 +380,6 @@ describe("an image is whole or gone", () => {
 	});
 });
 
-describe("a launch refreshing an image mid-prune", () => {
-	it("keeps a candidate whose mtime was refreshed by the time its turn comes", () => {
-		makeNewestTwo();
-		makeDir(root, tag(4), OLD); // processed first: the newer of the two candidates
-		const b = makeDir(root, tag(3), OLD + DAY);
-		const report = pruneHostImageRoot({
-			root,
-			now: NOW,
-			liveExecutables: [],
-			removeDir: (path) => {
-				setAge(b, 0); // a launch in this process touches B between the two deletes
-				rmSync(path, { recursive: true, force: true });
-			},
-		});
-		expect(report.deleted).toEqual([tag(4)]);
-		expect(existsSync(b)).toBe(true);
-	});
-});
-
 describe("session liveness (real registry reader)", () => {
 	const hostExe = (dir: string): string => join(dir, "dev3-terminal-host");
 
@@ -367,7 +397,7 @@ describe("session liveness (real registry reader)", () => {
 			isHostAlive: () => false,
 			classify: verdicts({ "s-owned": "owned", "s-reused": "reused", "s-dead": "dead" }),
 		});
-		expect(report?.deleted).toEqual([tag(5)]);
+		expect(deleted(report)).toEqual([tag(5)]);
 		expect(existsSync(owned)).toBe(true);
 		expect(existsSync(reused)).toBe(true);
 	});
@@ -384,7 +414,7 @@ describe("session liveness (real registry reader)", () => {
 			isHostAlive: (pid) => pid === 111,
 			classify: verdicts({}),
 		});
-		expect(report?.deleted).toEqual([tag(4)]);
+		expect(deleted(report)).toEqual([tag(4)]);
 		expect(existsSync(alive)).toBe(true);
 	});
 
@@ -393,7 +423,7 @@ describe("session liveness (real registry reader)", () => {
 		makeDir(root, tag(3), OLD);
 		rmSync(sessionsRoot, { recursive: true, force: true });
 		const report = await pruneHostImages({ root, now: NOW });
-		expect(report?.deleted).toEqual([tag(3)]);
+		expect(deleted(report)).toEqual([tag(3)]);
 	});
 
 	it("ignores a session directory that has no record file", async () => {
@@ -401,7 +431,7 @@ describe("session liveness (real registry reader)", () => {
 		makeDir(root, tag(3), OLD);
 		mkdirSync(sessionDir("no-record"), { recursive: true });
 		const report = await pruneHostImages({ root, now: NOW, classify: verdicts({}), isHostAlive: () => false });
-		expect(report?.deleted).toEqual([tag(3)]);
+		expect(deleted(report)).toEqual([tag(3)]);
 	});
 
 	it("deletes nothing when one record is corrupt", async () => {
@@ -410,7 +440,7 @@ describe("session liveness (real registry reader)", () => {
 		mkdirSync(sessionDir("broken"), { recursive: true });
 		writeFileSync(recordFile("broken"), "{not json");
 		const report = await pruneHostImages({ root, now: NOW, classify: verdicts({}), isHostAlive: () => false });
-		expect(report).toBeNull();
+		expect(report).toMatchObject({ status: "sessions-unreadable", sessionId: "broken", problem: "invalid-json" });
 		expect(existsSync(dir)).toBe(true);
 	});
 
@@ -419,7 +449,11 @@ describe("session liveness (real registry reader)", () => {
 		const dir = makeDir(root, tag(3), OLD);
 		mkdirSync(sessionDir("future"), { recursive: true });
 		writeFileSync(recordFile("future"), JSON.stringify({ schemaVersion: 999 }));
-		expect(await pruneHostImages({ root, now: NOW })).toBeNull();
+		expect(await pruneHostImages({ root, now: NOW })).toMatchObject({
+			status: "sessions-unreadable",
+			sessionId: "future",
+			problem: "foreign-schema",
+		});
 		expect(existsSync(dir)).toBe(true);
 	});
 
@@ -430,7 +464,7 @@ describe("session liveness (real registry reader)", () => {
 			const dir = makeDir(root, tag(3), OLD);
 			chmodSync(sessionsRoot, 0o000);
 			const report = await pruneHostImages({ root, now: NOW });
-			expect(report).toBeNull();
+			expect(report).toMatchObject({ status: "sessions-unreadable", problem: expect.stringContaining("sessions-root") });
 			expect(existsSync(dir)).toBe(true);
 		},
 	);
@@ -446,7 +480,7 @@ describe("session liveness (real registry reader)", () => {
 				throw new Error("probe failed");
 			},
 		});
-		expect(report).toBeNull();
+		expect(report).toMatchObject({ status: "sessions-unreadable", sessionId: "s-any", problem: "classify-failed" });
 		expect(existsSync(dir)).toBe(true);
 	});
 
@@ -464,8 +498,8 @@ describe("session liveness (real registry reader)", () => {
 			isHostAlive: () => false,
 			classify: async () => (await gate, "dead"),
 		});
-		expect(await pruneHostImages({ root, now: NOW })).toBeNull();
+		expect(await pruneHostImages({ root, now: NOW })).toEqual({ status: "busy" });
 		release();
-		expect((await first)?.deleted).toEqual([tag(3)]);
+		expect(deleted(await first)).toEqual([tag(3)]);
 	});
 });

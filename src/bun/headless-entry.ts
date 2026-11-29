@@ -47,6 +47,7 @@ import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureClonefileWorker } from "./cow-clone";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { startBackgroundSchedulers, stopBackgroundSchedulers } from "./background-schedulers";
+import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
 
 const log = createLogger("headless");
 
@@ -538,12 +539,7 @@ startSelfUpdateWatch((name, payload) => {
 	pushToBrowserClients(name, payload);
 });
 
-// Drop staged native host images nothing uses any more; delayed so boot is not held up.
-setTimeout(() => {
-	import("./native-host-runtime")
-		.then(({ pruneStagedHostImages }) => pruneStagedHostImages())
-		.catch((err) => log.warn("Native host image prune could not be scheduled", { error: String(err) }));
-}, 5_000);
+scheduleStartupHostImagePrune();
 
 // ── Agent rate-limit monitor (Claude dump / Codex rollouts + monthly credits) ──
 startRateLimitMonitor((name, payload) => {

@@ -7,7 +7,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { join, resolve, sep } from "node:path";
 import { isValidImageTag } from "./image-manifest";
 import { packagedHostRuntimeCarrier } from "./packaged-image";
-import { PACKAGED_HOST_IMAGE_MANIFEST_FILE } from "./packaged-image-manifest";
+import { PACKAGED_HOST_IMAGE_MANIFEST_FILE, PACKAGED_HOST_IMAGE_SCHEMA_VERSION } from "./packaged-image-manifest";
 import { classifyOwnership, type OwnershipVerdict } from "../ownership";
 import { hostImagesRootDir, isValidSessionId, sessionsRootDir } from "../paths";
 import { isProcessAlive } from "../process-identity";
@@ -80,14 +80,17 @@ function directoryMtime(path: string): number | null {
 	}
 }
 
-/** Cheap existence checks only: the manifest parses and both files it names are present. */
+/**
+ * Cheap existence checks only. A manifest of another schema version is not judged: a newer
+ * dev3 may have renamed its fields, so only the age, newest-2 and live rules apply to it.
+ */
 function isIncompleteImage(imageDir: string): boolean {
 	try {
-		const manifest = JSON.parse(readFileSync(join(imageDir, PACKAGED_HOST_IMAGE_MANIFEST_FILE), "utf8")) as {
-			runtimeCarrier?: unknown;
-			artifact?: { entrypoint?: unknown };
-		};
-		const names = [manifest.runtimeCarrier, manifest.artifact?.entrypoint];
+		const manifest: unknown = JSON.parse(readFileSync(join(imageDir, PACKAGED_HOST_IMAGE_MANIFEST_FILE), "utf8"));
+		if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest)) return true;
+		const fields = manifest as { imageSchemaVersion?: unknown; runtimeCarrier?: unknown; artifact?: { entrypoint?: unknown } };
+		if (fields.imageSchemaVersion !== PACKAGED_HOST_IMAGE_SCHEMA_VERSION) return false;
+		const names = [fields.runtimeCarrier, fields.artifact?.entrypoint];
 		return !names.every((name) => typeof name === "string" && name !== "" && existsSync(join(imageDir, name)));
 	} catch {
 		return true;
@@ -111,14 +114,19 @@ export function pruneHostImageRoot(input: PruneInput): PruneReport {
 		return report;
 	}
 
-	const imageNames = names.filter(isPackagedImageTag);
-	const read = (): ImageState[] =>
-		imageNames.flatMap((name) => {
-			const dir = join(input.root, name);
-			const mtime = directoryMtime(dir);
-			return mtime === null ? [] : [{ name, mtime, incomplete: isIncompleteImage(dir) }];
-		});
-	const order = read().sort((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name));
+	const images: ImageState[] = names.filter(isPackagedImageTag).flatMap((name) => {
+		const dir = join(input.root, name);
+		const mtime = directoryMtime(dir);
+		return mtime === null ? [] : [{ name, mtime, incomplete: isIncompleteImage(dir) }];
+	});
+	const byRecency = (a: ImageState, b: ImageState): number => b.mtime - a.mtime || a.name.localeCompare(b.name);
+	const newest = new Set(
+		images
+			.filter((image) => !image.incomplete)
+			.sort(byRecency)
+			.slice(0, KEEP_NEWEST_IMAGES)
+			.map((image) => image.name),
+	);
 
 	const attempt = (name: string, into: string[]): void => {
 		try {
@@ -129,19 +137,10 @@ export function pruneHostImageRoot(input: PruneInput): PruneReport {
 		}
 	};
 
-	for (const candidate of order) {
-		// Re-read everything and delete in one synchronous block: a launch in this process
-		// cannot refresh an mtime between the decision and the delete.
-		const fresh = read();
-		const image = fresh.find((entry) => entry.name === candidate.name);
-		if (!image) continue;
+	// Synchronous, so a launch in this process cannot refresh an mtime between decision and delete.
+	for (const image of [...images].sort(byRecency)) {
 		const live = input.liveExecutables.some((executable) => isInside(executable, pathForms(join(input.root, image.name))));
-		const newest = fresh
-			.filter((entry) => !entry.incomplete)
-			.sort((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name))
-			.slice(0, KEEP_NEWEST_IMAGES)
-			.some((entry) => entry.name === image.name);
-		const protectedImage = live || (!image.incomplete && (newest || image.mtime > input.now - KEEP_RECENT_MS));
+		const protectedImage = live || (!image.incomplete && (newest.has(image.name) || image.mtime > input.now - KEEP_RECENT_MS));
 		if (protectedImage) report.kept += 1;
 		else attempt(image.name, report.deleted);
 	}
@@ -163,18 +162,23 @@ export interface PruneHostImagesOptions {
 	classify?: (record: NativeSessionRecord, token: string | null) => Promise<OwnershipVerdict>;
 }
 
+export type SessionsUnreadable = { sessionId?: string; problem: string };
+
 /**
  * Executables of sessions that may still run (owned, reused, or "dead" with a live host
- * pid). Null when any session cannot be read: nothing can then be proven unused.
+ * pid), or why a session could not be read: nothing can then be proven unused.
  */
-async function readLiveExecutables(options: PruneHostImagesOptions): Promise<string[] | null> {
+async function readLiveExecutables(
+	options: PruneHostImagesOptions,
+): Promise<{ executables: string[] } | { unreadable: SessionsUnreadable }> {
 	const isHostAlive = options.isHostAlive ?? isProcessAlive;
 	const classify = options.classify ?? classifyOwnership;
 	let entries;
 	try {
 		entries = readdirSync(sessionsRootDir(), { withFileTypes: true });
 	} catch (err) {
-		return (err as NodeJS.ErrnoException).code === "ENOENT" ? [] : null;
+		const code = (err as NodeJS.ErrnoException).code;
+		return code === "ENOENT" ? { executables: [] } : { unreadable: { problem: `sessions-root-${code ?? "unreadable"}` } };
 	}
 	const executables: string[] = [];
 	for (const entry of entries) {
@@ -182,7 +186,7 @@ async function readLiveExecutables(options: PruneHostImagesOptions): Promise<str
 		const inspection = inspectRecordFile(entry.name);
 		if (!inspection.ok) {
 			if (inspection.problem.kind === "absent" || inspection.problem.kind === "missing") continue;
-			return null;
+			return { unreadable: { sessionId: entry.name, problem: inspection.problem.kind } };
 		}
 		try {
 			const verdict = await classify(inspection.record, readToken(entry.name));
@@ -190,28 +194,36 @@ async function readLiveExecutables(options: PruneHostImagesOptions): Promise<str
 				executables.push(inspection.record.host.executable);
 			}
 		} catch {
-			return null;
+			return { unreadable: { sessionId: entry.name, problem: "classify-failed" } };
 		}
 	}
-	return executables;
+	return { executables };
 }
 
-let inFlight: Promise<PruneReport | null> | null = null;
+export type PruneResult =
+	| { status: "busy" }
+	| ({ status: "sessions-unreadable" } & SessionsUnreadable)
+	| { status: "done"; report: PruneReport };
 
-/** Prune the staging root; null if one is already running or the sessions cannot be read in full. */
-export function pruneHostImages(options: PruneHostImagesOptions = {}): Promise<PruneReport | null> {
-	if (inFlight) return Promise.resolve(null);
-	const run = (async (): Promise<PruneReport | null> => {
-		const liveExecutables = await readLiveExecutables(options);
-		if (!liveExecutables) return null;
-		return pruneHostImageRoot({
-			root: options.root ?? hostImagesRootDir(),
-			now: options.now ?? Date.now(),
-			liveExecutables,
-		});
+let inFlight: Promise<PruneResult> | null = null;
+
+/** Prune the staging root; "busy" if one is already running, "sessions-unreadable" if any session cannot be read in full. */
+export function pruneHostImages(options: PruneHostImagesOptions = {}): Promise<PruneResult> {
+	if (inFlight) return Promise.resolve({ status: "busy" });
+	const run = (async (): Promise<PruneResult> => {
+		const live = await readLiveExecutables(options);
+		if ("unreadable" in live) return { status: "sessions-unreadable", ...live.unreadable };
+		return {
+			status: "done",
+			report: pruneHostImageRoot({
+				root: options.root ?? hostImagesRootDir(),
+				now: options.now ?? Date.now(),
+				liveExecutables: live.executables,
+			}),
+		};
 	})();
 	inFlight = run.finally(() => {
 		inFlight = null;
 	});
-	return inFlight.catch(() => null);
+	return inFlight;
 }

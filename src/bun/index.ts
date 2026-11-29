@@ -80,6 +80,7 @@ import { homedir } from "node:os";
 import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
 import { decideLaunchActivation, handOffToRunningInstance, requestOverUnixSocket, setLaunchActivationHost, shouldTryLaunchHandoff } from "./launch-handoff";
 import { discoverPeerSockets } from "./instance-broadcast";
+import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
 
 const log = createLogger("main");
 
@@ -723,13 +724,7 @@ setTimeout(() => {
 		.catch((err) => log.warn("Model proxy autostart could not be scheduled", { error: String(err) }));
 }, 1500);
 
-// Drop staged native host images nothing uses any more. Detached and delayed:
-// it reads session records and deletes directories, neither of which may hold up boot.
-setTimeout(() => {
-	import("./native-host-runtime")
-		.then(({ pruneStagedHostImages }) => pruneStagedHostImages())
-		.catch((err) => log.warn("Native host image prune could not be scheduled", { error: String(err) }));
-}, 5_000);
+scheduleStartupHostImagePrune();
 
 // Report processes earlier versions leaked out of finished task worktrees. Detect
 // only, never kill: ending a user's process needs a click (PRODUCT_UX_BIBLE §12.6).
