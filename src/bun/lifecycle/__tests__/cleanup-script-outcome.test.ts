@@ -348,6 +348,8 @@ describe("redactSecrets", () => {
 		["escaped apostrophe", "{'secret': 'ab\\'cd ef'}", "{'secret': [redacted]}"],
 		["quoted header", '"Authorization": "Bearer abc"', '"Authorization": "Bearer [redacted]"'],
 		["quoted X- header", "'X-Api-Key': 'abc'", "'X-Api-Key': '[redacted]'"],
+		["quoted X- header, two-word value", '"X-Api-Key": "two words", "a": 1', '"X-Api-Key": "[redacted]", "a": 1'],
+		["bare X- header, two-word value", "X-Api-Key: abc def", "X-Api-Key: [redacted]"],
 		["prose: read secret", "Failed to read secret: permission denied", "Failed to read secret: permission denied"],
 		["separator on the next line", "Error: missing GITHUB_TOKEN:\ndocker compose down failed", "Error: missing GITHUB_TOKEN:\ndocker compose down failed"],
 		["assignment split over a line", "DB_PASSWORD=\nnext line", "DB_PASSWORD=\nnext line"],

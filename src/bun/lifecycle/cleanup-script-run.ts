@@ -39,8 +39,8 @@ export function cleanupScriptFiles(taskId: string): CleanupScriptFiles {
 
 /**
  * POSIX only: the tmux client exits 0 whatever the script did, so the wrapper records
- * the script's status and output. A file, not `| tee`, so a leftover child cannot stall
- * teardown. The `if` form survives errexit; `set +e` would change the SHELLOPTS the body inherits.
+ * the script's status and output to a file, not `| tee` (a leftover child would stall teardown),
+ * so the script has no TTY. The `if` form survives errexit; `set +e` would alter inherited SHELLOPTS.
  */
 export function buildCleanupWrapper(files: CleanupScriptFiles, runBody: string): string {
 	const dialect = launchDialect();
@@ -155,10 +155,10 @@ const SECRET_PATTERNS: Array<[RegExp, string | ((...match: string[]) => string)]
 	[new RegExp(`\\b([A-Za-z0-9_]*${SECRET_NAME}[A-Za-z0-9_]*)[ \\t]*=[ \\t]*(?:${VALUE})`, "gi"), "$1=[redacted]"],
 	// "key": "value" and 'key': 'value' as JSON or a dict dump prints them.
 	[new RegExp(`(["'])([A-Za-z0-9_.-]*${SECRET_NAME}[A-Za-z0-9_.-]*)\\1[ \\t]*:[ \\t]*(?:"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|[^\\s,}\\]]+)`, "gi"), `$1$2$1: [redacted]`],
-	// X-Api-Key: abc.
+	// X-Api-Key: abc — a quoted value whole, a bare one to the end of the line.
 	[
-		/\b(X-[A-Za-z0-9-]*(?:Api-?Key|Token|Secret|Password|Auth)[A-Za-z0-9-]*)(["']?)[ \t]*:[ \t]*(["']?)[^\s"']+/gi,
-		(_all, name, nameQuote, valueQuote) => `${name}${nameQuote}: ${valueQuote}[redacted]`,
+		new RegExp(`\\b(X-[A-Za-z0-9-]*(?:Api-?Key|Token|Secret|Password|Auth)[A-Za-z0-9-]*)(["']?)[ \\t]*:[ \\t]*(?:("|')(?:(?!\\3)[^\\\\\\n]|\\\\.)*\\3|[^\\n]*)`, "gi"),
+		(_all, name, nameQuote, valueQuote) => `${name}${nameQuote}: ${valueQuote ?? ""}[redacted]${valueQuote ?? ""}`,
 	],
 	// Authorization: Bearer abc, Digest username="u", response="x": the rest of the line is the credential.
 	[
