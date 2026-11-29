@@ -89,7 +89,7 @@ const settings = {
 	"settings.configName": "Name",
 	"settings.configModel": "Model",
 	"settings.openCodeProtocol": "OpenCode protocol",
-	"settings.openCodeProtocolHint": "Applies to every preset on this OpenCode agent. V1 uses the legacy CLI; v2 uses managed sessions and exact-session resume.",
+	"settings.openCodeProtocolHint": "Applies to every preset on this OpenCode agent. V1 uses the legacy CLI; v2 uses managed sessions and exact-session resume. V2 requires a direct opencode executable; wrapper commands such as npx opencode are unsupported.",
 	"settings.openCodeProtocolV1": "Legacy CLI (v1)",
 	"settings.openCodeProtocolV2": "Managed sessions (v2)",
 	"settings.configAppendPrompt": "Append Prompt",

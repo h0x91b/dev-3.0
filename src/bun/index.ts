@@ -1,5 +1,4 @@
 import { stopAgentMessageLogWatches } from "./agent-message-log-watch";
-import { stopAllOpenCodeServers } from "./opencode-server";
 import { createVerifiedQuitGate } from "./verified-quit";
 import { probeDevServer, resolveMainViewUrl } from "./main-view-url";
 import { startBoardCopy, stopBoardCopy } from "./board-copy";
@@ -504,8 +503,8 @@ function failDesktopLaunch(timeoutMs: number): void {
 	try { writeSync(2, `${diagnostic}\n`); } catch { /* stderr is closed — the log file still has it */ }
 	markQuitConfirmed();
 	void runGlobalQuitCleanup()
-		.then(() => hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE))
-		.catch((err) => log.error("Failed launch is staying alive because OpenCode process termination was not confirmed", { error: String(err) }));
+		.catch((err) => log.error("Cleanup failed after an unusable desktop launch", { error: String(err) }))
+		.finally(() => hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE));
 }
 
 async function openMainWindow(restore?: WindowState, background = false) {
@@ -841,8 +840,6 @@ void refreshStalePaneExitedHooks().catch((err) => log.warn("Refreshing stale pan
 
 async function runGlobalQuitCleanup(): Promise<void> {
 	log.info("App is quitting, running global cleanup");
-	// Keep the live app intact if a managed OpenCode server cannot be confirmed stopped.
-	await stopAllOpenCodeServers();
 	stopFreezeDiagnostics();
 	stopAgentMessageLogWatches();
 	stopBoardCopy();

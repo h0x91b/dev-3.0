@@ -333,7 +333,9 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	}
 	const woke = task.hibernated === true;
 	const resolvedProject = await resolveLaunchProject(project, task, task.worktreePath);
-	const stored = task.sessionState?.panes ?? [];
+	const recordedPanes = task.sessionState?.panes ?? [];
+	const stored = recordedPanes.filter((pane) => !pane.columnAgent);
+	if (stored.length !== recordedPanes.length) task.sessionState = { panes: stored };
 	const lost = stored.length ? null : await lostCodexMainPane(resolvedProject, task);
 	const panes = lost ? [lost] : [...stored];
 	if (!panes.length) {

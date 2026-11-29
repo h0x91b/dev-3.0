@@ -3,15 +3,16 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const mocks = vi.hoisted(() => ({ spawn: vi.fn(), kill: vi.fn(), terminatePidsVerified: vi.fn(async () => [] as number[]) }));
+const mocks = vi.hoisted(() => ({ spawn: vi.fn(), kill: vi.fn(), isPidAlive: vi.fn(() => false), terminatePidsVerified: vi.fn(async () => [] as number[]) }));
 vi.mock("../spawn", () => ({ spawn: mocks.spawn }));
+vi.mock("../which", () => ({ whichSync: (binary: string) => binary }));
 vi.mock("../process-reaper", () => ({
-	isPidAlive: vi.fn(() => false),
+	isPidAlive: mocks.isPidAlive,
 	waitForPidsGone: vi.fn(async () => []),
 	terminatePidsVerified: mocks.terminatePidsVerified,
 }));
 
-import { prepareOpenCodeLaunch, resetOpenCodeServerStateForTests, startOpenCodePrompt, stopAllOpenCodeServers, stopOpenCodeServer, stopOpenCodeServers, writeOpenCodeLaunchScript } from "../opencode-server";
+import { prepareOpenCodeLaunch, resetOpenCodeServerStateForTests, startOpenCodePrompt, stopOpenCodeServer, stopOpenCodeServers, writeOpenCodeLaunchScript } from "../opencode-server";
 
 function response(status: number, data: unknown = {}): Response {
 	return { ok: status >= 200 && status < 300, status, json: async () => data } as Response;
@@ -35,11 +36,13 @@ describe("OpenCode V2 managed server", () => {
 		originalServe = (globalThis as any).Bun.serve;
 		(globalThis as any).Bun.serve = () => { serveCalls++; return { port: nextPort++, stop: async () => {} }; };
 		mocks.kill.mockReset();
+		mocks.isPidAlive.mockReset().mockReturnValue(false);
 		mocks.terminatePidsVerified.mockReset().mockResolvedValue([]);
 		mocks.spawn.mockReset().mockImplementation((_argv: string[], options: { env: Record<string, string> }) => ({
 			pid: 1234,
 			exited: new Promise<number>(() => {}),
 			kill: mocks.kill,
+			unref: vi.fn(),
 			options,
 		}));
 		vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -64,8 +67,7 @@ describe("OpenCode V2 managed server", () => {
 		}));
 	});
 
-	afterEach(async () => {
-		await stopAllOpenCodeServers();
+	afterEach(() => {
 		resetOpenCodeServerStateForTests();
 		(globalThis as any).Bun.serve = originalServe;
 		vi.unstubAllGlobals();
@@ -91,7 +93,7 @@ describe("OpenCode V2 managed server", () => {
 		expect(mocks.spawn).toHaveBeenCalledWith(
 			["/opt/opencode/bin/opencode", "serve", "--hostname", "127.0.0.1", "--port", expect.any(String)],
 			expect.objectContaining({
-				detached: process.platform !== "win32",
+				detached: true,
 				env: expect.objectContaining({ PROVIDER_TOKEN: "test-token", OPENCODE_PASSWORD: expect.any(String) }),
 			}),
 		);
@@ -283,6 +285,32 @@ describe("OpenCode V2 managed server", () => {
 		});
 		expect(resumed.passwordEnv).toEqual(fresh.passwordEnv);
 		expect(mocks.spawn).toHaveBeenCalledTimes(1);
+	});
+
+	it("re-adopts a detached server and its credential after the app restarts", async () => {
+		const fresh = await prepareOpenCodeLaunch({
+			taskId: "task-re-adopt",
+			baseCommand: "opencode",
+			cwd: "/worktree",
+			env: {},
+			spec: { prompt: "first turn", additionalArgs: [] },
+		});
+		const serverUrl = fresh.command.match(/--server '([^']+)'/)![1]!;
+		const originalPassword = fresh.passwordEnv.OPENCODE_PASSWORD;
+		resetOpenCodeServerStateForTests(true);
+		mocks.isPidAlive.mockReturnValue(true);
+
+		const resumed = await prepareOpenCodeLaunch({
+			taskId: "task-re-adopt",
+			baseCommand: "opencode",
+			cwd: "/worktree",
+			env: {},
+			spec: { sessionId: fresh.sessionId, additionalArgs: [] },
+		});
+
+		expect(resumed.command).toContain(serverUrl);
+		expect(mocks.spawn).toHaveBeenCalledTimes(1);
+		expect(requests[requests.length - 1]?.authorization).toBe(`Basic ${Buffer.from(`opencode:${originalPassword}`).toString("base64")}`);
 	});
 
 	it("cancels startup during port reservation and waits before task cleanup returns", async () => {

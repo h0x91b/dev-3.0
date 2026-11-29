@@ -437,7 +437,7 @@ describe("OpenCode V2 launch specification", () => {
 	it("uses the full root TUI, shell-quotes its arguments and rejects reserved TUI flags", () => {
 		expect(buildOpenCodeTuiCommand("opencode", [], "http://127.0.0.1:49152", "ses_abc"))
 			.toBe("opencode --server 'http://127.0.0.1:49152' --session 'ses_abc'");
-		for (const args of [["--session", "ses_wrong"], ["--agent", "sisyphus"], ["--standalone=true"], ["--dir=/other"], ["--continue=true"], ["--server=http://other"]]) {
+		for (const args of [["--session", "ses_wrong"], ["--agent", "sisyphus"], ["--standalone=true"], ["--dir=/other"], ["--continue=true"], ["--server=http://other"], ["--port", "9000"], ["--hostname=0.0.0.0"], ["-m", "other/model"], ["--model=other/model"]]) {
 			expect(() => validateOpenCodeTuiArgs(args), args.join(" ")).toThrow("cannot override the managed server");
 		}
 	});

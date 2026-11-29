@@ -1,11 +1,14 @@
-import { rmSync } from "node:fs";
+import { closeSync, constants as fsConstants, fchmodSync, fstatSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import type { OpenCodeLaunchSpec } from "../shared/agent-adapters/opencode";
 import { buildOpenCodeTuiCommand, openCodeBinary, validateOpenCodeTuiArgs } from "../shared/agent-adapters/opencode";
 import { unregisterPreparationSpawn } from "./preparation-runtime";
-import { terminatePidsVerified, waitForPidsGone } from "./process-reaper";
+import { isPidAlive, terminatePidsVerified, waitForPidsGone } from "./process-reaper";
 import { writeLaunchScript } from "./rpc-handlers/shared-pure";
 import { spawn } from "./spawn";
 import { runBounded } from "./tmux/bounded-spawn";
+import { DEV3_TEMP_ROOT, dev3TaskTempPath } from "./temp-paths";
+import { whichSync } from "./which";
 
 const STARTUP_TIMEOUT_MS = 12_000;
 const HTTP_REQUEST_TIMEOUT_MS = 15_000;
@@ -20,17 +23,31 @@ interface OpenCodeServer {
 /** One task/session-scoped `opencode serve`, owned until its termination is verified. */
 interface ServerOwner {
 	taskId: string;
+	sessionId?: string;
+	pid?: number;
 	controller: AbortController;
 	ready: Promise<OpenCodeServer>;
+	server?: OpenCodeServer;
 	child?: ReturnType<typeof spawn>;
 	prompt?: Promise<void>;
 	scripts: Set<string>;
+	recordPath?: string;
 	stopping?: Promise<void>;
 }
 
+interface PersistedServerOwner {
+	version: 1;
+	taskId: string;
+	sessionId: string;
+	pid: number;
+	url: string;
+	password: string;
+	scripts: string[];
+}
+
 const owners = new Map<string, ServerOwner>();
+const ownerAdoptions = new Map<string, Promise<ServerOwner | null>>();
 const stoppingTasks = new Set<string>();
-let shuttingDown = false;
 
 export interface PreparedOpenCodeLaunch {
 	command: string;
@@ -41,6 +58,140 @@ export interface PreparedOpenCodeLaunch {
 
 function ownerKey(taskId: string, sessionId: string): string {
 	return `${taskId}\0${sessionId}`;
+}
+
+function ownerRecordPath(taskId: string, sessionId: string): string {
+	const digest = createHash("sha256").update(sessionId).digest("hex");
+	return dev3TaskTempPath(taskId, `opencode-${digest}.json`);
+}
+
+function writeOwnerRecord(owner: ServerOwner): void {
+	if (!owner.sessionId || !owner.pid || !owner.server) return;
+	const path = ownerRecordPath(owner.taskId, owner.sessionId);
+	const tempPath = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
+	const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
+	const fd = openSync(tempPath, flags, 0o600);
+	try {
+		fchmodSync(fd, 0o600);
+		writeFileSync(fd, JSON.stringify({
+			version: 1,
+			taskId: owner.taskId,
+			sessionId: owner.sessionId,
+			pid: owner.pid,
+			url: owner.server.url,
+			password: owner.server.password,
+			scripts: [...owner.scripts],
+		} satisfies PersistedServerOwner));
+	} catch (error) {
+		rmSync(tempPath, { force: true });
+		throw error;
+	} finally {
+		closeSync(fd);
+	}
+	try {
+		renameSync(tempPath, path);
+		owner.recordPath = path;
+	} catch (error) {
+		rmSync(tempPath, { force: true });
+		throw error;
+	}
+}
+
+function readOwnerRecord(path: string, taskId: string, expectedSessionId?: string): PersistedServerOwner | null {
+	let fd: number;
+	try {
+		fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+		throw error;
+	}
+	let raw: unknown;
+	try {
+		const stat = fstatSync(fd);
+		if (!stat.isFile() || (stat.mode & 0o077) !== 0) throw new Error("OpenCode owner record is not a private regular file.");
+		raw = JSON.parse(readFileSync(fd, "utf8")) as unknown;
+	} finally {
+		closeSync(fd);
+	}
+	if (!raw || typeof raw !== "object") throw new Error("OpenCode owner record is invalid.");
+	const record = raw as Partial<PersistedServerOwner>;
+	if (record.version !== 1 || record.taskId !== taskId || typeof record.sessionId !== "string"
+		|| (expectedSessionId && record.sessionId !== expectedSessionId)
+		|| !Number.isSafeInteger(record.pid) || (record.pid ?? 0) <= 0
+		|| typeof record.url !== "string" || typeof record.password !== "string" || !record.password
+		|| !Array.isArray(record.scripts) || !record.scripts.every((script) => typeof script === "string")) {
+		throw new Error("OpenCode owner record does not match its task and session.");
+	}
+	const url = new URL(record.url);
+	if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port
+		|| path !== ownerRecordPath(taskId, record.sessionId)
+		|| record.scripts.some((script) => !script.startsWith(`${DEV3_TEMP_ROOT}/dev3-${taskId}-`))) {
+		throw new Error("OpenCode owner record contains an unsafe endpoint or script path.");
+	}
+	return record as PersistedServerOwner;
+}
+
+function removeOwnerRecord(path: string, record: PersistedServerOwner): void {
+	rmSync(path, { force: true });
+	for (const script of record.scripts) rmSync(script, { force: true });
+}
+
+async function adoptStoredOwner(taskId: string, sessionId: string): Promise<ServerOwner | null> {
+	const key = ownerKey(taskId, sessionId);
+	const current = owners.get(key);
+	if (current) return current;
+	const pending = ownerAdoptions.get(key);
+	if (pending) return pending;
+	const path = ownerRecordPath(taskId, sessionId);
+	const adoption = (async () => {
+		const record = readOwnerRecord(path, taskId, sessionId);
+		if (!record) return null;
+		if (!isPidAlive(record.pid)) {
+			removeOwnerRecord(path, record);
+			return null;
+		}
+		const server = { url: record.url, password: record.password };
+		const response = await request(server, "/api/info", new AbortController().signal, {}, 1_000);
+		if (!response.ok) throw new Error(`Saved OpenCode server ${sessionId} could not be authenticated (${response.status}).`);
+		const owner: ServerOwner = {
+			taskId,
+			sessionId,
+			pid: record.pid,
+			controller: new AbortController(),
+			ready: Promise.resolve(server),
+			server,
+			scripts: new Set(record.scripts),
+			recordPath: path,
+		};
+		owners.set(key, owner);
+		return owner;
+	})().finally(() => ownerAdoptions.delete(key));
+	ownerAdoptions.set(key, adoption);
+	return adoption;
+}
+
+/** Reclaims the detached servers of live panes after dev3 itself has restarted. */
+export async function adoptOpenCodeServers(taskId: string, sessionIds?: readonly (string | null | undefined)[]): Promise<void> {
+	const paths = sessionIds
+		? [...new Set(sessionIds.filter((sessionId): sessionId is string => !!sessionId))].map((sessionId) => ({ path: ownerRecordPath(taskId, sessionId), sessionId }))
+		: (() => {
+			let names: string[];
+			try { names = readdirSync(DEV3_TEMP_ROOT); }
+			catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+				throw error;
+			}
+			const prefix = dev3TaskTempPath(taskId, "opencode-");
+			return names.filter((name) => `${DEV3_TEMP_ROOT}/${name}`.startsWith(prefix) && name.endsWith(".json"))
+				.map((name) => ({ path: `${DEV3_TEMP_ROOT}/${name}`, sessionId: undefined }));
+		})();
+	for (const entry of paths) {
+		if (entry.sessionId) await adoptStoredOwner(taskId, entry.sessionId);
+		else {
+			const record = readOwnerRecord(entry.path, taskId);
+			if (record) await adoptStoredOwner(taskId, record.sessionId);
+		}
+	}
 }
 
 function assertLive(owner: ServerOwner): void {
@@ -70,26 +221,26 @@ async function requestJson<T>(server: OpenCodeServer, path: string, signal: Abor
 	return await response.json() as T;
 }
 
-async function terminate(child: ReturnType<typeof spawn>): Promise<void> {
+async function terminate(pid: number): Promise<void> {
 	if (process.platform === "win32") {
 		const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
 		const taskkill = systemRoot ? `${systemRoot}\\System32\\taskkill.exe` : "taskkill.exe";
 		const runTaskkill = async (force: boolean): Promise<boolean> => {
-			const proc = spawn([taskkill, "/T", "/PID", String(child.pid), ...(force ? ["/F"] : [])], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+			const proc = spawn([taskkill, "/T", "/PID", String(pid), ...(force ? ["/F"] : [])], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
 			const result = await runBounded(proc, { timeoutMs: 5_000 });
 			return result.kind === "done" && result.value.exitCode === 0;
 		};
 		const requested = await runTaskkill(false);
 		await new Promise((resolve) => setTimeout(resolve, SERVER_TERM_GRACE_MS));
 		const forced = await runTaskkill(true);
-		if (!forced && !requested) throw new Error(`Could not verify termination of OpenCode process tree ${child.pid}.`);
-		if ((await waitForPidsGone([child.pid], SERVER_KILL_WAIT_MS, 100)).length > 0) {
-			throw new Error(`OpenCode process tree ${child.pid} survived forced termination.`);
+		if (!forced && !requested) throw new Error(`Could not verify termination of OpenCode process tree ${pid}.`);
+		if ((await waitForPidsGone([pid], SERVER_KILL_WAIT_MS, 100)).length > 0) {
+			throw new Error(`OpenCode process tree ${pid} survived forced termination.`);
 		}
 		return;
 	}
-	const survivors = await terminatePidsVerified([-child.pid], { termGraceMs: SERVER_TERM_GRACE_MS, killWaitMs: SERVER_KILL_WAIT_MS });
-	if (survivors.length > 0) throw new Error(`OpenCode process group ${child.pid} survived SIGKILL; ownership is retained.`);
+	const survivors = await terminatePidsVerified([-pid], { termGraceMs: SERVER_TERM_GRACE_MS, killWaitMs: SERVER_KILL_WAIT_MS });
+	if (survivors.length > 0) throw new Error(`OpenCode process group ${pid} survived SIGKILL; ownership is retained.`);
 }
 
 async function reservePort(): Promise<number> {
@@ -110,9 +261,10 @@ async function startServer(owner: ServerOwner, binary: string, cwd: string, env:
 		stdin: "ignore",
 		stdout: "ignore",
 		stderr: "ignore",
-		detached: process.platform !== "win32",
+		detached: true,
 	});
 	owner.child = child;
+	owner.pid = child.pid;
 	const exited = child.exited.then((code) => ({ code }));
 	const deadline = Date.now() + STARTUP_TIMEOUT_MS;
 	while (Date.now() < deadline) {
@@ -125,6 +277,8 @@ async function startServer(owner: ServerOwner, binary: string, cwd: string, env:
 			assertLive(owner);
 			// A long-lived server must not hold the task's preparation open.
 			unregisterPreparationSpawn(owner.taskId, child.pid);
+			child.unref();
+			owner.server = server;
 			return server;
 		}
 		await new Promise((resolve) => setTimeout(resolve, 100));
@@ -136,9 +290,11 @@ function stopOwner(owner: ServerOwner): Promise<void> {
 	owner.stopping ??= (async () => {
 		owner.controller.abort();
 		await Promise.allSettled([owner.ready, owner.prompt]);
-		if (owner.child) await terminate(owner.child);
+		if (owner.pid) await terminate(owner.pid);
 		for (const [key, entry] of owners) if (entry === owner) owners.delete(key);
 		for (const path of owner.scripts) rmSync(path, { force: true });
+		if (owner.recordPath) rmSync(owner.recordPath, { force: true });
+		else if (owner.sessionId) rmSync(ownerRecordPath(owner.taskId, owner.sessionId), { force: true });
 	})().finally(() => { owner.stopping = undefined; });
 	return owner.stopping;
 }
@@ -154,15 +310,17 @@ export async function prepareOpenCodeLaunch(input: {
 	env: Record<string, string>;
 	spec: OpenCodeLaunchSpec;
 }): Promise<PreparedOpenCodeLaunch> {
-	const binary = openCodeBinary(input.baseCommand);
+	const configuredBinary = openCodeBinary(input.baseCommand);
+	const binary = whichSync(configuredBinary) ?? configuredBinary;
 	validateOpenCodeTuiArgs(input.spec.additionalArgs);
-	if (shuttingDown || stoppingTasks.has(input.taskId)) throw new Error("OpenCode server owner is stopping; refusing a new launch.");
+	if (stoppingTasks.has(input.taskId)) throw new Error("OpenCode server owner is stopping; refusing a new launch.");
 	const saved = input.spec.sessionId;
+	if (saved) await adoptStoredOwner(input.taskId, saved);
 	const key = ownerKey(input.taskId, saved ?? `pending-${crypto.randomUUID()}`);
 	let owner = owners.get(key);
 	const createdHere = !owner;
 	if (!owner) {
-		owner = { taskId: input.taskId, controller: new AbortController(), scripts: new Set() } as ServerOwner;
+		owner = { taskId: input.taskId, ...(saved ? { sessionId: saved } : {}), controller: new AbortController(), scripts: new Set() } as ServerOwner;
 		owner.ready = startServer(owner, binary, input.cwd, input.env);
 		owners.set(key, owner);
 	}
@@ -191,6 +349,8 @@ export async function prepareOpenCodeLaunch(input: {
 			owners.delete(key);
 			owners.set(ownerKey(input.taskId, sessionId), owner);
 		}
+		owner.sessionId = sessionId;
+		writeOwnerRecord(owner);
 		return {
 			command: buildOpenCodeTuiCommand(binary, input.spec.additionalArgs, server.url, sessionId),
 			sessionId,
@@ -222,28 +382,46 @@ export function startOpenCodePrompt(taskId: string, sessionId: string, prompt: s
 export async function writeOpenCodeLaunchScript(taskId: string, sessionId: string, scriptPath: string, body: string): Promise<void> {
 	await writeLaunchScript(scriptPath, body, { private: true });
 	for (const owner of owners.values()) owner.scripts.delete(scriptPath);
-	owners.get(ownerKey(taskId, sessionId))?.scripts.add(scriptPath);
+	const owner = owners.get(ownerKey(taskId, sessionId));
+	if (!owner) {
+		rmSync(scriptPath, { force: true });
+		throw new Error("OpenCode launch script cannot be owned because its server owner is missing.");
+	}
+	owner.scripts.add(scriptPath);
+	try {
+		writeOwnerRecord(owner);
+	} catch (error) {
+		owner.scripts.delete(scriptPath);
+		rmSync(scriptPath, { force: true });
+		throw error;
+	}
 }
 
 export async function stopOpenCodeServer(taskId: string, sessionId: string): Promise<void> {
+	await adoptStoredOwner(taskId, sessionId);
 	const owner = owners.get(ownerKey(taskId, sessionId));
 	if (owner) await stopOwner(owner);
 }
 
-/** Cancels pending starts and verifies every server of the task is gone; launches stay refused until it succeeds. */
+/** Cancels pending starts and verifies every server owned by a task is gone. */
 export async function stopOpenCodeServers(taskId: string): Promise<void> {
 	stoppingTasks.add(taskId);
-	await Promise.all([...owners.values()].filter((owner) => owner.taskId === taskId).map(stopOwner));
-	stoppingTasks.delete(taskId);
+	try {
+		await adoptOpenCodeServers(taskId);
+		await Promise.all([...owners.values()].filter((owner) => owner.taskId === taskId).map(stopOwner));
+	} finally {
+		stoppingTasks.delete(taskId);
+	}
 }
-
-export async function stopAllOpenCodeServers(): Promise<void> {
-	shuttingDown = true;
-	await Promise.all([...owners.values()].map(stopOwner));
-}
-
-export function resetOpenCodeServerStateForTests(): void {
-	shuttingDown = false;
+export function resetOpenCodeServerStateForTests(preserveRecords = false): void {
 	stoppingTasks.clear();
+	ownerAdoptions.clear();
+	if (!preserveRecords) {
+		for (const owner of owners.values()) {
+			for (const path of owner.scripts) rmSync(path, { force: true });
+			if (owner.recordPath) rmSync(owner.recordPath, { force: true });
+			else if (owner.sessionId) rmSync(ownerRecordPath(owner.taskId, owner.sessionId), { force: true });
+		}
+	}
 	owners.clear();
 }

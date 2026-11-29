@@ -14,6 +14,7 @@ import { which } from "../../which";
 import { DEFAULT_TMUX_SOCKET } from "../../tmux";
 import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
 import { nativeTaskPanesAlive } from "../../native-task-panes";
+import { adoptOpenCodeServers } from "../../opencode-server";
 import { auxPaneAlive, auxPaneTitle, closeAuxPane, openAuxPane } from "../../task-aux-panes";
 import { dev3TaskTempPath } from "../../temp-paths";
 import { buildProjectTerminalEnv, buildTaskLifecycleEnv, generatedScriptLaunch, generatedScriptName, isActive, log, writeLaunchScript } from "../shared-pure";
@@ -166,6 +167,11 @@ export async function getPtyUrl(params: { taskId: string; resume?: boolean }) {
 				// Tmux session exists — just reconnect (no resume needed).
 				// Skip session persist so we don't overwrite the real session ID.
 				try {
+					try {
+						await adoptOpenCodeServers(params.taskId, foundTask.sessionState?.panes.map((pane) => pane.sessionId));
+					} catch (error) {
+						log.warn("Could not adopt every OpenCode server while reconnecting", { taskId: params.taskId.slice(0, 8), error: String(error) });
+					}
 					const resolvedProject = await resolveLaunchProject(foundProject, foundTask, foundTask.worktreePath);
 					await launchTaskPty(resolvedProject, foundTask, foundTask.worktreePath, foundTask.agentId, foundTask.configId, false, false, { skipSessionPersist: true });
 					log.info("Reconnected to existing tmux session", { taskId: params.taskId.slice(0, 8) });

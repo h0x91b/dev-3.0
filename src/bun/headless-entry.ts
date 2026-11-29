@@ -1,5 +1,4 @@
 import { stopAgentMessageLogWatches } from "./agent-message-log-watch";
-import { stopAllOpenCodeServers } from "./opencode-server";
 import { startBoardCopy, stopBoardCopy } from "./board-copy";
 import { startAutoHibernate, stopAutoHibernate } from "./auto-hibernate";
 import { claudeSessionWatches } from "./claude-session-watch";
@@ -605,20 +604,19 @@ const SHUTDOWN_FLUSH_TIMEOUT_MS = 2_000;
 
 let shuttingDown = false;
 
-/** Exits only once every managed OpenCode server is verified gone; otherwise stays up and keeps owning them. */
-async function exitAfterOpenCodeShutdown(pending: Promise<unknown> = Promise.resolve()): Promise<void> {
+async function exitAfterShutdown(pending: Promise<unknown> = Promise.resolve()): Promise<void> {
 	try {
-		await Promise.all([pending, stopAllOpenCodeServers()]);
+		await pending;
 		process.exit(0);
 	} catch (err) {
-		log.error("Headless shutdown remains open because OpenCode process termination was not confirmed", { error: String(err) });
+		log.error("Headless shutdown could not finish its pending work", { error: String(err) });
 	}
 }
 
 function shutdown(signal: string): void {
-	// A second Ctrl-C while the last write is pending means "now" (an unverified OpenCode server still holds the exit).
+	// A second Ctrl-C while the last write is pending means "now".
 	if (shuttingDown) {
-		void exitAfterOpenCodeShutdown();
+		void exitAfterShutdown();
 		return;
 	}
 	shuttingDown = true;
@@ -640,7 +638,7 @@ function shutdown(signal: string): void {
 	accountLogins.closeAll();
 	stopTunnel();
 	// Give the focus tracker's last write a moment; never let a stuck disk hold the exit.
-	void exitAfterOpenCodeShutdown(Promise.race([focusFlushed, new Promise((resolve) => setTimeout(resolve, SHUTDOWN_FLUSH_TIMEOUT_MS))]).catch(() => {}));
+	void exitAfterShutdown(Promise.race([focusFlushed, new Promise((resolve) => setTimeout(resolve, SHUTDOWN_FLUSH_TIMEOUT_MS))]).catch(() => {}));
 }
 
 process.on("SIGINT", () => shutdown("SIGINT"));

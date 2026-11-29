@@ -12887,6 +12887,16 @@ describe("resumeTaskSession — the Resume Session path dev3 agent resume reuses
 		expect(agents.resolveCommandForAgent).not.toHaveBeenCalled();
 	});
 
+	it("never restores a saved column-agent pane as a generic task agent", async () => {
+		const task = arrange([LIVE], [`${LIVE}.jsonl`]);
+		task.sessionState!.panes[0]!.columnAgent = true;
+		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(false);
+
+		await expect(resumeTaskSession("task-1", { refuseLive: true, requireSessionIds: true }))
+			.rejects.toMatchObject({ reason: "no-saved-session" });
+		expect(agents.resolveCommandForAgent).not.toHaveBeenCalled();
+	});
+
 	it("judges the harness by the pane's agent record, the way the relaunch does", async () => {
 		const task = arrange(["wrapped-1"], []);
 		task.sessionState!.panes[0] = { ...task.sessionState!.panes[0], agentCmd: "/opt/tools/my-wrapper", agentFamily: null };

@@ -35,22 +35,21 @@ describe("global quit proxy cleanup", () => {
 		await loadGlobalQuitCleanup({
 			killModelSidecarNow: kill,
 			claudeSessionWatches: { close: closeWatches },
-			stopAllOpenCodeServers: vi.fn(async () => {}),
 		})();
 		expect(closeWatches).toHaveBeenCalledExactlyOnceWith();
 		expect(kill).toHaveBeenCalledExactlyOnceWith();
 	});
 
-	it("leaves every live-app service running when OpenCode shutdown cannot be verified", async () => {
+	it("does not make app quit depend on managed OpenCode servers", async () => {
 		const stopSocketServer = vi.fn();
 		const kill = vi.fn();
 		const run = loadGlobalQuitCleanup({
-			stopAllOpenCodeServers: vi.fn(async () => { throw new Error("server still alive"); }),
 			stopSocketServer,
 			killModelSidecarNow: kill,
 		});
-		await expect(run()).rejects.toThrow("server still alive");
-		expect(stopSocketServer).not.toHaveBeenCalled();
-		expect(kill).not.toHaveBeenCalled();
+		await expect(run()).resolves.toBeUndefined();
+		expect(stopSocketServer).toHaveBeenCalledOnce();
+		expect(kill).toHaveBeenCalledOnce();
+		expect(source.getText()).not.toContain("stopAllOpenCodeServers");
 	});
 });

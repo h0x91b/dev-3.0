@@ -1,5 +1,7 @@
 # Context
 
+Superseded on 2026-11-29 by `decisions/2026/11/29/opencode-v2-server-lifetime.md`: managed servers now survive app quit and are adopted when terminals reconnect.
+
 OpenCode V2's root TUI refuses `--model`, `--agent` and `--prompt`, and dev3 had no way to learn an OpenCode `ses_…` ID, so it could neither launch V2 with a preset's model nor resume a pane's exact conversation. V1 users must keep today's CLI behavior.
 
 # Investigation

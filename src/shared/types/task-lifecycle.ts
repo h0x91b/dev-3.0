@@ -100,6 +100,8 @@ export interface PaneSessionEntry {
 	parked?: boolean;
 	/** A one-shot bug-hunter pane: never parked, dropped when its pane is gone. */
 	hunter?: boolean;
+	/** A column-agent pane is auxiliary and must not be restored as a generic task agent. */
+	columnAgent?: boolean;
 	/** `true` on the task's own agent pane (written by its launch), `false` on every agent
 	 *  spawned later. Only the main pane may restore the task-level agent after another pane
 	 *  exits. Entries saved before the flag lack the key; see `mainPaneEntry`. */

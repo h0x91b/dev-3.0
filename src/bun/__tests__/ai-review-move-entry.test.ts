@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 	getProject: vi.fn(),
 	getTask: vi.fn(),
 	updateTask: vi.fn(),
+	updateTaskWith: vi.fn(),
 	resolveProjectConfig: vi.fn(),
 	resolveProjectEnv: vi.fn(async () => ({})),
 	resolveOperationalProjectConfig: vi.fn(async () => ({ devScript: "", portCount: 0, env: {} })),
@@ -100,6 +101,7 @@ vi.mock("../data", () => ({
 	getProject: mocks.getProject,
 	getTask: mocks.getTask,
 	updateTask: mocks.updateTask,
+	updateTaskWith: mocks.updateTaskWith,
 }));
 vi.mock("../repo-config", () => ({
 	resolveProjectConfig: mocks.resolveProjectConfig,
@@ -205,6 +207,11 @@ function trackTask(task: Task): { current: () => Task } {
 		stored = { ...stored, ...updates, updatedAt: new Date().toISOString() };
 		return { ...stored };
 	});
+	mocks.updateTaskWith.mockImplementation(async (_project: Project, _taskId: string, mutate: (task: Task) => { updates: Partial<Task>; result: unknown }) => {
+		const result = await mutate(stored);
+		stored = { ...stored, ...result.updates };
+		return { task: { ...stored }, result: result.result };
+	});
 	return { current: () => stored };
 }
 
@@ -276,6 +283,38 @@ describe("moveTask → AI Review on a native task", () => {
 		);
 		expect(mocks.startOpenCodePrompt).toHaveBeenCalledWith(TASK_ID, "ses_column", "review this branch");
 		expect(mocks.splitNativeTaskPane).toHaveBeenCalledTimes(1);
+	});
+
+	it("registers a tmux column agent against the latest task pane snapshot", async () => {
+		const mainPane = { paneId: "%1", sessionId: "ses_main", main: true, agentCmd: "claude", agentId: "builtin-claude", configId: "claude-default" };
+		const task = nativeTask({ terminalBackend: "tmux", sessionState: { panes: [mainPane] } });
+		const tracked = trackTask(task);
+		mocks.tmuxHasSession.mockResolvedValue(true);
+		mocks.tmuxListPanes.mockResolvedValue([{ paneId: "%1", startCommand: "shell" }]);
+		mocks.tmuxSplitWindow.mockResolvedValue({ paneId: "%2", stderr: "" });
+		mocks.tmuxSelectPane.mockResolvedValue(undefined);
+		mocks.resolveCommandForAgent.mockResolvedValue({
+			command: "opencode",
+			agent: { id: "builtin-opencode", name: "OpenCode", baseCommand: "opencode", configurations: [], defaultConfigId: "v2", opencodeProtocol: "v2" },
+			config: { id: "v2" },
+			extraEnv: {},
+			openCodeLaunch: { prompt: "review this branch", additionalArgs: [] },
+		} as never);
+		let completePrepare!: (value: { command: string; sessionId: string; passwordEnv: { OPENCODE_PASSWORD: string; OPENCODE_SERVER_PASSWORD: string } }) => void;
+		mocks.prepareOpenCodeLaunch.mockReturnValueOnce(new Promise((resolve) => { completePrepare = resolve; }));
+		const { launchColumnAgent } = await import("../rpc-handlers/tmux-pty/task-launch");
+
+		const launch = launchColumnAgent(PROJECT, task, { agentId: "builtin-opencode", configId: "v2", prompt: "review" }, { paneTitle: "AI Review" });
+		await vi.waitFor(() => expect(mocks.prepareOpenCodeLaunch).toHaveBeenCalledOnce());
+		await mocks.updateTask(PROJECT, TASK_ID, { sessionState: { panes: [mainPane, { paneId: "%3", sessionId: "ses_concurrent", main: false }] } });
+		completePrepare({ command: "opencode --server http://127.0.0.1 --session ses_column", sessionId: "ses_column", passwordEnv: { OPENCODE_PASSWORD: "private", OPENCODE_SERVER_PASSWORD: "private" } });
+		await launch;
+
+		expect(tracked.current().sessionState?.panes).toEqual([
+			mainPane,
+			{ paneId: "%3", sessionId: "ses_concurrent", main: false },
+			expect.objectContaining({ paneId: "%2", sessionId: "ses_column", main: false, columnAgent: true }),
+		]);
 	});
 
 	it("rejects a V2 column-agent pane without a stable native identity", async () => {

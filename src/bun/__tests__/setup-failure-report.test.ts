@@ -247,15 +247,19 @@ describe("watchSetupFailure", () => {
 		expect(seen).toEqual([]);
 	});
 
-	it("gives up after the deadline rather than polling forever", async () => {
+	it("keeps watching past an hour so a long setup still reports its verdict", async () => {
 		const seen: number[] = [];
-		watch.watchSetupFailure(TASK, (c) => void seen.push(c), { intervalMs: 5, maxMs: 10 });
-		await settle();
-		expect(watch.watchedSetupFailureTasks()).toEqual([]);
-
-		writeFileSync(exitPath(), "6");
-		await settle();
-		expect(seen).toEqual([]);
+		vi.useFakeTimers();
+		try {
+			watch.watchSetupFailure(TASK, (code) => void seen.push(code), { intervalMs: 5 });
+			vi.setSystemTime(Date.now() + 61 * 60 * 1000);
+			writeFileSync(exitPath(), "6");
+			await vi.advanceTimersByTimeAsync(5);
+			expect(seen).toEqual([6]);
+			expect(watch.watchedSetupFailureTasks()).toEqual([]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("treats a garbled or zero code as a plain failure", async () => {

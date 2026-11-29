@@ -30,6 +30,7 @@
 
 import type { Task } from "../shared/types";
 import { taskSeqLabel } from "../shared/types";
+import * as data from "./data";
 import type { TaskPaneBackendKind } from "../shared/task-panes";
 import type { SplitOrientation } from "../shared/split-tree";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
@@ -601,16 +602,32 @@ export async function openTaskPaneInNamedWindow(spec: TaskPaneLaunch & { windowN
  */
 export async function closeTaskPane(task: Task, handle: AuxPaneHandle, socket: string): Promise<void> {
 	// kill-pane fires no pane-exited hook, so an OpenCode V2 pane's server is stopped here.
-	const sessionId = handle.backend === "native"
+	let sessionId = handle.backend === "native"
 		? (await listNativeTaskAgents(task)).find((pane) => pane.paneId === handle.paneId)?.sessionId
 		: task.sessionState?.panes.find((pane) => pane.paneId === handle.paneId)?.sessionId;
-	if (handle.backend === "native") {
-		const { state } = await closeNativeTaskPane(task.id, handle.paneId);
-		if (state?.panes.some((pane) => pane.paneId === handle.paneId)) {
-			throw new Error(`native pane ${handle.paneId} is still in the pane set after closing it`);
+	let paneClosed = false;
+	try {
+		if (handle.backend === "native") {
+			const { state } = await closeNativeTaskPane(task.id, handle.paneId);
+			if (state?.panes.some((pane) => pane.paneId === handle.paneId)) {
+				throw new Error(`native pane ${handle.paneId} is still in the pane set after closing it`);
+			}
+			paneClosed = true;
+		} else {
+			await tmux.killPane(handle.paneId, { socket });
+			paneClosed = true;
+			const project = await data.getProject(task.projectId);
+			const removed = await data.updateTaskWith(project, task.id, (current) => {
+				const panes = current.sessionState?.panes ?? [];
+				const entry = panes.find((pane) => pane.paneId === handle.paneId);
+				return {
+					updates: entry ? { sessionState: { panes: panes.filter((pane) => pane.paneId !== handle.paneId) } } : {},
+					result: entry?.sessionId,
+				};
+			});
+			sessionId = removed.result ?? sessionId;
 		}
-	} else {
-		await tmux.killPane(handle.paneId, { socket });
+	} finally {
+		if (paneClosed && sessionId) await stopOpenCodeServer(task.id, sessionId);
 	}
-	if (sessionId) await stopOpenCodeServer(task.id, sessionId);
 }

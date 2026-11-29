@@ -1162,9 +1162,13 @@ export async function launchColumnAgent(
 		if (openCodeSessionId) {
 			// A V2 pane must be findable by its id, or closing it could not stop its server.
 			if (!hasStablePaneIdentity(handle)) throw new Error("OpenCode column-agent session has no stable pane identity.");
+			const paneId = handle.paneId;
 			const attribution = { agentCmd: resolvedBaseCmd, sessionId: openCodeSessionId, agentId, configId, agentFamily: resolvedAgentFamily };
 			if (handle.backend === "tmux") {
-				await data.updateTask(project, task.id, { sessionState: { panes: [...(task.sessionState?.panes ?? []), { ...attribution, paneId: handle.paneId, main: false }] } });
+				await data.updateTaskWith(project, task.id, (current) => ({
+					updates: { sessionState: { panes: [...(current.sessionState?.panes ?? []), { ...attribution, paneId, main: false, columnAgent: true }] } },
+					result: undefined,
+				}));
 			} else {
 				await writeNativeAgentAttribution(scriptPath, attribution, { required: true });
 			}
@@ -1272,11 +1276,17 @@ export async function handlePaneExited(taskId: string, exitedPaneId: string): Pr
 		// A native pane is owned by its launch-script sidecar, not sessionState: only its server needs stopping.
 		if (taskTerminalBackendIdentity(task) === "native") {
 			const owner = (await listNativeTaskAgents(task, { includeDead: true })).find((pane) => pane.paneId === exitedPaneId);
-			if (owner?.sessionId) await stopOpenCodeServer(taskId, owner.sessionId);
+			if (owner?.sessionId) {
+				try { await stopOpenCodeServer(taskId, owner.sessionId); }
+				catch (error) { log.warn("Could not stop OpenCode after its native pane exited", { taskId: taskId.slice(0, 8), error: String(error) }); }
+			}
 			return;
 		}
 		const exitedSessionId = panes.find((pane) => pane.paneId === exitedPaneId)?.sessionId;
-		if (exitedSessionId) await stopOpenCodeServer(taskId, exitedSessionId);
+		if (exitedSessionId) {
+			try { await stopOpenCodeServer(taskId, exitedSessionId); }
+			catch (error) { log.warn("Could not stop OpenCode after its tmux pane exited", { taskId: taskId.slice(0, 8), error: String(error) }); }
+		}
 		if (!panes.length) return;
 
 		const socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
@@ -1306,9 +1316,9 @@ export async function handlePaneExited(taskId: string, exitedPaneId: string): Pr
 		}
 
 		// The last agent pane is gone: keep its conversation id by parking instead of dropping.
-		if (!surviving.some(p => !p.parked && !p.hunter)) {
+		if (!surviving.some(p => !p.parked && !p.hunter && !p.columnAgent)) {
 			const kept = new Set(surviving);
-			surviving = panes.flatMap(p => kept.has(p) ? [p] : p.hunter ? [] : [{ ...p, paneId: null, parked: true }]);
+			surviving = panes.flatMap(p => kept.has(p) ? [p] : p.hunter || p.columnAgent ? [] : [{ ...p, paneId: null, parked: true }]);
 		}
 
 		if (surviving.length !== panes.length || surviving.some((p, i) => p.paneId !== panes[i].paneId || p.parked !== panes[i].parked)) {

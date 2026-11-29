@@ -63,6 +63,19 @@ describe("isPidAlive", () => {
 		expect(isPidAlive(100, deps)).toBe(false);
 		expect(isPidAlive(424242, deps), "unknown pid").toBe(false);
 	});
+
+	it("treats EPERM as alive but rejects unrelated process.kill errors", () => {
+		const permissionDenied: ReaperDeps = {
+			kill(): void { throw Object.assign(new Error("EPERM"), { code: "EPERM" }); },
+			sleep: async () => {},
+		};
+		const invalidArgument: ReaperDeps = {
+			kill(): void { throw Object.assign(new Error("invalid argument"), { code: "ERR_INVALID_ARG_TYPE" }); },
+			sleep: async () => {},
+		};
+		expect(isPidAlive(77, permissionDenied)).toBe(true);
+		expect(isPidAlive(77, invalidArgument)).toBe(false);
+	});
 });
 
 describe("signalPids", () => {

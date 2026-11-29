@@ -89,7 +89,7 @@ const settings = {
 	"settings.configName": "Nombre",
 	"settings.configModel": "Modelo",
 	"settings.openCodeProtocol": "Protocolo de OpenCode",
-	"settings.openCodeProtocolHint": "Se aplica a todos los ajustes de este agente OpenCode. V1 usa el CLI heredado; v2 usa sesiones gestionadas y reanuda la sesión exacta.",
+	"settings.openCodeProtocolHint": "Se aplica a todos los ajustes de este agente OpenCode. V1 usa el CLI heredado; v2 usa sesiones gestionadas y reanuda la sesión exacta. V2 requiere el ejecutable opencode directamente; no admite comandos envoltorio como npx opencode.",
 	"settings.openCodeProtocolV1": "CLI heredado (v1)",
 	"settings.openCodeProtocolV2": "Sesiones gestionadas (v2)",
 	"settings.configAppendPrompt": "Prompt adicional",

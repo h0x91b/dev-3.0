@@ -16,7 +16,7 @@ export interface OpenCodeLaunchSpec {
 	additionalArgs: string[];
 }
 
-const RESERVED_TUI_ARGS = new Set(["--server", "--session", "-s", "--continue", "-c", "--prompt", "--dir", "--directory", "--standalone", "--agent"]);
+const RESERVED_TUI_ARGS = new Set(["--server", "--session", "-s", "--continue", "-c", "--prompt", "--dir", "--directory", "--standalone", "--agent", "--port", "--hostname", "-m", "--model"]);
 
 /** The opencode executable of a V2 agent: bare or `env`-prefixed, with no arguments (dev3 manages them). */
 export function openCodeBinary(baseCmd: string): string {

@@ -89,7 +89,7 @@ const settings = {
 	"settings.configName": "Название",
 	"settings.configModel": "Модель",
 	"settings.openCodeProtocol": "Протокол OpenCode",
-	"settings.openCodeProtocolHint": "Применяется ко всем пресетам этого агента OpenCode. V1 использует старый CLI, а v2 — управляемые сессии и точное возобновление.",
+	"settings.openCodeProtocolHint": "Применяется ко всем пресетам этого агента OpenCode. V1 использует старый CLI, а v2 — управляемые сессии и точное возобновление. Для v2 нужна прямая команда opencode; команды-обёртки, например npx opencode, не поддерживаются.",
 	"settings.openCodeProtocolV1": "Старый CLI (v1)",
 	"settings.openCodeProtocolV2": "Управляемые сессии (v2)",
 	"settings.configAppendPrompt": "Дополнение к промпту",

@@ -293,6 +293,7 @@ describe("AgentSettingsSection — preset library", () => {
 		expect(screen.queryByLabelText("settings.openCodeProtocol")).toBeNull();
 		await expandAgent(user, "OpenCode");
 
+		expect(screen.getByText("settings.openCodeProtocolHint")).toBeTruthy();
 		const protocol = screen.getByRole("combobox", { name: "settings.openCodeProtocol" });
 		expect(protocol.textContent).toContain("settings.openCodeProtocolV1");
 		await user.click(protocol);

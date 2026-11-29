@@ -24,7 +24,7 @@ export function isPidAlive(pid: number, deps: ReaperDeps = defaultReaperDeps): b
 		deps.kill(pid, 0);
 		return true;
 	} catch (error) {
-		return (error as NodeJS.ErrnoException).code !== "ESRCH";
+		return (error as NodeJS.ErrnoException).code === "EPERM";
 	}
 }
 
