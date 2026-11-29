@@ -128,6 +128,16 @@ export function excludeClaudeRuntimeState(configDir: string, skillNames: readonl
 }
 
 /**
+ * A pinned config dir's `settings.json` that dev3 itself created (none existed before the launch).
+ * Untracked, it reads as uncommitted work in the project. Excluded only while the repo does not track it. Never throws.
+ */
+export function excludeDev3CreatedClaudeSettings(configDir: string): void {
+	const file = join(configDir, "settings.json");
+	if (!existsSync(file) || isGitTracked(file)) return;
+	addExcludeRules(`config-settings:${configDir}`, configDir, (prefix) => [`/${escapeExcludePrefix(prefix)}settings.json`], "dev3-created Claude settings");
+}
+
+/**
  * dev3 writes Claude's hooks and approvals into the task folder's
  * `.claude/settings.local.json`. Untracked, it reads as uncommitted work: it holds
  * back the merge-completion offer and warns on Complete. Exclude it unless the

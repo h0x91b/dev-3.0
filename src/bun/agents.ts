@@ -47,7 +47,7 @@ import { writeCodexModelCatalog } from "./codex-model-catalog";
 import { loadModelCatalog } from "./model-catalog-store";
 import { ensureModelSidecar, preflightModelRoles } from "./model-sidecar";
 import { CLAUDE_SKILL_BODY, CLAUDE_SKILL_NAMES, CODEX_SKILL_BODY, GENERIC_SKILL_BODY, installClaudeConfigDir } from "./agent-skills";
-import { claudeLoginKeptOutOfGit, excludeClaudeRuntimeState, isGitTracked } from "./claude-config-git";
+import { claudeLoginKeptOutOfGit, excludeClaudeRuntimeState, excludeDev3CreatedClaudeSettings, isGitTracked } from "./claude-config-git";
 import { launchClaudeConfigLocation, pinnedClaudeConfigDir } from "../shared/claude-config-dir";
 import { rememberPinnedClaudeConfigDir } from "./claude-config-dirs";
 import { updateClaudeJson } from "./claude-json-update";
@@ -1757,9 +1757,13 @@ export function ensureClaudeConfigDir(
 	}
 	try {
 		// A committed settings.json stays untouched: the dev3 entries go to the task's own local settings.
-		const tracked = isGitTracked(join(location.dir, "settings.json"));
+		const settingsPath = join(location.dir, "settings.json");
+		const tracked = isGitTracked(settingsPath);
+		const hadSettings = existsSync(settingsPath);
 		installClaudeConfigDir(location.dir, homedir(), tracked ? taskLocalClaudeSettings(cwd) : undefined);
 		excludeClaudeRuntimeState(location.dir, CLAUDE_SKILL_NAMES);
+		// A settings.json the user already had stays visible to git; only the one dev3 just created is hidden.
+		if (!hadSettings) excludeDev3CreatedClaudeSettings(location.dir);
 	} catch (err) {
 		log.warn("Failed to provision pinned Claude config dir (non-fatal)", { error: String(err) });
 	}

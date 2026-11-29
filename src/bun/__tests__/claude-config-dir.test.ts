@@ -196,6 +196,47 @@ describe("ensureClaudeTrust / ensureClaudeConfigDir with a pinned dir", () => {
 		expect(git("status", "--porcelain").toString()).toBe("");
 	});
 
+	describe("the pinned dir's settings.json inside a repo", () => {
+		let project = "";
+		let pinned = "";
+		const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd: project });
+
+		beforeEach(() => {
+			project = join(home, "project");
+			pinned = join(project, ".claude");
+			mkdirSync(project);
+			git("init", "-q");
+			vi.stubEnv("DEV3_HOME", join(home, ".dev3.0"));
+			// The suite stubs Bun.spawnSync; these tests need real git answers.
+			vi.doMock("../spawn", async (importOriginal) => ({
+				...(await importOriginal<typeof import("../spawn")>()),
+				spawnSync: (cmd: string[], opts: { cwd: string; env?: Record<string, string> }) => {
+					const res = spawnSyncNode(cmd[0], cmd.slice(1), { cwd: opts.cwd, env: { ...process.env, ...opts.env } });
+					return { exitCode: res.status, stdout: res.stdout, stderr: res.stderr };
+				},
+			}));
+		});
+
+		it("hides the settings.json dev3 created, so the project reads as clean", async () => {
+			const { ensureClaudeConfigDir } = await import("../agents");
+			ensureClaudeConfigDir({ CLAUDE_CONFIG_DIR: pinned }, project, "darwin");
+
+			expect(existsSync(join(pinned, "settings.json"))).toBe(true);
+			expect(git("status", "--porcelain", "-uall").toString()).toBe("");
+			expect(readFileSync(join(project, ".git", "info", "exclude"), "utf-8")).toContain("/.claude/settings.json");
+		});
+
+		it("leaves an untracked settings.json the user already had visible", async () => {
+			mkdirSync(pinned);
+			writeFileSync(join(pinned, "settings.json"), "{}\n");
+			const { ensureClaudeConfigDir } = await import("../agents");
+			ensureClaudeConfigDir({ CLAUDE_CONFIG_DIR: pinned }, project, "darwin");
+
+			expect(git("status", "--porcelain", "-uall").toString().trim()).toBe("?? .claude/settings.json");
+			expect(readFileSync(join(project, ".git", "info", "exclude"), "utf-8")).not.toContain("/.claude/settings.json");
+		});
+	});
+
 	describe("off macOS, a pin whose login git would not ignore after provisioning", () => {
 		let project = "";
 		let pinned = "";
