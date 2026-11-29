@@ -288,6 +288,7 @@ const terminal = {
 	"quickShell.open": "Shell rápido",
 	"quickShell.tooltipWithShortcut": "Shell rápido — nuevo scratch en Operations (⌘⇧`)",
 	"fileDrop.uploadFailed": "Error al subir el archivo: {error}",
+	"fileDrop.tooLargePathInserted": "{name} supera los 100 MB, así que no se subió. En su lugar se insertó su ruta original.",
 	"imagePaste.failed": "No se pudo pegar la imagen del portapapeles. Guárdala como archivo y arrástrala aquí.",
 
 	// Touch composer (mobile input mode)

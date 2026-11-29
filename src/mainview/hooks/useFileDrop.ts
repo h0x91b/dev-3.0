@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from "react";
 import { useT } from "../i18n";
 import { toast } from "../toast";
 import { uploadDroppedFile } from "../utils/uploadDroppedFile";
+import { oversizedDropPath } from "../utils/droppedFiles";
 
 export function useFileDrop(
 	projectId: string,
@@ -63,7 +64,11 @@ export function useFileDrop(
 					}
 				} catch (err) {
 					console.error(`[useFileDrop] file upload failed for "${file.name}":`, err);
-					toast.error(t("fileDrop.uploadFailed", { error: String(err instanceof Error ? err.message : err) }), { taskId });
+					const hostPath = await oversizedDropPath(file);
+					if (hostPath) onFileDropped(hostPath);
+					toast.error(hostPath
+						? t("fileDrop.tooLargePathInserted", { name: file.name })
+						: t("fileDrop.uploadFailed", { error: String(err instanceof Error ? err.message : err) }), { taskId });
 				}
 			}));
 		},
