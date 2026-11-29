@@ -2025,6 +2025,7 @@ describe("ActiveTasksSidebar — space scope", () => {
 		const { api } = await import("../../rpc");
 		localStorage.setItem("dev3-sidebar-scope", "project");
 		(api.request.getSpaces as ReturnType<typeof vi.fn>).mockResolvedValueOnce(mockSpaces([["p1", "p2"]]));
+		// Models the mixed space-board store, including tasks appended by taskUpdated pushes.
 		renderSidebarWith([project, otherProject], "sp_0", [
 			makeTask(),
 			makeTask({ id: "t-sibling", projectId: "p2", title: "Sibling task", groupId: "g2" }),
@@ -2043,14 +2044,19 @@ describe("ActiveTasksSidebar — space scope", () => {
 		(api.request.getSpaces as ReturnType<typeof vi.fn>).mockReturnValueOnce(
 			new Promise((resolve) => { resolveSpaces = resolve; }),
 		);
-		(api.request.getAllProjectTasks as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+		(api.request.getAllProjectTasks as ReturnType<typeof vi.fn>).mockResolvedValue([
+			{ projectId: "p1", todoCount: 0, tasks: [makeTask({ id: "t-in-space", projectId: "p1", title: "In-space task" })] },
 			{ projectId: "p3", todoCount: 0, tasks: [makeTask({ id: "t-foreign", projectId: "p3", title: "Foreign task" })] },
 		]);
 		renderSidebarWith([project, strangerProject], "sp_0");
 		await waitFor(() => expect(api.request.getAllProjectTasks).toHaveBeenCalled());
 		await act(async () => { await Promise.resolve(); });
+		expect(screen.getByText("Loading tasks from all projects…")).toBeInTheDocument();
+		expect(screen.queryByText("In-space task")).not.toBeInTheDocument();
 		expect(screen.queryByText("Foreign task")).not.toBeInTheDocument();
 		await act(async () => { resolveSpaces(mockSpaces([["p1"]])); });
+		await waitFor(() => expect(screen.getByText("In-space task")).toBeInTheDocument());
+		expect(screen.queryByText("Foreign task")).not.toBeInTheDocument();
 	});
 });
 
