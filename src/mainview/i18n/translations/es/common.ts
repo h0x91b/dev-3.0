@@ -165,6 +165,7 @@ const common = {
 	"toast.agent.openSender": "Abrir la tarea remitente {task}",
 	"toast.agent.openRecipient": "Abrir la tarea destinataria {task}",
 	"toast.agent.taskGone": "La tarea #{seq} ya no existe",
+	"toast.agent.taskGoneUnnumbered": "Esta tarea ya no existe",
 	"toast.dismiss": "Descartar",
 	"toast.clearAll": "Descartar todo",
 	"toast.agent.earlier_one": "+{count} anterior",

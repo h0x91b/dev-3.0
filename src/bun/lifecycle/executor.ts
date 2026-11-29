@@ -71,6 +71,7 @@ import {
 } from "../rpc-handlers/tmux-pty";
 import { resolveOperationalProjectConfig } from "../rpc-handlers/settings-config";
 import {
+	buildGeneratedScriptRunnerCommand,
 	buildScriptRunnerCommand,
 	buildTaskLifecycleEnv,
 	dropQueuedQuestionsAttention,
@@ -80,6 +81,7 @@ import {
 	notifyWatchedTaskStatusChange,
 	pushCliAttention,
 	pushCliToast,
+	writeLaunchScript,
 } from "../rpc-handlers/shared";
 import { assertPosixLaunchDialect, launchDialect } from "../../shared/platform-launch";
 import type { LifecycleEffect } from "./effects";
@@ -89,6 +91,7 @@ import {
 	cleanupNoteContent,
 	cleanupScriptFiles,
 	cleanupToastContent,
+	createPrivateRunOutputFiles,
 	readCleanupExitCode,
 	readCleanupLogTail,
 	removeCleanupRunFiles,
@@ -682,7 +685,8 @@ async function surfaceCleanupFailure(
 	const fields = { taskId: task.id.slice(0, 8) };
 	try {
 		pushCliToast({
-			taskId: task.id,
+			// A deleted task has nothing to open: no click target, no overflow bell for it.
+			taskId: transition.toStatus === "deleted" ? null : task.id,
 			projectId: project.id,
 			...cleanupToastContent(outcome, transition.toStatus !== "deleted"),
 			level: "error",
@@ -721,7 +725,8 @@ export async function runCleanupScript(
 	const resolved = project.kind === "virtual" && !isOpsWorktreeTask(task)
 		? project
 		: await resolveOperationalProjectConfig(rootProject, task.worktreePath, { foreignCode: task.foreignCode });
-	const script = resolved.cleanupScript?.trim() || 'echo "Task finished"';
+	const configuredScript = resolved.cleanupScript?.trim();
+	const script = configuredScript || 'echo "Task finished"';
 	const dialect = launchDialect();
 	const files = cleanupScriptFiles(task.id);
 	const cleanupEnv = {
@@ -731,24 +736,25 @@ export async function runCleanupScript(
 	// The cleanup script is shown in a throwaway tmux session — POSIX-only.
 	assertPosixLaunchDialect("the cleanup-script tmux session");
 	const shellPath = getUserShell();
-	removeCleanupRunFiles(files, ["status", "log"]);
-	await Promise.all([
-		Bun.write(files.body, `${[...dialect.header(), script].join("\n")}\n`),
-		Bun.write(files.wrapper, buildCleanupWrapper(files, buildScriptRunnerCommand(files.body, { shellPath }))),
-	]);
 	const socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
 	const sessionName = cleanupSessionName(task.id);
 	const taskId = task.id.slice(0, 8);
 	log.info("Running cleanup script", { taskId, session: sessionName });
 	let outcome: CleanupOutcome;
 	try {
+		removeCleanupRunFiles(files, ["status", "log"]);
+		createPrivateRunOutputFiles(files);
+		await Promise.all([
+			writeLaunchScript(files.body, `${[...dialect.header(), script].join("\n")}\n`, { private: true }),
+			writeLaunchScript(files.wrapper, buildCleanupWrapper(files, buildScriptRunnerCommand(files.body, { shellPath })), { private: true }),
+		]);
 		const proc = tmux.spawnAttachedSession({
 			socket,
 			configFile: activeTmuxConfigPath(),
 			sessionName,
 			cwd: task.worktreePath,
 			envFlags: cleanupEnv,
-			command: buildScriptRunnerCommand(files.wrapper, { shellPath: "/bin/sh" }),
+			command: buildGeneratedScriptRunnerCommand(files.wrapper),
 			// Session env only via `-e`: a client env would become the global env of
 			// a server this cleanup session happens to start.
 			terminal: { cols: 220, rows: 50, data: () => {} },
@@ -775,7 +781,9 @@ export async function runCleanupScript(
 		log.warn("Cleanup script could not start", { taskId, session: sessionName, error: String(error) });
 		outcome = { kind: "unfinished", reason: "could-not-start", detail: error instanceof Error ? error.message : String(error) };
 	}
-	if (outcome.kind !== "ok") await surfaceCleanupFailure(task, project, transition, outcome, await readCleanupLogTail(files));
+	// With no script configured the user asked for nothing, so a hiccup is only logged.
+	if (outcome.kind !== "ok" && !configuredScript) log.warn("Default cleanup run did not succeed", { taskId, outcome: outcome.kind });
+	else if (outcome.kind !== "ok") await surfaceCleanupFailure(task, project, transition, outcome, await readCleanupLogTail(files));
 	removeCleanupRunFiles(files);
 }
 

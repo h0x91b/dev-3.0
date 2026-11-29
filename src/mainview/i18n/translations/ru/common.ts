@@ -167,6 +167,7 @@ const common = {
 	"toast.agent.openSender": "Открыть задачу-отправителя {task}",
 	"toast.agent.openRecipient": "Открыть задачу-получателя {task}",
 	"toast.agent.taskGone": "Задачи #{seq} больше нет",
+	"toast.agent.taskGoneUnnumbered": "Этой задачи больше нет",
 	"toast.dismiss": "Закрыть",
 	"toast.clearAll": "Убрать все",
 	"toast.agent.earlier_one": "+{count} ранее",

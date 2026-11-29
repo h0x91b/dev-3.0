@@ -5,6 +5,8 @@ export {
 	shellQuote,
 	getScriptShellPath,
 	buildScriptRunnerCommand,
+	buildGeneratedScriptRunnerCommand,
+	writeLaunchScript,
 	buildEnvExports,
 	portableReadKey,
 	buildCmdScript,

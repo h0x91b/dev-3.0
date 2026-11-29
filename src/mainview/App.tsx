@@ -1011,7 +1011,7 @@ function App() {
 	const openAgentToastEnd = useCallback(
 		async (end: AgentToastEnd) => {
 			const gone = () =>
-				toast.info(t("toast.agent.taskGone", { seq: end.seq }), {
+				toast.info(end.seq ? t("toast.agent.taskGone", { seq: end.seq }) : t("toast.agent.taskGoneUnnumbered"), {
 					context: [`#${end.seq}`, end.title].filter(Boolean).join(" "),
 				});
 			if (!projectsRef.current.some((p) => p.id === end.projectId)) {
@@ -2079,14 +2079,14 @@ function App() {
 			if (isProjectSilencedForDisplay(projectId)) return;
 			const onClick =
 				taskId && projectId
-					? () => openTaskFromNotification(taskId, projectId)
+					? () => void openAgentToastEnd({ taskId, projectId, seq: String(taskSeq ?? ""), title: taskTitle })
 					: undefined;
 			const context = taskToastContext(taskSeq, projectName, taskTitle);
 			toast[level](messageKey ? t(messageKey, messageParams) : message, { durationMs, onClick, context, taskId: taskId ?? undefined });
 		}
 		window.addEventListener("rpc:cliToast", onCliToast);
 		return () => window.removeEventListener("rpc:cliToast", onCliToast);
-	}, [openTaskFromNotification, t]);
+	}, [openAgentToastEnd, t]);
 
 	// One agent wrote into another task's agent (`dev3 message` from a worktree).
 	// Its own violet variant and a two-identity source line — the only toast whose

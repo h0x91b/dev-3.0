@@ -1,4 +1,4 @@
-import { unlinkSync } from "node:fs";
+import { chmodSync, unlinkSync, writeFileSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { launchDialect } from "../../shared/platform-launch";
 import type { CliToastMessageKey } from "../../shared/types";
@@ -55,6 +55,14 @@ export function buildCleanupWrapper(files: CleanupScriptFiles, runBody: string):
 	].join("\n")}\n`;
 }
 
+/** Empty and owner-only before the wrapper's `>` redirect truncates them: a truncate keeps the mode. */
+export function createPrivateRunOutputFiles(files: CleanupScriptFiles): void {
+	for (const path of [files.status, files.log]) {
+		writeFileSync(path, "", { mode: 0o600 });
+		chmodSync(path, 0o600);
+	}
+}
+
 export function removeCleanupRunFiles(files: CleanupScriptFiles, only: Array<keyof CleanupScriptFiles> = ["wrapper", "body", "status", "log"]): void {
 	for (const key of only) {
 		try {
@@ -86,7 +94,8 @@ export async function readCleanupLogTail(files: CleanupScriptFiles): Promise<str
 			const start = Math.max(0, size - CLEANUP_LOG_READ_BYTES);
 			const buffer = Buffer.alloc(size - start);
 			const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
-			let text = buffer.subarray(0, bytesRead).toString("utf8").replace(ANSI_PATTERN, "").replace(/\r/g, "");
+			// Redacted before the cut: a line cut through a key name would leak its value.
+			let text = redactSecrets(buffer.subarray(0, bytesRead).toString("utf8").replace(ANSI_PATTERN, "").replace(/\r/g, ""));
 			// A read that began mid-file starts on a cut line (and maybe a cut character).
 			// Keep that line when it is all there is: the 2000-char cap trims its cut head.
 			const rest = text.slice(text.indexOf("\n") + 1);
@@ -138,11 +147,25 @@ export function cleanupToastContent(
 	};
 }
 
-const SECRET_ASSIGNMENT = /\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY)[A-Za-z0-9_]*)\s*[=:]\s*\S+/gi;
+const SECRET_NAME = "(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|API_?KEY|PRIVATE_KEY|ACCESS_KEY|CREDENTIAL)";
+const VALUE = `"[^"\\n]*"|'[^'\\n]*'|\\S+`;
+const SECRET_PATTERNS: Array<[RegExp, string | ((...match: string[]) => string)]> = [
+	// NAME=value, any case, bare or quoted.
+	[new RegExp(`\\b([A-Za-z0-9_]*${SECRET_NAME}[A-Za-z0-9_]*)[ \\t]*=[ \\t]*(?:${VALUE})`, "gi"), "$1=[redacted]"],
+	// "key": "value" and 'key': 'value' as JSON or a dict dump prints them.
+	[new RegExp(`(["'])([A-Za-z0-9_.-]*${SECRET_NAME}[A-Za-z0-9_.-]*)\\1[ \\t]*:[ \\t]*(?:"(?:[^"\\\\\\n]|\\\\.)*"|'[^'\\n]*'|[^\\s,}\\]]+)`, "gi"), `$1$2$1: [redacted]`],
+	// X-Api-Key: abc, Authorization: Bearer abc.
+	[
+		/\b(X-[A-Za-z0-9-]*(?:Api-?Key|Token|Secret|Password|Auth)[A-Za-z0-9-]*|(?:Proxy-)?Authorization)[ \t]*:[ \t]*(?:(Bearer|Basic|Digest|Token)[ \t]+)?[^\s]+/gi,
+		(_all, name, scheme) => `${name}: ${scheme ? `${scheme} ` : ""}[redacted]`,
+	],
+	// KEY: value only for an UPPER_SNAKE key; lowercase prose like "invalid token: expired" stays.
+	[new RegExp(`\\b([A-Z0-9_]*${SECRET_NAME}[A-Z0-9_]*)[ \\t]*:[ \\t]*(?:${VALUE})`, "g"), "$1: [redacted]"],
+];
 
-/** The note outlives the toast and is readable by anyone with the task, so secret-looking values are masked. */
+/** Runs on the log's bounded read (16 KiB), so the cost is bounded too. */
 export function redactSecrets(text: string): string {
-	return text.replace(SECRET_ASSIGNMENT, "$1=[redacted]");
+	return SECRET_PATTERNS.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement as string), text);
 }
 
 export function cleanupNoteContent(outcome: Exclude<CleanupOutcome, { kind: "ok" }>, logTail: string): string {
@@ -153,7 +176,7 @@ export function cleanupNoteContent(outcome: Exclude<CleanupOutcome, { kind: "ok"
 		"What it should have removed (containers, databases, caches) may still be there.",
 		"Last output:",
 		"```",
-		redactSecrets(logTail).replaceAll("```", "'''") || "(no output)",
+		logTail.replaceAll("```", "'''") || "(no output)",
 		"```",
 	].join("\n");
 }

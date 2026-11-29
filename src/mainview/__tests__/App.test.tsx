@@ -2750,6 +2750,52 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(await screen.findByText(/ran past 10 min and was stopped/)).toBeInTheDocument();
 		});
 
+		it("says the task is gone when a CLI toast's task no longer exists", async () => {
+			mockBoards({ p1: [] });
+			await renderWithBoard();
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:cliToast", {
+					detail: { taskId: "t-deleted", projectId: "p1", message: "Cleanup failed", level: "error", taskSeq: 9 },
+				}));
+			});
+
+			await userEvent.click(await screen.findByRole("button", { name: /Cleanup failed/ }));
+
+			expect(await screen.findByText("Task #9 no longer exists")).toBeInTheDocument();
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-active-task-id", "");
+		});
+
+		it("says so without a number when the CLI toast carries none", async () => {
+			mockBoards({ p1: [] });
+			await renderWithBoard();
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:cliToast", {
+					detail: { taskId: "t-deleted", projectId: "p1", message: "Build finished", level: "info" },
+				}));
+			});
+
+			await userEvent.click(await screen.findByRole("button", { name: /Build finished/ }));
+
+			expect(await screen.findByText("This task no longer exists")).toBeInTheDocument();
+		});
+
+		it("opens a completed task's CLI toast as its board card", async () => {
+			mockBoards({ p1: [{ id: "t-done", status: "completed" }] });
+			await renderWithBoard();
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:cliToast", {
+					detail: { taskId: "t-done", projectId: "p1", message: "Cleanup failed", level: "error", taskSeq: 9 },
+				}));
+			});
+
+			await userEvent.click(await screen.findByRole("button", { name: /Cleanup failed/ }));
+
+			await waitFor(() => {
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-task-detail-id", "t-done");
+			});
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-active-task-id", "");
+		});
+
 		// The traffic screen already shows the message in full; a toast on top of it
 		// previews what is right there and covers its own destination. Suppression is
 		// about THIS message on ITS screen: an ordinary `dev3 notify` still gets through.

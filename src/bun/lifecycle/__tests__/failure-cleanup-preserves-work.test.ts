@@ -33,7 +33,7 @@ vi.mock("../../worktree-reaper", () => ({ reapWorktreeProcesses: vi.fn(async () 
 vi.mock("../../worktree-trust", () => ({ forgetWorktreeTrust: vi.fn(async () => undefined) }));
 vi.mock("../../settings", () => ({ loadSettings: vi.fn(async () => ({})), loadSettingsSync: vi.fn(() => ({})) }));
 vi.mock("../../shell-env", () => ({ getUserShell: vi.fn(() => "/bin/zsh") }));
-vi.mock("../../temp-paths", () => ({ dev3TaskTempPath: vi.fn(() => "/tmp/dev3/task"), dev3TempPath: vi.fn((name: string) => `/tmp/${name}`) }));
+vi.mock("../../temp-paths", () => ({ dev3TaskTempPath: vi.fn(() => "/tmp/dev3-lifecycle-test-task"), dev3TempPath: vi.fn((name: string) => `/tmp/${name}`) }));
 vi.mock("../../tmux", () => ({
 	DEFAULT_TMUX_SOCKET: "dev3",
 	activeTmuxConfigPath: vi.fn(() => "/tmp/dev3.tmux.conf"),
@@ -51,6 +51,8 @@ vi.mock("../../rpc-handlers/settings-config", () => ({
 }));
 vi.mock("../../rpc-handlers/shared", () => ({
 	buildScriptRunnerCommand: vi.fn((path: string) => `/bin/zsh ${path}`),
+	buildGeneratedScriptRunnerCommand: vi.fn((path: string) => `/bin/zsh ${path}`),
+	writeLaunchScript: vi.fn(async () => undefined),
 	buildTaskLifecycleEnv: vi.fn(() => ({})),
 	buildCleanupScriptEnv: vi.fn(() => ({})),
 	getPushMessage: vi.fn(() => null),
