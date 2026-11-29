@@ -124,6 +124,16 @@ describe("dev3 agent exit — confirmation", () => {
 		expect(scheduleExtraAgentExit).toHaveBeenCalledTimes(1);
 	});
 
+	it("asks a requester from another task even when the setting is off", async () => {
+		vi.mocked(loadSettings).mockResolvedValue({ confirmExtraAgentClose: false } as never);
+		vi.mocked(resolveScheduledMessageAuthorPane).mockResolvedValue({ ok: true, paneId: "%2" });
+		const handle = encodeAgentHandle({ paneId: "%2", sessionId: null, paneToken: "token", agentProcess: "77@Mon Jan 1 00:00:00 2024" });
+		const pending = exit({ requester, selfPaneId: null, agentHandle: handle });
+		await answer(true);
+		await expect(pending).resolves.toMatchObject({ outcome: "scheduled", self: false });
+		expect(push.mock.calls.filter(([channel]) => channel === "agentLaunchRequested")).toHaveLength(1);
+	});
+
 	it("asks when the setting was never stored", async () => {
 		vi.mocked(loadSettings).mockResolvedValue({} as never);
 		const pending = exit();

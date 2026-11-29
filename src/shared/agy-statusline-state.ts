@@ -23,11 +23,12 @@ export function agyStatuslineTaskDir(dev3Home: string, taskId: string): string |
 }
 
 /**
- * Which pane an agy process belongs to: tmux's pane, else the native terminal's, else the
- * conversation id. Two agy panes of one task must never share a state file.
+ * Which pane an agy process belongs to: the native terminal's pane id, else tmux's (a stale
+ * `TMUX_PANE` leaks into a native pane), else the conversation id.
+ * Two agy panes of one task must never share a state file.
  */
 export function agyPaneKey(env: Record<string, string | undefined>, conversationId: string | null): string | null {
-	const raw = env.TMUX_PANE?.trim() || env.DEV3_PANE_ID?.trim() || conversationId;
+	const raw = env.DEV3_PANE_ID?.trim() || env.TMUX_PANE?.trim() || conversationId;
 	return raw ? `p${raw.replace(/[^A-Za-z0-9._-]/g, "_")}` : null;
 }
 

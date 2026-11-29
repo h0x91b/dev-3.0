@@ -65,7 +65,7 @@ async function performExit(opts: AgentExitOptions): Promise<CliAgentExitOutcome>
 	// Before a dialog opens: the exit is for the agent the user is shown.
 	const binding = await captureExitBinding(task, target);
 	let current = task;
-	if (requester && (await loadSettings()).confirmExtraAgentClose !== false) {
+	if (requester && (requester.id !== task.id || (await loadSettings()).confirmExtraAgentClose !== false)) {
 		const answer = await askSessionApproval({
 			project, task, requester, reason: opts.reason,
 			subject: { sessionAction: { kind: "close-agent", paneId, agentLabel: agent } },

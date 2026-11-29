@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getApprovalResumeStatus, rememberResumeStatus } from "../approval-resume-status";
-import { AGY_WAIT_STALE_MS } from "../../shared/agy-statusline-state";
+import { AGY_WAIT_STALE_MS, agyPaneKey } from "../../shared/agy-statusline-state";
 import { addAgyPending, agyPendingSessionsOf, forgetAgyPane, forgetAgyTask, removeAgyPending } from "../agy-session-state";
 
 let home: string;
@@ -97,5 +97,13 @@ describe("forgetAgyPane", () => {
 		expect(getApprovalResumeStatus("t1:conv-b")).toBe("review-by-ai");
 		expect(existsSync(join(dir, "p_1.json"))).toBe(false);
 		expect(existsSync(join(dir, "p_2.json"))).toBe(true);
+	});
+});
+
+describe("agy pane key", () => {
+	it("prefers DEV3_PANE_ID over a stale TMUX_PANE, then the conversation id", () => {
+		expect(agyPaneKey({ DEV3_PANE_ID: "native-1", TMUX_PANE: "%3" }, "conv")).toBe("pnative-1");
+		expect(agyPaneKey({ TMUX_PANE: "%3" }, "conv")).toBe("p_3");
+		expect(agyPaneKey({}, "conv")).toBe("pconv");
 	});
 });
