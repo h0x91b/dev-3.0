@@ -25,6 +25,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { parseClaudeIdentity } from "../../shared/agent-accounts";
 import { claudeConfigLocation, managedClaudeAccountIdForConfigDir, pinnedClaudeConfigDir } from "../../shared/claude-config-dir";
 import { resolveDev3Home } from "../../shared/dev3-home";
 import { formatStatusLineSegment, parseClaudeStatusLinePayload } from "../../shared/rate-limits";
@@ -35,6 +36,15 @@ export const CLAUDE_ACCOUNT_RATE_LIMITS_DIR = join(RATE_LIMITS_DIR, "claude");
 export const CLAUDE_CONFIG_DIR_RATE_LIMITS_DIR = join(RATE_LIMITS_DIR, "claude-config-dirs");
 
 const SAFE_ACCOUNT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** Set in the env of the user's statusLine we delegate to. A `dev3 statusline` reached again
+ *  through any spelling, alias or wrapper script sees it and prints only its own segment. */
+export const STATUSLINE_NESTED_ENV = "DEV3_STATUSLINE_NESTED";
+
+/** Cheap first filter: a `dev3` binary token followed by the `statusline` subcommand, so
+ *  `~/.dev3.0/bin/my-statusline.sh` is kept. A wrapper script that calls dev3 is out of reach
+ *  of a string check; STATUSLINE_NESTED_ENV covers it. */
+const DEV3_STATUSLINE_INVOCATION = /(?:^|[\s/\\"'(`;&|=])dev3(?:\.exe|\.cmd)?["'`)]?\s+["']?statusline(?![\w.-])/i;
 
 /** Max time the user's original statusLine command may take before we drop it. */
 const ORIGINAL_STATUSLINE_TIMEOUT_MS = 2000;
@@ -79,7 +89,7 @@ export function resolveOriginalStatusLine(
 		if (!found) continue;
 		// Recursion guard: if someone pointed their own statusLine at us, do not
 		// spawn ourselves forever.
-		if (found.command.includes("dev3") && found.command.includes("statusline")) continue;
+		if (DEV3_STATUSLINE_INVOCATION.test(found.command)) continue;
 		return found;
 	}
 	return null;
@@ -90,6 +100,7 @@ function runOriginalStatusLine(original: OriginalStatusLine, input: string, cwd:
 		const result = spawnSync("bash", ["-c", original.command], {
 			input,
 			cwd: cwd && existsSync(cwd) ? cwd : undefined,
+			env: { ...process.env, [STATUSLINE_NESTED_ENV]: "1" },
 			timeout: ORIGINAL_STATUSLINE_TIMEOUT_MS,
 			encoding: "utf-8",
 			maxBuffer: 1024 * 1024,
@@ -127,6 +138,36 @@ export function claudeDumpOwner(
 	if (!dir) return { accountId: null, configDir: null };
 	const accountId = managedClaudeAccountIdForConfigDir(dir, dev3Home);
 	return accountId ? { accountId, configDir: null } : { accountId: null, configDir: dir };
+}
+
+function readJsonFile(path: string): unknown {
+	try {
+		return JSON.parse(readFileSync(path, "utf-8"));
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The name `--account` puts before dev3's segment: a managed account's label from
+ * the registry, else the email of the login Claude runs on. Control characters are
+ * dropped so a hand-edited label cannot break the line.
+ */
+export function statusLineAccountLabel(
+	env: Record<string, string | undefined>,
+	home: string,
+	cwd: string,
+	dev3Home: string,
+): string | null {
+	const { accountId } = claudeDumpOwner(env, home, cwd, dev3Home);
+	const registry = accountId ? readJsonFile(join(dev3Home, "agent-accounts", "accounts.json")) as
+		{ claude?: { accounts?: Array<{ id?: unknown; label?: unknown }> } } | null : null;
+	const label = registry?.claude?.accounts?.find((a) => a?.id === accountId)?.label;
+	const name = typeof label === "string" && label.trim()
+		? label
+		: parseClaudeIdentity(readJsonFile(claudeConfigLocation(env, home, cwd).claudeJson))?.email;
+	const clean = name?.replace(/[\x00-\x1f\x7f]/g, "").trim();
+	return clean || null;
 }
 
 /**
@@ -182,7 +223,7 @@ function dumpPayload(raw: string): void {
 	}
 }
 
-export async function handleStatusLine(): Promise<void> {
+export async function handleStatusLine(options: { account?: boolean } = {}): Promise<void> {
 	if (process.stdin.isTTY) {
 		process.stdout.write("dev3 statusline is an internal Claude Code statusLine wrapper; it expects the statusLine JSON on stdin.\n");
 		return;
@@ -200,11 +241,13 @@ export async function handleStatusLine(): Promise<void> {
 	const root = payload as { workspace?: { project_dir?: string; current_dir?: string } };
 	const projectDir = root?.workspace?.project_dir ?? root?.workspace?.current_dir ?? null;
 
-	const original = resolveOriginalStatusLine(projectDir);
+	const original = process.env[STATUSLINE_NESTED_ENV] ? null : resolveOriginalStatusLine(projectDir);
 	const originalOut = original ? runOriginalStatusLine(original, raw, root?.workspace?.current_dir ?? projectDir) : "";
 
 	const snapshot = parseClaudeStatusLinePayload(payload, Date.now());
-	const segment = formatStatusLineSegment(snapshot, Date.now());
+	const usage = formatStatusLineSegment(snapshot, Date.now());
+	const account = options.account ? statusLineAccountLabel(process.env, homedir(), process.cwd(), resolveDev3Home()) : null;
+	const segment = [account, usage].filter(Boolean).join(" · ");
 
 	const combined = originalOut && segment ? `${originalOut} ${segment}` : originalOut || segment;
 	if (combined) process.stdout.write(`${combined}\n`);

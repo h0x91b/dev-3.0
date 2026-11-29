@@ -7,6 +7,7 @@ import { createRemoteSession, type AccessCodeOutcome, type RemoteSessionState, t
 import { readCodeFromFragment, stripCodeFromFragment } from "../shared/remote-sign-in-link";
 import { debugLog } from "./debug-log";
 import { createBridgeSendGate } from "./bridge-send-gate";
+import { reloadPage } from "./tab-close-guard";
 
 // ── Transport connection state ──────────────────────────────────────
 // Surfaced to the bootstrap screen so a stuck "Loading…" can tell the user
@@ -80,7 +81,7 @@ export function reconnectRpc(): void {
 		}
 	}
 	try {
-		window.location.reload();
+		reloadPage();
 	} catch {
 		/* no window (tests) */
 	}
@@ -131,11 +132,13 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	openDeepLink: (payload) => window.dispatchEvent(new CustomEvent("rpc:openDeepLink", { detail: payload })),
 	boardCopyFailed: (payload) => window.dispatchEvent(new CustomEvent("rpc:boardCopyFailed", { detail: payload })),
 	staleAgentPath: (payload) => window.dispatchEvent(new CustomEvent("rpc:staleAgentPath", { detail: payload })),
+	agentsStoreNotice: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentsStoreNotice", { detail: payload })),
 	cliToast: (payload) => window.dispatchEvent(new CustomEvent("rpc:cliToast", { detail: payload })),
 	agentMessageLogChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentMessageLogChanged", { detail: payload })),
 	notificationLogChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:notificationLogChanged", { detail: payload })),
 	agentMessage: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentMessage", { detail: payload })),
 	cliAttention: (payload) => window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: payload })),
+	heldAgentMessages: (payload) => window.dispatchEvent(new CustomEvent("rpc:heldAgentMessages", { detail: payload })),
 	cliShowImage: (payload) => window.dispatchEvent(new CustomEvent("rpc:cliShowImage", { detail: payload })),
 	cliShowArtifact: (payload) => window.dispatchEvent(new CustomEvent("rpc:cliShowArtifact", { detail: payload })),
 	liveArtifactChange: (payload) => window.dispatchEvent(new CustomEvent("rpc:liveArtifactChange", { detail: payload })),
@@ -346,7 +349,7 @@ function startBridgeWatchdog(electroview: Electroview<any>, rawRequest: RequestP
 				// Best effort: the bridge is dead, so this may not land — but if the
 				// re-init above revived it briefly, it is the record of why we reloaded.
 				reportWatchdogAction(rawRequest, "reload");
-				if (allowWatchdogReload(Date.now())) window.location.reload();
+				if (allowWatchdogReload(Date.now())) reloadPage();
 			}
 		} finally {
 			inFlight = false;

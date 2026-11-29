@@ -506,6 +506,8 @@ async function updateTask(args: ParsedArgs, socketPath: string, context: CliCont
 	if (noStartAfter) params.noStartAfter = true;
 	// Armed from inside a task, the launch later asks the user the way that agent's own move would.
 	if (startAfter.startAfter !== undefined && context?.taskId) params.sourceTaskId = context.taskId;
+	// Text written from a task on another board gets that board's refs qualified.
+	if ((args.flags.title !== undefined || args.flags.description !== undefined) && context?.taskId) params.sourceTaskId = context.taskId;
 	const projectId = resolveProjectId(args.flags.project, context);
 	if (projectId) params.projectId = projectId;
 	// Tri-state semantics:
@@ -598,6 +600,8 @@ async function updateTask(args: ParsedArgs, socketPath: string, context: CliCont
 				? `printed below instead of typed into your own pane`
 				: roleDelivery === "unconfirmed"
 				? `sent the role change to the running agent, but the backend cannot confirm it landed — check the pane before relying on it`
+				: roleDelivery === "held"
+				? `the running agent is showing a prompt; the role change is sent after it is answered — do not paste it yourself`
 				: roleDelivery === "no-session"
 					? `no running agent to tell; it reads the new role from the description when it starts`
 					: `could NOT tell the running agent — it will keep behaving as before until you paste the new role in yourself`;

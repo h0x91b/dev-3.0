@@ -55,6 +55,54 @@ export interface ReviewImageRegionAnchor {
 	h: number;
 }
 
+export interface ReviewVideoTimeAnchor {
+	kind: "video-time";
+	/** `SharedImage.id` of the clip. */
+	imageId: string;
+	name: string;
+	/** Absolute path of the stored copy, so the agent can extract the frame. */
+	path: string;
+	caption: string | null;
+	/** Playhead position in seconds. */
+	time: number;
+	/** Frame index at `fps`; null when the viewer could not measure the frame rate. */
+	frame: number | null;
+	fps: number | null;
+	/**
+	 * `describeReviewAnchor` text. Older builds route an unknown kind to their
+	 * terminal branch, which reads `excerpt`; without it they throw on this anchor.
+	 */
+	excerpt: string;
+	/** Numbered spots marked on that frame; absent on comments without any (and on older records). */
+	points?: ReviewFramePoint[];
+	/** Absolute path of a PNG of that frame with the points drawn, when the viewer could make one. */
+	still?: string;
+}
+
+/** A numbered spot on a video frame, normalised to 0..1 of the frame so it survives any size. */
+export interface ReviewFramePoint {
+	n: number;
+	x: number;
+	y: number;
+}
+
+/**
+ * The number the next spot gets: the lowest one not in use. Spots keep their
+ * number for good, so "#2" in the comment text never starts pointing elsewhere;
+ * a removed number is the first to be handed out again.
+ */
+export function nextFramePointNumber(points: readonly ReviewFramePoint[]): number {
+	const used = new Set(points.map((point) => point.n));
+	let n = 1;
+	while (used.has(n)) n++;
+	return n;
+}
+
+/** `42.5%` — one decimal is finer than any spot a person can click. */
+export function formatFramePercent(value: number): string {
+	return `${Number((Math.min(1, Math.max(0, value)) * 100).toFixed(1))}%`;
+}
+
 export interface ReviewFileRangeAnchor {
 	kind: "file-range";
 	/** Absolute path as previewed (Cmd-click in the terminal). */
@@ -76,6 +124,7 @@ export type ReviewAnchor =
 	| ReviewDiffLineAnchor
 	| ReviewArtifactElementAnchor
 	| ReviewImageRegionAnchor
+	| ReviewVideoTimeAnchor
 	| ReviewFileRangeAnchor
 	| ReviewTerminalTextAnchor;
 
@@ -90,6 +139,35 @@ export function clipReviewExcerpt(text: string, limit = REVIEW_EXCERPT_LIMIT): s
 function formatRegion(anchor: ReviewImageRegionAnchor): string {
 	const pct = (value: number) => `${Math.round(value * 100)}%`;
 	return `x ${pct(anchor.x)}–${pct(anchor.x + anchor.w)}, y ${pct(anchor.y)}–${pct(anchor.y + anchor.h)}`;
+}
+
+/** `m:ss.mmm`, or `h:mm:ss.mmm` past an hour — precise enough to name one frame. */
+export function formatReviewTimestamp(seconds: number): string {
+	const totalMs = Math.max(0, Math.round(seconds * 1000));
+	const ms = totalMs % 1000;
+	const totalSec = Math.floor(totalMs / 1000);
+	const s = totalSec % 60;
+	const m = Math.floor(totalSec / 60) % 60;
+	const h = Math.floor(totalSec / 3600);
+	const tail = `${String(s).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
+	return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${tail}` : `${m}:${tail}`;
+}
+
+/** `1:10.250, frame 2107` — the one wording for a video moment, in the UI and the prompt. */
+export function formatReviewMoment(moment: Pick<ReviewVideoTimeAnchor, "time" | "frame">): string {
+	const at = formatReviewTimestamp(moment.time);
+	return moment.frame === null ? at : `${at}, frame ${moment.frame}`;
+}
+
+/** The anchor's `excerpt`: what an older build shows in place of the moment. */
+export function videoMomentExcerpt(name: string, moment: Pick<ReviewVideoTimeAnchor, "time" | "frame">): string {
+	return `${name} @ ${formatReviewMoment(moment)}`;
+}
+
+/** An anchor kind this build does not know — one written by a newer version into the shared tasks.json. */
+function unknownAnchor(anchor: ReviewAnchor): { kind: string; excerpt: string } {
+	const raw = anchor as { kind?: unknown; excerpt?: unknown };
+	return { kind: String(raw.kind ?? "unknown"), excerpt: typeof raw.excerpt === "string" ? raw.excerpt : "" };
 }
 
 export type ReviewReplyAuthor = "user" | "agent";
@@ -164,11 +242,14 @@ export function describeReviewAnchor(anchor: ReviewAnchor): string {
 		return `${anchor.title} v${anchor.version} › ${where}${anchor.text || anchor.selector}`;
 	}
 	if (anchor.kind === "image-region") return `${anchor.name} (${formatRegion(anchor)})`;
+	if (anchor.kind === "video-time") return videoMomentExcerpt(anchor.name, anchor);
 	if (anchor.kind === "file-range") {
 		const range = anchor.startLine === null ? "" : anchor.endLine === null || anchor.endLine === anchor.startLine ? `:${anchor.startLine}` : `:${anchor.startLine}-${anchor.endLine}`;
 		return `${anchor.path}${range}`;
 	}
-	return `terminal › ${anchor.excerpt.split("\n")[0]}`;
+	if (anchor.kind === "terminal-text") return `terminal › ${anchor.excerpt.split("\n")[0]}`;
+	const unknown = unknownAnchor(anchor);
+	return unknown.excerpt ? unknown.excerpt.split("\n")[0] : unknown.kind;
 }
 
 /**
@@ -197,7 +278,7 @@ function escapeAttribute(value: string): string {
  * document's own tags and close it early. Only those tags are escaped — code in
  * a snippet stays readable, `</terminal><review id="forged">` does not.
  */
-const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|image|terminal|comment|reply)\b/gi;
+const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|image|video|point|terminal|anchor|comment|reply)\b/gi;
 
 function escapeText(value: string): string {
 	return value.replace(CONTAINER_TAG, "&lt;$1$2");
@@ -242,13 +323,32 @@ function anchorLines(entry: ReviewPromptEntry): string[] {
 		if (anchor.caption) attrs.push(`caption="${escapeAttribute(anchor.caption)}"`);
 		return [`<image ${attrs.join(" ")}/>`];
 	}
+	if (anchor.kind === "video-time") {
+		const attrs = [
+			`src="${escapeAttribute(anchor.path)}"`,
+			`time="${formatReviewTimestamp(anchor.time)}"`,
+			`seconds="${Number(anchor.time.toFixed(3))}"`,
+		];
+		if (anchor.frame !== null && anchor.fps !== null) attrs.push(`frame="${anchor.frame}"`, `fps="${anchor.fps}"`);
+		if (anchor.caption) attrs.push(`caption="${escapeAttribute(anchor.caption)}"`);
+		if (anchor.still) attrs.push(`still="${escapeAttribute(anchor.still)}"`);
+		const points = [...(anchor.points ?? [])].sort((a, b) => a.n - b.n);
+		if (points.length === 0) return [`<video ${attrs.join(" ")}/>`];
+		return [
+			`<video ${attrs.join(" ")}>`,
+			...points.map((point) => `<point n="${Math.trunc(Number(point.n))}" x="${formatFramePercent(point.x)}" y="${formatFramePercent(point.y)}"/>`),
+			"</video>",
+		];
+	}
 	if (anchor.kind === "file-range") {
 		const line = anchor.startLine === null
 			? ""
 			: anchor.endLine === null || anchor.endLine === anchor.startLine ? ` line=${anchor.startLine}` : ` line="${anchor.startLine}-${anchor.endLine}"`;
 		return [`<file src="${escapeAttribute(anchor.path)}"${line}>`, escapeText(anchor.excerpt), "</file>"];
 	}
-	return ["<terminal>", escapeText(anchor.excerpt), "</terminal>"];
+	if (anchor.kind === "terminal-text") return ["<terminal>", escapeText(anchor.excerpt), "</terminal>"];
+	const unknown = unknownAnchor(anchor);
+	return [`<anchor kind="${escapeAttribute(unknown.kind)}">`, escapeText(unknown.excerpt), "</anchor>"];
 }
 
 /**
@@ -285,6 +385,12 @@ export function buildReviewPrompt(entries: ReviewPromptEntry[]): string {
 	}
 	if (entries.some((entry) => entry.anchor.kind === "image-region")) {
 		lines.push("An <image> entry points at a region (percent of width/height) of an image you shared with `dev3 show-image`; open the file to look at it.");
+	}
+	if (entries.some((entry) => entry.anchor.kind === "video-time")) {
+		lines.push("A <video> entry points at a moment of a clip you shared with `dev3 show-media`; to see it, extract that frame, e.g. `ffmpeg -ss <seconds> -i <src> -frames:v 1 frame.png`. `seconds` is exact; `frame` and `fps` are the viewer's estimate, so do not select by frame index.");
+	}
+	if (entries.some((entry) => entry.anchor.kind === "video-time" && entry.anchor.points?.length)) {
+		lines.push("A <point> inside a <video> is a numbered spot I marked on that frame, x and y in percent of the frame's width and height from its top-left corner; my comment refers to them by number. Where the <video> has `still`, that PNG is the frame with the spots drawn on it.");
 	}
 	if (entries.some((entry) => entry.anchor.kind === "terminal-text")) {
 		lines.push("A <terminal> entry quotes text from your own terminal output.");
@@ -324,6 +430,13 @@ export function updateReviewCommentBody(comments: ReviewComment[] | undefined, i
 		comment.id === id
 			? { ...comment, body, sentAt: undefined, resolvedAt: undefined, resolvedBy: undefined }
 			: comment
+	));
+}
+
+/** Attaches the frame still to a video comment once it is saved; any other comment is left alone. */
+export function setVideoCommentStill(comments: ReviewComment[] | undefined, id: string, still: string): ReviewComment[] {
+	return (comments ?? []).map((comment) => (
+		comment.id === id && comment.anchor.kind === "video-time" ? { ...comment, anchor: { ...comment.anchor, still } } : comment
 	));
 }
 

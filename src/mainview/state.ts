@@ -53,6 +53,7 @@ export type Route =
 	| { screen: "changelog" }
 	| { screen: "stats" }
 	| { screen: "sessions"; scopeProjectId?: string }
+	| { screen: "library"; scopeProjectId?: string }
 	/**
 	 * Agent traffic. The id seeds the screen's scope filter with the project the
 	 * user came from; it is NOT a location, and the field is deliberately not
@@ -147,6 +148,11 @@ export function routeTaskId(route: Route): string | null {
 	if (route.screen === "task") return route.taskId;
 	if (route.screen === "project" && route.activeTaskId) return route.activeTaskId;
 	return null;
+}
+
+/** True on the Active Tasks layout (a task picked or not) and on a full-page task. */
+export function routeIsTaskView(route: Route): boolean {
+	return route.screen === "task" || (route.screen === "project" && (Boolean(route.activeTaskId) || Boolean(route.taskView)));
 }
 
 /** The inline-diff request a route carries, or null when the diff is closed. */

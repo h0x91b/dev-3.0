@@ -10,6 +10,8 @@ reasoning (48 of 50 dates), so the record wins and this file stays an index. Wri
 in full only while no record exists — the case for 84 below, whose reasoning lives nowhere
 else, so never compact them by deleting it.
 
+2026-11-21 - Named saved views are presets atop the board view `Select` (bible §5.11, yaml `board_view_host`). Why: decisions/2026/11/21/named-saved-views-are-presets.md.
+
 ## 2026-11-09 — Completion asks: dialog by default, a bar in the agent's pane on request
 - **Rule:** bible §10 "merge/agent completion ask", yaml `task_info_panel.completion_strip`.
 - **Why:** decisions/2026/11/09/completion-offer-style-setting.md.
@@ -152,13 +154,13 @@ One round floating button over the canvas, only while that pane is scrolled up, 
 ## 2026-08-20 — The board card carries the dev server: one split control, open | stop
 
 - **Rule:** `dev_server_action` gains one placement on `task_card.actions` — a single split control (open the lowest dev port | stop), conditional on active + worktree + resolved `devScript` + not hibernated; start/restart/logs stay in the inspector. The card's inline-action budget is reconciled 2 → 4 (shipped code already ran 3) and is now full. Bible §5, §9; yaml `dev-server-control-on-task-card`.
-- **Why:** "Which task is serving, on which port" was answerable only by opening each task, and a forgotten dev server is a machine-wide cost; stop earns the card because reversal is one click, while start does not. Rejected: a read-only signals badge (cannot stop anything) and hiding the control when stopped (the row reflows exactly when a server dies).
+- **Why:** "Which task serves on which port" needed opening each task, and a forgotten dev server is a machine-wide cost; stop earns the card because reversal is one click, while start does not. Rejected: a read-only signals badge (cannot stop anything) and hiding the control when stopped (the row reflows exactly when a server dies).
 - **Status:** Planned (task #1602). Evidence: `TaskCard.tsx`, `task-info-panel/TaskDevServer.tsx`, `types.ts (DevServerStatus)`.
 
 ## 2026-08-20 — A rendered document is commented by selecting its text, and must show what it collects
 
 - **Rule:** In the diff viewer's markdown preview, a text selection raises a floating `Add comment` button that opens the shared composer and writes to the same per-file/per-side/per-line thread as a gutter comment (blocks carry `data-md-line-start/end` from mdast positions); the preview must also render that file's existing local threads.
-- **Why:** A rendered document has no gutter, so the only trigger the medium offers is the selection itself — a toolbar "comment mode" toggle was rejected as a mode switch plus a toolbar slot for one action, and a per-block hover `+` was rejected as chrome on every paragraph. Creating comments without rendering them was rejected outright: the preview replaces the diff, so the click would look like a no-op.
+- **Why:** A rendered document has no gutter, so the selection itself is the only trigger. Rejected: a toolbar "comment mode" toggle (a mode switch plus a toolbar slot for one action) and a per-block hover `+` (chrome on every paragraph). Rejected outright: creating comments without rendering them — the preview replaces the diff, so the click would look like a no-op.
 - **Status:** Proposed. Evidence: `src/mainview/components/TaskDiffViewer.tsx`, `src/mainview/components/pr-review/markdown-diff.tsx`, bible §5.3.
 
 ## 2026-08-22 — A breadcrumb chevron switches that segment's own object
@@ -198,7 +200,7 @@ One round floating button over the canvas, only while that pane is scrolled up, 
 ## 2026-08-10 — Review export card is a title line; the composer owns the one-shot send
 
 - **Rule:** The export cluster (count + Copy + Send + icon-only Reset) sits on the card's title line, renders nothing when the review is empty, and the count is plain text — never a bordered box; the composer gains `Send now`, which delivers one remark and drops it.
-- **Why:** A reviewer's single remark cost three clicks (add → send → delete) and the card spent a third of the aside on two full-width rare-use buttons plus a boxed number that read as an editable input; keeping the batch buttons full-width was rejected as the thing being complained about.
+- **Why:** A reviewer's single remark cost three clicks (add → send → delete) and the card spent a third of the aside on two full-width rare-use buttons plus a boxed number that read as an input; keeping the full-width batch buttons was rejected as the complaint itself.
 - **Status:** Implemented. Evidence: `src/mainview/components/TaskDiffViewer.tsx` (`addAndSendInlineComment`, `InlineCommentComposer`), bible §5.3.
 
 ## 2026-08-08 — The memory breakdown may kill leftover worktree processes, and nothing else
@@ -210,19 +212,14 @@ One round floating button over the canvas, only while that pane is scrolled up, 
 ## 2026-08-08 — On a phone the memory readout folds into the kebab like everything else
 
 - **Rule:** the global header's ambient resource readout (memory headroom) is a roomy-width slot only; on narrow it moves into the kebab bottom sheet next to `PreventSleepToggle` / `RateLimitIndicator`, keeps its ≥44px target there, and still opens its breakdown as a `BottomSheet`. Bible §12.6, yaml `surfaces.global_header.ambient_resource_readout.narrow`, `responsive.global_header`. Supersedes the narrow half of the 2026-07-30 entry below.
-- **Why:** the 2026-07-30 rule argued the readout matters most where screen is scarce — in practice a phone header has room for a breadcrumb and one kebab, and a number the user does not act on at a glance is exactly what should give that room back. The desktop half of the rule is unchanged: capacity is still permanent chrome at roomy widths, still capped at one.
+- **Why:** the 2026-07-30 rule argued the readout matters most where screen is scarce — in practice a phone header fits a breadcrumb and one kebab, and a number not acted on at a glance should give that room back. The desktop half of the rule is unchanged: capacity is still permanent chrome at roomy widths, still capped at one.
 - **Status:** Implemented. Evidence: `GlobalHeader.tsx`, `MemoryHeadroomIndicator.tsx`, seq 1463.
 
 ## 2026-08-08 — A phone scales per screen: dense to work in, roomy to browse
 - **Rule:** the phone's root font-size factor is chosen by route, not fixed.
 - **Why:** `decisions/2026/08/08/phone-density-is-per-screen-not-global.md`.
 
-## 2026-08-07 — A narrow control row sheds; it never stacks
-
-- **Rule:** bible §12.6 (`flex-nowrap`, written priority order, container-query thresholds, a sheet path for anything shed) + §12.3 for the diff viewer's four modes.
-- **Why:** a second row costs a phone a whole band of screen and moves every control the user was aiming at, which is worse than losing the least important one; measured at 340px the summary bar went 40px → 67px tall. Rejected: JS measured overflow via `ResizeObserver` (oscillates once hiding an item shrinks `scrollWidth`, and needs an offscreen clone to recover the natural width); a viewport breakpoint (the row is not the window — the same width holds a different bar depending on whether a variant switcher and output badges exist); folding the readouts unconditionally (they are status, and §12.6 keeps them resting-visible whenever they fit).
-- **Refinement (seq 1676):** the diff sheds its *width*, not the control — `decisions/2026/08/25/mobile-diff-chip-pins-the-diff-mode.md`.
-- **Status:** Decided. Evidence: `TaskInfoPanel.tsx` (`task-summary-bar`, `diff-summary-badge`, `summary-bar-diff-compact`), `TaskDiffViewer.tsx` (narrow mode row), seq 1459, seq 1676.
+2026-08-07 — A narrow control row sheds; it never stacks — rule lives in bible §12.6/§12.3. Why: `decisions/2026/08/07/narrow-control-row-sheds-never-stacks.md`.
 
 ## 2026-08-07 — The Active Tasks sidebar row carries the Kanban card's lifecycle rail
 - **Rule:** the sidebar row mounts `TaskCardRail` with `autoLabel` — ring, bell and the glued ✓ → Completed always, and the upright status word only when the rail measures tall enough to hold it whole — then title → signals → a muted identity line; the agent config no longer opens the row — bible §5.
@@ -235,7 +232,7 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 ## 2026-08-06 — Opening a viewed artifact in the real browser is one icon next to download
 
 - **Rule:** The artifact viewer header gets one neutral external-link icon beside download; desktop hands the stored HTML path to the OS browser via RPC, browser/remote opens a blob URL synchronously in the click (§10 hand-off row). The header is now full at six controls.
-- **Why:** The real browser owns find, print, zoom, devtools and a window that outlives dev3 navigation, so the escape hatch belongs on the document; a context-menu-only entry was rejected because the viewer has no context menu and would be invisible on touch.
+- **Why:** The real browser owns find, print, zoom, devtools and a window that outlives dev3 navigation, so the escape hatch belongs on the document; rejected: a context-menu-only entry (the viewer has none, and it is invisible on touch).
 - **Status:** Implemented. Evidence: `src/mainview/components/TaskArtifactViewer.tsx`, `src/bun/rpc-handlers/app-handlers.ts`.
 
 ## 2026-08-05 — A sensitive project is masked, locked and silent — but only while streamer mode is on
@@ -245,13 +242,13 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 ## 2026-08-05 — The dashboard task row carries exactly one object action: ✓ Complete
 
 - **Rule:** each dashboard task row ends in one ✓ Complete (hover/focus-revealed on desktop, always visible ≥44×44 on narrow, always `alwaysConfirm`, hidden while hibernated) and never gains a second row action, kebab, or context menu. Bible §10 row `object_action — the one dashboard exception`, yaml `placement_rules.dashboard-task-row-single-complete`.
-- **Why:** the dashboard is the attention triage list, so clearing a finished row is the job that screen exists for, and the row is the task's own surface rather than app chrome — which is what `task-scoped-actions-in-inspector-or-menu` meant to protect. Rejected: a per-row kebab (turns triage into a second board) and a narrow-only long-press (leaves the desktop pain in the issue unfixed).
+- **Why:** the dashboard is the attention triage list, so clearing a finished row is that screen's job, and the row is the task's own surface, not the app chrome `task-scoped-actions-in-inspector-or-menu` protects. Rejected: a per-row kebab (turns triage into a second board) and a narrow-only long-press (leaves the desktop pain in the issue unfixed).
 - **Status:** Implemented. Evidence: `ActivityOverview.tsx`, `utils/moveTaskToStatus.ts (onFailure)`, issue #1252.
 
 ## 2026-08-05 — Hover raises emphasis; it never creates the control
 
 - **Rule:** An action cluster may not be hidden behind `opacity-0` → `group-hover:opacity-100`. It rests at a visible tone (`text-fg-3`, the quietest step clearing 3:1 on the light theme's `surface-raised`) and hover only lifts it to `text-fg` + `bg-elevated` — destructive to `text-danger` + `bg-danger/10`.
-- **Why:** The Dashboard project row hid settings / Finder / project-terminal / remove entirely until hover, so the four actions were undiscoverable and inconsistent with the drag + up/down reorder affordances in the same row, which were already resting-visible. Rejected alternative: keep hover-reveal and only raise the revealed contrast — it fixes legibility but not discoverability.
+- **Why:** The Dashboard project row hid settings / Finder / project-terminal / remove until hover: four undiscoverable actions beside the row's resting-visible drag + up/down reorder affordances. Rejected: keep hover-reveal and only raise its contrast — fixes legibility, not discoverability.
 - **Status:** Implemented. Evidence: `src/mainview/components/ProjectActionButtons.tsx`, `src/mainview/components/ActivityOverview.tsx`.
 - **Open tension:** the ✓ Complete action landed on the dashboard *task* row the same day is still hover-revealed on desktop. It is the one known exception to this rule and has not been reconciled yet.
 
@@ -259,40 +256,36 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 
 - **Rule:** On narrow, `Images` / `Artifacts` render as conditional 44px readouts on the inspector summary bar next to priority AND stay as rows in the actions sheet (`surfaces.task_inspector`, bible §12.6).
 - **Why:** An unread output must be visible without opening a kebab — the same status-not-action logic as the ambient header readout; folding them (the shipped behaviour) hid a produced artifact behind two taps, and the sheet copy is kept because the sheet is the phone's complete action inventory.
-- **Status:** Implemented. Evidence: `src/mainview/components/TaskInfoPanel.tsx`, `src/mainview/components/task-info-panel/TaskSharedImages.tsx`.
+- **Status:** Implemented. Evidence: `src/mainview/components/TaskHeader.tsx`, `src/mainview/components/task-info-panel/TaskSharedImages.tsx`.
 
 ## 2026-08-03 — Local review comments send one-by-one; the batch send covers only unsent ones
 
 - **Rule:** Every local inline review comment carries its own `Send to agent` (role `secondary`, beside Edit/Delete, sending/sent states + toasts); a sent comment is marked `Sent` and leaves the Review export card's copy/batch-send payload, which is now scoped to unsent comments. Bible §5.3, yaml `surfaces.diff_review_viewer.inline_comment_actions`.
-- **Why:** reviewers want a comment delivered the moment they write it, and a batch that still carries already-sent comments makes the agent re-handle them. Rejected: keeping send batch-only (the reported pain) and hiding sent comments from the card (they must stay visible and re-readable).
+- **Why:** reviewers want a comment delivered as soon as it is written, and a batch that still carries already-sent comments makes the agent re-handle them. Rejected: keeping send batch-only (the reported pain) and hiding sent comments from the card (they must stay visible and re-readable).
 - **Status:** Decided. Evidence: `src/mainview/components/TaskDiffViewer.tsx`, `src/mainview/components/pr-review/GithubThreadView.tsx`.
 
 ## 2026-08-03 — A shortcut has a primary slot and an alias slot; presets are not a way to turn shortcuts off
 - **Rule:** every shortcut carries two independently-editable slots (primary + optional alias) rather than a flat binding list, and a per-shortcut editor replaces any "compatibility preset" toggle — the iTerm2 preset and its three checkboxes (Settings, ⓘ popover, native Terminal ▸ Keyboard Mode) are deleted, it.
 - **Why:** `decisions/2026/08/03/shortcut-slots-and-no-iterm2-preset.md`.
 
-## 2026-08-02 — The keymap registry now dispatches, and rebinding lives in Settings, not the ⌘/ overlay
-
-- **Rule:** `keymap.ts` holds machine-readable bindings and drives dispatch (`matchesShortcut(e, id)`); rebinding is `configuration` and belongs to a new eighth Settings category **Keyboard** (which also absorbs the terminal keymap preset), while the ⌘/ overlay stays read-only reference showing the *resolved* combo plus one "Customize…" link. Structural bindings (g-chords, ⌘1–9 families, hold-modifier switcher, Esc) render read-only **with a stated reason**. Bible §5.2, yaml `surfaces.keyboard_shortcuts_editor`.
-- **Why:** the 2026-06-19 "registry documents, does not dispatch" split made user rebinding impossible without editing two places, so it had to be reversed; a per-shortcut matcher confines the risk that entry feared to one tested function instead of a rewrite. Rejected: editing inside the ⌘/ overlay (durable configuration in a help surface), and hiding non-remappable rows (an editor that silently omits a third of the keymap reads as broken).
-- **Status:** Implemented. Evidence: `keymap.ts`, `keymap-bindings.ts`, `KeyboardSettingsSection.tsx`, `ShortcutRow.tsx`, `settings-registry.ts`, `App.tsx`. Supersedes the dispatch half of the 2026-06-19 entry.
+2026-08-02 — `keymap.ts` dispatches (`matchesShortcut`); rebinding lives in Settings → Keyboard, the ⌘/ overlay stays read-only. Bible §5.2, yaml `surfaces.keyboard_shortcuts_editor`. Supersedes the dispatch half of 2026-06-19.
 
 ## 2026-08-01 — Split resize lives on the boundary, never in a toolbar
 
 - **Rule:** Native terminal split boundaries carry a `role="separator"` grab strip (resting grip, ≥9px hit target, `col-resize`/`row-resize`, ghost line, commit on release, Arrow-key steps) and no control anywhere else; absent for a single pane, a zoomed pane, and the narrow carousel. Bible §10 row `layout boundary manipulation`, yaml `surfaces.native_terminal_panes`.
-- **Why:** the boundary is a direct-manipulation object, so a "Resize panes" button would be chrome on the one canvas the app keeps chrome-free, and an invisible boundary is undiscoverable without a resting grip. Rejected: keyboard-only resize (it already existed and nobody found it) and per-pointermove commits (SIGWINCH storm repainting every TUI).
+- **Why:** the boundary is a direct-manipulation object, so a "Resize panes" button would be chrome on the app's one chrome-free canvas, and without a resting grip the boundary is undiscoverable. Rejected: keyboard-only resize (it already existed and nobody found it) and per-pointermove commits (SIGWINCH storm repainting every TUI).
 - **Status:** Implemented. Evidence: `NativePaneDividers.tsx`, `TaskTerminal.tsx`, `split-tree.ts (getSplitBoundaries)`, `rpc-handlers/task-panes.ts (setSplitRatio)`.
 
 ## 2026-07-31 — An agent request keeps one identity, but borrows its severity from the action
 
 - **Rule:** Every agent-initiated request wears the same identity (accent border, AI-agent-request badge, autofocused decline) while the accepting button takes its role from what the action does — `destructive` for completion, `primary` for a launch; a request needing more than yes/no gets its own modal and `confirm()` stays boolean. Bible §6 row `agent_request`, yaml `surfaces.modal.agent_request`.
-- **Why:** the 2026-06-10 completion rule bundled identity and severity, so a second instance (an agent asking to *start* a task, which is reversible and creates state) would have shipped a red button for a safe action and spent the danger token on nothing. Rejected: extending `confirm()` to host the agent picker — that turns a boolean service into a form host.
+- **Why:** the 2026-06-10 completion rule bundled identity and severity, so a second instance (an agent asking to *start* a task, reversible and creating state) would have shipped a red button for a safe action, wasting the danger token. Rejected: extending `confirm()` to host the agent picker — a boolean service turned form host.
 - **Status:** Implemented. Evidence: `AgentLaunchRequestModal.tsx`, `TaskDialogSubjectCard.tsx`, `confirm.tsx`, `agent-requests.ts`, `cli-socket/approvals.ts`. Extends the 2026-06-10 entry.
 
 ## 2026-07-30 — Capacity telemetry is permanent header chrome; faults are not
 
 - **Rule:** Host-machine capacity (memory headroom) gets **one** permanent global-header readout at every width — framed as headroom *left*, coloured by the OS's own pressure verdict — plus a non-blocking banner at the launch decision point. Capped at one; a second ambient readout folds into the narrow sheet. Bible §5, §10 row `ambient resource telemetry`, §12.6.
-- **Why:** §5.5 doctrine keeps *faults* (transport health, diagnostics) as conditional chrome so the happy path stays clean, and that reads as forbidding this widget — but capacity is a continuous decision input: the user learns *normal* only by seeing it while nothing is wrong, and needs it with zero tasks running. Same class as the always-on prevent-sleep toggle, not an error indicator. Rejected: a pressure-only conditional pill (too late to inform a launch), folding it into the narrow kebab (kills the signal exactly when screen is scarce and load is high), and colouring by an invented percentage threshold (meaningless across 8 GB and 512 GB machines).
+- **Why:** §5.5 keeps *faults* (transport health, diagnostics) as conditional chrome for a clean happy path, which reads as forbidding this widget — but capacity is a continuous decision input: the user learns *normal* only by seeing it while nothing is wrong, even with zero tasks running. Same class as the always-on prevent-sleep toggle, not an error indicator. Rejected: a pressure-only conditional pill (too late to inform a launch), folding it into the narrow kebab (kills the signal when screen is scarce and load high), and colouring by an invented percentage threshold (meaningless from 8 GB to 512 GB).
 - **Status:** Proposed. Evidence: `GlobalHeader.tsx`, `PreventSleepToggle.tsx` (`--awake` precedent), `BottomSheet.tsx`, `SiblingPopover.tsx` (popover row → navigate precedent).
 
 ## 2026-07-30 — Hibernated is a card state, not a column or a card action
@@ -301,12 +294,12 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 ## 2026-07-30 — A global default's rare per-object override lives in that object's detail modal
 
 - **Rule:** a durable machine-local preference lives in Global Settings (bible §10 `configuration`); its rare per-object exception lives in the object's **detail modal** as a low-emphasis segmented control — never on the board, a toolbar/header, the create modal, or live object chrome. An unavailable choice stays visible, `disabled`, with its reason in `--warning` text next to it. Evidence: `src/mainview/components/global-settings/TerminalBackendSetting.tsx`, `src/mainview/components/TaskTerminalBackendRow.tsx`.
-- **Why:** the terminal-backend rollout needed both a fleet-wide default and a one-task escape hatch; the modal already allows `focused_config`, so the exception rides an existing surface instead of adding toolbar buttons (the project's top anti-pattern). Rejected: a board card affordance and a Create Task field — both would advertise a rare expert switch on the happy path.
+- **Why:** the terminal-backend rollout needed both a fleet-wide default and a one-task escape hatch; the modal already allows `focused_config`, so the exception rides an existing surface, not new toolbar buttons (the project's top anti-pattern). Rejected: a board card affordance and a Create Task field — both advertise a rare expert switch on the happy path.
 
 ## 2026-07-30 — Find-in-content follows the content, not the viewer header
 
 - **Rule:** `⌘F` over a viewer's rendered content puts the search UI in that surface's *content* toolbar where one exists (diff viewer §5.3), otherwise on a floating top-right bar over the content, focus-gated to that viewer; the header may carry **exactly one** magnifier icon that toggles that bar and nothing else. Bible §10 row `find in content`.
-- **Why:** the two live precedents disagreed (diff viewer = toolbar toggle, terminal = floating keyboard-only bar), and the artifact header is artifact-level chrome already at 8 slots — so the search *field* stays out of it while one icon is an accepted §11 exception (user-requested: a keyboard-only find is invisible to a pointer user). Rejected: a search input in the header, and multiple entry points per viewer.
+- **Why:** the two live precedents disagreed (diff viewer = toolbar toggle, terminal = floating keyboard-only bar), and the artifact header already has 8 slots — so the search *field* stays out while one icon is an accepted §11 exception (user-requested: a keyboard-only find is invisible to a pointer user). Rejected: a search input in the header, and multiple entry points per viewer.
 - **Status:** Observed (artifact viewer). Evidence: `TaskArtifactViewer.tsx`, `ArtifactSearchBar.tsx`, `TerminalSearchBar.tsx`, `TaskDiffViewer.tsx`, `utils/artifactDocument.ts`, `keymap.ts`.
 
 ## 2026-07-29 — Artifact bundles separate authoring from the stable shell
@@ -317,7 +310,7 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 
 - **Rule:** The card's status control may carry a second half that commits the pipeline's own terminal move (today: a ✓ straight to Completed) and still spends one slot of the §9 `max_inline_actions: 2` budget — but only when it is glued to the status trigger, shares its hover surface, is desktop-only (the narrow path stays the BottomSheet's promoted Completed row, ≥44px), and hides whenever `getAllowedTransitions` forbids the target. Anything not on the object's own lifecycle is a normal action and costs its own slot.
 - **Why:** Completing was two clicks on the densest surface, and a standalone card button is exactly the toolbar-button-creep the budget exists to stop; scoping the exception to the control's own lifecycle move keeps it from becoming the loophole. A duplicate "Complete task" CTA under the menu was rejected — the Completed row is promoted (success role + ✓) instead of doubled. Confirmation is unchanged: `moveTaskToStatus` → `confirmTaskCompletion`.
-- **Status:** Observed. Evidence: `PipelineRing.tsx`, `PipelineDropdown.tsx`, `TaskCard.tsx`, `TaskInfoPanel.tsx`, bible §9/§11.
+- **Status:** Observed. Evidence: `PipelineRing.tsx`, `PipelineDropdown.tsx`, `TaskCard.tsx`, `TaskHeader.tsx`, bible §9/§11.
 
 ## 2026-07-25 — Transport health is a docked pill + per-screen fetch states, not a banner
 
@@ -381,7 +374,7 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 
 - **Rule:** The TaskInfoPanel fullscreen toggle plus F11 / Cmd/Ctrl+Shift+F enters a task-bound renderer view with only a thin `dev3` strip and a wide neutral Exit full screen button; agent-facing notifications and viewer events queue during immersive fullscreen or persistent Focus Mode and flush when the active mode ends, with in-app toast clicks exiting immersive fullscreen before normal task navigation (OS notification clicks never navigate).
 - **Why:** Keeping the existing Route and tmux session preserves the user's exact layout and makes the feature identical in desktop and browser mode. Rejected native/browser fullscreen and tmux `resize-pane -Z` because they either diverge by transport or overwrite user-controlled pane state.
-- **Status:** Implemented. Evidence: `App.tsx`, `TaskInfoPanel.tsx`, `keymap.ts`, `webNotification.ts`.
+- **Status:** Implemented. Evidence: `App.tsx`, `TaskHeader.tsx`, `keymap.ts`, `webNotification.ts`.
 
 ## 2026-07-13 — "Recent commits" diff mode is a split-button, N not persisted
 - **Rule:** A 4th diff mode `recent` joins the diff-viewer segmented control (peer to branch/uncommitted/unpushed): a split-button whose body activates `HEAD~N..HEAD` (committed-only, clamped to the branch's own commits via the local `origin/base` merge-base — no origin fetch) and whose `▾` caret opens a fixed — bible §5.3.
@@ -400,6 +393,10 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 ## 2026-07-11 — Scheduled agent message ("Send later")
 - **Rule:** A one-shot text queued to a task's **live agent** (deliver at a wall-clock time / after a delay; type + Enter) is a **session action** — bible §5.1.
 - **Why:** `decisions/2026/07/11/scheduled-agent-message.md`.
+
+## 2026-11-11 — Task message draft lives inside Send later
+- **Rule:** The per-task message draft is edited in the Send later dialog (autosave; Not now / Now / When agent stops / In / At) and shown in the existing deferred-timer chip; no new bar control or card badge.
+- **Why:** session bar at its 4-control budget, one deferred-work slot per card. `decisions/2026/11/11/task-message-draft.md`.
 
 ## 2026-07-11 — Favorites: leading "Favorites" column on the launch picker (NOT a chip row / split)
 - **Rule:** The Provider→Model→Mode picker (`AgentConfigPicker`) carries ONE compact favorites control as a **leading labeled column** (peer to Provider/Model/Mode) on the 3 **launch** surfaces (Launch/Retry, Spawn Agent, Bug Hunters) via `showFavorites`: a narrow fixed-width trigger with a Nerd Font **star tha — bible §10.
@@ -458,7 +455,7 @@ Folded: rule and reasoning in `decisions/2026/07/03/close-pane-visual-picker.md`
 
 - **Rule:** Access-to-produced-output controls belong in the inspector's Runtime & access bar (row 2 right); the images button renders only when count > 0 and is a relocation, not an addition. Bible §5.1.
 - **Why:** The Context-bar chip read as passive metadata and was undiscoverable; row 2 is the "Outputs" domain (open-in, dev-server) so produced screenshots belong there; rejected duplicating the control (bar creep) and an always-visible disabled button at zero.
-- **Status:** Observed (2026-07-02). Evidence: `task-info-panel/TaskSharedImages.tsx`, `TaskInfoPanel.tsx`.
+- **Status:** Observed (2026-07-02). Evidence: `task-info-panel/TaskSharedImages.tsx`, `TaskHeader.tsx`.
 
 ## 2026-07-02 — Task image viewer v2: windowed card, fill-to-frame, per-image captions
 
@@ -564,7 +561,7 @@ Folded into bible §12 (terminal windows row).
 
 - **Rule:** Tips carry a required `contexts` field used as a sort *boost, never a filter* (matching tips lead, then the full catalogue cycles); the `ActiveTasksSidebar` is the tip carrier for the task/terminal view via the shared `useTipRotation` hook.
 - **Why:** Tips previously reached only the Kanban board, so terminal-surface discovery facts never reached terminal dwellers; boost-not-filter keeps every surface cycling everything. Rejected: a ticker (annoying), a permanent terminal footer (chrome creep), an exclusive-context flag.
-- **Status:** Observed. Evidence: `tips.ts` (`TipContext`), `hooks/useTipRotation.ts`.
+- **Status:** Observed. Evidence: `tips/registry.ts` (`TipContext`), `hooks/useTipRotation.ts`.
 
 ## 2026-07-11 — Active Tasks sidebar: readiness tiers + visible priority (supersedes 2026-06-22)
 - **Rule:** The sidebar groups by **readiness tier** — `NEEDS YOU` (review-by-user ∪ user-questions ∪ *signalled* review-by-colleague) → custom columns (project order) → `WAITING` (in-progress ∪ review-by-ai ∪ unsignalled review-by-colleague) — not by status; tiers sort by priority; NEEDS YOU: questions first. Non-hibernated coordinators form a headerless tier above all of them.
@@ -596,9 +593,9 @@ Folded into bible §12 (terminal windows row).
 
 ## 2026-06-18 — Action palette (⇧⌘P): two-surfaces-one-shell; DOM mirror of the native menu
 
-- **Rule:** Navigation (⇧⌘K) and actions (⇧⌘P) are two surfaces on one extracted `PaletteShell`; the action palette runs commands via the existing `handleMenuAction` router (a mirror, not a second command runner); destructive lifecycle + modal flows are excluded by policy (destructive needs friction, not fuzzy-Enter); language-switch labels stay identical across locales so English is always findable.
-- **Why:** VSCode's chord convention; routing through `handleMenuAction` also fixed several previously-inert native menu items. Decision 072.
-- **Status:** Observed. Evidence: `CommandPaletteModal.tsx`, `commands.ts`, `PaletteShell.tsx`.
+- **Rule:** Navigation (⇧⌘K) and actions (⇧⌘P) are two surfaces on one extracted `PaletteShell`; the action palette runs commands from the internal `commands` slot (each runs itself); destructive lifecycle + modal flows are excluded by policy (destructive needs friction, not fuzzy-Enter); language-switch labels stay identical across locales so English is always findable.
+- **Why:** VSCode's chord convention; commands left `handleMenuAction` for the `commands` slot (2026-11). Decision 072.
+- **Status:** Observed. Evidence: `CommandPaletteModal.tsx`, `commands/`, `PaletteShell.tsx`.
 
 ## 2026-06-18 — Navigation palette introduced (key moved to ⇧⌘K on 2026-10-01)
 
@@ -668,7 +665,7 @@ Folded into bible §12 (terminal windows row).
 
 - **Rule:** The inspector header is a 2×2 grid of quickbars, one per domain — Context / Session-Agent (row 1 = "Drive"), Git / Runtime (row 2 = "Outputs"); panel chrome pinned far-right of row 1 is not a bar; labels truncate to 4 chips + `+k`. Bible §5.1.
 - **Why:** Row-1-right had become a 4-domain dumpster; the panel has a hard `MAX_RATIO=0.33` height budget, so domains separate horizontally, not by adding rows.
-- **Status:** Observed. Evidence: `TaskInfoPanel.tsx`.
+- **Status:** Observed. Evidence: `TaskHeader.tsx`.
 
 ## 2026-06-03 — macOS dock-persistence + React quit-confirmation modal
 
@@ -764,3 +761,13 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 ## 2026-11-21 — Surfaces become plugin slots, internal first
 - **Rule:** two slot kinds, replace (chooser + built-in fallback) and contribution (host owns order and budget); extensions are add-only and get slots only after every surface has moved internally. Bible §5.12, yaml `plugin_slots`.
 - **Why:** no sandbox, so replacing Push or Accounts is a phishing surface; rejected opening each slot as soon as it landed. `decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`.
+
+## 2026-11-22 — Finished-task detail is a contribution slot; the draft editor is not
+- **Rule:** `taskDetailSections` covers the archived view's body (`main`, `meta`), built-ins first; extensions read-only, 2 sections then `More from extensions (N)`, 3 meta rows. Bible §5.12, §9.
+- **Why:** sections inside an edit form break focus, dirty state and the one-primary rule. `decisions/2026/11/22/task-detail-sections-slot.md`.
+
+2026-11-22 — ⌘1–9 keys are pinned from the row's own ⌘N chip (bible §10 slot pins). Why: decisions/2026/11/22/digit-slot-pins-over-default-order.md.
+
+2026-11-24 — Video in the image viewer gets its own transport (frame step, speed, marker scrubber); timeline comments are `video-time` review anchors. Why: native scrubbers cannot carry markers. Dropped on purpose: volume level (mute only), PiP, OS fullscreen (viewer `f` covers it). Yaml `task_image_viewer`.
+
+2026-11-24 — Library: one menu-only route for every artifact and shown media, a projection of task records (no index file) — bible §4/§5. Why: `decisions/2026/11/24/library-is-a-projection-not-an-index.md`.

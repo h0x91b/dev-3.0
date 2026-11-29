@@ -4,6 +4,7 @@ import type { TranslationKey } from "./i18n";
 import type { ShortcutSlot } from "../shared/types";
 import {
 	bindingsEqual,
+	formatBinding,
 	formatBindings,
 	matchesBinding,
 	type Binding,
@@ -53,7 +54,7 @@ export type ShortcutScope = "both" | "desktop" | "remote";
  * a combo because only one of them can be focused at a time — ⌘F is the terminal
  * search inside a terminal and the artifact search inside an artifact.
  */
-export type ShortcutConflictGroup = "app" | "terminal" | "artifact" | "file-preview" | "review-composer";
+export type ShortcutConflictGroup = "app" | "terminal" | "artifact" | "file-preview" | "review-composer" | "media-viewer";
 
 export interface ShortcutSpec {
 	/** Stable, unique id. Also the persistence key for a user override. */
@@ -142,6 +143,8 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "forward", primary: [mod("BracketRight")], alias: [{ code: "Minus", mods: ["Ctrl", "Shift"] }], descKey: "keymap.shortcut.forward", category: "navigation" },
 	{ id: "previous-variant", primary: [mod("BracketLeft", "Shift")], descKey: "keymap.shortcut.previousVariant", category: "navigation" },
 	{ id: "next-variant", primary: [mod("BracketRight", "Shift")], descKey: "keymap.shortcut.nextVariant", category: "navigation" },
+	// From a task view (Active Tasks or a full-page task) the digit opens the target's
+	// most recent active coordinator when it has one; ⇧ still flips to the board.
 	{
 		id: "switch-project", primary: [], descKey: "keymap.shortcut.switchProject", category: "navigation",
 		remappable: false, fixedReasonKey: "keymap.fixed.digitFamily",
@@ -237,6 +240,19 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "file-preview-search", primary: [mod("KeyF")], descKey: "keymap.shortcut.filePreviewSearch", category: "view", conflictGroup: "file-preview" },
 	// Only the focused review composer listens, so it cannot shadow an app combo.
 	{ id: "review-comment-send", primary: [mod("Enter")], descKey: "keymap.shortcut.reviewCommentSend", category: "create", conflictGroup: "review-composer" },
+
+	// Bare keys of the open media viewer, the YouTube convention: only that overlay
+	// listens, and never while a field has focus.
+	{ id: "media-frame-back", primary: [{ code: "Comma", mods: [] }], descKey: "keymap.shortcut.mediaFrameBack", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-frame-forward", primary: [{ code: "Period", mods: [] }], descKey: "keymap.shortcut.mediaFrameForward", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-jump-back", primary: [{ code: "KeyJ", mods: [] }], descKey: "keymap.shortcut.mediaJumpBack", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-jump-forward", primary: [{ code: "KeyL", mods: [] }], descKey: "keymap.shortcut.mediaJumpForward", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-speed-down", primary: [{ code: "Comma", mods: ["Shift"] }], descKey: "keymap.shortcut.mediaSpeedDown", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-speed-up", primary: [{ code: "Period", mods: ["Shift"] }], descKey: "keymap.shortcut.mediaSpeedUp", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-comment-at-playhead", primary: [{ code: "KeyC", mods: [] }], descKey: "keymap.shortcut.mediaCommentAtPlayhead", category: "create", conflictGroup: "media-viewer" },
+	{ id: "media-mark-spots", primary: [{ code: "KeyM", mods: [] }], descKey: "keymap.shortcut.mediaMarkSpots", category: "create", conflictGroup: "media-viewer" },
+	{ id: "media-seek-start", primary: [{ code: "Home", mods: [] }], descKey: "keymap.shortcut.mediaSeekStart", category: "view", conflictGroup: "media-viewer" },
+	{ id: "media-seek-end", primary: [{ code: "End", mods: [] }], descKey: "keymap.shortcut.mediaSeekEnd", category: "view", conflictGroup: "media-viewer" },
 
 	// ── Terminal ──
 	{ id: "toggle-project-terminal", primary: [mod("Backquote")], descKey: "keymap.shortcut.toggleProjectTerminal", category: "terminal" },
@@ -388,13 +404,28 @@ export function shortcutKeysFor(spec: ShortcutSpec, mac: boolean = isMac()): str
  * the browser owns are dropped from the rendered list.
  */
 export function shortcutKeysForMode(spec: ShortcutSpec, mac: boolean, remote: boolean): string {
+	return keysForMode(spec, mac, remote, (bindings) => formatBindings(bindings, mac));
+}
+
+/**
+ * The ONE combo a command-palette row shows for a shortcut (`⇧⌘J`, not the
+ * whole `F11 / ⇧⌘F` list), or "" when it does not apply here — unknown id,
+ * other transport, feature switched off, or nothing pressable.
+ */
+export function paletteShortcutKeys(id: string, mac: boolean, remote: boolean): string {
+	const spec = BY_ID.get(id);
+	if (!spec || !shortcutAppliesInMode(spec, remote) || !shortcutFeatureIsOn(spec)) return "";
+	return keysForMode(spec, mac, remote, (bindings) => formatBinding(bindings[0], mac));
+}
+
+function keysForMode(spec: ShortcutSpec, mac: boolean, remote: boolean, format: (bindings: Binding[]) => string): string {
 	const remoteText = remote && spec.remoteDisplay ? (mac ? spec.remoteDisplay.mac : spec.remoteDisplay.other) : null;
 	// The alternative describes the defaults; a user's own combo fires in the browser.
 	if (remoteText && !hasOverride(spec.id)) return remoteText;
 	const bindings = bindingsFor(spec).filter(
 		(b) => (!b.platform || (b.platform === "mac") === mac) && !(remote && b.desktopOnly),
 	);
-	if (bindings.length > 0) return formatBindings(bindings, mac);
+	if (bindings.length > 0) return format(bindings);
 	if (remoteText) return remoteText;
 	return spec.display ? (mac ? spec.display.mac : spec.display.other) : "";
 }

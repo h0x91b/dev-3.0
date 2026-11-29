@@ -43,7 +43,9 @@ import {
 	reorderMixed,
 	reorderSpaceProjects,
 	reorderSpaces,
+	setDigitSlots,
 	setProjectSpaces,
+	unpinRemovedProject,
 	setSpaceSensitive,
 } from "../spaces-data";
 import type { SpacesFile } from "../../shared/types";
@@ -57,7 +59,7 @@ describe("loadSpacesFile", () => {
 });
 
 describe("createSpace", () => {
-	it("persists, appends to order, and rejects empty name or membership", async () => {
+	it("persists, appends to order, dedupes ids in order, and rejects empty name or membership", async () => {
 		await expect(createSpace("X", [])).rejects.toBeInstanceOf(SpaceValidationError);
 		await expect(createSpace("  ", ["p1"])).rejects.toBeInstanceOf(SpaceValidationError);
 		const s = await createSpace("Client X", ["p1"]);
@@ -66,11 +68,8 @@ describe("createSpace", () => {
 		const file = await loadSpacesFile();
 		expect(file.spaces[0].projectIds).toEqual(["p1"]);
 		expect(file.order).toEqual([s.id]);
-	});
-
-	it("dedupes project ids while keeping their order", async () => {
-		const s = await createSpace("A", ["p1", "p2", "p1"]);
-		expect(s.projectIds).toEqual(["p1", "p2"]);
+		const deduped = await createSpace("A", ["p1", "p2", "p1"]);
+		expect(deduped.projectIds).toEqual(["p1", "p2"]);
 	});
 });
 
@@ -103,17 +102,12 @@ describe("setProjectSpaces", () => {
 });
 
 describe("deleteSpace", () => {
-	it("soft-deletes and keeps the record on disk", async () => {
+	it("soft-deletes, keeps the record on disk, and is idempotent", async () => {
 		const a = await createSpace("A", ["p1"]);
 		await deleteSpace(a.id);
 		const raw = JSON.parse(readFileSync(SPACES_FILE, "utf8")) as SpacesFile;
 		expect(raw.spaces[0].deleted).toBe(true);
 		expect(raw.order).toEqual([]);
-	});
-
-	it("is idempotent", async () => {
-		const a = await createSpace("A", ["p1"]);
-		await deleteSpace(a.id);
 		await expect(deleteSpace(a.id)).resolves.toBeUndefined();
 	});
 });
@@ -155,6 +149,43 @@ describe("reordering", () => {
 		expect(next.mixedOrder).toEqual(["p1", "p2"]);
 	});
 
+	it("setDigitSlots keeps nine slots, blanks repeats and junk, and trims trailing empties", async () => {
+		const next = await setDigitSlots(["p1", null, "p1", "", 7, "sp_a", null, null, null, "p10", "p11"] as unknown as (string | null)[]);
+		expect(next.digitSlots).toEqual(["p1", null, null, null, null, "sp_a"]);
+		expect((await loadSpacesFile()).digitSlots).toEqual(["p1", null, null, null, null, "sp_a"]);
+	});
+
+	it("setDigitSlots with nothing pinned removes the field and keeps the rest", async () => {
+		await reorderMixed(["p2", "p1"]);
+		await setDigitSlots(["p1"]);
+		const next = await setDigitSlots([null, null]);
+		expect("digitSlots" in next).toBe(false);
+		expect(next.mixedOrder).toEqual(["p2", "p1"]);
+	});
+
+	it("later space edits keep digitSlots, which older builds never write", async () => {
+		const a = await createSpace("A", ["p1"]);
+		await setDigitSlots([null, a.id]);
+		await renameSpace(a.id, "A2");
+		await reorderMixed([a.id]);
+		expect((await loadSpacesFile()).digitSlots).toEqual([null, a.id]);
+	});
+
+	it("deleting a space or removing a project takes it off its key, so neither comes back pinned", async () => {
+		const a = await createSpace("A", ["p1"]);
+		await setDigitSlots(["p2", a.id, "p3"]);
+		await deleteSpace(a.id);
+		expect((await loadSpacesFile()).digitSlots).toEqual(["p2", null, "p3"]);
+		expect(await unpinRemovedProject("p3")).toBe(true);
+		expect(await unpinRemovedProject("p9")).toBe(false);
+		expect((await loadSpacesFile()).digitSlots).toEqual(["p2"]);
+	});
+
+	it("removing an unpinned project leaves a missing spaces.json missing", async () => {
+		expect(await unpinRemovedProject("p1")).toBe(false);
+		expect(existsSync(SPACES_FILE)).toBe(false);
+	});
+
 	it("later space edits keep mixedOrder, which older builds never write", async () => {
 		const a = await createSpace("A", ["p1"]);
 		await reorderMixed([a.id, "p2"]);
@@ -182,16 +213,12 @@ describe("setSpaceSensitive", () => {
 });
 
 describe("renameSpace and caching", () => {
-	it("renames, invalidating the read cache", async () => {
+	it("renames, invalidating the read cache, and rejects an empty rename", async () => {
 		const created = await createSpace("A", ["p1"]);
 		await loadSpacesFile();
 		const renamed = await renameSpace(created.id, "A2");
 		expect(renamed.name).toBe("A2");
 		expect((await loadSpacesFile()).spaces[0].name).toBe("A2");
-	});
-
-	it("rejects an empty rename", async () => {
-		const created = await createSpace("A", ["p1"]);
 		await expect(renameSpace(created.id, "  ")).rejects.toBeInstanceOf(SpaceValidationError);
 	});
 });

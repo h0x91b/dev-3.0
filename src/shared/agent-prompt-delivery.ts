@@ -56,12 +56,25 @@ export function agentPromptDeliveryFromPaneInput(outcome: PaneInputOutcome): Age
  * goes quiet. `delayMs` is the wait promised at that moment, so the prose quotes the
  * clock the hold is actually running rather than a restated constant.
  */
-export function agentPromptHeld(delayMs: number): AgentPromptDelivery {
+export function agentPromptHeld(delayMs: number, behindPrompt = false): AgentPromptDelivery {
+	if (behindPrompt) {
+		return {
+			status: "held",
+			reason: AGENT_PROMPT_HELD_BEHIND_PROMPT,
+			detail: "held: the agent is showing a prompt; delivered after it is answered",
+		};
+	}
 	return {
 		status: "held",
 		detail: `held until the pane goes quiet (about ${Math.round(delayMs / 1000)}s, longer while the user types)`,
 	};
 }
+
+/**
+ * The `reason` of a `held` verdict whose pane shows a permission menu or question
+ * picker: nothing is typed until the prompt is answered, however long that takes (#2342).
+ */
+export const AGENT_PROMPT_HELD_BEHIND_PROMPT = "behind-prompt";
 
 /**
  * Whether the input may reach the agent without another send — the test a caller must
@@ -70,4 +83,21 @@ export function agentPromptHeld(delayMs: number): AgentPromptDelivery {
  */
 export function agentPromptMayHaveLanded(delivery: AgentPromptDelivery): boolean {
 	return delivery.status !== "not-delivered";
+}
+
+/** Whether a verdict waits behind the agent's open prompt: say so instead of "sent". */
+export function heldBehindPrompt(delivery: { status?: string; reason?: string } | null | undefined): boolean {
+	return delivery?.status === "held" && delivery.reason === AGENT_PROMPT_HELD_BEHIND_PROMPT;
+}
+
+/** What a click that typed into the agent learns: the file a long text went to, and the verdict. */
+export interface SentAgentMessage {
+	spilledPath: string | null;
+	status: AgentPromptDeliveryStatus;
+	reason?: string;
+}
+
+/** Narrow a delivery down to what goes back to the renderer. */
+export function sentAgentMessage(delivery: { spilledPath: string | null; status: AgentPromptDeliveryStatus; reason?: string }): SentAgentMessage {
+	return { spilledPath: delivery.spilledPath, status: delivery.status, ...(delivery.reason ? { reason: delivery.reason } : {}) };
 }

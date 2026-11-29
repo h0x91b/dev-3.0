@@ -77,6 +77,16 @@ export type AgentTrafficExperiment = "1" | "2";
 /** What an install with no recorded preference renders. */
 export const DEFAULT_AGENT_TRAFFIC_EXPERIMENT: AgentTrafficExperiment = "2";
 
+/** How the user rearranged the task header. Item ids are `taskHeader` registry ids. */
+export interface TaskHeaderUserLayout {
+	/** Per bar or group: the user's order of its items. Ids not listed keep their default place after these. */
+	order?: Record<string, string[]>;
+	/** Items the user moved to their bar's More menu. */
+	overflow?: string[];
+	/** Extension items the user brought out of More into the bar. */
+	pinned?: string[];
+}
+
 export interface GlobalSettings {
 	defaultAgentId: string;
 	defaultConfigId: string;
@@ -88,8 +98,11 @@ export interface GlobalSettings {
 	 */
 	taskSortOrder: "oldest-first" | "newest-first";
 	updateChannel: UpdateChannel;
-	theme?: "dark" | "light" | "system";
+	theme?: "dark" | "light" | "beige" | "system";
 	resolvedTheme?: "dark" | "light";
+	/** Beige theme tone, each 0 … 1 (see shared/beige-palette.ts); drives the tmux palette. */
+	beigeDepth?: number;
+	beigeWarmth?: number;
 	/**
 	 * The id PostHog buckets this install by, owned by bun so every renderer —
 	 * desktop window and remote browser alike — reports the same one. Seeded once
@@ -156,6 +169,12 @@ export interface GlobalSettings {
 	simplifiedMode?: boolean;
 	/** Original installation cohort; manual transitions are tracked by the host. */
 	simplifiedModeSource?: "fresh" | "existing";
+	/**
+	 * The user's own arrangement of the task header's bars (bible §5.1, §5.10): one
+	 * layout for every task. Hiding is not here: hidden items live in `hiddenControls`
+	 * with every other hideable control. Local only — never sent anywhere.
+	 */
+	taskHeaderLayout?: TaskHeaderUserLayout;
 	/**
 	 * Which agent-traffic presentation the surface renders: `"1"` is the 3D orbit
 	 * of planets, `"2"` the flat animated node graph. Absent means Experiment 2 —
@@ -250,6 +269,18 @@ export interface GlobalSettings {
 	 * the desktop app, which has its own updater.
 	 */
 	remoteSilentUpdate?: boolean;
+	/**
+	 * In a browser tab (remote mode), ask before the tab closes or navigates away
+	 * via the browser's own `beforeunload` prompt. Default ON; only an explicit
+	 * false is stored. No effect on the desktop app.
+	 */
+	remoteConfirmTabClose?: boolean;
+	/**
+	 * Desktop Chromium tab (remote mode): enter fullscreen on the first click so
+	 * Keyboard Lock hands ⌘W / Ctrl+W / Ctrl+T / digits to the page. Default ON;
+	 * only an explicit false is stored. Phones always auto-engage.
+	 */
+	remoteAutoFullscreen?: boolean;
 	preventSleepWhileRunning?: boolean; // keep a sleep inhibitor running while the app is open
 	skipQuitDialog?: boolean; // suppress the "tmux keeps running" quit confirmation
 	/**
@@ -308,6 +339,9 @@ export interface GlobalSettings {
 	 * injection and the indicator.
 	 */
 	agentRateLimitTracking?: boolean;
+	/** Prefix dev3's Claude statusLine segment with the session's account label (email
+	 *  when it has none). Default off; needs `agentRateLimitTracking`, which injects the wrapper. */
+	statusLineShowAccount?: boolean;
 	/**
 	 * Harnesses whose default for new launches is "Auto" — the usage-balanced
 	 * router — instead of the registry's specific default account. The registry
@@ -461,7 +495,9 @@ export type FilePreviewResult =
 	| { kind: "binary"; size: number }
 	| { kind: "too-large"; size: number }
 	| { kind: "directory" }
-	| { kind: "not-found" };
+	| { kind: "not-found" }
+	/** No allowed root covers the path, so it was never looked up. */
+	| { kind: "outside-allowed" };
 
 export interface TipState {
 	snoozedUntil: number; // timestamp — all tips hidden until this time

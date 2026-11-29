@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isSharedAudio, isSharedClip, type SharedImage, type Task } from "../../shared/types";
-import { clipReviewExcerpt, type ReviewComment, type ReviewImageRegionAnchor } from "../../shared/review";
+import { isDeletableSharedMedia, isSharedAudio, isSharedClip, taskSharedMedia, type SharedImage, type Task } from "../../shared/types";
+import { clipReviewExcerpt, formatReviewMoment, nextFramePointNumber, videoMomentExcerpt, type ReviewComment, type ReviewFramePoint, type ReviewImageRegionAnchor, type ReviewVideoTimeAnchor } from "../../shared/review";
 import { ReviewAside } from "../review/ReviewAside";
 import { ImageRegionOverlay, pictureContentRect, regionLabel, type Region } from "../review/ImageRegionOverlay";
 import { useReviewSend } from "../review/useReviewSend";
@@ -16,8 +16,16 @@ import { useFocusTrap } from "../utils/useFocusTrap";
 import { registerOverlayLayer } from "../utils/overlay-layers";
 import { downloadDataUrl, downloadUrl } from "../utils/downloadBytes";
 import ImageSaveMenu from "./ImageSaveMenu";
-import VideoFrameThumb from "./VideoFrameThumb";
+import Tooltip from "./Tooltip";
+import VideoFrameThumb, { ClipPlayBadge } from "./VideoFrameThumb";
 import { primeFirstFrame } from "../utils/video-first-frame";
+import VideoReviewBar, { SEEK_STEP_SECONDS, jumpVideo, seekVideoBy, seekVideoToEdge, stepVideoFrame, stepVideoRate, useFrameStepHold, useVideoFrameRate, type VideoMarker } from "./VideoReviewBar";
+import VideoFrameSpots, { containedPictureBox, type StageBox } from "./VideoFrameSpots";
+import { frameAt, frameSeekTime, isAtMoment } from "../utils/video-playback";
+import { captureFrameStill } from "../utils/frame-still";
+import { matchesShortcut } from "../keymap";
+import { confirmDeleteSharedMedia, useOlderClipsCleanup } from "../shared-media-delete";
+import { formatBytes } from "../utils/formatBytes";
 
 interface TaskImageViewerProps {
 	images: SharedImage[];
@@ -44,20 +52,45 @@ function clipErrorKey(clip: "video" | "audio" | null, loadFailed: boolean) {
 	if (clip === "video") return loadFailed ? "imageViewer.videoLoadError" : "imageViewer.videoUnsupported";
 	return "imageViewer.loadError";
 }
-/** A clip's rail tile: a glyph on black, or a small play badge over the captured first frame. */
-function ClipThumbGlyph({ clip, title, overlay = false }: { clip: "video" | "audio"; title: string; overlay?: boolean }) {
+/** A clip's rail tile before (or without) a captured frame: its glyph on black. */
+function ClipThumbGlyph({ clip, title }: { clip: "video" | "audio"; title: string }) {
 	return (
 		<span
 			data-testid={`viewer-thumb-${clip}`}
 			title={title}
-			className={overlay
-				? "absolute inset-0 flex items-center justify-center text-white text-sm [text-shadow:0_1px_3px_rgb(0_0_0/0.8)]"
-				: "flex h-full w-full items-center justify-center bg-black/80 text-white text-lg"}
+			className="flex h-full w-full items-center justify-center bg-black/80 text-white text-lg"
 			style={{ fontFamily: ICON }}
 		>
 			{clip === "audio" ? AUDIO_GLYPH : "\uf04b"}
 		</span>
 	);
+}
+
+/** A PNG of the frame with its spots, saved where the agent can open it; null when the engine refuses. */
+async function saveFrameStill(projectId: string, clipName: string, url: string, time: number, spots: ReviewFramePoint[]): Promise<string | null> {
+	try {
+		const base64 = await captureFrameStill(url, time, spots);
+		if (!base64) return null;
+		const stem = clipName.replace(/\.[^.]+$/, "");
+		const saved = await api.request.uploadImageBase64({ projectId, base64, filename: `${stem}-${Math.round(time * 1000)}ms-spots.png`, mimeType: "image/png" });
+		return saved?.path ?? null;
+	} catch {
+		return null;
+	}
+}
+
+/** The playhead while the clip is paused (a seek counts as paused there); null while playing. */
+function usePausedTime(video: HTMLVideoElement | null): number | null {
+	const [time, setTime] = useState<number | null>(null);
+	useEffect(() => {
+		if (!video) { setTime(null); return; }
+		const sync = () => setTime(video.paused ? video.currentTime : null);
+		const events = ["play", "pause", "seeking", "seeked", "loadedmetadata", "ended"];
+		for (const name of events) video.addEventListener(name, sync);
+		sync();
+		return () => { for (const name of events) video.removeEventListener(name, sync); };
+	}, [video]);
+	return time;
 }
 
 // Above this height/width ratio an image is "tall" (e.g. a full-page capture) —
@@ -124,19 +157,50 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const [pictureBox, setPictureBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
 	const thumbStripRef = useRef<HTMLDivElement>(null);
 	const playerRef = useRef<HTMLMediaElement | null>(null);
+	// The video element as state: the transport bar and the frame-rate meter
+	// subscribe to it, so they must re-run when the clip on stage changes.
+	const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
+	const attachVideo = useCallback((node: HTMLVideoElement | null) => {
+		playerRef.current = node;
+		setVideoEl(node);
+	}, []);
+	// A moment picked for a video comment, waiting for its text.
+	const [pendingMoment, setPendingMoment] = useState<Pick<ReviewVideoTimeAnchor, "time" | "frame" | "fps"> | null>(null);
+	// Numbered spots of the comment being written, and the tool that places them.
+	const [draftSpots, setDraftSpots] = useState<ReviewFramePoint[]>([]);
+	const [spotTool, setSpotTool] = useState(false);
+	const [selectedSpot, setSelectedSpot] = useState<number | null>(null);
+	const clearSpots = useCallback(() => { setDraftSpots([]); setSpotTool(false); setSelectedSpot(null); }, []);
+	// Comments whose frame still is being captured and saved; nothing sends them meanwhile.
+	const [stillsInFlight, setStillsInFlight] = useState<string[]>([]);
+	// A short line over the stage: the lightbox sits above the app's toast layer.
+	// Each hint is a new object, so repeating the same text restarts its timer.
+	const [stageHint, setStageHint] = useState<{ text: string } | null>(null);
+	useEffect(() => {
+		if (!stageHint) return;
+		const timer = setTimeout(() => setStageHint(null), 3000);
+		return () => clearTimeout(timer);
+	}, [stageHint]);
+	// The drawn video element, relative to the stage; the spots sit on its picture.
+	const [videoBox, setVideoBox] = useState<StageBox | null>(null);
 	const stageRef = useRef<HTMLDivElement>(null);
 	// Ids whose fetch has already been kicked off — dedupes the priority effect
 	// against the background loader so each image is read at most once.
 	const startedRef = useRef<Set<string>>(new Set());
 	const mountedRef = useRef(true);
 	useEffect(() => () => { mountedRef.current = false; }, []);
+	// Records this viewer changed (deleted, pinned), shown at once even when the host's list is a snapshot.
+	const [overrides, setOverrides] = useState<Record<string, SharedImage>>({});
+	const media = useMemo(() => images.map((item) => overrides[item.id] ?? item), [images, overrides]);
+	const cleanup = useOlderClipsCleanup({ projectId, taskId, media, t });
 
 	// Keep the active index valid when the image list changes (new arrivals).
 	useEffect(() => {
 		setIndex((i) => Math.max(0, Math.min(images.length - 1, i)));
 	}, [images.length]);
 
-	const current = images[index];
+	const current = media[index];
+	const isRemoved = Boolean(current?.removedAt);
 	const clip = current && isSharedClip(current) ? (isSharedAudio(current) ? "audio" : "video") : null;
 	const isClip = clip !== null;
 	const hasClips = useMemo(() => images.some(isSharedClip), [images]);
@@ -149,6 +213,115 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		() => (current ? review.comments.filter((comment) => comment.anchor.kind === "image-region" && comment.anchor.imageId === current.id) : []),
 		[current, review.comments],
 	);
+	const videoComments = useMemo(
+		() => (current && clip === "video"
+			? review.comments
+				.filter((comment) => comment.anchor.kind === "video-time" && comment.anchor.imageId === current.id)
+				.sort((a, b) => (a.anchor as ReviewVideoTimeAnchor).time - (b.anchor as ReviewVideoTimeAnchor).time)
+			: []),
+		[current, clip, review.comments],
+	);
+	const fps = useVideoFrameRate(clip === "video" ? videoEl : null, current?.id ?? null);
+	const frameHold = useFrameStepHold(clip === "video" ? videoEl : null, fps);
+	const pausedTime = usePausedTime(clip === "video" ? videoEl : null);
+	const commentAtPlayhead = useCallback(() => {
+		const video = playerRef.current;
+		if (!canComment || clip !== "video" || !(video instanceof HTMLVideoElement)) return;
+		video.pause();
+		const time = video.currentTime;
+		setPendingMoment({ time, frame: fps === null ? null : frameAt(time, fps), fps });
+		setActiveCommentId(null);
+		setCommentMode(true);
+	}, [canComment, clip, fps]);
+	const seekToComment = useCallback((id: string) => {
+		setActiveCommentId(id);
+		const comment = videoComments.find((item) => item.id === id);
+		const video = playerRef.current;
+		if (!comment || !(video instanceof HTMLVideoElement)) return;
+		const anchor = comment.anchor as ReviewVideoTimeAnchor;
+		video.pause();
+		video.currentTime = anchor.frame !== null && anchor.fps ? frameSeekTime(anchor.frame, anchor.fps, video.duration) : anchor.time;
+	}, [videoComments]);
+	const markers = useMemo<VideoMarker[]>(() => videoComments.map((comment, i) => {
+		const anchor = comment.anchor as ReviewVideoTimeAnchor;
+		return {
+			id: comment.id,
+			time: anchor.time,
+			label: t("imageViewer.videoMarker", { n: String(i + 1), time: formatReviewMoment(anchor), body: clipReviewExcerpt(comment.body, 80) }),
+			done: Boolean(comment.sentAt || comment.resolvedAt),
+		};
+	}), [videoComments, t]);
+	// Spots belong to the draft's frame, which never moves. Off that frame the
+	// tool first brings the playhead back to it; a spot is placed only on it.
+	const returnToDraftFrame = useCallback((video: HTMLVideoElement): boolean => {
+		video.pause();
+		if (!pendingMoment || isAtMoment(video.currentTime, pendingMoment, fps)) return false;
+		video.currentTime = pendingMoment.frame !== null && pendingMoment.fps ? frameSeekTime(pendingMoment.frame, pendingMoment.fps, video.duration) : pendingMoment.time;
+		setStageHint({ text: t("imageViewer.spotsBackToDraft", { time: formatReviewMoment(pendingMoment) }) });
+		return true;
+	}, [pendingMoment, fps, t]);
+	const toggleSpotTool = useCallback(() => {
+		const video = playerRef.current;
+		if (!canComment || clip !== "video" || !(video instanceof HTMLVideoElement)) return;
+		if (spotTool) { setSpotTool(false); setSelectedSpot(null); return; }
+		if (pendingMoment) returnToDraftFrame(video);
+		else commentAtPlayhead();
+		setSpotTool(true);
+	}, [canComment, clip, spotTool, pendingMoment, commentAtPlayhead, returnToDraftFrame]);
+	// Set by the click that starts a draft, so spots left from an older one never join it.
+	const draftStartedRef = useRef(false);
+	useEffect(() => { if (!pendingMoment) draftStartedRef.current = false; }, [pendingMoment]);
+	const addSpot = useCallback((spot: { x: number; y: number }) => {
+		const video = playerRef.current;
+		if (!(video instanceof HTMLVideoElement)) return;
+		if (!pendingMoment) {
+			if (!draftStartedRef.current) setDraftSpots([]);
+			draftStartedRef.current = true;
+			const time = video.currentTime;
+			setPendingMoment({ time, frame: fps === null ? null : frameAt(time, fps), fps });
+			setActiveCommentId(null);
+			setCommentMode(true);
+		} else if (returnToDraftFrame(video)) return;
+		setDraftSpots((prev) => [...prev, { n: nextFramePointNumber(prev), ...spot }]);
+		setSelectedSpot(null);
+	}, [pendingMoment, fps, returnToDraftFrame]);
+	const removeSpot = useCallback((n: number) => {
+		setDraftSpots((prev) => prev.filter((point) => point.n !== n));
+		setSelectedSpot(null);
+	}, []);
+	const measureVideo = useCallback(() => {
+		const video = videoEl;
+		const stage = stageRef.current;
+		if (!video || !stage) { setVideoBox(null); return; }
+		const rect = video.getBoundingClientRect();
+		const host = stage.getBoundingClientRect();
+		const element = { left: rect.left - host.left + stage.scrollLeft, top: rect.top - host.top + stage.scrollTop, width: rect.width, height: rect.height };
+		setVideoBox(containedPictureBox(element, video.videoWidth > 0 ? { w: video.videoWidth, h: video.videoHeight } : null));
+	}, [videoEl]);
+	useEffect(() => {
+		measureVideo();
+		const stage = stageRef.current;
+		if (!videoEl || !stage) return;
+		videoEl.addEventListener("loadedmetadata", measureVideo);
+		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measureVideo);
+		observer?.observe(stage);
+		observer?.observe(videoEl);
+		return () => {
+			observer?.disconnect();
+			videoEl.removeEventListener("loadedmetadata", measureVideo);
+		};
+	}, [measureVideo, videoEl, fullscreen, commentMode]);
+	const showDraftSpots = pausedTime !== null && draftSpots.length > 0 && pendingMoment !== null && isAtMoment(pausedTime, pendingMoment, fps);
+	const savedSpots = useMemo(() => {
+		if (pausedTime === null) return [];
+		return videoComments.flatMap((comment) => {
+			const anchor = comment.anchor as ReviewVideoTimeAnchor;
+			if (!anchor.points?.length || !isAtMoment(pausedTime, anchor, fps)) return [];
+			return [{ commentId: comment.id, points: anchor.points, active: comment.id === activeCommentId }];
+		});
+	}, [pausedTime, videoComments, fps, activeCommentId]);
+	const showSpots = clip === "video" && videoBox !== null && pausedTime !== null && (spotTool || showDraftSpots || savedSpots.length > 0);
+
 	const measurePicture = useCallback(() => {
 		const img = imgRef.current;
 		const stage = stageRef.current;
@@ -244,7 +417,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const dismissRef = useRef<() => void>(() => {});
 	dismissRef.current = () => {
 		if (menu) setMenu(null);
-		else if (commentMode) { setCommentMode(false); setPendingRegion(null); }
+		else if (commentMode) { setCommentMode(false); setPendingRegion(null); setPendingMoment(null); clearSpots(); }
 		else if (fullscreen) setFullscreen(false);
 		else onClose();
 	};
@@ -256,6 +429,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
+	const heldFrameKey = useRef<string | null>(null);
 	// Keyboard navigation + f = fullscreen. Capture phase + stopPropagation
 	// because this lightbox is a modal that owns the keyboard while open: the
 	// App-level Escape listener is registered first and would otherwise navigate
@@ -266,7 +440,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			const target = e.target instanceof HTMLElement ? e.target : null;
 			// A focused player owns its arrows (seek) and Space (play/pause).
 			if ((target?.tagName === "VIDEO" || target?.tagName === "AUDIO") && (e.key.startsWith("Arrow") || e.key === " " || e.key === "Home" || e.key === "End")) return;
-			if (e.key === " " && playerRef.current && !target?.closest("button, input, textarea, [contenteditable='true']")) {
+			if (e.key === " " && playerRef.current && !target?.closest("button, input, textarea, select, [contenteditable='true']")) {
 				consume();
 				const player = playerRef.current;
 				if (player.paused) void player.play().catch(() => {});
@@ -276,15 +450,53 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			// A focused comment field owns its own text (typing "f" or using arrow
 			// keys to move the cursor must not fall through to lightbox navigation).
 			if (target?.closest("input, textarea, [contenteditable='true']")) return;
+			// The scrubber and the speed menu own their arrows and Home/End.
+			if (target?.closest("[role='slider'], select") && (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End")) return;
+			const video = playerRef.current instanceof HTMLVideoElement ? playerRef.current : null;
+			if (video) {
+				// The viewer is itself a dialog, which the matcher reads as "typing"; text
+				// fields already returned above, and the speed menu has no use for , . < > c j l.
+				const ctx = { typing: false };
+				// A held key repeats at the hold's own rate, not the OS key-repeat rate.
+				const frameKey = matchesShortcut(e, "media-frame-back", ctx) ? -1 : matchesShortcut(e, "media-frame-forward", ctx) ? 1 : 0;
+				if (frameKey !== 0) {
+					consume();
+					if (e.repeat) return;
+					if (frameHold) { heldFrameKey.current = e.code; frameHold.press(frameKey); }
+					else stepVideoFrame(video, frameKey, fps);
+					return;
+				}
+				if (matchesShortcut(e, "media-seek-start", ctx)) { consume(); seekVideoToEdge(video, "start"); return; }
+				if (matchesShortcut(e, "media-seek-end", ctx)) { consume(); seekVideoToEdge(video, "end"); return; }
+				if (canComment && matchesShortcut(e, "media-mark-spots", ctx)) { consume(); toggleSpotTool(); return; }
+				if (matchesShortcut(e, "media-jump-back", ctx)) { consume(); jumpVideo(video, -1); return; }
+				if (matchesShortcut(e, "media-jump-forward", ctx)) { consume(); jumpVideo(video, 1); return; }
+				if (matchesShortcut(e, "media-speed-down", ctx)) { consume(); stepVideoRate(video, -1); return; }
+				if (matchesShortcut(e, "media-speed-up", ctx)) { consume(); stepVideoRate(video, 1); return; }
+				if (canComment && matchesShortcut(e, "media-comment-at-playhead", ctx)) { consume(); commentAtPlayhead(); return; }
+				// Arrows seek a video instead of leaving it: moving to another item would
+				// remount the clip at 0:00. The chevrons and the rail still change items.
+				if (e.key === "ArrowRight") { consume(); seekVideoBy(video, SEEK_STEP_SECONDS); return; }
+				if (e.key === "ArrowLeft") { consume(); seekVideoBy(video, -SEEK_STEP_SECONDS); return; }
+			}
 			if (e.key === "ArrowRight") { consume(); go(1); }
 			else if (e.key === "ArrowLeft") { consume(); go(-1); }
 			else if (e.key === "Home") { consume(); setIndex(0); }
 			else if (e.key === "End") { consume(); setIndex(images.length - 1); }
 			else if (e.key === "f" || e.key === "F") { consume(); setFullscreen((v) => !v); }
 		}
+		function onKeyUp(e: KeyboardEvent) {
+			if (heldFrameKey.current !== e.code) return;
+			heldFrameKey.current = null;
+			frameHold?.release();
+		}
 		window.addEventListener("keydown", onKey, { capture: true });
-		return () => window.removeEventListener("keydown", onKey, { capture: true });
-	}, [go, onClose, images.length, fullscreen]);
+		window.addEventListener("keyup", onKeyUp, { capture: true });
+		return () => {
+			window.removeEventListener("keydown", onKey, { capture: true });
+			window.removeEventListener("keyup", onKeyUp, { capture: true });
+		};
+	}, [go, onClose, images.length, fullscreen, fps, canComment, commentAtPlayhead, frameHold, toggleSpotTool]);
 
 	// Reset per-image derived state and scroll the active thumbnail into view.
 	useEffect(() => {
@@ -296,11 +508,13 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		setNatural(null);
 		setFitOverride(null);
 		setPendingRegion(null);
+		setPendingMoment(null);
+		clearSpots();
 		setActiveCommentId(null);
 		setClipError(false);
 		zoom.reset();
 		if (stageRef.current) stageRef.current.scrollTop = 0;
-	}, [index, zoom.reset]);
+	}, [index, zoom.reset, clearSpots]);
 
 	if (!current) return null;
 
@@ -321,7 +535,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// its bytes are fetched only now, on an explicit click.
 	const saveImage = async () => {
 		setMenu(null);
-		if (!currentUrl || isError) return;
+		if (!currentUrl || isError || isRemoved) return;
 		try {
 			if (isClip) await downloadUrl(currentUrl, current.name);
 			else downloadDataUrl(currentUrl, current.name);
@@ -331,8 +545,39 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		}
 	};
 
+	const canDelete = Boolean(projectId && taskId) && isDeletableSharedMedia(current);
+	const canPin = Boolean(projectId && taskId) && !isRemoved;
+	const togglePin = async () => {
+		setMenu(null);
+		if (!projectId || !taskId) return;
+		try {
+			const updated = await api.request.setSharedMediaPinned({ projectId, taskId, mediaId: current.id, pinned: !current.pinnedAt });
+			const record = taskSharedMedia(updated).find((item) => item.id === current.id);
+			if (record && mountedRef.current) setOverrides((prev) => ({ ...prev, [record.id]: record }));
+		} catch {
+			toast.error(t("sharedMedia.pinFailed"), { taskId });
+		}
+	};
+	const deleteCurrent = async () => {
+		setMenu(null);
+		if (!projectId || !taskId) return;
+		playerRef.current?.pause();
+		const updated = await confirmDeleteSharedMedia({ projectId, taskId, items: [current], t, scope: "one" });
+		const record = updated && taskSharedMedia(updated).find((item) => item.id === current.id);
+		if (record?.removedAt && mountedRef.current) setOverrides((prev) => ({ ...prev, [record.id]: record }));
+	};
+	const deleteOlder = async () => {
+		setMenu(null);
+		const ids = new Set(cleanup.older.map((item) => item.id));
+		if (ids.has(current.id)) playerRef.current?.pause();
+		const updated = await cleanup.run();
+		if (!updated || !mountedRef.current) return;
+		const records = taskSharedMedia(updated).filter((item) => ids.has(item.id) && item.removedAt);
+		setOverrides((prev) => ({ ...prev, ...Object.fromEntries(records.map((item) => [item.id, item])) }));
+	};
+
 	const openMenu = (e: React.MouseEvent) => {
-		if (!currentUrl || isError) return;
+		if ((!currentUrl || isError) && !canDelete && !canPin && !cleanup.available) return;
 		e.preventDefault();
 		setMenu({ x: e.clientX, y: e.clientY });
 	};
@@ -355,6 +600,50 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		setActiveCommentId(comment.id);
 		if (andSend) send.sendOne(comment);
 	};
+	const addMomentComment = async (body: string, andSend: boolean) => {
+		if (!pendingMoment || !current) return;
+		const moment = pendingMoment;
+		const spots = [...draftSpots].sort((a, b) => a.n - b.n);
+		const clipUrl = currentUrl;
+		setPendingMoment(null);
+		clearSpots();
+		const anchor: ReviewVideoTimeAnchor = {
+			kind: "video-time",
+			imageId: current.id,
+			name: current.name,
+			path: current.storedPath,
+			caption: current.caption ? clipReviewExcerpt(current.caption) : null,
+			...moment,
+			excerpt: videoMomentExcerpt(current.name, moment),
+			...(spots.length > 0 ? { points: spots } : {}),
+		};
+		const comment: ReviewComment = { id: crypto.randomUUID(), body, createdAt: new Date().toISOString(), anchor };
+		// The comment shows at once; the still (a decode, an encode and an upload) is patched in after.
+		const added = review.add(comment);
+		setActiveCommentId(comment.id);
+		if (spots.length === 0 || !clipUrl || !projectId) {
+			if (andSend) send.sendOne(comment);
+			return;
+		}
+		setStillsInFlight((ids) => [...ids, comment.id]);
+		let still: string | null = null;
+		try {
+			const [stored, saved] = await Promise.all([added, saveFrameStill(projectId, current.name, clipUrl, moment.time, spots)]);
+			still = stored ? saved : null;
+			if (still) await review.setStill(comment.id, still);
+		} finally {
+			setStillsInFlight((ids) => ids.filter((id) => id !== comment.id));
+		}
+		// Send now waits for the still, so the agent gets the picture with the message.
+		if (andSend) send.sendOne(still ? { ...comment, anchor: { ...anchor, still } } : comment);
+	};
+	// While a still is on its way, its comment counts as sending and send-all waits,
+	// so no comment reaches the agent without the frame it points at.
+	const videoSend = useMemo(() => (stillsInFlight.length === 0 ? send : {
+		...send,
+		sendingCommentIds: { ...send.sendingCommentIds, ...Object.fromEntries(stillsInFlight.map((id) => [id, true])) },
+	}), [send, stillsInFlight]);
+	const stageStatus = stageHint?.text ?? (stillsInFlight.length > 0 ? t("imageViewer.savingFrame") : null);
 	const showOverlay = !isClip && canComment && pictureBox && currentUrl && !isError && (commentMode || imageComments.length > 0);
 	const copyLabel = t(clip === "audio" ? "imageViewer.copyAudioPath" : clip === "video" ? "imageViewer.copyVideoPath" : "imageViewer.copyPath");
 	const downloadLabel = t(clip === "audio" ? "imageViewer.downloadAudio" : clip === "video" ? "imageViewer.downloadVideo" : "imageViewer.download");
@@ -382,6 +671,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 					<div className="min-w-0 flex-1">
 						<div className="truncate text-fg font-medium" title={current.originalPath}>{current.name}</div>
 					</div>
+					{current.pinnedAt && !isRemoved && (
+						<span data-testid="image-viewer-kept" title={t("sharedMedia.keptHint")} className="flex-shrink-0 rounded-full border border-edge px-2 py-0.5 text-micro font-semibold text-fg-2">
+							<span className="mr-1" style={{ fontFamily: ICON }}>{"\uf08d"}</span>{t("sharedMedia.kept")}
+						</span>
+					)}
 					{newCount > 0 && (
 						<span
 							data-testid="image-viewer-new-count"
@@ -405,12 +699,12 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							<span className="text-base leading-none" style={{ fontFamily: ICON }}>{fit === "width" ? "" : ""}</span>
 						</button>
 					)}
-					{canComment && !isClip && (
+					{canComment && clip !== "audio" && (
 						<button
 							type="button"
-							onClick={() => { setCommentMode((on) => !on); setPendingRegion(null); }}
-							title={t("imageViewer.commentMode")}
-							aria-label={t("imageViewer.commentMode")}
+							onClick={() => { setCommentMode((on) => !on); setPendingRegion(null); setPendingMoment(null); clearSpots(); }}
+							title={t(clip === "video" ? "imageViewer.videoCommentMode" : "imageViewer.commentMode")}
+							aria-label={t(clip === "video" ? "imageViewer.videoCommentMode" : "imageViewer.commentMode")}
 							aria-pressed={commentMode}
 							data-testid="image-viewer-comment"
 							className={`${iconBtn} ${commentMode ? "bg-accent/10 text-accent" : ""}`}
@@ -431,16 +725,18 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 					<button
 						type="button"
 						onClick={copyPath}
+						disabled={isRemoved}
 						title={copyLabel}
 						aria-label={copyLabel}
-						className={iconBtn}
+						data-testid="image-viewer-copy-path"
+						className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
 					>
 						<span className={`text-base leading-none ${copied ? "text-success" : ""}`} style={{ fontFamily: ICON }}>{copied ? "" : ""}</span>
 					</button>
 					<button
 						type="button"
 						onClick={saveImage}
-						disabled={!currentUrl || isError}
+						disabled={!currentUrl || isError || isRemoved}
 						title={downloadLabel}
 						aria-label={downloadLabel}
 						data-testid="image-viewer-download"
@@ -452,9 +748,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						type="button"
 						onClick={() => (isRemote() ? openFileInBrowser(current.storedPath) : api.request.openImageFile({ path: current.storedPath }))
 							.catch((err) => toast.error(t(err instanceof PopupBlockedError ? "imageViewer.popupBlocked" : "imageViewer.openFailed"), { taskId }))}
+						disabled={isRemoved}
 						title={isRemote() ? t("imageViewer.openInTab") : t("imageViewer.open")}
 						aria-label={isRemote() ? t("imageViewer.openInTab") : t("imageViewer.open")}
-						className={iconBtn}
+						data-testid="image-viewer-open"
+						className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
 					>
 						<span className="text-base leading-none" style={{ fontFamily: ICON }}>{""}</span>
 					</button>
@@ -472,14 +770,26 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 
 				{/* Stage (+ the review aside in comment mode) */}
 				<div className="flex flex-1 min-h-0">
-				<div className="relative flex-1 min-w-0 min-h-0 bg-base">
+				<div className="flex flex-1 min-w-0 min-h-0 flex-col bg-base">
+				<div className="relative flex-1 min-h-0">
+					{clip === "video" && stageStatus && (
+						<div role="status" data-testid="video-stage-status" className="pointer-events-none absolute left-1/2 top-3 z-10 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full bg-black/75 px-3 py-1.5 text-center text-xs text-white shadow-[0_1px_4px_rgb(0_0_0/0.4)]">
+							{stageStatus}
+						</div>
+					)}
 					<div
 						ref={setStage}
 						onContextMenu={openMenu}
 						style={{ touchAction: isClip ? "manipulation" : fit === "width" ? "pan-y" : "none" }}
 						className={`absolute inset-0 ${fit === "width" ? "overflow-y-auto overflow-x-hidden p-3" : "overflow-hidden p-4 flex items-center justify-center"}`}
 					>
-						{isError || (isClip && clipError) ? (
+						{isRemoved ? (
+							<div data-testid="viewer-media-removed" className="flex max-w-md flex-col items-center gap-2 text-center text-fg-3">
+								<span className="text-3xl leading-none" style={{ fontFamily: ICON }}>{"\uf1f8"}</span>
+								<span className="text-sm">{t("sharedMedia.removed")}</span>
+								<span className="text-xs tabular-nums text-fg-muted">{formatBytes(current.bytes)} · {new Date(current.removedAt ?? 0).toLocaleDateString()}</span>
+							</div>
+						) : isError || (isClip && clipError) ? (
 							<div data-testid="viewer-media-error" className="flex max-w-md flex-col items-center gap-2 text-center text-fg-3">
 								<span className="text-3xl leading-none" style={{ fontFamily: ICON }}>{""}</span>
 								<span className="text-sm">{t(clipErrorKey(clip, isError))}</span>
@@ -487,10 +797,10 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						) : clip === "video" && currentUrl ? (
 							<video
 								key={current.id}
-								ref={(node) => { playerRef.current = node; }}
+								ref={attachVideo}
 								src={currentUrl}
-								controls
 								playsInline
+								onClick={(e) => (e.currentTarget.paused ? void e.currentTarget.play().catch(() => {}) : e.currentTarget.pause())}
 								preload="metadata"
 								onLoadedMetadata={(e) => primeFirstFrame(e.currentTarget)}
 								aria-label={current.name}
@@ -543,6 +853,18 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								onPick={setPendingRegion}
 							/>
 						)}
+						{showSpots && videoBox && (
+							<VideoFrameSpots
+								box={videoBox}
+								draft={showDraftSpots ? draftSpots : []}
+								saved={savedSpots}
+								placing={spotTool}
+								selected={selectedSpot}
+								onSelect={setSelectedSpot}
+								onAdd={addSpot}
+								onRemove={removeSpot}
+							/>
+						)}
 					</div>
 
 					{images.length > 1 && (
@@ -568,7 +890,37 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						</>
 					)}
 				</div>
-				{canComment && commentMode && current && (
+				{clip === "video" && videoEl && currentUrl && !isError && !clipError && (
+					<VideoReviewBar
+						video={videoEl}
+						fps={fps}
+						markers={markers}
+						activeMarkerId={activeCommentId}
+						onMarker={(id) => { seekToComment(id); setCommentMode(true); }}
+						onComment={canComment ? commentAtPlayhead : undefined}
+						hold={frameHold}
+						markerTool={canComment ? { active: spotTool, onToggle: toggleSpotTool } : undefined}
+					/>
+				)}
+				</div>
+				{canComment && commentMode && current && clip === "video" && (
+					<ReviewAside
+						testId="video-review"
+						comments={videoComments}
+						review={review}
+						send={videoSend}
+						sendAllHeldLabel={stillsInFlight.length > 0 ? t("imageViewer.savingFrame") : null}
+						activeCommentId={activeCommentId}
+						onActivate={seekToComment}
+						labelFor={(comment, i) => `${i + 1} · ${formatReviewMoment(comment.anchor as ReviewVideoTimeAnchor)}`}
+						pendingLabel={pendingMoment ? `${current.name} · ${formatReviewMoment(pendingMoment)}${draftSpots.length ? ` · ${t.plural("imageViewer.spotCount", draftSpots.length)}` : ""}` : null}
+						onSubmitPick={(body, andSend) => { void addMomentComment(body, andSend); }}
+						onCancelPick={() => { setPendingMoment(null); clearSpots(); }}
+						hint={t("imageViewer.videoCommentModeHint")}
+						empty={t("imageViewer.videoReviewEmpty")}
+					/>
+				)}
+				{canComment && commentMode && current && !isClip && (
 					<ReviewAside
 						testId="image-review"
 						comments={imageComments}
@@ -599,12 +951,13 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 
 				{/* Thumbnail history rail */}
 				{images.length > 1 && (
+					<div className="flex-shrink-0 flex items-center border-t border-edge bg-raised">
 					<div
 						ref={thumbStripRef}
 						data-wheel-x
-						className="flex-shrink-0 flex justify-center gap-2 overflow-x-auto px-4 py-3 border-t border-edge bg-raised"
+						className="min-w-0 flex-1 flex justify-center gap-2 overflow-x-auto px-4 py-3"
 					>
-						{images.map((img, i) => {
+						{media.map((img, i) => {
 							const thumbUrl = urls[img.id];
 							const isNew = newSet.has(img.id);
 							const thumbClip = isSharedClip(img) ? (isSharedAudio(img) ? "audio" : "video") : null;
@@ -621,11 +974,13 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 										i === index ? "border-accent" : isNew ? "border-success" : "border-edge/50 hover:border-edge-active"
 									} ${isNew ? "ring-2 ring-success/60 ring-offset-1 ring-offset-raised" : ""}`}
 								>
-									{thumbClip === "video" ? (
+									{img.removedAt ? (
+										<span data-testid="viewer-thumb-removed" title={t("sharedMedia.removedBadge")} className="flex h-full w-full items-center justify-center bg-elevated text-fg-muted text-sm" style={{ fontFamily: ICON }}>{"\uf1f8"}</span>
+									) : thumbClip === "video" ? (
 										<VideoFrameThumb
 											path={img.storedPath}
 											fallback={<ClipThumbGlyph clip="video" title={t("imageViewer.video")} />}
-											badge={<ClipThumbGlyph clip="video" title={t("imageViewer.video")} overlay />}
+											badge={<ClipPlayBadge testId="viewer-thumb-video" title={t("imageViewer.video")} />}
 										/>
 									) : thumbClip ? (
 										<ClipThumbGlyph clip="audio" title={t("imageViewer.audio")} />
@@ -638,6 +993,19 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							);
 						})}
 					</div>
+					{cleanup.available && (
+						<Tooltip content={cleanup.label} detail={t("sharedMedia.deleteOlderHint")}>
+							<button
+								type="button"
+								data-testid="image-viewer-delete-older"
+								onClick={() => void deleteOlder()}
+								className="mr-4 flex-shrink-0 rounded-md border border-danger/30 px-2.5 py-1 text-xs font-medium text-danger transition-colors hover:bg-danger/10 active:scale-[0.96]"
+							>
+								{cleanup.label}
+							</button>
+						</Tooltip>
+					)}
+					</div>
 				)}
 
 				{menu && (
@@ -646,6 +1014,10 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						onDownload={saveImage}
 						onCopyPath={() => { setMenu(null); void copyPath(); }}
 						onClose={() => setMenu(null)}
+						onDelete={canDelete ? () => void deleteCurrent() : undefined}
+						onTogglePin={canPin ? () => void togglePin() : undefined}
+						pinned={Boolean(current.pinnedAt)}
+						onDeleteOlder={cleanup.available ? { label: cleanup.label, run: () => void deleteOlder() } : undefined}
 						media={clip ?? "image"}
 					/>
 				)}

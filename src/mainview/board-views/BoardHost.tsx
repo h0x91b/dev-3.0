@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode } from "react";
 import type { DevServerSummary, GlobalSettings, PortInfo, Project, ResourceUsage, Space, Task, TaskStatus } from "../../shared/types";
 import { getBoardColumns, laneKey } from "../../shared/types";
 import { ATTENTION_VIEW_ID, KANBAN_VIEW_ID, type BoardFormFactor, type BoardRef } from "../../shared/board-view-state";
@@ -8,7 +8,6 @@ import { trackEvent } from "../analytics";
 import { boardViewTelemetryId } from "../../shared/extensions";
 import { ignoreStartupReadFailure, startupRead } from "../startup-read";
 import { useT } from "../i18n";
-import { failedExtensionForView, getPluginsSnapshot, subscribePlugins } from "../plugins/runtime";
 import LabelFilterBar from "../components/LabelFilterBar";
 import BoardVisibilitySwitch from "../components/BoardVisibilitySwitch";
 import HiddenByVisibilityNotice from "../components/HiddenByVisibilityNotice";
@@ -21,6 +20,8 @@ import TaskDetailModal from "../components/TaskDetailModal";
 import { CAROUSEL_MAX_WIDTH } from "../components/MobileBoardCarousel";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import { useAgents } from "../hooks/useAgents";
+import { useLatestCallback } from "../hooks/useLatestCallback";
+import { sameJson, useStableMap, useVariantGroups } from "../hooks/useStableMap";
 import { boardFilterKey, rememberFilter } from "../hooks/useRememberedFilter";
 import { childrenFilterToken, lineageChildren, lineageNodeOf, lineageParent, parentSeqLabel, type CardLineage } from "../utils/taskLineage";
 import { requestTaskLaunch } from "../utils/moveTaskToStatus";
@@ -29,11 +30,14 @@ import { HIDDEN_CONTROLS_CHANGED_EVENT, isSimplifyViewApplied } from "../hidden-
 import { BoardService, type BoardLineageNode, type BoardModel, type BoardModelSource, type BoardPreferences } from "./board-service";
 import { BoardCardBindingsContext, BoardTaskCard, type BoardCardBindings } from "./BoardTaskCard";
 import { getAppRoot } from "../plugins/root";
+import { SlotComponent, SlotHost } from "../plugins/SlotHost";
 import { useRegisteredBoardViews } from "./react";
 import { useBoardFilter } from "./useBoardFilter";
-import { useBoardViewState } from "./useBoardViewState";
+import { useBoardViewState, type BoardViewStateHandle, type NamedChangeFailure } from "./useBoardViewState";
+import { SavedViewNameModal } from "./SavedViewNameModal";
+import { confirm } from "../confirm";
 import { useBoardActions } from "./useBoardActions";
-import { BoardViewErrorBoundary, BoardViewOptionsButton, BoardViewSlot, BoardViewSwitcher } from "./BoardViewChrome";
+import { BoardViewOptionsButton, BoardViewSwitcher, type SavedViewsSwitcherProps } from "./BoardViewChrome";
 import { KanbanView } from "./kanban";
 import { TREE_VIEW_ID } from "./tree/TreeView";
 import { READABLE_GUTTER } from "./readable-width";
@@ -109,10 +113,10 @@ function useBoardViewCommands(boardKey: string, offered: readonly RegisteredBoar
 		lastActive.current = { boardKey, id: activeId };
 	}, [boardKey, activeId]);
 
-	const latest = useRef({ boardKey, offered, activeId, pick, t });
-	latest.current = { boardKey, offered, activeId, pick, t };
+	const latest = useRef({ boardKey, offered, pick, t });
+	latest.current = { boardKey, offered, pick, t };
 	useEffect(() => registerBoardViewCommandHandler((command: BoardViewCommand, queued: boolean) => {
-		const { boardKey: key, offered: views, activeId: current, pick: choose, t: translate } = latest.current;
+		const { boardKey: key, offered: views, pick: choose, t: translate } = latest.current;
 		const isOffered = (id: string | undefined) => !!id && views.some((view) => view.def.id === id);
 		let target: string | undefined;
 		if (command.kind === "pick") {
@@ -128,10 +132,70 @@ function useBoardViewCommands(boardKey: string, offered: readonly RegisteredBoar
 			target = previousViews.get(key);
 			if (!isOffered(target)) return true;
 		}
-		if (target && target !== current) choose(target);
+		if (target) choose(target);
 		return true;
 	}), []);
 	useEffect(flushPendingBoardViewCommand, [offered]);
+}
+
+/** The switcher's saved-view callbacks plus the name dialog they open. */
+function useSavedViewActions(viewState: BoardViewStateHandle, query: string, setQuery: (query: string) => void, offered: readonly RegisteredBoardView[]): {
+	switcher: SavedViewsSwitcherProps;
+	dialog: ReactNode;
+} {
+	const t = useT();
+	const [naming, setNaming] = useState<{ mode: "new" } | { mode: "rename"; id: string } | null>(null);
+	const { namedViews, appliedNamedId, appliedNamedModified, saveNamed, applyNamed, updateNamed, renameNamed, deleteNamed, refresh } = viewState;
+	const nameOf = (id: string) => namedViews.find((view) => view.id === id)?.name ?? "";
+
+	const unavailable = (id: string) => toast.info(t("boardView.saved.unavailable", { name: nameOf(id) }));
+	const apply = (id: string) => {
+		const viewType = namedViews.find((view) => view.id === id)?.viewType;
+		if (!viewType || !offered.some((view) => view.def.id === viewType)) return unavailable(id);
+		const savedQuery = applyNamed(id);
+		if (savedQuery !== null) setQuery(savedQuery);
+	};
+	const switcher: SavedViewsSwitcherProps = {
+		named: namedViews.map((view) => ({ id: view.id, name: view.name ?? "", viewType: view.viewType })),
+		appliedId: appliedNamedId,
+		modified: appliedNamedModified(query),
+		onApply: apply,
+		onUnavailable: unavailable,
+		onSave: () => setNaming({ mode: "new" }),
+		onUpdate: (id) => {
+			const name = nameOf(id);
+			void updateNamed(id, query).then((ok) => ok && toast.success(t("boardView.saved.updatedToast", { name })));
+		},
+		onRevert: apply,
+		onRename: (id) => setNaming({ mode: "rename", id }),
+		onDelete: (id) => {
+			const name = nameOf(id);
+			void confirm({
+				title: t("boardView.saved.deleteTitle", { name }),
+				message: t("boardView.saved.deleteMessage", { name }),
+				confirmLabel: t("boardView.saved.deleteConfirm"),
+				danger: true,
+			}).then((ok) => {
+				if (!ok) return;
+				void deleteNamed(id).then((deleted) => deleted && toast.success(t("boardView.saved.deletedToast", { name })));
+			});
+		},
+		onOpen: refresh,
+	};
+	const renamingId = naming?.mode === "rename" ? naming.id : null;
+	const dialog = naming ? (
+		<SavedViewNameModal
+			mode={naming.mode}
+			initialName={renamingId ? nameOf(renamingId) : ""}
+			takenNames={namedViews.filter((view) => view.id !== renamingId).map((view) => view.name ?? "")}
+			onSubmit={(name) => {
+				if (renamingId) return void renameNamed(renamingId, name);
+				void saveNamed(name, query).then((ok) => ok && toast.success(t("boardView.saved.savedToast", { name })));
+			}}
+			onClose={() => setNaming(null)}
+		/>
+	) : null;
+	return { switcher, dialog };
 }
 
 export function resetPreviousBoardViewsForTests(): void {
@@ -157,7 +221,11 @@ function BoardHost(props: BoardHostProps) {
 		() => (space ? { kind: "space", id: space.id } : { kind: "project", id: project.id }),
 		[space, project.id],
 	);
-	const viewState = useBoardViewState(boardRef, formFactor);
+	const onNamedChangeFailed = useCallback(
+		(reason: NamedChangeFailure) => toast.error(t(reason === "name-taken" ? "boardView.saved.nameTakenElsewhere" : "boardView.saved.saveFailed")),
+		[t],
+	);
+	const viewState = useBoardViewState(boardRef, formFactor, { onNamedChangeFailed });
 
 	const preferences = useBoardPreferences();
 	const isStreamerOn = useStreamerMode();
@@ -237,18 +305,9 @@ function BoardHost(props: BoardHostProps) {
 		void requestTaskLaunch({ task, project: projectOf(task), targetStatus, dispatch, t, mode });
 	}, [projectOf, dispatch, t]);
 
-	const siblingMap = useMemo(() => {
-		const map = new Map<string, Task[]>();
-		for (const task of tasks) {
-			if (!task.groupId) continue;
-			const group = map.get(task.groupId);
-			if (group) group.push(task);
-			else map.set(task.groupId, [task]);
-		}
-		return map;
-	}, [tasks]);
+	const siblingMap = useVariantGroups(tasks);
 
-	const dependencyMap = useMemo(() => {
+	const freshDependencyMap = useMemo(() => {
 		const map = new Map<string, DependencySummary>();
 		const index = indexDependencies(tasks);
 		for (const task of tasks) {
@@ -256,8 +315,16 @@ function BoardHost(props: BoardHostProps) {
 		}
 		return map;
 	}, [tasks]);
+	const dependencyMap = useStableMap(freshDependencyMap, sameJson);
 
-	const { lineage, knownProjects, applyChildrenFilter } = filter;
+	const { lineage, knownProjects } = filter;
+	// Cards are memoized: hand each one the same lineage object (and closures) until its data changes.
+	const applyChildrenFilter = useLatestCallback(filter.applyChildrenFilter);
+	const lineageCache = useRef(new Map<string, { key: string; value: CardLineage }>());
+	useEffect(() => {
+		const live = new Set(tasks.map((task) => task.id));
+		for (const id of lineageCache.current.keys()) if (!live.has(id)) lineageCache.current.delete(id);
+	}, [tasks]);
 	const lineageFor = useCallback((task: Task): CardLineage | undefined => {
 		const parent = lineageParent(task, lineage);
 		const childCount = lineageChildren(task, lineage).length;
@@ -265,16 +332,30 @@ function BoardHost(props: BoardHostProps) {
 		const parentNode = parent && parent !== "deleted" ? parent : null;
 		const parentProject = parentNode ? knownProjects.find((p) => p.id === parentNode.projectId) : undefined;
 		const shareable = parentNode && !lineageTitleHidden(parentNode.projectId);
-		return {
-			parentLabel: parent === "deleted" ? "deleted" : parentNode ? parentSeqLabel(parentNode) : null,
-			parentTitle: shareable && parentNode
-				? (parentNode.projectId === task.projectId ? parentNode.title : `${parentProject?.name ?? ""} · ${parentNode.title}`)
-				: null,
+		const parentLabel = parent === "deleted" ? "deleted" : parentNode ? parentSeqLabel(parentNode) : null;
+		const parentTitle = shareable && parentNode
+			? (parentNode.projectId === task.projectId ? parentNode.title : `${parentProject?.name ?? ""} · ${parentNode.title}`)
+			: null;
+		const parentRef = parentNode ? { projectId: parentNode.projectId, seq: parentNode.seq } : null;
+		const selfRef = { projectId: task.projectId, seq: task.seq };
+		const key = JSON.stringify([parentLabel, parentTitle, childCount, parentRef, selfRef]);
+		const cached = lineageCache.current.get(task.id);
+		if (cached?.key === key) return cached.value;
+		const value: CardLineage = {
+			parentLabel,
+			parentTitle,
 			childCount,
-			onFilterByParent: parentNode ? () => applyChildrenFilter(parentNode) : null,
-			onFilterByChildren: childCount > 0 ? () => applyChildrenFilter(task) : null,
+			onFilterByParent: parentRef ? () => applyChildrenFilter(parentRef) : null,
+			onFilterByChildren: childCount > 0 ? () => applyChildrenFilter(selfRef) : null,
 		};
+		lineageCache.current.set(task.id, { key, value });
+		return value;
 	}, [lineage, knownProjects, applyChildrenFilter, lineageTitleHidden]);
+
+	// Stable identities: every card receives these, and a new closure would re-render all of them.
+	const onLaunchVariants = useLatestCallback((task: Task, targetStatus: TaskStatus) => launch(task, targetStatus));
+	const onAddAttempts = useLatestCallback((task: Task) => launch(task, task.status, "addAttempts"));
+	const onEditDraft = useLatestCallback((task: Task) => setEditDraftTaskId(task.id));
 
 	const cardBindings = useMemo<BoardCardBindings>(() => ({
 		projectOf,
@@ -293,11 +374,11 @@ function BoardHost(props: BoardHostProps) {
 		taskPrMap: filter.taskPrMap,
 		lineageFor,
 		onFilterByEpic: filter.applyEpicFilter,
-		onLaunchVariants: (task, targetStatus) => launch(task, targetStatus),
-		onAddAttempts: (task) => launch(task, task.status, "addAttempts"),
-		onEditDraft: (task) => setEditDraftTaskId(task.id),
+		onLaunchVariants,
+		onAddAttempts,
+		onEditDraft,
 		onOpenUnresolvedComments: props.onOpenUnresolvedComments,
-	}), [projectOf, space, dispatch, navigate, agents, props.bellCounts, props.bellReasons, taskPorts, props.taskDevServers, props.taskResourceUsage, props.activeTaskId, siblingMap, dependencyMap, filter.taskPrMap, lineageFor, filter.applyEpicFilter, launch, props.onOpenUnresolvedComments]);
+	}), [projectOf, space, dispatch, navigate, agents, props.bellCounts, props.bellReasons, taskPorts, props.taskDevServers, props.taskResourceUsage, props.activeTaskId, siblingMap, dependencyMap, filter.taskPrMap, lineageFor, filter.applyEpicFilter, onLaunchVariants, onAddAttempts, onEditDraft, props.onOpenUnresolvedComments]);
 
 	// Written during render so a view rendering in this same pass already reads it.
 	const sourceRef = useRef<BoardModelSource | null>(null);
@@ -327,23 +408,26 @@ function BoardHost(props: BoardHostProps) {
 	);
 	const active = offered.find((view) => view.def.id === viewState.viewType)
 		?? offered.find((view) => view.def.id === KANBAN_VIEW_ID);
-	const kanbanFallback = <BoardViewSlot ctx={root} component={KanbanView} />;
-	const plugins = useSyncExternalStore(subscribePlugins, getPluginsSnapshot);
-	const failedExtension = active?.def.id === viewState.viewType ? null : failedExtensionForView(plugins, viewState.viewType);
+	const kanbanFallback = <SlotComponent ctx={root} component={KanbanView} />;
 
-	const { setViewType } = viewState;
+	const { setViewType, clearApplied } = viewState;
+	const savedViewType = viewState.viewType;
 	const pickView = useCallback((viewId: string) => {
+		// Picking a view type leaves the applied saved view: the switcher then shows that view type.
+		clearApplied();
+		if (viewId === savedViewType) return;
 		setViewType(viewId);
 		// Telemetry rule 1: a built-in id or `third_party`, never an extension's id or name.
 		trackEvent("board_view_selected", { view: boardViewTelemetryId(viewId) });
-	}, [setViewType]);
+	}, [setViewType, clearApplied, savedViewType]);
 	useBoardViewCommands(`${boardRef.kind}:${boardRef.id}`, offered, active?.def.id, pickView);
 	const manageViews = useCallback(() => {
 		window.dispatchEvent(new CustomEvent<OpenSettingsSectionDetail>(OPEN_SETTINGS_SECTION_EVENT, { detail: "extensions" }));
 	}, []);
-	const showSwitcher = !simplified && offered.length > 1;
+	const savedViews = useSavedViewActions(viewState, filter.query, filter.setQuery, offered);
+	const showSwitcher = !simplified && (offered.length > 1 || viewState.namedViews.length > 0);
 	const switcher = showSwitcher && active ? (
-		<BoardViewSwitcher views={offered} activeId={active.def.id} onPick={pickView} onManage={manageViews} />
+		<BoardViewSwitcher views={offered} activeId={active.def.id} onPick={pickView} onManage={manageViews} saved={savedViews.switcher} />
 	) : null;
 	const leading = (
 		<>
@@ -400,33 +484,20 @@ function BoardHost(props: BoardHostProps) {
 					onShowAll={() => filter.setVisibility("all")}
 				/>
 			)}
-			{provided && failedExtension && (
-				<div role="alert" className="mx-6 mt-2 px-3 py-2 rounded-lg bg-danger/10 text-danger text-xs flex items-center gap-3">
-					<span>{t("boardView.extensionFailed", { name: failedExtension })}</span>
-					<button type="button" onClick={manageViews} className="ml-auto shrink-0 underline underline-offset-2 hover:text-fg">
-						{t("boardView.manage")}
-					</button>
-				</div>
-			)}
-			{provided && filter.visibilityReady && (
-				<BoardViewErrorBoundary
-					viewId={active?.def.id ?? KANBAN_VIEW_ID}
-					fallback={() => (
-						<>
-							<div role="alert" className="mx-6 mt-2 px-3 py-2 rounded-lg bg-danger/10 text-danger text-xs">
-								{t("boardView.crashed")}
-							</div>
-							{kanbanFallback}
-						</>
-					)}
-				>
-					{/* Until the built-in plugins have registered (a cold start's first
-					    frames), Kanban renders as the same component type, so the hand-over
-					    keeps its state and nothing flashes. */}
-					{active ? <BoardViewSlot ctx={active.ctx} component={active.def.component} /> : kanbanFallback}
-				</BoardViewErrorBoundary>
+			{provided && (
+				<SlotHost
+					slot="boardViews"
+					requestedId={viewState.viewType}
+					active={active}
+					fallback={kanbanFallback}
+					ready={filter.visibilityReady}
+					crashedMessage={t("boardView.crashed")}
+					failedMessage={(name) => t("boardView.extensionFailed", { name })}
+					manageAction={{ label: t("boardView.manage"), onClick: manageViews }}
+				/>
 			)}
 			{overlay}
+			{savedViews.dialog}
 			{editDraftTask && (
 				<CreateTaskModal
 					project={projectOf(editDraftTask)}
