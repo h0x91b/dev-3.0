@@ -453,6 +453,7 @@ describe("session liveness (real registry reader)", () => {
 			status: "sessions-unreadable",
 			sessionId: "future",
 			problem: "foreign-schema",
+			detail: "schemaVersion 999",
 		});
 		expect(existsSync(dir)).toBe(true);
 	});

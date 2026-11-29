@@ -11,7 +11,7 @@ import { PACKAGED_HOST_IMAGE_MANIFEST_FILE, PACKAGED_HOST_IMAGE_SCHEMA_VERSION }
 import { classifyOwnership, type OwnershipVerdict } from "../ownership";
 import { hostImagesRootDir, isValidSessionId, sessionsRootDir } from "../paths";
 import { isProcessAlive } from "../process-identity";
-import { inspectRecordFile, readToken, type NativeSessionRecord } from "../record";
+import { inspectRecordFile, readToken, type NativeSessionRecord, type RecordProblem } from "../record";
 
 export const KEEP_NEWEST_IMAGES = 2;
 export const KEEP_RECENT_MS = 7 * 24 * 60 * 60 * 1000;
@@ -162,7 +162,13 @@ export interface PruneHostImagesOptions {
 	classify?: (record: NativeSessionRecord, token: string | null) => Promise<OwnershipVerdict>;
 }
 
-export type SessionsUnreadable = { sessionId?: string; problem: string };
+export type SessionsUnreadable = { sessionId?: string; problem: string; detail?: string };
+
+function problemDetail(problem: RecordProblem): string | undefined {
+	if (problem.kind === "unreadable-file") return problem.message;
+	if (problem.kind === "foreign-schema") return `schemaVersion ${String(problem.schemaVersion)}`;
+	return undefined;
+}
 
 /**
  * Executables of sessions that may still run (owned, reused, or "dead" with a live host
@@ -186,7 +192,9 @@ async function readLiveExecutables(
 		const inspection = inspectRecordFile(entry.name);
 		if (!inspection.ok) {
 			if (inspection.problem.kind === "absent" || inspection.problem.kind === "missing") continue;
-			return { unreadable: { sessionId: entry.name, problem: inspection.problem.kind } };
+			return {
+				unreadable: { sessionId: entry.name, problem: inspection.problem.kind, detail: problemDetail(inspection.problem) },
+			};
 		}
 		try {
 			const verdict = await classify(inspection.record, readToken(entry.name));

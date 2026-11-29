@@ -151,6 +151,7 @@ export async function pruneStagedHostImages(): Promise<void> {
 			log.warn("Skipped pruning staged native host images: sessions unreadable", {
 				sessionId: result.sessionId,
 				problem: result.problem,
+				detail: result.detail,
 			});
 			return;
 		}
