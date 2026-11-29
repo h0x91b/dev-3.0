@@ -290,6 +290,11 @@ describe("an image is whole or gone", () => {
 		["a missing manifest", (dir: string) => unlinkSync(join(dir, "host-image.json"))],
 		["an unparseable manifest", (dir: string) => writeFileSync(join(dir, "host-image.json"), "{nope")],
 		["a missing entrypoint", (dir: string) => unlinkSync(join(dir, "dev3-terminal-host.js"))],
+		["a manifest without a schema version", (dir: string) => writeFileSync(join(dir, "host-image.json"), "{}")],
+		[
+			"a manifest with a non-numeric schema version",
+			(dir: string) => writeFileSync(join(dir, "host-image.json"), JSON.stringify({ imageSchemaVersion: "bad" })),
+		],
 	])("treats %s as an incomplete image and deletes it", (_label, damage) => {
 		makeNewestTwo();
 		const dir = makeDir(root, tag(3), 0);

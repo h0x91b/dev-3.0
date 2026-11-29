@@ -158,12 +158,14 @@ export async function pruneStagedHostImages(): Promise<void> {
 		const { report } = result;
 		const changed = report.deleted.length > 0 || report.deletedStaging.length > 0 || report.failed.length > 0;
 		if (changed) {
-			log.info("Pruned staged native host images", {
+			const fields = {
 				deleted: report.deleted,
 				deletedStaging: report.deletedStaging,
 				failed: report.failed,
 				kept: report.kept,
-			});
+			};
+			if (report.failed.length > 0) log.warn("Pruned staged native host images", fields);
+			else log.info("Pruned staged native host images", fields);
 		}
 	} catch (err) {
 		log.warn("Pruning staged native host images failed", { error: String(err) });
@@ -202,13 +204,13 @@ function packagedImageRuntime(diagnostics: string[]): NativeHostRuntime | null {
 	if (staged.status === "failed") {
 		diagnostics.push(`Staging the packaged host image into ${stagingRoot} failed: ${staged.reason}`);
 		// A prune removes an image whose files are missing, which otherwise blocks staging.
-		setTimeout(() => void pruneStagedHostImages(), 0);
+		setTimeout(() => void pruneStagedHostImages(), 0).unref?.();
 		return null;
 	}
 	log.info("Native host image ready", { tag: staged.tag, status: staged.status, imageDir: staged.imageDir });
 	markImageUsed(staged.imageDir);
 	// A new tag means an update just landed, so older images may now be stale.
-	if (staged.status === "staged") setTimeout(() => void pruneStagedHostImages(), 0);
+	if (staged.status === "staged") setTimeout(() => void pruneStagedHostImages(), 0).unref?.();
 	return {
 		kind: "packaged-image",
 		runtimePath: staged.runtimeCarrierPath,

@@ -81,15 +81,17 @@ function directoryMtime(path: string): number | null {
 }
 
 /**
- * Cheap existence checks only. A manifest of another schema version is not judged: a newer
- * dev3 may have renamed its fields, so only the age, newest-2 and live rules apply to it.
+ * Cheap existence checks only. A manifest of another positive-integer schema version is not
+ * judged: a newer dev3 may have renamed its fields, so only the age, newest-2 and live rules apply.
  */
 function isIncompleteImage(imageDir: string): boolean {
 	try {
 		const manifest: unknown = JSON.parse(readFileSync(join(imageDir, PACKAGED_HOST_IMAGE_MANIFEST_FILE), "utf8"));
 		if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest)) return true;
 		const fields = manifest as { imageSchemaVersion?: unknown; runtimeCarrier?: unknown; artifact?: { entrypoint?: unknown } };
-		if (fields.imageSchemaVersion !== PACKAGED_HOST_IMAGE_SCHEMA_VERSION) return false;
+		const schema = fields.imageSchemaVersion;
+		if (typeof schema !== "number" || !Number.isInteger(schema) || schema < 1) return true;
+		if (schema !== PACKAGED_HOST_IMAGE_SCHEMA_VERSION) return false;
 		const names = [fields.runtimeCarrier, fields.artifact?.entrypoint];
 		return !names.every((name) => typeof name === "string" && name !== "" && existsSync(join(imageDir, name)));
 	} catch {
@@ -184,7 +186,9 @@ async function readLiveExecutables(
 		entries = readdirSync(sessionsRootDir(), { withFileTypes: true });
 	} catch (err) {
 		const code = (err as NodeJS.ErrnoException).code;
-		return code === "ENOENT" ? { executables: [] } : { unreadable: { problem: `sessions-root-${code ?? "unreadable"}` } };
+		return code === "ENOENT"
+			? { executables: [] }
+			: { unreadable: { problem: `sessions-root-${code ?? "unreadable"}`, detail: String(err) } };
 	}
 	const executables: string[] = [];
 	for (const entry of entries) {
@@ -201,8 +205,8 @@ async function readLiveExecutables(
 			if (verdict !== "dead" || isHostAlive(inspection.record.host.pid)) {
 				executables.push(inspection.record.host.executable);
 			}
-		} catch {
-			return { unreadable: { sessionId: entry.name, problem: "classify-failed" } };
+		} catch (err) {
+			return { unreadable: { sessionId: entry.name, problem: "classify-failed", detail: String(err) } };
 		}
 	}
 	return { executables };

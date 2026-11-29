@@ -17,6 +17,14 @@ describe("scheduleStartupHostImagePrune", () => {
 
 	afterEach(() => vi.useRealTimers());
 
+	it("does not keep the event loop alive", () => {
+		const unref = vi.spyOn(globalThis, "setTimeout");
+		scheduleStartupHostImagePrune();
+		const timer = unref.mock.results[0].value as { hasRef(): boolean };
+		expect(timer.hasRef()).toBe(false);
+		unref.mockRestore();
+	});
+
 	it("prunes only after the startup delay", async () => {
 		scheduleStartupHostImagePrune();
 		await vi.advanceTimersByTimeAsync(STARTUP_HOST_IMAGE_PRUNE_DELAY_MS - 1);

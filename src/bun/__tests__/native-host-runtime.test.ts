@@ -284,11 +284,13 @@ describe("pruneStagedHostImages", () => {
 			status: "sessions-unreadable",
 			sessionId: "s-1",
 			problem: "invalid-json",
+			detail: "Unexpected token",
 		});
 		await pruneStagedHostImages();
 		expect(logWarn).toHaveBeenCalledWith("Skipped pruning staged native host images: sessions unreadable", {
 			sessionId: "s-1",
 			problem: "invalid-json",
+			detail: "Unexpected token",
 		});
 	});
 
