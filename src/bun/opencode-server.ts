@@ -1,5 +1,6 @@
 import { closeSync, constants as fsConstants, fchmodSync, fstatSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { win32 as windowsPath } from "node:path";
 import type { OpenCodeLaunchSpec } from "../shared/agent-adapters/opencode";
 import { buildOpenCodeTuiCommand, openCodeBinary, validateOpenCodeTuiArgs } from "../shared/agent-adapters/opencode";
 import { unregisterPreparationSpawn } from "./preparation-runtime";
@@ -63,6 +64,15 @@ function ownerKey(taskId: string, sessionId: string): string {
 function ownerRecordPath(taskId: string, sessionId: string): string {
 	const digest = createHash("sha256").update(sessionId).digest("hex");
 	return dev3TaskTempPath(taskId, `opencode-${digest}.json`);
+}
+
+function resolveWindowsOpenCodeShim(binary: string): string {
+	if (process.platform !== "win32" || windowsPath.extname(binary).toLowerCase() !== ".cmd") return binary;
+	const shim = readFileSync(binary, "utf8");
+	const target = shim.match(/^\s*"(%dp0%[\\/][^"\r\n]*[\\/]opencode\.exe)"\s+%\*/im)?.[1];
+	if (!target) return binary;
+	const relativeTarget = target.replace(/^%dp0%[\\/]/i, "");
+	return windowsPath.resolve(windowsPath.dirname(binary), relativeTarget);
 }
 
 function writeOwnerRecord(owner: ServerOwner): void {
@@ -325,7 +335,7 @@ export async function prepareOpenCodeLaunch(input: {
 	const createdHere = !owner;
 	if (!owner) {
 		owner = { taskId: input.taskId, ...(saved ? { sessionId: saved } : {}), controller: new AbortController(), scripts: new Set() } as ServerOwner;
-		owner.ready = startServer(owner, binary, input.cwd, input.env);
+		owner.ready = startServer(owner, resolveWindowsOpenCodeShim(binary), input.cwd, input.env);
 		owners.set(key, owner);
 	}
 	try {

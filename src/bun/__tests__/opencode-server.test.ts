@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 as windowsPath } from "node:path";
 import { dev3TaskTempPath } from "../temp-paths";
 
-const mocks = vi.hoisted(() => ({ spawn: vi.fn(), kill: vi.fn(), isPidAlive: vi.fn(() => false), terminatePidsVerified: vi.fn(async () => [] as number[]) }));
+const mocks = vi.hoisted(() => ({ spawn: vi.fn(), whichSync: vi.fn((binary: string) => binary), kill: vi.fn(), isPidAlive: vi.fn(() => false), terminatePidsVerified: vi.fn(async () => [] as number[]) }));
 vi.mock("../spawn", () => ({ spawn: mocks.spawn }));
-vi.mock("../which", () => ({ whichSync: (binary: string) => binary }));
+vi.mock("../which", () => ({ whichSync: mocks.whichSync }));
 vi.mock("../process-reaper", () => ({
 	isPidAlive: mocks.isPidAlive,
 	waitForPidsGone: vi.fn(async () => []),
@@ -38,6 +38,7 @@ describe("OpenCode V2 managed server", () => {
 		originalServe = (globalThis as any).Bun.serve;
 		(globalThis as any).Bun.serve = () => { serveCalls++; return { port: nextPort++, stop: async () => {} }; };
 		mocks.kill.mockReset();
+		mocks.whichSync.mockReset().mockImplementation((binary: string) => binary);
 		mocks.isPidAlive.mockReset().mockReturnValue(false);
 		mocks.terminatePidsVerified.mockReset().mockResolvedValue([]);
 		mocks.spawn.mockReset().mockImplementation((_argv: string[], options: { env: Record<string, string> }) => ({
@@ -114,6 +115,41 @@ describe("OpenCode V2 managed server", () => {
 		expect(promptRequests[0]?.authorization).toMatch(/^Basic /);
 		await startOpenCodePrompt("task-a", result.sessionId, prompt);
 		expect(requests.filter((request) => request.path.endsWith("/prompt"))).toHaveLength(1);
+	});
+
+	it("launches the native executable from an npm cmd shim on Windows", async () => {
+		const root = mkdtempSync(join(tmpdir(), "opencode-npm-shim-"));
+		const shim = join(root, "opencode.cmd");
+		writeFileSync(shim, [
+			"@ECHO off",
+			"GOTO start",
+			":find_dp0",
+			"SET dp0=%~dp0",
+			"EXIT /b",
+			":start",
+			"SETLOCAL",
+			"CALL :find_dp0",
+			'"%dp0%\\node_modules\\@opencode\\cli\\bin\\opencode.exe"   %*',
+		].join("\r\n"));
+		mocks.whichSync.mockReturnValue(shim);
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+		try {
+			await prepareOpenCodeLaunch({
+				taskId: "task-npm-shim",
+				baseCommand: "opencode",
+				cwd: "C:\\worktree",
+				env: {},
+				spec: { sessionId: "ses_saved", additionalArgs: [] },
+			});
+			const executable = windowsPath.resolve(windowsPath.dirname(shim), "node_modules\\@opencode\\cli\\bin\\opencode.exe");
+			expect(mocks.spawn).toHaveBeenCalledWith(
+				[executable, "serve", "--hostname", "127.0.0.1", "--port", expect.any(String)],
+				expect.objectContaining({ detached: true, windowsHide: true }),
+			);
+		} finally {
+			platform.mockRestore();
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 
 	it("shares one atomic prompt submission between concurrent callers", async () => {
