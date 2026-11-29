@@ -55,11 +55,11 @@ vi.mock("../../board-operations/task-notes", () => ({ addNote: vi.fn(async () =>
 vi.mock("../../board-operations/runtime", () => ({ boardPorts: {} }));
 vi.mock("../../board-operations/types", () => ({ AGENT_ACTOR: { kind: "agent" } }));
 
-import { pushCliAttention, pushCliToast } from "../../rpc-handlers/shared";
+import { buildScriptRunnerCommand, pushCliAttention, pushCliToast } from "../../rpc-handlers/shared";
 import { addNote } from "../../board-operations/task-notes";
 import { tmux } from "../../tmux";
-import { CLEANUP_SCRIPT_HARD_TIMEOUT_MS, runCleanupScript } from "../executor";
-import { CLEANUP_LOG_READ_BYTES, buildCleanupWrapper, cleanupScriptFiles, readCleanupExitCode, readCleanupLogTail } from "../cleanup-script-run";
+import { runCleanupScript } from "../executor";
+import { CLEANUP_LOG_READ_BYTES, CLEANUP_SCRIPT_HARD_TIMEOUT_MS, buildCleanupWrapper, cleanupScriptFiles, readCleanupExitCode, readCleanupLogTail, redactSecrets } from "../cleanup-script-run";
 import { launchDialect } from "../../../shared/platform-launch";
 
 const TASK_ID = "aabbccdd-1111-2222-3333-444444444444";
@@ -150,12 +150,12 @@ describe("cleanup script outcome", () => {
 
 		await runCleanupScript(task(), project(), transitionTo("completed"));
 
-		expect(vi.mocked(pushCliToast).mock.calls[0][0].messageKey).toBe("kanban.cleanupUnfinished");
+		expect(vi.mocked(pushCliToast).mock.calls[0][0].messageKey).toBe("kanban.cleanupNoStatus");
 		expect(vi.mocked(pushCliToast).mock.calls[0][0].message).toBe(
-			"Cleanup script did not finish (no exit status was recorded, tmux client exit 1). Leftovers may remain — see the task's notes.",
+			"Cleanup script did not finish: no exit status was recorded (tmux client exit 1). Leftovers may remain — see the task's notes.",
 		);
 		const content = vi.mocked(addNote).mock.calls[0][3];
-		expect(content).toContain("Cleanup script did not finish: no exit status was recorded, tmux client exit 1.");
+		expect(content).toContain("Cleanup script did not finish: no exit status was recorded (tmux client exit 1).");
 		expect(content).toContain("(no output)");
 	});
 
@@ -170,7 +170,11 @@ describe("cleanup script outcome", () => {
 		await vi.advanceTimersByTimeAsync(CLEANUP_SCRIPT_HARD_TIMEOUT_MS + 10_000);
 		await run;
 
-		expect(vi.mocked(pushCliToast).mock.calls[0][0].message).toContain("Cleanup script did not finish (it ran past the 10 minute limit");
+		expect(vi.mocked(pushCliToast).mock.calls[0][0]).toMatchObject({
+			messageKey: "kanban.cleanupTimedOut",
+			messageParams: { minutes: 10 },
+		});
+		expect(vi.mocked(pushCliToast).mock.calls[0][0].message).toContain("did not finish: it ran past the 10 minute limit");
 		expect(vi.mocked(addNote).mock.calls[0][3]).toContain("Cleanup script did not finish: it ran past the 10 minute limit");
 	});
 
@@ -203,8 +207,32 @@ describe("cleanup script outcome", () => {
 
 		await expect(runCleanupScript(task(), project(), transitionTo("completed"))).resolves.toBeUndefined();
 
-		expect(vi.mocked(pushCliToast).mock.calls[0][0].message).toContain("Cleanup script did not finish (open terminal failed)");
+		expect(vi.mocked(pushCliToast).mock.calls[0][0]).toMatchObject({ messageKey: "kanban.cleanupCouldNotStart" });
+		expect(vi.mocked(pushCliToast).mock.calls[0][0].message).toContain("it could not be started (open terminal failed)");
 		expect(addNote).toHaveBeenCalledTimes(1);
+	});
+
+	it("runs the wrapper under /bin/sh and the script body under the user's shell", async () => {
+		fakeSession({ status: "0" });
+
+		await runCleanupScript(task(), project(), transitionTo("completed"));
+
+		const command = vi.mocked(tmux.spawnAttachedSession).mock.calls[0][0].command;
+		expect(command).toContain(cleanupScriptFiles(TASK_ID).wrapper);
+		expect(vi.mocked(buildScriptRunnerCommand)).toHaveBeenCalledWith(cleanupScriptFiles(TASK_ID).wrapper, { shellPath: "/bin/sh" });
+		expect(vi.mocked(buildScriptRunnerCommand)).toHaveBeenCalledWith(cleanupScriptFiles(TASK_ID).body, { shellPath: "/bin/bash" });
+	});
+
+	it("masks secret-looking assignments in the note", async () => {
+		fakeSession({ status: "1", log: "using API_KEY=abc123 and db_password: hunter2\nplain line\n" });
+
+		await runCleanupScript(task(), project(), transitionTo("completed"));
+
+		const content = vi.mocked(addNote).mock.calls[0][3];
+		expect(content).toContain("using API_KEY=[redacted] and db_password=[redacted]");
+		expect(content).toContain("plain line");
+		expect(content).not.toContain("abc123");
+		expect(content).not.toContain("hunter2");
 	});
 
 	it("toasts but writes no note when the task is being deleted", async () => {
@@ -226,6 +254,15 @@ describe("cleanup script outcome", () => {
 		vi.mocked(addNote).mockRejectedValueOnce(new Error("disk full"));
 
 		await expect(runCleanupScript(task(), project(), transitionTo("completed"))).resolves.toBeUndefined();
+	});
+});
+
+describe("redactSecrets", () => {
+	it("masks the value of secret-looking assignments and leaves other text alone", () => {
+		expect(redactSecrets("GITHUB_TOKEN=ghp_x1 DB_PASSWORD: s3cret NPM_ACCESS_KEY = k")).toBe(
+			"GITHUB_TOKEN=[redacted] DB_PASSWORD=[redacted] NPM_ACCESS_KEY=[redacted]",
+		);
+		expect(redactSecrets("token count: 5\nPATH=/usr/bin")).toBe("token count: 5\nPATH=/usr/bin");
 	});
 });
 

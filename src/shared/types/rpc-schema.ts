@@ -68,8 +68,14 @@ export type CliToastMessageKey =
 	| "kanban.handoffHeldBehindPrompt"
 	| "kanban.cleanupFailed"
 	| "kanban.cleanupFailedDeleted"
-	| "kanban.cleanupUnfinished"
-	| "kanban.cleanupUnfinishedDeleted";
+	| "kanban.cleanupTimedOut"
+	| "kanban.cleanupTimedOutDeleted"
+	| "kanban.cleanupSessionGone"
+	| "kanban.cleanupSessionGoneDeleted"
+	| "kanban.cleanupNoStatus"
+	| "kanban.cleanupNoStatusDeleted"
+	| "kanban.cleanupCouldNotStart"
+	| "kanban.cleanupCouldNotStartDeleted";
 
 export type RendererLogLevel = "debug" | "info" | "warn" | "error";
 

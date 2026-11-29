@@ -84,6 +84,7 @@ import {
 import { assertPosixLaunchDialect, launchDialect } from "../../shared/platform-launch";
 import type { LifecycleEffect } from "./effects";
 import {
+	CLEANUP_SCRIPT_HARD_TIMEOUT_MS,
 	buildCleanupWrapper,
 	cleanupNoteContent,
 	cleanupScriptFiles,
@@ -597,7 +598,6 @@ function buildCleanupScriptEnv(
  * is genuinely still running gives up at the hard cap.
  */
 export const CLEANUP_SESSION_POLL_MS = 5_000;
-export const CLEANUP_SCRIPT_HARD_TIMEOUT_MS = 10 * 60_000;
 /** Consecutive missing-session polls before the client is declared orphaned. */
 const CLEANUP_ORPHAN_POLLS = 2;
 
@@ -667,11 +667,6 @@ async function awaitCleanupSession(
 		}
 	}
 }
-
-const CLEANUP_ABANDON_TEXT = {
-	"hard-timeout": `it ran past the ${Math.round(CLEANUP_SCRIPT_HARD_TIMEOUT_MS / 60_000)} minute limit and was stopped`,
-	"orphaned-client": "its tmux session disappeared",
-} as const;
 
 /**
  * Best-effort: the teardown goes on whatever happens here. The toast carries the
@@ -753,7 +748,7 @@ export async function runCleanupScript(
 			sessionName,
 			cwd: task.worktreePath,
 			envFlags: cleanupEnv,
-			command: buildScriptRunnerCommand(files.wrapper, { shellPath }),
+			command: buildScriptRunnerCommand(files.wrapper, { shellPath: "/bin/sh" }),
 			// Session env only via `-e`: a client env would become the global env of
 			// a server this cleanup session happens to start.
 			terminal: { cols: 220, rows: 50, data: () => {} },
@@ -773,15 +768,12 @@ export async function runCleanupScript(
 			? { kind: "ok" }
 			: exitCode !== null
 				? { kind: "failed", exitCode }
-				: {
-					kind: "unfinished",
-					reason: settled.kind === "abandoned"
-						? CLEANUP_ABANDON_TEXT[settled.reason]
-						: `no exit status was recorded, tmux client exit ${settled.clientExitCode}`,
-				};
+				: settled.kind === "abandoned"
+					? { kind: "unfinished", reason: settled.reason === "hard-timeout" ? "timed-out" : "session-gone" }
+					: { kind: "unfinished", reason: "no-status", detail: `tmux client exit ${settled.clientExitCode}` };
 	} catch (error) {
 		log.warn("Cleanup script could not start", { taskId, session: sessionName, error: String(error) });
-		outcome = { kind: "unfinished", reason: error instanceof Error ? error.message : String(error) };
+		outcome = { kind: "unfinished", reason: "could-not-start", detail: error instanceof Error ? error.message : String(error) };
 	}
 	if (outcome.kind !== "ok") await surfaceCleanupFailure(task, project, transition, outcome, await readCleanupLogTail(files));
 	removeCleanupRunFiles(files);

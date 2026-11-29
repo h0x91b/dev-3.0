@@ -15,7 +15,12 @@ export interface CleanupScriptFiles {
 export type CleanupOutcome =
 	| { kind: "ok" }
 	| { kind: "failed"; exitCode: number }
-	| { kind: "unfinished"; reason: string };
+	| { kind: "unfinished"; reason: CleanupUnfinishedReason; detail?: string };
+
+export type CleanupUnfinishedReason = "timed-out" | "session-gone" | "no-status" | "could-not-start";
+
+export const CLEANUP_SCRIPT_HARD_TIMEOUT_MS = 10 * 60_000;
+const TIMEOUT_MINUTES = Math.round(CLEANUP_SCRIPT_HARD_TIMEOUT_MS / 60_000);
 
 const TAIL_LINES = 20;
 const TAIL_CHARS = 2000;
@@ -33,9 +38,9 @@ export function cleanupScriptFiles(taskId: string): CleanupScriptFiles {
 }
 
 /**
- * POSIX only: the tmux client exits 0 whatever the script did, so the wrapper
- * records the script's own status and its output. A file, not `| tee`: a child the
- * script leaves running would hold a pipe open and stall the teardown.
+ * POSIX only: the tmux client exits 0 whatever the script did, so the wrapper records
+ * the script's status and output. A file, not `| tee` (a leftover child would hold a
+ * pipe open and stall the teardown), so the script sees no TTY.
  */
 export function buildCleanupWrapper(files: CleanupScriptFiles, runBody: string): string {
 	const dialect = launchDialect();
@@ -96,6 +101,23 @@ export async function readCleanupLogTail(files: CleanupScriptFiles): Promise<str
 	}
 }
 
+const UNFINISHED_KEYS = {
+	"timed-out": ["kanban.cleanupTimedOut", "kanban.cleanupTimedOutDeleted"],
+	"session-gone": ["kanban.cleanupSessionGone", "kanban.cleanupSessionGoneDeleted"],
+	"no-status": ["kanban.cleanupNoStatus", "kanban.cleanupNoStatusDeleted"],
+	"could-not-start": ["kanban.cleanupCouldNotStart", "kanban.cleanupCouldNotStartDeleted"],
+} as const satisfies Record<CleanupUnfinishedReason, readonly [CliToastMessageKey, CliToastMessageKey]>;
+
+const UNFINISHED_TEXT: Record<CleanupUnfinishedReason, string> = {
+	"timed-out": `it ran past the ${TIMEOUT_MINUTES} minute limit and was stopped`,
+	"session-gone": "its tmux session disappeared",
+	"no-status": "no exit status was recorded",
+	"could-not-start": "it could not be started",
+};
+
+const unfinishedText = (outcome: Extract<CleanupOutcome, { kind: "unfinished" }>): string =>
+	outcome.detail ? `${UNFINISHED_TEXT[outcome.reason]} (${outcome.detail})` : UNFINISHED_TEXT[outcome.reason];
+
 /** `hasNote`: a deleted task has nothing to hold the note, so the toast must not point at one. */
 export function cleanupToastContent(
 	outcome: Exclude<CleanupOutcome, { kind: "ok" }>,
@@ -110,20 +132,28 @@ export function cleanupToastContent(
 		};
 	}
 	return {
-		message: `Cleanup script did not finish (${outcome.reason}). Leftovers may remain${tail}`,
-		messageKey: hasNote ? "kanban.cleanupUnfinished" : "kanban.cleanupUnfinishedDeleted",
+		message: `Cleanup script did not finish: ${unfinishedText(outcome)}. Leftovers may remain${tail}`,
+		messageKey: UNFINISHED_KEYS[outcome.reason][hasNote ? 0 : 1],
+		...(outcome.reason === "timed-out" ? { messageParams: { minutes: TIMEOUT_MINUTES } } : {}),
 	};
+}
+
+const SECRET_ASSIGNMENT = /\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY)[A-Za-z0-9_]*)\s*[=:]\s*\S+/gi;
+
+/** The note outlives the toast and is readable by anyone with the task, so secret-looking values are masked. */
+export function redactSecrets(text: string): string {
+	return text.replace(SECRET_ASSIGNMENT, "$1=[redacted]");
 }
 
 export function cleanupNoteContent(outcome: Exclude<CleanupOutcome, { kind: "ok" }>, logTail: string): string {
 	return [
 		outcome.kind === "failed"
 			? `Cleanup script failed with exit code ${outcome.exitCode}.`
-			: `Cleanup script did not finish: ${outcome.reason}.`,
+			: `Cleanup script did not finish: ${unfinishedText(outcome)}.`,
 		"What it should have removed (containers, databases, caches) may still be there.",
 		"Last output:",
 		"```",
-		logTail.replaceAll("```", "'''") || "(no output)",
+		redactSecrets(logTail).replaceAll("```", "'''") || "(no output)",
 		"```",
 	].join("\n");
 }
