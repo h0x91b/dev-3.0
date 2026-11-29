@@ -58,6 +58,7 @@ import type { SplitDirection } from "../shared/split-tree";
 import { matchesShortcut } from "./keymap";
 import { closeFocusedPane } from "./close-pane-shortcut";
 import { uploadDroppedFile } from "./utils/uploadDroppedFile";
+import { oversizedDropPath } from "./utils/droppedFiles";
 import { writeClipboardText } from "./utils/clipboard-write";
 import { isLargeTextPaste, uploadPastedText } from "./utils/uploadPastedText";
 import { imageFilesFromClipboard } from "./utils/clipboardImageFiles";
@@ -2780,8 +2781,11 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					return uploadedPath ? uploadedPath.replace(/ /g, "\\ ") : null;
 				} catch (err) {
 					console.error(`[TerminalView] file upload failed for "${f.name}":`, err);
-					toast.error(t("fileDrop.uploadFailed", { error: String(err instanceof Error ? err.message : err) }), { taskId });
-					return null;
+					const hostPath = await oversizedDropPath(f);
+					toast.error(hostPath
+						? t("fileDrop.tooLargePathInserted", { name: f.name })
+						: t("fileDrop.uploadFailed", { error: String(err instanceof Error ? err.message : err) }), { taskId });
+					return hostPath;
 				}
 			}),
 		);

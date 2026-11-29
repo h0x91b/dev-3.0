@@ -305,6 +305,7 @@ const terminal = {
 	"quickShell.open": "Быстрая консоль",
 	"quickShell.tooltipWithShortcut": "Быстрая консоль — новый scratch в Operations (⌘⇧`)",
 	"fileDrop.uploadFailed": "Ошибка загрузки файла: {error}",
+	"fileDrop.tooLargePathInserted": "{name} больше 100 МБ, поэтому не загружен. Вместо него вставлен исходный путь к файлу.",
 	"imagePaste.failed": "Не удалось вставить картинку из буфера. Сохраните её в файл и перетащите сюда.",
 
 	// Touch composer (mobile input mode)
@@ -366,6 +367,7 @@ const terminal = {
 	"terminal.linkSheetCopyFailed": "Не удалось скопировать. Выделите текст выше и скопируйте вручную.",
 	"terminal.filePreviewLoading": "Загрузка предпросмотра…",
 	"terminal.filePreviewNotFound": "Файл не найден — возможно, его переместили или удалили.",
+	"terminal.filePreviewOutsideAllowed": "Этот файл вне папок, которые dev3 может открыть.",
 	"terminal.filePreviewViewerCrashed": "Просмотрщик файлов упал и не может показать этот файл.",
 	"terminal.filePreviewViewerCrashedFallback": "Этот просмотрщик файлов упал, поэтому показан встроенный предпросмотр.",
 	"terminal.filePreviewBinary": "Двоичный файл ({size}) — предпросмотр недоступен.",

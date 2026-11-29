@@ -13,7 +13,7 @@ async function fileToBase64(file: File): Promise<string> {
 	return btoa(chunks.join(""));
 }
 
-const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100 MB
+export const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100 MB
 
 export async function uploadDroppedFile(projectId: string, file: File): Promise<string | null> {
 	if (!projectId) {
