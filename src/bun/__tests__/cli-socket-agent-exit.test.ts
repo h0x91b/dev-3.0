@@ -55,7 +55,7 @@ describe("turn reports that feed `dev3 agent exit`", () => {
 		expect(recordAgentTurnEvent).not.toHaveBeenCalled();
 	});
 
-	it.each(["codex", "omp", "pi", "copilot", "agy"])("records %s status-hook Stop and UserPromptSubmit from a pane", async (harness) => {
+	it.each(["codex", "cursor", "omp", "pi", "copilot", "agy"])("records %s status-hook Stop and UserPromptSubmit from a pane", async (harness) => {
 		await agentHandlers["task.agentHook"]!({ ...base, harness, event: "UserPromptSubmit", paneId: "%6" });
 		await agentHandlers["task.agentHook"]!({ ...base, harness, event: "Stop", paneId: "%6" });
 		const codexProof = harness === "codex" ? expect.any(Function) : undefined;
