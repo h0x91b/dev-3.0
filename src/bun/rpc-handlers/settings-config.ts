@@ -52,7 +52,7 @@ import { agentBinaryPathOverride, brokenCustomPath, enforcedCustomBinaryPaths, i
 import { agentAlternativeInstallCommand, agentInstallCommand } from "../../shared/agent-install";
 import { harnessReadinessFrom } from "../harness-readiness";
 import { validateEnvMap } from "../../shared/env-text";
-import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow, normalizeProjectName, PROJECT_NAME_MAX_LENGTH, repoConfigEnabled, STORAGE_TRACKED_CONFLICT_ERROR, storageSwitchBlocker } from "../../shared/types";
+import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow, isTaskWorking, normalizeProjectName, PROJECT_NAME_MAX_LENGTH, repoConfigEnabled, STORAGE_TRACKED_CONFLICT_ERROR, storageSwitchBlocker } from "../../shared/types";
 
 import { writeShellInit } from "../shell-init";
 import { previewShellPrompt } from "../shell-prompt-preview";
@@ -716,7 +716,7 @@ async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteAct
 		const projects = [...await data.loadProjects(), ...await data.loadVirtualProjects()];
 		for (const project of projects) {
 			const tasks = await data.loadTasks(project);
-			tasksInProgress += tasks.filter((task) => task.status === "in-progress").length;
+			tasksInProgress += tasks.filter(isTaskWorking).length;
 		}
 	} catch (err) {
 		log.warn("getUpdateRestartContext: could not count in-progress tasks", { error: String(err) });

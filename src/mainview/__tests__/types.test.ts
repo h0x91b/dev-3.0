@@ -1161,6 +1161,10 @@ describe("isTaskWorking — an agent is working on the task right now", () => {
 		expect(isTaskWorking(working({ status: "review-by-ai", hibernated: true }))).toBe(false);
 	});
 
+	it("is false while the task is shutting down", () => {
+		expect(isTaskWorking(working({ shuttingDown: true }))).toBe(false);
+	});
+
 	it("is false when the agent exited or the terminal disconnected", () => {
 		expect(isTaskWorking(working({ agentExitedAt: "2026-11-13T10:00:00.000Z" }))).toBe(false);
 		expect(isTaskWorking(working({ runtimeState: { runtime: "idle", updatedAt: 1 } }))).toBe(false);

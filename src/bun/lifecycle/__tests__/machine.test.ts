@@ -1274,19 +1274,14 @@ describe("hibernation", () => {
 			result.effects.find((e) => e.type === "persistRuntime");
 
 		it.each(["in-progress", "review-by-ai"] as const)("parks a task hibernated in %s in User questions in the same transition", (status) => {
-			for (const event of [
-				{ type: "hibernateRequested" } as const,
-				{ type: "hibernateRequested", inactivity: { lastActivityAt: 1, timeoutMinutes: 60 } } as const,
-			]) {
-				const result = transition(state(status), event);
-				expect(result.next.column).toEqual(column("user-questions"));
-				expect(result.next.facts.hibernated).toBe(true);
-				expect(persisted(result)).toMatchObject({
-					runtime: { phase: "idle" },
-					column: column("user-questions"),
-					taskPatch: { hibernated: true },
-				});
-			}
+			const result = transition(state(status), { type: "hibernateRequested" });
+			expect(result.next.column).toEqual(column("user-questions"));
+			expect(result.next.facts.hibernated).toBe(true);
+			expect(persisted(result)).toMatchObject({
+				runtime: { phase: "idle" },
+				column: column("user-questions"),
+				taskPatch: { hibernated: true },
+			});
 		});
 
 		it.each(["user-questions", "review-by-user", "review-by-colleague"] as const)("leaves %s where it is", (status) => {

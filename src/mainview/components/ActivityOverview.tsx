@@ -582,8 +582,12 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 		// taken out of both the attention rows and the footer counts below.
 		const coordinators = coordinatorCandidates(tasks, null, []);
 		const ordinaryTasks = tasks.filter((task) => !isCoordinatorTask(task));
+		// A parked task still in a working status (hibernated, no agent) has nothing to
+		// summarize as "working", so it keeps a row with its badge.
 		const rowTasks = ordinaryTasks.filter(
-			(task) => columnOf(task) !== null || ATTENTION_STATUSES.includes(task.status),
+			(task) => columnOf(task) !== null
+				|| ATTENTION_STATUSES.includes(task.status)
+				|| (BACKGROUND_STATUSES.includes(task.status) && !isTaskWorking(task)),
 		);
 		const backgroundTasks = ordinaryTasks.filter(
 			(task) => columnOf(task) === null && isTaskWorking(task),
@@ -818,6 +822,8 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 							const col = columnOf(task);
 							const rowColor = col ? col.color : statusColors[task.status];
 							const rowLabel = col ? col.name : getStatusLabel(task.status, t, project);
+							// "Agent is Working" on a parked task advertises an agent that is not there; the badge says what it is.
+							const showRowLabel = col !== null || !BACKGROUND_STATUSES.includes(task.status);
 							// A user-picked column colour has no per-theme variant, so it is
 							// shown as a swatch instead of as text colour (see comment above).
 							const labelAsSwatch = col !== null;
@@ -897,7 +903,7 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 													{rowLabel}
 												</span>
 											</span>
-										) : (
+										) : showRowLabel && (
 											<span className="text-xs flex-shrink-0" style={{ color: rowColor }}>
 												{rowLabel}
 											</span>

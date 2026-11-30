@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
 import type { Task, Project, TaskSessionState } from "../../shared/types";
-import { getTaskTitle, isAttachedRepoInTaskFolder, isTaskAgentless, taskUsesWorktree } from "../../shared/types";
+import { getTaskTitle, isAttachedRepoInTaskFolder, isTaskAgentless, isTaskWorking, taskUsesWorktree } from "../../shared/types";
 import { mainAgentNeverStarted } from "../../shared/agent-launch-failure";
 import { getTaskOpenMode, taskClosedHomeRoute, type AppAction, type Route } from "../state";
 import { api } from "../rpc";
@@ -1415,7 +1415,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 					{setupFailedNotice}
 				</div>
 			) : (
-				<TerminalWindowNav taskId={taskId} taskStatus={task?.status} agentless={task ? isTaskAgentless(task) : false} taskTitle={task ? getTaskTitle(task) : undefined} enabled={!!ptyUrl}>
+				<TerminalWindowNav taskId={taskId} agentWorking={task ? isTaskWorking(task) : false} agentWaiting={task ? task.status === "user-questions" && !isTaskAgentless(task) : false} taskTitle={task ? getTaskTitle(task) : undefined} enabled={!!ptyUrl}>
 					<div className="relative isolate flex-1 min-h-0 overflow-hidden">
 						{completionOverlay}
 						{terminalArea}

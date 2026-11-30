@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { TaskStatus, TmuxWindowEntry } from "../../shared/types";
+import type { TmuxWindowEntry } from "../../shared/types";
 import { useT, type TFunction } from "../i18n";
 import { useTmuxWindows } from "../hooks/useTmuxWindows";
 import { requestTaskTerminalFocus } from "../terminal-focus-request";
@@ -23,16 +23,17 @@ import { getTerminalWindowMenuRegistry, TERMINAL_WINDOW_MENU_GROUPS, type Termin
  */
 export default function TerminalWindowNav({
 	taskId,
-	taskStatus,
-	agentless = false,
+	agentWorking = false,
+	agentWaiting = false,
 	taskTitle,
 	enabled = true,
 	children,
 }: {
 	taskId: string;
-	taskStatus?: TaskStatus;
-	/** Terminal alive but no agent in it: the home window is not "working". */
-	agentless?: boolean;
+	/** An agent is working on the task right now (see `isTaskWorking`). */
+	agentWorking?: boolean;
+	/** The task waits on the user and an agent is there to wait. */
+	agentWaiting?: boolean;
 	taskTitle?: string;
 	/** False while the terminal has no session yet — nothing to list, no polling. */
 	enabled?: boolean;
@@ -64,8 +65,8 @@ export default function TerminalWindowNav({
 					taskId={taskId}
 					windows={windows}
 					unseen={unseen}
-					agentWorking={taskStatus === "in-progress" && !agentless}
-					agentWaiting={taskStatus === "user-questions"}
+					agentWorking={agentWorking}
+					agentWaiting={agentWaiting}
 					onSelect={select}
 					onClose={close}
 					onRename={rename}

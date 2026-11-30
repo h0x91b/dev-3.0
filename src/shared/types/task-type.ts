@@ -123,12 +123,11 @@ export function isTaskAgentless(task: TaskSortFields): boolean {
 }
 
 /**
- * Is an agent working on this task right now? A working column alone says nothing:
- * a hibernated task and one whose agent exited or disconnected keep their column
- * but have nobody working on it. Derived from persisted state only.
+ * Is an agent working on this task right now? A working status alone is not enough:
+ * a parked, hibernated, agentless or shutting-down task has nobody working on it.
  */
 export function isTaskWorking(task: TaskSortFields): boolean {
-	if (task.draft || task.hibernated) return false;
+	if (task.draft || task.hibernated || task.shuttingDown) return false;
 	if (task.status !== "in-progress" && task.status !== "review-by-ai") return false;
 	return !isTaskAgentless(task);
 }

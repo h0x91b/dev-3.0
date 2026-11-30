@@ -419,3 +419,25 @@ describe("persistTerminalTask", () => {
 		);
 	});
 });
+
+describe("hibernation persistence", () => {
+	it("writes the working-to-User-questions move, the flag and the idle runtime in ONE task update", async () => {
+		recordSideEffects();
+		vi.mocked(data.updateTask).mockImplementation(async (_project, id, updates) => ({ id, ...updates }) as Task);
+
+		const run = await runTeardown(activeState("in-progress"), { type: "hibernateRequested" }, task({ status: "in-progress" }));
+
+		expect(run.error).toBeNull();
+		expect(data.updateTask).toHaveBeenCalledTimes(1);
+		expect(data.updateTask).toHaveBeenCalledWith(
+			expect.anything(),
+			TASK_ID,
+			expect.objectContaining({
+				status: "user-questions",
+				customColumnId: null,
+				hibernated: true,
+				runtimeState: expect.objectContaining({ runtime: "idle" }),
+			}),
+		);
+	});
+});

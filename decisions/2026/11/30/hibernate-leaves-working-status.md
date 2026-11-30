@@ -12,7 +12,7 @@ The renderer reads one predicate, `isTaskWorking` (`src/shared/types/task-type.t
 
 ## Risks
 
-A task hibernated by an older build stays in its working status until it is woken; the predicate hides the false "working" signal meanwhile. An older app version hibernating a task still leaves the old status behind. A hibernated task now sits in Has Questions, so board filters and counts that read that status include it, with the hibernated badge and sort sink as before.
+A task hibernated by an older build stays in its working status until it is woken; the predicate hides the false "working" signal meanwhile. An older app version hibernating a task still leaves the old status behind. A hibernated task now sits in Has Questions, so board filters and counts that read that status include it, with the hibernated badge and sort sink as before. A `dev3 pr watch` notice for a task parked into `user-questions` is held until the user's next turn (`agentCanReceive` in the pr-watch runner gates on `user-questions`); accepted.
 
 ## Alternatives considered
 
