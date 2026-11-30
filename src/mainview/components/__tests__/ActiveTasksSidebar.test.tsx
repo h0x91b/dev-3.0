@@ -292,6 +292,20 @@ function makeTask(overrides?: Partial<Task>): Task {
 			return { ...view, rerenderTasks };
 		}
 
+		it("shows no busy sheen on a hibernated task left in a working column", async () => {
+			const user = userEvent.setup();
+			renderTasks([
+				makeTask({ id: "t1", status: "in-progress", groupId: null, variantIndex: null }),
+				makeTask({ id: "t2", status: "in-progress", hibernated: true, groupId: null, variantIndex: null }),
+				makeTask({ id: "t3", status: "review-by-ai", hibernated: true, groupId: null, variantIndex: null }),
+			]);
+			await user.click(screen.getByTestId("sidebar-show-hidden"));
+
+			expect(screen.getByTestId("sidebar-status-rail-t1").querySelector(".animate-rail-flow")).not.toBeNull();
+			expect(screen.getByTestId("sidebar-status-rail-t2").querySelector(".animate-rail-flow")).toBeNull();
+			expect(screen.getByTestId("sidebar-status-rail-t3").querySelector(".animate-rail-flow")).toBeNull();
+		});
+
 		it("leaves hibernated tasks out by default and brings them back with the eye", async () => {
 			const { api } = await import("../../rpc");
 			vi.mocked(api.request.setTaskHidden).mockClear();

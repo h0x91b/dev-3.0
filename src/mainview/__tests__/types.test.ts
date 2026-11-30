@@ -5,6 +5,7 @@ import {
 	isTaskAgentExited,
 	isTaskAgentless,
 	isTaskDisconnected,
+	isTaskWorking,
 	taskAgentSessionLooksLive,
 	taskSortRank,
 	hexToRgb,
@@ -1139,5 +1140,36 @@ describe("isSpaceSensitive", () => {
 	// is marked, so the space carries its own flag.
 	it("is true from the space's own flag, with no sensitive member at all", () => {
 		expect(isSpaceSensitive({ ...sp("sp_a", ["p1"]), sensitive: true }, new Set())).toBe(true);
+	});
+});
+
+describe("isTaskWorking — an agent is working on the task right now", () => {
+	const working = (over: Partial<Task> = {}): Partial<Task> => ({
+		status: "in-progress",
+		worktreePath: "/wt",
+		runtimeState: { runtime: "running", updatedAt: 1 },
+		...over,
+	});
+
+	it("is true for a live agent in a working column", () => {
+		expect(isTaskWorking(working())).toBe(true);
+		expect(isTaskWorking(working({ status: "review-by-ai" }))).toBe(true);
+	});
+
+	it("is false for a hibernated task still stored in a working column", () => {
+		expect(isTaskWorking(working({ hibernated: true }))).toBe(false);
+		expect(isTaskWorking(working({ status: "review-by-ai", hibernated: true }))).toBe(false);
+	});
+
+	it("is false when the agent exited or the terminal disconnected", () => {
+		expect(isTaskWorking(working({ agentExitedAt: "2026-11-13T10:00:00.000Z" }))).toBe(false);
+		expect(isTaskWorking(working({ runtimeState: { runtime: "idle", updatedAt: 1 } }))).toBe(false);
+	});
+
+	it("is false for a draft and for a waiting, review or finished status", () => {
+		expect(isTaskWorking(working({ draft: true }))).toBe(false);
+		for (const status of ["todo", "user-questions", "review-by-user", "review-by-colleague", "completed", "cancelled"] as const) {
+			expect(isTaskWorking(working({ status }))).toBe(false);
+		}
 	});
 });

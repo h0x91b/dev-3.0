@@ -32,10 +32,10 @@ function Terminal() {
 	return <div data-testid="terminal">term</div>;
 }
 
-function renderNav(taskStatus?: "in-progress" | "user-questions", taskTitle?: string) {
+function renderNav(taskStatus?: "in-progress" | "user-questions", taskTitle?: string, agentless = false) {
 	return render(
 		<I18nProvider>
-			<TerminalWindowNav taskId="task-1" taskStatus={taskStatus} taskTitle={taskTitle}>
+			<TerminalWindowNav taskId="task-1" taskStatus={taskStatus} agentless={agentless} taskTitle={taskTitle}>
 				<Terminal />
 			</TerminalWindowNav>
 		</I18nProvider>,
@@ -105,6 +105,12 @@ describe("TerminalWindowNav", () => {
 		respond([win(1, "Fix auth", { home: true }), win(2, "zsh", { active: true })]);
 		renderNav("user-questions");
 		expect(await screen.findByRole("tab", { name: "Fix auth, agent, waiting for you" })).toBeInTheDocument();
+	});
+
+	it("does not call the home window working when the agent is gone", async () => {
+		respond([win(1, "Fix auth", { home: true }), win(2, "zsh", { active: true })]);
+		renderNav("in-progress", undefined, true);
+		expect(await screen.findByRole("tab", { name: "Fix auth, agent" })).toBeInTheDocument();
 	});
 
 	it("clicking a window switches to it by id", async () => {

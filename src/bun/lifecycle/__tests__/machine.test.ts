@@ -1268,6 +1268,71 @@ describe("hibernation", () => {
 		}
 	});
 
+	describe("working status", () => {
+		const column = (status: TaskStatus, customColumnId: string | null = null) => ({ status, customColumnId });
+		const persisted = (result: ReturnType<typeof transition>) =>
+			result.effects.find((e) => e.type === "persistRuntime");
+
+		it.each(["in-progress", "review-by-ai"] as const)("parks a task hibernated in %s in User questions in the same transition", (status) => {
+			for (const event of [
+				{ type: "hibernateRequested" } as const,
+				{ type: "hibernateRequested", inactivity: { lastActivityAt: 1, timeoutMinutes: 60 } } as const,
+			]) {
+				const result = transition(state(status), event);
+				expect(result.next.column).toEqual(column("user-questions"));
+				expect(result.next.facts.hibernated).toBe(true);
+				expect(persisted(result)).toMatchObject({
+					runtime: { phase: "idle" },
+					column: column("user-questions"),
+					taskPatch: { hibernated: true },
+				});
+			}
+		});
+
+		it.each(["user-questions", "review-by-user", "review-by-colleague"] as const)("leaves %s where it is", (status) => {
+			const result = transition(state(status), { type: "hibernateRequested" });
+			expect(result.next.column).toEqual(column(status));
+			expect(persisted(result)).toMatchObject({ taskPatch: { hibernated: true } });
+			expect(persisted(result)).not.toHaveProperty("column");
+		});
+
+		it("leaves a custom column alone even when its status is a working one", () => {
+			const result = transition(
+				state("in-progress", { column: column("in-progress", "col-1") }),
+				{ type: "hibernateRequested" },
+			);
+			expect(result.next.column).toEqual(column("in-progress", "col-1"));
+			expect(persisted(result)).not.toHaveProperty("column");
+		});
+
+		it.each(["in-progress", "review-by-ai"] as const)("wakes a legacy task stored hibernated in %s into User questions", (status) => {
+			const legacy = state(status, { runtime: { phase: "idle" } });
+			legacy.facts.hibernated = true;
+			const result = transition(legacy, { type: "wakeRequested" });
+			expect(result.next.column).toEqual(column("user-questions"));
+			expect(result.next.facts.hibernated).toBe(false);
+			expect(result.effects).toMatchObject([
+				{ type: "persistRuntime", column: column("user-questions"), taskPatch: { hibernated: false }, onError: "abort" },
+				{ type: "push" },
+			]);
+		});
+
+		it("wakes a custom-column task without touching its column", () => {
+			const legacy = state("in-progress", { column: column("in-progress", "col-1"), runtime: { phase: "idle" } });
+			legacy.facts.hibernated = true;
+			const result = transition(legacy, { type: "wakeRequested" });
+			expect(result.next.column).toEqual(column("in-progress", "col-1"));
+			expect(result.effects).toMatchObject([{ type: "persistTaskPatch", taskPatch: { hibernated: false } }, { type: "push" }]);
+		});
+
+		it("round-trips: hibernate in in-progress, wake stays in User questions", () => {
+			const asleep = transition(state("in-progress"), { type: "hibernateRequested" }).next;
+			const awake = transition(asleep, { type: "wakeRequested" });
+			expect(awake.next.column).toEqual(column("user-questions"));
+			expect(awake.effects.map((e) => e.type)).toEqual(["persistTaskPatch", "push"]);
+		});
+	});
+
 	it("defers PR promotion while hibernated, keeps watching, and promotes on the first poll after wake", () => {
 		const detected: LifecycleEvent = {
 			type: "prDetected",

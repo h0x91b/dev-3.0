@@ -718,6 +718,31 @@ describe("ActivityOverview accessibility and copy regressions", () => {
 		expect(screen.queryByText(/\bai review\b/)).toBeNull();
 	});
 
+	it("does not count hibernated or agentless tasks as working", async () => {
+		vi.clearAllMocks();
+		mockedApi.request.getAllProjectTasks.mockResolvedValue([
+			{
+				projectId: "p1",
+				todoCount: 0,
+				tasks: [
+					{ ...mockTask, id: "t1", status: "in-progress" as const },
+					{ ...mockTask, id: "t2", status: "in-progress" as const, hibernated: true },
+					{ ...mockTask, id: "t3", status: "review-by-ai" as const, hibernated: true },
+					{ ...mockTask, id: "t4", status: "in-progress" as const, worktreePath: "/wt", agentExitedAt: "2026-11-13T10:00:00.000Z", runtimeState: { runtime: "running", updatedAt: 1 } },
+				],
+			},
+		]);
+
+		render(
+			<I18nProvider>
+				<ActivityOverview projects={[mockProject]} navigate={vi.fn()} dispatch={vi.fn()} bellCounts={new Map()} />
+			</I18nProvider>,
+		);
+
+		expect(await screen.findByText("1 agent working")).toBeInTheDocument();
+		expect(screen.queryByText(/in AI review/)).toBeNull();
+	});
+
 	it("keeps the drag affordance out of the tab order and off the accessibility tree", async () => {
 		vi.clearAllMocks();
 		mockedApi.request.getAllProjectTasks.mockResolvedValue([{ projectId: "p1", tasks: [mockTask], todoCount: 0 }]);

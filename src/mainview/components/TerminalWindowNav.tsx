@@ -24,12 +24,15 @@ import { getTerminalWindowMenuRegistry, TERMINAL_WINDOW_MENU_GROUPS, type Termin
 export default function TerminalWindowNav({
 	taskId,
 	taskStatus,
+	agentless = false,
 	taskTitle,
 	enabled = true,
 	children,
 }: {
 	taskId: string;
 	taskStatus?: TaskStatus;
+	/** Terminal alive but no agent in it: the home window is not "working". */
+	agentless?: boolean;
 	taskTitle?: string;
 	/** False while the terminal has no session yet — nothing to list, no polling. */
 	enabled?: boolean;
@@ -61,7 +64,7 @@ export default function TerminalWindowNav({
 					taskId={taskId}
 					windows={windows}
 					unseen={unseen}
-					agentWorking={taskStatus === "in-progress"}
+					agentWorking={taskStatus === "in-progress" && !agentless}
 					agentWaiting={taskStatus === "user-questions"}
 					onSelect={select}
 					onClose={close}

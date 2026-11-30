@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import type { Dispatch } from "react";
 import type { HarnessReadinessReport, Project, Space, Task, TaskStatus } from "../../shared/types";
 import { isSpaceSensitive } from "../../shared/types";
-import { compareTaskSortRank, getTaskTitle, isBuiltinOpsProject, isCoordinatorTask, isTaskAgentless, isTaskDisconnected, orderProjectsForDisplay, projectDisplayName } from "../../shared/types";
+import { compareTaskSortRank, getTaskTitle, isBuiltinOpsProject, isCoordinatorTask, isTaskAgentless, isTaskDisconnected, isTaskWorking, orderProjectsForDisplay, projectDisplayName } from "../../shared/types";
 import type { AppAction, Route } from "../state";
 import { api } from "../rpc";
 import { deleteSpaceWithConfirm, moveSpace, renameSpace, toggleSpaceSensitive } from "../utils/spaceActions";
@@ -586,7 +586,7 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 			(task) => columnOf(task) !== null || ATTENTION_STATUSES.includes(task.status),
 		);
 		const backgroundTasks = ordinaryTasks.filter(
-			(task) => columnOf(task) === null && BACKGROUND_STATUSES.includes(task.status),
+			(task) => columnOf(task) === null && isTaskWorking(task),
 		);
 
 		// Build summary segments: "3 in-progress · 2 AI review"
@@ -1158,7 +1158,7 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 								(tasksByProject.get(projectId) ?? []).filter((task) => NEEDS_ME_STATUSES.includes(task.status)).length
 							}
 							workingCountOf={(projectId) =>
-								(tasksByProject.get(projectId) ?? []).filter((task) => BACKGROUND_STATUSES.includes(task.status)).length
+								(tasksByProject.get(projectId) ?? []).filter(isTaskWorking).length
 							}
 							onEditProjects={onEditSpaceProjects}
 							onOpenSpaceBoard={openSpaceBoard}

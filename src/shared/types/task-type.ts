@@ -123,6 +123,17 @@ export function isTaskAgentless(task: TaskSortFields): boolean {
 }
 
 /**
+ * Is an agent working on this task right now? A working column alone says nothing:
+ * a hibernated task and one whose agent exited or disconnected keep their column
+ * but have nobody working on it. Derived from persisted state only.
+ */
+export function isTaskWorking(task: TaskSortFields): boolean {
+	if (task.draft || task.hibernated) return false;
+	if (task.status !== "in-progress" && task.status !== "review-by-ai") return false;
+	return !isTaskAgentless(task);
+}
+
+/**
  * Does this task look like it has an agent session running right now? Derived
  * from persisted state only — nothing is probed — so it may only decide whether
  * to TELL the user something, never whether a delivery happened. A launch that
