@@ -40,6 +40,8 @@ vi.mock("electrobun/bun", () => ({
 		quit: vi.fn(),
 		clipboardAvailableFormats: vi.fn(() => []),
 		clipboardReadImage: vi.fn(() => null),
+		clipboardWriteImage: vi.fn(),
+		showItemInFolder: vi.fn(),
 	},
 	Updater: {
 		localInfo: {
@@ -1159,6 +1161,32 @@ describe("uploadFileBase64", () => {
 		// The suffix itself must be at most 200 bytes
 		const suffix = basename.replace(/^upload-\d+-[0-9a-f]{4}-/, "");
 		expect(Buffer.byteLength(suffix, "utf8")).toBeLessThanOrEqual(200);
+	});
+});
+
+describe("copyImageToClipboard / revealImageFile", () => {
+	beforeEach(() => {
+		Object.defineProperty(process, "platform", { value: "darwin", writable: true });
+		vi.clearAllMocks();
+	});
+
+	it("writes PNG bytes to the native clipboard and refuses anything else", async () => {
+		const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
+		await handlers.copyImageToClipboard({ pngBase64: png.toString("base64") });
+		expect(Array.from(vi.mocked(Utils.clipboardWriteImage).mock.calls[0][0])).toEqual(Array.from(png));
+		await expect(handlers.copyImageToClipboard({ pngBase64: Buffer.from("GIF89a").toString("base64") })).rejects.toThrow(/PNG/);
+		expect(Utils.clipboardWriteImage).toHaveBeenCalledTimes(1);
+	});
+
+	it("reveals an existing absolute path and refuses relative or missing ones", async () => {
+		vi.mocked(existsSync).mockReturnValue(true);
+		await handlers.revealImageFile({ path: "/wt/shared-images/a.png" });
+		expect(Utils.showItemInFolder).toHaveBeenCalledWith("/wt/shared-images/a.png");
+		await expect(handlers.revealImageFile({ path: "a.png" })).rejects.toThrow(/Invalid/);
+		vi.mocked(existsSync).mockReturnValue(false);
+		await expect(handlers.revealImageFile({ path: "/gone.png" })).rejects.toThrow(/not found/);
+		vi.mocked(existsSync).mockReturnValue(true);
+		expect(Utils.showItemInFolder).toHaveBeenCalledTimes(1);
 	});
 });
 

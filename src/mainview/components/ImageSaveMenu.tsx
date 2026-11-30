@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useT } from "../i18n";
+import { isMac } from "../utils/platform";
 
 const ICON = "'JetBrainsMono Nerd Font Mono'";
 
@@ -8,6 +9,10 @@ interface ImageSaveMenuProps {
 	at: { x: number; y: number };
 	onDownload: () => void;
 	onCopyPath?: () => void;
+	/** Copies the picture itself (PNG) — images only. */
+	onCopyImage?: () => void;
+	/** Selects the stored file in Finder / the file manager — desktop only. */
+	onReveal?: () => void;
 	onClose: () => void;
 	/** Destructive last item that deletes the stored file; the host confirms first. */
 	onDelete?: () => void;
@@ -27,7 +32,7 @@ interface ImageSaveMenuProps {
  * brings its own. Escape belongs to the host overlay, which knows it must close the
  * menu before itself.
  */
-export default function ImageSaveMenu({ at, onDownload, onCopyPath, onClose, onDelete, onDeleteOlder, onTogglePin, pinned = false, media = "image" }: ImageSaveMenuProps) {
+export default function ImageSaveMenu({ at, onDownload, onCopyPath, onCopyImage, onReveal, onClose, onDelete, onDeleteOlder, onTogglePin, pinned = false, media = "image" }: ImageSaveMenuProps) {
 	const t = useT();
 	const ref = useRef<HTMLDivElement>(null);
 
@@ -73,10 +78,22 @@ export default function ImageSaveMenu({ at, onDownload, onCopyPath, onClose, onD
 				<span className={glyph} style={{ fontFamily: ICON }}>{""}</span>
 				{t(media === "audio" ? "imageViewer.downloadAudio" : media === "video" ? "imageViewer.downloadVideo" : "imageViewer.download")}
 			</button>
+			{onCopyImage && (
+				<button type="button" role="menuitem" data-testid="image-save-menu-copy-image" onClick={onCopyImage} className={item}>
+					<span className={glyph} style={{ fontFamily: ICON }}>{"\uf03e"}</span>
+					{t("imageViewer.copyImage")}
+				</button>
+			)}
 			{onCopyPath && (
 				<button type="button" role="menuitem" data-testid="image-save-menu-copy-path" onClick={onCopyPath} className={item}>
 					<span className={glyph} style={{ fontFamily: ICON }}>{""}</span>
 					{t(media === "audio" ? "imageViewer.copyAudioPath" : media === "video" ? "imageViewer.copyVideoPath" : "imageViewer.copyPath")}
+				</button>
+			)}
+			{onReveal && (
+				<button type="button" role="menuitem" data-testid="image-save-menu-reveal" onClick={onReveal} className={item}>
+					<span className={glyph} style={{ fontFamily: ICON }}>{"\uf07c"}</span>
+					{t(isMac() ? "imageViewer.revealFinder" : "imageViewer.revealFolder")}
 				</button>
 			)}
 			{onTogglePin && (
