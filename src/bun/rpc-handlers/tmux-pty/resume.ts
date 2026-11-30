@@ -570,7 +570,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 							tmuxCommand: wrappedCmd,
 							nativeLaunch: generatedScriptLaunch(scriptPath),
 						});
-						newPaneId = handle.paneId || null;
+						newPaneId = handle.paneId;
 						if (!newPaneId) throw new Error("The agent pane was not created.");
 					}
 					if (newPaneId) paneIdUpdates.push({ index: i, paneId: newPaneId, accountId, sessionId: freshSessionId ?? paneResume, projectLogin });

@@ -4,7 +4,8 @@
  * opens a new column instead, when the window is wide enough.
  */
 
-import { PANE_SPLIT_MIN_COLS, PANE_SPLIT_MIN_ROWS } from "./pane-split-plan";
+import { PANE_SPLIT_MIN_COLS, PANE_SPLIT_MIN_ROWS, planAuxiliarySplit, type PaneSplitCandidate } from "./pane-split-plan";
+import { listPaneIds, splitCreatedBySplitting, type SplitOrientation, type SplitTree } from "./split-tree";
 
 export interface AgentColumnPane {
 	paneId: string;
@@ -57,7 +58,10 @@ function evenShares(total: number, count: number): number[] {
 
 function groupColumns(panes: AgentColumnPane[]): AgentColumnPane[][] {
 	const byLeft = new Map<number, AgentColumnPane[]>();
-	for (const pane of panes) byLeft.set(pane.left, [...(byLeft.get(pane.left) ?? []), pane]);
+	for (const pane of panes) {
+		const key = Math.round(pane.left * 1e6) / 1e6;
+		byLeft.set(key, [...(byLeft.get(key) ?? []), pane]);
+	}
 	return [...byLeft.entries()]
 		.sort(([a], [b]) => a - b)
 		.map(([, column]) => column.sort((a, b) => a.top - b.top));
@@ -118,4 +122,76 @@ export function planWidthResizes(current: number[], target: number[], separator:
 	for (let i = last - 1; i >= 0; i--) if (goal[i] > at[i]) move(i);
 	for (let i = 0; i < last; i++) if (goal[i] < at[i]) move(i);
 	return resizes;
+}
+
+export interface AgentColumnShapeInput {
+	main: AgentColumnPane;
+	/** Every extra agent pane in the window. */
+	panes: AgentColumnPane[];
+	/** The window in the same units as the panes: cells on tmux, 1x1 on native. */
+	window: { cols: number; rows: number };
+	separator: number;
+	/** How far two edges may differ and still be the same edge: 0 on tmux, rounding noise on native. */
+	tolerance: number;
+}
+
+/**
+ * Why the layout is not the shape the managed resizes can handle, or null when it
+ * is: main full height at the left edge, agent columns side by side after it, each
+ * column's panes one width and stacked with no gap down to the window's bottom.
+ * A tiled or main-vertical preset fails here, and so does any gap a foreign pane fills.
+ */
+export function agentColumnShapeIssue(input: AgentColumnShapeInput): string | null {
+	const { main, panes, window, separator, tolerance } = input;
+	const same = (a: number, b: number) => Math.abs(a - b) <= tolerance;
+	if (!same(main.left, 0) || !same(main.top, 0) || !same(main.height, window.rows)) return "the main pane does not span the window's full height at the left edge";
+	let edge = main.left + main.width + separator;
+	for (const column of groupColumns(panes)) {
+		if (!same(column[0].left, edge)) return "the agent columns do not follow the main pane edge to edge";
+		if (column.some((pane) => !same(pane.width, column[0].width))) return "the panes of an agent column differ in width";
+		let top = 0;
+		for (const pane of column) {
+			if (!same(pane.top, top)) return "the panes of an agent column are not stacked without a gap";
+			top = pane.top + pane.height + separator;
+		}
+		if (!same(top - separator, window.rows)) return "an agent column does not reach the bottom of the window";
+		edge = column[0].left + column[0].width + separator;
+	}
+	return same(edge - separator, window.cols) || panes.length === 0 ? null : "the agent columns do not reach the right edge of the window";
+}
+
+/**
+ * Why the native tree is not the right-nested chain `equalizeNativeColumn` expects,
+ * or null: each column pane's own split is vertical and holds exactly the panes below it.
+ * `column` is top to bottom.
+ */
+export function nativeColumnChainIssue(tree: SplitTree, column: string[]): string | null {
+	for (let i = 0; i < column.length - 1; i++) {
+		const split = splitCreatedBySplitting(tree, column[i]);
+		if (!split || split.orientation !== "vertical") return `the split below ${column[i]} is not a vertical split`;
+		const below = new Set(listPaneIds({ ...tree, root: split.second }));
+		const expected = column.slice(i + 1);
+		if (below.size !== expected.length || expected.some((id) => !below.has(id))) return `the split below ${column[i]} holds panes other than the rest of the column`;
+	}
+	return null;
+}
+
+export interface LocalAgentSplit {
+	target: string;
+	orientation: SplitOrientation;
+	size: string;
+}
+
+/**
+ * Where an agent goes when the layout cannot be re-cut: the first one halves the main
+ * pane; later ones halve the biggest agent pane that still makes two usable panes
+ * (the `dev3 pane run` rule). Past the minimum, the biggest pane is halved anyway.
+ */
+export function planLocalAgentSplit(input: { mainPaneId: string; agents: PaneSplitCandidate[]; separator: number }): LocalAgentSplit {
+	const { mainPaneId, agents, separator } = input;
+	if (agents.length === 0) return { target: mainPaneId, orientation: "horizontal", size: "50%" };
+	const plan = planAuxiliarySplit(agents, ["horizontal", "vertical"], separator);
+	if (plan.kind === "split") return { target: plan.paneId, orientation: plan.orientation, size: "" };
+	const biggest = [...agents].sort((a, b) => b.cols * b.rows - a.cols * a.rows || a.order - b.order)[0];
+	return { target: biggest.paneId, orientation: "vertical", size: "" };
 }

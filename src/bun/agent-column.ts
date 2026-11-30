@@ -3,10 +3,18 @@
  * height, on both backends. Anchors are explicit pane ids, never focus.
  */
 
-import { getPaneRects, setSplitRatio, splitCreatedBySplitting } from "../shared/split-tree";
-import { planAgentColumnSplit, planWidthResizes, type AgentColumnPane } from "../shared/agent-column-plan";
+import { getPaneRects, setSplitRatio, splitCreatedBySplitting, type SplitTree } from "../shared/split-tree";
+import {
+	agentColumnShapeIssue,
+	nativeColumnChainIssue,
+	planAgentColumnSplit,
+	planLocalAgentSplit,
+	planWidthResizes,
+	type AgentColumnPane,
+} from "../shared/agent-column-plan";
+import type { PaneSplitCandidate } from "../shared/pane-split-plan";
 import { splitTaskPane, type AuxPaneHandle, type SplitTaskPaneSpec } from "./task-aux-panes";
-import { nativeTaskPaneLayout, setNativeTaskPaneLayout } from "./native-task-panes";
+import { nativeTaskPaneLayout, nativeTaskPanesState, setNativeTaskPaneLayout } from "./native-task-panes";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { AGENT_COLUMN_LAYOUT_FORMAT, taskSessionName, tmux, TmuxError } from "./tmux";
 import { createLogger } from "./logger";
@@ -16,7 +24,7 @@ const log = createLogger("agent-column");
 export interface AgentColumnSplitSpec extends Omit<SplitTaskPaneSpec, "placement" | "size" | "tmuxTarget" | "nativeAnchor" | "full"> {
 	/** The task's main agent pane; null when it is not known. */
 	mainPaneId: string | null;
-	/** The extra agent panes that already exist, in any order. */
+	/** The extra agent panes that already exist, oldest first; only a tie between equal panes to split follows this order. */
 	columnPaneIds: string[];
 }
 
@@ -58,18 +66,17 @@ function splitBesideActivePane(spec: AgentColumnSplitSpec, reason: string): Prom
 }
 
 /**
- * Layouts the planner cannot read (a non-agent pane or a zoom in the window): one
- * plain split, no resizes. The first agent halves the main pane, later ones halve the last column pane.
+ * A layout the managed resizes cannot handle: one plain split, no resizes. The first
+ * agent halves the main pane; later ones halve the biggest agent pane (`pane run` rule).
  */
-function splitLocally(spec: AgentColumnSplitSpec, mainPaneId: string, liveColumn: string[], reason: string): Promise<AuxPaneHandle> {
+function splitLocally(spec: AgentColumnSplitSpec, mainPaneId: string, agents: PaneSplitCandidate[], reason: string): Promise<AuxPaneHandle> {
 	log.info("Agent column left as a local split", { taskId: spec.task.id.slice(0, 8), reason });
 	const { mainPaneId: _main, columnPaneIds: _column, ...launch } = spec;
-	const target = liveColumn[liveColumn.length - 1] ?? mainPaneId;
-	const first = liveColumn.length === 0;
+	const { target, orientation, size } = planLocalAgentSplit({ mainPaneId, agents, separator: taskTerminalBackendIdentity(spec.task) === "native" ? 0 : 1 });
 	return splitTaskPane({
 		...launch,
-		placement: first ? "right" : "below",
-		size: first ? "50%" : "",
+		placement: orientation === "horizontal" ? "right" : "below",
+		size,
 		tmuxTarget: target,
 		nativeAnchor: target,
 	});
@@ -88,17 +95,30 @@ async function splitTmuxColumn(spec: AgentColumnSplitSpec): Promise<AuxPaneHandl
 	const main = mainPaneId ? rows.find((row) => row.paneId === mainPaneId && !row.dead) : undefined;
 	if (!main) return splitBesideActivePane(spec, "the main pane is not alive");
 
-	const inWindow = rows.filter((row) => !row.dead && row.windowId === main.windowId);
-	const live = new Set(inWindow.map((row) => row.paneId));
+	// Dead panes still take space, so they count as foreign unless they are not in the window at all.
+	const inWindow = rows.filter((row) => row.windowId === main.windowId);
+	const live = new Set(inWindow.filter((row) => !row.dead).map((row) => row.paneId));
 	const liveColumn = columnPaneIds.filter((paneId) => live.has(paneId));
-	const foreign = inWindow.some((row) => row.paneId !== main.paneId && !columnPaneIds.includes(row.paneId));
-	if (foreign || inWindow.some((row) => row.zoomed)) {
-		return splitLocally(spec, main.paneId, liveColumn, foreign ? "the window holds a non-agent pane" : "the window is zoomed");
-	}
+	const agents: PaneSplitCandidate[] = liveColumn.map((paneId) => {
+		const row = inWindow.find((r) => r.paneId === paneId)!;
+		return { paneId, cols: row.width, rows: row.height, order: columnPaneIds.indexOf(paneId) };
+	});
 	const panes: AgentColumnPane[] = inWindow
-		.filter((row) => columnPaneIds.includes(row.paneId))
+		.filter((row) => liveColumn.includes(row.paneId))
 		.map(({ paneId, left, top, width, height }) => ({ paneId, left, top, width, height }));
 	const windowCols = Math.max(...inWindow.map((row) => row.left + row.width));
+	const issue = inWindow.some((row) => row.paneId !== main.paneId && !liveColumn.includes(row.paneId))
+		? "the window holds a non-agent or dead pane"
+		: inWindow.some((row) => row.zoomed)
+			? "the window is zoomed"
+			: agentColumnShapeIssue({
+					main,
+					panes,
+					window: { cols: windowCols, rows: Math.max(...inWindow.map((row) => row.top + row.height)) },
+					separator: 1,
+					tolerance: 0,
+				});
+	if (issue) return splitLocally(spec, main.paneId, agents, issue);
 	const plan = planAgentColumnSplit({ mainPaneId: main.paneId, panes, separator: 1, windowCols });
 	if (plan.kind === "stack" && plan.squeezed) {
 		log.info("Agent column is below the minimum row height and no new column fits", { taskId: task.id.slice(0, 8) });
@@ -155,18 +175,23 @@ async function splitNativeColumn(spec: AgentColumnSplitSpec): Promise<AuxPaneHan
 	const rects = tree ? getPaneRects(tree) : null;
 	if (!rects || !mainPaneId || !rects.has(mainPaneId)) return splitBesideActivePane(spec, "the main pane is not in the layout");
 
-	const known = new Set([mainPaneId, ...columnPaneIds]);
 	const liveColumn = columnPaneIds.filter((paneId) => rects.has(paneId));
-	if ([...rects.keys()].some((paneId) => !known.has(paneId))) {
-		return splitLocally(spec, mainPaneId, liveColumn, "the layout holds a non-agent pane");
-	}
+	const panes: AgentColumnPane[] = liveColumn.map((paneId) => {
+		const { x, y, width, height } = rects.get(paneId)!;
+		return { paneId, left: x, top: y, width, height };
+	});
+	const mainRect = rects.get(mainPaneId)!;
+	const issue = [...rects.keys()].some((paneId) => paneId !== mainPaneId && !liveColumn.includes(paneId))
+		? "the layout holds a non-agent pane"
+		: agentColumnShapeIssue({
+				main: { paneId: mainPaneId, left: mainRect.x, top: mainRect.y, width: mainRect.width, height: mainRect.height },
+				panes,
+				window: { cols: 1, rows: 1 },
+				separator: 0,
+				tolerance: 1e-9,
+			}) ?? nativeChainIssue(tree!, panes);
+	if (issue) return splitLocally(spec, mainPaneId, await nativeAgentCells(launch.task.id, tree!, mainPaneId, liveColumn, columnPaneIds), issue);
 	// No window width here, so the plan never overflows into a second column.
-	const panes: AgentColumnPane[] = columnPaneIds
-		.filter((paneId) => rects.has(paneId))
-		.map((paneId) => {
-			const { x, y, width, height } = rects.get(paneId)!;
-			return { paneId, left: x, top: y, width, height };
-		});
 	const plan = planAgentColumnSplit({ mainPaneId, panes, separator: 0 });
 
 	const handle = await splitTaskPane({
@@ -183,4 +208,23 @@ async function splitNativeColumn(spec: AgentColumnSplitSpec): Promise<AuxPaneHan
 		}
 	}
 	return handle;
+}
+
+/** The one right-nested chain `equalizeNativeColumn` expects, in a single column. */
+function nativeChainIssue(tree: SplitTree, panes: AgentColumnPane[]): string | null {
+	if (new Set(panes.map((pane) => Math.round(pane.left * 1e6))).size > 1) return "the native layout has more than one agent column";
+	return nativeColumnChainIssue(tree, [...panes].sort((a, b) => a.top - b.top).map((pane) => pane.paneId));
+}
+
+/** Cells of the live agent panes, scaled from the main pane's real size (as `dev3 pane run` does). */
+async function nativeAgentCells(taskId: string, tree: SplitTree, mainPaneId: string, liveColumn: string[], columnPaneIds: string[]): Promise<PaneSplitCandidate[]> {
+	const rects = getPaneRects(tree);
+	const main = (await nativeTaskPanesState(taskId))?.panes.find((pane) => pane.paneId === mainPaneId);
+	const mainRect = rects.get(mainPaneId)!;
+	const gridCols = main && mainRect.width > 0 ? main.cols / mainRect.width : 200;
+	const gridRows = main && mainRect.height > 0 ? main.rows / mainRect.height : 50;
+	return liveColumn.map((paneId) => {
+		const rect = rects.get(paneId)!;
+		return { paneId, cols: Math.round(rect.width * gridCols), rows: Math.round(rect.height * gridRows), order: columnPaneIds.indexOf(paneId) };
+	});
 }

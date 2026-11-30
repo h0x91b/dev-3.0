@@ -11537,7 +11537,7 @@ describe("handlers.spawnAgentInTask", () => {
 			arrangeSpawn(["%1", "%2"], [rowText("%1", 0, 0, 99, 50), rowText("%2", 100, 0, 100, 30), rowText("%6", 100, 31, 100, 19)]);
 			await spawn();
 
-			expect(tmuxCalls("split-window")[0]).toEqual(expect.arrayContaining(["-v", "-t", "%2"]));
+			expect(tmuxCalls("split-window")[0]).toEqual(expect.arrayContaining(["-t", "%2"]));
 			expect(tmuxCalls("split-window")[0]).not.toContain("-f");
 			expect(tmuxCalls("resize-pane")).toHaveLength(0);
 		});

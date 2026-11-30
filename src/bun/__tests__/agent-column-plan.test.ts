@@ -7,7 +7,16 @@
  * height opens a new column instead, unless that column would be too narrow.
  */
 import { describe, it, expect } from "vitest";
-import { planAgentColumnSplit, planWidthResizes, type AgentColumnPane } from "../../shared/agent-column-plan";
+import {
+	agentColumnShapeIssue,
+	nativeColumnChainIssue,
+	planAgentColumnSplit,
+	planLocalAgentSplit,
+	planWidthResizes,
+	type AgentColumnPane,
+} from "../../shared/agent-column-plan";
+import { splitCells } from "../../shared/pane-split-plan";
+import { createSplitTree, splitPane } from "../../shared/split-tree";
 import { PANE_SPLIT_MIN_ROWS } from "../../shared/pane-split-plan";
 
 const WINDOW_ROWS = 50;
@@ -135,5 +144,124 @@ describe("planWidthResizes", () => {
 
 	it("does nothing when the widths already match", () => {
 		expect(planWidthResizes([99, 50, 49], [99, 50, 49], 1)).toEqual([]);
+	});
+});
+
+describe("agentColumnShapeIssue", () => {
+	const main = { paneId: "%0", left: 0, top: 0, width: 99, height: 50 };
+	const shape = (panes: AgentColumnPane[], overrides: { main?: AgentColumnPane } = {}) =>
+		agentColumnShapeIssue({ main: overrides.main ?? main, panes, window: { cols: 200, rows: 50 }, separator: 1, tolerance: 0 });
+
+	it("accepts the layout the managed resizes build, with one or two columns", () => {
+		expect(shape([])).toBeNull();
+		expect(shape(column(100, 100, ["%1", "%2", "%3"]))).toBeNull();
+		const narrowMain = { ...main, width: 99 };
+		expect(shape([...column(100, 50, ["%1", "%2"]), ...column(151, 49, ["%3"])], { main: narrowMain })).toBeNull();
+	});
+
+	it("rejects Tiled-like geometry where the main pane is not full height", () => {
+		const tiled = [
+			{ paneId: "%1", left: 100, top: 0, width: 100, height: 24 },
+			{ paneId: "%2", left: 0, top: 25, width: 99, height: 25 },
+			{ paneId: "%3", left: 100, top: 25, width: 100, height: 25 },
+		];
+		expect(shape(tiled, { main: { ...main, height: 24 } })).toMatch(/main pane/);
+	});
+
+	it("rejects a main pane that is not at the left edge", () => {
+		expect(shape(column(100, 100, ["%1"]), { main: { ...main, left: 5 } })).toMatch(/main pane/);
+	});
+
+	it("rejects a gap between column panes or above the window's bottom", () => {
+		const gap = column(100, 100, ["%1", "%2"]);
+		gap[1] = { ...gap[1], top: gap[1].top + 3 };
+		expect(shape(gap)).toMatch(/gap/);
+		expect(shape([{ paneId: "%1", left: 100, top: 0, width: 100, height: 20 }])).toMatch(/bottom/);
+	});
+
+	it("rejects columns that do not follow the main pane edge to edge, or differ in width", () => {
+		expect(shape(column(120, 80, ["%1"]))).toMatch(/edge to edge/);
+		const uneven = column(100, 100, ["%1", "%2"]);
+		uneven[1] = { ...uneven[1], width: 60 };
+		expect(shape(uneven)).toMatch(/width/);
+		expect(shape(column(100, 80, ["%1"]))).toMatch(/right edge/);
+	});
+
+	it("tolerates rounding noise on native fractions", () => {
+		const panes = [
+			{ paneId: "a", left: 0.5, top: 0, width: 0.5, height: 1 / 3 },
+			{ paneId: "b", left: 0.5 + 1e-12, top: 1 / 3, width: 0.5, height: 2 / 3 },
+		];
+		expect(agentColumnShapeIssue({ main: { paneId: "m", left: 0, top: 0, width: 0.5, height: 1 }, panes, window: { cols: 1, rows: 1 }, separator: 0, tolerance: 1e-9 })).toBeNull();
+	});
+});
+
+describe("nativeColumnChainIssue", () => {
+	/** main | a column of `count` panes, each split off the one above. */
+	function chain(count: number) {
+		let tree = createSplitTree();
+		const ids: string[] = [];
+		for (let i = 0; i < count; i++) {
+			tree = splitPane(tree, i === 0 ? "pane-1" : ids[i - 1], i === 0 ? "horizontal" : "vertical");
+			ids.push(tree.activePaneId);
+		}
+		return { tree, ids };
+	}
+
+	it("accepts the right-nested chain the splits build", () => {
+		const { tree, ids } = chain(4);
+		expect(nativeColumnChainIssue(tree, ids)).toBeNull();
+		expect(nativeColumnChainIssue(chain(1).tree, chain(1).ids)).toBeNull();
+	});
+
+	it("rejects the balanced subtree of the Main vertical preset", () => {
+		let { tree, ids } = chain(2);
+		tree = splitPane(tree, ids[1], "vertical");
+		const d = tree.activePaneId;
+		tree = splitPane(tree, ids[0], "vertical");
+		const c = tree.activePaneId;
+		// main | V(V(a, c), V(b, d)); the column top to bottom is a, c, b, d.
+		expect(nativeColumnChainIssue(tree, [ids[0], c, ids[1], d])).toMatch(/other than the rest/);
+	});
+
+	it("rejects a split that is not vertical, such as a shell split off an agent", () => {
+		const { tree, ids } = chain(3);
+		const withShell = splitPane(tree, ids[1], "horizontal");
+		expect(nativeColumnChainIssue(withShell, ids)).not.toBeNull();
+	});
+});
+
+describe("planLocalAgentSplit", () => {
+	const agent = (paneId: string, cols: number, rows: number, order: number) => ({ paneId, cols, rows, order });
+
+	it("halves the main pane for the first agent", () => {
+		expect(planLocalAgentSplit({ mainPaneId: "%0", agents: [], separator: 1 })).toEqual({ target: "%0", orientation: "horizontal", size: "50%" });
+	});
+
+	it("halves the biggest agent pane that still makes two usable panes", () => {
+		const plan = planLocalAgentSplit({ mainPaneId: "%0", agents: [agent("%1", 100, 10, 0), agent("%2", 100, 30, 1)], separator: 1 });
+		expect(plan.target).toBe("%2");
+	});
+
+	it("still halves the biggest pane, vertically, when nothing fits the minimum", () => {
+		const plan = planLocalAgentSplit({ mainPaneId: "%0", agents: [agent("%1", 30, 6, 0), agent("%2", 30, 9, 1)], separator: 1 });
+		expect(plan).toEqual({ target: "%2", orientation: "vertical", size: "" });
+	});
+
+	it("splits the biggest pane every time, not the last one, over five spawns beside a foreign pane", () => {
+		let agents = [agent("%1", 100, 40, 0)];
+		const rowsAfter: number[][] = [];
+		for (let n = 2; n <= 6; n++) {
+			const plan = planLocalAgentSplit({ mainPaneId: "%0", agents, separator: 1 });
+			const area = (a: { cols: number; rows: number }) => a.cols * a.rows;
+			const target = agents.find((a) => a.paneId === plan.target)!;
+			expect(area(target)).toBe(Math.max(...agents.map(area)));
+			const { kept, added } = splitCells(target, plan.orientation, 1);
+			agents = [...agents.filter((a) => a !== target), { ...target, ...kept }, agent(`%${n}`, added.cols, added.rows, n)];
+			rowsAfter.push(agents.map((a) => a.rows).sort((x, y) => y - x));
+		}
+		// The old rule (always halve the last pane) left 20/10/5/2/2.
+		expect(rowsAfter[rowsAfter.length - 1]).not.toEqual([20, 10, 5, 2, 2]);
+		expect(Math.min(...rowsAfter[rowsAfter.length - 1])).toBeGreaterThanOrEqual(8);
 	});
 });
