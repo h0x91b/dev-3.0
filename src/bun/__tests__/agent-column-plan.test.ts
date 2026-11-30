@@ -1,0 +1,109 @@
+/**
+ * agent-column-plan — where an extra agent pane goes.
+ *
+ * What must hold: the first extra agent splits the main pane to the right; later
+ * ones split the bottom pane of the LAST column and the column is cut into equal
+ * rows (remainder to the top); a column that would drop below the usable row
+ * height opens a new column instead, unless that column would be too narrow.
+ */
+import { describe, it, expect } from "vitest";
+import { planAgentColumnSplit, type AgentColumnPane } from "../../shared/agent-column-plan";
+import { PANE_SPLIT_MIN_ROWS } from "../../shared/pane-split-plan";
+
+const WINDOW_ROWS = 50;
+
+/** `count` panes stacked in one column at `left`, equal rows over the full window height. */
+function column(left: number, width: number, ids: string[], rows = WINDOW_ROWS): AgentColumnPane[] {
+	const each = Math.floor((rows - (ids.length - 1)) / ids.length);
+	return ids.map((paneId, i) => {
+		const top = i * (each + 1);
+		return { paneId, left, width, top, height: i === ids.length - 1 ? rows - top : each };
+	});
+}
+
+const plan = (panes: AgentColumnPane[], windowCols?: number) =>
+	planAgentColumnSplit({ mainPaneId: "%0", panes, separator: 1, windowCols });
+
+describe("planAgentColumnSplit", () => {
+	it("splits the main pane to the right, half and half, for the first extra agent", () => {
+		expect(plan([], 200)).toEqual({ kind: "first", target: "%0", orientation: "horizontal", size: "50%" });
+	});
+
+	it("splits the bottom pane of the column vertically for the second agent", () => {
+		const result = plan(column(100, 100, ["%1"]), 200);
+		expect(result).toMatchObject({ kind: "stack", target: "%1", orientation: "vertical", order: ["%1"], squeezed: false });
+	});
+
+	it("takes the bottom pane by position, not by the order the panes are given in", () => {
+		const panes = column(100, 100, ["%1", "%2", "%3"]).reverse();
+		expect(plan(panes, 200)).toMatchObject({ kind: "stack", target: "%3", order: ["%1", "%2", "%3"] });
+	});
+
+	it("cuts the column into equal rows with the remainder on the top rows", () => {
+		const result = plan(column(100, 100, ["%1", "%2"]), 200);
+		if (result.kind !== "stack") throw new Error("expected a stack");
+		// 50 rows - 2 dividers = 48 for 3 rows.
+		expect(result.heights).toEqual([16, 16, 16]);
+		const odd = plan(column(100, 100, ["%1"], 49), 200);
+		if (odd.kind !== "stack") throw new Error("expected a stack");
+		// 49 rows - 1 divider = 48; the new row is one of two.
+		expect(odd.heights).toEqual([24, 24]);
+		const remainder = planAgentColumnSplit({ mainPaneId: "%0", panes: column(100, 100, ["%1", "%2"], 51), separator: 1, windowCols: 200 });
+		if (remainder.kind !== "stack") throw new Error("expected a stack");
+		expect(remainder.heights).toEqual([17, 16, 16]);
+		expect(remainder.heights.reduce((sum, h) => sum + h, 0) + 2).toBe(51);
+	});
+
+	it("opens a second column when equal rows would drop below the minimum", () => {
+		// Five rows of 9 fit, the sixth would give 7.
+		const five = plan(column(100, 100, ["%1", "%2", "%3", "%4"]), 200);
+		expect(five.kind).toBe("stack");
+		const six = plan(column(100, 100, ["%1", "%2", "%3", "%4", "%5"]), 200);
+		expect(six.kind).toBe("column");
+	});
+
+	it("targets the last column, spans it full height, and restores the widths left to right", () => {
+		const result = plan(column(100, 100, ["%1", "%2", "%3", "%4", "%5"]), 200);
+		if (result.kind !== "column") throw new Error("expected a new column");
+		expect(result.target).toBe("%5");
+		expect(result.orientation).toBe("horizontal");
+		// main = floor(199 / 2); 200 - 99 - 2 dividers = 99 over two columns.
+		expect(result.widths).toEqual([
+			{ paneId: "%0", width: 99 },
+			{ paneId: "%1", width: 50 },
+		]);
+	});
+
+	it("fills the new column top to bottom by the same rule", () => {
+		const panes = [...column(100, 50, ["%1", "%2", "%3", "%4", "%5"]), ...column(151, 49, ["%6"])];
+		expect(plan(panes, 200)).toMatchObject({ kind: "stack", target: "%6", order: ["%6"] });
+	});
+
+	it("keeps squeezing the last column when a new column would be narrower than the minimum", () => {
+		const panes = column(100, 100, ["%1", "%2", "%3", "%4", "%5"]);
+		const result = plan(panes, 120);
+		expect(result).toMatchObject({ kind: "stack", target: "%5", squeezed: true });
+		if (result.kind !== "stack") throw new Error("expected a stack");
+		expect(result.heights[result.heights.length - 1]).toBeLessThan(PANE_SPLIT_MIN_ROWS);
+	});
+
+	it("never opens a column without a window width (native SplitTree)", () => {
+		const result = plan(column(0.5, 0.5, ["%1", "%2", "%3", "%4", "%5"]));
+		expect(result.kind).toBe("stack");
+	});
+
+	it("gives the same columns whether the panes came one by one or were all there already", () => {
+		// Replaying the spawns one at a time, as wake does, must land where spawning did.
+		let panes: AgentColumnPane[] = [];
+		const opened: string[] = [];
+		for (let n = 1; n <= 8; n++) {
+			const result = plan(panes, 200);
+			opened.push(result.kind);
+			const id = `%${n}`;
+			if (result.kind === "first") panes = column(100, 100, [id]);
+			else if (result.kind === "stack") panes = [...panes.filter((p) => p.left !== panes[panes.length - 1].left), ...column(panes[panes.length - 1].left, panes[panes.length - 1].width, [...result.order, id])];
+			else panes = [...panes.map((p) => ({ ...p, width: 50 })), ...column(151, 49, [id])];
+		}
+		expect(opened).toEqual(["first", "stack", "stack", "stack", "stack", "column", "stack", "stack"]);
+	});
+});

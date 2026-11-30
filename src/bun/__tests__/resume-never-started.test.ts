@@ -6,7 +6,7 @@ vi.mock("../pty-server", () => ({
 	hasSession: vi.fn(() => false),
 	destroySessionAwaited: vi.fn(),
 	tmuxSessionExists: vi.fn(async () => true),
-	splitAndRunCommand: vi.fn(async () => "%2"),
+	listPaneIds: vi.fn(async () => ["%1"]),
 	getPtyPort: vi.fn(() => 9999),
 }));
 vi.mock("../agents", () => ({
@@ -37,7 +37,9 @@ vi.mock("../native-task-panes", () => ({ nativeTaskPaneCommandsStrict: vi.fn(), 
 vi.mock("../task-workspace-guard", () => ({ assertTaskWorkspacePresent: vi.fn() }));
 vi.mock("../scheduled-message-author", () => ({ taskMainAgentLiveness: vi.fn() }));
 vi.mock("../agent-prompt-native", () => ({ NATIVE_AGENT_PANE_ID: "agent" }));
+vi.mock("../agent-column", () => ({ splitAgentColumnPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })) }));
 vi.mock("../rpc-handlers/shared-pure", () => ({
+	generatedScriptLaunch: vi.fn(() => ({ executable: "bash", argv: [] })),
 	getPushMessage: vi.fn(() => null),
 	buildCmdScript: vi.fn(() => "script"),
 	writeLaunchScript: vi.fn(),
@@ -62,6 +64,7 @@ import { findTaskAcrossProjects } from "../rpc-handlers/tmux-pty/task-state";
 import { ResumeUnavailableError, resumeTaskSession } from "../rpc-handlers/tmux-pty/resume";
 import { resolveResumableSessionIds } from "../agent-transcripts";
 import * as pty from "../pty-server";
+import { splitAgentColumnPane } from "../agent-column";
 
 const project = { id: "p1", name: "P", path: "/repo" } as Project;
 const mainPane: PaneSessionEntry = { main: true, agentCmd: "claude", agentId: "builtin-claude", configId: "c", sessionId: "never-created", accountId: "acct-old" };
@@ -115,9 +118,21 @@ describe("first launch ended before a conversation was created", () => {
 		const outcome = await resumeTaskSession("t1");
 
 		expect(launchOpts().freshWithTaskPrompt).toBe(true);
-		expect(pty.splitAndRunCommand).toHaveBeenCalledTimes(1);
+		expect(splitAgentColumnPane).toHaveBeenCalledTimes(1);
+		expect(splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%1", columnPaneIds: [] }));
 		expect(sessionStateWrites().every(([, , updates]) => updates.sessionState !== null)).toBe(true);
 		expect(outcome).toMatchObject({ result: { panes: [{ mode: "fresh-session" }, { index: 1, mode: "exact", status: "resumed", sessionId: "s-codex" }] } });
+	});
+
+	it("rebuilds the extra panes as one column in saved order, each anchored on the main pane and the ones before it", async () => {
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane, { ...extraPane, sessionId: "s-codex-2" }] } });
+		vi.mocked(splitAgentColumnPane)
+			.mockResolvedValueOnce({ backend: "tmux", paneId: "%2" })
+			.mockResolvedValueOnce({ backend: "tmux", paneId: "%3" });
+		await resumeTaskSession("t1");
+
+		const specs = vi.mocked(splitAgentColumnPane).mock.calls.map(([spec]) => [spec.mainPaneId, spec.columnPaneIds]);
+		expect(specs).toEqual([["%1", []], ["%1", ["%2"]]]);
 	});
 
 	it("works as a user restart, which otherwise refuses unless every conversation is restored", async () => {
@@ -197,7 +212,7 @@ describe("conversation history that cannot be read", () => {
 			"Cannot read this task's conversation history (/home/u/.claude/projects/-wt: EACCES). The task stays bound to conversation never-cr. Restore access and resume again, or choose Start fresh for a new conversation.",
 		);
 		expect(launchTaskPty).not.toHaveBeenCalled();
-		expect(pty.splitAndRunCommand).not.toHaveBeenCalled();
+		expect(splitAgentColumnPane).not.toHaveBeenCalled();
 		expect(data.updateTask).not.toHaveBeenCalled();
 	});
 });

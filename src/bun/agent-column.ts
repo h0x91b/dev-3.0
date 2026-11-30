@@ -1,0 +1,137 @@
+/**
+ * Where an extra agent pane lands: columns right of the main pane, rows of equal
+ * height, on both backends. Anchors are explicit pane ids, never focus.
+ */
+
+import { getPaneRects, setSplitRatio, splitCreatedBySplitting } from "../shared/split-tree";
+import { planAgentColumnSplit, type AgentColumnPane } from "../shared/agent-column-plan";
+import { splitTaskPane, type AuxPaneHandle, type SplitTaskPaneSpec } from "./task-aux-panes";
+import { nativeTaskPaneLayout, setNativeTaskPaneLayout } from "./native-task-panes";
+import { taskTerminalBackendIdentity } from "./task-terminal-backend";
+import { AGENT_COLUMN_LAYOUT_FORMAT, taskSessionName, tmux, TmuxError } from "./tmux";
+import { createLogger } from "./logger";
+
+const log = createLogger("agent-column");
+
+export interface AgentColumnSplitSpec extends Omit<SplitTaskPaneSpec, "placement" | "size" | "tmuxTarget" | "nativeAnchor"> {
+	/** The task's main agent pane; null when it is not known. */
+	mainPaneId: string | null;
+	/** The extra agent panes that already exist, in any order. */
+	columnPaneIds: string[];
+}
+
+/**
+ * The ratio each split of a right-nested column chain needs for equal panes:
+ * split `i` gives its first child `1 / (count - i)`. 3 panes: 1/3 then 1/2.
+ */
+export function nativeColumnRatios(count: number): number[] {
+	return Array.from({ length: Math.max(0, count - 1) }, (_, i) => 1 / (count - i));
+}
+
+/**
+ * Even out a native column. `anchors[i]` is the pane split to open the column's
+ * next pane. Throws instead of publishing a guess when a split is gone.
+ */
+export async function equalizeNativeColumn(taskId: string, anchors: string[]): Promise<void> {
+	const tree = await nativeTaskPaneLayout(taskId);
+	if (!tree) throw new Error("the task's native pane layout could not be read back");
+	const ratios = nativeColumnRatios(anchors.length + 1);
+	let equalized = tree;
+	anchors.forEach((anchor, i) => {
+		const split = splitCreatedBySplitting(equalized, anchor);
+		if (!split) throw new Error(`the split opened off ${anchor} is no longer in the layout`);
+		equalized = setSplitRatio(equalized, split.id, ratios[i]);
+	});
+	await setNativeTaskPaneLayout(taskId, equalized);
+}
+
+/** Open one extra agent pane in the task's column, on whichever backend the task runs. */
+export async function splitAgentColumnPane(spec: AgentColumnSplitSpec): Promise<AuxPaneHandle> {
+	return taskTerminalBackendIdentity(spec.task) === "native" ? splitNativeColumn(spec) : splitTmuxColumn(spec);
+}
+
+/** The old placement: split whatever pane is active, on its right. */
+function splitBesideActivePane(spec: AgentColumnSplitSpec, reason: string): Promise<AuxPaneHandle> {
+	log.warn("Agent column anchor not found — splitting the active pane instead", { taskId: spec.task.id.slice(0, 8), reason });
+	const { mainPaneId: _main, columnPaneIds: _column, ...launch } = spec;
+	return splitTaskPane({ ...launch, placement: "right", size: "" });
+}
+
+async function splitTmuxColumn(spec: AgentColumnSplitSpec): Promise<AuxPaneHandle> {
+	const { mainPaneId, columnPaneIds, ...launch } = spec;
+	const { task, socket } = launch;
+	let rows;
+	try {
+		rows = await tmux.listPanes(AGENT_COLUMN_LAYOUT_FORMAT, { target: taskSessionName(task.id), scope: "session", socket });
+	} catch (err) {
+		if (err instanceof TmuxError) return splitBesideActivePane(spec, `tmux could not list the panes: ${err.stderr || err.message}`);
+		throw err;
+	}
+	const main = mainPaneId ? rows.find((row) => row.paneId === mainPaneId && !row.dead) : undefined;
+	if (!main) return splitBesideActivePane(spec, "the main pane is not alive");
+
+	const inWindow = rows.filter((row) => !row.dead && row.windowId === main.windowId);
+	const panes: AgentColumnPane[] = inWindow
+		.filter((row) => columnPaneIds.includes(row.paneId))
+		.map(({ paneId, left, top, width, height }) => ({ paneId, left, top, width, height }));
+	const windowCols = Math.max(...inWindow.map((row) => row.left + row.width));
+	const plan = planAgentColumnSplit({ mainPaneId: main.paneId, panes, separator: 1, windowCols });
+	if (plan.kind === "stack" && plan.squeezed) {
+		log.info("Agent column is below the minimum row height and no new column fits", { taskId: task.id.slice(0, 8) });
+	}
+
+	const handle = await splitTaskPane({
+		...launch,
+		placement: plan.kind === "stack" ? "below" : "right",
+		size: plan.kind === "first" ? plan.size : "",
+		tmuxTarget: plan.target,
+		full: plan.kind === "column",
+	});
+	if (!handle.paneId) return handle;
+	if (plan.kind === "stack") await resizeTmuxPanes(task.id, socket, plan.order.map((paneId, i) => ({ paneId, height: plan.heights[i] })));
+	if (plan.kind === "column") await resizeTmuxPanes(task.id, socket, plan.widths);
+	return handle;
+}
+
+/** In order: each resize moves the border after it; the last row or column takes the remainder. */
+async function resizeTmuxPanes(taskId: string, socket: string, sizes: { paneId: string; width?: number; height?: number }[]): Promise<void> {
+	for (const { paneId, ...size } of sizes) {
+		try {
+			await tmux.resizePane(paneId, size, { socket });
+		} catch (err) {
+			log.warn("Could not even out the agent columns", { taskId: taskId.slice(0, 8), paneId, error: String(err) });
+			return;
+		}
+	}
+}
+
+async function splitNativeColumn(spec: AgentColumnSplitSpec): Promise<AuxPaneHandle> {
+	const { mainPaneId, columnPaneIds, ...launch } = spec;
+	const tree = await nativeTaskPaneLayout(launch.task.id);
+	const rects = tree ? getPaneRects(tree) : null;
+	if (!rects || !mainPaneId || !rects.has(mainPaneId)) return splitBesideActivePane(spec, "the main pane is not in the layout");
+
+	// No window width here, so the plan never overflows into a second column.
+	const panes: AgentColumnPane[] = columnPaneIds
+		.filter((paneId) => rects.has(paneId))
+		.map((paneId) => {
+			const { x, y, width, height } = rects.get(paneId)!;
+			return { paneId, left: x, top: y, width, height };
+		});
+	const plan = planAgentColumnSplit({ mainPaneId, panes, separator: 0 });
+
+	const handle = await splitTaskPane({
+		...launch,
+		placement: plan.kind === "stack" ? "below" : "right",
+		size: "",
+		nativeAnchor: plan.target,
+	});
+	if (plan.kind === "stack") {
+		try {
+			await equalizeNativeColumn(launch.task.id, plan.order);
+		} catch (err) {
+			log.warn("Could not even out the native agent column", { taskId: launch.task.id.slice(0, 8), error: String(err) });
+		}
+	}
+	return handle;
+}

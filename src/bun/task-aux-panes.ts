@@ -437,6 +437,8 @@ export interface SplitTaskPaneSpec extends TaskPaneLaunch {
 	tmuxTarget?: string;
 	/** Native pane to split off. Defaults to the pane that currently has focus. */
 	nativeAnchor?: string;
+	/** tmux only: the new pane spans the full window height (placement "right") or width ("below"). */
+	full?: boolean;
 	/**
 	 * Focus the new pane (an explicit user action). Default: the pane opens in the
 	 * background and the active pane never changes, on both backends.
@@ -479,6 +481,7 @@ export async function splitTaskPane(spec: SplitTaskPaneSpec): Promise<AuxPaneHan
 		const { paneId, stderr } = await tmux.splitWindow({
 			target: spec.tmuxTarget || taskSessionName(task.id),
 			orientation: orientationFor(placement),
+			full: spec.full,
 			size,
 			printPaneId: true,
 			env,
