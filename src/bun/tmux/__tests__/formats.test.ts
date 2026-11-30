@@ -15,6 +15,7 @@ import {
 	PANE_SPLIT_LAYOUT_FORMAT,
 	WINDOW_NAME_FORMAT,
 	PANE_WINDOW_FORMAT,
+	AGENT_COLUMN_LAYOUT_FORMAT,
 } from "../formats";
 
 describe("tmuxFormat builder", () => {
@@ -69,6 +70,16 @@ describe("format declarations", () => {
 		);
 		expect(PANE_SPLIT_LAYOUT_FORMAT.parse("@1\t%3\t150\t40\t0\t\t'dev3' 'a\tb'\n")).toEqual([
 			{ windowId: "@1", paneId: "%3", width: 150, height: 40, dead: false, agentTag: "", startCommand: "'dev3' 'a\tb'" },
+		]);
+	});
+
+	it("AGENT_COLUMN_LAYOUT_FORMAT carries window, position, size, dead and the window's zoom flag", () => {
+		expect(AGENT_COLUMN_LAYOUT_FORMAT.formatString).toBe(
+			"#{window_id}\t#{pane_id}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{pane_dead}\t#{window_zoomed_flag}",
+		);
+		expect(AGENT_COLUMN_LAYOUT_FORMAT.parse("@1\t%3\t100\t26\t100\t24\t0\t1\n@1\t%4\t0\t0\t99\t50\t1\t0\n")).toEqual([
+			{ windowId: "@1", paneId: "%3", left: 100, top: 26, width: 100, height: 24, dead: false, zoomed: true },
+			{ windowId: "@1", paneId: "%4", left: 0, top: 0, width: 99, height: 50, dead: true, zoomed: false },
 		]);
 	});
 

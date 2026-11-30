@@ -135,6 +135,30 @@ describe("first launch ended before a conversation was created", () => {
 		expect(specs).toEqual([["%1", []], ["%1", ["%2"]]]);
 	});
 
+	it("reports an extra pane whose split was rejected as failed, even without a restart", async () => {
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
+		vi.mocked(splitAgentColumnPane).mockRejectedValueOnce(new Error("no space for a new pane"));
+		const outcome = await resumeTaskSession("t1");
+
+		expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { index: 1, status: "failed", detail: expect.stringContaining("no space for a new pane") }] } });
+	});
+
+	it("reports an extra pane as failed when the split returns no pane id, even without a restart", async () => {
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
+		vi.mocked(splitAgentColumnPane).mockResolvedValueOnce({ backend: "tmux", paneId: "" });
+		const outcome = await resumeTaskSession("t1");
+
+		expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { index: 1, status: "failed", paneId: null }] } });
+	});
+
+	it("takes the main pane from the saved state when the new session does not hold exactly one pane", async () => {
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
+		vi.mocked(pty.listPaneIds).mockResolvedValueOnce(["%1", "%4"]);
+		await resumeTaskSession("t1");
+
+		expect(splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%9" }));
+	});
+
 	it("works as a user restart, which otherwise refuses unless every conversation is restored", async () => {
 		arrange({ launchFailure: failure() });
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(false);

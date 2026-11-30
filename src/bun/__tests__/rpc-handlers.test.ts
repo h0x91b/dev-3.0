@@ -11505,7 +11505,7 @@ describe("handlers.spawnAgentInTask", () => {
 	describe("column placement", () => {
 		const reply = (stdout: string, exitCode = 0) => ({ stderr: new Response(""), stdout: new TextEncoder().encode(stdout), exited: Promise.resolve(exitCode) });
 		const paneEntry = (paneId: string) => ({ paneId, agentCmd: "claude", sessionId: null, agentId: "builtin-claude", configId: "claude-default" });
-		const rowText = (paneId: string, left: number, top: number, width: number, height: number) => ["@1", paneId, left, top, width, height, 0].join("\t");
+		const rowText = (paneId: string, left: number, top: number, width: number, height: number) => ["@1", paneId, left, top, width, height, 0, 0].join("\t");
 
 		function arrangeSpawn(panes: string[], rows: string[]) {
 			const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", sessionState: { panes: panes.map(paneEntry) } as never });
@@ -11533,8 +11533,17 @@ describe("handlers.spawnAgentInTask", () => {
 			expect(tmuxCalls("resize-pane")).toHaveLength(0);
 		});
 
+		it("splits locally, without resizing, when a pane run shares the window", async () => {
+			arrangeSpawn(["%1", "%2"], [rowText("%1", 0, 0, 99, 50), rowText("%2", 100, 0, 100, 30), rowText("%6", 100, 31, 100, 19)]);
+			await spawn();
+
+			expect(tmuxCalls("split-window")[0]).toEqual(expect.arrayContaining(["-v", "-t", "%2"]));
+			expect(tmuxCalls("split-window")[0]).not.toContain("-f");
+			expect(tmuxCalls("resize-pane")).toHaveLength(0);
+		});
+
 		it("splits the bottom pane of the column and evens out its rows for the next one", async () => {
-			arrangeSpawn(["%1", "%2"], [rowText("%1", 0, 0, 99, 50), rowText("%2", 100, 0, 100, 50), rowText("%6", 0, 51, 99, 8)]);
+			arrangeSpawn(["%1", "%2"], [rowText("%1", 0, 0, 99, 50), rowText("%2", 100, 0, 100, 50), rowText("%6", 0, 51, 99, 8).replace("@1", "@2")]);
 			await spawn();
 
 			expect(tmuxCalls("split-window")[0]).toEqual(expect.arrayContaining(["-v", "-t", "%2"]));
@@ -13452,7 +13461,11 @@ describe("resume reuses the AWS profile a pane launched with", () => {
 });
 
 describe("resume keeps a pane on the project folder's own login", () => {
-	beforeEach(() => vi.clearAllMocks());
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(splitAgentColumnPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
+	});
+	afterEach(() => vi.mocked(splitAgentColumnPane).mockReset());
 
 	it("passes the pane's mark to every resumed pane and keeps it on the panes", async () => {
 		const project = makeProject();
@@ -13481,8 +13494,10 @@ describe("resume keeps a pane on the project folder's own login", () => {
 });
 
 describe("restartTask and resume with a stored account or a refused launch", () => {
+	afterEach(() => vi.mocked(splitAgentColumnPane).mockReset());
 	beforeEach(async () => {
 		vi.clearAllMocks();
+		vi.mocked(splitAgentColumnPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
 		(await import("../rpc-handlers/tmux-pty/task-launch")).resetStaleAccountNoticesForTests();
 	});
 	const claudePanes = [{ agentCmd: "claude", agentFamily: "claude", agentId: "builtin-claude", configId: "claude-default", sessionId: "00000000-0000-4000-8000-0000c0de2799", accountId: "removed-account" }];

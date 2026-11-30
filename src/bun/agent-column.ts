@@ -4,7 +4,7 @@
  */
 
 import { getPaneRects, setSplitRatio, splitCreatedBySplitting } from "../shared/split-tree";
-import { planAgentColumnSplit, type AgentColumnPane } from "../shared/agent-column-plan";
+import { planAgentColumnSplit, planWidthResizes, type AgentColumnPane } from "../shared/agent-column-plan";
 import { splitTaskPane, type AuxPaneHandle, type SplitTaskPaneSpec } from "./task-aux-panes";
 import { nativeTaskPaneLayout, setNativeTaskPaneLayout } from "./native-task-panes";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
@@ -13,7 +13,7 @@ import { createLogger } from "./logger";
 
 const log = createLogger("agent-column");
 
-export interface AgentColumnSplitSpec extends Omit<SplitTaskPaneSpec, "placement" | "size" | "tmuxTarget" | "nativeAnchor"> {
+export interface AgentColumnSplitSpec extends Omit<SplitTaskPaneSpec, "placement" | "size" | "tmuxTarget" | "nativeAnchor" | "full"> {
 	/** The task's main agent pane; null when it is not known. */
 	mainPaneId: string | null;
 	/** The extra agent panes that already exist, in any order. */
@@ -57,6 +57,24 @@ function splitBesideActivePane(spec: AgentColumnSplitSpec, reason: string): Prom
 	return splitTaskPane({ ...launch, placement: "right", size: "" });
 }
 
+/**
+ * Layouts the planner cannot read (a non-agent pane or a zoom in the window): one
+ * plain split, no resizes. The first agent halves the main pane, later ones halve the last column pane.
+ */
+function splitLocally(spec: AgentColumnSplitSpec, mainPaneId: string, liveColumn: string[], reason: string): Promise<AuxPaneHandle> {
+	log.info("Agent column left as a local split", { taskId: spec.task.id.slice(0, 8), reason });
+	const { mainPaneId: _main, columnPaneIds: _column, ...launch } = spec;
+	const target = liveColumn[liveColumn.length - 1] ?? mainPaneId;
+	const first = liveColumn.length === 0;
+	return splitTaskPane({
+		...launch,
+		placement: first ? "right" : "below",
+		size: first ? "50%" : "",
+		tmuxTarget: target,
+		nativeAnchor: target,
+	});
+}
+
 async function splitTmuxColumn(spec: AgentColumnSplitSpec): Promise<AuxPaneHandle> {
 	const { mainPaneId, columnPaneIds, ...launch } = spec;
 	const { task, socket } = launch;
@@ -71,6 +89,12 @@ async function splitTmuxColumn(spec: AgentColumnSplitSpec): Promise<AuxPaneHandl
 	if (!main) return splitBesideActivePane(spec, "the main pane is not alive");
 
 	const inWindow = rows.filter((row) => !row.dead && row.windowId === main.windowId);
+	const live = new Set(inWindow.map((row) => row.paneId));
+	const liveColumn = columnPaneIds.filter((paneId) => live.has(paneId));
+	const foreign = inWindow.some((row) => row.paneId !== main.paneId && !columnPaneIds.includes(row.paneId));
+	if (foreign || inWindow.some((row) => row.zoomed)) {
+		return splitLocally(spec, main.paneId, liveColumn, foreign ? "the window holds a non-agent pane" : "the window is zoomed");
+	}
 	const panes: AgentColumnPane[] = inWindow
 		.filter((row) => columnPaneIds.includes(row.paneId))
 		.map(({ paneId, left, top, width, height }) => ({ paneId, left, top, width, height }));
@@ -83,14 +107,34 @@ async function splitTmuxColumn(spec: AgentColumnSplitSpec): Promise<AuxPaneHandl
 	const handle = await splitTaskPane({
 		...launch,
 		placement: plan.kind === "stack" ? "below" : "right",
-		size: plan.kind === "first" ? plan.size : "",
+		size: plan.kind === "first" ? plan.size : plan.kind === "column" ? String(plan.newWidth) : "",
 		tmuxTarget: plan.target,
 		full: plan.kind === "column",
 	});
 	if (!handle.paneId) return handle;
 	if (plan.kind === "stack") await resizeTmuxPanes(task.id, socket, plan.order.map((paneId, i) => ({ paneId, height: plan.heights[i] })));
-	if (plan.kind === "column") await resizeTmuxPanes(task.id, socket, plan.widths);
+	if (plan.kind === "column") await restoreColumnWidths(task.id, socket, plan.widths, plan.newWidth, handle.paneId);
 	return handle;
+}
+
+/** Re-reads the widths the split left, then moves each border without crushing a neighbour. */
+async function restoreColumnWidths(
+	taskId: string,
+	socket: string,
+	targets: { paneId: string; width: number }[],
+	newWidth: number,
+	newPaneId: string,
+): Promise<void> {
+	try {
+		const rows = await tmux.listPanes(AGENT_COLUMN_LAYOUT_FORMAT, { target: taskSessionName(taskId), scope: "session", socket });
+		const ids = [...targets.map((target) => target.paneId), newPaneId];
+		const current = ids.map((id) => rows.find((row) => row.paneId === id)?.width);
+		if (current.some((width) => width === undefined)) throw new Error("a column pane is no longer in the window");
+		const resizes = planWidthResizes(current as number[], [...targets.map((target) => target.width), newWidth], 1);
+		await resizeTmuxPanes(taskId, socket, resizes.map(({ index, width }) => ({ paneId: ids[index], width })));
+	} catch (err) {
+		log.warn("Could not restore the agent column widths", { taskId: taskId.slice(0, 8), error: String(err) });
+	}
 }
 
 /** In order: each resize moves the border after it; the last row or column takes the remainder. */
@@ -111,6 +155,11 @@ async function splitNativeColumn(spec: AgentColumnSplitSpec): Promise<AuxPaneHan
 	const rects = tree ? getPaneRects(tree) : null;
 	if (!rects || !mainPaneId || !rects.has(mainPaneId)) return splitBesideActivePane(spec, "the main pane is not in the layout");
 
+	const known = new Set([mainPaneId, ...columnPaneIds]);
+	const liveColumn = columnPaneIds.filter((paneId) => rects.has(paneId));
+	if ([...rects.keys()].some((paneId) => !known.has(paneId))) {
+		return splitLocally(spec, mainPaneId, liveColumn, "the layout holds a non-agent pane");
+	}
 	// No window width here, so the plan never overflows into a second column.
 	const panes: AgentColumnPane[] = columnPaneIds
 		.filter((paneId) => rects.has(paneId))

@@ -189,25 +189,33 @@ export async function spawnAgentInTask(params: {
 			await pty.installPaneExitedHooks(session, socket);
 			await pty.refreshStalePaneExitedHooks(socket, session);
 		}
-		const launch = {
-			task,
-			cwd: task.worktreePath,
-			env: { DEV3_TASK_ID: task.id, DEV3_WORKTREE_ROOT: task.worktreePath },
-			socket,
-			tmuxCommand: `bash "${scriptPath}"`,
-			nativeLaunch: generatedScriptLaunch(scriptPath),
-		};
 		if (params.window) {
-			handle = await openTaskPaneInNamedWindow({ ...launch, placement: "right", size: "", windowName: params.window });
+			handle = await openTaskPaneInNamedWindow({
+				task,
+				placement: "right",
+				size: "",
+				cwd: task.worktreePath,
+				env: { DEV3_TASK_ID: task.id, DEV3_WORKTREE_ROOT: task.worktreePath },
+				socket,
+				tmuxCommand: `bash "${scriptPath}"`,
+				nativeLaunch: generatedScriptLaunch(scriptPath),
+				windowName: params.window,
+			});
 		} else {
 			const native = taskTerminalBackendIdentity(task) === "native";
-			const registered = task.sessionState?.panes ?? [];
+			// The handoff and trust steps above are slow: panes may have been registered since `task` was read.
+			const registered = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
 			handle = await splitAgentColumnPane({
-				...launch,
+				task,
 				mainPaneId: native ? NATIVE_AGENT_PANE_ID : registered[0]?.paneId ?? null,
 				columnPaneIds: native
 					? (await listNativeTaskAgents(task)).map((agent) => agent.paneId)
 					: registered.slice(1).flatMap((pane) => (pane.paneId ? [pane.paneId] : [])),
+				cwd: task.worktreePath,
+				env: { DEV3_TASK_ID: task.id, DEV3_WORKTREE_ROOT: task.worktreePath },
+				socket,
+				tmuxCommand: `bash "${scriptPath}"`,
+				nativeLaunch: generatedScriptLaunch(scriptPath),
 				focus: params.focus === true,
 			});
 		}
@@ -243,8 +251,8 @@ export async function spawnAgentInTask(params: {
 		const { sessionId: _sessionId, paneId: _paneId, bedrockProfile: _bedrockProfile, projectLogin: _projectLogin, ...attribution } = paneEntry;
 		await writeNativeAgentAttribution(scriptPath, attribution);
 	}
-	const existingPanes = task.sessionState?.panes ?? [];
 	try {
+		const existingPanes = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
 		const updated = await data.updateTask(project, task.id, {
 			agentId: launchedAgentId,
 			configId: launchedConfigId,

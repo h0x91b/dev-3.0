@@ -32,7 +32,9 @@ export type AgentColumnPlan =
 			kind: "column";
 			target: string;
 			orientation: "horizontal";
-			/** Widths to set, left to right, after the split: the main pane, then every old column. */
+			/** Width of the new column: the split opens it at exactly this size, so no old pane is crushed. */
+			newWidth: number;
+			/** Final widths, left to right: the main pane, then every old column. */
 			widths: { paneId: string; width: number }[];
 	  };
 
@@ -87,9 +89,33 @@ export function planAgentColumnSplit(input: AgentColumnInput): AgentColumnPlan {
 		kind: "column",
 		target: bottom.paneId,
 		orientation: "horizontal",
+		newWidth: widths[widths.length - 1],
 		widths: [mainPaneId, ...columns.map((column) => column[0].paneId)].map((paneId, i) => ({
 			paneId,
 			width: i === 0 ? mainWidth : widths[i - 1],
 		})),
 	};
+}
+
+/**
+ * The resizes that bring side-by-side panes from `current` to `target` widths
+ * without any pane dropping below the smaller of its two widths on the way.
+ * A border sets only the two panes beside it, so borders that move right go
+ * first, right to left, then borders that move left, left to right.
+ * `width` is what the pane must be at the moment of its resize.
+ */
+export function planWidthResizes(current: number[], target: number[], separator: number): { index: number; width: number }[] {
+	const borders = (widths: number[]) => widths.reduce<number[]>((acc, w, i) => [...acc, (acc[i - 1] ?? -separator) + w + separator], []);
+	const at = borders(current);
+	const goal = borders(target);
+	const resizes: { index: number; width: number }[] = [];
+	const move = (index: number) => {
+		const left = at[index - 1] ?? -separator;
+		resizes.push({ index, width: goal[index] - left - separator });
+		at[index] = goal[index];
+	};
+	const last = current.length - 1;
+	for (let i = last - 1; i >= 0; i--) if (goal[i] > at[i]) move(i);
+	for (let i = 0; i < last; i++) if (goal[i] < at[i]) move(i);
+	return resizes;
 }

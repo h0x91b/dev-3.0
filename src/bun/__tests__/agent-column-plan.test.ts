@@ -7,7 +7,7 @@
  * height opens a new column instead, unless that column would be too narrow.
  */
 import { describe, it, expect } from "vitest";
-import { planAgentColumnSplit, type AgentColumnPane } from "../../shared/agent-column-plan";
+import { planAgentColumnSplit, planWidthResizes, type AgentColumnPane } from "../../shared/agent-column-plan";
 import { PANE_SPLIT_MIN_ROWS } from "../../shared/pane-split-plan";
 
 const WINDOW_ROWS = 50;
@@ -68,6 +68,8 @@ describe("planAgentColumnSplit", () => {
 		expect(result.target).toBe("%5");
 		expect(result.orientation).toBe("horizontal");
 		// main = floor(199 / 2); 200 - 99 - 2 dividers = 99 over two columns.
+		// The split opens the column at its final width, so nothing old is crushed.
+		expect(result.newWidth).toBe(49);
 		expect(result.widths).toEqual([
 			{ paneId: "%0", width: 99 },
 			{ paneId: "%1", width: 50 },
@@ -105,5 +107,33 @@ describe("planAgentColumnSplit", () => {
 			else panes = [...panes.map((p) => ({ ...p, width: 50 })), ...column(151, 49, [id])];
 		}
 		expect(opened).toEqual(["first", "stack", "stack", "stack", "stack", "column", "stack", "stack"]);
+	});
+});
+
+describe("planWidthResizes", () => {
+	/** Replays the resizes on a row of panes: a border move changes only its two neighbours. */
+	function replay(current: number[], resizes: { index: number; width: number }[]): number[][] {
+		const widths = [...current];
+		const states = [[...widths]];
+		for (const { index, width } of resizes) {
+			widths[index + 1] -= width - widths[index];
+			widths[index] = width;
+			states.push([...widths]);
+		}
+		return states;
+	}
+
+	it.each([
+		["200 columns, third column", [74, 75, 49], [99, 50, 49]],
+		["280 columns, third column", [115, 58, 58, 46], [139, 46, 46, 46]],
+		["a pane that must grow and one that must shrink", [60, 90, 49], [80, 70, 49]],
+	])("reaches the target and never takes a pane below its target or start width: %s", (_name, current, target) => {
+		const states = replay(current, planWidthResizes(current, target, 1));
+		expect(states[states.length - 1]).toEqual(target);
+		for (const state of states) state.forEach((width, i) => expect(width).toBeGreaterThanOrEqual(Math.min(current[i], target[i])));
+	});
+
+	it("does nothing when the widths already match", () => {
+		expect(planWidthResizes([99, 50, 49], [99, 50, 49], 1)).toEqual([]);
 	});
 });
