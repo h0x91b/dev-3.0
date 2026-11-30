@@ -331,6 +331,22 @@ const NETWORK_CONFIG = {
 	retry_backoff_max: 5000,
 };
 
+/** A custom base URL as the sidecar wants it. Its OpenAI and Anthropic
+ *  providers append `/v1/...` themselves, so a URL copied from vendor docs with a
+ *  trailing `/v1` would be dialled as `/v1/v1/...`. Normalised here, at write
+ *  time, so the URL the user saved stays exactly as they typed it. */
+export function sidecarBaseUrl(raw: string): string {
+	const trimmed = raw.trim();
+	let url: URL;
+	try {
+		url = new URL(trimmed);
+	} catch {
+		return trimmed;
+	}
+	url.pathname = url.pathname.replace(/\/+$/, "").replace(/\/v1$/i, "");
+	return url.search || url.hash ? url.toString() : url.toString().replace(/\/+$/, "");
+}
+
 /** The sidecar's whole configuration, from catalog state. A provider is declared
  *  as soon as it exists — naming models is what comes after asking it what it
  *  offers. Every credential stays a symbolic `env.*` reference. */
@@ -362,7 +378,13 @@ export function buildSidecarConfig(catalog: ModelCatalog, dataDir = "."): Sideca
 		if (provider.kind === "custom") {
 			// The base URL is written literally: an `env.` reference is honoured for
 			// key VALUES only, and the sidecar then dials the placeholder itself.
-			entry.network_config = { base_url: provider.baseUrl ?? "", ...NETWORK_CONFIG };
+			// The user typed this host, so a VPN gateway on a private IP is the target,
+			// not an SSRF (decisions/2026/11/30/custom-provider-private-network.md).
+			entry.network_config = {
+				base_url: sidecarBaseUrl(provider.baseUrl ?? ""),
+				allow_private_network: true,
+				...NETWORK_CONFIG,
+			};
 			// Absent means the OpenAI shape: that is what every custom provider
 			// saved before this field existed, and rereading one must not change
 			// which protocol it speaks.
