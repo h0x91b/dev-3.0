@@ -188,6 +188,28 @@ describe("buildSidecarConfig", () => {
 		expect(config.providers.openrouter.network_config?.allow_private_network).toBeUndefined();
 	});
 
+	it("gives an Anthropic-format custom endpoint the same private-network flag and /v1 normalisation", () => {
+		// The sidecar's anthropic provider also appends `/v1/messages` itself.
+		const base = catalog();
+		const anthropic = {
+			...base,
+			providers: base.providers.map((p) => (p.kind === "custom" ? { ...p, apiFormat: "anthropic" as const } : p)),
+		};
+		const network = buildSidecarConfig(anthropic).providers["custom-my-box"].network_config;
+		expect(network?.base_url).toBe("https://llm.example.com");
+		expect(network?.allow_private_network).toBe(true);
+	});
+
+	it("refuses to save a custom base URL with a query or fragment, which the sidecar would splice into the path", () => {
+		const withUrl = (baseUrl: string): ModelCatalog => ({
+			providers: [{ id: "c", kind: "custom", label: "Box", baseUrl }],
+			models: [],
+		});
+		expect(validateCatalog(withUrl("https://h/v1?api-version=1"))).toEqual([{ code: "base-url-query", providerId: "c" }]);
+		expect(validateCatalog(withUrl("https://h/v1#x"))).toEqual([{ code: "base-url-query", providerId: "c" }]);
+		expect(validateCatalog(withUrl("https://h/v1"))).toEqual([]);
+	});
+
 	it.each([
 		["https://llm.example.com/v1", "https://llm.example.com"],
 		["https://llm.example.com/v1/", "https://llm.example.com"],

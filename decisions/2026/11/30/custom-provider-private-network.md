@@ -16,7 +16,7 @@ The guard exists against SSRF: an untrusted party picks a URL and makes a shared
 
 ## Risks
 
-Someone who can edit `~/.dev3.0` can point a custom provider at a LAN service and have the sidecar send it requests with a provider key. They could do that with curl already. Cloud metadata endpoints stay unreachable because link-local is always blocked.
+Someone who can edit `~/.dev3.0` can point a custom provider at a LAN service and have the sidecar send it requests with a provider key. They could do that with curl already. Bifrost still blocks link-local addresses whatever the flag says, so the IPv4 metadata endpoint `169.254.169.254` and `fe80::` addresses stay unreachable. IPv6 unique-local metadata endpoints, such as AWS's `fd00:ec2::254`, do become dialable for a custom provider. Alibaba's `100.100.100.200` is CGNAT space, which Bifrost never blocked. On a desktop app the practical exposure is close to zero, but the flag does not protect every metadata endpoint.
 
 ## Alternatives considered
 

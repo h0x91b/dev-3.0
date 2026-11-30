@@ -202,11 +202,6 @@ export function providerKeyEnvName(providerKey: string): string {
 	return `DEV3_LLM_KEY_${envSuffix(providerKey)}`;
 }
 
-/** Env var carrying a custom endpoint's base URL into the sidecar's process. */
-export function providerBaseUrlEnvName(providerKey: string): string {
-	return `DEV3_LLM_BASE_URL_${envSuffix(providerKey)}`;
-}
-
 /** Env var the sidecar reads its local session key from. */
 export const SESSION_KEY_ENV = "DEV3_BIFROST_VIRTUAL_KEY";
 /** Env var the sidecar reads its at-rest encryption key from. */
@@ -344,7 +339,7 @@ export function sidecarBaseUrl(raw: string): string {
 		return trimmed;
 	}
 	url.pathname = url.pathname.replace(/\/+$/, "").replace(/\/v1$/i, "");
-	return url.search || url.hash ? url.toString() : url.toString().replace(/\/+$/, "");
+	return url.toString().replace(/\/+$/, "");
 }
 
 /** The sidecar's whole configuration, from catalog state. A provider is declared
@@ -381,9 +376,9 @@ export function buildSidecarConfig(catalog: ModelCatalog, dataDir = "."): Sideca
 			// The user typed this host, so a VPN gateway on a private IP is the target,
 			// not an SSRF (decisions/2026/11/30/custom-provider-private-network.md).
 			entry.network_config = {
+				...NETWORK_CONFIG,
 				base_url: sidecarBaseUrl(provider.baseUrl ?? ""),
 				allow_private_network: true,
-				...NETWORK_CONFIG,
 			};
 			// Absent means the OpenAI shape: that is what every custom provider
 			// saved before this field existed, and rereading one must not change
@@ -736,6 +731,7 @@ export type CatalogIssueCode =
 	| "unknown-provider"
 	| "missing-model-id"
 	| "missing-base-url"
+	| "base-url-query"
 	| "duplicate-provider";
 
 export interface CatalogIssue {
@@ -754,6 +750,9 @@ export function validateCatalog(catalog: ModelCatalog): CatalogIssue[] {
 	for (const provider of catalog.providers) {
 		if (provider.kind === "custom") {
 			if (!provider.baseUrl?.trim()) issues.push({ code: "missing-base-url", providerId: provider.id });
+			// The sidecar appends `/v1/...` to the raw string, so `?q=1` would land
+			// mid-path and no request could ever reach the endpoint.
+			else if (/[?#]/.test(provider.baseUrl)) issues.push({ code: "base-url-query", providerId: provider.id });
 		}
 		const key = sidecarProviderKey(provider);
 		if (seenKinds.has(key)) issues.push({ code: "duplicate-provider", providerId: provider.id });
