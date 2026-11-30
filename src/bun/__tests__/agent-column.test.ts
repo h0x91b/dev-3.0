@@ -22,7 +22,8 @@ const mocks = vi.hoisted(() => ({
 	backend: vi.fn(() => "tmux"),
 }));
 
-vi.mock("../tmux", () => ({
+vi.mock("../tmux", async () => ({
+	parseWindowLayout: (await vi.importActual<typeof import("../tmux/formats")>("../tmux/formats")).parseWindowLayout,
 	AGENT_COLUMN_LAYOUT_FORMAT: { formatString: "" },
 	TmuxError: class TmuxError extends Error {
 		constructor(readonly stderr = "") {
@@ -53,7 +54,7 @@ const LAUNCH = {
 };
 
 function row(paneId: string, left: number, top: number, width: number, height: number, extra: Record<string, unknown> = {}) {
-	return { windowId: "@1", paneId, left, top, width, height, dead: false, ...extra };
+	return { windowId: "@1", paneId, left, top, width, height, dead: false, zoomed: false, layout: "", ...extra };
 }
 
 /** Main on the left, one column of `ids` on the right of a 200x50 window. */
@@ -242,11 +243,33 @@ describe("splitAgentColumnPane on tmux", () => {
 			expect(mocks.splitTaskPane.mock.calls[0][0].tmuxTarget).toBe("%2");
 		});
 
-		it("splits locally in a zoomed window, where every pane reports the full size", async () => {
-			mocks.listPanes.mockResolvedValue(layout(["%1", "%2"]).map((r) => ({ ...r, left: 0, top: 0, width: 200, height: 50, zoomed: true })));
+		/** A tmux `window_layout` for these cells; only the leaves matter to the parser. */
+		const windowLayout = (cells: ReturnType<typeof row>[]) =>
+			`abcd,200x50,0,0{${cells.map((c) => `${c.width}x${c.height},${c.left},${c.top},${c.paneId.slice(1)}`).join(",")}}`;
+
+		it("splits locally in a zoomed window and reads the real sizes from window_layout", async () => {
+			const cells = layout(["%1", "%2"]);
+			const text = windowLayout(cells);
+			// Only the zoomed pane reports the whole window; the rest keep their real cells.
+			mocks.listPanes.mockResolvedValue(cells.map((r) => ({ ...r, zoomed: true, layout: text, ...(r.paneId === "%2" ? { left: 0, top: 0, width: 200, height: 50 } : {}) })));
 			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2"] });
 
 			expect(["%1", "%2"]).toContain(mocks.splitTaskPane.mock.calls[0][0].tmuxTarget);
+			untouched();
+		});
+
+		it("does not take a zoomed small agent for the biggest pane", async () => {
+			// %0 99x50; column 1 %1..%5 50x9; column 2 %6 49x50; %1 is zoomed and reports 200x50.
+			const cells = [
+				row("%0", 0, 0, 99, 50),
+				...["%1", "%2", "%3", "%4", "%5"].map((id, i) => row(id, 100, i * 10, 50, 9)),
+				row("%6", 151, 0, 49, 50),
+			];
+			const text = windowLayout(cells);
+			mocks.listPanes.mockResolvedValue(cells.map((r) => ({ ...r, zoomed: true, layout: text, ...(r.paneId === "%1" ? { left: 0, top: 0, width: 200, height: 50 } : {}) })));
+			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2", "%3", "%4", "%5", "%6"] });
+
+			expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ placement: "below", tmuxTarget: "%6" }));
 			untouched();
 		});
 

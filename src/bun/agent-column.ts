@@ -16,7 +16,7 @@ import type { PaneSplitCandidate } from "../shared/pane-split-plan";
 import { splitTaskPane, type AuxPaneHandle, type SplitTaskPaneSpec } from "./task-aux-panes";
 import { nativeTaskPaneLayout, nativeTaskPanesState, setNativeTaskPaneLayout } from "./native-task-panes";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
-import { AGENT_COLUMN_LAYOUT_FORMAT, taskSessionName, tmux, TmuxError } from "./tmux";
+import { AGENT_COLUMN_LAYOUT_FORMAT, parseWindowLayout, taskSessionName, tmux, TmuxError } from "./tmux";
 import { createLogger } from "./logger";
 
 const log = createLogger("agent-column");
@@ -92,6 +92,8 @@ async function splitTmuxColumn(spec: AgentColumnSplitSpec): Promise<AuxPaneHandl
 		if (err instanceof TmuxError) return splitBesideActivePane(spec, `tmux could not list the panes: ${err.stderr || err.message}`);
 		throw err;
 	}
+	// A zoomed pane reports the whole window; `window_layout` still holds its real cell.
+	rows = rows.map((row) => ({ ...row, ...(row.zoomed ? parseWindowLayout(row.layout).get(row.paneId) : undefined) }));
 	const main = mainPaneId ? rows.find((row) => row.paneId === mainPaneId && !row.dead) : undefined;
 	if (!main) return splitBesideActivePane(spec, "the main pane is not alive");
 

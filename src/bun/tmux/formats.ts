@@ -251,6 +251,7 @@ export const AGENT_COLUMN_LAYOUT_FORMAT = tmuxFormat()
 	.number("height", "pane_height")
 	.flag("dead", "pane_dead")
 	.flag("zoomed", "window_zoomed_flag")
+	.string("layout", "window_layout")
 	.build();
 
 /**

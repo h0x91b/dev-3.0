@@ -11505,7 +11505,7 @@ describe("handlers.spawnAgentInTask", () => {
 	describe("column placement", () => {
 		const reply = (stdout: string, exitCode = 0) => ({ stderr: new Response(""), stdout: new TextEncoder().encode(stdout), exited: Promise.resolve(exitCode) });
 		const paneEntry = (paneId: string) => ({ paneId, agentCmd: "claude", sessionId: null, agentId: "builtin-claude", configId: "claude-default" });
-		const rowText = (paneId: string, left: number, top: number, width: number, height: number) => ["@1", paneId, left, top, width, height, 0, 0].join("\t");
+		const rowText = (paneId: string, left: number, top: number, width: number, height: number) => ["@1", paneId, left, top, width, height, 0, 0, ""].join("\t");
 
 		function arrangeSpawn(panes: string[], rows: string[]) {
 			const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", sessionState: { panes: panes.map(paneEntry) } as never });
