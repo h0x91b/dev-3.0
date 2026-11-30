@@ -103,18 +103,20 @@ async function splitTmuxColumn(spec: AgentColumnSplitSpec): Promise<AuxPaneHandl
 		const row = inWindow.find((r) => r.paneId === paneId)!;
 		return { paneId, cols: row.width, rows: row.height, order: columnPaneIds.indexOf(paneId) };
 	});
+	// With `pane-border-status top` row 0 is a title bar, so measure from the topmost pane.
+	const topEdge = Math.min(...inWindow.map((row) => row.top));
 	const panes: AgentColumnPane[] = inWindow
 		.filter((row) => liveColumn.includes(row.paneId))
-		.map(({ paneId, left, top, width, height }) => ({ paneId, left, top, width, height }));
+		.map(({ paneId, left, top, width, height }) => ({ paneId, left, top: top - topEdge, width, height }));
 	const windowCols = Math.max(...inWindow.map((row) => row.left + row.width));
 	const issue = inWindow.some((row) => row.paneId !== main.paneId && !liveColumn.includes(row.paneId))
 		? "the window holds a non-agent or dead pane"
 		: inWindow.some((row) => row.zoomed)
 			? "the window is zoomed"
 			: agentColumnShapeIssue({
-					main,
+					main: { paneId: main.paneId, left: main.left, top: main.top - topEdge, width: main.width, height: main.height },
 					panes,
-					window: { cols: windowCols, rows: Math.max(...inWindow.map((row) => row.top + row.height)) },
+					window: { cols: windowCols, rows: Math.max(...inWindow.map((row) => row.top + row.height)) - topEdge },
 					separator: 1,
 					tolerance: 0,
 				});

@@ -122,6 +122,40 @@ describe("splitAgentColumnPane on tmux", () => {
 		expect(mocks.resizePane).not.toHaveBeenCalled();
 	});
 
+	describe("with pane-border-status top, where row 0 is a title bar", () => {
+		/** Same as `layout`, but every pane starts one row lower and the window has 49 usable rows. */
+		function titled(ids: string[]) {
+			const rows = 49;
+			const each = Math.floor((rows - (ids.length - 1)) / ids.length);
+			return [
+				row("%0", 0, 1, 99, rows),
+				...ids.map((id, i) => row(id, 100, 1 + i * (each + 1), 100, i === ids.length - 1 ? rows - i * (each + 1) : each)),
+			];
+		}
+
+		it("still runs the managed stack and re-cuts the rows", async () => {
+			mocks.listPanes.mockResolvedValue(titled(["%1", "%2"]));
+			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2"] });
+
+			expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ placement: "below", tmuxTarget: "%2" }));
+			// 49 rows - 2 dividers = 47 over three rows.
+			expect(mocks.resizePane.mock.calls.map(([paneId, size]) => [paneId, size])).toEqual([
+				["%1", { height: 16 }],
+				["%2", { height: 16 }],
+			]);
+		});
+
+		it("still opens a new full-height column when the rows would be too short", async () => {
+			const before = titled(["%1", "%2", "%3", "%4", "%5"]);
+			const after = before.map((r) => ({ ...r, width: r.paneId === "%0" ? 74 : 75 })).concat(row("%9", 151, 1, 49, 49));
+			mocks.listPanes.mockResolvedValueOnce(before).mockResolvedValueOnce(after);
+			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2", "%3", "%4", "%5"] });
+
+			expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ size: "49", tmuxTarget: "%5", full: true }));
+			expect(mocks.resizePane).toHaveBeenCalledWith("%0", { width: 99 }, expect.anything());
+		});
+	});
+
 	it("keeps squeezing the column when a new column would be narrower than the minimum", async () => {
 		const narrow = layout(["%1", "%2", "%3", "%4", "%5"]).map((r) => ({ ...r, width: r.paneId === "%0" ? 59 : 60, left: r.paneId === "%0" ? 0 : 60 }));
 		mocks.listPanes.mockResolvedValue(narrow);
