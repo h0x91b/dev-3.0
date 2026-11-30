@@ -776,6 +776,27 @@ describe("ActivityOverview accessibility and copy regressions", () => {
 		expect(screen.queryByText("Agent is Working")).toBeNull();
 	});
 
+	it("keeps a shutting-down in-progress task out of the rows", async () => {
+		vi.clearAllMocks();
+		mockedApi.request.getAllProjectTasks.mockResolvedValue([
+			{
+				projectId: "p1",
+				todoCount: 0,
+				tasks: [{ ...mockTask, id: "t1", title: "Closing work", status: "in-progress" as const, shuttingDown: true }],
+			},
+		]);
+
+		render(
+			<I18nProvider>
+				<ActivityOverview projects={[mockProject]} navigate={vi.fn()} dispatch={vi.fn()} bellCounts={new Map()} />
+			</I18nProvider>,
+		);
+
+		await screen.findByText("My Project");
+		expect(screen.queryByText("Closing work")).toBeNull();
+		expect(screen.queryByTestId("activity-row-complete")).toBeNull();
+	});
+
 	it("keeps the drag affordance out of the tab order and off the accessibility tree", async () => {
 		vi.clearAllMocks();
 		mockedApi.request.getAllProjectTasks.mockResolvedValue([{ projectId: "p1", tasks: [mockTask], todoCount: 0 }]);

@@ -587,7 +587,7 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 		const rowTasks = ordinaryTasks.filter(
 			(task) => columnOf(task) !== null
 				|| ATTENTION_STATUSES.includes(task.status)
-				|| (BACKGROUND_STATUSES.includes(task.status) && !isTaskWorking(task)),
+				|| (BACKGROUND_STATUSES.includes(task.status) && (task.hibernated || isTaskAgentless(task))),
 		);
 		const backgroundTasks = ordinaryTasks.filter(
 			(task) => columnOf(task) === null && isTaskWorking(task),

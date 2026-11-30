@@ -67,7 +67,7 @@ describe("UpdateReadyPopover", () => {
 });
 
 describe("UpdateReadyPopover — restart context", () => {
-	function renderWith(props: { tasksInProgress?: number; keepsRemoteLink?: boolean }) {
+	function renderWith(props: { workingTasks?: number; keepsRemoteLink?: boolean }) {
 		return render(
 			<I18nProvider>
 				<UpdateReadyPopover
@@ -84,21 +84,21 @@ describe("UpdateReadyPopover — restart context", () => {
 
 	it("says nothing extra when nothing is running and this is not a remote box", () => {
 		renderWith({});
-		expect(screen.queryByText(/in progress/)).toBeNull();
+		expect(screen.queryByText(/working/)).toBeNull();
 		expect(screen.queryByText(/public link/)).toBeNull();
 	});
 
-	it("warns about tasks in progress but leaves the explicit restart action enabled", () => {
-		renderWith({ tasksInProgress: 3 });
-		expect(screen.getByText(/3 tasks are in progress/)).toBeInTheDocument();
-		expect(screen.getByText(/can interrupt their agents/)).toBeInTheDocument();
+	it("warns about working agents but leaves the explicit restart action enabled", () => {
+		renderWith({ workingTasks: 3 });
+		expect(screen.getByText(/3 agents are working/)).toBeInTheDocument();
+		expect(screen.getByText(/can interrupt them/)).toBeInTheDocument();
 		const restart = screen.getByRole("button", { name: "Restart to Update" });
 		expect((restart as HTMLButtonElement).disabled).toBe(false);
 	});
 
-	it("uses the singular for one task", () => {
-		renderWith({ tasksInProgress: 1 });
-		expect(screen.getByText(/1 task is in progress/)).toBeInTheDocument();
+	it("uses the singular for one agent", () => {
+		renderWith({ workingTasks: 1 });
+		expect(screen.getByText(/1 agent is working/)).toBeInTheDocument();
 	});
 
 	it("promises the public link survives on a headless box — 'restart' on a phone otherwise reads as losing the link", () => {

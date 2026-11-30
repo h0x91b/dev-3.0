@@ -1137,7 +1137,7 @@ export type AppRPCSchema = {
 			};
 			getUpdateRestartContext: {
 				params: void;
-				response: { headless: boolean; remoteActive: boolean; tasksInProgress: number };
+				response: { headless: boolean; remoteActive: boolean; workingTasks: number };
 			};
 			saveLastRoute: {
 				params: { route: string };
