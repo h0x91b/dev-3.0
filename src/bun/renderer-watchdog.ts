@@ -43,6 +43,11 @@ export interface RendererBeat {
 	artifactOpen?: boolean;
 	/** Age of the last artifact open/close in this page load; null = none at all. */
 	artifactIdleMs?: number | null;
+	focused?: boolean;
+	/** The rest feeds the focus tracker (`focus-tracker.ts`), never a log line. */
+	inputIdleMs?: number;
+	projectId?: string | null;
+	taskId?: string | null;
 }
 
 /** How often each renderer is expected to beat. Keep in lockstep with the renderer. */

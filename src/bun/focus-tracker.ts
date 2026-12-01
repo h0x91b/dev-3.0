@@ -1,15 +1,17 @@
 import { splitIntervalByHour } from "../shared/types";
 import * as data from "./data";
 import { createLogger } from "./logger";
-import { getActiveContext, isAppForeground } from "./rpc-handlers/shared";
+import type { RendererBeat } from "./renderer-watchdog";
 import { getUserIdleSeconds } from "./user-activity";
 
 const log = createLogger("focus-tracker");
 
 /** How often the tracker samples attention. */
 const TICK_MS = 15_000;
-/** Idle-past-this (HID input silence, seconds) means the user has stepped away. */
+/** Idle-past-this (input silence, seconds) means the user has stepped away. */
 const IDLE_THRESHOLD_SEC = 60;
+/** Renderers beat every 2s; one silent this long is frozen, closed or offline. */
+const CLIENT_STALE_MS = 10_000;
 /** Flush the in-memory buffer to disk every N ticks (~1 min at the default tick). */
 const FLUSH_EVERY_TICKS = 4;
 /**
@@ -20,39 +22,100 @@ const FLUSH_EVERY_TICKS = 4;
  */
 const MAX_CREDIT_PER_TICK_MS = TICK_MS * 2;
 
+/** One window or remote browser tab, as its latest heartbeat describes it. */
+export interface ClientSample {
+	/** Focused and visible — the page the user is looking at. */
+	focused: boolean;
+	/** A desktop window on this host, not a remote browser tab. */
+	desktop: boolean;
+	/** Seconds since this page last saw keyboard/pointer input; null when unknown. */
+	inputIdleSeconds: number | null;
+	projectId: string | null;
+	taskId: string | null;
+}
+
 /** A snapshot of the signals that decide whether the current interval is attention. */
 export interface FocusSample {
-	/** Whether the app window has key focus (renderer-reported). */
-	foreground: boolean;
-	/** Seconds since last HID input; null when unknown (non-macOS). */
-	idleSeconds: number | null;
-	/** The task the user is looking at, or null. */
-	activeTaskId: string | null;
-	/** That task's project, or null. */
-	activeProjectId: string | null;
+	/** Seconds since last HID input on this host; null when unknown (non-macOS). */
+	hostIdleSeconds: number | null;
+	clients: ClientSample[];
+}
+
+function minKnown(a: number | null, b: number | null): number | null {
+	if (a == null) return b;
+	if (b == null) return a;
+	return Math.min(a, b);
 }
 
 /**
- * Pure decision: does the elapsed interval count as attention on the active task?
- * Credits when the app is foregrounded, a task is on-screen, and the user is not
- * idle past the threshold. Idle unknown (null, off-macOS) is treated as active —
- * foreground alone is the best available signal there.
+ * Pure decision: which task, if any, gets the elapsed interval? Each focused client
+ * with a task on screen is idle for the less of its own input silence and — for a
+ * desktop window only — the host's HID silence; a remote tab's user is not at this
+ * host's keyboard. The least idle client within the threshold wins, so one person
+ * on two screens is never credited twice. Idle unknown counts as active.
  */
 export function shouldCreditFocus(
 	sample: FocusSample,
 	idleThresholdSec: number = IDLE_THRESHOLD_SEC,
 ): { taskId: string; projectId: string } | null {
-	if (!sample.foreground) return null;
-	if (!sample.activeTaskId || !sample.activeProjectId) return null;
-	if (sample.idleSeconds != null && sample.idleSeconds > idleThresholdSec) return null;
-	return { taskId: sample.activeTaskId, projectId: sample.activeProjectId };
+	let best: { taskId: string; projectId: string } | null = null;
+	let bestIdle = Infinity;
+	for (const client of sample.clients) {
+		if (!client.focused || !client.taskId || !client.projectId) continue;
+		const idle = minKnown(client.desktop ? sample.hostIdleSeconds : null, client.inputIdleSeconds) ?? 0;
+		if (idle > idleThresholdSec || idle >= bestIdle) continue;
+		best = { taskId: client.taskId, projectId: client.projectId };
+		bestIdle = idle;
+	}
+	return best;
+}
+
+type ClientBeat = Pick<RendererBeat, "clientId" | "visible" | "desktop" | "focused" | "inputIdleMs" | "projectId" | "taskId">;
+
+/** clientId → its latest heartbeat and when it arrived (host clock). */
+const clientBeats = new Map<string, { beat: ClientBeat; at: number }>();
+
+/** Fed by every renderer heartbeat — desktop windows and remote browser tabs alike. */
+export function recordClientBeat(beat: ClientBeat, at: number = Date.now()): void {
+	clientBeats.set(beat.clientId, { beat, at });
+}
+
+/** The page said goodbye (closed, reloaded). */
+export function forgetClientBeat(clientId: string): void {
+	clientBeats.delete(clientId);
+}
+
+/** Every client still beating as of `now`, aged to `now`; silent ones are dropped. */
+export function sampleClients(now: number): ClientSample[] {
+	const samples: ClientSample[] = [];
+	for (const [clientId, { beat, at }] of clientBeats) {
+		if (now - at > CLIENT_STALE_MS) {
+			clientBeats.delete(clientId);
+			continue;
+		}
+		const inputIdleMs = typeof beat.inputIdleMs === "number" && Number.isFinite(beat.inputIdleMs) ? Math.max(0, beat.inputIdleMs) : null;
+		samples.push({
+			focused: beat.focused === true && beat.visible === true,
+			desktop: beat.desktop === true,
+			inputIdleSeconds: inputIdleMs == null ? null : (inputIdleMs + Math.max(0, now - at)) / 1000,
+			projectId: beat.projectId ?? null,
+			taskId: beat.taskId ?? null,
+		});
+	}
+	return samples;
+}
+
+/** Test seam: each suite starts with no clients. */
+export function resetClientBeats(): void {
+	clientBeats.clear();
 }
 
 /** Injectable dependencies — real ones in production, fakes in tests. */
 export interface FocusTrackerDeps {
 	now: () => number;
-	isForeground: () => boolean;
-	getActiveContext: () => { projectId: string | null; taskId: string | null };
+	/** Every live window / remote tab, aged to `now`. */
+	getClients: (now: number) => ClientSample[];
+	/** Host HID idle seconds; null when unknown. */
 	getIdleSeconds: () => Promise<number | null>;
 	/** Persist accumulated attention for one task, with its split by clock hour. */
 	addFocusMs: (projectId: string, taskId: string, ms: number, byHour: Record<string, number>) => Promise<void>;
@@ -63,8 +126,8 @@ export interface FocusTrackerDeps {
 }
 
 /**
- * Accumulates real UI attention time per task from the foreground + idle + active-
- * context signals and flushes it to `Task.focusMs`. Kept as a class with injected
+ * Accumulates real UI attention time per task from each client's focus, input idle
+ * and on-screen task (plus host HID idle) and flushes it to `Task.focusMs`. Kept as a class with injected
  * deps so the tick/flush logic is unit-testable without timers or disk. See
  * decision record on time tracking.
  */
@@ -110,15 +173,9 @@ export class FocusTracker {
 			this.lastTickAt = now;
 
 			if (elapsed > 0) {
-				const idleSeconds = await this.deps.getIdleSeconds().catch(() => null);
-				const ctx = this.deps.getActiveContext();
+				const hostIdleSeconds = await this.deps.getIdleSeconds().catch(() => null);
 				const credit = shouldCreditFocus(
-					{
-						foreground: this.deps.isForeground(),
-						idleSeconds,
-						activeTaskId: ctx.taskId,
-						activeProjectId: ctx.projectId,
-					},
+					{ hostIdleSeconds, clients: this.deps.getClients(now) },
 					this.deps.idleThresholdSec ?? IDLE_THRESHOLD_SEC,
 				);
 				if (credit) {
@@ -163,12 +220,11 @@ export class FocusTracker {
 
 let singleton: FocusTracker | null = null;
 
-/** Production deps: real clock, live foreground/context/idle probes, disk writer. */
+/** Production deps: real clock, renderer heartbeats, host HID idle probe, disk writer. */
 function defaultDeps(): FocusTrackerDeps {
 	return {
 		now: () => Date.now(),
-		isForeground: isAppForeground,
-		getActiveContext,
+		getClients: sampleClients,
 		getIdleSeconds: getUserIdleSeconds,
 		addFocusMs: async (projectId, taskId, ms, byHour) => {
 			const project = await data.getProject(projectId);
