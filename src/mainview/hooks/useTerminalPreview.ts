@@ -33,6 +33,13 @@ function anyMenuOpen(): boolean {
 	return typeof document !== "undefined" && document.querySelector('[role="menu"], [data-menu-surface]') !== null;
 }
 
+// A `seq:N` / `pr:N` chip opens its own preview, so the anchor's preview steps aside while it is pointed at.
+const REF_CHIP_SELECTOR = "[data-task-ref]";
+
+function onRefChip(target: EventTarget | null | undefined): boolean {
+	return target instanceof Element && target.closest(REF_CHIP_SELECTOR) !== null;
+}
+
 function clampPosition(anchorRect: DOMRect) {
 	const vw = window.innerWidth;
 	const vh = window.innerHeight;
@@ -89,6 +96,8 @@ export function useTerminalPreview() {
 	const activeTaskIdRef = useRef<string | null>(null);
 	const activeAnchorRef = useRef<HTMLElement | null>(null);
 	const isDraggingRef = useRef(false);
+	// The anchor whose preview yielded to a ref chip; it comes back when the pointer returns to that anchor's own content.
+	const yieldedRef = useRef<{ taskId: string; anchorEl: HTMLElement } | null>(null);
 
 	const cancelTimers = useCallback(() => {
 		if (openTimerRef.current) {
@@ -144,6 +153,10 @@ export function useTerminalPreview() {
 		// No hover preview on touch / narrow (mobile carousel) viewports.
 		if (!hoverPreviewEnabled()) return;
 		if (anyMenuOpen()) return;
+		if (onRefChip(target)) {
+			yieldedRef.current = { taskId, anchorEl };
+			return;
+		}
 		// Already opening or open for this task: just keep it, never restart the poll.
 		if (activeTaskIdRef.current === taskId && activeAnchorRef.current === anchorEl) {
 			cancelClose();
@@ -192,6 +205,7 @@ export function useTerminalPreview() {
 	}
 
 	function onMouseLeave() {
+		yieldedRef.current = null;
 		if (openTimerRef.current) {
 			clearTimeout(openTimerRef.current);
 			openTimerRef.current = null;
@@ -215,6 +229,31 @@ export function useTerminalPreview() {
 			}
 		};
 	}, [cancelTimers]);
+
+	const onMouseEnterRef = useRef(onMouseEnter);
+	onMouseEnterRef.current = onMouseEnter;
+
+	// mouseenter fires once per anchor, so moves onto and off a ref chip inside it are tracked here.
+	useEffect(() => {
+		const onOver = (e: MouseEvent) => {
+			const target = e.target;
+			if (!(target instanceof Node)) return;
+			const anchorEl = activeAnchorRef.current;
+			const taskId = activeTaskIdRef.current;
+			if (anchorEl && taskId && anchorEl.contains(target) && onRefChip(target)) {
+				close();
+				yieldedRef.current = { taskId, anchorEl };
+				return;
+			}
+			const yielded = yieldedRef.current;
+			if (yielded && yielded.anchorEl.contains(target) && !onRefChip(target)) {
+				yieldedRef.current = null;
+				if (yielded.anchorEl.isConnected) onMouseEnterRef.current(yielded.taskId, yielded.anchorEl, target);
+			}
+		};
+		document.addEventListener("mouseover", onOver, true);
+		return () => document.removeEventListener("mouseover", onOver, true);
+	}, [close]);
 
 	// Disable previews while a drag-and-drop is in progress.
 	useEffect(() => {
