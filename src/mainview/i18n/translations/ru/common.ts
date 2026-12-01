@@ -710,6 +710,7 @@ const common = {
 	"imageViewer.markerCount_few": "{count} метки",
 	"imageViewer.markerCount_many": "{count} меток",
 	"imageViewer.markerCount_other": "{count} метки",
+	"imageViewer.wholeImage": "Всё изображение",
 	"imageViewer.commentAtTime": "Комментарий на {time}",
 	"imageViewer.videoMarker": "Комментарий {n} на {time}: {body}",
 	"imageViewer.videoCommentMode": "Комментарии к видео",

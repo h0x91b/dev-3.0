@@ -672,6 +672,7 @@ const common = {
 	"imageViewer.markerCount_one": "{count} marca",
 	"imageViewer.markerCount_many": "{count} marcas",
 	"imageViewer.markerCount_other": "{count} marcas",
+	"imageViewer.wholeImage": "Imagen completa",
 	"imageViewer.commentAtTime": "Comentar en {time}",
 	"imageViewer.videoMarker": "Comentario {n} en {time}: {body}",
 	"imageViewer.videoCommentMode": "Comentarios de este vídeo",

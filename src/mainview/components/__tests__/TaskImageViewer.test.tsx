@@ -445,6 +445,37 @@ describe("TaskImageViewer comment mode", () => {
 		expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["point"]);
 	});
 
+	it("hands focus back to the stage after a marker, so the next tool key switches tools instead of typing", async () => {
+		const user = await openMarking();
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
+		const box = await screen.findByPlaceholderText("Leave a comment on this line...");
+		await user.keyboard("b");
+		expect(screen.getByTestId("marker-tool-box")).toHaveAttribute("aria-pressed", "true");
+		drag(markerLayer(), [200, 30], [300, 120]);
+		await user.keyboard("a");
+		expect(screen.getByTestId("marker-tool-arrow")).toHaveAttribute("aria-pressed", "true");
+		drag(markerLayer(), [40, 250], [120, 200]);
+		expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["point", "box", "arrow"]);
+		expect(box).toHaveValue("");
+		// Clicking into the text field still types every letter, tool keys included.
+		await user.click(box);
+		await user.keyboard("#2 bad");
+		expect(box).toHaveValue("#2 bad");
+		expect(screen.getByTestId("marker-tool-arrow")).toHaveAttribute("aria-pressed", "true");
+	});
+
+	it("keeps the draft as a whole-image comment when its last marker is removed, with focus on the stage", async () => {
+		const user = await openMarking();
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
+		await user.click(screen.getByRole("button", { name: "Point 1" }));
+		await user.keyboard("{Delete}");
+		expect(markerNumbers()).toEqual([]);
+		expect(screen.getByTestId("image-review-composer")).toHaveTextContent("one.png · Whole image");
+		expect(document.activeElement).toBe(screen.getByRole("dialog"));
+		await user.keyboard("b");
+		expect(screen.getByTestId("marker-tool-box")).toHaveAttribute("aria-pressed", "true");
+	});
+
 	it("sends an image comment to the agent on the send shortcut, after its still", async () => {
 		const user = await openMarking();
 		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
@@ -1321,6 +1352,26 @@ describe("TaskImageViewer video review", () => {
 			await waitFor(() => expect(reviewApi().sendAgentMessageNow).toHaveBeenCalledTimes(1));
 			const { text } = reviewApi().sendAgentMessageNow.mock.calls[0][0] as { text: string };
 			expect(text).toContain('<box n="1" left="25%" top="20%" width="25%" height="30%"/>\n<arrow n="2" from="10%,88.9%" to="75%,22.2%"/>\n</video>');
+		});
+
+		it("switches tools with B and A after M opened the composer, without typing them into it", async () => {
+			const user = userEvent.setup();
+			const { at } = await renderClip();
+			at(70.25);
+			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
+			await user.keyboard("m");
+			const box = await screen.findByPlaceholderText("Leave a comment on this line...");
+			await user.keyboard("b");
+			expect(screen.getByTestId("marker-tool-box")).toHaveAttribute("aria-pressed", "true");
+			const layer = markerLayer();
+			layer.setPointerCapture = () => {};
+			fireEvent.pointerDown(layer, { button: 0, clientX: 200, clientY: 90, pointerId: 1 });
+			fireEvent.pointerMove(layer, { clientX: 400, clientY: 225, pointerId: 1 });
+			fireEvent.pointerUp(layer, { clientX: 400, clientY: 225, pointerId: 1 });
+			await user.keyboard("a");
+			expect(screen.getByTestId("marker-tool-arrow")).toHaveAttribute("aria-pressed", "true");
+			expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["box"]);
+			expect(box).toHaveValue("");
 		});
 
 		it("keeps the draft on its frame: the tool off that frame seeks back instead of moving the markers", async () => {

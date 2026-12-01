@@ -671,6 +671,7 @@ const common = {
 	"imageViewer.savingImage": "Saving the image with its markers…",
 	"imageViewer.markerCount_one": "{count} marker",
 	"imageViewer.markerCount_other": "{count} markers",
+	"imageViewer.wholeImage": "Whole image",
 	"imageViewer.commentAtTime": "Comment at {time}",
 	"imageViewer.videoMarker": "Comment {n} at {time}: {body}",
 	"imageViewer.videoCommentMode": "Comments on this video",

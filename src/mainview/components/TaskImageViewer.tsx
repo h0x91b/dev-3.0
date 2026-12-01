@@ -175,6 +175,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const [videoMarking, setVideoMarking] = useState(false);
 	const [markTool, setMarkTool] = useState<ReviewMarkerKind>("point");
 	const [selectedMark, setSelectedMark] = useState<number | null>(null);
+	// The composer autofocuses when a draft opens; handing focus back to the stage after that
+	// keeps P / B / A / M working between markers instead of typing into the comment.
+	const [stageFocusRequest, setStageFocusRequest] = useState(0);
+	const focusStage = useCallback(() => setStageFocusRequest((n) => n + 1), []);
+	useEffect(() => { if (stageFocusRequest) containerRef.current?.focus({ preventScroll: true }); }, [stageFocusRequest, containerRef]);
 	const clearMarks = useCallback(() => { setDraftMarks([]); setVideoMarking(false); setSelectedMark(null); setImageDraft(false); }, []);
 	// Comments whose marked still is being captured and saved; nothing sends them meanwhile.
 	const [stillsInFlight, setStillsInFlight] = useState<string[]>([]);
@@ -271,7 +276,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		if (pendingMoment) returnToDraftFrame(video);
 		else commentAtPlayhead();
 		setVideoMarking(true);
-	}, [canComment, clip, pendingMoment, commentAtPlayhead, returnToDraftFrame]);
+		focusStage();
+	}, [canComment, clip, pendingMoment, commentAtPlayhead, returnToDraftFrame, focusStage]);
 	const toggleVideoMarking = useCallback(() => {
 		if (videoMarking) { setVideoMarking(false); setSelectedMark(null); return; }
 		startVideoMarking();
@@ -282,7 +288,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		setMarkTool(kind);
 		if (clip === "video") { if (!videoMarking) startVideoMarking(); return; }
 		setCommentMode(true);
-	}, [canComment, clip, videoMarking, startVideoMarking]);
+		focusStage();
+	}, [canComment, clip, videoMarking, startVideoMarking, focusStage]);
 	// Set by the click that starts a draft, so markers left from an older one never join it.
 	const draftStartedRef = useRef(false);
 	useEffect(() => { if (!pendingMoment) draftStartedRef.current = false; }, [pendingMoment]);
@@ -299,17 +306,20 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		} else if (returnToDraftFrame(video)) return;
 		setDraftMarks((prev) => [...prev, { n: nextMarkerNumber(prev), ...shape }]);
 		setSelectedMark(null);
-	}, [pendingMoment, fps, returnToDraftFrame]);
+		focusStage();
+	}, [pendingMoment, fps, returnToDraftFrame, focusStage]);
 	const addImageMark = useCallback((shape: MarkerShape) => {
 		if (!imageDraft) setActiveCommentId(null);
 		setImageDraft(true);
 		setDraftMarks((prev) => [...prev, { n: nextMarkerNumber(prev), ...shape }]);
 		setSelectedMark(null);
-	}, [imageDraft]);
+		focusStage();
+	}, [imageDraft, focusStage]);
 	const removeMark = useCallback((n: number) => {
 		setDraftMarks((prev) => prev.filter((marker) => marker.n !== n));
 		setSelectedMark(null);
-	}, []);
+		focusStage();
+	}, [focusStage]);
 	const measureVideo = useCallback(() => {
 		const video = videoEl;
 		const stage = stageRef.current;
@@ -902,14 +912,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						{showOverlay && pictureBox && (
 							<ImageRegionOverlay
 								box={pictureBox}
-								picking={false}
 								activateFromBadge={commentMode}
 								comments={imageComments}
 								hiddenIds={imageDraft ? imageComments.map((comment) => comment.id) : activeImageMarks.map((item) => item.commentId)}
 								activeCommentId={activeCommentId}
 								onActivate={(id) => { setActiveCommentId(id); setCommentMode(true); setImageDraft(false); setDraftMarks([]); setSelectedMark(null); }}
-								pendingRegion={null}
-								onPick={() => {}}
 							/>
 						)}
 						{showFrameMarks && videoBox && (
@@ -994,7 +1001,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							const anchor = comment.anchor as ReviewImageRegionAnchor;
 							return anchor.points?.length ? `${i + 1} · ${t.plural("imageViewer.markerCount", anchor.points.length)}` : `${i + 1} · ${regionLabel(anchor)}`;
 						}}
-						pendingLabel={imageDraft ? `${current.name} · ${t.plural("imageViewer.markerCount", draftMarks.length)}` : null}
+						pendingLabel={imageDraft ? `${current.name} · ${draftMarks.length ? t.plural("imageViewer.markerCount", draftMarks.length) : t("imageViewer.wholeImage")}` : null}
 						onSubmitPick={(body, andSend) => { void addImageComment(body, andSend); }}
 						onCancelPick={clearMarks}
 						hint={t("imageViewer.commentModeHint")}
