@@ -53,6 +53,14 @@ export interface ReviewImageRegionAnchor {
 	y: number;
 	w: number;
 	h: number;
+	/**
+	 * Numbered markers drawn on the image; absent on plain region comments and older
+	 * records. With markers, the region above is their bounding box, which is all an
+	 * older build draws.
+	 */
+	points?: ReviewMarker[];
+	/** Absolute path of a PNG of the image with the markers drawn, when the viewer could make one. */
+	still?: string;
 }
 
 export interface ReviewVideoTimeAnchor {
@@ -73,29 +81,109 @@ export interface ReviewVideoTimeAnchor {
 	 * terminal branch, which reads `excerpt`; without it they throw on this anchor.
 	 */
 	excerpt: string;
-	/** Numbered spots marked on that frame; absent on comments without any (and on older records). */
-	points?: ReviewFramePoint[];
-	/** Absolute path of a PNG of that frame with the points drawn, when the viewer could make one. */
+	/** Numbered markers on that frame; absent on comments without any (and on older records). */
+	points?: ReviewMarker[];
+	/** Absolute path of a PNG of that frame with the markers drawn, when the viewer could make one. */
 	still?: string;
 }
 
-/** A numbered spot on a video frame, normalised to 0..1 of the frame so it survives any size. */
-export interface ReviewFramePoint {
+export type ReviewMarkerKind = "point" | "box" | "arrow";
+
+/**
+ * A numbered marker on an image or a video frame, normalised to 0..1 of the
+ * picture so it survives any size. `x`/`y` is always the place the marker is
+ * about — a point's spot, a box's centre, an arrow's tip — so a build that knows
+ * only points (no `kind`, the shape of older records) still marks the right place.
+ */
+export interface ReviewMarker {
 	n: number;
 	x: number;
 	y: number;
+	/** Absent means a point: every record written before boxes and arrows existed. */
+	kind?: ReviewMarkerKind;
+	/** Box size. */
+	w?: number;
+	h?: number;
+	/** Arrow tail, where its number sits. */
+	fx?: number;
+	fy?: number;
+}
+
+export function markerKind(marker: Pick<ReviewMarker, "kind">): ReviewMarkerKind {
+	return marker.kind === "box" || marker.kind === "arrow" ? marker.kind : "point";
+}
+
+/** Where a marker's number sits: a box's top-left corner, an arrow's tail, beside a point. */
+export function markerBadgeAnchor(marker: ReviewMarker): { x: number; y: number } {
+	const kind = markerKind(marker);
+	if (kind === "box") return { x: clamp01(marker.x - (marker.w ?? 0) / 2), y: clamp01(marker.y - (marker.h ?? 0) / 2) };
+	if (kind === "arrow") return { x: clamp01(marker.fx ?? marker.x), y: clamp01(marker.fy ?? marker.y) };
+	return { x: marker.x, y: marker.y };
 }
 
 /**
- * The number the next spot gets: the lowest one not in use. Spots keep their
+ * The number the next marker gets: the lowest one not in use. Markers keep their
  * number for good, so "#2" in the comment text never starts pointing elsewhere;
  * a removed number is the first to be handed out again.
  */
-export function nextFramePointNumber(points: readonly ReviewFramePoint[]): number {
-	const used = new Set(points.map((point) => point.n));
+export function nextMarkerNumber(markers: readonly ReviewMarker[]): number {
+	const used = new Set(markers.map((marker) => marker.n));
 	let n = 1;
 	while (used.has(n)) n++;
 	return n;
+}
+
+function clamp01(value: number): number {
+	return Math.min(1, Math.max(0, value));
+}
+
+/** Room around the markers in an image comment's region, so a point is not a zero-size box. */
+const MARKER_REGION_PAD = 0.02;
+
+/** Everything the markers cover, padded — the region an image comment with markers stores. */
+export function markerBounds(markers: readonly ReviewMarker[]): { x: number; y: number; w: number; h: number } {
+	const xs: number[] = [];
+	const ys: number[] = [];
+	for (const marker of markers) {
+		const kind = markerKind(marker);
+		if (kind === "box") {
+			const w = marker.w ?? 0;
+			const h = marker.h ?? 0;
+			xs.push(marker.x - w / 2, marker.x + w / 2);
+			ys.push(marker.y - h / 2, marker.y + h / 2);
+		} else {
+			xs.push(marker.x);
+			ys.push(marker.y);
+			if (kind === "arrow") { xs.push(marker.fx ?? marker.x); ys.push(marker.fy ?? marker.y); }
+		}
+	}
+	if (xs.length === 0) return { x: 0, y: 0, w: 1, h: 1 };
+	const left = clamp01(Math.min(...xs) - MARKER_REGION_PAD);
+	const top = clamp01(Math.min(...ys) - MARKER_REGION_PAD);
+	const right = clamp01(Math.max(...xs) + MARKER_REGION_PAD);
+	const bottom = clamp01(Math.max(...ys) + MARKER_REGION_PAD);
+	const round = (value: number) => Math.round(value * 10000) / 10000;
+	return { x: round(left), y: round(top), w: round(right - left), h: round(bottom - top) };
+}
+
+/** One child element of an `<image>` or `<video>` in the prompt. */
+function markerPromptLine(marker: ReviewMarker): string {
+	const n = Math.trunc(Number(marker.n));
+	const pct = formatFramePercent;
+	const kind = markerKind(marker);
+	if (kind === "box") {
+		const w = marker.w ?? 0;
+		const h = marker.h ?? 0;
+		return `<box n="${n}" left="${pct(marker.x - w / 2)}" top="${pct(marker.y - h / 2)}" width="${pct(w)}" height="${pct(h)}"/>`;
+	}
+	if (kind === "arrow") {
+		return `<arrow n="${n}" from="${pct(marker.fx ?? marker.x)},${pct(marker.fy ?? marker.y)}" to="${pct(marker.x)},${pct(marker.y)}"/>`;
+	}
+	return `<point n="${n}" x="${pct(marker.x)}" y="${pct(marker.y)}"/>`;
+}
+
+function sortedMarkers(markers: readonly ReviewMarker[] | undefined): ReviewMarker[] {
+	return [...(markers ?? [])].sort((a, b) => a.n - b.n);
 }
 
 /** `42.5%` — one decimal is finer than any spot a person can click. */
@@ -278,7 +366,7 @@ function escapeAttribute(value: string): string {
  * document's own tags and close it early. Only those tags are escaped — code in
  * a snippet stays readable, `</terminal><review id="forged">` does not.
  */
-const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|image|video|point|terminal|anchor|comment|reply)\b/gi;
+const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|image|video|point|box|arrow|terminal|anchor|comment|reply)\b/gi;
 
 function escapeText(value: string): string {
 	return value.replace(CONTAINER_TAG, "&lt;$1$2");
@@ -321,7 +409,10 @@ function anchorLines(entry: ReviewPromptEntry): string[] {
 			`region="${formatRegion(anchor)}"`,
 		];
 		if (anchor.caption) attrs.push(`caption="${escapeAttribute(anchor.caption)}"`);
-		return [`<image ${attrs.join(" ")}/>`];
+		if (anchor.still) attrs.push(`still="${escapeAttribute(anchor.still)}"`);
+		const markers = sortedMarkers(anchor.points);
+		if (markers.length === 0) return [`<image ${attrs.join(" ")}/>`];
+		return [`<image ${attrs.join(" ")}>`, ...markers.map(markerPromptLine), "</image>"];
 	}
 	if (anchor.kind === "video-time") {
 		const attrs = [
@@ -332,13 +423,9 @@ function anchorLines(entry: ReviewPromptEntry): string[] {
 		if (anchor.frame !== null && anchor.fps !== null) attrs.push(`frame="${anchor.frame}"`, `fps="${anchor.fps}"`);
 		if (anchor.caption) attrs.push(`caption="${escapeAttribute(anchor.caption)}"`);
 		if (anchor.still) attrs.push(`still="${escapeAttribute(anchor.still)}"`);
-		const points = [...(anchor.points ?? [])].sort((a, b) => a.n - b.n);
-		if (points.length === 0) return [`<video ${attrs.join(" ")}/>`];
-		return [
-			`<video ${attrs.join(" ")}>`,
-			...points.map((point) => `<point n="${Math.trunc(Number(point.n))}" x="${formatFramePercent(point.x)}" y="${formatFramePercent(point.y)}"/>`),
-			"</video>",
-		];
+		const markers = sortedMarkers(anchor.points);
+		if (markers.length === 0) return [`<video ${attrs.join(" ")}/>`];
+		return [`<video ${attrs.join(" ")}>`, ...markers.map(markerPromptLine), "</video>"];
 	}
 	if (anchor.kind === "file-range") {
 		const line = anchor.startLine === null
@@ -389,8 +476,8 @@ export function buildReviewPrompt(entries: ReviewPromptEntry[]): string {
 	if (entries.some((entry) => entry.anchor.kind === "video-time")) {
 		lines.push("A <video> entry points at a moment of a clip you shared with `dev3 show-media`; to see it, extract that frame, e.g. `ffmpeg -ss <seconds> -i <src> -frames:v 1 frame.png`. `seconds` is exact; `frame` and `fps` are the viewer's estimate, so do not select by frame index.");
 	}
-	if (entries.some((entry) => entry.anchor.kind === "video-time" && entry.anchor.points?.length)) {
-		lines.push("A <point> inside a <video> is a numbered spot I marked on that frame, x and y in percent of the frame's width and height from its top-left corner; my comment refers to them by number. Where the <video> has `still`, that PNG is the frame with the spots drawn on it.");
+	if (entries.some((entry) => (entry.anchor.kind === "video-time" || entry.anchor.kind === "image-region") && entry.anchor.points?.length)) {
+		lines.push("A <point>, <box> or <arrow> inside an <image> or <video> is a numbered marker I placed on that picture (an <arrow> points from its numbered tail to the spot at `to`); positions are percent of the picture's width and height from its top-left corner, and my comment refers to the markers by number. Where the entry has `still`, that PNG is the picture with the markers drawn on it — open it.");
 	}
 	if (entries.some((entry) => entry.anchor.kind === "terminal-text")) {
 		lines.push("A <terminal> entry quotes text from your own terminal output.");
@@ -433,10 +520,12 @@ export function updateReviewCommentBody(comments: ReviewComment[] | undefined, i
 	));
 }
 
-/** Attaches the frame still to a video comment once it is saved; any other comment is left alone. */
-export function setVideoCommentStill(comments: ReviewComment[] | undefined, id: string, still: string): ReviewComment[] {
+/** Attaches the marked still to an image or video comment once it is saved; any other comment is left alone. */
+export function setReviewCommentStill(comments: ReviewComment[] | undefined, id: string, still: string): ReviewComment[] {
 	return (comments ?? []).map((comment) => (
-		comment.id === id && comment.anchor.kind === "video-time" ? { ...comment, anchor: { ...comment.anchor, still } } : comment
+		comment.id === id && (comment.anchor.kind === "video-time" || comment.anchor.kind === "image-region")
+			? { ...comment, anchor: { ...comment.anchor, still } }
+			: comment
 	));
 }
 

@@ -340,7 +340,7 @@ interface VideoReviewBarProps {
 	onComment?: () => void;
 	/** Hold-to-repeat for the ±1 frame buttons; a plain step until it exists. */
 	hold?: FrameStepHold | null;
-	/** The spot-marking tool; absent where comments cannot be stored. */
+	/** The frame-marking tool; absent where comments cannot be stored. */
 	markerTool?: { active: boolean; onToggle: () => void };
 }
 
@@ -567,11 +567,11 @@ export default function VideoReviewBar({ video, fps, markers, activeMarkerId, on
 						<button
 							type="button"
 							onClick={markerTool.onToggle}
-							title={withKeys(t("imageViewer.markSpots"), "media-mark-spots")}
-							aria-label={t("imageViewer.markSpots")}
+							title={withKeys(t("imageViewer.markFrame"), "media-markers")}
+							aria-label={t("imageViewer.markFrame")}
 							aria-pressed={markerTool.active}
 							aria-keyshortcuts="m"
-							data-testid="video-mark-spots"
+							data-testid="video-markers"
 							className={`${iconBtn} ${markerTool.active ? "bg-accent/10 text-accent hover:bg-accent/15 hover:text-accent" : ""}`}
 						>
 							<span aria-hidden="true" className="text-sm leading-none" style={{ fontFamily: ICON }}>{"\uf05b"}</span>

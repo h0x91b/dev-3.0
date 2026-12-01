@@ -47,6 +47,10 @@ interface ImageRegionOverlayProps {
 	/** The region awaiting text; drawn dashed until the comment is added or cancelled. */
 	pendingRegion: Region | null;
 	onPick: (region: Region) => void;
+	/** Only the number badge activates a region, so the picture under it stays free for another tool. */
+	activateFromBadge?: boolean;
+	/** Regions drawn by someone else (as markers); their number is still counted. */
+	hiddenIds?: readonly string[];
 	testId?: string;
 }
 
@@ -55,7 +59,7 @@ interface ImageRegionOverlayProps {
  * drag that makes a new one. Shared by the image viewer and the file preview so
  * the two never disagree on how a region is picked or drawn.
  */
-export function ImageRegionOverlay({ box, picking, comments, activeCommentId, onActivate, pendingRegion, onPick, testId = "image-review" }: ImageRegionOverlayProps) {
+export function ImageRegionOverlay({ box, picking, comments, activeCommentId, onActivate, pendingRegion, onPick, activateFromBadge = false, hiddenIds, testId = "image-review" }: ImageRegionOverlayProps) {
 	const t = useT();
 	const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 	const [draft, setDraft] = useState<Region | null>(null);
@@ -104,21 +108,33 @@ export function ImageRegionOverlay({ box, picking, comments, activeCommentId, on
 			onPointerCancel={() => { dragStartRef.current = null; setDraft(null); }}
 		>
 			{comments.map((comment, i) => {
+				if (hiddenIds?.includes(comment.id)) return null;
 				const anchor = comment.anchor as ReviewImageRegionAnchor;
 				const resolved = Boolean(comment.resolvedAt);
+				const label = t("infoPanel.diffReviewCommentItemOf", { number: String(i + 1), total: String(comments.length) });
+				const frame = `absolute rounded-sm border-2 ${resolved ? "border-success bg-success/10" : "border-accent bg-accent/15"} ${comment.id === activeCommentId ? "ring-2 ring-accent/40" : ""}`;
+				const badge = `absolute -right-2.5 -top-2.5 flex h-5 w-5 items-center justify-center rounded-full text-micro font-bold text-white shadow ${resolved ? "bg-success-fill" : "bg-accent-fill"}`;
+				const activate = (event: React.SyntheticEvent) => { event.stopPropagation(); onActivate(comment.id); };
+				if (activateFromBadge) {
+					return (
+						<div key={comment.id} data-testid={`${testId}-region`} data-resolved={resolved ? "true" : undefined} className={`pointer-events-none ${frame}`} style={regionStyle(anchor)}>
+							<button type="button" aria-label={label} onClick={activate} onPointerDown={(event) => event.stopPropagation()} className={`pointer-events-auto ${badge}`}>{i + 1}</button>
+						</div>
+					);
+				}
 				return (
 					<button
 						key={comment.id}
 						type="button"
 						data-testid={`${testId}-region`}
 						data-resolved={resolved ? "true" : undefined}
-						aria-label={t("infoPanel.diffReviewCommentItemOf", { number: String(i + 1), total: String(comments.length) })}
-						onClick={(event) => { event.stopPropagation(); onActivate(comment.id); }}
+						aria-label={label}
+						onClick={activate}
 						onPointerDown={(event) => event.stopPropagation()}
-						className={`pointer-events-auto absolute rounded-sm border-2 ${resolved ? "border-success bg-success/10" : "border-accent bg-accent/15"} ${comment.id === activeCommentId ? "ring-2 ring-accent/40" : ""}`}
+						className={`pointer-events-auto ${frame}`}
 						style={regionStyle(anchor)}
 					>
-						<span className={`absolute -right-2.5 -top-2.5 flex h-5 w-5 items-center justify-center rounded-full text-micro font-bold text-white shadow ${resolved ? "bg-success-fill" : "bg-accent-fill"}`}>{i + 1}</span>
+						<span className={badge}>{i + 1}</span>
 					</button>
 				);
 			})}
