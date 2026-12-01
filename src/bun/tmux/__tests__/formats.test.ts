@@ -16,6 +16,7 @@ import {
 	WINDOW_NAME_FORMAT,
 	PANE_WINDOW_FORMAT,
 	AGENT_COLUMN_LAYOUT_FORMAT,
+	WINDOW_SIZE_FORMAT,
 } from "../formats";
 
 describe("tmuxFormat builder", () => {
@@ -81,6 +82,11 @@ describe("format declarations", () => {
 			{ windowId: "@1", paneId: "%3", left: 100, top: 26, width: 100, height: 24, dead: false, zoomed: true, layout: "L1" },
 			{ windowId: "@1", paneId: "%4", left: 0, top: 0, width: 99, height: 50, dead: true, zoomed: false, layout: "L2" },
 		]);
+	});
+
+	it("WINDOW_SIZE_FORMAT carries the window id and its size", () => {
+		expect(WINDOW_SIZE_FORMAT.formatString).toBe("#{window_id}\t#{window_width}\t#{window_height}");
+		expect(WINDOW_SIZE_FORMAT.parse("@3\t80\t24\n")).toEqual([{ windowId: "@3", width: 80, height: 24 }]);
 	});
 
 	it("free-text columns (session name, cwd, title) ride last as the tail; ids and numbers parse typed", () => {

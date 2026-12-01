@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneSessionEntry, Project, Task } from "../../shared/types";
 
+const restoreWindowSizing = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../data", () => ({ updateTask: vi.fn(), getTask: vi.fn(), updateTaskWith: vi.fn() }));
 vi.mock("../pty-server", () => ({
 	hasSession: vi.fn(() => false),
@@ -40,7 +41,10 @@ vi.mock("../native-task-panes", () => ({ nativeTaskPaneCommandsStrict: vi.fn(), 
 vi.mock("../task-workspace-guard", () => ({ assertTaskWorkspacePresent: vi.fn() }));
 vi.mock("../scheduled-message-author", () => ({ taskMainAgentLiveness: vi.fn() }));
 vi.mock("../agent-prompt-native", () => ({ NATIVE_AGENT_PANE_ID: "agent" }));
-vi.mock("../agent-column", () => ({ splitAgentColumnPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })) }));
+vi.mock("../agent-column", () => ({
+	splitAgentColumnPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })),
+	giveWindowRoom: vi.fn(async () => restoreWindowSizing),
+}));
 vi.mock("../rpc-handlers/shared-pure", () => ({
 	getPushMessage: vi.fn(() => null),
 	buildCmdScript: vi.fn(() => "script"),

@@ -85,6 +85,29 @@ describe("planAgentColumnSplit", () => {
 		]);
 	});
 
+	it("keeps a widened main pane when the columns still have room", () => {
+		const input = { mainPaneId: "%0", panes: column(141, 59, ["%1", "%2", "%3", "%4", "%5"]), separator: 1, windowCols: 280, mainWidth: 140 };
+		const result = planAgentColumnSplit(input);
+		if (result.kind !== "column") throw new Error("expected a new column");
+		// 280 - 140 - 2 dividers = 138 for two columns.
+		expect(result.widths[0]).toEqual({ paneId: "%0", width: 140 });
+		expect(result.newWidth).toBe(69);
+	});
+
+	it("shrinks a widened main pane only as far as every column keeps the minimum width", () => {
+		const input = { mainPaneId: "%0", panes: column(141, 59, ["%1", "%2", "%3", "%4", "%5"]), separator: 1, windowCols: 200, mainWidth: 140 };
+		const result = planAgentColumnSplit(input);
+		if (result.kind !== "column") throw new Error("expected a new column");
+		// Two columns of at least 40 plus two dividers leave 118 for main.
+		expect(result.widths[0].width).toBe(118);
+		expect(result.newWidth).toBe(40);
+	});
+
+	it("keeps squeezing when even the bounded main pane would fall below the minimum", () => {
+		const input = { mainPaneId: "%0", panes: column(101, 59, ["%1", "%2", "%3", "%4", "%5"]), separator: 1, windowCols: 120, mainWidth: 100 };
+		expect(planAgentColumnSplit(input)).toMatchObject({ kind: "stack", squeezed: true });
+	});
+
 	it("fills the new column top to bottom by the same rule", () => {
 		const panes = [...column(100, 50, ["%1", "%2", "%3", "%4", "%5"]), ...column(151, 49, ["%6"])];
 		expect(plan(panes, 200)).toMatchObject({ kind: "stack", target: "%6", order: ["%6"] });

@@ -47,6 +47,8 @@ export interface AgentColumnInput {
 	separator: number;
 	/** Window width in cells. Without it the column never overflows (native). */
 	windowCols?: number;
+	/** The main pane's current width, which a new column keeps unless the columns need the room. */
+	mainWidth?: number;
 }
 
 /** Cells split evenly; the remainder goes to the first ones. */
@@ -86,9 +88,12 @@ export function planAgentColumnSplit(input: AgentColumnInput): AgentColumnPlan {
 	};
 	if (heights[heights.length - 1] >= PANE_SPLIT_MIN_ROWS || windowCols === undefined) return stack;
 
-	const mainWidth = Math.floor((windowCols - separator) / 2);
-	const widths = evenShares(windowCols - mainWidth - (columns.length + 1) * separator, columns.length + 1);
-	if (widths[widths.length - 1] < PANE_SPLIT_MIN_COLS) return { ...stack, squeezed: true };
+	// Main keeps its width, shrunk only as far as every column (old and new) still gets the minimum.
+	const count = columns.length + 1;
+	const roomForMain = windowCols - count * separator - count * PANE_SPLIT_MIN_COLS;
+	const mainWidth = Math.min(input.mainWidth ?? Math.floor((windowCols - separator) / 2), roomForMain);
+	if (mainWidth < PANE_SPLIT_MIN_COLS) return { ...stack, squeezed: true };
+	const widths = evenShares(windowCols - mainWidth - count * separator, count);
 	return {
 		kind: "column",
 		target: bottom.paneId,
@@ -102,11 +107,8 @@ export function planAgentColumnSplit(input: AgentColumnInput): AgentColumnPlan {
 }
 
 /**
- * The resizes that bring side-by-side panes from `current` to `target` widths
- * without any pane dropping below the smaller of its two widths on the way.
- * A border sets only the two panes beside it, so borders that move right go
- * first, right to left, then borders that move left, left to right.
- * `width` is what the pane must be at the moment of its resize.
+ * The resizes taking side-by-side panes from `current` to `target` widths without
+ * crushing a neighbour: borders moving right go first (right to left), then left.
  */
 export function planWidthResizes(current: number[], target: number[], separator: number): { index: number; width: number }[] {
 	const borders = (widths: number[]) => widths.reduce<number[]>((acc, w, i) => [...acc, (acc[i - 1] ?? -separator) + w + separator], []);
@@ -136,10 +138,8 @@ export interface AgentColumnShapeInput {
 }
 
 /**
- * Why the layout is not the shape the managed resizes can handle, or null when it
- * is: main full height at the left edge, agent columns side by side after it, each
- * column's panes one width and stacked with no gap down to the window's bottom.
- * A tiled or main-vertical preset fails here, and so does any gap a foreign pane fills.
+ * Why the layout is not the main-then-columns shape the managed resizes handle, or
+ * null: main full height at the left edge, columns edge to edge, no gaps.
  */
 export function agentColumnShapeIssue(input: AgentColumnShapeInput): string | null {
 	const { main, panes, window, separator, tolerance } = input;

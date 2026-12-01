@@ -254,6 +254,13 @@ export const AGENT_COLUMN_LAYOUT_FORMAT = tmuxFormat()
 	.string("layout", "window_layout")
 	.build();
 
+/** A window's id and its size in cells. */
+export const WINDOW_SIZE_FORMAT = tmuxFormat()
+	.string("windowId", "window_id")
+	.number("width", "window_width")
+	.number("height", "window_height")
+	.build();
+
 /**
  * Everything a read-only pane capture must report about a pane, in one sweep. No free-text
  * field, so there is no tail slot: a capture deliberately carries no title, command, or any

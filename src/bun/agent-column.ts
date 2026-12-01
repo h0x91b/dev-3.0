@@ -13,10 +13,11 @@ import {
 	type AgentColumnPane,
 } from "../shared/agent-column-plan";
 import type { PaneSplitCandidate } from "../shared/pane-split-plan";
+import { DEFAULT_PTY_SIZE } from "../shared/terminal-size";
 import { splitTaskPane, type AuxPaneHandle, type SplitTaskPaneSpec } from "./task-aux-panes";
 import { nativeTaskPaneLayout, nativeTaskPanesState, setNativeTaskPaneLayout } from "./native-task-panes";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
-import { AGENT_COLUMN_LAYOUT_FORMAT, parseWindowLayout, taskSessionName, tmux, TmuxError } from "./tmux";
+import { AGENT_COLUMN_LAYOUT_FORMAT, WINDOW_SIZE_FORMAT, parseWindowLayout, taskSessionName, tmux, TmuxError } from "./tmux";
 import { createLogger } from "./logger";
 
 const log = createLogger("agent-column");
@@ -123,10 +124,9 @@ async function splitTmuxColumn(spec: AgentColumnSplitSpec): Promise<AuxPaneHandl
 					tolerance: 0,
 				});
 	if (issue) return splitLocally(spec, main.paneId, agents, issue);
-	const plan = planAgentColumnSplit({ mainPaneId: main.paneId, panes, separator: 1, windowCols });
-	if (plan.kind === "stack" && plan.squeezed) {
-		log.info("Agent column is below the minimum row height and no new column fits", { taskId: task.id.slice(0, 8) });
-	}
+	const plan = planAgentColumnSplit({ mainPaneId: main.paneId, panes, separator: 1, windowCols, mainWidth: main.width });
+	// Rows below the minimum and no room for a column: halve the biggest agent pane instead of the bottom row again.
+	if (plan.kind === "stack" && plan.squeezed) return splitLocally(spec, main.paneId, agents, "the column is below the minimum row height and no new column fits");
 
 	const handle = await splitTaskPane({
 		...launch,
@@ -204,6 +204,7 @@ async function splitNativeColumn(spec: AgentColumnSplitSpec): Promise<AuxPaneHan
 		size: "",
 		nativeAnchor: plan.target,
 	});
+	if (!handle.paneId) return handle;
 	if (plan.kind === "stack") {
 		try {
 			await equalizeNativeColumn(launch.task.id, plan.order);
@@ -225,10 +226,33 @@ async function nativeAgentCells(taskId: string, tree: SplitTree, mainPaneId: str
 	const rects = getPaneRects(tree);
 	const main = (await nativeTaskPanesState(taskId))?.panes.find((pane) => pane.paneId === mainPaneId);
 	const mainRect = rects.get(mainPaneId)!;
-	const gridCols = main && mainRect.width > 0 ? main.cols / mainRect.width : 200;
-	const gridRows = main && mainRect.height > 0 ? main.rows / mainRect.height : 50;
+	const gridCols = main && mainRect.width > 0 ? main.cols / mainRect.width : DEFAULT_PTY_SIZE.cols;
+	const gridRows = main && mainRect.height > 0 ? main.rows / mainRect.height : DEFAULT_PTY_SIZE.rows;
 	return liveColumn.map((paneId) => {
 		const rect = rects.get(paneId)!;
 		return { paneId, cols: Math.round(rect.width * gridCols), rows: Math.round(rect.height * gridRows), order: columnPaneIds.indexOf(paneId) };
 	});
+}
+
+/**
+ * A fresh detached session is 80x24 until a client attaches, too small for a column
+ * layout. Grow the window to the default terminal size, and hand back the call that
+ * returns it to automatic sizing. Best effort: failures are logged and the splits go on.
+ */
+export async function giveWindowRoom(taskId: string, socket: string): Promise<() => Promise<void>> {
+	const target = taskSessionName(taskId);
+	try {
+		const size = await tmux.displayMessage(WINDOW_SIZE_FORMAT, { target, socket });
+		if (!size || (size.width >= DEFAULT_PTY_SIZE.cols && size.height >= DEFAULT_PTY_SIZE.rows)) return async () => {};
+		await tmux.resizeWindow({ target: size.windowId, cols: Math.max(size.width, DEFAULT_PTY_SIZE.cols), rows: Math.max(size.height, DEFAULT_PTY_SIZE.rows), socket });
+		return async () => {
+			// resize-window pinned the window to manual sizing; dropping that hands it back to the client.
+			await tmux.unsetWindowOption(size.windowId, "window-size", { socket }).catch((err) =>
+				log.warn("Could not restore automatic window sizing", { taskId: taskId.slice(0, 8), error: String(err) }),
+			);
+		};
+	} catch (err) {
+		log.warn("Could not give the window room for the agent columns", { taskId: taskId.slice(0, 8), error: String(err) });
+		return async () => {};
+	}
 }

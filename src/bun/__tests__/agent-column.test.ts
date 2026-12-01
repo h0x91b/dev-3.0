@@ -15,6 +15,9 @@ import { createSplitTree, splitCreatedBySplitting, splitPane } from "../../share
 const mocks = vi.hoisted(() => ({
 	listPanes: vi.fn(),
 	resizePane: vi.fn(),
+	displayMessage: vi.fn(),
+	resizeWindow: vi.fn(),
+	unsetWindowOption: vi.fn(),
 	splitTaskPane: vi.fn(),
 	nativeTaskPaneLayout: vi.fn(),
 	nativeTaskPanesState: vi.fn(),
@@ -25,13 +28,20 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../tmux", async () => ({
 	parseWindowLayout: (await vi.importActual<typeof import("../tmux/formats")>("../tmux/formats")).parseWindowLayout,
 	AGENT_COLUMN_LAYOUT_FORMAT: { formatString: "" },
+	WINDOW_SIZE_FORMAT: { formatString: "" },
 	TmuxError: class TmuxError extends Error {
 		constructor(readonly stderr = "") {
 			super("tmux failed");
 		}
 	},
 	taskSessionName: (taskId: string) => `dev3-task-${taskId}`,
-	tmux: { listPanes: mocks.listPanes, resizePane: mocks.resizePane },
+	tmux: {
+		listPanes: mocks.listPanes,
+		resizePane: mocks.resizePane,
+		displayMessage: mocks.displayMessage,
+		resizeWindow: mocks.resizeWindow,
+		unsetWindowOption: mocks.unsetWindowOption,
+	},
 }));
 vi.mock("../task-aux-panes", () => ({ splitTaskPane: mocks.splitTaskPane }));
 vi.mock("../native-task-panes", () => ({
@@ -42,7 +52,7 @@ vi.mock("../native-task-panes", () => ({
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: mocks.backend }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
-import { equalizeNativeColumn, nativeColumnRatios, splitAgentColumnPane } from "../agent-column";
+import { equalizeNativeColumn, giveWindowRoom, nativeColumnRatios, splitAgentColumnPane } from "../agent-column";
 
 const TASK = { id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", seq: 7, worktreePath: "/wt" } as unknown as Task;
 const LAUNCH = {
@@ -72,6 +82,8 @@ beforeEach(() => {
 	mocks.backend.mockReturnValue("tmux");
 	mocks.listPanes.mockResolvedValue([]);
 	mocks.resizePane.mockResolvedValue(undefined);
+	mocks.resizeWindow.mockResolvedValue(undefined);
+	mocks.unsetWindowOption.mockResolvedValue(undefined);
 	mocks.setNativeTaskPaneLayout.mockResolvedValue(undefined);
 	mocks.nativeTaskPanesState.mockResolvedValue(null);
 	mocks.splitTaskPane.mockResolvedValue({ backend: "tmux", paneId: "%9" });
@@ -117,6 +129,16 @@ describe("splitAgentColumnPane on tmux", () => {
 		expect(mocks.resizePane.mock.calls.map(([paneId, size]) => [paneId, size])).toEqual([["%0", { width: 99 }]]);
 	});
 
+	it("plans the new column around the main pane's own width, not half the window", async () => {
+		const ids = ["%1", "%2", "%3", "%4", "%5"];
+		const wide = [row("%0", 0, 0, 140, 50), ...ids.map((id, i) => row(id, 141, i * 10, 59, i === 4 ? 10 : 9))];
+		mocks.listPanes.mockResolvedValueOnce(wide).mockResolvedValueOnce([]);
+		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ids });
+
+		// 200 columns, main kept at 140 would leave 58 for two columns: main is bounded to 118, new column 40.
+		expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ size: "40", full: true }));
+	});
+
 	it("keeps the new pane when the widths cannot be read back", async () => {
 		mocks.listPanes.mockResolvedValueOnce(layout(["%1", "%2", "%3", "%4", "%5"])).mockResolvedValueOnce([]);
 		await expect(splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2", "%3", "%4", "%5"] })).resolves.toEqual({ backend: "tmux", paneId: "%9" });
@@ -157,12 +179,29 @@ describe("splitAgentColumnPane on tmux", () => {
 		});
 	});
 
-	it("keeps squeezing the column when a new column would be narrower than the minimum", async () => {
+	it("halves the biggest agent pane when rows are short and a new column would be too narrow", async () => {
 		const narrow = layout(["%1", "%2", "%3", "%4", "%5"]).map((r) => ({ ...r, width: r.paneId === "%0" ? 59 : 60, left: r.paneId === "%0" ? 0 : 60 }));
 		mocks.listPanes.mockResolvedValue(narrow);
 		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2", "%3", "%4", "%5"] });
 
-		expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ placement: "below", tmuxTarget: "%5", full: false }));
+		// Not the bottom row again, and nothing resized: the local rule picks the biggest agent pane.
+		expect(["%1", "%2", "%3", "%4", "%5"]).toContain(mocks.splitTaskPane.mock.calls[0][0].tmuxTarget);
+		expect(mocks.splitTaskPane.mock.calls[0][0].full).toBeFalsy();
+		expect(mocks.resizePane).not.toHaveBeenCalled();
+	});
+
+	it("halves the biggest pane, not the last one, once the managed stack is squeezed", async () => {
+		const narrow = [
+			row("%0", 0, 0, 59, 50),
+			row("%1", 60, 0, 60, 20),
+			row("%2", 60, 21, 60, 8),
+			row("%3", 60, 30, 60, 8),
+			row("%4", 60, 39, 60, 8),
+			row("%5", 60, 48, 60, 2),
+		];
+		mocks.listPanes.mockResolvedValue(narrow);
+		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2", "%3", "%4", "%5"] });
+		expect(mocks.splitTaskPane.mock.calls[0][0].tmuxTarget).toBe("%1");
 	});
 
 	it("puts the pane after a closed one at the bottom of the column and re-equalizes it", async () => {
@@ -366,6 +405,14 @@ describe("splitAgentColumnPane on native", () => {
 		expect(mocks.splitTaskPane.mock.calls[0][0].nativeAnchor).toBeUndefined();
 	});
 
+	it("does not even out the column when the split returned no pane", async () => {
+		const { tree, ids } = treeWith(1);
+		mocks.nativeTaskPaneLayout.mockResolvedValue(tree);
+		mocks.splitTaskPane.mockResolvedValue({ backend: "native", paneId: "" });
+		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "pane-1", columnPaneIds: [ids[1]] });
+		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
+	});
+
 	it("keeps the new pane when the ratios cannot be published", async () => {
 		const { tree, ids } = treeWith(1);
 		mocks.nativeTaskPaneLayout.mockResolvedValue(splitPane(tree, ids[1], "vertical"));
@@ -395,5 +442,49 @@ describe("native column ratios", () => {
 		mocks.nativeTaskPaneLayout.mockResolvedValue(createSplitTree());
 		await expect(equalizeNativeColumn(TASK.id, ["pane-7"])).rejects.toThrow("no longer in the layout");
 		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
+	});
+});
+
+describe("giveWindowRoom", () => {
+	const SMALL = { windowId: "@3", width: 80, height: 24 };
+
+	it("grows a small window to the default terminal size and hands back the restore call", async () => {
+		mocks.displayMessage.mockResolvedValue(SMALL);
+		const restore = await giveWindowRoom(TASK.id, "dev3");
+
+		expect(mocks.resizeWindow).toHaveBeenCalledWith({ target: "@3", cols: 220, rows: 50, socket: "dev3" });
+		expect(mocks.unsetWindowOption).not.toHaveBeenCalled();
+		await restore();
+		expect(mocks.unsetWindowOption).toHaveBeenCalledWith("@3", "window-size", { socket: "dev3" });
+		expect(mocks.resizeWindow.mock.invocationCallOrder[0]).toBeLessThan(mocks.unsetWindowOption.mock.invocationCallOrder[0]);
+	});
+
+	it("never shrinks a dimension that is already bigger", async () => {
+		mocks.displayMessage.mockResolvedValue({ windowId: "@3", width: 300, height: 24 });
+		await giveWindowRoom(TASK.id, "dev3");
+		expect(mocks.resizeWindow).toHaveBeenCalledWith(expect.objectContaining({ cols: 300, rows: 50 }));
+	});
+
+	it("leaves a window that is big enough alone, and restores nothing", async () => {
+		mocks.displayMessage.mockResolvedValue({ windowId: "@3", width: 220, height: 50 });
+		const restore = await giveWindowRoom(TASK.id, "dev3");
+		await restore();
+		expect(mocks.resizeWindow).not.toHaveBeenCalled();
+		expect(mocks.unsetWindowOption).not.toHaveBeenCalled();
+	});
+
+	it("carries on when tmux refuses the resize, and does not try to restore", async () => {
+		mocks.displayMessage.mockResolvedValue(SMALL);
+		mocks.resizeWindow.mockRejectedValue(new Error("no server"));
+		const restore = await giveWindowRoom(TASK.id, "dev3");
+		await restore();
+		expect(mocks.unsetWindowOption).not.toHaveBeenCalled();
+	});
+
+	it("carries on when the restore fails", async () => {
+		mocks.displayMessage.mockResolvedValue(SMALL);
+		mocks.unsetWindowOption.mockRejectedValue(new Error("gone"));
+		const restore = await giveWindowRoom(TASK.id, "dev3");
+		await expect(restore()).resolves.toBeUndefined();
 	});
 });

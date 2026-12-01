@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneSessionEntry, Project, Task } from "../../shared/types";
 
+const restoreWindowSizing = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../data", () => ({ updateTask: vi.fn(), getTask: vi.fn(), updateTaskWith: vi.fn() }));
 vi.mock("../pty-server", () => ({
 	hasSession: vi.fn(() => false),
@@ -37,7 +38,10 @@ vi.mock("../native-task-panes", () => ({ nativeTaskPaneCommandsStrict: vi.fn(), 
 vi.mock("../task-workspace-guard", () => ({ assertTaskWorkspacePresent: vi.fn() }));
 vi.mock("../scheduled-message-author", () => ({ taskMainAgentLiveness: vi.fn() }));
 vi.mock("../agent-prompt-native", () => ({ NATIVE_AGENT_PANE_ID: "agent" }));
-vi.mock("../agent-column", () => ({ splitAgentColumnPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })) }));
+vi.mock("../agent-column", () => ({
+	splitAgentColumnPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })),
+	giveWindowRoom: vi.fn(async () => restoreWindowSizing),
+}));
 vi.mock("../rpc-handlers/shared-pure", () => ({
 	generatedScriptLaunch: vi.fn(() => ({ executable: "bash", argv: [] })),
 	getPushMessage: vi.fn(() => null),
@@ -64,7 +68,7 @@ import { findTaskAcrossProjects } from "../rpc-handlers/tmux-pty/task-state";
 import { ResumeUnavailableError, resumeTaskSession } from "../rpc-handlers/tmux-pty/resume";
 import { resolveResumableSessionIds } from "../agent-transcripts";
 import * as pty from "../pty-server";
-import { splitAgentColumnPane } from "../agent-column";
+import { giveWindowRoom, splitAgentColumnPane } from "../agent-column";
 
 const project = { id: "p1", name: "P", path: "/repo" } as Project;
 const mainPane: PaneSessionEntry = { main: true, agentCmd: "claude", agentId: "builtin-claude", configId: "c", sessionId: "never-created", accountId: "acct-old" };
@@ -151,12 +155,25 @@ describe("first launch ended before a conversation was created", () => {
 		expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { index: 1, status: "failed", paneId: null }] } });
 	});
 
-	it("takes the main pane from the saved state when the new session does not hold exactly one pane", async () => {
+	it("anchors on the lowest pane id of the current server when the new session holds more than one pane", async () => {
 		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
-		vi.mocked(pty.listPaneIds).mockResolvedValueOnce(["%1", "%4"]);
+		// A virtual task's shell comes after the main pane; the saved id "%9" belongs to the previous server.
+		vi.mocked(pty.listPaneIds).mockResolvedValueOnce(["%7", "%3"]);
 		await resumeTaskSession("t1");
 
-		expect(splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%9" }));
+		expect(splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%3" }));
+	});
+
+	it("gives the window room before the first split and restores sizing after the last one", async () => {
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane, { ...extraPane, sessionId: "s-codex-2" }] } });
+		await resumeTaskSession("t1");
+
+		const [room] = vi.mocked(giveWindowRoom).mock.invocationCallOrder;
+		const splits = vi.mocked(splitAgentColumnPane).mock.invocationCallOrder;
+		const [restore] = restoreWindowSizing.mock.invocationCallOrder;
+		expect(splits).toHaveLength(2);
+		expect(room).toBeLessThan(splits[0]);
+		expect(restore).toBeGreaterThan(splits[1]);
 	});
 
 	it("works as a user restart, which otherwise refuses unless every conversation is restored", async () => {

@@ -26,7 +26,7 @@ import { mainAgentNeverStarted } from "../../../shared/agent-launch-failure";
 import { forgetAgyTask } from "../../agy-session-state";
 import { forgetTaskExitState } from "../../extra-agent-exit-state";
 import { getPushMessage, buildCmdScript, generatedScriptLaunch, log, writeLaunchScript } from "../shared-pure";
-import { splitAgentColumnPane } from "../../agent-column";
+import { giveWindowRoom, splitAgentColumnPane } from "../../agent-column";
 import { applyAgentHooksToCommand, ensureAgentTrust, launchTaskPty, notifyBedrockProfileMissing, notifyStaleAccountDropped } from "./task-launch";
 import { findTaskAcrossProjects, markTerminalAttached, wakeIfHibernated } from "./task-state";
 
@@ -489,11 +489,10 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 				worktreePath: task.worktreePath,
 			};
 			const projectEnv = await repoConfig.resolveProjectEnv(resolvedProject, task.worktreePath, { foreignCode: task.foreignCode });
-			// The new session holds only the main pane until the first split below.
-			const livePaneIds = await pty.listPaneIds(params.taskId, socket);
-			const mainPaneId = livePaneIds.length === 1
-				? livePaneIds[0]
-				: (await data.getTask(project, params.taskId)).sessionState?.panes?.[0]?.paneId ?? null;
+			// The new session holds the main pane first (a virtual task's shell comes after it): ids rise with creation.
+			const livePaneIds = (await pty.listPaneIds(params.taskId, socket)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+			const mainPaneId = livePaneIds[0] ?? null;
+			const restoreWindowSizing = await giveWindowRoom(params.taskId, socket);
 			const paneIdUpdates: Array<{ index: number; paneId: string; accountId: string | null | undefined; sessionId: string | null; projectLogin: boolean }> = [];
 			// A surviving session may not have been reattached since the app restarted: refresh once, before any tab opens.
 			if (panes.slice(1).some((pane) => pane.window)) {
@@ -581,6 +580,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 					reports[i] = { ...reports[i], status: "failed", detail: String(err) };
 				}
 			}
+			await restoreWindowSizing();
 			// Update pane IDs (they change across tmux server restarts) and the ids each pane resumed
 			if (paneIdUpdates.length > 0) {
 				try {
