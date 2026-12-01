@@ -40,7 +40,7 @@ import { dumpTerminalTaskConversations } from "../conversation-archive";
 import * as data from "../data";
 import { recordPullRequestSighting } from "../../shared/task-pull-requests";
 import * as git from "../git";
-import { folderWorkDir } from "../task-folder";
+import { folderWorkDir, taskOwnedFolder } from "../task-folder";
 import { DEV3_HOME, OPS_DIR } from "../paths";
 import * as portPool from "../port-pool";
 import {
@@ -356,17 +356,6 @@ async function reopenCodexLaunch(project: Project, task: Task, worktreePath: str
 		pushCliAttention({ taskId: task.id, projectId: task.projectId, reason });
 		return { shellNotice: reason };
 	}
-}
-
-/**
- * The folder whose every process may be killed with the task, or null. A chosen
- * Operations folder or a gitless project folder is shared with the user and with
- * other tasks, so only a worktree or a managed Operations folder qualifies.
- */
-function taskOwnedFolder(project: Project, task: Task, folder: string | null): string | null {
-	if (!folder) return null;
-	if (taskUsesWorktree(project, task)) return folder;
-	return folder.startsWith(`${OPS_DIR}/`) ? folder : null;
 }
 
 /**

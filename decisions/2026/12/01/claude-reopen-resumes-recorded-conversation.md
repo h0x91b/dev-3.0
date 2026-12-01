@@ -1,4 +1,4 @@
-# Claude reopen resumes the recorded conversation
+# Claude reopen and resume never take a sibling task's conversation
 
 ## Context
 
@@ -12,11 +12,13 @@ Completion keeps `sessionState`, so the main pane's id is still on the task at r
 
 `reopenClaudeLaunch` (`src/bun/lifecycle/executor.ts`) resolves the recorded main pane through `resolveResumableSessionIds`, as `resumeTask` does. A verified or unverifiable stored id is passed as `--resume <id>`. In a folder the task does not own (`taskOwnedFolder` is null), the pane may not adopt an orphan transcript, and with nothing of its own it starts on a new `--session-id` (`freshSessionId`) with no brief. In its own worktree it still heals to the newest transcript or keeps `--continue`, because every transcript there is its own. A reopen onto a different agent, or a recorded pane that is not Claude, keeps the old behaviour.
 
+`resumeTask` (Resume Agent Session) had the same leak through healing: `resolveResumeTargets` (`src/bun/rpc-handlers/tmux-pty/resume.ts`) let the main pane adopt the newest unclaimed transcript, which in a shared folder is usually a sibling's. The main pane now adopts only when `taskOwnedFolder` (moved to `src/bun/task-folder.ts`) says the task owns its folder; otherwise it gets `fresh-session`.
+
 ## Risks
 
 - A shared-folder task whose id went stale before the prompt hook recorded a `/clear` starts fresh. The transcript stays on disk and `/resume` reopens it.
 - A task with no recorded pane at all still reopens with `--continue`.
-- `resumeTask` (Resume Agent Session) still lets the main pane adopt the newest unclaimed transcript, which in a shared folder can be a sibling's. This change does not touch that path.
+- In a shared folder, a main pane whose own transcript was deleted no longer recovers a leftover of its own either: it cannot tell its leftover from a sibling's.
 
 ## Alternatives considered
 

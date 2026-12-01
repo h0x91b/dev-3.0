@@ -1,5 +1,7 @@
 # Claude panes claim their own conversation on resume
 
+> Superseded in part on 2026-12-01 by `decisions/2026/12/01/claude-reopen-resumes-recorded-conversation.md`: the main pane adopts an orphan only in a folder the task owns, never in a project folder other tasks share.
+
 ## Context
 
 A tmux task with several Claude panes came back after a restart with most panes on ONE conversation (h0x91b/dev-3.0#1950). `verify-resume-session-id-against-transcripts.md` heals a stale pane id to the worktree's newest transcript, but `resumeTask` ran it per pane, so every stale pane got the same newest file. The pointers go stale because dev3 records only the launch `--session-id`: `/clear` starts a new id, an in-session `/resume` switches to another, and a never-prompted pane has no transcript at all.
