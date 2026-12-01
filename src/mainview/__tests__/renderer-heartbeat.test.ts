@@ -120,10 +120,9 @@ describe("startRendererHeartbeat", () => {
 		onScreen.taskId = "t1";
 		try {
 			stop = startRendererHeartbeat("win-a");
-			expect(heartbeat.mock.calls[0][0]).toMatchObject({ inputIdleMs: 0, projectId: "p1", taskId: "t1" });
-
-			vi.advanceTimersByTime(6_000);
-			expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0]).toMatchObject({ inputIdleMs: 6_000 });
+			// Untouched since load — a reload by the watchdog is not attention.
+			expect(heartbeat.mock.calls[0][0]).toMatchObject({ projectId: "p1", taskId: "t1" });
+			expect(heartbeat.mock.calls[0][0].inputIdleMs).toBeGreaterThan(60_000);
 
 			// Captured even when the target stops propagation (a terminal eating its keys).
 			const target = document.createElement("div");
@@ -143,13 +142,35 @@ describe("startRendererHeartbeat", () => {
 		}
 	});
 
+	it("ignores a pointermove whose cursor did not move — content scrolling under it", () => {
+		const move = (x: number, y: number) => window.dispatchEvent(new MouseEvent("pointermove", { screenX: x, screenY: y }));
+		const lastIdle = () => heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].inputIdleMs;
+		stop = startRendererHeartbeat("win-a");
+		move(10, 10);
+		vi.advanceTimersByTime(4_000);
+		move(10, 10); // terminal output scrolled beneath a parked cursor
+		vi.advanceTimersByTime(2_000);
+		expect(lastIdle()).toBe(6_000);
+		move(11, 10);
+		vi.advanceTimersByTime(2_000);
+		expect(lastIdle()).toBe(2_000);
+	});
+
+	it("counts text input that never sent a keydown (dictation, autocorrect)", () => {
+		stop = startRendererHeartbeat("win-a");
+		vi.advanceTimersByTime(4_000);
+		window.dispatchEvent(new Event("input"));
+		vi.advanceTimersByTime(2_000);
+		expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].inputIdleMs).toBe(2_000);
+	});
+
 	it("stops listening for input once disposed", () => {
 		const remove = vi.spyOn(window, "removeEventListener");
 		try {
 			stop = startRendererHeartbeat("win-a");
 			stop();
 			stop = null;
-			for (const type of ["keydown", "pointerdown", "pointermove", "wheel"]) {
+			for (const type of ["keydown", "input", "pointerdown", "pointermove", "wheel"]) {
 				expect(remove).toHaveBeenCalledWith(type, expect.any(Function), { capture: true });
 			}
 		} finally { remove.mockRestore(); }

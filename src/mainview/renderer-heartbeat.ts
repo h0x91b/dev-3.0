@@ -21,8 +21,8 @@ const INTERVAL_MS = 2_000;
  */
 export const onScreen: { projectId: string | null; taskId: string | null } = { projectId: null, taskId: null };
 
-/** User input only — `scroll` is left out because terminal output scrolls too. */
-const INPUT_EVENTS = ["keydown", "pointerdown", "pointermove", "wheel"] as const;
+/** User input only: `scroll` fires for terminal output too; `input` catches dictation that skips `keydown`. */
+const INPUT_EVENTS = ["keydown", "input", "pointerdown", "pointermove", "wheel"] as const;
 
 /** Per page load: several windows and remote browsers beat into one backend. */
 function newClientId(): string {
@@ -37,9 +37,20 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 	// spanning a hidden stretch is not a stall. Only this page can tell the two
 	// apart — the backend just sees a big number.
 	let hiddenSinceLastBeat = document.visibilityState !== "visible";
-	// Loading the page counts as input. Relative ms on the wire: a remote browser's clock may be skewed.
-	let lastInputAt = lastBeatAt;
-	const onInput = () => { lastInputAt = Date.now(); };
+	// Idle until touched, so a watchdog reload is not attention. Relative ms on the wire: a remote clock may be skewed.
+	let lastInputAt = 0;
+	let pointerX = Number.NaN;
+	let pointerY = Number.NaN;
+	const onInput = (e: Event) => {
+		if (e.type === "pointermove") {
+			// Browsers also fire it when content scrolls under a still cursor — terminal output does that all day.
+			const { screenX, screenY } = e as PointerEvent;
+			if (screenX === pointerX && screenY === pointerY) return;
+			pointerX = screenX;
+			pointerY = screenY;
+		}
+		lastInputAt = Date.now();
+	};
 	for (const type of INPUT_EVENTS) window.addEventListener(type, onInput, { capture: true, passive: true });
 
 	function beat() {

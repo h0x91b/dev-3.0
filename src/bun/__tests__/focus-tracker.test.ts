@@ -90,6 +90,11 @@ describe("client beats", () => {
 		expect(sampleClients(10_000).map((c) => c.inputIdleSeconds)).toEqual([null, null]);
 	});
 
+	it("drops ids that are not strings — a remote tab is untrusted input", () => {
+		recordClientBeat({ ...beat, projectId: 42 as unknown as string, taskId: { id: "t2" } as unknown as string }, 10_000);
+		expect(sampleClients(10_000)[0]).toMatchObject({ projectId: null, taskId: null });
+	});
+
 	it("drops a client that stopped beating, and one that said goodbye", () => {
 		recordClientBeat(beat, 10_000);
 		recordClientBeat({ ...beat, clientId: "closed" }, 10_000);

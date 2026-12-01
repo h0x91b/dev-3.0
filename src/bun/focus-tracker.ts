@@ -98,8 +98,9 @@ export function sampleClients(now: number): ClientSample[] {
 			focused: beat.focused === true && beat.visible === true,
 			desktop: beat.desktop === true,
 			inputIdleSeconds: inputIdleMs == null ? null : (inputIdleMs + Math.max(0, now - at)) / 1000,
-			projectId: beat.projectId ?? null,
-			taskId: beat.taskId ?? null,
+			// Remote tabs are clients across a trust boundary; the flush path assumes strings.
+			projectId: typeof beat.projectId === "string" ? beat.projectId : null,
+			taskId: typeof beat.taskId === "string" ? beat.taskId : null,
 		});
 	}
 	return samples;
