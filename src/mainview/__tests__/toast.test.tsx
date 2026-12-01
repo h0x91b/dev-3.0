@@ -1358,3 +1358,44 @@ describe("agent message bursts against stray clicks", () => {
 		expect(second).toHaveBeenCalledOnce();
 	});
 });
+
+describe("ToastHost over an open modal", () => {
+	function Modal({ onClose }: { onClose: () => void }) {
+		return createPortal(
+			<div data-testid="backdrop" className="fixed inset-0 z-[1000]" onClick={(e) => e.target === e.currentTarget && onClose()}>
+				<div role="dialog" aria-modal="true">
+					<button type="button">Keep me focused</button>
+				</div>
+			</div>,
+			document.body,
+		);
+	}
+
+	it("stacks above the modal tier", () => {
+		render(<ToastHost />);
+		const stack = document.querySelector<HTMLElement>("[data-toast-stack]")!;
+		expect(Number(stack.style.zIndex)).toBeGreaterThan(1000);
+		expect(stack.className).not.toMatch(/\bz-\[/);
+	});
+
+	it("dismisses without closing the modal or taking its focus", async () => {
+		const onClose = vi.fn();
+		render(<><Modal onClose={onClose} /><ToastHost /></>);
+		const inside = screen.getByRole("button", { name: "Keep me focused" });
+		inside.focus();
+		act(() => {
+			toast.info("Saved");
+			toast.info("Copied");
+		});
+
+		await userEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[0]);
+		expect(screen.getAllByRole("alert")).toHaveLength(1);
+		expect(document.activeElement).toBe(inside);
+
+		act(() => toast.info("Sent"));
+		await userEvent.click(await screen.findByRole("button", { name: /Clear all/ }));
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(document.activeElement).toBe(inside);
+		expect(onClose).not.toHaveBeenCalled();
+	});
+});
