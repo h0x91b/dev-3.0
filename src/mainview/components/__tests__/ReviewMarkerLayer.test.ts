@@ -1,6 +1,6 @@
-import { containedPictureBox, normalisedSpot } from "../VideoFrameSpots";
+import { containedPictureBox, markerFromGesture, normalisedSpot } from "../ReviewMarkerLayer";
 
-describe("video frame spot geometry", () => {
+describe("review marker geometry", () => {
 	it("finds the picture inside a letterboxed element, pillarboxed or not", () => {
 		// 16:9 clip in a square element: bars above and below.
 		expect(containedPictureBox({ left: 10, top: 20, width: 400, height: 400 }, { w: 1920, h: 1080 })).toEqual({ left: 10, top: 107.5, width: 400, height: 225 });
@@ -25,5 +25,16 @@ describe("video frame spot geometry", () => {
 		const picture = containedPictureBox({ left: 0, top: 0, width: 400, height: 400 }, { w: 1920, h: 1080 });
 		expect(normalisedSpot(picture, 200, 50)).toBeNull();
 		expect(normalisedSpot(picture, 200, 200)).toEqual({ x: 0.5, y: 0.5 });
+	});
+
+	it("turns a gesture into the tool's marker, and a drag shorter than a few pixels into a point", () => {
+		const picture = { width: 800, height: 400 };
+		const start = { x: 0.25, y: 0.5 };
+		expect(markerFromGesture("point", start, { x: 0.75, y: 0.25 }, picture)).toEqual({ x: 0.25, y: 0.5 });
+		expect(markerFromGesture("box", start, { x: 0.75, y: 0.25 }, picture)).toEqual({ kind: "box", x: 0.5, y: 0.375, w: 0.5, h: 0.25 });
+		expect(markerFromGesture("arrow", start, { x: 0.75, y: 0.25 }, picture)).toEqual({ kind: "arrow", x: 0.75, y: 0.25, fx: 0.25, fy: 0.5 });
+		// 4 px of travel on an 800 px picture is a click.
+		expect(markerFromGesture("box", start, { x: 0.255, y: 0.5 }, picture)).toEqual({ x: 0.25, y: 0.5 });
+		expect(markerFromGesture("arrow", start, { x: 0.255, y: 0.5 }, picture)).toEqual({ x: 0.25, y: 0.5 });
 	});
 });

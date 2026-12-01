@@ -21,7 +21,10 @@ vi.mock("../../rpc", () => ({
 	},
 }));
 
-const frameStill = vi.hoisted(() => ({ captureFrameStill: vi.fn(async (_url: string, _time: number, _points: unknown[]) => "UE5H" as string | null) }));
+const frameStill = vi.hoisted(() => ({
+	captureFrameStill: vi.fn(async (_url: string, _time: number, _markers: unknown[]) => "UE5H" as string | null),
+	captureImageStill: vi.fn(async (_url: string, _markers: unknown[]) => "SU1H" as string | null),
+}));
 vi.mock("../../utils/frame-still", () => frameStill);
 
 const confirmMock = vi.hoisted(() => ({ confirm: vi.fn(async (_options: { title: string; message: string; danger?: boolean }) => true) }));
@@ -347,64 +350,148 @@ describe("TaskImageViewer comment mode", () => {
 		expect(screen.queryByTestId("image-viewer-comment")).not.toBeInTheDocument();
 	});
 
-	it("drags a region, stores the comment with a normalised image anchor, and draws it", async () => {
+	const RECT = (width: number, height: number) => () => ({ left: 0, top: 0, width, height, right: width, bottom: height, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+	function markerLayer() {
+		const layer = screen.getByTestId("review-markers");
+		layer.getBoundingClientRect = RECT(400, 300);
+		layer.setPointerCapture = () => {};
+		return layer;
+	}
+	function drag(layer: HTMLElement, from: [number, number], to: [number, number]) {
+		fireEvent.pointerDown(layer, { button: 0, clientX: from[0], clientY: from[1], pointerId: 1 });
+		fireEvent.pointerMove(layer, { clientX: to[0], clientY: to[1], pointerId: 1 });
+		fireEvent.pointerUp(layer, { clientX: to[0], clientY: to[1], pointerId: 1 });
+	}
+	const markerNumbers = () => screen.queryAllByTestId("review-marker").map((el) => Number(el.dataset.marker));
+	const POINT = { n: 1, x: 0.25, y: 0.2 };
+	const BOX = { n: 2, kind: "box", x: 0.625, y: 0.25, w: 0.25, h: 0.3 };
+	const ARROW = { n: 3, kind: "arrow", x: 0.3, y: 0.6667, fx: 0.1, fy: 0.8333 };
+
+	async function openMarking() {
 		const user = userEvent.setup();
 		renderCommentable({ id: "t1" });
 		await screen.findByTestId("viewer-main-image");
 		stubLayout();
 		await user.click(screen.getByTestId("image-viewer-comment"));
+		return user;
+	}
+
+	it("places a point, a box and an arrow numbered 1-3 and stores them with their bounding region", async () => {
+		(mockedApi.request.uploadImageBase64 as ReturnType<typeof vi.fn>).mockResolvedValue({ path: "/up/one-markers.png" });
+		const user = await openMarking();
 		expect(screen.getByTestId("image-review")).toBeInTheDocument();
+		expect(screen.getByTestId("marker-tool-point")).toHaveAttribute("aria-pressed", "true");
 
-		const overlay = await screen.findByTestId("image-review-overlay");
-		overlay.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-		overlay.setPointerCapture = () => {};
-		fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 60, pointerId: 1 });
-		fireEvent.pointerMove(overlay, { clientX: 300, clientY: 150, pointerId: 1 });
-		fireEvent.pointerUp(overlay, { clientX: 300, clientY: 150, pointerId: 1 });
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
+		await user.click(screen.getByTestId("marker-tool-box"));
+		drag(markerLayer(), [200, 30], [300, 120]);
+		fireEvent.keyDown(window, { key: "a", code: "KeyA" });
+		expect(screen.getByTestId("marker-tool-arrow")).toHaveAttribute("aria-pressed", "true");
+		drag(markerLayer(), [40, 250], [120, 200]);
 
-		const composer = await screen.findByTestId("image-review-composer");
-		expect(composer).toHaveTextContent("one.png · x 25%–75%, y 20%–50%");
-		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "Toolbar overlaps here");
+		expect(markerNumbers()).toEqual([1, 2, 3]);
+		expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["point", "box", "arrow"]);
+		expect(screen.getByTestId("image-review-composer")).toHaveTextContent("one.png · 3 markers");
+		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "#2 overlaps #1, #3 is cut off");
 		await user.click(screen.getByRole("button", { name: "Add comment" }));
 
-		expect(reviewApi().addReviewComment).toHaveBeenCalledWith(expect.objectContaining({
-			taskId: "t1",
-			projectId: "p1",
-			comment: expect.objectContaining({
-				body: "Toolbar overlaps here",
-				anchor: { kind: "image-region", imageId: "a", name: "one.png", path: "/wt/shared-images/a.png", caption: null, x: 0.25, y: 0.2, w: 0.5, h: 0.3 },
-			}),
-		}));
-		expect(screen.getByTestId("image-review-region")).toHaveStyle({ left: "25%", top: "20%", width: "50%", height: "30%" });
-		expect(screen.getByTestId("image-review-thread")).toHaveTextContent("Toolbar overlaps here");
+		await waitFor(() => expect(reviewApi().addReviewComment).toHaveBeenCalled());
+		const { comment } = reviewApi().addReviewComment.mock.calls[0][0] as { comment: ReviewComment };
+		expect(comment.anchor).toEqual(expect.objectContaining({ kind: "image-region", imageId: "a", x: 0.08, y: 0.08, w: 0.69, h: 0.7733, points: [POINT, BOX, ARROW] }));
+		expect(frameStill.captureImageStill).toHaveBeenCalledWith("data:image/png;base64,AAAA", [POINT, BOX, ARROW]);
+		await waitFor(() => expect(reviewApi().setReviewCommentStill).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", commentId: comment.id, still: "/up/one-markers.png" }));
+		expect(mockedApi.request.uploadImageBase64).toHaveBeenCalledWith(expect.objectContaining({ base64: "SU1H", filename: "one-markers.png" }));
+		// The new comment is the active one: its markers are drawn in place of its region box.
+		expect(screen.getAllByTestId("review-marker-saved")).toHaveLength(3);
+		expect(screen.queryByTestId("image-review-region")).toBeNull();
+		expect(screen.getByTestId("image-review-thread")).toHaveTextContent("#2 overlaps #1");
+
+		await waitFor(() => expect(screen.getByTestId("image-review-send-all")).toBeEnabled());
+		await user.click(screen.getByTestId("image-review-send-all"));
+		await waitFor(() => expect(reviewApi().sendAgentMessageNow).toHaveBeenCalledTimes(1));
+		const { text } = reviewApi().sendAgentMessageNow.mock.calls[0][0] as { text: string };
+		expect(text).toContain('<image src="/wt/shared-images/a.png" region="x 8%–77%, y 8%–85%" still="/up/one-markers.png">');
+		expect(text).toContain('<point n="1" x="25%" y="20%"/>\n<box n="2" left="50%" top="10%" width="25%" height="30%"/>\n<arrow n="3" from="10%,83.3%" to="30%,66.7%"/>\n</image>');
 	});
 
-	it("sends a region comment to the agent on the send shortcut", async () => {
-		const user = userEvent.setup();
+	it("removes a marker with Delete or its ×, keeps the other numbers, and Escape only deselects", async () => {
+		const user = await openMarking();
+		for (const x of [40, 120, 200, 280]) fireEvent.pointerDown(markerLayer(), { button: 0, clientX: x, clientY: 60 });
+		expect(markerNumbers()).toEqual([1, 2, 3, 4]);
+		await user.click(screen.getByRole("button", { name: "Point 2" }));
+		fireEvent.keyDown(screen.getByRole("button", { name: "Point 2" }), { key: "Delete" });
+		await user.click(screen.getByRole("button", { name: "Point 4" }));
+		await user.click(screen.getByRole("button", { name: "Remove marker 4" }));
+		expect(markerNumbers()).toEqual([1, 3]);
+		// "#3" in the text keeps meaning the same marker; the gap is refilled first.
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 300, clientY: 200 });
+		expect(markerNumbers()).toEqual([1, 3, 2]);
+		await user.click(screen.getByRole("button", { name: "Point 3" }));
+		expect(screen.getByTestId("review-marker-remove")).toBeInTheDocument();
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(screen.queryByTestId("review-marker-remove")).toBeNull();
+		expect(screen.getByTestId("image-review")).toBeInTheDocument();
+		expect(markerNumbers()).toEqual([1, 3, 2]);
+	});
+
+	it("starts comment mode with a tool key and treats a click with the box tool as a point", async () => {
 		renderCommentable({ id: "t1" });
 		await screen.findByTestId("viewer-main-image");
 		stubLayout();
-		await user.click(screen.getByTestId("image-viewer-comment"));
+		fireEvent.keyDown(window, { key: "b", code: "KeyB" });
+		expect(screen.getByTestId("image-viewer-comment")).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByTestId("marker-tool-box")).toHaveAttribute("aria-pressed", "true");
+		drag(markerLayer(), [200, 150], [202, 151]);
+		expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["point"]);
+	});
 
-		const overlay = await screen.findByTestId("image-review-overlay");
-		overlay.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-		overlay.setPointerCapture = () => {};
-		fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 60, pointerId: 1 });
-		fireEvent.pointerMove(overlay, { clientX: 300, clientY: 150, pointerId: 1 });
-		fireEvent.pointerUp(overlay, { clientX: 300, clientY: 150, pointerId: 1 });
+	it("hands focus back to the stage after a marker, so the next tool key switches tools instead of typing", async () => {
+		const user = await openMarking();
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
+		const box = await screen.findByPlaceholderText("Leave a comment on this line...");
+		await user.keyboard("b");
+		expect(screen.getByTestId("marker-tool-box")).toHaveAttribute("aria-pressed", "true");
+		drag(markerLayer(), [200, 30], [300, 120]);
+		await user.keyboard("a");
+		expect(screen.getByTestId("marker-tool-arrow")).toHaveAttribute("aria-pressed", "true");
+		drag(markerLayer(), [40, 250], [120, 200]);
+		expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["point", "box", "arrow"]);
+		expect(box).toHaveValue("");
+		// Clicking into the text field still types every letter, tool keys included.
+		await user.click(box);
+		await user.keyboard("#2 bad");
+		expect(box).toHaveValue("#2 bad");
+		expect(screen.getByTestId("marker-tool-arrow")).toHaveAttribute("aria-pressed", "true");
+	});
 
+	it("keeps the draft as a whole-image comment when its last marker is removed, with focus on the stage", async () => {
+		const user = await openMarking();
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
+		await user.click(screen.getByRole("button", { name: "Point 1" }));
+		await user.keyboard("{Delete}");
+		expect(markerNumbers()).toEqual([]);
+		expect(screen.getByTestId("image-review-composer")).toHaveTextContent("one.png · Whole image");
+		expect(document.activeElement).toBe(screen.getByRole("dialog"));
+		await user.keyboard("b");
+		expect(screen.getByTestId("marker-tool-box")).toHaveAttribute("aria-pressed", "true");
+	});
+
+	it("sends an image comment to the agent on the send shortcut, after its still", async () => {
+		const user = await openMarking();
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
 		await screen.findByTestId("image-review-composer");
-		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "Toolbar overlaps here");
+		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "Toolbar overlaps #1");
 		// isMac() is false in the test environment, so the combo is Ctrl+Enter.
 		await user.keyboard("{Control>}{Enter}{/Control}");
 
 		await waitFor(() => expect(reviewApi().sendAgentMessageNow).toHaveBeenCalledTimes(1));
 		const { text } = reviewApi().sendAgentMessageNow.mock.calls[0][0] as { text: string };
-		expect(text).toContain("<comment>Toolbar overlaps here</comment>");
+		expect(text).toContain("<comment>Toolbar overlaps #1</comment>");
+		expect(text).toContain("is a numbered marker I placed on that picture");
 		await waitFor(() => expect(reviewApi().markReviewCommentsSent).toHaveBeenCalledTimes(1));
 	});
 
-	it("draws regions from the task record even with comment mode off, and a click without a drag becomes a small box", async () => {
+	it("still draws a plain region comment from an older build, and its number is the only click target in comment mode", async () => {
 		const user = userEvent.setup();
 		renderCommentable({
 			id: "t1",
@@ -413,14 +500,18 @@ describe("TaskImageViewer comment mode", () => {
 		await screen.findByTestId("viewer-main-image");
 		stubLayout();
 		await waitFor(() => expect(screen.getByTestId("image-review-region")).toHaveAttribute("data-resolved", "true"));
+		expect(screen.getByTestId("image-review-region")).toHaveStyle({ left: "10%", top: "10%", width: "20%", height: "20%" });
 
 		await user.click(screen.getByTestId("image-viewer-comment"));
-		const overlay = screen.getByTestId("image-review-overlay");
-		overlay.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-		overlay.setPointerCapture = () => {};
-		fireEvent.pointerDown(overlay, { button: 0, clientX: 200, clientY: 150, pointerId: 1 });
-		fireEvent.pointerUp(overlay, { clientX: 200, clientY: 150, pointerId: 1 });
-		expect(await screen.findByTestId("image-review-composer")).toHaveTextContent("x 47%–53%, y 47%–53%");
+		expect(screen.getByTestId("image-review-thread")).toHaveTextContent("x 10%–30%, y 10%–30%");
+		// Only its number reopens it: a click inside the old region places a marker instead.
+		await user.click(screen.getByRole("button", { name: "Comment 1/1" }));
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 80, clientY: 60 });
+		expect(markerNumbers()).toEqual([1]);
+		// While the new comment is marked, the old region steps aside so numbers never mix.
+		expect(screen.queryByTestId("image-review-region")).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(screen.getByTestId("image-review-region")).toBeInTheDocument();
 	});
 });
 
@@ -1136,7 +1227,7 @@ describe("TaskImageViewer video review", () => {
 		expect(screen.getByText("1 / 1")).toBeInTheDocument();
 	});
 
-	describe("numbered spots on a paused frame", () => {
+	describe("numbered markers on a paused frame", () => {
 		function stageVideo(video: HTMLVideoElement) {
 			Object.defineProperty(video, "videoWidth", { configurable: true, get: () => 1920 });
 			Object.defineProperty(video, "videoHeight", { configurable: true, get: () => 1080 });
@@ -1144,57 +1235,57 @@ describe("TaskImageViewer video review", () => {
 			fireEvent(video, new Event("loadedmetadata"));
 			fireEvent(video, new Event("seeked"));
 		}
-		function spotsLayer() {
-			const layer = screen.getByTestId("video-spots");
+		function markerLayer() {
+			const layer = screen.getByTestId("review-markers");
 			layer.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 450, right: 800, bottom: 450, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
 			return layer;
 		}
-		const spotNumbers = () => screen.queryAllByTestId("video-spot").map((el) => Number(el.dataset.spot));
+		const markerNumbers = () => screen.queryAllByTestId("review-marker").map((el) => Number(el.dataset.marker));
 
 		beforeEach(() => {
-			(mockedApi.request.uploadImageBase64 as ReturnType<typeof vi.fn>).mockResolvedValue({ path: "/up/demo-70250ms-spots.png" });
+			(mockedApi.request.uploadImageBase64 as ReturnType<typeof vi.fn>).mockResolvedValue({ path: "/up/demo-70250ms-markers.png" });
 			frameStill.captureFrameStill.mockClear();
 		});
 
-		it("marks spots 1-3 with M, keeps numbers when one is removed, and refills the lowest free number", async () => {
+		it("marks points 1-3 with M, keeps numbers when one is removed, and refills the lowest free number", async () => {
 			const { at } = await renderClip();
 			at(70.25);
 			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
 			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
-			expect(screen.getByTestId("video-mark-spots")).toHaveAttribute("aria-pressed", "true");
+			expect(screen.getByTestId("video-markers")).toHaveAttribute("aria-pressed", "true");
 			expect(await screen.findByTestId("video-review-composer")).toBeInTheDocument();
-			const layer = spotsLayer();
+			const layer = markerLayer();
 			fireEvent.pointerDown(layer, { button: 0, clientX: 200, clientY: 90 });
 			fireEvent.pointerDown(layer, { button: 0, clientX: 400, clientY: 225 });
 			fireEvent.pointerDown(layer, { button: 0, clientX: 720, clientY: 405 });
-			expect(spotNumbers()).toEqual([1, 2, 3]);
-			expect(screen.getByTestId("video-review-composer")).toHaveTextContent("3 spots");
+			expect(markerNumbers()).toEqual([1, 2, 3]);
+			expect(screen.getByTestId("video-review-composer")).toHaveTextContent("3 markers");
 			// Clicks landing in one batch still get numbers of their own.
 			act(() => {
 				for (const x of [10, 20]) layer.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: x, clientY: 10 }));
 			});
-			expect(spotNumbers()).toEqual([1, 2, 3, 4, 5]);
-			fireEvent.keyDown(screen.getByRole("button", { name: "Spot 5" }), { key: "Delete" });
-			fireEvent.keyDown(screen.getByRole("button", { name: "Spot 4" }), { key: "Backspace" });
-			await userEvent.click(screen.getByRole("button", { name: "Spot 2" }));
-			await userEvent.click(screen.getByRole("button", { name: "Remove spot 2" }));
-			expect(spotNumbers()).toEqual([1, 3]);
-			fireEvent.pointerDown(spotsLayer(), { button: 0, clientX: 100, clientY: 100 });
-			expect(spotNumbers()).toEqual([1, 3, 2]);
-			await userEvent.click(screen.getByRole("button", { name: "Spot 3" }));
-			fireEvent.keyDown(screen.getByRole("button", { name: "Spot 3" }), { key: "Delete" });
-			expect(spotNumbers()).toEqual([1, 2]);
+			expect(markerNumbers()).toEqual([1, 2, 3, 4, 5]);
+			fireEvent.keyDown(screen.getByRole("button", { name: "Point 5" }), { key: "Delete" });
+			fireEvent.keyDown(screen.getByRole("button", { name: "Point 4" }), { key: "Backspace" });
+			await userEvent.click(screen.getByRole("button", { name: "Point 2" }));
+			await userEvent.click(screen.getByRole("button", { name: "Remove marker 2" }));
+			expect(markerNumbers()).toEqual([1, 3]);
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 100 });
+			expect(markerNumbers()).toEqual([1, 3, 2]);
+			await userEvent.click(screen.getByRole("button", { name: "Point 3" }));
+			fireEvent.keyDown(screen.getByRole("button", { name: "Point 3" }), { key: "Delete" });
+			expect(markerNumbers()).toEqual([1, 2]);
 		});
 
-		it("stores the comment at once with its spots, patches the still in after, and sends both to the agent", async () => {
+		it("stores the comment at once with its markers, patches the still in after, and sends both to the agent", async () => {
 			let resolveStill: (value: string | null) => void = () => {};
 			frameStill.captureFrameStill.mockImplementationOnce(() => new Promise((resolve) => { resolveStill = resolve; }));
 			const user = userEvent.setup();
 			const { at } = await renderClip();
 			at(70.25);
 			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
-			await user.click(screen.getByTestId("video-mark-spots"));
-			const layer = spotsLayer();
+			await user.click(screen.getByTestId("video-markers"));
+			const layer = markerLayer();
 			fireEvent.pointerDown(layer, { button: 0, clientX: 200, clientY: 90 });
 			fireEvent.pointerDown(layer, { button: 0, clientX: 400, clientY: 225 });
 			fireEvent.pointerDown(layer, { button: 0, clientX: 720, clientY: 405 });
@@ -1210,46 +1301,97 @@ describe("TaskImageViewer video review", () => {
 			expect(reviewApi().setReviewCommentStill).not.toHaveBeenCalled();
 			expect(frameStill.captureFrameStill).toHaveBeenCalledWith("http://127.0.0.1:4242/shared-media/tok", 70.25, points);
 			// Until the still lands nothing can send the comment without it.
-			expect(screen.getByTestId("video-stage-status")).toHaveTextContent("Saving the frame with its spots…");
+			expect(screen.getByTestId("video-stage-status")).toHaveTextContent("Saving the frame with its markers…");
 			const sendAll = screen.getByTestId("video-review-send-all");
 			expect(sendAll).toBeDisabled();
-			expect(sendAll).toHaveTextContent("Saving the frame with its spots…");
+			expect(sendAll).toHaveTextContent("Saving the frame with its markers…");
 			fireEvent.click(sendAll);
 			expect(reviewApi().sendAgentMessageNow).not.toHaveBeenCalled();
 			resolveStill("UE5H");
-			await waitFor(() => expect(reviewApi().setReviewCommentStill).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", commentId: comment.id, still: "/up/demo-70250ms-spots.png" }));
+			await waitFor(() => expect(reviewApi().setReviewCommentStill).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", commentId: comment.id, still: "/up/demo-70250ms-markers.png" }));
 			expect(mockedApi.request.uploadImageBase64).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", base64: "UE5H", mimeType: "image/png" }));
-			expect(screen.getByTestId("video-mark-spots")).toHaveAttribute("aria-pressed", "false");
-			expect(screen.queryAllByTestId("video-spot")).toHaveLength(0);
+			expect(screen.getByTestId("video-markers")).toHaveAttribute("aria-pressed", "false");
+			expect(screen.queryAllByTestId("review-marker")).toHaveLength(0);
 			await waitFor(() => expect(screen.getByTestId("video-review-send-all")).toBeEnabled());
 			expect(screen.queryByTestId("video-stage-status")).toBeNull();
 
 			await user.click(screen.getByTestId("video-review-send-all"));
 			await waitFor(() => expect(reviewApi().sendAgentMessageNow).toHaveBeenCalledTimes(1));
 			const { text } = reviewApi().sendAgentMessageNow.mock.calls[0][0] as { text: string };
-			expect(text).toContain('<video src="/wt/shared-media/v.mp4" time="1:10.250" seconds="70.25" still="/up/demo-70250ms-spots.png">');
+			expect(text).toContain('<video src="/wt/shared-media/v.mp4" time="1:10.250" seconds="70.25" still="/up/demo-70250ms-markers.png">');
 			expect(text).toContain('<point n="1" x="25%" y="20%"/>\n<point n="2" x="50%" y="50%"/>\n<point n="3" x="90%" y="90%"/>');
 			expect(text).toContain("<comment>#1 is cut off</comment>");
 		});
 
-		it("keeps the draft on its frame: the tool off that frame seeks back instead of moving the spots", async () => {
+		it("drags a box and an arrow on the frame with B and A, and hands both to the agent", async () => {
+			const user = userEvent.setup();
+			const { at } = await renderClip();
+			at(70.25);
+			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
+			// A tool key alone switches marking on.
+			fireEvent.keyDown(window, { key: "b", code: "KeyB" });
+			expect(screen.getByTestId("video-markers")).toHaveAttribute("aria-pressed", "true");
+			expect(screen.getByTestId("marker-tool-box")).toHaveAttribute("aria-pressed", "true");
+			const layer = markerLayer();
+			layer.setPointerCapture = () => {};
+			const drag = (from: [number, number], to: [number, number]) => {
+				fireEvent.pointerDown(layer, { button: 0, clientX: from[0], clientY: from[1], pointerId: 1 });
+				fireEvent.pointerMove(layer, { clientX: to[0], clientY: to[1], pointerId: 1 });
+				fireEvent.pointerUp(layer, { clientX: to[0], clientY: to[1], pointerId: 1 });
+			};
+			drag([200, 90], [400, 225]);
+			fireEvent.keyDown(window, { key: "a", code: "KeyA" });
+			drag([80, 400], [600, 100]);
+			expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["box", "arrow"]);
+			await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "#2 points at the clipped label");
+			await user.click(screen.getByRole("button", { name: "Add comment" }));
+			const markers = [{ n: 1, kind: "box", x: 0.375, y: 0.35, w: 0.25, h: 0.3 }, { n: 2, kind: "arrow", x: 0.75, y: 0.2222, fx: 0.1, fy: 0.8889 }];
+			await waitFor(() => expect(frameStill.captureFrameStill).toHaveBeenCalledWith("http://127.0.0.1:4242/shared-media/tok", 70.25, markers));
+			await waitFor(() => expect(screen.getByTestId("video-review-send-all")).toBeEnabled());
+			await user.click(screen.getByTestId("video-review-send-all"));
+			await waitFor(() => expect(reviewApi().sendAgentMessageNow).toHaveBeenCalledTimes(1));
+			const { text } = reviewApi().sendAgentMessageNow.mock.calls[0][0] as { text: string };
+			expect(text).toContain('<box n="1" left="25%" top="20%" width="25%" height="30%"/>\n<arrow n="2" from="10%,88.9%" to="75%,22.2%"/>\n</video>');
+		});
+
+		it("switches tools with B and A after M opened the composer, without typing them into it", async () => {
+			const user = userEvent.setup();
+			const { at } = await renderClip();
+			at(70.25);
+			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
+			await user.keyboard("m");
+			const box = await screen.findByPlaceholderText("Leave a comment on this line...");
+			await user.keyboard("b");
+			expect(screen.getByTestId("marker-tool-box")).toHaveAttribute("aria-pressed", "true");
+			const layer = markerLayer();
+			layer.setPointerCapture = () => {};
+			fireEvent.pointerDown(layer, { button: 0, clientX: 200, clientY: 90, pointerId: 1 });
+			fireEvent.pointerMove(layer, { clientX: 400, clientY: 225, pointerId: 1 });
+			fireEvent.pointerUp(layer, { clientX: 400, clientY: 225, pointerId: 1 });
+			await user.keyboard("a");
+			expect(screen.getByTestId("marker-tool-arrow")).toHaveAttribute("aria-pressed", "true");
+			expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["box"]);
+			expect(box).toHaveValue("");
+		});
+
+		it("keeps the draft on its frame: the tool off that frame seeks back instead of moving the markers", async () => {
 			const { video, at } = await renderClip();
 			at(70.25);
 			stageVideo(video);
 			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
-			fireEvent.pointerDown(spotsLayer(), { button: 0, clientX: 200, clientY: 90 });
-			expect(spotNumbers()).toEqual([1]);
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
+			expect(markerNumbers()).toEqual([1]);
 			at(80);
 			fireEvent(video, new Event("seeked"));
-			// Off the draft's frame its spots are not drawn over the wrong picture.
-			expect(spotNumbers()).toEqual([]);
-			fireEvent.pointerDown(spotsLayer(), { button: 0, clientX: 400, clientY: 225 });
+			// Off the draft's frame its markers are not drawn over the wrong picture.
+			expect(markerNumbers()).toEqual([]);
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 400, clientY: 225 });
 			expect(video.currentTime).toBe(70.25);
 			// Said inside the viewer: the app's toasts render under the lightbox.
-			expect(screen.getByTestId("video-stage-status")).toHaveTextContent("Spots go on the comment's frame, 1:10.250: back there now.");
+			expect(screen.getByTestId("video-stage-status")).toHaveTextContent("Markers go on the comment's frame, 1:10.250: back there now.");
 			fireEvent(video, new Event("seeked"));
-			expect(spotNumbers()).toEqual([1]);
-			expect(screen.getByTestId("video-review-composer")).toHaveTextContent("1:10.250 · 1 spot");
+			expect(markerNumbers()).toEqual([1]);
+			expect(screen.getByTestId("video-review-composer")).toHaveTextContent("1:10.250 · 1 marker");
 			// Toggling the tool off and on away from the frame also goes back first.
 			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
 			at(90);
@@ -1257,23 +1399,23 @@ describe("TaskImageViewer video review", () => {
 			expect(video.currentTime).toBe(70.25);
 		});
 
-		it("drops the draft's spots when the header Comments toggle leaves comment mode", async () => {
+		it("drops the draft's markers when the header Comments toggle leaves comment mode", async () => {
 			const { video, at } = await renderClip();
 			at(70.25);
 			stageVideo(video);
 			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
-			fireEvent.pointerDown(spotsLayer(), { button: 0, clientX: 200, clientY: 90 });
-			fireEvent.pointerDown(spotsLayer(), { button: 0, clientX: 400, clientY: 225 });
-			expect(spotNumbers()).toEqual([1, 2]);
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 400, clientY: 225 });
+			expect(markerNumbers()).toEqual([1, 2]);
 			await userEvent.click(screen.getByTestId("image-viewer-comment"));
-			expect(screen.getByTestId("video-mark-spots")).toHaveAttribute("aria-pressed", "false");
+			expect(screen.getByTestId("video-markers")).toHaveAttribute("aria-pressed", "false");
 			at(80);
 			fireEvent(video, new Event("seeked"));
 			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
-			fireEvent.pointerDown(spotsLayer(), { button: 0, clientX: 720, clientY: 405 });
-			// A new draft on the new frame, holding only the spot placed on it.
-			expect(spotNumbers()).toEqual([1]);
-			expect(screen.getByTestId("video-review-composer")).toHaveTextContent("1:20.000 · 1 spot");
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 720, clientY: 405 });
+			// A new draft on the new frame, holding only the marker placed on it.
+			expect(markerNumbers()).toEqual([1]);
+			expect(screen.getByTestId("video-review-composer")).toHaveTextContent("1:20.000 · 1 marker");
 		});
 
 		it("restarts the stage hint's timer when the same hint comes up again", async () => {
@@ -1281,18 +1423,18 @@ describe("TaskImageViewer video review", () => {
 			at(70.25);
 			stageVideo(video);
 			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
-			fireEvent.pointerDown(spotsLayer(), { button: 0, clientX: 200, clientY: 90 });
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
 			vi.useFakeTimers();
 			const clickOffFrame = () => {
 				at(80);
 				fireEvent(video, new Event("seeked"));
-				fireEvent.pointerDown(spotsLayer(), { button: 0, clientX: 400, clientY: 225 });
+				fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 400, clientY: 225 });
 			};
 			clickOffFrame();
 			act(() => { vi.advanceTimersByTime(2000); });
 			clickOffFrame();
 			act(() => { vi.advanceTimersByTime(2000); });
-			expect(screen.getByTestId("video-stage-status")).toHaveTextContent("Spots go on the comment's frame");
+			expect(screen.getByTestId("video-stage-status")).toHaveTextContent("Markers go on the comment's frame");
 			act(() => { vi.advanceTimersByTime(1100); });
 			vi.useRealTimers();
 			expect(screen.queryByTestId("video-stage-status")).toBeNull();
@@ -1306,25 +1448,25 @@ describe("TaskImageViewer video review", () => {
 			at(5);
 			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
 			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
-			fireEvent.pointerDown(spotsLayer(), { button: 0, clientX: 400, clientY: 225 });
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 400, clientY: 225 });
 			await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "here");
 			await user.click(screen.getByRole("button", { name: "Send now" }));
-			expect(await screen.findByTestId("video-stage-status")).toHaveTextContent("Saving the frame with its spots…");
+			expect(await screen.findByTestId("video-stage-status")).toHaveTextContent("Saving the frame with its markers…");
 			expect(reviewApi().sendAgentMessageNow).not.toHaveBeenCalled();
 			resolveStill("UE5H");
 			await waitFor(() => expect(reviewApi().sendAgentMessageNow).toHaveBeenCalledTimes(1));
 			expect(reviewApi().setReviewCommentStill).toHaveBeenCalled();
-			expect((reviewApi().sendAgentMessageNow.mock.calls[0][0] as { text: string }).text).toContain('still="/up/demo-70250ms-spots.png"');
+			expect((reviewApi().sendAgentMessageNow.mock.calls[0][0] as { text: string }).text).toContain('still="/up/demo-70250ms-markers.png"');
 		});
 
-		it("still stores the comment and its spots when no still can be made", async () => {
+		it("still stores the comment and its markers when no still can be made", async () => {
 			frameStill.captureFrameStill.mockResolvedValueOnce(null);
 			const user = userEvent.setup();
 			const { at } = await renderClip();
 			at(5);
 			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
 			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
-			fireEvent.pointerDown(spotsLayer(), { button: 0, clientX: 400, clientY: 225 });
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 400, clientY: 225 });
 			await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "here");
 			await user.click(screen.getByRole("button", { name: "Add comment" }));
 			await waitFor(() => expect(reviewApi().addReviewComment).toHaveBeenCalled());
@@ -1335,18 +1477,18 @@ describe("TaskImageViewer video review", () => {
 			expect(reviewApi().setReviewCommentStill).not.toHaveBeenCalled();
 		});
 
-		it("shows a stored comment's spots when its moment is paused on, and hides them while playing", async () => {
+		it("shows a stored comment's markers when its moment is paused on, and hides them while playing", async () => {
 			const stored = moment("m1", 12.5, "#1 flickers", { anchor: { ...moment("m1", 12.5, "").anchor, points: [{ n: 1, x: 0.5, y: 0.5 }, { n: 2, x: 0.1, y: 0.1 }] } });
 			const { video, at } = await renderClip([stored]);
 			at(30);
 			stageVideo(video);
-			expect(screen.queryByTestId("video-spots")).toBeNull();
+			expect(screen.queryByTestId("review-markers")).toBeNull();
 			await userEvent.click(await screen.findByTestId("video-marker"));
 			fireEvent(video, new Event("seeked"));
-			expect(screen.getAllByTestId("video-spot-saved")).toHaveLength(2);
+			expect(screen.getAllByTestId("review-marker-saved")).toHaveLength(2);
 			Object.defineProperty(video, "paused", { configurable: true, get: () => false });
 			fireEvent(video, new Event("play"));
-			expect(screen.queryByTestId("video-spots")).toBeNull();
+			expect(screen.queryByTestId("review-markers")).toBeNull();
 		});
 
 		it("keeps M for the composer text instead of toggling the tool", async () => {
@@ -1356,7 +1498,7 @@ describe("TaskImageViewer video review", () => {
 			const box = await screen.findByPlaceholderText("Leave a comment on this line...");
 			await user.type(box, "mm");
 			expect(box).toHaveValue("mm");
-			expect(screen.getByTestId("video-mark-spots")).toHaveAttribute("aria-pressed", "false");
+			expect(screen.getByTestId("video-markers")).toHaveAttribute("aria-pressed", "false");
 		});
 	});
 
