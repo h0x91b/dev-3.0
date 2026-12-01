@@ -92,7 +92,8 @@ export function planAgentColumnSplit(input: AgentColumnInput): AgentColumnPlan {
 	const count = columns.length + 1;
 	const roomForMain = windowCols - count * separator - count * PANE_SPLIT_MIN_COLS;
 	const mainWidth = Math.min(input.mainWidth ?? Math.floor((windowCols - separator) / 2), roomForMain);
-	if (mainWidth < PANE_SPLIT_MIN_COLS) return { ...stack, squeezed: true };
+	// A main the user narrowed below the minimum keeps its width; only a lack of room for the columns squeezes.
+	if (roomForMain < Math.min(input.mainWidth ?? PANE_SPLIT_MIN_COLS, PANE_SPLIT_MIN_COLS)) return { ...stack, squeezed: true };
 	const widths = evenShares(windowCols - mainWidth - count * separator, count);
 	return {
 		kind: "column",
@@ -185,13 +186,14 @@ export interface LocalAgentSplit {
 /**
  * Where an agent goes when the layout cannot be re-cut: the first one halves the main
  * pane; later ones halve the biggest agent pane that still makes two usable panes
- * (the `dev3 pane run` rule). Past the minimum, the biggest pane is halved anyway.
+ * (the `dev3 pane run` rule). Past the minimum, the least bad split is used anyway.
  */
 export function planLocalAgentSplit(input: { mainPaneId: string; agents: PaneSplitCandidate[]; separator: number }): LocalAgentSplit {
 	const { mainPaneId, agents, separator } = input;
 	if (agents.length === 0) return { target: mainPaneId, orientation: "horizontal", size: "50%" };
 	const plan = planAuxiliarySplit(agents, ["horizontal", "vertical"], separator);
 	if (plan.kind === "split") return { target: plan.paneId, orientation: plan.orientation, size: "" };
+	if (plan.closest) return { target: plan.closest.paneId, orientation: plan.closest.orientation, size: "" };
 	const biggest = [...agents].sort((a, b) => b.cols * b.rows - a.cols * a.rows || a.order - b.order)[0];
 	return { target: biggest.paneId, orientation: "vertical", size: "" };
 }

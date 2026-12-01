@@ -15,7 +15,7 @@ import {
 	planWidthResizes,
 	type AgentColumnPane,
 } from "../../shared/agent-column-plan";
-import { splitCells } from "../../shared/pane-split-plan";
+import { planAuxiliarySplit, splitCells } from "../../shared/pane-split-plan";
 import { createSplitTree, splitPane } from "../../shared/split-tree";
 import { PANE_SPLIT_MIN_ROWS } from "../../shared/pane-split-plan";
 
@@ -101,6 +101,15 @@ describe("planAgentColumnSplit", () => {
 		// Two columns of at least 40 plus two dividers leave 118 for main.
 		expect(result.widths[0].width).toBe(118);
 		expect(result.newWidth).toBe(40);
+	});
+
+	it("opens a column beside a main pane the user narrowed below the minimum, and leaves it alone", () => {
+		const input = { mainPaneId: "%0", panes: column(36, 184, ["%1", "%2", "%3", "%4", "%5"]), separator: 1, windowCols: 220, mainWidth: 35 };
+		const result = planAgentColumnSplit(input);
+		if (result.kind !== "column") throw new Error("expected a new column");
+		expect(result.widths[0]).toEqual({ paneId: "%0", width: 35 });
+		// 220 - 35 - 2 dividers = 183 over two columns.
+		expect(result.newWidth).toBe(91);
 	});
 
 	it("keeps squeezing when even the bounded main pane would fall below the minimum", () => {
@@ -266,9 +275,16 @@ describe("planLocalAgentSplit", () => {
 		expect(plan.target).toBe("%2");
 	});
 
-	it("still halves the biggest pane, vertically, when nothing fits the minimum", () => {
-		const plan = planLocalAgentSplit({ mainPaneId: "%0", agents: [agent("%1", 30, 6, 0), agent("%2", 30, 9, 1)], separator: 1 });
-		expect(plan).toEqual({ target: "%2", orientation: "vertical", size: "" });
+	it("uses the least bad split when nothing fits the minimum", () => {
+		const agents = [agent("%1", 30, 6, 0), agent("%2", 30, 9, 1)];
+		const refused = planAuxiliarySplit(agents, ["horizontal", "vertical"], 1);
+		if (refused.kind !== "no-room" || !refused.closest) throw new Error("expected a refused plan with a closest option");
+		expect(planLocalAgentSplit({ mainPaneId: "%0", agents, separator: 1 })).toEqual({ target: refused.closest.paneId, orientation: refused.closest.orientation, size: "" });
+	});
+
+	it("splits a wide but very short pane side by side, not into zero-row halves", () => {
+		const plan = planLocalAgentSplit({ mainPaneId: "%0", agents: [agent("%1", 59, 2, 0), agent("%2", 59, 2, 1)], separator: 1 });
+		expect(plan.orientation).toBe("horizontal");
 	});
 
 	it("splits the biggest pane every time, not the last one, over five spawns beside a foreign pane", () => {

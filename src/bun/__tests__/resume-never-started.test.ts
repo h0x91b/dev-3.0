@@ -158,10 +158,23 @@ describe("first launch ended before a conversation was created", () => {
 	it("anchors on the lowest pane id of the current server when the new session holds more than one pane", async () => {
 		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
 		// A virtual task's shell comes after the main pane; the saved id "%9" belongs to the previous server.
-		vi.mocked(pty.listPaneIds).mockResolvedValueOnce(["%7", "%3"]);
+		vi.mocked(pty.listPaneIds).mockResolvedValueOnce(["%10", "%3"]);
 		await resumeTaskSession("t1");
 
 		expect(splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%3" }));
+	});
+
+	it("still restores window sizing when an extra pane's split throws", async () => {
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane, { ...extraPane, sessionId: "s-codex-2" }] } });
+		vi.mocked(splitAgentColumnPane)
+			.mockRejectedValueOnce(new Error("no space for new pane"))
+			.mockResolvedValueOnce({ backend: "tmux", paneId: "%3" });
+		await resumeTaskSession("t1");
+
+		const splits = vi.mocked(splitAgentColumnPane).mock.invocationCallOrder;
+		expect(splits).toHaveLength(2);
+		expect(restoreWindowSizing).toHaveBeenCalledTimes(1);
+		expect(restoreWindowSizing.mock.invocationCallOrder[0]).toBeGreaterThan(splits[1]);
 	});
 
 	it("gives the window room before the first split and restores sizing after the last one", async () => {
