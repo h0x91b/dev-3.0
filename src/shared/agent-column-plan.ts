@@ -193,7 +193,6 @@ export function planLocalAgentSplit(input: { mainPaneId: string; agents: PaneSpl
 	if (agents.length === 0) return { target: mainPaneId, orientation: "horizontal", size: "50%" };
 	const plan = planAuxiliarySplit(agents, ["horizontal", "vertical"], separator);
 	if (plan.kind === "split") return { target: plan.paneId, orientation: plan.orientation, size: "" };
-	if (plan.closest) return { target: plan.closest.paneId, orientation: plan.closest.orientation, size: "" };
-	const biggest = [...agents].sort((a, b) => b.cols * b.rows - a.cols * a.rows || a.order - b.order)[0];
-	return { target: biggest.paneId, orientation: "vertical", size: "" };
+	if (!plan.closest) throw new Error("planAuxiliarySplit gave no option for a non-empty pane list");
+	return { target: plan.closest.paneId, orientation: plan.closest.orientation, size: "" };
 }
