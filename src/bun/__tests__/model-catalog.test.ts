@@ -13,6 +13,7 @@ import {
 	providerDisplayName,
 	providerKeyEnvName,
 	resolveModelRoleLaunch,
+	sidecarBaseUrl,
 	sidecarProviderKey,
 	uniqueCustomProviderLabel,
 	validateCatalog,
@@ -170,11 +171,59 @@ describe("buildSidecarConfig", () => {
 		expect(stored.providers.find((p) => p.kind === "custom")?.apiFormat).toBeUndefined();
 		const custom = buildSidecarConfig(stored).providers["custom-my-box"];
 		expect(custom.custom_provider_config?.base_provider_type).toBe("openai");
-		expect(custom.network_config?.base_url).toBe("https://llm.example.com/v1");
+		// The sidecar appends `/v1/...` itself; the saved `/v1` must not double it.
+		expect(custom.network_config?.base_url).toBe("https://llm.example.com");
+		expect(stored.providers.find((p) => p.kind === "custom")?.baseUrl).toBe("https://llm.example.com/v1");
 		// Codex speaks nothing but the Responses protocol.
 		expect(custom.custom_provider_config?.allowed_requests.responses).toBe(true);
 		expect(custom.custom_provider_config?.allowed_requests.responses_stream).toBe(true);
 		expect(custom.custom_provider_config?.allowed_requests.list_models).toBe(true);
+	});
+
+	it("lets a custom endpoint reach a private-network host, and only a custom one", () => {
+		// A corporate gateway behind a VPN resolves to 10.x; the sidecar refuses it otherwise.
+		const config = buildSidecarConfig(catalog());
+		expect(config.providers["custom-my-box"].network_config?.allow_private_network).toBe(true);
+		expect(config.providers.openai.network_config?.allow_private_network).toBeUndefined();
+		expect(config.providers.openrouter.network_config?.allow_private_network).toBeUndefined();
+	});
+
+	it("gives an Anthropic-format custom endpoint the same private-network flag and /v1 normalisation", () => {
+		// The sidecar's anthropic provider also appends `/v1/messages` itself.
+		const base = catalog();
+		const anthropic = {
+			...base,
+			providers: base.providers.map((p) => (p.kind === "custom" ? { ...p, apiFormat: "anthropic" as const } : p)),
+		};
+		const network = buildSidecarConfig(anthropic).providers["custom-my-box"].network_config;
+		expect(network?.base_url).toBe("https://llm.example.com");
+		expect(network?.allow_private_network).toBe(true);
+	});
+
+	it("refuses to save a custom base URL with a query or fragment, which the sidecar would splice into the path", () => {
+		const withUrl = (baseUrl: string): ModelCatalog => ({
+			providers: [{ id: "c", kind: "custom", label: "Box", baseUrl }],
+			models: [],
+		});
+		expect(validateCatalog(withUrl("https://h/v1?api-version=1"))).toEqual([{ code: "base-url-query", providerId: "c" }]);
+		expect(validateCatalog(withUrl("https://h/v1#x"))).toEqual([{ code: "base-url-query", providerId: "c" }]);
+		expect(validateCatalog(withUrl("https://h/v1"))).toEqual([]);
+	});
+
+	it.each([
+		["https://llm.example.com/v1", "https://llm.example.com"],
+		["https://llm.example.com/v1/", "https://llm.example.com"],
+		["https://llm.example.com/", "https://llm.example.com"],
+		["https://llm.example.com", "https://llm.example.com"],
+		["https://gw.corp/openai/v1", "https://gw.corp/openai"],
+		["http://10.0.0.5:8080/V1", "http://10.0.0.5:8080"],
+		["  https://h/api/v1//  ", "https://h/api"],
+		// A host named v1 is not a path segment.
+		["https://v1", "https://v1"],
+		["https://h/v1beta", "https://h/v1beta"],
+		["not a url", "not a url"],
+	])("normalises the custom base URL %j for the sidecar", (raw, expected) => {
+		expect(sidecarBaseUrl(raw)).toBe(expected);
 	});
 
 	it("declares an Anthropic-shaped endpoint under the OpenAI operation names, without model listing", () => {

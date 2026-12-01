@@ -1085,6 +1085,7 @@ const settings = {
 	"catalog.issue.unknown-provider": "Un modelo apunta a un proveedor que ya no existe.",
 	"catalog.issue.missing-model-id": "Un modelo no tiene id de proveedor.",
 	"catalog.issue.missing-base-url": "Un endpoint propio necesita su base URL.",
+	"catalog.issue.base-url-query": "Una base URL no puede llevar una query string ni un #fragmento.",
 	"catalog.issue.duplicate-provider": "Dos proveedores resuelven al mismo nombre.",
 	"catalog.rolesTitle": "Roles de modelo",
 	"catalog.rolesHint": "Sirve cada rol de este agente con un modelo de tu catálogo. Un rol vacío usa el modelo con el que arranca este preajuste; ya no lo sirve el modelo propio del agente.",

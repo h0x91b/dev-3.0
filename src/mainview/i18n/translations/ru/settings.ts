@@ -1120,6 +1120,7 @@ const settings = {
 	"catalog.issue.unknown-provider": "Модель ссылается на удалённого провайдера.",
 	"catalog.issue.missing-model-id": "У модели не указан id у провайдера.",
 	"catalog.issue.missing-base-url": "Своему endpoint нужен base URL.",
+	"catalog.issue.base-url-query": "В base URL не должно быть query-строки или #фрагмента.",
 	"catalog.issue.duplicate-provider": "Два провайдера дают одно и то же имя.",
 	"catalog.rolesTitle": "Роли моделей",
 	"catalog.rolesHint": "Раздай роли этого агента моделям из каталога. Пустая роль идёт на модель, которой запускается пресет, — своей моделью агента она уже не обслуживается.",
