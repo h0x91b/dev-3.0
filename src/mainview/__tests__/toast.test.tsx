@@ -7,6 +7,7 @@ import { I18nProvider } from "../i18n";
 import { createPortal } from "react-dom";
 import { _setToastArmDelayForTests, setToastSuppressed, taskToastContext, ToastHost, toast, usePinnedToastSlot } from "../toast";
 import { toastClearanceRef } from "../toast-clearance";
+import { POPOVER_FLOOR, Z_LAYER } from "../z-layers";
 
 /** `ToastHost` localizes its dismiss label, so every render needs the provider. */
 function render(ui: ReactElement) {
@@ -1362,7 +1363,7 @@ describe("agent message bursts against stray clicks", () => {
 describe("ToastHost over an open modal", () => {
 	function Modal({ onClose }: { onClose: () => void }) {
 		return createPortal(
-			<div data-testid="backdrop" className="fixed inset-0 z-[1000]" onClick={(e) => e.target === e.currentTarget && onClose()}>
+			<div data-testid="backdrop" className="fixed inset-0" style={{ zIndex: Z_LAYER.modal }} onClick={(e) => e.target === e.currentTarget && onClose()}>
 				<div role="dialog" aria-modal="true">
 					<button type="button">Keep me focused</button>
 				</div>
@@ -1374,7 +1375,8 @@ describe("ToastHost over an open modal", () => {
 	it("stacks above the modal tier", () => {
 		render(<ToastHost />);
 		const stack = document.querySelector<HTMLElement>("[data-toast-stack]")!;
-		expect(Number(stack.style.zIndex)).toBeGreaterThan(1000);
+		expect(Number(stack.style.zIndex)).toBeGreaterThan(Z_LAYER.modal);
+		expect(Number(stack.style.zIndex)).toBeLessThan(POPOVER_FLOOR);
 		expect(stack.className).not.toMatch(/\bz-\[/);
 	});
 

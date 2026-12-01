@@ -777,7 +777,7 @@ function MenuShell({ top, left, alignEnd = false, label, testId, className, onCl
 	return createPortal(
 		<>
 			<div
-				className="fixed inset-0 z-[200]"
+				className="fixed inset-0 z-[10000]"
 				onClick={onClose}
 				onContextMenu={(event) => {
 					event.preventDefault();
@@ -790,7 +790,7 @@ function MenuShell({ top, left, alignEnd = false, label, testId, className, onCl
 				aria-label={label}
 				onKeyDown={onMenuKeyDown}
 				data-testid={testId}
-				className={`fixed z-[201] rounded-xl bg-overlay p-1 ring-1 ring-edge-active shadow-2xl shadow-black/40 ${className} ${position ? "" : "invisible"}`}
+				className={`fixed z-[10001] rounded-xl bg-overlay p-1 ring-1 ring-edge-active shadow-2xl shadow-black/40 ${className} ${position ? "" : "invisible"}`}
 				style={{ top: position?.top ?? top, left: position?.left ?? left }}
 			>
 				{children}
