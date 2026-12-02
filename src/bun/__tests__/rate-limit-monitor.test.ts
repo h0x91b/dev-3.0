@@ -253,6 +253,20 @@ describe("attachTaskIdentity", () => {
 		expect(out[0]).toMatchObject({ projectId: "B", projectName: "B", taskTitle: "b0" });
 	});
 
+	it("does not mark a hibernated task as waiting on the user: its agent is gone", async () => {
+		const out = await attachTaskIdentity(
+			[session("awake", 1000), session("asleep", 999)],
+			{
+				projects: async () => [project("B")],
+				tasks: async () => [
+					task("awake", "user-questions"),
+					{ ...task("asleep", "user-questions"), hibernated: true } as Task,
+				],
+			},
+		);
+		expect(out.map((s) => [s.taskId, s.awaitingUser])).toEqual([["awake", true], ["asleep", false]]);
+	});
+
 	it("keeps other projects' sessions when one board cannot be read, and drops finished tasks", async () => {
 		const out = await attachTaskIdentity([session("x", 2), session("y", 1)], {
 			projects: async () => [project("broken"), project("ok")],

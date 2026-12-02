@@ -19036,3 +19036,23 @@ describe("launchers refuse a missing worktree before touching anything", () => {
 		expect(mockSpawn.mock.calls.some(([cmd]) => Array.isArray(cmd) && (cmd.includes("split-window") || cmd.includes("new-window")))).toBe(false);
 	});
 });
+
+describe("handlers.getUpdateRestartContext", () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it("counts only tasks with an agent working right now", async () => {
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+		vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+		vi.mocked(data.loadTasks).mockResolvedValue([
+			makeTask({ id: "live", status: "in-progress" }),
+			makeTask({ id: "review", status: "review-by-ai" }),
+			makeTask({ id: "asleep", status: "in-progress", hibernated: true }),
+			makeTask({ id: "waiting", status: "user-questions" }),
+			makeTask({ id: "exited", status: "in-progress", worktreePath: "/wt", runtimeState: { runtime: "running", updatedAt: 1 }, agentExitedAt: "2026-11-13T10:00:00.000Z" }),
+		]);
+
+		const result = await handlers.getUpdateRestartContext();
+
+		expect(result.workingTasks).toBe(2);
+	});
+});

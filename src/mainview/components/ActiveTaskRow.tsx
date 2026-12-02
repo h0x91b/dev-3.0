@@ -2,7 +2,7 @@ import { memo, useMemo, useState, type Dispatch } from "react";
 import { COORDINATOR_TITLE, TaskRoleChip } from "./TaskRoleBand";
 import { TaskRefText } from "./TaskRefText";
 import type { CodingAgent, Label, PortInfo, Project, Task, TaskPRBadgeInfo, TaskPriority, TaskStatus } from "../../shared/types";
-import { getAllowedTransitions, getTaskTitle, isCoordinatorTask, isTaskAgentless, isTaskDisconnected } from "../../shared/types";
+import { getAllowedTransitions, getTaskTitle, isCoordinatorTask, isTaskAgentless, isTaskDisconnected, isTaskWorking } from "../../shared/types";
 import { earlierPullRequests } from "../../shared/task-pull-requests";
 import { api } from "../rpc";
 import { toast } from "../toast";
@@ -133,9 +133,8 @@ function ActiveTaskRow({
 	const activeCol = task.customColumnId
 		? (taskProject.customColumns ?? []).find((c) => c.id === task.customColumnId)
 		: null;
-	// Busy statuses keep the flowing highlight the thin rail used to carry — the
-	// ring reports the stage, not that an agent is moving right now.
-	const isBusy = (task.status === "in-progress" || task.status === "review-by-ai") && !agentless;
+	// The flowing highlight the thin rail used to carry: an agent is working right now.
+	const isBusy = isTaskWorking(task);
 
 	async function handleMove(newStatus: TaskStatus, opts?: { alwaysConfirm?: boolean; anchor?: HTMLElement }) {
 		statusMenu.setOpen(false);

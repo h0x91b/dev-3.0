@@ -57,9 +57,9 @@ export const STALLED_AFTER_HOURS = 4;
 const STALLED_AFTER_MS = STALLED_AFTER_HOURS * 60 * 60 * 1000;
 
 /** An agent-time status (`in-progress`, `review-by-ai`) idle for {@link STALLED_AFTER_HOURS} (`is:stalled`).
- *  A task parked in a custom column was put there on purpose, so it never stalls. */
+ *  A task parked in a custom column was put there on purpose, and a hibernated one has no agent to stall, so neither stalls. */
 export function isTaskStalled(task: Task, nowMs: number): boolean {
-	if (task.customColumnId || !AGENT_TIME_STATUSES.includes(task.status)) return false;
+	if (task.hibernated || task.customColumnId || !AGENT_TIME_STATUSES.includes(task.status)) return false;
 	const since = taskActivityTime(task);
 	return since > 0 && nowMs - since >= STALLED_AFTER_MS;
 }

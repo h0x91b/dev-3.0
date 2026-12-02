@@ -121,8 +121,8 @@ const updates = {
 	"changelog.noResults": "Nada coincide con tu búsqueda o filtros.",
 	"changelog.resetFilters": "Restablecer filtros",
 	"update.remoteLinkSurvives": "El enlace público y esta sesión se conservan: la página se reconecta por sí sola.",
-	"update.tasksInProgressWarning_one": "{count} tarea está en curso. Reiniciar ahora puede interrumpir su agente.",
-	"update.tasksInProgressWarning_other": "{count} tareas están en curso. Reiniciar ahora puede interrumpir sus agentes.",
+	"update.workingTasksWarning_one": "{count} agente está trabajando. Reiniciar ahora puede interrumpirlo.",
+	"update.workingTasksWarning_other": "{count} agentes están trabajando. Reiniciar ahora puede interrumpirlos.",
 	"changelog.showMore": "Mostrar más",
 };
 

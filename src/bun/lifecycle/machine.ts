@@ -55,6 +55,16 @@ function effect<T extends Omit<LifecycleEffect, "onError">>(
 	} as LifecycleEffect;
 }
 
+/**
+ * A parked task has no agent working, so it leaves a working column for
+ * "user-questions". Review-by-user, review-by-colleague and custom columns stay.
+ */
+function parkedColumn(column: LifecycleColumn): LifecycleColumn {
+	const working = column.customColumnId === null
+		&& (column.status === "in-progress" || column.status === "review-by-ai");
+	return working ? { status: "user-questions", customColumnId: null } : column;
+}
+
 function unchanged(state: LifecycleState): TransitionResult {
 	return { next: state, effects: [] };
 }
@@ -651,9 +661,12 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 				};
 			}
 			const runtime = { phase: "idle" } as const;
+			const column = parkedColumn(state.column);
+			const moved = column !== state.column;
 			return {
 				next: {
 					...state,
+					column,
 					runtime,
 					facts: { ...state.facts, hibernated: true },
 				},
@@ -667,7 +680,12 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 					// Only manual confirmation authorizes killing unrelated cwd holders.
 					...(event.inactivity ? [] : [effect({ type: "reapWorktreeProcesses" })]),
 					effect({ type: "releasePorts" }),
-					effect({ type: "persistRuntime", runtime, taskPatch: { hibernated: true } }, "abort"),
+					effect({
+						type: "persistRuntime",
+						runtime,
+						...(moved ? { column } : {}),
+						taskPatch: { hibernated: true },
+					}, "abort"),
 					effect({ type: "push", message: "taskUpdated", view: "current" }),
 				],
 			};
@@ -684,10 +702,20 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 			};
 		case "wakeRequested": {
 			if (state.facts.hibernated !== true) return unchanged(state);
+			// Data hibernated by an older build may still sit in a working column.
+			const column = parkedColumn(state.column);
+			const moved = column !== state.column;
 			return {
-				next: { ...state, facts: { ...state.facts, hibernated: false } },
+				next: { ...state, column, facts: { ...state.facts, hibernated: false } },
 				effects: [
-					effect({ type: "persistTaskPatch", taskPatch: { hibernated: false } }, "abort"),
+					moved
+						? effect({
+							type: "persistRuntime",
+							runtime: state.runtime,
+							column,
+							taskPatch: { hibernated: false },
+						}, "abort")
+						: effect({ type: "persistTaskPatch", taskPatch: { hibernated: false } }, "abort"),
 					effect({ type: "push", message: "taskUpdated", view: "current" }),
 				],
 			};

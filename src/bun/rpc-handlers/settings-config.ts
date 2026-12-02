@@ -52,7 +52,7 @@ import { agentBinaryPathOverride, brokenCustomPath, enforcedCustomBinaryPaths, i
 import { agentAlternativeInstallCommand, agentInstallCommand } from "../../shared/agent-install";
 import { harnessReadinessFrom } from "../harness-readiness";
 import { validateEnvMap } from "../../shared/env-text";
-import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow, normalizeProjectName, PROJECT_NAME_MAX_LENGTH, repoConfigEnabled, STORAGE_TRACKED_CONFLICT_ERROR, storageSwitchBlocker } from "../../shared/types";
+import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow, isTaskWorking, normalizeProjectName, PROJECT_NAME_MAX_LENGTH, repoConfigEnabled, STORAGE_TRACKED_CONFLICT_ERROR, storageSwitchBlocker } from "../../shared/types";
 
 import { writeShellInit } from "../shell-init";
 import { previewShellPrompt } from "../shell-prompt-preview";
@@ -707,21 +707,21 @@ async function applyUpdate(): Promise<{ restarting: boolean; message?: string }>
  * browser can see a timer running on the desktop, so it must not fire under them.
  * The manual restart stays available in every state.
  */
-async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteActive: boolean; tasksInProgress: number }> {
+async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteActive: boolean; workingTasks: number }> {
 	const headless = isHeadless();
 	const { isRemoteAccessActive } = await import("../remote-access-server");
 	const remoteActive = isRemoteAccessActive();
-	let tasksInProgress = 0;
+	let workingTasks = 0;
 	try {
 		const projects = [...await data.loadProjects(), ...await data.loadVirtualProjects()];
 		for (const project of projects) {
 			const tasks = await data.loadTasks(project);
-			tasksInProgress += tasks.filter((task) => task.status === "in-progress").length;
+			workingTasks += tasks.filter(isTaskWorking).length;
 		}
 	} catch (err) {
-		log.warn("getUpdateRestartContext: could not count in-progress tasks", { error: String(err) });
+		log.warn("getUpdateRestartContext: could not count working tasks", { error: String(err) });
 	}
-	return { headless, remoteActive, tasksInProgress };
+	return { headless, remoteActive, workingTasks };
 }
 
 async function saveLastRoute({ route }: { route: string }): Promise<void> {

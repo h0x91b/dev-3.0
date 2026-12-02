@@ -196,7 +196,7 @@ export function computePeriodTime(
 			if (aliveInWindow - known > GAP_TOLERANCE_MS) result.gapTasks += 1;
 		}
 		if (!lifetimeFocus && untimedFocus > 0 && aliveInWindow > 0) result.untimedFocusTasks += 1;
-		if (e.hibernated && agent > 0) result.hibernatedAgentTasks += 1;
+		if (e.hibernated && agent > 0 && AGENT.has(e.status)) result.hibernatedAgentTasks += 1;
 		if (inFlight > 0) result.activeTasks += 1;
 
 		result.inFlightMs += inFlight;

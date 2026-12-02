@@ -167,6 +167,12 @@ describe("computePeriodTime — parallel agents", () => {
 		expect(r.hibernatedAgentTasks).toBe(1);
 	});
 
+	it("does not flag a hibernated task that now sits outside the agent columns", () => {
+		const r = lastWeek([logged([[3 * DAY, "in-progress"], [1 * DAY, "user-questions"]], { hibernated: true })]);
+		expect(r.agentMs).toBe(2 * DAY);
+		expect(r.hibernatedAgentTasks).toBe(0);
+	});
+
 	it("unionMs merges touching and nested intervals", () => {
 		expect(unionMs([[0, 10], [10, 20], [2, 5], [30, 40], [35, 36]])).toBe(30);
 		expect(unionMs([])).toBe(0);

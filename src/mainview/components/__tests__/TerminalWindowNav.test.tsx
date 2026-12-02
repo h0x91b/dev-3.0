@@ -32,10 +32,10 @@ function Terminal() {
 	return <div data-testid="terminal">term</div>;
 }
 
-function renderNav(taskStatus?: "in-progress" | "user-questions", taskTitle?: string) {
+function renderNav(taskTitle?: string, state: { agentWorking?: boolean; agentWaiting?: boolean } = {}) {
 	return render(
 		<I18nProvider>
-			<TerminalWindowNav taskId="task-1" taskStatus={taskStatus} taskTitle={taskTitle}>
+			<TerminalWindowNav taskId="task-1" agentWorking={state.agentWorking} agentWaiting={state.agentWaiting} taskTitle={taskTitle}>
 				<Terminal />
 			</TerminalWindowNav>
 		</I18nProvider>,
@@ -90,7 +90,7 @@ describe("TerminalWindowNav", () => {
 
 	it("the home window is named after the task, like the tmux bar", async () => {
 		respond([win(1, "✳ agent pane title", { home: true, active: true }), win(2, "zsh")]);
-		renderNav(undefined, "Make tmux windows discoverable");
+		renderNav("Make tmux windows discoverable");
 		expect(await screen.findByRole("tab", { name: "Make tmux windows discoverable, agent" })).toBeInTheDocument();
 		expect(screen.getByRole("tab", { name: "zsh" })).toBeInTheDocument();
 	});
@@ -103,8 +103,21 @@ describe("TerminalWindowNav", () => {
 
 	it("names the agent's state on the home window", async () => {
 		respond([win(1, "Fix auth", { home: true }), win(2, "zsh", { active: true })]);
-		renderNav("user-questions");
+		const { unmount } = renderNav(undefined, { agentWaiting: true });
 		expect(await screen.findByRole("tab", { name: "Fix auth, agent, waiting for you" })).toBeInTheDocument();
+		unmount();
+		// No agent to wait (a plain-shell wake): the home tab claims nothing.
+		renderNav();
+		expect(await screen.findByRole("tab", { name: "Fix auth, agent" })).toBeInTheDocument();
+	});
+
+	it("names the home window working only when the task reports an agent working", async () => {
+		respond([win(1, "Fix auth", { home: true }), win(2, "zsh", { active: true })]);
+		const { unmount } = renderNav(undefined, { agentWorking: true });
+		expect(await screen.findByRole("tab", { name: "Fix auth, agent, working" })).toBeInTheDocument();
+		unmount();
+		renderNav();
+		expect(await screen.findByRole("tab", { name: "Fix auth, agent" })).toBeInTheDocument();
 	});
 
 	it("clicking a window switches to it by id", async () => {
@@ -260,7 +273,7 @@ describe("TerminalWindowNav", () => {
 
 	it("a window the user named shows that name over its automatic one and the task title", async () => {
 		respond([win(1, "Claude Code", { home: true, active: true, customName: "Builder" }), win(2, "vite", { customName: "Vite" })]);
-		renderNav(undefined, "Fix auth");
+		renderNav("Fix auth");
 		expect(await screen.findByRole("tab", { name: "Builder, agent" })).toBeInTheDocument();
 		expect(screen.getByRole("tab", { name: "Vite" })).toBeInTheDocument();
 	});

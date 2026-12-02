@@ -19,7 +19,7 @@ vi.mock("../../rpc", () => ({
 			applyUpdate: vi.fn(),
 			// The update plaque asks what a restart would interrupt (and whether it keeps
 			// the remote link) as soon as an update is offered.
-			getUpdateRestartContext: vi.fn().mockResolvedValue({ headless: false, remoteActive: false, tasksInProgress: 0 }),
+			getUpdateRestartContext: vi.fn().mockResolvedValue({ headless: false, remoteActive: false, workingTasks: 0 }),
 			saveLastRoute: vi.fn(),
 			renameTask: vi.fn(),
 			// `behindOrigin` > 0 keeps the pull button rendered — it hides when there is nothing to pull.
@@ -1001,7 +1001,7 @@ describe("GlobalHeader — update countdown", () => {
 		mockedApi.request.saveLastRoute.mockResolvedValue(undefined as any);
 		// Auto-restart now requires a KNOWN non-headless context, so each test states
 		// it — `clearAllMocks` clears calls but not an implementation a sibling set.
-		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: false, tasksInProgress: 0 });
+		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: false, workingTasks: 0 });
 	});
 
 	afterEach(() => {
@@ -1127,11 +1127,11 @@ describe("GlobalHeader — update countdown", () => {
 	});
 
 	it("does not restart the moment remote access goes away — it starts a fresh timer", async () => {
-		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: true, tasksInProgress: 0 });
+		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: true, workingTasks: 0 });
 		renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
 		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
-		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: false, tasksInProgress: 0 });
+		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: false, workingTasks: 0 });
 		await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
 		expect(mockedApi.request.applyUpdate).not.toHaveBeenCalled();
 
@@ -1160,7 +1160,7 @@ describe("GlobalHeader — update countdown", () => {
 	// `dev3 remote` server, where an unattended restart from a phone tab is exactly
 	// what the quiet-window policy refuses. Not knowing means not restarting.
 	it("does NOT auto-restart on a headless box", async () => {
-		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: true, remoteActive: false, tasksInProgress: 0 });
+		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: true, remoteActive: false, workingTasks: 0 });
 		renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
 
 		act(() => { vi.advanceTimersByTime(300_000); });
@@ -1183,7 +1183,7 @@ describe("GlobalHeader — update countdown", () => {
 	// They cannot see a countdown running on the desktop, so it must not run at all —
 	// not "run and refuse to fire". The manual button stays, with a line saying why.
 	it("never runs the countdown while remote access is engaged", async () => {
-		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: true, tasksInProgress: 0 });
+		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: true, workingTasks: 0 });
 		renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
 		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
@@ -1202,7 +1202,7 @@ describe("GlobalHeader — update countdown", () => {
 		act(() => { vi.advanceTimersByTime(10_000); });
 		expect(screen.getByText(/Restart to Update \(\d+s\)/)).toBeInTheDocument();
 
-		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: true, tasksInProgress: 0 });
+		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: true, workingTasks: 0 });
 		await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
 
 		expect(screen.queryByText(/Restart to Update \(\d+s\)/)).not.toBeInTheDocument();
@@ -1216,12 +1216,12 @@ describe("GlobalHeader — update countdown", () => {
 	// The other direction, and deliberately a FULL five minutes rather than the
 	// remainder of an old one: the machine was just handed back.
 	it("starts a fresh five minutes once remote access goes away", async () => {
-		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: true, tasksInProgress: 0 });
+		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: true, workingTasks: 0 });
 		renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
 		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 		expect(screen.queryByText(/Restart to Update \(\d+s\)/)).not.toBeInTheDocument();
 
-		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: false, tasksInProgress: 0 });
+		mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: false, workingTasks: 0 });
 		await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
 
 		expect(screen.getByText(/Restart to Update \(300s\)/)).toBeInTheDocument();

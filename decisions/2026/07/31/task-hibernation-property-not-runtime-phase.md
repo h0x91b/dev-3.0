@@ -1,3 +1,5 @@
+Superseded in part on 2026-11-30 by `decisions/2026/11/30/hibernate-leaves-working-status.md`: hibernating a task in `in-progress` or `review-by-ai` now moves it to `user-questions`, so the column is no longer always kept.
+
 Superseded in part on 2026-10-23 by `decisions/2026/10/23/cli-hibernate-wake-through-launch-approval.md`: waking with a plain shell now uses `wakeTaskShell` (no agent, `sessionState` kept), not `restartTask`, and the CLI can hibernate and wake.
 
 # 184 — Task hibernation is a property, not a runtime phase

@@ -321,10 +321,11 @@ export interface Task {
 	 * True while the task is hibernated: its agent, tmux session and dev server
 	 * were killed to reclaim memory, while the worktree, branch, uncommitted
 	 * changes, notes and PR state stay untouched. A property of the task, not a
-	 * column and not a runtime phase — the task keeps its column, sorts below
-	 * every live P4 ({@link taskSortRank}) and refuses column changes
-	 * ({@link HIBERNATED_TASK_MOVE_ERROR}) until an explicit wake. Absent/false on
-	 * every pre-existing task, so older app versions see an ordinary task.
+	 * column and not a runtime phase — a builtin working column parks in
+	 * `user-questions`, any other column stays; it sorts below every live P4
+	 * ({@link taskSortRank}) and refuses column changes
+	 * ({@link HIBERNATED_TASK_MOVE_ERROR}) until an explicit wake. Absent/false
+	 * on every pre-existing task, so older app versions see an ordinary task.
 	 */
 	hibernated?: boolean;
 	/** Hidden from the Active Tasks sidebar only, group-wide; nothing else reads it.

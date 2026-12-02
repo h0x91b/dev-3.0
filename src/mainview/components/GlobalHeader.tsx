@@ -170,7 +170,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const overflowMenuRef = useRef<HTMLDivElement>(null);
 	const [showUpdateDropdown, setShowUpdateDropdown] = useState(false);
 	const [restarting, setRestarting] = useState(false);
-	const [restartContext, setRestartContext] = useState<{ headless: boolean; remoteActive: boolean; tasksInProgress: number } | null>(null);
+	const [restartContext, setRestartContext] = useState<{ headless: boolean; remoteActive: boolean; workingTasks: number } | null>(null);
 	const [showToast, setShowToast] = useState(false);
 	const pinnedToastSlot = usePinnedToastSlot();
 	// Seconds left before the unattended restart; `null` = no timer is running. Only a
@@ -1222,7 +1222,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 									version={updateVersion}
 									changelog={updateChangelog}
 									restarting={restarting}
-									tasksInProgress={restartContext?.tasksInProgress ?? 0}
+									workingTasks={restartContext?.workingTasks ?? 0}
 									keepsRemoteLink={restartContext?.headless ?? false}
 									onRestart={handleRestart}
 									onSeeAllChanges={() => {

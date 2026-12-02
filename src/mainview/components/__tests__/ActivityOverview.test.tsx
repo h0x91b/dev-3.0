@@ -718,6 +718,90 @@ describe("ActivityOverview accessibility and copy regressions", () => {
 		expect(screen.queryByText(/\bai review\b/)).toBeNull();
 	});
 
+	it("does not count hibernated or agentless tasks as working", async () => {
+		vi.clearAllMocks();
+		mockedApi.request.getAllProjectTasks.mockResolvedValue([
+			{
+				projectId: "p1",
+				todoCount: 0,
+				tasks: [
+					{ ...mockTask, id: "t1", status: "in-progress" as const },
+					{ ...mockTask, id: "t2", status: "in-progress" as const, hibernated: true },
+					{ ...mockTask, id: "t3", status: "review-by-ai" as const, hibernated: true },
+					{ ...mockTask, id: "t4", status: "in-progress" as const, worktreePath: "/wt", agentExitedAt: "2026-11-13T10:00:00.000Z", runtimeState: { runtime: "running", updatedAt: 1 } },
+				],
+			},
+		]);
+
+		render(
+			<I18nProvider>
+				<ActivityOverview projects={[mockProject]} navigate={vi.fn()} dispatch={vi.fn()} bellCounts={new Map()} />
+			</I18nProvider>,
+		);
+
+		expect(await screen.findByText("1 agent working")).toBeInTheDocument();
+		expect(screen.queryByText(/in AI review/)).toBeNull();
+	});
+
+	it("lists hibernated and agentless tasks in a working status as parked rows, without a working label", async () => {
+		vi.clearAllMocks();
+		mockedApi.request.getAllProjectTasks.mockResolvedValue([
+			{
+				projectId: "p1",
+				todoCount: 0,
+				tasks: [
+					{ ...mockTask, id: "t1", title: "Live work", status: "in-progress" as const },
+					{ ...mockTask, id: "t2", title: "Sleeping work", status: "in-progress" as const, hibernated: true },
+					{ ...mockTask, id: "t3", title: "Sleeping review", status: "review-by-ai" as const, hibernated: true },
+					{ ...mockTask, id: "t4", title: "Exited work", status: "in-progress" as const, worktreePath: "/wt", agentExitedAt: "2026-11-13T10:00:00.000Z", runtimeState: { runtime: "running", updatedAt: 1 } },
+				],
+			},
+		]);
+
+		render(
+			<I18nProvider>
+				<ActivityOverview projects={[mockProject]} navigate={vi.fn()} dispatch={vi.fn()} bellCounts={new Map()} />
+			</I18nProvider>,
+		);
+
+		expect(await screen.findByText("Sleeping work")).toBeInTheDocument();
+		expect(screen.getByText("Sleeping review")).toBeInTheDocument();
+		expect(screen.getByText("Exited work")).toBeInTheDocument();
+		// The live task stays summarized, never a titled row.
+		expect(screen.queryByText("Live work")).toBeNull();
+		expect(screen.getAllByTestId("activity-hibernated-badge")).toHaveLength(2);
+		expect(screen.getByTestId("activity-no-agent-badge")).toBeInTheDocument();
+		expect(screen.getByText("1 agent working")).toBeInTheDocument();
+		// Parked rows keep their column label, muted instead of status-coloured; the live task is only in the summary.
+		const labels = [...screen.getAllByText("Agent is Working"), screen.getByText("AI Review")];
+		expect(labels).toHaveLength(3);
+		for (const label of labels) {
+			expect(label).toHaveClass("text-fg-muted");
+			expect(label.getAttribute("style") ?? "").not.toContain("color");
+		}
+	});
+
+	it("keeps a shutting-down in-progress task out of the rows", async () => {
+		vi.clearAllMocks();
+		mockedApi.request.getAllProjectTasks.mockResolvedValue([
+			{
+				projectId: "p1",
+				todoCount: 0,
+				tasks: [{ ...mockTask, id: "t1", title: "Closing work", status: "in-progress" as const, shuttingDown: true }],
+			},
+		]);
+
+		render(
+			<I18nProvider>
+				<ActivityOverview projects={[mockProject]} navigate={vi.fn()} dispatch={vi.fn()} bellCounts={new Map()} />
+			</I18nProvider>,
+		);
+
+		await screen.findByText("My Project");
+		expect(screen.queryByText("Closing work")).toBeNull();
+		expect(screen.queryByTestId("activity-row-complete")).toBeNull();
+	});
+
 	it("keeps the drag affordance out of the tab order and off the accessibility tree", async () => {
 		vi.clearAllMocks();
 		mockedApi.request.getAllProjectTasks.mockResolvedValue([{ projectId: "p1", tasks: [mockTask], todoCount: 0 }]);
@@ -873,6 +957,36 @@ describe("ActivityOverview — spaces grouping", () => {
 		await waitFor(() => expect(screen.getByTestId("space-header-sp_a")).toHaveTextContent("Client X"));
 		expect(within(screen.getByTestId("space-group-sp_a")).getByText("My Project")).toBeInTheDocument();
 		expect(within(screen.getByTestId("space-group-rest")).getByText("Loose Project")).toBeInTheDocument();
+	});
+
+	it("leaves hibernated tasks out of a space header's working count", async () => {
+		vi.clearAllMocks();
+		mockedApi.request.getAllProjectTasks.mockResolvedValue([
+			{
+				projectId: "p1",
+				todoCount: 0,
+				tasks: [
+					{ ...mockTask, id: "t1", status: "in-progress" as const },
+					{ ...mockTask, id: "t2", status: "in-progress" as const, hibernated: true },
+					{ ...mockTask, id: "t3", status: "review-by-ai" as const, hibernated: true },
+				],
+			},
+		]);
+		(mockedApi.request.getSpaces as ReturnType<typeof vi.fn>).mockResolvedValue({
+			version: 1,
+			spaces: [{ id: "sp_a", name: "Client X", parentId: null, projectIds: ["p1"], createdAt: 1 }],
+			order: ["sp_a"],
+		});
+
+		render(
+			<I18nProvider>
+				<ActivityOverview projects={[mockProject]} navigate={vi.fn()} dispatch={vi.fn()} bellCounts={new Map()} />
+			</I18nProvider>,
+		);
+
+		const header = await screen.findByTestId("space-header-sp_a");
+		await waitFor(() => expect(header).toHaveTextContent("1 working"));
+		expect(header).not.toHaveTextContent("3 working");
 	});
 });
 
