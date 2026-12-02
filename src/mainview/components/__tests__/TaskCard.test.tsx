@@ -769,6 +769,20 @@ describe("TaskCard", () => {
 		});
 	});
 
+	describe("parked card rail", () => {
+		it("says PAUSED instead of WORKING on a hibernated in-progress card", () => {
+			renderCard(makeTask({ status: "in-progress", worktreePath: "/tmp/wt", hibernated: true }));
+
+			expect(screen.getByTestId("task-card-rail-word")).toHaveTextContent("PAUSED");
+		});
+
+		it("keeps WORKING on a live in-progress card", () => {
+			renderCard(makeTask({ status: "in-progress", worktreePath: "/tmp/wt" }));
+
+			expect(screen.getByTestId("task-card-rail-word")).toHaveTextContent("WORKING");
+		});
+	});
+
 	describe("hibernated card quick-cancel", () => {
 		const hibernated = () =>
 			makeTask({ status: "review-by-user", worktreePath: "/tmp/wt", branchName: "dev3/test", hibernated: true });

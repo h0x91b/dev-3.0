@@ -57,9 +57,14 @@ export function shortenForRail(name: string, max: number = RAIL_LABEL_MAX): stri
 }
 
 /** The stacked rail word. Hidden from assistive tech: the button's name carries the full label. */
-function RailWord({ label, color, className = "" }: { label: string; color: string; className?: string }) {
+function RailWord({ label, color, muted = false, className = "" }: { label: string; color: string; muted?: boolean; className?: string }) {
 	return (
-		<span data-testid="task-card-rail-word" aria-hidden="true" className={`${RAIL_LABEL_CLASS} ${className}`} style={{ color }}>
+		<span
+			data-testid="task-card-rail-word"
+			aria-hidden="true"
+			className={`${RAIL_LABEL_CLASS} ${muted ? "text-fg-muted" : ""} ${className}`}
+			style={muted ? undefined : { color }}
+		>
 			{splitGraphemes(label).map((glyph, i) => (
 				<span key={i} className={RAIL_LETTER_CLASS}>
 					{glyph.trim() ? glyph : "\u00a0"}
@@ -103,6 +108,8 @@ interface TaskCardRailProps {
 	autoLabel?: boolean;
 	/** A picture of the rail (reference previews): no menu, no moves, nothing focusable. */
 	readOnly?: boolean;
+	/** Hibernated or agentless: the column stays, the rail stops claiming work. */
+	parked?: boolean;
 }
 
 /**
@@ -128,12 +135,16 @@ export default function TaskCardRail({
 	touch = false,
 	autoLabel = false,
 	readOnly = false,
+	parked = false,
 }: TaskCardRailProps) {
 	const t = useT();
 	const stage = getPipelineIndex(status) + 1;
 	const total = PIPELINE_STAGES.length;
 	const fullLabel = customColumn ? customColumn.name : getStatusLabel(status, t, project);
-	const railLabel = customColumn ? shortenForRail(customColumn.name) : t(RAIL_LABEL_KEY[status]);
+	const paused = parked && !customColumn && status === "in-progress";
+	const railLabel = customColumn
+		? shortenForRail(customColumn.name)
+		: t(paused ? "status.rail.paused" : RAIL_LABEL_KEY[status]);
 	const stageLabel = t("pipeline.stageOf", { current: String(stage), total: String(total) });
 	const railRef = useRef<HTMLDivElement>(null);
 	const [labelFits, setLabelFits] = useState(!autoLabel);
@@ -181,10 +192,10 @@ export default function TaskCardRail({
 					// Out of flow: the word must never add to the height that decides
 					// whether it fits, or a row that once had room keeps it forever.
 					<span className="relative flex min-h-0 w-full flex-1 justify-center overflow-hidden">
-						<RailWord label={railLabel} color={color} className="absolute top-0" />
+						<RailWord label={railLabel} color={color} muted={paused} className="absolute top-0" />
 					</span>
 				) : (
-					<RailWord label={railLabel} color={color} />
+					<RailWord label={railLabel} color={color} muted={paused} />
 				))}
 		</>
 	);

@@ -282,6 +282,7 @@ function ActiveTaskRow({
 					menuTriggerRef={statusMenu.triggerRef}
 					touch={narrow}
 					autoLabel
+					parked={task.hibernated === true || agentless}
 				/>
 				{isBusy && (
 					<span
