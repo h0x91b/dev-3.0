@@ -25,7 +25,7 @@ const chips = (root: ParentNode) => [...root.querySelectorAll("[data-github-ref]
 const item = (over: object = {}) => ({ kind: "issue", state: "open", notPlanned: false, title: "T", url: "https://github.com/o/r/issues/5", author: "ann", labels: [], comments: 0, ...over });
 
 async function hoverCard(name: RegExp) {
-	fireEvent.mouseEnter(screen.getByRole("button", { name }).parentElement!);
+	fireEvent.mouseEnter(screen.getByRole("link", { name }).parentElement!);
 	return screen.findByTestId("github-ref-summary");
 }
 
@@ -38,21 +38,15 @@ beforeEach(() => {
 
 describe("GitHub chip: click", () => {
 	it("does not trigger a clickable parent row", () => {
-		const open = vi.spyOn(window, "open").mockReturnValue(null);
 		const rowClick = vi.fn();
 		wrap(<div role="row" onClick={rowClick}><TaskRefText text="see o/r#5" /></div>);
-		fireEvent.click(screen.getByRole("button", { name: /o\/r#5/ }));
+		fireEvent.click(screen.getByRole("link", { name: /o\/r#5/ }));
 		expect(rowClick).not.toHaveBeenCalled();
-		expect(open).toHaveBeenCalledTimes(1);
-		open.mockRestore();
 	});
 
-	it("opens the normalised number for a leading-zero mention", () => {
-		const open = vi.spyOn(window, "open").mockReturnValue(null);
+	it("links the normalised number for a leading-zero mention", () => {
 		wrap(<TaskRefText text="see o/r#007" />);
-		fireEvent.click(screen.getByRole("button", { name: /o\/r#7/ }));
-		expect(open).toHaveBeenCalledWith("https://github.com/o/r/issues/7", "_blank", "noopener,noreferrer");
-		open.mockRestore();
+		expect(screen.getByRole("link", { name: /o\/r#7/ }).getAttribute("href")).toBe("https://github.com/o/r/issues/7");
 	});
 
 	it("keeps every character of the surrounding text", () => {
@@ -134,7 +128,7 @@ describe("GitHub hover card states", () => {
 	it("does not show the task 'not found' text when the RPC itself fails", async () => {
 		previewGitHubRef.mockRejectedValue(new Error("rpc down"));
 		wrap(<TaskRefText text="o/r#5" />);
-		fireEvent.mouseEnter(screen.getByRole("button", { name: /o\/r#5/ }).parentElement!);
+		fireEvent.mouseEnter(screen.getByRole("link", { name: /o\/r#5/ }).parentElement!);
 		await waitFor(() => expect(previewGitHubRef).toHaveBeenCalled());
 		await new Promise((r) => setTimeout(r, 50));
 		expect(document.body.textContent).not.toMatch(/task not found|no such task/i);

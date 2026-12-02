@@ -246,20 +246,24 @@ describe("GitHub mentions", () => {
 		]);
 	});
 
-	it("opens the issues URL on click without asking the backend", () => {
-		const open = vi.spyOn(window, "open").mockReturnValue(null);
+	it("is a real link to the issues URL, opened without asking the backend", () => {
 		wrap(<TaskRefText text="see h0x91b/dev-3.0#2451" />);
-		fireEvent.click(screen.getByRole("button", { name: /h0x91b\/dev-3.0#2451/ }));
-		expect(open).toHaveBeenCalledWith("https://github.com/h0x91b/dev-3.0/issues/2451", "_blank", "noopener,noreferrer");
+		const link = screen.getByRole("link", { name: /h0x91b\/dev-3.0#2451/ });
+		expect(link.getAttribute("href")).toBe("https://github.com/h0x91b/dev-3.0/issues/2451");
+		expect(link.getAttribute("target")).toBe("_blank");
+		expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+		expect(link.className).toContain("task-ref-gh");
+		// The glyph is CSS, so the text a copy carries is the plain token.
+		expect(link.textContent).toBe("h0x91b/dev-3.0#2451");
+		fireEvent.click(link);
 		expect(resolveTaskPrRef).not.toHaveBeenCalled();
 		expect(previewGitHubRef).not.toHaveBeenCalled();
-		open.mockRestore();
 	});
 
 	it("previews an issue on hover, read as the text's project", async () => {
 		previewGitHubRef.mockResolvedValue({ status: "ok", via: "home", item: { kind: "issue", state: "closed", notPlanned: true, title: "Old idea", url: "https://github.com/o/r/issues/5", author: "ann", labels: ["ux"], comments: 1 } });
 		wrap(<TaskRefText text="see o/r#5" contextProjectId="p-1" />);
-		fireEvent.mouseEnter(screen.getByRole("button", { name: /o\/r#5/ }).parentElement!);
+		fireEvent.mouseEnter(screen.getByRole("link", { name: /o\/r#5/ }).parentElement!);
 		const card = await screen.findByTestId("github-ref-summary");
 		expect(previewGitHubRef).toHaveBeenCalledWith({ ref: "o/r#5", contextProjectId: "p-1" });
 		expect(card.textContent).toContain("Old idea");
@@ -274,7 +278,7 @@ describe("GitHub mentions", () => {
 	it("says why there is no preview and still offers GitHub", async () => {
 		previewGitHubRef.mockResolvedValue({ status: "not-visible", accounts: ["work", "home"] });
 		wrap(<TaskRefText text="o/secret#1" />);
-		fireEvent.mouseEnter(screen.getByRole("button", { name: /o\/secret#1/ }).parentElement!);
+		fireEvent.mouseEnter(screen.getByRole("link", { name: /o\/secret#1/ }).parentElement!);
 		const card = await screen.findByTestId("github-ref-summary");
 		expect(card.textContent).toContain("No signed-in GitHub account can see this");
 		expect(card.querySelector(".streamer-private")?.textContent).toBe("work, home");

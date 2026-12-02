@@ -84,16 +84,19 @@ export function GitHubRefLink({ githubRef, contextProjectId, preview = true }: {
 	const scope = useContext(TaskRefScopeContext);
 	const projectId = contextProjectId ?? scope.projectId;
 	const token = formatGitHubRef(githubRef);
-	const onClick = (event: MouseEvent) => {
-		// Same as a task ref: the link wins a click inside a clickable row.
-		event.preventDefault();
-		event.stopPropagation();
-		window.open(gitHubRefUrl(githubRef), "_blank", "noopener,noreferrer");
-	};
+	// A real link: Cmd/middle-click and the URL on hover work; `!no-underline` beats markdown's `a` rule.
 	const link = (
-		<button type="button" onClick={onClick} className={REF_CHIP_CLASS} aria-label={t("githubRef.open", { ref: token })} data-github-ref={token}>
+		<a
+			href={gitHubRefUrl(githubRef)}
+			target="_blank"
+			rel="noopener noreferrer"
+			onClick={(event: MouseEvent) => event.stopPropagation()}
+			className={`${REF_CHIP_CLASS} task-ref-gh !no-underline`}
+			aria-label={t("githubRef.open", { ref: token })}
+			data-github-ref={token}
+		>
 			{token}
-		</button>
+		</a>
 	);
 	return preview ? <TaskRefHoverCard refUri={token} contextProjectId={projectId}>{link}</TaskRefHoverCard> : link;
 }
