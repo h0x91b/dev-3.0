@@ -371,16 +371,61 @@ describe("TUI redraw coalescing (DEC 2026 & CSI erase)", () => {
 		const client = startSession("task-redraw-cap-1");
 
 		emit("\x1b[2Kchunk0");
-		for (let i = 1; i <= 10; i++) {
+		for (let i = 1; i <= 7; i++) {
 			vi.advanceTimersByTime(2);
 			emit(`|chunk${i}`);
 		}
-		// 20 ms elapsed (> 16 ms cap) — must have flushed at least once already.
-		expect(client.sent.length).toBeGreaterThanOrEqual(1);
+		// 14 ms elapsed (< 16 ms cap) — still coalescing into the first redraw batch.
+		expect(client.sent).toEqual([]);
 
+		// Advancing 2 ms reaches the 16 ms cap and flushes the coalesced burst.
+		vi.advanceTimersByTime(2);
+		expect(client.sent).toEqual([
+			"\x1b[2Kchunk0|chunk1|chunk2|chunk3|chunk4|chunk5|chunk6|chunk7",
+		]);
+
+		// Subsequent chunks fall into the follow-up 16 ms window rather than
+		// starting another immediate flush.
+		emit("|chunk8");
+		vi.advanceTimersByTime(BATCH_MS - 1);
+		expect(client.sent.length).toBe(1);
+
+		vi.advanceTimersByTime(1);
+		expect(client.sent).toEqual([
+			"\x1b[2Kchunk0|chunk1|chunk2|chunk3|chunk4|chunk5|chunk6|chunk7",
+			"|chunk8",
+		]);
+	});
+
+	it("preserves the 16 ms message-rate ceiling for a steady 4 ms stream of erase-bearing chunks", () => {
+		const client = startSession("task-redraw-rate-1");
+
+		// 25 erase-bearing chunks spaced 4 ms apart (100 ms total).
+		// Without a follow-up window after each redraw flush, every chunk would
+		// flush on its own 3 ms timer (~25 messages). With the follow-up window,
+		// chunks arriving during the 16 ms window coalesce into one trailing batch.
+		for (let i = 0; i < 25; i++) {
+			emit(`\x1b[2Krow${i}`);
+			vi.advanceTimersByTime(4);
+		}
 		vi.advanceTimersByTime(BATCH_MS);
-		const joined = client.sent.join("");
-		expect(joined).toContain("\x1b[2Kchunk0");
-		expect(joined).toContain("|chunk10");
+
+		expect(client.sent.length).toBeLessThanOrEqual(11);
+		expect(client.sent.join("")).toBe(
+			Array.from({ length: 25 }, (_, i) => `\x1b[2Krow${i}`).join(""),
+		);
+	});
+
+	it("skips redraw debouncing and uses the widened backpressure window when backed up", () => {
+		const client = startSession("task-redraw-backpressure-1");
+		client.buffered = PTY_BACKPRESSURE_HIGH_WATER_BYTES;
+
+		emit("\x1b[2Kheld-erase");
+		// Must not flush after the 3 ms redraw debounce or the normal 16 ms window.
+		vi.advanceTimersByTime(BATCH_MS);
+		expect(client.sent).toEqual([]);
+
+		vi.advanceTimersByTime(PTY_BATCH_INTERVAL_MAX_MS - BATCH_MS);
+		expect(client.sent).toEqual(["\x1b[2Kheld-erase"]);
 	});
 });

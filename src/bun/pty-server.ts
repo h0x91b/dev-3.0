@@ -156,7 +156,10 @@ let ptyWsPort = 0;
 //
 // The window is a CEILING on the message rate, not a delay every chunk pays:
 // the chunk that opens it is sent at once (see enqueuePtyData), so an idle
-// terminal echoing one keystroke is never held back.
+// terminal echoing a plain keystroke is never held back. Chunks that start a
+// TUI redraw (unclosed DEC mode 2026 or CSI erase) defer that leading edge by
+// a short debounce so erase + repaint arrive in one message, then open the
+// same rate-limiting window afterwards.
 const PTY_BATCH_INTERVAL_MS = 16;
 /** Short trailing debounce used to coalesce multi-chunk TUI redraws (erase + paint). */
 const PTY_REDRAW_COALESCE_MS = 3;
@@ -2020,17 +2023,39 @@ function bufferedBytesFor(session: PtySession): number {
 }
 
 /**
+ * Flush a coalesced redraw burst and open a normal rate-limiting window so
+ * treating the redraw hold as the leading edge preserves the 16 ms message-rate
+ * ceiling for sustained output.
+ */
+function flushRedrawAndOpenWindow(session: PtySession): void {
+	flushPendingData(session);
+	const buffered = bufferedBytesFor(session);
+	noteQueued(session.registryKey, session.pendingData.length);
+	const windowMs = batchWindowMs(buffered, PTY_BATCH_INTERVAL_MS);
+	noteWindow(session.registryKey, buffered, windowMs);
+	session.batchTimer = setTimeout(() => flushPendingData(session), windowMs);
+}
+
+/**
  * Enqueue PTY data for delivery to the WebSocket.
  *
- * The chunk that OPENS a window goes out immediately, and everything that
- * arrives while the window is open is coalesced into one trailing flush. That
- * keeps the message rate an agent's output produces bounded (Claude Code would
- * otherwise push thousands of tiny frames per second) without making a lone
- * keystroke echo — the only chunk in its window — wait out the full 16 ms.
+ * The chunk that OPENS a window normally goes out immediately, and everything
+ * that arrives while the window is open is coalesced into one trailing flush.
+ * That keeps the message rate an agent's output produces bounded (Claude Code
+ * would otherwise push thousands of tiny frames per second) without making a
+ * lone plain keystroke echo wait out the full 16 ms.
  *
- * While a viewer's socket is behind, the leading-edge send is skipped and the
- * window widens instead: a backed-up socket is exactly what cannot absorb an
- * immediate send. Nothing is ever dropped — the ANSI stream is stateful.
+ * When the opening chunk looks like the start of a TUI redraw (an unclosed DEC
+ * mode 2026 update or a CSI erase sequence — including line-editing echoes that
+ * emit CSI K), the leading-edge send is held for a short trailing debounce
+ * (PTY_REDRAW_COALESCE_MS, capped at PTY_BATCH_INTERVAL_MS) so the erase and
+ * repaint land in one WebSocket message, after which a normal rate-limiting
+ * window opens.
+ *
+ * While a viewer's socket is behind, both immediate sends and redraw debouncing
+ * are skipped and the window widens instead: a backed-up socket is exactly what
+ * cannot absorb an immediate send. Nothing is ever dropped — the ANSI stream is
+ * stateful.
  */
 function enqueuePtyData(session: PtySession, data: string): void {
 	session.pendingData += data;
@@ -2042,13 +2067,12 @@ function enqueuePtyData(session: PtySession, data: string): void {
 		const now = Date.now();
 		const remaining = PTY_BATCH_INTERVAL_MS - (now - (session.batchStartedAt ?? now));
 		if (remaining <= 0) {
-			flushPendingData(session);
+			flushRedrawAndOpenWindow(session);
 			return;
 		}
 		clearTimeout(session.batchTimer);
 		const delay = Math.min(PTY_REDRAW_COALESCE_MS, remaining);
-		noteWindow(session.registryKey, 0, delay);
-		session.batchTimer = setTimeout(() => flushPendingData(session), delay);
+		session.batchTimer = setTimeout(() => flushRedrawAndOpenWindow(session), delay);
 		return;
 	}
 
@@ -2058,7 +2082,7 @@ function enqueuePtyData(session: PtySession, data: string): void {
 		session.coalescingRedraw = true;
 		noteQueued(session.registryKey, session.pendingData.length);
 		noteWindow(session.registryKey, buffered, PTY_REDRAW_COALESCE_MS);
-		session.batchTimer = setTimeout(() => flushPendingData(session), PTY_REDRAW_COALESCE_MS);
+		session.batchTimer = setTimeout(() => flushRedrawAndOpenWindow(session), PTY_REDRAW_COALESCE_MS);
 		return;
 	}
 
