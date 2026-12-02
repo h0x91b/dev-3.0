@@ -26,7 +26,7 @@ FROM part p JOIN message m ON m.id = p.message_id
 WHERE p.data LIKE '%"step-finish"%'`;
 
 /** OpenCode reports input without cache reads/writes and reasoning apart from output. */
-export function foldOpenCodeStep(state: UsageState, row: Record<string, unknown>, authTypes: ReadonlyMap<string, string> = new Map()): void {
+export function foldOpenCodeStep(state: UsageState, row: Record<string, unknown>, authTypes: ReadonlyMap<string, string> | null = null): void {
 	const part = parse(row.part);
 	const message = parse(row.message);
 	if (typeof row.id !== "string" || !row.id || part?.type !== "step-finish" || message?.role !== "assistant") return;

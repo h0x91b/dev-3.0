@@ -811,6 +811,15 @@ export function listClaudeAccountDirs(paths: AccountPaths = defaultAccountPaths(
 	}
 }
 
+/** Ids of every Claude API-key profile. Best-effort: empty when the registry is unreadable. */
+export function listClaudeApiProfileIds(paths: AccountPaths = defaultAccountPaths()): Set<string> {
+	try {
+		return new Set(loadRegistry(paths).claude.accounts.filter((e) => e.auth === "api").map((e) => e.id));
+	} catch {
+		return new Set();
+	}
+}
+
 /** Absolute dirs of every managed omp/pi account (each a per-account agent dir
  * with private sessions). Best-effort: [] when the registry is unreadable. */
 export function listAgentDirAccountDirs(kind: AgentDirAccountKind, paths: AccountPaths = defaultAccountPaths()): string[] {

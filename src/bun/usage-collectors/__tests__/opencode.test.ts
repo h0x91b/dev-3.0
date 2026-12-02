@@ -65,6 +65,7 @@ describe("collectOpenCodeUsage", () => {
 	});
 
 	it("tags each step with how its provider was paid, reading only the login kind from auth.json", () => {
+		// google has no plan login on file, so its key came from the environment.
 		const message = (providerID: string) => ({ ...assistant(), providerID });
 		createDb(join(dataDir(), "opencode.db"), {
 			messages: [["a", message("anthropic")], ["o", message("openai")], ["r", message("openrouter")], ["g", message("google")]],
@@ -74,8 +75,16 @@ describe("collectOpenCodeUsage", () => {
 		const state = newUsageState();
 		collectOpenCodeUsage(state, openCodeDatabases(home, {}), queryReadonlySqlite);
 		expect(Object.fromEntries([...state.records].map(([key, r]) => [key, r.billing]))).toEqual({
-			'opencode:["pa"]': "api", 'opencode:["po"]': "subscription", 'opencode:["pr"]': "api", 'opencode:["pg"]': undefined,
+			'opencode:["pa"]': "api", 'opencode:["po"]': "subscription", 'opencode:["pr"]': "api", 'opencode:["pg"]': "api",
 		});
+	});
+
+	it("leaves an ambiguous provider unknown when auth.json cannot be read", () => {
+		createDb(join(dataDir(), "opencode.db"), { messages: [["g", { ...assistant(), providerID: "google" }]], parts: [["pg", "g", step(1, 1)]] });
+		writeFileSync(join(dataDir(), "auth.json"), "{");
+		const state = newUsageState();
+		collectOpenCodeUsage(state, openCodeDatabases(home, {}), queryReadonlySqlite);
+		expect([...state.records.values()].map((r) => r.billing)).toEqual([undefined]);
 	});
 
 	it("deduplicates parts copied into channel databases and honours an OPENCODE_DB override", () => {

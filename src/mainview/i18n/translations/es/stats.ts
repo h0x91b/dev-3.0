@@ -78,7 +78,7 @@ const stats = {
 	"stats.counters.subscriptionValue": "~Cubierto por suscripciones",
 	"stats.counters.subscriptionValueHint": "Lo que costaría a tarifas públicas de API el uso con una sesión de plan (Claude Pro/Max/Team, ChatGPT, Cursor, Copilot). No se cobra por token; el exceso del plan no se separa.",
 	"stats.counters.unclassifiedCost": "~Cobro desconocido",
-	"stats.counters.unclassifiedCostHint": "Uso cuyos registros no muestran cómo se pagó: sesiones antiguas de Claude Code, Claude Code con clave API, Gemini CLI o un proveedor con inicio de sesión desconocido. Se valora a tarifas API y no cuenta en ninguna de las dos cifras.",
+	"stats.counters.unclassifiedCostHint": "Uso cuyos registros no muestran cómo se pagó: sesiones de Claude Code iniciadas con una CLI anterior a 2.1.318 (reinícialas para corregirlo), una clave API definida fuera de los perfiles de dev3, Gemini CLI o un proveedor con inicio de sesión desconocido. Se valora a tarifas API y no cuenta en ninguna de las dos cifras.",
 	"stats.counters.costHintRates": "Las tarifas públicas de API se actualizan a diario con conexión.",
 	"stats.counters.costHintPartial": "Algunos modelos no tienen precio conocido, así que la cifra real es mayor.",
 	"stats.perProject.title": "Por proyecto",

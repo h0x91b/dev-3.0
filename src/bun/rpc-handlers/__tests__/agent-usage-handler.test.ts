@@ -29,14 +29,14 @@ vi.mock("node:os", async (importOriginal) => ({
 	homedir: () => testHome,
 }));
 
-import { claudeParentTranscript, getAgentUsage, getTaskAgentUsage, isSubagentTranscript, taskStartedAt } from "../agent-usage";
+import { claudeBillingHook, claudeParentTranscript, getAgentUsage, getTaskAgentUsage, isSubagentTranscript, taskStartedAt } from "../agent-usage";
 import { taskDir } from "../../git";
 import { log } from "../shared";
 import { atomicWriteFile } from "../../atomic-write";
 import type { Project, Task } from "../../../shared/types";
 import { defaultAccountPaths } from "../../agent-accounts";
 import { recordCursorHookUsage } from "../../usage-collectors/cursor";
-import { buildClaudeUsageDays, buildCodexUsageDays } from "../agent-usage-parse";
+import { buildClaudeUsageDays, buildCodexUsageDays, newUsageState } from "../agent-usage-parse";
 
 let tempRoot: string;
 
@@ -202,6 +202,27 @@ describe("getAgentUsage", () => {
 		rmSync(join(tempRoot, "claude"), { recursive: true, force: true });
 		rmSync(join(tempRoot, "codex"), { recursive: true, force: true });
 		expect((await getAgentUsage()).days.find((d) => d.source === "claude")).toMatchObject({ subscriptionCostUsd: 6, unclassifiedCostUsd: 3, apiCostUsd: 2 });
+	});
+
+	it("stamps a conversation dev3 launched on an API-key profile as API spend, its subagents too", () => {
+		const apiSession = "0c801f3a-6f0f-441c-962e-f7649b4ff0d4";
+		const otherSession = "87e221e4-6f34-446f-8a18-fe166cf6e1ed";
+		const store = join(tempRoot, "claude", "projects", "repo");
+		const owner = JSON.stringify({ type: "session-owner", accountUuid: "acc", sessionId: otherSession });
+		writeJsonl(join(store, `${otherSession}.jsonl`), [{ type: "session-owner", accountUuid: "acc", sessionId: otherSession }]);
+		const hook = claudeBillingHook(new Set([apiSession]));
+		const stamp = (file: string, text = "") => {
+			const state = newUsageState();
+			hook(state, file, text);
+			return state.fileBilling;
+		};
+		expect(stamp(join(store, `${apiSession}.jsonl`))).toBe("api");
+		expect(stamp(join(store, apiSession, "subagents", "agent-a.jsonl"))).toBe("api");
+		expect(stamp(join(store, `${otherSession}.jsonl`))).toBeUndefined();
+		// A claude.ai login in the log outranks the launch record.
+		expect(stamp(join(store, `${apiSession}.jsonl`), owner)).toBe("subscription");
+		expect(stamp(join(store, otherSession, "subagents", "agent-b.jsonl"))).toBe("subscription");
+		expect(claudeBillingHook()(newUsageState(), join(store, `${apiSession}.jsonl`), "")).toBeUndefined();
 	});
 
 	it("maps a subagent transcript to its session's own file", () => {
