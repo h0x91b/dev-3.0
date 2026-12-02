@@ -75,9 +75,21 @@ async function projectRoots(): Promise<string[]> {
 	}
 }
 
-/** `separator` is the host's (a backslash on Windows); a parameter only so tests can cover both. */
-export function isUnder(absPath: string, root: string, separator: string = sep): boolean {
-	return absPath === root || absPath.startsWith(root.endsWith(separator) ? root : `${root}${separator}`);
+type PathApi = { isAbsolute(p: string): boolean; resolve(...p: string[]): string; sep: string };
+const hostPath: PathApi = { isAbsolute, resolve: resolvePath, sep };
+const asciiLower = (p: string) => p.replace(/[A-Z]/g, (c) => c.toLowerCase());
+const foldPath = (p: string, pathApi: PathApi) =>
+	pathApi.sep === "\\" ? asciiLower(pathApi.resolve(p)) : pathApi.resolve(p);
+
+/**
+ * On Windows `c:/x` is under `C:\X`: slashes and ASCII case fold, nothing else (NTFS keeps `\u212A` and `K` apart).
+ * A relative root is refused. `pathApi` defaults to the host's; a parameter so tests cover both.
+ */
+export function isUnder(absPath: string, root: string, pathApi: PathApi = hostPath): boolean {
+	if (!pathApi.isAbsolute(root)) return false;
+	const path = foldPath(absPath, pathApi);
+	const base = foldPath(root, pathApi);
+	return path === base || path.startsWith(base.endsWith(pathApi.sep) ? base : `${base}${pathApi.sep}`);
 }
 
 /**
