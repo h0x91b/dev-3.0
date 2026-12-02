@@ -120,6 +120,15 @@ export interface PendingMergeOffer {
  * of the `agentCompletionRequested` push, and of `listPendingCompletionRequests`
  * for a renderer that connected after the push went out.
  */
+/** Another task whose agent asks for this task's approval, with its board (seqs are per board). */
+export interface ApprovalRequester {
+	seq: number;
+	title: string;
+	projectName?: string;
+	/** The asking task is on the target's own board. */
+	sameBoard?: boolean;
+}
+
 export interface AgentCompletionRequest {
 	requestId: string;
 	taskId: string;
@@ -128,6 +137,12 @@ export interface AgentCompletionRequest {
 	subject: TaskDialogSubject;
 	/** Why the agent asks (`--reason`), plain text. */
 	reason?: ApprovalReason;
+	/** Set when another task's agent asks, not this task's own. */
+	requester?: ApprovalRequester;
+	/** The task is not running (To Do and the like). */
+	notRunning?: boolean;
+	/** Not running and no worktree: approving deletes nothing. */
+	nothingToDestroy?: boolean;
 	/** The task has no terminal view (To Do): the ask opens the dialog whatever `completionOfferStyle` says. */
 	noTaskView?: boolean;
 }
@@ -152,6 +167,12 @@ export interface AgentCancellationRequest {
 	branchKept?: boolean;
 	/** Why the agent asks (`--reason`), plain text. */
 	reason?: ApprovalReason;
+	/** Set when another task's agent asks, not this task's own. */
+	requester?: ApprovalRequester;
+	/** The task is not running (To Do and the like). */
+	notRunning?: boolean;
+	/** Not running and no worktree: approving deletes nothing. */
+	nothingToDestroy?: boolean;
 }
 
 /**

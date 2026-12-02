@@ -3,7 +3,7 @@ import { isAttachedRepoInTaskFolder, taskUsesWorktree, type Project, type Task }
 import { useT, type TFunction } from "../../i18n";
 import { api } from "../../rpc";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../../state";
-import { keepTaskOpen, registerCompletionOverlayHost, registerCompletionStrip, useCompletionOverlayHosted, useTaskStripOffer, type CompletionOffer, type CompletionOfferAnswer } from "../../completion-offers";
+import { completionOfferTitle, keepTaskOpen, registerCompletionOverlayHost, registerCompletionStrip, useCompletionOverlayHosted, useTaskStripOffer, type CompletionOffer, type CompletionOfferAnswer } from "../../completion-offers";
 import { WorktreeSettingsIcon } from "../TaskIcons";
 import { MergeIcon } from "./GitIcons";
 import ApprovalReasonNote from "../ApprovalReasonNote";
@@ -113,7 +113,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	const [announcement, setAnnouncement] = useState("");
 	useEffect(() => {
 		const timer = setTimeout(() => { armedRef.current = true; }, COMPLETION_STRIP_ARM_MS);
-		const announce = setTimeout(() => setAnnouncement(t(offer.kind === "agent" ? "completionStrip.agentTitle" : "completionStrip.mergedTitle")), 100);
+		const announce = setTimeout(() => setAnnouncement(completionOfferTitle(offer, t)), 100);
 		return () => { clearTimeout(timer); clearTimeout(announce); };
 		// One announcement per offer: the strip is keyed by offer id.
 	}, []);
@@ -163,7 +163,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	};
 	const isAgent = offer.kind === "agent";
 	const checking = git.state === "checking";
-	const title = t(isAgent ? "completionStrip.agentTitle" : "completionStrip.mergedTitle");
+	const title = completionOfferTitle(offer, t);
 	const note = completionOfferNote(task, project, t);
 	const warning = git.state === "done" ? git.warning : null;
 	const buttonPad = bar ? "py-1" : "py-1.5";

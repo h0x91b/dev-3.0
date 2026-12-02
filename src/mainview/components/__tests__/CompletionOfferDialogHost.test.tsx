@@ -101,6 +101,47 @@ describe("CompletionOfferDialogHost", () => {
 		expect(onChecked).not.toHaveBeenCalled();
 	});
 
+	it("names the other task that asks, says the target is not running, and promises no deletion it will not make", async () => {
+		vi.mocked(confirm).mockResolvedValue(false);
+		renderHost();
+		await act(async () => {
+			void offerCompletion({
+				taskId: "t1", projectId: "p1", kind: "agent", noTaskView: true, nothingToDestroy: true,
+				requester: { seq: 7, title: "Coordinate", projectName: "dev-3.0", sameBoard: true }, dialogInfo: { title: "Target", seqLabel: "12", projectName: "dev-3.0" },
+			});
+		});
+		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+		expect(lastConfirm()).toMatchObject({ title: "Task #7 asks to complete task #12 on dev-3.0", cancelLabel: "Keep the task" });
+		expect(lastConfirm().message).toBe(
+			"The request comes from task #7 \"Coordinate\" on the same board, not from this task's own agent. This task is not running.\n\n"
+			+ "Approving only moves the card. This task has no worktree or terminal session, so nothing is deleted.",
+		);
+	});
+
+	it("names both boards when the asking task is on another board", async () => {
+		vi.mocked(confirm).mockResolvedValue(false);
+		renderHost();
+		await act(async () => {
+			void offerCompletion({
+				taskId: "t1", projectId: "p1", kind: "agent",
+				requester: { seq: 3, title: "Groom", projectName: "Website" }, dialogInfo: { title: "Target", seqLabel: "12", projectName: "dev-3.0" },
+			});
+		});
+		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+		expect(lastConfirm().title).toBe("Website #3 asks to complete dev-3.0 #12");
+		expect(lastConfirm().message).toContain("from task #3 \"Groom\" on the Website board, not from this task's own agent.");
+		expect(lastConfirm().message).toContain("Approving will destroy the worktree and terminal session.");
+	});
+
+	it("keeps the own-agent copy when no other task asks", async () => {
+		vi.mocked(confirm).mockResolvedValue(false);
+		renderHost();
+		await act(async () => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent", dialogInfo: { title: "Target", seqLabel: "12" } }); });
+		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+		expect(lastConfirm()).toMatchObject({ title: "Agent requests completion", cancelLabel: "Keep session" });
+		expect(lastConfirm().message).toContain("The AI agent working on this task");
+	});
+
 	it("shows the task card the caller built", async () => {
 		vi.mocked(confirm).mockResolvedValue(true);
 		renderHost();

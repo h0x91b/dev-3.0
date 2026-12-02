@@ -1,7 +1,7 @@
 import type { AgentMessageSource, Project, ResetKeptBranch, Task, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus } from "../../shared/types";
 import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envelope";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
-import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchAutoApproveMs, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
+import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchAutoApproveMs, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
 import { coordinatorLaunchDefault } from "../../shared/coordinator-launch";
 import { getAllAgents } from "../agents";
 import { createAgentRequest, getAgentRequestState, joinAgentRequest, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
@@ -13,7 +13,7 @@ import { getPushMessage, launchTaskWithAgentChoice, moveTask, resetTaskToTodo } 
 import { loadSettings } from "../settings";
 import { isHalfRemovedWorktree, WorktreeHalfRemovedError } from "../worktree-leftover";
 import { loadBoardTasks, resolveAgentMessageSource, resolveTaskAcrossProjects, resolveTaskFromParams } from "./task-resolution";
-import { type ApprovalReason, approvalReasonFromParams, normalizeApprovalReason } from "../../shared/approval-reason";
+import { type ApprovalReason, approvalReasonFromParams } from "../../shared/approval-reason";
 import { awaitLaunchPreparation } from "./launch-preparation";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
 import type { ResolvedDependency } from "../../shared/task-dependencies";
@@ -142,13 +142,6 @@ const resetConsentByRequestId = new Map<string, TaskResetConsent>();
  */
 const resetRunByRequestId = new Map<string, Promise<TaskResetResult>>();
 
-/** `--reason`, attributed to the asking task when that is not the target's own agent. */
-async function destructiveReason(params: Record<string, unknown>, task: Task): Promise<{ reason?: ApprovalReason }> {
-	if (!normalizeApprovalReason(params.reason)) return {};
-	const source = await resolveAgentMessageSource(params, task.id);
-	return approvalReasonFromParams(params, source ? { seq: source.seq, title: source.title ?? "" } : null);
-}
-
 export const SELF_COMPLETION_NOT_ALLOWED =
 	"This task has not opted in to self-completion, so --force is refused and nothing changed. " +
 	"Only the user, or the task that created this one, can grant that. " +
@@ -179,6 +172,12 @@ export async function requestDestructiveApproval(
 		return { approved: true, task: forced };
 	}
 	const push = getPushMessage();
+	// Another task's agent asking: the dialog must name it, not this task's agent.
+	const source = await resolveAgentMessageSource(params, task.id);
+	// Seqs are per board, so the dialog names the asker's board, and says when it is this one.
+	const sameBoard = !!source && (!source.projectId || source.projectId === project.id);
+	const sourceBoard = !source ? null : sameBoard ? project.name
+		: (await data.getProject(source.projectId!).catch(() => null))?.name ?? null;
 	const dialog = {
 		taskTitle: getTaskTitle(task),
 		// Full read-only context (project, seq, priority, labels, overview)
@@ -188,7 +187,11 @@ export async function requestDestructiveApproval(
 		...(kind === "reset" && isOpsWorktreeTask(task) ? { branchKept: true } : {}),
 		// Opening a To Do task shows its detail modal, which has no completion bar.
 		...(kind === "complete" && !ACTIVE_STATUSES.includes(task.status) ? { noTaskView: true } : {}),
-		...await destructiveReason(params, task),
+		...(!ACTIVE_STATUSES.includes(task.status) ? { notRunning: true } : {}),
+		// No session and no worktree: approving only moves the card, so the dialog must not threaten deletion.
+		...(kind !== "reset" && !taskNeedsReset(task) && !isAttachedRepoInTaskFolder(task) ? { nothingToDestroy: true } : {}),
+		...(source ? { requester: { taskId: source.taskId, seq: source.seq, title: source.title ?? "", senderId: null, ...(sourceBoard ? { projectName: sourceBoard } : {}), ...(sameBoard ? { sameBoard } : {}) } } : {}),
+		...approvalReasonFromParams(params, source ? { seq: source.seq, title: source.title ?? "" } : null),
 	};
 
 	let request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; attachedRepo?: string | null }> };
