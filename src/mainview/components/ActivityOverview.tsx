@@ -589,6 +589,7 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 				|| ATTENTION_STATUSES.includes(task.status)
 				|| (BACKGROUND_STATUSES.includes(task.status) && (task.hibernated || isTaskAgentless(task))),
 		);
+		// A shuttingDown task is in neither list on purpose: it is leaving the board.
 		const backgroundTasks = ordinaryTasks.filter(
 			(task) => columnOf(task) === null && isTaskWorking(task),
 		);
@@ -822,8 +823,8 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 							const col = columnOf(task);
 							const rowColor = col ? col.color : statusColors[task.status];
 							const rowLabel = col ? col.name : getStatusLabel(task.status, t, project);
-							// "Agent is Working" on a parked task advertises an agent that is not there; the badge says what it is.
-							const showRowLabel = col !== null || !BACKGROUND_STATUSES.includes(task.status);
+							// A parked task in a working status keeps its label, muted: no status colour for an agent that is not there.
+							const parkedWorking = col === null && BACKGROUND_STATUSES.includes(task.status) && (task.hibernated || isTaskAgentless(task));
 							// A user-picked column colour has no per-theme variant, so it is
 							// shown as a swatch instead of as text colour (see comment above).
 							const labelAsSwatch = col !== null;
@@ -903,8 +904,11 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 													{rowLabel}
 												</span>
 											</span>
-										) : showRowLabel && (
-											<span className="text-xs flex-shrink-0" style={{ color: rowColor }}>
+										) : (
+											<span
+												className={`text-xs flex-shrink-0 ${parkedWorking ? "text-fg-muted" : ""}`}
+												style={parkedWorking ? undefined : { color: rowColor }}
+											>
 												{rowLabel}
 											</span>
 										)}

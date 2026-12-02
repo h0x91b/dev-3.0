@@ -14,6 +14,8 @@ The renderer reads one predicate, `isTaskWorking` (`src/shared/types/task-type.t
 
 A task hibernated by an older build stays in its working status until it is woken; the predicate hides the false "working" signal meanwhile. An older app version hibernating a task still leaves the old status behind. A hibernated task now sits in Has Questions, so board filters and counts that read that status include it, with the hibernated badge and sort sink as before. A `dev3 pr watch` notice for a task parked into `user-questions` is held until the user's next turn (`agentCanReceive` in the pr-watch runner gates on `user-questions`); accepted.
 
+A task parked into `user-questions` now feeds the "needs you" counts (space header `needsYouCountOf`, needs-me rows), like hibernated `review-by-user` tasks always did; accepted, a hibernated task still waits on the user to wake it.
+
 ## Alternatives considered
 
 Render-only: hide the flow and the counts for hibernated tasks but leave the stored status. Rejected: the board column, filters and agent tooling would keep reading a status that is false. A load-time migration of stored hibernated tasks: rejected, it rewrites user state at load time and an older version running side by side would see data it did not write.

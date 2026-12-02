@@ -772,8 +772,13 @@ describe("ActivityOverview accessibility and copy regressions", () => {
 		expect(screen.getAllByTestId("activity-hibernated-badge")).toHaveLength(2);
 		expect(screen.getByTestId("activity-no-agent-badge")).toBeInTheDocument();
 		expect(screen.getByText("1 agent working")).toBeInTheDocument();
-		// Per-row status labels would claim an agent is working; only the footer summary may.
-		expect(screen.queryByText("Agent is Working")).toBeNull();
+		// Parked rows keep their column label, muted instead of status-coloured; the live task is only in the summary.
+		const labels = [...screen.getAllByText("Agent is Working"), screen.getByText("AI Review")];
+		expect(labels).toHaveLength(3);
+		for (const label of labels) {
+			expect(label).toHaveClass("text-fg-muted");
+			expect(label.getAttribute("style") ?? "").not.toContain("color");
+		}
 	});
 
 	it("keeps a shutting-down in-progress task out of the rows", async () => {

@@ -24,6 +24,8 @@ export function tmuxRestartImpact(
 	const working: TmuxRestartImpact["working"] = [];
 	for (const { project, tasks } of boards) {
 		for (const task of tasks) {
+			// Not isTaskWorking: a live tmux session with a stale idle runtime must still
+			// count, and isTaskWorking would hide it.
 			if (!WORKING_STATUSES.has(task.status) || isTaskAgentExited(task) || !taskSessions.has(sessionShortId(task.id))) continue;
 			working.push({ taskId: task.id, seqLabel: taskSeqLabel(task), title: getTaskTitle(task), projectName: project.name });
 		}
