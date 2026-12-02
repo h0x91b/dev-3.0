@@ -21,6 +21,7 @@ import type { NativeTaskAgent } from "../../../shared/types/task-lifecycle";
 import { type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery";
 import { handoffPrompt, prepareTaskHandoff, previewTaskHandoff } from "../../conversation-handoff";
 import type { HandoffPreview, SpawnAgentResult } from "../../../shared/conversation-handoff-model";
+import { mainPaneEntry } from "../../../shared/main-pane-entry";
 import { openTaskPaneInNamedWindow, AuxPaneUnavailableError, type AuxPaneHandle } from "../../task-aux-panes";
 import { splitAgentColumnPane } from "../../agent-column";
 import { NATIVE_AGENT_PANE_ID } from "../../agent-prompt-native";
@@ -205,12 +206,14 @@ export async function spawnAgentInTask(params: {
 			const native = taskTerminalBackendIdentity(task) === "native";
 			// The handoff and trust steps above are slow: panes may have been registered since `task` was read.
 			const registered = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
+			// A main agent that left takes its entry with it: the extras then have no main pane to anchor on.
+			const main = mainPaneEntry(registered);
 			handle = await splitAgentColumnPane({
 				task,
-				mainPaneId: native ? NATIVE_AGENT_PANE_ID : registered[0]?.paneId ?? null,
+				mainPaneId: native ? NATIVE_AGENT_PANE_ID : main?.paneId ?? null,
 				columnPaneIds: native
 					? (await listNativeTaskAgents(task)).map((agent) => agent.paneId)
-					: registered.slice(1).flatMap((pane) => (pane.paneId ? [pane.paneId] : [])),
+					: registered.filter((pane) => pane !== main).flatMap((pane) => (pane.paneId ? [pane.paneId] : [])),
 				cwd: task.worktreePath,
 				env: { DEV3_TASK_ID: task.id, DEV3_WORKTREE_ROOT: task.worktreePath },
 				socket,

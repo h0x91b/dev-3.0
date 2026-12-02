@@ -239,6 +239,21 @@ describe("spawnAgentInTask column anchors", () => {
 		expect(mocks.splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%1", columnPaneIds: ["%2", "%3"] }));
 	});
 
+	it("anchors on the entry flagged main, wherever it stands, and on no pane once only extras are left", async () => {
+		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
+		try {
+			mocks.getTask.mockResolvedValue({ ...TASK, sessionState: { panes: [{ paneId: "%2", main: false }, { paneId: "%1", main: true }, { paneId: "%3", main: false }] } });
+			await spawn();
+			expect(mocks.splitAgentColumnPane).toHaveBeenLastCalledWith(expect.objectContaining({ mainPaneId: "%1", columnPaneIds: ["%2", "%3"] }));
+
+			mocks.getTask.mockResolvedValue({ ...TASK, sessionState: { panes: [{ paneId: "%2", main: false }, { paneId: "%3", main: false }] } });
+			await spawn();
+			expect(mocks.splitAgentColumnPane).toHaveBeenLastCalledWith(expect.objectContaining({ mainPaneId: null, columnPaneIds: ["%2", "%3"] }));
+		} finally {
+			vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
+		}
+	});
+
 	it("anchors a native task on its first pane and its spawned agents", async () => {
 		vi.mocked(listNativeTaskAgents).mockResolvedValueOnce([{ paneId: "pane-2" }, { paneId: "pane-3" }] as never);
 		await spawn();
