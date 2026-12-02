@@ -1083,6 +1083,7 @@ const settings = {
 	"catalog.issue.unknown-provider": "A model points at a provider that no longer exists.",
 	"catalog.issue.missing-model-id": "A model has no provider model id.",
 	"catalog.issue.missing-base-url": "A custom endpoint needs a base URL.",
+	"catalog.issue.base-url-query": "A base URL cannot carry a query string or a #fragment.",
 	"catalog.issue.duplicate-provider": "Two providers resolve to the same name.",
 	"catalog.rolesTitle": "Model roles",
 	"catalog.rolesHint": "Serve each of this agent's roles with a model from your catalog. A role left empty follows the model this preset launches with — it is never served by the agent's own model.",

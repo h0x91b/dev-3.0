@@ -6,7 +6,7 @@ import {
 	reopenReviewComment as reopen,
 	replyToReviewComment,
 	resolveReviewComment as resolve,
-	setVideoCommentStill,
+	setReviewCommentStill as setStill,
 	updateReviewCommentBody,
 	type ReviewComment,
 	type ReviewReplyAuthor,
@@ -47,7 +47,7 @@ async function updateReviewComment(params: { taskId: string; projectId: string; 
 }
 
 async function setReviewCommentStill(params: { taskId: string; projectId: string; commentId: string; still: string }): Promise<Task> {
-	return mutateReview(params, "setReviewCommentStill", (current) => setVideoCommentStill(current, params.commentId, params.still));
+	return mutateReview(params, "setReviewCommentStill", (current) => setStill(current, params.commentId, params.still));
 }
 
 async function deleteReviewComment(params: { taskId: string; projectId: string; commentId: string }): Promise<Task> {

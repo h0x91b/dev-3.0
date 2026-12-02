@@ -406,7 +406,7 @@ describe("headerPillWindows", () => {
 
 describe("kimiUsageUrl", () => {
 	it("appends v1/usages with or without a trailing slash or v1, and gives nothing for an unparseable base", () => {
-		for (const base of ["https://api.example.test/coding/", "https://api.example.test/coding", "https://api.example.test/coding/v1/"]) {
+		for (const base of ["https://api.example.test/coding/", "https://api.example.test/coding", "https://api.example.test/coding/v1/", "https://api.example.test/coding/V1"]) {
 			expect(kimiUsageUrl(base)?.href, base).toBe("https://api.example.test/coding/v1/usages");
 		}
 		expect(kimiUsageUrl("not a url")).toBeNull();

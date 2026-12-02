@@ -36,7 +36,8 @@ this page and the website all read from it.
 | Media viewer, video: back / forward 15 seconds | J / L | J / L |
 | Media viewer, video: slower / faster playback | ⇧, / ⇧. | Shift+, / Shift+. |
 | Media viewer, video: comment on the current moment | C | C |
-| Media viewer, video: mark numbered spots on the paused frame | M | M |
+| Media viewer, video: place numbered markers on the paused frame | M | M |
+| Media viewer, marker tool: point / box / arrow (switches on marking) | P / B / A | P / B / A |
 | Split pane vertically / horizontally | ⌘D / ⇧⌘D | Ctrl+Shift+E / Ctrl+Shift+O |
 | Zoom the focused pane (toggle) | ⇧⌘Enter | Ctrl+Shift+Enter |
 | Swap pane with previous / next | ⇧⌘, / ⇧⌘. | Ctrl+Shift+, / Ctrl+Shift+. |
