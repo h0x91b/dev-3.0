@@ -192,7 +192,7 @@ function ActiveTasksSidebar({
 }: ActiveTasksSidebarProps) {
 	const t = useT();
 	const statusColors = useStatusColors();
-	const preview = useTerminalPreview();
+	const preview = useTerminalPreview({ canOpen: (taskId) => tasks.find((task) => task.id === taskId)?.shuttingDown !== true });
 	// Feature-discovery tips in the task view (terminal context leads the rotation).
 	const { tip: currentTip, tipState, applyTipState } = useTipRotation("terminal");
 	// One filter for the whole sidebar, like its scope: it follows the user across tasks and projects.
