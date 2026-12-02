@@ -468,6 +468,7 @@ describe("command methods build the documented argv", () => {
 		["setWindowOption", (c) => c.setWindowOption("@3", "@dev3_window_name", "logs"), ["set-option", "-w", "-t", "@3", "@dev3_window_name", "logs"]],
 		["unsetWindowOption", (c) => c.unsetWindowOption("@3", "@dev3_window_name"), ["set-option", "-w", "-u", "-t", "@3", "@dev3_window_name"]],
 		["setGlobalOption", (c) => c.setGlobalOption("@dev3_pane_dimming", "off"), ["set-option", "-g", "@dev3_pane_dimming", "off"]],
+		["setSessionHook", (c) => c.setSessionHook("dev3-a", "window-linked", "set-hook -w x y"), ["set-hook", "-t", "dev3-a", "window-linked", "set-hook -w x y"]],
 		["setWindowHook", (c) => c.setWindowHook("dev3-a", "pane-exited", "run-shell x"), ["set-hook", "-wt", "dev3-a", "pane-exited", "run-shell x"]],
 		["setEnvironment", (c) => c.setEnvironment("dev3-a", "K", "v"), ["set-environment", "-t", "dev3-a", "K", "v"]],
 		["removeEnvironment", (c) => c.removeEnvironment("dev3-a", "K"), ["set-environment", "-r", "-t", "dev3-a", "K"]],
@@ -480,6 +481,22 @@ describe("command methods build the documented argv", () => {
 			await run(client);
 			expect(argvOf(spawnFn), name).toEqual(["tmux", "-L", "dev3", ...expected]);
 		}
+	});
+});
+
+describe("showHooks", () => {
+	it("returns the session's hook lines as printed", async () => {
+		const line = `window-linked[0] set-hook -w pane-exited "run-shell \\"curl -s 'http://127.0.0.1:61806/pane-exited?session=dev3-a&pane=#{hook_pane}' || true\\""\n`;
+		const { client } = makeClient({ stdout: line });
+		expect(await client.showHooks("dev3-a")).toBe(line);
+	});
+});
+
+describe("showHooks window scope", () => {
+	it("passes -w for a window target", async () => {
+		const { client, spawnFn } = makeClient({ stdout: "" });
+		await client.showHooks("@3", { window: true });
+		expect(argvOf(spawnFn)).toEqual(expect.arrayContaining(["show-hooks", "-w", "-t", "@3"]));
 	});
 });
 

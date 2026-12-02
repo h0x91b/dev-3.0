@@ -886,6 +886,17 @@ export class TmuxClient {
 		return stdout.trim();
 	}
 
+	/** `show-hooks [-w] -t <target>` — a session's (or, with `window`, a window's) hooks, one `name[i] command` line each. */
+	async showHooks(target: string, opts?: SocketOpt & { window?: boolean }): Promise<string> {
+		const { stdout } = await this.runChecked(opts?.socket, ["show-hooks", ...(opts?.window ? ["-w"] : []), "-t", target]);
+		return stdout;
+	}
+
+	/** `set-hook -t <target> <hook> <command>` — a hook of the target's session (replaces index 0). */
+	setSessionHook(target: string, hook: string, command: string, opts?: CommandOpts): Promise<void> {
+		return this.runCommand(opts?.socket, ["set-hook", "-t", target, hook, command], opts);
+	}
+
 	/** `set-hook -wt <target> <hook> <command>` — window-scoped hook. */
 	setWindowHook(target: string, hook: string, command: string, opts?: CommandOpts): Promise<void> {
 		return this.runCommand(opts?.socket, ["set-hook", "-wt", target, hook, command], opts);

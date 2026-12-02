@@ -192,6 +192,9 @@ vi.mock("../pty-server", () => ({
 	tmuxSessionExists: vi.fn(() => true),
 	splitAndRunCommand: vi.fn(async () => "%6"),
 	listPaneIds: vi.fn(() => Promise.resolve(["%5"])),
+	listPaneWindows: vi.fn(() => Promise.resolve([])),
+	installPaneExitedHooks: vi.fn(() => Promise.resolve()),
+	refreshStalePaneExitedHooks: vi.fn(() => Promise.resolve()),
 	getPtyPort: vi.fn(() => 9999),
 	getSessionProjectId: vi.fn(() => null),
 	getSessionSocket: vi.fn(() => "dev3"),
@@ -524,6 +527,7 @@ const {
 } = await import("../rpc-handlers");
 const {
 	handlePaneExited,
+	routePaneExited,
 	nativeHunterColumnRatios,
 	launchColumnAgent,
 	tmuxAction,
@@ -13720,6 +13724,93 @@ describe("Codex conversation survives pane-exit reconciliation into a wake", () 
 	});
 });
 
+describe("routePaneExited routes by pane id as well as by session", () => {
+	beforeEach(() => vi.clearAllMocks());
+	const entry = (paneId: string) => ({ agentCmd: "claude", agentId: "builtin-claude", configId: "c", sessionId: `s-${paneId}`, paneId });
+	const mainA = { ...entry("%0"), main: true };
+	const mainB = { ...entry("%1"), main: true };
+	const agentB = entry("%7");
+
+	function arrange() {
+		const project = makeProject();
+		const taskA = makeTask({ id: "task-a", sessionState: { panes: [mainA] } });
+		const taskB = makeTask({ id: "task-b", sessionState: { panes: [mainB, agentB] } });
+		mockTaskWrites(taskA, taskB);
+		vi.mocked(data.loadProjects).mockResolvedValue([project]);
+		vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+		vi.mocked(data.loadTasks).mockResolvedValue([taskA, taskB]);
+		// What each task's own tmux session still holds after the Agents window went away.
+		vi.mocked(pty.listPaneIds).mockImplementation(async (taskId: string) => (taskId === "task-a" ? ["%0"] : ["%1"]));
+		return { project };
+	}
+
+	it("reconciles the task that owns the pane even when the session in the URL is another task's", async () => {
+		const { project } = arrange();
+		await routePaneExited("task-a", "%7");
+		expect((await data.getTask(project, "task-b")).sessionState?.panes).toEqual([mainB]);
+		expect((await data.getTask(project, "task-a")).sessionState?.panes).toEqual([mainA]);
+	});
+
+	it("still reconciles the pane's owner when the session is unknown", async () => {
+		const { project } = arrange();
+		await routePaneExited(null, "%7");
+		expect((await data.getTask(project, "task-b")).sessionState?.panes).toEqual([mainB]);
+	});
+
+	it("reconciles a task once when the session task and the pane owner are the same", async () => {
+		arrange();
+		await routePaneExited("task-b", "%7");
+		expect(pty.listPaneIds).toHaveBeenCalledTimes(1);
+		expect(pty.listPaneIds).toHaveBeenCalledWith("task-b", expect.any(String));
+	});
+
+	describe("which pane owners are reconciled besides the session's task", () => {
+		const owner = (id: string, extra: Partial<Task> = {}) => makeTask({ id, sessionState: { panes: [{ ...entry("%7"), main: true }] }, ...extra });
+
+		function arrangeOwners(session: Task) {
+			const tasks = [
+				session,
+				owner("active-same"),
+				owner("completed-stale", { status: "completed" }),
+				owner("cancelled-stale", { status: "cancelled" }),
+				owner("hibernated", { hibernated: true }),
+				owner("other-socket", { tmuxSocket: "dev3-side" }),
+			];
+			mockTaskWrites(...tasks);
+			vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+			vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+			vi.mocked(data.loadTasks).mockResolvedValue(tasks);
+			vi.mocked(pty.listPaneIds).mockResolvedValue(["%1"]);
+		}
+		const reconciled = () => vi.mocked(pty.listPaneIds).mock.calls.map((call) => call[0]).sort();
+
+		it("skips stale, hibernated and other-socket tasks holding the same pane id, keeps an active same-socket one", async () => {
+			arrangeOwners(makeTask({ id: "session-task", sessionState: { panes: [mainA] } }));
+			await routePaneExited("session-task", "%7");
+			expect(reconciled()).toEqual(["active-same", "session-task"]);
+		});
+
+		it("uses the default socket when the session is unknown", async () => {
+			arrangeOwners(makeTask({ id: "session-task", sessionState: { panes: [mainA] } }));
+			await routePaneExited(null, "%7");
+			expect(reconciled()).toEqual(["active-same"]);
+		});
+
+		it("follows the session task's own socket", async () => {
+			arrangeOwners(makeTask({ id: "session-task", tmuxSocket: "dev3-side", sessionState: { panes: [mainA] } }));
+			await routePaneExited("session-task", "%7");
+			expect(reconciled()).toEqual(["other-socket", "session-task"]);
+		});
+	});
+
+	it("still reconciles the session's task when the owner lookup fails", async () => {
+		arrange();
+		vi.mocked(data.loadTasks).mockRejectedValue(new Error("disk"));
+		await routePaneExited("task-b", "%7");
+		expect(pty.listPaneIds).toHaveBeenCalledWith("task-b", expect.any(String));
+	});
+});
+
 describe("handlePaneExited restores the task-level agent from the main pane", () => {
 	beforeEach(() => vi.clearAllMocks());
 	const main = { main: true, agentCmd: "claude", agentId: "builtin-claude", configId: "claude-opus", sessionId: "s-main", paneId: "%0" };
@@ -13739,6 +13830,66 @@ describe("handlePaneExited restores the task-level agent from the main pane", ()
 		const { project, task } = arrange([main, extra], "claude-kimi", ["%0"]);
 		await handlePaneExited(task.id, "%1");
 		expect(await data.getTask(project, task.id)).toMatchObject({ agentId: "builtin-claude", configId: "claude-opus" });
+	});
+
+	it("adopts a null-pane entry although a shell of an extra tab is also live", async () => {
+		const unplaced = { ...main, paneId: null };
+		const { project, task } = arrange([unplaced], "claude-opus", ["%1", "%9"]);
+		vi.mocked(pty.listPaneWindows).mockResolvedValue([{ paneId: "%1", windowId: "@1" }, { paneId: "%9", windowId: "@4" }]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...unplaced, paneId: "%1" }]);
+	});
+
+	it("adopts the main pane in the initial window although the only recorded live pane is an agent in a tab", async () => {
+		const unplaced = { ...main, paneId: null };
+		const tabbed = { ...extra, paneId: "%12", window: "Agents" };
+		const { project, task } = arrange([unplaced, tabbed], "claude-opus", ["%1", "%12", "%9"]);
+		vi.mocked(pty.listPaneWindows).mockResolvedValue([{ paneId: "%1", windowId: "@1" }, { paneId: "%12", windowId: "@4" }, { paneId: "%9", windowId: "@6" }]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...unplaced, paneId: "%1" }, tabbed]);
+	});
+
+	it("does not adopt a null-pane entry when a second unmatched pane lives in the same window", async () => {
+		const unplaced = { ...main, paneId: null };
+		const { project, task } = arrange([unplaced], "claude-opus", ["%1", "%9"]);
+		vi.mocked(pty.listPaneWindows).mockResolvedValue([{ paneId: "%1", windowId: "@1" }, { paneId: "%9", windowId: "@1" }]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([unplaced]);
+	});
+
+	it("does not adopt when the pane-to-window map is unknown and several panes are live", async () => {
+		const unplaced = { ...main, paneId: null };
+		const { project, task } = arrange([unplaced], "claude-opus", ["%1", "%9"]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([unplaced]);
+	});
+
+	it("adopts a null-pane entry when it is the only live pane", async () => {
+		const unplaced = { ...main, paneId: null };
+		const { project, task } = arrange([unplaced], "claude-opus", ["%1"]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...unplaced, paneId: "%1" }]);
+	});
+
+	it("keeps both entries when a shell pane exits in window 0 while an agent runs in another window", async () => {
+		const tabbed = { ...extra, paneId: "%12", window: "Agents" };
+		const { project, task } = arrange([main, tabbed], "claude-opus", ["%0", "%12"]);
+		await handlePaneExited(task.id, "%5");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([main, tabbed]);
+		expect(pty.listPaneIds).toHaveBeenCalledWith(task.id, expect.any(String));
+	});
+
+	it("does not list the pane-to-window map on an exit with no unplaced entry", async () => {
+		const { task } = arrange([main, extra], "claude-opus", ["%0", "%1", "%9"]);
+		await handlePaneExited(task.id, "%5");
+		expect(pty.listPaneWindows).not.toHaveBeenCalled();
+	});
+
+	it("drops only the agent of the window that exited", async () => {
+		const tabbed = { ...extra, paneId: "%12", window: "Agents" };
+		const { project, task } = arrange([main, tabbed], "claude-opus", ["%0"]);
+		await handlePaneExited(task.id, "%12");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([main]);
 	});
 
 	it("pushes the restored agent to the renderer", async () => {
