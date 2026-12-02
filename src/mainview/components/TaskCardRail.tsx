@@ -62,7 +62,7 @@ function RailWord({ label, color, muted = false, className = "" }: { label: stri
 		<span
 			data-testid="task-card-rail-word"
 			aria-hidden="true"
-			className={`${RAIL_LABEL_CLASS} ${muted ? "text-fg-muted" : ""} ${className}`}
+			className={`${RAIL_LABEL_CLASS} ${muted ? "text-fg-3" : ""} ${className}`}
 			style={muted ? undefined : { color }}
 		>
 			{splitGraphemes(label).map((glyph, i) => (

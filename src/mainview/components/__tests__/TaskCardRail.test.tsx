@@ -109,7 +109,7 @@ describe("TaskCardRail parked", () => {
 		renderRail({ autoLabel: false, parked: true });
 
 		expect(word()).toHaveTextContent("PAUSED");
-		expect(word()).toHaveClass("text-fg-muted");
+		expect(word()).toHaveClass("text-fg-3");
 		expect(word().getAttribute("style") ?? "").not.toContain("color");
 		// Ring-side facts keep the real column: tint, stage and name are unchanged.
 		expect(screen.getByTestId("task-card-rail").getAttribute("style") ?? "").toContain("#afbaff22");
@@ -120,7 +120,7 @@ describe("TaskCardRail parked", () => {
 		renderRail({ autoLabel: false });
 
 		expect(word()).toHaveTextContent("WORKING");
-		expect(word()).not.toHaveClass("text-fg-muted");
+		expect(word()).not.toHaveClass("text-fg-3");
 		expect(word().getAttribute("style") ?? "").toContain("color");
 	});
 
@@ -128,14 +128,14 @@ describe("TaskCardRail parked", () => {
 		renderRail({ autoLabel: false, parked: true, status: "review-by-ai" });
 
 		expect(word()).toHaveTextContent("AI");
-		expect(word()).not.toHaveClass("text-fg-muted");
+		expect(word()).not.toHaveClass("text-fg-3");
 	});
 
 	it("shows a custom column's own name", () => {
 		renderRail({ autoLabel: false, parked: true, customColumn: { name: "On hold", color: "#14b8a6" } });
 
 		expect(word()).toHaveTextContent("ON HOLD");
-		expect(word()).not.toHaveClass("text-fg-muted");
+		expect(word()).not.toHaveClass("text-fg-3");
 	});
 });
 

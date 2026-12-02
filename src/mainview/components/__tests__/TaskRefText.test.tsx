@@ -150,6 +150,28 @@ describe("hover previews", () => {
 		window.removeEventListener("rpc:openDeepLink", opened as EventListener);
 	});
 
+	it("says PAUSED on the rail of a hibernated in-progress task", async () => {
+		vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+			{ height: 200, width: 20, top: 0, left: 0, right: 20, bottom: 200, x: 0, y: 0, toJSON: () => ({}) } as DOMRect,
+		);
+		try {
+			previewTaskPrRef.mockResolvedValue({
+				kind: "task",
+				target: { kind: "task", taskId: "t-h", projectId: "p-1", projectName: "x", seq: 14, title: "Parked work", status: "in-progress" },
+				task: { id: "t-h", seq: 14, status: "in-progress", hibernated: true, agentId: null },
+				labels: [], customColumn: null, overview: null, notes: [], images: [], imageCount: 0, artifacts: [], artifactCount: 0,
+			});
+			wrap(<TaskRefText text="see <seq:14>" contextProjectId="p-1" />);
+			fireEvent.mouseEnter(screen.getByRole("button", { name: /<seq:14>/ }).parentElement!);
+			const card = await screen.findByTestId("task-ref-preview");
+			expect(card.querySelector("[data-testid='task-card-rail-word']")).toHaveTextContent("PAUSED");
+		} finally {
+			vi.restoreAllMocks();
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("gives a coordinator's preview the board's role band", async () => {
 		previewTaskPrRef.mockResolvedValue({
 			kind: "task",

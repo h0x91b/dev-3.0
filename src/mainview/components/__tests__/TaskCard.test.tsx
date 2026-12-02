@@ -2605,6 +2605,12 @@ describe("disconnected card", () => {
 		expect(container.querySelector("[data-task-id='t1']")?.className).toContain("grayscale");
 	});
 
+	it("says PAUSED on the rail of a card in Agent is Working with no agent", () => {
+		renderCard(disconnected());
+
+		expect(screen.getByTestId("task-card-rail-word")).toHaveTextContent("PAUSED");
+	});
+
 	it("stays a normal card otherwise — a dead session forbids nothing", () => {
 		const { container } = renderCard(disconnected());
 
