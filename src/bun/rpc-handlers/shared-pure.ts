@@ -102,6 +102,14 @@ export function generatedScriptLaunch(scriptPath: string): { executable: string;
 	return { executable: spec.executable, argv: spec.argv };
 }
 
+/** Command line that runs a generated script the way every other generated script runs. */
+export function buildGeneratedScriptRunnerCommand(scriptPath: string): string {
+	const dialect = launchDialect();
+	return dialect.runScript(scriptPath, {
+		shellPath: dialect.id === "posix-shell" ? GENERATED_SCRIPT_POSIX_SHELL : undefined,
+	});
+}
+
 /** Filename of a generated wrapper script: `.sh` on POSIX, `.ps1` on Windows. */
 export function generatedScriptName(base: string): string {
 	return `${base}${launchDialect().scriptExtension}`;

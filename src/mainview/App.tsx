@@ -1004,15 +1004,13 @@ function App() {
 		return !!project && !hasGitWorkflow(project);
 	}, []);
 
-	// One end of an agent-message toast, looked up at click time: the toast can
-	// outlive the task. A task that is gone says so instead of opening an empty
-	// screen; one that left the active columns opens as its board card, which is
-	// where a finished task lives. Opening never wakes or resumes anything.
-	const openAgentToastEnd = useCallback(
-		async (end: AgentToastEnd) => {
+	// The task a toast points at, looked up at click time (the toast can outlive it):
+	// gone says so, finished or tearing down opens its board card. Never wakes it.
+	const openToastTask = useCallback(
+		async (end: AgentToastEnd, opts?: { asCard?: boolean }) => {
 			const gone = () =>
-				toast.info(t("toast.agent.taskGone", { seq: end.seq }), {
-					context: [`#${end.seq}`, end.title].filter(Boolean).join(" "),
+				toast.info(end.seq ? t("toast.agent.taskGone", { seq: end.seq }) : t("toast.agent.taskGoneUnnumbered"), {
+					context: [end.seq ? `#${end.seq}` : "", end.title].filter(Boolean).join(" "),
 				});
 			if (!projectsRef.current.some((p) => p.id === end.projectId)) {
 				gone();
@@ -1030,7 +1028,9 @@ function App() {
 				gone();
 				return;
 			}
-			const archived = task ? !ACTIVE_STATUSES.includes(task.status) : false;
+			// A task still tearing down keeps an active status but has no workspace to open.
+			const archived = opts?.asCard
+				|| (task ? !ACTIVE_STATUSES.includes(task.status) || task.runtimeState?.runtime === "tearing-down" : false);
 			openTaskFromNotification(end.taskId, end.projectId, { archived });
 		},
 		[openTaskFromNotification, t],
@@ -2063,29 +2063,31 @@ function App() {
 	// is clickable and opens that task, honoring the user's task-open-mode.
 	useEffect(() => {
 		function onCliToast(e: Event) {
-			const { taskId, projectId, message, messageKey, level, durationMs, taskSeq, taskTitle, projectName } = (e as CustomEvent).detail as {
+			const { taskId, projectId, message, messageKey, messageParams, level, durationMs, taskSeq, taskTitle, projectName, openAsCard } = (e as CustomEvent).detail as {
 				taskId: string | null;
 				projectId: string | null;
 				message: string;
 				messageKey?: CliToastMessageKey;
+				messageParams?: Record<string, string | number>;
 				level: "info" | "success" | "error";
 				durationMs?: number;
 				taskSeq?: number;
 				taskTitle?: string;
 				projectName?: string;
+				openAsCard?: true;
 			};
 			if (!message) return;
 			if (isProjectSilencedForDisplay(projectId)) return;
 			const onClick =
 				taskId && projectId
-					? () => openTaskFromNotification(taskId, projectId)
+					? () => void openToastTask({ taskId, projectId, seq: String(taskSeq ?? ""), title: taskTitle }, { asCard: openAsCard })
 					: undefined;
 			const context = taskToastContext(taskSeq, projectName, taskTitle);
-			toast[level](messageKey ? t(messageKey) : message, { durationMs, onClick, context, taskId: taskId ?? undefined });
+			toast[level](messageKey ? t(messageKey, messageParams) : message, { durationMs, onClick, context, taskId: taskId ?? undefined });
 		}
 		window.addEventListener("rpc:cliToast", onCliToast);
 		return () => window.removeEventListener("rpc:cliToast", onCliToast);
-	}, [openTaskFromNotification, t]);
+	}, [openToastTask, t]);
 
 	// One agent wrote into another task's agent (`dev3 message` from a worktree).
 	// Its own violet variant and a two-identity source line — the only toast whose
@@ -2110,7 +2112,7 @@ function App() {
 			const trafficOffered = isAgentTrafficVisible();
 			const openTraffic = (recipient: AgentToastEnd) => {
 				if (!trafficOffered || !isAgentTrafficVisible()) {
-					void openAgentToastEnd(recipient);
+					void openToastTask(recipient);
 					return;
 				}
 				// Already there — the shortcut toggles, but a toast has nothing to
@@ -2129,14 +2131,14 @@ function App() {
 				t,
 				projectName: (id) => projectsRef.current.find((p) => p.id === id)?.name,
 				trafficOffered,
-				openEnd: (end) => void openAgentToastEnd(end),
+				openEnd: (end) => void openToastTask(end),
 				openTraffic,
 			});
 			toast.agent(message, opts);
 		}
 		window.addEventListener("rpc:agentMessage", onAgentMessage);
 		return () => window.removeEventListener("rpc:agentMessage", onAgentMessage);
-	}, [openAgentToastEnd, t]);
+	}, [openToastTask, t]);
 
 	useEffect(() => {
 		function onLogChanged(event: Event) {

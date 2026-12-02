@@ -20,7 +20,7 @@ vi.mock("../../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-vi.mock("node:fs", () => ({ existsSync: vi.fn(() => true) }));
+vi.mock("node:fs", () => ({ existsSync: vi.fn(() => true), writeFileSync: vi.fn(), chmodSync: vi.fn(), unlinkSync: vi.fn() }));
 vi.mock("node:fs/promises", () => ({ mkdir: vi.fn(async () => undefined), rm: vi.fn(async () => undefined) }));
 
 vi.mock("../../cow-clone", () => ({ clonePaths: vi.fn(async () => undefined) }));
@@ -86,6 +86,8 @@ vi.mock("../../rpc-handlers/settings-config", () => ({
 
 vi.mock("../../rpc-handlers/shared", () => ({
 	buildScriptRunnerCommand: vi.fn((path: string) => `/bin/zsh ${path}`),
+	buildGeneratedScriptRunnerCommand: vi.fn((path: string) => `/bin/zsh ${path}`),
+	writeLaunchScript: vi.fn(async () => undefined),
 	buildTaskLifecycleEnv: vi.fn(() => ({})),
 	getPushMessage: vi.fn(() => null),
 	log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },

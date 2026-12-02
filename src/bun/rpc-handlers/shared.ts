@@ -5,6 +5,8 @@ export {
 	shellQuote,
 	getScriptShellPath,
 	buildScriptRunnerCommand,
+	buildGeneratedScriptRunnerCommand,
+	writeLaunchScript,
 	buildEnvExports,
 	portableReadKey,
 	buildCmdScript,
@@ -151,11 +153,15 @@ export interface TerminalFocusToastPayload {
 	message: string;
 	/** Renderer translation key for `message`, which stays the English fallback. */
 	messageKey?: CliToastMessageKey;
+	/** Values for the `{placeholders}` of `messageKey`. */
+	messageParams?: Record<string, string | number>;
 	level: "info" | "success" | "error";
 	durationMs?: number;
 	taskSeq?: number;
 	taskTitle?: string;
 	projectName?: string;
+	/** A click opens the task as its board card, whatever its status or runtime says yet. */
+	openAsCard?: true;
 }
 
 export interface TerminalFocusAttentionPayload {
