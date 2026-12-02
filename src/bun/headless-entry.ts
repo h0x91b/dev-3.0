@@ -47,6 +47,7 @@ import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureClonefileWorker } from "./cow-clone";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { startBackgroundSchedulers, stopBackgroundSchedulers } from "./background-schedulers";
+import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
 
 const log = createLogger("headless");
 
@@ -537,6 +538,8 @@ startResourceMonitor((name, payload) => {
 startSelfUpdateWatch((name, payload) => {
 	pushToBrowserClients(name, payload);
 });
+
+scheduleStartupHostImagePrune();
 
 // ── Agent rate-limit monitor (Claude dump / Codex rollouts + monthly credits) ──
 startRateLimitMonitor((name, payload) => {
