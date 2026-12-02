@@ -1,5 +1,8 @@
 # The launchd tmux server runs from a hardlink mirror of the bundle
 
+> Amended on 2026-12-02: the prune scan measured ~1.7 s on a loaded Mac, not ~0.15 s, and ran through
+> `spawnSync` in the main process; it now runs async through `runLsof` with a 10 s bound.
+
 ## Context
 
 `decisions/2026/11/12/same-path-update-keeps-tmux-tcc-access.md` relied on tccd falling back to the
@@ -29,8 +32,9 @@ order links tmux long before `Info.plist`, so an interrupted build is never reus
 An update deletes the bundle, not the server's file, so tccd never has to fall back. When the mirror
 cannot be built (another volume, a read-only root), the server runs from the bundle as before.
 Thirty seconds after a successful start, off the start path, `pruneMirrors` deletes mirrors older than
-10 minutes whose name is no running tmux's executable inode (one `lsof -c tmux -a -d txt -Fi` scan,
-~0.15 s; a per-path `lsof -t` took ~3 s and timed out on busy Macs), so an old bundle costs disk only
+10 minutes whose name is no running tmux's executable inode (one async `lsof -c tmux -a -d txt -Fi` scan
+through `runLsof`, 0.15-1.7 s depending on load, bounded at 10 s; a per-path `lsof -t` took ~3 s and
+timed out on busy Macs), so an old bundle costs disk only
 while its server lives. `staleServerBinary`
 again reports `deleted` for an executable with no links (or, without a link count, a replaced inode or a
 missing path; `src/shared/tmux-server-executable.ts`), so servers started before this change get the

@@ -34,7 +34,7 @@ function fakeDeps(over: {
 	mirrors?: Record<string, { ageMs: number; inUse: boolean }>;
 	/** Mirror keys whose build finished (their completion marker exists). */
 	completeMirrors?: number[];
-	tmuxScanFails?: boolean;
+	tmuxScan?: "timeout" | "error";
 	removeThrows?: string;
 } = {}) {
 	const probes = [...(over.probes ?? ["absent", "alive"])];
@@ -44,7 +44,8 @@ function fakeDeps(over: {
 	const removed: string[] = [];
 	const signals: [number, string][] = [];
 	const links: [string, string][] = [];
-	const deferred: (() => void)[] = [];
+	const deferred: (() => Promise<void>)[] = [];
+	const lsofCalls: [string[], number][] = [];
 	const inodes = new Map(Object.entries(over.inodes ?? {}));
 	let clock = 1_000_000_000;
 	const deps: LaunchdServerDeps = {
@@ -52,11 +53,6 @@ function fakeDeps(over: {
 		uid: 502,
 		spawnSync: (cmd, opts) => {
 			calls.push(cmd);
-			if (cmd[0] === "/usr/sbin/lsof") {
-				if (over.tmuxScanFails) return { exitCode: null, exitedDueToTimeout: true };
-				const inUse = Object.entries(over.mirrors ?? {}).filter(([, m]) => m.inUse).map(([name]) => `ftxt\ni${name}\n`);
-				return { exitCode: 0, stdout: new TextEncoder().encode(`p4242\n${inUse.join("")}ftxt\ni9\n`) };
-			}
 			if (cmd[0] === "launchctl") {
 				timeouts.push(opts?.timeout);
 				if (cmd[1] === "print") {
@@ -104,10 +100,17 @@ function fakeDeps(over: {
 			return mirror ? clock - mirror.ageMs : null;
 		},
 		defer: (task) => deferred.push(task),
+		lsof: async (args, timeoutMs) => {
+			lsofCalls.push([args, timeoutMs]);
+			if (over.tmuxScan === "timeout") return null;
+			if (over.tmuxScan === "error") return { exitCode: 1, stdout: "" };
+			const inUse = Object.entries(over.mirrors ?? {}).filter(([, m]) => m.inUse).map(([name]) => `ftxt\ni${name}\n`);
+			return { exitCode: 0, stdout: `p4242\n${inUse.join("")}ftxt\ni9\n` };
+		},
 	};
 	const launchctl = () => calls.filter((c) => c[0] === "launchctl").map((c) => c.slice(0, 2).join(" "));
-	const runDeferred = () => deferred.splice(0).forEach((task) => task());
-	return { deps, calls, timeouts, files, removed, signals, links, deferred, runDeferred, launchctl };
+	const runDeferred = () => Promise.all(deferred.splice(0).map((task) => task()));
+	return { deps, calls, timeouts, files, removed, signals, links, deferred, runDeferred, launchctl, lsofCalls };
 }
 
 describe("usesLaunchdServer", () => {
@@ -285,32 +288,43 @@ describe("ensureLaunchdServer bundle mirror", () => {
 	};
 	const pruned = (f: ReturnType<typeof fakeDeps>) => f.removed.filter((p) => p.startsWith(MIRRORS) && p !== `${MIRRORS}/42`);
 
-	it("prunes after the start, with one tmux scan: old mirrors no tmux runs go, in-use, young and foreign entries stay", () => {
+	it("prunes after the start, with one async tmux scan: old mirrors no tmux runs go, in-use, young and foreign entries stay", async () => {
 		const f = fakeDeps({ inodes: { [BUNDLED]: 42 }, mirrors: OLD_MIRRORS });
 		expect(ensureLaunchdServer(OPTS, f.deps)).toBe("started");
 		expect(pruned(f)).toEqual([]);
-		expect(f.calls.some((c) => c[0] === "/usr/sbin/lsof")).toBe(false);
-		f.runDeferred();
+		expect(f.lsofCalls).toEqual([]);
+		await f.runDeferred();
 		expect(pruned(f)).toEqual([`${MIRRORS}/7`]);
-		expect(f.calls.filter((c) => c[0] === "/usr/sbin/lsof")).toEqual([["/usr/sbin/lsof", "-c", "tmux", "-a", "-d", "txt", "-Fi"]]);
+		expect(f.lsofCalls).toEqual([[["-c", "tmux", "-a", "-d", "txt", "-Fi"], 10_000]]);
+		// The scan never goes through spawnSync, which would stall the main process event loop.
+		expect(f.calls.some((c) => c.some((arg) => arg.includes("lsof")))).toBe(false);
 	});
 
-	it("keeps every mirror when the tmux scan fails, and never throws out of the deferred prune", () => {
-		const failed = fakeDeps({ inodes: { [BUNDLED]: 42 }, mirrors: OLD_MIRRORS, tmuxScanFails: true });
-		ensureLaunchdServer(OPTS, failed.deps);
-		failed.runDeferred();
-		expect(pruned(failed)).toEqual([]);
+	it("keeps every mirror when the tmux scan times out or fails, and never rejects out of the deferred prune", async () => {
+		for (const tmuxScan of ["timeout", "error"] as const) {
+			const failed = fakeDeps({ inodes: { [BUNDLED]: 42 }, mirrors: OLD_MIRRORS, tmuxScan });
+			ensureLaunchdServer(OPTS, failed.deps);
+			await failed.runDeferred();
+			expect(failed.lsofCalls).toHaveLength(1);
+			expect(pruned(failed)).toEqual([]);
+		}
 
 		const throwing = fakeDeps({ inodes: { [BUNDLED]: 42 }, mirrors: OLD_MIRRORS, removeThrows: `${MIRRORS}/7` });
 		ensureLaunchdServer(OPTS, throwing.deps);
-		expect(() => throwing.runDeferred()).not.toThrow();
+		await expect(throwing.runDeferred()).resolves.toBeDefined();
+
+		const rejecting = fakeDeps({ inodes: { [BUNDLED]: 42 }, mirrors: OLD_MIRRORS });
+		rejecting.deps.lsof = () => Promise.reject(new Error("spawn failed"));
+		ensureLaunchdServer(OPTS, rejecting.deps);
+		await expect(rejecting.runDeferred()).resolves.toBeDefined();
+		expect(pruned(rejecting)).toEqual([]);
 	});
 
-	it("skips the scan without old mirrors, and leaves every mirror alone when the server runs from the bundle", () => {
+	it("skips the scan without old mirrors, and leaves every mirror alone when the server runs from the bundle", async () => {
 		const young = fakeDeps({ inodes: { [BUNDLED]: 42 }, mirrors: { "9": { ageMs: 60_000, inUse: false } } });
 		ensureLaunchdServer(OPTS, young.deps);
-		young.runDeferred();
-		expect(young.calls.some((c) => c[0] === "/usr/sbin/lsof")).toBe(false);
+		await young.runDeferred();
+		expect(young.lsofCalls).toEqual([]);
 
 		const unmirrored = fakeDeps({ inodes: { [BUNDLED]: 42 }, linkThrows: true, mirrors: { "7": { ageMs: 86_400_000, inUse: false } } });
 		ensureLaunchdServer(OPTS, unmirrored.deps);

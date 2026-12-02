@@ -21,6 +21,7 @@ import { basename, dirname, join } from "node:path";
 import { resolveDev3Home } from "../../shared/dev3-home";
 import { TMUX_MIRROR_DIR, executableDeleted, parseLsofExecutable } from "../../shared/tmux-server-executable";
 import { createLogger } from "../logger";
+import { type LsofResult, runLsof } from "../lsof-scan";
 import { spawnSync as defaultSpawnSync } from "../spawn";
 import { dev3TempPath } from "../temp-paths";
 import { tmuxSocketPath } from "./socket-files";
@@ -39,6 +40,8 @@ const MIRROR_PRUNE_MIN_AGE_MS = 10 * 60_000;
 const MIRROR_COMPLETE = "complete";
 /** Pruning is housekeeping: it waits until the first pane has opened. */
 const MIRROR_PRUNE_DELAY_MS = 30_000;
+/** The scan took 0.15-1.7 s depending on load; it runs async, so a generous bound costs nothing. */
+const MIRROR_SCAN_TIMEOUT_MS = 10_000;
 
 type SpawnSyncFn = (cmd: string[], opts?: Record<string, unknown>) => {
 	exitCode: number | null;
@@ -74,7 +77,9 @@ export interface LaunchdServerDeps {
 	/** Last modification time in ms; null when it cannot be read. */
 	mtimeMs: (path: string) => number | null;
 	/** Runs `task` later, off the server start path. */
-	defer: (task: () => void) => void;
+	defer: (task: () => Promise<void>) => void;
+	/** A bounded async `lsof args`; null when it failed or timed out. */
+	lsof: (args: string[], timeoutMs: number) => Promise<LsofResult | null>;
 }
 
 const defaultDeps: LaunchdServerDeps = {
@@ -123,8 +128,9 @@ const defaultDeps: LaunchdServerDeps = {
 		}
 	},
 	defer: (task) => {
-		setTimeout(task, MIRROR_PRUNE_DELAY_MS).unref?.();
+		setTimeout(() => void task(), MIRROR_PRUNE_DELAY_MS).unref?.();
 	},
+	lsof: (args, timeoutMs) => runLsof(args, timeoutMs),
 };
 
 function linkTreeSync(src: string, dst: string): void {
@@ -291,7 +297,7 @@ function mirrorBundle(binary: string, deps: LaunchdServerDeps): string | null {
 }
 
 /** Deletes the mirrors no tmux runs from any more, so an old bundle costs disk only while its server lives. */
-function pruneMirrors(deps: LaunchdServerDeps): void {
+async function pruneMirrors(deps: LaunchdServerDeps): Promise<void> {
 	const root = deps.mirrorRoot();
 	const old = deps.listDir(root).filter((name) => {
 		const modified = /^\d+$/.test(name) ? deps.mtimeMs(join(root, name)) : null;
@@ -299,21 +305,19 @@ function pruneMirrors(deps: LaunchdServerDeps): void {
 	});
 	if (old.length === 0) return;
 	// A mirror is named by its tmux inode, so one scan of every tmux's executable covers them all.
-	const running = runningTmuxInodes(deps);
+	const running = await runningTmuxInodes(deps);
 	if (!running) return;
 	for (const name of old) if (!running.has(Number(name))) deps.removeDir(join(root, name));
 }
 
-/** The inodes every running tmux maps as program text; null when lsof cannot tell, which keeps every mirror. */
-function runningTmuxInodes(deps: LaunchdServerDeps): Set<number> | null {
-	const result = deps.spawnSync(["/usr/sbin/lsof", "-c", "tmux", "-a", "-d", "txt", "-Fi"], {
-		stdout: "pipe",
-		stderr: "ignore",
-		timeout: PROBE_TIMEOUT_MS,
-	});
-	if (result.exitCode !== 0 || result.exitedDueToTimeout) return null;
-	const out = new TextDecoder().decode(result.stdout ?? new Uint8Array());
-	return new Set([...out.matchAll(/^i(\d+)$/gm)].map((match) => Number(match[1])));
+/**
+ * The inodes every running tmux maps as program text; null when lsof cannot tell, which keeps every mirror.
+ * Async: it runs in the main process, and a sync lsof stalled the event loop for ~1.7 s under load.
+ */
+async function runningTmuxInodes(deps: LaunchdServerDeps): Promise<Set<number> | null> {
+	const result = await deps.lsof(["-c", "tmux", "-a", "-d", "txt", "-Fi"], MIRROR_SCAN_TIMEOUT_MS);
+	if (!result || result.exitCode !== 0) return null;
+	return new Set([...result.stdout.matchAll(/^i(\d+)$/gm)].map((match) => Number(match[1])));
 }
 
 /**
@@ -370,13 +374,9 @@ export function ensureLaunchdServer(
 
 	if (waitForServer(binary, opts.socket, deps)) {
 		log.info("tmux server started as a launchd job", { label, binary: serverBinary });
-		if (serverBinary !== binary) deps.defer(() => {
-			try {
-				pruneMirrors(deps);
-			} catch (err) {
-				log.warn("could not prune old tmux bundle mirrors", { error: String(err) });
-			}
-		});
+		if (serverBinary !== binary) deps.defer(() =>
+			pruneMirrors(deps).catch((err) => log.warn("could not prune old tmux bundle mirrors", { error: String(err) })),
+		);
 		return "started";
 	}
 	// A server that never came up must not be left to race the caller's own start.
