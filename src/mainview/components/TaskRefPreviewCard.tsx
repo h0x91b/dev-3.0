@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { TaskPrRefPreview } from "../../shared/task-refs";
-import { useT } from "../i18n";
+import { useT, type TranslationKey } from "../i18n";
 import { computeAnchoredPosition, type RectLike } from "../utils/popoverPosition";
 import { prDisplayState, prStateTone } from "../utils/prStateTone";
 import { taskPRBadgeFromStoredData } from "../utils/taskPrBadge";
@@ -22,6 +22,7 @@ import TaskPrBadges from "./TaskPrBadges";
 import PrByline, { PrAuthorLink } from "./PrByline";
 import { COORDINATOR_CARD_HALO, TaskRoleBand, taskRole } from "./TaskRoleBand";
 import { taskDeepLinkNav } from "../../shared/deep-link";
+import { gitHubRefUrl, parseGitHubRef, type GitHubRefPreview, type GitHubRefPreviewItem } from "../../shared/github-refs";
 
 const OPEN_DELAY_MS = 220;
 const HIDE_DELAY_MS = 160;
@@ -228,10 +229,72 @@ export function PrRefSummary({ preview }: { preview: PrPreview }) {
 	);
 }
 
+/** An issue reads in GitHub's colours: open green, completed purple, not planned gray. */
+function gitHubStateTone(item: GitHubRefPreviewItem): { text: string; label: TranslationKey | null } {
+	if (item.kind === "issue" && item.state === "closed") {
+		return item.notPlanned ? { text: "text-fg-3", label: "githubRef.notPlanned" } : { text: "text-pr-merged", label: "task.prStatusClosed" };
+	}
+	const tone = prStateTone(item.state);
+	return { text: tone.text, label: tone.labelKey };
+}
+
+/**
+ * Hover preview of an `owner/repo#N` mention: an issue or PR as GitHub reports
+ * it, read through gh. When gh cannot read it, the card says why and keeps the
+ * way out to GitHub, where the browser has its own sign-in.
+ */
+export function GitHubRefSummary({ refText, result }: { refText: string; result: GitHubRefPreview }) {
+	const t = useT();
+	const ref = parseGitHubRef(refText);
+	const item = result.status === "ok" ? result.item : null;
+	const url = item?.url || (ref ? gitHubRefUrl(ref) : "");
+	const tone = item ? gitHubStateTone(item) : null;
+	// Logins are identity: streamer mode blurs them.
+	const login = (text: string) => <span className="streamer-private font-medium text-fg-2">{text}</span>;
+	const message = result.status === "not-visible" ? <>{t("githubRef.notVisible")}<div className="mt-1">{t("githubRef.triedAs")} {login(result.accounts.join(", "))}</div></>
+		: result.status === "pinned-unavailable" ? <>{t("githubRef.pinnedUnavailable")} {login(result.login)}</>
+		: result.status === "no-gh" ? t("githubRef.noGh")
+		: result.status === "error" ? t("githubRef.error", { error: result.message })
+		: null;
+	return (
+		<div data-testid="github-ref-summary" className={CARD_FACE_CLASS}>
+			<IdentityRow>
+				<span className="min-w-0 truncate font-mono font-semibold text-accent">{refText}</span>
+				{item && <span className="flex-shrink-0 text-fg-3">{t(item.kind === "pr" ? "githubRef.pr" : "githubRef.issue")}</span>}
+				<div className="flex-1" />
+				{tone?.label && <span className={`flex-shrink-0 text-micro font-semibold ${tone.text}`}>{t(tone.label)}</span>}
+			</IdentityRow>
+			<div className="px-3 pb-3 pt-2.5">
+				{item
+					? <div className="break-words text-sm font-medium leading-relaxed text-fg line-clamp-3">{item.title}</div>
+					: <div className="leading-relaxed text-fg-3">{message}</div>}
+				{item && item.labels.length > 0 && (
+					<div className="mt-1.5 flex flex-wrap gap-1">
+						{item.labels.map((label) => <span key={label} className="rounded-full bg-fg-3/10 px-1.5 py-px text-micro text-fg-2">{label}</span>)}
+					</div>
+				)}
+				{result.status === "ok" && result.via && <div className="mt-1.5 text-fg-3">{t("githubRef.via")} {login(result.via)}</div>}
+			</div>
+			{url && (
+				<CardBar>
+					{item?.author && <span className="streamer-private truncate px-1 text-fg-2">@{item.author}</span>}
+					{item && <span className="flex-shrink-0 px-1 text-fg-3">{t.plural("githubRef.comments", item.comments)}</span>}
+					<div className="flex-1" />
+					<a href={url} target="_blank" rel="noopener noreferrer" data-testid="github-ref-summary-open" className={CARD_ACTION_CLASS}>
+						<span aria-hidden="true" className="leading-none" style={NERD_FONT}>{"\u{F0401}"}</span>
+						{t("githubRef.openOnGitHub")}
+					</a>
+				</CardBar>
+			)}
+		</div>
+	);
+}
+
 function PreviewContent({ state, contextProjectId }: { state: PreviewState; contextProjectId?: string }) {
 	const t = useT();
 	if (state.status !== "ready") return <div className={`${CARD_FACE_CLASS} p-3 text-fg-3`}>{t("taskRef.previewLoading")}</div>;
 	if (!state.preview) return <div className={`${CARD_FACE_CLASS} p-3 text-fg-3`}>{t("taskRef.previewNotFound")}</div>;
+	if (state.preview.kind === "github") return <GitHubRefSummary refText={state.preview.ref} result={state.preview.result} />;
 	return state.preview.kind === "task"
 		? <TaskRefPreviewBody preview={state.preview} contextProjectId={contextProjectId} />
 		: <PrRefSummary preview={state.preview} />;

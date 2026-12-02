@@ -4,6 +4,7 @@ import { toast } from "./toast";
 import { fileUriToLocalPath, safeDeepLinkUri, safeFileUri } from "./terminal-osc8-links";
 import { parseDeepLink } from "../shared/deep-link";
 import { parseRefUri } from "../shared/task-refs";
+import { gitHubRefUrl, parseGitHubRef } from "../shared/github-refs";
 import { activateTaskPrRef } from "./task-ref-open";
 import type { ResolvedTerminalPath, TerminalPathOpenMode } from "../shared/types";
 
@@ -70,6 +71,11 @@ export async function activateTerminalPath(resolved: ResolvedTerminalPath, t: TF
  */
 export async function activateDeepLinkUri(uri: string, ctx: Osc8ActivateContext): Promise<void> {
 	const { t, taskId } = ctx;
+	const githubRef = parseGitHubRef(uri);
+	if (githubRef) {
+		window.open(gitHubRefUrl(githubRef), "_blank", "noopener,noreferrer");
+		return;
+	}
 	// `<seq:N>` / `<pr:N>` share the provider; a bare one resolves on this task's project.
 	if (parseRefUri(uri)) {
 		await activateTaskPrRef(uri, { t, taskId, contextProjectId: ctx.projectId });

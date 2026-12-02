@@ -2,15 +2,17 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { I18nProvider } from "../../i18n";
 import { TaskRefScopeContext, TaskRefText, splitTaskRefs } from "../TaskRefText";
-import { CommentMarkdown } from "../pr-review/markdown";
+import { CommentMarkdown, TaskDescriptionMarkdown } from "../pr-review/markdown";
 import { clearTaskPrRefPreviewCache } from "../../task-ref-preview";
 
 const resolveTaskPrRef = vi.fn();
 const previewTaskPrRef = vi.fn();
+const previewGitHubRef = vi.fn();
 vi.mock("../../rpc", () => ({
 	api: { request: {
 		resolveTaskPrRef: (...args: unknown[]) => resolveTaskPrRef(...args),
 		previewTaskPrRef: (...args: unknown[]) => previewTaskPrRef(...args),
+		previewGitHubRef: (...args: unknown[]) => previewGitHubRef(...args),
 		readImageBase64: () => new Promise(() => {}),
 	} },
 	isElectrobun: false,
@@ -225,5 +227,67 @@ describe("PrRefSummary", () => {
 			badge: { number: 9, url: "https://github.com/o/r/pull/9", prTitle: "Old cache" },
 		}} />);
 		expect(screen.queryByTestId("pr-byline")).toBeNull();
+	});
+});
+
+describe("GitHub mentions", () => {
+	beforeEach(() => {
+		previewGitHubRef.mockReset();
+		resolveTaskPrRef.mockReset();
+		clearTaskPrRefPreviewCache();
+	});
+
+	it("cuts owner/repo#N out next to task refs, and leaves a bare #N", () => {
+		expect(splitTaskRefs("<seq:3> fixes o/r#12, not #12")).toEqual([
+			{ ref: { kind: "task", number: 3 }, key: 0 },
+			" fixes ",
+			{ github: { owner: "o", repo: "r", number: 12 }, key: 14 },
+			", not #12",
+		]);
+	});
+
+	it("opens the issues URL on click without asking the backend", () => {
+		const open = vi.spyOn(window, "open").mockReturnValue(null);
+		wrap(<TaskRefText text="see h0x91b/dev-3.0#2451" />);
+		fireEvent.click(screen.getByRole("button", { name: /h0x91b\/dev-3.0#2451/ }));
+		expect(open).toHaveBeenCalledWith("https://github.com/h0x91b/dev-3.0/issues/2451", "_blank", "noopener,noreferrer");
+		expect(resolveTaskPrRef).not.toHaveBeenCalled();
+		expect(previewGitHubRef).not.toHaveBeenCalled();
+		open.mockRestore();
+	});
+
+	it("previews an issue on hover, read as the text's project", async () => {
+		previewGitHubRef.mockResolvedValue({ status: "ok", via: "home", item: { kind: "issue", state: "closed", notPlanned: true, title: "Old idea", url: "https://github.com/o/r/issues/5", author: "ann", labels: ["ux"], comments: 1 } });
+		wrap(<TaskRefText text="see o/r#5" contextProjectId="p-1" />);
+		fireEvent.mouseEnter(screen.getByRole("button", { name: /o\/r#5/ }).parentElement!);
+		const card = await screen.findByTestId("github-ref-summary");
+		expect(previewGitHubRef).toHaveBeenCalledWith({ ref: "o/r#5", contextProjectId: "p-1" });
+		expect(card.textContent).toContain("Old idea");
+		expect(card.textContent).toContain("Not planned");
+		expect(card.textContent).toContain("Read as home");
+		expect(card.querySelectorAll(".streamer-private").length).toBeGreaterThanOrEqual(2);
+		expect(card.textContent).toContain("@ann");
+		expect(card.textContent).toContain("1 comment");
+		expect(screen.getByTestId("github-ref-summary-open").getAttribute("href")).toBe("https://github.com/o/r/issues/5");
+	});
+
+	it("says why there is no preview and still offers GitHub", async () => {
+		previewGitHubRef.mockResolvedValue({ status: "not-visible", accounts: ["work", "home"] });
+		wrap(<TaskRefText text="o/secret#1" />);
+		fireEvent.mouseEnter(screen.getByRole("button", { name: /o\/secret#1/ }).parentElement!);
+		const card = await screen.findByTestId("github-ref-summary");
+		expect(card.textContent).toContain("No signed-in GitHub account can see this");
+		expect(card.querySelector(".streamer-private")?.textContent).toBe("work, home");
+		expect(screen.getByTestId("github-ref-summary-open").getAttribute("href")).toBe("https://github.com/o/secret/issues/1");
+	});
+
+	it("chips a mention in a task description, but not a relative link in a comment", () => {
+		const { container } = wrap(<TaskDescriptionMarkdown body={"Raised in o/r#7, see `o/r#8` and [the crash](o/r#9)"} projectId="p-1" taskId="t-1" />);
+		const chips = [...container.querySelectorAll("[data-github-ref]")];
+		// A hand-written link keeps being the author's link; only the bare mention is chipped.
+		expect(chips.map((n) => n.getAttribute("data-github-ref"))).toEqual(["o/r#7"]);
+		expect(container.textContent).toContain("the crash");
+		const comment = wrap(<CommentMarkdown body={"[docs](a/b#1)"} />);
+		expect(comment.container.querySelector("[data-github-ref]")).toBeNull();
 	});
 });

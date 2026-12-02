@@ -1,4 +1,5 @@
 import { findRefsInText, refUri } from "../../../shared/task-refs";
+import { findGitHubRefsInText, formatGitHubRef } from "../../../shared/github-refs";
 
 /**
  * Remark plugins for agent-written plain text rendered as Markdown (task
@@ -18,21 +19,25 @@ interface MdNode {
 const LINK_TYPES = new Set(["link", "linkReference"]);
 
 function splitRefs(value: string): MdNode[] | null {
-	const matches = findRefsInText(value);
+	// A link's url is the token itself; `owner/repo#N` reads as a relative URL and rides that token.
+	const matches = [
+		...findRefsInText(value).map((m) => ({ start: m.start, end: m.end, uri: refUri(m.ref) })),
+		...findGitHubRefsInText(value).map((m) => ({ start: m.start, end: m.end, uri: formatGitHubRef(m.ref) })),
+	].sort((a, b) => a.start - b.start);
 	if (matches.length === 0) return null;
 	const parts: MdNode[] = [];
 	let cursor = 0;
 	for (const match of matches) {
+		if (match.start < cursor) continue;
 		if (match.start > cursor) parts.push({ type: "text", value: value.slice(cursor, match.start) });
-		const uri = refUri(match.ref);
-		parts.push({ type: "link", url: uri, children: [{ type: "text", value: uri }] });
+		parts.push({ type: "link", url: match.uri, children: [{ type: "text", value: match.uri }] });
 		cursor = match.end;
 	}
 	if (cursor < value.length) parts.push({ type: "text", value: value.slice(cursor) });
 	return parts;
 }
 
-/** Bare `seq:N` / `pr:N` in prose become links; code, inline code and existing links are left alone. */
+/** Bare `seq:N` / `pr:N` and `owner/repo#N` in prose become links; code, inline code and existing links are left alone. */
 export function remarkBareTaskRefs() {
 	const walk = (node: MdNode) => {
 		if (!node.children || LINK_TYPES.has(node.type)) return;
