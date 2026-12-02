@@ -323,6 +323,8 @@ const settings = {
 	"settings.diskCriticalBelow": "Disco libre: crítico por debajo de",
 	"settings.cpuLoadHint": "Parte de todos los núcleos ocupada desde la última comprobación; 100% significa que todos trabajan. La carga media se muestra, pero no se evalúa.",
 	"settings.agentLaunchAutoApproveOff": "Nunca — esperar siempre mi respuesta",
+	"settings.confirmExtraAgentClose": "Confirmar el cierre de agentes adicionales",
+	"settings.confirmExtraAgentCloseDesc": "Preguntar antes de que un agente cierre la sesión de un agente adicional. Al desactivarlo, el diálogo se omite solo para solicitudes de la misma tarea (un agente que se cierra a sí mismo o el agente principal de la tarea); una solicitud de otra tarea sigue preguntando.",
 	"settings.autoApproveHours": "horas",
 	"settings.autoApproveMinutes": "minutos",
 	"settings.autoApproveSeconds": "segundos",

@@ -331,6 +331,8 @@ const settings = {
 	"settings.diskCriticalBelow": "Свободно на диске: критично ниже",
 	"settings.cpuLoadHint": "Доля занятого времени всех ядер с прошлой проверки; 100% — работают все ядра. Средняя нагрузка (load average) показывается, но не оценивается.",
 	"settings.agentLaunchAutoApproveOff": "Никогда — всегда ждать меня",
+	"settings.confirmExtraAgentClose": "Подтверждать закрытие дополнительных агентов",
+	"settings.confirmExtraAgentCloseDesc": "Спрашивать, прежде чем агент завершит сессию дополнительного агента. Если выключить, диалог пропускается только для запросов из той же задачи (агент закрывает сам себя или главный агент задачи); запрос из другой задачи по-прежнему спросит.",
 	"settings.autoApproveHours": "часы",
 	"settings.autoApproveMinutes": "минуты",
 	"settings.autoApproveSeconds": "секунды",

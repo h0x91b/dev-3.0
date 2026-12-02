@@ -323,6 +323,8 @@ const settings = {
 	"settings.diskCriticalBelow": "Free disk: critical below",
 	"settings.cpuLoadHint": "Share of all cores busy since the last check; 100% means every core is working. Load average is shown but not judged.",
 	"settings.agentLaunchAutoApproveOff": "Never — always wait for me",
+	"settings.confirmExtraAgentClose": "Confirm closing extra agents",
+	"settings.confirmExtraAgentCloseDesc": "Ask before an agent ends an extra agent's session. Turning it off skips the dialog only for requests from the same task (an agent closing itself, or the task's main agent); a request from another task still asks.",
 	"settings.autoApproveHours": "hours",
 	"settings.autoApproveMinutes": "minutes",
 	"settings.autoApproveSeconds": "seconds",
