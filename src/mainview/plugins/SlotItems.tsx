@@ -507,7 +507,7 @@ function OverflowPanel<Scope>({ slot, entries, triggerRef, onDismiss, onMenu }: 
 				if ((e.target as Element).closest?.(MENU_ITEM)) dismiss();
 			}}
 			style={{ top: position.top, left: position.left, visibility: visible ? "visible" : "hidden" }}
-			className="fixed min-w-52 bg-overlay border border-edge rounded-xl shadow-2xl z-[201] py-1"
+			className="fixed min-w-52 bg-overlay border border-edge rounded-xl shadow-2xl z-[10001] py-1"
 		>
 			{entries.map((entry) => (
 				<div

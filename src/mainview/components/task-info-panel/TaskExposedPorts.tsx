@@ -283,10 +283,10 @@ function ExposedPortsMenu({ taskId, allocatedPorts, exposed, position, onClose, 
 			{/* Transparent backdrop — any click outside the menu closes it.
 			    More reliable than document-mousedown listeners across portal
 			    boundaries, and matches how OS popovers behave. */}
-			<div className={`fixed inset-0 ${elevated ? "z-[75]" : "z-40"}`} onClick={onClose} />
+			<div className={`fixed inset-0 ${elevated ? "z-[1150]" : "z-40"}`} onClick={onClose} />
 			<div
 				ref={menuRef}
-				className={`fixed ${elevated ? "z-[80]" : "z-50"} bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1 w-[22rem] max-h-[28rem] overflow-y-auto`}
+				className={`fixed ${elevated ? "z-[1200]" : "z-50"} bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1 w-[22rem] max-h-[28rem] overflow-y-auto`}
 				style={{ top: menuPos.top, left: menuPos.left, visibility: visible ? "visible" : "hidden" }}
 				onClick={(event) => event.stopPropagation()}
 			>

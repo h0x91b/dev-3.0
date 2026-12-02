@@ -369,7 +369,7 @@ function WindowMenu({
 	return createPortal(
 		<>
 			<div
-				className="fixed inset-0 z-[200]"
+				className="fixed inset-0 z-[10000]"
 				onClick={() => dismiss(false)}
 				onContextMenu={(e) => {
 					e.preventDefault();
@@ -381,7 +381,7 @@ function WindowMenu({
 				role="menu"
 				aria-label={windowName(w, t)}
 				onKeyDown={onKeyDown}
-				className="fixed z-[201] min-w-[10rem] rounded-lg border border-edge bg-overlay py-1 shadow-2xl"
+				className="fixed z-[10001] min-w-[10rem] rounded-lg border border-edge bg-overlay py-1 shadow-2xl"
 				style={{ top: state.y, left: state.x }}
 			>
 				{groupMenuRows("terminalWindowMenu", entries, scope, TERMINAL_WINDOW_MENU_GROUPS).map((group, groupIndex) => (

@@ -91,7 +91,7 @@ export default function OpenInPickerModal({ path, taskId, onClose }: OpenInPicke
 	return createPortal(
 		<div
 			role="presentation"
-			className="fixed inset-0 z-[10000] flex items-start justify-center bg-black/50 backdrop-blur-sm pt-[12vh] px-4"
+			className="fixed inset-0 z-[1000] flex items-start justify-center bg-black/50 backdrop-blur-sm pt-[12vh] px-4"
 			onMouseDown={(event) => {
 				if (event.target === event.currentTarget) onClose();
 			}}
