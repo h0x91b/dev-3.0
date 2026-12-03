@@ -292,6 +292,27 @@ function makeTask(overrides?: Partial<Task>): Task {
 			return { ...view, rerenderTasks };
 		}
 
+		it("says PAUSED on the rail word of a hibernated in-progress row", async () => {
+			vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+			vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+				{ height: 273, width: 20, top: 0, left: 0, right: 20, bottom: 273, x: 0, y: 0, toJSON: () => ({}) } as DOMRect,
+			);
+			try {
+				const user = userEvent.setup();
+				renderTasks([
+					makeTask({ id: "t1", status: "in-progress", groupId: null, variantIndex: null }),
+					makeTask({ id: "t2", status: "in-progress", hibernated: true, groupId: null, variantIndex: null }),
+				]);
+				await user.click(screen.getByTestId("sidebar-show-hidden"));
+
+				expect(within(screen.getByTestId("sidebar-status-rail-t1")).getByTestId("task-card-rail-word")).toHaveTextContent("WORKING");
+				expect(within(screen.getByTestId("sidebar-status-rail-t2")).getByTestId("task-card-rail-word")).toHaveTextContent("PAUSED");
+			} finally {
+				vi.restoreAllMocks();
+				vi.unstubAllGlobals();
+			}
+		});
+
 		it("shows no busy sheen on a hibernated task left in a working column", async () => {
 			const user = userEvent.setup();
 			renderTasks([

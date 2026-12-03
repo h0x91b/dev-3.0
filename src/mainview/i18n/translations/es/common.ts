@@ -414,6 +414,7 @@ const common = {
 	"status.rail.reviewByColleague": "PR",
 	"status.rail.completed": "LISTO",
 	"status.rail.cancelled": "CANCELA",
+	"status.rail.paused": "PAUSA",
 
 	// Status descriptions (info tooltips for column headers)
 	"status.todo.desc": "Tareas esperando ser asignadas a un agente.",

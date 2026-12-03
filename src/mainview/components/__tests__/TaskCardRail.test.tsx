@@ -1,7 +1,7 @@
 import { render, screen, act } from "@testing-library/react";
 import TaskCardRail, { shortenForRail, splitGraphemes } from "../TaskCardRail";
 import { I18nProvider } from "../../i18n";
-import type { Project } from "../../../shared/types";
+import type { Project, TaskStatus } from "../../../shared/types";
 
 const project: Project = {
 	id: "p1",
@@ -36,11 +36,17 @@ function railHeight(px: number) {
 	);
 }
 
-function renderRail({ autoLabel = true, customColumn = null }: { autoLabel?: boolean; customColumn?: { name: string; color: string } | null } = {}) {
+function renderRail({
+	autoLabel = true,
+	customColumn = null,
+	status = "in-progress",
+	parked = false,
+}: { autoLabel?: boolean; customColumn?: { name: string; color: string } | null; status?: TaskStatus; parked?: boolean } = {}) {
 	render(
 		<I18nProvider>
 			<TaskCardRail
-				status="in-progress"
+				status={status}
+				parked={parked}
 				project={project}
 				customColumn={customColumn}
 				color="#afbaff"
@@ -93,6 +99,43 @@ describe("TaskCardRail autoLabel", () => {
 		renderRail();
 
 		expect(label()).toBeNull();
+	});
+});
+
+describe("TaskCardRail parked", () => {
+	const word = () => label()!;
+
+	it("says PAUSED in the muted token, with no inline colour, for a parked in-progress card", () => {
+		renderRail({ autoLabel: false, parked: true });
+
+		expect(word()).toHaveTextContent("PAUSED");
+		expect(word()).toHaveClass("text-fg-3");
+		expect(word().getAttribute("style") ?? "").not.toContain("color");
+		// Ring-side facts keep the real column: tint, stage and name are unchanged.
+		expect(screen.getByTestId("task-card-rail").getAttribute("style") ?? "").toContain("#afbaff22");
+		expect(screen.getByRole("button", { name: /Agent is Working/ })).toBeInTheDocument();
+	});
+
+	it("still says WORKING, in the column colour, when the agent runs", () => {
+		renderRail({ autoLabel: false });
+
+		expect(word()).toHaveTextContent("WORKING");
+		expect(word()).not.toHaveClass("text-fg-3");
+		expect(word().getAttribute("style") ?? "").toContain("color");
+	});
+
+	it("leaves AI review alone", () => {
+		renderRail({ autoLabel: false, parked: true, status: "review-by-ai" });
+
+		expect(word()).toHaveTextContent("AI");
+		expect(word()).not.toHaveClass("text-fg-3");
+	});
+
+	it("shows a custom column's own name", () => {
+		renderRail({ autoLabel: false, parked: true, customColumn: { name: "On hold", color: "#14b8a6" } });
+
+		expect(word()).toHaveTextContent("ON HOLD");
+		expect(word()).not.toHaveClass("text-fg-3");
 	});
 });
 
