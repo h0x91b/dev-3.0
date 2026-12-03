@@ -100,7 +100,7 @@ const COMMANDS: CommandHelp[] = [
 			{
 				name: "spawn",
 				usage: "dev3 agent spawn [--task <id>] [--project <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff] [--window [name]] [--reason <text>] [--json]",
-				summary: "Add one agent pane to a running task, sharing its existing worktree.",
+				summary: "Add one agent pane to a running task, sharing its existing folder.",
 				details: [
 					"--task <id>     Target task, or the current task. Supports seq:<N>.",
 					"--agent <id>    Exact agent ID from agent list; omitted = global default.",
@@ -1198,7 +1198,7 @@ const COMMANDS: CommandHelp[] = [
 			"inside double quotes are expanded by YOUR shell before dev3 sees them — dev3 cannot",
 			"restore that text, so send code-heavy bodies with - or @file. An agent may schedule its own wake-up.",
 			"Targets the current task; override with --task <id>.",
-			"Messaging ANOTHER task from a worktree wraps the text in a <dev3-ai-message> envelope",
+			"Messaging ANOTHER task from a task wraps the text in a <dev3-ai-message> envelope",
 			"carrying your seq + a reply command that reaches you, this agent, so the receiver knows",
 			"who wrote it. When dev3 cannot prove which agent you are, it carries no reply command.",
 			`Hard limit ${MAX_SCHEDULED_MESSAGE_LENGTH} chars. Past ${AGENT_MESSAGE_SPILL_THRESHOLD_BYTES} bytes the body no longer fits a`,

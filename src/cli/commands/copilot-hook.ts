@@ -18,9 +18,13 @@ interface CopilotHookPayload {
 
 /** The task's protocol mode from the data files, so it holds while dev3 is offline. */
 function protocolModeOf(context: CliContext | null): ProtocolMode {
-	const project = context ? readProjectDirect(context.projectId) : null;
-	const task = project && context ? readTaskDirect(context.projectId, context.taskId) : null;
-	return project && task ? taskProtocolMode(project, task as Pick<Task, "ownWorktree">) : "worktree";
+	try {
+		const project = context ? readProjectDirect(context.projectId) : null;
+		const task = project && context ? readTaskDirect(context.projectId, context.taskId) : null;
+		return project && task ? taskProtocolMode(project, task as Pick<Task, "ownWorktree">) : "worktree";
+	} catch {
+		return "worktree";
+	}
 }
 
 function parsePayload(rawInput: string): CopilotHookPayload {

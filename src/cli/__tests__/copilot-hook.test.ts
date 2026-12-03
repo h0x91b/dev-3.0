@@ -138,6 +138,22 @@ describe("handleCopilotHook", () => {
 		expect(body).not.toBe(GENERIC_SKILL_BODY);
 	});
 
+	it("falls back to the worktree protocol when the project is found but the task is not", async () => {
+		vi.mocked(readProjectDirect).mockReturnValueOnce({ id: "project-1", name: "p", path: "/p", gitWorkflow: false } as unknown as ProjectDirect);
+
+		await handleCopilotHook("sessionStart", payload(), null, CONTEXT);
+
+		expect(JSON.parse(stdout)).toEqual({ additionalContext: GENERIC_SKILL_BODY });
+	});
+
+	it("falls back to the worktree protocol when the data files cannot be read", async () => {
+		vi.mocked(readProjectDirect).mockImplementationOnce(() => { throw new Error("corrupt projects.json"); });
+
+		await handleCopilotHook("sessionStart", payload(), null, CONTEXT);
+
+		expect(JSON.parse(stdout)).toEqual({ additionalContext: GENERIC_SKILL_BODY });
+	});
+
 	// A non-zero exit or non-JSON stdout on preToolUse is fail-closed in Copilot:
 	// it blocks the tool call. A dev3 that is merely down must never do that.
 	it("stays silent-successful when the socket call throws", async () => {
