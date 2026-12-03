@@ -171,7 +171,7 @@ export function MarkdownContent({
 			if (taskRef) return <TaskRefLink taskRef={taskRef}>{children}</TaskRefLink>;
 			// Only a mention the task text minted (label = token): `[x](docs/a.md#2)` stays a relative link.
 			const githubRef = taskText && target && children === target ? parseGitHubRef(target) : null;
-			if (githubRef) return <GitHubRefLink githubRef={githubRef} />;
+			if (githubRef) return <GitHubRefLink githubRef={githubRef} label={target} />;
 			return <ExternalMarkdownLink {...props} href={safeLinkHref(target)}>{children}</ExternalMarkdownLink>;
 		},
 		img: ({ node: _node, src, ...props }) => (

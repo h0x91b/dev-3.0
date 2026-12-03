@@ -241,7 +241,7 @@ describe("GitHub mentions", () => {
 		expect(splitTaskRefs("<seq:3> fixes o/r#12, not #12")).toEqual([
 			{ ref: { kind: "task", number: 3 }, key: 0 },
 			" fixes ",
-			{ github: { owner: "o", repo: "r", number: 12 }, key: 14 },
+			{ github: { owner: "o", repo: "r", number: 12 }, raw: "o/r#12", key: 14 },
 			", not #12",
 		]);
 	});

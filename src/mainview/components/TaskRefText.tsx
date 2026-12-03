@@ -79,7 +79,13 @@ export function TaskRefLink({ taskRef, contextProjectId, taskId, children, previ
  * An `owner/repo#N` mention as the same chip, opening on GitHub. Hover reads the
  * issue or PR through gh, lazily, as the board's GitHub account.
  */
-export function GitHubRefLink({ githubRef, contextProjectId, preview = true }: { githubRef: GitHubRef; contextProjectId?: string; preview?: boolean }) {
+export function GitHubRefLink({ githubRef, label, contextProjectId, preview = true }: {
+	githubRef: GitHubRef;
+	/** The mention as the author wrote it (`o/r#0001`); defaults to the canonical token. */
+	label?: string;
+	contextProjectId?: string;
+	preview?: boolean;
+}) {
 	const t = useT();
 	const scope = useContext(TaskRefScopeContext);
 	const projectId = contextProjectId ?? scope.projectId;
@@ -92,11 +98,11 @@ export function GitHubRefLink({ githubRef, contextProjectId, preview = true }: {
 			rel="noopener noreferrer"
 			onClick={(event: MouseEvent) => event.stopPropagation()}
 			className={`${REF_CHIP_CLASS} task-ref-gh !no-underline`}
-			aria-label={t("githubRef.open", { ref: token })}
+			aria-label={t("githubRef.open", { ref: label ?? token })}
 			data-github-ref={token}
 			data-task-ref-preview={preview ? undefined : "off"}
 		>
-			{token}
+			{label ?? token}
 		</a>
 	);
 	return preview ? <TaskRefHoverCard refUri={token} contextProjectId={projectId}>{link}</TaskRefHoverCard> : link;
@@ -121,13 +127,13 @@ function PrRefPopover({ number, refUri: uri, contextProjectId, children }: { num
 	);
 }
 
-export type TaskTextPart = string | { ref: TaskPrRef; key: number } | { github: GitHubRef; key: number };
+export type TaskTextPart = string | { ref: TaskPrRef; key: number } | { github: GitHubRef; raw: string; key: number };
 
 /** Split plain text into strings, task / PR references and GitHub mentions. Pure, so it is unit-testable. */
 export function splitTaskRefs(text: string): TaskTextPart[] {
 	const tokens: Array<{ start: number; end: number; part: TaskTextPart }> = [
 		...findRefsInText(text).map((m) => ({ start: m.start, end: m.end, part: { ref: m.ref, key: m.start } })),
-		...findGitHubRefsInText(text).map((m) => ({ start: m.start, end: m.end, part: { github: m.ref, key: m.start } })),
+		...findGitHubRefsInText(text).map((m) => ({ start: m.start, end: m.end, part: { github: m.ref, raw: m.raw, key: m.start } })),
 	].sort((a, b) => a.start - b.start);
 	const parts: TaskTextPart[] = [];
 	let cursor = 0;
@@ -158,7 +164,7 @@ export function TaskRefText({ text, contextProjectId, taskId, preview }: TaskRef
 	if (parts.length === 1 && typeof parts[0] === "string") return parts[0];
 	return parts.map((part, i) => {
 		if (typeof part === "string") return <Fragment key={`t${i}`}>{part}</Fragment>;
-		if ("github" in part) return <GitHubRefLink key={`g${part.key}`} githubRef={part.github} contextProjectId={contextProjectId} preview={preview} />;
+		if ("github" in part) return <GitHubRefLink key={`g${part.key}`} githubRef={part.github} label={part.raw} contextProjectId={contextProjectId} preview={preview} />;
 		return <TaskRefLink key={`r${part.key}`} taskRef={part.ref} contextProjectId={contextProjectId} taskId={taskId} preview={preview} />;
 	});
 }

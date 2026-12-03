@@ -1,5 +1,5 @@
 import { findRefsInText, refUri } from "../../../shared/task-refs";
-import { findGitHubRefsInText, formatGitHubRef } from "../../../shared/github-refs";
+import { findGitHubRefsInText } from "../../../shared/github-refs";
 
 /**
  * Remark plugins for agent-written plain text rendered as Markdown (task
@@ -22,7 +22,7 @@ function splitRefs(value: string): MdNode[] | null {
 	// A link's url is the token itself; `owner/repo#N` reads as a relative URL and rides that token.
 	const matches = [
 		...findRefsInText(value).map((m) => ({ start: m.start, end: m.end, uri: refUri(m.ref) })),
-		...findGitHubRefsInText(value).map((m) => ({ start: m.start, end: m.end, uri: formatGitHubRef(m.ref) })),
+		...findGitHubRefsInText(value).map((m) => ({ start: m.start, end: m.end, uri: m.raw })),
 	].sort((a, b) => a.start - b.start);
 	if (matches.length === 0) return null;
 	const parts: MdNode[] = [];

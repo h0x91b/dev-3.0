@@ -44,9 +44,11 @@ describe("GitHub chip: click", () => {
 		expect(rowClick).not.toHaveBeenCalled();
 	});
 
-	it("links the normalised number for a leading-zero mention", () => {
-		wrap(<TaskRefText text="see o/r#007" />);
-		expect(screen.getByRole("link", { name: /o\/r#7/ }).getAttribute("href")).toBe("https://github.com/o/r/issues/7");
+	it("shows a leading-zero mention as written and links the normalised number", () => {
+		const { container } = wrap(<TaskRefText text="see o/r#007" />);
+		expect(screen.getByRole("link", { name: /o\/r#007/ }).getAttribute("href")).toBe("https://github.com/o/r/issues/7");
+		expect(container.querySelector("[data-github-ref]")?.textContent).toBe("o/r#007");
+		expect(chips(container)).toEqual(["o/r#7"]);
 	});
 
 	it("keeps every character of the surrounding text", () => {
@@ -61,7 +63,7 @@ describe("GitHub chip: splitTaskRefs", () => {
 	it("cuts a GitHub mention glued to a task ref without losing either", () => {
 		expect(splitTaskRefs("<seq:1>o/r#2")).toEqual([
 			{ ref: { kind: "task", number: 1 }, key: 0 },
-			{ github: { owner: "o", repo: "r", number: 2 }, key: 7 },
+			{ github: { owner: "o", repo: "r", number: 2 }, raw: "o/r#2", key: 7 },
 		]);
 	});
 });
@@ -166,6 +168,12 @@ describe("GitHub mentions in markdown", () => {
 
 	it("chips prose mentions, including inside emphasis and list items", () => {
 		expect(chips(desc("**o/r#1** and\n\n- item o/r#2\n\n> quote o/r#3"))).toEqual(["o/r#1", "o/r#2", "o/r#3"]);
+	});
+
+	it("shows a prose mention as written, leading zeros included", () => {
+		const root = desc("see o/r#0001 now");
+		expect(root.querySelector("[data-github-ref]")?.textContent).toBe("o/r#0001");
+		expect(chips(root)).toEqual(["o/r#1"]);
 	});
 
 	it("leaves fenced code, inline code and link labels alone", () => {
