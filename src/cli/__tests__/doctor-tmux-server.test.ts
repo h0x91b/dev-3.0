@@ -74,6 +74,9 @@ describe("tmux server check", () => {
 		expect(denied?.detail).toContain(`~/Documents denied (EPERM reading ${PROJECT})`);
 		expect(denied?.hints?.join(" ")).toContain("`repository access` line");
 		expect(denied?.hints?.join(" ")).not.toContain("Restart terminals");
+		// A legacy, non-launchd server with an intact file is fixed by a restart, so the hint must not rule it out.
+		expect(denied?.hints?.join(" ")).not.toMatch(/restart\w* (it )?will not help/i);
+		expect(denied?.hints?.join(" ")).toContain("earlier dev-3.0 run started this server");
 		const deletedAndDenied = checkTmuxServer(deps({ probe: "EPERM", lsof: LSOF(TMUX, 216663566, 0) }));
 		expect(deletedAndDenied?.status).toBe("fail");
 		expect(deletedAndDenied?.hints?.join(" ")).toContain("Restart terminals");

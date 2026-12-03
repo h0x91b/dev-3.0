@@ -23,8 +23,10 @@ const RESTART_HINTS = [
 	"An update or uninstall deleted the tmux this server runs, so macOS can cut every pane's folder access at its next check.",
 	"Relaunch dev-3.0 and choose \"Restart terminals\" in its notice once no agent is mid-turn; agents come back with `dev3 agent resume`.",
 ];
+// This check cannot tell a launchd server from one an older dev3 daemonized, and a restart is the fix for the latter.
 const DENIED_HINTS = [
-	"This server's executable is intact, so restarting it will not help; the `repository access` line lists the possible causes.",
+	"This server's executable is intact; the `repository access` line lists the likely causes.",
+	"If an earlier dev-3.0 run started this server, it restarts under the fixed setup once every task terminal is closed (or after a logout).",
 	`Details: ${DOCS_URL}`,
 ];
 
