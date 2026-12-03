@@ -47,10 +47,13 @@ const BODY = String.raw`(${OWNER})\/(${REPO})#(\d{1,9})`;
 // Not glued to a word (any script), path, URL query or email on the left; no word char or `.1` after.
 const TEXT_REGEX = new RegExp(String.raw`(?<![\w\p{L}\p{N}/:.@<#=&?%+~-])${BODY}(?![\w]|\.\d)`, "gu");
 const EXACT_REGEX = new RegExp(String.raw`^${BODY}$`);
+// A repo named like a source or doc file is a path with an anchor (`docs/guide.md#3`).
+// `.js` and `.css` stay out: `vercel/next.js` and `animate-css/animate.css` are real repos.
+const FILE_LIKE_REPO = /\.(?:md|mdx|ts|tsx|mts|cts|jsx|py|go|rs|json|ya?ml|toml|txt)$/i;
 
 function build(owner: string, repo: string, digits: string): GitHubRef | null {
 	const number = Number.parseInt(digits, 10);
-	if (repo === "." || repo === ".." || !(number > 0)) return null;
+	if (repo === "." || repo === ".." || FILE_LIKE_REPO.test(repo) || !(number > 0)) return null;
 	return { owner, repo, number };
 }
 

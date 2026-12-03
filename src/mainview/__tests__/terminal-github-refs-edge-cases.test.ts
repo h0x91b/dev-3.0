@@ -71,7 +71,7 @@ describe("terminal: owner/repo#N ranges", () => {
 	});
 
 	it("does not link a path with a numeric anchor or a mention glued to a URL", () => {
-		const provider = createDeepLinkProvider({ term: makeTerm([{ spec: "src/a/b#1 https://github.com/o/r#1", cols: 60 }]), onActivate: vi.fn() });
+		const provider = createDeepLinkProvider({ term: makeTerm([{ spec: "src/a/b#1 docs/guide.md#3 https://github.com/o/r#1", cols: 60 }]), onActivate: vi.fn() });
 		expect(linksOn(provider, 0)).toEqual([]);
 	});
 

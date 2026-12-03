@@ -43,9 +43,13 @@ describe("github-refs grammar: false positives in realistic text", () => {
 		expect(raws("o/r#1_2")).toEqual([]);
 	});
 
-	it("documents accepted risk: a repo-relative path with a numeric anchor reads as a mention", () => {
-		// decisions/2026/12/02/github-issue-refs-in-task-text.md section 4.
-		expect(raws("docs/guide.md#3")).toEqual(["docs/guide.md#3"]);
+	it("leaves a repo-relative file path with a numeric anchor alone", () => {
+		expect(raws("docs/guide.md#3 src/app.ts#12 lib/x.TSX#1 a/b.py#2 c/d.go#3 e/f.rs#4 g/h.json#5 i/j.yml#6 k/l.yaml#7")).toEqual([]);
+		expect(parseGitHubRef("docs/guide.md#3")).toBeNull();
+	});
+
+	it("still takes real repos whose names end in .js or .css", () => {
+		expect(raws("vercel/next.js#1 animate-css/animate.css#2")).toEqual(["vercel/next.js#1", "animate-css/animate.css#2"]);
 	});
 });
 
