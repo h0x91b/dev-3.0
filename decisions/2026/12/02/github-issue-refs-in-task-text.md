@@ -19,7 +19,7 @@ Task text links `<seq:N>` and `<pr:N>` (`decisions/2026/11/05/canonical-task-pr-
   - Account order: the board's own account first (its Project Settings pin, else the active gh account). Only a 404 moves on: a board with no pin then tries the other github.com accounts `gh auth status` lists, the login that last answered for that owner first. The card names a login that is not the board's. dev3 had no multi-account gh path before this; it is read-only and lives in `planAccounts`, so it is easy to drop.
   - A pinned board asks only its pin: a pin can separate work and personal identities. A pin gh has no github.com sign-in for (signed out, or an Enterprise account) asks nobody, and the card says so.
   - A 403 is a rate limit or SAML enforcement, not visibility: it stops the walk and shows gh's message. An account whose token cannot be read is skipped. A not-visible answer is cached for 5 minutes, so a dead mention does not re-run gh on every hover.
-  - No gh, or no github.com account: no process runs; the card says to sign in to gh. In every case the card keeps "Open on GitHub", where the browser has its own sign-in. Logins on the card carry `streamer-private`.
+  - No gh binary: no process runs. gh installed but with no github.com account: each hover runs `gh auth status` again, because only a signed-in status is cached, and no `gh api` call follows. Either way the card says to sign in to gh. In every case the card keeps "Open on GitHub", where the browser has its own sign-in. Logins on the card carry `streamer-private`.
 - **No emission or CLI change.** dev3 does not write the form, so no other reader has to parse it.
 
 ## 4. Risks
