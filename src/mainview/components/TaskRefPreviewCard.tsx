@@ -251,7 +251,9 @@ export function GitHubRefSummary({ refText, result }: { refText: string; result:
 	const tone = item ? gitHubStateTone(item) : null;
 	// Logins are identity: streamer mode blurs them.
 	const login = (text: string) => <span className="streamer-private font-medium text-fg-2">{text}</span>;
-	const message = result.status === "not-visible" ? <>{t("githubRef.notVisible")}<div className="mt-1">{t("githubRef.triedAs")} {login(result.accounts.join(", "))}</div></>
+	// One account asked (a pinned board, or gh knows only one): say "this account", not "no account".
+	const one = result.status === "not-visible" && result.accounts.length === 1;
+	const message = result.status === "not-visible" ? <>{t(one ? "githubRef.notVisibleOne" : "githubRef.notVisible")}<div className="mt-1">{t(one ? "githubRef.triedAsOne" : "githubRef.triedAs")} {login(result.accounts.join(", "))}</div></>
 		: result.status === "pinned-unavailable" ? <>{t("githubRef.pinnedUnavailable")} {login(result.login)}</>
 		: result.status === "no-gh" ? t("githubRef.noGh")
 		: result.status === "error" ? t("githubRef.error", { error: result.message })

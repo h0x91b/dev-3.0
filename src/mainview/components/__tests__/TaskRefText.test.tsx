@@ -285,6 +285,16 @@ describe("GitHub mentions", () => {
 		expect(screen.getByTestId("github-ref-summary-open").getAttribute("href")).toBe("https://github.com/o/secret/issues/1");
 	});
 
+	it("names the one account asked, not every signed-in one, when only one was asked", async () => {
+		previewGitHubRef.mockResolvedValue({ status: "not-visible", accounts: ["home"] });
+		wrap(<TaskRefText text="o/secret#2" />);
+		fireEvent.mouseEnter(screen.getByRole("link", { name: /o\/secret#2/ }).parentElement!);
+		const card = await screen.findByTestId("github-ref-summary");
+		expect(card.textContent).toContain("The GitHub account asked cannot see this");
+		expect(card.textContent).toContain("Account asked:");
+		expect(card.textContent).not.toContain("No signed-in GitHub account");
+	});
+
 	it("chips a mention in a task description, but not a relative link in a comment", () => {
 		const { container } = wrap(<TaskDescriptionMarkdown body={"Raised in o/r#7, see `o/r#8` and [the crash](o/r#9)"} projectId="p-1" taskId="t-1" />);
 		const chips = [...container.querySelectorAll("[data-github-ref]")];
