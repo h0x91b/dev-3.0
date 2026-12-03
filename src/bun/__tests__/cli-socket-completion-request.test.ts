@@ -286,10 +286,12 @@ describe("task.requestCompletion", () => {
 
 		const respPromise = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", sourceTaskId: coordinator.id }));
 		await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
-		const payload = pushFn.mock.calls[0][1] as { requestId: string; requester?: { seq: number }; notRunning?: boolean; nothingToDestroy?: boolean };
+		const payload = pushFn.mock.calls[0][1] as { requestId: string; requester?: { seq: number }; noTaskView?: boolean; nothingToDestroy?: boolean };
 		expect(payload).not.toHaveProperty("reason");
 		expect(payload.requester).toMatchObject({ seq: 7, title: "Coordinate the board", projectName: "Test Project", sameBoard: true });
-		expect(payload.notRunning).toBe(true);
+		// Completion says "not running" through noTaskView alone.
+		expect(payload.noTaskView).toBe(true);
+		expect(payload).not.toHaveProperty("notRunning");
 		expect(payload.nothingToDestroy).toBe(true);
 		const replay = listPendingAgentRequests("complete")[0].dialog;
 		expect(replay.requester).toMatchObject({ seq: 7, projectName: "Test Project", sameBoard: true });

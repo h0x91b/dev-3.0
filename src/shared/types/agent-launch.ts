@@ -115,11 +115,6 @@ export interface PendingMergeOffer {
 	subject: TaskDialogSubject;
 }
 
-/**
- * An agent asking the user for permission to complete its own task — the payload
- * of the `agentCompletionRequested` push, and of `listPendingCompletionRequests`
- * for a renderer that connected after the push went out.
- */
 /** Another task whose agent asks for this task's approval, with its board (seqs are per board). */
 export interface ApprovalRequester {
 	seq: number;
@@ -129,6 +124,11 @@ export interface ApprovalRequester {
 	sameBoard?: boolean;
 }
 
+/**
+ * An agent asking the user for permission to complete a task, its own or one it
+ * delegated: the payload of the `agentCompletionRequested` push, and of
+ * `listPendingCompletionRequests` for a renderer that connected after the push went out.
+ */
 export interface AgentCompletionRequest {
 	requestId: string;
 	taskId: string;
@@ -139,8 +139,6 @@ export interface AgentCompletionRequest {
 	reason?: ApprovalReason;
 	/** Set when another task's agent asks, not this task's own. */
 	requester?: ApprovalRequester;
-	/** The task is not running (To Do and the like). */
-	notRunning?: boolean;
 	/** Not running and no worktree: approving deletes nothing. */
 	nothingToDestroy?: boolean;
 	/** The task has no terminal view (To Do): the ask opens the dialog whatever `completionOfferStyle` says. */

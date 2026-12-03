@@ -142,10 +142,6 @@ export function getCompletionOfferStyle(): CompletionOfferStyle {
 	return style;
 }
 
-/**
- * Whether the offer asks in the app-level dialog rather than on its task. An offer
- * for a task with no terminal view always does: the bar would have nowhere to show.
- */
 /** The strip, bell and screen-reader title for an offer: names the asking task when another one asked. */
 export function completionOfferTitle(offer: Pick<CompletionOffer, "kind" | "requester">, t: (key: "completionStrip.agentTitle" | "completionStrip.agentTitleFromTask" | "completionStrip.agentTitleFromBoard" | "completionStrip.mergedTitle", vars?: Record<string, string>) => string): string {
 	if (offer.kind !== "agent") return t("completionStrip.mergedTitle");
@@ -157,6 +153,10 @@ export function completionOfferTitle(offer: Pick<CompletionOffer, "kind" | "requ
 		: t("completionStrip.agentTitleFromTask", { seq });
 }
 
+/**
+ * Whether the offer asks in the app-level dialog rather than on its task. An offer
+ * for a task with no terminal view always does: the bar would have nowhere to show.
+ */
 export function offerAsksInDialog(offer: Pick<CompletionOffer, "staysOnTask" | "noTaskView">, current: CompletionOfferStyle = style): boolean {
 	if (offer.noTaskView) return true;
 	return current === "dialog" && !offer.staysOnTask;

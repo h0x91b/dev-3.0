@@ -12,7 +12,7 @@ import { loadTaskLineage } from "../task-lineage";
 import { epicForNewTask } from "../task-epics";
 import * as git from "../git";
 import * as github from "../github";
-import { pendingAgentLaunchDialogs, holdAgentRequestAutoApprove as holdAutoApprove, listPendingAgentRequests, markAgentRequestShown as markShown, resolveAgentRequest, setAgentRequestLaunchChoice } from "../agent-requests";
+import { type AgentRequestDialog, pendingAgentLaunchDialogs, holdAgentRequestAutoApprove as holdAutoApprove, listPendingAgentRequests, markAgentRequestShown as markShown, resolveAgentRequest, setAgentRequestLaunchChoice } from "../agent-requests";
 import { loadSettingsSync, recordFavoriteUsages } from "../settings";
 import { emitTaskSound, takeResetBranchOutcome } from "../lifecycle/executor";
 import { getPushMessage, isActive, log, pushCliAttention } from "./shared";
@@ -1090,6 +1090,17 @@ async function setTaskKeepAlive(params: { taskId: string; projectId: string; ena
 	return task;
 }
 
+/** The reason, asking task and task-state facts every replayed approval dialog carries. */
+function replayedDialogFacts(dialog: AgentRequestDialog): Pick<AgentCancellationRequest, "reason" | "requester" | "notRunning" | "nothingToDestroy"> {
+	const r = dialog.requester;
+	return {
+		...(dialog.reason ? { reason: dialog.reason } : {}),
+		...(r?.seq != null ? { requester: { seq: r.seq, title: r.title ?? "", ...(r.projectName ? { projectName: r.projectName } : {}), ...(r.sameBoard ? { sameBoard: true } : {}) } } : {}),
+		...(dialog.notRunning ? { notRunning: true } : {}),
+		...(dialog.nothingToDestroy ? { nothingToDestroy: true } : {}),
+	};
+}
+
 /**
  * Completion dialogs still waiting for an answer, for a renderer that just
  * connected. `agentCompletionRequested` is a one-shot push, so a window that
@@ -1103,10 +1114,7 @@ async function listPendingCompletionRequests(): Promise<AgentCompletionRequest[]
 		projectId: r.projectId,
 		taskTitle: r.dialog.taskTitle,
 		subject: r.dialog.subject,
-		...(r.dialog.reason ? { reason: r.dialog.reason } : {}),
-		...(r.dialog.requester?.seq != null ? { requester: { seq: r.dialog.requester.seq, title: r.dialog.requester.title ?? "", ...(r.dialog.requester.projectName ? { projectName: r.dialog.requester.projectName } : {}), ...(r.dialog.requester.sameBoard ? { sameBoard: true } : {}) } } : {}),
-		...(r.dialog.notRunning ? { notRunning: true } : {}),
-		...(r.dialog.nothingToDestroy ? { nothingToDestroy: true } : {}),
+		...replayedDialogFacts(r.dialog),
 		...(r.dialog.noTaskView ? { noTaskView: true } : {}),
 	}));
 }
@@ -1126,10 +1134,7 @@ async function listPendingCancellationRequests(): Promise<AgentCancellationReque
 		projectId: r.projectId,
 		taskTitle: r.dialog.taskTitle,
 		subject: r.dialog.subject,
-		...(r.dialog.reason ? { reason: r.dialog.reason } : {}),
-		...(r.dialog.requester?.seq != null ? { requester: { seq: r.dialog.requester.seq, title: r.dialog.requester.title ?? "", ...(r.dialog.requester.projectName ? { projectName: r.dialog.requester.projectName } : {}), ...(r.dialog.requester.sameBoard ? { sameBoard: true } : {}) } } : {}),
-		...(r.dialog.notRunning ? { notRunning: true } : {}),
-		...(r.dialog.nothingToDestroy ? { nothingToDestroy: true } : {}),
+		...replayedDialogFacts(r.dialog),
 	}));
 }
 
@@ -1148,10 +1153,7 @@ async function listPendingResetRequests(): Promise<AgentCancellationRequest[]> {
 		projectId: r.projectId,
 		taskTitle: r.dialog.taskTitle,
 		subject: r.dialog.subject,
-		...(r.dialog.reason ? { reason: r.dialog.reason } : {}),
-		...(r.dialog.requester?.seq != null ? { requester: { seq: r.dialog.requester.seq, title: r.dialog.requester.title ?? "", ...(r.dialog.requester.projectName ? { projectName: r.dialog.requester.projectName } : {}), ...(r.dialog.requester.sameBoard ? { sameBoard: true } : {}) } } : {}),
-		...(r.dialog.notRunning ? { notRunning: true } : {}),
-		...(r.dialog.nothingToDestroy ? { nothingToDestroy: true } : {}),
+		...replayedDialogFacts(r.dialog),
 		...(r.dialog.branchKept ? { branchKept: true } : {}),
 	}));
 }

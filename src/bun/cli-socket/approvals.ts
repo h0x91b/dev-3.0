@@ -187,7 +187,8 @@ export async function requestDestructiveApproval(
 		...(kind === "reset" && isOpsWorktreeTask(task) ? { branchKept: true } : {}),
 		// Opening a To Do task shows its detail modal, which has no completion bar.
 		...(kind === "complete" && !ACTIVE_STATUSES.includes(task.status) ? { noTaskView: true } : {}),
-		...(!ACTIVE_STATUSES.includes(task.status) ? { notRunning: true } : {}),
+		// Completion says this through `noTaskView`.
+		...(kind !== "complete" && !ACTIVE_STATUSES.includes(task.status) ? { notRunning: true } : {}),
 		// No session and no worktree: approving only moves the card, so the dialog must not threaten deletion.
 		...(kind !== "reset" && !taskNeedsReset(task) && !isAttachedRepoInTaskFolder(task) ? { nothingToDestroy: true } : {}),
 		...(source ? { requester: { taskId: source.taskId, seq: source.seq, title: source.title ?? "", senderId: null, ...(sourceBoard ? { projectName: sourceBoard } : {}), ...(sameBoard ? { sameBoard } : {}) } } : {}),
