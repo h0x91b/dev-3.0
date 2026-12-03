@@ -482,6 +482,7 @@ import { loadSettings, loadSettingsSync, readSettingsFileStrict, saveSettings } 
 import * as repoConfig from "../repo-config";
 import * as cowClone from "../cow-clone";
 import * as gitInit from "../git-init-in-place";
+import { listNativeTaskAgents } from "../native-agent-attribution";
 import { Utils } from "electrobun/bun";
 import { accessSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { claudeEncodePath } from "../../shared/conversation-search-core";
@@ -14168,6 +14169,20 @@ describe("handlePaneExited restores the task-level agent from the main pane", ()
 		const { project, task } = arrange([parked, main, { ...extra, paneId: "%1" }], "claude-kimi", ["%0"]);
 		await handlePaneExited(task.id, "%1");
 		expect(await data.getTask(project, task.id)).toMatchObject({ agentId: "builtin-claude", configId: "claude-opus" });
+	});
+});
+
+describe("native handlePaneExited OpenCode lookup", () => {
+	it("includes dead panes when resolving the exited pane's server owner", async () => {
+		const project = makeProject();
+		const task = makeTask({ terminalBackend: "native" } as any);
+		mockTaskWrites(task);
+		vi.mocked(data.loadProjects).mockResolvedValue([project]);
+		vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+
+		await handlePaneExited(task.id, "native-pane");
+
+		expect(listNativeTaskAgents).toHaveBeenCalledWith(task, { includeDead: true });
 	});
 });
 

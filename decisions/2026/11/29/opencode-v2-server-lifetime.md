@@ -8,11 +8,11 @@ The server is launched detached and its password-protected loopback URL, PID, se
 
 # Decision
 
-`src/bun/opencode-server.ts` persists owner records with mode `0600`, validates their task/session/path/endpoint, and adopts a live server by authenticating to `/api/info`. Desktop and headless quit leave these servers running; pane, task, and terminal teardown still stop them and remove their records. Tmux reconnect adopts the recorded sessions before attaching, while native panes retain the same external lifetime until their teardown callback.
+`src/bun/opencode-server.ts` persists owner records with mode `0600`, validates their task/session/path/endpoint, and adopts a live server by authenticating to `/api/info`. On POSIX, an unreachable endpoint or non-authentication response discards stale ownership; HTTP 401/403 preserves the record and fails closed. Desktop and headless quit leave these servers running and perform synchronous best-effort cleanup without blocking on server verification; pane, task, and terminal teardown still stop them and remove their records. Tmux reconnect adopts the recorded sessions before attaching, while native panes retain the same external lifetime until their teardown callback.
 
 # Risks
 
-A malformed or inaccessible owner record may prevent dev3 from reclaiming that server, although it does not affect the still-running TUI. Windows process-tree termination and `.cmd`/`.ps1` executable resolution still need validation on Windows.
+A malformed owner record may prevent dev3 from reclaiming that server, although it does not affect the still-running TUI. Discarding stale ownership on POSIX can leave an unrelated process untouched, which is preferable to letting a stale PID prevent task teardown.
 
 # Alternatives considered
 

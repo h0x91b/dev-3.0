@@ -907,6 +907,15 @@ async function launchTaskPtyOnce(
 					}
 				}
 				: undefined,
+			onTimeout: v2SessionId
+				? () => getPushMessage()?.("cliToast", {
+					taskId: task.id,
+					projectId: project.id,
+					message: "OpenCode setup has not reported success within one hour; its initial prompt was not sent. Rerun setup or resume the task to continue.",
+					messageKey: "kanban.openCodeSetupWatchExpired",
+					level: "info",
+				})
+				: undefined,
 		});
 	}
 

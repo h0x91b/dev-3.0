@@ -26,6 +26,9 @@ const log = createLogger("setup-failure-watch");
 /** How often to look for the file. Setup failures are not latency-sensitive. */
 const POLL_INTERVAL_MS = 1000;
 
+/** Bound the polling lifetime when a setup wrapper never writes a verdict. */
+const MAX_WATCH_MS = 60 * 60 * 1000;
+
 const timers = new Map<string, ReturnType<typeof setInterval>>();
 
 /** Parse the recorded code. A missing/garbled file still means "it failed". */
@@ -55,13 +58,19 @@ export function watchedSetupFailureTasks(): string[] {
 export function watchSetupFailure(
 	taskId: string,
 	onFailure: (exitCode: number, paneId: string | null) => void | Promise<void>,
-	opts?: { intervalMs?: number; onSuccess?: (paneId: string | null) => void | Promise<void> },
+	opts?: {
+		intervalMs?: number;
+		maxMs?: number;
+		onSuccess?: (paneId: string | null) => void | Promise<void>;
+		onTimeout?: () => void | Promise<void>;
+	},
 ): void {
 	stopSetupFailureWatch(taskId);
 	const path = setupExitCodePath(taskId);
 	const successPath = setupSuccessPath(taskId);
 	const agentPanePath = setupAgentPanePath(taskId);
 	const intervalMs = opts?.intervalMs ?? POLL_INTERVAL_MS;
+	const deadline = Date.now() + (opts?.maxMs ?? MAX_WATCH_MS);
 	const readAgentPaneId = (): string | null => {
 		try {
 			const recorded = readFileSync(agentPanePath, "utf-8").trim();
@@ -72,6 +81,16 @@ export function watchSetupFailure(
 	};
 
 	const timer = setInterval(() => {
+		if (Date.now() >= deadline) {
+			log.info("Setup watch expired", { taskId: taskId.slice(0, 8) });
+			stopSetupFailureWatch(taskId);
+			if (opts?.onTimeout) {
+				void Promise.resolve(opts.onTimeout()).catch((err) => {
+					log.warn("Failed to report an expired setup watch", { taskId: taskId.slice(0, 8), error: String(err) });
+				});
+			}
+			return;
+		}
 		if (opts?.onSuccess && existsSync(successPath)) {
 			stopSetupFailureWatch(taskId);
 			void Promise.resolve(opts.onSuccess(readAgentPaneId())).catch((err) => {

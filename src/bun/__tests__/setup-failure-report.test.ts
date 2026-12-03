@@ -247,15 +247,18 @@ describe("watchSetupFailure", () => {
 		expect(seen).toEqual([]);
 	});
 
-	it("keeps watching past an hour so a long setup still reports its verdict", async () => {
+	it("expires after one hour and reports the timeout without treating it as a setup failure", async () => {
 		const seen: number[] = [];
+		const onTimeout = vi.fn();
 		vi.useFakeTimers();
 		try {
-			watch.watchSetupFailure(TASK, (code) => void seen.push(code), { intervalMs: 5 });
-			vi.setSystemTime(Date.now() + 61 * 60 * 1000);
+			const oneHour = 60 * 60 * 1000;
+			watch.watchSetupFailure(TASK, (code) => void seen.push(code), { intervalMs: oneHour, onTimeout });
+			await vi.advanceTimersByTimeAsync(oneHour);
 			writeFileSync(exitPath(), "6");
-			await vi.advanceTimersByTimeAsync(5);
-			expect(seen).toEqual([6]);
+			await vi.advanceTimersByTimeAsync(oneHour);
+			expect(seen).toEqual([]);
+			expect(onTimeout).toHaveBeenCalledOnce();
 			expect(watch.watchedSetupFailureTasks()).toEqual([]);
 		} finally {
 			vi.useRealTimers();

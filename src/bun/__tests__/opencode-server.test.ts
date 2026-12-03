@@ -47,6 +47,8 @@ describe("OpenCode V2 managed server", () => {
 	let windowsTaskkill: ((force: boolean) => void) | undefined;
 	let taskkillExitCode: number;
 	let taskkillStderr: string;
+	let infoStatus: number;
+	let infoRequestError: Error | null;
 
 	beforeEach(() => {
 		requests = [];
@@ -57,6 +59,8 @@ describe("OpenCode V2 managed server", () => {
 		windowsTaskkill = undefined;
 		taskkillExitCode = 0;
 		taskkillStderr = "";
+		infoStatus = 200;
+		infoRequestError = null;
 		originalServe = (globalThis as any).Bun.serve;
 		(globalThis as any).Bun.serve = () => { serveCalls++; return { port: nextPort++, stop: async () => {} }; };
 		mocks.kill.mockReset();
@@ -108,6 +112,11 @@ describe("OpenCode V2 managed server", () => {
 		});
 		vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
 			const url = new URL(String(input));
+			if (url.pathname === "/api/info" && infoRequestError) {
+				const error = infoRequestError;
+				infoRequestError = null;
+				throw error;
+			}
 			if (process.platform === "win32" && url.pathname === "/api/info" && !windowsServerReachable) {
 				throw new Error("connection refused");
 			}
@@ -118,7 +127,7 @@ describe("OpenCode V2 managed server", () => {
 				authorization: new Headers(init.headers).get("Authorization") ?? undefined,
 			};
 			requests.push(entry);
-			if (entry.path === "/api/info") return response(200);
+			if (entry.path === "/api/info") return response(infoStatus);
 			if (entry.path === "/api/session" && entry.method === "POST") return response(200, { data: { id: "ses_api-created" } });
 			if (entry.path === "/api/session/ses_api-created") return response(200, { data: { id: "ses_api-created" } });
 			if (entry.path === "/api/session/ses_api-created/prompt") return response(200, { data: {} });
@@ -578,6 +587,103 @@ describe("OpenCode V2 managed server", () => {
 		expect(resumed.command).toContain(serverUrl);
 		expect(mocks.spawn).toHaveBeenCalledTimes(1);
 		expect(requests[requests.length - 1]?.authorization).toBe(`Basic ${Buffer.from(`opencode:${originalPassword}`).toString("base64")}`);
+	});
+
+	it("restarts a POSIX server whose saved endpoint is unreachable and resumes its session", async () => {
+		const taskId = "task-unreachable-server-resume";
+		const fresh = await prepareOpenCodeLaunch({
+			taskId,
+			baseCommand: "opencode",
+			cwd: "/worktree",
+			env: {},
+			spec: { prompt: "first turn", additionalArgs: [] },
+		});
+		resetOpenCodeServerStateForTests(true);
+		mocks.isPidAlive.mockReturnValue(true);
+		infoRequestError = new TypeError("fetch failed");
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+		try {
+			const resumed = await prepareOpenCodeLaunch({
+				taskId,
+				baseCommand: "opencode",
+				cwd: "/worktree",
+				env: {},
+				spec: { sessionId: fresh.sessionId, additionalArgs: [] },
+			});
+			expect(resumed.sessionId).toBe(fresh.sessionId);
+			expect(mocks.spawn).toHaveBeenCalledTimes(2);
+		} finally {
+			platform.mockRestore();
+		}
+	});
+
+	it("lets POSIX task cleanup discard an unreachable saved server", async () => {
+		const taskId = "task-unreachable-server-cleanup";
+		const fresh = await prepareOpenCodeLaunch({
+			taskId,
+			baseCommand: "opencode",
+			cwd: "/worktree",
+			env: {},
+			spec: { prompt: "first turn", additionalArgs: [] },
+		});
+		const recordPath = dev3TaskTempPath(taskId, `opencode-${createHash("sha256").update(fresh.sessionId).digest("hex")}.json`);
+		resetOpenCodeServerStateForTests(true);
+		mocks.isPidAlive.mockReturnValue(true);
+		infoRequestError = new TypeError("fetch failed");
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+		try {
+			await expect(stopOpenCodeServers(taskId)).resolves.toBeUndefined();
+			expect(existsSync(recordPath)).toBe(false);
+			expect(mocks.terminatePidsVerified).not.toHaveBeenCalled();
+		} finally {
+			platform.mockRestore();
+		}
+	});
+
+	it.each([401, 403])("retains POSIX ownership when the saved endpoint rejects credentials with %i", async (status) => {
+		const taskId = `task-auth-rejected-${status}`;
+		const fresh = await prepareOpenCodeLaunch({
+			taskId,
+			baseCommand: "opencode",
+			cwd: "/worktree",
+			env: {},
+			spec: { prompt: "first turn", additionalArgs: [] },
+		});
+		const recordPath = dev3TaskTempPath(taskId, `opencode-${createHash("sha256").update(fresh.sessionId).digest("hex")}.json`);
+		resetOpenCodeServerStateForTests(true);
+		mocks.isPidAlive.mockReturnValue(true);
+		infoStatus = status;
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+		try {
+			await expect(stopOpenCodeServers(taskId)).rejects.toThrow(`credentials (${status})`);
+			expect(existsSync(recordPath)).toBe(true);
+			expect(mocks.terminatePidsVerified).not.toHaveBeenCalled();
+		} finally {
+			platform.mockRestore();
+		}
+	});
+
+	it("discards POSIX ownership when a non-auth response cannot identify the saved server", async () => {
+		const taskId = "task-unexpected-server-response";
+		const fresh = await prepareOpenCodeLaunch({
+			taskId,
+			baseCommand: "opencode",
+			cwd: "/worktree",
+			env: {},
+			spec: { prompt: "first turn", additionalArgs: [] },
+		});
+		const recordPath = dev3TaskTempPath(taskId, `opencode-${createHash("sha256").update(fresh.sessionId).digest("hex")}.json`);
+		resetOpenCodeServerStateForTests(true);
+		mocks.isPidAlive.mockReturnValue(true);
+		infoStatus = 503;
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+		try {
+			await expect(stopOpenCodeServers(taskId)).resolves.toBeUndefined();
+			expect(existsSync(recordPath)).toBe(false);
+			expect(mocks.terminatePidsVerified).not.toHaveBeenCalled();
+		} finally {
+			platform.mockRestore();
+		}
 	});
 
 	it("accepts Windows owner records whose POSIX mode bits appear permissive", async () => {

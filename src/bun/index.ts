@@ -1,5 +1,4 @@
 import { stopAgentMessageLogWatches } from "./agent-message-log-watch";
-import { createVerifiedQuitGate } from "./verified-quit";
 import { probeDevServer, resolveMainViewUrl } from "./main-view-url";
 import { startBoardCopy, stopBoardCopy } from "./board-copy";
 import { startAutoHibernate, stopAutoHibernate } from "./auto-hibernate";
@@ -492,7 +491,7 @@ const readiness = createRendererReadinessWatchdog({
  * The desktop launch produced no renderer. Print the diagnostic, tear down
  * everything this process owns, and leave with the documented code.
  *
- * `markQuitConfirmed()` first: the `before-quit` gate below asks the renderer to
+ * `markQuitConfirmed()` first: the `before-quit` handler below asks the renderer to
  * confirm, and there is no renderer to answer — without this the app would sit
  * alive forever (proven on Windows, decision 174).
  */
@@ -502,9 +501,9 @@ function failDesktopLaunch(timeoutMs: number): void {
 	// Synchronous, because hardExit() below skips any buffered flush.
 	try { writeSync(2, `${diagnostic}\n`); } catch { /* stderr is closed — the log file still has it */ }
 	markQuitConfirmed();
-	void runGlobalQuitCleanup()
-		.catch((err) => log.error("Cleanup failed after an unusable desktop launch", { error: String(err) }))
-		.finally(() => hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE));
+	try { runGlobalQuitCleanup(); }
+	catch (err) { log.error("Cleanup failed after an unusable desktop launch", { error: String(err) }); }
+	hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE);
 }
 
 async function openMainWindow(restore?: WindowState, background = false) {
@@ -838,7 +837,7 @@ setOnPaneExited((taskId, paneId) => {
 // Task sessions outlive the app: re-point those whose pane-exited hook is missing or on a dead port.
 void refreshStalePaneExitedHooks().catch((err) => log.warn("Refreshing stale pane-exited hooks failed", { error: String(err) }));
 
-async function runGlobalQuitCleanup(): Promise<void> {
+function runGlobalQuitCleanup(): void {
 	log.info("App is quitting, running global cleanup");
 	stopFreezeDiagnostics();
 	stopAgentMessageLogWatches();
@@ -870,25 +869,6 @@ async function runGlobalQuitCleanup(): Promise<void> {
 // SIGINT/SIGTERM handlers call Utils.quit().
 installSignalQuitConfirmation();
 
-const verifiedQuitGate = createVerifiedQuitGate({
-	cleanup: runGlobalQuitCleanup,
-	retryQuit: () => Utils.quit(),
-	onFailure: (error) => {
-		log.error("App quit cancelled because OpenCode servers could not be confirmed stopped", { error: String(error) });
-		getPushMessage()?.("cliToast", {
-			taskId: null,
-			projectId: null,
-			message: "OpenCode shutdown could not be verified. The app remains open; check the logs and try quitting again.",
-			level: "error",
-		});
-		try {
-			Utils.showNotification({ title: "dev-3.0 shutdown blocked", body: "OpenCode shutdown could not be verified. The app remains open." });
-		} catch (notificationError) {
-			log.warn("Could not show shutdown failure notification", { error: String(notificationError) });
-		}
-	},
-});
-
 // Single quit gate for EVERY quit trigger — Cmd+Q, menu Quit, closing the last
 // window (red X / Cmd+W), updater restart. Fires once per attempt.
 //
@@ -907,7 +887,7 @@ const verifiedQuitGate = createVerifiedQuitGate({
 // renderer and get lost.
 Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 	if (isQuitConfirmed()) {
-		verifiedQuitGate(e);
+		runGlobalQuitCleanup();
 		return;
 	}
 	let skip = false;
@@ -917,7 +897,7 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 		log.warn("Failed to read skipQuitDialog setting", { error: String(err) });
 	}
 	if (skip) {
-		verifiedQuitGate(e);
+		runGlobalQuitCleanup();
 		return;
 	}
 

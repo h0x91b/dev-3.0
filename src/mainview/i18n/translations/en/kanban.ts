@@ -337,6 +337,7 @@ const kanban = {
 	"epic.createFailed": "Could not create the epic: {error}",
 	"epic.updateFailed": "Could not update the epic: {error}",
 	"epic.settingsTitle": "Epics",
+	"kanban.openCodeSetupWatchExpired": "OpenCode setup has not reported success within one hour; its initial prompt was not sent. Rerun setup or resume the task to continue.",
 	"epic.settingsDesc": "An epic groups tasks from several projects into one effort. A task created from inside another task joins its epic automatically.",
 	"epic.new": "New epic",
 	"epic.namePlaceholder": "Epic name",

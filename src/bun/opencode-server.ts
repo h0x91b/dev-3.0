@@ -202,8 +202,33 @@ async function adoptStoredOwner(taskId: string, sessionId: string): Promise<Serv
 			removeOwnerRecord(path, record);
 			return null;
 		}
-		const response = await request(server, "/api/info", new AbortController().signal, {}, 1_000);
-		if (!response.ok) throw new Error(`Saved OpenCode server ${sessionId} could not be authenticated (${response.status}).`);
+		let response: Response;
+		try {
+			response = await request(server, "/api/info", new AbortController().signal, {}, 1_000);
+		} catch (error) {
+			if (process.platform === "win32") throw error;
+			log.warn("Saved OpenCode endpoint is unreachable; discarding stale ownership", {
+				taskId: taskId.slice(0, 8),
+				sessionId,
+			});
+			removeOwnerRecord(path, record);
+			return null;
+		}
+		if (response.status === 401 || response.status === 403) {
+			throw new Error(`Saved OpenCode server ${sessionId} rejected its recorded credentials (${response.status}).`);
+		}
+		if (!response.ok) {
+			if (process.platform === "win32") {
+				throw new Error(`Saved OpenCode server ${sessionId} returned an unexpected status (${response.status}).`);
+			}
+			log.warn("Saved OpenCode endpoint returned an unexpected status; discarding stale ownership", {
+				taskId: taskId.slice(0, 8),
+				sessionId,
+				status: response.status,
+			});
+			removeOwnerRecord(path, record);
+			return null;
+		}
 		const owner: ServerOwner = {
 			taskId,
 			sessionId,
