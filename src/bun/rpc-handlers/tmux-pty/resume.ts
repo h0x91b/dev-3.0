@@ -576,7 +576,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 					if (pane.window) {
 						const launch = { task, placement: "right" as const, size: "", cwd: task.worktreePath, socket, tmuxCommand: wrappedCmd, nativeLaunch: generatedScriptLaunch(scriptPath) };
 						newPaneId = (await openTaskPaneInNamedWindow({ ...launch, windowName: pane.window })).paneId || null;
-						if ((opts.restart || openCodeSessionId) && !newPaneId) throw new Error("The restarted agent pane was not created.");
+						if (!newPaneId) throw new Error("The agent pane was not created.");
 					} else {
 						const handle = await splitAgentColumnPane({
 							task,
@@ -588,7 +588,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 							nativeLaunch: generatedScriptLaunch(scriptPath),
 						});
 						newPaneId = handle.paneId;
-						if ((opts.restart || openCodeSessionId) && !newPaneId) throw new Error("The agent pane was not created.");
+						if (!newPaneId) throw new Error("The agent pane was not created.");
 					}
 					const resumedSessionId = openCodeSessionId ?? freshSessionId ?? paneResume;
 					if (newPaneId) paneIdUpdates.push({ index: i, paneId: newPaneId, accountId, sessionId: resumedSessionId, projectLogin, openCodeSessionId });

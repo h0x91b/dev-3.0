@@ -56,7 +56,6 @@ import { loadSettingsSync } from "../settings";
 import { getUserShell } from "../shell-env";
 import { spawn } from "../spawn";
 import { stopOpenCodeServers } from "../opencode-server";
-import { dev3TaskTempPath } from "../temp-paths";
 import { reapWorktreeProcesses } from "../worktree-reaper";
 import { forgetWorktreeTrust } from "../worktree-trust";
 import {

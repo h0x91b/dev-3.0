@@ -229,7 +229,7 @@ describe("spawnAgentInTask agent attribution", () => {
 	});
 
 	it.each(["native", "tmux"] as const)("stores OpenCode's real session ID for a %s pane", async (backend) => {
-		mocks.splitTaskPane.mockResolvedValue({ backend, paneId: "%42" });
+		mocks.splitAgentColumnPane.mockResolvedValue({ backend, paneId: "%42" });
 		mocks.resolveCommandForAgent.mockResolvedValue({
 			command: "opencode",
 			extraEnv: {},
@@ -278,7 +278,7 @@ describe("spawnAgentInTask managed OpenCode V2", () => {
 
 	it("rejects an empty V2 pane identity before registering or prompting", async () => {
 		resolveOpenCode();
-		mocks.splitTaskPane.mockResolvedValueOnce({ backend: "native", paneId: "" });
+		mocks.splitAgentColumnPane.mockResolvedValueOnce({ backend: "native", paneId: "" });
 
 		await expect(tmuxPtyHandlers.spawnAgentInTask({ taskId: TASK_ID, projectId: PROJECT.id, agentId: "builtin-opencode", configId: "v2" }))
 			.rejects.toThrow("no stable identity");
