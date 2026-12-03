@@ -27,6 +27,10 @@ export function _resetGitHubRefCache(): void {
 	notVisible.clear();
 }
 
+export function _notVisibleCacheSize(): number {
+	return notVisible.size;
+}
+
 interface IssuePayload {
 	title?: string;
 	html_url?: string;
@@ -73,9 +77,11 @@ type AccountPlan =
 async function planAccounts(project: Project | null, owner: string): Promise<AccountPlan> {
 	const status = await getGitHubCliStatus();
 	const all = status.accounts.filter((a) => a.host.toLowerCase() === HOST);
-	if (project?.githubAuthLogin) {
-		const pin = all.find((a) => a.login === project.githubAuthLogin && (!project.githubAuthHost || project.githubAuthHost.toLowerCase() === HOST));
-		return pin ? { kind: "ask", own: pin.login, order: [pin] } : { kind: "pinned-unavailable", login: project.githubAuthLogin };
+	const pinned = project?.githubAuthLogin?.trim();
+	if (pinned) {
+		const pinHost = project?.githubAuthHost?.trim().toLowerCase();
+		const pin = all.find((a) => a.login === pinned && (!pinHost || pinHost === HOST));
+		return pin ? { kind: "ask", own: pin.login, order: [pin] } : { kind: "pinned-unavailable", login: pinned };
 	}
 	if (all.length === 0) return { kind: "no-gh" };
 	const own = all.find((a) => a.active) ?? all[0];
@@ -101,8 +107,10 @@ export async function previewGitHubRef(raw: string, contextProjectId?: string): 
 	if (plan.kind === "no-gh") return { status: "no-gh" };
 	if (plan.kind === "pinned-unavailable") return { status: "pinned-unavailable", login: plan.login };
 	const cacheKey = `${plan.order.map((a) => a.login).join(",")}\0${raw.trim().toLowerCase()}`;
+	const now = Date.now();
+	for (const [key, entry] of notVisible) if (now - entry.at >= NOT_VISIBLE_TTL_MS) notVisible.delete(key);
 	const cached = notVisible.get(cacheKey);
-	if (cached && Date.now() - cached.at < NOT_VISIBLE_TTL_MS) return cached.result;
+	if (cached) return cached.result;
 	const cwd = project?.kind !== "virtual" && project?.path && existsSync(project.path) ? project.path : homedir();
 	const tried: string[] = [];
 	let lastError: string | null = null;

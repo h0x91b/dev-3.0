@@ -14,7 +14,7 @@ vi.mock("../github", () => ({
 
 import * as data from "../data";
 import { getGitHubCliStatus, resolveGitHubAccount, runGitHub } from "../github";
-import { _resetGitHubRefCache, itemFromPayload, previewGitHubRef } from "../github-refs";
+import { _notVisibleCacheSize, _resetGitHubRefCache, itemFromPayload, previewGitHubRef } from "../github-refs";
 
 describe("previewGitHubRef: core", () => {
 	const account = (login: string, active = false, host = "github.com") => ({ login, host, active }) as GitHubAccount;
@@ -111,6 +111,31 @@ describe("previewGitHubRef: core", () => {
 			vi.mocked(runGitHub).mockClear();
 			expect(await previewGitHubRef("o/r#5")).toEqual({ status: "not-visible", accounts: ["work", "home"] });
 			expect(runGitHub).not.toHaveBeenCalled();
+		});
+
+		it("asks again once a not-visible answer expires, and drops expired answers", async () => {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			try {
+				vi.mocked(runGitHub).mockResolvedValue(notFound);
+				await previewGitHubRef("o/r#5");
+				await previewGitHubRef("o/r#6");
+				expect(_notVisibleCacheSize()).toBe(2);
+				vi.setSystemTime(Date.now() + 5 * 60_000);
+				vi.mocked(runGitHub).mockClear();
+				await previewGitHubRef("o/r#5");
+				expect(runGitHub).toHaveBeenCalled();
+				// o/r#6 expired too and is gone; only the fresh o/r#5 answer is kept.
+				expect(_notVisibleCacheSize()).toBe(1);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("asks a pinned login written with stray spaces as that login", async () => {
+			vi.mocked(data.loadProjects).mockResolvedValue([{ ...PINNED, githubAuthLogin: " home ", githubAuthHost: " GitHub.com " }]);
+			vi.mocked(runGitHub).mockResolvedValue(ok({ title: "x", state: "open" }));
+			expect(await previewGitHubRef("o/r#5", PINNED.id)).toMatchObject({ status: "ok" });
+			expect(askedAs()).toEqual(["home"]);
 		});
 
 		it("reports every account it tried when none can see the repo", async () => {
