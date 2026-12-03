@@ -663,6 +663,32 @@ describe("OpenCode V2 managed server", () => {
 		}
 	});
 
+	it("still stops the servers it reclaimed when one saved record cannot be verified", async () => {
+		const taskId = "task-partial-adoption";
+		const recordOf = (sessionId: string) =>
+			dev3TaskTempPath(taskId, `opencode-${createHash("sha256").update(sessionId).digest("hex")}.json`);
+		const launch = (sessionId: string) => prepareOpenCodeLaunch({
+			taskId, baseCommand: "opencode", cwd: "/worktree", env: {}, spec: { sessionId, additionalArgs: [] },
+		});
+		await launch("ses_panel-a");
+		await launch("ses_panel-b");
+		resetOpenCodeServerStateForTests(true);
+		mocks.isPidAlive.mockReturnValue(true);
+		// Only A is back in memory; B stays on disk and will fail its credential check below.
+		await launch("ses_panel-a");
+		infoStatus = 401;
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+		try {
+			await expect(stopOpenCodeServers(taskId)).rejects.toThrow("credentials (401)");
+			expect(mocks.terminatePidsVerified).toHaveBeenCalled();
+			expect(existsSync(recordOf("ses_panel-a"))).toBe(false);
+			expect(existsSync(recordOf("ses_panel-b"))).toBe(true);
+		} finally {
+			platform.mockRestore();
+			rmSync(recordOf("ses_panel-b"), { force: true });
+		}
+	});
+
 	it("discards POSIX ownership when a non-auth response cannot identify the saved server", async () => {
 		const taskId = "task-unexpected-server-response";
 		const fresh = await prepareOpenCodeLaunch({

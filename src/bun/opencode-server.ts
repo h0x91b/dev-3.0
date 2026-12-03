@@ -263,13 +263,22 @@ export async function adoptOpenCodeServers(taskId: string, sessionIds?: readonly
 			return names.filter((name) => `${DEV3_TEMP_ROOT}/${name}`.startsWith(prefix) && name.endsWith(".json"))
 				.map((name) => ({ path: `${DEV3_TEMP_ROOT}/${name}`, sessionId: undefined }));
 		})();
+	// One record that cannot be verified must not hide the task's other servers:
+	// every entry is tried, and the first failure is raised once the sweep is done.
+	let failure: unknown;
 	for (const entry of paths) {
-		if (entry.sessionId) await adoptStoredOwner(taskId, entry.sessionId);
-		else {
-			const record = readOwnerRecord(entry.path, taskId);
-			if (record) await adoptStoredOwner(taskId, record.sessionId);
+		try {
+			if (entry.sessionId) await adoptStoredOwner(taskId, entry.sessionId);
+			else {
+				const record = readOwnerRecord(entry.path, taskId);
+				if (record) await adoptStoredOwner(taskId, record.sessionId);
+			}
+		} catch (error) {
+			failure ??= error;
+			log.warn("Could not adopt a saved OpenCode server", { taskId: taskId.slice(0, 8), error: String(error) });
 		}
 	}
+	if (failure) throw failure;
 }
 
 function assertLive(owner: ServerOwner): void {
@@ -653,8 +662,13 @@ export async function stopOpenCodeServer(taskId: string, sessionId: string): Pro
 export async function stopOpenCodeServers(taskId: string): Promise<void> {
 	stoppingTasks.add(taskId);
 	try {
-		await adoptOpenCodeServers(taskId);
+		// An unverifiable record still fails the stop, but only after every owner it
+		// DID reclaim has been torn down — otherwise one bad record leaks the rest.
+		let adoption: unknown;
+		try { await adoptOpenCodeServers(taskId); }
+		catch (error) { adoption = error; }
 		await Promise.all([...owners.values()].filter((owner) => owner.taskId === taskId).map(stopOwner));
+		if (adoption) throw adoption;
 	} finally {
 		stoppingTasks.delete(taskId);
 	}
