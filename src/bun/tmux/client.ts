@@ -437,6 +437,8 @@ export class TmuxClient {
 		orientation: SplitOrientation;
 		/** `-b`: place the new pane before (above/left of) the target. */
 		before?: boolean;
+		/** `-f`: the new pane spans the full window height (horizontal) or width (vertical). */
+		full?: boolean;
 		/** `-l`: size of the new pane, e.g. "40%" or "20". */
 		size?: string;
 		/** `-P -F #{pane_id}`: print the new pane id. */
@@ -452,6 +454,7 @@ export class TmuxClient {
 		this.assertPaneCwd(opts.cwd);
 		const args = ["split-window", "-d", opts.orientation === "vertical" ? "-v" : "-h"];
 		if (opts.before) args.push("-b");
+		if (opts.full) args.push("-f");
 		if (opts.size) args.push("-l", opts.size);
 		if (opts.printPaneId || opts.focus) args.push("-P", "-F", PANE_ID_FORMAT.formatString);
 		for (const [key, value] of Object.entries(opts.env ?? {})) {
@@ -591,6 +594,14 @@ export class TmuxClient {
 	/** `next-layout -t`. */
 	nextLayout(target: string, opts?: CommandOpts): Promise<void> {
 		return this.runCommand(opts?.socket, ["next-layout", "-t", target], opts);
+	}
+
+	/** `resize-pane -t <pane> [-x W] [-y H]` — set a pane's size in cells. */
+	resizePane(paneId: string, size: { width?: number; height?: number }, opts?: CommandOpts): Promise<void> {
+		const args = ["resize-pane", "-t", paneId];
+		if (size.width !== undefined) args.push("-x", String(size.width));
+		if (size.height !== undefined) args.push("-y", String(size.height));
+		return this.runCommand(opts?.socket, args, opts);
 	}
 
 	/** `resize-pane -Z -t` — toggle zoom on the target's window. */

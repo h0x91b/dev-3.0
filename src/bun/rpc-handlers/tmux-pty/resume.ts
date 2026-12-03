@@ -26,6 +26,7 @@ import { mainAgentNeverStarted } from "../../../shared/agent-launch-failure";
 import { forgetAgyTask } from "../../agy-session-state";
 import { forgetTaskExitState } from "../../extra-agent-exit-state";
 import { getPushMessage, buildCmdScript, generatedScriptLaunch, log, writeLaunchScript } from "../shared-pure";
+import { giveWindowRoom, splitAgentColumnPane } from "../../agent-column";
 import { applyAgentHooksToCommand, ensureAgentTrust, launchTaskPty, notifyBedrockProfileMissing, notifyStaleAccountDropped } from "./task-launch";
 import { findTaskAcrossProjects, markTerminalAttached, wakeIfHibernated } from "./task-state";
 
@@ -488,6 +489,10 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 				worktreePath: task.worktreePath,
 			};
 			const projectEnv = await repoConfig.resolveProjectEnv(resolvedProject, task.worktreePath, { foreignCode: task.foreignCode });
+			// The new session holds the main pane first (a virtual task's shell comes after it): ids rise with creation.
+			const livePaneIds = (await pty.listPaneIds(params.taskId, socket)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+			const mainPaneId = livePaneIds[0] ?? null;
+			const restoreWindowSizing = await giveWindowRoom(params.taskId, socket);
 			const paneIdUpdates: Array<{ index: number; paneId: string; accountId: string | null | undefined; sessionId: string | null; projectLogin: boolean }> = [];
 			// A surviving session may not have been reattached since the app restarted: refresh once, before any tab opens.
 			if (panes.slice(1).some((pane) => pane.window)) {
@@ -553,10 +558,20 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 					if (pane.window) {
 						const launch = { task, placement: "right" as const, size: "", cwd: task.worktreePath, socket, tmuxCommand: wrappedCmd, nativeLaunch: generatedScriptLaunch(scriptPath) };
 						newPaneId = (await openTaskPaneInNamedWindow({ ...launch, windowName: pane.window })).paneId || null;
+						if (opts.restart && !newPaneId) throw new Error("The restarted agent pane was not created.");
 					} else {
-						newPaneId = await pty.splitAndRunCommand(params.taskId, socket, wrappedCmd, task.worktreePath);
+						const handle = await splitAgentColumnPane({
+							task,
+							mainPaneId,
+							columnPaneIds: paneIdUpdates.map((update) => update.paneId),
+							cwd: task.worktreePath,
+							socket,
+							tmuxCommand: wrappedCmd,
+							nativeLaunch: generatedScriptLaunch(scriptPath),
+						});
+						newPaneId = handle.paneId;
+						if (!newPaneId) throw new Error("The agent pane was not created.");
 					}
-					if (opts.restart && !newPaneId) throw new Error("The restarted agent pane was not created.");
 					if (newPaneId) paneIdUpdates.push({ index: i, paneId: newPaneId, accountId, sessionId: freshSessionId ?? paneResume, projectLogin });
 					reports[i] = { ...reports[i], status: "resumed", paneId: newPaneId ?? null, accountId: accountId ?? null, sessionId: freshSessionId ?? paneResume };
 					log.info("Resumed extra pane", { taskId: params.taskId.slice(0, 8), paneIndex: i, paneId: newPaneId, command: resumeCmd.slice(0, 100) });
@@ -565,6 +580,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 					reports[i] = { ...reports[i], status: "failed", detail: String(err) };
 				}
 			}
+			await restoreWindowSizing();
 			// Update pane IDs (they change across tmux server restarts) and the ids each pane resumed
 			if (paneIdUpdates.length > 0) {
 				try {

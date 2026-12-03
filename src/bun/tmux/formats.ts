@@ -239,6 +239,29 @@ export const PANE_SPLIT_LAYOUT_FORMAT = tmuxFormat()
 	.build();
 
 /**
+ * Pane geometry with its window — what the extra-agent column needs to find the
+ * main pane, the column's bottom pane and its total height.
+ */
+export const AGENT_COLUMN_LAYOUT_FORMAT = tmuxFormat()
+	.string("windowId", "window_id")
+	.string("paneId", "pane_id")
+	.number("left", "pane_left")
+	.number("top", "pane_top")
+	.number("width", "pane_width")
+	.number("height", "pane_height")
+	.flag("dead", "pane_dead")
+	.flag("zoomed", "window_zoomed_flag")
+	.string("layout", "window_layout")
+	.build();
+
+/** A window's id and its size in cells. */
+export const WINDOW_SIZE_FORMAT = tmuxFormat()
+	.string("windowId", "window_id")
+	.number("width", "window_width")
+	.number("height", "window_height")
+	.build();
+
+/**
  * Everything a read-only pane capture must report about a pane, in one sweep. No free-text
  * field, so there is no tail slot: a capture deliberately carries no title, command, or any
  * other process fact.

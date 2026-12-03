@@ -47,6 +47,7 @@ import { batchWindowMs, isBackedUp } from "./pty-backpressure";
 import { forgetSession, noteBytesIn, noteFlush, noteQueued, noteWindow } from "./pty-throughput";
 import { ptyOutputRecorder } from "./freeze-diagnostics/pty-output";
 import { PTY_WS_CLOSE } from "../shared/pty-ws-close-codes";
+import { DEFAULT_PTY_SIZE } from "../shared/terminal-size";
 import { nativeTaskSessionId, type TerminalLaunchSpec } from "./task-terminal-backend";
 import {
 	tmux,
@@ -357,7 +358,7 @@ export function createSession(
 	sessions.set(taskId, session);
 	// Spawn immediately in the background — don't wait for WS connection
 	try {
-		spawnPty(session, 220, 50);
+		spawnPty(session, DEFAULT_PTY_SIZE.cols, DEFAULT_PTY_SIZE.rows);
 	} catch (err) {
 		// A session that never spawned must not look recoverable/alive to callers.
 		// Propagate the launch failure so task preparation can revert to To Do and
@@ -488,7 +489,7 @@ export async function createNativeTaskSession(
 	cwd: string,
 	launch: TerminalLaunchSpec,
 	extraEnv: Record<string, string> = {},
-	size: { cols: number; rows: number } = { cols: 220, rows: 50 },
+	size: { cols: number; rows: number } = DEFAULT_PTY_SIZE,
 ): Promise<void> {
 	log.info("Creating native PTY session", {
 		taskId: taskId.slice(0, 8),
@@ -1020,33 +1021,6 @@ function paneIdOfSessionKey(key: string): string {
 }
 
 // ── Pane helpers ─────────────────────────────────────────────────────
-
-/**
- * Create an additional pane in an existing tmux session by splitting, and run a command in it.
- * Returns the new pane ID, or null on failure.
- */
-export async function splitAndRunCommand(taskId: string, socket: string, command: string, cwd: string): Promise<string | null> {
-	const tmuxSessionName = taskSessionName(taskId);
-	try {
-		const { paneId } = await tmux.splitWindow({
-			target: tmuxSessionName,
-			orientation: "vertical",
-			cwd,
-			printPaneId: true,
-			command,
-			socket,
-		});
-		await tmux.selectLayout(tmuxSessionName, "tiled", { socket, bestEffort: true });
-		return paneId;
-	} catch (err) {
-		if (err instanceof TmuxError) {
-			log.warn("splitAndRunCommand failed", { taskId: shortId(taskId), exitCode: err.exitCode });
-		} else {
-			log.warn("splitAndRunCommand error", { taskId: shortId(taskId), error: String(err) });
-		}
-		return null;
-	}
-}
 
 /**
  * List all pane IDs in a tmux session.

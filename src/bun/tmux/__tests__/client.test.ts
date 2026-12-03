@@ -278,6 +278,12 @@ describe("splitWindow / newWindow", () => {
 		await expect(failing.splitWindow({ target: "t", orientation: "vertical" })).rejects.toBeInstanceOf(TmuxError);
 	});
 
+	it("splits across the whole window with -f, ahead of -l and the target", async () => {
+		const { client, spawnFn } = makeClient({ stdout: "%4\n" });
+		await client.splitWindow({ target: "%2", orientation: "horizontal", full: true, printPaneId: true });
+		expect(argvOf(spawnFn)).toEqual(["tmux", "-L", "dev3", "split-window", "-d", "-h", "-f", "-P", "-F", "#{pane_id}", "-t", "%2"]);
+	});
+
 	it("newWindow passes -n name and returns the pane id", async () => {
 		const { client, spawnFn } = makeClient({ stdout: "%3\n" });
 		const result = await client.newWindow({ target: "dev3-abc:", name: "make:test", printPaneId: true, cwd: "/wt", command: "cmd" });
@@ -447,6 +453,8 @@ describe("command methods build the documented argv", () => {
 		["selectWindow", (c) => c.selectWindow("dev3-a:+"), ["select-window", "-t", "dev3-a:+"]],
 		["selectLayout", (c) => c.selectLayout("dev3-a", "tiled"), ["select-layout", "-t", "dev3-a", "tiled"]],
 		["nextLayout", (c) => c.nextLayout("dev3-a"), ["next-layout", "-t", "dev3-a"]],
+		["resizePane height", (c) => c.resizePane("%4", { height: 12 }), ["resize-pane", "-t", "%4", "-y", "12"]],
+		["resizePane both", (c) => c.resizePane("%4", { width: 80, height: 12 }), ["resize-pane", "-t", "%4", "-x", "80", "-y", "12"]],
 		["toggleZoom", (c) => c.toggleZoom("dev3-a"), ["resize-pane", "-Z", "-t", "dev3-a"]],
 		// -D/-U and no -d: exactly what tmux's own `}` / `{` run, so focus follows the pane.
 		["swapPaneStep next", (c) => c.swapPaneStep("dev3-a", "next"), ["swap-pane", "-D", "-t", "dev3-a"]],

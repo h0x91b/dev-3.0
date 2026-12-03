@@ -6,7 +6,7 @@ import { dismissCloneFailures, dismissSetupFailure, rerunSetupScript } from "./t
 import { checkWorktreeState, destroyProjectTerminal, getPortAllocations, getProjectPtyUrl, getPtyUrl, getTaskPorts, getTerminalPreview, openFileBrowser, terminalPtyStats } from "./tmux-pty/terminal-attach";
 import { exitCopyModeAllPanes, killTmuxSession, listTmuxSessions, setResourceMonitorBoost, tmuxAltClickMoveCursor, tmuxLayout, tmuxPanesInMode, tmuxSearchCancel, tmuxSearchStep, tmuxSearchUpdate, tmuxWindowNavigate } from "./tmux-pty/tmux-control";
 
-export { resolveBugHunterCompareRef, buildBugHunterPrompt, nativeHunterColumnRatios } from "./tmux-pty/bug-hunters";
+export { resolveBugHunterCompareRef, buildBugHunterPrompt } from "./tmux-pty/bug-hunters";
 export { killDevServerSession, runDevServer, stopDevServer, restartDevServer, getDevServerStatus } from "./tmux-pty/dev-servers";
 export { assertResumeAccountUsable, sessionStateOrLostCodexPane, ResumeUnavailableError, taskTerminalAlive, resumeTaskSession, wakeTaskShell } from "./tmux-pty/resume";
 export type { ResumeTaskOptions, ResumeTaskSessionOutcome } from "./tmux-pty/resume";
