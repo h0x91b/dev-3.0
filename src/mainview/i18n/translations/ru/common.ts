@@ -443,6 +443,7 @@ const common = {
 	"status.rail.reviewByColleague": "PR",
 	"status.rail.completed": "ГОТОВО",
 	"status.rail.cancelled": "ОТМЕНА",
+	"status.rail.paused": "ПАУЗА",
 
 	// Status descriptions (info tooltips for column headers)
 	"status.todo.desc": "Задачи, ожидающие назначения агенту.",

@@ -23,6 +23,7 @@ import PrByline, { PrAuthorLink } from "./PrByline";
 import { COORDINATOR_CARD_HALO, TaskRoleBand, taskRole } from "./TaskRoleBand";
 import { taskDeepLinkNav } from "../../shared/deep-link";
 import { gitHubRefUrl, parseGitHubRef, type GitHubRefPreview, type GitHubRefPreviewItem } from "../../shared/github-refs";
+import { isTaskAgentless } from "../../shared/types";
 
 const OPEN_DELAY_MS = 220;
 const HIDE_DELAY_MS = 160;
@@ -105,6 +106,7 @@ export function TaskRefPreviewBody({ preview, contextProjectId }: { preview: Tas
 					project={preview.customStatusLabels ? { customStatusLabels: preview.customStatusLabels } : null}
 					customColumn={preview.customColumn}
 					color={color}
+					parked={task.hibernated === true || isTaskAgentless(task)}
 				/>
 				<div className="flex min-w-0 flex-1 flex-col">
 					<div className="px-3 pb-3 pt-2.5">

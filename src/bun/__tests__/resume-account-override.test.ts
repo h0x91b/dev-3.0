@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneSessionEntry, Project, Task } from "../../shared/types";
 
+const restoreWindowSizing = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../data", () => ({ updateTask: vi.fn(), getTask: vi.fn(), updateTaskWith: vi.fn() }));
 vi.mock("../pty-server", () => ({
 	hasSession: vi.fn(() => false),
 	destroySessionAwaited: vi.fn(),
 	tmuxSessionExists: vi.fn(async () => true),
-	splitAndRunCommand: vi.fn(async () => "%2"),
+	listPaneIds: vi.fn(async () => ["%1"]),
 	getPtyPort: vi.fn(() => 9999),
 	installPaneExitedHooks: vi.fn(async () => {}),
 	refreshStalePaneExitedHooks: vi.fn(async () => {}),
@@ -40,6 +41,10 @@ vi.mock("../native-task-panes", () => ({ nativeTaskPaneCommandsStrict: vi.fn(), 
 vi.mock("../task-workspace-guard", () => ({ assertTaskWorkspacePresent: vi.fn() }));
 vi.mock("../scheduled-message-author", () => ({ taskMainAgentLiveness: vi.fn() }));
 vi.mock("../agent-prompt-native", () => ({ NATIVE_AGENT_PANE_ID: "agent" }));
+vi.mock("../agent-column", () => ({
+	splitAgentColumnPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })),
+	giveWindowRoom: vi.fn(async () => restoreWindowSizing),
+}));
 vi.mock("../rpc-handlers/shared-pure", () => ({
 	getPushMessage: vi.fn(() => null),
 	buildCmdScript: vi.fn(() => "script"),
@@ -72,6 +77,7 @@ import { log } from "../rpc-handlers/shared-pure";
 import { resolveResumableSessionIds } from "../agent-transcripts";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { openTaskPaneInNamedWindow } from "../task-aux-panes";
+import { splitAgentColumnPane } from "../agent-column";
 import * as pty from "../pty-server";
 
 const project = { id: "p1", name: "P", path: "/repo" } as Project;
@@ -273,7 +279,7 @@ describe("resume of an extra pane opened with --window", () => {
 		await resumeTaskSession("t1");
 		expect(openTaskPaneInNamedWindow).toHaveBeenCalledTimes(1);
 		expect(openTaskPaneInNamedWindow).toHaveBeenCalledWith(expect.objectContaining({ windowName: "Agents", cwd: "/wt", tmuxCommand: expect.stringMatching(/^bash ".*resume-pane-1\.sh"$/) }));
-		expect(pty.splitAndRunCommand).toHaveBeenCalledTimes(1);
+		expect(splitAgentColumnPane).toHaveBeenCalledTimes(1);
 		// The surviving session may not have been reattached since a restart: hooks first, once.
 		expect(pty.installPaneExitedHooks).toHaveBeenCalledTimes(1);
 		expect(pty.installPaneExitedHooks).toHaveBeenCalledWith("dev3-t1", expect.any(String));

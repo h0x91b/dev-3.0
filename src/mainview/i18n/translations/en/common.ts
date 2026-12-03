@@ -413,6 +413,7 @@ const common = {
 	"status.rail.reviewByColleague": "PR",
 	"status.rail.completed": "DONE",
 	"status.rail.cancelled": "CANCEL",
+	"status.rail.paused": "PAUSED",
 
 	// Status descriptions (info tooltips for column headers)
 	"status.todo.desc": "Tasks waiting to be picked up by an agent.",

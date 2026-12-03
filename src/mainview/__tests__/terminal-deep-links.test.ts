@@ -91,6 +91,35 @@ describe("createDeepLinkProvider", () => {
 		expect(onActivate).toHaveBeenCalledWith(TASK_URL, expect.anything());
 	});
 
+	it("activates the ref under the cursor, not the ILink it was handed", () => {
+		// ghostty-web caches links by hyperlink id; Claude Code's `<seq:…>` OSC 8
+		// links share one, so a click on row 1 can arrive with row 0's ILink.
+		const onActivate = vi.fn();
+		const provider = createDeepLinkProvider({
+			term: makeTerm([
+				{ spec: "proxy seq:8f2351b7/31", cols: 40 },
+				{ spec: "ui    seq:c9903992/2", cols: 40 },
+			]),
+			cellFromEvent: () => ({ y: 1, x: 8 }),
+			onActivate,
+		});
+		const links = linksOn(provider, 0)!;
+		expect(links[0].text).toBe("seq:8f2351b7/31");
+		links[0].activate({ ctrlKey: false, metaKey: true } as MouseEvent);
+		expect(onActivate).toHaveBeenCalledWith("seq:c9903992/2", expect.anything());
+	});
+
+	it("keeps its own URI when the click cell resolves to no link", () => {
+		const onActivate = vi.fn();
+		const provider = createDeepLinkProvider({
+			term: makeTerm([{ spec: "see seq:4", cols: 20 }]),
+			cellFromEvent: () => ({ y: 0, x: 0 }),
+			onActivate,
+		});
+		linksOn(provider, 0)![0].activate({ ctrlKey: false, metaKey: true } as MouseEvent);
+		expect(onActivate).toHaveBeenCalledWith("seq:4", expect.anything());
+	});
+
 	it("linkAt returns the deep link under a cell, nothing beside it", () => {
 		const provider = createDeepLinkProvider({
 			term: makeTerm([{ spec: `see ${TASK_URL} now`, cols: 80 }]),

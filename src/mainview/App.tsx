@@ -7,6 +7,7 @@ import { digitTargets, isDigitTargetOnScreen, mixedEntryId, type MixedEntry } fr
 import { digitCoordinator, hasListedActiveTask } from "./utils/coordinatorFinder";
 import { useDigitSpacesFile } from "./mixed-order-store";
 import { api, isElectrobun, getRpcConnectionState } from "./rpc";
+import { onScreen } from "./renderer-heartbeat";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
 import { useT, useLocale, type TranslationKey } from "./i18n";
@@ -2972,6 +2973,8 @@ function App() {
 				? route.projectId
 				: null;
 		const taskId = routeTaskId(route);
+		onScreen.projectId = projectId;
+		onScreen.taskId = taskId;
 		void api.request.setActiveContext?.({ projectId, taskId })?.catch?.(() => { /* best-effort */ });
 	}, [state.route]);
 

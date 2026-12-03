@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
@@ -6,26 +6,104 @@ vi.mock("../logger", () => ({
 // The module imports these at load; the tests inject their own deps, so the reals
 // are never called — mock them only to keep the import graph light and hermetic.
 vi.mock("../data", () => ({ getProject: vi.fn(), addTaskFocusMs: vi.fn() }));
-vi.mock("../rpc-handlers/shared", () => ({ getActiveContext: vi.fn(), isAppForeground: vi.fn() }));
 vi.mock("../user-activity", () => ({ getUserIdleSeconds: vi.fn() }));
 
-import { FocusTracker, type FocusTrackerDeps, shouldCreditFocus } from "../focus-tracker";
+import {
+	type ClientSample,
+	FocusTracker,
+	type FocusTrackerDeps,
+	forgetClientBeat,
+	recordClientBeat,
+	resetClientBeats,
+	sampleClients,
+	shouldCreditFocus,
+} from "../focus-tracker";
+
+const desktop: ClientSample = { focused: true, desktop: true, inputIdleSeconds: 0, projectId: "p1", taskId: "t1" };
+const remote: ClientSample = { focused: true, desktop: false, inputIdleSeconds: 0, projectId: "p2", taskId: "t2" };
 
 describe("shouldCreditFocus", () => {
-	const base = { foreground: true, idleSeconds: 0, activeTaskId: "t1", activeProjectId: "p1" };
-
-	it("credits when foreground with a task active and not idle past the threshold, idle unknown included", () => {
-		expect(shouldCreditFocus(base, 60), "active").toEqual({ taskId: "t1", projectId: "p1" });
-		// Idle unknown (null): foreground is the best signal.
-		expect(shouldCreditFocus({ ...base, idleSeconds: null }, 60), "idle unknown").toEqual({ taskId: "t1", projectId: "p1" });
-		expect(shouldCreditFocus({ ...base, idleSeconds: 60 }, 60), "at threshold").toEqual({ taskId: "t1", projectId: "p1" });
+	it("credits a focused desktop window with a task, not idle past the threshold, idle unknown included", () => {
+		expect(shouldCreditFocus({ hostIdleSeconds: 0, clients: [desktop] }, 60), "active").toEqual({ taskId: "t1", projectId: "p1" });
+		expect(shouldCreditFocus({ hostIdleSeconds: null, clients: [{ ...desktop, inputIdleSeconds: null }] }, 60), "idle unknown")
+			.toEqual({ taskId: "t1", projectId: "p1" });
+		expect(shouldCreditFocus({ hostIdleSeconds: 60, clients: [{ ...desktop, inputIdleSeconds: 60 }] }, 60), "at threshold")
+			.toEqual({ taskId: "t1", projectId: "p1" });
 	});
 
-	it("does not credit when backgrounded, with no task/project on screen, or idle past the threshold", () => {
-		expect(shouldCreditFocus({ ...base, foreground: false }, 60), "backgrounded").toBeNull();
-		expect(shouldCreditFocus({ ...base, activeTaskId: null }, 60), "no task").toBeNull();
-		expect(shouldCreditFocus({ ...base, activeProjectId: null }, 60), "no project").toBeNull();
-		expect(shouldCreditFocus({ ...base, idleSeconds: 120 }, 60), "idle").toBeNull();
+	it("does not credit when unfocused, with no task/project on screen, idle past the threshold, or with no client", () => {
+		const idle = { hostIdleSeconds: 0 };
+		expect(shouldCreditFocus({ ...idle, clients: [{ ...desktop, focused: false }] }, 60), "unfocused").toBeNull();
+		expect(shouldCreditFocus({ ...idle, clients: [{ ...desktop, taskId: null }] }, 60), "no task").toBeNull();
+		expect(shouldCreditFocus({ ...idle, clients: [{ ...desktop, projectId: null }] }, 60), "no project").toBeNull();
+		expect(shouldCreditFocus({ hostIdleSeconds: 120, clients: [{ ...desktop, inputIdleSeconds: 120 }] }, 60), "idle").toBeNull();
+		expect(shouldCreditFocus({ ...idle, clients: [] }, 60), "no client").toBeNull();
+	});
+
+	it("a desktop window is idle for the less of host HID and its own input", () => {
+		// Host keyboard untouched, but the page saw input (e.g. synthetic or HID-less input).
+		expect(shouldCreditFocus({ hostIdleSeconds: 300, clients: [{ ...desktop, inputIdleSeconds: 5 }] }, 60)).toEqual({ taskId: "t1", projectId: "p1" });
+		// No DOM input reached the page, but the host's HID is fresh (a native menu shortcut, a gesture).
+		expect(shouldCreditFocus({ hostIdleSeconds: 5, clients: [{ ...desktop, inputIdleSeconds: 300 }] }, 60)).toEqual({ taskId: "t1", projectId: "p1" });
+	});
+
+	it("credits a remote web tab with recent input even though the host's HID is idle", () => {
+		expect(shouldCreditFocus({ hostIdleSeconds: 900, clients: [{ ...remote, inputIdleSeconds: 3 }] }, 60)).toEqual({ taskId: "t2", projectId: "p2" });
+	});
+
+	it("does not let the host's HID vouch for a remote tab nobody is touching", () => {
+		expect(shouldCreditFocus({ hostIdleSeconds: 0, clients: [{ ...remote, inputIdleSeconds: 300 }] }, 60)).toBeNull();
+	});
+
+	it("credits the focused remote tab when the desktop window is unfocused — no last-writer-wins", () => {
+		const clients = [{ ...remote, inputIdleSeconds: 2 }, { ...desktop, focused: false }];
+		expect(shouldCreditFocus({ hostIdleSeconds: 900, clients }, 60)).toEqual({ taskId: "t2", projectId: "p2" });
+		// And the other way round: a remote tab that blurred does not hide the desktop window.
+		const reversed = [{ ...desktop, inputIdleSeconds: 1 }, { ...remote, focused: false }];
+		expect(shouldCreditFocus({ hostIdleSeconds: 1, clients: reversed }, 60)).toEqual({ taskId: "t1", projectId: "p1" });
+	});
+
+	it("credits only the most recently used client when several are focused", () => {
+		const clients = [{ ...desktop, inputIdleSeconds: 40 }, { ...remote, inputIdleSeconds: 4 }];
+		expect(shouldCreditFocus({ hostIdleSeconds: 40, clients }, 60)).toEqual({ taskId: "t2", projectId: "p2" });
+	});
+});
+
+describe("client beats", () => {
+	beforeEach(() => resetClientBeats());
+
+	const beat = { clientId: "tab", visible: true, desktop: false, focused: true, inputIdleMs: 4_000, projectId: "p2", taskId: "t2" };
+
+	it("ages a beat's input idle to the sampling time", () => {
+		recordClientBeat(beat, 10_000);
+		expect(sampleClients(13_000)).toEqual([{ focused: true, desktop: false, inputIdleSeconds: 7, projectId: "p2", taskId: "t2" }]);
+	});
+
+	it("counts a hidden page as unfocused, whatever document.hasFocus() said", () => {
+		recordClientBeat({ ...beat, visible: false }, 10_000);
+		expect(sampleClients(10_000)[0].focused).toBe(false);
+	});
+
+	it("treats a missing or non-finite input idle as unknown", () => {
+		recordClientBeat({ ...beat, clientId: "old", inputIdleMs: undefined }, 10_000);
+		recordClientBeat({ ...beat, clientId: "bad", inputIdleMs: Number.NaN }, 10_000);
+		expect(sampleClients(10_000).map((c) => c.inputIdleSeconds)).toEqual([null, null]);
+	});
+
+	it("drops ids that are not strings — a remote tab is untrusted input", () => {
+		recordClientBeat({ ...beat, projectId: 42 as unknown as string, taskId: { id: "t2" } as unknown as string }, 10_000);
+		expect(sampleClients(10_000)[0]).toMatchObject({ projectId: null, taskId: null });
+	});
+
+	it("drops a client that stopped beating, and one that said goodbye", () => {
+		recordClientBeat(beat, 10_000);
+		recordClientBeat({ ...beat, clientId: "closed" }, 10_000);
+		forgetClientBeat("closed");
+		expect(sampleClients(20_000)).toHaveLength(1);
+		expect(sampleClients(20_001)).toEqual([]);
+		// Gone for good, not just filtered: a later beat from another client stands alone.
+		recordClientBeat({ ...beat, clientId: "next" }, 30_000);
+		expect(sampleClients(30_000)).toHaveLength(1);
 	});
 });
 
@@ -33,15 +111,13 @@ describe("FocusTracker", () => {
 	function makeTracker(over: Partial<FocusTrackerDeps> = {}) {
 		const state = {
 			nowMs: 1000,
-			foreground: true,
 			idle: 0 as number | null,
-			ctx: { projectId: "p1" as string | null, taskId: "t1" as string | null },
+			clients: [{ ...desktop }] as ClientSample[],
 		};
 		const addFocusMs = vi.fn(async (_projectId: string, _taskId: string, _ms: number, _byHour: Record<string, number>) => {});
 		const deps: FocusTrackerDeps = {
 			now: () => state.nowMs,
-			isForeground: () => state.foreground,
-			getActiveContext: () => state.ctx,
+			getClients: () => state.clients,
 			getIdleSeconds: async () => state.idle,
 			addFocusMs,
 			tickMs: 1000,
@@ -74,8 +150,8 @@ describe("FocusTracker", () => {
 
 	it("does not credit while backgrounded or idle past the threshold", async () => {
 		const cases = [
-			["backgrounded", (s: { foreground: boolean }) => { s.foreground = false; }],
-			["idle", (s: { idle: number | null }) => { s.idle = 300; }],
+			["backgrounded", (s: { clients: ClientSample[] }) => { s.clients = [{ ...desktop, focused: false }]; }],
+			["idle", (s: { idle: number | null; clients: ClientSample[] }) => { s.idle = 300; s.clients = [{ ...desktop, inputIdleSeconds: 300 }]; }],
 		] as const;
 		for (const [name, apply] of cases) {
 			const { tracker, state, addFocusMs } = makeTracker({ flushEveryTicks: 1 });
@@ -101,13 +177,33 @@ describe("FocusTracker", () => {
 		await tracker.tick(); // baseline
 		state.nowMs = 2000;
 		await tracker.tick(); // +1000 → t1
-		state.ctx = { projectId: "p2", taskId: "t2" };
+		state.clients = [{ ...desktop, projectId: "p2", taskId: "t2" }];
 		state.nowMs = 3000;
 		await tracker.tick(); // +1000 → t2
 		state.nowMs = 4000;
 		await tracker.tick(); // +1000 → t2 ; 4th tick flushes
 		const calls = addFocusMs.mock.calls.map((c) => c.slice(0, 3).join(":")).sort();
 		expect(calls).toEqual(["p1:t1:1000", "p2:t2:2000"]);
+	});
+
+	it("credits a remote web tab's task while the host is untouched and its desktop window unfocused", async () => {
+		const { tracker, state, addFocusMs } = makeTracker({ flushEveryTicks: 1 });
+		state.idle = 900;
+		state.clients = [{ ...desktop, focused: false }, { ...remote, inputIdleSeconds: 3 }];
+		await tracker.tick(); // baseline
+		state.nowMs = 2000;
+		await tracker.tick();
+		expect(addFocusMs).toHaveBeenCalledTimes(1);
+		expect(addFocusMs).toHaveBeenCalledWith("p2", "t2", 1000, { "0": 1000 });
+	});
+
+	it("reads clients aged to the tick's own clock", async () => {
+		const getClients = vi.fn(() => [] as ClientSample[]);
+		const { tracker, state } = makeTracker({ getClients });
+		await tracker.tick(); // baseline — no sample taken
+		state.nowMs = 2000;
+		await tracker.tick();
+		expect(getClients).toHaveBeenCalledWith(2000);
 	});
 
 	it("splits a tick that crosses an hour boundary into both hours exactly", async () => {

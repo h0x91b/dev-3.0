@@ -40,7 +40,8 @@ import { listAgentSkills as scanAgentSkills } from "../skills-catalog";
 import { spawn, spawnSync } from "../spawn";
 import { writeSystemClipboard } from "../system-clipboard";
 import { getPushMessage, getUploadedImageExtension, hideAppNative, log, logRendererError, logRendererDiagnostic, setActiveContext, setAppForeground, setStreamerPrivacy, setTerminalFocus } from "./shared";
-import { forgetRendererClient, recordRendererHeartbeat } from "../renderer-watchdog";
+import { forgetRendererClient, recordRendererHeartbeat, type RendererBeat } from "../renderer-watchdog";
+import { forgetClientBeat, recordClientBeat } from "../focus-tracker";
 import { consumeArtifactFreezeNotice } from "../artifact-freeze-recovery";
 import { applyMenuContext, type MenuContext } from "../../shared/application-menu";
 import { loadSharedArtifactContent, loadSharedArtifactDownload, sharedArtifactDownloadKind, sharedArtifactHtmlPath, sharedArtifactLinkScope } from "../shared-artifacts";
@@ -1195,8 +1196,14 @@ export const appHandlers = {
 	interfaceOnboarding,
 	logRendererError,
 	logRendererDiagnostic,
-	rendererHeartbeat: recordRendererHeartbeat,
-	rendererHeartbeatStop: ({ clientId }: { clientId: string }) => forgetRendererClient(clientId),
+	rendererHeartbeat: (beat: RendererBeat) => {
+		recordRendererHeartbeat(beat);
+		recordClientBeat(beat);
+	},
+	rendererHeartbeatStop: ({ clientId }: { clientId: string }) => {
+		forgetRendererClient(clientId);
+		forgetClientBeat(clientId);
+	},
 	consumeArtifactFreezeNotice: () => consumeArtifactFreezeNotice(),
 	quitApp,
 	getLaunchLocationIssue,

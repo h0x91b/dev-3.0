@@ -98,7 +98,11 @@ export const DEEP_LINKS: TerminalLinkProviderDef = {
 	create(env: TerminalLinkEnv) {
 		const { term, taskId, projectId } = env;
 		const open = (uri: string) => void activateDeepLinkUri(uri, { t: env.t(), taskId, projectId });
-		const links = createDeepLinkProvider({ term, onActivate: (uri) => open(uri) });
+		const links = createDeepLinkProvider({
+			term,
+			cellFromEvent: (event) => cellFromMouseEvent(term, event),
+			onActivate: (uri) => open(uri),
+		});
 		return {
 			provider: links,
 			underlines: (ys, scan) => links.linksForRows(ys, scan),

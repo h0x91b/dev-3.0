@@ -1130,6 +1130,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 					onCancel={handleQuickCancel}
 					menuTriggerRef={statusMenu.triggerRef}
 					touch={narrow}
+					parked={isHibernated || isAgentless}
 				/>
 
 				<div className="flex min-w-0 flex-1 flex-col px-3 pt-2.5">

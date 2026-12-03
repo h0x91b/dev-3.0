@@ -15,8 +15,8 @@ import { taskSessionName } from "../../tmux";
 import { dev3TaskTempPath } from "../../temp-paths";
 import { writeNativeAgentAttribution } from "../../native-agent-attribution";
 import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
-import { focusNativeTaskPane, nativeTaskPaneLayout, nativeTaskPanesState, setNativeTaskPaneLayout } from "../../native-task-panes";
-import { setSplitRatio, splitCreatedBySplitting } from "../../../shared/split-tree";
+import { focusNativeTaskPane, nativeTaskPanesState } from "../../native-task-panes";
+import { equalizeNativeColumn } from "../../agent-column";
 import { deliverAgentPrompt } from "../../agent-prompt-delivery";
 import { agentPromptMayHaveLanded, type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery";
 import { closeTaskPane, splitTaskPane, type AuxPaneHandle, type AuxPanePlacement } from "../../task-aux-panes";
@@ -223,40 +223,6 @@ async function spawnSingleBugHunterPane(opts: {
 }
 
 /**
- * The ratio each split of a hunter column needs so the panes end up equal.
- *
- * The splits form a right-nested chain: the first one holds hunter 1 against
- * everything below it, the next holds hunter 2 against what is left, and so on.
- * So split `i` (0-based) must give its first child `1 / (count - i)` of what it
- * received. For 3 hunters → 1/3 then 1/2; for 6 → 1/6, 1/5, 1/4, 1/3, 1/2.
- */
-export function nativeHunterColumnRatios(count: number): number[] {
-	return Array.from({ length: Math.max(0, count - 1) }, (_, i) => 1 / (count - i));
-}
-
-/**
- * Even out the hunter column of a native task, touching only the splits this
- * launch created. `anchors[i]` is the pane that was split to open hunter `i + 2`,
- * which is how each split is re-found without remembering generated split ids.
- *
- * Throws rather than settling for whatever geometry it found: a column reported
- * as launched but drawn 50/25/25 is a silently wrong result, and the caller can
- * still undo the whole launch at this point.
- */
-async function equalizeNativeHunterColumn(taskId: string, anchors: string[]): Promise<void> {
-	const tree = await nativeTaskPaneLayout(taskId);
-	if (!tree) throw new Error("the task's native pane layout could not be read back");
-	const ratios = nativeHunterColumnRatios(anchors.length + 1);
-	let equalized = tree;
-	anchors.forEach((anchor, i) => {
-		const split = splitCreatedBySplitting(equalized, anchor);
-		if (!split) throw new Error(`the split opened off ${anchor} is no longer in the layout`);
-		equalized = setSplitRatio(equalized, split.id, ratios[i]);
-	});
-	await setNativeTaskPaneLayout(taskId, equalized);
-}
-
-/**
  * Undo a hunter launch that went wrong, on whichever backend it ran, and build the
  * error the user sees. `headline` says what actually failed; this adds what the
  * cleanup achieved.
@@ -415,7 +381,7 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 	// anything that was open before keep their geometry untouched.
 	if (native && nativeAnchors.length > 0) {
 		try {
-			await equalizeNativeHunterColumn(params.taskId, nativeAnchors);
+			await equalizeNativeColumn(params.taskId, nativeAnchors);
 		} catch (err) {
 			log.error("Could not even out the native bug hunter column — rolling the launch back", {
 				taskId: params.taskId.slice(0, 8),
