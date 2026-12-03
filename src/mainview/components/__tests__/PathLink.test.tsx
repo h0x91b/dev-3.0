@@ -36,7 +36,9 @@ const ON_DISK: Record<string, { path: string; kind: "file" | "directory" }> = {
 	"C:\\Users\\me\\.claude\\x.md": { path: "C:\\Users\\me\\.claude\\x.md", kind: "file" },
 	"src\\_gen\\a.ts": { path: "C:\\repo\\src\\_gen\\a.ts", kind: "file" },
 	"src/my_file.py": { path: "/repo/src/my_file.py", kind: "file" },
-	"build\\_out\\_gen.ts": { path: "C:\\repo\\build\\_out\\_gen.ts", kind: "file" },
+	"build\\_a\\_b": { path: "C:\\repo\\build\\_a\\_b", kind: "file" },
+	"snake_case_name.py": { path: "/repo/snake_case_name.py", kind: "file" },
+	"__init__.py": { path: "/repo/__init__.py", kind: "file" },
 };
 
 const wrap = (node: React.ReactNode) => render(<I18nProvider>{node}</I18nProvider>);
@@ -195,10 +197,18 @@ describe("TaskDescriptionMarkdown path links", () => {
 		expect(container.textContent).not.toContain("\\");
 	});
 
-	it("keeps a Windows path whose only separators come before an underscore", async () => {
-		const { container } = wrap(<TaskDescriptionMarkdown body={"Built build\\_out\\_gen.ts"} projectId="p1" taskId="t1" />);
-		await screen.findByRole("button", { name: /_gen\.ts/ });
-		expect(container.textContent).toContain("build\\_out\\_gen.ts");
+	it("reads several escaped underscores in a file name with an extension as escapes", async () => {
+		const { container } = wrap(<TaskDescriptionMarkdown body={"Edit snake\\_case\\_name.py and \\_\\_init\\_\\_.py"} projectId="p1" taskId="t1" />);
+		await screen.findByRole("button", { name: /snake_case_name\.py/ });
+		await screen.findByRole("button", { name: /file __init__\.py/ });
+		expect(container.textContent).toContain("Edit snake_case_name.py and __init__.py");
+		expect(container.textContent).not.toContain("\\");
+	});
+
+	it("keeps an extension-less Windows path whose only separators come before an underscore", async () => {
+		const { container } = wrap(<TaskDescriptionMarkdown body={"Built build\\_a\\_b"} projectId="p1" taskId="t1" />);
+		await screen.findByRole("button", { name: /_b/ });
+		expect(container.textContent).toContain("build\\_a\\_b");
 	});
 
 	it("links a dunder file name that markdown would otherwise read as emphasis", async () => {

@@ -137,10 +137,10 @@ export function remarkHtmlAsText() {
 	return walk;
 }
 
-/** `my\_file.py`, `src/my\_file.py`: a `\_` is an author's escape, not a Windows separator (`build\_a\_b` is one). */
+/** `my\_file.py`, `src/my\_file.py`, `snake\_case\_name.py`: a `\_` is an author's escape, not a Windows separator (`build\_a\_b` is one). */
 function isMarkdownEscapedPath(raw: string): boolean {
 	if (!raw.includes("\\_") || /^[A-Za-z]:|^\\\\|\\(?!_)/.test(raw)) return false;
-	return raw.includes("/") || raw.split("\\_").length === 2;
+	return raw.includes("/") || raw.split("\\_").length === 2 || /\.[A-Za-z0-9]{1,8}$/.test(raw);
 }
 
 /**
