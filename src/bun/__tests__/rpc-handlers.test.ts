@@ -19207,3 +19207,18 @@ describe("handlers.getUpdateRestartContext", () => {
 		expect(result.workingTasks).toBe(2);
 	});
 });
+
+describe("handlers.rendererHeartbeat", () => {
+	it("feeds the focus tracker, and a goodbye removes the client from it", async () => {
+		const { resetClientBeats, sampleClients } = await import("../focus-tracker");
+		resetClientBeats();
+		await handlers.rendererHeartbeat({
+			clientId: "remote-tab", sinceLastBeatMs: 2_000, visible: true, hiddenSinceLastBeat: false, terminals: 0,
+			frameErrorPanes: 0, desktop: false, focused: true, inputIdleMs: 0, projectId: "proj-1", taskId: "task-1",
+		});
+		expect(sampleClients(Date.now())).toEqual([expect.objectContaining({ focused: true, desktop: false, projectId: "proj-1", taskId: "task-1" })]);
+
+		await handlers.rendererHeartbeatStop({ clientId: "remote-tab" });
+		expect(sampleClients(Date.now())).toEqual([]);
+	});
+});

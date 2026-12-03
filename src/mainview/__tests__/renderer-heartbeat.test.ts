@@ -11,7 +11,7 @@ vi.mock("../rpc", () => ({
 }));
 
 import { api } from "../rpc";
-import { startRendererHeartbeat } from "../renderer-heartbeat";
+import { onScreen, startRendererHeartbeat } from "../renderer-heartbeat";
 import { artifactViewerClosed, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
 import { session } from "../terminal-session-stats";
 
@@ -104,7 +104,7 @@ describe("startRendererHeartbeat", () => {
 		expect(open).toMatchObject({ artifactOpen: true });
 		expect(Object.keys(open).sort()).toEqual([
 			"animationFrameAgeMs", "artifactIdleMs", "artifactOpen", "clientId", "desktop", "focused", "frameErrorPanes",
-			"hiddenSinceLastBeat", "sinceLastBeatMs", "terminals", "viewport", "visible",
+			"hiddenSinceLastBeat", "inputIdleMs", "projectId", "sinceLastBeatMs", "taskId", "terminals", "viewport", "visible",
 		]);
 
 		artifactViewerClosed();
@@ -113,6 +113,67 @@ describe("startRendererHeartbeat", () => {
 		expect(closed).toMatchObject({ artifactOpen: false });
 		// Still recently an artifact window: the age is what says how recently.
 		expect(closed.artifactIdleMs).not.toBeNull();
+	});
+
+	it("carries how long since this page saw input, and the task on screen", () => {
+		onScreen.projectId = "p1";
+		onScreen.taskId = "t1";
+		try {
+			stop = startRendererHeartbeat("win-a");
+			// Untouched since load — a reload by the watchdog is not attention.
+			expect(heartbeat.mock.calls[0][0]).toMatchObject({ projectId: "p1", taskId: "t1" });
+			expect(heartbeat.mock.calls[0][0].inputIdleMs).toBeGreaterThan(60_000);
+
+			// Captured even when the target stops propagation (a terminal eating its keys).
+			const target = document.createElement("div");
+			document.body.appendChild(target);
+			target.addEventListener("keydown", (e) => e.stopPropagation());
+			target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true }));
+			vi.advanceTimersByTime(2_000);
+			expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0]).toMatchObject({ inputIdleMs: 2_000 });
+
+			window.dispatchEvent(new Event("wheel"));
+			vi.advanceTimersByTime(2_000);
+			expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0]).toMatchObject({ inputIdleMs: 2_000 });
+			target.remove();
+		} finally {
+			onScreen.projectId = null;
+			onScreen.taskId = null;
+		}
+	});
+
+	it("ignores a pointermove whose cursor did not move — content scrolling under it", () => {
+		const move = (x: number, y: number) => window.dispatchEvent(new MouseEvent("pointermove", { screenX: x, screenY: y }));
+		const lastIdle = () => heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].inputIdleMs;
+		stop = startRendererHeartbeat("win-a");
+		move(10, 10);
+		vi.advanceTimersByTime(4_000);
+		move(10, 10); // terminal output scrolled beneath a parked cursor
+		vi.advanceTimersByTime(2_000);
+		expect(lastIdle()).toBe(6_000);
+		move(11, 10);
+		vi.advanceTimersByTime(2_000);
+		expect(lastIdle()).toBe(2_000);
+	});
+
+	it("counts text input that never sent a keydown (dictation, autocorrect)", () => {
+		stop = startRendererHeartbeat("win-a");
+		vi.advanceTimersByTime(4_000);
+		window.dispatchEvent(new Event("input"));
+		vi.advanceTimersByTime(2_000);
+		expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].inputIdleMs).toBe(2_000);
+	});
+
+	it("stops listening for input once disposed", () => {
+		const remove = vi.spyOn(window, "removeEventListener");
+		try {
+			stop = startRendererHeartbeat("win-a");
+			stop();
+			stop = null;
+			for (const type of ["keydown", "input", "pointerdown", "pointermove", "wheel"]) {
+				expect(remove).toHaveBeenCalledWith(type, expect.any(Function), { capture: true });
+			}
+		} finally { remove.mockRestore(); }
 	});
 
 	it("reports stalled animation frames while JavaScript heartbeats continue", () => {
