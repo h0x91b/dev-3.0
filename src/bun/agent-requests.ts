@@ -50,6 +50,8 @@ export interface AgentRequestRequester {
 	seq: number | null;
 	title: string | null;
 	senderId: string | null;
+	/** The asking task's variant index, when it is one attempt of a variant group. */
+	variantIndex?: number;
 	/** The asking task's board, and whether it is the target's board too. */
 	projectName?: string;
 	sameBoard?: boolean;

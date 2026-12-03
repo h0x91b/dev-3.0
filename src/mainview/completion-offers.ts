@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { DEFAULT_COMPLETION_OFFER_STYLE, type ApprovalRequester, type CompletionOfferStyle } from "../shared/types";
 import type { ApprovalReason } from "../shared/approval-reason";
 import type { ConfirmOptions } from "./confirm";
+import { requesterSeqLabel } from "./utils/approvalRequester";
 
 /**
  * Completion offers the user has not answered yet: "the branch merged" and "the
@@ -146,7 +147,7 @@ export function getCompletionOfferStyle(): CompletionOfferStyle {
 export function completionOfferTitle(offer: Pick<CompletionOffer, "kind" | "requester">, t: (key: "completionStrip.agentTitle" | "completionStrip.agentTitleFromTask" | "completionStrip.agentTitleFromBoard" | "completionStrip.mergedTitle", vars?: Record<string, string>) => string): string {
 	if (offer.kind !== "agent") return t("completionStrip.mergedTitle");
 	if (!offer.requester) return t("completionStrip.agentTitle");
-	const seq = String(offer.requester.seq);
+	const seq = requesterSeqLabel(offer.requester);
 	// The strip sits on the target task, so only another board needs naming there.
 	return offer.requester.projectName && !offer.requester.sameBoard
 		? t("completionStrip.agentTitleFromBoard", { seq, board: offer.requester.projectName })
