@@ -36,6 +36,7 @@ import { getAgentAdapter } from "../../shared/agent-adapters/registry";
 import { clonePaths } from "../cow-clone";
 import { resolveLaunchProject, rootProjectFor } from "../ops-worktree";
 import { chooseTaskCodexConversations } from "../codex-task-selection";
+import { findConfig, getAllAgents } from "../agents";
 import { dumpTerminalTaskConversations } from "../conversation-archive";
 import * as data from "../data";
 import { recordPullRequestSighting } from "../../shared/task-pull-requests";
@@ -323,13 +324,24 @@ function taskWithLaunchDescription(task: Task, forceBlank = false): Task {
  * A reopened Claude task resumes the conversation its main pane recorded. In a folder
  * other tasks share, `--continue` opens a sibling's newest, so it starts fresh instead.
  */
-function reopenClaudeLaunch(task: Task, workDir: string, launch: PreparationLaunch, sharedFolder: boolean): { sessionId?: string; freshSessionId?: string } {
+async function reopenClaudeLaunch(task: Task, workDir: string, launch: PreparationLaunch, sharedFolder: boolean): Promise<{ sessionId?: string; freshSessionId?: string }> {
 	const recorded = task.sessionState?.panes?.[0];
 	if (!recorded || getAgentAdapter(recorded.agentCmd, recorded.agentFamily ?? undefined).command !== "claude") return {};
-	if (launch.agentId && recorded.agentId && launch.agentId !== recorded.agentId) return {};
+	// No agent on the launch means the default, exactly as launchTaskPty resolves it.
+	const settings = loadSettingsSync();
+	const agentId = launch.agentId ?? settings.defaultAgentId;
+	const agent = (await getAllAgents()).find((entry) => entry.id === agentId);
+	if (!agent) return {};
+	const config = findConfig(agent, launch.agentId ? launch.configId : launch.configId ?? settings.defaultConfigId);
+	if (getAgentAdapter(config?.baseCommandOverride || agent.baseCommand, agent.agentFamily).command !== "claude") return {};
+	const fresh = (reason: string) => {
+		log.info("Reopen starts a fresh Claude conversation in a shared folder", { taskId: task.id.slice(0, 8), reason });
+		return { freshSessionId: crypto.randomUUID() };
+	};
+	if (recorded.agentId && recorded.agentId !== agentId) return sharedFolder ? fresh("different Claude agent") : {};
 	const [target] = resolveResumableSessionIds(workDir, [{ ...recorded, adoptsOrphan: !sharedFolder }]);
 	if (target.sessionId) return { sessionId: target.sessionId };
-	return sharedFolder ? { freshSessionId: crypto.randomUUID() } : {};
+	return sharedFolder ? fresh("recorded conversation not found") : {};
 }
 
 /**
@@ -483,7 +495,7 @@ async function prepareTask(
 			}
 			await preparationStep(task, effect.runId, "launching-pty", "launchTaskPty", async () => {
 				const reopen = effect.isReopen
-					? { ...reopenClaudeLaunch(task, workDir, launch, !taskOwnedFolder(project, task, workDir)), ...await reopenCodexLaunch(launchProject, task, workDir, launch) }
+					? { ...await reopenClaudeLaunch(task, workDir, launch, !taskOwnedFolder(project, task, workDir)), ...await reopenCodexLaunch(launchProject, task, workDir, launch) }
 					: {};
 				await launchTaskPty(
 					launchProject,
@@ -546,7 +558,7 @@ async function prepareTask(
 			"launchTaskPty",
 			async () => {
 				const reopen = effect.isReopen
-					? { ...reopenClaudeLaunch(task, worktree.worktreePath, launch, false), ...await reopenCodexLaunch(resolved, task, worktree.worktreePath, launch) }
+					? { ...await reopenClaudeLaunch(task, worktree.worktreePath, launch, false), ...await reopenCodexLaunch(resolved, task, worktree.worktreePath, launch) }
 					: {};
 				await launchTaskPty(
 					resolved,
