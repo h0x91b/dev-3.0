@@ -2652,7 +2652,7 @@ function App() {
 				toStatus: "cancelled" as const,
 				copy: { title: "app.agentCancellationTitle", message: "app.agentCancellationMessage", confirm: "app.agentCancellationConfirm", cancel: "app.agentCancellationCancel" } as const,
 				folderCopy: { title: "app.agentCancellationTitle", message: "app.agentCancellationMessageFolder", confirm: "app.agentCancellationConfirmFolder", cancel: "app.agentCancellationCancel" } as const,
-				fromTaskCopy: { title: "app.agentCancellationTitleFromTask", intro: "app.agentCancellationIntroFromTask", boardTitle: "app.agentCancellationTitleFromBoard", boardIntro: "app.agentCancellationIntroFromBoard", effect: "app.agentCancellationEffect", folderEffect: "app.agentCancellationEffectFolder" } as const,
+				fromTaskCopy: { title: "app.agentCancellationTitleFromTask", intro: "app.agentCancellationIntroFromTask", boardTitle: "app.agentCancellationTitleFromBoard", boardIntro: "app.agentCancellationIntroFromBoard", effect: "app.agentCancellationEffect", folderEffect: "app.agentCancellationEffectFolder", ownIntro: "app.agentCancellationIntro" } as const,
 				listPending: () => api.request.listPendingCancellationRequests({}),
 				respond: (params: { requestId: string; approved: boolean; attachedRepo: string | null }) => api.request.respondToAgentCancellationRequest(params),
 			},
@@ -2709,7 +2709,9 @@ function App() {
 					title: fromTask ? t(fromTask.crossBoard ? fromTask.copy.boardTitle : fromTask.copy.title, fromTask.vars) : t(copy.title),
 					message: (fromTask
 						? `${t(fromTask.crossBoard ? fromTask.copy.boardIntro : fromTask.copy.intro, fromTask.vars)}${notRunning && ` ${notRunning}`}\n\n${nothingToDestroy || t(copy === kind.copy ? fromTask.copy.effect : fromTask.copy.folderEffect)}`
-						: t(branchKept && copy === kind.copy && kind.toStatus === "todo" ? "app.agentResetMessageBranchKept" : copy.message) + (notRunning && `\n\n${notRunning}`))
+						: nothingToDestroy && kind.fromTaskCopy
+							? `${t(kind.fromTaskCopy.ownIntro)}${notRunning && ` ${notRunning}`}\n\n${nothingToDestroy}`
+							: t(branchKept && copy === kind.copy && kind.toStatus === "todo" ? "app.agentResetMessageBranchKept" : copy.message) + (notRunning && `\n\n${notRunning}`))
 						+ (subject?.attachedRepoInFolder ? `\n\n${t("task.attachedWorktreeNote")}` : ""),
 					info: taskDialogInfoFromSubject(taskTitle, subject),
 					...(request.reason ? { reason: request.reason } : {}),

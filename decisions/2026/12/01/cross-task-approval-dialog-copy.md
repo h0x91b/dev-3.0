@@ -11,7 +11,7 @@ The requester also carries its board's name and `sameBoard`, because seqs are pe
 Reset keeps its copy: it already says "A dev3 command, usually an AI agent, asks", and its wording assumes a task that owns a session or a worktree.
 
 ## Risks
-The own-agent copy is unchanged for asks with no `sourceTaskId` (a user typing `dev3 task move` outside any task), so that case still reads as the task's own agent asking.
+The own-agent intro is unchanged for asks with no `sourceTaskId` (a user typing `dev3 task move` outside any task), so that case still reads as the task's own agent asking. Its effect paragraph and confirm button still follow `nothingToDestroy`, so the body and the button never disagree about what is deleted.
 
 ## Alternatives considered
 Only rewording the reason caption: leaves reason-less asks unattributed. Leaving the asking task's title to the reason caption: an ask with no `--reason` has no caption, so the body names the task itself. Asking on the requesting task's bar instead of a modal: a behaviour change to where approvals appear, out of scope for a copy fix.

@@ -4623,6 +4623,30 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(vi.mocked(offerCompletion).mock.calls[2][0].attachedWorktree).toBeUndefined();
 		});
 
+		it("promises no deletion, on the body and the button alike, when no task is named and nothing would be deleted", async () => {
+			vi.mocked(api.request.getProjects).mockResolvedValue([
+				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+			]);
+			vi.mocked(confirm).mockResolvedValue(false);
+
+			await renderApp();
+			await act(async () => {
+				window.dispatchEvent(new CustomEvent("rpc:agentCancellationRequested", {
+					detail: { requestId: "req-c10", taskId: "t1", projectId: "p1", taskTitle: "Junk task", notRunning: true, nothingToDestroy: true },
+				}));
+			});
+
+			await waitFor(() => {
+				expect(api.request.respondToAgentCancellationRequest).toHaveBeenCalledWith({ requestId: "req-c10", approved: false, attachedRepo: null });
+			});
+			const opts = vi.mocked(confirm).mock.calls[0][0];
+			expect(opts.message).toBe(
+				"The AI agent working on this task asks to CANCEL it. It says the task should not exist. This task is not running.\n\n"
+				+ "Approving only moves the card. This task has no worktree or terminal session, so nothing is deleted.",
+			);
+			expect(opts.confirmLabel).toBe("Cancel task");
+		});
+
 		it("responds with approved:false and stays in place when declined", async () => {
 			vi.mocked(api.request.getProjects).mockResolvedValue([
 				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },

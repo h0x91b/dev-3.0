@@ -63,7 +63,9 @@ function dialogOptions(offer: CompletionOffer, t: TFunction, signal: AbortSignal
 	// Another task asked: name it, and keep the "not running" fact next to who asked.
 	const message = from
 		? `${t(from.crossBoard ? "app.agentCompletionIntroFromBoard" : "app.agentCompletionIntroFromTask", from.vars)}${notRunning && ` ${notRunning}`}\n\n${effect}`
-		: t(offer.keepsFolder ? "app.agentCompletionMessageFolder" : "app.agentCompletionMessage") + (notRunning && `\n\n${notRunning}`);
+		: offer.nothingToDestroy
+			? `${t("app.agentCompletionIntro")}${notRunning && ` ${notRunning}`}\n\n${effect}`
+			: t(offer.keepsFolder ? "app.agentCompletionMessageFolder" : "app.agentCompletionMessage") + (notRunning && `\n\n${notRunning}`);
 	return {
 		title: from ? t(from.crossBoard ? "app.agentCompletionTitleFromBoard" : "app.agentCompletionTitleFromTask", from.vars) : t("app.agentCompletionTitle"),
 		message: message + (check ? `\n\n${t("task.attachedWorktreeNote")}` : ""),
