@@ -118,7 +118,7 @@ export interface PendingMergeOffer {
 /** Another task whose agent asks for this task's approval, with its board (seqs are per board). */
 export interface ApprovalRequester {
 	seq: number;
-	/** Set when the asking task is one attempt of a variant group, so the dialog says "#7-2". */
+	/** Set when another task shares the asker's seq, so the dialog says "#7-2" the way the board does. */
 	variantIndex?: number;
 	title: string;
 	projectName?: string;

@@ -304,9 +304,10 @@ describe("task.requestCompletion", () => {
 	it("names an asking variant by its seq and variant index", async () => {
 		const task = makeTask();
 		const variant = makeTask({ id: "vrnt-0000-1111-2222-3333-444444444444", seq: 7, variantIndex: 2, title: "Attempt two" });
+		const sibling = makeTask({ id: "vrnt-1111-1111-2222-3333-444444444444", seq: 7, variantIndex: 1, title: "Attempt one" });
 		vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
 		vi.mocked(data.getProject).mockResolvedValue(makeProject());
-		vi.mocked(data.loadTasks).mockResolvedValue([task, variant]);
+		vi.mocked(data.loadTasks).mockResolvedValue([task, variant, sibling]);
 		const pushFn = vi.fn();
 		vi.mocked(getPushMessage).mockReturnValue(pushFn);
 
@@ -314,6 +315,24 @@ describe("task.requestCompletion", () => {
 		await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
 		const payload = pushFn.mock.calls[0][1] as { requestId: string; requester?: Record<string, unknown> };
 		expect(payload.requester).toMatchObject({ seq: 7, variantIndex: 2 });
+		resolveAgentRequest(payload.requestId, { approved: false });
+		await respPromise;
+	});
+
+	it("names a lone variant by its seq alone, as its card does", async () => {
+		const task = makeTask();
+		const lone = makeTask({ id: "vrnt-0000-1111-2222-3333-444444444444", seq: 7, variantIndex: 1, title: "Only attempt" });
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.loadTasks).mockResolvedValue([task, lone]);
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+
+		const respPromise = handleRequest(makeRequest({ taskId: "task-abc12345", projectId: "proj-1", sourceTaskId: lone.id }));
+		await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
+		const payload = pushFn.mock.calls[0][1] as { requestId: string; requester?: Record<string, unknown> };
+		expect(payload.requester).toMatchObject({ seq: 7 });
+		expect(payload.requester).not.toHaveProperty("variantIndex");
 		resolveAgentRequest(payload.requestId, { approved: false });
 		await respPromise;
 	});
