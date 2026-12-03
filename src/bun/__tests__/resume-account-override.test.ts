@@ -281,10 +281,11 @@ describe("claudeResumePickTarget", () => {
 	});
 
 	it("lets the main pane adopt an orphan only in a folder the task owns, never a sibling task's in a shared one", () => {
-		const adopts = () => { const calls = vi.mocked(resolveResumableSessionIds).mock.calls; return (calls[calls.length - 1]![1])[0].adoptsOrphan; };
+		const lastResolvedPanes = () => vi.mocked(resolveResumableSessionIds).mock.lastCall![1];
+		const mainPaneAdoptsOrphan = () => lastResolvedPanes()[0].adoptsOrphan;
 		claudeResumePickTarget(project, arrange([claudePane]));
-		expect(adopts()).toBe(true);
+		expect(mainPaneAdoptsOrphan()).toBe(true);
 		claudeResumePickTarget({ ...project, gitWorkflow: false } as Project, arrange([claudePane]));
-		expect(adopts()).toBe(false);
+		expect(mainPaneAdoptsOrphan()).toBe(false);
 	});
 });
