@@ -294,4 +294,10 @@ describe("GitHub mentions", () => {
 		const comment = wrap(<CommentMarkdown body={"[docs](a/b#1)"} />);
 		expect(comment.container.querySelector("[data-github-ref]")).toBeNull();
 	});
+
+	it("marks a chip rendered without its preview so a card's hover preview does not yield to it", () => {
+		const { container } = wrap(<><TaskRefText text="o/r#1" /><TaskRefText text="o/r#2" preview={false} /></>);
+		const chips = [...container.querySelectorAll("[data-github-ref]")];
+		expect(chips.map((n) => n.getAttribute("data-task-ref-preview"))).toEqual([null, "off"]);
+	});
 });

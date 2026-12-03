@@ -454,6 +454,40 @@ describe("useTerminalPreview — ref chips inside the anchor", () => {
 		expect(result.current.state.open).toBe(true);
 	});
 
+	it("closes an open preview when the pointer moves onto a GitHub ref chip", async () => {
+		const { result } = renderHook(() => useTerminalPreview());
+		const { anchor, text, chip, chipLabel } = makeCard();
+		chip.removeAttribute("data-task-ref");
+		chip.setAttribute("data-github-ref", "o/r#7");
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, text));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.open).toBe(true);
+
+		hover(chipLabel);
+		expect(result.current.state.open).toBe(false);
+		hover(text);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.open).toBe(true);
+	});
+
+	it("treats a GitHub ref chip without its own preview as plain anchor content", async () => {
+		const { result } = renderHook(() => useTerminalPreview());
+		const { anchor, text, chip } = makeCard();
+		chip.removeAttribute("data-task-ref");
+		chip.setAttribute("data-github-ref", "o/r#7");
+		chip.setAttribute("data-task-ref-preview", "off");
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, text));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		hover(chip);
+		expect(result.current.state.open).toBe(true);
+	});
+
 	it("one shared instance: yielding on row A's chip, then moving straight to row B opens B only", async () => {
 		const { result } = renderHook(() => useTerminalPreview());
 		const rowA = makeCard();

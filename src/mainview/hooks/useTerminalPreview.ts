@@ -33,9 +33,9 @@ function anyMenuOpen(): boolean {
 	return typeof document !== "undefined" && document.querySelector('[role="menu"], [data-menu-surface]') !== null;
 }
 
-// A `seq:N` / `pr:N` chip opens its own preview, so the anchor's preview steps aside while it is pointed at.
+// A `seq:N` / `pr:N` / `owner/repo#N` chip opens its own preview, so the anchor's preview steps aside while it is pointed at.
 // A chip rendered without a preview (`preview={false}`) has nothing to step aside for.
-const REF_CHIP_SELECTOR = '[data-task-ref]:not([data-task-ref-preview="off"])';
+const REF_CHIP_SELECTOR = ':is([data-task-ref], [data-github-ref]):not([data-task-ref-preview="off"])';
 
 function onRefChip(target: EventTarget | null | undefined): boolean {
 	return target instanceof Element && target.closest(REF_CHIP_SELECTOR) !== null;

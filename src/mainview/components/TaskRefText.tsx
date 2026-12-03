@@ -94,6 +94,7 @@ export function GitHubRefLink({ githubRef, contextProjectId, preview = true }: {
 			className={`${REF_CHIP_CLASS} task-ref-gh !no-underline`}
 			aria-label={t("githubRef.open", { ref: token })}
 			data-github-ref={token}
+			data-task-ref-preview={preview ? undefined : "off"}
 		>
 			{token}
 		</a>
