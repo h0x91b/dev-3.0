@@ -1,7 +1,8 @@
 import { selfPaneId } from "../pane-env";
 import { copilotStatusEvent } from "../../shared/agent-hooks";
-import { GENERIC_SKILL_BODY } from "../../shared/agent-skill-content";
-import type { CliContext } from "../context";
+import { skillBodyFor } from "../../shared/agent-skill-content";
+import { taskProtocolMode, type ProtocolMode, type Task } from "../../shared/types";
+import { readProjectDirect, readTaskDirect, type CliContext } from "../context";
 import { sendRequest } from "../socket-client";
 
 interface CopilotHookPayload {
@@ -13,6 +14,13 @@ interface CopilotHookPayload {
 	/** Copilot gives no per-submission id, so the event's own millisecond stamp
 	 *  stands in: it is stable across a redelivery and differs per submission. */
 	turnId?: string;
+}
+
+/** The task's protocol mode from the data files, so it holds while dev3 is offline. */
+function protocolModeOf(context: CliContext | null): ProtocolMode {
+	const project = context ? readProjectDirect(context.projectId) : null;
+	const task = project && context ? readTaskDirect(context.projectId, context.taskId) : null;
+	return project && task ? taskProtocolMode(project, task as Pick<Task, "ownWorktree">) : "worktree";
 }
 
 function parsePayload(rawInput: string): CopilotHookPayload {
@@ -86,7 +94,7 @@ export async function handleCopilotHook(
 
 	process.stdout.write(
 		event === "sessionStart"
-			? JSON.stringify({ additionalContext: GENERIC_SKILL_BODY })
+			? JSON.stringify({ additionalContext: skillBodyFor("generic", protocolModeOf(context)) })
 			: "{}",
 	);
 }

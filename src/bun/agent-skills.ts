@@ -97,7 +97,7 @@ If your context already includes the full "dev3 — Task Lifecycle Protocol" fro
 
 If that protocol ends with "Full protocol reference", it is the lean protocol: read the file it names before using a dev3 feature it does not cover.
 
-Otherwise, read PROTOCOL.md in this skill's directory before working in a dev3 managed worktree. That file is the complete fallback, including startup instructions, and remains available whenever you need to inspect the full reference. Run \`${dialect.cli} --help\` when you need the CLI reference.
+Otherwise, read PROTOCOL.md in this skill's directory before working on a dev3 task. That file is the complete fallback, including startup instructions, and remains available whenever you need to inspect the full reference. Run \`${dialect.cli} --help\` when you need the CLI reference.
 
 To recover this task's context, run \`${dialect.cli} note recent\`: the 5 newest task notes, size-bounded, with the commands to read the rest.
 `;
@@ -1127,7 +1127,7 @@ This file is complete on its own: the full built-in coordinator brief is at the 
 
 ## Step 1 — switch the role
 
-Run it in this worktree, with no task selector — it must land on the task you are already in:
+Run it here, with no task selector — it must land on the task you are already in:
 
 \`\`\`bash
 dev3 task update --type coordinator --print-role
