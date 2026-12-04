@@ -9,12 +9,14 @@ type ConfirmInfo = NonNullable<ConfirmOptions["info"]>;
  * cancel / branch-merged) from a wire {@link TaskDialogSubject}. Used by the
  * App-level push handlers, where the full task object is not available — only
  * the subject shipped in the push message. `subject` may be absent when an older
- * push omits it, in which case only the task title is shown.
+ * push omits it, in which case only the task title is shown. `projectId` lets
+ * the card blur a sensitive board in streamer mode, title-only card included.
  */
-export function taskDialogInfoFromSubject(taskTitle: string, subject?: TaskDialogSubject): ConfirmInfo {
-	if (!subject) return { title: taskTitle };
+export function taskDialogInfoFromSubject(taskTitle: string, projectId: string, subject?: TaskDialogSubject): ConfirmInfo {
+	if (!subject) return { title: taskTitle, projectId };
 	return {
 		title: taskTitle,
+		projectId,
 		body: subject.overview ?? undefined,
 		seqLabel: subject.seqLabel,
 		projectName: subject.projectName,
@@ -30,6 +32,6 @@ export function taskDialogInfoFromSubject(taskTitle: string, subject?: TaskDialo
  * worktree-destroying prompt renders the same context card.
  */
 export function taskDialogInfo(task: Task, project: Project, onClick?: () => void): ConfirmInfo {
-	const info = taskDialogInfoFromSubject(getTaskTitle(task), buildTaskDialogSubject(task, project));
+	const info = taskDialogInfoFromSubject(getTaskTitle(task), project.id, buildTaskDialogSubject(task, project));
 	return onClick ? { ...info, onClick } : info;
 }

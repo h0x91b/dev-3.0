@@ -62,6 +62,8 @@ export interface ConfirmOptions {
 		seqLabel?: string;
 		/** Owning project's display name. */
 		projectName?: string;
+		/** Owning project's id: a sensitive board blurs the card in streamer mode. */
+		projectId?: string;
 		/** Task importance band, shown as a static `P{n}` badge. */
 		priority?: TaskPriority;
 		/** Resolved task labels; shown as read-only chips below the body. */
@@ -425,6 +427,7 @@ function ConfirmDialog({ pending, close }: { pending: PendingConfirm; close: (re
 						body={pending.info.body}
 						seqLabel={pending.info.seqLabel}
 						projectName={pending.info.projectName}
+						projectId={pending.info.projectId}
 						priority={pending.info.priority}
 						labels={pending.info.labels}
 						tone={dangerTone ? "danger" : pending.outcomeCards ? "neutral" : "accent"}

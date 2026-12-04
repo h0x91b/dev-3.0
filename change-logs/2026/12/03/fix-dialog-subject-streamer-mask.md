@@ -1,0 +1,3 @@
+Short: approval dialogs blur a sensitive board's task card in streamer mode
+
+The task card in completion, cancel, reset, merge and agent-launch dialogs now blurs the board name, task title, overview and labels when the task's board is marked sensitive and streamer mode is on. Before, an agent's request for a task on a sensitive board showed all of it on screen.

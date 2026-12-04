@@ -2561,7 +2561,7 @@ function App() {
 				const isNew = !hasCompletionOffer(taskId, "agent");
 				const answer = offerCompletion({
 					taskId, projectId, kind: "agent", ...(reason ? { reason } : {}), ...(requester ? { requester } : {}), ...(nothingToDestroy ? { nothingToDestroy } : {}),
-					dialogInfo: taskDialogInfoFromSubject(taskTitle, subject),
+					dialogInfo: taskDialogInfoFromSubject(taskTitle, projectId, subject),
 					// Without its own worktree nothing is deleted: the folder outlives the task.
 					keepsFolder: keepsTaskFolder(projectId, subject),
 					...(noTaskView ? { noTaskView } : {}),
@@ -2714,7 +2714,7 @@ function App() {
 							? `${t(kind.fromTaskCopy.ownIntro)}${notRunning && ` ${notRunning}`}\n\n${nothingToDestroy}`
 							: t(branchKept && copy === kind.copy && kind.toStatus === "todo" ? "app.agentResetMessageBranchKept" : copy.message) + (notRunning && `\n\n${notRunning}`))
 						+ (subject?.attachedRepoInFolder ? `\n\n${t("task.attachedWorktreeNote")}` : ""),
-					info: taskDialogInfoFromSubject(taskTitle, subject),
+					info: taskDialogInfoFromSubject(taskTitle, projectId, subject),
 					...(request.reason ? { reason: request.reason } : {}),
 					confirmLabel: t(nothingToDestroy ? kind.folderCopy.confirm : copy.confirm),
 					cancelLabel: t(copy.cancel),
