@@ -40,6 +40,7 @@ import { findConfig, getAllAgents } from "../agents";
 import { dumpTerminalTaskConversations } from "../conversation-archive";
 import * as data from "../data";
 import { recordPullRequestSighting } from "../../shared/task-pull-requests";
+import { PR_STATUS_CACHE_REFRESH_MS, samePrStatus } from "./pr-status-cache";
 import * as git from "../git";
 import { folderWorkDir, taskOwnedFolder } from "../task-folder";
 import { DEV3_HOME, OPS_DIR } from "../paths";
@@ -1070,6 +1071,19 @@ function pushEffect(effect: Extract<LifecycleEffect, { type: "push" }>, ctx: Lif
 	}
 }
 
+/** A re-read of unchanged PR state is not saved until the saved one ages past {@link PR_STATUS_CACHE_REFRESH_MS}. */
+function prStatusUnchanged(task: Task, payload: { prNumber?: number; prUrl?: string | null; cache?: Task["prStatusCache"] }): boolean {
+	if (payload.prNumber !== undefined && payload.prNumber !== task.prNumber) return false;
+	if (payload.prUrl !== undefined && payload.prUrl !== task.prUrl) return false;
+	if (payload.cache === undefined) return true;
+	const saved = task.prStatusCache;
+	if (!payload.cache || !saved) return payload.cache === saved;
+	const savedAge = Date.parse(payload.cache.cachedAt) - Date.parse(saved.cachedAt);
+	if (!(savedAge < PR_STATUS_CACHE_REFRESH_MS)) return false;
+	const { cachedAt: _fresh, ...fresh } = payload.cache;
+	return samePrStatus(fresh, saved);
+}
+
 export async function executeLifecycleEffect(
 	effect: LifecycleEffect,
 	ctx: LifecycleExecutionContext,
@@ -1628,6 +1642,7 @@ export async function executeLifecycleEffect(
 						title: payload.cache?.prTitle ?? null,
 					}, new Date().toISOString())
 					: null;
+				if (!pullRequests && prStatusUnchanged(ctx.task, payload)) return {};
 				ctx.task = await data.updateTask(ctx.project, ctx.task.id, {
 					...(payload.prNumber !== undefined ? { prNumber: payload.prNumber } : {}),
 					...(payload.prUrl !== undefined ? { prUrl: payload.prUrl } : {}),
