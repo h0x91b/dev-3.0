@@ -23,7 +23,7 @@ vi.mock("../agents", () => ({
 	resolveCommandForAgent: vi.fn(async (agentId: string) => ({ command: `${agentId} --resume`, extraEnv: {} })),
 	buildResumeCommand: vi.fn(() => "claude --resume"),
 	claudeLaunchKeepsProjectFolder: vi.fn(() => false),
-	agentsStoreUnreadable: vi.fn(() => false),
+	getAllAgentsWithStoreState: vi.fn(),
 }));
 vi.mock("../agent-accounts", () => ({
 	codexAccountIdForHome: vi.fn(() => "codex-acct"),
@@ -145,6 +145,7 @@ beforeEach(() => {
 		return { task, result };
 	}) as never);
 	vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
+	vi.mocked(agents.getAllAgentsWithStoreState).mockImplementation(async () => ({ agents: await agents.getAllAgents(), storeUnreadable: false }));
 	vi.mocked(chooseTaskCodexConversations).mockImplementation((async (_p: unknown, _t: unknown, panes: PaneSessionEntry[]) =>
 		new Map([[0, { sessionId: panes[0].sessionId, codexHome: "/codex-home" }]])) as never);
 	vi.mocked(resolveResumableSessionIds).mockImplementation(((_wt: string, panes: Array<{ sessionId: string | null }>) =>
@@ -284,22 +285,10 @@ describe("reopened extras that can never be resumed are dropped, the others stay
 	});
 
 	it("an extra whose agent is missing because the agent list is unreadable stays parked", async () => {
-		vi.mocked(agents.agentsStoreUnreadable).mockReturnValueOnce(true);
+		vi.mocked(agents.getAllAgentsWithStoreState).mockImplementationOnce(async () => ({ agents: await agents.getAllAgents(), storeUnreadable: true }));
 		await reopenExtras([claudeMain, { ...agyExtra, agentId: "custom-agent" }]);
 		expect(savedPanes()[1]).toMatchObject({ agentId: "custom-agent", paneId: null, parked: true });
 		expect(vi.mocked(pushCliAttention).mock.calls[0][0].reason).toBe("Reopen restored 0 of 1 extra agents: the agent list could not be read. Resume Session brings back the saved ones.");
-	});
-
-	it("a store repaired during the Codex selection still keeps the later custom extra parked", async () => {
-		let unreadable = true;
-		vi.mocked(agents.agentsStoreUnreadable).mockImplementation(() => unreadable);
-		vi.mocked(chooseTaskCodexConversations).mockImplementationOnce((async (_p: unknown, _t: unknown, panes: PaneSessionEntry[]) => {
-			unreadable = false;
-			return new Map([[0, { sessionId: panes[0].sessionId, codexHome: "/codex-home" }]]);
-		}) as never);
-		await reopenExtras([claudeMain, codexExtra, { ...agyExtra, agentId: "custom-agent" }]);
-		expect(savedPanes().find((pane) => pane.agentId === "custom-agent")).toMatchObject({ paneId: null, parked: true });
-		vi.mocked(agents.agentsStoreUnreadable).mockImplementation(() => false);
 	});
 
 	it("only the unresumable twin of one agent is dropped, never the one that has an id", async () => {

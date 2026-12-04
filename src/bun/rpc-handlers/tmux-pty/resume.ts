@@ -667,9 +667,8 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 			if (panes.length > 1) await notifyFewerExtras(project, task, { total: panes.length - 1, restored: 0, dropped: 0, stuck: "the native terminal restores only the main agent" });
 			return;
 		}
-		const allAgents = await agents.getAllAgents();
-		// Read with the list itself: a later read (the Codex chooser) may repair the store and clear the verdict.
-		const storeUnreadable = agents.agentsStoreUnreadable();
+		// The verdict comes from the read that built the list: a concurrent read may repair the store meanwhile.
+		const { agents: allAgents, storeUnreadable } = await agents.getAllAgentsWithStoreState();
 		const targets: { sessionId: string | null; mode: ResumePaneMode }[] = resumeTargets.map(({ sessionId, mode }) => ({ sessionId, mode }));
 		const codexHomes = new Map<number, string>();
 		const skip = new Set<number>();
