@@ -317,7 +317,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							: request.resume ? t("agentLaunch.titleResume") : request.spawn ? t("agentLaunch.titleSpawn") : request.scratch ? t("agentLaunch.titleScratch") : t("agentLaunch.title")}
 					</h2>
 
-					<p className="text-fg-2 text-sm leading-relaxed">
+					<p className={`text-fg-2 text-sm leading-relaxed ${mask}`}>
 						{request.requesterSender
 							? t("agentLaunch.requestedBySender", {
 								label: request.requesterSender.label,

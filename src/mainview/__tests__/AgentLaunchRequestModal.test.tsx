@@ -768,6 +768,7 @@ describe("AgentLaunchRequestModal — variants", () => {
 			expect((await screen.findByText("Secret reason")).className).toContain("streamer-private");
 			expect(screen.getByText("Secret prompt").className).toContain("streamer-private");
 			expect(screen.getByText("Opens in a separate tab: Secret tab").className).toContain("streamer-private");
+			expect(screen.getByText(/Asking task/).className).toContain("streamer-private");
 		} finally {
 			setStreamerMode(false);
 			setSensitiveProjectIds([]);
@@ -782,6 +783,7 @@ describe("AgentLaunchRequestModal — variants", () => {
 			renderModal(makeRequest({ reason: { text: "Open reason" }, spawn: { choice, prompt: "Open prompt", handoff: false } }));
 			expect((await screen.findByText("Open reason")).className).not.toContain("streamer-private");
 			expect(screen.getByText("Open prompt").className).not.toContain("streamer-private");
+			expect(screen.getByText(/Asking task/).className).not.toContain("streamer-private");
 		} finally {
 			setStreamerMode(false);
 			setSensitiveProjectIds([]);

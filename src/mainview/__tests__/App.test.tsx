@@ -286,6 +286,8 @@ vi.mock("../confirm", () => ({
 import { initTaskSoundPlayback, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "../task-sounds";
 import { adjustZoom, applyZoom, ZOOM_STEP, DEFAULT_ZOOM } from "../zoom";
 import { setStreamerMode } from "../streamer-mode";
+import { _resetSensitiveProjectIdsForTests, areSensitiveProjectIdsPublished, getSensitiveProjectIds } from "../sensitive-projects";
+import type { Project } from "../../shared/types";
 import { setAgentTrafficEnabledForTests, syncAgentTrafficFromGlobalSettings } from "../agent-traffic-flag";
 import { OPEN_AGENT_TRAFFIC_LOG_EVENT, openAgentTrafficLog } from "../agent-traffic-events";
 import { RPC_STATUS_EVENT } from "../diagnostics";
@@ -5824,5 +5826,30 @@ describe("App launch requests for a harness task", () => {
 		await act(async () => { await Promise.resolve(); });
 		expect(api.request.startHarnessTask).not.toHaveBeenCalled();
 		expect(document.getElementById("launch-variants-title")).toBeNull();
+	});
+});
+
+describe("App publishes the sensitive project ids", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(api.request.checkSystemRequirements).mockResolvedValue([]);
+		vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: null });
+		vi.mocked(api.request.listTmuxSessions).mockResolvedValue([]);
+		_resetSensitiveProjectIdsForTests();
+	});
+
+	it("publishes them once the project list loads", async () => {
+		vi.mocked(api.request.getProjects).mockResolvedValue([
+			{ id: "p-secret", name: "Secret", path: "/s", sensitive: true } as Project,
+		]);
+		await renderApp();
+		await waitFor(() => expect(areSensitiveProjectIdsPublished()).toBe(true));
+		expect([...getSensitiveProjectIds()]).toEqual(["p-secret"]);
+	});
+
+	it("publishes nothing when the load fails, so id-keyed masks stay on", async () => {
+		vi.mocked(api.request.getProjects).mockRejectedValue(new Error("offline"));
+		await renderApp();
+		expect(areSensitiveProjectIdsPublished()).toBe(false);
 	});
 });
