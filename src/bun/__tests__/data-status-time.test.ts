@@ -25,7 +25,7 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-import { addTask, addTaskFocusMs, getTask, updateTask } from "../data";
+import { addProjectFocusMs, addTask, addTaskFocusMs, getTask, loadProjectFocus, updateTask } from "../data";
 import { loadEffectiveTaskHistory } from "../task-blobs";
 
 const testProject: Project = {
@@ -137,5 +137,19 @@ describe("addTaskFocusMs", () => {
 		await addTaskFocusMs(testProject, "nope", 1000);
 		const got = await getTask(testProject, task.id);
 		expect(got.focusMs ?? 0).toBe(0);
+	});
+});
+
+describe("addProjectFocusMs", () => {
+	it("accumulates board time per project with its hour split, and ignores non-positive deltas", async () => {
+		expect(await loadProjectFocus()).toEqual({});
+		await addProjectFocusMs("p1", 90_000, { "493000": 60_000, "493001": 30_000 });
+		await addProjectFocusMs("p1", 15_000, { "493001": 15_000 });
+		await addProjectFocusMs("p2", 5_000, { "493001": 5_000 });
+		await addProjectFocusMs("p2", 0, { "493001": 9_000 });
+		expect(await loadProjectFocus()).toEqual({
+			p1: { focusMs: 105_000, focusByHour: { "493000": 60_000, "493001": 45_000 } },
+			p2: { focusMs: 5_000, focusByHour: { "493001": 5_000 } },
+		});
 	});
 });

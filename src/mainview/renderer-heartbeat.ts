@@ -77,7 +77,8 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 					viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio },
 					focused: document.hasFocus(),
 					animationFrameAgeMs: at - lastFrameAt,
-					inputIdleMs: Math.max(0, at - lastInputAt),
+					// Input inside an artifact iframe only reaches us as a message from the frame.
+					inputIdleMs: Math.max(0, at - Math.max(lastInputAt, artifactActivity.lastInputAt)),
 					projectId: onScreen.projectId,
 					taskId: onScreen.taskId,
 				})

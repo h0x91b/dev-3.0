@@ -12,7 +12,7 @@ vi.mock("../rpc", () => ({
 
 import { api } from "../rpc";
 import { onScreen, startRendererHeartbeat } from "../renderer-heartbeat";
-import { artifactViewerClosed, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
+import { artifactInputSeen, artifactViewerClosed, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
 import { session } from "../terminal-session-stats";
 
 const heartbeat = api.request.rendererHeartbeat as unknown as ReturnType<typeof vi.fn>;
@@ -160,6 +160,14 @@ describe("startRendererHeartbeat", () => {
 		stop = startRendererHeartbeat("win-a");
 		vi.advanceTimersByTime(4_000);
 		window.dispatchEvent(new Event("input"));
+		vi.advanceTimersByTime(2_000);
+		expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].inputIdleMs).toBe(2_000);
+	});
+
+	it("counts input inside an artifact frame, which never reaches this window", () => {
+		stop = startRendererHeartbeat("win-a");
+		vi.advanceTimersByTime(4_000);
+		artifactInputSeen();
 		vi.advanceTimersByTime(2_000);
 		expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].inputIdleMs).toBe(2_000);
 	});
