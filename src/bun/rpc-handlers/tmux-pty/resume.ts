@@ -668,10 +668,14 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 			return;
 		}
 		const allAgents = await agents.getAllAgents();
+		// Read with the list itself: a later read (the Codex chooser) may repair the store and clear the verdict.
+		const storeUnreadable = agents.agentsStoreUnreadable();
 		const targets: { sessionId: string | null; mode: ResumePaneMode }[] = resumeTargets.map(({ sessionId, mode }) => ({ sessionId, mode }));
 		const codexHomes = new Map<number, string>();
 		const skip = new Set<number>();
 		const dropped: number[] = [];
+		// Why the extras that stay parked did, in words fit for the badge.
+		const parkedCauses = new Set<string>();
 		for (let i = 1; i < panes.length; i++) {
 			const pane = panes[i];
 			let why: string | null = null;
@@ -680,9 +684,10 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 			if (pane.agentId && !allAgents.some((agent) => agent.id === pane.agentId)) {
 				why = "its agent no longer exists";
 				// An unreadable agent store lists only the builtins: a custom agent may still exist there.
-				if (agents.agentsStoreUnreadable()) {
+				if (storeUnreadable) {
 					why = "the agent list could not be read";
 					neverResumable = false;
+					parkedCauses.add(why);
 				}
 			} else if (isCodexPane(pane, allAgents) && !pane.sessionId) {
 				// Codex records its conversation only once running: with none saved, the reopen selection has nothing to pick.
@@ -697,6 +702,7 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 					why = err instanceof Error ? err.message : String(err);
 					// The selector's "nothing recorded" verdict is final; a store that could not be read is not.
 					neverResumable = err instanceof CodexSelectionRefusal && err.kind === "none";
+					if (!neverResumable) parkedCauses.add("a Codex conversation could not be read");
 				}
 			} else if (!paneHarnessCanResume(pane, allAgents)) why = "its agent cannot resume a conversation";
 			else if (!targets[i].sessionId || targets[i].mode === "agent-latest" || targets[i].mode === "fresh-session") why = "its conversation id is not known";
@@ -709,7 +715,7 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 		if (dropped.length) await dropExtraPanes(project, task, panes, dropped);
 		const total = panes.length - 1;
 		const report = (restored: number, stuck: string | null, isCurrent?: () => boolean) => notifyFewerExtras(project, task, { total, restored, dropped: dropped.length, stuck }, isCurrent);
-		const stayed = skip.size - dropped.length > 0 ? "a Codex conversation could not be read" : null;
+		const stayed = parkedCauses.size ? [...parkedCauses].join("; ") : null;
 		if (skip.size === total) {
 			await report(0, stayed);
 			return;
