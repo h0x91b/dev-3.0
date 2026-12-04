@@ -18,7 +18,7 @@ import { columnAgentFailureCopy } from "./utils/columnAgentFailureToast";
 import { preparationFailureMessage } from "./utils/preparationFailureMessage";
 import { handleMenuAction } from "./menuRouter";
 import { trackPageView, trackEvent, registerAgents } from "./analytics";
-import type { AgentLaunchChoice, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus, UpdateChangelog } from "../shared/types";
+import type { AgentLaunchChoice, ApprovalRequester, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus, UpdateChangelog } from "../shared/types";
 import { ACTIVE_STATUSES, DEFAULT_COMPLETION_OFFER_STYLE, hasGitWorkflow, orderProjectsForDisplay, getTaskTitle } from "../shared/types";
 import type { DeepLinkNav } from "../shared/deep-link";
 import { useGlobalShortcut } from "./hooks/useGlobalShortcut";
@@ -53,7 +53,7 @@ import ViewportLab from "./components/ViewportLab";
 import NativePaneLayoutLab from "./labs/native-pane/NativePaneLayoutLab";
 import { setToastSuppressed, taskToastContext, ToastHost, toast, type ToastEntry, type ToastOrigin } from "./toast";
 import { toastClearanceRef } from "./toast-clearance";
-import { getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle } from "./completion-offers";
+import { completionOfferTitle, getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle } from "./completion-offers";
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
 import { agentMessageToast, type AgentMessageDetail, type AgentToastEnd } from "./agent-message-toast";
 import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agent-path-toast";
@@ -95,6 +95,7 @@ import LaunchLocationGate from "./components/LaunchLocationGate";
 import { initTaskSoundPlayback, playTaskCompletionSound, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "./task-sounds";
 import { offerMergeCompletion } from "./utils/offerMergeCompletion";
 import { taskDialogInfoFromSubject } from "./utils/taskDialogInfo";
+import { approvalRequesterVars, maskSilencedRequester } from "./utils/approvalRequester";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { unsavedWorkWarning } from "./utils/confirmTaskCompletion";
 import { createAgentRequestAbort } from "./utils/agentRequestAbort";
@@ -2536,9 +2537,11 @@ function App() {
 			taskTitle: string;
 			subject?: TaskDialogSubject;
 			reason?: ApprovalReason;
+			requester?: ApprovalRequester;
 			noTaskView?: boolean;
+			nothingToDestroy?: boolean;
 		}) {
-			const { requestId, taskId, projectId, taskTitle, subject, reason, noTaskView } = request;
+			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy } = maskSilencedRequester(request);
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
 			let approved = false;
@@ -2557,7 +2560,7 @@ function App() {
 			try {
 				const isNew = !hasCompletionOffer(taskId, "agent");
 				const answer = offerCompletion({
-					taskId, projectId, kind: "agent", ...(reason ? { reason } : {}),
+					taskId, projectId, kind: "agent", ...(reason ? { reason } : {}), ...(requester ? { requester } : {}), ...(nothingToDestroy ? { nothingToDestroy } : {}),
 					dialogInfo: taskDialogInfoFromSubject(taskTitle, subject),
 					// Without its own worktree nothing is deleted: the folder outlives the task.
 					keepsFolder: keepsTaskFolder(projectId, subject),
@@ -2571,7 +2574,7 @@ function App() {
 				// A dialog ask raises no bell or toast, in either style.
 				if (isNew && !noTaskView) withdrawBell = announceCompletionOffer({
 					taskId, projectId, taskTitle, subject,
-					reason: t("completionStrip.agentTitle"),
+					reason: completionOfferTitle({ kind: "agent", requester }, t),
 				});
 				const result = await answer;
 				// Unanswered on purpose: answering would decide an ask the user never saw. The
@@ -2649,6 +2652,7 @@ function App() {
 				toStatus: "cancelled" as const,
 				copy: { title: "app.agentCancellationTitle", message: "app.agentCancellationMessage", confirm: "app.agentCancellationConfirm", cancel: "app.agentCancellationCancel" } as const,
 				folderCopy: { title: "app.agentCancellationTitle", message: "app.agentCancellationMessageFolder", confirm: "app.agentCancellationConfirmFolder", cancel: "app.agentCancellationCancel" } as const,
+				fromTaskCopy: { title: "app.agentCancellationTitleFromTask", intro: "app.agentCancellationIntroFromTask", boardTitle: "app.agentCancellationTitleFromBoard", boardIntro: "app.agentCancellationIntroFromBoard", effect: "app.agentCancellationEffect", folderEffect: "app.agentCancellationEffectFolder", ownIntro: "app.agentCancellationIntro" } as const,
 				listPending: () => api.request.listPendingCancellationRequests({}),
 				respond: (params: { requestId: string; approved: boolean; attachedRepo: string | null }) => api.request.respondToAgentCancellationRequest(params),
 			},
@@ -2657,13 +2661,15 @@ function App() {
 				toStatus: "todo" as const,
 				copy: { title: "app.agentResetTitle", message: "app.agentResetMessage", confirm: "app.agentResetConfirm", cancel: "app.agentResetCancel" } as const,
 				folderCopy: { title: "app.agentResetTitle", message: "task.confirmResetMessageVirtual", confirm: "app.agentResetConfirm", cancel: "app.agentResetCancel" } as const,
+				// Reset copy already says "a dev3 command" asks, so it needs no other-task wording.
+				fromTaskCopy: null,
 				listPending: () => api.request.listPendingResetRequests({}),
 				respond: (params: { requestId: string; approved: boolean; attachedRepo: string | null }) => api.request.respondToAgentResetRequest(params),
 			},
 		];
 		type DialogKind = (typeof kinds)[number];
 
-		async function showDestructiveDialog(kind: DialogKind, request: {
+		async function showDestructiveDialog(kind: DialogKind, pushed: {
 			requestId: string;
 			taskId: string;
 			projectId: string;
@@ -2671,7 +2677,11 @@ function App() {
 			subject?: TaskDialogSubject;
 			branchKept?: boolean;
 			reason?: ApprovalReason;
+			requester?: ApprovalRequester;
+			notRunning?: boolean;
+			nothingToDestroy?: boolean;
 		}) {
+			const request = maskSilencedRequester(pushed);
 			const { requestId, taskId, projectId, taskTitle, subject, branchKept } = request;
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
@@ -2692,13 +2702,21 @@ function App() {
 					checkedAttachedRepo = expectedAttachedRepo;
 					return status;
 				});
+				const fromTask = request.requester && kind.fromTaskCopy && subject?.seqLabel ? { copy: kind.fromTaskCopy, ...approvalRequesterVars(request.requester, subject) } : null;
+				const nothingToDestroy = request.nothingToDestroy && kind.fromTaskCopy ? t("app.approvalNothingToDestroy") : "";
+				// Reset copy has its own wording for the task state, so only cancellation adds this line.
+				const notRunning = request.notRunning && kind.fromTaskCopy ? t("app.approvalTargetNotRunning") : "";
 				approved = await confirm({
-					title: t(copy.title),
-					message: t(branchKept && copy === kind.copy && kind.toStatus === "todo" ? "app.agentResetMessageBranchKept" : copy.message)
+					title: fromTask ? t(fromTask.crossBoard ? fromTask.copy.boardTitle : fromTask.copy.title, fromTask.vars) : t(copy.title),
+					message: (fromTask
+						? `${t(fromTask.crossBoard ? fromTask.copy.boardIntro : fromTask.copy.intro, fromTask.vars)}${notRunning && ` ${notRunning}`}\n\n${nothingToDestroy || t(copy === kind.copy ? fromTask.copy.effect : fromTask.copy.folderEffect)}`
+						: nothingToDestroy && kind.fromTaskCopy
+							? `${t(kind.fromTaskCopy.ownIntro)}${notRunning && ` ${notRunning}`}\n\n${nothingToDestroy}`
+							: t(branchKept && copy === kind.copy && kind.toStatus === "todo" ? "app.agentResetMessageBranchKept" : copy.message) + (notRunning && `\n\n${notRunning}`))
 						+ (subject?.attachedRepoInFolder ? `\n\n${t("task.attachedWorktreeNote")}` : ""),
 					info: taskDialogInfoFromSubject(taskTitle, subject),
 					...(request.reason ? { reason: request.reason } : {}),
-					confirmLabel: t(copy.confirm),
+					confirmLabel: t(nothingToDestroy ? kind.folderCopy.confirm : copy.confirm),
 					cancelLabel: t(copy.cancel),
 					danger: true,
 					tone: "danger",

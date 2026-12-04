@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
-import { DEFAULT_COMPLETION_OFFER_STYLE, type CompletionOfferStyle } from "../shared/types";
+import { DEFAULT_COMPLETION_OFFER_STYLE, type ApprovalRequester, type CompletionOfferStyle } from "../shared/types";
 import type { ApprovalReason } from "../shared/approval-reason";
 import type { ConfirmOptions } from "./confirm";
+import { requesterSeqLabel } from "./utils/approvalRequester";
 
 /**
  * Completion offers the user has not answered yet: "the branch merged" and "the
@@ -30,6 +31,10 @@ export interface CompletionOffer {
 	branchName?: string;
 	/** Agent offers only: why the agent asks (`--reason`). */
 	reason?: ApprovalReason;
+	/** Agent offers only: the other task whose agent asks, when it is not this task's own. */
+	requester?: ApprovalRequester;
+	/** Agent offers only: the task has no session and no worktree, so approving deletes nothing. */
+	nothingToDestroy?: boolean;
 	/** The task card the Dialog style shows, built by the caller exactly as before offers existed. */
 	dialogInfo?: ConfirmOptions["info"];
 	/** Agent offers only: completing keeps the task's folder, so the Dialog style says so. */
@@ -53,6 +58,8 @@ export interface OfferCompletionParams {
 	kind: CompletionOfferKind;
 	branchName?: string;
 	reason?: ApprovalReason;
+	requester?: ApprovalRequester;
+	nothingToDestroy?: boolean;
 	dialogInfo?: ConfirmOptions["info"];
 	keepsFolder?: boolean;
 	noTaskView?: boolean;
@@ -108,6 +115,8 @@ export function offerCompletion(params: OfferCompletionParams): Promise<Completi
 			kind: params.kind,
 			branchName: params.branchName,
 			...(params.reason ? { reason: params.reason } : {}),
+			...(params.requester ? { requester: params.requester } : {}),
+			...(params.nothingToDestroy ? { nothingToDestroy: true } : {}),
 			...(params.dialogInfo ? { dialogInfo: params.dialogInfo } : {}),
 			...(params.keepsFolder !== undefined ? { keepsFolder: params.keepsFolder } : {}),
 			...(params.noTaskView ? { noTaskView: true } : {}),
@@ -132,6 +141,17 @@ export function setCompletionOfferStyle(next: CompletionOfferStyle): void {
 
 export function getCompletionOfferStyle(): CompletionOfferStyle {
 	return style;
+}
+
+/** The strip, bell and screen-reader title for an offer: names the asking task when another one asked. */
+export function completionOfferTitle(offer: Pick<CompletionOffer, "kind" | "requester">, t: (key: "completionStrip.agentTitle" | "completionStrip.agentTitleFromTask" | "completionStrip.agentTitleFromBoard" | "completionStrip.mergedTitle", vars?: Record<string, string>) => string): string {
+	if (offer.kind !== "agent") return t("completionStrip.mergedTitle");
+	if (!offer.requester) return t("completionStrip.agentTitle");
+	const seq = requesterSeqLabel(offer.requester);
+	// The strip sits on the target task, so only another board needs naming there.
+	return offer.requester.projectName && !offer.requester.sameBoard
+		? t("completionStrip.agentTitleFromBoard", { seq, board: offer.requester.projectName })
+		: t("completionStrip.agentTitleFromTask", { seq });
 }
 
 /**

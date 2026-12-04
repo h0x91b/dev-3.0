@@ -5,6 +5,7 @@ import { offerAsksInDialog, useCompletionOffers, useCompletionOfferStyle, type C
 import { buildMergeCompletionDialogOptions } from "../utils/mergeCompletionPrompt";
 import { unsavedWorkWarning } from "../utils/confirmTaskCompletion";
 import { api } from "../rpc";
+import { approvalRequesterVars } from "../utils/approvalRequester";
 
 /**
  * Asks merge and agent completion offers in the shared `confirm()` modal when the
@@ -54,14 +55,25 @@ function dialogOptions(offer: CompletionOffer, t: TFunction, signal: AbortSignal
 		return { ...buildMergeCompletionDialogOptions(t, offer.branchName ?? ""), info: offer.dialogInfo, signal };
 	}
 	const check = offer.attachedWorktree;
+	const from = offer.requester && offer.dialogInfo?.seqLabel ? approvalRequesterVars(offer.requester, offer.dialogInfo) : null;
+	const notRunning = offer.noTaskView ? t("app.approvalTargetNotRunning") : "";
+	const effect = offer.nothingToDestroy
+		? t("app.approvalNothingToDestroy")
+		: t(offer.keepsFolder ? "app.agentCompletionEffectFolder" : "app.agentCompletionEffect");
+	// Another task asked: name it, and keep the "not running" fact next to who asked.
+	const message = from
+		? `${t(from.crossBoard ? "app.agentCompletionIntroFromBoard" : "app.agentCompletionIntroFromTask", from.vars)}${notRunning && ` ${notRunning}`}\n\n${effect}`
+		: offer.nothingToDestroy
+			? `${t("app.agentCompletionIntro")}${notRunning && ` ${notRunning}`}\n\n${effect}`
+			: t(offer.keepsFolder ? "app.agentCompletionMessageFolder" : "app.agentCompletionMessage") + (notRunning && `\n\n${notRunning}`);
 	return {
-		title: t("app.agentCompletionTitle"),
-		message: t(offer.keepsFolder ? "app.agentCompletionMessageFolder" : "app.agentCompletionMessage")
-			+ (check ? `\n\n${t("task.attachedWorktreeNote")}` : ""),
+		title: from ? t(from.crossBoard ? "app.agentCompletionTitleFromBoard" : "app.agentCompletionTitleFromTask", from.vars) : t("app.agentCompletionTitle"),
+		message: message + (check ? `\n\n${t("task.attachedWorktreeNote")}` : ""),
 		info: offer.dialogInfo,
 		...(offer.reason ? { reason: offer.reason } : {}),
 		confirmLabel: t("app.agentCompletionConfirm"),
-		cancelLabel: t("app.agentCompletionCancel"),
+		// "Keep session" makes no sense for a task that has none.
+		cancelLabel: t(offer.noTaskView ? "app.agentCancellationCancel" : "app.agentCompletionCancel"),
 		danger: true,
 		agentInitiated: true,
 		deferred: check

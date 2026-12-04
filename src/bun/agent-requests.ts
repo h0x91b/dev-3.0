@@ -32,12 +32,16 @@ export interface AgentRequestDialog {
 	subject: TaskDialogSubject;
 	/** `reset` only: the task's branch survives the reset. */
 	branchKept?: boolean;
-	/** `launch` only: who asked, for `dev3 approvals list`. */
+	/** The task or sender that asked, when it is not the target's own agent; `dev3 approvals list` shows it. */
 	requester?: AgentRequestRequester;
 	/** Why the agent asks (`--reason`); replayed with the dialog. */
 	reason?: ApprovalReason;
 	/** `complete` only: the task has no terminal view (To Do), so its ask can only be a dialog. */
 	noTaskView?: boolean;
+	/** The task is not running (To Do and the like): the dialog says so. */
+	notRunning?: boolean;
+	/** Not running and no worktree: approving deletes nothing. */
+	nothingToDestroy?: boolean;
 }
 
 /** A task asked (`taskId` set) or a registered external sender did (`senderId` set). */
@@ -46,6 +50,12 @@ export interface AgentRequestRequester {
 	seq: number | null;
 	title: string | null;
 	senderId: string | null;
+	/** The asking task's variant index, only when another task shares its seq. */
+	variantIndex?: number;
+	/** The asking task's board, and whether it is the target's board too. */
+	projectId?: string;
+	projectName?: string;
+	sameBoard?: boolean;
 }
 
 interface PendingAgentRequest {
