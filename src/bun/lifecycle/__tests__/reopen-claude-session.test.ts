@@ -62,16 +62,20 @@ vi.mock("../../tmux", () => ({
 	cleanupSessionName: vi.fn(() => "dev3-cleanup"),
 	tmux: { killSession: vi.fn(), spawnAttachedSession: vi.fn() },
 }));
-vi.mock("../../rpc-handlers/tmux-pty", async () => ({
-	cleanupTaskTmuxState: vi.fn(),
-	killDevServerSession: vi.fn(),
-	launchColumnAgent: vi.fn(),
-	launchTaskPty: vi.fn(async () => undefined),
-	// The real target resolution, so the shared-folder rule runs against the mocked transcripts.
-	resolveResumeTargets: (await vi.importActual<typeof import("../../rpc-handlers/tmux-pty/resume")>("../../rpc-handlers/tmux-pty/resume")).resolveResumeTargets,
-	restoreReopenedExtraPanes: vi.fn(async () => undefined),
-	agentOfLegacyPane: vi.fn(async () => null),
-}));
+vi.mock("../../rpc-handlers/tmux-pty", async () => {
+	const actual = await vi.importActual<typeof import("../../rpc-handlers/tmux-pty/resume")>("../../rpc-handlers/tmux-pty/resume");
+	return {
+		cleanupTaskTmuxState: vi.fn(),
+		killDevServerSession: vi.fn(),
+		launchColumnAgent: vi.fn(),
+		launchTaskPty: vi.fn(async () => undefined),
+		// The real target resolution, so the shared-folder rule runs against the mocked transcripts.
+		resolveResumeTargets: actual.resolveResumeTargets,
+		savedAgentExists: actual.savedAgentExists,
+		restoreReopenedExtraPanes: vi.fn(async () => undefined),
+		agentOfLegacyPane: vi.fn(async () => null),
+};
+});;
 vi.mock("../../rpc-handlers/settings-config", () => ({
 	resolveOperationalProjectConfig: vi.fn(async (p: Project) => ({ ...p, devScript: "", portCount: 0 })),
 }));
@@ -159,6 +163,15 @@ describe("reopen of a Claude task in a shared folder", () => {
 		expect(opts.sessionId).toBeUndefined();
 		expect(opts.freshSessionId).toMatch(/^[0-9a-f-]{36}$/);
 		expect(launchResumes()).toBe(true);
+	});
+
+	it("starts fresh, never `--continue`, when the history cannot tell this task's conversation and none is recorded", async () => {
+		resolveResumableSessionIds.mockReturnValue([{ sessionId: null, substituted: false, startFresh: false, verified: false }]);
+
+		await executeLifecycleEffect(reopen(), context(sharedProject, task({ sessionState: { panes: [{ ...claudePane, sessionId: null }] } } as Partial<Task>)));
+
+		expect(launchOpts().sessionId).toBeUndefined();
+		expect(launchOpts().freshSessionId).toMatch(/^[0-9a-f-]{36}$/);
 	});
 
 	it("starts fresh when no conversation id was ever recorded", async () => {

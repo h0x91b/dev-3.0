@@ -73,6 +73,7 @@ import {
 	resolveResumeTargets,
 	restoreReopenedExtraPanes,
 	agentOfLegacyPane,
+	savedAgentExists,
 } from "../rpc-handlers/tmux-pty";
 import { resolveOperationalProjectConfig } from "../rpc-handlers/settings-config";
 import {
@@ -380,7 +381,13 @@ async function launchReopenedPty(rootProject: Project, project: Project, task: T
 	const blank = taskWithLaunchDescription(reopened, true);
 	// A pane saved before panes carried an agent id names its agent by command; with no match it starts fresh, never on the card's agent.
 	const legacyAgent = first.agentId ? null : await agentOfLegacyPane(first);
-	const own = first.agentId ? first : legacyAgent ? { ...first, agentId: legacyAgent.id, configId: null } : undefined;
+	// An agent deleted since the task completed cannot launch: the main starts fresh on the default agent instead.
+	const agentGone = !!first.agentId && !(await savedAgentExists(first.agentId));
+	if (agentGone) {
+		log.warn("Reopen: the main pane's saved agent no longer exists — starting fresh on the default agent", { taskId: task.id.slice(0, 8), agentId: first.agentId });
+		pushCliAttention({ taskId: task.id, projectId: task.projectId, reason: "The agent this task's main pane ran on no longer exists, so it started fresh on the default agent." });
+	}
+	const own = first.agentId ? (agentGone ? undefined : first) : legacyAgent ? { ...first, agentId: legacyAgent.id, configId: null } : undefined;
 	const mainLaunch: PreparationLaunch = own ? { ...launch, agentId: own.agentId!, configId: own.configId ?? null } : { ...launch, agentId: null, configId: null };
 	// With no agent of its own there is no recorded conversation to choose: a Codex default must start fresh, not refuse.
 	const codex: Awaited<ReturnType<typeof reopenCodexLaunch>> = own ? await reopenCodexLaunch(project, reopened, worktreePath, mainLaunch, own) : {};

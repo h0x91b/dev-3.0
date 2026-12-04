@@ -503,6 +503,24 @@ describe("no picked agent — the default that ran is recorded on the pane", () 
 		expect(pane).toMatchObject({ agentId: "builtin-claude", agentFromDefault: true });
 	});
 
+	describe("the preset recorded on the main pane", () => {
+		const reopenMain = async (resolvedConfig: { id: string } | undefined) => {
+			vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({ command: "claude", extraEnv: {}, config: resolvedConfig } as never);
+			// The card follows the last extra spawned, so its preset belongs to that extra.
+			const task = makeTask({ agentId: "builtin-codex", configId: "extra-preset", sessionState: { panes: [{ main: true, agentCmd: "claude", sessionId: "s-1", agentId: "builtin-claude", configId: null }] } });
+			await launchTaskPty(makeProject(), task, WORKTREE, "builtin-claude", null, false, true, { sessionId: "s-1" });
+			return vi.mocked(data.updateTask).mock.calls[0]?.[2].sessionState?.panes[0];
+		};
+
+		it("is the preset the launch resolved when the saved one was none, never the card's", async () => {
+			expect((await reopenMain({ id: "claude-default" }))?.configId).toBe("claude-default");
+		});
+
+		it("stays none when the agent has no preset to resolve, never the card's", async () => {
+			expect((await reopenMain(undefined))?.configId).toBeNull();
+		});
+	});
+
 	describe("saved extras of a resumed task", () => {
 		const main = { main: true, agentCmd: "claude", sessionId: "s-1", agentId: "builtin-claude", configId: "claude-default" };
 		const extra = { main: false, agentCmd: "codex", sessionId: "s-2", agentId: "builtin-codex", configId: "codex-default", paneId: "%9" };

@@ -501,6 +501,8 @@ async function launchTaskPtyOnce(
 			...(opts?.projectLogin ? { projectLogin: true } : {}),
 		};
 		let freshSessionId: string | null = null;
+		// A launch on a picked agent records the preset that ran; only a launch with no agent follows the card's.
+		let presetFollowsTask = true;
 		if (routesAccount && !skipSessionPersist && !opts?.shellNotice) {
 			cmdOptions.autoRouting = await autoRoutingContext(project, reservationKey, projectEnv);
 		}
@@ -527,6 +529,8 @@ async function launchTaskPtyOnce(
 		} else if (agentId) {
 			log.info("Resolving command for agent", { agentId, configId });
 			const resolved = await agents.resolveCommandForAgent(agentId, configId ?? null, ctx, Object.keys(cmdOptions).length ? cmdOptions : undefined);
+			presetFollowsTask = false;
+			if (!configId) configId = resolved.config?.id ?? null;
 			tmuxCmd = resolved.command;
 			extraEnv = resolved.extraEnv;
 			resolvedBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || "";
@@ -598,7 +602,7 @@ async function launchTaskPtyOnce(
 				agentCmd: resolvedBaseCmd,
 				sessionId: effectiveSessionId ?? null,
 				agentId: agentId ?? task.agentId,
-				configId: configId ?? task.configId,
+				configId: presetFollowsTask ? configId ?? task.configId : configId ?? null,
 				accountId: !routesAccount && !staleAccountDropped && !projectLoginKept ? accountId : (agentKey(resolvedBaseCmd, resolvedAgentFamily) === "codex"
 					? codexAccountIdForHome(extraEnv.CODEX_HOME) : undefined) ?? launchAccountId,
 				agentFamily: resolvedAgentFamily,

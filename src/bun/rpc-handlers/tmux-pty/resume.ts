@@ -6,7 +6,7 @@ import { ptyWsUrl } from "../../pty-server-access";
 import * as agents from "../../agents";
 import { codexAccountIdForHome, defaultAccountPaths, getActiveClaudeConfigDir } from "../../agent-accounts";
 import { AUTO_ACCOUNT_ID, isAutoAccountId } from "../../../shared/agent-accounts";
-import { chooseTaskCodexConversations, claimCodexChoices, isCodexPane } from "../../codex-task-selection";
+import { chooseTaskCodexConversations, claimCodexChoices, CodexSelectionRefusal, isCodexPane } from "../../codex-task-selection";
 import { getAgentAdapter } from "../../../shared/agent-adapters/registry";
 import { agentKey } from "../../../shared/agent-adapters/families";
 import * as repoConfig from "../../repo-config";
@@ -29,7 +29,7 @@ import { forgetTaskExitState } from "../../extra-agent-exit-state";
 import { getPushMessage, buildCmdScript, generatedScriptLaunch, log, writeLaunchScript } from "../shared-pure";
 import { giveWindowRoom, splitAgentColumnPane } from "../../agent-column";
 import { applyAgentHooksToCommand, ensureAgentTrust, launchTaskPty, notifyBedrockProfileMissing, launchRunScriptPath, notifyStaleAccountDropped, setupAgentScriptPath } from "./task-launch";
-import { beginSetupRestore, endSetupRestore, setupRestoreIsCurrent } from "./setup-restore-gate";
+import { beginSetupRestore, cancelSetupRestore, endSetupRestore, setupRestoreIsCurrent } from "./setup-restore-gate";
 import { findTaskAcrossProjects, markTerminalAttached, wakeIfHibernated } from "./task-state";
 
 /**
@@ -54,7 +54,8 @@ export function resolveResumeTargets(project: Project, task: Task, panes: readon
 		// `--continue` here would reopen another pane's conversation, so the pane
 		// starts on a new one. An extra pane carrying nothing but a command string
 		// cannot be launched that way and keeps the harness's own latest.
-		const startsFresh = target.startFresh && (i === 0 || !!panes[i].agentId);
+		// A main with no id of its own in a shared folder would continue a sibling's conversation.
+		const startsFresh = (target.startFresh && (i === 0 || !!panes[i].agentId)) || (i === 0 && !ownsFolder && !target.sessionId);
 		const mode: ResumePaneMode = startsFresh ? "fresh-session"
 			: !target.sessionId ? "agent-latest"
 			: target.substituted ? "substituted"
@@ -139,11 +140,16 @@ export async function agentOfLegacyPane(pane: Pick<PaneSessionEntry, "agentCmd" 
 	const allAgents = await agents.getAllAgents();
 	const key = agentKey(pane.agentCmd, pane.agentFamily ?? undefined);
 	// Several matches: the builtin one, else none — a pick between custom agents of one CLI would be arbitrary.
-	const pick = (matches: CodingAgent[]) => matches.length === 1 ? matches[0] : matches.find((agent) => agent.id.startsWith("builtin-")) ?? null;
+	const pick = (matches: CodingAgent[]) => matches.length === 1 ? matches[0] : matches.find((agent) => agent.isDefault) ?? null;
 	const sameCommand = allAgents.filter((agent) => agent.baseCommand === pane.agentCmd);
 	if (sameCommand.length) return pick(sameCommand);
 	// An empty key (family "none", no command) names no CLI: it would match any unrelated agent.
 	return key ? pick(allAgents.filter((agent) => agentKey(agent.baseCommand, agent.agentFamily) === key)) : null;
+}
+
+/** Whether a saved pane's agent record still exists: deleting an agent leaves the ids saved on panes behind. */
+export async function savedAgentExists(agentId: string): Promise<boolean> {
+	return (await agents.getAllAgents()).some((agent) => agent.id === agentId);
 }
 
 /** A resume asked to refuse rather than guess (`dev3 agent resume`) found nothing safe to reopen. Nothing was launched. */
@@ -189,6 +195,8 @@ const TEARDOWN_POLL_MS = 100;
  * (`new-session -A`) instead of starting the agent.
  */
 async function tearDownTaskTerminal(task: Task): Promise<void> {
+	// A reopen still waiting to add its extras must not restore into the session being replaced.
+	cancelSetupRestore(task.id);
 	// Every agent of the task goes with its terminal; what agy panes were waiting on goes too.
 	forgetAgyTask(task.id);
 	// Covers the branches that never reach `destroySession`.
@@ -376,7 +384,7 @@ async function rewriteSavedPanes(project: Project, task: Task, changes: Readonly
 /** Marks saved panes as parked: no live pane, conversation kept, so a pane exit neither drops nor adopts them. */
 async function parkExtraPanes(project: Project, task: Task, panes: readonly PaneSessionEntry[], indices: readonly number[]): Promise<void> {
 	try {
-		await rewriteSavedPanes(project, task, indices.map((index) => ({ index, saved: panes[index], ids: [panes[index].sessionId], apply: (current) => ({ ...current, paneId: null, parked: true }) })));
+		await rewriteSavedPanes(project, task, indices.map((index) => ({ index, saved: panes[index], ids: [panes[index].sessionId], exactId: true, apply: (current) => ({ ...current, paneId: null, parked: true }) })));
 	} catch (err) {
 		log.warn("Failed to park the extra panes (non-fatal)", { taskId: task.id.slice(0, 8), error: String(err) });
 	}
@@ -556,7 +564,7 @@ const SETUP_POLL_MAX_MS = 10_000;
 const SETUP_POLL_BACKOFF = 1.5;
 
 interface SetupWaitTiming {
-	/** How long the agent pane may take to appear. */
+	/** How long neither the agent pane nor the setup pane may show up. */
 	timeoutMs: number;
 	/** The whole wait, however far setup has come. */
 	totalMs: number;
@@ -589,22 +597,28 @@ async function waitForSetupToFinish(project: Project, task: Task, token: symbol,
 	const socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
 	const startedAt = Date.now();
 	let pollMs = timing.pollMs;
-	let agentSeen = false;
+	let anySeen = false;
+	let pollFailed = false;
 	for (;;) {
 		if (!setupRestoreIsCurrent(task.id, token)) return { why: "a newer reopen took over", silent: true };
 		try {
 			if (!(await pty.tmuxSessionExists(task.id, socket))) return { why: "the session is gone", silent: true };
 			const { agent, setupOpen } = await findSetupPanes(task.id, socket);
-			agentSeen ||= !!agent;
+			// Both panes were there and now neither is: the user closed them, or the session was replaced.
+			if (anySeen && !agent && !setupOpen) return { why: "the setup and agent panes are gone", silent: true };
+			anySeen ||= !!agent || setupOpen;
+			pollFailed = false;
 			if (agent && !setupOpen) return { paneId: agent };
 			const current = await data.getTask(project, task.id);
 			if (current.setupFailedExitCode != null) return agent && current.setupFailedAgentRunning ? { paneId: agent } : { why: "the setup script failed" };
 		} catch (err) {
-			return { why: String(err) };
+			// One failed read must not end the wait; the next poll retries, bounded by the overall cap.
+			pollFailed = true;
+			log.warn("Reading the terminal while waiting for setup failed — retrying", { taskId: task.id.slice(0, 8), error: String(err) });
 		}
 		const elapsed = Date.now() - startedAt;
-		if (elapsed >= timing.totalMs) return { why: "the setup script is still running" };
-		if (!agentSeen && elapsed >= timing.timeoutMs) return { why: "the agent pane did not appear in time" };
+		if (elapsed >= timing.totalMs) return { why: pollFailed ? "the terminal could not be read" : "the setup script is still running" };
+		if (!anySeen && elapsed >= timing.timeoutMs) return { why: "the agent pane did not appear in time" };
 		await new Promise((resolve) => setTimeout(resolve, pollMs));
 		pollMs = Math.min(pollMs * SETUP_POLL_BACKOFF, timing.maxPollMs);
 	}
@@ -617,7 +631,7 @@ export interface ReopenedExtraPanesOptions {
 }
 
 /** One badge when fewer extras came back than were saved; says what happened to the rest. */
-async function notifyFewerExtras(task: Task, found: { total: number; restored: number; dropped: number; stuck: string | null }): Promise<void> {
+async function notifyFewerExtras(project: Project, task: Task, found: { total: number; restored: number; dropped: number; stuck: string | null }, isCurrent?: () => boolean): Promise<void> {
 	const { total, restored, dropped, stuck } = found;
 	const parked = total - restored - dropped;
 	if (restored >= total) return;
@@ -629,7 +643,9 @@ async function notifyFewerExtras(task: Task, found: { total: number; restored: n
 	try {
 		// Loaded on demand: ../shared pulls in the desktop shell, which breaks suites that import this module.
 		const { pushCliAttention } = await import("../shared");
-		pushCliAttention({ taskId: task.id, projectId: task.projectId, reason });
+		// The user may have replaced the session while the import loaded.
+		if (isCurrent && !isCurrent()) return;
+		pushCliAttention({ taskId: task.id, projectId: project.id, reason });
 	} catch (err) {
 		log.warn("Could not tell the user that fewer extra agents came back (non-fatal)", { taskId: task.id.slice(0, 8), error: String(err) });
 	}
@@ -642,10 +658,13 @@ async function notifyFewerExtras(task: Task, found: { total: number; restored: n
  */
 export async function restoreReopenedExtraPanes(project: Project, task: Task, worktreePath: string, panes: readonly PaneSessionEntry[], resumeTargets: ReturnType<typeof resolveResumeTargets>, options: ReopenedExtraPanesOptions = {}): Promise<void> {
 	try {
-		// Parked until restored: a pane exit meanwhile neither drops them nor hands one to an unrelated pane.
+		// Safety net: the launch already parks them, unless its own write failed or this runs standalone.
 		await parkExtraPanes(project, task, panes, panes.slice(1).map((_, i) => i + 1));
 		// The native backend restores only the main pane: nothing to choose, the extras stay saved.
-		if (taskTerminalBackendIdentity(task) !== "tmux") return;
+		if (taskTerminalBackendIdentity(task) !== "tmux") {
+			if (panes.length > 1) await notifyFewerExtras(project, task, { total: panes.length - 1, restored: 0, dropped: 0, stuck: "the native terminal restores only the main agent" });
+			return;
+		}
 		const allAgents = await agents.getAllAgents();
 		const targets: { sessionId: string | null; mode: ResumePaneMode }[] = resumeTargets.map(({ sessionId, mode }) => ({ sessionId, mode }));
 		const codexHomes = new Map<number, string>();
@@ -656,16 +675,19 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 			let why: string | null = null;
 			// Never resumable by id, so restoring it later cannot work either; a chooser that threw may succeed next time.
 			let neverResumable = true;
-			if (isCodexPane(pane, allAgents)) {
+			if (isCodexPane(pane, allAgents) && !pane.sessionId) {
+				// Codex records its conversation only once running: with none saved, the reopen selection has nothing to pick.
+				why = "no Codex conversation was recorded for it";
+			} else if (isCodexPane(pane, allAgents)) {
 				try {
 					const choice = (await chooseTaskCodexConversations(project, { ...task, worktreePath }, [pane], "reopen", { persist: false })).get(0);
-					if (choice) {
-						targets[i] = { sessionId: choice.sessionId, mode: "exact" };
-						codexHomes.set(i, choice.codexHome);
-					} else why = "no conversation chosen";
+					if (!choice) throw new Error("no conversation chosen");
+					targets[i] = { sessionId: choice.sessionId, mode: "exact" };
+					codexHomes.set(i, choice.codexHome);
 				} catch (err) {
 					why = err instanceof Error ? err.message : String(err);
-					neverResumable = false;
+					// The selector's "nothing recorded" verdict is final; a store that could not be read is not.
+					neverResumable = err instanceof CodexSelectionRefusal && err.kind === "none";
 				}
 			} else if (!paneHarnessCanResume(pane, allAgents)) why = "its agent cannot resume a conversation";
 			else if (!targets[i].sessionId || targets[i].mode === "agent-latest" || targets[i].mode === "fresh-session") why = "its conversation id is not known";
@@ -677,7 +699,7 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 		}
 		if (dropped.length) await dropExtraPanes(project, task, panes, dropped);
 		const total = panes.length - 1;
-		const report = (restored: number, stuck: string | null) => notifyFewerExtras(task, { total, restored, dropped: dropped.length, stuck });
+		const report = (restored: number, stuck: string | null, isCurrent?: () => boolean) => notifyFewerExtras(project, task, { total, restored, dropped: dropped.length, stuck }, isCurrent);
 		const stayed = skip.size - dropped.length > 0 ? "a Codex conversation could not be read" : null;
 		if (skip.size === total) {
 			await report(0, stayed);
@@ -693,20 +715,21 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 		}
 		const token = beginSetupRestore(task.id);
 		const timing: SetupWaitTiming = { timeoutMs: SETUP_WAIT_MS, totalMs: SETUP_WAIT_TOTAL_MS, pollMs: SETUP_POLL_MS, maxPollMs: SETUP_POLL_MAX_MS, ...options.setupWait };
+		const stillCurrent = () => setupRestoreIsCurrent(task.id, token);
 		void (async () => {
 			try {
 				const found = await waitForSetupToFinish(project, task, token, timing);
 				if ("why" in found) {
 					log.warn("Extra agents stay saved — the main agent pane never came up", { taskId: task.id.slice(0, 8), reason: found.why });
-					if (!found.silent) await report(0, found.why);
+					if (!found.silent) await report(0, found.why, stillCurrent);
 					return;
 				}
 				if (!setupRestoreIsCurrent(task.id, token)) {
 					log.warn("Extra agents stay saved — the session was replaced while waiting", { taskId: task.id.slice(0, 8) });
 					return;
 				}
-				const restored = await restore(found.paneId, () => setupRestoreIsCurrent(task.id, token));
-				if (setupRestoreIsCurrent(task.id, token)) await report(restored, shortfall(restored));
+				const restored = await restore(found.paneId, stillCurrent);
+				await report(restored, shortfall(restored), stillCurrent);
 			} catch (err) {
 				log.warn("Extra agents were not restored on reopen (non-fatal)", { taskId: task.id.slice(0, 8), error: String(err) });
 			} finally {
@@ -854,6 +877,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 			throw error;
 		}
 	} else if (pty.hasSession(params.taskId)) {
+		cancelSetupRestore(params.taskId);
 		await pty.destroySessionAwaited(params.taskId);
 	}
 
@@ -920,6 +944,7 @@ export async function restartTask(params: { taskId: string }): Promise<string> {
 	await wakeIfHibernated(project, task);
 
 	// Destroy any dead session in memory
+	cancelSetupRestore(params.taskId);
 	if (pty.hasSession(params.taskId)) {
 		await pty.destroySessionAwaited(params.taskId);
 	}
@@ -979,6 +1004,7 @@ export async function wakeTaskShell(params: { taskId: string }): Promise<string>
 	// Before the flag clears: a launch that then throws would strand the task awake with no terminal.
 	assertTaskWorkspacePresent(project, task.worktreePath, task);
 	await wakeIfHibernated(project, task);
+	cancelSetupRestore(params.taskId);
 	if (pty.hasSession(params.taskId)) {
 		await pty.destroySessionAwaited(params.taskId);
 	}
