@@ -1,4 +1,4 @@
-Partly superseded on 2026-12-04 by `decisions/2026/12/04/dialog-text-streamer-mask.md`: the reason note, spawn prompt and tab, and merge branch name are masked now.
+Partly superseded on 2026-12-04 by `decisions/2026/12/04/dialog-text-streamer-mask.md`: the launch request's reason note, prompt and window, and the merge branch name are masked now.
 
 # The dialog subject card masks a sensitive board itself
 
