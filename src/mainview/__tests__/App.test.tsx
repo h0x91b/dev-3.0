@@ -4726,7 +4726,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				setStreamerMode(true);
 				let releaseProjects!: (value: typeof projects) => void;
 				vi.mocked(api.request.getProjects).mockReturnValue(new Promise((resolve) => { releaseProjects = resolve; }) as never);
-				vi.mocked(api.request.listPendingCompletionRequests).mockResolvedValue([
+				vi.mocked(api.request.listPendingCompletionRequests).mockResolvedValueOnce([
 					{ requestId: "req-replayed-private", taskId: "t1", projectId: "p1", taskTitle: "Target", subject, requester, reason },
 				] as never);
 				vi.mocked(offerCompletion).mockReturnValue(new Promise(() => {}) as never);
@@ -4739,6 +4739,42 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				await waitFor(() => expect(offerCompletion).toHaveBeenCalled());
 				expect(JSON.stringify(vi.mocked(offerCompletion).mock.calls[0][0])).not.toMatch(/Secret|Groom/);
 				expect(vi.mocked(offerCompletion).mock.calls[0][0].requester).toMatchObject({ title: "••••••", projectName: "••••••" });
+			});
+
+			it("masks a replayed completion ask when the project list fails to load", async () => {
+				setStreamerMode(true);
+				vi.mocked(api.request.getProjects).mockRejectedValueOnce(new Error("hung transport"));
+				vi.mocked(api.request.listPendingCompletionRequests).mockResolvedValueOnce([
+					{ requestId: "req-replayed-failed-load", taskId: "t1", projectId: "p1", taskTitle: "Target", subject, requester, reason },
+				] as never);
+				vi.mocked(offerCompletion).mockReturnValue(new Promise(() => {}) as never);
+
+				render(<I18nProvider><App /></I18nProvider>);
+
+				await waitFor(() => expect(offerCompletion).toHaveBeenCalled());
+				const offered = vi.mocked(offerCompletion).mock.calls[0][0];
+				expect(JSON.stringify(offered)).not.toMatch(/Secret|Groom/);
+				expect(offered.requester).toMatchObject({ title: "••••••", projectName: "••••••" });
+			});
+
+			it("masks a cancellation ask replayed at startup, before the project list has loaded", async () => {
+				setStreamerMode(true);
+				let releaseProjects!: (value: typeof projects) => void;
+				vi.mocked(api.request.getProjects).mockReturnValue(new Promise((resolve) => { releaseProjects = resolve; }) as never);
+				vi.mocked(api.request.listPendingCancellationRequests).mockResolvedValueOnce([
+					{ requestId: "req-replayed-cancel", taskId: "t1", projectId: "p1", taskTitle: "Target", subject, requester, reason },
+				] as never);
+				vi.mocked(confirm).mockReturnValueOnce(new Promise(() => {}) as never);
+
+				render(<I18nProvider><App /></I18nProvider>);
+				await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+				expect(api.request.listPendingCancellationRequests).toHaveBeenCalled();
+				await act(async () => { releaseProjects(projects); });
+
+				await waitFor(() => expect(confirm).toHaveBeenCalled());
+				const opts = vi.mocked(confirm).mock.calls[0][0];
+				expect(opts.title).toBe("•••••• #3 asks to cancel Alpha #12");
+				expect(JSON.stringify(opts)).not.toMatch(/Secret|Groom/);
 			});
 
 			it("names the asker as before once streamer mode is off", async () => {

@@ -162,7 +162,7 @@ describe("CompletionOfferDialogHost", () => {
 
 	it("masks the target's board in the title when that board is sensitive on camera", async () => {
 		vi.mocked(confirm).mockResolvedValue(false);
-		setSensitiveProjectIds(["p1"]);
+		setSensitiveProjectIds(["p1"], true);
 		setStreamerMode(true);
 		try {
 			renderHost();
@@ -176,7 +176,7 @@ describe("CompletionOfferDialogHost", () => {
 			expect(lastConfirm().title).toBe("Website #3 asks to complete •••••• #12");
 		} finally {
 			setStreamerMode(false);
-			setSensitiveProjectIds([]);
+			setSensitiveProjectIds([], true);
 		}
 	});
 
