@@ -60,7 +60,7 @@ vi.mock("../../rpc-handlers/tmux-pty", () => ({
 	killDevServerSession: vi.fn(),
 	launchColumnAgent: vi.fn(),
 	launchTaskPty: vi.fn(async () => undefined),
-	resolveResumeTargets: vi.fn((_task: unknown, panes: Array<{ sessionId: string | null }>) => panes.map((pane) => ({ sessionId: pane.sessionId, mode: "exact" }))),
+	resolveResumeTargets: vi.fn((_project: unknown, _task: unknown, panes: Array<{ sessionId: string | null }>) => panes.map((pane) => ({ sessionId: pane.sessionId, mode: "exact" }))),
 	restoreReopenedExtraPanes: vi.fn(async () => undefined),
 	agentOfLegacyPane: vi.fn(async () => null),
 }));
@@ -134,7 +134,7 @@ beforeEach(() => {
 	vi.mocked(data.updateTask).mockImplementation(async (_p, id, updates) => ({ id, ...updates }) as unknown as Task);
 	chooseTaskCodexConversations.mockResolvedValue(new Map());
 	vi.mocked(agentOfLegacyPane).mockResolvedValue(null);
-	vi.mocked(resolveResumeTargets).mockImplementation(((_task: unknown, panes: Array<{ sessionId: string | null }>) =>
+	vi.mocked(resolveResumeTargets).mockImplementation(((_project: unknown, _task: unknown, panes: Array<{ sessionId: string | null }>) =>
 		panes.map((pane) => ({ sessionId: pane.sessionId, mode: "exact" }))) as never);
 	vi.mocked(loadSettingsSync).mockReturnValue({ defaultAgentId: "builtin-codex", defaultConfigId: "codex-default" } as never);
 });
@@ -148,7 +148,7 @@ describe("reopen of a task with extra agents", () => {
 		expect(launchArgs()[3]).toBe("builtin-claude");
 		expect(launchArgs()[4]).toBe("claude-opus");
 		expect(launchArgs()[6]).toBe(true);
-		expect(launchArgs()[7]).toMatchObject({ sessionId: S1, accountId: "acct-1" });
+		expect(launchArgs()[7]).toMatchObject({ sessionId: S1, accountId: "acct-1", parkExtras: true });
 		const restored = vi.mocked(restoreReopenedExtraPanes).mock.calls[0];
 		expect(restored[3]).toEqual([claudeMain, codexExtra, agyExtra]);
 		expect(restored[2]).toBe("/tmp/wt");

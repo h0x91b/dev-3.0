@@ -412,6 +412,8 @@ async function launchTaskPtyOnce(
 		/** With `freshSessionId`: the first launch never created its conversation, so the
 		 *  new one gets the original task description instead of an empty brief. */
 		freshWithTaskPrompt?: boolean;
+		/** A resume writes the saved extras as parked, so a pane exit before they are restored cannot drop them. */
+		parkExtras?: boolean;
 	},
 ): Promise<string | null | undefined> {
 	// First, before any trust/hook/config write: tmux would start a missing cwd in $HOME.
@@ -606,7 +608,7 @@ async function launchTaskPtyOnce(
 				...(projectLoginKept ? { projectLogin: true } : {}),
 			};
 			mainPaneEntry = paneEntry;
-			const sessionState = { panes: [paneEntry, ...(resume ? task.sessionState?.panes.slice(1).map((pane) => ({ ...pane, paneId: null })) ?? [] : [])] };
+			const sessionState = { panes: [paneEntry, ...(resume ? task.sessionState?.panes.slice(1).map((pane) => ({ ...pane, paneId: null, ...(opts?.parkExtras ? { parked: true } : {}) })) ?? [] : [])] };
 			// A routed launch pins its pick on the task too, so Start Fresh, reconnect
 			// and legacy-pane resume read a concrete account instead of routing again.
 			const routedPatch: Partial<Task> = accountPick

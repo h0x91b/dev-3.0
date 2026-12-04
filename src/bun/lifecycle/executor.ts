@@ -395,7 +395,7 @@ async function launchReopenedPty(rootProject: Project, project: Project, task: T
 			projectLogin: first.projectLogin,
 			...(targets[0].mode === "fresh-session" && !codex.codexHome ? { freshSessionId: crypto.randomUUID() } : {}),
 		} : { freshSessionId: crypto.randomUUID() };
-		await launchTaskPty(project, blank, worktreePath, mainLaunch.agentId, mainLaunch.configId, true, true, { ...extraOpts, ...conversation, ...codex });
+		await launchTaskPty(project, blank, worktreePath, mainLaunch.agentId, mainLaunch.configId, true, true, { ...extraOpts, ...conversation, ...codex, parkExtras: true });
 	}
 	if (ordered.length > 1) await restoreReopenedExtraPanes(project, reopened, worktreePath, ordered, targets, { waitForSetup: !!project.setupScript.trim() });
 }

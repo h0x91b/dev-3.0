@@ -138,10 +138,12 @@ function paneHarnessCanResume(pane: PaneSessionEntry, allAgents: CodingAgent[]):
 export async function agentOfLegacyPane(pane: Pick<PaneSessionEntry, "agentCmd" | "agentFamily">): Promise<CodingAgent | null> {
 	const allAgents = await agents.getAllAgents();
 	const key = agentKey(pane.agentCmd, pane.agentFamily ?? undefined);
-	return allAgents.find((agent) => agent.baseCommand === pane.agentCmd)
-		// An empty key (family "none", no command) names no CLI: it would match any unrelated agent.
-		?? (key ? allAgents.find((agent) => agentKey(agent.baseCommand, agent.agentFamily) === key) : undefined)
-		?? null;
+	// Several matches: the builtin one, else none — a pick between custom agents of one CLI would be arbitrary.
+	const pick = (matches: CodingAgent[]) => matches.length === 1 ? matches[0] : matches.find((agent) => agent.id.startsWith("builtin-")) ?? null;
+	const sameCommand = allAgents.filter((agent) => agent.baseCommand === pane.agentCmd);
+	if (sameCommand.length) return pick(sameCommand);
+	// An empty key (family "none", no command) names no CLI: it would match any unrelated agent.
+	return key ? pick(allAgents.filter((agent) => agentKey(agent.baseCommand, agent.agentFamily) === key)) : null;
 }
 
 /** A resume asked to refuse rather than guess (`dev3 agent resume`) found nothing safe to reopen. Nothing was launched. */
@@ -343,27 +345,31 @@ const sameSavedAgent = (a: PaneSessionEntry, b: PaneSessionEntry) =>
 
 /**
  * Rewrites saved extra panes as stored now, under the task lock: at the saved index, else among the extras,
- * and only an entry of the same agent whose conversation id fits. The main entry is never touched.
+ * and only an entry of the same agent whose conversation id fits (`exactId`: the same stored id, even none).
+ * `apply` returning null removes the entry. The main entry is never touched.
  */
-async function rewriteSavedPanes(project: Project, task: Task, changes: ReadonlyArray<{ index: number; saved: PaneSessionEntry; ids: ReadonlyArray<string | null>; apply: (current: PaneSessionEntry) => PaneSessionEntry }>, isCurrent?: () => boolean): Promise<void> {
+async function rewriteSavedPanes(project: Project, task: Task, changes: ReadonlyArray<{ index: number; saved: PaneSessionEntry; ids: ReadonlyArray<string | null>; apply: (current: PaneSessionEntry) => PaneSessionEntry | null; exactId?: boolean }>, isCurrent?: () => boolean): Promise<void> {
 	if (!changes.length) return;
 	await data.updateTaskWith(project, task.id, (current) => {
 		if (!current.sessionState || (isCurrent && !isCurrent())) return { updates: {}, result: null };
 		const panes = [...current.sessionState.panes];
 		const taken = new Set<number>();
-		for (const { index, saved, ids, apply } of changes) {
+		const removed = new Set<number>();
+		for (const { index, saved, ids, apply, exactId } of changes) {
 			// Ids the update knows (saved, resumed, started): another conversation is another pane, whatever its agent.
 			const knowsId = ids.some((id) => id !== null);
-			const fits = (i: number) => !taken.has(i) && i !== 0 && !panes[i].main && sameSavedAgent(panes[i], saved) && (!knowsId || ids.includes(panes[i].sessionId));
+			const fits = (i: number) => !taken.has(i) && i !== 0 && !panes[i].main && sameSavedAgent(panes[i], saved) && ((!knowsId && !exactId) || ids.includes(panes[i].sessionId));
 			const at = index < panes.length && fits(index) ? index : panes.findIndex((_, i) => fits(i));
 			if (at === -1) {
 				log.warn("A saved pane is no longer on the stored list — not rewritten", { taskId: task.id.slice(0, 8), agentId: saved.agentId ?? null, sessionId: saved.sessionId });
 				continue;
 			}
 			taken.add(at);
-			panes[at] = apply(panes[at]);
+			const next = apply(panes[at]);
+			if (next) panes[at] = next;
+			else removed.add(at);
 		}
-		return { updates: taken.size ? { sessionState: { panes } } : {}, result: null };
+		return { updates: taken.size ? { sessionState: { panes: panes.filter((_, i) => !removed.has(i)) } } : {}, result: null };
 	});
 }
 
@@ -376,8 +382,18 @@ async function parkExtraPanes(project: Project, task: Task, panes: readonly Pane
 	}
 }
 
-/** Brings back panes[1..] next to an already launched main pane, each on its own agent, account and conversation. */
-async function restoreExtraPanes({ project, resolvedProject, task, worktreePath, panes, targets, codexHomes, reports, restart, accountOverride, switchesAccount, skip, mainPaneId: anchorPaneId, isCurrent }: ExtraPaneRestore): Promise<void> {
+/** Removes saved extras that can never be resumed: a parked entry without a resumable id would refuse every restart. */
+async function dropExtraPanes(project: Project, task: Task, panes: readonly PaneSessionEntry[], indices: readonly number[]): Promise<void> {
+	try {
+		await rewriteSavedPanes(project, task, indices.map((index) => ({ index, saved: panes[index], ids: [panes[index].sessionId], exactId: true, apply: () => null })));
+	} catch (err) {
+		log.warn("Failed to drop the unresumable extra panes (non-fatal)", { taskId: task.id.slice(0, 8), error: String(err) });
+	}
+}
+
+/** Brings back panes[1..] next to an already launched main pane, each on its own agent, account and conversation. Returns how many it opened. */
+async function restoreExtraPanes({ project, resolvedProject, task, worktreePath, panes, targets, codexHomes, reports, restart, accountOverride, switchesAccount, skip, mainPaneId: anchorPaneId, isCurrent }: ExtraPaneRestore): Promise<number> {
+	let restored = 0;
 	const backend = taskTerminalBackendIdentity(task);
 	if (panes.length > 1 && backend !== "tmux") {
 		for (const report of reports?.slice(1) ?? []) report.detail = "The native terminal backend restores only the main pane; this one stays saved.";
@@ -507,6 +523,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 				}
 			}
 			await restoreWindowSizing();
+			restored = paneIdUpdates.length;
 			// Update pane IDs (they change across tmux server restarts) and the ids each pane resumed.
 			// A replaced session's ids are dead: the rewrite re-checks that under the lock.
 			if (paneIdUpdates.length > 0 && !replaced()) {
@@ -529,10 +546,23 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 			}
 		}
 	}
+	return restored;
 }
 
 const SETUP_WAIT_MS = 10 * 60_000;
+const SETUP_WAIT_TOTAL_MS = 30 * 60_000;
 const SETUP_POLL_MS = 1000;
+const SETUP_POLL_MAX_MS = 10_000;
+const SETUP_POLL_BACKOFF = 1.5;
+
+interface SetupWaitTiming {
+	/** How long the agent pane may take to appear. */
+	timeoutMs: number;
+	/** The whole wait, however far setup has come. */
+	totalMs: number;
+	pollMs: number;
+	maxPollMs: number;
+}
 
 /**
  * A setup-wrapped launch splits the agent pane off the wrapper pane — at once in parallel mode, once the
@@ -549,41 +579,66 @@ async function findSetupPanes(taskId: string, socket: string): Promise<{ agent: 
 	};
 }
 
+type SetupWaitResult = { paneId: string } | { why: string; silent?: true };
+
 /**
  * The agent pane's id once setup is over (extras beside the open setup pane would split the window side by
- * side), or why there will be none. The deadline bounds only the wait for the agent pane itself.
+ * side), or why there will be none. A failed setup in parallel mode still returns the running agent pane.
  */
-async function waitForSetupToFinish(project: Project, task: Task, token: symbol, timing: { timeoutMs: number; pollMs: number }): Promise<{ paneId: string } | { why: string }> {
+async function waitForSetupToFinish(project: Project, task: Task, token: symbol, timing: SetupWaitTiming): Promise<SetupWaitResult> {
 	const socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
-	const deadline = Date.now() + timing.timeoutMs;
+	const startedAt = Date.now();
+	let pollMs = timing.pollMs;
 	let agentSeen = false;
 	for (;;) {
-		if (!setupRestoreIsCurrent(task.id, token)) return { why: "a newer reopen took over" };
+		if (!setupRestoreIsCurrent(task.id, token)) return { why: "a newer reopen took over", silent: true };
 		try {
-			if (!(await pty.tmuxSessionExists(task.id, socket))) return { why: "the session is gone" };
+			if (!(await pty.tmuxSessionExists(task.id, socket))) return { why: "the session is gone", silent: true };
 			const { agent, setupOpen } = await findSetupPanes(task.id, socket);
 			agentSeen ||= !!agent;
 			if (agent && !setupOpen) return { paneId: agent };
-			if ((await data.getTask(project, task.id)).setupFailedExitCode != null) return { why: "the setup script failed" };
+			const current = await data.getTask(project, task.id);
+			if (current.setupFailedExitCode != null) return agent && current.setupFailedAgentRunning ? { paneId: agent } : { why: "the setup script failed" };
 		} catch (err) {
 			return { why: String(err) };
 		}
-		if (!agentSeen && Date.now() >= deadline) return { why: "the agent pane did not appear in time" };
-		await new Promise((resolve) => setTimeout(resolve, timing.pollMs));
+		const elapsed = Date.now() - startedAt;
+		if (elapsed >= timing.totalMs) return { why: "the setup script is still running" };
+		if (!agentSeen && elapsed >= timing.timeoutMs) return { why: "the agent pane did not appear in time" };
+		await new Promise((resolve) => setTimeout(resolve, pollMs));
+		pollMs = Math.min(pollMs * SETUP_POLL_BACKOFF, timing.maxPollMs);
 	}
 }
 
 export interface ReopenedExtraPanesOptions {
 	/** The launch ran the project's setup script, so the agent pane is split off a setup pane, possibly much later. */
 	waitForSetup?: boolean;
-	setupWait?: { timeoutMs: number; pollMs: number };
+	setupWait?: Partial<SetupWaitTiming>;
+}
+
+/** One badge when fewer extras came back than were saved; says what happened to the rest. */
+async function notifyFewerExtras(task: Task, found: { total: number; restored: number; dropped: number; stuck: string | null }): Promise<void> {
+	const { total, restored, dropped, stuck } = found;
+	const parked = total - restored - dropped;
+	if (restored >= total) return;
+	const causes = [
+		...(dropped ? [`${dropped} could not be resumed and ${dropped === 1 ? "was" : "were"} dropped`] : []),
+		...(parked > 0 ? [stuck ?? "some could not be started"] : []),
+	];
+	const reason = `Reopen restored ${restored} of ${total} extra agents: ${causes.join("; ")}.${parked > 0 ? " Resume Session brings back the saved ones." : ""}`;
+	try {
+		// Loaded on demand: ../shared pulls in the desktop shell, which breaks suites that import this module.
+		const { pushCliAttention } = await import("../shared");
+		pushCliAttention({ taskId: task.id, projectId: task.projectId, reason });
+	} catch (err) {
+		log.warn("Could not tell the user that fewer extra agents came back (non-fatal)", { taskId: task.id.slice(0, 8), error: String(err) });
+	}
 }
 
 /**
- * After a reopen launched the main agent: brings back every extra agent whose conversation is known
- * by id. Any other pane stays saved, parked. Never throws: a failed preparation removes the worktree.
- * With a setup script the extras start only once the agent pane exists — asynchronously, after this
- * returns, because setup may run for minutes and must not hold the preparation.
+ * After a reopen launched the main agent: restores every extra whose conversation is known by id, drops the
+ * ones that can never resume and keeps the rest parked. Never throws: a failed preparation removes the worktree.
+ * With a setup script the extras start in the background once the agent pane exists; fewer returning raises a badge.
  */
 export async function restoreReopenedExtraPanes(project: Project, task: Task, worktreePath: string, panes: readonly PaneSessionEntry[], resumeTargets: ReturnType<typeof resolveResumeTargets>, options: ReopenedExtraPanesOptions = {}): Promise<void> {
 	try {
@@ -595,9 +650,12 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 		const targets: { sessionId: string | null; mode: ResumePaneMode }[] = resumeTargets.map(({ sessionId, mode }) => ({ sessionId, mode }));
 		const codexHomes = new Map<number, string>();
 		const skip = new Set<number>();
+		const dropped: number[] = [];
 		for (let i = 1; i < panes.length; i++) {
 			const pane = panes[i];
 			let why: string | null = null;
+			// Never resumable by id, so restoring it later cannot work either; a chooser that threw may succeed next time.
+			let neverResumable = true;
 			if (isCodexPane(pane, allAgents)) {
 				try {
 					const choice = (await chooseTaskCodexConversations(project, { ...task, worktreePath }, [pane], "reopen", { persist: false })).get(0);
@@ -607,34 +665,48 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 					} else why = "no conversation chosen";
 				} catch (err) {
 					why = err instanceof Error ? err.message : String(err);
+					neverResumable = false;
 				}
 			} else if (!paneHarnessCanResume(pane, allAgents)) why = "its agent cannot resume a conversation";
 			else if (!targets[i].sessionId || targets[i].mode === "agent-latest" || targets[i].mode === "fresh-session") why = "its conversation id is not known";
 			if (why) {
-				log.warn("Extra agent not restored on reopen — its saved pane stays", { taskId: task.id.slice(0, 8), paneIndex: i, reason: why });
+				log.warn("Extra agent not restored on reopen", { taskId: task.id.slice(0, 8), paneIndex: i, reason: why, dropped: neverResumable });
 				skip.add(i);
+				if (neverResumable) dropped.push(i);
 			}
 		}
-		if (skip.size === panes.length - 1) return;
+		if (dropped.length) await dropExtraPanes(project, task, panes, dropped);
+		const total = panes.length - 1;
+		const report = (restored: number, stuck: string | null) => notifyFewerExtras(task, { total, restored, dropped: dropped.length, stuck });
+		const stayed = skip.size - dropped.length > 0 ? "a Codex conversation could not be read" : null;
+		if (skip.size === total) {
+			await report(0, stayed);
+			return;
+		}
 		const restore = (mainPaneId: string | null, isCurrent?: () => boolean) => restoreExtraPanes({ project, resolvedProject: project, task, worktreePath, panes, targets, codexHomes, restart: false, switchesAccount: () => false, skip, mainPaneId, isCurrent });
+		const shortfall = (restored: number) => restored < total - skip.size ? "some could not be started" : stayed;
 		if (!options.waitForSetup) {
 			const saved = await data.getTask(project, task.id).catch(() => null);
-			await restore(saved?.sessionState?.panes[0]?.paneId ?? null);
+			const restored = await restore(saved?.sessionState?.panes[0]?.paneId ?? null);
+			await report(restored, shortfall(restored));
 			return;
 		}
 		const token = beginSetupRestore(task.id);
+		const timing: SetupWaitTiming = { timeoutMs: SETUP_WAIT_MS, totalMs: SETUP_WAIT_TOTAL_MS, pollMs: SETUP_POLL_MS, maxPollMs: SETUP_POLL_MAX_MS, ...options.setupWait };
 		void (async () => {
 			try {
-				const found = await waitForSetupToFinish(project, task, token, options.setupWait ?? { timeoutMs: SETUP_WAIT_MS, pollMs: SETUP_POLL_MS });
+				const found = await waitForSetupToFinish(project, task, token, timing);
 				if ("why" in found) {
 					log.warn("Extra agents stay saved — the main agent pane never came up", { taskId: task.id.slice(0, 8), reason: found.why });
+					if (!found.silent) await report(0, found.why);
 					return;
 				}
 				if (!setupRestoreIsCurrent(task.id, token)) {
 					log.warn("Extra agents stay saved — the session was replaced while waiting", { taskId: task.id.slice(0, 8) });
 					return;
 				}
-				await restore(found.paneId, () => setupRestoreIsCurrent(task.id, token));
+				const restored = await restore(found.paneId, () => setupRestoreIsCurrent(task.id, token));
+				if (setupRestoreIsCurrent(task.id, token)) await report(restored, shortfall(restored));
 			} catch (err) {
 				log.warn("Extra agents were not restored on reopen (non-fatal)", { taskId: task.id.slice(0, 8), error: String(err) });
 			} finally {

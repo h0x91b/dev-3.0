@@ -502,6 +502,25 @@ describe("no picked agent — the default that ran is recorded on the pane", () 
 		const pane = vi.mocked(data.updateTask).mock.calls[0]?.[2].sessionState?.panes[0];
 		expect(pane).toMatchObject({ agentId: "builtin-claude", agentFromDefault: true });
 	});
+
+	describe("saved extras of a resumed task", () => {
+		const main = { main: true, agentCmd: "claude", sessionId: "s-1", agentId: "builtin-claude", configId: "claude-default" };
+		const extra = { main: false, agentCmd: "codex", sessionId: "s-2", agentId: "builtin-codex", configId: "codex-default", paneId: "%9" };
+		const resumeWith = async (opts: { sessionId: string; parkExtras?: boolean }) => {
+			await launchTaskPty(makeProject(), makeTask({ sessionState: { panes: [main, extra] } }), WORKTREE, "builtin-claude", "claude-default", false, true, opts);
+			return vi.mocked(data.updateTask).mock.calls[0]?.[2].sessionState?.panes ?? [];
+		};
+
+		it("are written parked, with no live pane, when the launch is asked to park them", async () => {
+			expect((await resumeWith({ sessionId: "s-1", parkExtras: true }))[1]).toMatchObject({ agentId: "builtin-codex", sessionId: "s-2", paneId: null, parked: true });
+		});
+
+		it("are written unparked otherwise", async () => {
+			const written = (await resumeWith({ sessionId: "s-1" }))[1];
+			expect(written).toMatchObject({ paneId: null });
+			expect(written.parked).toBeUndefined();
+		});
+	});
 });
 
 describe("unmarked task — the legacy tmux path is untouched", () => {

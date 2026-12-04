@@ -60,7 +60,7 @@ vi.mock("../../rpc-handlers/tmux-pty", () => ({
 	killDevServerSession: vi.fn(),
 	launchColumnAgent: vi.fn(),
 	launchTaskPty: vi.fn(async () => undefined),
-	resolveResumeTargets: vi.fn((_task: unknown, panes: Array<{ sessionId: string | null }>) => panes.map((pane) => ({ sessionId: pane.sessionId, mode: "exact" }))),
+	resolveResumeTargets: vi.fn((_project: unknown, _task: unknown, panes: Array<{ sessionId: string | null }>) => panes.map((pane) => ({ sessionId: pane.sessionId, mode: "exact" }))),
 	restoreReopenedExtraPanes: vi.fn(async () => undefined),
 	agentOfLegacyPane: vi.fn(async () => null),
 }));
