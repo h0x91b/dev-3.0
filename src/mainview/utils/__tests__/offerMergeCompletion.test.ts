@@ -24,6 +24,8 @@ import { api } from "../../rpc";
 import { offerCompletion } from "../../completion-offers";
 import { toast } from "../../toast";
 import type { TFunction } from "../../i18n";
+import { setSensitiveProjectIds } from "../../sensitive-projects";
+import { setStreamerMode } from "../../streamer-mode";
 
 const mockedPrepare = vi.mocked(api.request.prepareMergeCompletionPrompt);
 const mockedDismiss = vi.mocked(api.request.dismissMergeCompletionPrompt);
@@ -217,6 +219,26 @@ describe("offerMergeCompletion", () => {
 		expect(outcome).toBe("notified");
 		expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("app.branchMergedToast"), { taskId: "t1" });
 		expect(mockedConfirm).not.toHaveBeenCalled();
+	});
+
+	it("drops the notify-only toast for a sensitive board in streamer mode", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["p1"]);
+		try {
+			const outcome = await offerMergeCompletion({
+				context: wireContext,
+				t,
+				fingerprint: "fp-1",
+				shouldPrompt: false,
+				shouldNotify: true,
+				onComplete: vi.fn(),
+			});
+			expect(outcome).toBe("suppressed");
+			expect(toast.info).not.toHaveBeenCalled();
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([]);
+		}
 	});
 
 	it("suppresses silently when shouldPrompt is false without notify", async () => {

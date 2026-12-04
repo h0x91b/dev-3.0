@@ -427,6 +427,23 @@ describe("confirm service", () => {
 			expect((await screen.findByText("Secret reason")).className).toContain("streamer-private");
 		});
 
+		it("blurs the merge dialog's branch name", async () => {
+			setStreamerMode(true);
+			setSensitiveProjectIds(["p-secret"]);
+			renderHost();
+			act(() => {
+				void confirm({
+					title: "Merged", message: "M", confirmLabel: "Complete",
+					info: { title: "Secret task", projectId: "p-secret" },
+					outcomeCards: {
+						kicker: "K", statusLabel: "Branch", statusValue: "fix/secret-branch",
+						confirmDescription: "C", cancelDescription: "N", alternativeDescription: "A",
+					},
+				});
+			});
+			expect((await screen.findByText("fix/secret-branch")).className).toContain("streamer-private");
+		});
+
 		it("does not blur anything while streamer mode is off", async () => {
 			setSensitiveProjectIds(["p-secret"], true);
 			renderHost();
