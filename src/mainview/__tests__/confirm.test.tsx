@@ -401,6 +401,18 @@ describe("confirm service", () => {
 			expect(screen.getByText("secret-board").className).not.toContain("streamer-private");
 		});
 
+		it("follows a streamer-mode toggle while the dialog is open", async () => {
+			setSensitiveProjectIds(["p-secret"]);
+			renderHost();
+			confirmAbout("p-secret");
+			const title = await screen.findByText("Secret task");
+			expect(title.className).not.toContain("streamer-private");
+			act(() => setStreamerMode(true));
+			expect(screen.getByText("Secret task").className).toContain("streamer-private");
+			act(() => setStreamerMode(false));
+			expect(screen.getByText("Secret task").className).not.toContain("streamer-private");
+		});
+
 		it("does not blur anything while streamer mode is off", async () => {
 			setSensitiveProjectIds(["p-secret"]);
 			renderHost();
