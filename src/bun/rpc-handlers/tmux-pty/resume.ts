@@ -54,8 +54,9 @@ export function resolveResumeTargets(project: Project, task: Task, panes: readon
 		// `--continue` here would reopen another pane's conversation, so the pane
 		// starts on a new one. An extra pane carrying nothing but a command string
 		// cannot be launched that way and keeps the harness's own latest.
-		// A main with no id of its own in a shared folder would continue a sibling's conversation.
-		const startsFresh = (target.startFresh && (i === 0 || !!panes[i].agentId)) || (i === 0 && !ownsFolder && !target.sessionId);
+		// A Claude main with no id of its own in a shared folder would `--continue` into a sibling's conversation.
+		const sharedClaudeMain = i === 0 && !ownsFolder && !target.sessionId && getAgentAdapter(panes[0].agentCmd, panes[0].agentFamily ?? undefined).command === "claude";
+		const startsFresh = (target.startFresh && (i === 0 || !!panes[i].agentId)) || sharedClaudeMain;
 		const mode: ResumePaneMode = startsFresh ? "fresh-session"
 			: !target.sessionId ? "agent-latest"
 			: target.substituted ? "substituted"
@@ -618,7 +619,7 @@ async function waitForSetupToFinish(project: Project, task: Task, token: symbol,
 		}
 		const elapsed = Date.now() - startedAt;
 		if (elapsed >= timing.totalMs) return { why: pollFailed ? "the terminal could not be read" : "the setup script is still running" };
-		if (!anySeen && elapsed >= timing.timeoutMs) return { why: "the agent pane did not appear in time" };
+		if (!anySeen && elapsed >= timing.timeoutMs) return { why: pollFailed ? "the terminal could not be read" : "the agent pane did not appear in time" };
 		await new Promise((resolve) => setTimeout(resolve, pollMs));
 		pollMs = Math.min(pollMs * SETUP_POLL_BACKOFF, timing.maxPollMs);
 	}
@@ -639,7 +640,8 @@ async function notifyFewerExtras(project: Project, task: Task, found: { total: n
 		...(dropped ? [`${dropped} could not be resumed and ${dropped === 1 ? "was" : "were"} dropped`] : []),
 		...(parked > 0 ? [stuck ?? "some could not be started"] : []),
 	];
-	const reason = `Reopen restored ${restored} of ${total} extra agents: ${causes.join("; ")}.${parked > 0 ? " Resume Session brings back the saved ones." : ""}`;
+	// The native backend restores only the main pane, so Resume Session cannot bring the rest back there.
+	const reason = `Reopen restored ${restored} of ${total} extra agents: ${causes.join("; ")}.${parked > 0 && taskTerminalBackendIdentity(task) === "tmux" ? " Resume Session brings back the saved ones." : ""}`;
 	try {
 		// Loaded on demand: ../shared pulls in the desktop shell, which breaks suites that import this module.
 		const { pushCliAttention } = await import("../shared");
@@ -675,7 +677,9 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 			let why: string | null = null;
 			// Never resumable by id, so restoring it later cannot work either; a chooser that threw may succeed next time.
 			let neverResumable = true;
-			if (isCodexPane(pane, allAgents) && !pane.sessionId) {
+			if (pane.agentId && !allAgents.some((agent) => agent.id === pane.agentId)) {
+				why = "its agent no longer exists";
+			} else if (isCodexPane(pane, allAgents) && !pane.sessionId) {
 				// Codex records its conversation only once running: with none saved, the reopen selection has nothing to pick.
 				why = "no Codex conversation was recorded for it";
 			} else if (isCodexPane(pane, allAgents)) {

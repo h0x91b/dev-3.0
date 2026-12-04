@@ -14,7 +14,11 @@ vi.mock("../pty-server", () => ({
 }));
 vi.mock("../agents", () => ({
 	isClaudeCommand: vi.fn((cmd: string) => cmd === "claude"),
-	getAllAgents: vi.fn(async () => []),
+	getAllAgents: vi.fn(async () => [
+		{ id: "builtin-claude", baseCommand: "claude", configurations: [] },
+		{ id: "builtin-codex", baseCommand: "codex", configurations: [] },
+		{ id: "builtin-agy", baseCommand: "agy", configurations: [] },
+	]),
 	findConfig: vi.fn(() => undefined),
 	resolveCommandForAgent: vi.fn(async (agentId: string) => ({ command: `${agentId} --resume`, extraEnv: {} })),
 	buildResumeCommand: vi.fn(() => "claude --resume"),
@@ -207,7 +211,7 @@ describe("reopen restores the extra agents", () => {
 	it("the native backend says so in a badge: only the main agent comes back", async () => {
 		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
 		await reopenExtras([claudeMain, codexExtra, agyExtra]);
-		expect(vi.mocked(pushCliAttention).mock.calls.map(([payload]) => payload.reason)).toEqual(["Reopen restored 0 of 2 extra agents: the native terminal restores only the main agent. Resume Session brings back the saved ones."]);
+		expect(vi.mocked(pushCliAttention).mock.calls.map(([payload]) => payload.reason)).toEqual(["Reopen restored 0 of 2 extra agents: the native terminal restores only the main agent."]);
 	});
 
 	it("a main with no extras on the native backend raises no badge", async () => {
@@ -268,6 +272,14 @@ describe("reopened extras that can never be resumed are dropped, the others stay
 			await reopenExtras([claudeMain, codexExtra]);
 			expect(savedPanes()[1]).toMatchObject({ agentId: "builtin-codex", paneId: null, parked: true, sessionId: S2 });
 		}
+	});
+
+	it("an extra whose saved agent no longer exists is removed, whatever its harness, and the badge says it could not be resumed", async () => {
+		await reopenExtras([claudeMain, { ...codexExtra, agentId: "deleted-agent" }, agyExtra]);
+		expect(savedPanes().map((pane) => pane.agentId)).toEqual(["builtin-claude", "builtin-agy"]);
+		expect(chooseTaskCodexConversations).not.toHaveBeenCalled();
+		expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("not restored on reopen"), expect.objectContaining({ paneIndex: 1, reason: "its agent no longer exists" }));
+		expect(vi.mocked(pushCliAttention).mock.calls[0][0].reason).toBe("Reopen restored 1 of 2 extra agents: 1 could not be resumed and was dropped.");
 	});
 
 	it("only the unresumable twin of one agent is dropped, never the one that has an id", async () => {
@@ -386,7 +398,7 @@ describe("reopened extras with a setup script", () => {
 
 	it("a read error that never clears ends at the overall cap with a generic badge, the raw error only in the log", async () => {
 		vi.mocked(tmux.listPanes).mockRejectedValue(new Error("tmux hiccup"));
-		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: { ...wait, totalMs: 40 } });
+		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: { ...wait, timeoutMs: 20, totalMs: 60 } });
 		await vi.waitFor(() => expect(pushCliAttention).toHaveBeenCalledTimes(1));
 		const reason = vi.mocked(pushCliAttention).mock.calls[0][0].reason;
 		expect(reason).toBe("Reopen restored 0 of 1 extra agents: the terminal could not be read. Resume Session brings back the saved ones.");
@@ -744,5 +756,27 @@ describe("a pending wait ends when the session is torn down or its panes vanish"
 		await vi.waitFor(() => expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("never came up"), expect.objectContaining({ reason: "the setup and agent panes are gone" })));
 		expect(pushCliAttention).not.toHaveBeenCalled();
 		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+	});
+});
+
+describe("the main pane of a reopen in a shared folder with no conversation id of its own", () => {
+	const shared = { ...project, gitWorkflow: false } as Project;
+	const noId = () => vi.mocked(resolveResumableSessionIds).mockImplementation(((_wt: string, panes: Array<unknown>) =>
+		panes.map(() => ({ sessionId: null, substituted: false, startFresh: false, verified: false }))) as never);
+	const modeOf = (owner: Project, main: PaneSessionEntry, worktreePath: string) => {
+		noId();
+		return resolveResumeTargets(owner, { ...task, worktreePath, sessionState: { panes: [main] } } as Task, [main])[0].mode;
+	};
+
+	it("starts a Claude main fresh, never `--continue` into a sibling's conversation", () => {
+		expect(modeOf(shared, { ...claudeMain, sessionId: null }, "/repo")).toBe("fresh-session");
+	});
+
+	it("leaves a non-Claude main on its harness's own latest, so a refusal for missing ids still applies", () => {
+		expect(modeOf(shared, { ...agyExtra, main: true, sessionId: null }, "/repo")).toBe("agent-latest");
+	});
+
+	it("leaves a Claude main in its own worktree on the agent's latest", () => {
+		expect(modeOf(project, { ...claudeMain, sessionId: null }, "/wt")).toBe("agent-latest");
 	});
 });

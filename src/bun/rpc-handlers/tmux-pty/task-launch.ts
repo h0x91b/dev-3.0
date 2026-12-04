@@ -501,7 +501,7 @@ async function launchTaskPtyOnce(
 			...(opts?.projectLogin ? { projectLogin: true } : {}),
 		};
 		let freshSessionId: string | null = null;
-		// A launch on a picked agent records the preset that ran; only a launch with no agent follows the card's.
+		// A launch that resolved an agent records the preset it ran; only one that resolved none follows the card's.
 		let presetFollowsTask = true;
 		if (routesAccount && !skipSessionPersist && !opts?.shellNotice) {
 			cmdOptions.autoRouting = await autoRoutingContext(project, reservationKey, projectEnv);
@@ -571,6 +571,7 @@ async function launchTaskPtyOnce(
 				agentId = resolved.agent.id;
 				configId = resolved.config?.id ?? null;
 				agentFromDefault = true;
+				presetFollowsTask = false;
 			}
 			launchBedrockProfile = resolved.resolvedBedrockProfile;
 			if (resolved.bedrockProfileMissing) await notifyBedrockProfileMissing(task);

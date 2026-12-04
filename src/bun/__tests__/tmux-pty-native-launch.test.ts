@@ -521,6 +521,15 @@ describe("no picked agent — the default that ran is recorded on the pane", () 
 		});
 	});
 
+	it("a launch with no agent records the default agent's resolved preset, or none, never the card's", async () => {
+		vi.mocked(agents.resolveCommandForProject).mockResolvedValueOnce({
+			command: "claude", extraEnv: {}, agent: { id: "builtin-claude", baseCommand: "claude" }, config: undefined, agentFamily: "claude",
+		} as never);
+		await launchTaskPty(makeProject(), makeTask({ agentId: "builtin-codex", configId: "extra-preset" }), WORKTREE, null, null, false, true, { sessionId: "s-1" });
+		const pane = vi.mocked(data.updateTask).mock.calls[0]?.[2].sessionState?.panes[0];
+		expect(pane).toMatchObject({ agentId: "builtin-claude", configId: null });
+	});
+
 	describe("saved extras of a resumed task", () => {
 		const main = { main: true, agentCmd: "claude", sessionId: "s-1", agentId: "builtin-claude", configId: "claude-default" };
 		const extra = { main: false, agentCmd: "codex", sessionId: "s-2", agentId: "builtin-codex", configId: "codex-default", paneId: "%9" };

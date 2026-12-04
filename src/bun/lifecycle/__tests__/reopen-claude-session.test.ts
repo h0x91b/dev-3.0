@@ -74,8 +74,8 @@ vi.mock("../../rpc-handlers/tmux-pty", async () => {
 		savedAgentExists: actual.savedAgentExists,
 		restoreReopenedExtraPanes: vi.fn(async () => undefined),
 		agentOfLegacyPane: vi.fn(async () => null),
-};
-});;
+	};
+});
 vi.mock("../../rpc-handlers/settings-config", () => ({
 	resolveOperationalProjectConfig: vi.fn(async (p: Project) => ({ ...p, devScript: "", portCount: 0 })),
 }));
