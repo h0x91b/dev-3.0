@@ -679,6 +679,11 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 			let neverResumable = true;
 			if (pane.agentId && !allAgents.some((agent) => agent.id === pane.agentId)) {
 				why = "its agent no longer exists";
+				// An unreadable agent store lists only the builtins: a custom agent may still exist there.
+				if (agents.agentsStoreUnreadable()) {
+					why = "the agent list could not be read";
+					neverResumable = false;
+				}
 			} else if (isCodexPane(pane, allAgents) && !pane.sessionId) {
 				// Codex records its conversation only once running: with none saved, the reopen selection has nothing to pick.
 				why = "no Codex conversation was recorded for it";

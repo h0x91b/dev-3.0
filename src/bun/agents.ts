@@ -388,6 +388,11 @@ export function getAgentsStoreNotice(): AgentsStoreNotice | null {
 	return notice;
 }
 
+/** Whether agents.json is unreadable right now, so the agent list holds only the builtins. Clears nothing. */
+export function agentsStoreUnreadable(): boolean {
+	return agentsStoreNotice?.kind === "unreadable";
+}
+
 function raiseAgentsStoreNotice(notice: AgentsStoreNotice): void {
 	// getAllAgents re-reads under its lock, so the same problem is seen twice per call.
 	if (agentsStoreNotice?.kind === notice.kind && agentsStoreNotice.backupFile === notice.backupFile) return;

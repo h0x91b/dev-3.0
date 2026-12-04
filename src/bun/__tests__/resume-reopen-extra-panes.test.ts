@@ -23,6 +23,7 @@ vi.mock("../agents", () => ({
 	resolveCommandForAgent: vi.fn(async (agentId: string) => ({ command: `${agentId} --resume`, extraEnv: {} })),
 	buildResumeCommand: vi.fn(() => "claude --resume"),
 	claudeLaunchKeepsProjectFolder: vi.fn(() => false),
+	agentsStoreUnreadable: vi.fn(() => false),
 }));
 vi.mock("../agent-accounts", () => ({
 	codexAccountIdForHome: vi.fn(() => "codex-acct"),
@@ -282,6 +283,12 @@ describe("reopened extras that can never be resumed are dropped, the others stay
 		expect(vi.mocked(pushCliAttention).mock.calls[0][0].reason).toBe("Reopen restored 1 of 2 extra agents: 1 could not be resumed and was dropped.");
 	});
 
+	it("an extra whose agent is missing because the agent list is unreadable stays parked", async () => {
+		vi.mocked(agents.agentsStoreUnreadable).mockReturnValueOnce(true);
+		await reopenExtras([claudeMain, { ...agyExtra, agentId: "custom-agent" }]);
+		expect(savedPanes()[1]).toMatchObject({ agentId: "custom-agent", paneId: null, parked: true });
+	});
+
 	it("only the unresumable twin of one agent is dropped, never the one that has an id", async () => {
 		const twinWithId: PaneSessionEntry = { ...agyExtra, sessionId: "s-agy-2" };
 		const twinNoId: PaneSessionEntry = { ...agyExtra, sessionId: null };
@@ -396,13 +403,22 @@ describe("reopened extras with a setup script", () => {
 		expect(pushCliAttention).not.toHaveBeenCalled();
 	});
 
-	it("a read error that never clears ends at the overall cap with a generic badge, the raw error only in the log", async () => {
+	it("a read error from the first poll ends at the agent-pane deadline with a generic badge, the raw error only in the log", async () => {
 		vi.mocked(tmux.listPanes).mockRejectedValue(new Error("tmux hiccup"));
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: { ...wait, timeoutMs: 20, totalMs: 60 } });
 		await vi.waitFor(() => expect(pushCliAttention).toHaveBeenCalledTimes(1));
 		const reason = vi.mocked(pushCliAttention).mock.calls[0][0].reason;
 		expect(reason).toBe("Reopen restored 0 of 1 extra agents: the terminal could not be read. Resume Session brings back the saved ones.");
 		expect(reason).not.toContain("hiccup");
+		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+	});
+
+	it("read errors after the panes were seen end at the overall cap as an unreadable terminal", async () => {
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%0", "%4"]);
+		vi.mocked(tmux.listPanes).mockResolvedValueOnce([setupPane, mainAgentPane("%4")] as never).mockRejectedValue(new Error("tmux hiccup"));
+		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: { ...wait, timeoutMs: 20, totalMs: 60 } });
+		await vi.waitFor(() => expect(pushCliAttention).toHaveBeenCalledTimes(1));
+		expect(vi.mocked(pushCliAttention).mock.calls[0][0].reason).toBe("Reopen restored 0 of 1 extra agents: the terminal could not be read. Resume Session brings back the saved ones.");
 		expect(splitAgentColumnPane).not.toHaveBeenCalled();
 	});
 
