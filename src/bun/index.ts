@@ -75,6 +75,7 @@ import type { WindowState } from "./window-state";
 import { pushEverywhere } from "./push-targets";
 import electrobunConfig, { cliBinaryName } from "../../electrobun.config";
 import { BUILD_BRANCH, BUILD_COMMIT, BUILD_TIME, UPDATES_DISABLED } from "../shared/build-info.generated";
+import { writeBundleSidecar } from "./headless-views";
 import { existsSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
@@ -220,7 +221,15 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 	// copy owns the CLI every agent on the machine runs, and a worktree build
 	// landing on it silently swaps everyone onto an unmerged branch. See
 	// managed-cli-guard.ts.
-	if (managedCliWriteAllowed(PATHS.VIEWS_FOLDER, DEV3_HOME)) installBinary(cliBinaryName());
+	if (managedCliWriteAllowed(PATHS.VIEWS_FOLDER, DEV3_HOME)) {
+		installBinary(cliBinaryName());
+		// The copy lives away from this bundle, so tell its headless mode where our UI is.
+		try {
+			writeBundleSidecar(cliBinDir, { viewsDir: PATHS.VIEWS_FOLDER, commit: BUILD_COMMIT });
+		} catch (err) {
+			log.warn("CLI bundle sidecar write failed (non-fatal)", { error: String(err) });
+		}
+	}
 
 	// Install dev3 skill into all supported AI agent directories (~/.claude, ~/.codex, etc.).
 	// Overwritten on every start to match the running app version (same pattern as CLI binary).

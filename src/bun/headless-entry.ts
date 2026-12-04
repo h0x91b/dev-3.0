@@ -36,10 +36,11 @@ import { applyFullShellEnvToProcess, getUserShell, resolveShellEnv } from "./she
 import { resetEnvFromDev3Pane } from "./pane-launch-env";
 import { startSocketServer, stopSocketServer } from "./cli-socket-server";
 import { startRemoteAccessServer, pushToBrowserClients, getServerPort, getAccessUrl, getStaticCode } from "./remote-access-server";
-import { startTunnel, stopTunnel, isTunnelBinaryAvailable, getTunnelUrl, retryMainTunnel } from "./cloudflare-tunnel";
+import { startTunnel, stopTunnel, isTunnelBinaryAvailable, cloudflaredInstallCommand, getTunnelUrl, retryMainTunnel } from "./cloudflare-tunnel";
 import { renderHeadlessBanner, startQrAutoRefresh, stopQrAutoRefresh, markQrConsumed, printExposedPortsLive } from "./remote-console";
 import { writeRemoteState, clearRemoteStateIfOwnedBy, readRemoteHandoff, readRemoteState, carriedOverState } from "./remote-state";
-import { BUILD_TIME, BUILD_VERSION } from "../shared/build-info.generated";
+import { BUILD_COMMIT, BUILD_TIME, BUILD_VERSION } from "../shared/build-info.generated";
+import { describeViewsDir, headlessViewsCandidates, readBundleSidecarViewsDir, resolveHeadlessViews, type HeadlessViews } from "./headless-views";
 import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
 import { startSelfUpdateWatch, stopSelfUpdateWatch } from "./self-update-watch";
 import { VIEWS_DIR_AUTO_ENV } from "./self-update";
@@ -150,48 +151,45 @@ async function isPortFree(port: number): Promise<boolean> {
 
 // ── Resolve DEV3_VIEWS_DIR if not already set ──
 // remote-access-server uses PATHS.VIEWS_FOLDER (backed by DEV3_VIEWS_DIR env in
-// headless mode) to serve the Vite build. We probe a few common layouts:
-//
-//   tarball release:  <bin-dir>/dev3 + <bin-dir>/dist           (CLI tarball)
-//   FHS install:      <bin-dir>/dev3 + <prefix>/share/dev-3.0/dist
-//   dev mode:         src/bun/headless-entry.ts  → <repo>/dist
-//   CWD fallback:     ./dist (last resort)
+// headless mode) to serve the UI. The candidates and both layouts (flat Vite
+// `dist/` vs the desktop app's `views/mainview/`) live in headless-views.ts.
 //
 // `process.execPath` resolves to the on-disk binary even when launched via a
 // symlink (e.g. brew's bin → libexec). `import.meta.dir` is virtual inside
 // bun-compiled bundles, so it only matters in dev mode.
-if (!process.env.DEV3_VIEWS_DIR) {
+let headlessViews: HeadlessViews | null = null;
+if (process.env.DEV3_VIEWS_DIR) {
+	const dir = process.env.DEV3_VIEWS_DIR;
+	headlessViews = describeViewsDir(dir) ?? { viewsDir: dir, workersDir: resolve(dir, "workers") };
+} else {
 	let execDir = "";
 	try {
 		execDir = dirname(realpathSync(process.execPath));
 	} catch { /* unreadable execPath — skip and rely on the other candidates */ }
-	const candidates = [
-		execDir && resolve(execDir, "dist"),                        // tarball
-		execDir && resolve(execDir, "..", "share", "dev-3.0", "dist"), // brew/FHS
-		resolve(import.meta.dir, "..", "..", "dist"),               // dev mode
-		resolve(import.meta.dir, "..", "dist"),                     // older bundles
-		resolve(process.cwd(), "dist"),                             // CWD fallback
-	].filter(Boolean) as string[];
-	for (const candidate of candidates) {
-		if (existsSync(resolve(candidate, "index.html"))) {
-			process.env.DEV3_VIEWS_DIR = candidate;
-			// Mark it as OUR guess, not an operator's choice: a self-update restart must
-			// not pass this path to the successor (a brew upgrade puts the new build in a
-			// new keg), so `spawnDetached` blanks it when this marker is present.
-			process.env[VIEWS_DIR_AUTO_ENV] = "1";
-			log.info("DEV3_VIEWS_DIR resolved", { dir: candidate });
-			break;
-		}
-	}
-	if (!process.env.DEV3_VIEWS_DIR) {
+	const candidates = headlessViewsCandidates({
+		execDir,
+		sidecarViewsDir: execDir ? readBundleSidecarViewsDir(execDir, BUILD_COMMIT) : null,
+		moduleDir: import.meta.dir,
+		cwd: process.cwd(),
+	});
+	headlessViews = resolveHeadlessViews(candidates);
+	if (headlessViews) {
+		process.env.DEV3_VIEWS_DIR = headlessViews.viewsDir;
+		// Mark it as OUR guess, not an operator's choice: a self-update restart must
+		// not pass this path to the successor (a brew upgrade puts the new build in a
+		// new keg), so `spawnDetached` blanks it when this marker is present.
+		process.env[VIEWS_DIR_AUTO_ENV] = "1";
+		log.info("DEV3_VIEWS_DIR resolved", { dir: headlessViews.viewsDir });
+	} else {
 		log.warn("Could not locate dist/ with index.html", { candidates });
 	}
 }
-// Headless serves dist/ itself, and the worker bundles sit inside it.
-if (process.env.DEV3_VIEWS_DIR) {
-	configureHandoffWorker(resolve(process.env.DEV3_VIEWS_DIR, "workers", "conversation-handoff-worker.js"));
-	configureClonefileWorker(resolve(process.env.DEV3_VIEWS_DIR, "workers", "clonefile-worker.js"));
-	configureWorktreeCleanupWorker(resolve(process.env.DEV3_VIEWS_DIR, "workers", "worktree-cleanup-worker.js"));
+// Headless serves the UI itself, and the worker bundles ship with it.
+if (headlessViews) {
+	const { workersDir } = headlessViews;
+	configureHandoffWorker(resolve(workersDir, "conversation-handoff-worker.js"));
+	configureClonefileWorker(resolve(workersDir, "clonefile-worker.js"));
+	configureWorktreeCleanupWorker(resolve(workersDir, "worktree-cleanup-worker.js"));
 }
 
 // ── Ensure ~/.dev3.0/bin/dev3 resolves to this binary ──
@@ -411,7 +409,7 @@ if (wantTunnel && handoff?.tunnel) {
 } else if (wantTunnel) {
 	if (!isTunnelBinaryAvailable()) {
 		console.error("\n[dev3 remote] The tunnel binary is not installed — skipping public tunnel.");
-		console.error("              Built-in provider: `brew install cloudflared`. A custom tunnel");
+		console.error(`              Built-in provider: \`${cloudflaredInstallCommand()}\`. A custom tunnel`);
 		console.error("              command is configured in Settings → System → Tunnel provider.");
 		console.error("              Or pass --no-tunnel to silence this warning.\n");
 	} else {

@@ -197,6 +197,14 @@ jobs:
         timeout-minutes: 5
         run: bun run test:cli-packaged-e2e
 
+      # h0x91b/dev-3.0#2499: `dev3 remote` as the desktop app installs it — the
+      # compiled `dev3.exe` in ~/.dev3.0/bin, PATH without `which`/`tail`/cloudflared.
+      # Starts detached, serves the app bundle's UI via the sidecar, prints its log.
+      - name: Packaged dev3 remote E2E
+        if: always()
+        timeout-minutes: 5
+        run: bun run test:remote-packaged-e2e
+
       # Seq 1548: `dev3 pane run` EXECUTED rather than asserted about. The pane-run
       # composition is authored per dialect and every existing test for it runs on
       # macOS, where PowerShell does not exist — so this runs the real runner against a

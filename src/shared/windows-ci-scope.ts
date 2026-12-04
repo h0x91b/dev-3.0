@@ -158,6 +158,13 @@ export const WINDOWS_SCOPE_PATHS = [
 	"src/bun/pane-run-store.ts",
 	"src/cli/commands/pane-exec.ts",
 	"src/cli/__tests__/pane-run-exec.bun-e2e.ts",
+	// Headless `dev3 remote` from the app-installed CLI (h0x91b/dev-3.0#2499): Unix `which`
+	// and `tail` killed it on Windows, and only the packaged run there lacks both.
+	"src/bun/headless-entry.ts",
+	"src/bun/headless-views.ts",
+	"src/bun/cloudflare-tunnel.ts",
+	"src/cli/commands/remote.ts",
+	"src/cli/__tests__/remote-packaged.bun-e2e.ts",
 	// This list and the script reading it decide the whole thing; changing either
 	// has to re-prove Windows rather than judging its own change out of scope.
 	"src/shared/windows-ci-scope.ts",

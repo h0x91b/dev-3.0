@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, openSync } from "node:fs";
-import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import QRCode from "qrcode";
 import type { ParsedArgs } from "../args";
 import type { RemoteAccessInfo } from "../../shared/types";
@@ -9,6 +9,8 @@ import { sendRequest } from "../socket-client";
 import { installRemoteService, parseHostFlag, uninstallRemoteService } from "./remote-service";
 import { STATIC_CODE_PUBLIC_TUNNEL_WARNING, shouldWarnAboutPublicTunnel } from "../remote-static-code-notice";
 import { CLI_EXIT_CODE_APP_NOT_RUNNING } from "../../shared/cli-exit-codes";
+import { tailLines } from "../../shared/dev-server-log";
+import { defaultLaunchShellPath, powerShellQuote } from "../../shared/platform-launch";
 import { MIN_REMOTE_STATIC_CODE_LENGTH, remoteStaticCodeError } from "../../shared/remote-static-code";
 import {
 	REMOTE_DIR,
@@ -759,8 +761,9 @@ async function logsRemote(args: ParsedArgs): Promise<void> {
 	}
 
 	if (follow) {
-		// Stream live. `tail -f` runs until the user hits Ctrl-C, which also stops us.
-		const child = spawn("tail", ["-n", String(lines), "-f", logFile], { stdio: "inherit" });
+		// Stream live until the user hits Ctrl-C, which also stops us.
+		const [command, followArgs] = followLogCommand(logFile, lines);
+		const child = spawn(command, followArgs, { stdio: "inherit" });
 		await new Promise<void>((resolve) => {
 			child.on("exit", () => resolve());
 			child.on("error", (err) => { exitError(`Failed to tail ${logFile}: ${err.message}`); });
@@ -768,10 +771,26 @@ async function logsRemote(args: ParsedArgs): Promise<void> {
 		return;
 	}
 
-	const r = spawnSync("tail", ["-n", String(lines), logFile], { stdio: "inherit" });
-	if (r.status !== 0) {
-		exitError(`Failed to read ${logFile}.`);
+	// Read in-process: Windows has no `tail`.
+	let content: string;
+	try {
+		content = readFileSync(logFile, "utf8");
+	} catch (err) {
+		exitError(`Failed to read ${logFile}: ${err instanceof Error ? err.message : String(err)}`);
 	}
+	const tail = tailLines(content, lines);
+	if (tail) process.stdout.write(`${tail}\n`);
+}
+
+/** The process that follows the log live: `tail -f`, or PowerShell where there is no `tail`. */
+export function followLogCommand(
+	logFile: string,
+	lines: number,
+	platform: NodeJS.Platform = process.platform,
+): [string, string[]] {
+	if (platform !== "win32") return ["tail", ["-n", String(lines), "-f", logFile]];
+	const script = `Get-Content -LiteralPath ${powerShellQuote(logFile)} -Tail ${lines} -Wait`;
+	return [defaultLaunchShellPath("win32"), ["-NoProfile", "-NonInteractive", "-Command", script]];
 }
 
 /** Parse `--lines` for `logs`; default 200, must be a positive integer. */

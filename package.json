@@ -68,6 +68,7 @@
 		"test:file-links-e2e": "bun src/bun/__tests__/file-links-socket.bun-e2e.ts",
 		"test:headless-soak": "bun src/bun/__tests__/headless-remote-soak.bun-e2e.ts",
 		"test:cli-packaged-e2e": "bun src/cli/__tests__/cli-packaged-loopback.bun-e2e.ts",
+		"test:remote-packaged-e2e": "bun src/cli/__tests__/remote-packaged.bun-e2e.ts",
 		"test:pane-run-exec": "bun src/cli/__tests__/pane-run-exec.bun-e2e.ts",
 		"test:terminal-state-spike": "bunx vitest run --config vitest.config.bun.ts src/bun/prototypes/terminal-state/__tests__",
 		"benchmark:terminal-state-spike": "bun src/bun/prototypes/terminal-state/benchmark.ts",
