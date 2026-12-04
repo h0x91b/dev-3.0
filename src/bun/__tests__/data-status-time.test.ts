@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Project } from "../../shared/types";
 
 const TEST_HOME = vi.hoisted(() => `${process.env.DEV3_TEST_ROOT}/data-status-time`);
@@ -151,5 +151,13 @@ describe("addProjectFocusMs", () => {
 			p1: { focusMs: 105_000, focusByHour: { "493000": 60_000, "493001": 45_000 } },
 			p2: { focusMs: 5_000, focusByHour: { "493001": 5_000 } },
 		});
+	});
+
+	it("leaves an unreadable file alone instead of rewriting it with one project", async () => {
+		const file = `${TEST_HOME}/project-focus.json`;
+		writeFileSync(file, "{ not json");
+		await expect(addProjectFocusMs("p1", 1_000)).rejects.toThrow();
+		expect(readFileSync(file, "utf8")).toBe("{ not json");
+		expect(await loadProjectFocus()).toEqual({});
 	});
 });

@@ -1501,12 +1501,16 @@ export async function addTaskFocusMs(
  */
 const PROJECT_FOCUS_FILE = `${DEV3_HOME}/project-focus.json`;
 
-async function rawLoadProjectFocus(): Promise<Record<string, ProjectFocus>> {
+/** `strict` (the write path) throws on anything but a missing file, so a failed read never rewrites the file as empty. */
+async function rawLoadProjectFocus(strict = false): Promise<Record<string, ProjectFocus>> {
 	try {
 		const parsed = JSON.parse(await readFile(PROJECT_FOCUS_FILE, "utf8"));
-		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+		throw new Error("project-focus.json is not an object");
 	} catch (err: any) {
-		if (err?.code !== "ENOENT") log.warn("Failed to read project focus (treated as empty)", { error: String(err) });
+		if (err?.code === "ENOENT") return {};
+		if (strict) throw err;
+		log.warn("Failed to read project focus (treated as empty)", { error: String(err) });
 		return {};
 	}
 }
@@ -1520,7 +1524,7 @@ export function loadProjectFocus(): Promise<Record<string, ProjectFocus>> {
 export async function addProjectFocusMs(projectId: string, ms: number, byHour: Record<string, number> = {}): Promise<void> {
 	if (!(ms > 0)) return;
 	await withFileLock(PROJECT_FOCUS_FILE, async () => {
-		const all = await rawLoadProjectFocus();
+		const all = await rawLoadProjectFocus(true);
 		const entry = all[projectId] ?? { focusMs: 0, focusByHour: {} };
 		for (const [hour, hourMs] of Object.entries(byHour)) {
 			if (hourMs > 0) entry.focusByHour[hour] = (entry.focusByHour[hour] ?? 0) + Math.round(hourMs);
