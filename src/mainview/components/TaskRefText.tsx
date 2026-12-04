@@ -2,6 +2,7 @@ import { createContext, Fragment, useContext, useMemo, type MouseEvent, type Rea
 import { useT } from "../i18n";
 import { activateTaskPrRef } from "../task-ref-open";
 import { findRefsInText, formatRef, refUri, type TaskPrRef } from "../../shared/task-refs";
+import { findGitHubRefsInText, formatGitHubRef, gitHubRefUrl, type GitHubRef } from "../../shared/github-refs";
 import type { TaskPRBadgeInfo } from "../../shared/types";
 import { useTaskPrRefPreview } from "../task-ref-preview";
 import { TaskRefHoverCard } from "./TaskRefPreviewCard";
@@ -74,6 +75,39 @@ export function TaskRefLink({ taskRef, contextProjectId, taskId, children, previ
 		: <PrRefPopover number={taskRef.number} refUri={uri} contextProjectId={projectId}>{link}</PrRefPopover>;
 }
 
+/**
+ * An `owner/repo#N` mention as the same chip, opening on GitHub. Hover reads the
+ * issue or PR through gh, lazily, as the board's GitHub account.
+ */
+export function GitHubRefLink({ githubRef, label, contextProjectId, preview = true }: {
+	githubRef: GitHubRef;
+	/** The mention as the author wrote it (`o/r#0001`); defaults to the canonical token. */
+	label?: string;
+	contextProjectId?: string;
+	preview?: boolean;
+}) {
+	const t = useT();
+	const scope = useContext(TaskRefScopeContext);
+	const projectId = contextProjectId ?? scope.projectId;
+	const token = formatGitHubRef(githubRef);
+	// A real link: Cmd/middle-click and the URL on hover work; `!no-underline` beats markdown's `a` rule.
+	const link = (
+		<a
+			href={gitHubRefUrl(githubRef)}
+			target="_blank"
+			rel="noopener noreferrer"
+			onClick={(event: MouseEvent) => event.stopPropagation()}
+			className={`${REF_CHIP_CLASS} task-ref-gh !no-underline`}
+			aria-label={t("githubRef.open", { ref: label ?? token })}
+			data-github-ref={token}
+			data-task-ref-preview={preview ? undefined : "off"}
+		>
+			{label ?? token}
+		</a>
+	);
+	return preview ? <TaskRefHoverCard refUri={token} contextProjectId={projectId}>{link}</TaskRefHoverCard> : link;
+}
+
 /** A `<pr:N>` gets the same status popover as a card's PR badge, loaded on first open. */
 function PrRefPopover({ number, refUri: uri, contextProjectId, children }: { number: number; refUri: string; contextProjectId?: string; children: ReactElement }) {
 	const { state, load, refresh } = useTaskPrRefPreview(uri, contextProjectId);
@@ -93,14 +127,21 @@ function PrRefPopover({ number, refUri: uri, contextProjectId, children }: { num
 	);
 }
 
-/** Split plain text into strings and reference links. Pure, so it is unit-testable. */
-export function splitTaskRefs(text: string): Array<string | { ref: TaskPrRef; key: number }> {
-	const parts: Array<string | { ref: TaskPrRef; key: number }> = [];
+export type TaskTextPart = string | { ref: TaskPrRef; key: number } | { github: GitHubRef; raw: string; key: number };
+
+/** Split plain text into strings, task / PR references and GitHub mentions. Pure, so it is unit-testable. */
+export function splitTaskRefs(text: string): TaskTextPart[] {
+	const tokens: Array<{ start: number; end: number; part: TaskTextPart }> = [
+		...findRefsInText(text).map((m) => ({ start: m.start, end: m.end, part: { ref: m.ref, key: m.start } })),
+		...findGitHubRefsInText(text).map((m) => ({ start: m.start, end: m.end, part: { github: m.ref, raw: m.raw, key: m.start } })),
+	].sort((a, b) => a.start - b.start);
+	const parts: TaskTextPart[] = [];
 	let cursor = 0;
-	for (const match of findRefsInText(text)) {
-		if (match.start > cursor) parts.push(text.slice(cursor, match.start));
-		parts.push({ ref: match.ref, key: match.start });
-		cursor = match.end;
+	for (const token of tokens) {
+		if (token.start < cursor) continue;
+		if (token.start > cursor) parts.push(text.slice(cursor, token.start));
+		parts.push(token.part);
+		cursor = token.end;
 	}
 	if (cursor < text.length) parts.push(text.slice(cursor));
 	return parts;
@@ -114,16 +155,16 @@ interface TaskRefTextProps {
 }
 
 /**
- * Agent-written plain text with every `<seq:N>` / `<pr:N>` turned into a link.
+ * Agent-written plain text with every `<seq:N>` / `<pr:N>` and `owner/repo#N` turned into a link.
  * Renders inline fragments only, so it drops into any existing `whitespace-pre-wrap`
  * container without changing its layout.
  */
 export function TaskRefText({ text, contextProjectId, taskId, preview }: TaskRefTextProps): ReactNode {
 	const parts = useMemo(() => splitTaskRefs(text), [text]);
 	if (parts.length === 1 && typeof parts[0] === "string") return parts[0];
-	return parts.map((part, i) =>
-		typeof part === "string"
-			? <Fragment key={`t${i}`}>{part}</Fragment>
-			: <TaskRefLink key={`r${part.key}`} taskRef={part.ref} contextProjectId={contextProjectId} taskId={taskId} preview={preview} />,
-	);
+	return parts.map((part, i) => {
+		if (typeof part === "string") return <Fragment key={`t${i}`}>{part}</Fragment>;
+		if ("github" in part) return <GitHubRefLink key={`g${part.key}`} githubRef={part.github} label={part.raw} contextProjectId={contextProjectId} preview={preview} />;
+		return <TaskRefLink key={`r${part.key}`} taskRef={part.ref} contextProjectId={contextProjectId} taskId={taskId} preview={preview} />;
+	});
 }

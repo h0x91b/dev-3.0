@@ -13,6 +13,7 @@ import type { TerminalBackendIdentity } from "../terminal-backend-identity";
 import type { TaskPaneState, TaskPaneAction, TmuxCloseWindowResult } from "../task-panes";
 import type { DeepLinkNav } from "../deep-link";
 import type { TaskPrRefPreview, TaskPrRefResolution } from "../task-refs";
+import type { GitHubRefPreview } from "../github-refs";
 import type { ReviewComment, ReviewReplyAuthor } from "../review";
 import type { LiveChange } from "../live-artifact";
 import type { TelemetryProfile } from "../telemetry-profile";
@@ -1272,6 +1273,11 @@ export type AppRPCSchema = {
 			previewTaskPrRef: {
 				params: { ref: string; contextProjectId?: string; fresh?: boolean };
 				response: TaskPrRefPreview | null;
+			};
+			/** Hover preview of an `owner/repo#N` mention, read through gh. */
+			previewGitHubRef: {
+				params: { ref: string; contextProjectId?: string };
+				response: GitHubRefPreview | null;
 			};
 			openNewWindow: {
 				params: void;

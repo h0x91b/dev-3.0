@@ -14,7 +14,8 @@ import { createSourceLineComponents } from "./markdown-source-lines";
 import { remarkProtectRelativeUrls, safeLinkHref, unprotect } from "./markdown-urls";
 import { remarkBareTaskRefs, remarkHtmlAsText } from "./markdown-task-text";
 import { parseRefUri } from "../../../shared/task-refs";
-import { TaskRefLink, TaskRefScopeContext } from "../TaskRefText";
+import { GitHubRefLink, TaskRefLink, TaskRefScopeContext } from "../TaskRefText";
+import { parseGitHubRef } from "../../../shared/github-refs";
 
 const mermaidPlugin = createMermaidPlugin();
 const plugins = { mermaid: mermaidPlugin };
@@ -168,6 +169,9 @@ export function MarkdownContent({
 			const target = unprotect(href);
 			const taskRef = target ? parseRefUri(target) : null;
 			if (taskRef) return <TaskRefLink taskRef={taskRef}>{children}</TaskRefLink>;
+			// Only a mention the task text minted (label = token): `[x](docs/a.md#2)` stays a relative link.
+			const githubRef = taskText && target && children === target ? parseGitHubRef(target) : null;
+			if (githubRef) return <GitHubRefLink githubRef={githubRef} label={target} />;
 			return <ExternalMarkdownLink {...props} href={safeLinkHref(target)}>{children}</ExternalMarkdownLink>;
 		},
 		img: ({ node: _node, src, ...props }) => (
@@ -180,7 +184,7 @@ export function MarkdownContent({
 		),
 		input: ({ node: _node, ...props }) => <input {...props} disabled />,
 		strong: ({ node: _node, ...props }) => <strong {...props} />,
-	}), [imageBaseDir, imageRootDir, lineOffset, commentedLines, rowSignature]);
+	}), [imageBaseDir, imageRootDir, lineOffset, commentedLines, rowSignature, taskText]);
 
 	// Streamdown's memo comparator ignores `components`, so a changed set of
 	// commented lines or table row kinds only repaints through the key.

@@ -22,6 +22,8 @@ import { consumeQuitDialogPending, markQuitConfirmed } from "../quit-manager";
 import { consumePendingDeepLinkNav as consumeDeepLinkNavPending } from "../deep-link-nav";
 import { parseDeepLink, type DeepLinkNav } from "../../shared/deep-link";
 import { resolveDeepLink as resolveDeepLinkTarget } from "../deep-link";
+import { previewGitHubRef as previewGitHubRefTarget } from "../github-refs";
+import type { GitHubRefPreview } from "../../shared/github-refs";
 import { previewTaskPrRef as previewTaskPrRefTarget, resolveTaskPrRef as resolveTaskPrRefTarget, type TaskPrRefPreview, type TaskPrRefResolution } from "../task-pr-refs";
 import { BUNDLED_CHANGELOG } from "../changelog-bundled";
 import * as repoConfig from "../repo-config";
@@ -138,6 +140,10 @@ async function resolveDeepLinkNav(params: { url: string }): Promise<DeepLinkNav 
 // A bare reference resolves on `contextProjectId`, the project of the text.
 async function resolveTaskPrRef(params: { ref: string; contextProjectId?: string }): Promise<TaskPrRefResolution | null> {
 	return resolveTaskPrRefTarget(params.ref ?? "", params.contextProjectId);
+}
+
+async function previewGitHubRef(params: { ref: string; contextProjectId?: string }): Promise<GitHubRefPreview | null> {
+	return previewGitHubRefTarget(params.ref ?? "", params.contextProjectId);
 }
 
 async function previewTaskPrRef(params: { ref: string; contextProjectId?: string; fresh?: boolean }): Promise<TaskPrRefPreview | null> {
@@ -1208,6 +1214,7 @@ export const appHandlers = {
 	resolveDeepLinkNav,
 	resolveTaskPrRef,
 	previewTaskPrRef,
+	previewGitHubRef,
 	openNewWindow,
 	hideApp,
 	setWindowForeground,

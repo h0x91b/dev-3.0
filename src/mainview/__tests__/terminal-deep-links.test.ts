@@ -43,6 +43,21 @@ describe("createDeepLinkProvider", () => {
 		]);
 	});
 
+	it("linkifies an owner/repo#N mention, also when it wraps", () => {
+		const onActivate = vi.fn();
+		const provider = createDeepLinkProvider({
+			term: makeTerm([{ spec: "fixed in h0x91b/dev-", cols: 20 }, { spec: "3.0#2451 today", cols: 20, isWrapped: true }]),
+			onActivate,
+		});
+		const links = linksOn(provider, 0)!;
+		expect(links.map((l) => [l.text, l.range.start.x, l.range.end.x])).toEqual([
+			["h0x91b/dev-3.0#2451", 9, 19],
+			["h0x91b/dev-3.0#2451", 0, 7],
+		]);
+		links[0].activate({ metaKey: true } as MouseEvent);
+		expect(onActivate).toHaveBeenCalledWith("h0x91b/dev-3.0#2451", expect.anything());
+	});
+
 	it("leaves the legacy #N form alone", () => {
 		const provider = createDeepLinkProvider({
 			term: makeTerm([{ spec: "see #115 and task 115", cols: 80 }]),
