@@ -191,7 +191,7 @@ export async function requestDestructiveApproval(
 		...(kind !== "complete" && !ACTIVE_STATUSES.includes(task.status) ? { notRunning: true } : {}),
 		// No session and no worktree: approving only moves the card, so the dialog must not threaten deletion.
 		...(kind !== "reset" && !taskNeedsReset(task) && !isAttachedRepoInTaskFolder(task) ? { nothingToDestroy: true } : {}),
-		...(source ? { requester: { taskId: source.taskId, seq: source.seq, title: source.title ?? "", senderId: null, ...(source.variantIndex != null && source.seqShared ? { variantIndex: source.variantIndex } : {}), ...(sourceBoard ? { projectName: sourceBoard } : {}), ...(sameBoard ? { sameBoard } : {}) } } : {}),
+		...(source ? { requester: { taskId: source.taskId, seq: source.seq, title: source.title ?? "", senderId: null, ...(source.variantIndex != null && source.seqShared ? { variantIndex: source.variantIndex } : {}), projectId: source.projectId ?? project.id, ...(sourceBoard ? { projectName: sourceBoard } : {}), ...(sameBoard ? { sameBoard } : {}) } } : {}),
 		...approvalReasonFromParams(params, source ? { seq: source.seq, title: source.title ?? "" } : null),
 	};
 

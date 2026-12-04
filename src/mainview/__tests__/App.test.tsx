@@ -4647,6 +4647,75 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(opts.confirmLabel).toBe("Cancel task");
 		});
 
+		describe("a task on a sensitive board asks, in streamer mode", () => {
+			const projects = [
+				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+				{ id: "p2", name: "Secret", path: "/b", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "", sensitive: true },
+			];
+			const subject = { seqLabel: "12", projectName: "Alpha", priority: "P3", labels: [], overview: null };
+			const requester = { seq: 3, title: "Groom secret plans", projectId: "p2", projectName: "Secret" };
+			const reason = { text: "Secret plans are done", from: { seq: 3, title: "Groom secret plans" } };
+
+			afterEach(() => {
+				setStreamerMode(false);
+				delete document.documentElement.dataset.streamer;
+			});
+
+			it("masks the asker's board, title and reason in the cancel dialog", async () => {
+				vi.mocked(api.request.getProjects).mockResolvedValue(projects);
+				vi.mocked(confirm).mockResolvedValue(false);
+				await renderApp();
+				setStreamerMode(true);
+				await act(async () => {
+					window.dispatchEvent(new CustomEvent("rpc:agentCancellationRequested", {
+						detail: { requestId: "req-private", taskId: "t1", projectId: "p1", taskTitle: "Target", subject, requester, reason },
+					}));
+				});
+
+				await waitFor(() => expect(confirm).toHaveBeenCalled());
+				const opts = vi.mocked(confirm).mock.calls[0][0];
+				expect(opts.title).toBe("•••••• #3 asks to cancel Alpha #12");
+				expect(JSON.stringify(opts)).not.toMatch(/Secret|Groom/);
+				expect(opts.reason).toEqual({ text: "••••••", from: { seq: 3, title: "••••••" } });
+			});
+
+			it("masks the asker on the completion offer, the bell and the toast", async () => {
+				await withCompletionOfferStyle("inline", async () => {
+					vi.mocked(api.request.getProjects).mockResolvedValue(projects);
+					vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: JSON.stringify({ screen: "project", projectId: "p1" }) });
+					vi.mocked(offerCompletion).mockReturnValue(new Promise(() => {}) as never);
+					await renderApp();
+					setStreamerMode(true);
+					await act(async () => {
+						window.dispatchEvent(new CustomEvent("rpc:agentCompletionRequested", {
+							detail: { requestId: "req-private-done", taskId: "t-overflow", projectId: "p1", taskTitle: "Target", subject, requester, reason },
+						}));
+					});
+
+					await waitFor(() => expect(offerCompletion).toHaveBeenCalled());
+					expect(JSON.stringify(vi.mocked(offerCompletion).mock.calls[0][0])).not.toMatch(/Secret|Groom/);
+					const masked = "•••••• #3 reports this task is done";
+					await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-reasons", JSON.stringify([masked])));
+					expect(await screen.findByText(masked)).toBeInTheDocument();
+					expect(screen.queryByText(/Secret|Groom/)).not.toBeInTheDocument();
+				});
+			});
+
+			it("names the asker as before once streamer mode is off", async () => {
+				vi.mocked(api.request.getProjects).mockResolvedValue(projects);
+				vi.mocked(confirm).mockResolvedValue(false);
+				await renderApp();
+				await act(async () => {
+					window.dispatchEvent(new CustomEvent("rpc:agentCancellationRequested", {
+						detail: { requestId: "req-public", taskId: "t1", projectId: "p1", taskTitle: "Target", subject, requester, reason },
+					}));
+				});
+
+				await waitFor(() => expect(confirm).toHaveBeenCalled());
+				expect(vi.mocked(confirm).mock.calls[0][0].title).toBe("Secret #3 asks to cancel Alpha #12");
+			});
+		});
+
 		it("responds with approved:false and stays in place when declined", async () => {
 			vi.mocked(api.request.getProjects).mockResolvedValue([
 				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },

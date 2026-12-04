@@ -121,6 +121,8 @@ export interface ApprovalRequester {
 	/** Set when another task shares the asker's seq, so the dialog says "#7-2" the way the board does. */
 	variantIndex?: number;
 	title: string;
+	/** The asking task's board id: streamer mode masks its name and title when that board is sensitive. */
+	projectId?: string;
 	projectName?: string;
 	/** The asking task is on the target's own board. */
 	sameBoard?: boolean;

@@ -53,6 +53,7 @@ export interface AgentRequestRequester {
 	/** The asking task's variant index, only when another task shares its seq. */
 	variantIndex?: number;
 	/** The asking task's board, and whether it is the target's board too. */
+	projectId?: string;
 	projectName?: string;
 	sameBoard?: boolean;
 }

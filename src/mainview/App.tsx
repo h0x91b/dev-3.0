@@ -95,7 +95,7 @@ import LaunchLocationGate from "./components/LaunchLocationGate";
 import { initTaskSoundPlayback, playTaskCompletionSound, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "./task-sounds";
 import { offerMergeCompletion } from "./utils/offerMergeCompletion";
 import { taskDialogInfoFromSubject } from "./utils/taskDialogInfo";
-import { approvalRequesterVars } from "./utils/approvalRequester";
+import { approvalRequesterVars, maskSilencedRequester } from "./utils/approvalRequester";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { unsavedWorkWarning } from "./utils/confirmTaskCompletion";
 import { createAgentRequestAbort } from "./utils/agentRequestAbort";
@@ -2541,7 +2541,7 @@ function App() {
 			noTaskView?: boolean;
 			nothingToDestroy?: boolean;
 		}) {
-			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy } = request;
+			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy } = maskSilencedRequester(request);
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
 			let approved = false;
@@ -2669,7 +2669,7 @@ function App() {
 		];
 		type DialogKind = (typeof kinds)[number];
 
-		async function showDestructiveDialog(kind: DialogKind, request: {
+		async function showDestructiveDialog(kind: DialogKind, pushed: {
 			requestId: string;
 			taskId: string;
 			projectId: string;
@@ -2681,6 +2681,7 @@ function App() {
 			notRunning?: boolean;
 			nothingToDestroy?: boolean;
 		}) {
+			const request = maskSilencedRequester(pushed);
 			const { requestId, taskId, projectId, taskTitle, subject, branchKept } = request;
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
