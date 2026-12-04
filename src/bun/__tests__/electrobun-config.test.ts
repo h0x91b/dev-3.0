@@ -1,16 +1,35 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import config, { publicAssetCopyEntries } from "../../../electrobun.config";
+import config, { MAC_USAGE_DESCRIPTIONS, publicAssetCopyEntries } from "../../../electrobun.config";
 import { assertPackagedConptyRuntime } from "../../shared/native-terminal-runtime";
 
 describe("electrobun macOS entitlements", () => {
-	it("includes microphone access with a usage description for voice mode", () => {
-		const macBuild = config.build.mac;
+	// Electrobun copies a string value verbatim into the signed entitlements, where the
+	// hardened runtime reads it as "not granted": the mic was dead in every pane (#2495).
+	it("grants microphone access as a real boolean, with the prompt text kept in Info.plist", () => {
+		const entitlements = config.build.mac.entitlements;
 
-		expect(macBuild.entitlements["com.apple.security.device.audio-input"]).toBe(
+		expect(entitlements["com.apple.security.device.audio-input"]).toBe(true);
+		expect(MAC_USAGE_DESCRIPTIONS.NSMicrophoneUsageDescription).toBe(
 			"Required for voice dictation in AI coding assistants",
 		);
+	});
+
+	it("never declares a hardened-runtime gate with a non-boolean value", () => {
+		const gates = Object.entries(config.build.mac.entitlements).filter(
+			([key]) => key.startsWith("com.apple.security.device.") || key.startsWith("com.apple.security.cs."),
+		);
+
+		expect(gates.length).toBeGreaterThan(0);
+		for (const [key, value] of gates) expect(typeof value, key).toBe("boolean");
+	});
+
+	it("writes the usage text in postBuild on macOS, before Electrobun signs the bundle", () => {
+		const hook = readFileSync(fileURLToPath(new URL("../../../scripts/package-native-host.ts", import.meta.url)), "utf8");
+
+		expect(config.scripts.postBuild).toBe("./scripts/package-native-host.ts");
+		expect(hook).toContain('process.env.ELECTROBUN_OS === "macos") await import("./apply-mac-usage-descriptions")');
 	});
 });
 

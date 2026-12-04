@@ -5,7 +5,8 @@
  *
  * Windows keeps its richer ConPTY proof (tasklist image names, PowerShell child,
  * update-archive re-verification in `postPackage`); macOS and Linux get the
- * equivalent assemble + stage + detached-lifecycle proof.
+ * equivalent assemble + stage + detached-lifecycle proof. macOS also gets its
+ * Info.plist privacy-prompt text first (apply-mac-usage-descriptions.ts).
  */
 
 if (process.platform === "win32") {
@@ -14,6 +15,9 @@ if (process.platform === "win32") {
 	// decisions/2026/08/06/vendor-rcedit-for-windows-icons.md.
 	await import("./embed-windows-icons");
 	await import("./verify-packaged-windows-conpty");
-} else await import("./package-posix-native-host");
+} else {
+	if (process.env.ELECTROBUN_OS === "macos") await import("./apply-mac-usage-descriptions");
+	await import("./package-posix-native-host");
+}
 
 export {};

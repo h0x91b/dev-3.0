@@ -4,6 +4,15 @@ import { MINIMUM_WINDOWS_CONPTY_BUN_VERSION } from "./src/shared/native-terminal
 import { RELEASE_BASE_URL } from "./src/shared/release-feed";
 
 /**
+ * Info.plist privacy-prompt text that cannot ride on its entitlement: Electrobun
+ * copies a string entitlement value verbatim into the signed entitlements, so the
+ * entitlement is `true` and this text is written by scripts/apply-mac-usage-descriptions.ts.
+ */
+export const MAC_USAGE_DESCRIPTIONS: Record<string, string> = {
+	NSMicrophoneUsageDescription: "Required for voice dictation in AI coding assistants",
+};
+
+/**
  * Vite copies `src/mainview/public/*` to the dist root, but `copy` below is an
  * allow-list, so anything missing from it never reaches the bundle and the
  * remote server answers the SPA index.html instead — a service worker served as
@@ -71,8 +80,9 @@ export default {
 			codesign: false,
 			notarize: false,
 			entitlements: {
-				"com.apple.security.device.audio-input":
-					"Required for voice dictation in AI coding assistants",
+				// A boolean gate: a string value reads as "not granted" under the hardened
+				// runtime. The prompt text is MAC_USAGE_DESCRIPTIONS, applied in postBuild.
+				"com.apple.security.device.audio-input": true,
 				"com.apple.security.files.desktop.read-write":
 					"dev-3.0 manages git worktrees and terminals for projects on your Desktop.",
 				"com.apple.security.files.downloads.read-write":
