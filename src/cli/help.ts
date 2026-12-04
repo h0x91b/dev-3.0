@@ -100,9 +100,9 @@ const COMMANDS: CommandHelp[] = [
 			{
 				name: "spawn",
 				usage: "dev3 agent spawn [--task <id>] [--project <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff] [--window [name]] [--reason <text>] [--json]",
-				summary: "Add one agent pane to a running task, sharing its existing worktree.",
+				summary: "Add one agent pane to a running task, sharing its existing folder.",
 				details: [
-					"--task <id>     Target task, or the current worktree's task. Supports seq:<N>.",
+					"--task <id>     Target task, or the current task. Supports seq:<N>.",
 					"--agent <id>    Exact agent ID from agent list; omitted = global default.",
 					"--config <id>   Model/effort preset belonging to --agent; omitted = its default.",
 					"Uses the chosen harness's default account; only the user can select another in the approval dialog.",
@@ -187,7 +187,7 @@ const COMMANDS: CommandHelp[] = [
 					"             raw description, overview, status, branch, labelIds, priority,",
 					"             prStatus (last PR poll), hibernated, keepAlive, ...",
 					"             --notes / --history add those arrays to it.",
-					"Without an id, targets the current worktree's task.",
+					"Without an id, targets the current task.",
 				],
 			},
 			{
@@ -330,7 +330,7 @@ const COMMANDS: CommandHelp[] = [
 				usage: "dev3 task open [<id>] [--task <id>]",
 				summary: "Focus the app on a task (same navigation as a dev3://task/<id> link).",
 				details: [
-					"Without an id, targets the current worktree's task.",
+					"Without an id, targets the current task.",
 					"Honors the split-vs-fullscreen task open-mode preference.",
 					"Reopens a window when the app sits window-less in the dock.",
 				],
@@ -474,7 +474,7 @@ const COMMANDS: CommandHelp[] = [
 			"--from <x>       An event id from the ID column (`8eb2da3d`, or any unambiguous prefix), a cursor (`2026-08-29T10:12:03.114`, the `Cursor:` line of a previous run), a plain date/instant, or a duration like 2h / 30m / 3d / 1w.",
 			"An id is the shortest form to carry, but notes can be deleted and a task keeps only its 50 most recent — a vanished id exits 19 rather than reporting a quiet board.",
 			"--limit <n>      Cap the lines, 1..1000 (default 100). The OLDEST matches are kept and the dropped newer ones are counted.",
-			"--project <ref>  One board; `--project all` sweeps every board. Defaults to the current worktree's project.",
+			"--project <ref>  One board; `--project all` sweeps every board. Defaults to the current task's project.",
 			"--kind all|note|move  `note` is something written down; `move` is the card changing column — created, a status change (completed and cancelled included), or a custom-column move.",
 			"A cursor from a filtered run covers that kind ONLY: reusing it without the same --kind skips the other kinds in the same span. The command says so on every filtered run.",
 			"Movements are recorded from the version that shipped them onward. Moves made before that were never stored by any version and are gone — the feed shows no movement older than your upgrade, and never invents one.",
@@ -1151,7 +1151,7 @@ const COMMANDS: CommandHelp[] = [
 			"--desktop     Fire a native OS notification instead of an in-app toast (requires a task).",
 			"--duration cannot be combined with --desktop; native notification lifetime is controlled by the OS.",
 			"When a task is in context the toast/notification is clickable and opens that task.",
-			"Targets the current worktree's task; override with --task <id>.",
+			"Targets the current task; override with --task <id>.",
 		],
 	},
 	{
@@ -1165,7 +1165,7 @@ const COMMANDS: CommandHelp[] = [
 			"--clear      Lower the badge now and drop every accumulated reason.",
 			"The badge also clears when the user opens the task.",
 			"--clear takes no reason; clear a resolved alert, then raise a new one if needed.",
-			"Targets the current worktree's task; override with --task <id>.",
+			"Targets the current task; override with --task <id>.",
 		],
 	},
 	{
@@ -1197,8 +1197,8 @@ const COMMANDS: CommandHelp[] = [
 			"Text is ONE of: a positional arg, --message, - (read stdin), or @file. Backticks and $",
 			"inside double quotes are expanded by YOUR shell before dev3 sees them — dev3 cannot",
 			"restore that text, so send code-heavy bodies with - or @file. An agent may schedule its own wake-up.",
-			"Targets the current worktree's task; override with --task <id>.",
-			"Messaging ANOTHER task from a worktree wraps the text in a <dev3-ai-message> envelope",
+			"Targets the current task; override with --task <id>.",
+			"Messaging ANOTHER task from a task wraps the text in a <dev3-ai-message> envelope",
 			"carrying your seq + a reply command that reaches you, this agent, so the receiver knows",
 			"who wrote it. When dev3 cannot prove which agent you are, it carries no reply command.",
 			`Hard limit ${MAX_SCHEDULED_MESSAGE_LENGTH} chars. Past ${AGENT_MESSAGE_SPILL_THRESHOLD_BYTES} bytes the body no longer fits a`,
@@ -1309,7 +1309,7 @@ const COMMANDS: CommandHelp[] = [
 		usage: "dev3 peek [--task <id|seq:N>] [--project <id>] [--pane <N|paneId>] [--lines <N>] [--json] [--follow [--interval <s>]]",
 		details: [
 			"Prints a header, one line per pane (command, alive/dead, age of last output) and the tail of the focused pane.",
-			"--task <id>      Any task on this project's board; defaults to the current worktree's task.",
+			"--task <id>      Any task on this project's board; defaults to the current task.",
 			"--project <id>   Look on ANOTHER board. Without it the lookup stays in the project the shell",
 			"                 sits in (its worktree, or the checkout the cwd belongs to), because every",
 			"                 board counts seq from 1. A ref this board lacks names the boards that have it.",

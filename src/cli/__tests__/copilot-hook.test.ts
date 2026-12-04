@@ -5,9 +5,15 @@ vi.mock("../socket-client", () => ({
 	sendRequest: vi.fn(),
 }));
 
+vi.mock("../context", () => ({
+	readProjectDirect: vi.fn(() => null),
+	readTaskDirect: vi.fn(() => null),
+}));
+
 import { sendRequest } from "../socket-client";
+import { readProjectDirect, readTaskDirect, type ProjectDirect } from "../context";
 import { handleCopilotHook } from "../commands/copilot-hook";
-import { GENERIC_SKILL_BODY } from "../../shared/agent-skill-content";
+import { GENERIC_SKILL_BODY, skillBodyFor } from "../../shared/agent-skill-content";
 
 const mockSend = vi.mocked(sendRequest);
 const SOCKET = "/tmp/test.sock";
@@ -118,6 +124,34 @@ describe("handleCopilotHook", () => {
 		await handleCopilotHook("sessionStart", payload(), null, null);
 		expect(mockSend).not.toHaveBeenCalled();
 		expect(JSON.parse(stdout).additionalContext).toBe(GENERIC_SKILL_BODY);
+	});
+
+	it("answers a task that shares its project folder with the shared-folder protocol", async () => {
+		mockSend.mockResolvedValue({ id: "1", ok: true, data: {} });
+		vi.mocked(readProjectDirect).mockReturnValueOnce({ id: "project-1", name: "p", path: "/p", gitWorkflow: false } as unknown as ProjectDirect);
+		vi.mocked(readTaskDirect).mockReturnValueOnce({ id: "task-1" });
+
+		await handleCopilotHook("sessionStart", payload(), SOCKET, CONTEXT);
+
+		const body = JSON.parse(stdout).additionalContext as string;
+		expect(body).toBe(skillBodyFor("generic", "shared-folder"));
+		expect(body).not.toBe(GENERIC_SKILL_BODY);
+	});
+
+	it("falls back to the worktree protocol when the project is found but the task is not", async () => {
+		vi.mocked(readProjectDirect).mockReturnValueOnce({ id: "project-1", name: "p", path: "/p", gitWorkflow: false } as unknown as ProjectDirect);
+
+		await handleCopilotHook("sessionStart", payload(), null, CONTEXT);
+
+		expect(JSON.parse(stdout)).toEqual({ additionalContext: GENERIC_SKILL_BODY });
+	});
+
+	it("falls back to the worktree protocol when the data files cannot be read", async () => {
+		vi.mocked(readProjectDirect).mockImplementationOnce(() => { throw new Error("corrupt projects.json"); });
+
+		await handleCopilotHook("sessionStart", payload(), null, CONTEXT);
+
+		expect(JSON.parse(stdout)).toEqual({ additionalContext: GENERIC_SKILL_BODY });
 	});
 
 	// A non-zero exit or non-JSON stdout on preToolUse is fail-closed in Copilot:
