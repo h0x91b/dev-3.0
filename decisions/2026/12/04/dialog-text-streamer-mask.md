@@ -8,7 +8,7 @@
 - The launch modal blurs the "Asked by task" line, the spawn prompt and the tab line with the same mask as its card. `SecretRequestModal` blurs its task title and command.
 - `ConfirmDialog` blurs the outcome card's status value, the merge dialog's branch name.
 - `offerMergeCompletion` skips the notify-only toast when `isProjectSilencedForDisplay(projectId)` holds, and returns `suppressed`, like every other toast for a sensitive board.
-- `maskClass(id)` fails closed: in streamer mode it returns the blur class for any project id until the sensitive ids are first published. Only a successful `loadProjects` makes the first publication; the `state.projects` effect republishes after that. A failed load publishes nothing, so id-keyed masks stay on until a retry succeeds. The mask is reactive, so it clears as soon as a list arrives.
+- `maskClass(id)` fails closed: in streamer mode it returns the blur class for any project id until the sensitive ids are first published. Every successful `getProjects` publishes: the initial `loadProjects` and the dashboard refresh, which is the retry after a failed load. The `state.projects` effect republishes only once a list has published. A failed load publishes nothing, so id-keyed masks stay on until a later fetch succeeds. The mask is reactive, so it clears as soon as a list arrives.
 
 ## Risks
 - In streamer mode with a failed project load, every id-keyed mask blurs, on any board. Accepted: without the list there is no way to tell which boards are safe.
