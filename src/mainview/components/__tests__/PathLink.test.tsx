@@ -205,6 +205,12 @@ describe("TaskDescriptionMarkdown path links", () => {
 		expect(container.textContent).not.toContain("\\");
 	});
 
+	it("reads escaped underscores in a file name with an extension and a :line suffix as escapes", async () => {
+		const { container } = wrap(<TaskDescriptionMarkdown body={"See snake\\_case\\_name.py:12 and snake\\_case\\_name.py:12:5"} projectId="p1" taskId="t1" />);
+		expect(await screen.findAllByRole("button", { name: /snake_case_name\.py/ })).toHaveLength(2);
+		expect(container.textContent).not.toContain("\\");
+	});
+
 	it("keeps an extension-less Windows path whose only separators come before an underscore", async () => {
 		const { container } = wrap(<TaskDescriptionMarkdown body={"Built build\\_a\\_b"} projectId="p1" taskId="t1" />);
 		await screen.findByRole("button", { name: /_b/ });
