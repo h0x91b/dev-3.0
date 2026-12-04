@@ -89,8 +89,10 @@ describe("before the sensitive ids are published", () => {
 		expect(screen.getByTestId("fresh").className).toContain(MASK_CLASS);
 		// Locking refuses navigation, so it waits for real data instead of failing closed.
 		expect(screen.getByTestId("fresh").textContent).toBe("open");
+		expect(fresh.areSensitiveProjectIdsPublished()).toBe(false);
 
 		act(() => fresh.setSensitiveProjectIds([]));
+		expect(fresh.areSensitiveProjectIdsPublished()).toBe(true);
 		expect(screen.getByTestId("fresh").className).toBe("");
 		act(() => streamer.setStreamerMode(false));
 	});
