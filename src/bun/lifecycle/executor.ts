@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import type {
 	ColumnAgentConfig,
 	ColumnAgentFailureReason,
@@ -1070,6 +1071,20 @@ function pushEffect(effect: Extract<LifecycleEffect, { type: "push" }>, ctx: Lif
 	}
 }
 
+/**
+ * A poll that read the same PR state again would only refresh `cachedAt`, which
+ * nothing reads — and each write saves the whole project's task file.
+ */
+function prStatusUnchanged(task: Task, payload: { prNumber?: number; prUrl?: string | null; cache?: Task["prStatusCache"] }): boolean {
+	if (payload.prNumber !== undefined && payload.prNumber !== task.prNumber) return false;
+	if (payload.prUrl !== undefined && payload.prUrl !== task.prUrl) return false;
+	if (payload.cache === undefined) return true;
+	if (!payload.cache || !task.prStatusCache) return payload.cache === task.prStatusCache;
+	const { cachedAt: _fresh, ...fresh } = payload.cache;
+	const { cachedAt: _saved, ...saved } = task.prStatusCache;
+	return isDeepStrictEqual(JSON.parse(JSON.stringify(fresh)), JSON.parse(JSON.stringify(saved)));
+}
+
 export async function executeLifecycleEffect(
 	effect: LifecycleEffect,
 	ctx: LifecycleExecutionContext,
@@ -1628,6 +1643,7 @@ export async function executeLifecycleEffect(
 						title: payload.cache?.prTitle ?? null,
 					}, new Date().toISOString())
 					: null;
+				if (!pullRequests && prStatusUnchanged(ctx.task, payload)) return {};
 				ctx.task = await data.updateTask(ctx.project, ctx.task.id, {
 					...(payload.prNumber !== undefined ? { prNumber: payload.prNumber } : {}),
 					...(payload.prUrl !== undefined ? { prUrl: payload.prUrl } : {}),

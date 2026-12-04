@@ -15334,6 +15334,45 @@ describe("checkOpenPRsForPromotion", () => {
 		expect(data.updateTask).not.toHaveBeenCalledWith(project, task.id, { status: "review-by-colleague" });
 	});
 
+	it("leaves a hibernated task in place and logs the deferred promotion once, never as a move", async () => {
+		const { project, task } = setup({ id: "hibernated-task", hibernated: true });
+		vi.mocked(github.readTaskPullRequest).mockResolvedValue(answer());
+		const info = vi.spyOn(pollerLog, "info");
+		await handlers.refreshTaskPrStatus({ taskId: task.id, projectId: project.id });
+		await handlers.refreshTaskPrStatus({ taskId: task.id, projectId: project.id });
+		// Earlier tests' detached work logs for their own task id; only this task's lines count.
+		const messages = info.mock.calls
+			.filter(([, fields]) => (fields as { taskId?: string } | undefined)?.taskId === task.id.slice(0, 8))
+			.map(([message]) => message);
+		info.mockRestore();
+		expect(messages).not.toContain("Open PR detected — promoting to review-by-colleague");
+		expect(messages.filter((message) => message.includes("deferred until the task wakes"))).toHaveLength(1);
+		expect(data.updateTask).not.toHaveBeenCalledWith(project, task.id, expect.objectContaining({ status: expect.anything() }));
+	});
+
+	it("does not rewrite the task when a poll reads the same PR state again", async () => {
+		const { project } = setup({ status: "review-by-colleague", prNumber: 42, prUrl: "https://github.com/test/repo/pull/42" });
+		let stored = (await data.getTask(project, "")) as Task;
+		vi.mocked(data.loadTasks).mockImplementation(async () => [stored]);
+		vi.mocked(data.getTask).mockImplementation(async () => stored);
+		vi.mocked(data.updateTask).mockImplementation(async (_project, _taskId, updates) => {
+			stored = JSON.parse(JSON.stringify({ ...stored, ...updates }));
+			return stored;
+		});
+		vi.mocked(github.readTaskPullRequest).mockResolvedValue(answer());
+		const cacheWrites = () => vi.mocked(data.updateTask).mock.calls.filter(([, , updates]) => "prStatusCache" in updates).length;
+
+		await handlers.refreshTaskPrStatus({ taskId: stored.id, projectId: project.id });
+		expect(cacheWrites()).toBe(1);
+		await handlers.refreshTaskPrStatus({ taskId: stored.id, projectId: project.id });
+		expect(cacheWrites()).toBe(1);
+
+		vi.mocked(github.readTaskPullRequest).mockResolvedValue(answer({ statusCheckRollup: [{ status: "COMPLETED", conclusion: "FAILURE" }] }));
+		await handlers.refreshTaskPrStatus({ taskId: stored.id, projectId: project.id });
+		expect(cacheWrites()).toBe(2);
+		expect(stored.prStatusCache?.ciStatus).toBe("failure");
+	});
+
 	it.each([
 		[{ worktreePath: null }, {}], [{ status: "in-progress" }, {}], [{}, { peerReviewEnabled: false }],
 	])("skips tasks without a PR watch: %j %j", async (task, project) => {

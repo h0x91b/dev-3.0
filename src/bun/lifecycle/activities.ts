@@ -480,6 +480,7 @@ export function _resetPRPollerState(): void {
 		delete runtime.prPending;
 	});
 	prLastTickAt = 0;
+	promotionDeferralLogged.clear();
 	scheduleRandom = Math.random;
 	Object.assign(prTick, {
 		generation: 0, inFlight: null, lastHeartbeatAt: 0, lastCompletedAt: 0, lastTickMs: 0,
@@ -633,6 +634,23 @@ function startPrWatchRun(taskId: string, run: Promise<void>): void {
 	});
 }
 
+// Tasks whose deferred promotion was already logged, so a long hibernation logs it once.
+const promotionDeferralLogged = new Set<string>();
+
+/** Mirrors the `prDetected` promotion rule in machine.ts: log a move only when one is requested. */
+function logPrPromotion(task: Task, isOpenNonDraft: boolean, branch: string, pr: number): void {
+	const eligible = isOpenNonDraft && task.status === "review-by-user" && !lifecycleActorRuntime(task.id).prPromoted;
+	if (!eligible || !task.hibernated) promotionDeferralLogged.delete(task.id);
+	if (!eligible) return;
+	const fields = { taskId: task.id.slice(0, 8), branch, pr };
+	if (!task.hibernated) {
+		log.info("Open PR detected — promoting to review-by-colleague", fields);
+	} else if (!promotionDeferralLogged.has(task.id)) {
+		promotionDeferralLogged.add(task.id);
+		log.info("Open PR detected — promotion to review-by-colleague deferred until the task wakes", fields);
+	}
+}
+
 export async function reportTaskPrStatus(
 	project: Project, task: Task, branchName: string, pr: GitHubPullRequestSummary,
 	suggestCompletion: boolean, checkedAt: number, skipUnchanged = false, trace: PollTrace = { stage: "" },
@@ -690,13 +708,7 @@ export async function reportTaskPrStatus(
 	const signalKey = matchesBranch ? computeSignalKey(ciStatus, reviewState) : null;
 	const signalReason = signalKey ? reasonForSignal(ciStatus, reviewState) : undefined;
 	const isOpenNonDraft = isOpenPr && isDraft === false;
-	if (isOpenNonDraft && task.status === "review-by-user") {
-		log.info("Open PR detected — promoting to review-by-colleague", {
-			taskId: task.id.slice(0, 8),
-			branch: branchName,
-			pr: prNumber,
-		});
-	}
+	logPrPromotion(task, isOpenNonDraft, branchName, prNumber);
 	trace.stage = "dispatch-pr-detected";
 	await dispatchLifecycleFinding(project, task, {
 		type: "prDetected",
