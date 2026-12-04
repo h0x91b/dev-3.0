@@ -166,10 +166,26 @@ describe("startRendererHeartbeat", () => {
 
 	it("counts input inside an artifact frame, which never reaches this window", () => {
 		stop = startRendererHeartbeat("win-a");
+		artifactViewerOpened();
 		vi.advanceTimersByTime(4_000);
 		artifactInputSeen();
 		vi.advanceTimersByTime(2_000);
 		expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].inputIdleMs).toBe(2_000);
+	});
+
+	it("ignores artifact input with no viewer open or the page hidden — artifact script can forge it", () => {
+		stop = startRendererHeartbeat("win-a");
+		const lastIdle = () => heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].inputIdleMs;
+		vi.advanceTimersByTime(4_000);
+		artifactInputSeen(); // no viewer open
+		vi.advanceTimersByTime(2_000);
+		expect(lastIdle()).toBeGreaterThan(60_000);
+		artifactViewerOpened();
+		setVisibility("hidden");
+		artifactInputSeen();
+		setVisibility("visible");
+		vi.advanceTimersByTime(2_000);
+		expect(lastIdle()).toBeGreaterThan(60_000);
 	});
 
 	it("stops listening for input once disposed", () => {

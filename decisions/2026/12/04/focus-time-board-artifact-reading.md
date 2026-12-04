@@ -13,7 +13,7 @@ After `focus-time-from-renderer-heartbeats`, "your time" still missed three comm
 ## Risks
 
 - A walk-away with the window still focused now credits up to 3 minutes instead of 1.
-- Artifact script can post `dev3-artifact-input` itself and keep a focused, visible window counted as active. That inflates a local stat only; artifacts are pages the user opened.
+- Artifact pages are untrusted: their script can post `dev3-artifact-input` itself. `artifactInputSeen` only takes it while a viewer is open and the page is visible, and stamps the current time, so a forged message earns no more than real input would. It can still keep a focused, visible window counted as active, which inflates a local stat only.
 - `project-focus.json` is a new file. Older app versions ignore it, so nothing breaks, and their board time is simply not recorded.
 - Board time is not in `dev3 stats productivity` (a per-task listing) and does not add a project to the per-project table unless the project completed something in the period, which is how task focus already behaves.
 

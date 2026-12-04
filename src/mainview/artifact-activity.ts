@@ -28,7 +28,13 @@ export function artifactViewerClosed(now = Date.now()): void {
 	artifactActivity.lastActivityAt = now;
 }
 
+/**
+ * Input the artifact frame reported. Artifact script can send this too, so it only
+ * counts while a viewer is open and the page is on screen, and it stamps `now`,
+ * never a time the message carries: no more credit than real input would earn.
+ */
 export function artifactInputSeen(now = Date.now()): void {
+	if (artifactActivity.open === 0 || document.visibilityState !== "visible") return;
 	artifactActivity.lastInputAt = now;
 }
 
