@@ -75,6 +75,37 @@ describe("verdict by project id", () => {
 	});
 });
 
+describe("before the sensitive ids are published", () => {
+	it("masks an id in streamer mode, then follows the published set", async () => {
+		vi.resetModules();
+		const fresh = await import("../sensitive-projects");
+		const streamer = await import("../streamer-mode");
+		function FreshProbe({ id }: { id: string }) {
+			const privacy = fresh.useProjectPrivacy();
+			return <span data-testid="fresh" className={privacy.maskClass(id)}>{privacy.isLocked(id) ? "locked" : "open"}</span>;
+		}
+		act(() => streamer.setStreamerMode(true));
+		render(<FreshProbe id="p1" />);
+		expect(screen.getByTestId("fresh").className).toContain(MASK_CLASS);
+		// Locking refuses navigation, so it waits for real data instead of failing closed.
+		expect(screen.getByTestId("fresh").textContent).toBe("open");
+
+		act(() => fresh.setSensitiveProjectIds([]));
+		expect(screen.getByTestId("fresh").className).toBe("");
+		act(() => streamer.setStreamerMode(false));
+	});
+
+	it("masks nothing while streamer mode is off", async () => {
+		vi.resetModules();
+		const fresh = await import("../sensitive-projects");
+		function FreshProbe() {
+			return <span data-testid="fresh" className={fresh.useProjectPrivacy().maskClass("p1")} />;
+		}
+		render(<FreshProbe />);
+		expect(screen.getByTestId("fresh").className).toBe("");
+	});
+});
+
 describe("the published set", () => {
 	it("keeps the last publication", () => {
 		setSensitiveProjectIds(["a", "b"], true);

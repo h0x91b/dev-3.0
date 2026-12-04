@@ -6,6 +6,7 @@ import { RPC_STATUS_EVENT } from "../diagnostics";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import { useT } from "../i18n";
+import { useProjectPrivacy } from "../sensitive-projects";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import { useReducedMotion } from "../utils/useReducedMotion";
@@ -85,6 +86,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	const t = useT();
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	const reducedMotion = useReducedMotion();
+	const mask = useProjectPrivacy().maskClass(request.projectId);
 	const [agents, setAgents] = useState<CodingAgent[]>([]);
 	const [globalSettings, setGlobalSettings] = useState<GlobalSettings | null>(null);
 	// One row per variant the launch will start. Exactly one until the user adds
@@ -327,7 +329,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							})}
 					</p>
 
-					{request.reason && <ApprovalReasonNote reason={request.reason} />}
+					{request.reason && <ApprovalReasonNote reason={request.reason} projectId={request.projectId} />}
 					{request.openDependencies && <OpenDependenciesNote seqs={request.openDependencies} />}
 
 					<TaskDialogSubjectCard
@@ -347,11 +349,11 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 					{request.spawn?.prompt && (
 						<div className="space-y-1">
 							<p className="text-fg-3 text-xs">{t("agentLaunch.initialPrompt")}</p>
-							<pre className="text-fg-2 text-sm whitespace-pre-wrap break-words max-h-40 overflow-y-auto">{request.spawn.prompt}</pre>
+							<pre className={`text-fg-2 text-sm whitespace-pre-wrap break-words max-h-40 overflow-y-auto ${mask}`}>{request.spawn.prompt}</pre>
 						</div>
 					)}
 					{request.spawn?.handoff && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnHandoff")}</p>}
-					{request.spawn?.window && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnWindow", { name: request.spawn.window })}</p>}
+					{request.spawn?.window && <p className={`text-fg-3 text-xs ${mask}`}>{t("agentLaunch.spawnWindow", { name: request.spawn.window })}</p>}
 
 					{/* Only speaks up under real pressure, and the forecast scales with
 					    the variant count — same banner the Launch modal shows. A session

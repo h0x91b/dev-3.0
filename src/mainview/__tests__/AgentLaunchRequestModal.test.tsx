@@ -758,4 +758,33 @@ describe("AgentLaunchRequestModal — variants", () => {
 			setSensitiveProjectIds([], true);
 		}
 	});
+
+	it("blurs the reason, the spawn prompt and its tab for a task on a sensitive board", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["proj-1"]);
+		try {
+			const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
+			renderModal(makeRequest({ reason: { text: "Secret reason" }, spawn: { choice, prompt: "Secret prompt", handoff: false, window: "Secret tab" } }));
+			expect((await screen.findByText("Secret reason")).className).toContain("streamer-private");
+			expect(screen.getByText("Secret prompt").className).toContain("streamer-private");
+			expect(screen.getByText("Opens in a separate tab: Secret tab").className).toContain("streamer-private");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([]);
+		}
+	});
+
+	it("leaves the reason and the spawn prompt readable for a board that is not sensitive", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["other-board"]);
+		try {
+			const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
+			renderModal(makeRequest({ reason: { text: "Open reason" }, spawn: { choice, prompt: "Open prompt", handoff: false } }));
+			expect((await screen.findByText("Open reason")).className).not.toContain("streamer-private");
+			expect(screen.getByText("Open prompt").className).not.toContain("streamer-private");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([]);
+		}
+	});
 });

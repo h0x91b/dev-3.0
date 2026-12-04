@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import type { Label, TaskPriority } from "../shared/types";
 import TaskDialogSubjectCard from "./components/TaskDialogSubjectCard";
 import { useT } from "./i18n";
+import { useProjectPrivacy } from "./sensitive-projects";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "./utils/dialog-keyboard-guard";
 import { useFocusTrap } from "./utils/useFocusTrap";
 import type { ApprovalReason } from "../shared/approval-reason";
@@ -279,6 +280,7 @@ function useDeferredBlock(deferred: ConfirmOptions["deferred"]): DeferredState {
 function ConfirmDialog({ pending, close }: { pending: PendingConfirm; close: (result: boolean | string) => void }) {
 	const t = useT();
 	const trapRef = useFocusTrap<HTMLDivElement>();
+	const mask = useProjectPrivacy().maskClass(pending.info?.projectId);
 
 	const confirmLabel = pending.confirmLabel;
 	const cancelLabel = pending.cancelLabel ?? t("confirmDialog.cancel");
@@ -444,7 +446,7 @@ function ConfirmDialog({ pending, close }: { pending: PendingConfirm; close: (re
 					<div className="flex min-w-0 items-center gap-2 rounded-lg border border-success/25 bg-success/10 px-3 py-2 text-xs">
 						<span className="text-success" aria-hidden>✓</span>
 						<span className="font-medium text-fg-2">{pending.outcomeCards.statusLabel}</span>
-						<span className="min-w-0 truncate font-mono text-fg-3">{pending.outcomeCards.statusValue}</span>
+						<span className={`min-w-0 truncate font-mono text-fg-3 ${mask}`}>{pending.outcomeCards.statusValue}</span>
 					</div>
 				)}
 				{!pending.outcomeCards && <p className={`text-fg-2 leading-relaxed whitespace-pre-line ${anchored ? "text-xs" : "text-sm"}`}>{pending.message}</p>}
