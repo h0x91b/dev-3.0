@@ -5850,6 +5850,18 @@ describe("App publishes the sensitive project ids", () => {
 	it("publishes nothing when the load fails, so id-keyed masks stay on", async () => {
 		vi.mocked(api.request.getProjects).mockRejectedValue(new Error("offline"));
 		await renderApp();
+		// The initial load and the dashboard refresh have both failed.
+		await waitFor(() => expect(api.request.getProjects).toHaveBeenCalledTimes(2));
+		await act(async () => {});
 		expect(areSensitiveProjectIdsPublished()).toBe(false);
+	});
+
+	it("publishes them when the dashboard refresh succeeds after a failed load", async () => {
+		vi.mocked(api.request.getProjects)
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValue([{ id: "p-secret", name: "Secret", path: "/s", sensitive: true } as Project]);
+		await renderApp();
+		await waitFor(() => expect(areSensitiveProjectIdsPublished()).toBe(true));
+		expect([...getSensitiveProjectIds()]).toEqual(["p-secret"]);
 	});
 });
