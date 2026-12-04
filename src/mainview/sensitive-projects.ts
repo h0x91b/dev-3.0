@@ -26,17 +26,44 @@ export const MASK_CLASS = "streamer-private";
 export const SENSITIVE_PROJECTS_CHANGED_EVENT = "dev3:sensitiveProjectsChanged";
 
 let sensitiveIds: ReadonlySet<string> = new Set();
+/** False until the ids come from a loaded project list: before that an empty set means "unknown", not "none". */
+let sensitiveIdsLoaded = false;
+const loadedWaiters = new Set<() => void>();
 
 export function isProjectSensitive(project: Project | null | undefined): boolean {
 	return Boolean(project?.sensitive);
 }
 
-/** Publish the sensitive project ids. Called by `App.tsx` on every project change. */
-export function setSensitiveProjectIds(ids: string[]): void {
+/** Publish the sensitive project ids. Called by `App.tsx` on every project change; `loaded` is false while the list is still loading. */
+export function setSensitiveProjectIds(ids: string[], loaded = true): void {
+	sensitiveIdsLoaded = loaded;
+	if (loaded) {
+		for (const resolve of loadedWaiters) resolve();
+		loadedWaiters.clear();
+	}
 	const next = new Set(ids);
 	if (next.size === sensitiveIds.size && [...next].every((id) => sensitiveIds.has(id))) return;
 	sensitiveIds = next;
 	window.dispatchEvent(new Event(SENSITIVE_PROJECTS_CHANGED_EVENT));
+}
+
+/**
+ * Resolves once `isProjectSilencedForDisplay` can be trusted: at once with streamer
+ * mode off, else when the project list has loaded. A dialog replayed at startup
+ * waits on this, or it would mask against an empty set. `timeoutMs` keeps a list
+ * that never loads from holding the dialog forever.
+ */
+export function whenSensitiveProjectsKnown(timeoutMs = 10_000): Promise<void> {
+	if (sensitiveIdsLoaded || !isStreamerModeOn()) return Promise.resolve();
+	return new Promise((resolve) => {
+		const done = () => {
+			clearTimeout(timer);
+			loadedWaiters.delete(done);
+			resolve();
+		};
+		const timer = setTimeout(done, timeoutMs);
+		loadedWaiters.add(done);
+	});
 }
 
 export function getSensitiveProjectIds(): ReadonlySet<string> {

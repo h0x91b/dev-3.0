@@ -10,14 +10,16 @@ export function requesterSeqLabel(requester: ApprovalRequester): string {
 /**
  * Interpolation values for the "another task asks" dialog copy. Seqs are per board,
  * so the copy always names a board; `crossBoard` picks the strings that name both.
+ * The target's board is masked here, the asker's by `maskSilencedRequester`.
  */
-export function approvalRequesterVars(requester: ApprovalRequester, target: { seqLabel?: string; projectName?: string } | undefined) {
+export function approvalRequesterVars(requester: ApprovalRequester, target: { seqLabel?: string; projectName?: string } | undefined, targetProjectId: string) {
+	const targetName = target?.projectName && isProjectSilencedForDisplay(targetProjectId) ? PRIVATE_REQUESTER_MASK : target?.projectName;
 	const vars = {
 		seq: requesterSeqLabel(requester),
 		title: requester.title,
 		target: target?.seqLabel ?? "",
-		board: requester.projectName ?? target?.projectName ?? "",
-		targetBoard: target?.projectName ?? "",
+		board: requester.projectName ?? targetName ?? "",
+		targetBoard: targetName ?? "",
 	};
 	return { vars, crossBoard: !requester.sameBoard && !!requester.projectName && !!vars.targetBoard };
 }

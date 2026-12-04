@@ -12,7 +12,7 @@ import { ignoreStartupReadFailure, startupRead } from "./startup-read";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
 import { useT, useLocale, type TranslationKey } from "./i18n";
 import { useStreamerMode } from "./streamer-mode";
-import { isProjectSilencedForDisplay, setSensitiveProjectIds } from "./sensitive-projects";
+import { isProjectSilencedForDisplay, setSensitiveProjectIds, whenSensitiveProjectsKnown } from "./sensitive-projects";
 import { statusKey } from "./i18n/status";
 import { columnAgentFailureCopy } from "./utils/columnAgentFailureToast";
 import { preparationFailureMessage } from "./utils/preparationFailureMessage";
@@ -2541,6 +2541,8 @@ function App() {
 			noTaskView?: boolean;
 			nothingToDestroy?: boolean;
 		}) {
+			// A startup replay can arrive before the project list: mask against the real verdict.
+			await whenSensitiveProjectsKnown();
 			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy } = maskSilencedRequester(request);
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
@@ -2681,6 +2683,7 @@ function App() {
 			notRunning?: boolean;
 			nothingToDestroy?: boolean;
 		}) {
+			await whenSensitiveProjectsKnown();
 			const request = maskSilencedRequester(pushed);
 			const { requestId, taskId, projectId, taskTitle, subject, branchKept } = request;
 			if (showing.has(requestId)) return;
@@ -2702,7 +2705,7 @@ function App() {
 					checkedAttachedRepo = expectedAttachedRepo;
 					return status;
 				});
-				const fromTask = request.requester && kind.fromTaskCopy && subject?.seqLabel ? { copy: kind.fromTaskCopy, ...approvalRequesterVars(request.requester, subject) } : null;
+				const fromTask = request.requester && kind.fromTaskCopy && subject?.seqLabel ? { copy: kind.fromTaskCopy, ...approvalRequesterVars(request.requester, subject, projectId) } : null;
 				const nothingToDestroy = request.nothingToDestroy && kind.fromTaskCopy ? t("app.approvalNothingToDestroy") : "";
 				// Reset copy has its own wording for the task state, so only cancellation adds this line.
 				const notRunning = request.notRunning && kind.fromTaskCopy ? t("app.approvalTargetNotRunning") : "";
@@ -3000,8 +3003,8 @@ function App() {
 	// Publish the sensitive ids so surfaces that only know a projectId (tmux
 	// sessions, notification payloads) can ask for the privacy verdict.
 	useEffect(() => {
-		setSensitiveProjectIds(state.projects.filter((p) => p.sensitive).map((p) => p.id));
-	}, [state.projects]);
+		setSensitiveProjectIds(state.projects.filter((p) => p.sensitive).map((p) => p.id), !state.loading);
+	}, [state.projects, state.loading]);
 
 	// Report streamer mode + the sensitive projects so the backend drops the OS
 	// notifications no renderer gate can intercept. Streamer mode is per-client

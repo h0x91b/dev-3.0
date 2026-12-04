@@ -4701,6 +4701,46 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				});
 			});
 
+			it("masks the TARGET's board when a task on another board asks about a sensitive one", async () => {
+				vi.mocked(api.request.getProjects).mockResolvedValue(projects);
+				vi.mocked(confirm).mockResolvedValue(false);
+				await renderApp();
+				setStreamerMode(true);
+				await act(async () => {
+					window.dispatchEvent(new CustomEvent("rpc:agentCancellationRequested", {
+						detail: {
+							requestId: "req-private-target", taskId: "t9", projectId: "p2", taskTitle: "Target",
+							subject: { ...subject, projectName: "Secret" },
+							requester: { seq: 3, title: "Public chores", projectId: "p1", projectName: "Alpha" },
+						},
+					}));
+				});
+
+				await waitFor(() => expect(confirm).toHaveBeenCalled());
+				const opts = vi.mocked(confirm).mock.calls[0][0];
+				expect(opts.title).toBe("Alpha #3 asks to cancel •••••• #12");
+				expect(`${opts.title} ${opts.message}`).not.toMatch(/Secret/);
+			});
+
+			it("masks a completion ask replayed at startup, before the project list has loaded", async () => {
+				setStreamerMode(true);
+				let releaseProjects!: (value: typeof projects) => void;
+				vi.mocked(api.request.getProjects).mockReturnValue(new Promise((resolve) => { releaseProjects = resolve; }) as never);
+				vi.mocked(api.request.listPendingCompletionRequests).mockResolvedValue([
+					{ requestId: "req-replayed-private", taskId: "t1", projectId: "p1", taskTitle: "Target", subject, requester, reason },
+				] as never);
+				vi.mocked(offerCompletion).mockReturnValue(new Promise(() => {}) as never);
+
+				render(<I18nProvider><App /></I18nProvider>);
+				await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+				expect(api.request.listPendingCompletionRequests).toHaveBeenCalled();
+				await act(async () => { releaseProjects(projects); });
+
+				await waitFor(() => expect(offerCompletion).toHaveBeenCalled());
+				expect(JSON.stringify(vi.mocked(offerCompletion).mock.calls[0][0])).not.toMatch(/Secret|Groom/);
+				expect(vi.mocked(offerCompletion).mock.calls[0][0].requester).toMatchObject({ title: "••••••", projectName: "••••••" });
+			});
+
 			it("names the asker as before once streamer mode is off", async () => {
 				vi.mocked(api.request.getProjects).mockResolvedValue(projects);
 				vi.mocked(confirm).mockResolvedValue(false);

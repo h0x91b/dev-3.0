@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import type { Project } from "../../shared/types";
 import { setStreamerMode } from "../streamer-mode";
@@ -8,6 +8,7 @@ import {
 	isProjectSensitive,
 	setSensitiveProjectIds,
 	useProjectPrivacy,
+	whenSensitiveProjectsKnown,
 } from "../sensitive-projects";
 
 function makeProject(overrides?: Partial<Project>): Project {
@@ -82,5 +83,38 @@ describe("the published set", () => {
 		expect(isProjectSensitive(makeProject({ sensitive: true }))).toBe(true);
 		expect(isProjectSensitive(makeProject())).toBe(false);
 		expect(isProjectSensitive(null)).toBe(false);
+	});
+});
+
+describe("whenSensitiveProjectsKnown", () => {
+	it("waits in streamer mode until the ids come from a loaded project list", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds([], false);
+		const settled = vi.fn();
+		void whenSensitiveProjectsKnown().then(settled);
+		await Promise.resolve();
+		expect(settled).not.toHaveBeenCalled();
+
+		setSensitiveProjectIds(["p1"]);
+		await Promise.resolve();
+		expect(settled).toHaveBeenCalled();
+	});
+
+	it("does not wait with streamer mode off", async () => {
+		setSensitiveProjectIds([], false);
+		await expect(whenSensitiveProjectsKnown()).resolves.toBeUndefined();
+	});
+
+	it("gives up after the timeout so a list that never loads cannot hold a dialog forever", async () => {
+		vi.useFakeTimers();
+		try {
+			setStreamerMode(true);
+			setSensitiveProjectIds([], false);
+			const known = whenSensitiveProjectsKnown(1_000);
+			vi.advanceTimersByTime(1_000);
+			await expect(known).resolves.toBeUndefined();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
