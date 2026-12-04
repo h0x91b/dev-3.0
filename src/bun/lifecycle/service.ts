@@ -37,6 +37,8 @@ export interface LifecycleActorRuntime {
 	prNextDue?: number;
 	prPending?: boolean;
 	prPromoted?: boolean;
+	/** The hibernated task's held-back PR promotion was already logged. */
+	prPromotionDeferred?: boolean;
 	prSignalKey?: string;
 	branchChecks?: Map<string, Promise<BranchStatus>>;
 	activeActivities?: Set<LifecycleActivity>;
@@ -269,6 +271,7 @@ class LifecycleService {
 					delete runtime.prNextDue;
 					delete runtime.prPending;
 					delete runtime.prPromoted;
+					delete runtime.prPromotionDeferred;
 					delete runtime.prSignalKey;
 				},
 			},
@@ -353,6 +356,7 @@ class LifecycleService {
 			delete runtime.prNextDue;
 			delete runtime.prPending;
 			delete runtime.prPromoted;
+			delete runtime.prPromotionDeferred;
 			delete runtime.prSignalKey;
 		}
 		runtime.activeActivities = nextActivities;

@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import type {
 	PRCIStatus,
 	PRInfo,
@@ -10,6 +9,7 @@ import type {
 } from "../../shared/types";
 import { buildTaskDialogSubject, getTaskTitle, resolveTaskCompareBaseBranch, taskSkipsMergeSuggestion, taskUsesWorktree } from "../../shared/types";
 import { savedPrMergedFromBranch } from "../../shared/task-pull-requests";
+import { samePrStatus } from "./pr-status-cache";
 import * as data from "../data";
 import * as git from "../git";
 import * as github from "../github";
@@ -475,12 +475,12 @@ export function stopPRDetectionPoller(): void {
 export function _resetPRPollerState(): void {
 	forEachLifecycleActorRuntime((runtime) => {
 		delete runtime.prPromoted;
+		delete runtime.prPromotionDeferred;
 		delete runtime.prSignalKey;
 		delete runtime.prNextDue;
 		delete runtime.prPending;
 	});
 	prLastTickAt = 0;
-	promotionDeferralLogged.clear();
 	scheduleRandom = Math.random;
 	Object.assign(prTick, {
 		generation: 0, inFlight: null, lastHeartbeatAt: 0, lastCompletedAt: 0, lastTickMs: 0,
@@ -634,19 +634,20 @@ function startPrWatchRun(taskId: string, run: Promise<void>): void {
 	});
 }
 
-// Tasks whose deferred promotion was already logged, so a long hibernation logs it once.
-const promotionDeferralLogged = new Set<string>();
-
-/** Mirrors the `prDetected` promotion rule in machine.ts: log a move only when one is requested. */
+/**
+ * Approximates the `prDetected` promotion rule in machine.ts on the poll's snapshot,
+ * so the log claims a move only when one is about to be requested.
+ */
 function logPrPromotion(task: Task, isOpenNonDraft: boolean, branch: string, pr: number): void {
-	const eligible = isOpenNonDraft && task.status === "review-by-user" && !lifecycleActorRuntime(task.id).prPromoted;
-	if (!eligible || !task.hibernated) promotionDeferralLogged.delete(task.id);
+	const runtime = lifecycleActorRuntime(task.id);
+	const eligible = isOpenNonDraft && task.status === "review-by-user" && !runtime.prPromoted;
+	if (!eligible || !task.hibernated) delete runtime.prPromotionDeferred;
 	if (!eligible) return;
 	const fields = { taskId: task.id.slice(0, 8), branch, pr };
 	if (!task.hibernated) {
 		log.info("Open PR detected — promoting to review-by-colleague", fields);
-	} else if (!promotionDeferralLogged.has(task.id)) {
-		promotionDeferralLogged.add(task.id);
+	} else if (!runtime.prPromotionDeferred) {
+		runtime.prPromotionDeferred = true;
 		log.info("Open PR detected — promotion to review-by-colleague deferred until the task wakes", fields);
 	}
 }
@@ -680,9 +681,8 @@ export async function reportTaskPrStatus(
 		authorLogin,
 		lastCommitAt,
 	};
-	if (skipUnchanged && task.prStatusCache) {
-		const { cachedAt: _, ...saved } = task.prStatusCache;
-		if (isDeepStrictEqual(saved, freshStatus)) return { found: isOpenPr, ciStatus, reported: true };
+	if (skipUnchanged && task.prStatusCache && samePrStatus(freshStatus, task.prStatusCache)) {
+		return { found: isOpenPr, ciStatus, reported: true };
 	}
 
 	const payload = {
@@ -862,6 +862,7 @@ export async function checkOpenPRsForPromotion(tick?: PrTickInFlight): Promise<v
 		if (liveTaskIds.has(taskId)) return;
 		delete runtime.prNextDue;
 		delete runtime.prPending;
+		delete runtime.prPromotionDeferred;
 		delete runtime.prSignalKey;
 	});
 }

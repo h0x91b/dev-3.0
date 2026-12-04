@@ -15334,20 +15334,36 @@ describe("checkOpenPRsForPromotion", () => {
 		expect(data.updateTask).not.toHaveBeenCalledWith(project, task.id, { status: "review-by-colleague" });
 	});
 
-	it("leaves a hibernated task in place and logs the deferred promotion once, never as a move", async () => {
+	it("leaves a hibernated task in place and logs its deferred promotion once per hibernation, never as a move", async () => {
 		const { project, task } = setup({ id: "hibernated-task", hibernated: true });
-		vi.mocked(github.readTaskPullRequest).mockResolvedValue(answer());
+		let current: Task = task;
+		vi.mocked(data.loadTasks).mockImplementation(async () => [current]);
+		vi.mocked(data.getTask).mockImplementation(async () => current);
 		const info = vi.spyOn(pollerLog, "info");
-		await handlers.refreshTaskPrStatus({ taskId: task.id, projectId: project.id });
-		await handlers.refreshTaskPrStatus({ taskId: task.id, projectId: project.id });
 		// Earlier tests' detached work logs for their own task id; only this task's lines count.
-		const messages = info.mock.calls
+		const messages = () => info.mock.calls
 			.filter(([, fields]) => (fields as { taskId?: string } | undefined)?.taskId === task.id.slice(0, 8))
 			.map(([message]) => message);
-		info.mockRestore();
-		expect(messages).not.toContain("Open PR detected — promoting to review-by-colleague");
-		expect(messages.filter((message) => message.includes("deferred until the task wakes"))).toHaveLength(1);
+		const deferred = () => messages().filter((message) => message.includes("deferred until the task wakes")).length;
+		const promoting = () => messages().filter((message) => message === "Open PR detected — promoting to review-by-colleague").length;
+		const poll = (pr = answer()) => {
+			vi.mocked(github.readTaskPullRequest).mockResolvedValue(pr);
+			return handlers.refreshTaskPrStatus({ taskId: task.id, projectId: project.id });
+		};
+
+		await poll();
+		await poll();
+		expect([deferred(), promoting()]).toEqual([1, 0]);
 		expect(data.updateTask).not.toHaveBeenCalledWith(project, task.id, expect.objectContaining({ status: expect.anything() }));
+
+		await poll(answer({ isDraft: true }));
+		await poll();
+		expect(deferred()).toBe(2);
+
+		current = { ...task, hibernated: false };
+		await poll();
+		expect([deferred(), promoting()]).toEqual([2, 1]);
+		info.mockRestore();
 	});
 
 	it("does not rewrite the task when a poll reads the same PR state again", async () => {
@@ -15371,6 +15387,33 @@ describe("checkOpenPRsForPromotion", () => {
 		await handlers.refreshTaskPrStatus({ taskId: stored.id, projectId: project.id });
 		expect(cacheWrites()).toBe(2);
 		expect(stored.prStatusCache?.ciStatus).toBe("failure");
+	});
+
+	it("still re-saves an unchanged PR state once its cachedAt is 15 minutes old", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			vi.setSystemTime(new Date("2026-12-04T10:00:00.000Z"));
+			const { project } = setup({ status: "review-by-colleague", prNumber: 42, prUrl: "https://github.com/test/repo/pull/42" });
+			let stored = (await data.getTask(project, "")) as Task;
+			vi.mocked(data.loadTasks).mockImplementation(async () => [stored]);
+			vi.mocked(data.getTask).mockImplementation(async () => stored);
+			vi.mocked(data.updateTask).mockImplementation(async (_project, _taskId, updates) => {
+				stored = JSON.parse(JSON.stringify({ ...stored, ...updates }));
+				return stored;
+			});
+			vi.mocked(github.readTaskPullRequest).mockResolvedValue(answer());
+			const poll = () => handlers.refreshTaskPrStatus({ taskId: stored.id, projectId: project.id });
+
+			await poll();
+			vi.setSystemTime(new Date("2026-12-04T10:14:59.000Z"));
+			await poll();
+			expect(stored.prStatusCache?.cachedAt).toBe("2026-12-04T10:00:00.000Z");
+			vi.setSystemTime(new Date("2026-12-04T10:15:00.000Z"));
+			await poll();
+			expect(stored.prStatusCache?.cachedAt).toBe("2026-12-04T10:15:00.000Z");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it.each([
