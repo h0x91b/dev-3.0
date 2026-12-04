@@ -9,7 +9,7 @@ The card takes an optional `projectId` and calls `useProjectPrivacy().maskClass(
 The card reads the privacy state through the hook, so it re-masks when streamer mode or a board's sensitive flag changes while the dialog is open.
 
 ## Risks
-The task menu's restart and hibernate confirms build `info` by hand, and they pass `task.projectId` too: the global sidebar lists every board's tasks, so its menu can reach a task on a locked board. The task header and session hook confirms pass no project id. They act on the open task, and a locked board cannot be entered. Only the card is masked. Other text in these dialogs still shows unmasked: the agent's reason note, the launch request's prompt and window, and the merge dialog's branch name. The requester line is handled separately (h0x91b/dev-3.0#2490).
+The task menu's restart and hibernate confirms build `info` by hand, and they pass `task.projectId` too: the global sidebar lists every board's tasks, so its menu can reach a task on a locked board. The task header and session hook confirms pass no project id. They act on the open task, and a locked board cannot be entered. The card and, in confirm dialogs, the agent's reason note are masked: `ApprovalReasonNote` takes the target's `projectId`, and a sensitive target blurs both its caption and its text. Other text in these dialogs still shows unmasked: the launch request's reason note, prompt and window, and the merge dialog's branch name. The requester line is handled separately (h0x91b/dev-3.0#2490).
 
 ## Alternatives considered
 - A `masked` flag computed by each caller: every call site would have to remember it, and the flag would freeze at the time the dialog opened.

@@ -413,6 +413,20 @@ describe("confirm service", () => {
 			expect(screen.getByText("Secret task").className).not.toContain("streamer-private");
 		});
 
+		it("blurs the agent's reason note", async () => {
+			setStreamerMode(true);
+			setSensitiveProjectIds(["p-secret"]);
+			renderHost();
+			act(() => {
+				void confirm({
+					title: "Agent asks", message: "M", confirmLabel: "Confirm",
+					info: { title: "Secret task", projectId: "p-secret" },
+					reason: { text: "Secret reason" },
+				});
+			});
+			expect((await screen.findByText("Secret reason")).className).toContain("streamer-private");
+		});
+
 		it("does not blur anything while streamer mode is off", async () => {
 			setSensitiveProjectIds(["p-secret"]);
 			renderHost();
