@@ -25,6 +25,11 @@ mock.module("../data", () => ({
 		if (updates.sessionState) (globalThis as any).__e2eSessionState = updates.sessionState;
 		return { ...(globalThis as any).__e2eTask, ...updates };
 	},
+	updateTaskWith: async (_proj: any, _taskId: string, mutator: (task: any) => any) => {
+		const { updates, result } = await mutator({ ...(globalThis as any).__e2eTask, sessionState: (globalThis as any).__e2eSessionState });
+		if (updates.sessionState) (globalThis as any).__e2eSessionState = updates.sessionState;
+		return { task: { ...(globalThis as any).__e2eTask, ...updates }, result };
+	},
 	getTask: async () => ({ ...(globalThis as any).__e2eTask, sessionState: (globalThis as any).__e2eSessionState }),
 	loadProjects: async () => [(globalThis as any).__e2eProject],
 	loadVirtualProjects: async () => [],

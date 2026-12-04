@@ -28,6 +28,7 @@ import { markAgentPane } from "../../agent-prompt";
 import { noteDev3TypedPrompt } from "../../agent-typed-prompt-claims";
 import { clearSetupExitCode, dev3TaskTempPath, setupExitCodePath } from "../../temp-paths";
 import { stopSetupFailureWatch, watchSetupFailure } from "../../setup-failure-watch";
+import { cancelSetupRestore } from "./setup-restore-gate";
 import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
 import { AGENT_EXITED_METHOD, AGENT_SESSION_STARTED_METHOD, noteAgentLaunched } from "../../agent-session-receipts";
 import { hookCliSupports } from "../../hook-cli-capability";
@@ -99,6 +100,16 @@ async function persistInitialAgentPaneId(
 	}
 
 	log.warn("Could not capture initial agent pane ID", { taskId: task.id.slice(0, 8) });
+}
+
+/** The script a setup-wrapped launch runs in the agent's own pane; only that pane's start command names it. */
+export function setupAgentScriptPath(taskId: string): string {
+	return `${dev3TaskTempPath(taskId)}-cmd${launchDialect().scriptExtension}`;
+}
+
+/** The script the session's first pane runs; with a setup script that pane is the setup wrapper. */
+export function launchRunScriptPath(taskId: string): string {
+	return dev3TaskTempPath(taskId, `run${launchDialect().scriptExtension}`);
 }
 
 const STALE_ACCOUNT_NOTICE_WINDOW_MS = 60_000;
@@ -360,6 +371,8 @@ type LaunchTaskPtyArgs = Parameters<typeof launchTaskPtyOnce> extends [unknown, 
 export async function launchTaskPty(...args: LaunchTaskPtyArgs): ReturnType<typeof launchTaskPtyOnce> {
 	const [project, task, worktreePath, , , , , opts] = args;
 	assertTaskWorkspacePresent(project, worktreePath, task);
+	// A launch that replaces the session ends a pending reopen's wait to add its extra agents; a reconnect does not.
+	if (!opts?.skipSessionPersist) cancelSetupRestore(task.id);
 	const priorMain = task.sessionState?.panes?.[0];
 	// Set once the replacement session exists: after that the new id is live and must keep its binding.
 	const progress = { sessionCreated: false };
@@ -565,7 +578,8 @@ async function launchTaskPtyOnce(
 		// Persist session state as pane[0] for the main agent pane.
 		// Skip when reconnecting to an existing tmux session (sessionState is already correct).
 		if (!skipSessionPersist && !opts?.shellNotice) {
-			const effectiveSessionId = resumeFresh ? opts?.freshSessionId
+			// An agent that cannot take a pre-assigned id starts fresh and ignores it: storing it would resume nothing later.
+			const effectiveSessionId = resumeFresh ? (agents.supportsPreAssignedSessionId(resolvedBaseCmd, resolvedAgentFamily) ? opts?.freshSessionId : null)
 				: resume ? sessionId
 				: (agents.supportsPreAssignedSessionId(resolvedBaseCmd, resolvedAgentFamily) ? freshSessionId : null);
 			// This write replaces pane[0] wholesale, so an origin store the resolver
@@ -753,7 +767,7 @@ async function launchTaskPtyOnce(
 		const prefix = dev3TaskTempPath(task.id);
 		const ext = dialect.scriptExtension;
 		const setupPath = `${prefix}-setup${ext}`;
-		const cmdPath = `${prefix}-cmd${ext}`;
+		const cmdPath = setupAgentScriptPath(task.id);
 		const startupPath = `${prefix}-startup${ext}`;
 
 		await writeLaunchScript(setupPath, project.setupScript + "\n");
@@ -786,7 +800,7 @@ async function launchTaskPtyOnce(
 		});
 	}
 
-	const runScriptPath = dev3TaskTempPath(task.id, `run${dialect.scriptExtension}`);
+	const runScriptPath = launchRunScriptPath(task.id);
 	await writeLaunchScript(runScriptPath, buildCmdScript(tmuxCmd, env, { keepShell: !isSetupWrapper, shellPath: userShell, exitReport }));
 	const wrapperCmd = buildScriptRunnerCommand(runScriptPath, { shellPath: userShell });
 
@@ -1008,6 +1022,7 @@ export async function launchColumnAgent(
 }
 
 export function cleanupTaskTmuxState(taskId: string): void {
+	cancelSetupRestore(taskId);
 	// One viewer pane per dev server, all keyed under this task.
 	for (const key of [...devViewerPaneIds.keys()]) {
 		if (key.startsWith(`${taskId}::`)) devViewerPaneIds.delete(key);
@@ -1073,63 +1088,79 @@ async function inTaskWindows(candidates: string[], recorded: PaneSessionEntry[],
 export async function handlePaneExited(taskId: string, exitedPaneId: string): Promise<void> {
 	forgetPaneExitState(taskId, exitedPaneId);
 	try {
-		const { task, project } = await findTaskAcrossProjects(taskId);
-		if (!task || !project) return;
-		const panes = task.sessionState?.panes ?? [];
-		if (!panes.length) return;
+		const { task: found, project } = await findTaskAcrossProjects(taskId);
+		if (!found || !project) return;
+		const seen = found.sessionState?.panes ?? [];
+		if (!seen.length) return;
 
-		const socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
+		// tmux is asked before the write lock is taken: a slow server must not stall every task write.
+		const socket = found.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
 		const livePaneIds = new Set(await pty.listPaneIds(taskId, socket));
+		// Only an entry without a pane can adopt one, so only then are the windows worth asking for.
+		const mayAdopt = livePaneIds.size > 0 && seen.some(p => !p.paneId && !p.parked);
+		const taskWindowPanes = new Set(mayAdopt ? await inTaskWindows([...livePaneIds], seen, taskId, socket) : []);
+		const seenPaneIds = new Set(seen.flatMap(p => (p.paneId ? [p.paneId] : [])));
 
-		// Parked entries belong to no live pane (a saved conversation): never adopted, never dropped.
-		// Step 1: remove entries with a known paneId that is no longer alive
-		let surviving = panes.filter(p => p.parked || !p.paneId || livePaneIds.has(p.paneId));
+		// The list is reconciled as stored under the lock, so a write that landed since `found` was read is kept.
+		const { task: updated, result: restoreAgent } = await data.updateTaskWith(project, taskId, (task) => {
+			const panes = task.sessionState?.panes ?? [];
+			if (!panes.length) return { updates: {}, result: false };
 
-		// Step 2: try to assign paneId to null entries via 1:1 matching
-		const matchedIds = new Set(surviving.filter(p => p.paneId).map(p => p.paneId!));
-		const unmatchedLive = [...livePaneIds].filter(id => !matchedIds.has(id));
-		const nullEntries = surviving.filter(p => !p.paneId && !p.parked);
-		// Adopt only among panes of the task's own windows: a shell in a user's extra tab must not block it.
-		const unmatchedInTaskWindows = nullEntries.length === 1 && unmatchedLive.length > 0 ? await inTaskWindows(unmatchedLive, surviving, taskId, socket) : [];
+			// Parked entries belong to no live pane (a saved conversation): never adopted, never dropped.
+			// Step 1: remove entries with a known paneId that is no longer alive. An id first stored after the
+			// live panes were listed belongs to a pane born since, so it stays — unless it is the pane that just exited.
+			let surviving = panes.filter(p => p.parked || !p.paneId || livePaneIds.has(p.paneId) || (p.paneId !== exitedPaneId && !seenPaneIds.has(p.paneId)));
 
-		let adoptedFrom: (typeof panes)[number] | undefined;
-		if (nullEntries.length === 1 && unmatchedInTaskWindows.length === 1) {
-			adoptedFrom = nullEntries[0];
-			// High confidence: the one unmatched live pane is the one null entry's agent
-			const adopted = { ...nullEntries[0], paneId: unmatchedInTaskWindows[0] };
-			surviving = surviving.map(p => p === nullEntries[0] ? adopted : p);
-			log.info("Reconciled paneId for unmatched entry", { taskId: taskId.slice(0, 8), paneId: unmatchedInTaskWindows[0] });
-		} else if (unmatchedLive.length === 0 && nullEntries.length > 0) {
-			// No live panes left to match — these agents are dead
-			surviving = surviving.filter(p => p.parked || !!p.paneId);
-		}
+			// Step 2: try to assign paneId to null entries via 1:1 matching
+			const matchedIds = new Set(surviving.filter(p => p.paneId).map(p => p.paneId!));
+			const unmatchedLive = [...livePaneIds].filter(id => !matchedIds.has(id));
+			const nullEntries = surviving.filter(p => !p.paneId && !p.parked);
+			// Adopt only among panes of the task's own windows: a shell in a user's extra tab must not block it.
+			const unmatchedInTaskWindows = nullEntries.length === 1 ? unmatchedLive.filter(id => taskWindowPanes.has(id)) : [];
 
-		// The last agent pane is gone: keep its conversation id by parking instead of dropping.
-		if (!surviving.some(p => !p.parked && !p.hunter)) {
-			const kept = new Set(surviving);
-			surviving = panes.flatMap(p => kept.has(p) ? [p] : p.hunter ? [] : [{ ...p, paneId: null, parked: true }]);
-		}
+			let adoptedFrom: (typeof panes)[number] | undefined;
+			if (nullEntries.length === 1 && unmatchedInTaskWindows.length === 1) {
+				adoptedFrom = nullEntries[0];
+				// High confidence: the one unmatched live pane is the one null entry's agent
+				const adopted = { ...nullEntries[0], paneId: unmatchedInTaskWindows[0] };
+				surviving = surviving.map(p => p === nullEntries[0] ? adopted : p);
+				log.info("Reconciled paneId for unmatched entry", { taskId: taskId.slice(0, 8), paneId: unmatchedInTaskWindows[0] });
+			} else if (unmatchedLive.length === 0 && nullEntries.length > 0) {
+				// No live panes left to match — these agents are dead
+				surviving = surviving.filter(p => p.parked || !!p.paneId);
+			}
 
-		if (surviving.length !== panes.length || surviving.some((p, i) => p.paneId !== panes[i].paneId || p.parked !== panes[i].parked)) {
-			// spawnAgentInTask writes the task-level agent. When the pane it points at is gone, restore it
-			// from the surviving main pane (flagged at launch); extra, hunter and legacy unflagged panes never do.
-			const sameAgent = (p: { agentId?: string | null; configId?: string | null }) =>
-				(p.agentId ?? null) === (task.agentId ?? null) && (p.configId ?? null) === (task.configId ?? null);
-			const removed = panes.filter(p => p !== adoptedFrom && !surviving.includes(p));
-			const owner = surviving.find(p => p.main && !p.parked);
-			const restoreAgent = !!owner && removed.some(sameAgent) && !surviving.some(p => !p.parked && sameAgent(p));
-			const updated = await data.updateTask(project, task.id, {
-				sessionState: { panes: surviving },
-				...(restoreAgent ? { agentId: owner.agentId ?? null, configId: owner.configId ?? null } : {}),
-			});
-			if (restoreAgent) getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
-			log.info("Reconciled sessionState after pane exit", {
-				taskId: taskId.slice(0, 8),
-				before: panes.length,
-				after: surviving.length,
-				livePanes: [...livePaneIds],
-			});
-		}
+			// The last agent pane is gone: keep its conversation id by parking instead of dropping.
+			if (!surviving.some(p => !p.parked && !p.hunter)) {
+				const kept = new Set(surviving);
+				surviving = panes.flatMap(p => kept.has(p) ? [p] : p.hunter ? [] : [{ ...p, paneId: null, parked: true }]);
+			}
+
+			if (surviving.length !== panes.length || surviving.some((p, i) => p.paneId !== panes[i].paneId || p.parked !== panes[i].parked)) {
+				// spawnAgentInTask writes the task-level agent. When the pane it points at is gone, restore it
+				// from the surviving main pane (flagged at launch); extra, hunter and legacy unflagged panes never do.
+				const sameAgent = (p: { agentId?: string | null; configId?: string | null }) =>
+					(p.agentId ?? null) === (task.agentId ?? null) && (p.configId ?? null) === (task.configId ?? null);
+				const removed = panes.filter(p => p !== adoptedFrom && !surviving.includes(p));
+				const owner = surviving.find(p => p.main && !p.parked);
+				const restoreAgent = !!owner && removed.some(sameAgent) && !surviving.some(p => !p.parked && sameAgent(p));
+				log.info("Reconciled sessionState after pane exit", {
+					taskId: taskId.slice(0, 8),
+					before: panes.length,
+					after: surviving.length,
+					livePanes: [...livePaneIds],
+				});
+				return {
+					updates: {
+						sessionState: { panes: surviving },
+						...(restoreAgent ? { agentId: owner.agentId ?? null, configId: owner.configId ?? null } : {}),
+					},
+					result: restoreAgent,
+				};
+			}
+			return { updates: {}, result: false };
+		});
+		if (restoreAgent) getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
 	} catch (err) {
 		log.warn("handlePaneExited failed (non-fatal)", { taskId: taskId.slice(0, 8), error: String(err) });
 	}
