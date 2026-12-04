@@ -300,19 +300,28 @@ describe("claudeResumePickTarget", () => {
 			{ sessionId: "s-newest", substituted: true, startFresh: false, verified: true },
 		] as never);
 		const task = arrange([codexPane, { ...claudePane, main: false, sessionId: "s-stale" }]);
-		expect(claudeResumePickTarget(task)).toEqual({ sessionId: "s-newest", agentLatest: false, savedAccountId: "acct-old" });
+		expect(claudeResumePickTarget(project, task)).toEqual({ sessionId: "s-newest", agentLatest: false, savedAccountId: "acct-old" });
 		expect(log.warn).not.toHaveBeenCalled();
 
 		// A pane the harness resumes with --continue, and the account it ran on.
 		vi.mocked(resolveResumableSessionIds).mockReturnValueOnce([{ sessionId: null, substituted: false, startFresh: false, verified: false }] as never);
 		const latest = arrange([{ ...claudePane, sessionId: null, accountId: undefined }]);
-		expect(claudeResumePickTarget(latest)).toEqual({ sessionId: null, agentLatest: true, savedAccountId: undefined });
+		expect(claudeResumePickTarget(project, latest)).toEqual({ sessionId: null, agentLatest: true, savedAccountId: undefined });
 	});
 
 	it("names no conversation for a pane that starts over, and is null when no saved pane runs Claude", () => {
 		vi.mocked(resolveResumableSessionIds).mockReturnValueOnce([{ sessionId: null, substituted: false, startFresh: true, verified: false }] as never);
-		expect(claudeResumePickTarget(arrange([claudePane]))).toEqual({ sessionId: null, agentLatest: false, savedAccountId: "acct-old" });
-		expect(claudeResumePickTarget(arrange([codexPane]))).toBeNull();
+		expect(claudeResumePickTarget(project, arrange([claudePane]))).toEqual({ sessionId: null, agentLatest: false, savedAccountId: "acct-old" });
+		expect(claudeResumePickTarget(project, arrange([codexPane]))).toBeNull();
+	});
+
+	it("lets the main pane adopt an orphan only in a folder the task owns, never a sibling task's in a shared one", () => {
+		const lastResolvedPanes = () => vi.mocked(resolveResumableSessionIds).mock.lastCall![1];
+		const mainPaneAdoptsOrphan = () => lastResolvedPanes()[0].adoptsOrphan;
+		claudeResumePickTarget(project, arrange([claudePane]));
+		expect(mainPaneAdoptsOrphan()).toBe(true);
+		claudeResumePickTarget({ ...project, gitWorkflow: false } as Project, arrange([claudePane]));
+		expect(mainPaneAdoptsOrphan()).toBe(false);
 	});
 
 	it("runs the hook preflight once even when several saved panes have a window", async () => {

@@ -117,7 +117,7 @@ describe("getClaudePickLaunches", () => {
 		vi.mocked(data.getTask).mockResolvedValue(task);
 		vi.mocked(claudeResumePickTarget).mockReturnValueOnce({ sessionId: "s-1", agentLatest: false, savedAccountId: "cl-2" });
 		await agentAccountHandlers.getClaudePickLaunches({ projectId: "a", taskId: "t1", resume: true });
-		expect(claudeResumePickTarget).toHaveBeenCalledWith(task);
+		expect(claudeResumePickTarget).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }), task);
 		expect(resolveProjectEnv).toHaveBeenCalledWith(expect.objectContaining({ id: "a", launch: true }), "/wt/t1", { foreignCode: true });
 		expect(resolveClaudePickLaunch).toHaveBeenCalledWith("cl-1", {
 			projectEnv: { CLAUDE_CONFIG_DIR: "/work/shared/.claude" },

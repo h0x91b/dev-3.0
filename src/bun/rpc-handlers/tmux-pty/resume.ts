@@ -11,6 +11,7 @@ import { getAgentAdapter } from "../../../shared/agent-adapters/registry";
 import { agentKey } from "../../../shared/agent-adapters/families";
 import * as repoConfig from "../../repo-config";
 import { resolveLaunchProject, rootProjectFor } from "../../ops-worktree";
+import { taskOwnedFolder } from "../../task-folder";
 import { claudeConfigDirHasSession, resolveResumableSessionIds, type UnreadableStore } from "../../agent-transcripts";
 import { DEFAULT_TMUX_SOCKET, taskSessionName, tmux } from "../../tmux";
 import { dev3TaskTempPath } from "../../temp-paths";
@@ -34,8 +35,10 @@ import { findTaskAcrossProjects, markTerminalAttached, wakeIfHibernated } from "
  * Resume pointers for every pane, healed against the transcripts on disk in one
  * pass so no two panes reopen the same conversation (decision 189, #1950).
  */
-function resolveResumeTargets(task: Task, panes: readonly PaneSessionEntry[], logsHealing = true): { sessionId: string | null; mode: ResumePaneMode; unreadable?: UnreadableStore }[] {
-	const targets = resolveResumableSessionIds(task.worktreePath ?? "", panes.map((pane, i) => ({ ...pane, adoptsOrphan: i === 0 })));
+function resolveResumeTargets(project: Project, task: Task, panes: readonly PaneSessionEntry[], logsHealing = true): { sessionId: string | null; mode: ResumePaneMode; unreadable?: UnreadableStore }[] {
+	// In a folder other tasks share, the newest unclaimed transcript is usually a sibling task's.
+	const ownsFolder = !!taskOwnedFolder(project, task, task.worktreePath ?? null);
+	const targets = resolveResumableSessionIds(task.worktreePath ?? "", panes.map((pane, i) => ({ ...pane, adoptsOrphan: i === 0 && ownsFolder })));
 	return targets.map((target, i) => {
 		if (logsHealing && (target.substituted || target.startFresh)) {
 			log.warn(target.startFresh
@@ -62,11 +65,11 @@ function resolveResumeTargets(task: Task, panes: readonly PaneSessionEntry[], lo
 /** What a resume does with the task's first saved Claude pane, healed the same way the resume heals
  *  it: the conversation it reopens, whether it falls back to the harness's own latest, and the
  *  account the pane runs on today. Null when no saved pane runs Claude. Writes nothing. */
-export function claudeResumePickTarget(task: Task): { sessionId: string | null; agentLatest: boolean; savedAccountId: string | null | undefined } | null {
+export function claudeResumePickTarget(project: Project, task: Task): { sessionId: string | null; agentLatest: boolean; savedAccountId: string | null | undefined } | null {
 	const panes = task.sessionState?.panes ?? [];
 	const index = panes.findIndex(paneTakesAccountChoice);
 	if (index < 0) return null;
-	const { sessionId, mode } = resolveResumeTargets(task, panes, false)[index];
+	const { sessionId, mode } = resolveResumeTargets(project, task, panes, false)[index];
 	return { sessionId: mode === "fresh-session" ? null : sessionId, agentLatest: mode === "agent-latest", savedAccountId: panes[index].accountId };
 }
 
@@ -349,7 +352,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	// carry the claimed ids, not the snapshot's.
 	if (codexChoices.size) task.sessionState = { panes };
 	const allAgents = await agents.getAllAgents();
-	const targets = resolveResumeTargets(task, panes).map((target, i) => {
+	const targets = resolveResumeTargets(project, task, panes).map((target, i) => {
 		// The launch is unchanged; only the report admits that this harness starts over.
 		if (!paneHarnessCanResume(panes[i], allAgents)) return { ...target, mode: "fresh" as const };
 		// The selection engine chose a Codex id from the transcripts it read.

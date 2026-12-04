@@ -282,7 +282,7 @@ async function getClaudePickLaunches(params: { projectId: string; taskId?: strin
 			? await resolveProjectEnv(await resolveLaunchProject(project, task, worktreePath), worktreePath, { foreignCode: task.foreignCode })
 			: await resolveProjectEnv(project);
 		const projectPath = task ? rootProjectFor(project, task).path : project.path;
-		const target = task && params.resume ? claudeResumePickTarget(task) : null;
+		const target = task && params.resume ? claudeResumePickTarget(project, task) : null;
 		const launch = { projectEnv, projectPath, worktreePath, resume: params.resume === true, sessionId: target?.sessionId ?? undefined };
 		const backend = pinnedClaudeConfigDir(projectEnv.CLAUDE_CONFIG_DIR, homedir(), projectPath) ? projectClaudeBackend(projectEnv) : null;
 		const resolve = async (accountId: string | null | undefined): Promise<ClaudePickLaunch> => {
