@@ -279,6 +279,47 @@ describe("modelRolesForAgent", () => {
 describe("resolveModelRoleLaunch — Claude Code", () => {
 	const bindings = { opus: "m-main", sonnet: "m-fast" };
 
+	describe("auto mode's server-side safety check", () => {
+		// Only Anthropic's API runs the check; any other upstream (or a converted
+		// request) drops it, and Claude Code then nags and holds the first action.
+		function withAnthropic(): ModelCatalog {
+			const base = catalog();
+			return {
+				providers: [...base.providers, { id: "p-ant", kind: "anthropic", label: "Anthropic" }],
+				models: [
+					...base.models,
+					{ id: "m-ant-opus", providerId: "p-ant", name: "opus-direct", modelId: "claude-opus-5-5" },
+					{ id: "m-ant-haiku", providerId: "p-ant", name: "haiku-direct", modelId: "claude-haiku-5-5" },
+				],
+			};
+		}
+
+		it("is turned off when a slot is served by a non-Anthropic provider", () => {
+			const plan = resolveModelRoleLaunch("claude", { sonnet: "m-fast" }, catalog(), RUNTIME);
+			expect(plan?.env.CLAUDE_CODE_AUTO_MODE_SERVER).toBe("0");
+		});
+
+		it("is turned off when only some slots are on Anthropic, since one unchecked slot drops the whole session", () => {
+			const plan = resolveModelRoleLaunch("claude", { opus: "m-ant-opus", sonnet: "m-fast" }, withAnthropic(), RUNTIME);
+			expect(plan?.env.CLAUDE_CODE_AUTO_MODE_SERVER).toBe("0");
+		});
+
+		it("is left alone when every bound slot is on the native Anthropic provider", () => {
+			const plan = resolveModelRoleLaunch("claude", { opus: "m-ant-opus", haiku: "m-ant-haiku" }, withAnthropic(), RUNTIME);
+			expect(plan?.env).not.toHaveProperty("CLAUDE_CODE_AUTO_MODE_SERVER");
+		});
+
+		it("is turned off for a custom endpoint even when it speaks the Anthropic format", () => {
+			const base = catalog();
+			const custom: ModelCatalog = {
+				providers: [...base.providers, { id: "p-box", kind: "custom", label: "Box", baseUrl: "https://box.example.com", apiFormat: "anthropic" }],
+				models: [...base.models, { id: "m-box", providerId: "p-box", name: "box", modelId: "claude-opus-5-5" }],
+			};
+			const plan = resolveModelRoleLaunch("claude", { opus: "m-box" }, custom, RUNTIME);
+			expect(plan?.env.CLAUDE_CODE_AUTO_MODE_SERVER).toBe("0");
+		});
+	});
+
 	it("points Claude at the sidecar by env only, binding slots to wire names, filling unassigned ones, and clearing a stale API key", () => {
 		const plan = resolveModelRoleLaunch("claude", bindings, catalog(), RUNTIME);
 		expect(plan?.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:41234/anthropic");

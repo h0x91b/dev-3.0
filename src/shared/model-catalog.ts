@@ -513,6 +513,7 @@ export function resolveModelRoleLaunch(
 
 	const wire: Record<string, string> = {};
 	const extended: Record<string, boolean> = {};
+	let allAnthropic = true;
 	for (const role of roles) {
 		const bound = bindings[role.id];
 		if (!bound) continue;
@@ -523,12 +524,13 @@ export function resolveModelRoleLaunch(
 		wire[role.id] = name;
 		const model = catalog.models.find((m) => m.id === bound);
 		if (model && modelUsesExtendedContext(model)) extended[role.id] = true;
+		if (catalog.providers.find((p) => p.id === model?.providerId)?.kind !== "anthropic") allAnthropic = false;
 	}
 	if (Object.keys(wire).length === 0) return undefined;
 
 	return agentKey(baseCommand) === "codex"
 		? codexPlan(wire, runtime)
-		: claudePlan(wire, runtime, presetModel, catalogDisplay(catalog, bindings), extended);
+		: claudePlan(wire, runtime, presetModel, catalogDisplay(catalog, bindings), extended, allAnthropic);
 }
 
 /** What a routed slot should be called in the agent's own model picker: the
@@ -576,11 +578,16 @@ function claudePlan(
 	presetModel: string | undefined,
 	display: Record<string, { name: string; description: string }>,
 	extended: Record<string, boolean>,
+	allAnthropic: boolean,
 ): RoleLaunchPlan {
 	const env: Record<string, string> = {
 		ANTHROPIC_BASE_URL: `${runtime.baseUrl}/anthropic`,
 		ANTHROPIC_AUTH_TOKEN: runtime.sessionKey,
 	};
+	// Auto mode's safety check runs on Anthropic's servers only, so any other
+	// upstream drops it and Claude Code nags, then holds the first checked action.
+	// Opt out up front (decisions/2026/12/04/claude-auto-mode-server-off-on-routed-launches.md).
+	if (!allAnthropic) env.CLAUDE_CODE_AUTO_MODE_SERVER = "0";
 	// Every slot gets a name, not just the bound ones: the base URL is redirected
 	// for the whole session, so an unbound slot would keep its Claude id and ask
 	// the proxy for a model no provider serves. Claude Code uses the haiku slot
