@@ -411,8 +411,8 @@ function slotsToPayload(slots: Record<ClaudeModelSlot, ApiSlotDraft>): ClaudeSlo
 
 const EMPTY_API_FORM: ApiFormDraft = { label: "", baseUrl: "", apiKey: "", model: "", slots: emptySlots(), envText: "" };
 
-const envButtonId = (accountId: string) => `account-env-button-${accountId}`;
-const envEditorId = (accountId: string) => `account-env-editor-${accountId}`;
+const envButtonId = (kind: AgentAccountKind, accountId: string) => `account-env-button-${kind}-${accountId}`;
+const envEditorId = (kind: AgentAccountKind, accountId: string) => `account-env-editor-${kind}-${accountId}`;
 
 const API_INPUT_CLASS =
 	"w-full px-2 py-1.5 bg-elevated border border-edge rounded text-fg text-xs font-mono outline-none focus:border-accent/40 placeholder:text-fg-muted/60 disabled:opacity-50";
@@ -572,7 +572,7 @@ function ApiProfileFormCard({
 					placeholder={"CLAUDE_CODE_USE_BEDROCK=1\nAWS_REGION=us-east-1"}
 					rows={3}
 					onChange={(event) => onChange({ ...draft, envText: event.target.value })}
-					className={`${API_INPUT_CLASS} resize-y`}
+					className={`${API_INPUT_CLASS} resize-y streamer-private`}
 				/>
 			</label>
 			<div className="flex items-center gap-2">
@@ -619,7 +619,13 @@ function AccountEnvEditor({
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const areaRef = useRef<HTMLTextAreaElement>(null);
+	const wrapperRef = useRef<HTMLDivElement>(null);
 	const canSave = !loading && !saving && text !== saved;
+
+	// Keeps Escape inside the editor while the textarea is still disabled.
+	useEffect(() => {
+		wrapperRef.current?.focus();
+	}, []);
 
 	useEffect(() => {
 		let live = true;
@@ -661,7 +667,18 @@ function AccountEnvEditor({
 	}
 
 	return (
-		<div id={id} className="bg-base border border-accent/30 rounded-lg p-3 space-y-2.5 motion-safe:animate-fade-in">
+		<div
+			id={id}
+			ref={wrapperRef}
+			tabIndex={-1}
+			onKeyDown={(event) => {
+				if (event.key !== "Escape") return;
+				event.preventDefault();
+				event.stopPropagation();
+				if (!saving) onClose();
+			}}
+			className="bg-base border border-accent/30 rounded-lg p-3 space-y-2.5 outline-none"
+		>
 			<label className="block space-y-1">
 				<HintLabel text={t("settings.accountsEnv")} body={t("settings.accountsEnvHint")} />
 				<textarea
@@ -677,15 +694,12 @@ function AccountEnvEditor({
 						setError(null);
 					}}
 					onKeyDown={(event) => {
-						if (event.key === "Escape") {
-							event.stopPropagation();
-							onClose();
-						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+						if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
 							event.preventDefault();
 							void save();
 						}
 					}}
-					className={`${API_INPUT_CLASS} resize-y font-mono`}
+					className={`${API_INPUT_CLASS} resize-y`}
 				/>
 			</label>
 			{error ? (
@@ -992,14 +1006,20 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 		}
 	}, [apiForm, apiEdit, closeApiForm, reload]);
 
-	const closeEnvEditor = useCallback((accountId: string) => {
+	const envEditorRef = useRef(envEditor);
+	envEditorRef.current = envEditor;
+
+	// A save that resolves after another editor was opened must not close it.
+	const closeEnvEditor = useCallback((kind: AgentAccountKind, accountId: string) => {
+		const open = envEditorRef.current;
+		if (open?.kind !== kind || open.accountId !== accountId) return;
 		setEnvEditor(null);
-		document.getElementById(envButtonId(accountId))?.focus();
+		document.getElementById(envButtonId(kind, accountId))?.focus();
 	}, []);
 
 	const handleEnvSaved = useCallback(
-		(accountId: string) => {
-			closeEnvEditor(accountId);
+		(kind: AgentAccountKind, accountId: string) => {
+			closeEnvEditor(kind, accountId);
 			reload();
 			notifyAgentAccountsChanged();
 			toast.success(t("settings.accountsEnvSaved"), { source: "settings" });
@@ -1105,10 +1125,10 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 								account.auth === "api"
 									? undefined
 									: {
-											open: envEditor?.accountId === account.id,
-											buttonId: envButtonId(account.id),
-											editorId: envEditorId(account.id),
-											onToggle: () => (envEditor?.accountId === account.id ? closeEnvEditor(account.id) : setEnvEditor({ kind, accountId: account.id })),
+											open: envEditor?.kind === kind && envEditor.accountId === account.id,
+											buttonId: envButtonId(kind, account.id),
+											editorId: envEditorId(kind, account.id),
+											onToggle: () => (envEditor?.kind === kind && envEditor.accountId === account.id ? closeEnvEditor(kind, account.id) : setEnvEditor({ kind, accountId: account.id })),
 										}
 							}
 							envKeys={account.envKeys}
@@ -1116,13 +1136,13 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 							showWorkspaceId={kind === "codex" && workspaceIdNeeded(account.identity)}
 							t={t}
 						/>
-						{envEditor?.accountId === account.id ? (
+						{envEditor?.kind === kind && envEditor.accountId === account.id ? (
 							<AccountEnvEditor
-								id={envEditorId(account.id)}
+								id={envEditorId(kind, account.id)}
 								kind={kind}
 								accountId={account.id}
-								onClose={() => closeEnvEditor(account.id)}
-								onSaved={() => handleEnvSaved(account.id)}
+								onClose={() => closeEnvEditor(kind, account.id)}
+								onSaved={() => handleEnvSaved(kind, account.id)}
 								t={t}
 							/>
 						) : null}

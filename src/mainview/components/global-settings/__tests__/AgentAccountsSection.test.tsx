@@ -1239,6 +1239,68 @@ describe("AgentAccountsSection", () => {
 			expect(mockedApi.request.setAgentAccountEnv).not.toHaveBeenCalled();
 		});
 
+		it("saves on Cmd+Enter", async () => {
+			const user = userEvent.setup();
+			renderSection();
+			await user.click(await screen.findByRole("button", { name: "Environment variables for Dana" }));
+			const area = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(area.value).toBe("MY_PROFILE=work"));
+			await user.type(area, "\nB=2");
+			await user.keyboard("{Meta>}{Enter}{/Meta}");
+			await waitFor(() =>
+				expect(mockedApi.request.setAgentAccountEnv).toHaveBeenCalledWith({ kind: "codex", accountId: "cx-1", envText: "MY_PROFILE=work\nB=2" }),
+			);
+		});
+
+		it("returns focus to the Env button after Escape", async () => {
+			const user = userEvent.setup();
+			renderSection();
+			const button = await screen.findByRole("button", { name: "Environment variables for Dana" });
+			await user.click(button);
+			await screen.findByRole("textbox");
+			await user.keyboard("{Escape}");
+			await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+			expect(document.activeElement).toBe(button);
+		});
+
+		it("closes on Escape while the values are still loading, without reaching the window", async () => {
+			mockedApi.request.getAgentAccountEnv.mockReturnValue(new Promise(() => {}));
+			const outside = vi.fn();
+			document.addEventListener("keydown", outside);
+			const user = userEvent.setup();
+			renderSection();
+			await user.click(await screen.findByRole("button", { name: "Environment variables for Dana" }));
+			expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(true);
+			await user.keyboard("{Escape}");
+			document.removeEventListener("keydown", outside);
+			expect(screen.queryByRole("textbox")).toBeNull();
+			expect(outside).not.toHaveBeenCalled();
+		});
+
+		it("lets a slow save finish without closing the editor of another account", async () => {
+			let resolveSave: () => void = () => {};
+			mockedApi.request.setAgentAccountEnv.mockReturnValue(new Promise<void>((resolve) => (resolveSave = resolve)));
+			const successSpy = vi.spyOn(toast, "success");
+			const user = userEvent.setup();
+			renderSection();
+			const dana = await screen.findByRole("button", { name: "Environment variables for Dana" });
+			await user.click(dana);
+			const area = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(area.value).toBe("MY_PROFILE=work"));
+			await user.type(area, "\nB=2");
+			await user.click(screen.getByRole("button", { name: "Save changes" }));
+			const other = screen.getByRole("button", { name: "Environment variables for work@example.com" });
+			await user.click(other);
+			await waitFor(() => expect(mockedApi.request.getAgentAccountEnv).toHaveBeenLastCalledWith({ kind: "claude", accountId: "cl-1" }));
+			const listCalls = mockedApi.request.listAgentAccounts.mock.calls.length;
+			resolveSave();
+			await waitFor(() => expect(successSpy).toHaveBeenCalled());
+			expect(mockedApi.request.listAgentAccounts.mock.calls.length, "list still refreshed").toBeGreaterThan(listCalls);
+			expect(screen.getAllByRole("textbox"), "the other editor stays open").toHaveLength(1);
+			expect(other.getAttribute("aria-expanded")).toBe("true");
+			expect(document.activeElement, "focus is not pulled back to the saved account").not.toBe(dana);
+		});
+
 		it("closes the editor and reports the error when loading fails", async () => {
 			mockedApi.request.getAgentAccountEnv.mockRejectedValue(new Error("boom"));
 			const errorSpy = vi.spyOn(toast, "error");

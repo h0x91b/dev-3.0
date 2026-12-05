@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const logWarn = vi.hoisted(() => vi.fn());
+vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: logWarn, error: vi.fn() }) }));
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +27,7 @@ let root: string;
 let paths: AccountPaths;
 
 beforeEach(() => {
+	logWarn.mockClear();
 	root = mkdtempSync(join(tmpdir(), "dev3-account-env-"));
 	paths = {
 		accountsDir: join(root, "agent-accounts"),
@@ -93,6 +97,22 @@ describe("account env at launch", () => {
 		const oauth = await addClaudeOauth("claude-1");
 		expect(Object.keys(await getActiveClaudeSessionEnv(oauth.id, paths)).sort(), "claude oauth").toEqual([...claudeApiProfileEnvKeys()].sort());
 		expect(await getActiveAgentDirSessionEnv("omp", null, paths), "no agent-dir accounts").toEqual({});
+	});
+
+	it("unsets a Codex account's key on a Claude launch, and a Claude account's key on a Codex launch", async () => {
+		const codex = await addCodex("acc-a");
+		setAgentAccountEnvText("codex", codex.id, "CODEX_ONLY=1", paths);
+		const oauth = await addClaudeOauth("claude-1");
+		setAgentAccountEnvText("claude", oauth.id, "CLAUDE_ONLY=2", paths);
+		expect((await getActiveClaudeSessionEnv(oauth.id, paths)).CODEX_ONLY, "codex key on claude").toBe(ENV_UNSET);
+		expect((await getActiveCodexSessionEnv(codex.id, paths)).CLAUDE_ONLY, "claude key on codex").toBe(ENV_UNSET);
+		expect((await getActiveCodexSessionEnv(null, paths)).CLAUDE_ONLY, "codex system login").toBe(ENV_UNSET);
+	});
+
+	it("unsets other kinds' keys on a Claude launch even with no Claude account", async () => {
+		const codex = await addCodex("acc-a");
+		setAgentAccountEnvText("codex", codex.id, "CODEX_ONLY=1", paths);
+		expect(await getActiveClaudeSessionEnv(null, paths)).toEqual({ CODEX_ONLY: ENV_UNSET });
 	});
 
 	it("applies a Claude OAuth account's env, leaves an API profile on its own env, and refuses the env RPCs for it", async () => {
@@ -165,6 +185,15 @@ describe("account env validation and storage", () => {
 		await removeAgentAccount("omp", omp.id, paths);
 		expect(existsSync(envFile("codex", codex.id))).toBe(false);
 		expect(existsSync(envFile("omp", omp.id))).toBe(false);
+	});
+
+	it("keeps the launch working and warns when an account's env file is unreadable", async () => {
+		const account = await addCodex("acc-a");
+		setAgentAccountEnvText("codex", account.id, "MY_PROFILE=a", paths);
+		writeFileSync(envFile("codex", account.id), "{ not json");
+		expect(await getActiveCodexSessionEnv(account.id, paths)).toEqual({ CODEX_HOME: expect.stringContaining(account.id) });
+		expect(getAgentAccountEnvText("codex", account.id, paths)).toBe("");
+		expect(logWarn).toHaveBeenCalledWith("Account env file is unreadable", { kind: "codex", accountId: account.id.slice(0, 8) });
 	});
 
 	it("lists key names, never values, for every kind", async () => {

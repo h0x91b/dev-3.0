@@ -10,17 +10,23 @@ vi.mock("../settings", () => ({
 vi.mock("../agent-accounts", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../agent-accounts")>()),
 	getActiveAgentDirSessionEnv: vi.fn(async () => ({})),
+	getActiveCodexSessionEnv: vi.fn(async () => ({})),
 }));
 
-import { getActiveAgentDirSessionEnv } from "../agent-accounts";
+import { getActiveAgentDirSessionEnv, getActiveCodexSessionEnv } from "../agent-accounts";
+import { ENV_UNSET } from "../../shared/agent-accounts";
 import { resolveCommandForAgent } from "../agents";
 import { DEV3_HOME } from "../paths";
 
 const ctx = { taskTitle: "t", taskDescription: "d", projectName: "p", projectPath: "/p", worktreePath: "/w" };
 const mockedOmpEnv = vi.mocked(getActiveAgentDirSessionEnv);
+const mockedCodexEnv = vi.mocked(getActiveCodexSessionEnv);
 
 beforeAll(() => mkdirSync(DEV3_HOME, { recursive: true }));
-beforeEach(() => mockedOmpEnv.mockReset());
+beforeEach(() => {
+	mockedOmpEnv.mockReset();
+	mockedCodexEnv.mockReset();
+});
 
 describe("omp account env at launch", () => {
 	it("hands the selected account's agent dir to omp and to pi", async () => {
@@ -61,6 +67,29 @@ describe("omp account env at launch", () => {
 		expect(resolved.command).toContain("--model openai-codex/gpt-6.1-sol");
 		expect(resolved.command).toContain("--approval-mode yolo");
 		expect(resolved.command).toContain("--thinking high");
+	});
+});
+
+describe("another account's env markers and the project env", () => {
+	it("never erases a key the project env sets, for Codex and omp", async () => {
+		const projectEnv = { PROJECT_KEY: "p" };
+		mockedCodexEnv.mockResolvedValue({ CODEX_HOME: ENV_UNSET, PROJECT_KEY: ENV_UNSET, OTHER_KEY: ENV_UNSET });
+		const codex = await resolveCommandForAgent("builtin-codex", null, ctx, { projectEnv });
+		expect(codex.extraEnv.PROJECT_KEY, "project key").toBeUndefined();
+		expect(codex.extraEnv.OTHER_KEY, "other account's key").toBe(ENV_UNSET);
+		expect(codex.extraEnv.CODEX_HOME, "own variable still unset").toBe(ENV_UNSET);
+
+		mockedOmpEnv.mockResolvedValue({ PI_CODING_AGENT_DIR: ENV_UNSET, PROJECT_KEY: ENV_UNSET, OTHER_KEY: ENV_UNSET });
+		const omp = await resolveCommandForAgent("builtin-omp", null, ctx, { projectEnv });
+		expect(omp.extraEnv.PROJECT_KEY, "project key").toBeUndefined();
+		expect(omp.extraEnv.OTHER_KEY, "other account's key").toBe(ENV_UNSET);
+		expect(omp.extraEnv.PI_CODING_AGENT_DIR, "own variable still unset").toBe(ENV_UNSET);
+	});
+
+	it("keeps a selected account's real value over the project's", async () => {
+		mockedCodexEnv.mockResolvedValue({ CODEX_HOME: "/h", PROJECT_KEY: "account" });
+		const codex = await resolveCommandForAgent("builtin-codex", null, ctx, { projectEnv: { PROJECT_KEY: "p" } });
+		expect(codex.extraEnv.PROJECT_KEY).toBe("account");
 	});
 });
 

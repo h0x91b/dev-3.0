@@ -24,7 +24,7 @@ vi.mock("../agent-accounts", async (importOriginal) => {
 	};
 });
 
-import { claudeAccountDir, prepareClaudeLogin, registerStagedClaudeAccount, importCurrentClaudeAccount, setActiveClaudeAccount, type AccountPaths } from "../agent-accounts";
+import { claudeAccountDir, prepareClaudeLogin, registerStagedClaudeAccount, importCurrentClaudeAccount, setActiveClaudeAccount, setAgentAccountEnvText, type AccountPaths } from "../agent-accounts";
 import { claudeLaunchKeepsProjectFolder, resolveClaudePickLaunch, resolveCommandForAgent, resolveCommandForProject } from "../agents";
 import type { Project } from "../../shared/types";
 import { ENV_UNSET } from "../../shared/agent-accounts";
@@ -208,6 +208,26 @@ describe("a project that pins its own Claude folder", () => {
 		expect(system.extraEnv.CLAUDE_CONFIG_DIR, "system login").toBe(ENV_UNSET);
 		const unpinned = await resolveCommandForAgent("builtin-claude", null, ctx, { projectEnv: { ANTHROPIC_MODEL: "x" } });
 		expect(unpinned.extraEnv.CLAUDE_CONFIG_DIR, "unpinned project").toBe(dir);
+	});
+});
+
+describe("another account's env markers under a picked Claude login", () => {
+	it("never erases a non-backend key the project env sets, while backend keys stay unset", async () => {
+		const paths = state.paths as AccountPaths;
+		mkdirSync(paths.claudeHome, { recursive: true });
+		const add = async () => {
+			const account = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+			writeFileSync(join(claudeAccountDir(account.id, paths), ".claude.json"), "{}");
+			return account;
+		};
+		const [a, b] = [await add(), await add()];
+		setAgentAccountEnvText("claude", a.id, "MY_KEY=a", paths);
+		const projectEnv = { MY_KEY: "project", ANTHROPIC_MODEL: "project-model" };
+		const withProject = await resolveCommandForAgent("builtin-claude", null, ctx, { accountId: b.id, projectEnv });
+		expect(withProject.extraEnv.MY_KEY, "project value reaches the session").toBeUndefined();
+		expect(withProject.extraEnv.ANTHROPIC_MODEL, "project backend key stays unset").toBe(ENV_UNSET);
+		const without = await resolveCommandForAgent("builtin-claude", null, ctx, { accountId: b.id, projectEnv: {} });
+		expect(without.extraEnv.MY_KEY, "no project value: the other account's key is cleared").toBe(ENV_UNSET);
 	});
 });
 
