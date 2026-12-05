@@ -58,6 +58,7 @@ const stubUtils = {
 		return null;
 	},
 	clipboardWriteText(_text: string): void {},
+	clipboardWriteImage(_png: Uint8Array): void {},
 	moveToTrash(_path: string): boolean {
 		return false;
 	},
