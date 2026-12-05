@@ -1,0 +1,30 @@
+# A macOS quit cannot leave an orphan instance
+
+## 1. Context
+
+A reinstall quit the running app with an Apple event while its renderer was reloading after a long event-loop stall. The `before-quit` gate cancelled the quit and asked the window to confirm. No renderer answered, so the process stayed alive with no visible window. The new build started beside it, and both wrote the same `~/.dev3.0` and drove the same tmux socket for two days. A later `kill -TERM` hit the same gate and the process needed `kill -9`.
+
+## 2. Investigation
+
+- **Signals.** The packaged launcher installs no-op SIGINT/SIGTERM listeners and runs the app in a Bun `Worker`, which never receives process signals. Electrobun's native layer (`nativeWrapper.mm`, v1.18.1) sets both signals to `SIG_IGN` and adds libdispatch signal sources. Their handler calls the same `quitRequestedHandler` that `applicationShouldTerminate:` calls for Cmd+Q. So the app cannot tell a signal from Cmd+Q, and `installSignalQuitConfirmation` never fires on macOS, in `bun run dev` too. Reproduced on a dev build: `kill -TERM` logged "Quit intercepted" and the process stayed.
+- **Gate.** The gate waits for the renderer with no bound. A dead, reloading or frozen renderer never confirms.
+- **Second instance.** LaunchServices starts a second copy when the bundle at the same path was replaced. The Linux launch handoff (#2039) was gated to Linux.
+
+## 3. Decision
+
+- **Signals:** `src/bun/signal-quit-watch.ts` registers a kqueue `EVFILT_SIGNAL` filter for SIGINT and SIGTERM in the app worker through `bun:ffi`. A kqueue filter counts a signal even when its disposition is `SIG_IGN`, and the kernel records it when the signal is posted, before the native dispatch source asks for the quit. The gate reads the filter without blocking; a recorded signal marks the quit confirmed. Proven in a Worker under a main thread that ignores the signals (`test:signal-quit-watch-e2e`) and live on a dev build.
+- **Gate:** each time the gate asks a window to confirm, it arms a 15 s watchdog (`QUIT_DIALOG_ACK_TIMEOUT_MS`). A window acknowledges when it shows the dialog (`ackQuitDialog`), or when a reopened window pulls the pending dialog. With no acknowledgement, the gate logs a warning and quits. A shown dialog keeps today's behavior: the user decides, or its own countdown does.
+- **Second instance:** the launch handoff now runs on macOS too. A macOS peer takes over only for the same bundle path and the same build (`<version>+<commit>`), because a replaced bundle keeps its path and an old build must not swallow the launch of a new one. A peer of another install or build declines with its build. The newcomer then launches normally and shows a persistent warning naming the other process. Nothing is ever terminated, as in #2039.
+
+## 4. Risks
+
+- A peer from before this change answers "platform", "Unknown method" or nothing, so the first upgraded launch beside an existing orphan still gets no warning.
+- A stalled peer does not answer within 1.5 s and gets no warning.
+- A renderer that is alive but blocked for more than 15 s loses the confirmation and the app quits. The user had asked to quit.
+- Linux has the same native signal path (self-pipe to the quit handler); it is not changed here.
+
+## 5. Alternatives considered
+
+- **Patching Electrobun's native signal handler.** The dylib ships prebuilt; dev3 patches only the TypeScript `dist`.
+- **Ending the older instance from the newcomer.** Against "nothing is ever killed"; the user decides from the warning.
+- **A lock on the data dir.** Blocks legitimate dev and guest instances, as #2039 found.
