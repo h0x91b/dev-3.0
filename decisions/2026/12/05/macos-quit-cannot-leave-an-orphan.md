@@ -20,7 +20,7 @@ A reinstall quit the running app with an Apple event while its renderer was relo
 
 - An older guest or headless instance on the same data also answers "platform" or "Unknown method" and raises the warning. The warning is advisory, so a false one costs a dismiss.
 - A stalled peer does not answer within 1.5 s and gets no warning.
-- On macOS the accepting peer raises its window with `activateIgnoringOtherApps`, which cooperative activation (macOS 14+) may refuse for a background app. A same-build relaunch can then look like nothing happened; the Dock icon brings the window back. Handing activation over from the newcomer did not reliably help in a live test.
+- On macOS the accepting peer raises its window with `activateIgnoringOtherApps`, which cooperative activation (macOS 14+) may refuse for a background app. Measured on a quiet desktop, relaunching from Finder: the running copy came to the front in 9 of 10 runs. A miss looks like nothing happened; the Dock icon brings the window back.
 - A same-build peer whose renderer is dead still accepts the handoff, so a relaunch only raises its dead window. Quitting it now completes (the watchdog), after which a launch starts fresh.
 - The watchdog lives in the shared gate, so Linux and Windows get the same 15 s fall-through.
 - If a window acknowledges the dialog and then reloads before the user answers, the quit is dropped, as before this change. Keeping the pending flag set would re-raise the dialog after a Cancel.
