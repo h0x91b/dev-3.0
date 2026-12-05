@@ -14,12 +14,16 @@ A reinstall quit the running app with an Apple event while its renderer was relo
 
 - **Signals:** `src/bun/signal-quit-watch.ts` registers a kqueue `EVFILT_SIGNAL` filter for SIGINT and SIGTERM in the app worker through `bun:ffi`. A kqueue filter counts a signal even when its disposition is `SIG_IGN`, and the kernel records it when the signal is posted, before the native dispatch source asks for the quit. The gate reads the filter without blocking; a recorded signal marks the quit confirmed. Proven in a Worker under a main thread that ignores the signals (`test:signal-quit-watch-e2e`) and live on a dev build.
 - **Gate:** each time the gate asks a window to confirm, it arms a 15 s watchdog (`QUIT_DIALOG_ACK_TIMEOUT_MS`). A window acknowledges when it shows the dialog (`ackQuitDialog`), or when a reopened window pulls the pending dialog. With no acknowledgement, the gate logs a warning and quits. A shown dialog keeps today's behavior: the user decides, or its own countdown does.
-- **Second instance:** the launch handoff now runs on macOS too. A macOS peer takes over only for the same bundle path and the same build (`<version>+<commit>`), because a replaced bundle keeps its path and an old build must not swallow the launch of a new one. A peer of another install or build declines with its build. The newcomer then launches normally and shows a persistent warning naming the other process. Nothing is ever terminated, as in #2039.
+- **Second instance:** the launch handoff now runs on macOS too. A macOS peer takes over only for the same bundle path and the same build (`<version>+<commit>`), because a replaced bundle keeps its path and an old build must not swallow the launch of a new one. The build string is `<version>+<commit>@<build time>`, so a build with an "unknown" commit still differs. A peer of another install or build declines with its build. A peer from before this change answers "platform" (an older handoff) or "Unknown method"; on macOS both count as an older build. The newcomer then launches normally and shows a persistent warning naming the other process. Nothing is ever terminated, as in #2039.
 
 ## 4. Risks
 
-- A peer from before this change answers "platform", "Unknown method" or nothing, so the first upgraded launch beside an existing orphan still gets no warning.
+- An older guest or headless instance on the same data also answers "platform" or "Unknown method" and raises the warning. The warning is advisory, so a false one costs a dismiss.
 - A stalled peer does not answer within 1.5 s and gets no warning.
+- A same-build peer whose renderer is dead still accepts the handoff, so a relaunch only raises its dead window. Quitting it now completes (the watchdog), after which a launch starts fresh.
+- The watchdog lives in the shared gate, so Linux and Windows get the same 15 s fall-through.
+- If a window acknowledges the dialog and then reloads before the user answers, the quit is dropped, as before this change. Keeping the pending flag set would re-raise the dialog after a Cancel.
+- The notice is one-shot on the host, like the artifact freeze notice: the first window or remote tab to mount consumes it, and a reload does not bring it back.
 - A renderer that is alive but blocked for more than 15 s loses the confirmation and the app quits. The user had asked to quit.
 - Linux has the same native signal path (self-pipe to the quit handler); it is not changed here.
 

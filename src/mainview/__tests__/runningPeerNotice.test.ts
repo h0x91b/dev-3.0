@@ -31,12 +31,12 @@ describe("running peer notice", () => {
 	it("names each other build by pid and keeps the warning up until dismissed", async () => {
 		consume.mockResolvedValue([
 			{ pid: 51327, reason: "other-build", build: "1.64.0+old" },
-			{ pid: 600, reason: "other-install" },
+			{ pid: 600, reason: "older-build" },
 		]);
 		await maybeShowRunningPeerNotice(t);
 		expect(warning).toHaveBeenCalledTimes(2);
 		expect(warning.mock.calls[0][0]).toBe('app.otherInstanceRunning {"pid":"51327","build":"1.64.0+old"}');
-		expect(warning.mock.calls[1][0]).toBe('app.otherInstanceRunning {"pid":"600","build":"?"}');
+		expect(warning.mock.calls[1][0]).toBe('app.otherInstanceRunningOlder {"pid":"600"}');
 		expect(warning.mock.calls[0][1]).toEqual({ durationMs: Infinity });
 	});
 

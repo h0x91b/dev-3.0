@@ -384,7 +384,7 @@ function App() {
 	// happens when the user confirms via `quitApp`.
 	useEffect(() => {
 		function onShowQuitDialog() {
-			api.request.ackQuitDialog?.()?.catch(() => {});
+			api.request.ackQuitDialog().catch((err) => console.warn("[quit] ackQuitDialog failed; the host quits after its timeout", err));
 			setDontShowAgain(false);
 			setQuitTimerStopped(false);
 			setShowQuitDialog(true);

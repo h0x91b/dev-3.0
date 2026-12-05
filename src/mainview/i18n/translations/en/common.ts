@@ -22,6 +22,7 @@ const common = {
 	"app.branchMergedMessage": "The merge is complete. Is the task complete too?",
 	"app.branchMergedToast": "Branch of task \"{taskTitle}\" was merged.",
 	"app.otherInstanceRunning": "Another dev3 build ({build}) is already running on the same data as process {pid}. Two copies can overwrite each other's changes. Quit the other copy. If it has no window, quit process {pid} in Activity Monitor.",
+	"app.otherInstanceRunningOlder": "An older dev3 build is already running on the same data as process {pid}. Two copies can overwrite each other's changes. Quit the other copy. If it has no window, quit process {pid} in Activity Monitor.",
 	"completionStrip.mergedTitle": "Branch merged. Is this task done?",
 	"completionStrip.mergedBarTitle": "Branch merged",
 	"completionStrip.agentTitle": "The agent reports this task is done",

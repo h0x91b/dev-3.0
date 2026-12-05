@@ -1873,7 +1873,7 @@ export type AppRPCSchema = {
 			/** One-shot: other dev3 builds found running on the same data at launch (macOS). */
 			consumeRunningPeerNotice: {
 				params: Record<string, never>;
-				response: Array<{ pid: number; reason: "other-install" | "other-build"; build?: string }>;
+				response: Array<{ pid: number; reason: "other-install" | "other-build" | "older-build"; build?: string }>;
 			};
 			listBranches: {
 				params: { projectId: string };
