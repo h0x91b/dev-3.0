@@ -484,12 +484,17 @@ async function resolveAgents() {
 	// updates. Persist it even when no layout resync is due so an older parallel
 	// app instance reads the canonical current data from disk.
 	const persist = stored.writable && (layoutDue || mergedChanged || stored.recovered);
-	return { agents, persist, layoutDue, settings };
+	return { agents, persist, layoutDue, settings, storeUnreadable: !stored.writable };
 }
 
 export async function getAllAgents(): Promise<CodingAgent[]> {
+	return (await getAllAgentsWithStoreState()).agents;
+}
+
+/** The agent list and whether agents.json was unreadable for that very read, so it holds only the builtins. */
+export async function getAllAgentsWithStoreState(): Promise<{ agents: CodingAgent[]; storeUnreadable: boolean }> {
 	const first = await resolveAgents();
-	if (!first.persist) return first.agents;
+	if (!first.persist) return { agents: first.agents, storeUnreadable: first.storeUnreadable };
 	// Read-merge-write must not interleave with another writer: re-resolve under
 	// the lock so the save is computed from what is on disk right now.
 	return withAgentsFileLock(async () => {
@@ -498,7 +503,7 @@ export async function getAllAgents(): Promise<CodingAgent[]> {
 		if (fresh.persist && fresh.layoutDue) {
 			await saveSettings({ ...fresh.settings, agentsLayoutRevision: AGENTS_LAYOUT_REVISION });
 		}
-		return fresh.agents;
+		return { agents: fresh.agents, storeUnreadable: fresh.storeUnreadable };
 	});
 }
 

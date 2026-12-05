@@ -33,7 +33,7 @@ vi.mock("../agent-transcripts", () => ({
 vi.mock("../codex-task-selection", () => ({ chooseTaskCodexConversations: vi.fn(async () => new Map()), claimCodexChoices: vi.fn(async () => undefined) }));
 vi.mock("../repo-config", () => ({ resolveProjectEnv: vi.fn(async () => ({})) }));
 vi.mock("../ops-worktree", () => ({ resolveLaunchProject: vi.fn(async (p: Project) => p), rootProjectFor: vi.fn((p: Project) => p) }));
-vi.mock("../tmux", () => ({ DEFAULT_TMUX_SOCKET: "dev3", taskSessionName: (id: string) => `dev3-${id}`, tmux: {} }));
+vi.mock("../tmux", () => ({ DEFAULT_TMUX_SOCKET: "dev3", taskSessionName: (id: string) => `dev3-${id}`, tmux: { killSession: vi.fn(async () => undefined) } }));
 vi.mock("../temp-paths", () => ({ dev3TaskTempPath: (_id: string, name: string) => `/tmp/${name}` }));
 vi.mock("../task-aux-panes", () => ({ openTaskPaneInNamedWindow: vi.fn(async () => ({ backend: "tmux", paneId: "%30" })) }));
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux") }));
@@ -76,9 +76,11 @@ import { claudeResumePickTarget, resumeTaskSession } from "../rpc-handlers/tmux-
 import { log } from "../rpc-handlers/shared-pure";
 import { resolveResumableSessionIds } from "../agent-transcripts";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
+import { taskMainAgentLiveness } from "../scheduled-message-author";
 import { openTaskPaneInNamedWindow } from "../task-aux-panes";
 import { splitAgentColumnPane } from "../agent-column";
 import * as pty from "../pty-server";
+import { tmux } from "../tmux";
 
 const project = { id: "p1", name: "P", path: "/repo" } as Project;
 const claudePane: PaneSessionEntry = { main: true, agentCmd: "claude", agentId: "builtin-claude", configId: "c", sessionId: "s-claude", accountId: "acct-old" };
@@ -276,6 +278,12 @@ describe("resume of an extra pane opened with --window", () => {
 		const splitPane = { ...claudePane, main: false, sessionId: "s-split", paneId: "%old2" };
 		const task = arrange([codexPane, tabPane, splitPane]);
 		vi.mocked(data.getTask).mockResolvedValue(task);
+		const lockedWrites: Array<Partial<Task>> = [];
+		vi.mocked(data.updateTaskWith).mockImplementation((async (_p: unknown, _id: string, mutator: (current: Task) => Promise<{ updates: Partial<Task>; result: unknown }> | { updates: Partial<Task>; result: unknown }) => {
+			const { updates, result } = await mutator(task);
+			lockedWrites.push(updates);
+			return { task, result };
+		}) as never);
 		await resumeTaskSession("t1");
 		expect(openTaskPaneInNamedWindow).toHaveBeenCalledTimes(1);
 		expect(openTaskPaneInNamedWindow).toHaveBeenCalledWith(expect.objectContaining({ windowName: "Agents", cwd: "/wt", tmuxCommand: expect.stringMatching(/^bash ".*resume-pane-1\.sh"$/) }));
@@ -286,10 +294,94 @@ describe("resume of an extra pane opened with --window", () => {
 		expect(vi.mocked(pty.installPaneExitedHooks).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(openTaskPaneInNamedWindow).mock.invocationCallOrder[0]);
 		expect(pty.refreshStalePaneExitedHooks).toHaveBeenCalledTimes(1);
 		expect(pty.refreshStalePaneExitedHooks).toHaveBeenCalledWith(expect.any(String), "dev3-t1");
-		const saved = vi.mocked(data.updateTask).mock.calls.find((call) => "sessionState" in call[2])![2].sessionState!.panes;
+		const saved = lockedWrites.find((updates) => updates.sessionState)!.sessionState!.panes;
 		expect(saved[1]).toMatchObject({ paneId: "%30", window: "Agents" });
 		expect(saved[2]).toMatchObject({ paneId: "%2" });
 		expect(saved[2]).not.toHaveProperty("window");
+	});
+});
+
+describe("a window pane that was not created", () => {
+	const tabPane = { ...claudePane, main: false, sessionId: "s-tab", window: "Agents", paneId: "%old" };
+
+	async function resumeWithoutWindowPane(restart?: "always") {
+		const task = arrange([codexPane, tabPane], { hibernated: false });
+		vi.mocked(data.getTask).mockResolvedValue(task);
+		vi.mocked(openTaskPaneInNamedWindow).mockResolvedValueOnce({ backend: "tmux", paneId: "" } as never);
+		// The old terminal is alive until the restart kills it; the relaunch brings a new one up.
+		let alive = true;
+		vi.mocked(pty.tmuxSessionExists).mockImplementation(async () => alive);
+		if (restart) {
+			vi.mocked(tmux.killSession).mockImplementationOnce((async () => { alive = false; }) as never);
+			vi.mocked(launchTaskPty).mockImplementationOnce((async () => { alive = true; }) as never);
+		}
+		try {
+			return await resumeTaskSession("t1", restart ? { restart } : {});
+		} finally {
+			vi.mocked(pty.tmuxSessionExists).mockImplementation(async () => true);
+		}
+	}
+
+	it("fails the pane of a user restart, which must restore everything it stops", async () => {
+		const outcome = await resumeWithoutWindowPane("always");
+		expect(outcome).toMatchObject({ kind: "resumed", result: { panes: [expect.anything(), expect.objectContaining({ status: "failed", detail: expect.stringContaining("The restarted agent pane was not created.") })] } });
+	});
+
+	it("is not a failure for a plain resume", async () => {
+		const outcome = await resumeWithoutWindowPane();
+		expect(outcome).toMatchObject({ kind: "resumed", result: { panes: [expect.anything(), expect.objectContaining({ status: "resumed", paneId: null })] } });
+	});
+});
+
+describe("resume writes each restored extra onto its own saved entry", () => {
+	const agyPane = { agentCmd: "agy", agentId: "builtin-agy", configId: "agy-default", sessionId: null } as const;
+	const extra = (sessionId: string): PaneSessionEntry => ({ ...claudePane, main: false, sessionId, paneId: "%old" });
+	const noReport = { substituted: false, startFresh: false, verified: true };
+
+	/** One row that both the unlocked and the locked writers change, like the real task file. */
+	function liveRow(task: Task) {
+		const row = { ...task } as Task;
+		vi.mocked(data.updateTask).mockImplementation((async (_p: unknown, _id: string, updates: Partial<Task>) => Object.assign(row, updates)) as never);
+		vi.mocked(data.updateTaskWith).mockImplementation((async (_p: unknown, _id: string, mutator: (t: Task) => { updates: Partial<Task>; result: unknown }) => {
+			const { updates, result } = await mutator(row);
+			Object.assign(row, updates);
+			return { task: row, result };
+		}) as never);
+		return row;
+	}
+
+	it("a main and an extra of one agent that both carry no conversation id: the main is left alone", async () => {
+		const row = liveRow(arrange([{ ...agyPane, main: true, paneId: "%5" }, { ...agyPane, main: false, paneId: "%old" }]));
+		await resumeTaskSession("t1");
+		const [main, restored] = row.sessionState!.panes;
+		expect(main).toMatchObject({ main: true, paneId: "%5" });
+		expect(restored).toMatchObject({ paneId: "%2" });
+		expect(restored.parked).toBeUndefined();
+	});
+
+	it("a keep-alive restart stores the new pane, the id it resumes on and no parking for a substituted and a fresh-session extra", async () => {
+		const row = liveRow(arrange([{ ...claudePane, paneId: "%5" }, extra("s-old"), extra("s-dup")], { hibernated: false }));
+		vi.mocked(resolveResumableSessionIds).mockReturnValueOnce([
+			{ sessionId: "s-claude", ...noReport },
+			{ sessionId: "s-new", substituted: true, startFresh: false, verified: true },
+			{ sessionId: null, substituted: false, startFresh: true, verified: true },
+		]);
+		vi.mocked(taskMainAgentLiveness).mockResolvedValue("exited");
+		let alive = true;
+		vi.mocked(pty.tmuxSessionExists).mockImplementation(async () => alive);
+		vi.mocked(tmux.killSession).mockImplementationOnce((async () => { alive = false; }) as never);
+		vi.mocked(launchTaskPty).mockImplementationOnce((async () => { alive = true; }) as never);
+		vi.mocked(splitAgentColumnPane).mockResolvedValueOnce({ backend: "tmux", paneId: "%11" } as never).mockResolvedValueOnce({ backend: "tmux", paneId: "%12" } as never);
+		try {
+			await resumeTaskSession("t1", { restart: "if-exited" });
+		} finally {
+			vi.mocked(pty.tmuxSessionExists).mockImplementation(async () => true);
+		}
+		const [, substituted, fresh] = row.sessionState!.panes;
+		expect(substituted).toMatchObject({ paneId: "%11", sessionId: "s-new" });
+		expect(substituted.parked).toBeUndefined();
+		expect(fresh).toMatchObject({ paneId: "%12", sessionId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+		expect(fresh.parked).toBeUndefined();
 	});
 });
 

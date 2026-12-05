@@ -531,7 +531,9 @@ const {
 	launchTaskWithAgentChoice,
 } = await import("../rpc-handlers");
 const { splitAgentColumnPane } = await import("../agent-column");
+const { beginSetupRestore, setupRestoreIsCurrent } = await import("../rpc-handlers/tmux-pty/setup-restore-gate");
 const {
+	cleanupTaskTmuxState,
 	handlePaneExited,
 	routePaneExited,
 	launchColumnAgent,
@@ -13196,6 +13198,37 @@ describe("resumeTask gives every Claude pane its own conversation (#1950)", () =
 		expect((outcome as { result: { panes: { sessionId: string | null }[] } }).result.panes[2].sessionId).toBe(minted);
 	});
 
+	it("does not store the minted id for an agent that cannot take a pre-assigned one", async () => {
+		const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty");
+		seedStore([NEWEST]);
+		(data.getTask as any).mockResolvedValue(makeTask({
+			worktreePath: WORKTREE,
+			sessionState: { panes: [claudePane("never-prompted-main"), claudePane(NEWEST)] },
+		}));
+		vi.mocked(agents.supportsPreAssignedSessionId).mockReturnValue(false);
+		await resumeTaskSession("task-1", { requireSessionIds: true });
+		const persisted = (data.updateTask as any).mock.calls.find((call: any[]) => call[2]?.sessionState)[2];
+		expect(persisted.sessionState.panes[0].sessionId).toBeNull();
+	});
+
+	it("any new launch of the task cancels a reopen still waiting to add its extra agents", async () => {
+		const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty");
+		seedStore([NEWEST]);
+		(data.getTask as any).mockResolvedValue(makeTask({
+			worktreePath: WORKTREE,
+			sessionState: { panes: [claudePane(MAIN), claudePane(NEWEST)] },
+		}));
+		const token = beginSetupRestore("task-1");
+		await resumeTaskSession("task-1", { requireSessionIds: true });
+		expect(setupRestoreIsCurrent("task-1", token)).toBe(false);
+	});
+
+	it("tearing the task's terminal state down cancels a reopen still waiting to add its extra agents", () => {
+		const token = beginSetupRestore("task-1");
+		cleanupTaskTmuxState("task-1");
+		expect(setupRestoreIsCurrent("task-1", token)).toBe(false);
+	});
+
 	it("starts a main pane with nothing of its own on a new conversation, without the brief", async () => {
 		// Its `--continue` would open NEWEST, which pane 1 is resuming at the same time.
 		const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty");
@@ -13207,7 +13240,9 @@ describe("resumeTask gives every Claude pane its own conversation (#1950)", () =
 			sessionState: { panes: [claudePane("never-prompted-main"), claudePane(NEWEST), claudePane("never-prompted-extra")] },
 		}));
 
+		vi.mocked(agents.supportsPreAssignedSessionId).mockReturnValue(true);
 		const outcome = await resumeTaskSession("task-1", { requireSessionIds: true });
+		vi.mocked(agents.supportsPreAssignedSessionId).mockReturnValue(false);
 
 		const [mainCall] = (agents.resolveCommandForAgent as any).mock.calls;
 		expect(mainCall[3].resume).toBeUndefined();
@@ -14160,6 +14195,41 @@ describe("the last agent's conversation survives its pane exit", () => {
 			{ ...agentA, paneId: null, parked: true },
 			{ ...agentB, paneId: null, parked: true },
 		]);
+	});
+
+	it("a parked extra waiting for a reopened task's agent pane is neither dropped nor adopted when the setup pane exits", async () => {
+		const parkedExtra = { ...agentB, paneId: null, parked: true };
+		const { project, task } = arrange([{ ...agentA, paneId: null }, parkedExtra]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%7"]);
+		await handlePaneExited(task.id, "%0");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...agentA, paneId: "%7" }, parkedExtra]);
+	});
+
+	it("keeps an extra whose pane id was stored after the live panes were listed, instead of dropping it as dead", async () => {
+		const restored = { ...agentB, paneId: "%9" };
+		const { task } = arrange([agentA, { ...agentB, paneId: null, parked: true }]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%0"]);
+		const writes: Array<Partial<Task>> = [];
+		vi.mocked(data.updateTaskWith).mockImplementation((async (_p: unknown, _id: string, mutator: (current: Task) => { updates: Partial<Task>; result: unknown }) => {
+			const { updates, result } = mutator({ ...task, sessionState: { panes: [agentA, restored] } } as Task);
+			writes.push(updates);
+			return { task, result };
+		}) as never);
+		await handlePaneExited(task.id, "%5");
+		expect(writes).toEqual([{}]);
+	});
+
+	it("drops the pane that just exited even when its id was stored after the live panes were listed", async () => {
+		const { task } = arrange([agentA, { ...agentB, paneId: null, parked: true }]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%0"]);
+		const writes: Array<Partial<Task>> = [];
+		vi.mocked(data.updateTaskWith).mockImplementation((async (_p: unknown, _id: string, mutator: (current: Task) => { updates: Partial<Task>; result: unknown }) => {
+			const { updates, result } = mutator({ ...task, sessionState: { panes: [agentA, { ...agentB, paneId: "%9" }] } } as Task);
+			writes.push(updates);
+			return { task, result };
+		}) as never);
+		await handlePaneExited(task.id, "%9");
+		expect(writes[0].sessionState?.panes).toEqual([agentA]);
 	});
 
 	it("drops a closed agent while another lives, parks the survivor when it exits later, and Resume continues that one", async () => {
