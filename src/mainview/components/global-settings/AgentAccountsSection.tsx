@@ -656,8 +656,8 @@ function AccountEnvEditor({
 
 	// Disabling the field while saving drops focus; a failed save brings it back.
 	useEffect(() => {
-		if (error) areaRef.current?.focus();
-	}, [error]);
+		if (error && !saving) areaRef.current?.focus();
+	}, [error, saving]);
 
 	async function save() {
 		if (!canSave) return;

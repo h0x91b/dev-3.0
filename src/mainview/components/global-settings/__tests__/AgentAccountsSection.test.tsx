@@ -1226,6 +1226,21 @@ describe("AgentAccountsSection", () => {
 			expect(screen.queryByRole("alert"), "error clears on edit").toBeNull();
 		});
 
+		it("returns focus to the field after each rejected save", async () => {
+			mockedApi.request.setAgentAccountEnv.mockRejectedValue(new Error("Variable HOME is reserved"));
+			const user = userEvent.setup();
+			renderSection();
+			await user.click(await screen.findByRole("button", { name: "Environment variables for Dana" }));
+			const area = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(area.value).toBe("MY_PROFILE=work"));
+			await user.type(area, "\nHOME=/x");
+			await user.click(screen.getByRole("button", { name: "Save changes" }));
+			await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox")));
+			await user.click(screen.getByRole("button", { name: "Save changes" }));
+			await waitFor(() => expect(mockedApi.request.setAgentAccountEnv).toHaveBeenCalledTimes(2));
+			await waitFor(() => expect(document.activeElement, "same error twice").toBe(screen.getByRole("textbox")));
+		});
+
 		it("cancels on Escape, and keeps one editor open at a time", async () => {
 			const user = userEvent.setup();
 			renderSection();

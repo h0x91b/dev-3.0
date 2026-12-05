@@ -19,6 +19,7 @@ vi.mock("../agent-accounts", async (importOriginal) => {
 		...actual,
 		getActiveClaudeSessionEnv: (id?: string | null) => actual.getActiveClaudeSessionEnv(id, state.paths as import("../agent-accounts").AccountPaths),
 		getClaudeAccountUserEnv: (id: string) => actual.getClaudeAccountUserEnv(id, state.paths as import("../agent-accounts").AccountPaths),
+		claudeAccountForConfigDir: (dir: string) => actual.claudeAccountForConfigDir(dir, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountRegistered: (id: string) => actual.claudeAccountRegistered(id, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountSignedIntoDir: (id: string, dir: string) => actual.claudeAccountSignedIntoDir(id, dir, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountDir: (id: string, paths?: import("../agent-accounts").AccountPaths) => actual.claudeAccountDir(id, paths ?? (state.paths as import("../agent-accounts").AccountPaths)),
@@ -320,6 +321,27 @@ describe("an account the project's own Claude folder is signed in to", () => {
 		expect(kept.extraEnv.CLAUDE_CONFIG_DIR).toBe(projectDir);
 		expect(kept.extraEnv.MY_PROFILE, "the picked account's var").toBe("a");
 		expect(kept.extraEnv.OTHER_PROFILE, "another account's var").toBe(ENV_UNSET);
+	});
+
+	it("applies the folder's account env on a resume with no account and on a fresh launch with no pick", async () => {
+		const paths = state.paths as AccountPaths;
+		const { account } = await accountSignedInAs("person-1");
+		setAgentAccountEnvText("claude", account.id, "MY_PROFILE=a", paths);
+		const resumed = await resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, accountFromStore: true, projectLogin: true, projectEnv });
+		expect(resumed.projectLoginKept).toBe(true);
+		expect(resumed.extraEnv.MY_PROFILE, "resume").toBe("a");
+		const fresh = await resolveCommandForAgent("builtin-claude", null, ctx, { projectEnv });
+		expect(fresh.extraEnv.CLAUDE_CONFIG_DIR).toBe(projectDir);
+		expect(fresh.extraEnv.MY_PROFILE, "fresh launch, no pick").toBe("a");
+	});
+
+	it("leaves a pinned folder that is no account's login as it was", async () => {
+		const paths = state.paths as AccountPaths;
+		const { account } = await accountSignedInAs("person-2");
+		setAgentAccountEnvText("claude", account.id, "MY_PROFILE=a", paths);
+		const fresh = await resolveCommandForAgent("builtin-claude", null, ctx, { projectEnv });
+		expect(fresh.extraEnv.CLAUDE_CONFIG_DIR).toBe(projectDir);
+		expect(fresh.extraEnv.MY_PROFILE, "another account's var stays unset").toBe(ENV_UNSET);
 	});
 
 	it("uses the account's own folder when the project folder is signed in to someone else, or the same person in another org", async () => {
