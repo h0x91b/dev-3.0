@@ -21,6 +21,8 @@ const common = {
 	"app.branchMergedTitle": "Изменения уже в основной ветке",
 	"app.branchMergedMessage": "Merge завершён. А задача тоже завершена?",
 	"app.branchMergedToast": "Ветка задачи «{taskTitle}» смержена.",
+	"app.otherInstanceRunning": "На тех же данных уже работает другая сборка dev3 ({build}), процесс {pid}. Две копии могут затирать изменения друг друга. Закройте другую копию. Если у неё нет окна, завершите процесс {pid} в Мониторинге системы.",
+	"app.otherInstanceRunningOlder": "На тех же данных уже работает более старая сборка dev3, процесс {pid}. Две копии могут затирать изменения друг друга. Закройте другую копию. Если у неё нет окна, завершите процесс {pid} в Мониторинге системы.",
 	"completionStrip.mergedTitle": "Ветка смержена. Задача готова?",
 	"completionStrip.mergedBarTitle": "Ветка смержена",
 	"completionStrip.agentTitle": "Агент сообщает, что задача готова",
