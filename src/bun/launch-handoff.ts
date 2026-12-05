@@ -1,12 +1,6 @@
-// Single-instance activation on Linux (issue #2039) and macOS.
-//
-// Closing the last window keeps the app alive (`exitOnLastWindowClosed: false`),
-// and Linux has no dock icon to bring it back, so every relaunch from the app
-// launcher used to start another full backend on the same data. A desktop
-// launch now first asks a running instance of the SAME installed build to show
-// a window, and exits if one agrees — the launcher click becomes macOS's dock
-// click. Nothing is ever killed. See decisions/2026/10/25/linux-launch-hands-off-to-running-instance.md
-// and decisions/2026/12/05/macos-quit-cannot-leave-an-orphan.md (macOS: same build only).
+// Single-instance launch on Linux (#2039) and macOS: a desktop launch asks a running
+// instance of the same build to show a window, and exits if one agrees. Nothing is ever
+// killed. See decisions/2026/10/25/linux-launch-hands-off-to-running-instance.md and 2026/12/05/macos-quit-cannot-leave-an-orphan.md.
 
 import type { CliRequest, CliResponse } from "../shared/types";
 import { createLogger } from "./logger";
@@ -93,7 +87,8 @@ export interface HandoffDeps {
 /** A running desktop instance on the same data that is a different install or build. */
 export interface RunningPeerConflict {
 	pid: number;
-	reason: "other-install" | "other-build";
+	/** "older-build": a peer from before this check, which answers "platform" or "Unknown method". */
+	reason: "other-install" | "other-build" | "older-build";
 	build?: string;
 }
 
@@ -116,9 +111,9 @@ export async function handOffToRunningInstance(deps: HandoffDeps): Promise<Hando
 		const reason = reply?.reason ?? response?.error ?? "no-response";
 		log.info("Running instance did not take over this launch", { endpoint, reason, build: reply?.build });
 		const pid = Number.parseInt(endpoint.slice(endpoint.lastIndexOf("/") + 1), 10);
-		if ((reason === "other-install" || reason === "other-build") && Number.isInteger(pid)) {
-			conflicts.push({ pid, reason, build: reply?.build });
-		}
+		if (!Number.isInteger(pid)) continue;
+		if (reason === "other-install" || reason === "other-build") conflicts.push({ pid, reason, build: reply?.build });
+		else if (reason === "platform" || reason.startsWith("Unknown method")) conflicts.push({ pid, reason: "older-build" });
 	}
 	return { takenOverBy: null, conflicts };
 }

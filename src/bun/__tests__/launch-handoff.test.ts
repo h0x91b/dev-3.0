@@ -99,9 +99,9 @@ describe("handOffToRunningInstance", () => {
 		expect(request).not.toHaveBeenCalled();
 	});
 
-	it("launches normally next to an older instance that does not know the method", async () => {
+	it("launches normally next to an older instance that does not know the method, reporting it", async () => {
 		const request = vi.fn<PeerRequest>(() => Promise.resolve({ id: "x", ok: false, error: `Unknown method: ${LAUNCH_ACTIVATE_METHOD}` }));
-		await expect(handOffToRunningInstance({ peers: () => ["/s/1.sock"], request, bundle: BUNDLE, build: BUILD })).resolves.toEqual({ takenOverBy: null, conflicts: [] });
+		await expect(handOffToRunningInstance({ peers: () => ["/s/1.sock"], request, bundle: BUNDLE, build: BUILD })).resolves.toEqual({ takenOverBy: null, conflicts: [{ pid: 1, reason: "older-build" }] });
 	});
 
 	it("launches normally when a peer hangs, errors or answers garbage", async () => {
@@ -114,19 +114,22 @@ describe("handOffToRunningInstance", () => {
 		expect(request).toHaveBeenCalledTimes(3);
 	});
 
-	it("reports another install or build by pid, and nothing for guests, older builds or silent peers", async () => {
+	it("reports another install, build or older build by pid, and nothing for guests or silent peers", async () => {
 		const request = vi.fn<PeerRequest>()
 			.mockImplementationOnce(() => reply({ activated: false, reason: "other-build", build: "1.64.0+old" }))
 			.mockImplementationOnce(() => reply({ activated: false, reason: "other-install", build: BUILD }))
 			.mockImplementationOnce(() => reply({ activated: false, reason: "guest-instance" }))
 			.mockImplementationOnce(() => reply({ activated: false, reason: "platform" }))
+			.mockImplementationOnce(() => Promise.resolve({ id: "x", ok: false, error: `Unknown method: ${LAUNCH_ACTIVATE_METHOD}` }))
 			.mockImplementationOnce(() => Promise.resolve(null));
-		const peers = () => ["/s/51327.sock", "/s/600.sock", "/s/601.sock", "/s/602.sock", "/s/603.sock"];
+		const peers = () => ["/s/51327.sock", "/s/600.sock", "/s/601.sock", "/s/602.sock", "/s/604.sock", "/s/603.sock"];
 		await expect(handOffToRunningInstance({ peers, request, bundle: BUNDLE, build: BUILD })).resolves.toEqual({
 			takenOverBy: null,
 			conflicts: [
 				{ pid: 51327, reason: "other-build", build: "1.64.0+old" },
 				{ pid: 600, reason: "other-install", build: BUILD },
+				{ pid: 602, reason: "older-build" },
+				{ pid: 604, reason: "older-build" },
 			],
 		});
 	});

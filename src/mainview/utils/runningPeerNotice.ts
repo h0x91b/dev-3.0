@@ -13,8 +13,9 @@ export async function maybeShowRunningPeerNotice(t: TFunction): Promise<void> {
 		return;
 	}
 	for (const conflict of conflicts) {
-		toast.warning(t("app.otherInstanceRunning", { pid: String(conflict.pid), build: conflict.build ?? "?" }), {
-			durationMs: Infinity,
-		});
+		const message = conflict.build
+			? t("app.otherInstanceRunning", { pid: String(conflict.pid), build: conflict.build })
+			: t("app.otherInstanceRunningOlder", { pid: String(conflict.pid) });
+		toast.warning(message, { durationMs: Infinity });
 	}
 }

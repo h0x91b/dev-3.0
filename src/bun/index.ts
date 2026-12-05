@@ -109,8 +109,8 @@ process.on("unhandledRejection", (reason) => {
 });
 
 const APP_VERSION = electrobunConfig.app.version;
-/** What the launch handoff compares on macOS, where a replaced bundle keeps its path. */
-const LAUNCH_BUILD = `${APP_VERSION}+${BUILD_COMMIT}`;
+/** What the macOS handoff compares (a replaced bundle keeps its path); the time covers an "unknown" commit. */
+const LAUNCH_BUILD = `${APP_VERSION}+${BUILD_COMMIT}@${BUILD_TIME}`;
 
 let lastBuildTime = BUILD_TIME;
 
