@@ -19,6 +19,7 @@ import type { CliRequest, CliResponse } from "../../shared/types";
 import { removeTempTree } from "./helpers/remove-temp-tree";
 
 const BUNDLE = "/opt/dev3/Resources/app/views";
+const BUILD = "1.65.2+30fdc305a";
 
 let failures = 0;
 function check(condition: boolean, message: string): void {
@@ -47,6 +48,8 @@ function peer(socketsDir: string, pid: number, opts: { bundle?: string; hostTask
 				platform: "linux",
 				bundle: String(req.params.bundle),
 				ownBundle: opts.bundle ?? BUNDLE,
+				build: String(req.params.build),
+				ownBuild: BUILD,
 				hostTaskId: opts.hostTaskId ?? null,
 				windowCount: opts.windows ?? 0,
 			});
@@ -58,7 +61,7 @@ function peer(socketsDir: string, pid: number, opts: { bundle?: string; hostTask
 	return { listener, actions };
 }
 
-const handOff = (peers: string[]) => handOffToRunningInstance({ peers: () => peers, request: requestOverUnixSocket, bundle: BUNDLE });
+const handOff = async (peers: string[]) => (await handOffToRunningInstance({ peers: () => peers, request: requestOverUnixSocket, bundle: BUNDLE, build: BUILD })).takenOverBy;
 
 async function run(): Promise<void> {
 	const socketsDir = mkdtempSync(join(tmpdir(), "dev3-handoff-"));

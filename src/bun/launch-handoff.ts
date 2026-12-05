@@ -1,11 +1,12 @@
-// Linux single-instance activation (issue #2039).
+// Single-instance activation on Linux (issue #2039) and macOS.
 //
 // Closing the last window keeps the app alive (`exitOnLastWindowClosed: false`),
 // and Linux has no dock icon to bring it back, so every relaunch from the app
 // launcher used to start another full backend on the same data. A desktop
 // launch now first asks a running instance of the SAME installed build to show
 // a window, and exits if one agrees — the launcher click becomes macOS's dock
-// click. Nothing is ever killed. See decisions/2026/10/25/linux-launch-hands-off-to-running-instance.md.
+// click. Nothing is ever killed. See decisions/2026/10/25/linux-launch-hands-off-to-running-instance.md
+// and decisions/2026/12/05/macos-quit-cannot-leave-an-orphan.md (macOS: same build only).
 
 import type { CliRequest, CliResponse } from "../shared/types";
 import { createLogger } from "./logger";
@@ -17,12 +18,14 @@ const PER_PEER_TIMEOUT_MS = 1500;
 
 export interface LaunchActivateReply {
 	activated: boolean;
-	/** Why a peer declined; diagnostic only. */
+	/** Why a peer declined; "other-install" and "other-build" also drive the macOS warning. */
 	reason?: string;
+	/** The peer's own build, sent with a decline so the newcomer can name it. */
+	build?: string;
 }
 
 /** What a running desktop instance does when a newcomer asks it to take over. */
-export type LaunchActivationHost = (bundle: string) => LaunchActivateReply;
+export type LaunchActivationHost = (bundle: string, build: string) => LaunchActivateReply;
 
 let activationHost: LaunchActivationHost | null = null;
 
@@ -36,7 +39,7 @@ export function handleLaunchActivate(params: Record<string, unknown>): LaunchAct
 	if (!activationHost) return { activated: false, reason: "no-window-host" };
 	const bundle = typeof params.bundle === "string" ? params.bundle : "";
 	if (!bundle) return { activated: false, reason: "no-bundle" };
-	return activationHost(bundle);
+	return activationHost(bundle, typeof params.build === "string" ? params.build : "");
 }
 
 export interface ActivationPolicyInput {
@@ -44,6 +47,9 @@ export interface ActivationPolicyInput {
 	/** This instance's own bundle; a peer accepts only an identical one. */
 	bundle: string;
 	ownBundle: string;
+	/** Version and commit; macOS compares them because a replaced bundle keeps its path. */
+	build: string;
+	ownBuild: string;
 	/** Set when an agent pane or devScript launched this instance (a "guest"). */
 	hostTaskId: string | null;
 	windowCount: number;
@@ -51,9 +57,12 @@ export interface ActivationPolicyInput {
 
 /** The peer-side decision, kept pure so every refusal is testable. */
 export function decideLaunchActivation(input: ActivationPolicyInput): LaunchActivateReply & { open?: boolean } {
-	if (input.platform !== "linux") return { activated: false, reason: "platform" };
+	if (input.platform !== "linux" && input.platform !== "darwin") return { activated: false, reason: "platform" };
 	if (input.hostTaskId) return { activated: false, reason: "guest-instance" };
-	if (input.bundle !== input.ownBundle) return { activated: false, reason: "other-install" };
+	if (input.bundle !== input.ownBundle) return { activated: false, reason: "other-install", build: input.ownBuild };
+	if (input.platform === "darwin" && input.build !== input.ownBuild) {
+		return { activated: false, reason: "other-build", build: input.ownBuild };
+	}
 	return { activated: true, open: input.windowCount === 0 };
 }
 
@@ -63,12 +72,13 @@ export interface NewcomerPolicyInput {
 }
 
 /**
- * Only an ordinary Linux desktop launch hands off. A guest (DEV3_TASK_ID) or a
- * dev launch (DEV3_FRESH_START) is a deliberate extra instance; macOS gets this
- * from the OS already, and Windows keeps its current behavior.
+ * Only an ordinary Linux or macOS desktop launch hands off. A guest (DEV3_TASK_ID)
+ * or a dev launch (DEV3_FRESH_START) is a deliberate extra instance; Windows keeps
+ * its current behavior.
  */
 export function shouldTryLaunchHandoff(input: NewcomerPolicyInput): boolean {
-	return input.platform === "linux" && !input.env.DEV3_TASK_ID && input.env.DEV3_FRESH_START !== "1";
+	const platformTries = input.platform === "linux" || input.platform === "darwin";
+	return platformTries && !input.env.DEV3_TASK_ID && input.env.DEV3_FRESH_START !== "1";
 }
 
 export type PeerRequest = (endpoint: string, request: CliRequest, timeoutMs: number) => Promise<CliResponse | null>;
@@ -77,23 +87,53 @@ export interface HandoffDeps {
 	peers: () => string[];
 	request: PeerRequest;
 	bundle: string;
+	build: string;
 }
 
-/** Returns the endpoint that took over, or null to continue launching normally. */
-export async function handOffToRunningInstance(deps: HandoffDeps): Promise<string | null> {
+/** A running desktop instance on the same data that is a different install or build. */
+export interface RunningPeerConflict {
+	pid: number;
+	reason: "other-install" | "other-build";
+	build?: string;
+}
+
+export interface HandoffResult {
+	/** The endpoint that took over; the newcomer exits. Null: launch normally. */
+	takenOverBy: string | null;
+	conflicts: RunningPeerConflict[];
+}
+
+/** Asks each live peer in turn; the first one that accepts ends the walk. */
+export async function handOffToRunningInstance(deps: HandoffDeps): Promise<HandoffResult> {
+	const conflicts: RunningPeerConflict[] = [];
 	for (const endpoint of deps.peers()) {
-		// Unix sockets only: Windows loopback records never reach this (Linux-gated).
+		// Unix sockets only: Windows loopback records never reach this (Windows never tries).
 		if (!endpoint.endsWith(".sock")) continue;
-		const request: CliRequest = { id: `handoff-${process.pid}`, method: LAUNCH_ACTIVATE_METHOD, params: { bundle: deps.bundle } };
+		const request: CliRequest = { id: `handoff-${process.pid}`, method: LAUNCH_ACTIVATE_METHOD, params: { bundle: deps.bundle, build: deps.build } };
 		const response = await deps.request(endpoint, request, PER_PEER_TIMEOUT_MS).catch(() => null);
 		const reply = response?.ok ? (response.data as LaunchActivateReply | undefined) : undefined;
-		if (reply?.activated === true) return endpoint;
-		log.info("Running instance did not take over this launch", {
-			endpoint,
-			reason: reply?.reason ?? response?.error ?? "no-response",
-		});
+		if (reply?.activated === true) return { takenOverBy: endpoint, conflicts };
+		const reason = reply?.reason ?? response?.error ?? "no-response";
+		log.info("Running instance did not take over this launch", { endpoint, reason, build: reply?.build });
+		const pid = Number.parseInt(endpoint.slice(endpoint.lastIndexOf("/") + 1), 10);
+		if ((reason === "other-install" || reason === "other-build") && Number.isInteger(pid)) {
+			conflicts.push({ pid, reason, build: reply?.build });
+		}
 	}
-	return null;
+	return { takenOverBy: null, conflicts };
+}
+
+let runningPeerNotice: RunningPeerConflict[] = [];
+
+/** Kept for the first window, which pulls it once: a push before mount would be lost. */
+export function setRunningPeerNotice(conflicts: RunningPeerConflict[]): void {
+	runningPeerNotice = conflicts;
+}
+
+export function consumeRunningPeerNotice(): RunningPeerConflict[] {
+	const notice = runningPeerNotice;
+	runningPeerNotice = [];
+	return notice;
 }
 
 /** One NDJSON request over a Unix socket; null on timeout or any transport error. */

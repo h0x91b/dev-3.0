@@ -38,6 +38,7 @@ vi.mock("../rpc", () => ({
 			quitApp: vi.fn().mockResolvedValue(undefined),
 			requestQuit: vi.fn().mockResolvedValue(undefined),
 			consumePendingQuitDialog: vi.fn().mockResolvedValue(false),
+			ackQuitDialog: vi.fn().mockResolvedValue(undefined),
 			openNewWindow: vi.fn().mockResolvedValue(undefined),
 			hideApp: vi.fn().mockResolvedValue(undefined),
 			setWindowTitleContext: vi.fn().mockResolvedValue(undefined),
@@ -534,6 +535,8 @@ describe("App keyboard shortcuts", () => {
 			await renderApp();
 			requestQuitDialog();
 			expect(screen.getByText("Sessions keep running")).toBeInTheDocument();
+			// The ack stops the host from quitting on its own after a bounded wait.
+			expect(api.request.ackQuitDialog).toHaveBeenCalledTimes(1);
 			await userEvent.keyboard("{Escape}");
 			expect(screen.queryByText("Sessions keep running")).not.toBeInTheDocument();
 			vi.useFakeTimers();

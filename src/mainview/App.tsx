@@ -133,6 +133,7 @@ import { restoreFocusAfterViewer } from "./utils/viewer-focus";
 import { sharedArrivalNoun, type SharedArrivalKind } from "./utils/sharedArrivalNoun";
 import PushEnrollmentInvite from "./components/PushEnrollmentInvite";
 import ArtifactFreezeNotice from "./components/ArtifactFreezeNotice";
+import RunningPeerNotice from "./components/RunningPeerNotice";
 import { setTabCloseGuardEnabled } from "./tab-close-guard";
 import { setDesktopAutoFullscreen } from "./fullscreen";
 
@@ -383,6 +384,7 @@ function App() {
 	// happens when the user confirms via `quitApp`.
 	useEffect(() => {
 		function onShowQuitDialog() {
+			api.request.ackQuitDialog?.()?.catch(() => {});
 			setDontShowAgain(false);
 			setQuitTimerStopped(false);
 			setShowQuitDialog(true);
@@ -4189,6 +4191,7 @@ function App() {
 			    must remain clickable so their handler can exit fullscreen first. */}
 			<PushEnrollmentInvite t={t} />
 			<ArtifactFreezeNotice t={t} />
+			<RunningPeerNotice t={t} />
 			<ToastHost onTaskOverflow={handleToastOverflow} resolveOrigin={resolveToastOrigin} isTaskInView={isToastTaskInView} />
 		</div>
 	);

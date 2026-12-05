@@ -21,6 +21,7 @@ const common = {
 	"app.branchMergedTitle": "La rama está en la rama base",
 	"app.branchMergedMessage": "La fusión terminó. ¿También terminó la tarea?",
 	"app.branchMergedToast": "La rama de la tarea «{taskTitle}» se fusionó.",
+	"app.otherInstanceRunning": "Otra compilación de dev3 ({build}) ya se está ejecutando con los mismos datos como proceso {pid}. Dos copias pueden sobrescribir los cambios de la otra. Cierra la otra copia. Si no tiene ventana, sal del proceso {pid} en el Monitor de Actividad.",
 	"completionStrip.mergedTitle": "Rama fusionada. ¿Está terminada la tarea?",
 	"completionStrip.mergedBarTitle": "Rama fusionada",
 	"completionStrip.agentTitle": "El agente informa que la tarea está terminada",
