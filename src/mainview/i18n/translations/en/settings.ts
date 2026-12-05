@@ -855,6 +855,11 @@ const settings = {
 	"settings.accountsEditApi": "Edit API profile",
 	"settings.accountsEditApiShort": "Edit",
 	"settings.accountsEditApiFor": "Edit API profile — {label}",
+	"settings.accountsEnvShort": "Env",
+	"settings.accountsEnvFor": "Environment variables for {label}",
+	"settings.accountsEnv": "Environment variables",
+	"settings.accountsEnvHint": "Added to every launch on this account. One KEY=value per line. Lines starting with # are ignored.",
+	"settings.accountsEnvSaved": "Environment variables saved",
 	"settings.accountsSwitchConfirmTitle": "Switch active account?",
 	"settings.accountsSwitchConfirmMessage": "Every NEW agent session — new tasks, spawned agents, team agents, bug hunters, auto-review runs — will start under “{name}” and be billed to that account. Sessions already running are not affected and keep their current login. The switch applies machine-wide until you change it back — this is your call.\n\nThe account only applies to agents dev3 launches for you — use Spawn agent, Find bugs, Create task and the other in-app buttons. If you run “claude” yourself in a terminal, dev3 can't inject the account and it will use your default login instead.",
 

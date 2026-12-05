@@ -21,6 +21,8 @@
  *   ~/.dev3.0/agent-accounts/pi/<id>/              — PI_CODING_AGENT_DIR per account: its own
  *                                                    auth.json + sessions, the rest symlinked
  *                                                    from ~/.pi/agent
+ *   ~/.dev3.0/agent-accounts/env/<kind>/<id>.json  — extra env vars of one account ({ env }, 0600);
+ *                                                    its own file: older builds rewrite the registries
  *
  * Swap semantics:
  * - Claude: the active account's dir is injected as CLAUDE_CONFIG_DIR into newly
@@ -75,6 +77,7 @@ import {
 	AGENT_DIR_ACCOUNT_KINDS,
 	isAgentDirAccountKind,
 	parseClaudeIdentity,
+	parseEnvLines,
 	sameClaudeLogin,
 	parseCodexIdentity,
 	parseOmpAccounts,
@@ -383,7 +386,7 @@ function saveAgentDirRegistry(kind: AgentDirAccountKind, registry: AgentDirRegis
 	renameSync(tmp, target);
 }
 
-function agentDirToAccount(kind: AgentDirAccountKind, entry: AgentDirRegistryEntry): AgentAccount {
+function agentDirToAccount(kind: AgentDirAccountKind, entry: AgentDirRegistryEntry, paths: AccountPaths): AgentAccount {
 	return {
 		id: entry.id,
 		kind,
@@ -392,6 +395,7 @@ function agentDirToAccount(kind: AgentDirAccountKind, entry: AgentDirRegistryEnt
 		auth: "oauth",
 		api: null,
 		providerLogins: entry.logins,
+		envKeys: accountEnvKeys(kind, entry.id, paths),
 		createdAt: entry.createdAt,
 	};
 }
@@ -663,6 +667,102 @@ function apiProfileInfo(profile: ApiProfileFile | null): AgentApiProfileInfo | n
 	};
 }
 
+function accountEnvFile(kind: AgentAccountKind, id: string, paths: AccountPaths): string {
+	assertSafeAccountId(id);
+	return join(paths.accountsDir, "env", kind, `${id}.json`);
+}
+
+/** The variable dev3 itself sets for each kind; a user value would be overwritten, so it is refused. */
+const ACCOUNT_OWN_ENV_KEY: Record<AgentAccountKind, string> = {
+	claude: "CLAUDE_CONFIG_DIR",
+	codex: "CODEX_HOME",
+	omp: "PI_CODING_AGENT_DIR",
+	pi: "PI_CODING_AGENT_DIR",
+};
+
+function accountEnvKeyProblem(kind: AgentAccountKind, key: string): string | null {
+	if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return "is not a valid variable name";
+	if (key === ACCOUNT_OWN_ENV_KEY[kind]) return "is set by dev3 for this account";
+	if (key === "HOME" || key.startsWith("DEV3_")) return "is reserved";
+	return null;
+}
+
+function readAccountEnv(kind: AgentAccountKind, id: string, paths: AccountPaths): Record<string, string> {
+	const raw = safeReadJson(accountEnvFile(kind, id, paths)) as { env?: unknown } | null;
+	const env: Record<string, string> = {};
+	if (!raw?.env || typeof raw.env !== "object" || Array.isArray(raw.env)) return env;
+	for (const [key, value] of Object.entries(raw.env)) {
+		if (typeof value === "string" && !accountEnvKeyProblem(kind, key)) env[key] = value;
+	}
+	return env;
+}
+
+/** Ids of the accounts of `kind` that can carry an env file. A Claude API profile keeps its env in api-profile.json. */
+function accountEnvAccountIds(kind: AgentAccountKind, paths: AccountPaths): string[] {
+	if (isAgentDirAccountKind(kind)) return loadAgentDirRegistry(kind, paths).accounts.map((e) => e.id);
+	return loadRegistry(paths)[kind].accounts.filter((e) => e.auth !== "api").map((e) => e.id);
+}
+
+/** Add the selected account's env below the kind's own variable already in `env`. */
+function applyAccountEnv(env: Record<string, string>, kind: AgentAccountKind, id: string, paths: AccountPaths): void {
+	for (const [key, value] of Object.entries(readAccountEnv(kind, id, paths))) {
+		if (!(key in env)) env[key] = value;
+	}
+}
+
+/** A tmux server keeps the env of earlier launches, so a key another account of these
+ *  kinds sets must be unset when the selected account does not set it (see ENV_UNSET). */
+function unsetOtherAccountsEnv(env: Record<string, string>, kinds: readonly AgentAccountKind[], paths: AccountPaths): void {
+	for (const kind of kinds) {
+		for (const id of accountEnvAccountIds(kind, paths)) {
+			for (const key of Object.keys(readAccountEnv(kind, id, paths))) {
+				if (!(key in env)) env[key] = ENV_UNSET;
+			}
+		}
+	}
+}
+
+function accountEnvKeys(kind: AgentAccountKind, id: string, paths: AccountPaths): string[] {
+	return Object.keys(readAccountEnv(kind, id, paths));
+}
+
+function assertAccountEnvEditable(kind: AgentAccountKind, accountId: string, paths: AccountPaths): void {
+	assertSafeAccountId(accountId);
+	if (accountEnvAccountIds(kind, paths).includes(accountId)) return;
+	const isApi = kind === "claude" && loadRegistry(paths).claude.accounts.some((e) => e.id === accountId && e.auth === "api");
+	throw new Error(isApi ? "An API profile's variables are edited in the API profile form" : `Unknown ${kind} account: ${accountId}`);
+}
+
+/** The account's extra env vars as KEY=value lines (empty when none). */
+export function getAgentAccountEnvText(kind: AgentAccountKind, accountId: string, paths: AccountPaths = defaultAccountPaths()): string {
+	assertAccountEnvEditable(kind, accountId, paths);
+	return Object.entries(readAccountEnv(kind, accountId, paths)).map(([k, v]) => `${k}=${v}`).join("\n");
+}
+
+/** Replace the account's extra env vars. Empty text removes the file. Throws on a refused key. */
+export function setAgentAccountEnvText(kind: AgentAccountKind, accountId: string, envText: string, paths: AccountPaths = defaultAccountPaths()): void {
+	assertAccountEnvEditable(kind, accountId, paths);
+	const env = parseEnvLines(envText);
+	for (const key of Object.keys(env)) {
+		const problem = accountEnvKeyProblem(kind, key);
+		if (problem) throw new Error(`Variable ${key} ${problem}`);
+	}
+	const file = accountEnvFile(kind, accountId, paths);
+	if (Object.keys(env).length === 0) {
+		rmSync(file, { force: true });
+		return;
+	}
+	for (const dir of [join(paths.accountsDir, "env"), dirname(file)]) {
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		chmodSync(dir, 0o700);
+	}
+	const tmp = `${file}.tmp`;
+	writeFileSync(tmp, JSON.stringify({ env }, null, 2), { mode: 0o600 });
+	chmodSync(tmp, 0o600);
+	renameSync(tmp, file);
+	log.info("Account env saved", { kind, accountId: accountId.slice(0, 8), keys: Object.keys(env).length });
+}
+
 function toAccount(entry: RegistryEntry, kind: RegistryKind, paths: AccountPaths): AgentAccount {
 	const isApi = kind === "claude" && entry.auth === "api";
 	return {
@@ -676,6 +776,7 @@ function toAccount(entry: RegistryEntry, kind: RegistryKind, paths: AccountPaths
 				: codexAccountIdentity(entry.id, paths, entry.workspaceName),
 		auth: isApi ? "api" : "oauth",
 		api: isApi ? apiProfileInfo(readApiProfile(entry.id, paths)) : null,
+		...(isApi ? {} : { envKeys: accountEnvKeys(kind, entry.id, paths) }),
 		createdAt: entry.createdAt,
 	};
 }
@@ -754,7 +855,7 @@ export async function listAgentAccounts(paths: AccountPaths = defaultAccountPath
 function agentDirAccountsState(kind: AgentDirAccountKind, paths: AccountPaths): AgentAccountsState[AgentDirAccountKind] {
 	const registry = loadAgentDirRegistry(kind, paths);
 	return {
-		accounts: registry.accounts.map((entry) => agentDirToAccount(kind, entry)),
+		accounts: registry.accounts.map((entry) => agentDirToAccount(kind, entry, paths)),
 		activeId: registry.accounts.some((e) => e.id === registry.activeId) ? registry.activeId : null,
 	};
 }
@@ -916,6 +1017,7 @@ export async function getActiveClaudeSessionEnv(
 		const { entry, dir } = selected;
 		scaffoldClaudeAccountDir(dir, paths); // foreign-code launches skip getActiveClaudeConfigDir, so converge here too
 		env.CLAUDE_CONFIG_DIR = dir;
+		if (entry.auth !== "api") applyAccountEnv(env, "claude", entry.id, paths);
 		if (entry.auth === "api") {
 			const profile = readApiProfile(entry.id, paths);
 			if (profile) {
@@ -933,6 +1035,7 @@ export async function getActiveClaudeSessionEnv(
 	for (const key of collectClearableEnvKeys(registry, paths)) {
 		if (!(key in env)) env[key] = ENV_UNSET;
 	}
+	unsetOtherAccountsEnv(env, ["claude"], paths);
 	return env;
 }
 
@@ -947,10 +1050,14 @@ export async function getActiveCodexSessionEnv(
 ): Promise<Record<string, string>> {
 	const registry = loadRegistry(paths);
 	const id = resolveAccountIdOverride(registry.codex.activeId, accountIdOverride);
-	if (!id || !registry.codex.accounts.some((e) => e.id === id)) return {};
-	// Missing snapshot (account added but creds gone) → fall back to system login.
-	if (!existsSync(codexAccountAuthFile(id, paths))) return {};
-	return { CODEX_HOME: ensureCodexAccountHome(id, paths) };
+	const env: Record<string, string> = {};
+	// A missing snapshot (account added but creds gone) falls back to the system login.
+	if (id && registry.codex.accounts.some((e) => e.id === id) && existsSync(codexAccountAuthFile(id, paths))) {
+		env.CODEX_HOME = ensureCodexAccountHome(id, paths);
+		applyAccountEnv(env, "codex", id, paths);
+	}
+	unsetOtherAccountsEnv(env, ["codex"], paths);
+	return env;
 }
 
 /** PI_CODING_AGENT_DIR for a new omp or pi session. Same override semantics as
@@ -965,9 +1072,15 @@ export async function getActiveAgentDirSessionEnv(
 ): Promise<Record<string, string>> {
 	const registry = loadAgentDirRegistry(kind, paths);
 	const id = resolveAccountIdOverride(registry.activeId, accountIdOverride);
-	if (id && registry.accounts.some((e) => e.id === id)) return { PI_CODING_AGENT_DIR: scaffoldAgentDirAccount(kind, id, paths) };
-	const anyAccount = AGENT_DIR_ACCOUNT_KINDS.some((k) => (k === kind ? registry : loadAgentDirRegistry(k, paths)).accounts.length > 0);
-	return anyAccount ? { PI_CODING_AGENT_DIR: ENV_UNSET } : {};
+	const env: Record<string, string> = {};
+	if (id && registry.accounts.some((e) => e.id === id)) {
+		env.PI_CODING_AGENT_DIR = scaffoldAgentDirAccount(kind, id, paths);
+		applyAccountEnv(env, kind, id, paths);
+	} else if (AGENT_DIR_ACCOUNT_KINDS.some((k) => (k === kind ? registry : loadAgentDirRegistry(k, paths)).accounts.length > 0)) {
+		env.PI_CODING_AGENT_DIR = ENV_UNSET;
+	}
+	unsetOtherAccountsEnv(env, AGENT_DIR_ACCOUNT_KINDS, paths);
+	return env;
 }
 
 /** Create the per-account config dir, symlinking every non-private entry of
@@ -1885,7 +1998,7 @@ export async function completeAgentDirLogin(
 	saveAgentDirRegistry(kind, registry, paths);
 	unmarkStagedLogin(dir);
 	log.info("Agent-dir account verified", { kind, accountId: accountId.slice(0, 8), providers: logins.map((l) => l.provider) });
-	return agentDirToAccount(kind, entry);
+	return agentDirToAccount(kind, entry, paths);
 }
 
 export async function setActiveAgentDirAccount(
@@ -1936,6 +2049,7 @@ export async function removeAgentAccount(kind: AgentAccountKind, accountId: stri
 		if (registry.activeId === accountId) registry.activeId = null;
 		saveAgentDirRegistry(kind, registry, paths);
 		rmSync(dir, { recursive: true, force: true }); // symlinks only — their targets stay
+		rmSync(accountEnvFile(kind, accountId, paths), { force: true });
 		return;
 	}
 	const registry = loadRegistry(paths);
@@ -1944,6 +2058,7 @@ export async function removeAgentAccount(kind: AgentAccountKind, accountId: stri
 	saveRegistry(registry, paths);
 	const dir = kind === "claude" ? claudeAccountDir(accountId, paths) : codexAccountDir(accountId, paths);
 	removeAccountSlot(dir);
+	rmSync(accountEnvFile(kind, accountId, paths), { force: true });
 }
 
 export async function renameAgentAccount(kind: AgentAccountKind, accountId: string, label: string, paths: AccountPaths = defaultAccountPaths()): Promise<void> {
