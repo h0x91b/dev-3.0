@@ -14,6 +14,15 @@ export interface RequirementCheckResult {
 	optional?: boolean; // optional requirements don't block the app
 }
 
+// ---- Runtime versions (About dialog) ----
+
+/** Versions of the runtime pieces the server process runs; a piece it lacks is absent. */
+export interface RuntimeVersions {
+	bun: string;
+	electrobun?: string;
+	tmux?: string;
+}
+
 // ---- Rosetta warning ----
 
 /**

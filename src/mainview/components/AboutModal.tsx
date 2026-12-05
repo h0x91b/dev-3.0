@@ -1,4 +1,7 @@
+import { useEffect, useState } from "react";
 import { BUILD_COMMIT } from "../../shared/build-info.generated";
+import type { RuntimeVersions } from "../../shared/types";
+import { api } from "../rpc";
 import { useT } from "../i18n";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import { useEscapeKey } from "../hooks/useEscapeKey";
@@ -16,6 +19,15 @@ interface AboutModalProps {
 	onClose: () => void;
 }
 
+// Product names and versions are not translated. The no-break space keeps each
+// name with its version, so a narrow dialog wraps only between pieces.
+function formatRuntimeVersions(v: RuntimeVersions): string {
+	const parts = [`Bun\u00a0${v.bun}`];
+	if (v.electrobun) parts.push(`Electrobun\u00a0${v.electrobun}`);
+	if (v.tmux) parts.push(`tmux\u00a0${v.tmux}`);
+	return parts.join(" · ");
+}
+
 /**
  * In-app About dialog — replaces the native `Utils.showMessageBox` About box so
  * it renders in both the Electrobun desktop shell and remote/browser mode.
@@ -24,6 +36,14 @@ export default function AboutModal({ version, buildChannel, onClose }: AboutModa
 	const t = useT();
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	useEscapeKey(onClose);
+	const [runtime, setRuntime] = useState<RuntimeVersions | null>(null);
+	useEffect(() => {
+		let live = true;
+		api.request.getRuntimeVersions()
+			.then((v) => { if (live) setRuntime(v); })
+			.catch((err) => console.warn("[about] getRuntimeVersions failed", err));
+		return () => { live = false; };
+	}, []);
 	return (
 		<div
 			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
@@ -50,6 +70,8 @@ export default function AboutModal({ version, buildChannel, onClose }: AboutModa
 					{t("about.version", { version })}
 					{buildChannel === "canary" && <CanaryBadge sha={BUILD_COMMIT} />}
 				</p>
+				{/* min-h holds the line's space while the probe runs, so the dialog does not shift. */}
+				<p className="text-fg-muted text-xs font-mono min-h-4">{runtime && formatRuntimeVersions(runtime)}</p>
 				<p className="text-fg-2 text-sm pt-1">{t("about.tagline")}</p>
 				<p className="text-fg-muted text-xs">{t("about.builtWith")}</p>
 				<div className="flex justify-center gap-2 pt-3">

@@ -35,6 +35,7 @@ import { DEV3_HOME } from "../paths";
 import { writeDev3SelfShim } from "../cli-self-install";
 import { isFreshStartMode } from "../fresh-start";
 import { spawn } from "../spawn";
+import { getRuntimeVersions } from "../runtime-versions";
 import { getCurrentUiTheme, setCurrentUiTheme } from "../theme-state";
 import { getAllFeatureFlags, setFeatureFlags as cacheFeatureFlags } from "../feature-flags";
 import { resolveAnalyticsDistinctId as resolveDistinctId } from "../analytics-identity";
@@ -1073,6 +1074,7 @@ export const settingsConfigHandlers = {
 	saveLastRoute,
 	getLastRoute,
 	getAppVersion,
+	getRuntimeVersions,
 	getTelemetryProfile,
 	checkSystemRequirements,
 	getRosettaWarning,

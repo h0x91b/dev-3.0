@@ -1,7 +1,19 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+
+vi.mock("../../rpc", () => ({
+	api: { request: { getRuntimeVersions: vi.fn() } },
+}));
+
 import AboutModal from "../AboutModal";
 import { I18nProvider } from "../../i18n";
+import { api } from "../../rpc";
+
+beforeEach(() => {
+	vi.mocked(api.request.getRuntimeVersions).mockReset();
+	// Pending by default: tests about other parts of the dialog get no late state update.
+	vi.mocked(api.request.getRuntimeVersions).mockReturnValue(new Promise(() => {}));
+});
 
 function renderAbout(onClose = vi.fn()) {
 	render(
@@ -69,5 +81,29 @@ describe("AboutModal", () => {
 		await user.click(screen.getByRole("button", { name: "Website" }));
 		expect(openSpy).toHaveBeenCalledWith("https://h0x91b.github.io/dev-3.0/", "_blank");
 		openSpy.mockRestore();
+	});
+
+	it("shows the runtime versions the server reports", async () => {
+		vi.mocked(api.request.getRuntimeVersions).mockResolvedValue({ bun: "1.3.14", electrobun: "1.18.1", tmux: "3.6a" });
+		renderAbout();
+		const line = await screen.findByText("Bun 1.3.14 · Electrobun 1.18.1 · tmux 3.6a");
+		// A narrow dialog must wrap between pieces, never between a name and its version.
+		expect(line.textContent).toBe("Bun\u00a01.3.14 · Electrobun\u00a01.18.1 · tmux\u00a03.6a");
+	});
+
+	it("lists only the runtime pieces the server has (headless: no Electrobun)", async () => {
+		vi.mocked(api.request.getRuntimeVersions).mockResolvedValue({ bun: "1.3.14", tmux: "3.6a" });
+		renderAbout();
+		expect(await screen.findByText("Bun 1.3.14 · tmux 3.6a")).toBeInTheDocument();
+	});
+
+	it("still opens when the runtime versions cannot be read", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.mocked(api.request.getRuntimeVersions).mockRejectedValue(new Error("rpc down"));
+		renderAbout();
+		await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+		expect(screen.getByText("Version 1.2.3")).toBeInTheDocument();
+		expect(screen.queryByText(/^Bun/)).toBeNull();
+		warn.mockRestore();
 	});
 });
