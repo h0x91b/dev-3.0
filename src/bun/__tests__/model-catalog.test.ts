@@ -309,6 +309,18 @@ describe("resolveModelRoleLaunch — Claude Code", () => {
 			expect(plan?.env).not.toHaveProperty("CLAUDE_CODE_AUTO_MODE_SERVER");
 		});
 
+		it("is left alone when one Anthropic slot is bound and the others stand in for it", () => {
+			// The unbound slots borrow the bound model, so every request still reaches Anthropic.
+			const plan = resolveModelRoleLaunch("claude", { opus: "m-ant-opus" }, withAnthropic(), RUNTIME);
+			expect(plan?.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("anthropic/opus-direct");
+			expect(plan?.env).not.toHaveProperty("CLAUDE_CODE_AUTO_MODE_SERVER");
+		});
+
+		it("is never set on a Codex launch, which has no auto mode", () => {
+			const plan = resolveModelRoleLaunch("codex", { main: "m-fast" }, catalog(), RUNTIME);
+			expect(plan?.env).not.toHaveProperty("CLAUDE_CODE_AUTO_MODE_SERVER");
+		});
+
 		it("is turned off for a custom endpoint even when it speaks the Anthropic format", () => {
 			const base = catalog();
 			const custom: ModelCatalog = {

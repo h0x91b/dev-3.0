@@ -254,13 +254,24 @@ function catalogModelForWireName(catalog: ModelCatalog, wireName: string): { pro
 	return model ? { provider, model } : undefined;
 }
 
+/** A catalog model by id, with the provider that serves it. */
+function catalogModelWithProvider(
+	catalog: ModelCatalog,
+	catalogModelId: string,
+): { model: CatalogModel; provider: CatalogProvider } | undefined {
+	const model = catalog.models.find((m) => m.id === catalogModelId);
+	const provider = model && catalog.providers.find((p) => p.id === model.providerId);
+	return model && provider ? { model, provider } : undefined;
+}
+
+function wireNameOf(model: CatalogModel, provider: CatalogProvider): string {
+	return `${sidecarProviderKey(provider)}/${model.name}`;
+}
+
 /** How a catalog model is addressed on the wire: `<provider>/<name>`. */
 export function catalogModelWireName(catalog: ModelCatalog, catalogModelId: string): string | undefined {
-	const model = catalog.models.find((m) => m.id === catalogModelId);
-	if (!model) return undefined;
-	const provider = catalog.providers.find((p) => p.id === model.providerId);
-	if (!provider) return undefined;
-	return `${sidecarProviderKey(provider)}/${model.name}`;
+	const found = catalogModelWithProvider(catalog, catalogModelId);
+	return found ? wireNameOf(found.model, found.provider) : undefined;
 }
 
 // -------------------------------------------------------- sidecar config ---
@@ -517,14 +528,13 @@ export function resolveModelRoleLaunch(
 	for (const role of roles) {
 		const bound = bindings[role.id];
 		if (!bound) continue;
-		const name = catalogModelWireName(catalog, bound);
+		const found = catalogModelWithProvider(catalog, bound);
 		// A dangling binding is a broken setup, not a partial one: routing half a
 		// preset would silently bill the wrong provider.
-		if (!name) return undefined;
-		wire[role.id] = name;
-		const model = catalog.models.find((m) => m.id === bound);
-		if (model && modelUsesExtendedContext(model)) extended[role.id] = true;
-		if (catalog.providers.find((p) => p.id === model?.providerId)?.kind !== "anthropic") allAnthropic = false;
+		if (!found) return undefined;
+		wire[role.id] = wireNameOf(found.model, found.provider);
+		if (modelUsesExtendedContext(found.model)) extended[role.id] = true;
+		if (found.provider.kind !== "anthropic") allAnthropic = false;
 	}
 	if (Object.keys(wire).length === 0) return undefined;
 

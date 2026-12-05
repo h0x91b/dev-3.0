@@ -21,15 +21,21 @@ API runs the check.
 
 `claudePlan` (`src/shared/model-catalog.ts`) sets `CLAUDE_CODE_AUTO_MODE_SERVER=0` unless every bound slot is
 served by a native `anthropic` catalog provider. Mixed bindings get it too: one slot without results drops the
-whole session into the fallback. Claude Code then classifies with its own requests, which go through the sidecar
-to the routed model and are billed by that provider. A preset's own `envVars` still win.
+whole session into the fallback. Where Claude Code still has its own classifier, it then classifies with its own
+requests, which go through the sidecar to the routed model and are billed by that provider. A preset's own
+`envVars` still win: preset → Advanced → env vars `CLAUDE_CODE_AUTO_MODE_SERVER=1` restores the default.
 
 ## Risks
 
-`CLAUDE_CODE_AUTO_MODE_SERVER` is documented as temporary. Claude Code also announces that the local fallback
-classifier will be removed. Once that happens, auto mode cannot work on a non-Anthropic route whatever dev3
-does, and the honest follow-up is to stop offering auto mode for such presets. Streaming pass-through on the
-all-Anthropic route was not measured, only non-streaming.
+Measured against Claude Code 2.1.336. The local classifier is already optional there: the binary carries an
+`own_switch_off` outcome ("Claude Code no longer has a check of its own to use instead"), switched by a remote
+feature value, not by version alone. Where it is off, `=0` does not remove the prompts: every checked action
+asks, and the notice tells the user to remove the variable from their shell or settings file, where they will
+not find it because dev3 injected it. Without `=0` the same session asks too (`not_served`), so this is not a
+regression, only a less accurate message. `CLAUDE_CODE_AUTO_MODE_SERVER` is documented as temporary. Once the
+local classifier is gone everywhere, auto mode cannot work on a non-Anthropic route whatever dev3 does, and the
+honest follow-up is to stop offering auto mode for such presets. Streaming pass-through on the all-Anthropic
+route was not measured, only non-streaming.
 
 ## Alternatives considered
 
