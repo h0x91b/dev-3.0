@@ -1301,6 +1301,36 @@ describe("AgentAccountsSection", () => {
 			expect(document.activeElement, "focus is not pulled back to the saved account").not.toBe(dana);
 		});
 
+		it("masks the env textarea in streamer mode", async () => {
+			const user = userEvent.setup();
+			renderSection();
+			await user.click(await screen.findByRole("button", { name: "Environment variables for Dana" }));
+			expect((await screen.findByRole("textbox")).classList.contains("streamer-private")).toBe(true);
+		});
+
+		it("lets a slow save finish without closing the same account's reopened editor", async () => {
+			let resolveSave: () => void = () => {};
+			mockedApi.request.setAgentAccountEnv.mockReturnValue(new Promise<void>((resolve) => (resolveSave = resolve)));
+			const successSpy = vi.spyOn(toast, "success");
+			const user = userEvent.setup();
+			renderSection();
+			const button = await screen.findByRole("button", { name: "Environment variables for Dana" });
+			await user.click(button);
+			const area = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(area.value).toBe("MY_PROFILE=work"));
+			await user.type(area, "\nB=2");
+			await user.click(screen.getByRole("button", { name: "Save changes" }));
+			await user.click(button);
+			await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+			await user.click(button);
+			const reopened = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(reopened.value).toBe("MY_PROFILE=work"));
+			resolveSave();
+			await waitFor(() => expect(successSpy).toHaveBeenCalled());
+			expect(screen.getByRole("textbox"), "the reopened editor stays open").toBe(reopened);
+			expect(button.getAttribute("aria-expanded")).toBe("true");
+		});
+
 		it("closes the editor and reports the error when loading fails", async () => {
 			mockedApi.request.getAgentAccountEnv.mockRejectedValue(new Error("boom"));
 			const errorSpy = vi.spyOn(toast, "error");

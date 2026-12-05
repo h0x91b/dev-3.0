@@ -18,6 +18,7 @@ vi.mock("../agent-accounts", async (importOriginal) => {
 	return {
 		...actual,
 		getActiveClaudeSessionEnv: (id?: string | null) => actual.getActiveClaudeSessionEnv(id, state.paths as import("../agent-accounts").AccountPaths),
+		getClaudeAccountUserEnv: (id: string) => actual.getClaudeAccountUserEnv(id, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountRegistered: (id: string) => actual.claudeAccountRegistered(id, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountSignedIntoDir: (id: string, dir: string) => actual.claudeAccountSignedIntoDir(id, dir, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountDir: (id: string, paths?: import("../agent-accounts").AccountPaths) => actual.claudeAccountDir(id, paths ?? (state.paths as import("../agent-accounts").AccountPaths)),
@@ -306,6 +307,19 @@ describe("an account the project's own Claude folder is signed in to", () => {
 		const fromProject = await resolveCommandForProject({ name: "p", path: "/p" } as Project, "t", "d", "/w", null, { accountId: account.id, projectEnv: env });
 		expect(fromProject.projectLoginKept, "project default").toBe(true);
 		expect(fromProject.extraEnv.CLAUDE_CODE_USE_BEDROCK, "project default").toBe(ENV_UNSET);
+	});
+
+	it("applies the picked account's own env vars while keeping the project folder, over another account's markers", async () => {
+		const paths = state.paths as AccountPaths;
+		const { account } = await accountSignedInAs("person-1");
+		const { account: other } = await accountSignedInAs("person-2");
+		setAgentAccountEnvText("claude", account.id, "MY_PROFILE=a", paths);
+		setAgentAccountEnvText("claude", other.id, "OTHER_PROFILE=b", paths);
+		const kept = await resolveCommandForAgent("builtin-claude", null, ctx, { accountId: account.id, projectEnv });
+		expect(kept.projectLoginKept).toBe(true);
+		expect(kept.extraEnv.CLAUDE_CONFIG_DIR).toBe(projectDir);
+		expect(kept.extraEnv.MY_PROFILE, "the picked account's var").toBe("a");
+		expect(kept.extraEnv.OTHER_PROFILE, "another account's var").toBe(ENV_UNSET);
 	});
 
 	it("uses the account's own folder when the project folder is signed in to someone else, or the same person in another org", async () => {

@@ -712,11 +712,10 @@ function applyAccountEnv(env: Record<string, string>, kind: AgentAccountKind, id
 	}
 }
 
-/** A tmux server keeps the env of earlier launches, and panes of other harnesses inherit it,
- *  so a key any account of these kinds sets must be unset when the selected account does not
- *  set it (see ENV_UNSET). */
-function unsetOtherAccountsEnv(env: Record<string, string>, kinds: readonly AgentAccountKind[], paths: AccountPaths): void {
-	for (const kind of kinds) {
+/** A tmux server keeps the env of earlier launches, so on a launch of an account-aware agent
+ *  a key any account of any kind sets is unset unless the selected account sets it (see ENV_UNSET). */
+function unsetOtherAccountsEnv(env: Record<string, string>, paths: AccountPaths): void {
+	for (const kind of ["claude", "codex", ...AGENT_DIR_ACCOUNT_KINDS] as const) {
 		for (const id of accountEnvAccountIds(kind, paths)) {
 			for (const key of Object.keys(readAccountEnv(kind, id, paths))) {
 				if (!(key in env)) env[key] = ENV_UNSET;
@@ -724,8 +723,6 @@ function unsetOtherAccountsEnv(env: Record<string, string>, kinds: readonly Agen
 		}
 	}
 }
-
-const ALL_ACCOUNT_KINDS: readonly AgentAccountKind[] = ["claude", "codex", ...AGENT_DIR_ACCOUNT_KINDS];
 
 function accountEnvKeys(kind: AgentAccountKind, id: string, paths: AccountPaths): string[] {
 	return Object.keys(readAccountEnv(kind, id, paths));
@@ -736,6 +733,11 @@ function assertAccountEnvEditable(kind: AgentAccountKind, accountId: string, pat
 	if (accountEnvAccountIds(kind, paths).includes(accountId)) return;
 	const isApi = kind === "claude" && loadRegistry(paths).claude.accounts.some((e) => e.id === accountId && e.auth === "api");
 	throw new Error(isApi ? "An API profile's variables are edited in the API profile form" : `Unknown ${kind} account: ${accountId}`);
+}
+
+/** The extra env vars of a Claude OAuth account; empty for an unknown id or an API profile. */
+export function getClaudeAccountUserEnv(accountId: string, paths: AccountPaths = defaultAccountPaths()): Record<string, string> {
+	return accountEnvAccountIds("claude", paths).includes(accountId) ? readAccountEnv("claude", accountId, paths) : {};
 }
 
 /** The account's extra env vars as KEY=value lines (empty when none). */
@@ -1018,7 +1020,7 @@ export async function getActiveClaudeSessionEnv(
 	const selected = selectedClaudeAccount(registry, accountIdOverride, paths);
 	const env: Record<string, string> = {};
 	if (registry.claude.accounts.length === 0) {
-		unsetOtherAccountsEnv(env, ALL_ACCOUNT_KINDS, paths);
+		unsetOtherAccountsEnv(env, paths);
 		return env;
 	}
 	if (selected) {
@@ -1043,7 +1045,7 @@ export async function getActiveClaudeSessionEnv(
 	for (const key of collectClearableEnvKeys(registry, paths)) {
 		if (!(key in env)) env[key] = ENV_UNSET;
 	}
-	unsetOtherAccountsEnv(env, ALL_ACCOUNT_KINDS, paths);
+	unsetOtherAccountsEnv(env, paths);
 	return env;
 }
 
@@ -1064,7 +1066,7 @@ export async function getActiveCodexSessionEnv(
 		env.CODEX_HOME = ensureCodexAccountHome(id, paths);
 		applyAccountEnv(env, "codex", id, paths);
 	}
-	unsetOtherAccountsEnv(env, ALL_ACCOUNT_KINDS, paths);
+	unsetOtherAccountsEnv(env, paths);
 	return env;
 }
 
@@ -1087,7 +1089,7 @@ export async function getActiveAgentDirSessionEnv(
 	} else if (AGENT_DIR_ACCOUNT_KINDS.some((k) => (k === kind ? registry : loadAgentDirRegistry(k, paths)).accounts.length > 0)) {
 		env.PI_CODING_AGENT_DIR = ENV_UNSET;
 	}
-	unsetOtherAccountsEnv(env, ALL_ACCOUNT_KINDS, paths);
+	unsetOtherAccountsEnv(env, paths);
 	return env;
 }
 

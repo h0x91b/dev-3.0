@@ -572,7 +572,7 @@ function ApiProfileFormCard({
 					placeholder={"CLAUDE_CODE_USE_BEDROCK=1\nAWS_REGION=us-east-1"}
 					rows={3}
 					onChange={(event) => onChange({ ...draft, envText: event.target.value })}
-					className={`${API_INPUT_CLASS} resize-y streamer-private`}
+					className={`${API_INPUT_CLASS} resize-y`}
 				/>
 			</label>
 			<div className="flex items-center gap-2">
@@ -654,6 +654,11 @@ function AccountEnvEditor({
 		area.setSelectionRange(area.value.length, area.value.length);
 	}, [loading]);
 
+	// Disabling the field while saving drops focus; a failed save brings it back.
+	useEffect(() => {
+		if (error) areaRef.current?.focus();
+	}, [error]);
+
 	async function save() {
 		if (!canSave) return;
 		setSaving(true);
@@ -699,7 +704,7 @@ function AccountEnvEditor({
 							void save();
 						}
 					}}
-					className={`${API_INPUT_CLASS} resize-y`}
+					className={`${API_INPUT_CLASS} resize-y streamer-private`}
 				/>
 			</label>
 			{error ? (
@@ -784,7 +789,8 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 	const [apiEdit, setApiEdit] = useState<{ id: string } | null>(null);
 	const [apiSaving, setApiSaving] = useState(false);
 	// One env editor open at a time, across every agent block.
-	const [envEditor, setEnvEditor] = useState<{ kind: AgentAccountKind; accountId: string } | null>(null);
+	const [envEditor, setEnvEditor] = useState<{ kind: AgentAccountKind; accountId: string; token: number } | null>(null);
+	const envEditorTokens = useRef(0);
 	const [busy, setBusy] = useState(false);
 
 	const reload = useCallback(() => {
@@ -1009,17 +1015,16 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 	const envEditorRef = useRef(envEditor);
 	envEditorRef.current = envEditor;
 
-	// A save that resolves after another editor was opened must not close it.
-	const closeEnvEditor = useCallback((kind: AgentAccountKind, accountId: string) => {
-		const open = envEditorRef.current;
-		if (open?.kind !== kind || open.accountId !== accountId) return;
+	// A save that resolves after its editor was closed, or reopened, must not close the current one.
+	const closeEnvEditor = useCallback((kind: AgentAccountKind, accountId: string, token: number) => {
+		if (envEditorRef.current?.token !== token) return;
 		setEnvEditor(null);
 		document.getElementById(envButtonId(kind, accountId))?.focus();
 	}, []);
 
 	const handleEnvSaved = useCallback(
-		(kind: AgentAccountKind, accountId: string) => {
-			closeEnvEditor(kind, accountId);
+		(kind: AgentAccountKind, accountId: string, token: number) => {
+			closeEnvEditor(kind, accountId, token);
 			reload();
 			notifyAgentAccountsChanged();
 			toast.success(t("settings.accountsEnvSaved"), { source: "settings" });
@@ -1128,7 +1133,10 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 											open: envEditor?.kind === kind && envEditor.accountId === account.id,
 											buttonId: envButtonId(kind, account.id),
 											editorId: envEditorId(kind, account.id),
-											onToggle: () => (envEditor?.kind === kind && envEditor.accountId === account.id ? closeEnvEditor(kind, account.id) : setEnvEditor({ kind, accountId: account.id })),
+											onToggle: () =>
+												envEditor?.kind === kind && envEditor.accountId === account.id
+													? closeEnvEditor(kind, account.id, envEditor.token)
+													: setEnvEditor({ kind, accountId: account.id, token: ++envEditorTokens.current }),
 										}
 							}
 							envKeys={account.envKeys}
@@ -1138,11 +1146,12 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 						/>
 						{envEditor?.kind === kind && envEditor.accountId === account.id ? (
 							<AccountEnvEditor
+								key={envEditor.token}
 								id={envEditorId(kind, account.id)}
 								kind={kind}
 								accountId={account.id}
-								onClose={() => closeEnvEditor(kind, account.id)}
-								onSaved={() => handleEnvSaved(kind, account.id)}
+								onClose={() => closeEnvEditor(kind, account.id, envEditor.token)}
+								onSaved={() => handleEnvSaved(kind, account.id, envEditor.token)}
 								t={t}
 							/>
 						) : null}

@@ -35,7 +35,7 @@ import { getCodexProfileForCurrentUiTheme, getCodexThemeForCurrentUiTheme } from
 import { ensureClaudeStatusLineSettings } from "./rate-limit-monitor";
 import { ensureAgentSystemPromptFile } from "./agent-system-prompt-file";
 import { leanProtocolReference, leanSkillBodyFor, skillBodyFor, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
-import { claudeAccountDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot } from "./agent-accounts";
+import { claudeAccountDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot } from "./agent-accounts";
 import { ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
 import { isAutoAccountDefault, pickAutoAccount, type AutoAccountPick, type AutoRoutingContext } from "./account-router";
 import { hasOmpFlag } from "../shared/agent-adapters/omp-flags";
@@ -998,6 +998,8 @@ interface LaunchAccount {
 	staleAccountDropped?: true;
 	keepsProjectClaudeConfig?: true;
 	projectLoginKept?: true;
+	/** The picked account whose own env vars apply while the project's folder stays: its folder is the project's. */
+	envAccountId?: string;
 	/** The task names a login: an explicit pick, the router's pick, or the project folder's own login. */
 	namesLogin?: true;
 }
@@ -1044,7 +1046,7 @@ async function resolveLaunchAccount(
 	}
 	if (pinnedDir && options?.projectEnv && typeof explicit === "string" && claudeLaunchKeepsProjectFolder(explicit, { projectEnv: options.projectEnv, projectPath, worktreePath, resume: options.resume, sessionId: options.sessionId })) {
 		if (logsLaunch) log.info("Picked Claude account is the project folder's own login — keeping the project folder", { accountId: explicit.slice(0, 8) });
-		return { accountId: undefined, resolvedAccountId: undefined, keepsProjectClaudeConfig: true, projectLoginKept: true, namesLogin: true };
+		return { accountId: undefined, resolvedAccountId: undefined, keepsProjectClaudeConfig: true, projectLoginKept: true, namesLogin: true, envAccountId: explicit };
 	}
 	const settle = (accountId: string | null | undefined): LaunchAccount => {
 		const resolvedAccountId = effectiveAccountId(kind, accountId);
@@ -1086,12 +1088,14 @@ async function applyClaudeAccountEnv(
 	family?: AgentFamily,
 	keepsProjectClaudeConfig?: boolean,
 	projectEnv?: Record<string, string>,
+	envAccountId?: string,
 ): Promise<void> {
 	if (!isClaudeCommand(baseCmd, family) || extraEnv.CLAUDE_CONFIG_DIR) return;
 	// Not caught: an account that cannot launch must fail the launch, not fall back to the system login.
 	const accountEnv = await getActiveClaudeSessionEnv(keepsProjectClaudeConfig ? null : accountId);
 	// Clear a previous API profile's leftovers, but let the project env's folder through.
 	if (keepsProjectClaudeConfig) delete accountEnv.CLAUDE_CONFIG_DIR;
+	if (envAccountId) Object.assign(accountEnv, getClaudeAccountUserEnv(envAccountId));
 	fillAccountEnv(extraEnv, accountEnv, projectEnv, (key) => key === "CLAUDE_CONFIG_DIR" || isClaudeBackendKey(key));
 }
 
@@ -1318,7 +1322,7 @@ export async function resolveCommandForAgent(
 	}
 	const bedrockProfile = applyBedrockProfileEnv(agentWithPath, config, extraEnv, options);
 	const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, ctx.projectPath, ctx.worktreePath);
-	await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig, options?.projectEnv);
+	await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig, options?.projectEnv, account.envAccountId);
 	applyProjectClaudeEnv(baseCmd, agentWithPath.agentFamily, extraEnv, account, options?.projectEnv);
 	await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
 	await applyAgentDirAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
@@ -1490,7 +1494,7 @@ export async function resolveCommandForProject(
 		};
 		const bedrockProfile = applyBedrockProfileEnv(agentWithPath, config, extraEnv, options);
 		const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, project.path, worktreePath);
-		await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig, options?.projectEnv);
+		await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig, options?.projectEnv, account.envAccountId);
 		applyProjectClaudeEnv(baseCmd, agentWithPath.agentFamily, extraEnv, account, options?.projectEnv);
 		await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
 		await applyAgentDirAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
