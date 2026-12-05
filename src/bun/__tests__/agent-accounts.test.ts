@@ -642,11 +642,16 @@ describe("setActiveClaudeAccount / getActiveClaudeConfigDir", () => {
 
 describe("codex accounts", () => {
 
-	it("gives each account CODEX_HOME dev3's execpolicy rules (#2043)", async () => {
+	it("removes dev3's old execpolicy file from each account CODEX_HOME", async () => {
 		seedCodexLogin("acc-1");
 		const account = await importCurrentCodexAccount(paths);
-		const rules = readFileSync(join(codexAccountDir(account.id, paths), "rules", "dev3.rules"), "utf-8");
-		expect(rules).toContain('"pane", "run"], decision="prompt"');
+		const rulesDir = join(codexAccountDir(account.id, paths), "rules");
+		mkdirSync(rulesDir, { recursive: true });
+		writeFileSync(join(rulesDir, "dev3.rules"), "# Managed by dev3 and rewritten on every start. Put your own rules in another file.\n");
+		writeFileSync(join(rulesDir, "default.rules"), "mine\n");
+		await getActiveCodexSessionEnv(account.id, paths);
+		expect(existsSync(join(rulesDir, "dev3.rules"))).toBe(false);
+		expect(readFileSync(join(rulesDir, "default.rules"), "utf-8")).toBe("mine\n");
 	});
 
 	it("import needs a ChatGPT login and snapshots auth.json into a per-account CODEX_HOME that becomes the default", async () => {
