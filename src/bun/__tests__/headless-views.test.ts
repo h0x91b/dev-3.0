@@ -86,6 +86,17 @@ describe("headless views resolution", () => {
 		expect(resolveHeadlessViews(candidatesFor(root, binDir))).toBeNull();
 	});
 
+	// Review of <pr:2505>: builds made outside git all carry the same placeholder commit.
+	it("never matches a build without a real commit", () => {
+		const root = tempRoot();
+		const binDir = join(root, "bin");
+		mkdirSync(binDir, { recursive: true });
+		for (const commit of ["unknown", ""]) {
+			writeBundleSidecar(binDir, { viewsDir: desktopBundle(root), commit });
+			expect(readBundleSidecarViewsDir(binDir, commit), JSON.stringify(commit)).toBeNull();
+		}
+	});
+
 	it("ignores a missing or malformed sidecar", () => {
 		const root = tempRoot();
 		const binDir = join(root, "bin");

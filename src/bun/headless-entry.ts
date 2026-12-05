@@ -181,7 +181,7 @@ if (process.env.DEV3_VIEWS_DIR) {
 		process.env[VIEWS_DIR_AUTO_ENV] = "1";
 		log.info("DEV3_VIEWS_DIR resolved", { dir: headlessViews.viewsDir });
 	} else {
-		log.warn("Could not locate dist/ with index.html", { candidates });
+		log.warn("Could not locate the UI bundle (index.html or mainview/index.html)", { candidates });
 	}
 }
 // Headless serves the UI itself, and the worker bundles ship with it.

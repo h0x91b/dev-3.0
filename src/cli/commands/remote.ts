@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync } from "node:fs";
 import { spawn } from "node:child_process";
 import QRCode from "qrcode";
 import type { ParsedArgs } from "../args";
@@ -9,7 +9,7 @@ import { sendRequest } from "../socket-client";
 import { installRemoteService, parseHostFlag, uninstallRemoteService } from "./remote-service";
 import { STATIC_CODE_PUBLIC_TUNNEL_WARNING, shouldWarnAboutPublicTunnel } from "../remote-static-code-notice";
 import { CLI_EXIT_CODE_APP_NOT_RUNNING } from "../../shared/cli-exit-codes";
-import { tailLines } from "../../shared/dev-server-log";
+import { readLogTail } from "../log-tail";
 import { defaultLaunchShellPath, powerShellQuote } from "../../shared/platform-launch";
 import { MIN_REMOTE_STATIC_CODE_LENGTH, remoteStaticCodeError } from "../../shared/remote-static-code";
 import {
@@ -772,13 +772,12 @@ async function logsRemote(args: ParsedArgs): Promise<void> {
 	}
 
 	// Read in-process: Windows has no `tail`.
-	let content: string;
+	let tail: string;
 	try {
-		content = readFileSync(logFile, "utf8");
+		tail = readLogTail(logFile, lines);
 	} catch (err) {
 		exitError(`Failed to read ${logFile}: ${err instanceof Error ? err.message : String(err)}`);
 	}
-	const tail = tailLines(content, lines);
 	if (tail) process.stdout.write(`${tail}\n`);
 }
 

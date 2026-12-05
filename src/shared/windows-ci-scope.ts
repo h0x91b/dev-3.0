@@ -163,7 +163,9 @@ export const WINDOWS_SCOPE_PATHS = [
 	"src/bun/headless-entry.ts",
 	"src/bun/headless-views.ts",
 	"src/bun/cloudflare-tunnel.ts",
+	"src/bun/managed-cli-install.ts",
 	"src/cli/commands/remote.ts",
+	"src/cli/log-tail.ts",
 	"src/cli/__tests__/remote-packaged.bun-e2e.ts",
 	// This list and the script reading it decide the whole thing; changing either
 	// has to re-prove Windows rather than judging its own change out of scope.

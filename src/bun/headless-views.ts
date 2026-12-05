@@ -26,13 +26,17 @@ export function writeBundleSidecar(binDir: string, sidecar: BundleSidecar): void
 	renameSync(tmp, dest);
 }
 
+/** What `scripts/generate-build-info.ts` stamps outside git: every such build would "match". */
+const UNIDENTIFIED_COMMIT = "unknown";
+
 /**
  * The `views/` folder recorded next to the binary — only when it was written by the
- * build this binary came from. An older app re-copying its CLI leaves a newer app's
- * sidecar behind, and pairing that server with a different build's UI is worse than
- * serving nothing.
+ * build this binary came from, as checked at startup. An older app re-copying its CLI
+ * leaves a newer app's sidecar behind, and pairing that server with a different
+ * build's UI is worse than serving nothing.
  */
 export function readBundleSidecarViewsDir(binDir: string, ownCommit: string): string | null {
+	if (!ownCommit || ownCommit === UNIDENTIFIED_COMMIT) return null;
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(readFileSync(join(binDir, BUNDLE_SIDECAR_NAME), "utf8"));

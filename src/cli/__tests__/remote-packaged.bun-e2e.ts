@@ -6,7 +6,7 @@
  * leaves a sidecar naming its `views/` folder. This compiles the CLI the way it ships,
  * puts it there next to a sidecar and a fake app bundle in the Electrobun layout, and
  * runs the user's exact sequence: `dev3 remote` (detached), `GET /`, `dev3 remote
- * logs`, `dev3 remote stop`.
+ * logs` (plain and `--follow`), `dev3 remote stop`.
  *
  * On Windows the run also strips every PATH directory holding `which`, `tail` or
  * `cloudflared`, so it reproduces plain Windows where all three are missing, and it
@@ -17,7 +17,7 @@
  * Run: bun run test:remote-packaged-e2e
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { writeBundleSidecar } from "../../bun/headless-views";
@@ -72,6 +72,61 @@ function plainWindowsPath(path: string): string {
 
 interface RunResult { code: number; stdout: string; stderr: string }
 
+function isAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Kill a process and the `tail` / PowerShell it started; a Ctrl-C would reach both, a kill of the parent does not. */
+function killTree(pid: number): void {
+	if (IS_WINDOWS) {
+		Bun.spawnSync(["taskkill", "/T", "/F", "/PID", String(pid)], { stdout: "ignore", stderr: "ignore" });
+		return;
+	}
+	Bun.spawnSync(["pkill", "-TERM", "-P", String(pid)], { stdout: "ignore", stderr: "ignore" });
+	try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+}
+
+/**
+ * `logs --follow` is `tail -f`, or PowerShell `Get-Content -Wait` on Windows. Start it,
+ * append a marker to the log, and wait for the marker to come out.
+ */
+async function followsAppendedLines(exe: string, home: string, env: Record<string, string | undefined>, logFile: string): Promise<boolean> {
+	const marker = `follow-marker-${process.pid}`;
+	const follower = Bun.spawn([exe, "remote", "logs", "--follow", "--lines", "5"], { cwd: home, env, stdout: "pipe", stderr: "pipe" });
+	let output = "";
+	const reader = follower.stdout.getReader();
+	const decoder = new TextDecoder();
+	const pump = (async () => {
+		for (;;) {
+			const { value, done } = await reader.read();
+			if (done) return;
+			output += decoder.decode(value, { stream: true });
+		}
+	})();
+	try {
+		const deadline = Date.now() + 20_000;
+		let appended = false;
+		while (Date.now() < deadline && !output.includes(marker)) {
+			if (!appended && output.length > 0) {
+				appendFileSync(logFile, `${marker}\n`);
+				appended = true;
+			}
+			if (follower.exitCode !== null) break;
+			await sleep(250);
+		}
+		if (!output.includes(marker)) console.error(`         follower output: ${output.slice(-400)} (exit ${follower.exitCode})`);
+		return output.includes(marker);
+	} finally {
+		killTree(follower.pid);
+		await Promise.race([pump, sleep(2000)]);
+	}
+}
+
 async function run(): Promise<void> {
 	const root = mkdtempSync(join(tmpdir(), "dev3-remote-packaged-"));
 	const home = join(root, "home");
@@ -115,6 +170,7 @@ async function run(): Promise<void> {
 	};
 
 	let launcher: { exitCode: number | null; kill(): void } | null = null;
+	let stopped = false;
 	try {
 		console.log("build the CLI and install it the way the desktop app does");
 		exe = await buildCli(binDir);
@@ -164,8 +220,17 @@ async function run(): Promise<void> {
 		const logs = await runCli(["remote", "logs", "--lines", "400"]);
 		check(logs.code === 0 && logs.stdout.trim().length > 0, "prints the log tail", `exit ${logs.code}\n${logs.stderr}`);
 		check(logs.stdout.includes("Static root for remote access"), "the log names the static root it served", logs.stdout.slice(-600));
+
+		console.log("\ndev3 remote logs --follow");
+		check(await followsAppendedLines(exe, home, env, join(dev3Home, "remote", "remote.log")), "streams a line appended after it started");
+
+		console.log("\ndev3 remote stop");
+		const stop = await runCli(["remote", "stop"]);
+		stopped = stop.code === 0;
+		check(stopped, "exits 0", `exit ${stop.code}\n${stop.stdout}\n${stop.stderr}`);
+		check(!isAlive(state.pid), `the server (pid ${state.pid}) is gone`);
 	} finally {
-		if (exe) {
+		if (exe && !stopped) {
 			const stop = await runCli(["remote", "stop"]).catch(() => null);
 			if (stop && stop.code !== 0) console.log(`  (remote stop exited ${stop.code}: ${stop.stderr.trim()})`);
 		}
