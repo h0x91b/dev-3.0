@@ -156,8 +156,30 @@ let ptyWsPort = 0;
 //
 // The window is a CEILING on the message rate, not a delay every chunk pays:
 // the chunk that opens it is sent at once (see enqueuePtyData), so an idle
-// terminal echoing one keystroke is never held back.
+// terminal echoing a plain keystroke is never held back. Chunks that start a
+// TUI redraw (unclosed DEC mode 2026 or CSI erase) defer that leading edge by
+// a short debounce so erase + repaint arrive in one message, then open the
+// same rate-limiting window afterwards.
 const PTY_BATCH_INTERVAL_MS = 16;
+/** Short trailing debounce used to coalesce multi-chunk TUI redraws (erase + paint). */
+const PTY_REDRAW_COALESCE_MS = 3;
+const DEC_SYNC_START = "\x1b[?2026h";
+const DEC_SYNC_END = "\x1b[?2026l";
+// CSI Erase in Display (J) / Erase in Line (K): inline TUIs (e.g. Cursor CLI)
+// clear footer rows before repainting them in the next PTY read.
+const CSI_ERASE_RE = /\x1b\[[0-3]?[JK]/;
+
+/**
+ * Returns true when flushing this chunk immediately on the leading edge would
+ * likely split a TUI redraw across a 16 ms batch boundary and cause a visible
+ * blank-frame blink (either an unclosed DEC mode 2026 synchronized update or
+ * a CSI line/screen erase that precedes the replacement rows).
+ */
+export function shouldDeferLeadingEdgeFlush(data: string): boolean {
+	const syncStart = data.lastIndexOf(DEC_SYNC_START);
+	if (syncStart !== -1 && syncStart > data.lastIndexOf(DEC_SYNC_END)) return true;
+	return CSI_ERASE_RE.test(data);
+}
 
 export type PtySessionType = "task" | "project";
 
@@ -199,6 +221,10 @@ interface PtySession {
 	pendingData: string;
 	/** Timer handle for the batch flush interval. */
 	batchTimer: ReturnType<typeof setTimeout> | null;
+	/** Start timestamp (ms) of an active redraw-coalescing debounce burst. */
+	batchStartedAt?: number;
+	/** True while the current batchTimer is a short trailing debounce for a redraw chunk. */
+	coalescingRedraw?: boolean;
 	/** Timer handle for the deferred post-spawn configureTmux() call.
 	 *  Cleared on destroy so a torn-down session never sources its tmux
 	 *  config 200ms later (also prevents stale spawns leaking across tests). */
@@ -1935,6 +1961,8 @@ function flushPendingData(session: PtySession): void {
 		clearTimeout(session.batchTimer);
 		session.batchTimer = null;
 	}
+	session.batchStartedAt = undefined;
+	session.coalescingRedraw = false;
 	if (!session.pendingData) return;
 	if (session.backend !== "native") {
 		if (session.clients.size === 0) return;
@@ -1995,27 +2023,69 @@ function bufferedBytesFor(session: PtySession): number {
 }
 
 /**
+ * Flush a coalesced redraw burst and open a normal rate-limiting window so
+ * treating the redraw hold as the leading edge preserves the 16 ms message-rate
+ * ceiling for sustained output.
+ */
+function flushRedrawAndOpenWindow(session: PtySession): void {
+	flushPendingData(session);
+	const buffered = bufferedBytesFor(session);
+	noteQueued(session.registryKey, session.pendingData.length);
+	const windowMs = batchWindowMs(buffered, PTY_BATCH_INTERVAL_MS);
+	noteWindow(session.registryKey, buffered, windowMs);
+	session.batchTimer = setTimeout(() => flushPendingData(session), windowMs);
+}
+
+/**
  * Enqueue PTY data for delivery to the WebSocket.
  *
- * The chunk that OPENS a window goes out immediately, and everything that
- * arrives while the window is open is coalesced into one trailing flush. That
- * keeps the message rate an agent's output produces bounded (Claude Code would
- * otherwise push thousands of tiny frames per second) without making a lone
- * keystroke echo — the only chunk in its window — wait out the full 16 ms.
+ * The chunk that OPENS a window normally goes out immediately, and everything
+ * that arrives while the window is open is coalesced into one trailing flush.
+ * That keeps the message rate an agent's output produces bounded (Claude Code
+ * would otherwise push thousands of tiny frames per second) without making a
+ * lone plain keystroke echo wait out the full 16 ms.
  *
- * While a viewer's socket is behind, the leading-edge send is skipped and the
- * window widens instead: a backed-up socket is exactly what cannot absorb an
- * immediate send. Nothing is ever dropped — the ANSI stream is stateful.
+ * When the opening chunk looks like the start of a TUI redraw (an unclosed DEC
+ * mode 2026 update or a CSI erase sequence — including line-editing echoes that
+ * emit CSI K), the leading-edge send is held for a short trailing debounce
+ * (PTY_REDRAW_COALESCE_MS, capped at PTY_BATCH_INTERVAL_MS) so the erase and
+ * repaint land in one WebSocket message, after which a normal rate-limiting
+ * window opens.
+ *
+ * While a viewer's socket is behind, both immediate sends and redraw debouncing
+ * are skipped and the window widens instead: a backed-up socket is exactly what
+ * cannot absorb an immediate send. Nothing is ever dropped — the ANSI stream is
+ * stateful.
  */
 function enqueuePtyData(session: PtySession, data: string): void {
 	session.pendingData += data;
 	if (session.batchTimer) {
-		// A window is already open, so these bytes really are held until it closes.
 		noteQueued(session.registryKey, session.pendingData.length);
+		if (!session.coalescingRedraw) return;
+		// Extend the short redraw-coalescing debounce until the burst settles,
+		// bounded by PTY_BATCH_INTERVAL_MS so continuous output never starves.
+		const now = Date.now();
+		const remaining = PTY_BATCH_INTERVAL_MS - (now - (session.batchStartedAt ?? now));
+		if (remaining <= 0) {
+			flushRedrawAndOpenWindow(session);
+			return;
+		}
+		clearTimeout(session.batchTimer);
+		const delay = Math.min(PTY_REDRAW_COALESCE_MS, remaining);
+		session.batchTimer = setTimeout(() => flushRedrawAndOpenWindow(session), delay);
 		return;
 	}
 
 	const buffered = bufferedBytesFor(session);
+	if (!isBackedUp(buffered) && shouldDeferLeadingEdgeFlush(session.pendingData)) {
+		session.batchStartedAt = Date.now();
+		session.coalescingRedraw = true;
+		noteQueued(session.registryKey, session.pendingData.length);
+		noteWindow(session.registryKey, buffered, PTY_REDRAW_COALESCE_MS);
+		session.batchTimer = setTimeout(() => flushRedrawAndOpenWindow(session), PTY_REDRAW_COALESCE_MS);
+		return;
+	}
+
 	if (!isBackedUp(buffered)) flushPendingData(session);
 	// What the flush LEFT: nothing on the happy path, everything while the socket is
 	// backed up — which is the backlog this gauge exists to show. Sampling before the
