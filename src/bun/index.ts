@@ -28,7 +28,7 @@ import { loadSettings, loadSettingsSync } from "./settings";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
-import { armQuitDialogWatchdog, installSignalQuitConfirmation, isQuitConfirmed, markQuitConfirmed, markQuitDialogPending, QUIT_DIALOG_ACK_TIMEOUT_MS } from "./quit-manager";
+import { armQuitDialogWatchdog, installSignalQuitConfirmation, isQuitConfirmed, markQuitConfirmed, markQuitDialogPending, QUIT_DIALOG_ACK_TIMEOUT_MS, QUIT_DIALOG_REOPEN_ACK_TIMEOUT_MS } from "./quit-manager";
 import { installSignalQuitWatch } from "./signal-quit-watch";
 import { initNativeNotifications } from "./native-notifications";
 import { adoptNativeWindowsMenu } from "./native-window-menu";
@@ -547,6 +547,7 @@ setLaunchActivationHost((bundle, build) => {
 		build,
 		ownBuild: LAUNCH_BUILD,
 		hostTaskId: process.env.DEV3_TASK_ID || null,
+		devLaunch: process.env.DEV3_FRESH_START === "1",
 		windowCount: getWindowCount(),
 	});
 	if (decision.activated) {
@@ -896,6 +897,7 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 	// Cancel this quit and ask for confirmation.
 	e.response = { allow: false };
 
+	const ackTimeoutMs = getFocusedWindow() ? QUIT_DIALOG_ACK_TIMEOUT_MS : QUIT_DIALOG_REOPEN_ACK_TIMEOUT_MS;
 	if (getFocusedWindow()) {
 		// Bring the window to the front first. A dock right-click → Quit does NOT
 		// activate the app on macOS, so without this the dialog would sit behind
@@ -911,10 +913,10 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 		void openMainWindow();
 	}
 	armQuitDialogWatchdog(() => {
-		log.warn("No window showed the quit dialog - quitting without confirmation", { timeoutMs: QUIT_DIALOG_ACK_TIMEOUT_MS });
+		log.warn("No window showed the quit dialog - quitting without confirmation", { timeoutMs: ackTimeoutMs });
 		markQuitConfirmed();
 		Utils.quit();
-	});
+	}, ackTimeoutMs);
 });
 
 // A native notification click (macOS shim) only brings the window forward —

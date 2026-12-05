@@ -41,11 +41,13 @@ export interface ActivationPolicyInput {
 	/** This instance's own bundle; a peer accepts only an identical one. */
 	bundle: string;
 	ownBundle: string;
-	/** Version and commit; macOS compares them because a replaced bundle keeps its path. */
+	/** Version, commit and build time; macOS compares them because a replaced bundle keeps its path. */
 	build: string;
 	ownBuild: string;
 	/** Set when an agent pane or devScript launched this instance (a "guest"). */
 	hostTaskId: string | null;
+	/** A `bun run dev` instance (DEV3_FRESH_START): a deliberate extra, never a conflict. */
+	devLaunch?: boolean;
 	windowCount: number;
 }
 
@@ -53,6 +55,7 @@ export interface ActivationPolicyInput {
 export function decideLaunchActivation(input: ActivationPolicyInput): LaunchActivateReply & { open?: boolean } {
 	if (input.platform !== "linux" && input.platform !== "darwin") return { activated: false, reason: "platform" };
 	if (input.hostTaskId) return { activated: false, reason: "guest-instance" };
+	if (input.devLaunch) return { activated: false, reason: "dev-instance" };
 	if (input.bundle !== input.ownBundle) return { activated: false, reason: "other-install", build: input.ownBuild };
 	if (input.platform === "darwin" && input.build !== input.ownBuild) {
 		return { activated: false, reason: "other-build", build: input.ownBuild };

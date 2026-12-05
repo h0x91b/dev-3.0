@@ -44,6 +44,7 @@ describe("decideLaunchActivation", () => {
 		const cases: Array<[Partial<Parameters<typeof decideLaunchActivation>[0]>, string]> = [
 			[{ bundle: "/home/me/dev-3.0/build/views" }, "other-install"],
 			[{ hostTaskId: "task-uuid" }, "guest-instance"],
+			[{ devLaunch: true, bundle: "/home/me/dev-3.0/build/views" }, "dev-instance"],
 			[{ platform: "win32" }, "platform"],
 		];
 		for (const [over, reason] of cases) {
@@ -119,10 +120,11 @@ describe("handOffToRunningInstance", () => {
 			.mockImplementationOnce(() => reply({ activated: false, reason: "other-build", build: "1.64.0+old" }))
 			.mockImplementationOnce(() => reply({ activated: false, reason: "other-install", build: BUILD }))
 			.mockImplementationOnce(() => reply({ activated: false, reason: "guest-instance" }))
+			.mockImplementationOnce(() => reply({ activated: false, reason: "dev-instance" }))
 			.mockImplementationOnce(() => reply({ activated: false, reason: "platform" }))
 			.mockImplementationOnce(() => Promise.resolve({ id: "x", ok: false, error: `Unknown method: ${LAUNCH_ACTIVATE_METHOD}` }))
 			.mockImplementationOnce(() => Promise.resolve(null));
-		const peers = () => ["/s/51327.sock", "/s/600.sock", "/s/601.sock", "/s/602.sock", "/s/604.sock", "/s/603.sock"];
+		const peers = () => ["/s/51327.sock", "/s/600.sock", "/s/601.sock", "/s/605.sock", "/s/602.sock", "/s/604.sock", "/s/603.sock"];
 		await expect(handOffToRunningInstance({ peers, request, bundle: BUNDLE, build: BUILD })).resolves.toEqual({
 			takenOverBy: null,
 			conflicts: [
