@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import type { Project } from "../../shared/types";
 import { setStreamerMode } from "../streamer-mode";
@@ -8,6 +8,9 @@ import {
 	isProjectSensitive,
 	setSensitiveProjectIds,
 	useProjectPrivacy,
+	isProjectMaskedForDisplay,
+	releaseSensitiveProjectWaiters,
+	whenSensitiveProjectsKnown,
 } from "../sensitive-projects";
 
 function makeProject(overrides?: Partial<Project>): Project {
@@ -27,7 +30,7 @@ beforeEach(() => {
 	localStorage.clear();
 	delete document.documentElement.dataset.streamer;
 	setStreamerMode(false);
-	setSensitiveProjectIds([]);
+	setSensitiveProjectIds([], true);
 });
 
 describe("the sensitive flag is inert until streamer mode is on", () => {
@@ -57,24 +60,24 @@ describe("verdict by project id", () => {
 		act(() => setStreamerMode(true));
 		expect(screen.getByTestId("probe").textContent).toBe("open");
 
-		act(() => setSensitiveProjectIds(["p1"]));
+		act(() => setSensitiveProjectIds(["p1"], true));
 		expect(screen.getByTestId("probe").textContent).toBe("locked");
 	});
 
 	it("re-renders when the flag is cleared", () => {
-		setSensitiveProjectIds(["p1"]);
+		setSensitiveProjectIds(["p1"], true);
 		render(<Probe project="p1" />);
 		act(() => setStreamerMode(true));
 		expect(screen.getByTestId("probe").textContent).toBe("locked");
 
-		act(() => setSensitiveProjectIds([]));
+		act(() => setSensitiveProjectIds([], true));
 		expect(screen.getByTestId("probe").textContent).toBe("open");
 	});
 });
 
 describe("the published set", () => {
 	it("keeps the last publication", () => {
-		setSensitiveProjectIds(["a", "b"]);
+		setSensitiveProjectIds(["a", "b"], true);
 		expect([...getSensitiveProjectIds()].sort()).toEqual(["a", "b"]);
 	});
 
@@ -82,5 +85,67 @@ describe("the published set", () => {
 		expect(isProjectSensitive(makeProject({ sensitive: true }))).toBe(true);
 		expect(isProjectSensitive(makeProject())).toBe(false);
 		expect(isProjectSensitive(null)).toBe(false);
+	});
+});
+
+describe("whenSensitiveProjectsKnown", () => {
+	it("waits in streamer mode until the ids come from a loaded project list", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds([], false);
+		const settled = vi.fn();
+		void whenSensitiveProjectsKnown().then(settled);
+		await Promise.resolve();
+		expect(settled).not.toHaveBeenCalled();
+
+		setSensitiveProjectIds(["p1"], true);
+		await Promise.resolve();
+		expect(settled).toHaveBeenCalled();
+	});
+
+	it("does not wait with streamer mode off", async () => {
+		setSensitiveProjectIds([], false);
+		await expect(whenSensitiveProjectsKnown()).resolves.toBeUndefined();
+	});
+
+	it("gives up after the timeout so a list that never loads cannot hold a dialog forever", async () => {
+		vi.useFakeTimers();
+		try {
+			setStreamerMode(true);
+			setSensitiveProjectIds([], false);
+			const known = whenSensitiveProjectsKnown(1_000);
+			vi.advanceTimersByTime(1_000);
+			await expect(known).resolves.toBeUndefined();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+describe("isProjectMaskedForDisplay fails closed", () => {
+	it("masks every project in streamer mode while the list is not loaded", () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds([], false);
+		expect(isProjectMaskedForDisplay("public")).toBe(true);
+		expect(isProjectMaskedForDisplay(undefined)).toBe(true);
+	});
+
+	it("keeps masking every project after a failed load releases the wait", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds([], false);
+		releaseSensitiveProjectWaiters();
+		await expect(whenSensitiveProjectsKnown()).resolves.toBeUndefined();
+		expect(isProjectMaskedForDisplay("public")).toBe(true);
+	});
+
+	it("masks only the sensitive projects once the list has loaded", () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["secret"], true);
+		expect(isProjectMaskedForDisplay("secret")).toBe(true);
+		expect(isProjectMaskedForDisplay("public")).toBe(false);
+	});
+
+	it("masks nothing with streamer mode off", () => {
+		setSensitiveProjectIds([], false);
+		expect(isProjectMaskedForDisplay("public")).toBe(false);
 	});
 });
