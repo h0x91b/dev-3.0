@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Project } from "../../shared/types";
 
 const TEST_HOME = vi.hoisted(() => `${process.env.DEV3_TEST_ROOT}/data-status-time`);
@@ -25,7 +25,7 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-import { addTask, addTaskFocusMs, getTask, updateTask } from "../data";
+import { addProjectFocusMs, addTask, addTaskFocusMs, getTask, loadProjectFocus, updateTask } from "../data";
 import { loadEffectiveTaskHistory } from "../task-blobs";
 
 const testProject: Project = {
@@ -137,5 +137,46 @@ describe("addTaskFocusMs", () => {
 		await addTaskFocusMs(testProject, "nope", 1000);
 		const got = await getTask(testProject, task.id);
 		expect(got.focusMs ?? 0).toBe(0);
+	});
+});
+
+describe("addProjectFocusMs", () => {
+	it("accumulates board time per project with its hour split, and ignores non-positive deltas", async () => {
+		expect(await loadProjectFocus()).toEqual({});
+		await addProjectFocusMs("p1", 90_000, { "493000": 60_000, "493001": 30_000 });
+		await addProjectFocusMs("p1", 15_000, { "493001": 15_000 });
+		await addProjectFocusMs("p2", 5_000, { "493001": 5_000 });
+		await addProjectFocusMs("p2", 0, { "493001": 9_000 });
+		expect(await loadProjectFocus()).toEqual({
+			p1: { focusMs: 105_000, focusByHour: { "493000": 60_000, "493001": 45_000 } },
+			p2: { focusMs: 5_000, focusByHour: { "493001": 5_000 } },
+		});
+	});
+
+	it("normalizes malformed entries on read so readers and the next write never trip over them", async () => {
+		writeFileSync(
+			`${TEST_HOME}/project-focus.json`,
+			JSON.stringify({
+				p1: { focusMs: 5 },
+				p2: "junk",
+				p3: { focusMs: "x", focusByHour: { "493000": 100, "493001": "NaN", "493002": null, "493003": -4 } },
+				p4: { focusMs: 7, focusByHour: [1, 2] },
+			}),
+		);
+		expect(await loadProjectFocus()).toEqual({
+			p1: { focusMs: 5, focusByHour: {} },
+			p3: { focusMs: 0, focusByHour: { "493000": 100 } },
+			p4: { focusMs: 7, focusByHour: {} },
+		});
+		await addProjectFocusMs("p1", 1_000, { "493000": 1_000 });
+		expect((await loadProjectFocus()).p1).toEqual({ focusMs: 1_005, focusByHour: { "493000": 1_000 } });
+	});
+
+	it("leaves an unreadable file alone instead of rewriting it with one project", async () => {
+		const file = `${TEST_HOME}/project-focus.json`;
+		writeFileSync(file, "{ not json");
+		await expect(addProjectFocusMs("p1", 1_000)).rejects.toThrow();
+		expect(readFileSync(file, "utf8")).toBe("{ not json");
+		expect(await loadProjectFocus()).toEqual({});
 	});
 });

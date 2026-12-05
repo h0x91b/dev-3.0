@@ -1,5 +1,7 @@
 # Focus time from per-client renderer heartbeats
 
+Superseded in part on 2026-12-04 by `decisions/2026/12/04/focus-time-board-artifact-reading.md`: board time counts per project, artifact-frame input counts, and the idle threshold is 180s.
+
 ## Context
 
 `FocusTracker` credited `Task.focusMs` only when the global `appForeground` flag was set, the global active context had a task, and the host's `HIDIdleTime` was under 60s. Someone working through the remote web UI from another machine or a phone never touches the host's HID, so every interval was dropped. The two globals are also last-writer-wins across windows: a desktop window blurring after a remote tab focused cleared the foreground flag the tab had just set.
