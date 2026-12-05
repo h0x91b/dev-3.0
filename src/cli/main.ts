@@ -65,8 +65,9 @@ import { handleDoctor } from "./commands/doctor";
 import { handleUpdate } from "./commands/update";
 import { TOLERATE_APP_OFFLINE_FLAG } from "../shared/agent-hooks";
 import { BUILD_TIME, BUILD_COMMIT, BUILD_VERSION } from "../shared/build-info.generated";
-import { CLI_EXIT_CODE_INSTANCE_NOT_FOUND, CLI_EXIT_CODE_SUCCESS } from "../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED, CLI_EXIT_CODE_INSTANCE_NOT_FOUND, CLI_EXIT_CODE_SUCCESS } from "../shared/cli-exit-codes";
 import { INSTANCE_FLAG, INSTANCE_SELECTOR_SYNTAX, parseInstanceSelector } from "../shared/cli-instance";
+import { codexSandboxRefusal } from "./codex-sandbox-guard";
 import { installEpipeGuard, isEpipeError } from "./epipe";
 import { resolveHelp } from "./help";
 
@@ -280,6 +281,11 @@ async function main(): Promise<void> {
 
 	const command = rawArgs[0];
 	const subcommand = rawArgs[1] && !rawArgs[1].startsWith("--") ? rawArgs[1] : undefined;
+	const sandboxRefusal = codexSandboxRefusal(process.env, command, subcommand);
+	if (sandboxRefusal) {
+		process.stderr.write(`${sandboxRefusal}\n`);
+		process.exit(CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED);
+	}
 	if (command === "hook" && subcommand === "cursor-usage") {
 		try { handleCursorUsage(await Bun.stdin.text()); }
 		catch { /* Accounting remains successful if stdin cannot be read. */ }

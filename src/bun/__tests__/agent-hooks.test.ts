@@ -691,6 +691,10 @@ describe("dev3BashPermissions — metadata subcommands, every spelling the agent
 			expect(rules).toContain(rule);
 		}
 		expect(dev3BashPermissions(WINDOWS)).toContain('Bash("C:/Users/dev/.dev3.0/bin/dev3.exe" task *)');
+		expect(rules).toContain("Bash(dev3 stats limits)");
+		expect(rules).toContain("Bash(dev3 stats usage *)");
+		expect(rules).toContain("Bash(dev3 approvals list)");
+		expect(rules).not.toContain("Bash(dev3 stats *)");
 
 		const bareOnly = dev3BashPermissions({ cli: "dev3", posixShell: true });
 		expect(bareOnly.every((rule) => rule.startsWith("Bash(dev3 "))).toBe(true);
