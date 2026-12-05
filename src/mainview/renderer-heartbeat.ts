@@ -77,8 +77,10 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 					viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio },
 					focused: document.hasFocus(),
 					animationFrameAgeMs: at - lastFrameAt,
-					// Input inside an artifact iframe only reaches us as a message from the frame.
-					inputIdleMs: Math.max(0, at - Math.max(lastInputAt, artifactActivity.lastInputAt)),
+					inputIdleMs: Math.max(0, at - lastInputAt),
+					// Input inside an artifact iframe reaches us only as a message its own script could forge,
+					// so it travels apart and the backend uses it only where host HID idle is unknown.
+					artifactInputIdleMs: Math.max(0, at - artifactActivity.lastInputAt),
 					projectId: onScreen.projectId,
 					taskId: onScreen.taskId,
 				})

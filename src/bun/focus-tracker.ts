@@ -30,6 +30,8 @@ export interface ClientSample {
 	desktop: boolean;
 	/** Seconds since this page last saw keyboard/pointer input; null when unknown. */
 	inputIdleSeconds: number | null;
+	/** Seconds since input inside an artifact iframe; null when unknown. The artifact can forge it. */
+	artifactInputIdleSeconds: number | null;
 	projectId: string | null;
 	taskId: string | null;
 }
@@ -51,8 +53,10 @@ function minKnown(a: number | null, b: number | null): number | null {
  * Pure decision: which task or project, if any, gets the elapsed interval? Each focused
  * client with a project on screen is idle for the less of its own input silence and —
  * for a desktop window only — the host's HID silence; a remote tab's user is not at this
- * host's keyboard. The least idle client within the threshold wins, so one person
- * on two screens is never credited twice. Idle unknown counts as active. A null
+ * host's keyboard. Artifact-frame input counts only where that HID silence is unknown
+ * (remote tabs, non-macOS): HID already sees real input in the frame, and the artifact's
+ * script can forge the message. The least idle client within the threshold wins, so one
+ * person on two screens is never credited twice. Idle unknown counts as active. A null
  * `taskId` is board-level work (the Kanban, project terminal or settings).
  */
 export function shouldCreditFocus(
@@ -63,7 +67,9 @@ export function shouldCreditFocus(
 	let bestIdle = Infinity;
 	for (const client of sample.clients) {
 		if (!client.focused || !client.projectId) continue;
-		const idle = minKnown(client.desktop ? sample.hostIdleSeconds : null, client.inputIdleSeconds) ?? 0;
+		const hostIdle = client.desktop ? sample.hostIdleSeconds : null;
+		const pageIdle = hostIdle == null ? minKnown(client.inputIdleSeconds, client.artifactInputIdleSeconds) : client.inputIdleSeconds;
+		const idle = minKnown(hostIdle, pageIdle) ?? 0;
 		if (idle > idleThresholdSec || idle >= bestIdle) continue;
 		best = { taskId: client.taskId, projectId: client.projectId };
 		bestIdle = idle;
@@ -71,7 +77,10 @@ export function shouldCreditFocus(
 	return best;
 }
 
-type ClientBeat = Pick<RendererBeat, "clientId" | "visible" | "desktop" | "focused" | "inputIdleMs" | "projectId" | "taskId">;
+type ClientBeat = Pick<
+	RendererBeat,
+	"clientId" | "visible" | "desktop" | "focused" | "inputIdleMs" | "artifactInputIdleMs" | "projectId" | "taskId"
+>;
 
 /** clientId → its latest heartbeat and when it arrived (host clock). */
 const clientBeats = new Map<string, { beat: ClientBeat; at: number }>();
@@ -86,6 +95,11 @@ export function forgetClientBeat(clientId: string): void {
 	clientBeats.delete(clientId);
 }
 
+/** An idle span off the wire (remote tabs are untrusted), aged by `ageMs`, in seconds; null when absent or not finite. */
+function idleSeconds(ms: unknown, ageMs: number): number | null {
+	return typeof ms === "number" && Number.isFinite(ms) ? (Math.max(0, ms) + ageMs) / 1000 : null;
+}
+
 /** Every client still beating as of `now`, aged to `now`; silent ones are dropped. */
 export function sampleClients(now: number): ClientSample[] {
 	const samples: ClientSample[] = [];
@@ -94,11 +108,12 @@ export function sampleClients(now: number): ClientSample[] {
 			clientBeats.delete(clientId);
 			continue;
 		}
-		const inputIdleMs = typeof beat.inputIdleMs === "number" && Number.isFinite(beat.inputIdleMs) ? Math.max(0, beat.inputIdleMs) : null;
+		const age = Math.max(0, now - at);
 		samples.push({
 			focused: beat.focused === true && beat.visible === true,
 			desktop: beat.desktop === true,
-			inputIdleSeconds: inputIdleMs == null ? null : (inputIdleMs + Math.max(0, now - at)) / 1000,
+			inputIdleSeconds: idleSeconds(beat.inputIdleMs, age),
+			artifactInputIdleSeconds: idleSeconds(beat.artifactInputIdleMs, age),
 			// Remote tabs are clients across a trust boundary; the flush path assumes strings.
 			projectId: typeof beat.projectId === "string" ? beat.projectId : null,
 			taskId: typeof beat.taskId === "string" ? beat.taskId : null,

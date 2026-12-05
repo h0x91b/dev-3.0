@@ -19,8 +19,8 @@ import {
 	shouldCreditFocus,
 } from "../focus-tracker";
 
-const desktop: ClientSample = { focused: true, desktop: true, inputIdleSeconds: 0, projectId: "p1", taskId: "t1" };
-const remote: ClientSample = { focused: true, desktop: false, inputIdleSeconds: 0, projectId: "p2", taskId: "t2" };
+const desktop: ClientSample = { focused: true, desktop: true, inputIdleSeconds: 0, artifactInputIdleSeconds: null, projectId: "p1", taskId: "t1" };
+const remote: ClientSample = { focused: true, desktop: false, inputIdleSeconds: 0, artifactInputIdleSeconds: null, projectId: "p2", taskId: "t2" };
 
 describe("shouldCreditFocus", () => {
 	it("credits a focused desktop window with a task, not idle past the threshold, idle unknown included", () => {
@@ -56,6 +56,17 @@ describe("shouldCreditFocus", () => {
 		expect(shouldCreditFocus({ hostIdleSeconds: 5, clients: [{ ...desktop, inputIdleSeconds: 300 }] }, 60)).toEqual({ taskId: "t1", projectId: "p1" });
 	});
 
+	it("ignores artifact-frame input on a desktop window whose host HID idle is known — the artifact can forge it", () => {
+		const forged = { ...desktop, inputIdleSeconds: 300, artifactInputIdleSeconds: 1 };
+		expect(shouldCreditFocus({ hostIdleSeconds: 300, clients: [forged] }, 60)).toBeNull();
+	});
+
+	it("takes artifact-frame input where host idle is unknown: a remote tab, or a desktop window off macOS", () => {
+		const reading = { inputIdleSeconds: 300, artifactInputIdleSeconds: 2 };
+		expect(shouldCreditFocus({ hostIdleSeconds: 0, clients: [{ ...remote, ...reading }] }, 60)).toEqual({ taskId: "t2", projectId: "p2" });
+		expect(shouldCreditFocus({ hostIdleSeconds: null, clients: [{ ...desktop, ...reading }] }, 60)).toEqual({ taskId: "t1", projectId: "p1" });
+	});
+
 	it("credits a remote web tab with recent input even though the host's HID is idle", () => {
 		expect(shouldCreditFocus({ hostIdleSeconds: 900, clients: [{ ...remote, inputIdleSeconds: 3 }] }, 60)).toEqual({ taskId: "t2", projectId: "p2" });
 	});
@@ -84,8 +95,10 @@ describe("client beats", () => {
 	const beat = { clientId: "tab", visible: true, desktop: false, focused: true, inputIdleMs: 4_000, projectId: "p2", taskId: "t2" };
 
 	it("ages a beat's input idle to the sampling time", () => {
-		recordClientBeat(beat, 10_000);
-		expect(sampleClients(13_000)).toEqual([{ focused: true, desktop: false, inputIdleSeconds: 7, projectId: "p2", taskId: "t2" }]);
+		recordClientBeat({ ...beat, artifactInputIdleMs: 1_000 }, 10_000);
+		expect(sampleClients(13_000)).toEqual([
+			{ focused: true, desktop: false, inputIdleSeconds: 7, artifactInputIdleSeconds: 4, projectId: "p2", taskId: "t2" },
+		]);
 	});
 
 	it("counts a hidden page as unfocused, whatever document.hasFocus() said", () => {
@@ -95,8 +108,8 @@ describe("client beats", () => {
 
 	it("treats a missing or non-finite input idle as unknown", () => {
 		recordClientBeat({ ...beat, clientId: "old", inputIdleMs: undefined }, 10_000);
-		recordClientBeat({ ...beat, clientId: "bad", inputIdleMs: Number.NaN }, 10_000);
-		expect(sampleClients(10_000).map((c) => c.inputIdleSeconds)).toEqual([null, null]);
+		recordClientBeat({ ...beat, clientId: "bad", inputIdleMs: Number.NaN, artifactInputIdleMs: Number.POSITIVE_INFINITY }, 10_000);
+		expect(sampleClients(10_000).map((c) => [c.inputIdleSeconds, c.artifactInputIdleSeconds])).toEqual([[null, null], [null, null]]);
 	});
 
 	it("drops ids that are not strings — a remote tab is untrusted input", () => {

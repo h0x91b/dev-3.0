@@ -1501,12 +1501,30 @@ export async function addTaskFocusMs(
  */
 const PROJECT_FOCUS_FILE = `${DEV3_HOME}/project-focus.json`;
 
+const isObjectRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const isPositiveMs = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+
+/** Every installed version reads this file, so keep only what the readers can sum; null drops the entry. */
+function normalizeProjectFocus(raw: unknown): ProjectFocus | null {
+	if (!isObjectRecord(raw)) return null;
+	const focusByHour: Record<string, number> = {};
+	if (isObjectRecord(raw.focusByHour)) {
+		for (const [hour, ms] of Object.entries(raw.focusByHour)) if (isPositiveMs(ms)) focusByHour[hour] = ms;
+	}
+	return { focusMs: isPositiveMs(raw.focusMs) ? raw.focusMs : 0, focusByHour };
+}
+
 /** `strict` (the write path) throws on anything but a missing file, so a failed read never rewrites the file as empty. */
 async function rawLoadProjectFocus(strict = false): Promise<Record<string, ProjectFocus>> {
 	try {
 		const parsed = JSON.parse(await readFile(PROJECT_FOCUS_FILE, "utf8"));
-		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
-		throw new Error("project-focus.json is not an object");
+		if (!isObjectRecord(parsed)) throw new Error("project-focus.json is not an object");
+		const all: Record<string, ProjectFocus> = {};
+		for (const [projectId, raw] of Object.entries(parsed)) {
+			const entry = normalizeProjectFocus(raw);
+			if (entry) all[projectId] = entry;
+		}
+		return all;
 	} catch (err: any) {
 		if (err?.code === "ENOENT") return {};
 		if (strict) throw err;

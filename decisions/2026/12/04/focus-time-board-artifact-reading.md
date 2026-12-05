@@ -7,13 +7,14 @@ After `focus-time-from-renderer-heartbeats`, "your time" still missed three comm
 ## Decision
 
 - `shouldCreditFocus` credits any focused client with a `projectId`; `taskId: null` means board time. `FocusTracker` buffers it under `project:<id>` and flushes it through `data.addProjectFocusMs` into a new `~/.dev3.0/project-focus.json` (`{ [projectId]: { focusMs, focusByHour } }`), never into `Task.focusMs`. `getProductivityStats` returns it as `projectFocus` for known projects, and `computePeriodTime` adds it to the total and to that project's focus, clipped by hour like task focus.
-- `composeArtifactDocument` injects `inputScript()`: trusted `keydown`/`input`/`pointerdown`/`pointermove`/`wheel` inside the frame post `dev3-artifact-input` over the artifact channel, at most once a second. `TaskArtifactViewer` records it with `artifactInputSeen`, and the heartbeat's `inputIdleMs` uses the later of window input and artifact input.
+- `composeArtifactDocument` injects `inputScript()`: trusted `keydown`/`input`/`pointerdown`/`pointermove`/`wheel` inside the frame post `dev3-artifact-input` over the artifact channel, at most once a second. `TaskArtifactViewer` records it with `artifactInputSeen`, and the heartbeat carries it as its own `artifactInputIdleMs`, apart from the window's `inputIdleMs`. `shouldCreditFocus` uses it only where host HID idle is unknown (remote tabs, Linux/Windows); on macOS HID already sees real input in the frame.
+- `rawLoadProjectFocus` normalizes every entry (finite positive `focusMs`, object `focusByHour`, positive hour values) and drops non-object entries, since every installed version reads the file and one bad entry would otherwise throw in `computePeriodTime` and in every flush.
 - `IDLE_THRESHOLD_SEC` goes from 60 to 180.
 
 ## Risks
 
 - A walk-away with the window still focused now credits up to 3 minutes instead of 1.
-- Artifact pages are untrusted: their script can post `dev3-artifact-input` itself. `artifactInputSeen` only takes it while a viewer is open and the page is visible, and stamps the current time, so a forged message earns no more than real input would. It can still keep a focused, visible window counted as active, which inflates a local stat only.
+- Artifact pages are untrusted: their script can post `dev3-artifact-input` itself, every second. `artifactInputSeen` only takes it while a viewer is open and the page is visible, and stamps the current time. On macOS desktop it is ignored, since HID idle decides. On a remote tab or off macOS a forging artifact can keep a focused, visible page counted as active with nobody there; that inflates a local stat only.
 - `project-focus.json` is a new file. Older app versions ignore it, so nothing breaks, and their board time is simply not recorded.
 - Board time is not in `dev3 stats productivity` (a per-task listing) and does not add a project to the per-project table unless the project completed something in the period, which is how task focus already behaves.
 

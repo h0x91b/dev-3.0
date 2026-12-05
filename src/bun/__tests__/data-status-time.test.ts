@@ -153,6 +153,25 @@ describe("addProjectFocusMs", () => {
 		});
 	});
 
+	it("normalizes malformed entries on read so readers and the next write never trip over them", async () => {
+		writeFileSync(
+			`${TEST_HOME}/project-focus.json`,
+			JSON.stringify({
+				p1: { focusMs: 5 },
+				p2: "junk",
+				p3: { focusMs: "x", focusByHour: { "493000": 100, "493001": "NaN", "493002": null, "493003": -4 } },
+				p4: { focusMs: 7, focusByHour: [1, 2] },
+			}),
+		);
+		expect(await loadProjectFocus()).toEqual({
+			p1: { focusMs: 5, focusByHour: {} },
+			p3: { focusMs: 0, focusByHour: { "493000": 100 } },
+			p4: { focusMs: 7, focusByHour: {} },
+		});
+		await addProjectFocusMs("p1", 1_000, { "493000": 1_000 });
+		expect((await loadProjectFocus()).p1).toEqual({ focusMs: 1_005, focusByHour: { "493000": 1_000 } });
+	});
+
 	it("leaves an unreadable file alone instead of rewriting it with one project", async () => {
 		const file = `${TEST_HOME}/project-focus.json`;
 		writeFileSync(file, "{ not json");
