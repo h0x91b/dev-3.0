@@ -76,7 +76,8 @@ export type CliToastMessageKey =
 	| "kanban.cleanupNoStatus"
 	| "kanban.cleanupNoStatusDeleted"
 	| "kanban.cleanupCouldNotStart"
-	| "kanban.cleanupCouldNotStartDeleted";
+	| "kanban.cleanupCouldNotStartDeleted"
+	| "kanban.openCodeSetupWatchExpired";
 
 export type RendererLogLevel = "debug" | "info" | "warn" | "error";
 
