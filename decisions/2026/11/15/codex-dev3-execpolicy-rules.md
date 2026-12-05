@@ -1,3 +1,5 @@
+> Superseded on 2026-12-05 by `decisions/2026/12/05/codex-sandbox-guard-in-dev3-cli.md`: the `dev3.rules` execpolicy file is gone; the dev3 CLI guards on `CODEX_SANDBOX` instead, because the rules also prompted in Bypass presets.
+
 # Codex asks before dev3 subcommands that execute
 
 ## Context
