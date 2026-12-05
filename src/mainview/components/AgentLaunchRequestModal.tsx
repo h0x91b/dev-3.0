@@ -335,6 +335,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						body={request.scratch ? t("agentLaunch.scratchHasNoPrompt") : (request.subject.overview ?? undefined)}
 						seqLabel={request.subject.seqLabel}
 						projectName={request.subject.projectName}
+						projectId={request.projectId}
 						priority={priority}
 						onPriorityChange={request.spawn || noAgentChoice ? undefined : (next) => {
 							setPriority(next);

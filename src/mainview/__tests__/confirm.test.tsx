@@ -4,6 +4,8 @@ import { afterEach, vi } from "vitest";
 import { ConfirmHost, confirm, placeBesideAnchor, whenConfirmHostMounted } from "../confirm";
 import { I18nProvider } from "../i18n";
 import { hasEscapeClaims } from "../escape-claims";
+import { setSensitiveProjectIds } from "../sensitive-projects";
+import { setStreamerMode } from "../streamer-mode";
 
 function renderHost() {
 	return render(
@@ -349,6 +351,89 @@ describe("confirm service", () => {
 		await screen.findByText("Just a title");
 		// No seq badge means no leading-# metadata line rendered.
 		expect(screen.queryByText(/^#/)).not.toBeInTheDocument();
+	});
+
+	describe("a sensitive target board in streamer mode", () => {
+		afterEach(() => {
+			setStreamerMode(false);
+			setSensitiveProjectIds([]);
+		});
+
+		function confirmAbout(projectId: string) {
+			act(() => {
+				void confirm({
+					title: "Agent asks",
+					message: "M",
+					confirmLabel: "Confirm",
+					info: {
+						title: "Secret task",
+						body: "Secret overview",
+						seqLabel: "7",
+						projectName: "secret-board",
+						projectId,
+						priority: "P2",
+						labels: [{ id: "l1", name: "Secret label", color: "#84cc16" }],
+					},
+				});
+			});
+		}
+
+		it("blurs the card's board name, title, overview and labels", async () => {
+			setStreamerMode(true);
+			setSensitiveProjectIds(["p-secret"]);
+			renderHost();
+			confirmAbout("p-secret");
+
+			expect((await screen.findByText("Secret task")).className).toContain("streamer-private");
+			expect(screen.getByText("secret-board").className).toContain("streamer-private");
+			expect(screen.getByText("Secret overview").className).toContain("streamer-private");
+			expect(screen.getByText("Secret label").closest(".streamer-private")).not.toBeNull();
+			// The seq and priority say nothing about the board, so they stay readable.
+			expect(screen.getByText("#7").closest(".streamer-private")).toBeNull();
+		});
+
+		it("leaves the card readable for a board that is not sensitive", async () => {
+			setStreamerMode(true);
+			setSensitiveProjectIds(["p-secret"]);
+			renderHost();
+			confirmAbout("p-open");
+			expect((await screen.findByText("Secret task")).className).not.toContain("streamer-private");
+			expect(screen.getByText("secret-board").className).not.toContain("streamer-private");
+		});
+
+		it("follows a streamer-mode toggle while the dialog is open", async () => {
+			setSensitiveProjectIds(["p-secret"]);
+			renderHost();
+			confirmAbout("p-secret");
+			const title = await screen.findByText("Secret task");
+			expect(title.className).not.toContain("streamer-private");
+			act(() => setStreamerMode(true));
+			expect(screen.getByText("Secret task").className).toContain("streamer-private");
+			act(() => setStreamerMode(false));
+			expect(screen.getByText("Secret task").className).not.toContain("streamer-private");
+		});
+
+		it("blurs the agent's reason note", async () => {
+			setStreamerMode(true);
+			setSensitiveProjectIds(["p-secret"]);
+			renderHost();
+			act(() => {
+				void confirm({
+					title: "Agent asks", message: "M", confirmLabel: "Confirm",
+					info: { title: "Secret task", projectId: "p-secret" },
+					reason: { text: "Secret reason" },
+				});
+			});
+			expect((await screen.findByText("Secret reason")).className).toContain("streamer-private");
+		});
+
+		it("does not blur anything while streamer mode is off", async () => {
+			setSensitiveProjectIds(["p-secret"]);
+			renderHost();
+			confirmAbout("p-secret");
+			expect((await screen.findByText("Secret task")).className).not.toContain("streamer-private");
+			expect(screen.getByText("Secret overview").className).not.toContain("streamer-private");
+		});
 	});
 
 	it("traps focus inside the dialog (Tab does not escape)", async () => {

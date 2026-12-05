@@ -321,10 +321,19 @@ describe("TaskContextMenu", () => {
 			title: "Restart agent session?",
 			message: expect.stringContaining("All terminal panes close"),
 			confirmLabel: "Restart and resume",
+			info: expect.objectContaining({ projectId: "p1" }),
 		}));
 		await waitFor(() => expect(mockedApi.request.resumeTask).toHaveBeenCalledWith({ taskId: "t1", restart: true }));
 		expect(onClose).toHaveBeenCalled();
 		expect(mockedApi.request.hibernateTask).not.toHaveBeenCalled();
+	});
+
+	it("passes the task's project to the hibernate confirm card so streamer mode can mask it", async () => {
+		renderMenu();
+		await userEvent.click(screen.getByTestId("task-menu-hibernate"));
+		await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+			info: expect.objectContaining({ projectId: "p1" }),
+		})));
 	});
 
 	it("leaves the session alone when restart is cancelled", async () => {
