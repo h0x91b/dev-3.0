@@ -29,6 +29,7 @@ import { codexAdapter } from "../../shared/agent-adapters/codex";
 import { cursorAdapter } from "../../shared/agent-adapters/cursor";
 import { spawn } from "../spawn";
 import { getActiveCodexSessionEnv } from "../agent-accounts";
+import { ENV_UNSET } from "../../shared/agent-accounts";
 import { applyBinaryPathOverride } from "../agents";
 import { codexHomeSignedIn } from "../harness-readiness";
 import type { CodingAgent } from "../../shared/types";
@@ -215,6 +216,18 @@ describe("resolveModelAvailability", () => {
 		expect(mockSpawn).toHaveBeenCalledTimes(2);
 		expect(mockSpawn.mock.calls[0][1].env).toEqual({ CODEX_HOME: "/homes/ent" });
 		expect(mockSpawn.mock.calls[1][1].env).toEqual({ CODEX_HOME: "/homes/personal" });
+	});
+
+	it("passes the account's env to the probe without ENV_UNSET markers", async () => {
+		mockCodexSessionEnv.mockImplementation(async (id: string | null | undefined) =>
+			id === "a" ? { CODEX_HOME: "/homes/a", MY_VAR: "1" } : { MY_VAR: ENV_UNSET },
+		);
+		mockSpawn.mockReturnValue(fakeProc(CODEX_DUMP));
+		await resolveModelAvailability(codexAgent(["gpt-6-astra"]), { accountId: "a" });
+		expect(mockSpawn.mock.calls[0][1].env).toEqual({ CODEX_HOME: "/homes/a", MY_VAR: "1" });
+		// System login: only markers, so no env at all rather than a NUL-byte value for Bun.spawn.
+		await resolveModelAvailability(codexAgent(["gpt-6-astra"]), { accountId: null });
+		expect(mockSpawn.mock.calls[1][1].env).toBeUndefined();
 	});
 
 	it("honors an explicit CODEX_HOME on the default preset over the account", async () => {

@@ -146,6 +146,9 @@ export interface AgentAccount {
 	api: AgentApiProfileInfo | null;
 	/** omp and pi accounts only: the provider sign-ins found at the last verification. */
 	providerLogins?: ProviderLogin[];
+	/** Names (never values) of the extra env vars every launch on this account gets.
+	 *  Not set for a Claude API profile: its env lives in `api`. */
+	envKeys?: string[];
 	createdAt: number;
 }
 
