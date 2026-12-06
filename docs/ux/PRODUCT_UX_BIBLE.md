@@ -668,7 +668,7 @@ Owner: `better-layout`. dev3-specific:
 - **Dangling or orphan help** — a `data-help-id`/`topicId` no registry topic backs (a silent no-op, §5.4), or a registry topic no component mounts (dead copy). One registry, help mode is the master surface; `help.test.ts` guards both directions.
 - **Hardcoded colors** — raw hex/rgb instead of semantic tokens (forbidden except `STATUS_COLORS`).
 - **Colour token that shadows a font-size rung** — a key in `theme.extend.colors` whose name matches a `fontSize` rung makes Tailwind emit `.text-<name>` twice, as a size *and* as a colour; the colour wins and repaints everything that only meant to set the size. `base` did this and left 107 icon glyphs drawn in the page background colour. Guarded by `tailwind-token-collisions.test.ts`; see [decision 206](../../decisions/2026/08/06/base-color-token-shadowed-text-base.md).
-- **Untranslated strings** — UI strings must use `t()` and exist in en/ru/es.
+- **Untranslated strings** — UI strings must use `t()` and exist in every locale (en/ru/es/pt-BR).
 - **Actions in breadcrumbs** — header is location + switching only.
 - **Debug-surface leak** — `gauge-demo` / `viewport-lab` outside the Debug menu.
 - **Touch-unreachable feature** — an action whose only path is a keyboard shortcut (⇧⌘K/⇧⌘P/⌘1..9/hint overlay) or the native application menu. On narrow (<768) it is dead, because the native menu is absent in remote and there is no keyboard. Every feature needs a touch path (palette touch entry, action sheet, or inline control). See §12.4.

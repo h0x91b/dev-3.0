@@ -984,7 +984,7 @@ ux_architecture:
     - id: "hardcoded-colors"
       description: "Using raw hex/rgb in components instead of semantic Tailwind tokens. Forbidden by AGENTS.md except STATUS_COLORS."
     - id: "untranslated-strings"
-      description: "Hardcoding user-facing strings instead of using t() from useT(). All UI strings must exist in en/ru/es."
+      description: "Hardcoding user-facing strings instead of using t() from useT(). All UI strings must exist in every locale."
     - id: "actions-in-breadcrumbs"
       description: "Putting task/project commands into the GlobalHeader breadcrumb area, which is for location + switching only."
     - id: "debug-surface-leak"
