@@ -1715,9 +1715,12 @@ export async function ensureCodexConfigFile(homePath: string): Promise<void> {
 	const configPath = join(homePath, ".codex", "config.toml");
 	const worktreesPath = joinLike(homePath, ".dev3.0", "worktrees");
 	const socketsPath = joinLike(homePath, ".dev3.0", "sockets");
-	syncCodexDev3Rules(join(homePath, ".codex"), homePath);
+	const codexHome = join(homePath, ".codex");
+	const codexHomeExists = existsSync(codexHome);
+	if (codexHomeExists) syncCodexDev3Rules(codexHome, homePath);
 	const codexVersion = await detectCodexVersion();
 	if (codexVersion === null) return;
+	if (!codexHomeExists) syncCodexDev3Rules(codexHome, homePath);
 	const syntax = getCodexSyntaxForVersion(codexVersion);
 
 	try {

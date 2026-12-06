@@ -89,7 +89,7 @@ describe("ensureCodexDev3Rules", () => {
 		dir = mkdtempSync(join(tmpdir(), "codex-rules-"));
 		mkdirSync(join(dir, "rules"));
 		writeFileSync(join(dir, "rules", "default.rules"), "user's own\n");
-		writeFileSync(join(dir, "rules", "dev3.rules"), "stale\n");
+		writeFileSync(join(dir, "rules", "dev3.rules"), `${CODEX_DEV3_RULES_HEADER}stale\n`);
 
 		ensureCodexDev3Rules(dir, "/Users/x");
 
@@ -97,6 +97,17 @@ describe("ensureCodexDev3Rules", () => {
 		expect(written).toBe(codexDev3RulesContent("/Users/x"));
 		expect(written).toContain('"pane", "run"]');
 		expect(readFileSync(join(dir, "rules", "default.rules"), "utf-8")).toBe("user's own\n");
+	});
+
+	it("does not overwrite a dev3.rules that lacks dev3's header", () => {
+		dir = mkdtempSync(join(tmpdir(), "codex-rules-"));
+		mkdirSync(join(dir, "rules"));
+		const own = "# my own rules\nprefix_rule(pattern=[\"ls\"], decision=\"allow\")\n";
+		writeFileSync(join(dir, "rules", "dev3.rules"), own);
+
+		ensureCodexDev3Rules(dir, "/Users/x");
+
+		expect(readFileSync(join(dir, "rules", "dev3.rules"), "utf-8")).toBe(own);
 	});
 });
 

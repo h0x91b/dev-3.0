@@ -27,4 +27,16 @@ describe("a Codex preset with its own CODEX_HOME", () => {
 		await resolveCommandForAgent("builtin-codex", codex.configurations[0].id, ctx, {});
 		expect(syncCodexDev3Rules).toHaveBeenCalledWith("/custom/codex-home", homedir());
 	});
+
+	it("syncs a relative CODEX_HOME against the worktree, and passes the value to Codex unchanged", async () => {
+		vi.mocked(syncCodexDev3Rules).mockClear();
+		const agents = await getAllAgents();
+		const codex = agents.find((agent) => agent.id === "builtin-codex")!;
+		codex.configurations[0].envVars = { CODEX_HOME: ".codex-local" };
+		writeFileSync(join(DEV3_HOME, "agents.json"), JSON.stringify(agents));
+
+		const resolved = await resolveCommandForAgent("builtin-codex", codex.configurations[0].id, ctx, {});
+		expect(syncCodexDev3Rules).toHaveBeenCalledWith("/w/.codex-local", homedir());
+		expect(resolved.extraEnv.CODEX_HOME).toBe(".codex-local");
+	});
 });

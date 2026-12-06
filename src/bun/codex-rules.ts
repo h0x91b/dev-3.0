@@ -32,6 +32,10 @@ export function ensureCodexDev3Rules(codexHome: string, userHome: string): void 
 			// Not written yet.
 		}
 		if (existing === wanted) return;
+		if (existing !== null && !existing.startsWith(CODEX_DEV3_RULES_HEADER)) {
+			log.info("Codex dev3.rules is not dev3's, left untouched", { path });
+			return;
+		}
 		mkdirSync(join(codexHome, "rules"), { recursive: true });
 		writeFileSync(path, wanted, "utf-8");
 		log.info("Codex dev3 rules written", { path });

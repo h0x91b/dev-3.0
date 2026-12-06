@@ -50,6 +50,8 @@ it), at startup for every managed account home (a resumed pane without an agent 
   command does not run, so the sandbox still holds.
 - An agent can unset `CODEX_SANDBOX`. The guard stops accidental bypass only, like the rules did.
 - A `CODEX_HOME` set outside dev3 (shell env, a legacy pane) is not synced until a dev3 path touches it.
+- An older dev3 build running on the same macOS machine (for example production next to a dev build)
+  rewrites `rules/dev3.rules` on its own start, so Bypass prompts again until that build is updated.
 
 ## Alternatives considered
 
