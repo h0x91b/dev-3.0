@@ -9,8 +9,13 @@ vi.mock("../settings", () => ({
 	saveSettings: vi.fn(async () => undefined),
 }));
 vi.mock("../codex-rules", () => ({ syncCodexDev3Rules: vi.fn() }));
+vi.mock("../agent-accounts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../agent-accounts")>()),
+	getActiveCodexSessionEnv: vi.fn(async () => ({})),
+}));
 
 import { getAllAgents, resolveCommandForAgent } from "../agents";
+import { getActiveCodexSessionEnv } from "../agent-accounts";
 import { syncCodexDev3Rules } from "../codex-rules";
 import { DEV3_HOME } from "../paths";
 
@@ -61,5 +66,12 @@ describe("a Codex preset with its own CODEX_HOME", () => {
 		await launchWith("/preset-home", { CODEX_HOME: "/project-home" });
 		expect(syncCodexDev3Rules).toHaveBeenCalledTimes(1);
 		expect(syncCodexDev3Rules).toHaveBeenCalledWith("/preset-home", homedir());
+	});
+
+	it("leaves the project's CODEX_HOME alone when an account home is injected, as the account wins at launch", async () => {
+		vi.mocked(getActiveCodexSessionEnv).mockResolvedValueOnce({ CODEX_HOME: "/account-home" });
+		const resolved = await launchWith(undefined, { CODEX_HOME: "/project-home" });
+		expect(syncCodexDev3Rules).not.toHaveBeenCalled();
+		expect(resolved.extraEnv.CODEX_HOME).toBe("/account-home");
 	});
 });
