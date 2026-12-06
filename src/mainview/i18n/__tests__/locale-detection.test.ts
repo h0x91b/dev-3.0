@@ -42,9 +42,30 @@ describe("resolveInitialLocale", () => {
 	});
 
 	it("takes the first language it speaks, in the user's own order", () => {
-		// A machine set to Portuguese-then-Spanish should be Spanish, not English.
-		setLanguages(["pt-BR", "es-ES", "en-US"]);
+		// A machine set to German-then-Spanish should be Spanish, not English.
+		setLanguages(["de-DE", "es-ES", "en-US"]);
 		expect(resolveInitialLocale()).toBe("es");
+	});
+
+	it.each([
+		["pt-BR", "pt-BR"],
+		["pt", "pt-BR"],
+		["pt-PT", "pt-BR"],
+		["PT-br", "pt-BR"],
+	])("lands %s on the Brazilian Portuguese set", (tag, expected) => {
+		setLanguages([tag]);
+		expect(resolveInitialLocale()).toBe(expected);
+	});
+
+	it("puts Portuguese ahead of Spanish when the user ranks it first", () => {
+		setLanguages(["pt-BR", "es-ES", "en-US"]);
+		expect(resolveInitialLocale()).toBe("pt-BR");
+	});
+
+	it("honours a stored Brazilian Portuguese choice", () => {
+		localStorage.setItem("dev3-locale", "pt-BR");
+		setLanguages(["en-US"]);
+		expect(resolveInitialLocale()).toBe("pt-BR");
 	});
 
 	it("falls back to English for a language we do not ship", () => {

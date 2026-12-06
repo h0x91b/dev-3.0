@@ -543,6 +543,7 @@ const common = {
 	"command.localeEn": "Language: English",
 	"command.localeRu": "Language: Русский (Russian)",
 	"command.localeEs": "Language: Español (Spanish)",
+	"command.localePtBR": "Language: Português do Brasil (Brazilian Portuguese)",
 	"command.toggleStreamerMode": "Toggle streamer mode",
 	"command.pullMain": "Pull main",
 	"command.createPr": "Create pull request",

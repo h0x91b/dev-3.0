@@ -80,6 +80,7 @@ const BUILTIN_COMMANDS: readonly BuiltinCommand[] = [
 	{ name: "set-locale-en", labelKey: "command.localeEn", category: "app", scope: "always", run: (ctx) => ctx.setLocale("en") },
 	{ name: "set-locale-ru", labelKey: "command.localeRu", category: "app", scope: "always", run: (ctx) => ctx.setLocale("ru") },
 	{ name: "set-locale-es", labelKey: "command.localeEs", category: "app", scope: "always", run: (ctx) => ctx.setLocale("es") },
+	{ name: "set-locale-pt-br", labelKey: "command.localePtBR", category: "app", scope: "always", run: (ctx) => ctx.setLocale("pt-BR") },
 	{ name: "toggle-streamer-mode", labelKey: "command.toggleStreamerMode", category: "app", scope: "always", run: () => void toggleStreamerMode() },
 
 	// ── Git ──

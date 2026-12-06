@@ -73,6 +73,9 @@ export async function handleMenuAction(action: string, ctx: AppActionContext): P
 		case "set-locale-es":
 			ctx.setLocale("es");
 			return;
+		case "set-locale-pt-br":
+			ctx.setLocale("pt-BR");
+			return;
 
 		// ── App: About / hard refresh ──
 		// On desktop these are handled by the bun `application-menu-clicked`
@@ -339,7 +342,7 @@ const TASK_MOVE_STATUS: Record<string, TaskStatus> = {
 export const BROWSER_HANDLED_ACTIONS: ReadonlySet<string> = new Set<string>([
 	// App
 	"set-theme-light", "set-theme-dark", "set-theme-auto",
-	"set-locale-en", "set-locale-ru", "set-locale-es",
+	"set-locale-en", "set-locale-ru", "set-locale-es", "set-locale-pt-br",
 	"about", "hard-refresh", BROWSER_TOGGLE_FULLSCREEN_ACTION,
 	// View / navigation
 	"view-dashboard", "view-board",

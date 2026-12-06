@@ -12,8 +12,9 @@ import { getPluralForm } from "../interpolate";
 import en from "../translations/en";
 import ru from "../translations/ru";
 import es from "../translations/es";
+import ptBR from "../translations/pt-BR";
 
-const SETS: Record<Locale, Record<string, string>> = { en, ru, es };
+const SETS: Record<Locale, Record<string, string>> = { en, ru, es, "pt-BR": ptBR };
 
 /** Every category `Intl.PluralRules` can hand this locale for an integer count. */
 function categoriesFor(locale: Locale): Set<string> {
