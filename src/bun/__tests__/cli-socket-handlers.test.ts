@@ -4611,6 +4611,28 @@ describe("Claude approval ownership", () => {
 		expect(await hook("SubagentStop", "reader")).toBe("review-by-user");
 	});
 
+	async function paneStop(extra: Record<string, unknown>) {
+		const response = await handleRequest(makeRequest("task.claudeTurnEnded", {
+			taskId: stored.id, projectId: project.id, sessionId: "bg", stopTarget: "review-by-user", ...extra,
+		}));
+		expect(response.ok).toBe(true);
+		return stored.status;
+	}
+
+	it("applies Stop from a paneless top-level background session", async () => {
+		expect(await paneStop({ paneless: true })).toBe("review-by-user");
+	});
+
+	it("ignores Stop that carries neither a pane nor the paneless marker", async () => {
+		expect(await paneStop({})).toBe("in-progress");
+	});
+
+	it("keeps a paneless parent's Stop behind a child approval until the child stops", async () => {
+		await hook("PermissionRequest", "reader", "bg");
+		expect(await paneStop({ paneless: true })).toBe("user-questions");
+		expect(await hook("SubagentStop", "reader", "bg")).toBe("review-by-user");
+	});
+
 	it("clears a cancelled headless session's approval without a pane", async () => {
 		await hook("PermissionRequest", undefined, "sdk");
 		const response = await handleRequest(makeRequest("task.claudeTurnEnded", {
