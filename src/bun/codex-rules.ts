@@ -28,8 +28,9 @@ export function ensureCodexDev3Rules(codexHome: string, userHome: string): void 
 		let existing: string | null = null;
 		try {
 			existing = readFileSync(path, "utf-8");
-		} catch {
-			// Not written yet.
+		} catch (err) {
+			// Only a missing file is ours to write; an unreadable one may be the user's.
+			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
 		}
 		if (existing === wanted) return;
 		if (existing !== null && !existing.startsWith(CODEX_DEV3_RULES_HEADER)) {

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -108,6 +108,19 @@ describe("ensureCodexDev3Rules", () => {
 		ensureCodexDev3Rules(dir, "/Users/x");
 
 		expect(readFileSync(join(dir, "rules", "dev3.rules"), "utf-8")).toBe(own);
+	});
+
+	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("does not overwrite a dev3.rules it cannot read", () => {
+		dir = mkdtempSync(join(tmpdir(), "codex-rules-"));
+		mkdirSync(join(dir, "rules"));
+		const path = join(dir, "rules", "dev3.rules");
+		writeFileSync(path, "# my own rules\n");
+		chmodSync(path, 0o200);
+
+		ensureCodexDev3Rules(dir, "/Users/x");
+
+		chmodSync(path, 0o600);
+		expect(readFileSync(path, "utf-8")).toBe("# my own rules\n");
 	});
 });
 
