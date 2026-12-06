@@ -281,17 +281,19 @@ async function main(): Promise<void> {
 
 	const command = rawArgs[0];
 	const subcommand = rawArgs[1] && !rawArgs[1].startsWith("--") ? rawArgs[1] : undefined;
-	const sandboxRefusal = codexSandboxRefusal(process.env, command, subcommand);
-	if (sandboxRefusal) {
-		process.stderr.write(`${sandboxRefusal}\n`);
-		process.exit(CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED);
-	}
 	if (command === "hook" && subcommand === "cursor-usage") {
 		try { handleCursorUsage(await Bun.stdin.text()); }
 		catch { /* Accounting remains successful if stdin cannot be read. */ }
 		return;
 	}
 	const restArgs = subcommand ? rawArgs.slice(2) : rawArgs.slice(1);
+	const sandboxRefusal = codexSandboxRefusal(process.env, {
+		command, subcommand, instance: instanceValue, helpFlag: parseArgs(restArgs).flags.help === "true",
+	});
+	if (sandboxRefusal) {
+		process.stderr.write(`${sandboxRefusal}\n`);
+		process.exit(CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED);
+	}
 	const args = resolveFileArgs(parseArgs(restArgs));
 
 	// Generated agent hooks on platforms without a POSIX shell cannot collapse

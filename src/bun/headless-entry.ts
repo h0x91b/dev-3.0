@@ -256,6 +256,8 @@ applyFullShellEnvToProcess(shellEnv, (await loadSettings()).importShellEnv !== f
 	try {
 		const { installAgentSkills } = await import("./agent-skills");
 		await installAgentSkills();
+		const { syncCodexAccountRules } = await import("./agent-accounts");
+		syncCodexAccountRules();
 		const { retireLowBattery } = await import("./low-battery");
 		await retireLowBattery(homedir());
 	} catch (err) {

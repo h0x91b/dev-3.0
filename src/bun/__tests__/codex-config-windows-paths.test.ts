@@ -171,12 +171,30 @@ describe("ensureCodexConfigFile against a real home directory", () => {
 		expect(healedParsed.my_own_section.note).toBe("kept verbatim");
 		expect(readFileSync(`${configPath}.dev3-backup`, "utf-8")).toBe(BROKEN_CONFIG);
 	});
-	it("removes dev3's old Codex execpolicy file next to the config", async () => {
-		vi.spyOn(Bun, "spawn").mockReturnValue({ pid: 0, kill() {}, exited: Promise.resolve(0), stdout: new Response("codex-cli 0.163.0").body, stderr: new Response("").body } as never);
-		const home = mkdtempSync(join(tmpdir(), "dev3-codex-home-"));
-		mkdirSync(join(home, ".codex", "rules"), { recursive: true });
-		writeFileSync(join(home, ".codex", "rules", "dev3.rules"), "# Managed by dev3 and rewritten on every start. Put your own rules in another file.\n");
-		await ensureCodexConfigFile(home);
-		expect(existsSync(join(home, ".codex", "rules", "dev3.rules"))).toBe(false);
+	it("writes dev3's Codex execpolicy rules next to the config off macOS, even when the Codex version probe fails (#2043)", async () => {
+		const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+		Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+		try {
+			vi.spyOn(Bun, "spawn").mockImplementation(() => { throw new Error("codex not found"); });
+			const home = mkdtempSync(join(tmpdir(), "dev3-codex-home-"));
+			await ensureCodexConfigFile(home);
+			expect(readFileSync(join(home, ".codex", "rules", "dev3.rules"), "utf-8")).toContain('"pane", "run"], decision="prompt"');
+		} finally {
+			Object.defineProperty(process, "platform", original);
+		}
+	});
+	it("removes dev3's old Codex execpolicy file on macOS, even when the Codex version probe fails", async () => {
+		const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+		Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+		try {
+			vi.spyOn(Bun, "spawn").mockImplementation(() => { throw new Error("codex not found"); });
+			const home = mkdtempSync(join(tmpdir(), "dev3-codex-home-"));
+			mkdirSync(join(home, ".codex", "rules"), { recursive: true });
+			writeFileSync(join(home, ".codex", "rules", "dev3.rules"), "# Managed by dev3 and rewritten on every start. Put your own rules in another file.\n");
+			await ensureCodexConfigFile(home);
+			expect(existsSync(join(home, ".codex", "rules", "dev3.rules"))).toBe(false);
+		} finally {
+			Object.defineProperty(process, "platform", original);
+		}
 	});
 });

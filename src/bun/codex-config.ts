@@ -6,7 +6,7 @@ import { load } from "js-toml";
 import { buildCodexHooks, AGENT_STATUS_HOOK_EVENTS, mentionsDev3Cli } from "../shared/agent-hooks";
 import { type CliVersion, isCliVersionAtLeast, parseCliVersion } from "../shared/agent-model-cli-requirements";
 import type { HookCliDialect } from "../shared/dev3-cli-path";
-import { removeCodexDev3Rules } from "./codex-rules-cleanup";
+import { syncCodexDev3Rules } from "./codex-rules";
 import { createLogger } from "./logger";
 import { spawn } from "./spawn";
 import { agentBinaryPathOverride, enforcedCustomBinaryPaths } from "./executable";
@@ -1715,10 +1715,10 @@ export async function ensureCodexConfigFile(homePath: string): Promise<void> {
 	const configPath = join(homePath, ".codex", "config.toml");
 	const worktreesPath = joinLike(homePath, ".dev3.0", "worktrees");
 	const socketsPath = joinLike(homePath, ".dev3.0", "sockets");
+	syncCodexDev3Rules(join(homePath, ".codex"), homePath);
 	const codexVersion = await detectCodexVersion();
 	if (codexVersion === null) return;
 	const syntax = getCodexSyntaxForVersion(codexVersion);
-	removeCodexDev3Rules(join(homePath, ".codex"));
 
 	try {
 		let content: string | null = null;

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import {
 	getActiveClaudeConfigDir,
 	getActiveClaudeSessionEnv,
 	getActiveCodexSessionEnv,
+	syncCodexAccountRules,
 	getActiveAgentDirSessionEnv,
 	getClaudeApiProfileDraft,
 	importCurrentClaudeAccount,
@@ -642,16 +643,43 @@ describe("setActiveClaudeAccount / getActiveClaudeConfigDir", () => {
 
 describe("codex accounts", () => {
 
-	it("removes dev3's old execpolicy file from each account CODEX_HOME", async () => {
+	const DEV3_RULES_HEADER = "# Managed by dev3 and rewritten on every start. Put your own rules in another file.";
+
+	function withPlatform(platform: NodeJS.Platform): void {
+		const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+		Object.defineProperty(process, "platform", { value: platform, configurable: true });
+		onTestFinished(() => { Object.defineProperty(process, "platform", original); });
+	}
+
+	it("gives each account CODEX_HOME dev3's execpolicy rules on Linux and Windows (#2043)", async () => {
+		withPlatform("linux");
+		seedCodexLogin("acc-1");
+		const account = await importCurrentCodexAccount(paths);
+		const rules = readFileSync(join(codexAccountDir(account.id, paths), "rules", "dev3.rules"), "utf-8");
+		expect(rules).toContain('"pane", "run"], decision="prompt"');
+	});
+
+	it("removes dev3's execpolicy file from managed account homes on macOS, at startup too", async () => {
 		seedCodexLogin("acc-1");
 		const account = await importCurrentCodexAccount(paths);
 		const rulesDir = join(codexAccountDir(account.id, paths), "rules");
 		mkdirSync(rulesDir, { recursive: true });
-		writeFileSync(join(rulesDir, "dev3.rules"), "# Managed by dev3 and rewritten on every start. Put your own rules in another file.\n");
+		writeFileSync(join(rulesDir, "dev3.rules"), `${DEV3_RULES_HEADER}\n`);
 		writeFileSync(join(rulesDir, "default.rules"), "mine\n");
-		await getActiveCodexSessionEnv(account.id, paths);
+		withPlatform("darwin");
+		syncCodexAccountRules(paths);
 		expect(existsSync(join(rulesDir, "dev3.rules"))).toBe(false);
 		expect(readFileSync(join(rulesDir, "default.rules"), "utf-8")).toBe("mine\n");
+	});
+
+	it("writes the rules into an account home that predates them on Linux at startup", async () => {
+		seedCodexLogin("acc-1");
+		const account = await importCurrentCodexAccount(paths);
+		const file = join(codexAccountDir(account.id, paths), "rules", "dev3.rules");
+		rmSync(file, { force: true });
+		withPlatform("linux");
+		syncCodexAccountRules(paths);
+		expect(readFileSync(file, "utf-8")).toContain('"pane", "run"], decision="prompt"');
 	});
 
 	it("import needs a ChatGPT login and snapshots auth.json into a per-account CODEX_HOME that becomes the default", async () => {

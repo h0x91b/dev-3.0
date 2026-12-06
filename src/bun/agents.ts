@@ -12,6 +12,7 @@ export { skillInvocationPrefix } from "../shared/types";
 import { bedrockProfileEnv, bedrockProfilesFor, buildProviderEnv, getProviderDefinition, presetModelSlotEnv, providerOmitsModelFlag, providerPinnedModel, resolveBedrockProfile } from "../shared/llm-provider";
 import { createLogger } from "./logger";
 import { backupUnparsableCodexConfig, joinLike as joinLikeHome, detectCodexProfileLaunchFlag, detectCodexVersion, resetCodexVersionProbe, resetCodexHelpProbe, ensureCodexConfig, ensureCodexProfileFiles, getCodexSyntaxForVersion, resolveCodexInstallRoots, type CodexProfileLaunchFlag } from "./codex-config";
+import { syncCodexDev3Rules } from "./codex-rules";
 import { agentBinaryPathOverride, brokenCustomPath, customExecutableMessage, enforcedCustomBinaryPaths } from "./executable";
 import { DEV3_HOME } from "./paths";
 import { atomicWriteFile } from "./atomic-write";
@@ -1152,7 +1153,11 @@ async function applyCodexAccountEnv(
 ): Promise<void> {
 	// Codex account switcher is an orthogonal feature (kept in front of the
 	// adapter seam), but it still keys on which CLI this is, not on the file name.
-	if (agentKey(baseCmd, family) !== "codex" || extraEnv.CODEX_HOME) return;
+	if (agentKey(baseCmd, family) !== "codex") return;
+	if (extraEnv.CODEX_HOME) {
+		syncCodexDev3Rules(extraEnv.CODEX_HOME, homedir());
+		return;
+	}
 	try {
 		const accountEnv = await getActiveCodexSessionEnv(accountId);
 		for (const [key, value] of Object.entries(accountEnv)) {
