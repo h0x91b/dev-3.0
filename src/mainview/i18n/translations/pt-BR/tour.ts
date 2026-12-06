@@ -1,51 +1,51 @@
 /** Guided-tour copy. One card at a time: the title names the control, the body
  *  says what pressing it does. See `mainview/tour.ts`. */
 const tour = {
-	"tour.next": "Next",
-	"tour.doIt": "Do it",
-	"tour.waiting": "Your turn — pick something above and I'll follow along.",
-	"tour.pending": "Waiting for the agent. This takes as long as the work does.",
-	"tour.exit": "Leave the walkthrough",
-	"tour.lost.title": "I lost the thread",
-	"tour.lost.body": "Nothing this walkthrough was pointing at is on screen any more. Leave it — you can start it again from Explain this screen whenever you like.",
-	"tour.back": "Back",
-	"tour.finish": "Done",
-	"tour.skip": "I'll look around myself",
+	"tour.next": "Próximo",
+	"tour.doIt": "Fazer",
+	"tour.waiting": "Sua vez — escolha algo acima e eu acompanho.",
+	"tour.pending": "Aguardando o agente. Leva o tempo que o trabalho levar.",
+	"tour.exit": "Sair do passo a passo",
+	"tour.lost.title": "Perdi o fio da meada",
+	"tour.lost.body": "Nada do que este passo a passo apontava está mais na tela. Saia dele — você pode reiniciar a qualquer momento em Explicar esta tela.",
+	"tour.back": "Voltar",
+	"tour.finish": "Pronto",
+	"tour.skip": "Vou explorar por conta própria",
 
-	"tour.firstTask.title": "Your first task, start to finish",
-	"tour.firstTask.newTask.title": "Start with New Task",
+	"tour.firstTask.title": "Sua primeira tarefa, do início ao fim",
+	"tour.firstTask.newTask.title": "Comece por Nova tarefa",
 	"tour.firstTask.newTask.body":
-		"Every task starts here. Press it and dev-3.0 fills in the prompt for you — a small, visible change to make in this repo.",
-	"tour.firstTask.prompt.title": "This is what the agent is told",
+		"Toda tarefa começa aqui. Pressione e o dev-3.0 preenche o prompt para você — uma mudança pequena e visível para fazer neste repositório.",
+	"tour.firstTask.prompt.title": "Isto é o que o agente recebe",
 	"tour.firstTask.prompt.body":
-		"The prompt is already written: this repo serves one page with one green button, and the agent is asked to turn it blue and show you the before and after. Everything else on this form is optional.",
-	"tour.firstTask.start.title": "Save parks it, Save & Start runs it",
+		"O prompt já está escrito: este repositório serve uma página com um botão verde, e o agente é instruído a deixá-lo azul e mostrar o antes e o depois. O resto deste formulário é opcional.",
+	"tour.firstTask.start.title": "Salvar guarda, Salvar e iniciar executa",
 	"tour.firstTask.start.body":
-		"The blue button only saves the task to the board. The green one also gives it a branch of its own and starts an agent on it.",
-	"tour.firstTask.launch.title": "Who does the work",
+		"O botão azul só salva a tarefa no quadro. O verde também cria uma branch própria para ela e inicia um agente.",
+	"tour.firstTask.launch.title": "Quem faz o trabalho",
 	"tour.firstTask.launch.body":
-		"Pick an agent and how much freedom it gets. Add a second row and two agents solve the same task separately, so you can compare and keep one. Press Launch at the bottom when you are happy. In the sandbox it starts in a mode that never stops to ask permission — this is a lesson, not your repository.",
-	"tour.firstTask.openTask.title": "Open it",
+		"Escolha um agente e quanta liberdade ele tem. Adicione uma segunda linha e dois agentes resolvem a mesma tarefa separadamente, para você comparar e ficar com um. Pressione Iniciar, embaixo, quando estiver satisfeito. No sandbox ele começa em um modo que nunca para para pedir permissão — isto é uma lição, não o seu repositório.",
+	"tour.firstTask.openTask.title": "Abra a tarefa",
 	"tour.firstTask.openTask.body":
-		"The task left To Do and already has its own branch — it may be working, or already asking you something. Click the card to watch it; launching does not take you there on its own, so a whole board of agents stays one screen.",
-	"tour.firstTask.terminal.title": "The agent works here",
+		"A tarefa saiu de A fazer e já tem a própria branch — pode estar trabalhando ou já fazendo uma pergunta. Clique no cartão para acompanhar; iniciar não leva você até lá sozinho, assim um quadro inteiro de agentes continua a uma tela de distância.",
+	"tour.firstTask.terminal.title": "O agente trabalha aqui",
 	"tour.firstTask.terminal.body":
-		"A real terminal in a copy of the repository that only this task owns. You can type into it — it is a conversation, not a progress bar.",
-	"tour.firstTask.devServer.title": "Run the page while it works",
+		"Um terminal de verdade em uma cópia do repositório que pertence só a esta tarefa. Você pode digitar nele — é uma conversa, não uma barra de progresso.",
+	"tour.firstTask.devServer.title": "Rode a página enquanto ele trabalha",
 	"tour.firstTask.devServer.body":
-		"This starts the sandbox's own server on a port dev-3.0 keeps for this task, so you can open the page in a browser and watch it change. Press play, then come back here.",
-	"tour.firstTask.artifact.title": "The agent's own report",
+		"Isto inicia o servidor do próprio sandbox em uma porta que o dev-3.0 reserva para esta tarefa, para você abrir a página no navegador e ver a mudança acontecer. Pressione play e volte aqui.",
+	"tour.firstTask.artifact.title": "O relatório do próprio agente",
 	"tour.firstTask.artifact.body":
-		"Agents can publish a page of their own — here it is, open over the task. Close it and the terminal is right where you left it; the report stays with the task, so you can reopen it later.",
-	"tour.firstTask.review.title": "Read it before you keep it",
+		"Os agentes podem publicar uma página própria — aqui está ela, aberta sobre a tarefa. Feche e o terminal está exatamente onde você deixou; o relatório fica com a tarefa, então dá para reabri-lo depois.",
+	"tour.firstTask.review.title": "Leia antes de ficar com a mudança",
 	"tour.firstTask.review.body":
-		"This row shows the branch and what changed on it. Open the diff, and merge only once you like what you see.",
-	"tour.firstTask.merge.title": "Keep the change",
+		"Esta linha mostra a branch e o que mudou nela. Abra o diff e só faça o merge quando gostar do que viu.",
+	"tour.firstTask.merge.title": "Fique com a mudança",
 	"tour.firstTask.merge.body":
-		"Merge puts the branch back into main. In your own repos this is the moment you decide the work was worth keeping. Merge lights up once the agent has committed its work — until then this button is greyed out.",
-	"tour.firstTask.complete.title": "And that closes it",
+		"Merge devolve a branch para a main. Nos seus repositórios, é o momento em que você decide que o trabalho valeu a pena. O Merge acende assim que o agente faz commit do trabalho — até lá, este botão fica esmaecido.",
+	"tour.firstTask.complete.title": "E isso encerra a tarefa",
 	"tour.firstTask.complete.body":
-		"dev-3.0 saw the merge and asks whether the task is done. Press Complete task — the copy of the repo it worked in is cleaned up, and the board is clear. That is the whole loop.",
+		"O dev-3.0 viu o merge e pergunta se a tarefa terminou. Pressione Concluir tarefa — a cópia do repositório em que ele trabalhou é limpa e o quadro fica livre. Esse é o ciclo todo.",
 } as const;
 
 export default tour;

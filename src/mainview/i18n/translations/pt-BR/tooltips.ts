@@ -4,126 +4,126 @@
 export const tooltips = {
 	// Global header
 	"ttip.header.navBack":
-		"Navigation history works like a browser — every board, task and settings screen you visit becomes a step you can walk back through.",
-	"ttip.header.navForward": "Return to the screen you just went back from. The history stack keeps your recent screens in order.",
-	"ttip.header.switchProject": "Jump straight to another project's board without going through the dashboard.",
-	"ttip.header.switchVariant": "This task runs several variants — jump to another attempt without leaving the screen (also \u21e7\u2318[ / \u21e7\u2318]).",
-	"ttip.header.updateReady": "A new version is downloaded and ready. Click to restart the app and apply it.",
+		"O histórico de navegação funciona como o de um navegador: cada quadro, tarefa e tela de configurações que você visita vira um passo para voltar.",
+	"ttip.header.navForward": "Volta para a tela de onde você acabou de recuar. O histórico mantém suas telas recentes em ordem.",
+	"ttip.header.switchProject": "Vá direto para o quadro de outro projeto sem passar pelo painel.",
+	"ttip.header.switchVariant": "Esta tarefa roda várias variantes — pule para outra tentativa sem sair da tela (também ⇧⌘[ / ⇧⌘]).",
+	"ttip.header.updateReady": "Uma nova versão foi baixada e está pronta. Clique para reiniciar o app e aplicá-la.",
 	"ttip.header.quickShell":
-		"A throwaway terminal for quick one-off commands. It runs as a scratch task in the Operations board, so nothing touches your project worktrees.",
-	"ttip.header.projectTerminal": "A terminal in this project's root folder — the main working tree, not a task worktree.",
+		"Um terminal descartável para comandos rápidos e avulsos. Roda como uma tarefa temporária no quadro Operações, então nada toca nos worktrees do seu projeto.",
+	"ttip.header.projectTerminal": "Um terminal na pasta raiz deste projeto — a árvore de trabalho principal, não o worktree de uma tarefa.",
 	"ttip.header.remoteAccess":
-		"Serve this app to your phone or another browser through a secure tunnel. Watch agents and answer their questions from anywhere.",
-	"ttip.header.stats": "Tasks completed, lines changed and agent velocity over time — per project and overall.",
-	"ttip.header.github": "Open this project's GitHub repository in your browser.",
-	"ttip.header.reportBug": "Something in dev-3.0 misbehaves? File a GitHub issue right from here.",
-	"ttip.header.changelog": "What's new in dev-3.0 — features and fixes grouped by release day.",
-	"ttip.header.moreActions": "Actions that don't fit the toolbar at this window width live here.",
-	"ttip.header.tmuxSessions": "Long-running dev3 tmux sessions on this machine. Click to view, attach or kill them.",
+		"Sirva este app para o celular ou outro navegador por um túnel seguro. Acompanhe os agentes e responda às perguntas deles de qualquer lugar.",
+	"ttip.header.stats": "Tarefas concluídas, linhas alteradas e velocidade dos agentes ao longo do tempo — por projeto e no geral.",
+	"ttip.header.github": "Abre o repositório deste projeto no GitHub, no navegador.",
+	"ttip.header.reportBug": "Algo no dev-3.0 se comporta mal? Abra uma issue no GitHub direto daqui.",
+	"ttip.header.changelog": "As novidades do dev-3.0 — recursos e correções agrupados por dia de lançamento.",
+	"ttip.header.moreActions": "As ações que não cabem na barra de ferramentas nesta largura de janela ficam aqui.",
+	"ttip.header.tmuxSessions": "Sessões tmux do dev3 de longa duração nesta máquina. Clique para ver, anexar ou encerrar.",
 	"ttip.header.projectSettings":
-		"Everything project-level: lifecycle scripts, base branch, port allocation, custom columns, AI review.",
-	"ttip.header.globalSettings": "App-wide preferences: agents, appearance, behavior, language and integrations.",
+		"Tudo no nível do projeto: scripts de ciclo de vida, branch base, alocação de portas, colunas personalizadas, revisão por IA.",
+	"ttip.header.globalSettings": "Preferências do app inteiro: agentes, aparência, comportamento, idioma e integrações.",
 	"ttip.header.helpMode":
-		"Turns on help mode: every zone of the current screen gets an (i) badge — click one to learn what that area does and how to use it.",
+		"Ativa o modo de ajuda: cada zona da tela atual ganha um selo (i) — clique em um para saber o que aquela área faz e como usá-la.",
 
 	// Task card
-	"ttip.task.openPR": "Shows the pull request state at a glance — open, merged or closed. Click to view it on GitHub.",
-	"ttip.task.reviewedPr": "The pull request this task reviews. Click to open it on GitHub.",
-	"ttip.task.ci": "Live CI status of this task's pull request. Click to open the checks on GitHub.",
-	"ttip.task.review": "Review state of the pull request — approved, changes requested, or still waiting for a reviewer.",
-	"ttip.task.showDescription": "Read the full task description without opening the task.",
-	"ttip.task.nativeBackendMark": "This task's terminal runs on the native backend instead of tmux. It says nothing about whether a terminal is running right now.",
-	"ttip.task.foreignCodeMark": "This task is about code you did not write, so dev3 ignores this branch's own setup, dev and cleanup scripts, its env vars and its agent trust, and uses the project's own config instead. Nothing here is read-only — you can still edit, commit and push.",
-	"ttip.infoPanel.diffExecConfig": "dev3 or your agent runs commands from this file by itself. Read the commands, not just the diff.",
+	"ttip.task.openPR": "Mostra o estado do pull request num relance — aberto, mesclado ou fechado. Clique para ver no GitHub.",
+	"ttip.task.reviewedPr": "O pull request que esta tarefa revisa. Clique para abrir no GitHub.",
+	"ttip.task.ci": "Status do CI do pull request desta tarefa, ao vivo. Clique para abrir as verificações no GitHub.",
+	"ttip.task.review": "Estado da revisão do pull request — aprovado, com alterações solicitadas ou ainda aguardando um revisor.",
+	"ttip.task.showDescription": "Leia a descrição completa da tarefa sem abri-la.",
+	"ttip.task.nativeBackendMark": "O terminal desta tarefa roda no backend nativo em vez do tmux. Isso não diz se há um terminal em execução agora.",
+	"ttip.task.foreignCodeMark": "Esta tarefa trata de código que você não escreveu, então o dev3 ignora os scripts de setup, dev e limpeza desta branch, as variáveis de ambiente e a confiança do agente dela, e usa a configuração do próprio projeto. Nada aqui é somente leitura — você ainda pode editar, fazer commit e push.",
+	"ttip.infoPanel.diffExecConfig": "O dev3 ou seu agente executa comandos deste arquivo por conta própria. Leia os comandos, não só o diff.",
 	"ttip.task.cancel":
-		"Stops the agent and removes the task's worktree (after the cleanup script runs). The card moves to Cancelled.",
-	"ttip.task.delete": "Removes this cancelled task from the board for good.",
+		"Para o agente e remove o worktree da tarefa (depois de rodar o script de limpeza). O cartão vai para Cancelada.",
+	"ttip.task.delete": "Remove esta tarefa cancelada do quadro de vez.",
 	"ttip.task.watch":
-		"This changes only this task. To watch every new task automatically, turn on the \"Watch tasks by default\" setting.",
+		"Isso muda só esta tarefa. Para acompanhar automaticamente toda tarefa nova, ative a configuração “Acompanhar tarefas por padrão”.",
 	"ttip.task.manualCompletion":
-		"Who decides this task is finished: dev3 suggests it after a merge, you complete it yourself, or the agent completes it with no approval dialog. Click to choose.",
+		"Quem decide que esta tarefa terminou: o dev3 sugere depois de um merge, você a conclui por conta própria, ou o agente a conclui sem diálogo de aprovação. Clique para escolher.",
 	"ttip.task.siblings":
-		"Open the sibling overview to compare variant titles and statuses, then jump to any live variant.",
+		"Abra o resumo das tarefas irmãs para comparar títulos e status das variantes e pular para qualquer variante ativa.",
 	"ttip.task.devOpen":
-		"The task's dev server is up on {ports}. Opens the lowest one in your browser.",
+		"O servidor de desenvolvimento da tarefa está ativo em {ports}. Abre a menor porta no navegador.",
 	"ttip.task.devStarting":
-		"The dev server launched but nothing is listening yet.",
+		"O servidor de desenvolvimento foi iniciado, mas ainda não há nada escutando.",
 	"ttip.task.devConflict":
-		"Another process already holds {ports}. The dev script will fail to bind until it is freed.",
+		"Outro processo já ocupa {ports}. O script de dev vai falhar ao se conectar até que a porta seja liberada.",
 	"ttip.task.devStop":
-		"Kills the dev server for this task. Nothing is lost — it restarts in one click.",
+		"Encerra o servidor de desenvolvimento desta tarefa. Nada se perde — ele reinicia com um clique.",
 	"ttip.task.ports":
-		"Network ports allocated to this task. Every task gets its own ports, so parallel dev servers never collide.",
-	"ttip.task.run": "Creates the git worktree, opens the terminal and launches the agent on this task.",
+		"Portas de rede alocadas para esta tarefa. Cada tarefa tem as suas, então servidores de desenvolvimento em paralelo nunca colidem.",
+	"ttip.task.run": "Cria o worktree do git, abre o terminal e inicia o agente nesta tarefa.",
 	"ttip.task.addVariant":
-		"Launches one more agent on the same task in its own worktree. Variants explore independently — compare the results and keep the best.",
+		"Inicia mais um agente na mesma tarefa, em um worktree próprio. As variantes exploram de forma independente — compare os resultados e fique com a melhor.",
 
 	// Task info panel
 	"ttip.infoPanel.includeTests":
-		"When off, test files are excluded from the diff view and the +/− counters — you see the production-code footprint only.",
-	"ttip.infoPanel.changesSummaryUncommitted": "The +/− numbers count lines not committed yet: staged, unstaged and new files. Ahead / behind counts commits against {branch}. The file counter above counts committed work only.",
-	"ttip.infoPanel.changesSummaryUncommittedOnly": "The +/− numbers count lines not committed yet: staged, unstaged and new files. No commits on this branch yet.",
-	"ttip.infoPanel.changesSummaryBranch": "Ahead / behind counts commits against {branch}. The working tree is clean, so this opens the committed branch diff.",
-	"ttip.infoPanel.showDiff": "This file's committed changes on the branch, compared against the base branch.",
+		"Desativado, os arquivos de teste ficam fora da visualização do diff e dos contadores +/− — você vê só o impacto no código de produção.",
+	"ttip.infoPanel.changesSummaryUncommitted": "Os números +/− contam as linhas ainda sem commit: staged, unstaged e arquivos novos. À frente / atrás conta commits em relação a {branch}. O contador de arquivos acima considera só o trabalho já commitado.",
+	"ttip.infoPanel.changesSummaryUncommittedOnly": "Os números +/− contam as linhas ainda sem commit: staged, unstaged e arquivos novos. Ainda não há commits nesta branch.",
+	"ttip.infoPanel.changesSummaryBranch": "À frente / atrás conta commits em relação a {branch}. A árvore de trabalho está limpa, então isto abre o diff da branch commitada.",
+	"ttip.infoPanel.showDiff": "As alterações commitadas deste arquivo na branch, comparadas com a branch base.",
 	"ttip.infoPanel.spawnAgent":
-		"Adds one more agent pane to this task's tmux window. Both agents share the same worktree — handy for a helper or a reviewer.",
+		"Adiciona mais um painel de agente à janela tmux desta tarefa. Os dois agentes compartilham o mesmo worktree — útil para um ajudante ou um revisor.",
 	"ttip.infoPanel.bugHunters":
-		"Launches several read-only agents that comb this worktree for bugs in parallel and report what they find. They cannot modify files.",
-	"ttip.infoPanel.worktreeConfig": "Per-task overrides for how this worktree is set up.",
-	"ttip.infoPanel.copyBranch": "The bar clamps long branch names — click to copy the full name to the clipboard.",
-	"ttip.infoPanel.copyPath": "Copies the absolute path of this task's git worktree — paste it into any terminal or editor.",
-	"ttip.infoPanel.actions": "All task actions in one sheet: git, scripts, dev server, open-in and more.",
-	"ttip.infoPanel.fullScreen": "The terminal takes over the whole window. Press again to come back. Shortcuts: {shortcuts}.",
-	"ttip.infoPanel.expand": "Opens the full info panel: git actions, scripts, dev server and runtime controls.",
-	"ttip.infoPanel.collapse": "Shrinks the info panel back to a single compact row.",
-	"ttip.infoPanel.showPanel": "Brings the Active Tasks panel back next to the terminal.",
+		"Inicia vários agentes somente leitura que vasculham este worktree em busca de bugs, em paralelo, e relatam o que acharem. Eles não podem modificar arquivos.",
+	"ttip.infoPanel.worktreeConfig": "Substituições por tarefa de como este worktree é configurado.",
+	"ttip.infoPanel.copyBranch": "A barra corta nomes de branch longos — clique para copiar o nome completo para a área de transferência.",
+	"ttip.infoPanel.copyPath": "Copia o caminho absoluto do worktree git desta tarefa — cole em qualquer terminal ou editor.",
+	"ttip.infoPanel.actions": "Todas as ações da tarefa em uma folha: git, scripts, servidor de desenvolvimento, abrir em e mais.",
+	"ttip.infoPanel.fullScreen": "O terminal ocupa a janela inteira. Pressione de novo para voltar. Atalhos: {shortcuts}.",
+	"ttip.infoPanel.expand": "Abre o painel de informações completo: ações do git, scripts, servidor de desenvolvimento e controles de execução.",
+	"ttip.infoPanel.collapse": "Reduz o painel de informações de volta a uma única linha compacta.",
+	"ttip.infoPanel.showPanel": "Traz de volta o painel Tarefas ativas ao lado do terminal.",
 
 	// Active tasks sidebar
-	"ttip.sidebar.scopeProject": "Show active tasks from this project only.",
-	"ttip.sidebar.scopeGlobal": "Show active tasks from every project — cards get a project badge.",
-	"ttip.sidebar.scopeSpace": "Tasks from every project sharing a space with this one.",
-	"ttip.sidebar.scopeSpaceDisabled": "This project is in no space, so there is nothing wider to show. Add it to one in Project Settings, or with the Spaces… button on its Dashboard row.",
-	"ttip.sidebar.hide": "The terminal takes the full width. Bring the panel back with the same icon at the top right of the task toolbar.",
-	"ttip.filter.funnel": "Filter the list by priority, status, labels or agent. Checked values become tokens in the search field.",
+	"ttip.sidebar.scopeProject": "Mostra só as tarefas ativas deste projeto.",
+	"ttip.sidebar.scopeGlobal": "Mostra as tarefas ativas de todos os projetos — os cartões ganham um selo do projeto.",
+	"ttip.sidebar.scopeSpace": "Tarefas de todos os projetos que dividem um espaço com este.",
+	"ttip.sidebar.scopeSpaceDisabled": "Este projeto não está em nenhum espaço, então não há nada mais amplo para mostrar. Adicione-o a um em Configurações do projeto, ou pelo botão Espaços… na linha dele no Painel.",
+	"ttip.sidebar.hide": "O terminal ocupa a largura toda. Traga o painel de volta com o mesmo ícone no canto superior direito da barra de ferramentas da tarefa.",
+	"ttip.filter.funnel": "Filtre a lista por prioridade, status, etiquetas ou agente. Os valores marcados viram tokens no campo de busca.",
 
 	// tmux pane controls
 	"ttip.tmux.splitH":
-		"tmux: splits the current pane in two, side by side. Run a shell, a log tail or a second tool next to the agent.",
-	"ttip.tmux.splitV": "tmux: splits the current pane in two, stacked — the new pane opens below the active one.",
-	"ttip.tmux.nextLayout": "tmux: cycles through the preset pane layouts (even columns, rows, tiled…) for this window.",
+		"tmux: divide o painel atual em dois, lado a lado. Rode um shell, um tail de log ou uma segunda ferramenta ao lado do agente.",
+	"ttip.tmux.splitV": "tmux: divide o painel atual em dois, empilhados — o novo painel abre abaixo do ativo.",
+	"ttip.tmux.nextLayout": "tmux: alterna entre os layouts de painel predefinidos (colunas iguais, linhas, lado a lado…) desta janela.",
 	"ttip.tmux.zoom":
-		"tmux: temporarily maximizes the active pane to the whole window. Press again to restore the layout — nothing is closed.",
+		"tmux: maximiza temporariamente o painel ativo para a janela inteira. Pressione de novo para restaurar o layout — nada é fechado.",
 	"ttip.tmux.closePane":
-		"tmux: closes a pane and terminates whatever runs inside. A picker opens first, so you choose exactly which pane dies.",
+		"tmux: fecha um painel e encerra tudo o que roda dentro dele. Um seletor abre antes, para você escolher exatamente qual painel morre.",
 	"ttip.tmux.closeWindow":
-		"tmux: closes the window (tab) you are looking at and everything running in it. The other windows stay; the last one can't be closed.",
+		"tmux: fecha a janela (aba) que você está vendo e tudo o que roda nela. As outras janelas ficam; a última não pode ser fechada.",
 
 	// Git bar
 	"ttip.infoPanel.branchChip":
-		"The task's git branch. Click for the full name plus one-click copies: the branch, the worktree path, and a ready checkout command.",
+		"A branch git da tarefa. Clique para ver o nome completo e copiar com um clique: a branch, o caminho do worktree e um comando de checkout pronto.",
 	"ttip.git.commit":
-		"Hands the commit to the agent in the task terminal: it reviews the changes, stages them and writes the message. Nothing is pushed.",
-	"ttip.git.rebase": "Replays this task's commits on top of the latest base branch. Keeps the diff honest and surfaces conflicts early.",
-	"ttip.git.push": "Publishes the task branch to the remote. The first push creates the remote branch.",
-	"ttip.git.createPR": "Opens a pull request from this task's branch. The card badge then tracks its CI and review state.",
-	"ttip.git.autoMerge": "GitHub merges the pull request automatically once checks pass and required reviews are in.",
-	"ttip.git.merge": "Merges this task's branch into the base branch.",
-	"ttip.git.refresh": "Re-checks the branch right now: ahead/behind counts, PR, CI and review state.",
+		"Passa o commit para o agente no terminal da tarefa: ele revisa as alterações, faz o stage e escreve a mensagem. Nada é enviado por push.",
+	"ttip.git.rebase": "Reaplica os commits desta tarefa sobre a branch base mais recente. Mantém o diff honesto e revela conflitos cedo.",
+	"ttip.git.push": "Publica a branch da tarefa no remoto. O primeiro push cria a branch remota.",
+	"ttip.git.createPR": "Abre um pull request a partir da branch desta tarefa. O selo do cartão passa a acompanhar o CI e o estado da revisão.",
+	"ttip.git.autoMerge": "O GitHub mescla o pull request automaticamente quando as verificações passam e as revisões exigidas chegam.",
+	"ttip.git.merge": "Mescla a branch desta tarefa na branch base.",
+	"ttip.git.refresh": "Reverifica a branch agora: contagem à frente/atrás, PR, CI e estado da revisão.",
 
 	// Open in / files
-	"ttip.openIn.menu": "Open this task's worktree in your editor, terminal, file manager or on GitHub.",
-	"ttip.openIn.fileBrowser": "Show the worktree files in a side panel. Pin it or let it auto-hide.",
+	"ttip.openIn.menu": "Abra o worktree desta tarefa no editor, no terminal, no gerenciador de arquivos ou no GitHub.",
+	"ttip.openIn.fileBrowser": "Mostra os arquivos do worktree em um painel lateral. Fixe-o ou deixe ocultar sozinho.",
 
 	// Scripts / dev server / ports / images
-	"ttip.scripts.run": "Runs a package.json script or Makefile target from this worktree in a tmux pane, so you watch the output live.",
+	"ttip.scripts.run": "Executa um script do package.json ou alvo do Makefile deste worktree em um painel tmux, para você acompanhar a saída ao vivo.",
 	"ttip.devServer":
-		"Starts the project's dev script in its own tmux window, on ports allocated to this task — parallel tasks never fight over a port.",
+		"Inicia o script de dev do projeto em uma janela tmux própria, nas portas alocadas para esta tarefa — tarefas em paralelo nunca disputam uma porta.",
 	"ttip.devServerRemoteWarning":
-		"Remote mode: the dev server is tuned for local use and is still experimental here — it may fail to start or behave oddly over the tunnel. Use at your own risk while we keep polishing it.",
-	"ttip.sharedImages": "Screenshots, QA captures and diagrams the agent shared with you for this task. Click to view them.",
-	"ttip.sharedArtifacts": "Interactive HTML reports the agent shared for this task. Click to open the artifact workspace.",
-	"ttip.ports.copyUrl": "Copies the public tunnel URL for this port — share it or open it on another device.",
-	"ttip.ports.section": "Ports this task listens on: open them in the browser or expose them through the remote tunnel.",
+		"Modo remoto: o servidor de desenvolvimento é ajustado para uso local e ainda é experimental aqui — pode falhar ao iniciar ou se comportar de forma estranha pelo túnel. Use por sua conta e risco enquanto seguimos aprimorando.",
+	"ttip.sharedImages": "Capturas de tela, imagens de QA e diagramas que o agente compartilhou com você nesta tarefa. Clique para vê-los.",
+	"ttip.sharedArtifacts": "Relatórios HTML interativos que o agente compartilhou nesta tarefa. Clique para abrir o espaço de artefatos.",
+	"ttip.ports.copyUrl": "Copia a URL pública do túnel para esta porta — compartilhe ou abra em outro dispositivo.",
+	"ttip.ports.section": "Portas em que esta tarefa escuta: abra no navegador ou exponha pelo túnel remoto.",
 	"ttip.ports.remoteWarning":
-		"Beta over remote: port tunnels are still flaky through the browser transport — exposing or reaching a port may fail or drop. Use at your own risk while we keep polishing it.",
+		"Beta no acesso remoto: os túneis de porta ainda são instáveis pelo transporte do navegador — expor ou alcançar uma porta pode falhar ou cair. Use por sua conta e risco enquanto seguimos aprimorando.",
 };

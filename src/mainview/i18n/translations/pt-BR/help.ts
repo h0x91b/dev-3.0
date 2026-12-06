@@ -6,267 +6,267 @@
  */
 const help = {
 	// ── UI chrome ──
-	"help.ui.aboutSection": "About this section",
-	"help.ui.modeBanner": "Help mode — click any highlighted zone to learn what it does",
-	"help.ui.exitHint": "Esc to exit",
-	"help.ui.runTour": "Walk me through the first task",
-	"help.ui.whatYouCanDo": "What you can do here",
-	"help.ui.explainScreen": "Explain this screen…",
-	"help.ui.openShortcuts": "Open keyboard shortcuts",
+	"help.ui.aboutSection": "Sobre esta seção",
+	"help.ui.modeBanner": "Modo de ajuda — clique em qualquer zona destacada para saber o que ela faz",
+	"help.ui.exitHint": "Esc para sair",
+	"help.ui.runTour": "Me guie pela primeira tarefa",
+	"help.ui.whatYouCanDo": "O que você pode fazer aqui",
+	"help.ui.explainScreen": "Explicar esta tela…",
+	"help.ui.openShortcuts": "Abrir atalhos de teclado",
 
 	// ── Board columns (one topic per status) ──
-	"help.board.column.todo.title": "To Do",
+	"help.board.column.todo.title": "A fazer",
 	"help.board.column.todo.body":
-		"Tasks captured but not started — no worktree, no agent, nothing runs yet. Starting a task gives it an isolated git worktree and a terminal with the agent of your choice.",
-	"help.board.column.inProgress.title": "In Progress",
+		"Tarefas registradas, mas não iniciadas — sem worktree, sem agente, nada em execução ainda. Iniciar uma tarefa dá a ela um git worktree isolado e um terminal com o agente que você escolher.",
+	"help.board.column.inProgress.title": "Agente trabalhando",
 	"help.board.column.inProgress.body":
-		"An agent is actively working here. Each task lives in its own git worktree and tmux terminal — click the card to watch it live. Cards move on automatically when the agent finishes or asks something.",
-	"help.board.column.userQuestions.title": "User Questions",
+		"Um agente está trabalhando aqui agora. Cada tarefa vive no próprio git worktree e terminal tmux — clique no cartão para acompanhar ao vivo. Os cartões avançam sozinhos quando o agente termina ou faz uma pergunta.",
+	"help.board.column.userQuestions.title": "Com dúvidas",
 	"help.board.column.userQuestions.body":
-		"The agent is blocked on you: it asked a question and is waiting. Open the task, answer in the terminal, and the card returns to In Progress by itself. Anything sitting here is a blocker — handle it first.",
-	"help.board.column.reviewByAi.title": "AI Review",
+		"O agente está bloqueado esperando por você: ele fez uma pergunta e aguarda. Abra a tarefa, responda no terminal e o cartão volta para Agente trabalhando sozinho. Tudo o que estiver aqui é um bloqueio — resolva primeiro.",
+	"help.board.column.reviewByAi.title": "Revisão da IA",
 	"help.board.column.reviewByAi.body":
-		"Work is done and a second agent is reviewing it automatically. No action needed from you — the card moves on by itself when the review completes.",
-	"help.board.column.reviewByUser.title": "Your Review",
+		"O trabalho terminou e um segundo agente o revisa automaticamente. Você não precisa fazer nada — o cartão avança sozinho quando a revisão termina.",
+	"help.board.column.reviewByUser.title": "Sua revisão",
 	"help.board.column.reviewByUser.body":
-		"The agent finished and wants your verdict. Open the diff from the task inspector, read the changes, then complete the task — or send it back with comments.",
-	"help.board.column.reviewByColleague.title": "PR Review",
+		"O agente terminou e quer o seu veredito. Abra o diff pelo inspetor da tarefa, leia as mudanças e depois conclua a tarefa — ou devolva-a com comentários.",
+	"help.board.column.reviewByColleague.title": "Revisão do PR",
 	"help.board.column.reviewByColleague.body":
-		"The task waits for a teammate's review of its pull request. Track the PR badge on the card; complete the task once the PR lands.",
-	"help.board.column.completed.title": "Completed",
+		"A tarefa aguarda a revisão de um colega no pull request. Acompanhe o selo do PR no cartão; conclua a tarefa quando o PR for integrado.",
+	"help.board.column.completed.title": "Concluída",
 	"help.board.column.completed.body":
-		"Done and shipped. The task's worktree and terminal were destroyed; its notes, overview and conversation record survive and stay searchable.",
-	"help.board.column.cancelled.title": "Cancelled",
+		"Pronta e entregue. O worktree e o terminal da tarefa foram destruídos; as notas, o resumo e o registro da conversa continuam e seguem pesquisáveis.",
+	"help.board.column.cancelled.title": "Cancelada",
 	"help.board.column.cancelled.body":
-		"Abandoned tasks. Like Completed, the worktree is gone — but the record (notes, overview, history) is kept for future reference.",
+		"Tarefas abandonadas. Como em Concluída, o worktree some — mas o registro (notas, resumo, histórico) é mantido para consulta futura.",
 
 	// ── Board chrome ──
-	"help.board.filterBar.title": "Search & filters",
+	"help.board.filterBar.title": "Busca e filtros",
 	"help.board.filterBar.body":
-		"One box searches and filters the board. Type free text to fuzzy-match titles/descriptions, or filter with tokens — priority:P0 label:\"Bug Fix\" agent:Codex status:review type:coordinator space:\"Client X\" epic:\"Payments v2\" children:1801 is:attention is:home is:hidden is:hibernated is:keepalive is:stalled has:port has:pr pr:open pr:merged pr:closed. The P0–P4 priority chips, the label chips and the funnel dropdown all edit these same tokens, so typing and clicking never disagree. The × clears everything. Manage labels in Project Settings → Labels.",
-	"help.board.priorityFilter.title": "Priority filter",
+		"Uma única caixa busca e filtra o quadro. Digite texto livre para buscar títulos e descrições por aproximação, ou filtre com tokens — priority:P0 label:\"Bug Fix\" agent:Codex status:review type:coordinator space:\"Client X\" epic:\"Payments v2\" children:1801 is:attention is:home is:hidden is:hibernated is:keepalive is:stalled has:port has:pr pr:open pr:merged pr:closed. Os chips de prioridade P0–P4, os chips de etiqueta e o menu do funil editam esses mesmos tokens, então digitar e clicar nunca discordam. O × limpa tudo. Gerencie etiquetas em Configurações do projeto → Etiquetas.",
+	"help.board.priorityFilter.title": "Filtro de prioridade",
 	"help.board.priorityFilter.body":
-		"Every task has a priority P0 (highest) … P4 (lowest, default P3). Columns always sort by it, so the most important work stays on top. Click a chip to show only that priority; drag a card into another band to re-prioritize it.",
-	"help.filters.dsl.title": "Search & filters",
+		"Toda tarefa tem uma prioridade de P0 (mais alta) a P4 (mais baixa, o padrão é P3). As colunas sempre ordenam por ela, então o trabalho mais importante fica no topo. Clique em um chip para mostrar só essa prioridade; arraste um cartão para outra faixa para repriorizá-lo.",
+	"help.filters.dsl.title": "Busca e filtros",
 	"help.filters.dsl.body":
-		"Type to fuzzy-match titles and descriptions, or filter with tokens: priority:P0 label:\"Bug Fix\" agent:Codex status:review type:coordinator space:\"Client X\" epic:\"Payments v2\" children:1801 is:attention is:home is:hidden is:hibernated is:keepalive is:stalled has:port has:pr pr:open pr:merged pr:closed. Quote multi-word values. children:1801 (or children:project/1801) shows that task with the tasks it created. is:stalled finds in-progress or AI-review tasks with no status change for 4 hours; pr:open/merged/closed match the state of the current pull request. epic:\"Payments v2\" shows one epic's tasks — click a card's epic chip to add it. Combine facets (AND); repeat one facet to broaden (OR). The P0–P4 chips, label chips and the funnel all edit these same tokens. Manage labels in Project Settings → Labels.",
-	"help.board.taskCard.title": "Task card",
+		"Digite para buscar títulos e descrições por aproximação, ou filtre com tokens: priority:P0 label:\"Bug Fix\" agent:Codex status:review type:coordinator space:\"Client X\" epic:\"Payments v2\" children:1801 is:attention is:home is:hidden is:hibernated is:keepalive is:stalled has:port has:pr pr:open pr:merged pr:closed. Coloque aspas em valores com várias palavras. children:1801 (ou children:project/1801) mostra essa tarefa junto com as tarefas que ela criou. is:stalled encontra tarefas em andamento ou em revisão da IA sem mudança de status há 4 horas; pr:open/merged/closed correspondem ao estado do pull request atual. epic:\"Payments v2\" mostra as tarefas de um épico — clique no chip de épico de um cartão para adicioná-lo. Combine facetas (E); repita uma faceta para ampliar (OU). Os chips P0–P4, os chips de etiqueta e o funil editam esses mesmos tokens. Gerencie etiquetas em Configurações do projeto → Etiquetas.",
+	"help.board.taskCard.title": "Cartão de tarefa",
 	"help.board.taskCard.body":
-		"The colored dots are parallel agent variants (each in its own worktree), the bell means the agent is calling you, and the #123 badge is the task's PR with its CI and review state. Right-click the card for every task action.",
+		"Os pontos coloridos são variantes de agente em paralelo (cada uma no próprio worktree), o sino indica que o agente está chamando você, e o selo #123 é o PR da tarefa com o estado de CI e de revisão. Clique com o botão direito no cartão para ver todas as ações da tarefa.",
 
 	// ── Dashboard ──
-	"help.dashboard.projects.title": "Projects",
+	"help.dashboard.projects.title": "Projetos",
 	"help.dashboard.projects.body":
-		"Each project is a git repository with its own Kanban board, labels and lifecycle scripts. An Operations board is a virtual project: its tasks run agents in managed folders, without git.",
-	"help.dashboard.statsEntry.title": "Productivity Stats",
+		"Cada projeto é um repositório git com o próprio quadro Kanban, etiquetas e scripts de ciclo de vida. Um quadro de Operações é um projeto virtual: as tarefas dele executam agentes em pastas gerenciadas, sem git.",
+	"help.dashboard.statsEntry.title": "Estatísticas de produtividade",
 	"help.dashboard.statsEntry.body":
-		"Your Velocity Cockpit — read-only charts of how much you ship: tasks, lines, velocity, streaks. It celebrates progress; it configures nothing.",
-	"help.dashboard.projectRow.title": "Project row",
+		"Seu Velocity Cockpit — gráficos somente leitura de quanto você entrega: tarefas, linhas, velocidade, sequências. Ele celebra o progresso; não configura nada.",
+	"help.dashboard.projectRow.title": "Linha do projeto",
 	"help.dashboard.projectRow.body":
-		"The count on the right is agents running now. Colored rows underneath are tasks waiting for you — questions and reviews. Click one to jump straight to that task.",
-	"help.dashboard.spaces.title": "Spaces",
+		"O número à direita é de agentes em execução agora. As linhas coloridas abaixo são tarefas esperando por você — dúvidas e revisões. Clique em uma para ir direto à tarefa.",
+	"help.dashboard.spaces.title": "Espaços",
 	"help.dashboard.spaces.body":
-		"A space groups projects on this dashboard and nothing more: it never moves files, never touches a board, and one project can sit in several. Click a space to filter the list. The count beside a space is how many projects are in it; the group header in the list adds how many of their tasks are waiting on you. Drag a row to reorder; its ⋯ menu edits which projects belong, renames it, or deletes the grouping — the projects themselves stay.",
-	"help.dashboard.addProject.title": "Add project",
+		"Um espaço agrupa projetos neste painel e nada mais: nunca move arquivos, nunca mexe em um quadro, e um projeto pode estar em vários. Clique em um espaço para filtrar a lista. O número ao lado de um espaço é quantos projetos há nele; o cabeçalho do grupo na lista acrescenta quantas tarefas desses projetos esperam por você. Arraste uma linha para reordenar; o menu ⋯ dela edita quais projetos pertencem ao espaço, renomeia ou exclui o agrupamento — os projetos em si ficam.",
+	"help.dashboard.addProject.title": "Adicionar projeto",
 	"help.dashboard.addProject.body":
-		"Points dev-3.0 at a git repository on this machine — pick a folder you already have, clone a URL, or create an empty repo. Nothing in it is modified by adding it. Every task on the resulting board gets its own branch, folder and terminal. The Operations option makes a board with no git at all, for work that is not code.",
-	"help.dashboard.opsBoard.title": "The Operations board",
+		"Aponta o dev-3.0 para um repositório git nesta máquina — escolha uma pasta que você já tem, clone uma URL ou crie um repositório vazio. Adicionar não modifica nada nele. Cada tarefa do quadro resultante ganha a própria branch, pasta e terminal. A opção Operações cria um quadro sem git nenhum, para trabalho que não é código.",
+	"help.dashboard.opsBoard.title": "O quadro de Operações",
 	"help.dashboard.opsBoard.body":
-		"A board for work that is not about a repository: research, one-off scripts, notes to an agent, anything you would otherwise not know where to file. Its tasks get a managed folder instead of a git worktree, so by default there is no branch and no diff; pick a repository as the working folder, or attach one from the Git bar, to get its diff and review — everything else, including the agent and the terminal, works exactly as on a git board. Every install starts with this one, and you can add more.",
-	"help.dashboard.firstRun.title": "Getting started",
+		"Um quadro para trabalho que não gira em torno de um repositório: pesquisa, scripts avulsos, recados para um agente, qualquer coisa que você não saberia onde arquivar. As tarefas dele ganham uma pasta gerenciada em vez de um git worktree, então por padrão não há branch nem diff; escolha um repositório como pasta de trabalho, ou anexe um pela barra do Git, para ter o diff e a revisão — todo o resto, inclusive o agente e o terminal, funciona exatamente como em um quadro com git. Toda instalação começa com este, e você pode adicionar mais.",
+	"help.dashboard.firstRun.title": "Primeiros passos",
 	"help.dashboard.firstRun.body":
-		"Shown until you add your first repository, then it is replaced by the Productivity Stats card. The shortest path is: add a project, open its board, write one task in plain words, and press Save & Start — that launches an agent on it straight away.",
+		"Aparece até você adicionar o primeiro repositório; depois é substituído pelo cartão de Estatísticas de produtividade. O caminho mais curto: adicione um projeto, abra o quadro dele, escreva uma tarefa em palavras simples e pressione Salvar e iniciar — isso lança um agente nela na hora.",
 
 	// ── Task inspector ──
-	"help.inspector.panel.title": "Task inspector",
+	"help.inspector.panel.title": "Inspetor da tarefa",
 	"help.inspector.panel.body":
-		"The command center for the active task, organized into four zones: task identity (top-left), agents & terminal (top-right), branch & PR (bottom-left), runtime & outputs (bottom-right).",
-	"help.inspector.contextBar.title": "Task identity",
+		"O centro de comando da tarefa ativa, organizado em quatro zonas: identidade da tarefa (superior esquerda), agentes e terminal (superior direita), branch e PR (inferior esquerda), execução e saídas (inferior direita).",
+	"help.inspector.contextBar.title": "Identidade da tarefa",
 	"help.inspector.contextBar.body":
-		"Who this task is: its status, labels, and the diff badge — click the badge to open the full diff review. The tests toggle includes or excludes test files from diff counts.",
-	"help.inspector.sessionBar.title": "Session & agents",
+		"Quem é esta tarefa: o status, as etiquetas e o selo do diff — clique no selo para abrir a revisão completa do diff. A chave de testes inclui ou exclui arquivos de teste das contagens do diff.",
+	"help.inspector.sessionBar.title": "Sessão e agentes",
 	"help.inspector.sessionBar.body":
-		"Drive who works on the task: drop a second agent into the same session, unleash a swarm of bug hunters, and split, zoom or rearrange tmux panes.",
-	"help.task.completionStrip.title": "Ready to complete",
-	"help.task.completionStrip.body": "The branch merged, or the agent says the work is done. Complete when nothing is left; until then the strip waits here and blocks nothing. The gear opens the setting that stops merge offers.",
-	"help.inspector.gitBar.title": "Git & PR",
+		"Controle quem trabalha na tarefa: coloque um segundo agente na mesma sessão, solte um enxame de caçadores de bugs e divida, amplie ou reorganize painéis do tmux.",
+	"help.task.completionStrip.title": "Pronta para concluir",
+	"help.task.completionStrip.body": "A branch passou por merge, ou o agente diz que o trabalho acabou. Conclua quando não restar nada; até lá a faixa fica aqui esperando e não bloqueia nada. A engrenagem abre a configuração que interrompe as ofertas após merge.",
+	"help.inspector.gitBar.title": "Git e PR",
 	"help.inspector.gitBar.body":
-		"Everything branch-related: view the diff, rebase onto the base branch, push, open a pull request, merge. Git operations run in a visible terminal so you always see what happens.",
-	"help.inspector.runtimeBar.title": "Runtime & access",
+		"Tudo o que envolve a branch: ver o diff, fazer rebase na branch base, fazer push, abrir um pull request, fazer merge. As operações do git rodam em um terminal visível, então você sempre vê o que acontece.",
+	"help.inspector.runtimeBar.title": "Execução e acesso",
 	"help.inspector.runtimeBar.body":
-		"What the task produces and how to reach it: open the worktree in your editor, run package scripts, start or stop the dev server, inspect ports and shared images.",
-	"help.inspector.metadata.title": "Task details",
+		"O que a tarefa produz e como chegar a isso: abrir o worktree no seu editor, executar scripts de pacote, iniciar ou parar o servidor de desenvolvimento, inspecionar portas e imagens compartilhadas.",
+	"help.inspector.metadata.title": "Detalhes da tarefa",
 	"help.inspector.metadata.body":
-		"Identity of this task: its description (the agent's prompt), the worktree path on disk — copy it to cd there yourself — and when it was created and last touched.",
-	"help.inspector.notes.title": "Notes",
+		"Identidade desta tarefa: a descrição (o prompt do agente), o caminho do worktree no disco — copie-o para dar cd lá você mesmo — e quando ela foi criada e mexida pela última vez.",
+	"help.inspector.notes.title": "Notas",
 	"help.inspector.notes.body":
-		"A durable scratchpad for this task. Notes survive after the task completes and its worktree is destroyed, and future agents can search them — so record decisions and hard-won findings here, not just reminders.",
+		"Um rascunho durável para esta tarefa. As notas sobrevivem depois que a tarefa é concluída e o worktree é destruído, e agentes futuros podem pesquisá-las — então registre aqui decisões e descobertas suadas, não só lembretes.",
 
 	// ── Diff viewer ──
-	"help.diff.modes.title": "Diff modes",
+	"help.diff.modes.title": "Modos do diff",
 	"help.diff.modes.body":
-		"Uncommitted shows what the agent has not committed yet. Branch shows the whole branch against its base. Unpushed shows commits that have not left for origin. Recent commits shows just the last commit — click the ▾ to view the last 2, 3, 5, or 10 — clamped to this branch's own commits.",
-	"help.diff.review.title": "Inline review",
+		"Não commitado mostra o que o agente ainda não commitou. Branch mostra a branch inteira em relação à base. Sem push mostra commits que ainda não foram para o origin. Commits recentes mostra só o último commit — clique no ▾ para ver os últimos 2, 3, 5 ou 10 — limitado aos commits da própria branch.",
+	"help.diff.review.title": "Revisão em linha",
 	"help.diff.review.body":
-		"Drag across the line gutter to comment on a range. Copy puts the whole review on your clipboard as one prompt; Send types it straight into the agent — the one you last focused when several are running, otherwise the focused pane. Send now in the composer ships a single remark immediately. Sent comments are marked, never deleted — clear them yourself with Reset. The review survives restarts for 3 days.",
-	"help.diff.filesAside.title": "Files",
+		"Arraste pela margem de linhas para comentar um intervalo. Copiar coloca a revisão inteira na área de transferência como um único prompt; Enviar digita-a direto no agente — o último em que você deu foco quando vários estão rodando, ou então o painel em foco. Enviar agora, no editor, manda uma única observação imediatamente. Comentários enviados ficam marcados, nunca são apagados — limpe-os você mesmo com Redefinir. A revisão sobrevive a reinicializações por 3 dias.",
+	"help.diff.filesAside.title": "Arquivos",
 	"help.diff.filesAside.body":
-		"Every changed file with its read progress. Tick a file off as you review it — the counter fills as you go. Expand or collapse all files, mark them all read, or click one to jump to it in the diff.",
-	"help.diff.githubReview.title": "PR conversation",
+		"Cada arquivo alterado com o progresso de leitura. Marque um arquivo ao revisá-lo — o contador sobe conforme você avança. Expanda ou recolha todos os arquivos, marque todos como lidos ou clique em um para ir até ele no diff.",
+	"help.diff.githubReview.title": "Conversa do PR",
 	"help.diff.githubReview.body":
-		"When the task has a pull request, its GitHub review threads show here and inline on the code — read-only. Toggle resolved threads, refresh, or open any comment on GitHub. Send a thread to the agent as a fix prompt; this surface never writes back to GitHub.",
+		"Quando a tarefa tem um pull request, os threads de revisão dele no GitHub aparecem aqui e em linha no código — somente leitura. Alterne threads resolvidos, atualize ou abra qualquer comentário no GitHub. Envie um thread ao agente como prompt de correção; esta tela nunca escreve de volta no GitHub.",
 
-	"help.diff.execConfig.title": "Files dev3 runs",
+	"help.diff.execConfig.title": "Arquivos que o dev3 executa",
 	"help.diff.execConfig.body":
-		"A RUNS badge marks a changed file whose contents dev3 or your agent executes by itself: .dev3/config.json setup, dev and cleanup scripts and env vars, .mcp.json server commands, .claude hooks. One line here can run anything on your machine, so read the commands rather than skimming the diff. On a task marked as someone else's code, dev3 ignores that branch's versions of these files until you say otherwise.",
+		"Um selo RUNS marca um arquivo alterado cujo conteúdo o dev3 ou o seu agente executa por conta própria: setup, scripts de dev e de cleanup e variáveis de ambiente do .dev3/config.json, comandos de servidor do .mcp.json, hooks do .claude. Uma única linha aqui pode executar qualquer coisa na sua máquina, então leia os comandos em vez de passar o olho no diff. Em uma tarefa marcada como código de outra pessoa, o dev3 ignora as versões desses arquivos daquela branch até você dizer o contrário.",
 
 	// ── Settings sections ──
-	"help.settings.agents.title": "Agents",
+	"help.settings.agents.title": "Agentes",
 	"help.settings.agents.body":
-		"The coding agents you launch and their presets. Each configuration is a complete launch recipe — model, mode, flags; every task picks one at start. Drag to reorder the picker.",
-	"help.settings.appearance.title": "Appearance",
-	"help.settings.appearance.body": "Simplified Mode, theme, language and zoom — how the app looks and feels.",
-	"help.settings.tasks.title": "Tasks & Board",
+		"Os agentes de código que você inicia e suas predefinições. Cada configuração é uma receita de lançamento completa — modelo, modo, flags; cada tarefa escolhe uma ao iniciar. Arraste para reordenar o seletor.",
+	"help.settings.appearance.title": "Aparência",
+	"help.settings.appearance.body": "Modo simplificado, tema, idioma e zoom — como o app parece e se comporta.",
+	"help.settings.tasks.title": "Tarefas e quadro",
 	"help.settings.tasks.body":
-		"Board and task behavior defaults: where a dropped card lands in its column, how tasks open, review prompts, and feature tips.",
-	"help.settings.notifications.title": "Notifications",
+		"Padrões de comportamento do quadro e das tarefas: onde um cartão solto cai na coluna, como as tarefas abrem, avisos de revisão e dicas de recursos.",
+	"help.settings.notifications.title": "Notificações",
 	"help.settings.notifications.body":
-		"Choose when task events get your attention and how this browser or device delivers them.",
-	"help.settings.keyboard.title": "Keyboard",
+		"Escolha quando os eventos das tarefas chamam sua atenção e como este navegador ou dispositivo os entrega.",
+	"help.settings.keyboard.title": "Teclado",
 	"help.settings.keyboard.body":
-		"Every app-level shortcut in one place. Click the keys shown on a row and type the combo you want; if another shortcut already owns it, you are told whose it is before you take it. Each shortcut also has an optional second combo. A few stay fixed — key sequences like `g d`, the ⌘1–9 project family, the hold-to-cycle task switcher and Esc — and each says why.",
+		"Todos os atalhos do app em um só lugar. Clique nas teclas mostradas em uma linha e digite a combinação que quiser; se outro atalho já a usa, você é avisado de quem é antes de tomá-la. Cada atalho também tem uma segunda combinação opcional. Alguns ficam fixos — sequências de teclas como `g d`, a família ⌘1–9 de projetos, o seletor de tarefas de manter pressionado e o Esc — e cada um diz por quê.",
 	"help.settings.terminal.title": "Terminal",
 	"help.settings.terminal.body":
-		"How the terminal feels: scroll speed and zoom reset. Also which terminal backend NEW tasks on this computer get — tmux (today's default) or the experimental native terminal; existing tasks are never changed. Key bindings live under Keyboard.",
-	"help.settings.accounts.title": "Agent accounts",
+		"Como o terminal se comporta: velocidade de rolagem e redefinição do zoom. Também qual backend de terminal as tarefas NOVAS neste computador recebem — tmux (o padrão de hoje) ou o terminal nativo experimental; tarefas existentes nunca mudam. As teclas de atalho ficam em Teclado.",
+	"help.settings.accounts.title": "Contas de agentes",
 	"help.settings.accounts.body":
-		"Sign in to multiple accounts per agent (Claude Code, Codex), switch which one is active, and manage API-key profiles.",
-	"help.settings.system.title": "System",
+		"Entre em várias contas por agente (Claude Code, Codex), troque qual está ativa e gerencie perfis de chave de API.",
+	"help.settings.system.title": "Sistema",
 	"help.settings.system.body":
-		"App-level machinery: the update channel, keeping the machine awake while agents work, quit confirmation, proxy, and developer tools.",
-	"help.settings.workspace.title": "Workspace",
+		"A engrenagem do app: o canal de atualização, manter a máquina acordada enquanto os agentes trabalham, confirmação ao sair, proxy e ferramentas de desenvolvedor.",
+	"help.settings.workspace.title": "Espaço de trabalho",
 	"help.settings.workspace.body":
-		"Where task worktrees live on disk, which external editors and apps power open-in, and your GitHub accounts.",
-	"help.settings.devtools.title": "Developer tools",
-	"help.settings.devtools.body": "Terminal keymap presets and the dev3 CLI installation status.",
-	"help.settings.rateLimits.title": "Rate-limit tracking",
+		"Onde os worktrees das tarefas ficam no disco, quais editores e apps externos alimentam o abrir em e suas contas do GitHub.",
+	"help.settings.devtools.title": "Ferramentas de desenvolvedor",
+	"help.settings.devtools.body": "Predefinições de mapa de teclas do terminal e o status da instalação da CLI do dev3.",
+	"help.settings.rateLimits.title": "Acompanhamento de limites de uso",
 	"help.settings.rateLimits.body":
-		"Show live Claude/Codex rate-limit usage in the header, so you see a limit coming before it stalls your agents. The percent turns yellow near the cap; toggle it off if you don't want the indicator.",
-	"help.settings.pxpipe.title": "Token-saving proxy",
+		"Mostra no cabeçalho o uso ao vivo dos limites do Claude/Codex, para você ver um limite chegando antes que ele trave seus agentes. A porcentagem fica amarela perto do teto; desligue se não quiser o indicador.",
+	"help.settings.pxpipe.title": "Proxy que economiza tokens",
 	"help.settings.pxpipe.body":
-		"An experimental local proxy (pxpipe) that renders bulky context as images to cut input tokens — often ~2× cheaper, a little slower. Off by default; enabling it unlocks the \"Fable 5 (cost trick)\" preset.",
-	"help.settings.advancedExperience.title": "Advanced Experience",
+		"Um proxy local experimental (pxpipe) que renderiza contexto volumoso como imagens para reduzir tokens de entrada — muitas vezes cerca de 2× mais barato, um pouco mais lento. Desligado por padrão; ativá-lo libera a predefinição \"Fable 5 (cost trick)\".",
+	"help.settings.advancedExperience.title": "Experiência avançada",
 	"help.settings.advancedExperience.body":
-		"Beta behaviour that earns its keep but is not finished, so each entry says whether it is on by default and you can turn it off per feature. Right-to-left reordering is the first one and ships on: terminal panes paint Hebrew and Arabic in reading order instead of reversed. It is a display-only layer on top of a terminal engine that has no right-to-left support of its own yet, so mouse selection and link hover on those lines still follow the underlying order.",
+		"Comportamentos beta que valem a pena, mas não estão terminados, então cada item diz se vem ligado por padrão e você pode desligá-lo por recurso. A reordenação da direita para a esquerda é o primeiro e vem ligado: os painéis do terminal exibem hebraico e árabe na ordem de leitura, em vez de invertidos. É uma camada só de exibição sobre um motor de terminal que ainda não tem suporte próprio a escrita da direita para a esquerda, então a seleção com o mouse e o hover em links nessas linhas ainda seguem a ordem original.",
 
 	// ── Project settings (tabs) ──
-	"help.projectSettings.board.title": "Board configuration",
+	"help.projectSettings.board.title": "Configuração do quadro",
 	"help.projectSettings.board.body":
-		"Board-level setup for this project: the custom Kanban columns tasks can move through, and the labels you can tag tasks with.",
-	"help.projectSettings.project.title": "Project configuration",
+		"Configuração do quadro deste projeto: as colunas Kanban personalizadas por onde as tarefas podem passar e as etiquetas com que você pode marcá-las.",
+	"help.projectSettings.project.title": "Configuração do projeto",
 	"help.projectSettings.project.body":
-		"Repo-wide settings: the setup / dev / cleanup scripts, the default base branch, the GitHub account, and whether AI review runs automatically.",
-	"help.projectSettings.worktree.title": "Worktree configuration",
+		"Configurações do repositório todo: os scripts de setup / dev / cleanup, a branch base padrão, a conta do GitHub e se a revisão da IA roda automaticamente.",
+	"help.projectSettings.worktree.title": "Configuração do worktree",
 	"help.projectSettings.worktree.body":
-		"How task worktrees are built from this repo — sparse-checkout paths and which extra files are copied in — so each agent gets exactly the working tree it needs.",
-	"help.projectSettings.automations.title": "Automations",
+		"Como os worktrees das tarefas são montados a partir deste repositório — caminhos de sparse-checkout e quais arquivos extras são copiados — para que cada agente receba exatamente a árvore de trabalho de que precisa.",
+	"help.projectSettings.automations.title": "Automações",
 	"help.projectSettings.automations.body":
-		"Scheduled agent runs for this project. Create, enable, run now, or inspect the run history of each automation; every fire lands as an ordinary task on the board.",
+		"Execuções agendadas de agentes neste projeto. Crie, ative, execute agora ou inspecione o histórico de execuções de cada automação; cada disparo vira uma tarefa comum no quadro.",
 
 	// ── Stats ──
 	"help.stats.overview.title": "Velocity Cockpit",
 	"help.stats.overview.body":
-		"Read-only proof of your shipping speed. Gauges and charts re-scope with the range switch; step through past periods with the arrows. Line counts start from the day tracking shipped — no invented history.",
-	"help.stats.modelConfiguration.title": "Model configuration mix",
+		"Prova somente leitura da sua velocidade de entrega. Medidores e gráficos mudam de escopo com a chave de intervalo; percorra períodos passados com as setas. As contagens de linhas começam no dia em que o acompanhamento foi lançado — sem histórico inventado.",
+	"help.stats.modelConfiguration.title": "Mix de configurações de modelo",
 	"help.stats.modelConfiguration.body":
-		"This read-only donut shows which launch presets produced your shipped tasks. Configurations keep their full names, so Auto Opus, Sonnet, effort levels, and other modes remain distinguishable.",
+		"Este gráfico de rosca somente leitura mostra quais predefinições de lançamento produziram as tarefas entregues. As configurações mantêm os nomes completos, então Auto Opus, Sonnet, níveis de esforço e outros modos continuam distinguíveis.",
 
 	// ── Modals ──
-	"help.modal.createTask.title": "Creating a task",
+	"help.modal.createTask.title": "Criando uma tarefa",
 	"help.modal.createTask.body":
-		"The description becomes the agent's prompt. Save parks the task in To Do for later; Run starts an agent on it immediately; Scratch opens a terminal where you explain the goal interactively.",
-	"help.modal.launchVariants.title": "Variants",
+		"A descrição vira o prompt do agente. Salvar deixa a tarefa em A fazer para depois; Executar inicia um agente nela imediatamente; Tarefa avulsa abre um terminal onde você explica o objetivo de forma interativa.",
+	"help.modal.launchVariants.title": "Variantes",
 	"help.modal.launchVariants.body":
-		"N variants means N independent agents solving the same task in parallel, each in its own worktree and branch. Compare the results, keep the best one — the rest are cancelled.",
-	"help.modal.addProject.title": "Add a project",
+		"N variantes significa N agentes independentes resolvendo a mesma tarefa em paralelo, cada um no próprio worktree e branch. Compare os resultados e fique com o melhor — o resto é cancelado.",
+	"help.modal.addProject.title": "Adicionar um projeto",
 	"help.modal.addProject.body":
-		"Point dev3 at a local git repo, clone a remote first, or create an Operations board — a virtual project whose tasks run agents in managed folders, without git. Switch Git workflow off to add any folder whose tasks run in it directly. Turn Auto-configure on to save the install and dev commands dev3 finds to .dev3/config.local.json.",
-	"help.modal.importConversations.title": "Import conversations",
+		"Aponte o dev3 para um repositório git local, clone um remoto primeiro ou crie um quadro de Operações — um projeto virtual cujas tarefas executam agentes em pastas gerenciadas, sem git. Desligue Fluxo Git para adicionar qualquer pasta cujas tarefas rodam diretamente nela. Ative Configurar automaticamente para salvar em .dev3/config.local.json os comandos de instalação e de dev que o dev3 encontrar.",
+	"help.modal.importConversations.title": "Importar conversas",
 	"help.modal.importConversations.body":
-		"Claude Code and Codex conversations that ran in this project's folder outside dev3 become ordinary tasks: a title, a retelling of the conversation as the description, and the `imported` label. Claude names its own conversations; a Codex one is named after the first request. Work from the last week keeps a worktree; older work lands in Completed.",
-	"help.modal.spawnAgent.title": "Spawn an agent",
+		"Conversas do Claude Code e do Codex que rodaram na pasta deste projeto fora do dev3 viram tarefas comuns: um título, um relato da conversa como descrição e a etiqueta `imported`. O Claude dá nome às próprias conversas; uma do Codex recebe o nome do primeiro pedido. O trabalho da última semana mantém um worktree; o mais antigo vai para Concluída.",
+	"help.modal.spawnAgent.title": "Iniciar um agente",
 	"help.modal.spawnAgent.body":
-		"Drop a second agent into this task's existing session — same worktree, same terminal. Useful to hand off to a different model or run a helper alongside the main agent.",
-	"help.modal.taskDetail.title": "Task details",
+		"Coloque um segundo agente na sessão já existente desta tarefa — mesmo worktree, mesmo terminal. Útil para passar o trabalho a outro modelo ou rodar um ajudante ao lado do agente principal.",
+	"help.modal.taskDetail.title": "Detalhes da tarefa",
 	"help.modal.taskDetail.body":
-		"Edit everything about the task: title, description (the agent's prompt), labels, priority, and status. The terminal backend row overrides tmux/native for this task's next launch, and is locked while its terminal is live.",
-	"help.modal.automation.title": "Automation",
+		"Edite tudo sobre a tarefa: título, descrição (o prompt do agente), etiquetas, prioridade e status. A linha do backend de terminal substitui tmux/nativo no próximo lançamento desta tarefa e fica travada enquanto o terminal dela está ativo.",
+	"help.modal.automation.title": "Automação",
 	"help.modal.automation.body":
-		"A schedule that fires an agent on a recurring cadence. Pick the cadence, timezone, prompt, and agent — each run creates an ordinary task on the board.",
-	"help.modal.scheduleMessage.title": "Message the agent",
+		"Um agendamento que dispara um agente em uma cadência recorrente. Escolha a cadência, o fuso horário, o prompt e o agente — cada execução cria uma tarefa comum no quadro.",
+	"help.modal.scheduleMessage.title": "Enviar mensagem ao agente",
 	"help.modal.scheduleMessage.body":
-		"Write to the live agent outside its terminal, so nothing typed into the pane can submit it. The text autosaves as the task's draft; keep it as a note (Not now), send it now, when the agent stops, or at a later time (optionally to a chosen tmux pane).",
-	"help.modal.bugHunters.title": "Bug hunters",
+		"Escreva para o agente ativo fora do terminal dele, para que nada digitado no painel possa enviá-la. O texto é salvo automaticamente como rascunho da tarefa; mantenha-o como nota (Agora não), envie agora, quando o agente parar ou em outro horário (opcionalmente para um painel tmux escolhido).",
+	"help.modal.bugHunters.title": "Caçadores de bugs",
 	"help.modal.bugHunters.body":
-		"Unleash a swarm of parallel agents on this task's code, each hunting bugs from a different angle in its own worktree. Choose how many and which agent; findings come back for you to triage.",
+		"Solte um enxame de agentes em paralelo sobre o código desta tarefa, cada um caçando bugs de um ângulo diferente no próprio worktree. Escolha quantos e qual agente; os achados voltam para você fazer a triagem.",
 
 	// ── Viewers & workspace ──
-	"help.viewer.images.title": "Shared images",
+	"help.viewer.images.title": "Imagens compartilhadas",
 	"help.viewer.images.body":
-		"Screenshots and renders an agent surfaced with `dev3 show-image`, newest first. Step through the history, download an image (also on right-click), copy its path, or reveal the original file on disk. Video and audio shared with `dev3 show-media` play in place: nothing starts on its own. A video gets its own transport: frame step (, and .), speed from 0.25× to 2× (< and >), and Comment (C), which pins a note to the paused moment; markers on the timeline jump back to it, and Send hands all of them to the agent with their timestamps. In comment mode on an image, or with the crosshair (M) on a paused frame, place numbered markers — a point (P), a box (B) or an arrow (A) — and refer to them as #1, #2 in the comment; the agent gets a copy of the picture with them drawn.",
-	"help.viewer.artifact.title": "Artifact",
+		"Capturas de tela e renderizações que um agente trouxe com `dev3 show-image`, as mais novas primeiro. Percorra o histórico, baixe uma imagem (também com o botão direito), copie o caminho dela ou mostre o arquivo original no disco. Vídeo e áudio compartilhados com `dev3 show-media` tocam no lugar: nada começa sozinho. Um vídeo ganha controles próprios: avanço quadro a quadro (, e .), velocidade de 0,25× a 2× (< e >) e Comentar (C), que fixa uma nota no momento pausado; marcadores na linha do tempo voltam até ele, e Enviar entrega todos ao agente com seus tempos. No modo de comentário em uma imagem, ou com a mira (M) em um quadro pausado, coloque marcadores numerados — um ponto (P), uma caixa (B) ou uma seta (A) — e refira-se a eles como #1, #2 no comentário; o agente recebe uma cópia da imagem com eles desenhados.",
+	"help.viewer.artifact.title": "Artefato",
 	"help.viewer.artifact.body":
-		"An interactive HTML report an agent built with `dev3 show-artifact`, sandboxed and opened as a popup over the task — the same way images open. Go fullscreen, step through past artifacts, or download it as HTML (or a ZIP when it bundles images). Escape closes it.",
+		"Um relatório HTML interativo que um agente criou com `dev3 show-artifact`, isolado em sandbox e aberto como popup sobre a tarefa — do mesmo jeito que as imagens. Vá para tela cheia, percorra artefatos anteriores ou baixe-o como HTML (ou ZIP quando ele inclui imagens). Escape fecha.",
 
 	// ── Terminal ──
-	"help.terminal.quickShell.title": "Project shell",
+	"help.terminal.quickShell.title": "Shell do projeto",
 	"help.terminal.quickShell.body":
-		"A project-level terminal with no git worktree — for quick commands that aren't a task. Nothing here is tracked on the board or tied to a branch, unlike a task terminal.",
-	"help.terminal.task.title": "The agent's terminal",
+		"Um terminal no nível do projeto, sem git worktree — para comandos rápidos que não são uma tarefa. Nada aqui é acompanhado no quadro nem ligado a uma branch, ao contrário de um terminal de tarefa.",
+	"help.terminal.task.title": "O terminal do agente",
 	"help.terminal.task.body":
-		"This is a real shell inside a tmux session, running in this task's own worktree — so what the agent types here cannot reach your other branches. The bar along the bottom is tmux: each numbered entry is a window, and the one on the right is this task's session name. The agent keeps running when you leave this screen or close the app; it is the session that owns it, not the window you are looking at. Select text to copy it — no ⌘C needed.",
+		"Este é um shell de verdade dentro de uma sessão tmux, rodando no worktree próprio desta tarefa — então o que o agente digita aqui não alcança suas outras branches. A barra na parte de baixo é o tmux: cada item numerado é uma janela, e o da direita é o nome da sessão desta tarefa. O agente continua rodando quando você sai desta tela ou fecha o app; quem o mantém é a sessão, não a janela que você está olhando. Selecione texto para copiá-lo — sem precisar de ⌘C.",
 
 	// ── Header / sidebar ──
-	"help.header.utilities.title": "App utilities",
+	"help.header.utilities.title": "Utilitários do app",
 	"help.header.utilities.body":
-		"App-wide tools: the coffee cup keeps your machine awake while agents run, the terminal icon manages tmux sessions, and the commit badge pulls fresh commits from the main branch.",
-	"help.header.rateLimits.title": "Agent rate limits",
+		"Ferramentas do app todo: a xícara de café mantém a máquina acordada enquanto os agentes rodam, o ícone de terminal gerencia sessões tmux e o selo de commit traz commits novos da branch principal.",
+	"help.header.rateLimits.title": "Limites de uso dos agentes",
 	"help.header.rateLimits.body":
-		"Live account-wide usage of your agent's rate limit. The percent turns yellow at 80% and red at 95%, so you see a limit coming before it stalls your agents. Toggle it in Settings → Agents.",
-	"help.header.tmuxSessions.title": "tmux sessions",
+		"Uso ao vivo, da conta toda, do limite de uso do seu agente. A porcentagem fica amarela aos 80% e vermelha aos 95%, para você ver um limite chegando antes que ele trave seus agentes. Alterne em Configurações → Agentes.",
+	"help.header.tmuxSessions.title": "Sessões tmux",
 	"help.header.tmuxSessions.body":
-		"Every tmux session dev3 is running across all tasks. Copy an attach command to open one in your own terminal, or kill a stale session to free it up.",
-	"help.sidebar.activeTasks.title": "Active tasks",
+		"Todas as sessões tmux que o dev3 está rodando, de todas as tarefas. Copie um comando de attach para abrir uma no seu próprio terminal, ou encerre uma sessão obsoleta para liberá-la.",
+	"help.sidebar.activeTasks.title": "Tarefas ativas",
 	"help.sidebar.activeTasks.body":
-		"Every task with a live agent, across all projects. Click to jump to it; hover for a live terminal preview.",
+		"Toda tarefa com um agente ativo, de todos os projetos. Clique para ir até ela; passe o mouse para ver uma prévia ao vivo do terminal.",
 
 	// ── Form fields ──
-	"help.field.taskBranch.title": "Why this branch?",
+	"help.field.taskBranch.title": "Por que esta branch?",
 	"help.field.taskBranch.body":
-		"New tasks start from the project's currently checked-out branch when it isn't the base branch — so small tasks stack onto a big feature you're building. Clear the field to fall back to the project's default base branch.",
-	"help.field.streamerMode.title": "Hide private info on stream",
+		"Tarefas novas partem da branch atualmente em checkout do projeto quando ela não é a branch base — assim tarefas pequenas se empilham sobre uma funcionalidade grande que você está construindo. Limpe o campo para voltar à branch base padrão do projeto.",
+	"help.field.streamerMode.title": "Ocultar informações privadas na transmissão",
 	"help.field.streamerMode.body":
-		"When on, identity-bearing values — account emails and names, organizations, home-folder paths, tunnel URLs, and the remote-access QR code — are blurred across the UI. Terminal content is NOT masked: panes print whatever agents output. Toggle it quickly from the ⇧⌘P command palette.",
-	"help.header.agentTraffic.title": "Agent traffic: see your agents communicate",
-	"help.header.agentTraffic.body": "Select the purple message icon to open live traffic, or press ⇧⌘M. It starts with the last 24 hours; the badge counts unread messages.",
-	"help.traffic.log.title": "Explore live agent traffic",
-	"help.traffic.log.body": "Pick a presentation on the left: Experiment 2 draws task cards wired to whoever they messaged, Experiment 1 flies you around a 3D orbit. Select a task or message to inspect its delivery status; double-click a task to open it. The timeline filters messages; task columns remain current.",
-	"help.header.memory.title": "The memory pill shows what is LEFT",
-	"help.header.memory.body": "The number is free memory, not used — hover it to see who actually took the rest. dev-3.0 itself holds a few hundred megabytes; the gigabytes belong to the agents you launched, and to whatever else is running.",
-	"help.header.systemLoad.title": "The CPU and disk pills mean it is getting tight",
-	"help.header.systemLoad.body": "They appear only while CPU load or free disk space crosses your levels (Settings → System), then disappear. Hover one to see who is using it.",
-	"help.header.connectionQuality.title": "How slow this connection is",
+		"Quando ligado, valores que identificam você — e-mails e nomes de contas, organizações, caminhos da pasta pessoal, URLs de túnel e o QR code de acesso remoto — ficam desfocados em toda a interface. O conteúdo do terminal NÃO é mascarado: os painéis mostram tudo o que os agentes imprimem. Alterne rapidamente pela paleta de comandos ⇧⌘P.",
+	"help.header.agentTraffic.title": "Tráfego de agentes: veja seus agentes se comunicando",
+	"help.header.agentTraffic.body": "Selecione o ícone roxo de mensagem para abrir o tráfego ao vivo, ou pressione ⇧⌘M. Ele começa com as últimas 24 horas; o selo conta as mensagens não lidas.",
+	"help.traffic.log.title": "Explore o tráfego de agentes ao vivo",
+	"help.traffic.log.body": "Escolha uma apresentação à esquerda: o Experimento 2 desenha cartões de tarefa ligados a quem eles enviaram mensagens, o Experimento 1 leva você a voar por uma órbita 3D. Selecione uma tarefa ou mensagem para inspecionar o status de entrega; dê duplo clique em uma tarefa para abri-la. A linha do tempo filtra mensagens; as colunas de tarefas continuam atuais.",
+	"help.header.memory.title": "O indicador de memória mostra o que SOBROU",
+	"help.header.memory.body": "O número é a memória livre, não a usada — passe o mouse para ver quem realmente levou o resto. O próprio dev-3.0 usa algumas centenas de megabytes; os gigabytes são dos agentes que você iniciou e de tudo o mais que está rodando.",
+	"help.header.systemLoad.title": "Os indicadores de CPU e disco significam que está ficando apertado",
+	"help.header.systemLoad.body": "Eles só aparecem enquanto a carga da CPU ou o espaço livre em disco ultrapassa os seus limites (Configurações → Sistema) e depois somem. Passe o mouse em um para ver quem o está usando.",
+	"help.header.connectionQuality.title": "Quão lenta está esta conexão",
 	"help.header.connectionQuality.body":
-		"Only when you view dev3 from another device: the round trip of a real request over the same connection the app uses. It appears here once the link stops being quick, and otherwise waits in this menu. Hover it to see how much of the wait was spent on your computer versus on the network.",
-	"help.sidebar.scope.title": "Which project the list covers",
+		"Só quando você vê o dev3 de outro dispositivo: o tempo de ida e volta de uma requisição real pela mesma conexão que o app usa. Ele aparece aqui quando o link deixa de ser rápido e, fora isso, fica esperando neste menu. Passe o mouse para ver quanto da espera foi gasto no seu computador e quanto na rede.",
+	"help.sidebar.scope.title": "Quais projetos a lista cobre",
 	"help.sidebar.scope.body":
-		"Three glyphs, three sizes of list. The folder shows only this project's tasks. The ring shows every project in the same space, and is struck through when this project is in none of them. The globe shows every task on the machine, which is how you find work you left running somewhere else.",
-	"help.sidebar.showHidden.title": "Tasks you hid from this list",
+		"Três ícones, três tamanhos de lista. A pasta mostra só as tarefas deste projeto. O anel mostra todos os projetos do mesmo espaço e fica riscado quando este projeto não está em nenhum. O globo mostra todas as tarefas da máquina, que é como você encontra trabalho que deixou rodando em outro lugar.",
+	"help.sidebar.showHidden.title": "Tarefas que você ocultou desta lista",
 	"help.sidebar.showHidden.body":
-		"Hiding a task drops its whole variant group out of Active Tasks and nothing else: it keeps working, keeps notifying, and stays on the board. This eye sits by the filter funnel, appears only while something is hidden, and brings those rows back, dimmed and marked, until you press it again. A red dot on it means one of them is asking for you. The funnel's is:hidden token does the same from the filter, for the tasks you hid. Hibernated tasks and tasks with no agent are left out too and come back with this eye or the is:hibernated token; waking or recovering one puts it back in the list.",
-	"help.tips.card.title": "Did you know?",
+		"Ocultar uma tarefa tira o grupo inteiro de variantes dela das Tarefas ativas e mais nada: ela continua trabalhando, continua notificando e continua no quadro. Este olho fica junto ao funil de filtro, aparece só enquanto algo está oculto e traz essas linhas de volta, esmaecidas e marcadas, até você pressioná-lo de novo. Um ponto vermelho nele significa que uma delas está chamando você. O token is:hidden do funil faz o mesmo pelo filtro, para as tarefas que você ocultou. Tarefas hibernadas e tarefas sem agente também ficam de fora e voltam com este olho ou com o token is:hibernated; acordar ou recuperar uma a coloca de volta na lista.",
+	"help.tips.card.title": "Você sabia?",
 	"help.tips.card.body":
-		"One short pointer at a time towards something dev3 does that no button on screen announces — a shortcut, a drag, a CLI command. Dismiss it and it never returns; there is a switch in Settings if you would rather have none of them.",
+		"Uma dica curta por vez sobre algo que o dev3 faz e que nenhum botão da tela anuncia — um atalho, um arrastar, um comando da CLI. Dispense e ela nunca volta; há uma chave em Configurações se você preferir não ver nenhuma.",
 } as const;
 
 export default help;

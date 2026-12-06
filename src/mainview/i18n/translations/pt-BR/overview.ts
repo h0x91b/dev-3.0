@@ -1,16 +1,16 @@
 const overview = {
-	"overview.label": "Overview",
-	"overview.labelFallback": "From description",
-	"overview.empty": "No overview yet — the agent fills this in as work progresses.",
-	"overview.edit": "Edit overview",
-	"overview.editPlaceholder": "One clean paragraph: what the task is about and current state.",
-	"overview.save": "Save",
-	"overview.cancel": "Cancel",
-	"overview.saveHint": "⌘↵ to save, Esc to cancel",
-	"overview.saveFailed": "Failed to save overview: {error}",
-	"overview.editedByYou": "edited by you",
-	"overview.editedByYouHint": "Your edit takes precedence over the agent's overview. Click the undo icon to revert.",
-	"overview.revertToAI": "Revert to AI overview",
+	"overview.label": "Resumo",
+	"overview.labelFallback": "Da descrição",
+	"overview.empty": "Ainda não há resumo — o agente preenche conforme o trabalho avança.",
+	"overview.edit": "Editar resumo",
+	"overview.editPlaceholder": "Um parágrafo limpo: do que a tarefa trata e em que estado está.",
+	"overview.save": "Salvar",
+	"overview.cancel": "Cancelar",
+	"overview.saveHint": "⌘↵ para salvar, Esc para cancelar",
+	"overview.saveFailed": "Falha ao salvar o resumo: {error}",
+	"overview.editedByYou": "editado por você",
+	"overview.editedByYouHint": "Sua edição tem prioridade sobre o resumo do agente. Clique no ícone de desfazer para reverter.",
+	"overview.revertToAI": "Reverter para o resumo da IA",
 };
 
 export default overview;
