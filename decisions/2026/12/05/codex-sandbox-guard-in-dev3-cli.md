@@ -39,10 +39,12 @@ A hybrid by platform, one entry point `syncCodexDev3Rules` (`src/bun/codex-rules
 - `stats <sub>` and `approvals list` joined the allowlist per subcommand, so a new `stats` subcommand
   is guarded by default. Both Claude's and agy's allowlists and the Linux/Windows rules follow the list.
 
-The sync runs in `ensureCodexConfigFile` before the Codex version probe (a failed probe must not skip
-it), at startup for every managed account home (a resumed pane without an agent record sets
+The sync runs in `ensureCodexConfigFile` before the Codex version probe when `~/.codex` exists (a
+failed probe must not skip it; without that folder only after Codex is found), at startup for every managed account home (a resumed pane without an agent record sets
 `CODEX_HOME` without going through `ensureCodexAccountHome`), in `ensureCodexAccountHome`, and in
-`applyCodexAccountEnv` (`src/bun/agents.ts`) for a preset whose own `envVars` set `CODEX_HOME`.
+`applyCodexAccountEnv` (`src/bun/agents.ts`) for the home a launch actually gets: a preset's own
+`CODEX_HOME`, else the account home, else the project's `CODEX_HOME`, resolved from the task folder.
+A `dev3.rules` without dev3's header, or one dev3 cannot read, is the user's and is never overwritten.
 
 ## Risks
 

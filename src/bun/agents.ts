@@ -1151,13 +1151,15 @@ async function applyCodexAccountEnv(
 	accountId?: string | null,
 	family?: AgentFamily,
 	launchDir?: string,
+	projectEnv?: Record<string, string>,
 ): Promise<void> {
 	// Codex account switcher is an orthogonal feature (kept in front of the
 	// adapter seam), but it still keys on which CLI this is, not on the file name.
 	if (agentKey(baseCmd, family) !== "codex") return;
+	// Codex resolves a relative CODEX_HOME from the launch dir, not from this process.
+	const syncHome = (home: string) => syncCodexDev3Rules(launchDir ? resolvePath(launchDir, home) : home, homedir());
 	if (extraEnv.CODEX_HOME) {
-		// Codex resolves a relative CODEX_HOME from the launch dir, not from this process.
-		syncCodexDev3Rules(launchDir ? resolvePath(launchDir, extraEnv.CODEX_HOME) : extraEnv.CODEX_HOME, homedir());
+		syncHome(extraEnv.CODEX_HOME);
 		return;
 	}
 	try {
@@ -1168,6 +1170,8 @@ async function applyCodexAccountEnv(
 	} catch (err) {
 		log.warn("Failed to resolve active Codex account env", { error: String(err) });
 	}
+	// Launch env order: project env, then these extras, so an account home above wins over it.
+	if (!extraEnv.CODEX_HOME && projectEnv?.CODEX_HOME) syncHome(projectEnv.CODEX_HOME);
 }
 
 /** Inject the selected omp or pi account's PI_CODING_AGENT_DIR (its own
@@ -1336,7 +1340,7 @@ export async function resolveCommandForAgent(
 	const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, ctx.projectPath, ctx.worktreePath);
 	await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig);
 	applyProjectClaudeEnv(baseCmd, agentWithPath.agentFamily, extraEnv, account, options?.projectEnv);
-	await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, ctx.worktreePath);
+	await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, ctx.worktreePath, options?.projectEnv);
 	await applyAgentDirAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily);
 	// After the account env: its CLAUDE_CONFIG_DIR names the user settings to check.
 	const providerOpts = withProviderOptions(applyStatusLineOption(options, settings, bedrockProfile, extraEnv, ctx.worktreePath), agentWithPath, config);
@@ -1509,7 +1513,7 @@ export async function resolveCommandForProject(
 		const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, project.path, worktreePath);
 		await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig);
 		applyProjectClaudeEnv(baseCmd, agentWithPath.agentFamily, extraEnv, account, options?.projectEnv);
-		await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, ctx.worktreePath);
+		await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, ctx.worktreePath, options?.projectEnv);
 		await applyAgentDirAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily);
 		const providerOpts = withProviderOptions(applyStatusLineOption(options, settings, bedrockProfile, extraEnv, ctx.worktreePath), agentWithPath, config);
 		const routed = await applyModelRoleLaunch(baseCmd, config, extraEnv, providerOpts, agentWithPath.agentFamily);

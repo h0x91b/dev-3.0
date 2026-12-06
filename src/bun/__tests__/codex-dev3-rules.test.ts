@@ -164,7 +164,9 @@ describe("removeCodexDev3Rules and syncCodexDev3Rules", () => {
 		expect(existsSync(file)).toBe(false);
 		for (const platform of ["linux", "win32"] as const) {
 			syncCodexDev3Rules(dir, "/Users/x", platform);
-			expect(readFileSync(file, "utf-8"), platform).toContain('"pane", "run"]');
+			const written = readFileSync(file, "utf-8");
+			expect(written, platform).toContain('"pane", "run"]');
+			expect(written.includes("dev3.exe"), platform).toBe(platform === "win32");
 			rmSync(file);
 		}
 	});

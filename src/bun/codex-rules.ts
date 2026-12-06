@@ -21,9 +21,9 @@ export function codexDev3RulesContent(userHome: string, platform: NodeJS.Platfor
  * Write `<codexHome>/rules/dev3.rules`. The file is dev3's alone: Codex saves the
  * user's own approvals into `default.rules`, which this never reads or touches.
  */
-export function ensureCodexDev3Rules(codexHome: string, userHome: string): void {
+export function ensureCodexDev3Rules(codexHome: string, userHome: string, platform: NodeJS.Platform = process.platform): void {
 	const path = join(codexHome, "rules", CODEX_DEV3_RULES_FILE);
-	const wanted = codexDev3RulesContent(userHome);
+	const wanted = codexDev3RulesContent(userHome, platform);
 	try {
 		let existing: string | null = null;
 		try {
@@ -64,5 +64,5 @@ export function removeCodexDev3Rules(codexHome: string): void {
  */
 export function syncCodexDev3Rules(codexHome: string, userHome: string, platform: NodeJS.Platform = process.platform): void {
 	if (platform === "darwin") removeCodexDev3Rules(codexHome);
-	else ensureCodexDev3Rules(codexHome, userHome);
+	else ensureCodexDev3Rules(codexHome, userHome, platform);
 }

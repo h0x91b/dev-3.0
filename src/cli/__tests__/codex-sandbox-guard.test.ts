@@ -7,7 +7,7 @@ import { codexSandboxRefusal } from "../codex-sandbox-guard";
 import { CLI_EXIT_CODE_APP_NOT_RUNNING, CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED } from "../../shared/cli-exit-codes";
 
 const SANDBOXED = { CODEX_SANDBOX: "seatbelt" };
-const call = (command: string | undefined, subcommand?: string, extra: { instance?: string | null; helpFlag?: boolean } = {}) => ({
+const call = (command: string, subcommand?: string, extra: { instance?: string | null; helpFlag?: boolean } = {}) => ({
 	command, subcommand, instance: extra.instance ?? null, helpFlag: extra.helpFlag ?? false,
 });
 
@@ -48,6 +48,10 @@ describe("codexSandboxRefusal", () => {
 	it("refuses every command when an instance was selected", () => {
 		expect(codexSandboxRefusal(SANDBOXED, call("task", "show", { instance: "primary" }))).not.toBeNull();
 		expect(codexSandboxRefusal({}, call("task", "show", { instance: "primary" }))).toBeNull();
+	});
+
+	it("names the --instance selector as the reason when one was given", () => {
+		expect(codexSandboxRefusal(SANDBOXED, call("task", "show", { instance: "foo" }))).toContain("dev3 --instance foo task show is not on the list");
 	});
 
 	it("lets every command run when CODEX_SANDBOX is unset or empty", () => {
