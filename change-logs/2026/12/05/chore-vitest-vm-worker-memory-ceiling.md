@@ -1,0 +1,1 @@
+The full test run (`bun run test`) now caps each renderer and backend test worker at 512 MiB before recycling it, so the suite peaks around 5 GB instead of filling a 16 GB machine and getting killed by the OOM daemon. `DEV3_TEST_VM_MEMORY_LIMIT` overrides the ceiling.

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { concurrentBudget, concurrentShare, resolveMaxWorkers } from "../../../test-workers";
+import {
+	DEFAULT_VM_MEMORY_LIMIT,
+	concurrentBudget,
+	concurrentShare,
+	resolveMaxWorkers,
+	resolveVmMemoryLimit,
+} from "../../../test-workers";
 
 const repoRoot = join(import.meta.dirname, "..", "..", "..");
 
@@ -66,6 +72,26 @@ describe("concurrent test worker budget", () => {
 		]) {
 			expect(readFileSync(join(repoRoot, config), "utf8"))
 				.toContain(`maxWorkers: resolveMaxWorkers("${suite}")`);
+		}
+	});
+
+	it("gives vm workers an absolute memory ceiling, overridable from the environment", () => {
+		expect(DEFAULT_VM_MEMORY_LIMIT).toMatch(/^\d+MiB$/);
+		expect(resolveVmMemoryLimit({})).toBe(DEFAULT_VM_MEMORY_LIMIT);
+		expect(resolveVmMemoryLimit({ DEV3_TEST_VM_MEMORY_LIMIT: " 1GiB " })).toBe("1GiB");
+		expect(resolveVmMemoryLimit({ DEV3_TEST_VM_MEMORY_LIMIT: "" })).toBe(DEFAULT_VM_MEMORY_LIMIT);
+	});
+
+	// Left unset, vitest sizes each vm worker as 1/maxWorkers of total RAM per process, and the
+	// concurrent run then peaked above 10 GB on a 16 GB box until systemd-oomd killed it.
+	it("keeps every vm-pool config on the absolute ceiling", () => {
+		const vmConfigs = ["vitest.config.ts", "vitest.config.bun.ts", "vitest.config.cli.ts"]
+			.map((config) => [config, readFileSync(join(repoRoot, config), "utf8")] as const)
+			.filter(([, source]) => /pool:\s*"vm(Threads|Forks)"/.test(source));
+
+		expect(vmConfigs.length).toBeGreaterThan(0);
+		for (const [config, source] of vmConfigs) {
+			expect(source, config).toContain("vmMemoryLimit: resolveVmMemoryLimit()");
 		}
 	});
 });

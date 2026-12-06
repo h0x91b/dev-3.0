@@ -49,3 +49,14 @@ export function resolveMaxWorkers(
 	if (Number.isFinite(override) && override > 0) return override;
 	return env.DEV3_TEST_CONCURRENT ? concurrentShare(suite) : undefined;
 }
+
+/**
+ * vm pools recycle a worker once it passes this. Unset, vitest lets each worker grow to
+ * 1/maxWorkers of the machine's TOTAL RAM, in each of the three concurrent processes.
+ * Measured: `decisions/2026/12/05/absolute-vm-worker-memory-limit.md`.
+ */
+export const DEFAULT_VM_MEMORY_LIMIT = "512MiB";
+
+export function resolveVmMemoryLimit(env: NodeJS.ProcessEnv = process.env): string {
+	return env.DEV3_TEST_VM_MEMORY_LIMIT?.trim() || DEFAULT_VM_MEMORY_LIMIT;
+}
