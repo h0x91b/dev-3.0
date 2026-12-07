@@ -11,9 +11,10 @@ vi.mock("../agent-accounts", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../agent-accounts")>()),
 	getActiveAgentDirSessionEnv: vi.fn(async () => ({})),
 	getActiveCodexSessionEnv: vi.fn(async () => ({})),
+	otherAccountsEnvCleanup: vi.fn((): Record<string, string> => ({})),
 }));
 
-import { getActiveAgentDirSessionEnv, getActiveCodexSessionEnv } from "../agent-accounts";
+import { getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, otherAccountsEnvCleanup } from "../agent-accounts";
 import { ENV_UNSET } from "../../shared/agent-accounts";
 import { resolveCommandForAgent } from "../agents";
 import { DEV3_HOME } from "../paths";
@@ -21,11 +22,13 @@ import { DEV3_HOME } from "../paths";
 const ctx = { taskTitle: "t", taskDescription: "d", projectName: "p", projectPath: "/p", worktreePath: "/w" };
 const mockedOmpEnv = vi.mocked(getActiveAgentDirSessionEnv);
 const mockedCodexEnv = vi.mocked(getActiveCodexSessionEnv);
+const mockedCleanup = vi.mocked(otherAccountsEnvCleanup);
 
 beforeAll(() => mkdirSync(DEV3_HOME, { recursive: true }));
 beforeEach(() => {
 	mockedOmpEnv.mockReset();
 	mockedCodexEnv.mockReset();
+	mockedCleanup.mockReset().mockReturnValue({});
 });
 
 describe("omp account env at launch", () => {
@@ -70,19 +73,19 @@ describe("omp account env at launch", () => {
 	});
 });
 
-describe("another account's env markers and the project env", () => {
+describe("unset markers from the selected account and the project env", () => {
 	it("never erases a key the project env sets, for Codex and omp", async () => {
 		const projectEnv = { PROJECT_KEY: "p" };
 		mockedCodexEnv.mockResolvedValue({ CODEX_HOME: ENV_UNSET, PROJECT_KEY: ENV_UNSET, OTHER_KEY: ENV_UNSET });
 		const codex = await resolveCommandForAgent("builtin-codex", null, ctx, { projectEnv });
 		expect(codex.extraEnv.PROJECT_KEY, "project key").toBeUndefined();
-		expect(codex.extraEnv.OTHER_KEY, "other account's key").toBe(ENV_UNSET);
+		expect(codex.extraEnv.OTHER_KEY, "key nothing else claims").toBe(ENV_UNSET);
 		expect(codex.extraEnv.CODEX_HOME, "own variable still unset").toBe(ENV_UNSET);
 
 		mockedOmpEnv.mockResolvedValue({ PI_CODING_AGENT_DIR: ENV_UNSET, PROJECT_KEY: ENV_UNSET, OTHER_KEY: ENV_UNSET });
 		const omp = await resolveCommandForAgent("builtin-omp", null, ctx, { projectEnv });
 		expect(omp.extraEnv.PROJECT_KEY, "project key").toBeUndefined();
-		expect(omp.extraEnv.OTHER_KEY, "other account's key").toBe(ENV_UNSET);
+		expect(omp.extraEnv.OTHER_KEY, "key nothing else claims").toBe(ENV_UNSET);
 		expect(omp.extraEnv.PI_CODING_AGENT_DIR, "own variable still unset").toBe(ENV_UNSET);
 	});
 
@@ -90,6 +93,34 @@ describe("another account's env markers and the project env", () => {
 		mockedCodexEnv.mockResolvedValue({ CODEX_HOME: "/h", PROJECT_KEY: "account" });
 		const codex = await resolveCommandForAgent("builtin-codex", null, ctx, { projectEnv: { PROJECT_KEY: "p" } });
 		expect(codex.extraEnv.PROJECT_KEY).toBe("account");
+	});
+});
+
+describe("clearing the other accounts' env keys", () => {
+	const cleanup = { ANTHROPIC_BASE_URL: ENV_UNSET, SHELL_KEY: "from-shell", FREE_KEY: ENV_UNSET, ACCOUNT_KEY: ENV_UNSET };
+
+	it("never overrides a project key, a key the selected account sets or one the launch sets", async () => {
+		mockedCleanup.mockReturnValue(cleanup);
+		mockedOmpEnv.mockResolvedValue({ PI_CODING_AGENT_DIR: "/d", ACCOUNT_KEY: "mine" });
+		const omp = await resolveCommandForAgent("builtin-omp", null, ctx, { projectEnv: { ANTHROPIC_BASE_URL: "https://proxy.example.com" } });
+		expect(omp.extraEnv.ANTHROPIC_BASE_URL, "project key").toBeUndefined();
+		expect(omp.extraEnv.ACCOUNT_KEY, "selected account's key").toBe("mine");
+		expect(omp.extraEnv.SHELL_KEY, "restored to the shell value").toBe("from-shell");
+		expect(omp.extraEnv.FREE_KEY, "no shell value").toBe(ENV_UNSET);
+	});
+
+	it("does the same for Codex and for a Claude launch with no named login", async () => {
+		mockedCleanup.mockReturnValue(cleanup);
+		mockedCodexEnv.mockResolvedValue({});
+		const projectEnv = { ANTHROPIC_BASE_URL: "https://proxy.example.com" };
+		const codex = await resolveCommandForAgent("builtin-codex", null, ctx, { projectEnv });
+		expect(codex.extraEnv.ANTHROPIC_BASE_URL, "codex project key").toBeUndefined();
+		expect(codex.extraEnv.FREE_KEY, "codex").toBe(ENV_UNSET);
+
+		const claude = await resolveCommandForAgent("builtin-claude", null, ctx, { projectEnv });
+		expect(claude.extraEnv.ANTHROPIC_BASE_URL, "claude project key").toBeUndefined();
+		expect(claude.extraEnv.SHELL_KEY, "claude").toBe("from-shell");
+		expect(claude.extraEnv.FREE_KEY, "claude").toBe(ENV_UNSET);
 	});
 });
 

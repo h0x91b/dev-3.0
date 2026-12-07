@@ -672,17 +672,12 @@ function accountEnvFile(kind: AgentAccountKind, id: string, paths: AccountPaths)
 	return join(paths.accountsDir, "env", kind, `${id}.json`);
 }
 
-/** The variable dev3 itself sets for each kind; a user value would be overwritten, so it is refused. */
-const ACCOUNT_OWN_ENV_KEY: Record<AgentAccountKind, string> = {
-	claude: "CLAUDE_CONFIG_DIR",
-	codex: "CODEX_HOME",
-	omp: "PI_CODING_AGENT_DIR",
-	pi: "PI_CODING_AGENT_DIR",
-};
+/** The variables dev3 itself sets for agent accounts; a user value would be overwritten, so it is refused for every kind. */
+const ACCOUNT_DIR_ENV_KEYS = new Set(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"]);
 
-function accountEnvKeyProblem(kind: AgentAccountKind, key: string): string | null {
+function accountEnvKeyProblem(key: string): string | null {
 	if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return "is not a valid variable name";
-	if (key === ACCOUNT_OWN_ENV_KEY[kind]) return "is set by dev3 for this account";
+	if (ACCOUNT_DIR_ENV_KEYS.has(key)) return "is set by dev3 for agent accounts";
 	if (key === "HOME" || key.startsWith("DEV3_")) return "is reserved";
 	return null;
 }
@@ -694,7 +689,7 @@ function readAccountEnv(kind: AgentAccountKind, id: string, paths: AccountPaths)
 	if (!raw && existsSync(file)) log.warn("Account env file is unreadable", { kind, accountId: id.slice(0, 8) });
 	if (!raw?.env || typeof raw.env !== "object" || Array.isArray(raw.env)) return env;
 	for (const [key, value] of Object.entries(raw.env)) {
-		if (typeof value === "string" && !accountEnvKeyProblem(kind, key)) env[key] = value;
+		if (typeof value === "string" && !accountEnvKeyProblem(key)) env[key] = value;
 	}
 	return env;
 }
@@ -712,16 +707,18 @@ function applyAccountEnv(env: Record<string, string>, kind: AgentAccountKind, id
 	}
 }
 
-/** A tmux server keeps the env of earlier launches, so on a launch of an account-aware agent
- *  a key any account of any kind sets is unset unless the selected account sets it (see ENV_UNSET). */
-function unsetOtherAccountsEnv(env: Record<string, string>, paths: AccountPaths): void {
+/** A tmux server keeps the env of earlier launches. Every key any account sets maps to the shell
+ *  value dev3 inherited, or to ENV_UNSET when there is none; the caller adds only keys nothing else claimed. */
+export function otherAccountsEnvCleanup(paths: AccountPaths = defaultAccountPaths()): Record<string, string> {
+	const cleanup: Record<string, string> = {};
 	for (const kind of ["claude", "codex", ...AGENT_DIR_ACCOUNT_KINDS] as const) {
 		for (const id of accountEnvAccountIds(kind, paths)) {
 			for (const key of Object.keys(readAccountEnv(kind, id, paths))) {
-				if (!(key in env)) env[key] = ENV_UNSET;
+				cleanup[key] = process.env[key] ?? ENV_UNSET;
 			}
 		}
 	}
+	return cleanup;
 }
 
 function accountEnvKeys(kind: AgentAccountKind, id: string, paths: AccountPaths): string[] {
@@ -751,7 +748,7 @@ export function setAgentAccountEnvText(kind: AgentAccountKind, accountId: string
 	assertAccountEnvEditable(kind, accountId, paths);
 	const env = parseEnvLines(envText);
 	for (const key of Object.keys(env)) {
-		const problem = accountEnvKeyProblem(kind, key);
+		const problem = accountEnvKeyProblem(key);
 		if (problem) throw new Error(`Variable ${key} ${problem}`);
 	}
 	const file = accountEnvFile(kind, accountId, paths);
@@ -1010,8 +1007,7 @@ function collectClearableEnvKeys(registry: Registry, paths: AccountPaths): Set<s
  *  sentinels only apply to keys nothing else claimed.
  *
  *  Empty record when no accounts are registered at all (feature unused —
- *  never touch the ambient env of users who don't use the switcher), apart from
- *  unsets of other accounts' env vars. */
+ *  never touch the ambient env of users who don't use the switcher). */
 export async function getActiveClaudeSessionEnv(
 	accountIdOverride?: string | null,
 	paths: AccountPaths = defaultAccountPaths(),
@@ -1019,10 +1015,7 @@ export async function getActiveClaudeSessionEnv(
 	const registry = loadRegistry(paths);
 	const selected = selectedClaudeAccount(registry, accountIdOverride, paths);
 	const env: Record<string, string> = {};
-	if (registry.claude.accounts.length === 0) {
-		unsetOtherAccountsEnv(env, paths);
-		return env;
-	}
+	if (registry.claude.accounts.length === 0) return env;
 	if (selected) {
 		const { entry, dir } = selected;
 		scaffoldClaudeAccountDir(dir, paths); // foreign-code launches skip getActiveClaudeConfigDir, so converge here too
@@ -1045,7 +1038,6 @@ export async function getActiveClaudeSessionEnv(
 	for (const key of collectClearableEnvKeys(registry, paths)) {
 		if (!(key in env)) env[key] = ENV_UNSET;
 	}
-	unsetOtherAccountsEnv(env, paths);
 	return env;
 }
 
@@ -1066,7 +1058,6 @@ export async function getActiveCodexSessionEnv(
 		env.CODEX_HOME = ensureCodexAccountHome(id, paths);
 		applyAccountEnv(env, "codex", id, paths);
 	}
-	unsetOtherAccountsEnv(env, paths);
 	return env;
 }
 
@@ -1089,7 +1080,6 @@ export async function getActiveAgentDirSessionEnv(
 	} else if (AGENT_DIR_ACCOUNT_KINDS.some((k) => (k === kind ? registry : loadAgentDirRegistry(k, paths)).accounts.length > 0)) {
 		env.PI_CODING_AGENT_DIR = ENV_UNSET;
 	}
-	unsetOtherAccountsEnv(env, paths);
 	return env;
 }
 

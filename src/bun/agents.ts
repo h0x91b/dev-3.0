@@ -37,7 +37,7 @@ import { getCodexProfileForCurrentUiTheme, getCodexThemeForCurrentUiTheme } from
 import { ensureClaudeStatusLineSettings } from "./rate-limit-monitor";
 import { ensureAgentSystemPromptFile } from "./agent-system-prompt-file";
 import { leanProtocolReference, leanSkillBodyFor, skillBodyFor, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
-import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot } from "./agent-accounts";
+import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
 import { ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
 import { isAutoAccountDefault, pickAutoAccount, type AutoAccountPick, type AutoRoutingContext } from "./account-router";
 import { hasOmpFlag } from "../shared/agent-adapters/omp-flags";
@@ -1118,6 +1118,7 @@ async function applyClaudeAccountEnv(
 	if (keepsProjectClaudeConfig) delete accountEnv.CLAUDE_CONFIG_DIR;
 	if (envAccountId) Object.assign(accountEnv, getClaudeAccountUserEnv(envAccountId));
 	fillAccountEnv(extraEnv, accountEnv, projectEnv, (key) => key === "CLAUDE_CONFIG_DIR" || isClaudeBackendKey(key));
+	fillOtherAccountsEnv(extraEnv, projectEnv);
 }
 
 /** Fill the keys `extraEnv` lacks from the account env. An unset marker never erases a key the
@@ -1132,6 +1133,14 @@ function fillAccountEnv(
 		if (key in extraEnv) continue;
 		if (value === ENV_UNSET && projectEnv && key in projectEnv && !unsetsOwn(key)) continue;
 		extraEnv[key] = value;
+	}
+}
+
+/** Clear the other accounts' env keys a tmux session may still hold. A key the launch or the
+ *  project env sets is left alone. */
+function fillOtherAccountsEnv(extraEnv: Record<string, string>, projectEnv: Record<string, string> | undefined): void {
+	for (const [key, value] of Object.entries(otherAccountsEnvCleanup())) {
+		if (!(key in extraEnv) && !(projectEnv && key in projectEnv)) extraEnv[key] = value;
 	}
 }
 
@@ -1177,6 +1186,7 @@ async function applyCodexAccountEnv(
 	if (agentKey(baseCmd, family) !== "codex" || extraEnv.CODEX_HOME) return;
 	try {
 		fillAccountEnv(extraEnv, await getActiveCodexSessionEnv(accountId), projectEnv, (key) => key === "CODEX_HOME");
+		fillOtherAccountsEnv(extraEnv, projectEnv);
 	} catch (err) {
 		log.warn("Failed to resolve active Codex account env", { error: String(err) });
 	}
@@ -1196,6 +1206,7 @@ async function applyAgentDirAccountEnv(
 	if ((kind !== "omp" && kind !== "pi") || extraEnv.PI_CODING_AGENT_DIR) return;
 	try {
 		fillAccountEnv(extraEnv, await getActiveAgentDirSessionEnv(kind, accountId), projectEnv, (key) => key === "PI_CODING_AGENT_DIR");
+		fillOtherAccountsEnv(extraEnv, projectEnv);
 	} catch (err) {
 		log.warn("Failed to resolve active agent-dir account env", { kind, error: String(err) });
 	}

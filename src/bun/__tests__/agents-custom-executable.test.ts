@@ -22,11 +22,12 @@ vi.mock("../agent-accounts", async (importOriginal) => {
 		claudeAccountForConfigDir: (dir: string) => actual.claudeAccountForConfigDir(dir, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountRegistered: (id: string) => actual.claudeAccountRegistered(id, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountSignedIntoDir: (id: string, dir: string) => actual.claudeAccountSignedIntoDir(id, dir, state.paths as import("../agent-accounts").AccountPaths),
+		otherAccountsEnvCleanup: () => actual.otherAccountsEnvCleanup(state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountDir: (id: string, paths?: import("../agent-accounts").AccountPaths) => actual.claudeAccountDir(id, paths ?? (state.paths as import("../agent-accounts").AccountPaths)),
 	};
 });
 
-import { claudeAccountDir, prepareClaudeLogin, registerStagedClaudeAccount, importCurrentClaudeAccount, setActiveClaudeAccount, setAgentAccountEnvText, type AccountPaths } from "../agent-accounts";
+import { claudeAccountDir, completeAgentDirLogin, prepareAgentDirLogin, prepareClaudeLogin, registerStagedClaudeAccount, importCurrentClaudeAccount, setActiveClaudeAccount, setAgentAccountEnvText, type AccountPaths } from "../agent-accounts";
 import { claudeLaunchKeepsProjectFolder, resolveClaudePickLaunch, resolveCommandForAgent, resolveCommandForProject } from "../agents";
 import type { Project } from "../../shared/types";
 import { ENV_UNSET } from "../../shared/agent-accounts";
@@ -230,6 +231,34 @@ describe("another account's env markers under a picked Claude login", () => {
 		expect(withProject.extraEnv.ANTHROPIC_MODEL, "project backend key stays unset").toBe(ENV_UNSET);
 		const without = await resolveCommandForAgent("builtin-claude", null, ctx, { accountId: b.id, projectEnv: {} });
 		expect(without.extraEnv.MY_KEY, "no project value: the other account's key is cleared").toBe(ENV_UNSET);
+	});
+});
+
+describe("another kind's account env on a Claude launch with no Claude account", () => {
+	async function addOmpAccountWithBaseUrl(): Promise<void> {
+		const paths = { ...(state.paths as AccountPaths), ompAgentHome: join(root, ".omp", "agent"), piAgentHome: join(root, ".pi", "agent") };
+		state.paths = paths;
+		const { accountId } = await prepareAgentDirLogin("omp", paths);
+		const omp = await completeAgentDirLogin("omp", accountId, paths, async () => [{ provider: "openai-codex", identityKey: "email:a@example.com", orgName: null }]);
+		setAgentAccountEnvText("omp", omp.id, "ANTHROPIC_BASE_URL=https://omp.example.com", paths);
+	}
+
+	afterEach(() => vi.unstubAllEnvs());
+
+	it("keeps the project's value of the key", async () => {
+		await addOmpAccountWithBaseUrl();
+		const resolved = await resolveCommandForAgent("builtin-claude", null, ctx, { projectEnv: { ANTHROPIC_BASE_URL: "https://proxy.example.com" } });
+		expect(resolved.extraEnv.ANTHROPIC_BASE_URL).toBeUndefined();
+	});
+
+	it("clears the key without a project value, or restores the shell's", async () => {
+		await addOmpAccountWithBaseUrl();
+		vi.stubEnv("ANTHROPIC_BASE_URL", undefined);
+		const cleared = await resolveCommandForAgent("builtin-claude", null, ctx, { projectEnv: {} });
+		expect(cleared.extraEnv.ANTHROPIC_BASE_URL).toBe(ENV_UNSET);
+		vi.stubEnv("ANTHROPIC_BASE_URL", "https://shell.example.com");
+		const restored = await resolveCommandForAgent("builtin-claude", null, ctx, { projectEnv: {} });
+		expect(restored.extraEnv.ANTHROPIC_BASE_URL).toBe("https://shell.example.com");
 	});
 });
 

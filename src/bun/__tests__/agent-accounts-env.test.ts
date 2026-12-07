@@ -16,6 +16,7 @@ import {
 	importCurrentClaudeAccount,
 	importCurrentCodexAccount,
 	listAgentAccounts,
+	otherAccountsEnvCleanup,
 	prepareAgentDirLogin,
 	removeAgentAccount,
 	setAgentAccountEnvText,
@@ -42,6 +43,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.unstubAllEnvs();
 	rmSync(root, { recursive: true, force: true });
 });
 
@@ -82,12 +84,12 @@ describe("account env at launch", () => {
 		expect(env.MY_PROFILE, "user variable").toBe("a");
 	});
 
-	it("unsets a key set by another Codex account, and on the system login", async () => {
+	it("leaves another account's key out of the getters", async () => {
 		const a = await addCodex("acc-a");
 		const b = await addCodex("acc-b");
 		setAgentAccountEnvText("codex", a.id, "MY_PROFILE=a", paths);
-		expect((await getActiveCodexSessionEnv(b.id, paths)).MY_PROFILE, "account B does not set it").toBe(ENV_UNSET);
-		expect(await getActiveCodexSessionEnv(null, paths), "system login").toEqual({ MY_PROFILE: ENV_UNSET });
+		expect(await getActiveCodexSessionEnv(b.id, paths), "account B does not set it").toEqual({ CODEX_HOME: expect.stringContaining(b.id) });
+		expect(await getActiveCodexSessionEnv(null, paths), "system login").toEqual({});
 	});
 
 	it("returns what it returned before when no account has env", async () => {
@@ -99,20 +101,42 @@ describe("account env at launch", () => {
 		expect(await getActiveAgentDirSessionEnv("omp", null, paths), "no agent-dir accounts").toEqual({});
 	});
 
-	it("unsets a Codex account's key on a Claude launch, and a Claude account's key on a Codex launch", async () => {
+	it("keeps other kinds' keys out of every getter", async () => {
 		const codex = await addCodex("acc-a");
 		setAgentAccountEnvText("codex", codex.id, "CODEX_ONLY=1", paths);
 		const oauth = await addClaudeOauth("claude-1");
 		setAgentAccountEnvText("claude", oauth.id, "CLAUDE_ONLY=2", paths);
-		expect((await getActiveClaudeSessionEnv(oauth.id, paths)).CODEX_ONLY, "codex key on claude").toBe(ENV_UNSET);
-		expect((await getActiveCodexSessionEnv(codex.id, paths)).CLAUDE_ONLY, "claude key on codex").toBe(ENV_UNSET);
-		expect((await getActiveCodexSessionEnv(null, paths)).CLAUDE_ONLY, "codex system login").toBe(ENV_UNSET);
+		expect((await getActiveClaudeSessionEnv(oauth.id, paths)).CODEX_ONLY, "codex key on claude").toBeUndefined();
+		expect((await getActiveCodexSessionEnv(codex.id, paths)).CLAUDE_ONLY, "claude key on codex").toBeUndefined();
+		expect((await getActiveCodexSessionEnv(null, paths)).CLAUDE_ONLY, "codex system login").toBeUndefined();
 	});
 
-	it("unsets other kinds' keys on a Claude launch even with no Claude account", async () => {
+	it("returns an empty Claude env with no Claude account, even when another kind has env", async () => {
 		const codex = await addCodex("acc-a");
 		setAgentAccountEnvText("codex", codex.id, "CODEX_ONLY=1", paths);
-		expect(await getActiveClaudeSessionEnv(null, paths)).toEqual({ CODEX_ONLY: ENV_UNSET });
+		expect(await getActiveClaudeSessionEnv(null, paths)).toEqual({});
+	});
+
+	it("maps every account's key to the shell value, or to the unset marker without one", async () => {
+		const codex = await addCodex("acc-a");
+		const oauth = await addClaudeOauth("claude-1");
+		const omp = await addAgentDir("omp");
+		setAgentAccountEnvText("codex", codex.id, "SHELL_KEY=a\nOTHER_KEY=a", paths);
+		setAgentAccountEnvText("claude", oauth.id, "CLAUDE_ONLY=2", paths);
+		setAgentAccountEnvText("omp", omp.id, "OMP_ONLY=3", paths);
+		vi.stubEnv("SHELL_KEY", "from-shell");
+		vi.stubEnv("OTHER_KEY", undefined);
+		expect(otherAccountsEnvCleanup(paths)).toEqual({
+			SHELL_KEY: "from-shell",
+			OTHER_KEY: ENV_UNSET,
+			CLAUDE_ONLY: ENV_UNSET,
+			OMP_ONLY: ENV_UNSET,
+		});
+	});
+
+	it("returns nothing to clean up while no account has env", async () => {
+		await addCodex("acc-a");
+		expect(otherAccountsEnvCleanup(paths)).toEqual({});
 	});
 
 	it("applies a Claude OAuth account's env, leaves an API profile on its own env, and refuses the env RPCs for it", async () => {
@@ -125,24 +149,24 @@ describe("account env at launch", () => {
 		const api = await addClaudeApiProfile({ apiKey: "sk-test", env: { EXTRA: "1" } }, paths);
 		const apiEnv = await getActiveClaudeSessionEnv(api.id, paths);
 		expect(apiEnv.EXTRA, "profile env").toBe("1");
-		expect(apiEnv.MY_PROFILE, "OAuth account's key does not leak into the profile").toBe(ENV_UNSET);
+		expect(apiEnv.MY_PROFILE, "OAuth account's key is not part of the profile env").toBeUndefined();
 		expect(() => setAgentAccountEnvText("claude", api.id, "A=1", paths)).toThrow(/API profile/);
 		expect(() => getAgentAccountEnvText("claude", api.id, paths)).toThrow(/API profile/);
 		expect((await listAgentAccounts(paths)).claude.accounts.find((a) => a.id === api.id)?.envKeys, "API profile has no envKeys").toBeUndefined();
 	});
 
-	it("gives omp and pi their own env and never lets an omp key reach pi", async () => {
+	it("gives omp and pi their own env and keeps one harness's keys out of the other's", async () => {
 		const omp = await addAgentDir("omp");
 		const pi = await addAgentDir("pi");
 		setAgentAccountEnvText("omp", omp.id, "OMP_ONLY=1", paths);
 		setAgentAccountEnvText("pi", pi.id, "PI_ONLY=2", paths);
 		const ompEnv = await getActiveAgentDirSessionEnv("omp", omp.id, paths);
 		expect(ompEnv.OMP_ONLY).toBe("1");
-		expect(ompEnv.PI_ONLY, "pi key unset on omp").toBe(ENV_UNSET);
+		expect(ompEnv.PI_ONLY, "pi key not on omp").toBeUndefined();
 		const piEnv = await getActiveAgentDirSessionEnv("pi", pi.id, paths);
 		expect(piEnv.PI_ONLY).toBe("2");
-		expect(piEnv.OMP_ONLY, "omp key unset on pi").toBe(ENV_UNSET);
-		expect((await getActiveAgentDirSessionEnv("pi", null, paths)).OMP_ONLY, "system login").toBe(ENV_UNSET);
+		expect(piEnv.OMP_ONLY, "omp key not on pi").toBeUndefined();
+		expect((await getActiveAgentDirSessionEnv("pi", null, paths)).OMP_ONLY, "system login").toBeUndefined();
 	});
 });
 
@@ -158,11 +182,13 @@ describe("account env validation and storage", () => {
 		expect(existsSync(envFile("codex", account.id))).toBe(false);
 	});
 
-	it("refuses each kind's own variable", async () => {
+	it("refuses every kind's directory variable on every kind", async () => {
 		const oauth = await addClaudeOauth("claude-1");
-		expect(() => setAgentAccountEnvText("claude", oauth.id, "CLAUDE_CONFIG_DIR=/x", paths)).toThrow(/CLAUDE_CONFIG_DIR/);
 		const omp = await addAgentDir("omp");
-		expect(() => setAgentAccountEnvText("omp", omp.id, "PI_CODING_AGENT_DIR=/x", paths)).toThrow(/PI_CODING_AGENT_DIR/);
+		for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"]) {
+			expect(() => setAgentAccountEnvText("claude", oauth.id, `${key}=/x`, paths), `claude ${key}`).toThrow(key);
+			expect(() => setAgentAccountEnvText("omp", omp.id, `${key}=/x`, paths), `omp ${key}`).toThrow(key);
+		}
 	});
 
 	it("writes the file with mode 0600, round-trips the text and clears it on empty text", async () => {
