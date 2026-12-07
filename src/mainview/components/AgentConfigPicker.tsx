@@ -596,6 +596,9 @@ function AgentConfigPicker({
 							label: getModeLeafLabel(c),
 						}))}
 						onChange={handleModeChange}
+						// A custom modeLabel ("Auto Code Mode · X-High") outgrows the narrowest
+						// column; clipped, sibling presets become indistinguishable (#2396).
+						growList
 					/>
 				</div>
 
