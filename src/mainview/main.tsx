@@ -21,6 +21,7 @@ import { bootstrapScrollSpeed } from "./scroll-speed";
 import { bootstrapTerminalFont } from "./terminal-font";
 import { startViewportDiagnostics } from "./viewport-diagnostics";
 import { startRendererHeartbeat } from "./renderer-heartbeat";
+import { startPageMemoryReports } from "./page-memory-report";
 import { adoptHostBeigeTone, applyThemeToDocument, getInitialThemeState, getWindowInjectedThemeState } from "./theme-bootstrap";
 import { initThemeColorSync } from "./theme-color";
 import { initStreamerMode } from "./streamer-mode";
@@ -138,6 +139,8 @@ startViewportDiagnostics();
 // Beat into the backend log so a window that freezes leaves a record — the
 // backend outlives the freeze and names it (see bun/renderer-watchdog.ts).
 startRendererHeartbeat();
+// Counters for the host's page-memory log (h0x91b/dev-3.0#2370); desktop only.
+startPageMemoryReports();
 
 // Apply the locale before React mounts, through the same resolver the provider
 // uses — an `<html lang>` that disagrees with the rendered language is what a

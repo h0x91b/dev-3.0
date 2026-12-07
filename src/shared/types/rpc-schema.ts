@@ -1,6 +1,7 @@
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
+import type { PageMemoryCounters } from "../page-memory";
 import type { ConversationMatch } from "../conversation-search-core";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
 import type { HandoffPreview, SpawnAgentResult } from "../conversation-handoff-model";
@@ -1862,6 +1863,11 @@ export type AppRPCSchema = {
 			 */
 			rendererHeartbeatStop: {
 				params: { clientId: string };
+				response: void;
+			};
+			/** A desktop page's memory counters for the host's local page-memory log. */
+			reportPageMemoryCounters: {
+				params: { clientId: string; counters: PageMemoryCounters };
 				response: void;
 			};
 			/**
