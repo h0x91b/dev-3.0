@@ -111,6 +111,13 @@ export class ClaudeSessionWatches {
 		});
 	}
 
+	/** The pane's observed Claude session is back at its input; false when nothing observes it. */
+	isIdle(taskId: string, paneId: string, sessionId: string | null): boolean {
+		const observation = this.observations.get(this.key(taskId, paneId));
+		if (!observation || (sessionId && observation.input.sessionId !== sessionId)) return false;
+		return this.currentIdle(observation) !== null;
+	}
+
 	forgetTask(taskId: string): void {
 		for (const [key, observation] of this.observations) if (observation.input.taskId === taskId) this.remove(key);
 	}
