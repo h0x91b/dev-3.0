@@ -573,7 +573,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 					// Export the project env too, like a fresh spawn: a split pane otherwise inherits the main pane's.
 					const resumeScript = buildCmdScript(resumeCmd, paneEnv, { keepShell: true });
 					if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, resumeScript);
-					else await writeLaunchScript(scriptPath, resumeScript);
+					else await writeLaunchScript(scriptPath, resumeScript, { private: true });
 					const wrappedCmd = `bash "${scriptPath}"`;
 					let newPaneId: string | null;
 					if (pane.window) {

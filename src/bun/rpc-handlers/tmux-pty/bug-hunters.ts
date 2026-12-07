@@ -182,7 +182,7 @@ async function spawnSingleBugHunterPane(opts: {
 			openCodeSessionId = prepared.sessionId;
 			await writeOpenCodeLaunchScript(opts.task.id, openCodeSessionId, scriptPath, buildCmdScript(tmuxCmd, env));
 		} else {
-			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env));
+			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env), { private: true });
 		}
 
 		handle = await splitTaskPane({

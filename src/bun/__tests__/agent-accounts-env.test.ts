@@ -174,6 +174,9 @@ describe("account env validation and storage", () => {
 	it.each([
 		["CODEX_HOME=/x", /CODEX_HOME/],
 		["HOME=/x", /HOME/],
+		["codex_home=/x", /codex_home/],
+		["Path=/x", /Path/],
+		["home=/x", /home/],
 		["DEV3_FOO=1", /DEV3_FOO/],
 		["1BAD=1", /Invalid env line/],
 	])("refuses %s on save", async (text, message) => {

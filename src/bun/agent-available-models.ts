@@ -32,7 +32,6 @@ import type { ModelListProbeSpec } from "../shared/agent-adapters/types";
 import { CODEX_MODEL_MIN_CLI_VERSION, evaluateCodexModelSupport } from "../shared/agent-model-cli-requirements";
 import type { AgentConfiguration, AgentFamily, AgentModelAvailability, CliVersionGap, CodingAgent, GlobalSettings } from "../shared/types";
 import { resolveUserHome } from "../shared/user-home";
-import { ENV_UNSET } from "../shared/agent-accounts";
 import { spawn } from "./spawn";
 import { enforcedCustomBinaryPaths } from "./executable";
 
@@ -57,10 +56,11 @@ async function resolveCodexEnv(
 ): Promise<Record<string, string> | undefined> {
 	const explicitHome = defaultConfig?.envVars?.CODEX_HOME;
 	if (explicitHome) return { CODEX_HOME: explicitHome };
-	// ENV_UNSET marks a variable to clear in a tmux session; a direct spawn just leaves it out.
-	const accountEnv = Object.fromEntries(
-		Object.entries(await getActiveCodexSessionEnv(accountId)).filter(([, value]) => value !== ENV_UNSET),
-	);
+	const accountEnv = await getActiveCodexSessionEnv(accountId);
+	for (const key of Object.keys(accountEnv)) {
+		const presetValue = defaultConfig?.envVars?.[key];
+		if (presetValue !== undefined) accountEnv[key] = presetValue;
+	}
 	return Object.keys(accountEnv).length > 0 ? accountEnv : undefined;
 }
 

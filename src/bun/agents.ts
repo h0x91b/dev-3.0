@@ -1099,9 +1099,10 @@ export async function resolveClaudePickLaunch(accountId: string | null | undefin
 /** Inject the active managed account's env into Claude-based commands (agent
  *  account switcher): CLAUDE_CONFIG_DIR for OAuth accounts, plus ANTHROPIC_*
  *  and extra vars for API profiles. An explicit CLAUDE_CONFIG_DIR in the
- *  config's envVars disables the injection entirely, and per-key values set by
- *  the config always win. Affects new sessions only; running agents keep their
- *  in-memory credentials. Throws when the selected account cannot launch. */
+ *  config's envVars disables the injection (the other accounts' keys are still
+ *  cleared), and per-key values set by the config always win. Affects new
+ *  sessions only; running agents keep their in-memory credentials. Throws when
+ *  the selected account cannot launch. */
 async function applyClaudeAccountEnv(
 	baseCmd: string,
 	extraEnv: Record<string, string>,
@@ -1111,7 +1112,11 @@ async function applyClaudeAccountEnv(
 	projectEnv?: Record<string, string>,
 	envAccountId?: string,
 ): Promise<void> {
-	if (!isClaudeCommand(baseCmd, family) || extraEnv.CLAUDE_CONFIG_DIR) return;
+	if (!isClaudeCommand(baseCmd, family)) return;
+	if (extraEnv.CLAUDE_CONFIG_DIR) {
+		fillOtherAccountsEnv(extraEnv, projectEnv);
+		return;
+	}
 	// Not caught: an account that cannot launch must fail the launch, not fall back to the system login.
 	const accountEnv = await getActiveClaudeSessionEnv(keepsProjectClaudeConfig ? null : accountId);
 	// Clear a previous API profile's leftovers, but let the project env's folder through.
@@ -1183,9 +1188,9 @@ async function applyCodexAccountEnv(
 ): Promise<void> {
 	// Codex account switcher is an orthogonal feature (kept in front of the
 	// adapter seam), but it still keys on which CLI this is, not on the file name.
-	if (agentKey(baseCmd, family) !== "codex" || extraEnv.CODEX_HOME) return;
+	if (agentKey(baseCmd, family) !== "codex") return;
 	try {
-		fillAccountEnv(extraEnv, await getActiveCodexSessionEnv(accountId), projectEnv, (key) => key === "CODEX_HOME");
+		if (!extraEnv.CODEX_HOME) fillAccountEnv(extraEnv, await getActiveCodexSessionEnv(accountId), projectEnv, (key) => key === "CODEX_HOME");
 		fillOtherAccountsEnv(extraEnv, projectEnv);
 	} catch (err) {
 		log.warn("Failed to resolve active Codex account env", { error: String(err) });
@@ -1203,9 +1208,9 @@ async function applyAgentDirAccountEnv(
 	projectEnv?: Record<string, string>,
 ): Promise<void> {
 	const kind = agentKey(baseCmd, family);
-	if ((kind !== "omp" && kind !== "pi") || extraEnv.PI_CODING_AGENT_DIR) return;
+	if (kind !== "omp" && kind !== "pi") return;
 	try {
-		fillAccountEnv(extraEnv, await getActiveAgentDirSessionEnv(kind, accountId), projectEnv, (key) => key === "PI_CODING_AGENT_DIR");
+		if (!extraEnv.PI_CODING_AGENT_DIR) fillAccountEnv(extraEnv, await getActiveAgentDirSessionEnv(kind, accountId), projectEnv, (key) => key === "PI_CODING_AGENT_DIR");
 		fillOtherAccountsEnv(extraEnv, projectEnv);
 	} catch (err) {
 		log.warn("Failed to resolve active agent-dir account env", { kind, error: String(err) });

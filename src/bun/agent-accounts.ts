@@ -395,7 +395,7 @@ function agentDirToAccount(kind: AgentDirAccountKind, entry: AgentDirRegistryEnt
 		auth: "oauth",
 		api: null,
 		providerLogins: entry.logins,
-		envKeys: accountEnvKeys(kind, entry.id, paths),
+		envKeys: Object.keys(readAccountEnv(kind, entry.id, paths)),
 		createdAt: entry.createdAt,
 	};
 }
@@ -672,13 +672,11 @@ function accountEnvFile(kind: AgentAccountKind, id: string, paths: AccountPaths)
 	return join(paths.accountsDir, "env", kind, `${id}.json`);
 }
 
-/** The variables dev3 itself sets for agent accounts; a user value would be overwritten, so it is refused for every kind. */
-const ACCOUNT_DIR_ENV_KEYS = new Set(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"]);
-
 function accountEnvKeyProblem(key: string): string | null {
 	if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return "is not a valid variable name";
-	if (ACCOUNT_DIR_ENV_KEYS.has(key)) return "is set by dev3 for agent accounts";
-	if (key === "HOME" || key.startsWith("DEV3_")) return "is reserved";
+	const upper = key.toUpperCase();
+	if (upper === "CLAUDE_CONFIG_DIR" || upper === "CODEX_HOME" || upper === "PI_CODING_AGENT_DIR") return "is set by dev3 for agent accounts";
+	if (upper === "HOME" || upper === "PATH" || upper.startsWith("DEV3_")) return "is reserved";
 	return null;
 }
 
@@ -700,11 +698,9 @@ function accountEnvAccountIds(kind: AgentAccountKind, paths: AccountPaths): stri
 	return loadRegistry(paths)[kind].accounts.filter((e) => e.auth !== "api").map((e) => e.id);
 }
 
-/** Add the selected account's env below the kind's own variable already in `env`. */
+/** Add the selected account's env; `env` holds only the kind's own variable, which the account env never carries. */
 function applyAccountEnv(env: Record<string, string>, kind: AgentAccountKind, id: string, paths: AccountPaths): void {
-	for (const [key, value] of Object.entries(readAccountEnv(kind, id, paths))) {
-		if (!(key in env)) env[key] = value;
-	}
+	Object.assign(env, readAccountEnv(kind, id, paths));
 }
 
 /** A tmux server keeps the env of earlier launches. Every key any account sets maps to the shell
@@ -719,10 +715,6 @@ export function otherAccountsEnvCleanup(paths: AccountPaths = defaultAccountPath
 		}
 	}
 	return cleanup;
-}
-
-function accountEnvKeys(kind: AgentAccountKind, id: string, paths: AccountPaths): string[] {
-	return Object.keys(readAccountEnv(kind, id, paths));
 }
 
 function assertAccountEnvEditable(kind: AgentAccountKind, accountId: string, paths: AccountPaths): void {
@@ -780,7 +772,7 @@ function toAccount(entry: RegistryEntry, kind: RegistryKind, paths: AccountPaths
 				: codexAccountIdentity(entry.id, paths, entry.workspaceName),
 		auth: isApi ? "api" : "oauth",
 		api: isApi ? apiProfileInfo(readApiProfile(entry.id, paths)) : null,
-		...(isApi ? {} : { envKeys: accountEnvKeys(kind, entry.id, paths) }),
+		...(isApi ? {} : { envKeys: Object.keys(readAccountEnv(kind, entry.id, paths)) }),
 		createdAt: entry.createdAt,
 	};
 }

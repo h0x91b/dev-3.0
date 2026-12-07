@@ -34,7 +34,6 @@ import { codexAdapter } from "../../shared/agent-adapters/codex";
 import { cursorAdapter } from "../../shared/agent-adapters/cursor";
 import { spawn } from "../spawn";
 import { getActiveCodexSessionEnv } from "../agent-accounts";
-import { ENV_UNSET } from "../../shared/agent-accounts";
 import { applyBinaryPathOverride, getCodexVersionCached } from "../agents";
 import { codexHomeSignedIn } from "../harness-readiness";
 import type { CodingAgent } from "../../shared/types";
@@ -224,16 +223,25 @@ describe("resolveModelAvailability", () => {
 		expect(mockSpawn.mock.calls[1][1].env).toEqual({ CODEX_HOME: "/homes/personal" });
 	});
 
-	it("passes the account's env to the probe without ENV_UNSET markers", async () => {
-		mockCodexSessionEnv.mockImplementation(async (id: string | null | undefined) =>
-			id === "a" ? { CODEX_HOME: "/homes/a", MY_VAR: "1" } : { MY_VAR: ENV_UNSET },
-		);
+	it("passes the account's extra env to the probe", async () => {
+		mockCodexSessionEnv.mockResolvedValue({ CODEX_HOME: "/homes/a", MY_VAR: "1" });
 		mockSpawn.mockReturnValue(fakeProc(CODEX_DUMP));
 		await resolveModelAvailability(codexAgent(["gpt-6-astra"]), { accountId: "a" });
 		expect(mockSpawn.mock.calls[0][1].env).toEqual({ CODEX_HOME: "/homes/a", MY_VAR: "1" });
-		// System login: only markers, so no env at all rather than a NUL-byte value for Bun.spawn.
-		await resolveModelAvailability(codexAgent(["gpt-6-astra"]), { accountId: null });
-		expect(mockSpawn.mock.calls[1][1].env).toBeUndefined();
+	});
+
+	it("lets the default preset's own value of a key win over the account's", async () => {
+		mockCodexSessionEnv.mockResolvedValue({ CODEX_HOME: "/homes/a", MY_VAR: "account", OTHER_VAR: "account" });
+		mockSpawn.mockReturnValue(fakeProc(CODEX_DUMP));
+		const agent: CodingAgent = {
+			id: "builtin-codex",
+			name: "Codex",
+			baseCommand: "codex",
+			defaultConfigId: "p",
+			configurations: [{ id: "p", name: "p", model: "gpt-6-astra", envVars: { MY_VAR: "preset" } }],
+		};
+		await resolveModelAvailability(agent, { accountId: "a" });
+		expect(mockSpawn.mock.calls[0][1].env).toEqual({ CODEX_HOME: "/homes/a", MY_VAR: "preset", OTHER_VAR: "account" });
 	});
 
 	it("honors an explicit CODEX_HOME on the default preset over the account", async () => {
