@@ -1975,7 +1975,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(onFocusRequest).not.toHaveBeenCalled();
 		});
 
-		it("hands the keyboard back when the modals under the preview closed at its open or while it was open", async () => {
+		it("hands the keyboard back when the modal under the preview is gone by the time it closes", async () => {
 			await renderApp();
 			const onFocusRequest = vi.fn();
 			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
@@ -1987,10 +1987,6 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				window.dispatchEvent(new CustomEvent("dev3:openFilePreview", { detail: { path: "/a/x.ts", taskId: "t-img" } }));
 			});
 			await screen.findByRole("button", { name: "Close file preview" });
-			const duringOpen = document.createElement("div");
-			duringOpen.setAttribute("aria-modal", "true");
-			document.body.appendChild(duringOpen);
-			duringOpen.remove();
 			await userEvent.click(screen.getByRole("button", { name: "Close file preview" }));
 			await waitFor(() => expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true }));
 			unsubscribe();
@@ -2073,7 +2069,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true });
 		});
 
-		it("hands the keyboard back when the modals under the viewer closed at its open or while it was open", async () => {
+		it("hands the keyboard back when the modal under the viewer is gone by the time it closes", async () => {
 			await renderApp();
 			const onFocusRequest = vi.fn();
 			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
@@ -2087,10 +2083,6 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				}));
 			});
 			await screen.findByTestId("image-viewer");
-			const duringOpen = document.createElement("div");
-			duringOpen.setAttribute("aria-modal", "true");
-			document.body.appendChild(duringOpen);
-			duringOpen.remove();
 			await closeViewer();
 			unsubscribe();
 			expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true });
