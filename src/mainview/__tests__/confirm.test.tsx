@@ -356,7 +356,7 @@ describe("confirm service", () => {
 	describe("a sensitive target board in streamer mode", () => {
 		afterEach(() => {
 			setStreamerMode(false);
-			setSensitiveProjectIds([]);
+			setSensitiveProjectIds([], true);
 		});
 
 		function confirmAbout(projectId: string) {
@@ -380,7 +380,7 @@ describe("confirm service", () => {
 
 		it("blurs the card's board name, title, overview and labels", async () => {
 			setStreamerMode(true);
-			setSensitiveProjectIds(["p-secret"]);
+			setSensitiveProjectIds(["p-secret"], true);
 			renderHost();
 			confirmAbout("p-secret");
 
@@ -394,7 +394,7 @@ describe("confirm service", () => {
 
 		it("leaves the card readable for a board that is not sensitive", async () => {
 			setStreamerMode(true);
-			setSensitiveProjectIds(["p-secret"]);
+			setSensitiveProjectIds(["p-secret"], true);
 			renderHost();
 			confirmAbout("p-open");
 			expect((await screen.findByText("Secret task")).className).not.toContain("streamer-private");
@@ -402,7 +402,7 @@ describe("confirm service", () => {
 		});
 
 		it("follows a streamer-mode toggle while the dialog is open", async () => {
-			setSensitiveProjectIds(["p-secret"]);
+			setSensitiveProjectIds(["p-secret"], true);
 			renderHost();
 			confirmAbout("p-secret");
 			const title = await screen.findByText("Secret task");
@@ -415,7 +415,7 @@ describe("confirm service", () => {
 
 		it("blurs the agent's reason note", async () => {
 			setStreamerMode(true);
-			setSensitiveProjectIds(["p-secret"]);
+			setSensitiveProjectIds(["p-secret"], true);
 			renderHost();
 			act(() => {
 				void confirm({
@@ -428,7 +428,7 @@ describe("confirm service", () => {
 		});
 
 		it("does not blur anything while streamer mode is off", async () => {
-			setSensitiveProjectIds(["p-secret"]);
+			setSensitiveProjectIds(["p-secret"], true);
 			renderHost();
 			confirmAbout("p-secret");
 			expect((await screen.findByText("Secret task")).className).not.toContain("streamer-private");
