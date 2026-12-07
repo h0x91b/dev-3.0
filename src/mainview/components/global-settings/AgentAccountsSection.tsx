@@ -602,6 +602,7 @@ function AccountEnvEditor({
 	id,
 	kind,
 	accountId,
+	label,
 	onClose,
 	onSaved,
 	t,
@@ -609,6 +610,7 @@ function AccountEnvEditor({
 	id: string;
 	kind: AgentAccountKind;
 	accountId: string;
+	label: string;
 	onClose: () => void;
 	onSaved: () => void;
 	t: TFunction;
@@ -677,7 +679,7 @@ function AccountEnvEditor({
 			const message = err instanceof Error ? err.message : String(err);
 			// The editor closed while the save was in flight: no field is left to show the error.
 			if (!mountedRef.current) {
-				toast.error(message, { source: "settings" });
+				toast.error(t("settings.accountsEnvSaveFailed", { label, error: message }), { source: "settings" });
 				return;
 			}
 			setError(message);
@@ -1164,6 +1166,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 								id={envEditorId(kind, account.id)}
 								kind={kind}
 								accountId={account.id}
+								label={account.label}
 								onClose={() => closeEnvEditor(kind, account.id, envEditor.token)}
 								onSaved={() => handleEnvSaved(kind, account.id, envEditor.token)}
 								t={t}

@@ -1330,7 +1330,7 @@ describe("AgentAccountsSection", () => {
 			await user.click(screen.getByRole("button", { name: "Environment variables for work@example.com" }));
 			await waitFor(() => expect(mockedApi.request.getAgentAccountEnv).toHaveBeenLastCalledWith({ kind: "claude", accountId: "cl-1" }));
 			rejectSave(new Error("Variable HOME is reserved"));
-			await waitFor(() => expect(errorSpy).toHaveBeenCalledWith("Variable HOME is reserved", { source: "settings" }));
+			await waitFor(() => expect(errorSpy).toHaveBeenCalledWith("Couldn't save environment variables for Dana: Variable HOME is reserved", { source: "settings" }));
 		});
 
 		it("masks the env textarea in streamer mode", async () => {
