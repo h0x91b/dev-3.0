@@ -23,13 +23,14 @@
 
 import { join } from "path";
 import { getActiveCodexSessionEnv } from "./agent-accounts";
-import { applyBinaryPathOverride } from "./agents";
+import { applyBinaryPathOverride, getCodexVersionCached } from "./agents";
+import { launchBinaryFor } from "./agent-launch-availability";
 import { codexHomeSignedIn } from "./harness-readiness";
 import { loadSettings } from "./settings";
 import { agentKey, getAgentAdapter } from "../shared/agent-adapters/registry";
 import type { ModelListProbeSpec } from "../shared/agent-adapters/types";
 import { CODEX_MODEL_MIN_CLI_VERSION, evaluateCodexModelSupport } from "../shared/agent-model-cli-requirements";
-import type { AgentConfiguration, AgentFamily, AgentModelAvailability, CliVersionGap, CodingAgent } from "../shared/types";
+import type { AgentConfiguration, AgentFamily, AgentModelAvailability, CliVersionGap, CodingAgent, GlobalSettings } from "../shared/types";
 import { resolveUserHome } from "../shared/user-home";
 import { spawn } from "./spawn";
 import { enforcedCustomBinaryPaths } from "./executable";
@@ -44,9 +45,6 @@ interface CacheEntry {
 }
 
 const cache = new Map<string, CacheEntry>();
-const versionCache = new Map<string, { at: number; text: string | null }>();
-
-const VERSION_PROBE = { args: ["--version"], timeoutMs: 5000, parse: (stdout: string) => stdout } as const;
 
 /** The Codex account env the probe must read, resolved exactly as a launch
  *  resolves it: an explicit `CODEX_HOME` on the default preset wins (mirrors
@@ -74,17 +72,11 @@ function codexHomeIsAuthenticated(
 	return codexHomeSignedIn(home);
 }
 
-interface ProbeSpec<T> {
-	readonly args: readonly string[];
-	readonly timeoutMs: number;
-	parse(stdout: string): T | null;
-}
-
-async function runProbe<T>(
+async function runProbe(
 	baseCommand: string,
-	spec: ProbeSpec<T>,
+	spec: ModelListProbeSpec,
 	env: Record<string, string> | undefined,
-): Promise<T | null> {
+): Promise<string[] | null> {
 	const proc = spawn([baseCommand, ...spec.args], { stdout: "pipe", stderr: "ignore", env });
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	// Race the read against the timer: kill(9) alone does not unblock
@@ -101,7 +93,7 @@ async function runProbe<T>(
 			resolve(null);
 		}, spec.timeoutMs);
 	});
-	const read: Promise<T | null> = (async () => {
+	const read: Promise<string[] | null> = (async () => {
 		const [text, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
 		return code === 0 ? spec.parse(text) : null;
 	})().catch(() => null);
@@ -129,31 +121,18 @@ async function availableSlugs(
 	return slugs;
 }
 
-/** `--version` of the probed binary itself, not the PATH `codex`: a custom
- *  executable has its own version, and its catalog is what the picker judged. */
-async function probedCliVersion(
-	baseCommand: string,
-	env: Record<string, string> | undefined,
-	refresh: boolean,
-): Promise<string | null> {
-	const hit = versionCache.get(baseCommand);
-	if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.text;
-	const text = await runProbe(baseCommand, VERSION_PROBE, env);
-	versionCache.set(baseCommand, { at: Date.now(), text });
-	return text;
-}
-
 /** Which flagged models a known CLI floor explains: those get an update hint
- *  instead of the neutral "not available". Probes `--version` only when a
- *  flagged model has a floor at all. */
+ *  instead of the neutral "not available". Asks the shared per-binary
+ *  `--version` probe the launch gate uses, for the binary a launch would exec,
+ *  and only when a flagged model has a floor at all. */
 async function codexVersionGaps(
 	unavailable: string[],
-	baseCommand: string,
-	env: Record<string, string> | undefined,
-	refresh: boolean,
+	agentId: string,
+	launchCommand: string,
+	settings: GlobalSettings,
 ): Promise<Record<string, CliVersionGap> | undefined> {
 	if (!unavailable.some((model) => CODEX_MODEL_MIN_CLI_VERSION[model] != null)) return undefined;
-	const versionText = await probedCliVersion(baseCommand, env, refresh);
+	const versionText = await getCodexVersionCached(launchBinaryFor(agentId, launchCommand, settings));
 	const gaps: Record<string, CliVersionGap> = {};
 	for (const model of unavailable) {
 		const support = evaluateCodexModelSupport(model, versionText);
@@ -165,7 +144,6 @@ async function codexVersionGaps(
 /** For tests: forget every cached probe so a fresh spawn runs next time. */
 export function clearAvailableModelsCache(): void {
 	cache.clear();
-	versionCache.clear();
 }
 
 /**
@@ -224,6 +202,9 @@ export async function resolveModelAvailability(
 		seen.add(config.model);
 		unavailable.push(config.model);
 	}
-	const cliTooOld = isCodex ? await codexVersionGaps(unavailable, baseCommand, env, opts.refresh ?? false) : undefined;
+	// The un-overridden command, as a launch resolves it: launchBinaryFor applies
+	// the custom path itself, exactly as the launch gate does.
+	const launchCommand = defaultConfig?.baseCommandOverride || agent.baseCommand;
+	const cliTooOld = isCodex ? await codexVersionGaps(unavailable, agent.id, launchCommand, settings) : undefined;
 	return cliTooOld ? { status: "resolved", unavailable, cliTooOld } : { status: "resolved", unavailable };
 }

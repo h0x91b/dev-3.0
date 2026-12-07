@@ -64,7 +64,7 @@ describe("AgentConfigPicker — models missing from the CLI catalog (#2515)", ()
 
 		await user.click(optionRow("GPT-6.2 Sol"));
 		expect(toastInfo).toHaveBeenCalledWith(
-			"The installed Codex doesn't list this model for the signed-in account. A newer Codex may support it: try updating, or switch account.",
+			"The installed CLI doesn't list this model for the signed-in account. It may need a newer CLI or another account, or the model may have been retired.",
 			expect.anything(),
 		);
 	});

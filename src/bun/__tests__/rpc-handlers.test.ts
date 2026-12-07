@@ -267,6 +267,7 @@ vi.mock("../agent-launch-availability", () => ({
 	assertLaunchAgentsInstalled: vi.fn(async () => undefined),
 	routableLaunchKind: vi.fn(async () => null),
 	resolveAgentLaunchBinary: vi.fn(() => ({ binaryName: "claude", resolvedPath: "/usr/local/bin/claude" })),
+	launchBinaryFor: vi.fn((_agentId: string, baseCmd: string) => baseCmd),
 	AgentNotInstalledError: class extends Error {},
 }));
 

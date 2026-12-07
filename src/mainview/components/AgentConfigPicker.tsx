@@ -105,18 +105,17 @@ function unavailableReasonForGroup(
 	return found.find((r) => r.kind === "cli-too-old") ?? found[0];
 }
 
-/** Catalog absence is never captioned as a plan restriction: an older CLI's
- *  catalog leaves out models the same account gets from a newer one (#2515). */
-function unavailableModelCaption(reason: UnavailableModelReason, agent: string, t: ReturnType<typeof useT>): string {
-	return reason.kind === "cli-too-old"
-		? t("launch.modelNeedsCliUpdate", { agent })
-		: t("launch.modelUnavailable");
+/** Catalog absence is never captioned with a cause dev3 cannot know: an older
+ *  CLI omits newer models, a current one omits retired ones (#2515). Only a
+ *  known version floor names one. */
+function unavailableModelCaption(reason: UnavailableModelReason, t: ReturnType<typeof useT>): string {
+	return reason.kind === "cli-too-old" ? t("launch.modelNeedsCliUpdate") : t("launch.modelUnavailable");
 }
 
-function unavailableModelToast(reason: UnavailableModelReason, agent: string, t: ReturnType<typeof useT>): string {
+function unavailableModelToast(reason: UnavailableModelReason, t: ReturnType<typeof useT>): string {
 	return reason.kind === "cli-too-old"
-		? t("launch.modelNeedsCliUpdateToast", { agent, required: reason.required, installed: reason.installed })
-		: t("launch.modelUnavailableToast", { agent });
+		? t("launch.modelNeedsCliUpdateToast", { required: reason.required, installed: reason.installed })
+		: t("launch.modelUnavailableToast");
 }
 
 interface AgentConfigPickerProps {
@@ -246,7 +245,7 @@ function AgentConfigPicker({
 		}
 		const reason = unavailableByLabel.get(value);
 		if (reason) {
-			toast.info(unavailableModelToast(reason, agentName, t), { source: "settings" });
+			toast.info(unavailableModelToast(reason, t), { source: "settings" });
 			return;
 		}
 		toast.info(t("pxpipe.disabledPresetToast"), {
@@ -352,7 +351,6 @@ function AgentConfigPicker({
 			return reason ? [[g.label, reason] as const] : [];
 		}),
 	);
-	const agentName = storedAgent?.name ?? "";
 	// Keyed by group label, which is what the Model field's option values are.
 	const providerCaptions = new Map(
 		groups
@@ -540,10 +538,11 @@ function AgentConfigPicker({
 						growList
 						renderOption={(option) => {
 							const offered = lockedByLabel.get(option.value);
+							const unavailableReason = unavailableByLabel.get(option.value);
 							const caption = offered
 									? lockedCaption(offered, t)
-									: unavailableByLabel.has(option.value)
-										? unavailableModelCaption(unavailableByLabel.get(option.value)!, agentName, t)
+									: unavailableReason
+										? unavailableModelCaption(unavailableReason, t)
 										: providerCaptions.get(option.value);
 							return (
 								<span className="flex items-baseline gap-1.5 min-w-0">

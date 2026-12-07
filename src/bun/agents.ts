@@ -581,8 +581,8 @@ async function getCodexProfileLaunchFlag(): Promise<CodexProfileLaunchFlag> {
 }
 
 /** Startup and task restoration share one bounded, asynchronous version probe. */
-export function getCodexVersionCached(): Promise<string | null> {
-	return detectCodexVersion();
+export function getCodexVersionCached(binary?: string): Promise<string | null> {
+	return detectCodexVersion(binary);
 }
 
 /** Reset the shared probe for test isolation. */
