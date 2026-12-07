@@ -55,7 +55,7 @@ type WrappedRenderer = SkippableRenderer & {
 };
 
 export interface HistoryFrameSkip {
-	/** Frames skipped since install — for tests and diagnostics. */
+	/** Frames skipped since install, for tests. */
 	framesSkipped(): number;
 	/** Restore the render this wrapped. Safe to call twice. */
 	dispose(): void;

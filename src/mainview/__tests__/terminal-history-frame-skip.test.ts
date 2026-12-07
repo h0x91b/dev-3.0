@@ -58,7 +58,6 @@ function setup() {
 type Vendor = {
 	hoveredHyperlinkId: number;
 	hoveredLinkRange: unknown;
-	selectionManager?: unknown;
 };
 
 describe("terminal history frame skip", () => {
@@ -121,18 +120,69 @@ describe("terminal history frame skip", () => {
 	it("paints while the selection has pending rows", () => {
 		const { frame, renderer } = setup();
 		const dirtyRows = new Set<number>();
-		(renderer as unknown as Vendor).selectionManager = {
+		renderer.setSelectionManager({
 			hasSelection: () => true,
 			getSelectionCoords: () => ({ startRow: 1, endRow: 1, startCol: 0, endCol: 2 }),
 			getDirtySelectionRows: () => dirtyRows,
 			clearDirtySelectionRows: () => dirtyRows.clear(),
-		};
+		} as never);
 		frame(5);
 		frame(5);
 		dirtyRows.add(1);
 		expect(frame(5)).toBe(ROWS);
 		dirtyRows.clear();
 		expect(frame(5)).toBe(0);
+	});
+
+	// The frame key reads CanvasRenderer private fields. Each case changes one through
+	// the vendor's PUBLIC setter, so a ghostty-web rename turns the key into a constant
+	// and fails here instead of silently leaving stale pixels.
+	describe("tracks every vendor field the frame key reads", () => {
+		const changes: [string, (renderer: CanvasRenderer) => void][] = [
+			["selectionManager", (renderer) => {
+				let coords = { startRow: 0, endRow: 0, startCol: 0, endCol: 1 };
+				renderer.setSelectionManager({
+					hasSelection: () => true,
+					getSelectionCoords: () => coords,
+					getDirtySelectionRows: () => new Set<number>(),
+					clearDirtySelectionRows: () => {},
+				} as never);
+				coords = { ...coords, endCol: 2 };
+			}],
+			["hoveredHyperlinkId", (renderer) => renderer.setHoveredHyperlinkId(9)],
+			["hoveredLinkRange", (renderer) => renderer.setHoveredLinkRange({ startX: 0, startY: 1, endX: 2, endY: 1 })],
+			["theme", (renderer) => renderer.setTheme({ background: "#123456" })],
+			["fontSize + metrics", (renderer) => renderer.setFontSize(21)],
+			["fontFamily + metrics", (renderer) => renderer.setFontFamily("serif")],
+			// What the cell line box does: new cell metrics at the same font size.
+			["metrics", (renderer) => {
+				const vendor = renderer as unknown as { metrics: { height: number } };
+				vendor.metrics = { ...vendor.metrics, height: vendor.metrics.height + 2 };
+			}],
+			["canvas", (renderer) => {
+				(renderer as unknown as { canvas: HTMLCanvasElement }).canvas.width += 10;
+			}],
+		];
+		for (const [field, change] of changes) {
+			it(`repaints after a change to ${field}`, () => {
+				const { frame, renderer } = setup();
+				frame(5);
+				expect(frame(5)).toBe(0);
+				change(renderer);
+				expect(frame(5)).toBeGreaterThan(0);
+			});
+		}
+
+		it("reads fields the vendor actually has", () => {
+			const { renderer } = setup();
+			renderer.setSelectionManager({} as never);
+			const vendor = renderer as unknown as Record<string, unknown>;
+			for (const field of ["canvas", "theme", "fontSize", "fontFamily", "devicePixelRatio", "metrics", "hoveredHyperlinkId", "hoveredLinkRange", "selectionManager"]) {
+				expect(field in vendor, field).toBe(true);
+			}
+			expect(typeof (vendor.metrics as { width: unknown }).width).toBe("number");
+			expect(typeof (vendor.canvas as { width: unknown }).width).toBe("number");
+		});
 	});
 
 	it("never skips a forced frame", () => {
