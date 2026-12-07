@@ -689,15 +689,13 @@ describe("dev-server --env", () => {
 	});
 });
 
-// A project with several dev servers: which one a bare command means, how the
-// CLI names them, and what it prints when it cannot guess.
 describe("dev-server status of a crashed script", () => {
 	it("prints the exit code as the state, and does not count the server as running", async () => {
 		mockSend.mockResolvedValue(okResp(withServer({ exitCode: 1, devPorts: [] })));
 
 		await handleDevServer("status", { positional: [], flags: {} }, SOCKET, CTX);
 
-		expect(stdoutOutput).toContain("Dev server is exited (code 1)");
+		expect(stdoutOutput).toContain("Dev server has exited (code 1) for task");
 		expect(stdoutOutput).toContain("State:");
 		expect(stdoutOutput).toContain("exited (code 1)");
 		expect(stdoutOutput).not.toMatch(/State:\s+running/);
@@ -714,6 +712,8 @@ describe("dev-server status of a crashed script", () => {
 	});
 });
 
+// A project with several dev servers: which one a bare command means, how the
+// CLI names them, and what it prints when it cannot guess.
 describe("dev-server with several declared servers", () => {
 	const MULTI: DevServerStatus = {
 		...STATUS,

@@ -117,45 +117,48 @@ describe("Windows dev-server wrapper (properties)", () => {
 });
 
 describe("dev-server exit-code marker line", () => {
-	it("POSIX: records the code right after capture, before the failure branch and the key wait", () => {
+	it("POSIX: records the code inside the failure branch, after capture and before the key wait", () => {
 		asPlatform("darwin");
 		const script = buildDevServerScript({ devScript: "bun run dev", envGroups: [], exitCodePath: "/tmp/dev3-x-dev.exit" });
 		const lines = script.split("\n");
 		const capture = lines.indexOf("EXIT_CODE=$?");
+		const branch = lines.findIndex((line) => line.startsWith("if [ $EXIT_CODE"));
 		const marker = lines.findIndex((line) => line.includes("/tmp/dev3-x-dev.exit"));
-		expect(marker).toBeGreaterThan(capture);
 		expect(lines[marker]).toContain('"$EXIT_CODE"');
-		expect(marker).toBeLessThan(lines.findIndex((line) => line.startsWith("if [ $EXIT_CODE")));
+		expect(capture).toBeLessThan(branch);
+		expect(marker).toBeGreaterThan(branch);
 		expect(marker).toBeLessThan(lines.findIndex((line) => line.includes("read -n 1 -s")));
+		expect(marker).toBeLessThan(lines.indexOf("fi"));
 	});
 
-	it("Windows: records the code before the failure branch", () => {
+	it("Windows: records the code inside the failure branch, before the key wait", () => {
 		asPlatform("win32");
 		const script = buildDevServerScript({ devScript: "bun run dev", envGroups: [], exitCodePath: "C:/tmp/dev3-x-dev.exit" });
 		const marker = script.indexOf("dev3-x-dev.exit");
-		expect(marker).toBeGreaterThan(script.indexOf("$EXIT_CODE ="));
-		expect(marker).toBeLessThan(script.indexOf("if ($EXIT_CODE -ne 0)"));
+		expect(marker).toBeGreaterThan(script.indexOf("if ($EXIT_CODE -ne 0)"));
+		expect(marker).toBeLessThan(script.indexOf("ReadKey"));
 	});
 
-	it.each([["omitted", undefined], ["null", null]])("writes nothing when the path is %s", (_label, exitCodePath) => {
+	it("writes nothing when the path is omitted", () => {
 		asPlatform("darwin");
 		const withPath = buildDevServerScript({ devScript: "bun run dev", envGroups: [], exitCodePath: "/tmp/m.exit" });
-		const without = buildDevServerScript({ devScript: "bun run dev", envGroups: [], exitCodePath });
+		const without = buildDevServerScript({ devScript: "bun run dev", envGroups: [] });
 		expect(without).not.toContain(".exit");
 		expect(without).toBe(withPath.split("\n").filter((line) => !line.includes("/tmp/m.exit")).join("\n"));
 	});
 
-	it.skipIf(process.platform === "win32")("writes the code for a failing and a clean script under the real shell", () => {
+	it.skipIf(process.platform === "win32")("writes the code of a failing script and nothing for a clean one, under the real shell", () => {
 		asPlatform("darwin");
 		const dir = mkdtempSync(join(tmpdir(), "dev3-script-exit-"));
 		try {
-			for (const [command, code] of [["true", "0"], ["sh -c 'exit 3'", "3"]]) {
+			for (const [command, code] of [["true", null], ["sh -c 'exit 3'", "3"]]) {
 				const marker = join(dir, `m-${code}.exit`);
 				const file = join(dir, "run.sh");
-				writeFileSync(file, buildDevServerScript({ devScript: command, envGroups: [], exitCodePath: marker }));
+				writeFileSync(file, buildDevServerScript({ devScript: command!, envGroups: [], exitCodePath: marker }));
 				// Pipe stdin so the failure branch's key wait returns at end of input.
 				execFileSync("/bin/bash", [file], { input: "x", stdio: ["pipe", "ignore", "ignore"] });
-				expect(readFileSync(marker, "utf8")).toBe(code);
+				if (code === null) expect(existsSync(marker)).toBe(false);
+				else expect(readFileSync(marker, "utf8")).toBe(code);
 			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true });

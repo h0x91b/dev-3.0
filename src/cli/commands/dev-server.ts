@@ -185,13 +185,13 @@ function formatPortInfos(ports: DevServerStatus["ports"]): string {
 	return ports.map((port) => `${port.port} (${port.processName} pid ${port.pid})`).join(", ");
 }
 
-/** A server whose pane is alive but whose script already ended is not serving anything. */
-function isServing(entry: DevServerEntry): boolean {
-	return entry.running && entry.exitCode === null;
+/** The script failed but its pane is still open waiting for a key. */
+function hasExited(entry: DevServerEntry): boolean {
+	return entry.running && entry.exitCode !== null;
 }
 
 function formatState(entry: DevServerEntry): string {
-	if (entry.running && entry.exitCode !== null) return `exited (code ${entry.exitCode})`;
+	if (hasExited(entry)) return `exited (code ${entry.exitCode})`;
 	return entry.running ? "running" : "stopped";
 }
 
@@ -227,12 +227,12 @@ function printStatusLine(action: string, status: DevServerStatus, server?: strin
 			// need a count, because "running" is no longer one fact.
 			if (status.servers.length <= 1) {
 				const only = status.servers[0];
-				const state = only ? formatState(only) : status.running ? "running" : "stopped";
-				process.stdout.write(`Dev server is ${state} for task ${shortTaskId}\n`);
+				const state = only && hasExited(only) ? `has exited (code ${only.exitCode})` : `is ${status.running ? "running" : "stopped"}`;
+				process.stdout.write(`Dev server ${state} for task ${shortTaskId}\n`);
 				return;
 			}
 			process.stdout.write(
-				`${status.servers.filter(isServing).length} of ${status.servers.length}`
+				`${status.servers.filter((entry) => entry.running && !hasExited(entry)).length} of ${status.servers.length}`
 				+ ` dev servers running for task ${shortTaskId}\n`,
 			);
 	}
@@ -359,7 +359,7 @@ async function waitForDevServerReady(
 		if (!watched.some((entry) => entry.running)) {
 			exitError("Dev server exited before opening a port — check the dev server pane for errors");
 		}
-		const crashed = watched.find((entry) => entry.running && entry.exitCode !== null);
+		const crashed = watched.find(hasExited);
 		if (crashed) {
 			exitError(
 				`Dev server "${crashed.name}" exited with code ${crashed.exitCode} before opening a port`

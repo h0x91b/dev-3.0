@@ -16,8 +16,8 @@ export interface DevServerEntry {
 	isDefault: boolean;
 	running: boolean;
 	/**
-	 * The script's exit code, set only while its pane is still alive after the
-	 * script ended (waiting for a key). Null otherwise, and from an older app.
+	 * The script's non-zero exit code, set only while its pane is still alive
+	 * after the failure (waiting for a key). Null otherwise, and from an older app.
 	 */
 	exitCode: number | null;
 	/** tmux only — empty on a native task, whose dev server runs in its pane. */

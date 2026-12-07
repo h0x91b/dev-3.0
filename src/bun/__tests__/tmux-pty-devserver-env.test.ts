@@ -457,13 +457,16 @@ describe("dev-server script args", () => {
 const EXIT_CODE_PATH = dev3TaskTempPath(TASK_ID, "dev.exit");
 
 describe("dev-server exit-code marker", () => {
-	it("clears the previous run's marker before launching, and tells the wrapper where to write", async () => {
+	it("clears the previous run's marker after the old session is killed and before launching, and tells the wrapper where to write", async () => {
+		// The old server is running (hasSession is true), so the start kills it first.
 		await runDevServer({ taskId: TASK_ID, projectId: "proj-1" });
 
 		expect(rmSync).toHaveBeenCalledWith(EXIT_CODE_PATH, { force: true });
 		expect(vi.mocked(buildDevServerScript).mock.calls[0][0].exitCodePath).toBe(EXIT_CODE_PATH);
-		expect(vi.mocked(rmSync).mock.invocationCallOrder[0])
-			.toBeLessThan(vi.mocked(writeLaunchScript).mock.invocationCallOrder[0]);
+		const [removed] = vi.mocked(rmSync).mock.invocationCallOrder;
+		expect(tmux.killSession).toHaveBeenCalled();
+		expect(vi.mocked(tmux.killSession).mock.invocationCallOrder[0]).toBeLessThan(removed);
+		expect(removed).toBeLessThan(vi.mocked(writeLaunchScript).mock.invocationCallOrder[0]);
 	});
 
 	it("reports the recorded code while the pane is still alive", async () => {
@@ -495,12 +498,4 @@ describe("dev-server exit-code marker", () => {
 			expect(status.servers[0]).toMatchObject({ running: true, exitCode: null });
 		},
 	);
-
-	it("reports a clean exit code 0 of a pane that is still open", async () => {
-		vi.mocked(readFileSync).mockReturnValue("0");
-
-		const status = await getDevServerStatus({ taskId: TASK_ID, projectId: "proj-1" });
-
-		expect(status.servers[0].exitCode).toBe(0);
-	});
 });
