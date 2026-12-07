@@ -168,6 +168,12 @@ export const PANE_START_COMMAND_FORMAT = tmuxFormat()
 	.tail("startCommand", "pane_start_command")
 	.build();
 
+/** Pane pid + current foreground command - the Repo terminal's busy check. */
+export const PANE_PID_COMMAND_FORMAT = tmuxFormat()
+	.number("panePid", "pane_pid")
+	.tail("currentCommand", "pane_current_command")
+	.build();
+
 /** Pane id + current foreground command — running-tool discovery (yazi). */
 export const PANE_CURRENT_COMMAND_FORMAT = tmuxFormat()
 	.string("paneId", "pane_id")
