@@ -429,7 +429,7 @@ describe("confirm service", () => {
 
 		it("blurs the merge dialog's branch name", async () => {
 			setStreamerMode(true);
-			setSensitiveProjectIds(["p-secret"]);
+			setSensitiveProjectIds(["p-secret"], true);
 			renderHost();
 			act(() => {
 				void confirm({
@@ -446,7 +446,7 @@ describe("confirm service", () => {
 
 		it("leaves the reason note and branch name readable for a board that is not sensitive", async () => {
 			setStreamerMode(true);
-			setSensitiveProjectIds(["p-secret"]);
+			setSensitiveProjectIds(["p-secret"], true);
 			renderHost();
 			act(() => {
 				void confirm({

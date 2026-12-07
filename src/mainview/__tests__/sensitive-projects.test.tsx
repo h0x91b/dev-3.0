@@ -75,7 +75,7 @@ describe("verdict by project id", () => {
 	});
 });
 
-describe("before the sensitive ids are published", () => {
+describe("before the project list has loaded", () => {
 	it("masks an id in streamer mode, then follows the published set", async () => {
 		vi.resetModules();
 		const fresh = await import("../sensitive-projects");
@@ -89,10 +89,9 @@ describe("before the sensitive ids are published", () => {
 		expect(screen.getByTestId("fresh").className).toContain(MASK_CLASS);
 		// Locking refuses navigation, so it waits for real data instead of failing closed.
 		expect(screen.getByTestId("fresh").textContent).toBe("open");
-		expect(fresh.areSensitiveProjectIdsPublished()).toBe(false);
 
-		act(() => fresh.setSensitiveProjectIds([]));
-		expect(fresh.areSensitiveProjectIdsPublished()).toBe(true);
+		// The same empty set, now loaded: the flag change alone must re-render.
+		act(() => fresh.setSensitiveProjectIds([], true));
 		expect(screen.getByTestId("fresh").className).toBe("");
 		act(() => streamer.setStreamerMode(false));
 	});

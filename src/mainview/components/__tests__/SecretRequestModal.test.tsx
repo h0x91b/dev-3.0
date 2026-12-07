@@ -18,25 +18,25 @@ const mount = () => render(<I18nProvider><SecretRequestModal request={request} o
 describe("secret dialog", () => {
 	it("blurs the task title and command for a sensitive board in streamer mode", () => {
 		setStreamerMode(true);
-		setSensitiveProjectIds(["p"]);
+		setSensitiveProjectIds(["p"], true);
 		try {
 			mount();
 			expect(screen.getByText("Upload").className).toContain("streamer-private");
 			expect(screen.getByText(JSON.stringify(request.command, null, 2), { normalizer: (text) => text }).className).toContain("streamer-private");
 		} finally {
 			setStreamerMode(false);
-			setSensitiveProjectIds([]);
+			setSensitiveProjectIds([], true);
 		}
 	});
 	it("leaves the task title readable for a board that is not sensitive", () => {
 		setStreamerMode(true);
-		setSensitiveProjectIds(["other"]);
+		setSensitiveProjectIds(["other"], true);
 		try {
 			mount();
 			expect(screen.getByText("Upload").className).not.toContain("streamer-private");
 		} finally {
 			setStreamerMode(false);
-			setSensitiveProjectIds([]);
+			setSensitiveProjectIds([], true);
 		}
 	});
 	it("shows exact command and a masked input excluded from automatic capture", () => {
