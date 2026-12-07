@@ -291,6 +291,15 @@ describe("reopened extras that can never be resumed are dropped, the others stay
 		expect(vi.mocked(pushCliAttention).mock.calls[0][0].reason).toBe("Reopen restored 0 of 1 extra agents: the agent list could not be read. Resume Session brings back the saved ones.");
 	});
 
+	it("an extra whose saved preset is missing from an unreadable agent list stays parked, from a readable one it is restored", async () => {
+		vi.mocked(agents.getAllAgentsWithStoreState).mockImplementationOnce(async () => ({ agents: await agents.getAllAgents(), storeUnreadable: true }));
+		await reopenExtras([claudeMain, agyExtra]);
+		expect(savedPanes()[1]).toMatchObject({ agentId: "builtin-agy", configId: "agy-default", paneId: null, parked: true });
+		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		await reopenExtras([claudeMain, agyExtra]);
+		expect(savedPanes()[1]).toMatchObject({ agentId: "builtin-agy", paneId: "%2" });
+	});
+
 	it("only the unresumable twin of one agent is dropped, never the one that has an id", async () => {
 		const twinWithId: PaneSessionEntry = { ...agyExtra, sessionId: "s-agy-2" };
 		const twinNoId: PaneSessionEntry = { ...agyExtra, sessionId: null };
@@ -516,6 +525,18 @@ describe("whether a saved pane's agent still exists", () => {
 	it("is unknown when an unreadable store lists only the builtins", async () => {
 		state([claude], true);
 		expect(await savedAgentVerdict("custom-claude")).toBe("unknown");
+	});
+
+	it("an unreadable store cannot vouch for a saved user preset of a builtin agent", async () => {
+		const shipped = { ...claude, configurations: [{ id: "shipped" }] };
+		state([shipped], true);
+		expect(await savedAgentVerdict("builtin-claude", "user-preset")).toBe("unknown");
+		state([shipped], true);
+		expect(await savedAgentVerdict("builtin-claude", "shipped")).toBe("exists");
+		state([shipped], false);
+		expect(await savedAgentVerdict("builtin-claude", "user-preset")).toBe("exists");
+		state([shipped], false);
+		expect(await savedAgentVerdict("custom-claude", "user-preset")).toBe("deleted");
 	});
 
 	it("takes its verdict from one read of the store", async () => {

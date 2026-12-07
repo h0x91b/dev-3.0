@@ -259,6 +259,30 @@ describe("first launch ended before a conversation was created", () => {
 		expect(outcome.result.panes[1]).toMatchObject({ status: "failed", detail: expect.stringContaining("Saved pane 2 disappeared during resume registration.") });
 	});
 
+	it("rolls back a V2 extra pane when the saved list was cleared during registration", async () => {
+		const savedExtra: PaneSessionEntry = { agentCmd: "opencode", agentId: "builtin-opencode", configId: "v2", agentFamily: "opencode", sessionId: "ses-extra" };
+		const task = arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, savedExtra] } });
+		vi.mocked(data.getTask).mockResolvedValue({ ...task, sessionState: { panes: [mainPane, savedExtra] } });
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValue({
+			command: "opencode",
+			extraEnv: {},
+			agent: { id: "builtin-opencode", baseCommand: "opencode" },
+			agentFamily: "opencode",
+			openCodeLaunch: { sessionId: "ses-extra", additionalArgs: [] },
+		} as never);
+		vi.mocked(data.updateTaskWith).mockImplementationOnce((async (_p: unknown, _id: string, mutator: (t: Task) => { updates: Partial<Task>; result: unknown }) => {
+			const { updates, result } = mutator({ ...task, sessionState: null } as Task);
+			return { task, result, updates };
+		}) as never);
+
+		const outcome = await resumeTaskSession("t1");
+
+		expect(resumeOpenCode.killPane).toHaveBeenCalledWith("%2", { socket: "dev3" });
+		expect(resumeOpenCode.stop).toHaveBeenCalledWith("t1", "ses-extra");
+		if (outcome.kind !== "resumed") throw new Error("Expected the saved task to resume.");
+		expect(outcome.result.panes[1]).toMatchObject({ status: "failed", detail: expect.stringContaining("Saved pane 2 disappeared during resume registration.") });
+	});
+
 	it("works as a user restart, which otherwise refuses unless every conversation is restored", async () => {
 		arrange({ launchFailure: failure() });
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(false);

@@ -207,6 +207,7 @@ describe("reopen of a task with extra agents", () => {
 		const saved = savedTask([customMain, codexExtra]);
 		const outcome = await executeLifecycleEffect(reopen(), context(saved));
 		expect(launchTaskPty).toHaveBeenCalledOnce();
+		expect(savedAgentVerdict).toHaveBeenCalledWith("custom-claude", "claude-opus");
 		const reason = "The agent store could not be read, so this task's saved agents were not started. Fix agents.json, then use Resume Session.";
 		// The saved agent is not in the list: nothing may resolve it, so the shell launch names no agent.
 		expect(launchArgs()[3]).toBeNull();

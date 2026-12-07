@@ -1866,6 +1866,20 @@ describe("launchTaskWithAgentChoice", () => {
 		expect(patched().some((patch) => patch.agentId === "builtin-codex")).toBe(true);
 	});
 
+	it("a reopen whose saved list holds only column agent entries still writes the pick onto the card", async () => {
+		const project = makeProject();
+		const columnPane = { main: false, columnAgent: true, agentCmd: "opencode", agentId: "builtin-opencode", configId: "v2", sessionId: "ses-1" };
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.getTask).mockResolvedValue(makeTask({ id: "task-1", status: "completed", agentId: "builtin-claude", sessionState: { panes: [columnPane] } as Task["sessionState"] }));
+		vi.mocked(data.updateTask).mockImplementation(async (_p, id, patch) => ({ ...makeTask({ id }), ...patch }));
+		setPushMessage(vi.fn());
+
+		await launchTaskWithAgentChoice({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", choice: { variants: [{ agentId: "builtin-codex", configId: "codex-default", accountId: "acct-9" }] } });
+
+		const patches = vi.mocked(data.updateTask).mock.calls.map((call) => call[2] as Record<string, unknown>);
+		expect(patches.some((patch) => patch.agentId === "builtin-codex" && patch.accountId === "acct-9")).toBe(true);
+	});
+
 	// The agent-request dialog's variant picker ends here. Asserting the control
 	// renders proves nothing — this is the seam where N tasks actually start.
 	it("mints a real variant group when the launch carries more than one variant", async () => {

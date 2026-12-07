@@ -22,6 +22,7 @@ import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import { taskMainAgentLiveness } from "../../scheduled-message-author";
 import { NATIVE_AGENT_PANE_ID } from "../../agent-prompt-native";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
+import { findAgentConfig } from "../../../shared/agent-live-models";
 import type { ResumePaneMode, ResumePaneReport, ResumeUnavailableReason, TaskResumeResult } from "../../../shared/agent-resume";
 import { WAKE_SHELL_NOTICE } from "../../../shared/task-hibernate";
 import { mainAgentNeverStarted } from "../../../shared/agent-launch-failure";
@@ -150,14 +151,21 @@ export async function agentOfLegacyPane(pane: Pick<PaneSessionEntry, "agentCmd" 
 	return key ? pick(allAgents.filter((agent) => agentKey(agent.baseCommand, agent.agentFamily) === key)) : null;
 }
 
+/** An agent or user preset missing from the list read from an unreadable store may still exist in the stored file. */
+function savedAgentUncertain(allAgents: readonly CodingAgent[], agentId: string, configId: string | null | undefined): boolean {
+	const agent = allAgents.find((entry) => entry.id === agentId);
+	return !agent || (!!configId && !findAgentConfig(agent, configId));
+}
+
 /**
  * Whether a saved pane's agent record still exists: deleting an agent leaves the ids saved on panes behind.
- * An unreadable store lists only the builtins, so a missing agent there is "unknown", not "deleted".
+ * An unreadable store lists only the builtins and their shipped presets, so a missing agent or saved preset
+ * there is "unknown", not "deleted". A missing preset in a readable store keeps the agent's fallback preset.
  */
-export async function savedAgentVerdict(agentId: string): Promise<"exists" | "deleted" | "unknown"> {
+export async function savedAgentVerdict(agentId: string, configId?: string | null): Promise<"exists" | "deleted" | "unknown"> {
 	const { agents: allAgents, storeUnreadable } = await agents.getAllAgentsWithStoreState();
-	if (allAgents.some((agent) => agent.id === agentId)) return "exists";
-	return storeUnreadable ? "unknown" : "deleted";
+	if (storeUnreadable && savedAgentUncertain(allAgents, agentId, configId)) return "unknown";
+	return allAgents.some((agent) => agent.id === agentId) ? "exists" : "deleted";
 }
 
 /** A resume asked to refuse rather than guess (`dev3 agent resume`) found nothing safe to reopen. Nothing was launched. */
@@ -367,8 +375,10 @@ const sameSavedAgent = (a: PaneSessionEntry, b: PaneSessionEntry) =>
 async function rewriteSavedPanes(project: Project, task: Task, changes: ReadonlyArray<{ index: number; saved: PaneSessionEntry; ids: ReadonlyArray<string | null>; apply: (current: PaneSessionEntry) => PaneSessionEntry | null; exactId?: boolean; required?: boolean }>, isCurrent?: () => boolean): Promise<void> {
 	if (!changes.length) return;
 	await data.updateTaskWith(project, task.id, (current) => {
-		if (!current.sessionState || (isCurrent && !isCurrent())) return { updates: {}, result: null };
-		const panes = [...current.sessionState.panes];
+		if (isCurrent && !isCurrent()) return { updates: {}, result: null };
+		// A cleared list is an empty one: a required entry missing from it still fails.
+		if (!current.sessionState && !changes.some((change) => change.required)) return { updates: {}, result: null };
+		const panes = [...(current.sessionState?.panes ?? [])];
 		const taken = new Set<number>();
 		const removed = new Set<number>();
 		for (const { index, saved, ids, apply, exactId, required } of changes) {
@@ -719,9 +729,9 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 			let why: string | null = null;
 			// Never resumable by id, so restoring it later cannot work either; a chooser that threw may succeed next time.
 			let neverResumable = true;
-			if (pane.agentId && !allAgents.some((agent) => agent.id === pane.agentId)) {
+			if (pane.agentId && (!allAgents.some((agent) => agent.id === pane.agentId) || (storeUnreadable && savedAgentUncertain(allAgents, pane.agentId, pane.configId)))) {
 				why = "its agent no longer exists";
-				// An unreadable agent store lists only the builtins: a custom agent may still exist there.
+				// An unreadable agent store lists only the builtins and their shipped presets: a custom agent or preset may still exist there.
 				if (storeUnreadable) {
 					why = "the agent list could not be read";
 					neverResumable = false;

@@ -472,7 +472,7 @@ export async function launchTaskWithAgentChoice(params: {
 
 	const existingBranch = getSourceTaskBranch(task, project);
 	// A reopen with saved panes runs each pane on its own agent and ignores the pick: the card must not show it.
-	const reopensSavedPanes = TERMINAL_STATUSES.includes(task.status) && !!task.sessionState?.panes?.length;
+	const reopensSavedPanes = TERMINAL_STATUSES.includes(task.status) && !!task.sessionState?.panes?.some((pane) => !pane.columnAgent);
 
 	const launched = await dispatchLifecycleEvent(project.id, task.id, {
 		type: "moveRequested",

@@ -387,7 +387,7 @@ async function launchReopenedPty(rootProject: Project, project: Project, task: T
 	// A pane saved before panes carried an agent id names its agent by command; with no match it starts fresh, never on the card's agent.
 	const legacyAgent = first.agentId ? null : await agentOfLegacyPane(first);
 	// An agent deleted since the task completed cannot launch: the main starts fresh on the default agent instead.
-	const verdict = first.agentId ? await savedAgentVerdict(first.agentId) : "exists";
+	const verdict = first.agentId ? await savedAgentVerdict(first.agentId, first.configId) : "exists";
 	if (verdict === "unknown") {
 		// An unreadable agent store lists only the builtins: the agent may still exist, so nothing starts fresh over its saved conversation.
 		const reason = "The agent store could not be read, so this task's saved agents were not started. Fix agents.json, then use Resume Session.";
