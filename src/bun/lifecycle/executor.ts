@@ -374,6 +374,8 @@ async function launchReopenedPty(rootProject: Project, project: Project, task: T
 	const saved = task.sessionState?.panes ?? [];
 	const panes = saved.filter((pane) => !pane.columnAgent);
 	if (!panes.length) {
+		// The column entries die with the old terminal: clear them on disk too, whichever way the launch goes.
+		if (saved.length) await data.updateTask(project, task.id, { sessionState: null });
 		const bare = saved.length ? { ...task, sessionState: undefined } : task;
 		const codex = await reopenCodexLaunch(project, bare, worktreePath, launch, undefined);
 		await launchTaskPty(project, taskWithLaunchDescription(bare, true), worktreePath, launch.agentId, launch.configId, true, !codex.shellNotice, { ...extraOpts, ...codex });
@@ -384,18 +386,18 @@ async function launchReopenedPty(rootProject: Project, project: Project, task: T
 	const ordered = [first, ...panes.filter((pane) => pane !== first)];
 	const reopened: Task = { ...task, sessionState: { ...task.sessionState!, panes: ordered } };
 	const blank = taskWithLaunchDescription(reopened, true);
-	// A pane saved before panes carried an agent id names its agent by command; with no match it starts fresh, never on the card's agent.
-	const legacyAgent = first.agentId ? null : await agentOfLegacyPane(first);
 	// An agent deleted since the task completed cannot launch: the main starts fresh on the default agent instead.
-	const verdict = first.agentId ? await savedAgentVerdict(first.agentId, first.configId) : "exists";
+	const verdict = await savedAgentVerdict(first.agentId ?? null);
 	if (verdict === "unknown") {
-		// An unreadable agent store lists only the builtins: the agent may still exist, so nothing starts fresh over its saved conversation.
+		// An unreadable agent store cannot say what the saved agents were: nothing launches or starts fresh over their saved conversations.
 		const reason = "The agent store could not be read, so this task's saved agents were not started. Fix agents.json, then use Resume Session.";
 		log.warn("Reopen: the agent store is unreadable — parking every saved agent", { taskId: task.id.slice(0, 8), agentId: first.agentId });
 		pushCliAttention({ taskId: task.id, projectId: task.projectId, reason });
 		await launchTaskPty(project, blank, worktreePath, null, null, true, false, { ...extraOpts, shellNotice: reason });
 		return;
 	}
+	// A pane saved before panes carried an agent id names its agent by command; with no match it starts fresh, never on the card's agent.
+	const legacyAgent = first.agentId ? null : await agentOfLegacyPane(first);
 	const agentGone = verdict === "deleted";
 	if (agentGone) {
 		log.warn("Reopen: the main pane's saved agent no longer exists — starting fresh on the default agent", { taskId: task.id.slice(0, 8), agentId: first.agentId });

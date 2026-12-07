@@ -416,8 +416,25 @@ describe("OpenCode V2 launch", () => {
 		return { onFailure, onSuccess: options?.onSuccess };
 	}
 
+	/** The binding goes through the locked writer; the mutator is run on an empty row to read what it writes. */
+	const bindingWrites = () => [
+		...vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates),
+		...vi.mocked(data.updateTaskWith).mock.calls.map(([, , mutator]) => (mutator as (t: Task) => { updates: Partial<Task> })(makeTask()).updates),
+	];
+	/** Whether a locked write after `since` calls rebinds pane 0 away from `paneId`: a rollback restoring the old state. */
+	const bindingMovedOff = (paneId: string, since: number) => vi.mocked(data.updateTaskWith).mock.calls.slice(since)
+		.map(([, , mutator]) => (mutator as (t: Task) => { updates: Partial<Task> })(makeTask()).updates)
+		.some((updates) => !!updates.sessionState && updates.sessionState.panes[0]?.paneId !== paneId);
 	const boundTo = (paneId: string) => expect.objectContaining({
 		sessionState: expect.objectContaining({ panes: expect.arrayContaining([expect.objectContaining({ sessionId: "ses_test", paneId })]) }),
+	});
+
+	it("records the pane's own preset in the native attribution, never the card's", async () => {
+		arrangeOpenCode();
+		const { writeNativeAgentAttribution } = await import("../native-agent-attribution");
+		await launchTaskPty(makeProject(), makeTask({ terminalBackend: "native", agentId: "card-agent", configId: "card-preset" }), WORKTREE);
+
+		expect(writeNativeAgentAttribution).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ agentId: "builtin-opencode", configId: null }), { required: true });
 	});
 
 	it("reattaches without preparing a session or submitting the brief again", async () => {
@@ -446,9 +463,8 @@ describe("OpenCode V2 launch", () => {
 
 	it("rolls back the tmux session and managed server when exact pane ownership cannot persist", async () => {
 		arrangeOpenCode();
-		vi.mocked(data.updateTask)
-			.mockResolvedValueOnce(undefined as never)
-			.mockRejectedValueOnce(new Error("pane registry unavailable"));
+		vi.mocked(data.updateTask).mockResolvedValueOnce(undefined as never);
+		vi.mocked(data.updateTaskWith).mockRejectedValueOnce(new Error("pane registry unavailable"));
 
 		await expect(launchTaskPty(makeProject(), makeTask(), WORKTREE)).rejects.toThrow("pane registry unavailable");
 
@@ -477,7 +493,7 @@ describe("OpenCode V2 launch", () => {
 		expect(reviewOpenCode.startPrompt).not.toHaveBeenCalled();
 		await onSuccess?.("%22");
 		expect(reviewOpenCode.startPrompt).toHaveBeenCalledWith(TASK_ID, "ses_test", "brief");
-		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), TASK_ID, boundTo("%22"));
+		expect(bindingWrites()).toContainEqual(boundTo("%22"));
 	});
 
 	it("retains the attempted binding when a failed prompt's rollback cannot close its pane", async () => {
@@ -490,8 +506,8 @@ describe("OpenCode V2 launch", () => {
 
 		await expect(onSuccess?.("%22")).rejects.toThrow("prompt rejected");
 
-		expect(data.updateTaskWith).toHaveBeenCalledTimes(restoreCalls);
-		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), TASK_ID, boundTo("%22"));
+		expect(bindingMovedOff("%22", restoreCalls)).toBe(false);
+		expect(bindingWrites()).toContainEqual(boundTo("%22"));
 		expect(push).toHaveBeenCalledWith("cliToast", expect.objectContaining({ message: expect.stringContaining("terminal: Error: pane still alive") }));
 	});
 
@@ -506,8 +522,8 @@ describe("OpenCode V2 launch", () => {
 		await onFailure(17, "%22");
 
 		expect(tmux.killPane).toHaveBeenCalledWith("%22", { socket: "dev3" });
-		expect(data.updateTaskWith).toHaveBeenCalledTimes(restoreCalls);
-		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), TASK_ID, boundTo("%22"));
+		expect(bindingMovedOff("%22", restoreCalls)).toBe(false);
+		expect(bindingWrites()).toContainEqual(boundTo("%22"));
 		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), TASK_ID, expect.objectContaining({ setupFailedExitCode: 17, setupFailedAgentRunning: true }));
 		expect(push).toHaveBeenCalledWith("cliToast", expect.objectContaining({ message: expect.stringContaining("server: Error: server still alive") }));
 	});
@@ -1141,8 +1157,10 @@ describe("launch registration of a fresh Claude session", () => {
 
 	it("keeps a failure recorded for this very launch (it exited at once) and clears one of an older launch", async () => {
 		await launchTaskPty(makeProject(), makeTask(), WORKTREE);
-		const mutator = vi.mocked(data.updateTaskWith).mock.calls[0][2] as (t: Task) => { updates: Partial<Task> };
 		const row = (sessionId: string) => ({ launchFailure: { exitCode: 2, at: "t", output: null, neverStarted: true, sessionId } }) as Task;
+		// The pane binding is a locked write too: the failure clear is the mutator that reads the row's failure.
+		const mutator = vi.mocked(data.updateTaskWith).mock.calls.map((call) => call[2] as (t: Task) => { updates: Partial<Task> })
+			.find((candidate) => "launchFailure" in candidate(row("older-launch")).updates)!;
 		expect(mutator(row(persistedSessionId())).updates).toEqual({});
 		expect(mutator(row("older-launch")).updates).toEqual({ launchFailure: undefined });
 	});
@@ -1253,8 +1271,9 @@ describe("a new launch supersedes the previous run's failure", () => {
 
 	it("clears the failure of the row when an agent launches", async () => {
 		await launchTaskPty(makeProject(), makeTask(), WORKTREE);
-		expect(clearPatches()).toEqual([{ launchFailure: undefined }]);
-		const mutator = vi.mocked(data.updateTaskWith).mock.calls[0][2] as (t: Task) => { updates: Partial<Task> };
+		expect(clearPatches().filter((patch) => "launchFailure" in patch)).toEqual([{ launchFailure: undefined }]);
+		const mutator = vi.mocked(data.updateTaskWith).mock.calls.map((call) => call[2] as (t: Task) => { updates: Partial<Task> })
+			.find((candidate) => "launchFailure" in candidate(makeTask({ launchFailure: failure })).updates)!;
 		expect(mutator(makeTask()).updates).toEqual({});
 	});
 
@@ -1304,13 +1323,13 @@ describe("a new launch supersedes the previous run's failure", () => {
 		const task = makeTask({ launchFailure: failure, sessionState: { panes: [{ main: true, agentCmd: "claude", agentId: null, configId: null, sessionId: "dead-1" }] } });
 		let persisted: Task = structuredClone(task);
 		vi.mocked(data.updateTask).mockImplementation((async (_p: unknown, _id: string, updates: Partial<Task>) => {
-			if (updates.sessionState?.panes[0]?.paneId) throw new Error("pane binding write failed after spawn");
 			persisted = { ...persisted, ...updates };
 			return persisted;
 		}) as never);
 		vi.mocked(data.updateTaskWith).mockImplementation((async (_p: unknown, _id: string, mutator: (t: Task) => { updates: Partial<Task>; result: unknown }) => {
 			const { updates, result } = mutator(persisted);
-			persisted = { ...persisted, ...updates };
+			if (updates.sessionState?.panes[0]?.paneId) throw new Error("pane binding write failed after spawn");
+			persisted = { ...persisted, ...updates};
 			return { task: persisted, result };
 		}) as never);
 

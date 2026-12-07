@@ -86,10 +86,11 @@ async function persistInitialAgentPaneId(
 	for (let attempt = 0; attempt < MAIN_AGENT_PANE_CAPTURE_ATTEMPTS; attempt++) {
 		const paneIds = knownPaneId ? [knownPaneId] : await pty.listPaneIds(task.id, socket);
 		if (paneIds.length === 1 && paneIds[0]) {
-			const current = await data.getTask(project, task.id);
-			await data.updateTask(project, task.id, {
-				sessionState: { panes: [{ ...paneEntry, paneId: paneIds[0] }, ...(current?.sessionState?.panes.slice(1) ?? [])] },
-			});
+			// Under the task lock: a restore registering the extras meanwhile must not be overwritten.
+			await data.updateTaskWith(project, task.id, (current) => ({
+				updates: { sessionState: { panes: [{ ...paneEntry, paneId: paneIds[0] }, ...(current.sessionState?.panes.slice(1) ?? [])] } },
+				result: null,
+			}));
 			void markAgentPane(socket, paneIds[0]);
 			log.info("Persisted initial agent pane ID", {
 				taskId: task.id.slice(0, 8),
@@ -556,6 +557,7 @@ async function launchTaskPtyOnce(
 	let freshLaunchSessionId: string | null = null;
 	let agentFromDefault = false;
 	let launchBedrockProfile: string | null | undefined;
+	let paneConfigId: string | null | undefined;
 
 	try {
 		// Recovery carries the pane's account alongside its session id. Older pane
@@ -693,6 +695,7 @@ async function launchTaskPtyOnce(
 			progress.openCodeSessionId = prepared.sessionId;
 		}
 
+		paneConfigId = presetFollowsTask ? configId ?? task.configId : configId ?? null;
 		// Persist session state as pane[0] for the main agent pane.
 		// Skip when reconnecting to an existing tmux session (sessionState is already correct).
 		if (!skipSessionPersist && !opts?.shellNotice) {
@@ -714,7 +717,7 @@ async function launchTaskPtyOnce(
 				agentCmd: resolvedBaseCmd,
 				sessionId: effectiveSessionId ?? null,
 				agentId: agentId ?? task.agentId,
-				configId: presetFollowsTask ? configId ?? task.configId : configId ?? null,
+				configId: paneConfigId,
 				accountId: !routesAccount && !staleAccountDropped && !projectLoginKept ? accountId : (agentKey(resolvedBaseCmd, resolvedAgentFamily) === "codex"
 					? codexAccountIdForHome(extraEnv.CODEX_HOME) : undefined) ?? launchAccountId,
 				agentFamily: resolvedAgentFamily,
@@ -963,7 +966,7 @@ async function launchTaskPtyOnce(
 			agentCmd: resolvedBaseCmd,
 			sessionId: openCodeSessionId,
 			agentId: agentId ?? task.agentId,
-			configId: configId ?? task.configId,
+			configId: paneConfigId,
 			accountId: launchAccountId,
 			agentFamily: resolvedAgentFamily,
 		}, { required: true });

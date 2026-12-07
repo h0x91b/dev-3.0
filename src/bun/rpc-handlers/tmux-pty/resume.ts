@@ -22,7 +22,6 @@ import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import { taskMainAgentLiveness } from "../../scheduled-message-author";
 import { NATIVE_AGENT_PANE_ID } from "../../agent-prompt-native";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
-import { findAgentConfig } from "../../../shared/agent-live-models";
 import type { ResumePaneMode, ResumePaneReport, ResumeUnavailableReason, TaskResumeResult } from "../../../shared/agent-resume";
 import { WAKE_SHELL_NOTICE } from "../../../shared/task-hibernate";
 import { mainAgentNeverStarted } from "../../../shared/agent-launch-failure";
@@ -151,21 +150,23 @@ export async function agentOfLegacyPane(pane: Pick<PaneSessionEntry, "agentCmd" 
 	return key ? pick(allAgents.filter((agent) => agentKey(agent.baseCommand, agent.agentFamily) === key)) : null;
 }
 
-/** An agent or user preset missing from the list read from an unreadable store may still exist in the stored file. */
-function savedAgentUncertain(allAgents: readonly CodingAgent[], agentId: string, configId: string | null | undefined): boolean {
-	const agent = allAgents.find((entry) => entry.id === agentId);
-	return !agent || (!!configId && !findAgentConfig(agent, configId));
+/**
+ * Whether a saved pane's agent can be launched: deleting an agent leaves the ids saved on panes behind.
+ * An unreadable store yields only the shipped builtins, without the user's agents, presets and overrides
+ * (an override such as the OpenCode protocol changes the command), so every saved pane is "unknown", whatever
+ * its agent or none (a legacy pane resolves by command against the same list).
+ */
+export async function savedAgentVerdict(agentId: string | null): Promise<"exists" | "deleted" | "unknown"> {
+	const { agents: allAgents, storeUnreadable } = await agents.getAllAgentsWithStoreState();
+	if (storeUnreadable) return "unknown";
+	return agentId === null || allAgents.some((agent) => agent.id === agentId) ? "exists" : "deleted";
 }
 
-/**
- * Whether a saved pane's agent record still exists: deleting an agent leaves the ids saved on panes behind.
- * An unreadable store lists only the builtins and their shipped presets, so a missing agent or saved preset
- * there is "unknown", not "deleted". A missing preset in a readable store keeps the agent's fallback preset.
- */
-export async function savedAgentVerdict(agentId: string, configId?: string | null): Promise<"exists" | "deleted" | "unknown"> {
-	const { agents: allAgents, storeUnreadable } = await agents.getAllAgentsWithStoreState();
-	if (storeUnreadable && savedAgentUncertain(allAgents, agentId, configId)) return "unknown";
-	return allAgents.some((agent) => agent.id === agentId) ? "exists" : "deleted";
+/** Why a Codex extra stays parked, in words fit for the badge. */
+function codexParkedCause(err: unknown): string {
+	if (err instanceof CodexSelectionRefusal && err.kind === "account-mismatch") return "a Codex conversation belongs to another account";
+	if (err instanceof CodexSelectionRefusal && err.kind === "ambiguous") return "more than one Codex conversation could fit";
+	return "a Codex conversation could not be read";
 }
 
 /** A resume asked to refuse rather than guess (`dev3 agent resume`) found nothing safe to reopen. Nothing was launched. */
@@ -371,13 +372,14 @@ const sameSavedAgent = (a: PaneSessionEntry, b: PaneSessionEntry) =>
  * Rewrites saved extra panes as stored now, under the task lock: at the saved index, else among the extras,
  * and only an entry of the same agent whose conversation id fits (`exactId`: the same stored id, even none).
  * `apply` returning null removes the entry. The main entry is never touched.
+ * Resolves false when `isCurrent` says the session was replaced: nothing was written.
  */
-async function rewriteSavedPanes(project: Project, task: Task, changes: ReadonlyArray<{ index: number; saved: PaneSessionEntry; ids: ReadonlyArray<string | null>; apply: (current: PaneSessionEntry) => PaneSessionEntry | null; exactId?: boolean; required?: boolean }>, isCurrent?: () => boolean): Promise<void> {
-	if (!changes.length) return;
-	await data.updateTaskWith(project, task.id, (current) => {
-		if (isCurrent && !isCurrent()) return { updates: {}, result: null };
+async function rewriteSavedPanes(project: Project, task: Task, changes: ReadonlyArray<{ index: number; saved: PaneSessionEntry; ids: ReadonlyArray<string | null>; apply: (current: PaneSessionEntry) => PaneSessionEntry | null; exactId?: boolean; required?: boolean }>, isCurrent?: () => boolean): Promise<boolean> {
+	if (!changes.length) return true;
+	const { result: current } = await data.updateTaskWith(project, task.id, (current) => {
+		if (isCurrent && !isCurrent()) return { updates: {}, result: false };
 		// A cleared list is an empty one: a required entry missing from it still fails.
-		if (!current.sessionState && !changes.some((change) => change.required)) return { updates: {}, result: null };
+		if (!current.sessionState && !changes.some((change) => change.required)) return { updates: {}, result: true };
 		const panes = [...(current.sessionState?.panes ?? [])];
 		const taken = new Set<number>();
 		const removed = new Set<number>();
@@ -396,8 +398,9 @@ async function rewriteSavedPanes(project: Project, task: Task, changes: Readonly
 			if (next) panes[at] = next;
 			else removed.add(at);
 		}
-		return { updates: taken.size ? { sessionState: { panes: panes.filter((_, i) => !removed.has(i)) } } : {}, result: null };
+		return { updates: taken.size ? { sessionState: { panes: panes.filter((_, i) => !removed.has(i)) } } : {}, result: true };
 	});
+	return current;
 }
 
 /** Marks saved panes as parked: no live pane, conversation kept, so a pane exit neither drops nor adopts them. */
@@ -569,11 +572,27 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 			}
 			await restoreWindowSizing();
 			restored = paneIdUpdates.length;
+			/** Closes panes nobody recorded and stops their OpenCode servers, each guarded so one failure leaves no other behind. */
+			const discard = async (updates: typeof paneIdUpdates, detail: string) => {
+				for (const update of updates) {
+					await tmux.killPane(update.paneId, { socket }).catch((closeError) => {
+						log.warn("Could not close an unregistered resumed pane", { paneId: update.paneId, error: String(closeError) });
+					});
+					if (update.openCodeSessionId) {
+						await stopOpenCodeServer(task.id, update.openCodeSessionId).catch((stopError) => {
+							log.warn("Could not stop the OpenCode server of an unregistered pane", { taskId: task.id.slice(0, 8), error: String(stopError) });
+						});
+					}
+					restored--;
+					if (reports) reports[update.index] = { ...reports[update.index], status: "failed", detail };
+				}
+			};
 			// Update pane IDs (they change across tmux server restarts) and the ids each pane resumed.
 			// A replaced session's ids are dead: the rewrite re-checks that under the lock.
-			if (paneIdUpdates.length > 0 && !replaced()) {
+			let sessionReplaced = replaced();
+			if (paneIdUpdates.length > 0 && !sessionReplaced) {
 				try {
-					await rewriteSavedPanes(project, task, paneIdUpdates.map(({ index, paneId, accountId, sessionId, projectLogin, openCodeSessionId }) => ({
+					sessionReplaced = !(await rewriteSavedPanes(project, task, paneIdUpdates.map(({ index, paneId, accountId, sessionId, projectLogin, openCodeSessionId }) => ({
 						index,
 						saved: panes[index],
 						required: !!openCodeSessionId,
@@ -585,23 +604,15 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 							const originCwd = resumed === prior.sessionId ? prior.sessionOriginCwd : undefined;
 							return { ...prior, paneId, accountId, sessionId: resumed, sessionOriginCwd: originCwd, parked: undefined, projectLogin: projectLogin || undefined };
 						},
-					})), isCurrent);
+					})), isCurrent));
 				} catch (err) {
 					log.warn("Failed to update pane IDs after resume (non-fatal)", { error: String(err) });
 					// A resumed V2 pane nobody recorded would keep a server nobody can stop: undo it.
-					for (const update of paneIdUpdates) {
-						if (!update.openCodeSessionId) continue;
-						await tmux.killPane(update.paneId, { socket }).catch((closeError) => {
-							log.warn("Could not close an unregistered resumed OpenCode pane", { paneId: update.paneId, error: String(closeError) });
-						});
-						await stopOpenCodeServer(task.id, update.openCodeSessionId);
-						restored--;
-						if (reports) reports[update.index] = { ...reports[update.index], status: "failed", detail: `Pane ownership could not be saved: ${String(err)}` };
-					}
+					await discard(paneIdUpdates.filter((update) => update.openCodeSessionId), `Pane ownership could not be saved: ${String(err)}`);
 				}
-			} else {
-				for (const update of paneIdUpdates) if (update.openCodeSessionId) await stopOpenCodeServer(task.id, update.openCodeSessionId);
 			}
+			// Nothing of a replaced session is recorded, so none of its panes may outlive it.
+			if (sessionReplaced) await discard(paneIdUpdates, "The session was replaced before this agent was restored.");
 		}
 	}
 	return restored;
@@ -729,14 +740,13 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 			let why: string | null = null;
 			// Never resumable by id, so restoring it later cannot work either; a chooser that threw may succeed next time.
 			let neverResumable = true;
-			if (pane.agentId && (!allAgents.some((agent) => agent.id === pane.agentId) || (storeUnreadable && savedAgentUncertain(allAgents, pane.agentId, pane.configId)))) {
+			if (storeUnreadable) {
+				// The fallback list holds the shipped builtins only, without the user's agents, presets and overrides: nothing saved is launched from it.
+				why = "the agent list could not be read";
+				neverResumable = false;
+				parkedCauses.add(why);
+			} else if (pane.agentId && !allAgents.some((agent) => agent.id === pane.agentId)) {
 				why = "its agent no longer exists";
-				// An unreadable agent store lists only the builtins and their shipped presets: a custom agent or preset may still exist there.
-				if (storeUnreadable) {
-					why = "the agent list could not be read";
-					neverResumable = false;
-					parkedCauses.add(why);
-				}
 			} else if (isCodexPane(pane, allAgents) && !pane.sessionId) {
 				// Codex records its conversation only once running: with none saved, the reopen selection has nothing to pick.
 				why = "no Codex conversation was recorded for it";
@@ -750,7 +760,7 @@ export async function restoreReopenedExtraPanes(project: Project, task: Task, wo
 					why = err instanceof Error ? err.message : String(err);
 					// The selector's "nothing recorded" verdict is final; a store that could not be read is not.
 					neverResumable = err instanceof CodexSelectionRefusal && err.kind === "none";
-					if (!neverResumable) parkedCauses.add("a Codex conversation could not be read");
+					if (!neverResumable) parkedCauses.add(codexParkedCause(err));
 				}
 			} else if (!paneHarnessCanResume(pane, allAgents)) why = "its agent cannot resume a conversation";
 			else if (!targets[i].sessionId || targets[i].mode === "agent-latest" || targets[i].mode === "fresh-session") why = "its conversation id is not known";

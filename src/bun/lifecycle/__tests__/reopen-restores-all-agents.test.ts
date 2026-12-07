@@ -207,7 +207,7 @@ describe("reopen of a task with extra agents", () => {
 		const saved = savedTask([customMain, codexExtra]);
 		const outcome = await executeLifecycleEffect(reopen(), context(saved));
 		expect(launchTaskPty).toHaveBeenCalledOnce();
-		expect(savedAgentVerdict).toHaveBeenCalledWith("custom-claude", "claude-opus");
+		expect(savedAgentVerdict).toHaveBeenCalledWith("custom-claude");
 		const reason = "The agent store could not be read, so this task's saved agents were not started. Fix agents.json, then use Resume Session.";
 		// The saved agent is not in the list: nothing may resolve it, so the shell launch names no agent.
 		expect(launchArgs()[3]).toBeNull();
@@ -223,6 +223,23 @@ describe("reopen of a task with extra agents", () => {
 		expect(outcome).toMatchObject({ followUp: { type: "preparationSucceeded" } });
 	});
 
+	it("an unreadable agent store also parks a builtin main with its shipped preset and a legacy main without an agent id", async () => {
+		vi.mocked(savedAgentVerdict).mockResolvedValue("unknown");
+		for (const main of [claudeMain, { main: true, agentCmd: "claude", agentId: null, sessionId: S1 }]) {
+			vi.mocked(launchTaskPty).mockClear();
+			vi.mocked(agentOfLegacyPane).mockClear();
+			await executeLifecycleEffect(reopen(), context(savedTask([main, codexExtra])));
+			expect(savedAgentVerdict).toHaveBeenLastCalledWith(main.agentId);
+			expect(launchTaskPty).toHaveBeenCalledOnce();
+			expect(launchArgs()[3]).toBeNull();
+			expect(launchArgs()[6]).toBe(false);
+			expect(launchArgs()[7]).toMatchObject({ shellNotice: expect.stringContaining("could not be read") });
+			expect(launchArgs()[7]).not.toHaveProperty("freshSessionId");
+			expect(agentOfLegacyPane).not.toHaveBeenCalled();
+		}
+		expect(restoreReopenedExtraPanes).not.toHaveBeenCalled();
+	});
+
 	it("a column agent entry saved on the task is neither the main nor restored as an extra", async () => {
 		const columnEntry = { ...agyExtra, columnAgent: true };
 		await executeLifecycleEffect(reopen(), context(savedTask([columnEntry, claudeMain, codexExtra])));
@@ -235,8 +252,16 @@ describe("reopen of a task with extra agents", () => {
 		await executeLifecycleEffect(reopen(), context(savedTask([{ ...agyExtra, columnAgent: true }, { ...codexExtra, columnAgent: true }], { agentId: "builtin-claude", configId: null })));
 		expect(launchArgs()[3]).toBe("builtin-claude");
 		expect((launchArgs()[1] as Task).sessionState).toBeUndefined();
+		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), TASK_ID, { sessionState: null });
 		expect(resolveResumeTargets).not.toHaveBeenCalled();
 		expect(restoreReopenedExtraPanes).not.toHaveBeenCalled();
+	});
+
+	it("column agent entries are cleared on disk even when the launch ends in a Codex shell notice", async () => {
+		chooseTaskCodexConversations.mockRejectedValue(new Error("Cannot resume Codex: not recorded"));
+		await executeLifecycleEffect(reopen(), context(savedTask([{ ...agyExtra, columnAgent: true }])));
+		expect(launchArgs()[7]).toMatchObject({ shellNotice: "Cannot resume Codex: not recorded" });
+		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), TASK_ID, { sessionState: null });
 	});
 
 	it("a main whose saved agent exists raises no badge", async () => {
