@@ -1099,10 +1099,9 @@ export async function resolveClaudePickLaunch(accountId: string | null | undefin
 /** Inject the active managed account's env into Claude-based commands (agent
  *  account switcher): CLAUDE_CONFIG_DIR for OAuth accounts, plus ANTHROPIC_*
  *  and extra vars for API profiles. An explicit CLAUDE_CONFIG_DIR in the
- *  config's envVars disables the injection (the other accounts' keys are still
- *  cleared), and per-key values set by the config always win. Affects new
- *  sessions only; running agents keep their in-memory credentials. Throws when
- *  the selected account cannot launch. */
+ *  config's envVars disables the injection entirely, and per-key values set by
+ *  the config always win. Affects new sessions only; running agents keep their
+ *  in-memory credentials. Throws when the selected account cannot launch. */
 async function applyClaudeAccountEnv(
 	baseCmd: string,
 	extraEnv: Record<string, string>,
@@ -1112,18 +1111,13 @@ async function applyClaudeAccountEnv(
 	projectEnv?: Record<string, string>,
 	envAccountId?: string,
 ): Promise<void> {
-	if (!isClaudeCommand(baseCmd, family)) return;
-	if (extraEnv.CLAUDE_CONFIG_DIR) {
-		fillOtherAccountsEnv(extraEnv, projectEnv);
-		return;
-	}
+	if (!isClaudeCommand(baseCmd, family) || extraEnv.CLAUDE_CONFIG_DIR) return;
 	// Not caught: an account that cannot launch must fail the launch, not fall back to the system login.
 	const accountEnv = await getActiveClaudeSessionEnv(keepsProjectClaudeConfig ? null : accountId);
 	// Clear a previous API profile's leftovers, but let the project env's folder through.
 	if (keepsProjectClaudeConfig) delete accountEnv.CLAUDE_CONFIG_DIR;
 	if (envAccountId) Object.assign(accountEnv, getClaudeAccountUserEnv(envAccountId));
 	fillAccountEnv(extraEnv, accountEnv, projectEnv, (key) => key === "CLAUDE_CONFIG_DIR" || isClaudeBackendKey(key));
-	fillOtherAccountsEnv(extraEnv, projectEnv);
 }
 
 /** Fill the keys `extraEnv` lacks from the account env. An unset marker never erases a key the
@@ -1132,18 +1126,21 @@ function fillAccountEnv(
 	extraEnv: Record<string, string>,
 	accountEnv: Record<string, string>,
 	projectEnv: Record<string, string> | undefined,
-	unsetsOwn: (key: string) => boolean,
+	unsetsOwn?: (key: string) => boolean,
 ): void {
 	for (const [key, value] of Object.entries(accountEnv)) {
 		if (key in extraEnv) continue;
-		if (value === ENV_UNSET && projectEnv && key in projectEnv && !unsetsOwn(key)) continue;
+		if (value === ENV_UNSET && projectEnv && key in projectEnv && !unsetsOwn?.(key)) continue;
 		extraEnv[key] = value;
 	}
 }
 
-/** Clear the other accounts' env keys a tmux session may still hold. A key the launch or the
- *  project env sets is left alone. */
-function fillOtherAccountsEnv(extraEnv: Record<string, string>, projectEnv: Record<string, string> | undefined): void {
+/** Clear the other accounts' env keys a tmux session may still hold, on a launch of an account-aware
+ *  agent. A key the launch or the project env sets is left alone. Runs after the launch config is
+ *  resolved: a restored shell value must not read as an explicit override (e.g. `ANTHROPIC_MODEL`). */
+function fillOtherAccountsEnv(baseCmd: string, family: AgentFamily | undefined, extraEnv: Record<string, string>, projectEnv: Record<string, string> | undefined): void {
+	const kind = agentKey(baseCmd, family);
+	if (!isClaudeCommand(baseCmd, family) && kind !== "codex" && kind !== "omp" && kind !== "pi") return;
 	for (const [key, value] of Object.entries(otherAccountsEnvCleanup())) {
 		if (!(key in extraEnv) && !(projectEnv && key in projectEnv)) extraEnv[key] = value;
 	}
@@ -1188,10 +1185,9 @@ async function applyCodexAccountEnv(
 ): Promise<void> {
 	// Codex account switcher is an orthogonal feature (kept in front of the
 	// adapter seam), but it still keys on which CLI this is, not on the file name.
-	if (agentKey(baseCmd, family) !== "codex") return;
+	if (agentKey(baseCmd, family) !== "codex" || extraEnv.CODEX_HOME) return;
 	try {
-		if (!extraEnv.CODEX_HOME) fillAccountEnv(extraEnv, await getActiveCodexSessionEnv(accountId), projectEnv, (key) => key === "CODEX_HOME");
-		fillOtherAccountsEnv(extraEnv, projectEnv);
+		fillAccountEnv(extraEnv, await getActiveCodexSessionEnv(accountId), projectEnv);
 	} catch (err) {
 		log.warn("Failed to resolve active Codex account env", { error: String(err) });
 	}
@@ -1208,10 +1204,9 @@ async function applyAgentDirAccountEnv(
 	projectEnv?: Record<string, string>,
 ): Promise<void> {
 	const kind = agentKey(baseCmd, family);
-	if (kind !== "omp" && kind !== "pi") return;
+	if ((kind !== "omp" && kind !== "pi") || extraEnv.PI_CODING_AGENT_DIR) return;
 	try {
-		if (!extraEnv.PI_CODING_AGENT_DIR) fillAccountEnv(extraEnv, await getActiveAgentDirSessionEnv(kind, accountId), projectEnv, (key) => key === "PI_CODING_AGENT_DIR");
-		fillOtherAccountsEnv(extraEnv, projectEnv);
+		fillAccountEnv(extraEnv, await getActiveAgentDirSessionEnv(kind, accountId), projectEnv, (key) => key === "PI_CODING_AGENT_DIR");
 	} catch (err) {
 		log.warn("Failed to resolve active agent-dir account env", { kind, error: String(err) });
 	}
@@ -1371,6 +1366,7 @@ export async function resolveCommandForAgent(
 		resolveLaunchConfig(routed.config, agentWithPath, baseCmd, extraEnv, routed.pinnedModel),
 		baseCmd, extraEnv, ctx.worktreePath, agentWithPath.agentFamily,
 	);
+	fillOtherAccountsEnv(baseCmd, agentWithPath.agentFamily, extraEnv, options?.projectEnv);
 	const commandResolution = await resolveAgentCommandDetails(agentWithPath, launchConfig, ctx, {
 		...routed.options,
 		leanProtocol: settings.leanAgentProtocol === true,
@@ -1543,6 +1539,7 @@ export async function resolveCommandForProject(
 			resolveLaunchConfig(routed.config, agentWithPath, baseCmd, extraEnv, routed.pinnedModel),
 			baseCmd, extraEnv, ctx.worktreePath, agentWithPath.agentFamily,
 		);
+		fillOtherAccountsEnv(baseCmd, agentWithPath.agentFamily, extraEnv, options?.projectEnv);
 		const commandResolution = await resolveAgentCommandDetails(agentWithPath, launchConfig, ctx, {
 		...routed.options,
 		leanProtocol: settings.leanAgentProtocol === true,

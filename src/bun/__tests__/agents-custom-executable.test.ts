@@ -265,6 +265,21 @@ describe("another kind's account env on a Claude launch with no Claude account",
 		expect(resolved.extraEnv.ANTHROPIC_BASE_URL).toBeUndefined();
 	});
 
+	it("restores a shell ANTHROPIC_MODEL without reading it as an override of the preset's --model", async () => {
+		const paths = { ...(state.paths as AccountPaths), ompAgentHome: join(root, ".omp", "agent"), piAgentHome: join(root, ".pi", "agent") };
+		state.paths = paths;
+		const { accountId } = await prepareAgentDirLogin("omp", paths);
+		const omp = await completeAgentDirLogin("omp", accountId, paths, async () => [{ provider: "openai-codex", identityKey: "email:a@example.com", orgName: null }]);
+		setAgentAccountEnvText("omp", omp.id, "ANTHROPIC_MODEL=account-model", paths);
+		vi.stubEnv("ANTHROPIC_MODEL", "shell-default");
+		const withShell = await resolveCommandForAgent("builtin-claude", null, ctx, {});
+		vi.stubEnv("ANTHROPIC_MODEL", undefined);
+		const without = await resolveCommandForAgent("builtin-claude", null, ctx, {});
+		expect(withShell.extraEnv.ANTHROPIC_MODEL, "restored for the session").toBe("shell-default");
+		expect(withShell.command).not.toContain("shell-default");
+		expect(withShell.command, "same command as without the shell value").toBe(without.command);
+	});
+
 	it("clears the key without a project value, or restores the shell's", async () => {
 		await addOmpAccountWithBaseUrl();
 		vi.stubEnv("ANTHROPIC_BASE_URL", undefined);

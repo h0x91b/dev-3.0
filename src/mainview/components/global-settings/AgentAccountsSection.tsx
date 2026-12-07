@@ -620,7 +620,15 @@ function AccountEnvEditor({
 	const [error, setError] = useState<string | null>(null);
 	const areaRef = useRef<HTMLTextAreaElement>(null);
 	const wrapperRef = useRef<HTMLDivElement>(null);
+	const mountedRef = useRef(true);
 	const canSave = !loading && !saving && text !== saved;
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
 
 	// Keeps Escape inside the editor while the textarea is still disabled.
 	useEffect(() => {
@@ -666,7 +674,13 @@ function AccountEnvEditor({
 			await api.request.setAgentAccountEnv({ kind, accountId, envText: text });
 			onSaved();
 		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
+			const message = err instanceof Error ? err.message : String(err);
+			// The editor closed while the save was in flight: no field is left to show the error.
+			if (!mountedRef.current) {
+				toast.error(message, { source: "settings" });
+				return;
+			}
+			setError(message);
 			setSaving(false);
 		}
 	}

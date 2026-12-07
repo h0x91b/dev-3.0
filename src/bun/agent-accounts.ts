@@ -85,6 +85,7 @@ import {
 	providerLoginsIdentity,
 	shortCodexWorkspaceId,
 } from "../shared/agent-accounts";
+import { ENV_KEY_RE } from "../shared/env-text";
 import { writePiLoginExtension } from "../shared/pi-login-extension";
 import { ensureCodexDev3Rules } from "./codex-rules";
 import { createLogger } from "./logger";
@@ -673,7 +674,7 @@ function accountEnvFile(kind: AgentAccountKind, id: string, paths: AccountPaths)
 }
 
 function accountEnvKeyProblem(key: string): string | null {
-	if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return "is not a valid variable name";
+	if (!ENV_KEY_RE.test(key)) return "is not a valid variable name";
 	const upper = key.toUpperCase();
 	if (upper === "CLAUDE_CONFIG_DIR" || upper === "CODEX_HOME" || upper === "PI_CODING_AGENT_DIR") return "is set by dev3 for agent accounts";
 	if (upper === "HOME" || upper === "PATH" || upper.startsWith("DEV3_")) return "is reserved";
@@ -696,11 +697,6 @@ function readAccountEnv(kind: AgentAccountKind, id: string, paths: AccountPaths)
 function accountEnvAccountIds(kind: AgentAccountKind, paths: AccountPaths): string[] {
 	if (isAgentDirAccountKind(kind)) return loadAgentDirRegistry(kind, paths).accounts.map((e) => e.id);
 	return loadRegistry(paths)[kind].accounts.filter((e) => e.auth !== "api").map((e) => e.id);
-}
-
-/** Add the selected account's env; `env` holds only the kind's own variable, which the account env never carries. */
-function applyAccountEnv(env: Record<string, string>, kind: AgentAccountKind, id: string, paths: AccountPaths): void {
-	Object.assign(env, readAccountEnv(kind, id, paths));
 }
 
 /** A tmux server keeps the env of earlier launches. Every key any account sets maps to the shell
@@ -1012,7 +1008,7 @@ export async function getActiveClaudeSessionEnv(
 		const { entry, dir } = selected;
 		scaffoldClaudeAccountDir(dir, paths); // foreign-code launches skip getActiveClaudeConfigDir, so converge here too
 		env.CLAUDE_CONFIG_DIR = dir;
-		if (entry.auth !== "api") applyAccountEnv(env, "claude", entry.id, paths);
+		if (entry.auth !== "api") Object.assign(env, readAccountEnv("claude", entry.id, paths));
 		if (entry.auth === "api") {
 			const profile = readApiProfile(entry.id, paths);
 			if (profile) {
@@ -1048,7 +1044,7 @@ export async function getActiveCodexSessionEnv(
 	// A missing snapshot (account added but creds gone) falls back to the system login.
 	if (id && registry.codex.accounts.some((e) => e.id === id) && existsSync(codexAccountAuthFile(id, paths))) {
 		env.CODEX_HOME = ensureCodexAccountHome(id, paths);
-		applyAccountEnv(env, "codex", id, paths);
+		Object.assign(env, readAccountEnv("codex", id, paths));
 	}
 	return env;
 }
@@ -1068,7 +1064,7 @@ export async function getActiveAgentDirSessionEnv(
 	const env: Record<string, string> = {};
 	if (id && registry.accounts.some((e) => e.id === id)) {
 		env.PI_CODING_AGENT_DIR = scaffoldAgentDirAccount(kind, id, paths);
-		applyAccountEnv(env, kind, id, paths);
+		Object.assign(env, readAccountEnv(kind, id, paths));
 	} else if (AGENT_DIR_ACCOUNT_KINDS.some((k) => (k === kind ? registry : loadAgentDirRegistry(k, paths)).accounts.length > 0)) {
 		env.PI_CODING_AGENT_DIR = ENV_UNSET;
 	}

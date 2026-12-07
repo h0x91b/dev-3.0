@@ -1316,6 +1316,23 @@ describe("AgentAccountsSection", () => {
 			expect(document.activeElement, "focus is not pulled back to the saved account").not.toBe(dana);
 		});
 
+		it("reports a save that fails after its editor closed as a toast", async () => {
+			let rejectSave: (err: Error) => void = () => {};
+			mockedApi.request.setAgentAccountEnv.mockReturnValue(new Promise<void>((_, reject) => (rejectSave = reject)));
+			const errorSpy = vi.spyOn(toast, "error").mockImplementation(() => "test-toast");
+			const user = userEvent.setup();
+			renderSection();
+			await user.click(await screen.findByRole("button", { name: "Environment variables for Dana" }));
+			const area = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(area.value).toBe("MY_PROFILE=work"));
+			await user.type(area, "\nHOME=/x");
+			await user.click(screen.getByRole("button", { name: "Save changes" }));
+			await user.click(screen.getByRole("button", { name: "Environment variables for work@example.com" }));
+			await waitFor(() => expect(mockedApi.request.getAgentAccountEnv).toHaveBeenLastCalledWith({ kind: "claude", accountId: "cl-1" }));
+			rejectSave(new Error("Variable HOME is reserved"));
+			await waitFor(() => expect(errorSpy).toHaveBeenCalledWith("Variable HOME is reserved", { source: "settings" }));
+		});
+
 		it("masks the env textarea in streamer mode", async () => {
 			const user = userEvent.setup();
 			renderSection();

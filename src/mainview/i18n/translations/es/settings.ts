@@ -865,7 +865,7 @@ const settings = {
 	"settings.accountsEnvShort": "Env",
 	"settings.accountsEnvFor": "Variables de entorno de {label}",
 	"settings.accountsEnv": "Variables de entorno",
-	"settings.accountsEnvHint": "Se añaden a cada lanzamiento con esta cuenta; las variables del propio preset tienen prioridad. Los lanzamientos con otras cuentas borran estas claves. Una línea KEY=value por variable. Las líneas que empiezan por # no se guardan.",
+	"settings.accountsEnvHint": "Se añaden a cada lanzamiento con esta cuenta; las variables del propio preset tienen prioridad. Los lanzamientos con otras cuentas restablecen estas claves al valor del shell o del proyecto. Una línea KEY=value por variable. Las líneas que empiezan por # no se guardan.",
 	"settings.accountsEnvSaved": "Variables de entorno guardadas",
 	"settings.accountsSwitchConfirmTitle": "¿Cambiar la cuenta activa?",
 	"settings.accountsSwitchConfirmMessage": "Cada sesión de agente NUEVA — nuevas tareas, agentes generados, agentes de equipo, bug hunters, revisiones automáticas — se iniciará y facturará con «{name}». Las sesiones ya en ejecución no se ven afectadas y conservan su inicio de sesión actual. El cambio se aplica a toda la máquina hasta que lo reviertas — es tu responsabilidad.\n\nLa cuenta solo se aplica a los agentes que lanza dev3 por ti — usa Spawn agent, Find bugs, Create task y los demás botones de la app. Si ejecutas «claude» tú mismo en una terminal, dev3 no puede inyectar la cuenta y usará tu login por defecto.",
