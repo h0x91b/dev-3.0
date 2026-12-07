@@ -4,7 +4,7 @@ import { qualifyRefsFor, renumberSelfRefs } from "../shared/task-refs";
 import { qualifyPathsFor } from "../shared/path-refs";
 import { writerOnly } from "./path-ref-resolve";
 import { liveProjectDataDir, liveStorage } from "./project-storage-live";
-import type { Project, Task, TaskHistoryChange, TaskHistoryEntry, TaskMovement, TaskOrigin, TaskPriority, TaskStatus, TaskType, TipState } from "../shared/types";
+import type { Project, ProjectFocus, Task, TaskHistoryChange, TaskHistoryEntry, TaskMovement, TaskOrigin, TaskPriority, TaskStatus, TaskType, TipState } from "../shared/types";
 import { appendTaskMovement, DEFAULT_PRIORITY, DEFAULT_REVIEW_AGENT_ID, DEFAULT_REVIEW_CONFIG_ID, getTaskOverview, getTaskTitle, isStatusGuardBlocked, remapColumnAgents, titleFromDescription } from "../shared/types";
 import {
 	decodeTerminalBackend,
@@ -1521,6 +1521,65 @@ export async function addTaskFocusMs(
 			...(Object.keys(focusByHour).length > 0 ? { focusByHour } : {}),
 		};
 		await rawSaveTasks(project, tasks);
+	});
+}
+
+/**
+ * Attention spent on a project with no task open (board triage, project terminal,
+ * settings), keyed by project id. Its own file so the flushes never rewrite
+ * projects.json, and so the ever-growing hour map never rides on `Project`.
+ */
+const PROJECT_FOCUS_FILE = `${DEV3_HOME}/project-focus.json`;
+
+const isObjectRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const isPositiveMs = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+
+/** Every installed version reads this file, so keep only what the readers can sum; null drops the entry. */
+function normalizeProjectFocus(raw: unknown): ProjectFocus | null {
+	if (!isObjectRecord(raw)) return null;
+	const focusByHour: Record<string, number> = {};
+	if (isObjectRecord(raw.focusByHour)) {
+		for (const [hour, ms] of Object.entries(raw.focusByHour)) if (isPositiveMs(ms)) focusByHour[hour] = ms;
+	}
+	return { focusMs: isPositiveMs(raw.focusMs) ? raw.focusMs : 0, focusByHour };
+}
+
+/** `strict` (the write path) throws on anything but a missing file, so a failed read never rewrites the file as empty. */
+async function rawLoadProjectFocus(strict = false): Promise<Record<string, ProjectFocus>> {
+	try {
+		const parsed = JSON.parse(await readFile(PROJECT_FOCUS_FILE, "utf8"));
+		if (!isObjectRecord(parsed)) throw new Error("project-focus.json is not an object");
+		const all: Record<string, ProjectFocus> = {};
+		for (const [projectId, raw] of Object.entries(parsed)) {
+			const entry = normalizeProjectFocus(raw);
+			if (entry) all[projectId] = entry;
+		}
+		return all;
+	} catch (err: any) {
+		if (err?.code === "ENOENT") return {};
+		if (strict) throw err;
+		log.warn("Failed to read project focus (treated as empty)", { error: String(err) });
+		return {};
+	}
+}
+
+/** Board-level focus per project id; `{}` when none was recorded. */
+export function loadProjectFocus(): Promise<Record<string, ProjectFocus>> {
+	return rawLoadProjectFocus();
+}
+
+/** Add board-level attention to a project, like {@link addTaskFocusMs} does for a task. */
+export async function addProjectFocusMs(projectId: string, ms: number, byHour: Record<string, number> = {}): Promise<void> {
+	if (!(ms > 0)) return;
+	await withFileLock(PROJECT_FOCUS_FILE, async () => {
+		const all = await rawLoadProjectFocus(true);
+		const entry = all[projectId] ?? { focusMs: 0, focusByHour: {} };
+		for (const [hour, hourMs] of Object.entries(byHour)) {
+			if (hourMs > 0) entry.focusByHour[hour] = (entry.focusByHour[hour] ?? 0) + Math.round(hourMs);
+		}
+		entry.focusMs += Math.round(ms);
+		all[projectId] = entry;
+		await atomicWriteFile(PROJECT_FOCUS_FILE, JSON.stringify(all));
 	});
 }
 

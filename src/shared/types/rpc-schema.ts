@@ -1848,6 +1848,8 @@ export type AppRPCSchema = {
 					animationFrameAgeMs?: number | null;
 					/** Since this page last saw keyboard/pointer input — remote users never touch the host's HID. */
 					inputIdleMs?: number;
+					/** Since input inside an artifact iframe, which the artifact's script could forge. */
+					artifactInputIdleMs?: number;
 					/** On screen, so focus time is credited per window instead of to the last route reported. */
 					projectId?: string | null;
 					taskId?: string | null;

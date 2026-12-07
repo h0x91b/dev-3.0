@@ -1,4 +1,4 @@
-import { AGENT_TIME_STATUSES, FOCUS_HOUR_MS, type ProductivityStatEvent, type TaskStatus } from "../../shared/types";
+import { AGENT_TIME_STATUSES, FOCUS_HOUR_MS, type ProductivityStatEvent, type ProjectFocusStat, type TaskStatus } from "../../shared/types";
 
 /**
  * Period-clipped time accounting for the Productivity "Time invested" cards.
@@ -140,6 +140,7 @@ const GAP_TOLERANCE_MS = 60_000;
  * comes from per-hour buckets, attributed by the bucket's start hour, so a
  * window edge can shift up to one hour of focus. `lifetimeFocus` (range "all")
  * sums the whole `focusMs` counter instead — the only window it is exact for.
+ * `projectFocus` (board time, no task open) adds to focus and its project only.
  */
 export function computePeriodTime(
 	events: ProductivityStatEvent[],
@@ -147,6 +148,7 @@ export function computePeriodTime(
 	to: number,
 	nowMs: number,
 	lifetimeFocus = false,
+	projectFocus: ProjectFocusStat[] = [],
 ): PeriodTime {
 	const end = Math.min(to, nowMs);
 	const result: PeriodTime = {
@@ -162,17 +164,31 @@ export function computePeriodTime(
 		perProject: new Map(),
 	};
 	const agentIntervals: Array<[number, number]> = [];
-
-	for (const e of events) {
-		let bucketedFocus = 0;
-		let focusInWindow = 0;
-		for (const [key, ms] of Object.entries(e.focusByHour)) {
+	const sumFocus = (focusByHour: Record<string, number>) => {
+		let bucketed = 0;
+		let inWindow = 0;
+		for (const [key, ms] of Object.entries(focusByHour)) {
 			const hourStart = Number(key) * FOCUS_HOUR_MS;
 			if (!Number.isFinite(hourStart) || !(ms > 0)) continue;
-			bucketedFocus += ms;
+			bucketed += ms;
 			if (result.focusSinceMs == null || hourStart < result.focusSinceMs) result.focusSinceMs = hourStart;
-			if (hourStart >= from && hourStart < end) focusInWindow += ms;
+			if (hourStart >= from && hourStart < end) inWindow += ms;
 		}
+		return { bucketed, inWindow };
+	};
+
+	for (const pf of projectFocus) {
+		const { inWindow } = sumFocus(pf.focusByHour);
+		const focus = lifetimeFocus ? pf.focusMs : inWindow;
+		if (!(focus > 0)) continue;
+		result.focusMs += focus;
+		const pp = result.perProject.get(pf.projectId) ?? { inFlightMs: 0, agentMs: 0, focusMs: 0 };
+		pp.focusMs += focus;
+		result.perProject.set(pf.projectId, pp);
+	}
+
+	for (const e of events) {
+		const { bucketed: bucketedFocus, inWindow: focusInWindow } = sumFocus(e.focusByHour);
 		const untimedFocus = Math.max(0, e.focusMs - bucketedFocus);
 		const focus = lifetimeFocus ? e.focusMs : focusInWindow;
 
