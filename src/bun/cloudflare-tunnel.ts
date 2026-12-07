@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import os from "node:os";
 import { spawn, spawnSync } from "./spawn";
+import { whichSync } from "./which";
 import { createLogger } from "./logger";
 import { isProcessAlive } from "./remote-state";
 import {
@@ -165,8 +166,13 @@ export function isTunnelBinaryAvailable(): boolean {
 	// found", measured on the exact line that runs (see startEntry).
 	if (provider.kind === "custom") return true;
 	if (provider.kind === "misconfigured") return false;
-	const result = spawnSync(["which", "cloudflared"]);
-	return result.exitCode === 0;
+	// Not `which`: plain Windows has none, and Bun throws on the missing executable.
+	return whichSync("cloudflared") !== null;
+}
+
+/** The command that installs the built-in tunnel binary on this platform. */
+export function cloudflaredInstallCommand(platform: NodeJS.Platform = process.platform): string {
+	return platform === "win32" ? "winget install Cloudflare.cloudflared" : "brew install cloudflared";
 }
 
 /**
