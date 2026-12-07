@@ -1,18 +1,29 @@
-/**
- * Base64 data URLs of local images, keyed by absolute path, shared by every
- * thumbnail and the lightbox so a file is read from disk once.
- *
- * Bounded twice: by entry count, and by total characters, because one Retina
- * screenshot is several megabytes of base64 and agents share them all day.
- * The newest entry always stays, even when it alone exceeds the character budget.
- */
+// Base64 data URLs of local images by absolute path, shared by thumbnails and the lightbox.
+// The limits bound images nobody shows: an entry a mounted view holds is pinned, since its
+// string lives on in React state anyway. The newest entry always stays.
 export const DATA_URL_CACHE_MAX = 30;
 export const DATA_URL_CACHE_MAX_CHARS = 64 * 1024 * 1024;
 
 const dataUrlCache = new Map<string, string>();
+const pins = new Map<string, number>();
 let cachedChars = 0;
 
-/** Move key to the most-recently-used end and evict the oldest past either limit. */
+function overLimit(): boolean {
+	return dataUrlCache.size > DATA_URL_CACHE_MAX || cachedChars > DATA_URL_CACHE_MAX_CHARS;
+}
+
+/** Evict least-recently-used unpinned entries, never `keep`, until within both limits. */
+function trim(keep?: string): void {
+	if (!overLimit()) return;
+	for (const [key, value] of dataUrlCache) {
+		if (key === keep || pins.has(key)) continue;
+		dataUrlCache.delete(key);
+		cachedChars -= value.length;
+		if (!overLimit()) return;
+	}
+}
+
+/** Move key to the most-recently-used end and evict past either limit. */
 export function cacheSet(key: string, value: string): void {
 	const previous = dataUrlCache.get(key);
 	if (previous !== undefined) {
@@ -21,11 +32,7 @@ export function cacheSet(key: string, value: string): void {
 	}
 	dataUrlCache.set(key, value);
 	cachedChars += value.length;
-	while (dataUrlCache.size > 1 && (dataUrlCache.size > DATA_URL_CACHE_MAX || cachedChars > DATA_URL_CACHE_MAX_CHARS)) {
-		const [oldest, oldValue] = dataUrlCache.entries().next().value!;
-		dataUrlCache.delete(oldest);
-		cachedChars -= oldValue.length;
-	}
+	trim(key);
 }
 
 /** Read a key and mark it recently used. */
@@ -42,16 +49,35 @@ export function cacheHas(key: string): boolean {
 	return dataUrlCache.has(key);
 }
 
+/**
+ * Keep `key` while a view shows it. Without this, a panel mounting more images than
+ * the limit evicts its own first ones, and every remount reads them all again.
+ */
+export function retainDataUrl(key: string): () => void {
+	pins.set(key, (pins.get(key) ?? 0) + 1);
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		const count = (pins.get(key) ?? 1) - 1;
+		if (count > 0) pins.set(key, count);
+		else pins.delete(key);
+		trim();
+	};
+}
+
+/** Entry count; a diagnostics hook. */
 export function cacheSize(): number {
 	return dataUrlCache.size;
 }
 
-/** Total characters held, for diagnostics and tests. */
+/** Characters held; a diagnostics hook. */
 export function cacheChars(): number {
 	return cachedChars;
 }
 
 export function clearDataUrlCache(): void {
 	dataUrlCache.clear();
+	pins.clear();
 	cachedChars = 0;
 }

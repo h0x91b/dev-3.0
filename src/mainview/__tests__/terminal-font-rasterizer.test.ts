@@ -231,7 +231,7 @@ describe("native terminal rasterization", () => {
 		ctx.font = `16px ${FONT}`;
 		const sources = new Set<HTMLCanvasElement>();
 		ctx.drawImage = ((source: HTMLCanvasElement) => { sources.add(source); }) as typeof ctx.drawImage;
-		for (let i = 0; i < 2500; i++) {
+		for (let i = 0; i < 4000; i++) {
 			ctx.fillStyle = `#${(i * 2654435).toString(16).slice(-6).padStart(6, "0")}`;
 			rasterizer.drawNativeTerminalText(ctx, "H", 0, 16.8, 1.25);
 		}
@@ -261,5 +261,18 @@ describe("native terminal rasterization", () => {
 		}
 		expect(hot.width).toBeGreaterThan(0);
 		expect(drawn[drawn.length - 1]).toBe(hot);
+	});
+
+	it("charges a blank glyph's empty canvas nothing", async () => {
+		vi.resetModules();
+		const rasterizer = await import("../terminal-font-rasterizer");
+		await rasterizer.prepareTerminalFontRasterizer(FONT);
+		const ctx = document.createElement("canvas").getContext("2d")!;
+		ctx.font = `16px ${FONT}`;
+		for (let i = 0; i < 10; i++) {
+			ctx.fillStyle = `#0000${(i + 16).toString(16)}`;
+			rasterizer.drawNativeTerminalText(ctx, " ", 0, 16.8, 1.25);
+		}
+		expect(rasterizer.nativeGlyphCacheStats()).toEqual({ glyphs: 10, bytes: 0 });
 	});
 });

@@ -38,12 +38,13 @@ interface NativeApi {
 }
 
 /**
- * What one glyph canvas costs beyond its pixels. Measured in WebKit's GPU process:
- * a 14x26 canvas holds ~38 KB, about 25 times its 1.5 KB of pixels, so a budget
- * of pixel bytes alone let the cache hold ~300 MB (h0x91b/dev-3.0#2370).
+ * What one glyph canvas costs beyond its pixels (h0x91b/dev-3.0#2370). Measured as the
+ * GPU-process footprint growth for 2,000 live 14x26 canvases in Playwright's WebKit
+ * (build 2248, macOS): ~38 KB each, about 25 times their 1.5 KB of pixels.
  */
 export const GLYPH_CANVAS_OVERHEAD_BYTES = 38 * 1024;
-export const MAX_GLYPH_BYTES = 64 * 1024 * 1024;
+/** ~3,300 Retina glyphs. Pixel-only accounting let the old 8 MiB cap hold 180 to 310 MB. */
+export const MAX_GLYPH_BYTES = 128 * 1024 * 1024;
 const MAX_GLYPHS = 8192;
 const families = new Map<string, FontFamily>();
 const pendingFamilies = new Map<string, Promise<void>>();
@@ -228,13 +229,14 @@ function rasterize(style: FontStyle, codepoint: number, colour: string): Glyph |
 		canvas.getContext("2d")!.putImageData(new ImageData(rgba, width, height), 0, 0);
 	}
 	return {
-		canvas, bytes: width * height * 4 + GLYPH_CANVAS_OVERHEAD_BYTES,
+		// A blank glyph's 0x0 canvas allocates no backing store.
+		canvas, bytes: width && height ? width * height * 4 + GLYPH_CANVAS_OVERHEAD_BYTES : 0,
 		left: module.getValue(slot + fields.bitmap_left, "i32"),
 		top: module.getValue(slot + fields.bitmap_top, "i32"),
 	};
 }
 
-/** Live glyph canvases and their budgeted bytes, overhead included. */
+/** Live glyph canvases and their budgeted bytes, overhead included; a diagnostics hook. */
 export function nativeGlyphCacheStats(): { glyphs: number; bytes: number } {
 	return { glyphs: glyphOrder.size, bytes: glyphBytes };
 }

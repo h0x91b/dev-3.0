@@ -8,7 +8,7 @@ import { PopupBlockedError, openFileInBrowser } from "../file-open-browser";
 import { isRemote } from "../utils/platform";
 import { downloadDataUrl } from "../utils/downloadBytes";
 import ImageSaveMenu from "./ImageSaveMenu";
-import { cacheGet, cacheSet } from "../utils/imageDataUrlCache";
+import { cacheGet, cacheSet, retainDataUrl } from "../utils/imageDataUrlCache";
 
 interface ImageLightboxProps {
 	paths: string[];
@@ -30,6 +30,8 @@ export function ImageLightbox({ paths, currentIndex, onClose }: ImageLightboxPro
 	useEffect(() => {
 		setIndex(currentIndex);
 	}, [currentIndex]);
+
+	useEffect(() => (path ? retainDataUrl(path) : undefined), [path]);
 
 	useEffect(() => {
 		const cached = cacheGet(path);

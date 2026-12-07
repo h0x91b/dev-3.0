@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../rpc";
-import { cacheGet, cacheHas, cacheSet } from "./imageDataUrlCache";
+import { cacheGet, cacheHas, cacheSet, retainDataUrl } from "./imageDataUrlCache";
 
 export interface ImageDataUrlState {
 	dataUrl: string | null;
@@ -13,6 +13,8 @@ export function useImageDataUrl(path: string): ImageDataUrlState {
 	const [dataUrl, setDataUrl] = useState<string | null>(() => cacheGet(path) ?? null);
 	const [error, setError] = useState(false);
 	const [loading, setLoading] = useState(() => !cacheHas(path));
+
+	useEffect(() => retainDataUrl(path), [path]);
 
 	useEffect(() => {
 		const cached = cacheGet(path);
