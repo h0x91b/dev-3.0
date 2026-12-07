@@ -251,12 +251,14 @@ vi.mock("../components/agent-traffic/AgentTrafficScreen", () => ({
 }));
 vi.mock("../components/FilePreviewModal", () => ({
 	default: ({ onClose }: { onClose: () => void }) => (
-		<button type="button" onClick={onClose}>Close file preview</button>
+		<div aria-modal="true" data-viewer>
+			<button type="button" onClick={onClose}>Close file preview</button>
+		</div>
 	),
 }));
 vi.mock("../components/TaskImageViewer", () => ({
 	default: ({ initialIndex, newIds, onClose }: { initialIndex: number; newIds?: string[]; onClose: () => void }) => (
-		<div data-testid="image-viewer" data-initial-index={initialIndex} data-new-ids={(newIds ?? []).join(",")}>
+		<div data-testid="image-viewer" aria-modal="true" data-viewer data-initial-index={initialIndex} data-new-ids={(newIds ?? []).join(",")}>
 			<button type="button" onClick={onClose}>Close image viewer</button>
 		</div>
 	),
@@ -1965,12 +1967,55 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			modal.setAttribute("aria-modal", "true");
 			document.body.appendChild(modal);
 			openPreview("t-img");
-			modal.remove();
 			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
 			await waitFor(() => expect(screen.queryByRole("button", { name: "Close file preview" })).not.toBeInTheDocument());
 			await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+			modal.remove();
 			unsubscribe();
 			expect(onFocusRequest).not.toHaveBeenCalled();
+		});
+
+		it("hands the keyboard back when the modal it was opened from closes in the same update", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			const modal = document.createElement("div");
+			modal.setAttribute("aria-modal", "true");
+			document.body.appendChild(modal);
+			act(() => {
+				modal.remove();
+				window.dispatchEvent(new CustomEvent("dev3:openFilePreview", { detail: { path: "/a/x.ts", taskId: "t-img" } }));
+			});
+			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
+			await waitFor(() => expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true }));
+			unsubscribe();
+		});
+
+		it("hands the keyboard back when the modal under the preview disappears while it is open", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			const modal = document.createElement("div");
+			modal.setAttribute("aria-modal", "true");
+			document.body.appendChild(modal);
+			openPreview("t-img");
+			await screen.findByRole("button", { name: "Close file preview" });
+			modal.remove();
+			await userEvent.click(screen.getByRole("button", { name: "Close file preview" }));
+			await waitFor(() => expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true }));
+			unsubscribe();
+		});
+
+		it("hands the keyboard back when one preview replaces another", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			openPreview("t-img");
+			await screen.findByRole("button", { name: "Close file preview" });
+			openPreview("t-img");
+			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
+			await waitFor(() => expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true }));
+			unsubscribe();
 		});
 
 		it("requests no terminal focus when the preview has no task", async () => {
@@ -2019,6 +2064,39 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true });
 		});
 
+		it("hands the keyboard back when the modal it was opened from closes in the same update", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			const modal = document.createElement("div");
+			modal.setAttribute("aria-modal", "true");
+			document.body.appendChild(modal);
+			act(() => {
+				modal.remove();
+				window.dispatchEvent(new CustomEvent("dev3:openImageViewer", {
+					detail: { taskId: "t-img", projectId: "p1", images: [image] },
+				}));
+			});
+			await closeViewer();
+			unsubscribe();
+			expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true });
+		});
+
+		it("hands the keyboard back when the modal under the viewer disappears while it is open", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			const modal = document.createElement("div");
+			modal.setAttribute("aria-modal", "true");
+			document.body.appendChild(modal);
+			openViewer();
+			await screen.findByTestId("image-viewer");
+			modal.remove();
+			await closeViewer();
+			unsubscribe();
+			expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true });
+		});
+
 		it("requests no terminal focus when the viewer was opened over a modal", async () => {
 			await renderApp();
 			const onFocusRequest = vi.fn();
@@ -2027,8 +2105,8 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			modal.setAttribute("aria-modal", "true");
 			document.body.appendChild(modal);
 			openViewer();
-			modal.remove();
 			await closeViewer();
+			modal.remove();
 			unsubscribe();
 			expect(onFocusRequest).not.toHaveBeenCalled();
 		});
