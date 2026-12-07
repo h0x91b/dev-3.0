@@ -8,33 +8,7 @@ import { PopupBlockedError, openFileInBrowser } from "../file-open-browser";
 import { isRemote } from "../utils/platform";
 import { downloadDataUrl } from "../utils/downloadBytes";
 import ImageSaveMenu from "./ImageSaveMenu";
-
-export const DATA_URL_CACHE_MAX = 30;
-export const dataUrlCache = new Map<string, string>();
-
-/** Move key to end (most-recently-used) and evict oldest if over limit. */
-export function cacheSet(key: string, value: string): void {
-	// Re-insert to move to end of iteration order
-	dataUrlCache.delete(key);
-	dataUrlCache.set(key, value);
-	// Evict oldest entries (first in iteration order)
-	while (dataUrlCache.size > DATA_URL_CACHE_MAX) {
-		const oldest = dataUrlCache.keys().next().value;
-		if (oldest !== undefined) dataUrlCache.delete(oldest);
-		else break;
-	}
-}
-
-/** Touch key to mark as recently used. */
-export function cacheGet(key: string): string | undefined {
-	const value = dataUrlCache.get(key);
-	if (value !== undefined) {
-		// Re-insert to move to end
-		dataUrlCache.delete(key);
-		dataUrlCache.set(key, value);
-	}
-	return value;
-}
+import { cacheGet, cacheSet } from "../utils/imageDataUrlCache";
 
 interface ImageLightboxProps {
 	paths: string[];
