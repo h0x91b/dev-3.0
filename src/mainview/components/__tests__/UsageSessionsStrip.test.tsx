@@ -22,7 +22,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.useRealTimers();
 	setStreamerMode(false);
-	setSensitiveProjectIds([]);
+	setSensitiveProjectIds([], true);
 });
 
 describe("UsageSessionsStrip", () => {
@@ -56,7 +56,7 @@ describe("UsageSessionsStrip", () => {
 
 	it("masks a sensitive project's task title in streamer mode", () => {
 		setStreamerMode(true);
-		setSensitiveProjectIds(["p2"]);
+		setSensitiveProjectIds(["p2"], true);
 		renderStrip([
 			session("a", { taskTitle: "Open task", contextPercent: 90 }),
 			session("b", { taskTitle: "Secret task", contextPercent: 95, projectId: "p2" }),
