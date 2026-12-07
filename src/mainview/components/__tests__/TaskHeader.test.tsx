@@ -236,6 +236,7 @@ const defaultDevServerStatus: DevServerStatus = {
 		title: "Dev Server",
 		isDefault: true,
 		running: true,
+		exitCode: null,
 		devSessionName: "dev3-dev-t1",
 		viewerPaneId: "%17",
 		panePids: [12345],

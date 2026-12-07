@@ -63,6 +63,19 @@ describe("isPidAlive", () => {
 		expect(isPidAlive(100, deps)).toBe(false);
 		expect(isPidAlive(424242, deps), "unknown pid").toBe(false);
 	});
+
+	it("treats EPERM as alive but rejects unrelated process.kill errors", () => {
+		const permissionDenied: ReaperDeps = {
+			kill(): void { throw Object.assign(new Error("EPERM"), { code: "EPERM" }); },
+			sleep: async () => {},
+		};
+		const invalidArgument: ReaperDeps = {
+			kill(): void { throw Object.assign(new Error("invalid argument"), { code: "ERR_INVALID_ARG_TYPE" }); },
+			sleep: async () => {},
+		};
+		expect(isPidAlive(77, permissionDenied)).toBe(true);
+		expect(isPidAlive(77, invalidArgument)).toBe(false);
+	});
 });
 
 describe("signalPids", () => {
@@ -127,6 +140,20 @@ describe("terminatePidsVerified", () => {
 		]));
 		const leftovers = await terminatePidsVerified([40], { termGraceMs: 300, killWaitMs: 300, pollMs: 100 }, deps);
 		expect(leftovers).toEqual([40]);
+	});
+
+	it("treats a permission error as a live pid, so termination is never reported as verified", async () => {
+		const signals: NodeJS.Signals[] = [];
+		const deps: ReaperDeps = {
+			kill(_pid, signal): void {
+				if (signal !== 0) signals.push(signal);
+				throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+			},
+			sleep: async () => {},
+		};
+		const leftovers = await terminatePidsVerified([77], { termGraceMs: 1, killWaitMs: 1, pollMs: 1 }, deps);
+		expect(leftovers).toEqual([77]);
+		expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
 	});
 
 	it("verifies death before returning — SIGKILL that lands slowly is still waited for", async () => {

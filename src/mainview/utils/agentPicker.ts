@@ -288,7 +288,7 @@ function newestReleaseDate(configs: AgentConfiguration[]): string {
  *  case where availability is unknown — marks nothing. */
 export function buildPickerGroups(
 	agent: CodingAgent | undefined | null,
-	unavailableModels?: ReadonlySet<string> | null,
+	unavailableModels?: Pick<ReadonlySet<string>, "has"> | null,
 ): PickerGroup[] {
 	if (!agent) return [];
 	const rank = curatedPresetRank(agent.id);

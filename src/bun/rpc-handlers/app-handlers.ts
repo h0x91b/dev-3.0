@@ -41,6 +41,8 @@ import { spawn, spawnSync } from "../spawn";
 import { writeSystemClipboard } from "../system-clipboard";
 import { getPushMessage, getUploadedImageExtension, hideAppNative, log, logRendererError, logRendererDiagnostic, setActiveContext, setAppForeground, setStreamerPrivacy, setTerminalFocus } from "./shared";
 import { forgetRendererClient, recordRendererHeartbeat, type RendererBeat } from "../renderer-watchdog";
+import { recordPageMemoryCounters } from "../page-memory";
+import { sanitizePageMemoryCounters } from "../../shared/page-memory";
 import { forgetClientBeat, recordClientBeat } from "../focus-tracker";
 import { consumeArtifactFreezeNotice } from "../artifact-freeze-recovery";
 import { applyMenuContext, type MenuContext } from "../../shared/application-menu";
@@ -1203,6 +1205,10 @@ export const appHandlers = {
 	rendererHeartbeatStop: ({ clientId }: { clientId: string }) => {
 		forgetRendererClient(clientId);
 		forgetClientBeat(clientId);
+	},
+	reportPageMemoryCounters: ({ clientId, counters }: { clientId: string; counters: unknown }) => {
+		const clean = sanitizePageMemoryCounters(counters);
+		if (clean && typeof clientId === "string") recordPageMemoryCounters(clientId.slice(0, 16), clean);
 	},
 	consumeArtifactFreezeNotice: () => consumeArtifactFreezeNotice(),
 	quitApp,

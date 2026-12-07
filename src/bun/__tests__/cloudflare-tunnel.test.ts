@@ -6,6 +6,9 @@ vi.mock("../spawn", () => ({
 	spawnSync: vi.fn(),
 }));
 
+const whichMocks = vi.hoisted(() => ({ whichSync: vi.fn() }));
+vi.mock("../which", () => ({ whichSync: whichMocks.whichSync }));
+
 const loggerMocks = vi.hoisted(() => ({
 	debug: vi.fn(),
 	info: vi.fn(),
@@ -45,6 +48,7 @@ vi.mock("../tunnel-host-memory", () => hostMemoryMocks);
 import { spawn as mockSpawn, spawnSync as mockSpawnSync } from "../spawn";
 import {
 	isTunnelBinaryAvailable,
+	cloudflaredInstallCommand,
 	startTunnel,
 	stopTunnel,
 	getTunnelUrl,
@@ -219,12 +223,22 @@ describe("isTunnelBinaryAvailable", () => {
 		vi.clearAllMocks();
 	});
 
-	it("follows the exit code of which cloudflared", () => {
-		(mockSpawnSync as Mock).mockReturnValue({ exitCode: 0 });
+	// h0x91b/dev-3.0#2499: spawning `which` threw on Windows, where it does not exist.
+	it("looks cloudflared up in-process and never spawns `which`", () => {
+		whichMocks.whichSync.mockReturnValue("C:\\tools\\cloudflared.exe");
 		expect(isTunnelBinaryAvailable()).toBe(true);
-		expect(mockSpawnSync).toHaveBeenCalledWith(["which", "cloudflared"]);
-		(mockSpawnSync as Mock).mockReturnValue({ exitCode: 1 });
+		expect(whichMocks.whichSync).toHaveBeenCalledWith("cloudflared");
+		whichMocks.whichSync.mockReturnValue(null);
 		expect(isTunnelBinaryAvailable()).toBe(false);
+		expect(mockSpawnSync).not.toHaveBeenCalled();
+	});
+});
+
+describe("cloudflaredInstallCommand", () => {
+	it("names the package manager of the platform the server runs on", () => {
+		expect(cloudflaredInstallCommand("win32")).toBe("winget install Cloudflare.cloudflared");
+		expect(cloudflaredInstallCommand("darwin")).toBe("brew install cloudflared");
+		expect(cloudflaredInstallCommand("linux")).toBe("brew install cloudflared");
 	});
 });
 
@@ -1378,6 +1392,7 @@ describe("custom command availability is derived from the run, not a PATH probe"
 	it("never pre-judges a custom command, and records command-not-found when sh exits 127 before a URL", async () => {
 		expect(isTunnelBinaryAvailable()).toBe(true);
 		expect(mockSpawnSync).not.toHaveBeenCalled();
+		expect(whichMocks.whichSync).not.toHaveBeenCalled();
 
 		const encoder = new TextEncoder();
 		const stream = (out: string[]) => new ReadableStream<Uint8Array>({

@@ -16,11 +16,13 @@ import type { LifecycleEffect } from "../effects";
 import type { LifecycleEvent, LifecycleState } from "../events";
 import type { LifecycleExecutionContext } from "../executor";
 
+const mocks = vi.hoisted(() => ({ stopOpenCodeServers: vi.fn(async () => undefined) }));
+
 vi.mock("../../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-vi.mock("node:fs", () => ({ existsSync: vi.fn(() => true), writeFileSync: vi.fn(), chmodSync: vi.fn(), unlinkSync: vi.fn() }));
+vi.mock("node:fs", () => ({ existsSync: vi.fn(() => true), readdirSync: vi.fn(() => []), writeFileSync: vi.fn(), chmodSync: vi.fn(), unlinkSync: vi.fn() }));
 vi.mock("node:fs/promises", () => ({ mkdir: vi.fn(async () => undefined), rm: vi.fn(async () => undefined) }));
 
 vi.mock("../../cow-clone", () => ({ clonePaths: vi.fn(async () => undefined) }));
@@ -56,12 +58,13 @@ vi.mock("../../pty-server", () => ({
 	destroySession: vi.fn(),
 	destroyNativeTaskSession: vi.fn(async () => undefined),
 }));
+vi.mock("../../opencode-server", () => ({ stopOpenCodeServers: mocks.stopOpenCodeServers }));
 
 vi.mock("../../repo-config", () => ({}));
 vi.mock("../../settings", () => ({ loadSettings: vi.fn(async () => ({})), loadSettingsSync: vi.fn(() => ({})) }));
 vi.mock("../../shell-env", () => ({ getUserShell: vi.fn(() => "/bin/zsh") }));
 vi.mock("../../spawn", () => ({ spawn: vi.fn(() => ({ exited: Promise.resolve(0) })) }));
-vi.mock("../../temp-paths", () => ({ dev3TaskTempPath: vi.fn(() => "/tmp/dev3/task"), dev3TempPath: vi.fn((name: string) => `/tmp/${name}`) }));
+vi.mock("../../temp-paths", () => ({ DEV3_TEMP_ROOT: "/tmp", dev3TaskTempPath: vi.fn(() => "/tmp/dev3/task"), dev3TempPath: vi.fn((name: string) => `/tmp/${name}`) }));
 
 vi.mock("../../tmux", () => ({
 	DEFAULT_TMUX_SOCKET: "dev3",
@@ -101,6 +104,7 @@ import { requestGracefulAgentExit } from "../../agent-graceful-exit";
 import * as data from "../../data";
 import * as git from "../../git";
 import * as pty from "../../pty-server";
+import { stopOpenCodeServers } from "../../opencode-server";
 import { killDevServerSession } from "../../rpc-handlers/tmux-pty";
 import { tmux } from "../../tmux";
 import { executeLifecycleEffect } from "../executor";
@@ -190,6 +194,9 @@ function recordSideEffects(): void {
 	});
 	vi.mocked(pty.destroyNativeTaskSession).mockImplementation(async () => {
 		calls.push("stopNative");
+	});
+	vi.mocked(stopOpenCodeServers).mockImplementation(async () => {
+		calls.push("stopOpenCode");
 	});
 	vi.mocked(pty.destroySession).mockImplementation(() => {
 		calls.push("destroyTmux");
@@ -296,7 +303,7 @@ describe("native teardown ordering", () => {
 			}, nativeTask());
 
 			expect(run.error, terminalStatus).toBeNull();
-			expect(run.order, terminalStatus).toEqual(["askAgentToExit", "stopNative", "cleanupScript", "diffStats", "removeWorktree"]);
+			expect(run.order, terminalStatus).toEqual(["askAgentToExit", "stopNative", "stopOpenCode", "cleanupScript", "diffStats", "removeWorktree"]);
 		}
 	});
 
@@ -309,14 +316,14 @@ describe("native teardown ordering", () => {
 		const run = await runTeardown(preparing, { type: "preparationCancelled", runId: "run-p" }, nativeTask());
 
 		expect(run.error).toBeNull();
-		expect(run.order).toEqual(["askAgentToExit", "stopNative", "cleanupScript", "removeWorktree"]);
+		expect(run.order).toEqual(["askAgentToExit", "stopNative", "stopOpenCode", "cleanupScript", "removeWorktree"]);
 	});
 
 	it("stops the native tree before workspace removal and the record delete", async () => {
 		const run = await runTeardown(activeState("in-progress"), { type: "deleteRequested" }, nativeTask());
 
 		expect(run.error).toBeNull();
-		expect(run.order).toEqual(["askAgentToExit", "stopNative", "cleanupScript", "removeWorktree", "deleteTaskRecord"]);
+		expect(run.order).toEqual(["askAgentToExit", "stopNative", "stopOpenCode", "cleanupScript", "removeWorktree", "deleteTaskRecord"]);
 	});
 
 	it("stops an unattached native tree first when boot resumes an interrupted teardown", async () => {
@@ -330,7 +337,7 @@ describe("native teardown ordering", () => {
 		}, nativeTask({ status: "completed" }));
 
 		expect(run.error).toBeNull();
-		expect(run.order).toEqual(["askAgentToExit", "stopNative", "cleanupScript", "diffStats", "removeWorktree"]);
+		expect(run.order).toEqual(["askAgentToExit", "stopNative", "stopOpenCode", "cleanupScript", "diffStats", "removeWorktree"]);
 	});
 
 	it("aborts before cleanup, diff capture and worktree removal when the native stop fails", async () => {
@@ -348,6 +355,25 @@ describe("native teardown ordering", () => {
 		expect(run.order).toEqual(["askAgentToExit", "stopNative"]);
 		expect(run.error?.message).toMatch(/still present after teardown/);
 		expect(run.compensation).toMatchObject({ type: "teardownFailed", runId: "run-1" });
+	});
+
+	it("does not advance task teardown until its OpenCode servers stop", async () => {
+		vi.mocked(stopOpenCodeServers).mockImplementation(async () => {
+			calls.push("stopOpenCode");
+			throw new Error("OpenCode server is still responding");
+		});
+
+		const run = await runTeardown(activeState("in-progress"), {
+			type: "moveRequested",
+			target: { status: "cancelled" },
+			runId: "run-1",
+		}, nativeTask());
+
+		expect(run.order).toEqual(["askAgentToExit", "stopNative", "stopOpenCode"]);
+		expect(run.error?.message).toBe("OpenCode server is still responding");
+		expect(run.compensation).toMatchObject({ type: "teardownFailed", runId: "run-1" });
+		expect(tmux.spawnAttachedSession).not.toHaveBeenCalled();
+		expect(git.removeWorktree).not.toHaveBeenCalled();
 	});
 
 	it("keeps the task record and workspace when a delete's native stop fails", async () => {
@@ -380,6 +406,7 @@ describe("native teardown ordering", () => {
 			"askAgentToExit",
 			"askAgentToExit",
 			"stopNative",
+			"stopOpenCode",
 			"cleanupScript",
 			"diffStats",
 			"removeWorktree",
@@ -401,7 +428,7 @@ describe("native teardown ordering", () => {
 		}, task({ status: "in-progress" }));
 
 		expect(run.error).toBeNull();
-		expect(run.order).toEqual(["askAgentToExit", "destroyTmux", "cleanupScript", "diffStats", "removeWorktree"]);
+		expect(run.order).toEqual(["askAgentToExit", "destroyTmux", "stopOpenCode", "cleanupScript", "diffStats", "removeWorktree"]);
 		expect(pty.destroyNativeTaskSession).not.toHaveBeenCalled();
 	});
 });

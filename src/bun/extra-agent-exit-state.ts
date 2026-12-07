@@ -71,6 +71,11 @@ export function finishPendingExit(exit: PendingExit): void {
 	if (pending.get(key) === exit) dropPending(key, () => false);
 }
 
+/** The pane's agent is gone while the pane lives on: its open turn will never see a Stop. */
+export function forgetPaneTurn(taskId: string, paneId: string): void {
+	lastTurn.delete(exitKey(taskId, paneId));
+}
+
 /** A pane that exited carries no idle state and no scheduled exit into whatever takes its id. */
 export function forgetPaneExitState(taskId: string, paneId: string): void {
 	const key = exitKey(taskId, paneId);

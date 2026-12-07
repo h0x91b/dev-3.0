@@ -39,6 +39,12 @@ export interface DevServerScriptOptions {
 	 * and on Windows there is no tmux at all.
 	 */
 	tmuxDetachCommand?: string | null;
+	/**
+	 * Where the wrapper records the script's exit code when it FAILS, before the
+	 * pane waits for a key. A clean exit writes nothing. Status reads it to tell a
+	 * crashed server from a running one. Omitted: nothing is recorded.
+	 */
+	exitCodePath?: string;
 }
 
 const EXIT_CODE_VAR = "EXIT_CODE";
@@ -127,6 +133,7 @@ export function buildDevServerScript(options: DevServerScriptOptions): string {
 		blankBefore: true,
 		args: [d.exitCodeArg(EXIT_CODE_VAR)],
 	});
+	const exitCodeLine = options.exitCodePath ? [d.writeExitCodeFile(EXIT_CODE_VAR, options.exitCodePath)] : [];
 	return [
 		...d.header(),
 		...envParagraphs,
@@ -137,7 +144,7 @@ export function buildDevServerScript(options: DevServerScriptOptions): string {
 			: options.devScript,
 		d.captureExitCode(EXIT_CODE_VAR),
 		d.traceOff(),
-		...d.branchOnFailure(EXIT_CODE_VAR, { fail: indentLines(2, [failNotice, d.readKey()]) }),
+		...d.branchOnFailure(EXIT_CODE_VAR, { fail: indentLines(2, [...exitCodeLine, failNotice, d.readKey()]) }),
 		...(options.tmuxDetachCommand ? [options.tmuxDetachCommand] : []),
 	].join("\n") + "\n";
 }

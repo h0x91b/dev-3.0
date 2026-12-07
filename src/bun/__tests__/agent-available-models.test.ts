@@ -20,6 +20,11 @@ vi.mock("../settings", () => ({
 }));
 vi.mock("../agents", () => ({
 	applyBinaryPathOverride: vi.fn((agent: CodingAgent) => agent),
+	getCodexVersionCached: vi.fn(async () => null),
+}));
+// Which binary a launch execs is resolved against the real PATH; pin it.
+vi.mock("../agent-launch-availability", () => ({
+	launchBinaryFor: vi.fn((_agentId: string, baseCmd: string) => `/resolved/${baseCmd}`),
 }));
 // The Codex auth gate asks the shared sign-in rule about one home; drive it.
 vi.mock("../harness-readiness", () => ({ codexHomeSignedIn: vi.fn(() => true) }));
@@ -30,7 +35,7 @@ import { cursorAdapter } from "../../shared/agent-adapters/cursor";
 import { spawn } from "../spawn";
 import { getActiveCodexSessionEnv } from "../agent-accounts";
 import { ENV_UNSET } from "../../shared/agent-accounts";
-import { applyBinaryPathOverride } from "../agents";
+import { applyBinaryPathOverride, getCodexVersionCached } from "../agents";
 import { codexHomeSignedIn } from "../harness-readiness";
 import type { CodingAgent } from "../../shared/types";
 
@@ -38,6 +43,7 @@ const mockSpawn = spawn as unknown as ReturnType<typeof vi.fn>;
 const mockCodexSessionEnv = getActiveCodexSessionEnv as unknown as ReturnType<typeof vi.fn>;
 const mockApplyBinaryPathOverride = applyBinaryPathOverride as unknown as ReturnType<typeof vi.fn>;
 const mockCodexHomeSignedIn = codexHomeSignedIn as unknown as ReturnType<typeof vi.fn>;
+const mockCodexVersion = getCodexVersionCached as unknown as ReturnType<typeof vi.fn>;
 
 /** A fake Bun subprocess whose stdout is a fixed string. */
 function fakeProc(stdout: string, exitCode = 0) {
@@ -309,5 +315,30 @@ describe("resolveModelAvailability", () => {
 		await resolveModelAvailability(agent);
 		expect(mockApplyBinaryPathOverride).toHaveBeenCalledWith(agent, {}, {});
 		expect(mockSpawn.mock.calls[0][0]).toEqual(["/opt/my/codex", "debug", "models"]);
+	});
+
+	it("names a known CLI floor the probed binary misses, and stays neutral otherwise (#2515)", async () => {
+		// An old Codex omits models a newer one lists for the same login, so absence
+		// alone must not read as a plan restriction. gpt-6-astra has a known floor
+		// (0.153.1); gpt-6.2-sol has none, so it stays a plain "not listed".
+		const OLD = JSON.stringify({ models: [{ slug: "gpt-5.6-sol", visibility: "list", supported_in_api: true }] });
+		mockSpawn.mockReturnValue(fakeProc(OLD));
+		mockCodexVersion.mockResolvedValue("codex-cli 0.152.0\n");
+		const result = await resolveModelAvailability(codexAgent(["gpt-6-astra", "gpt-6.2-sol", "gpt-5.6-sol"]));
+		expect(result).toEqual({
+			status: "resolved",
+			unavailable: ["gpt-6-astra", "gpt-6.2-sol"],
+			cliTooOld: { "gpt-6-astra": { installed: "0.152.0", required: "0.153.1" } },
+		});
+		// The shared probe the launch gate uses, for the binary a launch execs.
+		expect(mockCodexVersion).toHaveBeenCalledWith("/resolved/codex");
+	});
+
+	it("skips the version probe when no flagged model has a known CLI floor", async () => {
+		mockSpawn.mockReturnValue(fakeProc(CODEX_DUMP));
+		const result = await resolveModelAvailability(codexAgent(["gpt-6.2-sol"]));
+		expect(result).toEqual({ status: "resolved", unavailable: ["gpt-6.2-sol"] });
+		expect(result.status === "resolved" && result.cliTooOld).toBeUndefined();
+		expect(mockCodexVersion).not.toHaveBeenCalled();
 	});
 });

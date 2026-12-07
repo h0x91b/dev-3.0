@@ -54,8 +54,21 @@ export interface ProductivityStatEvent {
 	configId: string | null;
 }
 
+/** Attention on a project with no task open: board triage, project terminal, settings. */
+export interface ProjectFocus {
+	focusMs: number;
+	/** Keyed like {@link Task.focusByHour}. */
+	focusByHour: Record<string, number>;
+}
+
+export interface ProjectFocusStat extends ProjectFocus {
+	projectId: string;
+}
+
 export interface ProductivityStats {
 	events: ProductivityStatEvent[];
+	/** Board-level focus, one per project that has any. */
+	projectFocus: ProjectFocusStat[];
 	/** ISO time the stats were generated (server clock). */
 	generatedAt: string;
 }
