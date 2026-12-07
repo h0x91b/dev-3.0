@@ -11,11 +11,12 @@ Thirteen days of one user's desktop logs (2026-11-24 to 2026-12-07) show 10 Repo
 Other sessions that can outlive their screen: task sessions show on their card, `dev3-dev-*` dev servers have the task's Dev Server control, and `dev3-cl-*` cleanup sessions end with their script. Every `dev3-*` session also appears in the tmux Sessions menu, which can kill it. Only the Repo shell had no sign on the surface that opens it.
 
 ## Decision
-- The Repo toolbar gets an **End session** button. It reads `getProjectTerminalState`: each pane's `pane_current_command`, with shells (`isShellCommand`) filtered out. If anything else runs, or the panes cannot be read, a danger confirm names the commands. Then `destroyProjectTerminal` runs, and the view returns to the board.
-- `destroyProjectTerminal` resolves only once tmux stops listing the session (capped at 2 s, with a `log.warn` on timeout). The caller's next state read is then true.
+- The Repo toolbar gets an **End session** button. It reads `getProjectTerminalState`. A pane is busy if its `pane_current_command` is not a shell (`isShellCommand`), or if `ps -o pgid,tpgid` shows the terminal's foreground group is not the shell's own. The second check catches `bash build.sh` and nested shells, which tmux reports as `bash`. If any pane is busy, or its groups cannot be read, a danger confirm names the commands. Then `destroyProjectTerminal` runs, and the view returns to the board. Background `&` jobs behind an idle prompt are not detected and end without a confirm.
+- Leaving the screen is one-shot. `destroySession` kills the attached client, and that exit fires `projectPtyDied` too, so the listener ignores the event while End session runs, and nothing navigates after unmount.
+- `destroyProjectTerminal` resolves only once tmux stops listing the session (`has-session -t =dev3-pt-<id8>`, exact match) (capped at 2 s, with a `log.warn` on timeout). The caller's next state read is then true.
 - `destroySession` maps a `project-` key to the `dev3-pt-` name when the map lacks it.
-- When every shell exits (`projectPtyDied`), the Repo screen returns to the board instead of showing Restart. Reopening Repo starts the same fresh session Restart would. The Restart screen stays for a failed open.
-- The header Repo button shows an accent dot while the shell still runs and the Repo screen is not open. The aria-label and tooltip say so too. The dot is read on project change, route change, window focus and shell death. It is not polled, because only opening Repo starts a session.
+- When the attached client exits (`projectPtyDied`: every shell exited, the session was killed elsewhere, or the tmux server stopped), the Repo screen returns to the board instead of showing Restart. Reopening Repo starts the same fresh session Restart would. The Restart screen stays for a failed open.
+- The header Repo button shows an accent dot while the shell still runs and the Repo screen is not open. The aria-label and tooltip say so too. The dot is read on project change, screen change, window focus and shell death. It is not polled, because only opening Repo starts a session.
 
 ## Alternatives considered
 - Kill the shell on Back to Board. Rejected: keeping a long build or a server running while you look at the board is the reason Repo is a tmux session.

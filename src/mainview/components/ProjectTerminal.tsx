@@ -89,15 +89,30 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onEditFo
 		return () => { cancelled = true; };
 	}, [projectId]);
 
+	// Leaving is one-shot: End session's own kill also fires projectPtyDied.
+	const onBackRef = useRef(onBack);
+	onBackRef.current = onBack;
+	const leftRef = useRef(false);
+	const endingRef = useRef(false);
+	function leave() {
+		if (leftRef.current) return;
+		leftRef.current = true;
+		onBackRef.current();
+	}
+
 	useEffect(() => {
+		leftRef.current = false;
 		function onProjectPtyDied(e: Event) {
 			const detail = (e as CustomEvent).detail;
-			// Every shell exited: nothing is left to restart that reopening Repo would not start fresh.
-			if (detail?.projectId === projectId) onBack();
+			// The attached client exited (shells gone or session killed): reopening Repo starts fresh.
+			if (detail?.projectId === projectId && !endingRef.current) leave();
 		}
 		window.addEventListener("rpc:projectPtyDied", onProjectPtyDied);
-		return () => window.removeEventListener("rpc:projectPtyDied", onProjectPtyDied);
-	}, [projectId, onBack]);
+		return () => {
+			leftRef.current = true;
+			window.removeEventListener("rpc:projectPtyDied", onProjectPtyDied);
+		};
+	}, [projectId]);
 
 	/** A restarted app has forgotten the session; ask for it again so the open view reconnects. */
 	async function reregisterSession(): Promise<boolean> {
@@ -125,12 +140,14 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onEditFo
 				});
 				if (!confirmed) return;
 			}
+			endingRef.current = true;
 			await api.request.destroyProjectTerminal({ projectId });
-			onBack();
+			leave();
 		} catch (err) {
 			console.warn("[ProjectTerminal] End session failed", { projectId: projectId.slice(0, 8), err });
 			toast.error(t("projectTerminal.endFailed", { error: err instanceof Error ? err.message : String(err) }), { source: "terminal" });
 		} finally {
+			endingRef.current = false;
 			setEnding(false);
 		}
 	}

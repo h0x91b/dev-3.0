@@ -2,17 +2,15 @@ import { useEffect, useState } from "react";
 import { api } from "../rpc";
 
 /**
- * True while the project's Repo shell still runs in tmux. Re-reads when `refreshKey`
- * changes (the header passes the route screen), on window focus, and when the shell dies.
+ * True while the project's Repo shell still runs in tmux. Re-reads on project change, when
+ * `refreshKey` changes (the header passes the screen), on window focus, and on shell death.
  */
 export function useProjectTerminalRunning(projectId: string | null, refreshKey: string): boolean {
 	const [running, setRunning] = useState(false);
 
 	useEffect(() => {
-		if (!projectId) {
-			setRunning(false);
-			return;
-		}
+		setRunning(false);
+		if (!projectId) return;
 		let cancelled = false;
 		const read = () => {
 			api.request.getProjectTerminalState({ projectId })

@@ -268,6 +268,29 @@ describe("ProjectTerminal - ending the session", () => {
 		warn.mockRestore();
 	});
 
+	it("leaves once when its own kill also reports the shell died", async () => {
+		request.destroyProjectTerminal.mockImplementation(async () => {
+			window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "p1" } }));
+		});
+		const user = userEvent.setup();
+		const { onBack } = renderTerminal();
+		await screen.findByTestId("terminal-view");
+		await user.click(screen.getByRole("button", { name: "End session" }));
+		expect(onBack).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not navigate after it unmounted mid-end", async () => {
+		let finish: () => void = () => {};
+		request.destroyProjectTerminal.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+		const user = userEvent.setup();
+		const { onBack, unmount } = renderTerminal();
+		await screen.findByTestId("terminal-view");
+		await user.click(screen.getByRole("button", { name: "End session" }));
+		unmount();
+		await act(async () => { finish(); });
+		expect(onBack).not.toHaveBeenCalled();
+	});
+
 	it("returns to the board when every shell exits, instead of offering Restart", async () => {
 		const { onBack } = renderTerminal();
 		await screen.findByTestId("terminal-view");
