@@ -92,6 +92,19 @@ describe("TaskImageViewer", () => {
 		expect(mockedApi.request.openImageFile).not.toHaveBeenCalled();
 	});
 
+	it("survives the image list shrinking under the open index (React #300)", async () => {
+		const viewer = (images: SharedImage[]) => (
+			<I18nProvider>
+				<TaskImageViewer images={images} initialIndex={images.length - 1} onClose={vi.fn()} />
+			</I18nProvider>
+		);
+		const { rerender } = render(viewer(IMAGES));
+		await waitFor(() => expect(screen.getByTestId("viewer-main-image")).toHaveAttribute("alt", "three.png"));
+		rerender(viewer(IMAGES.slice(0, 1)));
+		await waitFor(() => expect(screen.getByTestId("viewer-main-image")).toHaveAttribute("alt", "one.png"));
+		expect(screen.getByText("1 / 1")).toBeInTheDocument();
+	});
+
 	it("opens on the newest image (initialIndex) and shows the counter", async () => {
 		renderViewer();
 		expect(screen.getByText("3 / 3")).toBeInTheDocument();

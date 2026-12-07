@@ -549,6 +549,14 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		if (stageRef.current) stageRef.current.scrollTop = 0;
 	}, [index, zoom.reset, clearMarks]);
 
+	// While a still is on its way, its comment counts as sending and send-all waits,
+	// so no comment reaches the agent without the frame it points at.
+	const heldSend = useMemo(() => (stillsInFlight.length === 0 ? send : {
+		...send,
+		sendingCommentIds: { ...send.sendingCommentIds, ...Object.fromEntries(stillsInFlight.map((id) => [id, true])) },
+	}), [send, stillsInFlight]);
+
+	// Every hook must run above this line: the list can shrink under the index for one render.
 	if (!current) return null;
 
 	const currentUrl = urls[current.id];
@@ -680,12 +688,6 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			? () => saveMarkedStill(projectId, `${fileStem(name)}-${Math.round(moment.time * 1000)}ms-markers.png`, () => captureFrameStill(clipUrl, moment.time, marks))
 			: null);
 	};
-	// While a still is on its way, its comment counts as sending and send-all waits,
-	// so no comment reaches the agent without the frame it points at.
-	const heldSend = useMemo(() => (stillsInFlight.length === 0 ? send : {
-		...send,
-		sendingCommentIds: { ...send.sendingCommentIds, ...Object.fromEntries(stillsInFlight.map((id) => [id, true])) },
-	}), [send, stillsInFlight]);
 	const savingLabel = t(clip === "video" ? "imageViewer.savingFrame" : "imageViewer.savingImage");
 	const stageStatus = stageHint?.text ?? (stillsInFlight.length > 0 ? savingLabel : null);
 	const imageReady = !isClip && canComment && pictureBox !== null && Boolean(currentUrl) && !isError && !isRemoved;
