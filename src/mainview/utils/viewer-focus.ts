@@ -11,7 +11,7 @@ export type ViewerKind = "file-preview" | "image";
  */
 export function restoreFocusAfterViewer(getRoute: () => Route, taskId: string, viewer: ViewerKind, fallback?: () => void): void {
 	requestAnimationFrame(() => {
-		if (document.querySelector(`[aria-modal="true"]:not([data-viewer="${viewer}"])`)) return;
+		if (document.querySelector(`[aria-modal='true']:not([data-viewer='${viewer}'])`)) return;
 		if (routeShowsTaskWorkspace(getRoute(), taskId)) requestTaskTerminalFocus(taskId, { currentPane: true });
 		else fallback?.();
 	});
