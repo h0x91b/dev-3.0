@@ -8,6 +8,7 @@ import type {
 	CompletedDiffStats,
 	CustomColumn,
 	AppRPCSchema,
+	PaneSessionEntry,
 	PreparingStage,
 	Project,
 	Task,
@@ -29,14 +30,12 @@ import {
 	taskResetConsentMatches,
 } from "../../shared/types";
 import { voidAgentRequestsForTask } from "../agent-requests";
+import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { assertLaunchAgentsInstalled } from "../agent-launch-availability";
 import { requestGracefulAgentExit } from "../agent-graceful-exit";
-import { resolveResumableSessionIds } from "../agent-transcripts";
-import { getAgentAdapter } from "../../shared/agent-adapters/registry";
 import { clonePaths } from "../cow-clone";
 import { resolveLaunchProject, rootProjectFor } from "../ops-worktree";
 import { chooseTaskCodexConversations } from "../codex-task-selection";
-import { findConfig, getAllAgents } from "../agents";
 import { dumpTerminalTaskConversations } from "../conversation-archive";
 import * as data from "../data";
 import { recordPullRequestSighting } from "../../shared/task-pull-requests";
@@ -73,6 +72,10 @@ import {
 	killDevServerSession,
 	launchColumnAgent,
 	launchTaskPty,
+	resolveResumeTargets,
+	restoreReopenedExtraPanes,
+	agentOfLegacyPane,
+	savedAgentExists,
 } from "../rpc-handlers/tmux-pty";
 import { resolveOperationalProjectConfig } from "../rpc-handlers/settings-config";
 import {
@@ -337,36 +340,11 @@ function taskWithLaunchDescription(task: Task, forceBlank = false): Task {
 }
 
 /**
- * A reopened Claude task resumes the conversation its main pane recorded. In a folder
- * other tasks share, `--continue` opens a sibling's newest, so it starts fresh instead.
- */
-async function reopenClaudeLaunch(task: Task, workDir: string, launch: PreparationLaunch, sharedFolder: boolean): Promise<{ sessionId?: string; freshSessionId?: string }> {
-	const recorded = task.sessionState?.panes?.[0];
-	if (!recorded || getAgentAdapter(recorded.agentCmd, recorded.agentFamily ?? undefined).command !== "claude") return {};
-	// No agent on the launch means the default, exactly as launchTaskPty resolves it.
-	const settings = loadSettingsSync();
-	const agentId = launch.agentId ?? settings.defaultAgentId;
-	const agent = (await getAllAgents()).find((entry) => entry.id === agentId);
-	if (!agent) return {};
-	const config = findConfig(agent, launch.agentId ? launch.configId : launch.configId ?? settings.defaultConfigId);
-	if (getAgentAdapter(config?.baseCommandOverride || agent.baseCommand, agent.agentFamily).command !== "claude") return {};
-	const fresh = (reason: string) => {
-		log.info("Reopen starts a fresh Claude conversation in a shared folder", { taskId: task.id.slice(0, 8), reason });
-		return { freshSessionId: crypto.randomUUID() };
-	};
-	if (recorded.agentId && recorded.agentId !== agentId) return sharedFolder ? fresh("different Claude agent") : {};
-	const [target] = resolveResumableSessionIds(workDir, [{ ...recorded, adoptsOrphan: !sharedFolder }]);
-	if (target.sessionId) return { sessionId: target.sessionId };
-	return sharedFolder ? fresh("recorded conversation not found") : {};
-}
-
-/**
  * A reopened Codex task resumes only the conversation its main pane recorded.
  * Without one it opens the pane with a refusal line and a badge instead of the
  * agent — never throwing, because a failed preparation removes the worktree.
  */
-async function reopenCodexLaunch(project: Project, task: Task, worktreePath: string, launch: PreparationLaunch): Promise<{ sessionId?: string; codexHome?: string; shellNotice?: string }> {
-	const recorded = task.sessionState?.panes?.[0];
+async function reopenCodexLaunch(project: Project, task: Task, worktreePath: string, launch: PreparationLaunch, recorded: PaneSessionEntry | undefined): Promise<{ sessionId?: string; codexHome?: string; shellNotice?: string }> {
 	// No agent on the launch means the project default, exactly as launchTaskPty resolves it.
 	const settings = loadSettingsSync();
 	const main = recorded ?? {
@@ -384,6 +362,51 @@ async function reopenCodexLaunch(project: Project, task: Task, worktreePath: str
 		pushCliAttention({ taskId: task.id, projectId: task.projectId, reason });
 		return { shellNotice: reason };
 	}
+}
+
+/**
+ * Reopen brings back every agent saved at completion, each on its own agent, preset, account and
+ * conversation. `task.agentId` is the card's agent — the last extra spawned — so it names no main:
+ * the first saved slot (the main pane, else whichever pane is first) launches on its own agent.
+ */
+async function launchReopenedPty(rootProject: Project, project: Project, task: Task, worktreePath: string, launch: PreparationLaunch, extraOpts: { branchName?: string }): Promise<void> {
+	const panes = task.sessionState?.panes ?? [];
+	if (!panes.length) {
+		const codex = await reopenCodexLaunch(project, task, worktreePath, launch, undefined);
+		await launchTaskPty(project, taskWithLaunchDescription(task, true), worktreePath, launch.agentId, launch.configId, true, !codex.shellNotice, { ...extraOpts, ...codex });
+		return;
+	}
+	const first = mainPaneEntry(panes) ?? panes[0];
+	// launchTaskPty rewrites the first saved pane and keeps the rest.
+	const ordered = [first, ...panes.filter((pane) => pane !== first)];
+	const reopened: Task = { ...task, sessionState: { ...task.sessionState!, panes: ordered } };
+	const blank = taskWithLaunchDescription(reopened, true);
+	// A pane saved before panes carried an agent id names its agent by command; with no match it starts fresh, never on the card's agent.
+	const legacyAgent = first.agentId ? null : await agentOfLegacyPane(first);
+	// An agent deleted since the task completed cannot launch: the main starts fresh on the default agent instead.
+	const agentGone = !!first.agentId && !(await savedAgentExists(first.agentId));
+	if (agentGone) {
+		log.warn("Reopen: the main pane's saved agent no longer exists — starting fresh on the default agent", { taskId: task.id.slice(0, 8), agentId: first.agentId });
+		pushCliAttention({ taskId: task.id, projectId: task.projectId, reason: "The agent this task's main pane ran on no longer exists, so it started fresh on the default agent." });
+	}
+	const own = first.agentId ? (agentGone ? undefined : first) : legacyAgent ? { ...first, agentId: legacyAgent.id, configId: null } : undefined;
+	const mainLaunch: PreparationLaunch = own ? { ...launch, agentId: own.agentId!, configId: own.configId ?? null } : { ...launch, agentId: null, configId: null };
+	// With no agent of its own there is no recorded conversation to choose: a Codex default must start fresh, not refuse.
+	const codex: Awaited<ReturnType<typeof reopenCodexLaunch>> = own ? await reopenCodexLaunch(project, reopened, worktreePath, mainLaunch, own) : {};
+	const targets = resolveResumeTargets(rootProject, { ...reopened, worktreePath }, ordered);
+	if (codex.shellNotice) {
+		await launchTaskPty(project, blank, worktreePath, mainLaunch.agentId, mainLaunch.configId, true, false, { ...extraOpts, ...codex });
+	} else {
+		const conversation = own ? {
+			sessionId: targets[0].sessionId ?? undefined,
+			accountId: first.accountId,
+			bedrockProfile: first.bedrockProfile,
+			projectLogin: first.projectLogin,
+			...(targets[0].mode === "fresh-session" && !codex.codexHome ? { freshSessionId: crypto.randomUUID() } : {}),
+		} : { freshSessionId: crypto.randomUUID() };
+		await launchTaskPty(project, blank, worktreePath, mainLaunch.agentId, mainLaunch.configId, true, true, { ...extraOpts, ...conversation, ...codex, parkExtras: true });
+	}
+	if (ordered.length > 1) await restoreReopenedExtraPanes(project, reopened, worktreePath, ordered, targets, { waitForSetup: !!project.setupScript.trim() });
 }
 
 /**
@@ -510,19 +533,12 @@ async function prepareTask(
 				));
 			}
 			await preparationStep(task, effect.runId, "launching-pty", "launchTaskPty", async () => {
-				const reopen = effect.isReopen
-					? { ...await reopenClaudeLaunch(task, workDir, launch, !taskOwnedFolder(project, task, workDir)), ...await reopenCodexLaunch(launchProject, task, workDir, launch) }
-					: {};
-				await launchTaskPty(
-					launchProject,
-					taskWithLaunchDescription(task, effect.isReopen),
-					workDir,
-					launch.agentId,
-					launch.configId,
-					true,
-					effect.isReopen && !reopen.shellNotice,
-					{ ...(opsWorktree ? { branchName: opsWorktree.branchName } : {}), ...reopen },
-				);
+				const extraOpts = opsWorktree ? { branchName: opsWorktree.branchName } : {};
+				if (effect.isReopen) {
+					await launchReopenedPty(project, launchProject, task, workDir, launch, extraOpts);
+					return;
+				}
+				await launchTaskPty(launchProject, taskWithLaunchDescription(task), workDir, launch.agentId, launch.configId, true, false, extraOpts);
 			});
 			return { worktreePath: workDir, branchName: opsWorktree?.branchName ?? null };
 		}
@@ -573,19 +589,12 @@ async function prepareTask(
 			"launching-pty",
 			"launchTaskPty",
 			async () => {
-				const reopen = effect.isReopen
-					? { ...await reopenClaudeLaunch(task, worktree.worktreePath, launch, false), ...await reopenCodexLaunch(resolved, task, worktree.worktreePath, launch) }
-					: {};
-				await launchTaskPty(
-					resolved,
-					taskWithLaunchDescription(task, effect.isReopen),
-					worktree.worktreePath,
-					launch.agentId,
-					launch.configId,
-					true,
-					effect.isReopen && !reopen.shellNotice,
-					{ branchName: worktree.branchName, ...reopen },
-				);
+				const extraOpts = { branchName: worktree.branchName };
+				if (effect.isReopen) {
+					await launchReopenedPty(project, resolved, task, worktree.worktreePath, launch, extraOpts);
+					return;
+				}
+				await launchTaskPty(resolved, taskWithLaunchDescription(task), worktree.worktreePath, launch.agentId, launch.configId, true, false, extraOpts);
 			},
 		);
 		return worktree;

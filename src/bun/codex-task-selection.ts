@@ -51,6 +51,13 @@ async function folderBirthMs(path: string): Promise<number | null> {
 
 export interface CodexPaneChoice { sessionId: string; codexHome: string }
 
+/** The selector's own verdict that a pane has nothing safe to resume, as opposed to a store that could not be read. */
+export class CodexSelectionRefusal extends Error {
+	constructor(readonly kind: "none" | "ambiguous" | "account-mismatch", message: string) {
+		super(message);
+	}
+}
+
 /**
  * Choose the conversation of every Codex pane in `panes` (indices into it),
  * from one snapshot, and claim the choices on the task before anything launches.
@@ -94,7 +101,7 @@ export async function chooseTaskCodexConversations(
 		additionalHomes: [...homes],
 	});
 	const refusal = selections.find((selection) => selection.kind === "none" || selection.kind === "ambiguous" || selection.kind === "account-mismatch");
-	if (refusal && "reason" in refusal) throw new Error(`Cannot resume Codex: ${refusal.reason}`);
+	if (refusal && "reason" in refusal) throw new CodexSelectionRefusal(refusal.kind, `Cannot resume Codex: ${refusal.reason}`);
 	selections.forEach((selection, i) => {
 		if (selection.kind === "selected") choices.set(codexIndices[i], { sessionId: selection.sessionId, codexHome: selection.codexHome });
 	});

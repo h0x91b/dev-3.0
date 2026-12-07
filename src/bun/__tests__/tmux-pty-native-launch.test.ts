@@ -265,6 +265,7 @@ import * as portPool from "../port-pool";
 import { tmux } from "../tmux";
 import { which } from "../which";
 
+import { beginSetupRestore, setupRestoreIsCurrent } from "../rpc-handlers/tmux-pty/setup-restore-gate";
 import { getAgentAdapter } from "../../shared/agent-adapters/registry";
 import { claudeSessionStartHookInstalled } from "../../shared/agent-hooks";
 import { hookCliSupports } from "../hook-cli-capability";
@@ -664,6 +665,52 @@ describe("no picked agent — the default that ran is recorded on the pane", () 
 
 		const pane = vi.mocked(data.updateTask).mock.calls[0]?.[2].sessionState?.panes[0];
 		expect(pane).toMatchObject({ agentId: "builtin-claude", agentFromDefault: true });
+	});
+
+	describe("the preset recorded on the main pane", () => {
+		const reopenMain = async (resolvedConfig: { id: string } | undefined) => {
+			vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({ command: "claude", extraEnv: {}, config: resolvedConfig } as never);
+			// The card follows the last extra spawned, so its preset belongs to that extra.
+			const task = makeTask({ agentId: "builtin-codex", configId: "extra-preset", sessionState: { panes: [{ main: true, agentCmd: "claude", sessionId: "s-1", agentId: "builtin-claude", configId: null }] } });
+			await launchTaskPty(makeProject(), task, WORKTREE, "builtin-claude", null, false, true, { sessionId: "s-1" });
+			return vi.mocked(data.updateTask).mock.calls[0]?.[2].sessionState?.panes[0];
+		};
+
+		it("is the preset the launch resolved when the saved one was none, never the card's", async () => {
+			expect((await reopenMain({ id: "claude-default" }))?.configId).toBe("claude-default");
+		});
+
+		it("stays none when the agent has no preset to resolve, never the card's", async () => {
+			expect((await reopenMain(undefined))?.configId).toBeNull();
+		});
+	});
+
+	it("a launch with no agent records the default agent's resolved preset, or none, never the card's", async () => {
+		vi.mocked(agents.resolveCommandForProject).mockResolvedValueOnce({
+			command: "claude", extraEnv: {}, agent: { id: "builtin-claude", baseCommand: "claude" }, config: undefined, agentFamily: "claude",
+		} as never);
+		await launchTaskPty(makeProject(), makeTask({ agentId: "builtin-codex", configId: "extra-preset" }), WORKTREE, null, null, false, true, { sessionId: "s-1" });
+		const pane = vi.mocked(data.updateTask).mock.calls[0]?.[2].sessionState?.panes[0];
+		expect(pane).toMatchObject({ agentId: "builtin-claude", configId: null });
+	});
+
+	describe("saved extras of a resumed task", () => {
+		const main = { main: true, agentCmd: "claude", sessionId: "s-1", agentId: "builtin-claude", configId: "claude-default" };
+		const extra = { main: false, agentCmd: "codex", sessionId: "s-2", agentId: "builtin-codex", configId: "codex-default", paneId: "%9" };
+		const resumeWith = async (opts: { sessionId: string; parkExtras?: boolean }) => {
+			await launchTaskPty(makeProject(), makeTask({ sessionState: { panes: [main, extra] } }), WORKTREE, "builtin-claude", "claude-default", false, true, opts);
+			return vi.mocked(data.updateTask).mock.calls[0]?.[2].sessionState?.panes ?? [];
+		};
+
+		it("are written parked, with no live pane, when the launch is asked to park them", async () => {
+			expect((await resumeWith({ sessionId: "s-1", parkExtras: true }))[1]).toMatchObject({ agentId: "builtin-codex", sessionId: "s-2", paneId: null, parked: true });
+		});
+
+		it("are written unparked otherwise", async () => {
+			const written = (await resumeWith({ sessionId: "s-1" }))[1];
+			expect(written).toMatchObject({ paneId: null });
+			expect(written.parked).toBeUndefined();
+		});
 	});
 });
 
@@ -1117,6 +1164,14 @@ describe("launch registration of a fresh Claude session", () => {
 		return { launchId, startReceipts: agentSessionRecord(TASK_ID, launchId)!.startReceipts };
 	}
 
+	it("a launch that replaces the session cancels a reopen still waiting to add its extra agents; a reconnect does not", async () => {
+		const reconnect = beginSetupRestore(TASK_ID);
+		await launchTaskPty(makeProject(), makeTask(), WORKTREE, null, null, false, false, { skipSessionPersist: true });
+		expect(setupRestoreIsCurrent(TASK_ID, reconnect)).toBe(true);
+		await launchTaskPty(makeProject(), makeTask(), WORKTREE, null, null, false, false);
+		expect(setupRestoreIsCurrent(TASK_ID, reconnect)).toBe(false);
+	});
+
 	it("registers nothing when reattaching to a surviving tmux session — no new agent runs", async () => {
 		await launchTaskPty(makeProject(), makeTask(), WORKTREE, null, null, false, false, { skipSessionPersist: true });
 		expect(exitReports()).toEqual([]);
@@ -1188,6 +1243,10 @@ describe("launch registration of a fresh Claude session", () => {
 });
 
 describe("a new launch supersedes the previous run's failure", () => {
+	afterEach(() => {
+		vi.mocked(agents.supportsPreAssignedSessionId).mockReturnValue(false);
+		vi.mocked(getAgentAdapter).mockReturnValue({ trustKinds: [] } as never);
+	});
 	const failure = { exitCode: 2, at: "2026-11-19T10:00:00Z", output: null, neverStarted: true, sessionId: "dead-1" };
 	/** The mutator is what decides, against the row under the lock. */
 	const clearPatches = () => vi.mocked(data.updateTaskWith).mock.calls.map(([, , mutator]) => (mutator as (t: Task) => { updates: Partial<Task> })(makeTask({ launchFailure: failure })).updates);
@@ -1213,6 +1272,9 @@ describe("a new launch supersedes the previous run's failure", () => {
 	});
 
 	it("keeps the persisted main marked as never started when terminal creation is rejected after its new id was written", async () => {
+		// A Claude-like agent takes the new id before it starts; the default mock agent takes none.
+		vi.mocked(agents.supportsPreAssignedSessionId).mockReturnValue(true);
+		vi.mocked(getAgentAdapter).mockReturnValue({ trustKinds: [], hooksSpec: () => null } as never);
 		const prior = { main: true, agentCmd: "claude", agentId: null, configId: null, sessionId: "dead-1" };
 		const task = makeTask({ launchFailure: failure, sessionState: { panes: [prior, { agentCmd: "bash", agentId: null, configId: null, sessionId: null, paneId: "%5" }] } });
 		let persisted: Task = structuredClone(task);
@@ -1236,6 +1298,9 @@ describe("a new launch supersedes the previous run's failure", () => {
 	});
 
 	it("keeps the new binding of a live replacement when a later pane-id write fails", async () => {
+		// A Claude-like agent takes the new id before it starts; the default mock agent takes none.
+		vi.mocked(agents.supportsPreAssignedSessionId).mockReturnValue(true);
+		vi.mocked(getAgentAdapter).mockReturnValue({ trustKinds: [], hooksSpec: () => null } as never);
 		const task = makeTask({ launchFailure: failure, sessionState: { panes: [{ main: true, agentCmd: "claude", agentId: null, configId: null, sessionId: "dead-1" }] } });
 		let persisted: Task = structuredClone(task);
 		vi.mocked(data.updateTask).mockImplementation((async (_p: unknown, _id: string, updates: Partial<Task>) => {
