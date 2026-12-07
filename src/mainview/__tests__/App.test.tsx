@@ -286,7 +286,7 @@ vi.mock("../confirm", () => ({
 import { initTaskSoundPlayback, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "../task-sounds";
 import { adjustZoom, applyZoom, ZOOM_STEP, DEFAULT_ZOOM } from "../zoom";
 import { setStreamerMode } from "../streamer-mode";
-import { _resetSensitiveProjectIdsForTests, areSensitiveProjectIdsPublished, getSensitiveProjectIds } from "../sensitive-projects";
+import { isProjectMaskedForDisplay } from "../sensitive-projects";
 import type { Project } from "../../shared/types";
 import { setAgentTrafficEnabledForTests, syncAgentTrafficFromGlobalSettings } from "../agent-traffic-flag";
 import { OPEN_AGENT_TRAFFIC_LOG_EVENT, openAgentTrafficLog } from "../agent-traffic-events";
@@ -5835,33 +5835,27 @@ describe("App publishes the sensitive project ids", () => {
 		vi.mocked(api.request.checkSystemRequirements).mockResolvedValue([]);
 		vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: null });
 		vi.mocked(api.request.listTmuxSessions).mockResolvedValue([]);
-		_resetSensitiveProjectIdsForTests();
+		setStreamerMode(true);
 	});
+	afterEach(() => setStreamerMode(false));
 
-	it("publishes them once the project list loads", async () => {
-		vi.mocked(api.request.getProjects).mockResolvedValue([
-			{ id: "p-secret", name: "Secret", path: "/s", sensitive: true } as Project,
-		]);
-		await renderApp();
-		await waitFor(() => expect(areSensitiveProjectIdsPublished()).toBe(true));
-		expect([...getSensitiveProjectIds()]).toEqual(["p-secret"]);
-	});
-
-	it("publishes nothing when the load fails, so id-keyed masks stay on", async () => {
+	it("keeps every board masked when the initial load and the dashboard refresh both fail", async () => {
 		vi.mocked(api.request.getProjects).mockRejectedValue(new Error("offline"));
 		await renderApp();
-		// The initial load and the dashboard refresh have both failed.
 		await waitFor(() => expect(api.request.getProjects).toHaveBeenCalledTimes(2));
 		await act(async () => {});
-		expect(areSensitiveProjectIdsPublished()).toBe(false);
+		expect(isProjectMaskedForDisplay("p-open")).toBe(true);
 	});
 
-	it("publishes them when the dashboard refresh succeeds after a failed load", async () => {
+	it("unmasks public boards when the dashboard refresh succeeds after a failed load", async () => {
 		vi.mocked(api.request.getProjects)
 			.mockRejectedValueOnce(new Error("offline"))
-			.mockResolvedValue([{ id: "p-secret", name: "Secret", path: "/s", sensitive: true } as Project]);
+			.mockResolvedValue([
+				{ id: "p-secret", name: "Secret", path: "/s", sensitive: true } as Project,
+				{ id: "p-open", name: "Open", path: "/o" } as Project,
+			]);
 		await renderApp();
-		await waitFor(() => expect(areSensitiveProjectIdsPublished()).toBe(true));
-		expect([...getSensitiveProjectIds()]).toEqual(["p-secret"]);
+		await waitFor(() => expect(isProjectMaskedForDisplay("p-open")).toBe(false));
+		expect(isProjectMaskedForDisplay("p-secret")).toBe(true);
 	});
 });

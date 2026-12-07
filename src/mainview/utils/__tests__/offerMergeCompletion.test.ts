@@ -223,7 +223,7 @@ describe("offerMergeCompletion", () => {
 
 	it("drops the notify-only toast for a sensitive board in streamer mode", async () => {
 		setStreamerMode(true);
-		setSensitiveProjectIds(["p1"]);
+		setSensitiveProjectIds(["p1"], true);
 		try {
 			const outcome = await offerMergeCompletion({
 				context: wireContext,
@@ -237,7 +237,7 @@ describe("offerMergeCompletion", () => {
 			expect(toast.info).not.toHaveBeenCalled();
 		} finally {
 			setStreamerMode(false);
-			setSensitiveProjectIds([]);
+			setSensitiveProjectIds([], true);
 		}
 	});
 

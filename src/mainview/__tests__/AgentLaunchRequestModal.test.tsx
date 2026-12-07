@@ -761,7 +761,7 @@ describe("AgentLaunchRequestModal — variants", () => {
 
 	it("blurs the reason, the spawn prompt and its tab for a task on a sensitive board", async () => {
 		setStreamerMode(true);
-		setSensitiveProjectIds(["proj-1"]);
+		setSensitiveProjectIds(["proj-1"], true);
 		try {
 			const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
 			renderModal(makeRequest({ reason: { text: "Secret reason" }, spawn: { choice, prompt: "Secret prompt", handoff: false, window: "Secret tab" } }));
@@ -771,13 +771,13 @@ describe("AgentLaunchRequestModal — variants", () => {
 			expect(screen.getByText(/Asking task/).className).toContain("streamer-private");
 		} finally {
 			setStreamerMode(false);
-			setSensitiveProjectIds([]);
+			setSensitiveProjectIds([], true);
 		}
 	});
 
 	it("leaves the reason and the spawn prompt readable for a board that is not sensitive", async () => {
 		setStreamerMode(true);
-		setSensitiveProjectIds(["other-board"]);
+		setSensitiveProjectIds(["other-board"], true);
 		try {
 			const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
 			renderModal(makeRequest({ reason: { text: "Open reason" }, spawn: { choice, prompt: "Open prompt", handoff: false } }));
@@ -786,7 +786,7 @@ describe("AgentLaunchRequestModal — variants", () => {
 			expect(screen.getByText(/Asking task/).className).not.toContain("streamer-private");
 		} finally {
 			setStreamerMode(false);
-			setSensitiveProjectIds([]);
+			setSensitiveProjectIds([], true);
 		}
 	});
 });
