@@ -249,12 +249,18 @@ vi.mock("../components/agent-traffic/AgentTrafficScreen", () => ({
 		/>
 	),
 }));
+vi.mock("../components/FilePreviewModal", () => ({
+	default: ({ onClose }: { onClose: () => void }) => (
+		<button type="button" onClick={onClose}>Close file preview</button>
+	),
+}));
 vi.mock("../components/TaskImageViewer", () => ({
 	default: ({ initialIndex, newIds }: { initialIndex: number; newIds?: string[] }) => (
 		<div data-testid="image-viewer" data-initial-index={initialIndex} data-new-ids={(newIds ?? []).join(",")} />
 	),
 }));
 
+import { subscribeTaskTerminalFocus } from "../terminal-focus-request";
 import { api } from "../rpc";
 import { _resetMixedOrderStore, commitMixedOrder } from "../mixed-order-store";
 import { confirm } from "../confirm";
@@ -1921,6 +1927,44 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 			expect(await screen.findByTestId("task-screen")).toBeInTheDocument();
 			expect(screen.getByTestId("image-viewer")).toBeInTheDocument();
+		});
+	});
+
+	describe("file preview focus", () => {
+		const oneProject = [
+			{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+		];
+		const openPreview = (taskId?: string) => act(() => {
+			window.dispatchEvent(new CustomEvent("dev3:openFilePreview", { detail: { path: "/a/x.ts", taskId } }));
+		});
+
+		beforeEach(() => {
+			vi.mocked(api.request.getProjects).mockResolvedValue(oneProject);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "project", projectId: "p1", activeTaskId: "t-img" }),
+			});
+		});
+
+		it("hands the keyboard back to the task terminal on close even when focus was on body", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			openPreview("t-img");
+			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
+			await waitFor(() => expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true }));
+			unsubscribe();
+		});
+
+		it("requests no terminal focus when the preview has no task", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			openPreview();
+			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
+			await waitFor(() => expect(screen.queryByRole("button", { name: "Close file preview" })).not.toBeInTheDocument());
+			await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+			unsubscribe();
+			expect(onFocusRequest).not.toHaveBeenCalled();
 		});
 	});
 

@@ -558,6 +558,13 @@ function App() {
 		setImageViewer(null);
 		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId);
 	}, []);
+	const filePreviewRef = useRef(filePreview);
+	filePreviewRef.current = filePreview;
+	const closeFilePreview = useCallback(() => {
+		const taskId = filePreviewRef.current?.taskId;
+		setFilePreview(null);
+		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId);
+	}, []);
 	// Live for the app's lifetime: the launch dialog this state feeds outlives
 	// every visit to Settings and every provider connect, so a fetch-once
 	// snapshot hid presets seeded or renamed after the first New Task modal.
@@ -4182,7 +4189,7 @@ function App() {
 					taskId={filePreview.taskId}
 					projectId={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)?.projectId}
 					task={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)}
-					onClose={() => setFilePreview(null)}
+					onClose={closeFilePreview}
 				/>
 			)}
 			{/* Transport health is not immersive chrome either — a dropped socket must
