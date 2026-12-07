@@ -8,6 +8,7 @@ import { digitCoordinator, hasListedActiveTask } from "./utils/coordinatorFinder
 import { useDigitSpacesFile } from "./mixed-order-store";
 import { api, isElectrobun, getRpcConnectionState } from "./rpc";
 import { onScreen } from "./renderer-heartbeat";
+import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
 import { useT, useLocale, type TranslationKey } from "./i18n";
@@ -3324,6 +3325,7 @@ function App() {
 	// project or task identifier goes into it (see AnalyticsLocation).
 	useEffect(() => {
 		trackPageView(state.route);
+		pageScreen.name = state.route.screen;
 	}, [state.route]);
 
 	// Escape: close quit dialog or navigate back from settings screens
