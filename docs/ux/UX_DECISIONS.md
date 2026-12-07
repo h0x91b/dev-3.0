@@ -776,6 +776,6 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 
 2026-12-02 - `owner/repo#N` in task text is the same chip, opening on GitHub; hover reads it through gh as the board's account. Bare `#N` stays text (bible §10). Why: decisions/2026/12/02/github-issue-refs-in-task-text.md.
 
-2026-12-07 - Repo End session; Repo dot while a shell runs. Why: decisions/2026/12/07/repo-terminal-end-session.md.
+2026-12-07 - Repo End session; dot while a shell runs. Why: decisions/2026/12/07/repo-end-session.md.
 
 2026-12-12 — A harness task's conversation takes the terminal's slot: one docked composer owns send, Stop and the account+model pick (bible §5, yaml `harness_conversation`). Why: D4 keeps pickers host-owned; rejected a header picker (task-wide config next to object actions) and a modal composer. H3: tool calls and thinking are collapsed cards in reading order (rejected a side drawer); remote images load on click. `decisions/2026/12/09/own-harness-design.md`.
