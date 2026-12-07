@@ -255,8 +255,10 @@ vi.mock("../components/FilePreviewModal", () => ({
 	),
 }));
 vi.mock("../components/TaskImageViewer", () => ({
-	default: ({ initialIndex, newIds }: { initialIndex: number; newIds?: string[] }) => (
-		<div data-testid="image-viewer" data-initial-index={initialIndex} data-new-ids={(newIds ?? []).join(",")} />
+	default: ({ initialIndex, newIds, onClose }: { initialIndex: number; newIds?: string[]; onClose: () => void }) => (
+		<div data-testid="image-viewer" data-initial-index={initialIndex} data-new-ids={(newIds ?? []).join(",")}>
+			<button type="button" onClick={onClose}>Close image viewer</button>
+		</div>
 	),
 }));
 
@@ -1955,6 +1957,22 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			unsubscribe();
 		});
 
+		it("requests no terminal focus when the preview was opened over a modal", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			const modal = document.createElement("div");
+			modal.setAttribute("aria-modal", "true");
+			document.body.appendChild(modal);
+			openPreview("t-img");
+			modal.remove();
+			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
+			await waitFor(() => expect(screen.queryByRole("button", { name: "Close file preview" })).not.toBeInTheDocument());
+			await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+			unsubscribe();
+			expect(onFocusRequest).not.toHaveBeenCalled();
+		});
+
 		it("requests no terminal focus when the preview has no task", async () => {
 			await renderApp();
 			const onFocusRequest = vi.fn();
@@ -1963,6 +1981,54 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
 			await waitFor(() => expect(screen.queryByRole("button", { name: "Close file preview" })).not.toBeInTheDocument());
 			await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+			unsubscribe();
+			expect(onFocusRequest).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("image viewer focus", () => {
+		const oneProject = [
+			{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+		];
+		const image = { id: "a", isUnread: false, storedPath: "/a/a.png", originalPath: "/tmp/a.png", name: "a.png", mime: "image/png", bytes: 1, createdAt: 0 };
+		const openViewer = () => act(() => {
+			window.dispatchEvent(new CustomEvent("dev3:openImageViewer", {
+				detail: { taskId: "t-img", projectId: "p1", images: [image] },
+			}));
+		});
+		const closeViewer = async () => {
+			await userEvent.click(await screen.findByRole("button", { name: "Close image viewer" }));
+			await waitFor(() => expect(screen.queryByTestId("image-viewer")).not.toBeInTheDocument());
+			await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+		};
+
+		beforeEach(() => {
+			vi.mocked(api.request.getProjects).mockResolvedValue(oneProject);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "project", projectId: "p1", activeTaskId: "t-img" }),
+			});
+		});
+
+		it("hands the keyboard back to the task terminal on close", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			openViewer();
+			await closeViewer();
+			unsubscribe();
+			expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true });
+		});
+
+		it("requests no terminal focus when the viewer was opened over a modal", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			const modal = document.createElement("div");
+			modal.setAttribute("aria-modal", "true");
+			document.body.appendChild(modal);
+			openViewer();
+			modal.remove();
+			await closeViewer();
 			unsubscribe();
 			expect(onFocusRequest).not.toHaveBeenCalled();
 		});

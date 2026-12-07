@@ -130,7 +130,7 @@ import { reconnectRpc } from "./rpc";
 import { DIAGNOSTICS_OPEN_EVENT, RPC_STATUS_EVENT } from "./diagnostics";
 import { getAdjacentAliveVariant } from "./utils/variantGroups";
 import { isTaskTerminalRoute } from "./utils/terminalFullscreen";
-import { restoreFocusAfterViewer } from "./utils/viewer-focus";
+import { isModalOpen, restoreFocusAfterViewer } from "./utils/viewer-focus";
 import { sharedArrivalNoun, type SharedArrivalKind } from "./utils/sharedArrivalNoun";
 import PushEnrollmentInvite from "./components/PushEnrollmentInvite";
 import ArtifactFreezeNotice from "./components/ArtifactFreezeNotice";
@@ -510,8 +510,8 @@ function App() {
 	// `newIds` freezes which images were unread at open time: opening marks them
 	// read, so without the snapshot the "these three are new" highlight would
 	// vanish on the same tick. It only ever grows while the viewer stays open.
-	const [imageViewer, setImageViewer] = useState<{ taskId: string; projectId: string; images: SharedImage[]; index: number; newIds: string[] } | null>(null);
-	const [filePreview, setFilePreview] = useState<OpenFilePreviewDetail | null>(null);
+	const [imageViewer, setImageViewer] = useState<{ taskId: string; projectId: string; images: SharedImage[]; index: number; newIds: string[]; overModal: boolean } | null>(null);
+	const [filePreview, setFilePreview] = useState<(OpenFilePreviewDetail & { overModal: boolean }) | null>(null);
 	const markSharedItemsRead = useCallback((
 		projectId: string,
 		taskId: string,
@@ -538,6 +538,7 @@ function App() {
 		index?: number,
 	) => {
 		const unreadIds = images.filter((image) => image.isUnread).map((image) => image.id);
+		const overModal = isModalOpen();
 		const firstUnread = images.findIndex((image) => image.isUnread);
 		markSharedItemsRead(projectId, taskId, "images", images);
 		setImageViewer((prev) => {
@@ -550,20 +551,21 @@ function App() {
 				images,
 				index: index ?? (firstUnread >= 0 ? firstUnread : images.length - 1),
 				newIds: unreadIds,
+				overModal: prev ? prev.overModal : overModal,
 			};
 		});
 	}, [markSharedItemsRead]);
 	const closeImageViewer = useCallback(() => {
-		const taskId = imageViewerRef.current?.taskId;
+		const viewer = imageViewerRef.current;
 		setImageViewer(null);
-		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId);
+		if (viewer && !viewer.overModal) restoreFocusAfterViewer(() => routeRef.current, viewer.taskId);
 	}, []);
 	const filePreviewRef = useRef(filePreview);
 	filePreviewRef.current = filePreview;
 	const closeFilePreview = useCallback(() => {
-		const taskId = filePreviewRef.current?.taskId;
+		const preview = filePreviewRef.current;
 		setFilePreview(null);
-		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId);
+		if (preview?.taskId && !preview.overModal) restoreFocusAfterViewer(() => routeRef.current, preview.taskId);
 	}, []);
 	// Live for the app's lifetime: the launch dialog this state feeds outlives
 	// every visit to Settings and every provider connect, so a fetch-once
@@ -2207,7 +2209,9 @@ function App() {
 	useEffect(() => {
 		function onOpenFilePreview(e: Event) {
 			const detail = (e as CustomEvent<OpenFilePreviewDetail>).detail;
-			if (detail?.path) setFilePreview(detail);
+			if (!detail?.path) return;
+			const overModal = isModalOpen();
+			setFilePreview((prev) => ({ ...detail, overModal: prev ? prev.overModal : overModal }));
 		}
 		window.addEventListener(OPEN_FILE_PREVIEW_EVENT, onOpenFilePreview);
 		return () => window.removeEventListener(OPEN_FILE_PREVIEW_EVENT, onOpenFilePreview);
