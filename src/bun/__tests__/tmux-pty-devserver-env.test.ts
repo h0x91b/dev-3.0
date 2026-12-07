@@ -22,6 +22,8 @@ vi.mock("../task-workspace-guard", async (importOriginal) => ({
 vi.mock("node:fs", () => ({
 	existsSync: vi.fn(() => true),
 	realpathSync: vi.fn((p: string) => p),
+	readFileSync: vi.fn(() => { throw new Error("ENOENT"); }),
+	rmSync: vi.fn(),
 }));
 
 vi.mock("../data", () => ({
@@ -209,14 +211,17 @@ vi.mock("../dev-server-env-store", () => {
 	};
 });
 
+import { readFileSync, rmSync } from "node:fs";
 import * as data from "../data";
 import { buildDevServerScript } from "../dev-server-script";
 import { clearDevServerArgs, clearDevServerEnv, readDevServerArgs, readDevServerEnv, saveDevServerEnv } from "../dev-server-env-store";
 import * as portPool from "../port-pool";
 import { buildTaskLifecycleEnv, writeLaunchScript } from "../rpc-handlers/shared-pure";
 import { resolveOperationalProjectConfig } from "../rpc-handlers/settings-config";
+import { tmux } from "../tmux";
+import { dev3TaskTempPath } from "../temp-paths";
 
-const { runDevServer, restartDevServer, stopDevServer } = await import("../rpc-handlers/tmux-pty");
+const { runDevServer, restartDevServer, stopDevServer, getDevServerStatus } = await import("../rpc-handlers/tmux-pty");
 
 const TASK_ID = "aabbccdd-1111-2222-3333-444444444444";
 const PROJECT_ENV = { SHARED: "from-project", PROJECT_ONLY: "1" };
@@ -267,6 +272,8 @@ function effectiveEnv(): Record<string, string> {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	vi.mocked(readFileSync).mockImplementation(() => { throw new Error("ENOENT"); });
+	vi.mocked(tmux.hasSession).mockResolvedValue(true);
 	vi.mocked(clearDevServerEnv)(TASK_ID, "dev");
 	vi.mocked(clearDevServerArgs)(TASK_ID, "dev");
 	vi.mocked(data.getProject).mockResolvedValue(makeProject());
@@ -445,4 +452,50 @@ describe("dev-server script args", () => {
 			restartDevServer({ taskId: TASK_ID, projectId: "proj-1", args: ["--x"], all: true }),
 		).rejects.toThrow("name it");
 	});
+});
+
+const EXIT_CODE_PATH = dev3TaskTempPath(TASK_ID, "dev.exit");
+
+describe("dev-server exit-code marker", () => {
+	it("clears the previous run's marker after the old session is killed and before launching, and tells the wrapper where to write", async () => {
+		// The old server is running (hasSession is true), so the start kills it first.
+		await runDevServer({ taskId: TASK_ID, projectId: "proj-1" });
+
+		expect(rmSync).toHaveBeenCalledWith(EXIT_CODE_PATH, { force: true });
+		expect(vi.mocked(buildDevServerScript).mock.calls[0][0].exitCodePath).toBe(EXIT_CODE_PATH);
+		const [removed] = vi.mocked(rmSync).mock.invocationCallOrder;
+		expect(tmux.killSession).toHaveBeenCalled();
+		expect(vi.mocked(tmux.killSession).mock.invocationCallOrder[0]).toBeLessThan(removed);
+		expect(removed).toBeLessThan(vi.mocked(writeLaunchScript).mock.invocationCallOrder[0]);
+	});
+
+	it("reports the recorded code while the pane is still alive", async () => {
+		vi.mocked(readFileSync).mockReturnValue("1\n");
+
+		const status = await getDevServerStatus({ taskId: TASK_ID, projectId: "proj-1" });
+
+		expect(readFileSync).toHaveBeenCalledWith(EXIT_CODE_PATH, "utf8");
+		expect(status.servers[0]).toMatchObject({ running: true, exitCode: 1 });
+	});
+
+	it("ignores a stale marker when no pane is alive, without reading it", async () => {
+		vi.mocked(tmux.hasSession).mockResolvedValue(false);
+		vi.mocked(readFileSync).mockReturnValue("1\n");
+
+		const status = await getDevServerStatus({ taskId: TASK_ID, projectId: "proj-1" });
+
+		expect(readFileSync).not.toHaveBeenCalled();
+		expect(status.servers[0]).toMatchObject({ running: false, exitCode: null });
+	});
+
+	it.each([["no marker yet", null], ["an empty marker", ""], ["garbage", "oops"]])(
+		"leaves exitCode null for %s",
+		async (_label, content) => {
+			if (content !== null) vi.mocked(readFileSync).mockReturnValue(content);
+
+			const status = await getDevServerStatus({ taskId: TASK_ID, projectId: "proj-1" });
+
+			expect(status.servers[0]).toMatchObject({ running: true, exitCode: null });
+		},
+	);
 });

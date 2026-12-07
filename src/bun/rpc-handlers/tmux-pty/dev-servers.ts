@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync, rmSync } from "node:fs";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import type { DevServerEntry, DevServerStatus, PortInfo, Project, Task } from "../../../shared/types";
 import * as data from "../../data";
@@ -100,6 +100,21 @@ function pickServerToStop(ctx: DevServerContext, name?: string): string {
 /** The generated wrapper script of one server — also its auxiliary-pane slot. */
 function devServerScriptPath(taskId: string, serverName: string): string {
 	return dev3TaskTempPath(taskId, generatedScriptName(devServerScriptBase(serverName)));
+}
+
+/** Where the wrapper leaves the script's exit code for status to read. */
+function devServerExitCodePath(taskId: string, serverName: string): string {
+	return dev3TaskTempPath(taskId, `${devServerScriptBase(serverName)}.exit`);
+}
+
+/** The recorded exit code, or null when the script has not ended (or the file is unreadable). */
+function readDevServerExitCode(taskId: string, serverName: string): number | null {
+	try {
+		const text = readFileSync(devServerExitCodePath(taskId, serverName), "utf8").trim();
+		return /^-?\d+$/.test(text) ? Number(text) : null;
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -571,6 +586,7 @@ function emptyEntry(ctx: DevServerContext, server: ResolvedDevServer): DevServer
 		title: server.title,
 		isDefault: server.isDefault,
 		running: false,
+		exitCode: null,
 		devSessionName: ctx.native ? "" : devServerSessionName(ctx.task.id, server.name),
 		viewerPaneId: null,
 		panePids: [],
@@ -626,6 +642,7 @@ async function buildDevServerEntry(
 	return {
 		...base,
 		running: true,
+		exitCode: readDevServerExitCode(task.id, server.name),
 		viewerPaneId,
 		panePids,
 		devPorts,
@@ -784,6 +801,7 @@ async function startOneDevServer(
 
 	const devSession = devServerSessionName(task.id, server.name);
 	const devScriptPath = devServerScriptPath(task.id, server.name);
+	const exitCodePath = devServerExitCodePath(task.id, server.name);
 
 	if (await isDevServerRunning(task, socket, server.name)) {
 		if (isSelfHostedByTask(task.id, server.name)) {
@@ -855,7 +873,10 @@ async function startOneDevServer(
 			{ DEV3_DEV_SERVER: server.name },
 		],
 		tmuxDetachCommand,
+		exitCodePath,
 	});
+	// A restart must never see the previous run's code.
+	rmSync(exitCodePath, { force: true });
 	// Private: the wrapper exports the caller's `--env` values verbatim.
 	await writeLaunchScript(devScriptPath, wrappedScript, { private: true });
 
@@ -1074,7 +1095,7 @@ export async function stopDevServer(params: { taskId: string; projectId: string;
 /** The status a self-hosted stop replies with: the named servers, already down. */
 function projectStopped(status: DevServerStatus, stopped: string[]): DevServerStatus {
 	const servers = status.servers.map((entry) => stopped.includes(entry.name)
-		? { ...entry, running: false, viewerPaneId: null, panePids: [], devPorts: [], publishedPorts: [], resourceUsage: undefined }
+		? { ...entry, running: false, exitCode: null, viewerPaneId: null, panePids: [], devPorts: [], publishedPorts: [], resourceUsage: undefined }
 		: entry);
 	return { ...status, servers, running: servers.some((entry) => entry.running) };
 }
