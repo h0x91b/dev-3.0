@@ -2,6 +2,7 @@
 // instance of the same build to show a window, and exits if one agrees. Nothing is ever
 // killed. See decisions/2026/10/25/linux-launch-hands-off-to-running-instance.md and 2026/12/05/macos-quit-cannot-leave-an-orphan.md.
 
+import { readFileSync } from "node:fs";
 import type { CliRequest, CliResponse } from "../shared/types";
 import { createLogger } from "./logger";
 
@@ -85,6 +86,8 @@ export interface HandoffDeps {
 	request: PeerRequest;
 	bundle: string;
 	build: string;
+	/** Whether a declining peer is worth a warning; unset warns about every decline. */
+	isWarnablePeer?: (endpoint: string, pid: number) => boolean | Promise<boolean>;
 }
 
 /** A running desktop instance on the same data that is a different install or build. */
@@ -92,7 +95,8 @@ export interface RunningPeerConflict {
 	pid: number;
 	/** "older-build": a peer from before this check, which answers "platform" or "Unknown method". */
 	reason: "other-install" | "other-build" | "older-build";
-	build?: string;
+	/** The peer's version and short commit, for display. */
+	version?: string;
 }
 
 export interface HandoffResult {
@@ -101,24 +105,101 @@ export interface HandoffResult {
 	conflicts: RunningPeerConflict[];
 }
 
-/** Asks each live peer in turn; the first one that accepts ends the walk. */
+/** `1.64.0+3f2a9c1d0@<build time>` -> `1.64.0 (3f2a9c1)`; the time stays out of the UI. */
+export function formatBuildForDisplay(build: string | undefined): string | undefined {
+	if (!build) return undefined;
+	const plus = build.indexOf("+");
+	if (plus < 0) return build.split("@")[0] || undefined;
+	const version = build.slice(0, plus);
+	const commit = build.slice(plus + 1).split("@")[0];
+	return commit && commit !== "unknown" ? `${version} (${commit.slice(0, 7)})` : version;
+}
+
+interface PeerAnswer {
+	endpoint: string;
+	response: CliResponse | null;
+}
+
+/** Asks every live peer at once, so the wait is one timeout; the first acceptor in order wins. */
 export async function handOffToRunningInstance(deps: HandoffDeps): Promise<HandoffResult> {
-	const conflicts: RunningPeerConflict[] = [];
-	for (const endpoint of deps.peers()) {
-		// Unix sockets only: Windows loopback records never reach this (Windows never tries).
-		if (!endpoint.endsWith(".sock")) continue;
+	// Unix sockets only: Windows loopback records never reach this (Windows never tries).
+	const endpoints = deps.peers().filter((endpoint) => endpoint.endsWith(".sock"));
+	const answers: PeerAnswer[] = await Promise.all(endpoints.map(async (endpoint) => {
 		const request: CliRequest = { id: `handoff-${process.pid}`, method: LAUNCH_ACTIVATE_METHOD, params: { bundle: deps.bundle, build: deps.build } };
 		const response = await deps.request(endpoint, request, PER_PEER_TIMEOUT_MS).catch(() => null);
-		const reply = response?.ok ? (response.data as LaunchActivateReply | undefined) : undefined;
-		if (reply?.activated === true) return { takenOverBy: endpoint, conflicts };
+		return { endpoint, response };
+	}));
+	const replyOf = (response: CliResponse | null) => (response?.ok ? (response.data as LaunchActivateReply | undefined) : undefined);
+	const acceptor = answers.find(({ response }) => replyOf(response)?.activated === true);
+	if (acceptor) return { takenOverBy: acceptor.endpoint, conflicts: [] };
+
+	const conflicts: RunningPeerConflict[] = [];
+	for (const { endpoint, response } of answers) {
+		const reply = replyOf(response);
 		const reason = reply?.reason ?? response?.error ?? "no-response";
 		log.info("Running instance did not take over this launch", { endpoint, reason, build: reply?.build });
 		const pid = Number.parseInt(endpoint.slice(endpoint.lastIndexOf("/") + 1), 10);
 		if (!Number.isInteger(pid)) continue;
-		if (reason === "other-install" || reason === "other-build") conflicts.push({ pid, reason, build: reply?.build });
-		else if (reason === "platform" || reason.startsWith("Unknown method")) conflicts.push({ pid, reason: "older-build" });
+		let conflict: RunningPeerConflict | null = null;
+		if (reason === "other-install" || reason === "other-build") conflict = { pid, reason, version: formatBuildForDisplay(reply?.build) };
+		else if (reason === "platform" || reason.startsWith("Unknown method")) conflict = { pid, reason: "older-build" };
+		if (!conflict) continue;
+		if (deps.isWarnablePeer && !(await deps.isWarnablePeer(endpoint, pid))) {
+			log.info("Not warning about a running peer: a guest, dev or unknown instance", { endpoint, reason: conflict.reason });
+			continue;
+		}
+		conflicts.push(conflict);
 	}
 	return { takenOverBy: null, conflicts };
+}
+
+/** A packaged stable or canary bundle; electrobun names dev bundles `<name>-dev.app`. */
+export function isPackagedAppExecutable(path: string | null): boolean {
+	const match = path?.match(/\/([^/]+)\.app\/Contents\/MacOS\/[^/]+$/);
+	return !!match && !match[1].endsWith("-dev");
+}
+
+/** The peer's `<pid>.meta.json` names its host task when a pane launched it (#931). */
+export function readPeerHostTaskId(endpoint: string): string | null {
+	try {
+		const meta = JSON.parse(readFileSync(endpoint.replace(/\.sock$/, ".meta.json"), "utf-8")) as { hostTaskId?: unknown };
+		return typeof meta.hostTaskId === "string" && meta.hostTaskId ? meta.hostTaskId : null;
+	} catch (err) {
+		log.warn("Could not read a running peer's metadata; treating it as a desktop launch", { endpoint, error: String(err) });
+		return null;
+	}
+}
+
+let procPidPath: ((pid: number) => string | null) | null | undefined;
+
+/** macOS `proc_pidpath`: the peer's absolute executable, or null when it cannot be read. */
+export async function macExecutablePath(pid: number): Promise<string | null> {
+	if (procPidPath === undefined) {
+		try {
+			const { dlopen, FFIType, ptr } = await import("bun:ffi");
+			const lib = dlopen("libSystem.B.dylib", { proc_pidpath: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 } });
+			procPidPath = (target) => {
+				const buffer = new Uint8Array(4096);
+				const length = lib.symbols.proc_pidpath(target, ptr(buffer), buffer.byteLength);
+				return length > 0 ? new TextDecoder().decode(buffer.subarray(0, length)) : null;
+			};
+		} catch (err) {
+			log.warn("proc_pidpath unavailable; running peers will not be named", { error: String(err) });
+			procPidPath = null;
+		}
+	}
+	return procPidPath ? procPidPath(pid) : null;
+}
+
+/** Warn only about a packaged desktop app that no task pane launched: anything else is a deliberate extra. */
+export async function isWarnableMacPeer(endpoint: string, pid: number): Promise<boolean> {
+	if (readPeerHostTaskId(endpoint)) return false;
+	const executable = await macExecutablePath(pid);
+	if (!isPackagedAppExecutable(executable)) {
+		log.info("Running peer is not a packaged app", { pid, executable });
+		return false;
+	}
+	return true;
 }
 
 let runningPeerNotice: RunningPeerConflict[] = [];

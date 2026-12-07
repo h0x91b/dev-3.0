@@ -80,7 +80,7 @@ import { installManagedCli } from "./managed-cli-install";
 import { existsSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
-import { decideLaunchActivation, handOffToRunningInstance, requestOverUnixSocket, setLaunchActivationHost, setRunningPeerNotice, shouldTryLaunchHandoff } from "./launch-handoff";
+import { decideLaunchActivation, handOffToRunningInstance, isWarnableMacPeer, requestOverUnixSocket, setLaunchActivationHost, setRunningPeerNotice, shouldTryLaunchHandoff } from "./launch-handoff";
 import { discoverPeerSockets } from "./instance-broadcast";
 import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
 
@@ -135,7 +135,13 @@ log.info("Log files", { dir: getLogPath() });
 // Before anything writes shared state: a window-less instance left behind by
 // a closed window opens a window instead of a second backend starting.
 if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
-	const handoff = await handOffToRunningInstance({ peers: discoverPeerSockets, request: requestOverUnixSocket, bundle: PATHS.VIEWS_FOLDER, build: LAUNCH_BUILD });
+	const handoff = await handOffToRunningInstance({
+		peers: discoverPeerSockets,
+		request: requestOverUnixSocket,
+		bundle: PATHS.VIEWS_FOLDER,
+		build: LAUNCH_BUILD,
+		isWarnablePeer: process.platform === "darwin" ? isWarnableMacPeer : undefined,
+	});
 	if (handoff.takenOverBy) {
 		log.info("A running instance opened its window for this launch - exiting", { endpoint: handoff.takenOverBy });
 		await hardExit(0);

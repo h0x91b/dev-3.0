@@ -1,9 +1,15 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
 	LAUNCH_ACTIVATE_METHOD,
 	consumeRunningPeerNotice,
 	decideLaunchActivation,
+	formatBuildForDisplay,
 	handOffToRunningInstance,
+	isPackagedAppExecutable,
+	readPeerHostTaskId,
 	handleLaunchActivate,
 	setLaunchActivationHost,
 	setRunningPeerNotice,
@@ -14,6 +20,7 @@ import electrobunConfig from "../../../electrobun.config";
 
 const BUNDLE = "/opt/dev3/Resources/app/views";
 const BUILD = "1.65.2+30fdc305a";
+const reply = (data: unknown): ReturnType<PeerRequest> => Promise.resolve({ id: "x", ok: true, data });
 
 describe("shouldTryLaunchHandoff", () => {
 	it("hands off only an ordinary Linux or macOS desktop launch - never Windows, a task-pane guest or a dev launch", () => {
@@ -81,16 +88,25 @@ describe("handleLaunchActivate", () => {
 });
 
 describe("handOffToRunningInstance", () => {
-	const reply = (data: unknown): ReturnType<PeerRequest> => Promise.resolve({ id: "x", ok: true, data });
 
-	it("stops at the first peer that takes over", async () => {
+	it("takes the first peer in order that takes over", async () => {
 		const request = vi.fn<PeerRequest>()
 			.mockImplementationOnce(() => reply({ activated: false, reason: "other-install" }))
+			.mockImplementationOnce(() => reply({ activated: true }))
 			.mockImplementationOnce(() => reply({ activated: true }));
 		const peers = () => ["/s/1.sock", "/s/2.sock", "/s/3.sock"];
-		await expect(handOffToRunningInstance({ peers, request, bundle: BUNDLE, build: BUILD })).resolves.toMatchObject({ takenOverBy: "/s/2.sock" });
-		expect(request).toHaveBeenCalledTimes(2);
+		await expect(handOffToRunningInstance({ peers, request, bundle: BUNDLE, build: BUILD })).resolves.toEqual({ takenOverBy: "/s/2.sock", conflicts: [] });
 		expect(request.mock.calls[0][1]).toMatchObject({ method: LAUNCH_ACTIVATE_METHOD, params: { bundle: BUNDLE, build: BUILD } });
+	});
+
+	it("asks every peer at once, so slow peers cost one timeout in total", async () => {
+		const pending: Array<(value: Awaited<ReturnType<PeerRequest>>) => void> = [];
+		const request = vi.fn<PeerRequest>(() => new Promise((resolve) => pending.push(resolve)));
+		const walk = handOffToRunningInstance({ peers: () => ["/s/1.sock", "/s/2.sock", "/s/3.sock"], request, bundle: BUNDLE, build: BUILD });
+		await Promise.resolve();
+		expect(request).toHaveBeenCalledTimes(3);
+		for (const resolve of pending) resolve(null);
+		await expect(walk).resolves.toEqual({ takenOverBy: null, conflicts: [] });
 	});
 
 	it("launches normally when nothing is running, ignoring loopback endpoint records", async () => {
@@ -128,8 +144,8 @@ describe("handOffToRunningInstance", () => {
 		await expect(handOffToRunningInstance({ peers, request, bundle: BUNDLE, build: BUILD })).resolves.toEqual({
 			takenOverBy: null,
 			conflicts: [
-				{ pid: 51327, reason: "other-build", build: "1.64.0+old" },
-				{ pid: 600, reason: "other-install", build: BUILD },
+				{ pid: 51327, reason: "other-build", version: "1.64.0 (old)" },
+				{ pid: 600, reason: "other-install", version: "1.65.2 (30fdc30)" },
 				{ pid: 602, reason: "older-build" },
 				{ pid: 604, reason: "older-build" },
 			],
@@ -137,10 +153,53 @@ describe("handOffToRunningInstance", () => {
 	});
 });
 
+describe("which running peers are worth a warning", () => {
+	it("drops every conflict the filter rejects, and asks it only about conflicts", async () => {
+		const request = vi.fn<PeerRequest>()
+			.mockImplementationOnce(() => reply({ activated: false, reason: "other-build", build: "1.64.0+old" }))
+			.mockImplementationOnce(() => reply({ activated: false, reason: "platform" }))
+			.mockImplementationOnce(() => reply({ activated: false, reason: "guest-instance" }));
+		const isWarnablePeer = vi.fn((_endpoint: string, pid: number) => pid === 2);
+		const peers = () => ["/s/1.sock", "/s/2.sock", "/s/3.sock"];
+		await expect(handOffToRunningInstance({ peers, request, bundle: BUNDLE, build: BUILD, isWarnablePeer })).resolves.toEqual({
+			takenOverBy: null,
+			conflicts: [{ pid: 2, reason: "older-build" }],
+		});
+		expect(isWarnablePeer.mock.calls.map(([, pid]) => pid)).toEqual([1, 2]);
+	});
+
+	it("counts only a packaged stable or canary bundle, never a dev bundle or a bare bun", () => {
+		expect(isPackagedAppExecutable("/Applications/dev-3.0.app/Contents/MacOS/bun")).toBe(true);
+		expect(isPackagedAppExecutable("/Applications/dev-3.0-canary.app/Contents/MacOS/bun")).toBe(true);
+		expect(isPackagedAppExecutable("/Users/me/src/dev-3.0/build/dev-macos-arm64/dev-3.0-dev.app/Contents/MacOS/bun")).toBe(false);
+		expect(isPackagedAppExecutable("/opt/homebrew/bin/bun")).toBe(false);
+		expect(isPackagedAppExecutable(null)).toBe(false);
+	});
+
+	it("reads a guest's host task from its socket metadata", () => {
+		const dir = mkdtempSync(join(tmpdir(), "dev3-peer-meta-"));
+		try {
+			writeFileSync(join(dir, "10.meta.json"), JSON.stringify({ pid: 10, hostTaskId: "task-1" }));
+			writeFileSync(join(dir, "11.meta.json"), JSON.stringify({ pid: 11, hostTaskId: null }));
+			expect(readPeerHostTaskId(join(dir, "10.sock"))).toBe("task-1");
+			expect(readPeerHostTaskId(join(dir, "11.sock"))).toBeNull();
+			expect(readPeerHostTaskId(join(dir, "12.sock"))).toBeNull();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("shows the version and short commit, never the build time", () => {
+		expect(formatBuildForDisplay("1.64.0+3f2a9c1d0@Thu, 26 Nov 2026 · W48 · 10:12:44")).toBe("1.64.0 (3f2a9c1)");
+		expect(formatBuildForDisplay("1.64.0+unknown@Thu, 26 Nov 2026")).toBe("1.64.0");
+		expect(formatBuildForDisplay(undefined)).toBeUndefined();
+	});
+});
+
 describe("running peer notice", () => {
 	it("is read once", () => {
-		setRunningPeerNotice([{ pid: 7, reason: "other-build", build: "x" }]);
-		expect(consumeRunningPeerNotice()).toEqual([{ pid: 7, reason: "other-build", build: "x" }]);
+		setRunningPeerNotice([{ pid: 7, reason: "other-build", version: "x" }]);
+		expect(consumeRunningPeerNotice()).toEqual([{ pid: 7, reason: "other-build", version: "x" }]);
 		expect(consumeRunningPeerNotice()).toEqual([]);
 	});
 });

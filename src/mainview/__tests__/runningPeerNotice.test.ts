@@ -28,16 +28,35 @@ describe("running peer notice", () => {
 		expect(warning).not.toHaveBeenCalled();
 	});
 
-	it("names each other build by pid and keeps the warning up until dismissed", async () => {
+	it("names one other build by version and pid, and keeps the warning up until dismissed", async () => {
+		consume.mockResolvedValue([{ pid: 51327, reason: "other-build", version: "1.64.0 (3f2a9c1)" }]);
+		await maybeShowRunningPeerNotice(t);
+		expect(warning).toHaveBeenCalledTimes(1);
+		expect(warning.mock.calls[0][0]).toBe('app.otherInstanceRunning {"pid":"51327","version":"1.64.0 (3f2a9c1)"}');
+		expect(warning.mock.calls[0][1]).toEqual({ durationMs: Infinity });
+	});
+
+	it("calls another install an install, not a build", async () => {
+		consume.mockResolvedValue([{ pid: 600, reason: "other-install", version: "1.65.2 (30fdc30)" }]);
+		await maybeShowRunningPeerNotice(t);
+		expect(warning.mock.calls[0][0]).toBe('app.otherInstallRunning {"pid":"600"}');
+	});
+
+	it("names an older build without a version", async () => {
+		consume.mockResolvedValue([{ pid: 602, reason: "older-build" }]);
+		await maybeShowRunningPeerNotice(t);
+		expect(warning.mock.calls[0][0]).toBe('app.otherInstanceRunningOlder {"pid":"602"}');
+	});
+
+	it("merges several peers into one toast", async () => {
 		consume.mockResolvedValue([
-			{ pid: 51327, reason: "other-build", build: "1.64.0+old" },
-			{ pid: 600, reason: "older-build" },
+			{ pid: 51327, reason: "other-build", version: "1.64.0 (3f2a9c1)" },
+			{ pid: 600, reason: "other-install" },
+			{ pid: 602, reason: "older-build" },
 		]);
 		await maybeShowRunningPeerNotice(t);
-		expect(warning).toHaveBeenCalledTimes(2);
-		expect(warning.mock.calls[0][0]).toBe('app.otherInstanceRunning {"pid":"51327","build":"1.64.0+old"}');
-		expect(warning.mock.calls[1][0]).toBe('app.otherInstanceRunningOlder {"pid":"600"}');
-		expect(warning.mock.calls[0][1]).toEqual({ durationMs: Infinity });
+		expect(warning).toHaveBeenCalledTimes(1);
+		expect(warning.mock.calls[0][0]).toBe('app.otherInstancesRunning {"pids":"51327, 600, 602"}');
 	});
 
 	it("stays quiet when the host cannot be asked", async () => {
