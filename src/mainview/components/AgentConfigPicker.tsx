@@ -20,11 +20,12 @@ import {
 	providerCaptionForConfig,
 	resolveFavoriteChips,
 	prettifyModel,
+	type PickerGroup,
 } from "../utils/agentPicker";
 import { useModelCatalog } from "../hooks/useModelCatalog";
 import { useLiveModels } from "../hooks/useLiveModels";
 import { findAgentConfig, liveModelConfigId, parseLiveModelConfigId, withLiveModelConfigs, withSelectedLiveConfig } from "../../shared/agent-live-models";
-import { useUnavailableModels } from "../hooks/useUnavailableModels";
+import { useUnavailableModels, type UnavailableModelReason } from "../hooks/useUnavailableModels";
 import {
 	CLAUDE_ROLE_BUILTIN_MODEL,
 	catalogForCurrentRevision,
@@ -92,6 +93,30 @@ function lockedCaption(model: RecommendedModel, t: ReturnType<typeof useT>): str
 		// dialog wide, and the vendor is not the point — the slot is.
 		builtin: prettifyModel(CLAUDE_ROLE_BUILTIN_MODEL[model.pricedAgainst]).replace(/^Claude /, ""),
 	});
+}
+
+/** The reason shown for a flagged group: a known CLI floor wins, since it is
+ *  the one cause dev3 can name for sure. */
+function unavailableReasonForGroup(
+	group: PickerGroup,
+	reasons: ReadonlyMap<string, UnavailableModelReason> | null,
+): UnavailableModelReason | undefined {
+	const found = group.configs.flatMap((c) => (c.model ? [reasons?.get(c.model)] : [])).filter((r) => r != null);
+	return found.find((r) => r.kind === "cli-too-old") ?? found[0];
+}
+
+/** Catalog absence is never captioned as a plan restriction: an older CLI's
+ *  catalog leaves out models the same account gets from a newer one (#2515). */
+function unavailableModelCaption(reason: UnavailableModelReason, agent: string, t: ReturnType<typeof useT>): string {
+	return reason.kind === "cli-too-old"
+		? t("launch.modelNeedsCliUpdate", { agent })
+		: t("launch.modelUnavailable");
+}
+
+function unavailableModelToast(reason: UnavailableModelReason, agent: string, t: ReturnType<typeof useT>): string {
+	return reason.kind === "cli-too-old"
+		? t("launch.modelNeedsCliUpdateToast", { agent, required: reason.required, installed: reason.installed })
+		: t("launch.modelUnavailableToast", { agent });
 }
 
 interface AgentConfigPickerProps {
@@ -219,8 +244,9 @@ function AgentConfigPicker({
 			setConnectOpen(true);
 			return;
 		}
-		if (unavailableByLabel.has(value)) {
-			toast.info(t("launch.modelUnavailableToast"), { source: "settings" });
+		const reason = unavailableByLabel.get(value);
+		if (reason) {
+			toast.info(unavailableModelToast(reason, agentName, t), { source: "settings" });
 			return;
 		}
 		toast.info(t("pxpipe.disabledPresetToast"), {
@@ -318,9 +344,15 @@ function AgentConfigPicker({
 	// Provider → Model → Mode cascade: group the flat presets by model (UI-only;
 	// the leaf is still a plain configId).
 	const groups = buildPickerGroups(selectedAgent, unavailableModels);
-	// Group labels the account cannot use, so the Model row can disable + caption
-	// them and the disabled-click handler can explain why.
-	const unavailableByLabel = new Set(groups.filter((g) => g.unavailable).map((g) => g.label));
+	// Group labels the account cannot use, with why, so the Model row can disable
+	// + caption them and the disabled-click handler can explain it.
+	const unavailableByLabel = new Map(
+		groups.flatMap((g) => {
+			const reason = g.unavailable ? unavailableReasonForGroup(g, unavailableModels) : undefined;
+			return reason ? [[g.label, reason] as const] : [];
+		}),
+	);
+	const agentName = storedAgent?.name ?? "";
 	// Keyed by group label, which is what the Model field's option values are.
 	const providerCaptions = new Map(
 		groups
@@ -511,7 +543,7 @@ function AgentConfigPicker({
 							const caption = offered
 									? lockedCaption(offered, t)
 									: unavailableByLabel.has(option.value)
-										? t("launch.modelUnavailable")
+										? unavailableModelCaption(unavailableByLabel.get(option.value)!, agentName, t)
 										: providerCaptions.get(option.value);
 							return (
 								<span className="flex items-baseline gap-1.5 min-w-0">

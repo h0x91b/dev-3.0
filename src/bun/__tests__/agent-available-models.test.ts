@@ -297,4 +297,30 @@ describe("resolveModelAvailability", () => {
 		expect(mockApplyBinaryPathOverride).toHaveBeenCalledWith(agent, {}, {});
 		expect(mockSpawn.mock.calls[0][0]).toEqual(["/opt/my/codex", "debug", "models"]);
 	});
+
+	it("names a known CLI floor the probed binary misses, and stays neutral otherwise (#2515)", async () => {
+		// An old Codex omits models a newer one lists for the same login, so absence
+		// alone must not read as a plan restriction. gpt-6-astra has a known floor
+		// (0.153.1); gpt-6.2-sol has none, so it stays a plain "not listed".
+		const OLD = JSON.stringify({ models: [{ slug: "gpt-5.6-sol", visibility: "list", supported_in_api: true }] });
+		mockSpawn.mockImplementation((cmd: string[]) =>
+			fakeProc(cmd[1] === "--version" ? "codex-cli 0.152.0\n" : OLD),
+		);
+		const result = await resolveModelAvailability(codexAgent(["gpt-6-astra", "gpt-6.2-sol", "gpt-5.6-sol"]));
+		expect(result).toEqual({
+			status: "resolved",
+			unavailable: ["gpt-6-astra", "gpt-6.2-sol"],
+			cliTooOld: { "gpt-6-astra": { installed: "0.152.0", required: "0.153.1" } },
+		});
+		// The version comes from the probed binary itself, not the PATH codex.
+		expect(mockSpawn.mock.calls.map((call) => call[0])).toEqual([["codex", "debug", "models"], ["codex", "--version"]]);
+	});
+
+	it("skips the version probe when no flagged model has a known CLI floor", async () => {
+		mockSpawn.mockReturnValue(fakeProc(CODEX_DUMP));
+		const result = await resolveModelAvailability(codexAgent(["gpt-6.2-sol"]));
+		expect(result).toEqual({ status: "resolved", unavailable: ["gpt-6.2-sol"] });
+		expect(result.status === "resolved" && result.cliTooOld).toBeUndefined();
+		expect(mockSpawn).toHaveBeenCalledTimes(1);
+	});
 });

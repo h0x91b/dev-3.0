@@ -110,10 +110,21 @@ export type AgentFamily = "claude" | "codex" | "gemini" | "agent" | "opencode" |
  * such command, is not logged in, or the probe failed — and the picker must then
  * filter NOTHING rather than risk hiding a usable model. `unavailable` holds the
  * raw preset `model` slugs to flag; an empty array means everything is available.
+ *
+ * Absence from the catalog is NOT proof of a plan restriction: an older CLI's
+ * catalog omits models a newer one lists for the same account (#2515). So the
+ * picker words absence neutrally, and `cliTooOld` names the models whose known
+ * minimum CLI version (`CODEX_MODEL_MIN_CLI_VERSION`) the probed binary misses.
  */
 export type AgentModelAvailability =
 	| { status: "unknown" }
-	| { status: "resolved"; unavailable: string[] };
+	| { status: "resolved"; unavailable: string[]; cliTooOld?: Record<string, CliVersionGap> };
+
+/** The installed agent CLI version against the one a model needs. */
+export interface CliVersionGap {
+	installed: string;
+	required: string;
+}
 
 /**
  * Prefix used to invoke an installed skill from an agent prompt. Codex reserves
