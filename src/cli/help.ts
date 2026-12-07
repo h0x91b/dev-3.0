@@ -238,6 +238,7 @@ const COMMANDS: CommandHelp[] = [
 					"                      the approval dialog (ids from `dev3 agent list`). The user",
 					"                      can still pick another; unknown/mismatched ids fail.",
 					"                      With --start-after: the agent the delayed launch uses.",
+					"                      Omitted, it reuses the awaited task's agent and account.",
 					"--depends-on <id>[,<id>...]  Tasks on the same board this one depends on (seq:3,seq:5).",
 					"                      It only orders and warns: the card shows \"Blocked by\" until all",
 					"                      are done, and `tasks list` says blocked or ready. Nothing starts by itself,",
@@ -249,6 +250,7 @@ const COMMANDS: CommandHelp[] = [
 					"                      deleted prerequisite starts nothing and flags the card.",
 					"                      Run inside a task, the start asks the user first, like",
 					"                      `task move --status in-progress` does; outside one it starts directly.",
+					"                      Only the user can switch that question off, on the card.",
 				],
 			},
 			{

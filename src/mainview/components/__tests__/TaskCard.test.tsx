@@ -40,6 +40,7 @@ vi.mock("../../rpc", () => ({
 			startTaskLaunchAfterNow: vi.fn(),
 			clearTaskLaunchAfter: vi.fn(),
 			setTaskStartBranch: vi.fn(),
+			setTaskLaunchAfterPreApproved: vi.fn(),
 			refreshTaskPrStatus: vi.fn().mockResolvedValue(undefined),
 			getAgentRateLimits: vi.fn().mockResolvedValue({ snapshots: [], sessions: [], generatedAt: 0 }),
 		},
@@ -419,6 +420,44 @@ describe("TaskCard", () => {
 			await userEvent.click(screen.getByTestId("task-card-starts-after-chip"));
 			await userEvent.click(screen.getByRole("menuitem", { name: "Start now" }));
 			expect(mockedApi.request.startTaskLaunchAfterNow).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1" });
+		});
+
+		it("offers Start without asking only on a condition an agent set", async () => {
+			renderCard(makeTask({ status: "todo", launchAfter }));
+			await userEvent.click(screen.getByTestId("task-card-starts-after-chip"));
+			expect(screen.queryByRole("menuitemcheckbox", { name: "Start without asking" })).toBeNull();
+		});
+
+		it("turns Start without asking on only after the warning is confirmed", async () => {
+			const armed = { ...launchAfter, armedBy: { taskId: "t4", seq: 4 } };
+			const dispatch = vi.fn();
+			const approved = makeTask({ status: "todo", launchAfter: { ...armed, preApproved: true } });
+			mockedApi.request.setTaskLaunchAfterPreApproved.mockResolvedValueOnce(approved);
+			vi.mocked(confirm).mockResolvedValueOnce(false);
+			renderCard(makeTask({ status: "todo", launchAfter: armed }), { dispatch });
+			await userEvent.click(screen.getByTestId("task-card-starts-after-chip"));
+			const item = screen.getByRole("menuitemcheckbox", { name: "Start without asking" });
+			expect(item).toHaveAttribute("aria-checked", "false");
+			await userEvent.click(item);
+			expect(vi.mocked(confirm)).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("task #4") }));
+			expect(mockedApi.request.setTaskLaunchAfterPreApproved).not.toHaveBeenCalled();
+
+			vi.mocked(confirm).mockResolvedValueOnce(true);
+			await userEvent.click(screen.getByTestId("task-card-starts-after-chip"));
+			await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Start without asking" }));
+			expect(mockedApi.request.setTaskLaunchAfterPreApproved).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", preApproved: true });
+			expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: approved });
+		});
+
+		it("turns Start without asking off with no warning", async () => {
+			const armed = { ...launchAfter, armedBy: { taskId: "t4", seq: 4 }, preApproved: true };
+			renderCard(makeTask({ status: "todo", launchAfter: armed }));
+			await userEvent.click(screen.getByTestId("task-card-starts-after-chip"));
+			const item = screen.getByRole("menuitemcheckbox", { name: "Start without asking" });
+			expect(item).toHaveAttribute("aria-checked", "true");
+			await userEvent.click(item);
+			expect(vi.mocked(confirm)).not.toHaveBeenCalled();
+			expect(mockedApi.request.setTaskLaunchAfterPreApproved).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", preApproved: false });
 		});
 
 		it("reads 'Did not start', not 'Launch failed', when the wait was abandoned", () => {

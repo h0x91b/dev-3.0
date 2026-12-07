@@ -1,4 +1,5 @@
 import type { AgentMessageSource, LaunchAfter, LaunchAfterUntil, LaunchVariant, Project, Task } from "../shared/types";
+import { AUTO_ACCOUNT_ID } from "../shared/agent-accounts";
 import { startAfterAbandonedMessage, type StartAfterAbandonReason } from "../shared/preparation-failure";
 import { dependencyWouldCycle, summarizeDependencies } from "../shared/task-dependencies";
 import * as data from "./data";
@@ -67,6 +68,24 @@ export function evaluateLaunchAfter(cond: LaunchAfter, members: Task[]): LaunchA
 	return prNumbers.length ? { kind: "probe", prNumbers } : { kind: "abandon", reason: "no-pr" };
 }
 
+/** The prerequisite run the waiting task follows: the merged or completed member, else the armed task. */
+export function satisfyingMember(cond: LaunchAfter, members: Task[]): Task | null {
+	const done = cond.until === "merged" ? members.find(isPrMerged) : members.find((t) => t.status === "completed");
+	return done ?? members.find((t) => t.id === cond.taskId) ?? members[0] ?? null;
+}
+
+/** The agent, config and login `prereq` ran on, as a launch variant; null when it ran on plain defaults. A run Auto routed inherits Auto, not its pick. */
+export function prerequisiteVariant(prereq: Task): LaunchVariant | null {
+	const accountId = prereq.accountPick ? AUTO_ACCOUNT_ID : prereq.accountId;
+	if (prereq.agentId == null && prereq.configId == null && accountId === undefined && prereq.bedrockProfile === undefined) return null;
+	return {
+		agentId: prereq.agentId ?? null,
+		configId: prereq.configId ?? null,
+		...(accountId !== undefined ? { accountId } : {}),
+		...(prereq.bedrockProfile !== undefined ? { bedrockProfile: prereq.bedrockProfile } : {}),
+	};
+}
+
 /** Why nothing could ever wait on `prereq` (it is already finished), or null. Needs no waiting task, so `task create` asks it before creating one. */
 export function prerequisiteRefusal(prereq: Task, until: LaunchAfterUntil, tasks: Task[]): string | null {
 	const group = prereq.groupId != null ? tasks.filter((t) => t.groupId === prereq.groupId) : [];
@@ -132,17 +151,66 @@ export async function clearLaunchAfter(project: Project, task: Task): Promise<Ta
 
 /**
  * The card's "Start now": a person at the board starts the task at once with the
- * condition's agent, so it never goes through the approval dialog. Errors reach the caller.
+ * agent the condition would fire with, so it never goes through the approval dialog. Errors reach the caller.
  */
 export async function startLaunchAfterNow(project: Project, task: Task): Promise<void> {
 	const cond = task.launchAfter;
 	if (!cond) throw new Error("This task has no start condition.");
 	if (!await claim(project, task, cond)) throw new Error("This task is no longer waiting to start.");
+	await launchDirectly(project, task, await launchVariantFor(project, task, cond));
+}
+
+/** Set or clear "Start without asking" on an agent-armed condition. Board only: an agent never pre-approves its own start. */
+export async function setLaunchAfterPreApproved(project: Project, task: Task, preApproved: boolean): Promise<Task> {
+	const cond = task.launchAfter;
+	if (!cond) throw new Error("This task has no start condition.");
+	const { task: updated, result } = await data.updateTaskWith(project, task.id, (cur) => {
+		const same = cur.launchAfter?.taskId === cond.taskId && cur.launchAfter.armedAt === cond.armedAt;
+		if (!same || cur.status !== "todo") return { updates: {}, result: "gone" as const };
+		if (!cur.launchAfter!.armedBy) return { updates: {}, result: "person" as const };
+		const { preApproved: _drop, ...rest } = cur.launchAfter!;
+		return { updates: { launchAfter: preApproved ? { ...rest, preApproved: true } : rest }, result: "set" as const };
+	});
+	if (result === "gone") throw new Error("This task is no longer waiting to start.");
+	if (result === "person") throw new Error("This start condition was set by a person and already starts without asking.");
+	log.info("Start-after pre-approval changed", { taskId: task.id.slice(0, 8), preApproved });
+	await pushUpdated(project, updated);
+	return updated;
+}
+
+/** A person's start: no dialog. With no variant, the task's own default launch. */
+async function launchDirectly(project: Project, task: Task, variant: LaunchVariant | null): Promise<void> {
 	const { launchTaskWithAgentChoice, moveTask } = await loadLifecycle();
-	if (cond.variant) {
-		await launchTaskWithAgentChoice({ taskId: task.id, projectId: project.id, targetStatus: "in-progress", choice: { variants: [cond.variant] } });
+	if (variant) {
+		await launchTaskWithAgentChoice({ taskId: task.id, projectId: project.id, targetStatus: "in-progress", choice: { variants: [variant] } });
 	} else {
 		await moveTask({ taskId: task.id, projectId: project.id, newStatus: "in-progress", enforceAllowedTransition: true, explicitLaunch: true });
+	}
+}
+
+/**
+ * What a firing condition launches: the agent chosen at arm time, else what the
+ * prerequisite ran on, checked now. A part that can no longer launch falls back to the default.
+ */
+export async function launchVariantFor(project: Project, task: Task, cond: LaunchAfter): Promise<LaunchVariant | null> {
+	if (cond.variant) return cond.variant;
+	const prereq = satisfyingMember(cond, prerequisiteMembers(cond, await data.loadTasks(project)));
+	const inherited = prereq ? prerequisiteVariant(prereq) : null;
+	if (!inherited) return null;
+	const { validateLaunchVariant } = await loadAgentSpawn();
+	const ids = { taskId: task.id.slice(0, 8), prerequisite: prereq!.id.slice(0, 8) };
+	try {
+		return await validateLaunchVariant(inherited);
+	} catch (err) {
+		log.warn("Start-after cannot reuse the prerequisite's agent or account", { ...ids, error: String(err) });
+	}
+	if (inherited.accountId === undefined) return null;
+	const { accountId: _account, ...withoutAccount } = inherited;
+	try {
+		return await validateLaunchVariant(withoutAccount);
+	} catch (err) {
+		log.warn("Start-after falls back to the default agent", { ...ids, error: String(err) });
+		return null;
 	}
 }
 
@@ -176,6 +244,7 @@ const loadLifecycle = lazy(() => import("./rpc-handlers/task-lifecycle"));
 const loadApprovals = lazy(() => import("./cli-socket/approvals"));
 const loadTaskResolution = lazy(() => import("./cli-socket/task-resolution"));
 const loadPrStatus = lazy(() => import("./github-pr-status"));
+const loadAgentSpawn = lazy(() => import("./cli-agent-spawn"));
 
 async function lightAttention(taskId: string, projectId: string, reason: string): Promise<void> {
 	const { pushCliAttention } = await loadShared();
@@ -249,13 +318,14 @@ async function requesterIsLive(armedBy: AgentMessageSource): Promise<boolean> {
  * Launch a waiting task whose condition holds. The condition is cleared first,
  * under the tasks-file lock, so it fires exactly once. Armed by a person: the
  * same direct start as `dev3 task move --status in-progress` from a terminal.
- * Armed by an agent: the same approval dialog that agent's own move would get.
+ * Armed by an agent: the same approval dialog that agent's own move would get,
+ * unless a person ticked "Start without asking" on the card.
  */
 async function fire(project: Project, task: Task, cond: LaunchAfter): Promise<void> {
 	if (!await claim(project, task, cond)) return;
-	log.info("Start-after fired", { taskId: task.id.slice(0, 8), prerequisite: cond.taskId.slice(0, 8), until: cond.until, byAgent: !!cond.armedBy });
-	const { launchTaskWithAgentChoice, moveTask } = await loadLifecycle();
+	log.info("Start-after fired", { taskId: task.id.slice(0, 8), prerequisite: cond.taskId.slice(0, 8), until: cond.until, byAgent: !!cond.armedBy, preApproved: cond.preApproved === true });
 	try {
+		const variant = await launchVariantFor(project, task, cond);
 		if (cond.armedBy) {
 			const { requestAgentLaunchApproval } = await loadApprovals();
 			const fresh = await data.getTask(project, task.id);
@@ -269,14 +339,13 @@ async function fire(project: Project, task: Task, cond: LaunchAfter): Promise<vo
 				task: fresh,
 				targetStatus: "in-progress",
 				requester: cond.armedBy,
-				suggested: cond.variant ?? null,
+				suggested: variant,
 				handoff,
 				openDependencies,
+				...(cond.preApproved ? { preApproved: true } : {}),
 			}).catch((err) => recordFailure(project, task, err));
-		} else if (cond.variant) {
-			await launchTaskWithAgentChoice({ taskId: task.id, projectId: project.id, targetStatus: "in-progress", choice: { variants: [cond.variant] } });
 		} else {
-			await moveTask({ taskId: task.id, projectId: project.id, newStatus: "in-progress", enforceAllowedTransition: true, explicitLaunch: true });
+			await launchDirectly(project, task, variant);
 		}
 	} catch (err) {
 		await recordFailure(project, task, err);

@@ -368,8 +368,10 @@ export async function requestAgentLaunchApproval(opts: {
 	reason?: ApprovalReason;
 	/** The target's open dependencies: the dialog names them, the start is still the user's call. */
 	openDependencies?: ResolvedDependency[];
+	/** The user approved this start ahead of time (a start-after "Start without asking"): no dialog, `suggested` launches. */
+	preApproved?: boolean;
 }): Promise<LaunchApprovalOutcome> {
-	const { project, task, targetStatus, requester } = opts;
+	const { task, requester } = opts;
 	// A coordinator's own preset preselects the dialog and is what an unwatched auto-approval launches.
 	const suggested = opts.suggested ?? (isCoordinatorTask(task)
 		? coordinatorLaunchDefault(await getAllAgents(), await loadSettings())
@@ -377,6 +379,33 @@ export async function requestAgentLaunchApproval(opts: {
 	if (isExternalSenderRequester(requester) && opts.launcherNote) {
 		throw new Error("--handoff-file does not apply with --as-sender: a sender's launch gets no handoff note.");
 	}
+	const defaultPriority = await resolveLaunchPriority(task, requester);
+	let choice: AgentLaunchChoice;
+	if (opts.preApproved) {
+		choice = { variants: [suggested ?? { agentId: null, configId: null }] };
+	} else {
+		const answer = await askLaunchApproval({ ...opts, suggested, defaultPriority });
+		if (!answer.approved) return answer.stale ? { approved: false, stale: true } : { approved: false };
+		// An auto-approval with no client watching carries no launch choice at all —
+		// one default variant, and the inherited priority must still apply, so it is
+		// resolved here, not in the dialog.
+		choice = answer.launch ?? { variants: [{ agentId: null, configId: null }] };
+	}
+	return performApprovedLaunch(opts, choice, defaultPriority);
+}
+
+/** Show the launch dialog and wait for the user's answer (or the unwatched auto-approval). */
+async function askLaunchApproval(opts: {
+	project: Project;
+	task: Task;
+	targetStatus: TaskStatus;
+	requester: AgentMessageSource | ExternalSenderRequester;
+	suggested: LaunchVariant | null;
+	defaultPriority: TaskPriority;
+	reason?: ApprovalReason;
+	openDependencies?: ResolvedDependency[];
+}) {
+	const { project, task, targetStatus, requester, suggested, defaultPriority } = opts;
 	const push = getPushMessage();
 	if (!push) {
 		throw new Error("No app window is connected — cannot ask the user for approval");
@@ -385,7 +414,6 @@ export async function requestAgentLaunchApproval(opts: {
 	// A launch is reversible, so an unanswered dialog approves itself rather than
 	// pinning the requesting agent to a dead socket. The completion dialog
 	// deliberately does not do this — it destroys a worktree.
-	const defaultPriority = await resolveLaunchPriority(task, requester);
 	const autoApproveAfterMs = agentLaunchAutoApproveMs(await loadSettings());
 	const joining = getAgentRequestState("launch", task.id).state === "pending";
 	const subject = buildTaskDialogSubject(task, project);
@@ -426,13 +454,16 @@ export async function requestAgentLaunchApproval(opts: {
 		...(opts.openDependencies?.length ? { openDependencies: opts.openDependencies.map((d) => d.seq) } : {}),
 	});
 
-	const answer = await decision;
-	if (!answer.approved) return answer.stale ? { approved: false, stale: true } : { approved: false };
+	return decision;
+}
 
-	// An auto-approval with no client watching carries no launch choice at all —
-	// one default variant, and the inherited priority must still apply, so it is
-	// resolved here, not in the dialog.
-	const choice: AgentLaunchChoice = answer.launch ?? { variants: [{ agentId: null, configId: null }] };
+/** Start an approved launch, then hand each new agent its "who started you" note. */
+async function performApprovedLaunch(
+	opts: Parameters<typeof requestAgentLaunchApproval>[0],
+	choice: AgentLaunchChoice,
+	defaultPriority: TaskPriority,
+): Promise<LaunchApprovalOutcome> {
+	const { project, task, targetStatus, requester } = opts;
 	// The dialog only offers the control when the target can take it, but the
 	// choice arrives over RPC from any connected client — clamp rather than let
 	// spawnVariants throw and strand the requester.

@@ -1507,6 +1507,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string };
 				response: Task;
 			};
+			/** Let an agent-armed condition start without the approval dialog (chip → "Start without asking"). */
+			setTaskLaunchAfterPreApproved: {
+				params: { taskId: string; projectId: string; preApproved: boolean };
+				response: Task;
+			};
 			/** Start a waiting task now with its condition's agent (chip → "Start now"). */
 			startTaskLaunchAfterNow: {
 				params: { taskId: string; projectId: string };

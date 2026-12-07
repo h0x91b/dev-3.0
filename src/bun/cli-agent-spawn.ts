@@ -72,6 +72,11 @@ async function validateChoice(choice: LaunchVariant): Promise<LaunchVariant> {
 	return { ...choice, agentId: id, configId };
 }
 
+/** A full variant, account included, read back from a run the user already started. Same checks as a spawn. */
+export async function validateLaunchVariant(choice: LaunchVariant): Promise<LaunchVariant> {
+	return validateChoice(choice);
+}
+
 /**
  * A requesting agent's `--agent`/`--config` suggestion for a task launch dialog,
  * held to the same checks as a spawn. Never carries an account: that stays the
