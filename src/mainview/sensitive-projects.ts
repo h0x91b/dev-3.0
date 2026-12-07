@@ -26,17 +26,60 @@ export const MASK_CLASS = "streamer-private";
 export const SENSITIVE_PROJECTS_CHANGED_EVENT = "dev3:sensitiveProjectsChanged";
 
 let sensitiveIds: ReadonlySet<string> = new Set();
+/** False until the ids come from a loaded project list: before that an empty set means "unknown", not "none". */
+let sensitiveIdsLoaded = false;
+/** True once no project load is in flight, fetched or failed: dialogs stop waiting. */
+let loadSettled = false;
+const loadedWaiters = new Set<() => void>();
 
 export function isProjectSensitive(project: Project | null | undefined): boolean {
 	return Boolean(project?.sensitive);
 }
 
-/** Publish the sensitive project ids. Called by `App.tsx` on every project change. */
-export function setSensitiveProjectIds(ids: string[]): void {
+/** Publish the sensitive project ids. Called by `App.tsx` on every project change; `loaded` is false until a project list was actually fetched. */
+export function setSensitiveProjectIds(ids: string[], loaded: boolean): void {
+	sensitiveIdsLoaded = loaded;
+	loadSettled = loaded;
+	if (loaded) releaseSensitiveProjectWaiters();
 	const next = new Set(ids);
 	if (next.size === sensitiveIds.size && [...next].every((id) => sensitiveIds.has(id))) return;
 	sensitiveIds = next;
 	window.dispatchEvent(new Event(SENSITIVE_PROJECTS_CHANGED_EVENT));
+}
+
+/** The load attempt is over, fetched or failed: stop holding dialogs, `isProjectMaskedForDisplay` decides. */
+export function releaseSensitiveProjectWaiters(): void {
+	loadSettled = true;
+	for (const resolve of loadedWaiters) resolve();
+	loadedWaiters.clear();
+}
+
+/**
+ * Fail-closed verdict for text that names a project: in streamer mode a project is
+ * masked when it is sensitive, and every project is while the list has not loaded.
+ */
+export function isProjectMaskedForDisplay(projectId: string | null | undefined): boolean {
+	if (!isStreamerModeOn()) return false;
+	return !sensitiveIdsLoaded || (!!projectId && sensitiveIds.has(projectId));
+}
+
+/**
+ * Resolves once no project load is in flight: at once with streamer mode off, else
+ * when the list is fetched or its load failed. A dialog replayed at startup waits on
+ * this so it can name public boards. After a failure or `timeoutMs` it opens anyway
+ * and `isProjectMaskedForDisplay` masks every board.
+ */
+export function whenSensitiveProjectsKnown(timeoutMs = 10_000): Promise<void> {
+	if (loadSettled || !isStreamerModeOn()) return Promise.resolve();
+	return new Promise((resolve) => {
+		const done = () => {
+			clearTimeout(timer);
+			loadedWaiters.delete(done);
+			resolve();
+		};
+		const timer = setTimeout(done, timeoutMs);
+		loadedWaiters.add(done);
+	});
 }
 
 export function getSensitiveProjectIds(): ReadonlySet<string> {

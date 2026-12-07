@@ -65,7 +65,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.useRealTimers();
 	setStreamerMode(false);
-	setSensitiveProjectIds([]);
+	setSensitiveProjectIds([], true);
 });
 
 describe("SessionsScreen", () => {
@@ -129,7 +129,7 @@ describe("SessionsScreen", () => {
 
 	it("masks a sensitive project's titles and name in streamer mode", async () => {
 		setStreamerMode(true);
-		setSensitiveProjectIds(["p2"]);
+		setSensitiveProjectIds(["p2"], true);
 		await renderScreen({ projectId: null, projectName: null });
 		const secret = screen.getByText("Delta");
 		expect(secret.className).toContain("streamer-private");
@@ -143,7 +143,7 @@ describe("SessionsScreen", () => {
 
 	it("names a sensitive project only as private in the scope picker", async () => {
 		setStreamerMode(true);
-		setSensitiveProjectIds(["p2"]);
+		setSensitiveProjectIds(["p2"], true);
 		await renderScreen({ projectId: null, projectName: null });
 		const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 		await user.click(screen.getByRole("combobox", { name: "Projects" }));

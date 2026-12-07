@@ -131,6 +131,12 @@ describe("native extra agents (sidecar panes)", () => {
 		expect(decodeAgentHandle(out.panes[0]!.agentHandle!)).toEqual(author("pane-2"));
 	});
 
+	it("keeps pane-1 the main agent when a V2 sidecar lists it too", async () => {
+		const main = { paneId: "pane-1", agentCmd: "opencode", agentId: null, configId: null, sessionId: "ses_1", shellPid: 1 };
+		vi.mocked(listNativeTaskAgents).mockResolvedValue([main, extra]);
+		expect([...(await agentPaneRoles(native()))]).toEqual([["pane-1", "main"], ["pane-2", "agent"], ["%3", "review"]]);
+	});
+
 	it("the refusal names the extra agent when the main agent is gone", async () => {
 		vi.mocked(listNativeTaskAgents).mockResolvedValue([extra]);
 		vi.mocked(nativeTaskPanesState).mockResolvedValue({ panes: [{ paneId: "pane-1", alive: false }, { paneId: "pane-2", alive: true }] } as never);

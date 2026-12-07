@@ -56,7 +56,7 @@ import type { ExposedPort, PortInfo, ResourceUsage, SystemLoadSnapshot, SystemMe
 import type { PtyThroughputStats, TmuxLayout, TmuxSessionInfo, TmuxWindowEntry } from "./tmux";
 import type { DevServerStatus, DevServerSummary } from "./dev-server";
 import type { RemoteAccessStatus, RemoteNetInterface } from "./remote";
-import type { AgentCheckResult, AgentSkillInfo, HarnessReadinessReport, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, TmuxRestartImpact, TmuxServerNotice } from "./environment";
+import type { AgentCheckResult, AgentSkillInfo, HarnessReadinessReport, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, RuntimeVersions, TmuxRestartImpact, TmuxServerNotice } from "./environment";
 import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explorer";
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 
@@ -76,7 +76,8 @@ export type CliToastMessageKey =
 	| "kanban.cleanupNoStatus"
 	| "kanban.cleanupNoStatusDeleted"
 	| "kanban.cleanupCouldNotStart"
-	| "kanban.cleanupCouldNotStartDeleted";
+	| "kanban.cleanupCouldNotStartDeleted"
+	| "kanban.openCodeSetupWatchExpired";
 
 export type RendererLogLevel = "debug" | "info" | "warn" | "error";
 
@@ -1162,6 +1163,11 @@ export type AppRPCSchema = {
 				params: void;
 				response: { version: string; channel: string; buildChannel: string; leanProtocolForcedByEnv: boolean; projectClaudeFolderSupported: boolean };
 			};
+			/** Bun, Electrobun and tmux versions this server runs, for the About dialog. */
+			getRuntimeVersions: {
+				params: void;
+				response: RuntimeVersions;
+			};
 			/** Coarse, bucketed install facts for analytics — never names, paths or titles. */
 			getTelemetryProfile: {
 				params: void;
@@ -1842,6 +1848,8 @@ export type AppRPCSchema = {
 					animationFrameAgeMs?: number | null;
 					/** Since this page last saw keyboard/pointer input — remote users never touch the host's HID. */
 					inputIdleMs?: number;
+					/** Since input inside an artifact iframe, which the artifact's script could forge. */
+					artifactInputIdleMs?: number;
 					/** On screen, so focus time is credited per window instead of to the last route reported. */
 					projectId?: string | null;
 					taskId?: string | null;

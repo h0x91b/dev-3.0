@@ -91,7 +91,7 @@ export const agentHandlers: Record<string, Handler> = {
 					const resumed = claudeApprovals.endSession(task.id, sessionId);
 					// A nested SDK session can finish while the pane's own agent is still working.
 					if (!params.paneId && current.status === "user-questions") target = resumed;
-				} else if (params.paneId && (
+				} else if ((params.paneId || params.paneless === true) && (
 					stopTarget === "review-by-user" || stopTarget === "review-by-ai" || stopTarget === "user-questions" || stopTarget === "in-progress"
 				)) {
 					target = claudeApprovals.stopParent(task.id, current.status, sessionId, stopTarget);

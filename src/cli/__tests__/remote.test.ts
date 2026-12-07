@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { handleRemote, printAccessForState, computeDetachedChildArgs, awaitTunnelReady, isTunnelLive, REMOTE_TUNNEL_WAIT } from "../commands/remote";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { handleRemote, printAccessForState, computeDetachedChildArgs, awaitTunnelReady, isTunnelLive, REMOTE_TUNNEL_WAIT, followLogCommand } from "../commands/remote";
 import type { ParsedArgs } from "../args";
 import { MIN_REMOTE_STATIC_CODE_LENGTH } from "../../shared/remote-static-code";
 
@@ -303,6 +307,31 @@ describe("dev3 remote logs", () => {
 		mockReadState.mockReturnValue(liveState({ logFile: "/nonexistent-dev3-remote/remote.log" }));
 		await expect(handleRemote("logs", args())).rejects.toThrow("__exit__");
 		expect(stderrText()).toContain("journalctl --user -u dev3-remote.service");
+	});
+
+	// h0x91b/dev-3.0#2499: Windows has no `tail`, so the log existed and still failed to print.
+	it("prints the last --lines of the log in-process, without spawning `tail`", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "dev3-remote-logs-"));
+		try {
+			const logFile = join(dir, "remote.log");
+			writeFileSync(logFile, "one\ntwo\nthree\nfour\n");
+			mockReadState.mockReturnValue(liveState({ logFile }));
+			vi.mocked(spawnSync).mockClear();
+
+			await handleRemote("logs", args({ lines: "2" }));
+
+			expect(stdoutText()).toBe("three\nfour\n");
+			expect(spawnSync).not.toHaveBeenCalled();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("follows the log with tail on POSIX and PowerShell on Windows", () => {
+		expect(followLogCommand("/x/remote.log", 50, "linux")).toEqual(["tail", ["-n", "50", "-f", "/x/remote.log"]]);
+		const [command, winArgs] = followLogCommand("C:\\Users\\o'neil\\remote.log", 50, "win32");
+		expect(command.toLowerCase()).toContain("powershell");
+		expect(winArgs[winArgs.length - 1]).toBe("Get-Content -LiteralPath 'C:\\Users\\o''neil\\remote.log' -Tail 50 -Wait");
 	});
 });
 

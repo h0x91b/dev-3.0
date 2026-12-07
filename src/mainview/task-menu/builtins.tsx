@@ -311,7 +311,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 				message: t("task.restartSessionConfirm"),
 				confirmLabel: t("task.restartSessionCta"),
 				danger: true,
-				info: { title: getTaskTitle(task) },
+				info: { title: getTaskTitle(task), projectId: task.projectId },
 			})) return;
 			try {
 				await api.request.resumeTask({ taskId: task.id, restart: true });
@@ -336,7 +336,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 						: t("task.hibernateConfirmBody"),
 				confirmLabel: t("task.hibernateConfirmCta"),
 				danger: true,
-				info: { title: getTaskTitle(task) },
+				info: { title: getTaskTitle(task), projectId: task.projectId },
 			});
 			if (!confirmed) return;
 			try {

@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import type { AgentLaunchRequest, CodingAgent, GlobalSettings } from "../../shared/types";
 import { I18nProvider } from "../i18n";
+import { setSensitiveProjectIds } from "../sensitive-projects";
+import { setStreamerMode } from "../streamer-mode";
 
 // Only the fields the modal's default-resolution reads; the picker is stubbed.
 const AGENTS = [
@@ -742,5 +744,18 @@ describe("AgentLaunchRequestModal — variants", () => {
 			requestId: "req-1",
 			launch: expect.objectContaining({ variants: [expect.anything(), expect.anything()] }),
 		});
+	});
+
+	it("blurs the subject card for a task on a sensitive board in streamer mode", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["proj-1"], true);
+		try {
+			renderModal();
+			expect((await screen.findByText("Fix the parser")).className).toContain("streamer-private");
+			expect(screen.getByText("Parser drops trailing commas").className).toContain("streamer-private");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		}
 	});
 });

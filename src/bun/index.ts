@@ -75,6 +75,7 @@ import type { WindowState } from "./window-state";
 import { pushEverywhere } from "./push-targets";
 import electrobunConfig, { cliBinaryName } from "../../electrobun.config";
 import { BUILD_BRANCH, BUILD_COMMIT, BUILD_TIME, UPDATES_DISABLED } from "../shared/build-info.generated";
+import { installManagedCli } from "./managed-cli-install";
 import { existsSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
@@ -168,11 +169,11 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 // resolveShellEnv() can take 5-30s on machines with heavy .zshrc — installing
 // the CLI after it means agents hit "no such file or directory" on startup.
 {
-	const { existsSync: fExists, mkdirSync: fMkdir, copyFileSync: fCopy, chmodSync: fChmod,
-		readFileSync: fRead, appendFileSync: fAppend, renameSync: fRename, unlinkSync: fUnlink } = await import("node:fs");
+	const { existsSync: fExists, readFileSync: fRead, appendFileSync: fAppend } = await import("node:fs");
 	const { resolve: fResolve } = await import("node:path");
 
-	// Copy the compiled CLI binary from the app bundle to ~/.dev3.0/bin/.
+	// Copy the compiled CLI binary from the app bundle to ~/.dev3.0/bin/, plus the
+	// sidecar its `dev3 remote` uses to find this bundle's UI (managed-cli-install.ts).
 	// A single binary ships: `dev3` is both the CLI and — via `dev3 remote` — the
 	// headless server (the server is bundled behind a dynamic import; see
 	// src/cli/commands/remote.ts). Overwritten on every start so it always
@@ -180,38 +181,6 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 	// Production: PATHS.VIEWS_FOLDER (<bundle>/Resources/app/views/) → ../cli/<name>
 	// Dev fallback: import.meta.dir (src/bun/) → ../cli/<name>
 	const cliBinDir = `${DEV3_HOME}/bin`;
-	const installBinary = (name: string): void => {
-		const prodSrc = fResolve(PATHS.VIEWS_FOLDER, "..", "cli", name);
-		const devSrc = fResolve(import.meta.dir, "..", "cli", name);
-		const bundledSrc = fExists(prodSrc) ? prodSrc : devSrc;
-		const dest = `${cliBinDir}/${name}`;
-		try {
-			fMkdir(cliBinDir, { recursive: true });
-			if (fExists(bundledSrc)) {
-				// Write to a temp sibling, chmod it, then atomically rename over the
-				// live path. copyFileSync truncates the destination in place, so an
-				// agent exec'ing `dev3` mid-copy (a real possibility — ~/.dev3.0 is
-				// shared across concurrently-running app instances, and every start
-				// rewrites this) could hit a partial binary → ENOEXEC. rename() is
-				// atomic within the same filesystem. (Same tmp+rename pattern as the
-				// data-layer atomic writes in data.ts.)
-				const tmpDest = `${dest}.tmp-${process.pid}`;
-				try {
-					fCopy(bundledSrc, tmpDest);
-					fChmod(tmpDest, 0o755);
-					fRename(tmpDest, dest);
-				} catch (copyErr) {
-					try { fUnlink(tmpDest); } catch { /* best-effort cleanup */ }
-					throw copyErr;
-				}
-				log.info(`${name} binary installed`, { from: bundledSrc, to: dest });
-			} else {
-				log.warn(`${name} binary not found in bundle (skip)`, { prodSrc, devSrc });
-			}
-		} catch (err) {
-			log.warn(`${name} setup failed (non-fatal)`, { error: String(err) });
-		}
-	};
 
 	// Windows ships `dev3.exe`; the bundle name is owned by electrobun.config so
 	// the copy map and this install path can never disagree.
@@ -220,7 +189,16 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 	// copy owns the CLI every agent on the machine runs, and a worktree build
 	// landing on it silently swaps everyone onto an unmerged branch. See
 	// managed-cli-guard.ts.
-	if (managedCliWriteAllowed(PATHS.VIEWS_FOLDER, DEV3_HOME)) installBinary(cliBinaryName());
+	if (managedCliWriteAllowed(PATHS.VIEWS_FOLDER, DEV3_HOME)) {
+		const name = cliBinaryName();
+		installManagedCli({
+			name,
+			binDir: cliBinDir,
+			sources: [fResolve(PATHS.VIEWS_FOLDER, "..", "cli", name), fResolve(import.meta.dir, "..", "cli", name)],
+			viewsDir: PATHS.VIEWS_FOLDER,
+			commit: BUILD_COMMIT,
+		}, log);
+	}
 
 	// Install dev3 skill into all supported AI agent directories (~/.claude, ~/.codex, etc.).
 	// Overwritten on every start to match the running app version (same pattern as CLI binary).
@@ -491,7 +469,7 @@ const readiness = createRendererReadinessWatchdog({
  * The desktop launch produced no renderer. Print the diagnostic, tear down
  * everything this process owns, and leave with the documented code.
  *
- * `markQuitConfirmed()` first: the `before-quit` gate below asks the renderer to
+ * `markQuitConfirmed()` first: the `before-quit` handler below asks the renderer to
  * confirm, and there is no renderer to answer — without this the app would sit
  * alive forever (proven on Windows, decision 174).
  */
@@ -501,10 +479,9 @@ function failDesktopLaunch(timeoutMs: number): void {
 	// Synchronous, because hardExit() below skips any buffered flush.
 	try { writeSync(2, `${diagnostic}\n`); } catch { /* stderr is closed — the log file still has it */ }
 	markQuitConfirmed();
-	try { runGlobalQuitCleanup(); } catch (err) { log.warn("Cleanup during failed launch failed", { error: String(err) }); }
-	// Async only because the OS-level exit needs a dynamic bun:ffi import; it
-	// never returns, so there is nothing to await.
-	void hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE);
+	try { runGlobalQuitCleanup(); }
+	catch (err) { log.error("Cleanup failed after an unusable desktop launch", { error: String(err) }); }
+	hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE);
 }
 
 async function openMainWindow(restore?: WindowState, background = false) {

@@ -336,6 +336,7 @@ const kanban = {
 	"epic.createFailed": "No se pudo crear la épica: {error}",
 	"epic.updateFailed": "No se pudo actualizar la épica: {error}",
 	"epic.settingsTitle": "Épicas",
+	"kanban.openCodeSetupWatchExpired": "OpenCode no confirmó la configuración en una hora, así que no se envió el mensaje inicial. Vuelve a ejecutar la configuración o reanuda la tarea.",
 	"epic.settingsDesc": "Una épica agrupa tareas de varios proyectos en un mismo esfuerzo. Una tarea creada desde otra tarea se une a su épica automáticamente.",
 	"epic.new": "Nueva épica",
 	"epic.namePlaceholder": "Nombre de la épica",

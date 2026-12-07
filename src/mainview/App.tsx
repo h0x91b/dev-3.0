@@ -12,7 +12,7 @@ import { ignoreStartupReadFailure, startupRead } from "./startup-read";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
 import { useT, useLocale, type TranslationKey } from "./i18n";
 import { useStreamerMode } from "./streamer-mode";
-import { isProjectSilencedForDisplay, setSensitiveProjectIds } from "./sensitive-projects";
+import { isProjectSilencedForDisplay, releaseSensitiveProjectWaiters, setSensitiveProjectIds, whenSensitiveProjectsKnown } from "./sensitive-projects";
 import { statusKey } from "./i18n/status";
 import { columnAgentFailureCopy } from "./utils/columnAgentFailureToast";
 import { preparationFailureMessage } from "./utils/preparationFailureMessage";
@@ -1867,11 +1867,14 @@ function App() {
 
 	// Load projects + restore the last route. Extracted from the mount effect so
 	// the bootstrap "Retry" button can re-run it when a load hangs (remote/mobile).
+	// A failed or hung load must not read as "no project is sensitive" (sensitive-projects.ts).
+	const [projectsFetched, setProjectsFetched] = useState(false);
 	const loadProjects = useCallback(async () => {
 		dispatch({ type: "setLoading", loading: true });
 		try {
 			const projects = await api.request.getProjects();
 			dispatch({ type: "setProjects", projects });
+			setProjectsFetched(true);
 
 			// Restore the last route the user was on (persisted across quit,
 			// reboot, and update restarts). Guard against a stale project route
@@ -1913,6 +1916,7 @@ function App() {
 			try {
 				const projects = await api.request.getProjects();
 				dispatch({ type: "setProjects", projects });
+				setProjectsFetched(true);
 			} catch (err) {
 				console.error("Failed to refresh projects:", err);
 			}
@@ -2541,6 +2545,8 @@ function App() {
 			noTaskView?: boolean;
 			nothingToDestroy?: boolean;
 		}) {
+			// A startup replay can arrive before the project list: mask against the real verdict.
+			await whenSensitiveProjectsKnown();
 			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy } = maskSilencedRequester(request);
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
@@ -2561,7 +2567,7 @@ function App() {
 				const isNew = !hasCompletionOffer(taskId, "agent");
 				const answer = offerCompletion({
 					taskId, projectId, kind: "agent", ...(reason ? { reason } : {}), ...(requester ? { requester } : {}), ...(nothingToDestroy ? { nothingToDestroy } : {}),
-					dialogInfo: taskDialogInfoFromSubject(taskTitle, subject),
+					dialogInfo: taskDialogInfoFromSubject(taskTitle, projectId, subject),
 					// Without its own worktree nothing is deleted: the folder outlives the task.
 					keepsFolder: keepsTaskFolder(projectId, subject),
 					...(noTaskView ? { noTaskView } : {}),
@@ -2681,6 +2687,7 @@ function App() {
 			notRunning?: boolean;
 			nothingToDestroy?: boolean;
 		}) {
+			await whenSensitiveProjectsKnown();
 			const request = maskSilencedRequester(pushed);
 			const { requestId, taskId, projectId, taskTitle, subject, branchKept } = request;
 			if (showing.has(requestId)) return;
@@ -2702,7 +2709,7 @@ function App() {
 					checkedAttachedRepo = expectedAttachedRepo;
 					return status;
 				});
-				const fromTask = request.requester && kind.fromTaskCopy && subject?.seqLabel ? { copy: kind.fromTaskCopy, ...approvalRequesterVars(request.requester, subject) } : null;
+				const fromTask = request.requester && kind.fromTaskCopy && subject?.seqLabel ? { copy: kind.fromTaskCopy, ...approvalRequesterVars(request.requester, subject, projectId) } : null;
 				const nothingToDestroy = request.nothingToDestroy && kind.fromTaskCopy ? t("app.approvalNothingToDestroy") : "";
 				// Reset copy has its own wording for the task state, so only cancellation adds this line.
 				const notRunning = request.notRunning && kind.fromTaskCopy ? t("app.approvalTargetNotRunning") : "";
@@ -2714,7 +2721,7 @@ function App() {
 							? `${t(kind.fromTaskCopy.ownIntro)}${notRunning && ` ${notRunning}`}\n\n${nothingToDestroy}`
 							: t(branchKept && copy === kind.copy && kind.toStatus === "todo" ? "app.agentResetMessageBranchKept" : copy.message) + (notRunning && `\n\n${notRunning}`))
 						+ (subject?.attachedRepoInFolder ? `\n\n${t("task.attachedWorktreeNote")}` : ""),
-					info: taskDialogInfoFromSubject(taskTitle, subject),
+					info: taskDialogInfoFromSubject(taskTitle, projectId, subject),
 					...(request.reason ? { reason: request.reason } : {}),
 					confirmLabel: t(nothingToDestroy ? kind.folderCopy.confirm : copy.confirm),
 					cancelLabel: t(copy.cancel),
@@ -3000,8 +3007,9 @@ function App() {
 	// Publish the sensitive ids so surfaces that only know a projectId (tmux
 	// sessions, notification payloads) can ask for the privacy verdict.
 	useEffect(() => {
-		setSensitiveProjectIds(state.projects.filter((p) => p.sensitive).map((p) => p.id));
-	}, [state.projects]);
+		setSensitiveProjectIds(state.projects.filter((p) => p.sensitive).map((p) => p.id), projectsFetched);
+		if (!state.loading) releaseSensitiveProjectWaiters();
+	}, [state.projects, projectsFetched, state.loading]);
 
 	// Report streamer mode + the sensitive projects so the backend drops the OS
 	// notifications no renderer gate can intercept. Streamer mode is per-client
