@@ -55,6 +55,11 @@ export const QUIT_DIALOG_REOPEN_ACK_TIMEOUT_MS = 60_000;
 
 let watchdog: ReturnType<typeof setTimeout> | null = null;
 
+/** A window still loading to host a pending dialog keeps the longer wait on a repeat quit. */
+export function quitDialogAckTimeoutMs(hasFocusedWindow: boolean): number {
+	return hasFocusedWindow && !quitDialogPending ? QUIT_DIALOG_ACK_TIMEOUT_MS : QUIT_DIALOG_REOPEN_ACK_TIMEOUT_MS;
+}
+
 /** Re-arming replaces the previous watchdog: each quit attempt gets a full window. */
 export function armQuitDialogWatchdog(onUnanswered: () => void, timeoutMs = QUIT_DIALOG_ACK_TIMEOUT_MS): void {
 	cancelQuitDialogWatchdog();

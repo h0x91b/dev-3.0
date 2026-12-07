@@ -28,7 +28,7 @@ import { loadSettings, loadSettingsSync } from "./settings";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
-import { armQuitDialogWatchdog, installSignalQuitConfirmation, isQuitConfirmed, markQuitConfirmed, markQuitDialogPending, QUIT_DIALOG_ACK_TIMEOUT_MS, QUIT_DIALOG_REOPEN_ACK_TIMEOUT_MS } from "./quit-manager";
+import { armQuitDialogWatchdog, installSignalQuitConfirmation, isQuitConfirmed, markQuitConfirmed, markQuitDialogPending, quitDialogAckTimeoutMs } from "./quit-manager";
 import { installSignalQuitWatch } from "./signal-quit-watch";
 import { initNativeNotifications } from "./native-notifications";
 import { adoptNativeWindowsMenu } from "./native-window-menu";
@@ -903,7 +903,7 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 	// Cancel this quit and ask for confirmation.
 	e.response = { allow: false };
 
-	const ackTimeoutMs = getFocusedWindow() ? QUIT_DIALOG_ACK_TIMEOUT_MS : QUIT_DIALOG_REOPEN_ACK_TIMEOUT_MS;
+	const ackTimeoutMs = quitDialogAckTimeoutMs(!!getFocusedWindow());
 	if (getFocusedWindow()) {
 		// Bring the window to the front first. A dock right-click → Quit does NOT
 		// activate the app on macOS, so without this the dialog would sit behind

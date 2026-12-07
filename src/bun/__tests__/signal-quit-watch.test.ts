@@ -2,15 +2,20 @@ import { describe, expect, it, vi } from "vitest";
 import { KEVENT_SIZE, createSignalQuitWatch, decodeSignalEvents, encodeSignalChange, installSignalQuitWatch, type KqueueApi } from "../signal-quit-watch";
 
 /** A fake kqueue: tests queue signal counts, `kevent` with an event list drains them. */
-function fakeKqueue(opts: { kq?: number; registerResult?: number } = {}) {
+function fakeKqueue(opts: { kq?: number; registerResults?: number[] } = {}) {
 	const pending = new Map<number, number>();
 	const registered: number[] = [];
+	const closed: number[] = [];
 	const api: KqueueApi = {
 		kqueue: () => opts.kq ?? 7,
+		close: (fd) => {
+			closed.push(fd);
+			return 0;
+		},
 		kevent: vi.fn((_kq, changes, nChanges, events, nEvents) => {
 			if (changes && nChanges > 0) {
 				registered.push(Number(new DataView(changes.buffer).getBigUint64(0, true)));
-				return opts.registerResult ?? 0;
+				return opts.registerResults?.[registered.length - 1] ?? 0;
 			}
 			if (!events) return 0;
 			let n = 0;
@@ -26,7 +31,7 @@ function fakeKqueue(opts: { kq?: number; registerResult?: number } = {}) {
 			return n;
 		}),
 	};
-	return { api, registered, send: (signal: number) => pending.set(signal, (pending.get(signal) ?? 0) + 1) };
+	return { api, registered, closed, send: (signal: number) => pending.set(signal, (pending.get(signal) ?? 0) + 1) };
 }
 
 describe("signal-quit-watch", () => {
@@ -57,7 +62,22 @@ describe("signal-quit-watch", () => {
 
 	it("gives up cleanly when kqueue or registration fails", () => {
 		expect(createSignalQuitWatch(fakeKqueue({ kq: -1 }).api)).toBeNull();
-		expect(createSignalQuitWatch(fakeKqueue({ registerResult: -1 }).api)).toBeNull();
+		const failsFirst = fakeKqueue({ registerResults: [-1] });
+		expect(createSignalQuitWatch(failsFirst.api)).toBeNull();
+		expect(failsFirst.closed).toEqual([7]);
+	});
+
+	it("closes the kqueue when SIGINT registers but SIGTERM does not", () => {
+		const kq = fakeKqueue({ registerResults: [0, -1] });
+		expect(createSignalQuitWatch(kq.api)).toBeNull();
+		expect(kq.registered).toEqual([2, 15]);
+		expect(kq.closed).toEqual([7]);
+	});
+
+	it("keeps the kqueue open when both signals register", () => {
+		const kq = fakeKqueue();
+		expect(createSignalQuitWatch(kq.api)).not.toBeNull();
+		expect(kq.closed).toEqual([]);
 	});
 
 	it("is macOS-only", async () => {

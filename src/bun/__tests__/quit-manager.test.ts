@@ -5,11 +5,13 @@ import {
 	ackQuitDialog,
 	armQuitDialogWatchdog,
 	QUIT_DIALOG_ACK_TIMEOUT_MS,
+	QUIT_DIALOG_REOPEN_ACK_TIMEOUT_MS,
 	consumeQuitDialogPending,
 	installSignalQuitConfirmation,
 	isQuitConfirmed,
 	markQuitConfirmed,
 	markQuitDialogPending,
+	quitDialogAckTimeoutMs,
 } from "../quit-manager";
 
 describe("quit-manager", () => {
@@ -114,6 +116,20 @@ describe("quit-manager", () => {
 			markQuitConfirmed();
 			vi.advanceTimersByTime(QUIT_DIALOG_ACK_TIMEOUT_MS * 2);
 			expect(onUnanswered).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("quit dialog ack timeout", () => {
+		it("gives a focused window the short wait and a reopened one the long wait", () => {
+			expect(quitDialogAckTimeoutMs(true)).toBe(QUIT_DIALOG_ACK_TIMEOUT_MS);
+			expect(quitDialogAckTimeoutMs(false)).toBe(QUIT_DIALOG_REOPEN_ACK_TIMEOUT_MS);
+		});
+
+		it("keeps the long wait on a second quit while the reopened window still loads", () => {
+			markQuitDialogPending();
+			expect(quitDialogAckTimeoutMs(true)).toBe(QUIT_DIALOG_REOPEN_ACK_TIMEOUT_MS);
+			consumeQuitDialogPending();
+			expect(quitDialogAckTimeoutMs(true)).toBe(QUIT_DIALOG_ACK_TIMEOUT_MS);
 		});
 	});
 });

@@ -18,6 +18,7 @@ export type QuitSignal = "SIGINT" | "SIGTERM";
 
 export interface KqueueApi {
 	kqueue(): number;
+	close(fd: number): number;
 	/** `kevent(kq, changelist, nchanges, eventlist, nevents, timeout)`; a null timeout blocks. */
 	kevent(kq: number, changes: Uint8Array | null, nChanges: number, events: Uint8Array | null, nEvents: number, timeout: Uint8Array | null): number;
 }
@@ -60,6 +61,7 @@ export function createSignalQuitWatch(api: KqueueApi): SignalQuitWatch | null {
 		const result = api.kevent(kq, encodeSignalChange(signal), 1, null, 0, null);
 		if (result < 0) {
 			log.warn("Could not watch a quit signal; signals will be treated like Cmd+Q", { signal, result });
+			api.close(kq);
 			return null;
 		}
 	}
@@ -84,11 +86,13 @@ export async function installSignalQuitWatch(platform: NodeJS.Platform = process
 		const { dlopen, FFIType, ptr } = await import("bun:ffi");
 		const lib = dlopen("libSystem.B.dylib", {
 			kqueue: { args: [], returns: FFIType.i32 },
+			close: { args: [FFIType.i32], returns: FFIType.i32 },
 			kevent: { args: [FFIType.i32, FFIType.ptr, FFIType.i32, FFIType.ptr, FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
 		});
 		const toPtr = (bytes: Uint8Array | null) => (bytes ? ptr(bytes) : null);
 		return createSignalQuitWatch({
 			kqueue: () => lib.symbols.kqueue(),
+			close: (fd) => lib.symbols.close(fd),
 			kevent: (kq, changes, nChanges, events, nEvents, timeout) =>
 				lib.symbols.kevent(kq, toPtr(changes), nChanges, toPtr(events), nEvents, toPtr(timeout)),
 		});
