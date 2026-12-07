@@ -469,7 +469,7 @@ const readiness = createRendererReadinessWatchdog({
  * The desktop launch produced no renderer. Print the diagnostic, tear down
  * everything this process owns, and leave with the documented code.
  *
- * `markQuitConfirmed()` first: the `before-quit` gate below asks the renderer to
+ * `markQuitConfirmed()` first: the `before-quit` handler below asks the renderer to
  * confirm, and there is no renderer to answer — without this the app would sit
  * alive forever (proven on Windows, decision 174).
  */
@@ -479,10 +479,9 @@ function failDesktopLaunch(timeoutMs: number): void {
 	// Synchronous, because hardExit() below skips any buffered flush.
 	try { writeSync(2, `${diagnostic}\n`); } catch { /* stderr is closed — the log file still has it */ }
 	markQuitConfirmed();
-	try { runGlobalQuitCleanup(); } catch (err) { log.warn("Cleanup during failed launch failed", { error: String(err) }); }
-	// Async only because the OS-level exit needs a dynamic bun:ffi import; it
-	// never returns, so there is nothing to await.
-	void hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE);
+	try { runGlobalQuitCleanup(); }
+	catch (err) { log.error("Cleanup failed after an unusable desktop launch", { error: String(err) }); }
+	hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE);
 }
 
 async function openMainWindow(restore?: WindowState, background = false) {

@@ -35,6 +35,9 @@ const mocks = vi.hoisted(() => ({
 	splitNativeTaskPane: vi.fn(),
 	closeNativeTaskPane: vi.fn(),
 	focusNativeTaskPane: vi.fn(),
+	getProject: vi.fn(),
+	updateTaskWith: vi.fn(),
+	stopOpenCodeServer: vi.fn(),
 }));
 
 /** Every tmux method the module could possibly reach. */
@@ -78,6 +81,8 @@ vi.mock("../native-task-panes", () => ({
 	closeNativeTaskPane: mocks.closeNativeTaskPane,
 	focusNativeTaskPane: mocks.focusNativeTaskPane,
 }));
+vi.mock("../data", () => ({ getProject: mocks.getProject, updateTaskWith: mocks.updateTaskWith }));
+vi.mock("../opencode-server", () => ({ stopOpenCodeServer: mocks.stopOpenCodeServer }));
 
 import {
 	auxPaneAlive,
@@ -87,7 +92,9 @@ import {
 	AuxPaneUnavailableError,
 	AuxPaneUndecidableError,
 	closeAuxPane,
+	closeTaskPane,
 	findAuxPane,
+	hasStablePaneIdentity,
 	nativeAuxPaneShellPid,
 	openAuxPane,
 	openTaskPaneInNamedWindow,
@@ -106,6 +113,16 @@ const nativeTask = { id: TASK_ID, seq: 1383, terminalBackend: "native" } as unkn
 const tmuxTask = { id: TASK_ID, seq: 1383 } as unknown as Task;
 
 const DEV_MARKER = auxPaneMarker(TASK_ID, "devServer");
+
+describe("stable auxiliary pane identity", () => {
+	it("requires tmux IDs to be pane tokens and native IDs to be nonempty", () => {
+		expect(hasStablePaneIdentity({ backend: "tmux", paneId: "%12" })).toBe(true);
+		expect(hasStablePaneIdentity({ backend: "tmux", paneId: "" })).toBe(false);
+		expect(hasStablePaneIdentity({ backend: "tmux", paneId: "main" })).toBe(false);
+		expect(hasStablePaneIdentity({ backend: "native", paneId: "pane-12" })).toBe(true);
+		expect(hasStablePaneIdentity({ backend: "native", paneId: " " })).toBe(false);
+	});
+});
 
 function spec(task: Task, overrides: Partial<Parameters<typeof openAuxPane>[0]> = {}) {
 	return {
@@ -391,6 +408,23 @@ describe("openAuxPane (columnAgent)", () => {
 		expect(handle).toEqual({ backend: "tmux", paneId: "%7" });
 		expect(mocks.splitNativeTaskPane).not.toHaveBeenCalled();
 		expect(mocks.tmuxSelectPane.mock.calls.every(([, opts]) => typeof opts?.title === "string")).toBe(true);
+	});
+
+	it("removes a closed column-agent pane atomically and stops its OpenCode server", async () => {
+		const pane = { paneId: "%9", sessionId: "ses_review", main: false, columnAgent: true };
+		let current = { ...tmuxTask, projectId: "project-1", sessionState: { panes: [pane] } } as Task;
+		mocks.getProject.mockResolvedValue({ id: "project-1" });
+		mocks.updateTaskWith.mockImplementation(async (_project, _taskId, mutate) => {
+			const update = await mutate(current);
+			current = { ...current, ...update.updates };
+			return { task: current, result: update.result };
+		});
+
+		await closeTaskPane(current, { backend: "tmux", paneId: "%9" }, SOCKET);
+
+		expect(current.sessionState?.panes).toEqual([]);
+		expect(mocks.stopOpenCodeServer).toHaveBeenCalledWith(TASK_ID, "ses_review");
+		expect(mocks.tmuxKillPane).toHaveBeenCalledWith("%9", { socket: SOCKET });
 	});
 
 	it("re-finds and kills its tmux panes by launch command, not a remembered id", async () => {

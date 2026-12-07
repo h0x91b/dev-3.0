@@ -602,9 +602,21 @@ const SHUTDOWN_FLUSH_TIMEOUT_MS = 2_000;
 
 let shuttingDown = false;
 
+async function exitAfterShutdown(pending: Promise<unknown> = Promise.resolve()): Promise<void> {
+	try {
+		await pending;
+		process.exit(0);
+	} catch (err) {
+		log.error("Headless shutdown could not finish its pending work", { error: String(err) });
+	}
+}
+
 function shutdown(signal: string): void {
 	// A second Ctrl-C while the last write is pending means "now".
-	if (shuttingDown) process.exit(0);
+	if (shuttingDown) {
+		void exitAfterShutdown();
+		return;
+	}
 	shuttingDown = true;
 	log.info(`Received ${signal}, shutting down`);
 	stopAgentMessageLogWatches();
@@ -624,8 +636,7 @@ function shutdown(signal: string): void {
 	accountLogins.closeAll();
 	stopTunnel();
 	// Give the focus tracker's last write a moment; never let a stuck disk hold the exit.
-	void Promise.race([focusFlushed, new Promise((resolve) => setTimeout(resolve, SHUTDOWN_FLUSH_TIMEOUT_MS))])
-		.finally(() => process.exit(0));
+	void exitAfterShutdown(Promise.race([focusFlushed, new Promise((resolve) => setTimeout(resolve, SHUTDOWN_FLUSH_TIMEOUT_MS))]).catch(() => {}));
 }
 
 process.on("SIGINT", () => shutdown("SIGINT"));
