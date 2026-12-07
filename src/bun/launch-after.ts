@@ -168,14 +168,15 @@ export async function startLaunchAfterNow(project: Project, task: Task): Promise
 /** Set or clear "Start without asking" on an agent-armed condition. Board only: an agent never pre-approves its own start. */
 export async function setLaunchAfterPreApproved(project: Project, taskId: string, armedAt: string, preApproved: boolean): Promise<Task> {
 	const { task: updated, result } = await data.updateTaskWith(project, taskId, (cur) => {
+		if (!cur.launchAfter || cur.status !== "todo") return { updates: {}, result: "gone" as const };
 		// `armedAt` is the condition the user saw: a re-arm since then must not inherit their yes.
-		const same = !!cur.launchAfter && cur.launchAfter.armedAt === armedAt;
-		if (!same || cur.status !== "todo") return { updates: {}, result: "gone" as const };
+		if (cur.launchAfter.armedAt !== armedAt) return { updates: {}, result: "changed" as const };
 		if (!cur.launchAfter!.armedBy) return { updates: {}, result: "person" as const };
 		const { preApproved: _drop, ...rest } = cur.launchAfter!;
 		return { updates: { launchAfter: preApproved ? { ...rest, preApproved: true } : rest }, result: "set" as const };
 	});
 	if (result === "gone") throw new Error("This task is no longer waiting to start.");
+	if (result === "changed") throw new Error("The start condition changed since you opened it. Open the menu again to check the new one.");
 	if (result === "person") throw new Error("This start condition was set by a person and already starts without asking.");
 	log.info("Start-after pre-approval changed", { taskId: taskId.slice(0, 8), preApproved });
 	await pushUpdated(project, updated);

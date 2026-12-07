@@ -595,7 +595,7 @@ describe("start without asking", () => {
 
 		// The user confirmed the condition armed at 11-01; an agent re-armed it since.
 		store = [task({ id: "b", seq: 2, launchAfter: cond({ armedBy }) })];
-		await expect(setLaunchAfterPreApproved(project, "b", "2026-11-01T00:00:00.000Z", true)).rejects.toThrow(/no longer waiting/);
+		await expect(setLaunchAfterPreApproved(project, "b", "2026-11-01T00:00:00.000Z", true)).rejects.toThrow(/changed since you opened it/);
 		expect(store[0]!.launchAfter?.preApproved).toBeUndefined();
 
 		store = [task({ id: "b", seq: 2, status: "in-progress", launchAfter: cond({ armedBy }) })];
