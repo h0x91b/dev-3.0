@@ -721,6 +721,7 @@ describe("a replaced restore leaves no OpenCode V2 pane or server behind", () =>
 	const v2Launch = () => vi.mocked(agents.resolveCommandForAgent).mockImplementation((async () => ({ command: "opencode", extraEnv: {}, openCodeLaunch: { sessionId: "", additionalArgs: [] } })) as never);
 	const stopped = () => vi.mocked(stopOpenCodeServer).mock.calls.map((call) => call[1]).sort();
 	afterEach(() => {
+		vi.mocked(stopOpenCodeServer).mockReset().mockResolvedValue(undefined);
 		vi.mocked(agents.resolveCommandForAgent).mockImplementation((async (agentId: string) => ({ command: `${agentId} --resume`, extraEnv: {} })) as never);
 	});
 
@@ -737,6 +738,40 @@ describe("a replaced restore leaves no OpenCode V2 pane or server behind", () =>
 		await vi.waitFor(() => expect(stopped()).toHaveLength(2));
 		expect(splitAgentColumnPane).toHaveBeenCalledTimes(1);
 		expect(savedPanes().slice(1).map((pane) => [pane.paneId, pane.parked])).toEqual([[null, true], [null, true]]);
+	});
+
+	/** The second server never stops, whatever is tried. */
+	const secondServerSurvives = () => {
+		openCode.prepared = 0;
+		vi.mocked(stopOpenCodeServer).mockImplementation(async (_taskId, sessionId) => { if (sessionId === "ses_2") throw new Error("process group still alive"); });
+	};
+
+	it("replaced while the second pane is split and its server cannot stop: the first pane is still closed and its server stop attempted", async () => {
+		openCodeAgents();
+		v2Launch();
+		secondServerSurvives();
+		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
+		vi.mocked(splitAgentColumnPane).mockReset()
+			.mockResolvedValueOnce({ backend: "tmux", paneId: "%11" } as never)
+			.mockImplementationOnce((async () => { cancelSetupRestore("t1"); return { backend: "tmux", paneId: "%12" }; }) as never);
+		await reopenExtras([claudeMain, v2("ses_a"), v2("ses_b")], { waitForSetup: true, setupWait: wait });
+
+		await vi.waitFor(() => expect(stopped()).toEqual(["ses_1", "ses_2"]));
+		expect(vi.mocked(tmux.killPane).mock.calls.map((call) => call[0]).sort()).toEqual(["%11", "%12"]);
+	});
+
+	it("replaced after the second server was prepared, before its pane opens, and it cannot stop: the first pane is still closed", async () => {
+		openCodeAgents();
+		v2Launch();
+		secondServerSurvives();
+		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
+		vi.mocked(agents.resolveCommandForAgent)
+			.mockImplementationOnce((async () => ({ command: "opencode", extraEnv: {}, openCodeLaunch: { sessionId: "", additionalArgs: [] } })) as never)
+			.mockImplementationOnce((async () => { cancelSetupRestore("t1"); return { command: "opencode", extraEnv: {}, openCodeLaunch: { sessionId: "", additionalArgs: [] } }; }) as never);
+		await reopenExtras([claudeMain, v2("ses_a"), v2("ses_b")], { waitForSetup: true, setupWait: wait });
+
+		await vi.waitFor(() => expect(stopped()).toEqual(["ses_1", "ses_2"]));
+		expect(tmux.killPane).toHaveBeenCalledWith("%2", expect.objectContaining({ socket: "dev3" }));
 	});
 
 	it("replaced at the lock, after both panes exist: both are closed and both servers stop, even when one stop fails", async () => {

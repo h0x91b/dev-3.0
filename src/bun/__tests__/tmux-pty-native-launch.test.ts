@@ -421,10 +421,10 @@ describe("OpenCode V2 launch", () => {
 		...vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates),
 		...vi.mocked(data.updateTaskWith).mock.calls.map(([, , mutator]) => (mutator as (t: Task) => { updates: Partial<Task> })(makeTask()).updates),
 	];
-	/** Whether a locked write after `since` calls rebinds pane 0 away from `paneId`: a rollback restoring the old state. */
+	/** Whether a locked write after `since` calls clears or moves pane 0's binding, run against a row that holds it: a rollback restoring the old state. */
 	const bindingMovedOff = (paneId: string, since: number) => vi.mocked(data.updateTaskWith).mock.calls.slice(since)
-		.map(([, , mutator]) => (mutator as (t: Task) => { updates: Partial<Task> })(makeTask()).updates)
-		.some((updates) => !!updates.sessionState && updates.sessionState.panes[0]?.paneId !== paneId);
+		.map(([, , mutator]) => (mutator as (t: Task) => { updates: Partial<Task> })(makeTask({ sessionState: { panes: [{ main: true, agentCmd: "opencode", sessionId: "ses_test", paneId }] } as Task["sessionState"] })).updates)
+		.some((updates) => "sessionState" in updates && updates.sessionState?.panes?.[0]?.paneId !== paneId);
 	const boundTo = (paneId: string) => expect.objectContaining({
 		sessionState: expect.objectContaining({ panes: expect.arrayContaining([expect.objectContaining({ sessionId: "ses_test", paneId })]) }),
 	});

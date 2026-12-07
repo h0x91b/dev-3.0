@@ -376,7 +376,7 @@ const sameSavedAgent = (a: PaneSessionEntry, b: PaneSessionEntry) =>
  */
 async function rewriteSavedPanes(project: Project, task: Task, changes: ReadonlyArray<{ index: number; saved: PaneSessionEntry; ids: ReadonlyArray<string | null>; apply: (current: PaneSessionEntry) => PaneSessionEntry | null; exactId?: boolean; required?: boolean }>, isCurrent?: () => boolean): Promise<boolean> {
 	if (!changes.length) return true;
-	const { result: current } = await data.updateTaskWith(project, task.id, (current) => {
+	const { result: applied } = await data.updateTaskWith(project, task.id, (current) => {
 		if (isCurrent && !isCurrent()) return { updates: {}, result: false };
 		// A cleared list is an empty one: a required entry missing from it still fails.
 		if (!current.sessionState && !changes.some((change) => change.required)) return { updates: {}, result: true };
@@ -400,7 +400,7 @@ async function rewriteSavedPanes(project: Project, task: Task, changes: Readonly
 		}
 		return { updates: taken.size ? { sessionState: { panes: panes.filter((_, i) => !removed.has(i)) } } : {}, result: true };
 	});
-	return current;
+	return applied;
 }
 
 /** Marks saved panes as parked: no live pane, conversation kept, so a pane exit neither drops nor adopts them. */
@@ -464,6 +464,10 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 				await pty.refreshStalePaneExitedHooks(socket, session);
 			}
 			const replaced = () => !!isCurrent && !isCurrent();
+			/** A server that survives its stop is logged: the loop and the cleanup sweep must still reach the other panes. */
+			const stopServer = (sessionId: string) => stopOpenCodeServer(task.id, sessionId).catch((stopError) => {
+				log.warn("Could not stop the OpenCode server of an extra pane", { taskId: task.id.slice(0, 8), error: String(stopError) });
+			});
 			for (let i = 1; i < panes.length; i++) {
 				if (skip?.has(i)) continue;
 				if (replaced()) break;
@@ -534,7 +538,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					const wrappedCmd = `bash "${scriptPath}"`;
 					// The preparation above awaited: the session may have been replaced meanwhile.
 					if (replaced()) {
-						if (openCodeSessionId) await stopOpenCodeServer(task.id, openCodeSessionId);
+						if (openCodeSessionId) await stopServer(openCodeSessionId);
 						break;
 					}
 					let newPaneId: string | null;
@@ -557,7 +561,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					}
 					if (newPaneId && replaced()) {
 						await tmux.killPane(newPaneId, { socket }).catch((err) => log.warn("Could not close an extra pane of a replaced session", { taskId: task.id.slice(0, 8), paneId: newPaneId, error: String(err) }));
-						if (openCodeSessionId) await stopOpenCodeServer(task.id, openCodeSessionId);
+						if (openCodeSessionId) await stopServer(openCodeSessionId);
 						break;
 					}
 					const resumedSessionId = openCodeSessionId ?? freshSessionId ?? paneResume;
@@ -565,7 +569,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					if (reports) reports[i] = { ...reports[i], status: "resumed", paneId: newPaneId ?? null, accountId: accountId ?? null, sessionId: resumedSessionId };
 					log.info("Resumed extra pane", { taskId: task.id.slice(0, 8), paneIndex: i, paneId: newPaneId, command: resumeCmd.slice(0, 100) });
 				} catch (err) {
-					if (openCodeSessionId) await stopOpenCodeServer(task.id, openCodeSessionId);
+					if (openCodeSessionId) await stopServer(openCodeSessionId);
 					log.warn("Failed to resume extra pane", { taskId: task.id.slice(0, 8), paneIndex: i, error: String(err) });
 					if (reports) reports[i] = { ...reports[i], status: "failed", detail: String(err) };
 				}
@@ -579,9 +583,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 						log.warn("Could not close an unregistered resumed pane", { paneId: update.paneId, error: String(closeError) });
 					});
 					if (update.openCodeSessionId) {
-						await stopOpenCodeServer(task.id, update.openCodeSessionId).catch((stopError) => {
-							log.warn("Could not stop the OpenCode server of an unregistered pane", { taskId: task.id.slice(0, 8), error: String(stopError) });
-						});
+						await stopServer(update.openCodeSessionId);
 					}
 					restored--;
 					if (reports) reports[update.index] = { ...reports[update.index], status: "failed", detail };
