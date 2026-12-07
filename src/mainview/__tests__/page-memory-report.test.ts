@@ -30,4 +30,16 @@ describe("page memory counters", () => {
 		handle.dispose();
 		expect(liveGlyphAtlasTotals().atlases).toBe(before);
 	});
+
+	// A renderer dropped without dispose must still be collectable: the report may not pin it.
+	it("does not keep an atlas alive once the page drops it", () => {
+		const before = liveGlyphAtlasTotals().atlases;
+		vi.stubGlobal("WeakRef", class { deref() { return undefined; } });
+		try {
+			installGlyphAtlas({ renderCellText() {} } as unknown as AtlasRenderer);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+		expect(liveGlyphAtlasTotals().atlases).toBe(before);
+	});
 });

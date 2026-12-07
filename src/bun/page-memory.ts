@@ -1,12 +1,9 @@
 import { createLogger } from "./logger";
 import { PAGE_MEMORY_INTERVAL_MS, type PageMemoryCounters } from "../shared/page-memory";
 
-/**
- * Page-memory log (h0x91b/dev-3.0#2370): every few minutes, the physical footprint
- * of this app's WebKit page and GPU processes, next to the counters each page
- * reports about itself. Local daily log only, macOS only; nothing is sent anywhere.
- * See docs/diagnostic-logs.md and decisions/2026/12/07/page-memory-sampler.md.
- */
+// Page-memory log (h0x91b/dev-3.0#2370): this app's WebKit page and GPU footprints next to
+// each page's own counters. Local daily log, macOS only, nothing sent anywhere; see
+// decisions/2026/12/07/page-memory-sampler.md.
 
 export type WebKitProcessKind = "page" | "gpu";
 
@@ -50,6 +47,7 @@ export function createPageMemorySampler(probe: ProcessProbe, log: Logger, interv
 	let previous = new Map<number, { kind: WebKitProcessKind; footprint: ProcessFootprint }>();
 
 	function recordCounters(clientId: string, counters: PageMemoryCounters, at = Date.now()): void {
+		clients.delete(clientId); // re-insert, so the size cap below evicts the stalest client
 		clients.set(clientId, { counters, at });
 		// A closed window stops reporting; three missed reports and it leaves the log.
 		for (const [id, entry] of clients) if (at - entry.at > 3 * intervalMs) clients.delete(id);
@@ -57,20 +55,27 @@ export function createPageMemorySampler(probe: ProcessProbe, log: Logger, interv
 	}
 
 	function sample(at = Date.now()): void {
+		const listed = probe.list();
+		const alive = new Set(listed.map((process) => process.pid));
 		const current = new Map<number, { kind: WebKitProcessKind; footprint: ProcessFootprint }>();
-		for (const process of probe.list()) {
+		for (const process of listed) {
 			const footprint = probe.read(process.pid);
 			if (footprint) current.set(process.pid, { kind: process.kind, footprint });
 		}
-		// The page that WebKit kills for its size is the one this log exists for:
-		// say how big it was, since the replacement starts from nothing.
+		// A page WebKit killed for its size is what this log is for: say how big it was.
+		// A listed pid whose read failed is not gone: carry its last numbers, but do not log them.
+		const next = new Map(current);
 		for (const [pid, last] of previous) {
 			if (current.has(pid)) continue;
+			if (alive.has(pid)) {
+				next.set(pid, last);
+				continue;
+			}
 			log.warn("WebKit process gone", {
 				kind: last.kind, pid, lastMb: toMb(last.footprint.bytes), peakMb: toMb(last.footprint.peakBytes),
 			});
 		}
-		previous = current;
+		previous = next;
 		log.info("sample", {
 			processes: [...current].map(([pid, { kind, footprint }]) => ({
 				kind, pid, mb: toMb(footprint.bytes), peakMb: toMb(footprint.peakBytes),
@@ -92,12 +97,8 @@ const RUSAGE_V4_SIZE = 296;
 const PHYS_FOOTPRINT_OFFSET = 72;
 const LIFETIME_MAX_FOOTPRINT_OFFSET = 240;
 
-/**
- * WebKit's XPC services run under launchd, not as our children, but macOS records
- * the app that is *responsible* for them. Matching that against our own responsible
- * pid finds this app's page and GPU processes and nobody else's — other dev3
- * builds and Safari included.
- */
+// WebKit's XPC services are launchd's children, but macOS records the app responsible for
+// them; matching our own responsible pid skips Safari and other apps' WebKit processes.
 export async function createMacProcessProbe(): Promise<ProcessProbe | null> {
 	if (process.platform !== "darwin") return null;
 	try {

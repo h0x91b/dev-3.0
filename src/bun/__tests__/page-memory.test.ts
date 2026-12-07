@@ -56,6 +56,32 @@ describe("page memory sampler", () => {
 		expect(log.warn).toHaveBeenCalledWith("WebKit process gone", { kind: "page", pid: 11, lastMb: 4504, peakMb: 4600 });
 	});
 
+	it("does not call a still-listed process gone when one read fails", () => {
+		const log = fakeLog();
+		const megabytes: Record<number, [number, number]> = { 11: [900, 900] };
+		const sampler = createPageMemorySampler(fakeProbe([{ pid: 11, kind: "page" }], megabytes), log);
+		sampler.sample();
+		delete megabytes[11];
+		sampler.sample();
+		megabytes[11] = [950, 950];
+		sampler.sample();
+		expect(log.warn).not.toHaveBeenCalled();
+		expect(log.info.mock.calls[1][1].processes).toEqual([]);
+	});
+
+	it("evicts the stalest client past the cap, not the first one registered", () => {
+		const log = fakeLog();
+		const sampler = createPageMemorySampler(fakeProbe([], {}), log);
+		sampler.recordCounters("main", counters({ screen: "dashboard" }), 0);
+		for (let i = 0; i < 15; i++) sampler.recordCounters(`window-${i}`, counters(), 1);
+		sampler.recordCounters("main", counters({ screen: "dashboard" }), 2);
+		sampler.recordCounters("window-new", counters(), 3);
+		sampler.sample(3);
+		const screens = log.info.mock.calls[0][1].pages.map((page: { screen: string }) => page.screen);
+		expect(screens).toHaveLength(16);
+		expect(screens).toContain("dashboard");
+	});
+
 	it("drops a page that stopped reporting", () => {
 		const log = fakeLog();
 		const sampler = createPageMemorySampler(fakeProbe([], {}), log);

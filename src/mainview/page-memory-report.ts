@@ -4,12 +4,10 @@ import { session } from "./terminal-session-stats";
 import { liveGlyphAtlasTotals } from "./terminal-glyph-atlas";
 import { nativeGlyphCacheStats } from "./terminal-font-rasterizer";
 import { cacheChars, cacheSize } from "./utils/imageDataUrlCache";
+import { isMac } from "./utils/platform";
 
-/**
- * Report what this page holds to the host's page-memory log, so a page that grows
- * to gigabytes leaves a trail of which counter grew with it (h0x91b/dev-3.0#2370).
- * The host reads the process footprints itself; only the page can count these.
- */
+// Counters only the page can see, for the host's page-memory log: a page that grows to
+// gigabytes leaves a trail of which counter grew with it (h0x91b/dev-3.0#2370).
 
 /** The screen this page shows, kept current by App.tsx. */
 export const pageScreen = { name: "" };
@@ -45,12 +43,10 @@ export function collectPageMemoryCounters(doc: Document = document): PageMemoryC
 	};
 }
 
-/**
- * Desktop only: the host samples its own WebKit processes, so a remote browser's
- * counters would sit next to footprints that are not its own.
- */
+// macOS desktop only: the host samples only there, and only its own WebKit processes,
+// so a remote browser's counters would sit next to footprints that are not its own.
 export function startPageMemoryReports(clientId = Math.random().toString(36).slice(2, 10)): () => void {
-	if (!isElectrobun) return () => {};
+	if (!isElectrobun || !isMac()) return () => {};
 	const report = () => {
 		try {
 			void api.request.reportPageMemoryCounters({ clientId, counters: collectPageMemoryCounters() })?.catch(() => {});

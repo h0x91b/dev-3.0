@@ -6,7 +6,7 @@ h0x91b/dev-3.0#2370: the desktop page grows to 4–5 GB, almost all of it GPU me
 
 ## Investigation
 
-`proc_pid_rusage(RUSAGE_INFO_V4)` returns `phys_footprint` and `lifetime_max_phys_footprint` for a same-user process without elevated rights. Both match `footprint -p` on the page process, owned GPU memory included. WebKit's WebContent and GPU services run under launchd rather than as children of the app, but `responsibility_get_pid_responsible_for_pid` returns the app's responsible pid for them (the launcher, which is also the bun process's responsible pid). That identifies exactly this app's processes even with several dev3 builds and Safari running.
+`proc_pid_rusage(RUSAGE_INFO_V4)` returns `phys_footprint` and `lifetime_max_phys_footprint` for a same-user process without elevated rights. Both match `footprint -p` on the page process, owned GPU memory included. WebKit's WebContent and GPU services run under launchd rather than as children of the app, but `responsibility_get_pid_responsible_for_pid` returns the app's responsible pid for them (the launcher, which is also the bun process's responsible pid). For an app started through its bundle that identifies exactly this app's processes, even with Safari and other WebKit apps running. A build started from a dev3 terminal is attributed to that terminal's tmux server instead, which every process in it shares, so two such builds may see each other's WebKit processes; this was not verified.
 
 ## Decision
 
