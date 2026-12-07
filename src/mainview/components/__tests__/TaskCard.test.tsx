@@ -445,7 +445,7 @@ describe("TaskCard", () => {
 			vi.mocked(confirm).mockResolvedValueOnce(true);
 			await userEvent.click(screen.getByTestId("task-card-starts-after-chip"));
 			await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Start without asking" }));
-			expect(mockedApi.request.setTaskLaunchAfterPreApproved).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", preApproved: true });
+			expect(mockedApi.request.setTaskLaunchAfterPreApproved).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", armedAt: "2026-11-04T10:00:00Z", preApproved: true });
 			expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: approved });
 		});
 
@@ -457,7 +457,7 @@ describe("TaskCard", () => {
 			expect(item).toHaveAttribute("aria-checked", "true");
 			await userEvent.click(item);
 			expect(vi.mocked(confirm)).not.toHaveBeenCalled();
-			expect(mockedApi.request.setTaskLaunchAfterPreApproved).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", preApproved: false });
+			expect(mockedApi.request.setTaskLaunchAfterPreApproved).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", armedAt: "2026-11-04T10:00:00Z", preApproved: false });
 		});
 
 		it("reads 'Did not start', not 'Launch failed', when the wait was abandoned", () => {

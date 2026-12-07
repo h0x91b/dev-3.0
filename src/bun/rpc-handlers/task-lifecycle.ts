@@ -1475,10 +1475,11 @@ async function clearTaskLaunchAfter(params: { taskId: string; projectId: string 
 	return clearLaunchAfter(project, await data.getTask(project, params.taskId));
 }
 
-async function setTaskLaunchAfterPreApproved(params: { taskId: string; projectId: string; preApproved: boolean }): Promise<Task> {
+async function setTaskLaunchAfterPreApproved(params: { taskId: string; projectId: string; armedAt: string; preApproved: boolean }): Promise<Task> {
 	log.info("→ setTaskLaunchAfterPreApproved", { taskId: params.taskId, preApproved: params.preApproved });
+	if (typeof params.armedAt !== "string" || !params.armedAt) throw new Error("armedAt is required");
 	const project = await data.getProject(params.projectId);
-	return setLaunchAfterPreApproved(project, await data.getTask(project, params.taskId), params.preApproved === true);
+	return setLaunchAfterPreApproved(project, params.taskId, params.armedAt, params.preApproved === true);
 }
 
 async function startTaskLaunchAfterNow(params: { taskId: string; projectId: string }): Promise<void> {

@@ -218,11 +218,11 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 		setAfterPopoverOpen(false);
 		if (preApproved && !(await confirm({
 			title: t("task.startWithoutAskingConfirmTitle"),
-			message: t("task.startWithoutAskingConfirm", { seq: String(launchAfter.seq), armedSeq: String(launchAfter.armedBy?.seq ?? "") }),
+			message: t(launchAfter.until === "merged" ? "task.startWithoutAskingConfirmMerged" : "task.startWithoutAskingConfirm", { seq: String(launchAfter.seq), armedSeq: String(launchAfter.armedBy?.seq ?? "") }),
 			confirmLabel: t("task.startWithoutAsking"),
 		}))) return;
 		try {
-			const updated = await api.request.setTaskLaunchAfterPreApproved({ taskId: task.id, projectId: project.id, preApproved });
+			const updated = await api.request.setTaskLaunchAfterPreApproved({ taskId: task.id, projectId: project.id, armedAt: launchAfter.armedAt, preApproved });
 			dispatch({ type: "updateTask", task: updated });
 		} catch (err) {
 			toast.error(t("task.startWithoutAskingFailed", { error: String(err) }), { taskId: task.id });

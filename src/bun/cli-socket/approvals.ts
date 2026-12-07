@@ -372,6 +372,8 @@ export async function requestAgentLaunchApproval(opts: {
 	preApproved?: boolean;
 }): Promise<LaunchApprovalOutcome> {
 	const { task, requester } = opts;
+	// Read before any await. A dialog already open for this task is joined: launching beside it would ignore its answer.
+	const skipDialog = opts.preApproved === true && getAgentRequestState("launch", task.id).state !== "pending";
 	// A coordinator's own preset preselects the dialog and is what an unwatched auto-approval launches.
 	const suggested = opts.suggested ?? (isCoordinatorTask(task)
 		? coordinatorLaunchDefault(await getAllAgents(), await loadSettings())
@@ -381,7 +383,7 @@ export async function requestAgentLaunchApproval(opts: {
 	}
 	const defaultPriority = await resolveLaunchPriority(task, requester);
 	let choice: AgentLaunchChoice;
-	if (opts.preApproved) {
+	if (skipDialog) {
 		choice = { variants: [suggested ?? { agentId: null, configId: null }] };
 	} else {
 		const answer = await askLaunchApproval({ ...opts, suggested, defaultPriority });

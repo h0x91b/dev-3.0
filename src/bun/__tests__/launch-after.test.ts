@@ -459,7 +459,8 @@ describe("start-after inherits the prerequisite's agent and login", () => {
 		const armedBy = { taskId: "c", seq: 9 };
 		store = [task({ id: "a", status: "completed", ...ran }), task({ id: "b", seq: 2, launchAfter: cond({ armedBy }) })];
 		await tick();
-		expect(requestAgentLaunchApproval).toHaveBeenCalledWith(expect.objectContaining({ suggested: ran }));
+		// An agent never picks the login: the dialog (and its unwatched auto-approval) keeps the default account.
+		expect(requestAgentLaunchApproval).toHaveBeenCalledWith(expect.objectContaining({ suggested: { agentId: "claude", configId: "opus" } }));
 		expect(requestAgentLaunchApproval.mock.calls[0]![0]).not.toHaveProperty("preApproved");
 	});
 
@@ -479,8 +480,13 @@ describe("start-after inherits the prerequisite's agent and login", () => {
 	});
 
 	it("asks Auto again instead of pinning the account Auto picked last time", () => {
-		const routed = task({ id: "a", agentId: "claude", configId: "opus", accountId: "work", accountPick: { reason: { code: "only", short: null }, at: "2026-12-07T10:00:00.000Z" } });
+		const pick = { reason: { code: "only" as const, short: null }, at: "2026-12-07T10:00:00.000Z" };
+		const routed = task({ id: "a", agentId: "claude", configId: "opus", accountId: "work", accountPick: pick, sessionState: { panes: [{ accountId: "work" }] } as never });
 		expect(prerequisiteVariant(routed)).toEqual({ agentId: "claude", configId: "opus", accountId: "auto" });
+		// Relaunched on a pinned account since: the stale pick no longer counts.
+		const pinned = task({ id: "a", agentId: "claude", configId: "opus", accountId: "b", accountPick: pick, sessionState: { panes: [{ accountId: "other" }] } as never });
+		expect(prerequisiteVariant(pinned)).toEqual({ agentId: "claude", configId: "opus", accountId: "b" });
+		expect(prerequisiteVariant(routed, false)).toEqual({ agentId: "claude", configId: "opus" });
 		expect(prerequisiteVariant(task({ id: "a", agentId: "claude", configId: null, accountId: null }))).toEqual({ agentId: "claude", configId: null, accountId: null });
 		expect(prerequisiteVariant(task({ id: "a", agentId: "bedrock", configId: null, bedrockProfile: "prod" }))).toEqual({ agentId: "bedrock", configId: null, bedrockProfile: "prod" });
 	});
@@ -519,6 +525,30 @@ describe("start-after inherits the prerequisite's agent and login", () => {
 		await startLaunchAfterNow(project, store[1]!);
 		expect(launchTaskWithAgentChoice).toHaveBeenCalledWith(expect.objectContaining({ choice: { variants: [ran] } }));
 	});
+
+	it("lets the waiting task's own stored agent and a coordinator's preset win over the prerequisite's", async () => {
+		store = [task({ id: "a", status: "completed", ...ran }), task({ id: "b", seq: 2, agentId: "codex", configId: null, launchAfter: cond() })];
+		await tick();
+		expect(launchTaskWithAgentChoice).not.toHaveBeenCalled();
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ taskId: "b" }));
+
+		vi.clearAllMocks();
+		const armedBy = { taskId: "c", seq: 9 };
+		store = [task({ id: "a", status: "completed", ...ran }), task({ id: "d", seq: 3, taskType: "coordinator", launchAfter: cond({ armedBy }) } as never)];
+		await tick();
+		expect(requestAgentLaunchApproval).toHaveBeenCalledWith(expect.objectContaining({ suggested: null }));
+	});
+
+	it("inherits from the variant whose PR a GitHub probe saw merge", async () => {
+		store = [
+			task({ id: "a", groupId: "g", status: "cancelled", ...ran }),
+			task({ id: "a2", groupId: "g", status: "completed", agentId: "codex", configId: null, prNumber: 12 }),
+			task({ id: "b", seq: 2, launchAfter: cond({ until: "merged" }) }),
+		];
+		getPullRequestSnapshot.mockResolvedValue({ state: "MERGED" });
+		await tick();
+		expect(launchTaskWithAgentChoice).toHaveBeenCalledWith(expect.objectContaining({ choice: { variants: [{ agentId: "codex", configId: null }] } }));
+	});
 });
 
 describe("start without asking", () => {
@@ -531,26 +561,45 @@ describe("start without asking", () => {
 		expect(requestAgentLaunchApproval).toHaveBeenCalledWith(expect.objectContaining({ requester: armedBy, preApproved: true }));
 	});
 
+	it("inherits the login only once a person pre-approved the agent's start", async () => {
+		const ran = { agentId: "claude", configId: "opus", accountId: "work" };
+		store = [task({ id: "a", status: "completed", ...ran }), task({ id: "b", seq: 2, launchAfter: cond({ armedBy, preApproved: true }) })];
+		await tick();
+		expect(requestAgentLaunchApproval).toHaveBeenCalledWith(expect.objectContaining({ suggested: ran, preApproved: true }));
+	});
+
+	it("does not skip the dialog when the box was unticked after the tick read the condition", async () => {
+		store = [task({ id: "a", status: "completed" }), task({ id: "b", seq: 2, launchAfter: cond({ armedBy, preApproved: true }) })];
+		const snapshot = store.map((t) => ({ ...t }));
+		await setLaunchAfterPreApproved(project, "b", "2026-11-04T10:00:00.000Z", false);
+		await tickLaunchAfter(project, snapshot);
+		expect(requestAgentLaunchApproval).not.toHaveBeenCalled();
+		await tick();
+		expect(requestAgentLaunchApproval).toHaveBeenCalledTimes(1);
+		expect(requestAgentLaunchApproval.mock.calls[0]![0]).not.toHaveProperty("preApproved");
+	});
+
 	it("is set and cleared on an agent-armed condition, keeping the rest of it", async () => {
 		store = [task({ id: "b", seq: 2, launchAfter: cond({ armedBy }) })];
-		const on = await setLaunchAfterPreApproved(project, store[0]!, true);
+		const on = await setLaunchAfterPreApproved(project, "b", "2026-11-04T10:00:00.000Z", true);
 		expect(on.launchAfter).toEqual({ ...cond({ armedBy }), preApproved: true });
 		expect(pushMessage).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ task: on }));
-		const off = await setLaunchAfterPreApproved(project, on, false);
+		const off = await setLaunchAfterPreApproved(project, "b", "2026-11-04T10:00:00.000Z", false);
 		expect(off.launchAfter).toEqual(cond({ armedBy }));
 	});
 
 	it("refuses a person-armed condition, a re-armed one and a task that left To Do, writing nothing", async () => {
 		store = [task({ id: "b", seq: 2, launchAfter: cond() })];
-		await expect(setLaunchAfterPreApproved(project, store[0]!, true)).rejects.toThrow(/set by a person/);
+		await expect(setLaunchAfterPreApproved(project, "b", "2026-11-04T10:00:00.000Z", true)).rejects.toThrow(/set by a person/);
 		expect(store[0]!.launchAfter).toEqual(cond());
 
-		const stale = task({ id: "b", seq: 2, launchAfter: cond({ armedBy, armedAt: "2026-11-01T00:00:00.000Z" }) });
+		// The user confirmed the condition armed at 11-01; an agent re-armed it since.
 		store = [task({ id: "b", seq: 2, launchAfter: cond({ armedBy }) })];
-		await expect(setLaunchAfterPreApproved(project, stale, true)).rejects.toThrow(/no longer waiting/);
+		await expect(setLaunchAfterPreApproved(project, "b", "2026-11-01T00:00:00.000Z", true)).rejects.toThrow(/no longer waiting/);
+		expect(store[0]!.launchAfter?.preApproved).toBeUndefined();
 
 		store = [task({ id: "b", seq: 2, status: "in-progress", launchAfter: cond({ armedBy }) })];
-		await expect(setLaunchAfterPreApproved(project, { ...store[0]!, status: "todo" }, true)).rejects.toThrow(/no longer waiting/);
+		await expect(setLaunchAfterPreApproved(project, "b", "2026-11-04T10:00:00.000Z", true)).rejects.toThrow(/no longer waiting/);
 		expect(store[0]!.launchAfter).toEqual(cond({ armedBy }));
 	});
 
