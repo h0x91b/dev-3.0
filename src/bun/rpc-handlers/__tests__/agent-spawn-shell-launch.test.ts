@@ -271,8 +271,13 @@ describe("spawnAgentInTask managed OpenCode V2", () => {
 		await tmuxPtyHandlers.spawnAgentInTask({ taskId: TASK_ID, projectId: PROJECT.id, agentId: "builtin-opencode", configId: "v2" });
 
 		const script = (mocks.writeOpenCodeLaunchScript.mock.calls[0] as unknown as unknown[])[3] as string;
-		expect(script).toContain("OPENCODE_PASSWORD='server-password'");
-		expect(script).toContain("OPENCODE_SERVER_PASSWORD='server-password'");
+		const lines = script.split(/\r?\n/);
+		// Whole lines, so OPENCODE_SERVER_PASSWORD cannot satisfy the OPENCODE_PASSWORD check as a substring.
+		const assignmentsOf = (name: string) => lines.filter((line) => (isWindows ? line.startsWith(`$env:${name} =`) : line.startsWith(`export ${name}=`)));
+		const expected = (name: string) => (isWindows ? `$env:${name} = 'server-password'` : `export ${name}='server-password'`);
+		for (const name of ["OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD"]) {
+			expect(assignmentsOf(name)).toEqual([expected(name)]);
+		}
 		expect(script).not.toContain("inherited-primary-password");
 	});
 
