@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Task, TaskStatus } from "../../shared/types";
@@ -38,10 +38,10 @@ function mainState(status: "busy" | "idle") {
 }
 
 const base = () => ({ taskId: "task", projectId: "project" });
-async function prompt(agent: Agent) {
+async function prompt(agent: Agent, observed = agent === MAIN) {
 	await agentHandlers["task.promptSubmitted"]!({
 		...base(), harness: "claude", prompt: "fixture", ...agent,
-		...(agent === MAIN ? { sessionStateDirectory: directory } : {}),
+		...(observed ? { sessionStateDirectory: directory } : {}),
 	});
 }
 async function stop(agent: Agent, stopTarget: TaskStatus = "review-by-ai") {
@@ -113,6 +113,25 @@ describe("a Stop beside the task's own agent", () => {
 		await prompt(MAIN);
 		await prompt(EXTRA);
 		mainState("idle");
+		await stop(EXTRA, "review-by-user");
+		expect(fixtures.task.status).toBe("review-by-user");
+	});
+
+	it("holds beside a main agent nothing observes until its own turn ends", async () => {
+		await prompt(MAIN, false);
+		await prompt(EXTRA);
+		await stop(EXTRA, "review-by-user");
+		expect(fixtures.task.status).toBe("in-progress");
+	});
+
+	it("stops holding once a main agent that died mid-turn has exited", async () => {
+		await prompt(MAIN);
+		await prompt(EXTRA);
+		unlinkSync(join(directory, `${process.pid}.json`));
+		await stop(EXTRA, "review-by-user");
+		expect(fixtures.task.status).toBe("in-progress");
+		await agentHandlers["agent.exited"]!({ ...base(), sessionId: "main-launch", paneId: MAIN.paneId, exitCode: 0 });
+		await prompt(EXTRA);
 		await stop(EXTRA, "review-by-user");
 		expect(fixtures.task.status).toBe("review-by-user");
 	});

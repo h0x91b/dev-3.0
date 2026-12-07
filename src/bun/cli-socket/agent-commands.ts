@@ -20,6 +20,7 @@ import { claudeSessionWatches, type ClaudeIdleEvent } from "../claude-session-wa
 import { rememberTaskSession } from "../task-sessions";
 import { claimFileForTask } from "../file-leases";
 import { paneTurnOpen, recordAgentTurnEvent } from "../extra-agent-exit";
+import { forgetPaneTurn } from "../extra-agent-exit-state";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { codexTurnWatches, type CodexTurnFailure } from "../codex-turn-watch";
 import { approvalReasonFromParams } from "../../shared/approval-reason";
@@ -155,7 +156,11 @@ export const agentHandlers: Record<string, Handler> = {
 		}
 		// The agent is gone, and so is any menu it showed: nothing is left to answer.
 		const promptPane = exitedPane ?? agentSessionRecord(task.id, sessionId)?.paneId ?? null;
-		if (promptPane) agentPromptLedger.closePane(task.id, promptPane);
+		if (promptPane) {
+			agentPromptLedger.closePane(task.id, promptPane);
+			// A turn it left open would hold every other pane's Stop beside a main agent that is gone.
+			forgetPaneTurn(task.id, promptPane);
+		}
 		// Its approval waits died with it; left behind, they would pin the next session in Has Questions.
 		// A resumed Claude reports a fresh launch id, so the pane's own conversation id is ended too.
 		const paneConversation = answersForTask && promptPane

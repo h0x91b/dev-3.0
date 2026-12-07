@@ -16,6 +16,11 @@ interface ClaudeActivity {
 	stoppedStatus?: TaskStatus;
 }
 
+/** The wait key of a conversation's own (non-background) agent. */
+function parentKey(sessionId: string): string {
+	return JSON.stringify([sessionId, null]);
+}
+
 function inactive(status: TaskStatus): boolean {
 	return status === "todo" || status === "completed" || status === "cancelled";
 }
@@ -102,7 +107,7 @@ export class ClaudeApprovalState {
 		if (!activity) return status === "in-progress" ? stopTarget : status === "review-by-ai" ? "review-by-user" : null;
 		const wasReviewing = status === "review-by-ai" || (status === "user-questions" && activity.resumeStatus === "review-by-ai");
 		activity.stoppedStatus = wasReviewing ? "review-by-user" : stopTarget;
-		activity.waiting.delete(JSON.stringify([sessionId, null]));
+		activity.waiting.delete(parentKey(sessionId));
 		this.forgetEmpty(taskId, activity);
 		if (activity.waiting.size) return "user-questions";
 		return activity.background.size ? "in-progress" : activity.stoppedStatus;
@@ -119,7 +124,7 @@ export class ClaudeApprovalState {
 		}
 		const activity = this.tasks.get(taskId);
 		if (!activity) return null;
-		const resumed = activity.waiting.delete(JSON.stringify([sessionId, null]));
+		const resumed = activity.waiting.delete(parentKey(sessionId));
 		this.forgetEmpty(taskId, activity);
 		if (activity.waiting.size) return null;
 		return resumed && status === "user-questions" ? activity.resumeStatus : null;
