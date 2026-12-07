@@ -74,6 +74,7 @@ function legacyEntry(raw: DevServerStatus & Partial<DevServerEntry>): DevServerE
 		title: "Dev Server",
 		isDefault: true,
 		running: raw.running === true,
+		exitCode: null,
 		devSessionName: (raw as { devSessionName?: string }).devSessionName ?? "",
 		viewerPaneId: raw.viewerPaneId ?? null,
 		panePids: raw.panePids ?? [],
@@ -91,6 +92,7 @@ function legacyEntry(raw: DevServerStatus & Partial<DevServerEntry>): DevServerE
 function normalizeEntry(entry: DevServerEntry): DevServerEntry {
 	return {
 		...entry,
+		exitCode: typeof entry.exitCode === "number" ? entry.exitCode : null,
 		panePids: entry.panePids ?? [],
 		namedPorts: entry.namedPorts ?? {},
 		logPath: entry.logPath ?? null,
@@ -183,6 +185,16 @@ function formatPortInfos(ports: DevServerStatus["ports"]): string {
 	return ports.map((port) => `${port.port} (${port.processName} pid ${port.pid})`).join(", ");
 }
 
+/** A server whose pane is alive but whose script already ended is not serving anything. */
+function isServing(entry: DevServerEntry): boolean {
+	return entry.running && entry.exitCode === null;
+}
+
+function formatState(entry: DevServerEntry): string {
+	if (entry.running && entry.exitCode !== null) return `exited (code ${entry.exitCode})`;
+	return entry.running ? "running" : "stopped";
+}
+
 function formatPids(entry: DevServerEntry): string {
 	if (entry.panePids.length === 0) return "(none)";
 	return entry.panePids.join(", ");
@@ -214,11 +226,13 @@ function printStatusLine(action: string, status: DevServerStatus, server?: strin
 			// One declared server keeps the sentence it has always printed; several
 			// need a count, because "running" is no longer one fact.
 			if (status.servers.length <= 1) {
-				process.stdout.write(`Dev server is ${status.running ? "running" : "stopped"} for task ${shortTaskId}\n`);
+				const only = status.servers[0];
+				const state = only ? formatState(only) : status.running ? "running" : "stopped";
+				process.stdout.write(`Dev server is ${state} for task ${shortTaskId}\n`);
 				return;
 			}
 			process.stdout.write(
-				`${status.servers.filter((entry) => entry.running).length} of ${status.servers.length}`
+				`${status.servers.filter(isServing).length} of ${status.servers.length}`
 				+ ` dev servers running for task ${shortTaskId}\n`,
 			);
 	}
@@ -239,7 +253,7 @@ function printStatusDetails(status: DevServerStatus): void {
 	for (const entry of status.servers) {
 		process.stdout.write(`\n${entry.name}${entry.isDefault ? " (default)" : ""}\n`);
 		printDetail([
-			["State:", status.tmuxError ? "unknown (tmux unavailable)" : entry.running ? "running" : "stopped"],
+			["State:", status.tmuxError ? "unknown (tmux unavailable)" : formatState(entry)],
 			...(native ? [] : [["Session:", entry.devSessionName] as [string, string]]),
 			["Pane:", entry.viewerPaneId ?? "(none)"],
 			["Output Log:", entry.logPath ?? "(none)"],
@@ -344,6 +358,13 @@ async function waitForDevServerReady(
 		const watched = status.servers.filter((entry) => watch.includes(entry.name));
 		if (!watched.some((entry) => entry.running)) {
 			exitError("Dev server exited before opening a port — check the dev server pane for errors");
+		}
+		const crashed = watched.find((entry) => entry.running && entry.exitCode !== null);
+		if (crashed) {
+			exitError(
+				`Dev server "${crashed.name}" exited with code ${crashed.exitCode} before opening a port`
+				+ " — check the dev server pane or `dev3 dev-server logs`",
+			);
 		}
 		const ready = readyPorts(watched);
 		const assigned = waitedPorts(status, watched);

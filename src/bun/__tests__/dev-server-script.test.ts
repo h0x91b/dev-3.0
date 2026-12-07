@@ -15,7 +15,7 @@
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildDevServerScript, scriptArgsProblem } from "../dev-server-script";
@@ -113,6 +113,53 @@ describe("Windows dev-server wrapper (properties)", () => {
 		// Every non-interactive run — including the CI proof that executes this
 		// script — has redirected stdin, where RawUI.ReadKey throws.
 		expect(script).toContain("[Console]::IsInputRedirected");
+	});
+});
+
+describe("dev-server exit-code marker line", () => {
+	it("POSIX: records the code right after capture, before the failure branch and the key wait", () => {
+		asPlatform("darwin");
+		const script = buildDevServerScript({ devScript: "bun run dev", envGroups: [], exitCodePath: "/tmp/dev3-x-dev.exit" });
+		const lines = script.split("\n");
+		const capture = lines.indexOf("EXIT_CODE=$?");
+		const marker = lines.findIndex((line) => line.includes("/tmp/dev3-x-dev.exit"));
+		expect(marker).toBeGreaterThan(capture);
+		expect(lines[marker]).toContain('"$EXIT_CODE"');
+		expect(marker).toBeLessThan(lines.findIndex((line) => line.startsWith("if [ $EXIT_CODE")));
+		expect(marker).toBeLessThan(lines.findIndex((line) => line.includes("read -n 1 -s")));
+	});
+
+	it("Windows: records the code before the failure branch", () => {
+		asPlatform("win32");
+		const script = buildDevServerScript({ devScript: "bun run dev", envGroups: [], exitCodePath: "C:/tmp/dev3-x-dev.exit" });
+		const marker = script.indexOf("dev3-x-dev.exit");
+		expect(marker).toBeGreaterThan(script.indexOf("$EXIT_CODE ="));
+		expect(marker).toBeLessThan(script.indexOf("if ($EXIT_CODE -ne 0)"));
+	});
+
+	it.each([["omitted", undefined], ["null", null]])("writes nothing when the path is %s", (_label, exitCodePath) => {
+		asPlatform("darwin");
+		const withPath = buildDevServerScript({ devScript: "bun run dev", envGroups: [], exitCodePath: "/tmp/m.exit" });
+		const without = buildDevServerScript({ devScript: "bun run dev", envGroups: [], exitCodePath });
+		expect(without).not.toContain(".exit");
+		expect(without).toBe(withPath.split("\n").filter((line) => !line.includes("/tmp/m.exit")).join("\n"));
+	});
+
+	it.skipIf(process.platform === "win32")("writes the code for a failing and a clean script under the real shell", () => {
+		asPlatform("darwin");
+		const dir = mkdtempSync(join(tmpdir(), "dev3-script-exit-"));
+		try {
+			for (const [command, code] of [["true", "0"], ["sh -c 'exit 3'", "3"]]) {
+				const marker = join(dir, `m-${code}.exit`);
+				const file = join(dir, "run.sh");
+				writeFileSync(file, buildDevServerScript({ devScript: command, envGroups: [], exitCodePath: marker }));
+				// Pipe stdin so the failure branch's key wait returns at end of input.
+				execFileSync("/bin/bash", [file], { input: "x", stdio: ["pipe", "ignore", "ignore"] });
+				expect(readFileSync(marker, "utf8")).toBe(code);
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
 
