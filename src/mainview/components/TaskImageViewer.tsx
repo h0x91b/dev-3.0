@@ -739,7 +739,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				ref={containerRef}
 				role="dialog"
 				aria-modal="true"
-				data-viewer
+				data-viewer="image"
 				aria-label={t(hasClips ? "imageViewer.titleMedia" : "imageViewer.title")}
 				tabIndex={-1}
 				className={`relative flex flex-col overflow-hidden bg-elevated outline-none ${
