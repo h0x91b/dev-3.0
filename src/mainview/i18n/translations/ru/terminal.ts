@@ -300,6 +300,13 @@ const terminal = {
 	"projectTerminal.backToBoard": "Назад к доске",
 	"projectTerminal.shortcutHint": "⌘`",
 	"projectTerminal.tooltipWithShortcut": "Репо: терминал и файлы (⌘`)",
+	"projectTerminal.endSession": "Завершить сессию",
+	"projectTerminal.endSessionTooltip": "Остановить оболочку. «Назад к доске» оставляет её работать.",
+	"projectTerminal.endConfirmTitle": "Завершить сессию Repo?",
+	"projectTerminal.endConfirmMessage": "Ещё работает: {commands}. Завершение сессии остановит всё в нём.",
+	"projectTerminal.endConfirmUnknown": "dev3 не удалось проверить, что запущено в этом терминале. Завершение сессии остановит всё в нём.",
+	"projectTerminal.endFailed": "Не удалось завершить сессию Repo: {error}",
+	"projectTerminal.running": "Repo: оболочка ещё работает",
 
 	// Quick Shell (встроенная Operations-консоль в $HOME)
 	"quickShell.open": "Быстрая консоль",

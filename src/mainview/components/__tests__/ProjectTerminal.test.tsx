@@ -4,6 +4,9 @@ import userEvent from "@testing-library/user-event";
 import ProjectTerminal from "../ProjectTerminal";
 import { I18nProvider } from "../../i18n";
 import { requestTerminalPaste } from "../../terminal-paste-request";
+import { api } from "../../rpc";
+import { confirm } from "../../confirm";
+import { toast } from "../../toast";
 import { _resetFileExplorerPrefs, getFileExplorerPrefs, setFileExplorerMode, toggleFileExplorer } from "../../file-explorer-prefs";
 
 const { lastHandle } = vi.hoisted(() => ({ lastHandle: { current: null as null | { paste: ReturnType<typeof vi.fn>; focus: ReturnType<typeof vi.fn> } } }));
@@ -14,6 +17,7 @@ vi.mock("../../rpc", () => ({
 		request: {
 			getProjectPtyUrl: vi.fn().mockResolvedValue("ws://localhost:1234"),
 			destroyProjectTerminal: vi.fn().mockResolvedValue(undefined),
+			getProjectTerminalState: vi.fn().mockResolvedValue({ running: true, busyCommands: [] }),
 			listExplorerDirectory: vi.fn().mockResolvedValue({ root: "/home/user/project", relPath: "", entries: [] }),
 		},
 	},
@@ -32,6 +36,9 @@ vi.mock("../../TerminalView", () => ({
 		return <div data-testid="terminal-view" />;
 	},
 }));
+
+vi.mock("../../confirm", () => ({ confirm: vi.fn() }));
+vi.mock("../../toast", () => ({ toast: { error: vi.fn(), info: vi.fn() } }));
 
 vi.mock("../ExtraKeyBar", () => ({
 	default: () => <div data-testid="extra-key-bar" />,
@@ -203,5 +210,71 @@ describe("ProjectTerminal — Repo explorer", () => {
 		const overlay = await screen.findByTestId("file-explorer-overlay");
 		expect(overlay).toContainElement(screen.getByTestId("file-explorer"));
 		expect(overlay.contains(document.activeElement)).toBe(false);
+	});
+});
+
+describe("ProjectTerminal - ending the session", () => {
+	const request = vi.mocked(api.request, true);
+	beforeEach(() => {
+		vi.clearAllMocks();
+		request.getProjectTerminalState.mockResolvedValue({ running: true, busyCommands: [] });
+		request.destroyProjectTerminal.mockResolvedValue(undefined);
+	});
+
+	it("ends an idle shell without asking and returns to the board", async () => {
+		const user = userEvent.setup();
+		const { onBack } = renderTerminal();
+		await screen.findByTestId("terminal-view");
+		await user.click(screen.getByRole("button", { name: "End session" }));
+		expect(confirm).not.toHaveBeenCalled();
+		expect(request.destroyProjectTerminal).toHaveBeenCalledWith({ projectId: "p1" });
+		expect(onBack).toHaveBeenCalledTimes(1);
+	});
+
+	it("names what still runs and keeps the session when the person cancels", async () => {
+		request.getProjectTerminalState.mockResolvedValue({ running: true, busyCommands: ["vim", "node"] });
+		vi.mocked(confirm).mockResolvedValue(false);
+		const user = userEvent.setup();
+		const { onBack } = renderTerminal();
+		await screen.findByTestId("terminal-view");
+		await user.click(screen.getByRole("button", { name: "End session" }));
+		expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: "Still running: vim, node. Ending the session stops everything in it.", danger: true }));
+		expect(request.destroyProjectTerminal).not.toHaveBeenCalled();
+		expect(onBack).not.toHaveBeenCalled();
+	});
+
+	it("asks when the panes could not be read, and ends on confirm", async () => {
+		request.getProjectTerminalState.mockResolvedValue({ running: true, busyCommands: null });
+		vi.mocked(confirm).mockResolvedValue(true);
+		const user = userEvent.setup();
+		const { onBack } = renderTerminal();
+		await screen.findByTestId("terminal-view");
+		await user.click(screen.getByRole("button", { name: "End session" }));
+		expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("could not check") }));
+		expect(request.destroyProjectTerminal).toHaveBeenCalledWith({ projectId: "p1" });
+		expect(onBack).toHaveBeenCalledTimes(1);
+	});
+
+	it("stays on the Repo screen and says so when ending fails", async () => {
+		request.destroyProjectTerminal.mockRejectedValue(new Error("tmux gone"));
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const user = userEvent.setup();
+		const { onBack } = renderTerminal();
+		await screen.findByTestId("terminal-view");
+		await user.click(screen.getByRole("button", { name: "End session" }));
+		expect(toast.error).toHaveBeenCalledWith("Could not end the Repo session: tmux gone", { source: "terminal" });
+		expect(warn).toHaveBeenCalled();
+		expect(onBack).not.toHaveBeenCalled();
+		warn.mockRestore();
+	});
+
+	it("returns to the board when every shell exits, instead of offering Restart", async () => {
+		const { onBack } = renderTerminal();
+		await screen.findByTestId("terminal-view");
+		act(() => { window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "other" } })); });
+		expect(onBack).not.toHaveBeenCalled();
+		act(() => { window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "p1" } })); });
+		expect(onBack).toHaveBeenCalledTimes(1);
+		expect(screen.queryByText("Restart")).not.toBeInTheDocument();
 	});
 });

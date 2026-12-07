@@ -283,6 +283,13 @@ const terminal = {
 	"projectTerminal.backToBoard": "Volver al tablero",
 	"projectTerminal.shortcutHint": "⌘`",
 	"projectTerminal.tooltipWithShortcut": "Repo: terminal y archivos (⌘`)",
+	"projectTerminal.endSession": "Finalizar sesión",
+	"projectTerminal.endSessionTooltip": "Detiene el shell. «Volver al tablero» lo deja en marcha.",
+	"projectTerminal.endConfirmTitle": "¿Finalizar la sesión de Repo?",
+	"projectTerminal.endConfirmMessage": "Sigue en marcha: {commands}. Finalizar la sesión detiene todo lo que contiene.",
+	"projectTerminal.endConfirmUnknown": "dev3 no pudo comprobar qué se ejecuta en este terminal. Finalizar la sesión detiene todo lo que contiene.",
+	"projectTerminal.endFailed": "No se pudo finalizar la sesión de Repo: {error}",
+	"projectTerminal.running": "Repo: un shell sigue en marcha",
 
 	// Quick Shell (consola Operations integrada en $HOME)
 	"quickShell.open": "Shell rápido",
