@@ -1845,6 +1845,27 @@ describe("launchTaskWithAgentChoice", () => {
 		expect(data.setTaskPriority).not.toHaveBeenCalled();
 	});
 
+	it("a reopen with saved panes keeps the picked agent off the card, a first launch writes it", async () => {
+		// The saved panes run on their own agents, so the dialog's pick would only mislabel the card.
+		const project = makeProject();
+		const pane = { main: true, agentCmd: "claude", agentId: "builtin-claude", configId: "opus", sessionId: "s1" };
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.updateTask).mockImplementation(async (_p, id, patch) => ({ ...makeTask({ id }), ...patch }));
+		setPushMessage(vi.fn());
+		const picked = { agentId: "builtin-codex", configId: "codex-default", accountId: "acct-9", bedrockProfile: "prof" };
+		const patched = () => vi.mocked(data.updateTask).mock.calls.map((call) => call[2] as Record<string, unknown>);
+
+		vi.mocked(data.getTask).mockResolvedValue(makeTask({ id: "task-1", status: "completed", agentId: "builtin-claude", sessionState: { panes: [pane] } as Task["sessionState"] }));
+		await launchTaskWithAgentChoice({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", choice: { variants: [picked] } });
+		expect(patched().some((patch) => "agentId" in patch && patch.agentId === "builtin-codex")).toBe(false);
+		expect(patched().some((patch) => "accountId" in patch && patch.accountId === "acct-9")).toBe(false);
+
+		vi.mocked(data.updateTask).mockClear();
+		vi.mocked(data.getTask).mockResolvedValue(makeTask({ id: "task-1", status: "completed", agentId: "builtin-claude" }));
+		await launchTaskWithAgentChoice({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", choice: { variants: [picked] } });
+		expect(patched().some((patch) => patch.agentId === "builtin-codex")).toBe(true);
+	});
+
 	// The agent-request dialog's variant picker ends here. Asserting the control
 	// renders proves nothing — this is the seam where N tasks actually start.
 	it("mints a real variant group when the launch carries more than one variant", async () => {

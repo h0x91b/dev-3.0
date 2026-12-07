@@ -89,7 +89,7 @@ vi.mock("../rpc-handlers/tmux-pty/task-state", () => ({
 import * as data from "../data";
 import * as agents from "../agents";
 import { chooseTaskCodexConversations, CodexSelectionRefusal } from "../codex-task-selection";
-import { agentOfLegacyPane, resolveResumeTargets, restoreReopenedExtraPanes } from "../rpc-handlers/tmux-pty/resume";
+import { agentOfLegacyPane, resolveResumeTargets, restoreReopenedExtraPanes, savedAgentVerdict } from "../rpc-handlers/tmux-pty/resume";
 import { buildCmdScript, log } from "../rpc-handlers/shared-pure";
 import { pushCliAttention } from "../rpc-handlers/shared";
 import { ensureAgentTrust } from "../rpc-handlers/tmux-pty/task-launch";
@@ -492,6 +492,37 @@ describe("reopened extras with a setup script", () => {
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: wait });
 		expect(tmux.listPanes).not.toHaveBeenCalled();
 		expect(savedPanes()[1]).toMatchObject({ paneId: null, parked: true });
+	});
+});
+
+describe("whether a saved pane's agent still exists", () => {
+	const claude = { id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [] };
+	const custom = { id: "custom-claude", name: "Custom", baseCommand: "claude", configurations: [] };
+	const state = (agentList: unknown[], storeUnreadable: boolean) =>
+		vi.mocked(agents.getAllAgentsWithStoreState).mockResolvedValueOnce({ agents: agentList, storeUnreadable } as never);
+
+	it("exists when the agent is listed, readable store or not", async () => {
+		state([claude, custom], false);
+		expect(await savedAgentVerdict("custom-claude")).toBe("exists");
+		state([claude, custom], true);
+		expect(await savedAgentVerdict("custom-claude")).toBe("exists");
+	});
+
+	it("is deleted when a readable store does not list it", async () => {
+		state([claude], false);
+		expect(await savedAgentVerdict("custom-claude")).toBe("deleted");
+	});
+
+	it("is unknown when an unreadable store lists only the builtins", async () => {
+		state([claude], true);
+		expect(await savedAgentVerdict("custom-claude")).toBe("unknown");
+	});
+
+	it("takes its verdict from one read of the store", async () => {
+		state([claude], true);
+		await savedAgentVerdict("custom-claude");
+		expect(agents.getAllAgentsWithStoreState).toHaveBeenCalledTimes(1);
+		expect(agents.getAllAgents).not.toHaveBeenCalled();
 	});
 });
 

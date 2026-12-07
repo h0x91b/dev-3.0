@@ -35,6 +35,12 @@ vi.mock("../repo-config", () => ({ resolveProjectEnv: vi.fn(async () => ({})) })
 vi.mock("../ops-worktree", () => ({ resolveLaunchProject: vi.fn(async (p: Project) => p), rootProjectFor: vi.fn((p: Project) => p) }));
 vi.mock("../tmux", () => ({ DEFAULT_TMUX_SOCKET: "dev3", taskSessionName: (id: string) => `dev3-${id}`, tmux: { killSession: vi.fn(async () => undefined) } }));
 vi.mock("../temp-paths", () => ({ dev3TaskTempPath: (_id: string, name: string) => `/tmp/${name}` }));
+vi.mock("../opencode-server", () => ({
+	prepareOpenCodeLaunch: vi.fn(),
+	stopOpenCodeServer: vi.fn(async () => undefined),
+	stopOpenCodeServers: vi.fn(async () => undefined),
+	writeOpenCodeLaunchScript: vi.fn(async () => undefined),
+}));
 vi.mock("../task-aux-panes", () => ({ openTaskPaneInNamedWindow: vi.fn(async () => ({ backend: "tmux", paneId: "%30" })) }));
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux") }));
 vi.mock("../native-task-panes", () => ({ nativeTaskPaneCommandsStrict: vi.fn(), nativeTaskPanesAlive: vi.fn(), stopNativeTaskPanes: vi.fn() }));
@@ -324,12 +330,12 @@ describe("a window pane that was not created", () => {
 
 	it("fails the pane of a user restart, which must restore everything it stops", async () => {
 		const outcome = await resumeWithoutWindowPane("always");
-		expect(outcome).toMatchObject({ kind: "resumed", result: { panes: [expect.anything(), expect.objectContaining({ status: "failed", detail: expect.stringContaining("The restarted agent pane was not created.") })] } });
+		expect(outcome).toMatchObject({ kind: "resumed", result: { panes: [expect.anything(), expect.objectContaining({ status: "failed", detail: expect.stringContaining("The agent pane was not created.") })] } });
 	});
 
-	it("is not a failure for a plain resume", async () => {
+	it("fails the pane of a plain resume too, so no pane is reported resumed without an id to record", async () => {
 		const outcome = await resumeWithoutWindowPane();
-		expect(outcome).toMatchObject({ kind: "resumed", result: { panes: [expect.anything(), expect.objectContaining({ status: "resumed", paneId: null })] } });
+		expect(outcome).toMatchObject({ kind: "resumed", result: { panes: [expect.anything(), expect.objectContaining({ status: "failed", paneId: null, detail: expect.stringContaining("The agent pane was not created.") })] } });
 	});
 });
 

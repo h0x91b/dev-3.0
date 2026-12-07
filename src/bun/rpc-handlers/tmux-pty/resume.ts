@@ -150,9 +150,14 @@ export async function agentOfLegacyPane(pane: Pick<PaneSessionEntry, "agentCmd" 
 	return key ? pick(allAgents.filter((agent) => agentKey(agent.baseCommand, agent.agentFamily) === key)) : null;
 }
 
-/** Whether a saved pane's agent record still exists: deleting an agent leaves the ids saved on panes behind. */
-export async function savedAgentExists(agentId: string): Promise<boolean> {
-	return (await agents.getAllAgents()).some((agent) => agent.id === agentId);
+/**
+ * Whether a saved pane's agent record still exists: deleting an agent leaves the ids saved on panes behind.
+ * An unreadable store lists only the builtins, so a missing agent there is "unknown", not "deleted".
+ */
+export async function savedAgentVerdict(agentId: string): Promise<"exists" | "deleted" | "unknown"> {
+	const { agents: allAgents, storeUnreadable } = await agents.getAllAgentsWithStoreState();
+	if (allAgents.some((agent) => agent.id === agentId)) return "exists";
+	return storeUnreadable ? "unknown" : "deleted";
 }
 
 /** A resume asked to refuse rather than guess (`dev3 agent resume`) found nothing safe to reopen. Nothing was launched. */

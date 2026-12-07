@@ -3,7 +3,7 @@ import type { TaskCompletionOwner, AgentFamily, ReviewedPullRequest, AgentCancel
 import { rememberVariantBedrockProfile } from "../bedrock-profile-pref";
 import type { TerminalBackendIdentity } from "../../shared/terminal-backend-identity";
 import { isTaskSoundEnabled } from "../../shared/task-sound-statuses";
-import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
+import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
 import { armLaunchAfter, clearLaunchAfter, startLaunchAfterNow } from "../launch-after";
 import * as data from "../data";
 import { resolveTaskAgentHooks } from "../agent-hooks-refresh";
@@ -471,6 +471,8 @@ export async function launchTaskWithAgentChoice(params: {
 	}
 
 	const existingBranch = getSourceTaskBranch(task, project);
+	// A reopen with saved panes runs each pane on its own agent and ignores the pick: the card must not show it.
+	const reopensSavedPanes = TERMINAL_STATUSES.includes(task.status) && !!task.sessionState?.panes?.length;
 
 	const launched = await dispatchLifecycleEvent(project.id, task.id, {
 		type: "moveRequested",
@@ -478,10 +480,7 @@ export async function launchTaskWithAgentChoice(params: {
 		target: { status: params.targetStatus, customColumnId: null },
 		enforceAllowedTransition: true,
 		taskPatch: {
-			agentId,
-			configId,
-			accountId,
-			bedrockProfile,
+			...(reopensSavedPanes ? {} : { agentId, configId, accountId, bedrockProfile }),
 			existingBranch,
 			worktreePath: null,
 			branchName: null,

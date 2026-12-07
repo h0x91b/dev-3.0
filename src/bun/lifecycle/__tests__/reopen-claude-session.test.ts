@@ -49,8 +49,10 @@ vi.mock("../../repo-config", () => ({ resolveProjectConfig: vi.fn(async (p: Proj
 const settings = { defaultAgentId: "builtin-claude", defaultConfigId: "claude-default" };
 vi.mock("../../settings", () => ({ loadSettingsSync: vi.fn(() => settings) }));
 const agentOf = (id: string, baseCommand: string) => ({ id, baseCommand, configurations: [{ id: `${id}-default` }] });
+const claudeSessionAgents = [agentOf("builtin-claude", "claude"), agentOf("claude-work", "claude"), agentOf("builtin-codex", "codex"), agentOf("builtin-gemini", "gemini")];
 vi.mock("../../agents", () => ({
-	getAllAgents: vi.fn(async () => [agentOf("builtin-claude", "claude"), agentOf("claude-work", "claude"), agentOf("builtin-codex", "codex"), agentOf("builtin-gemini", "gemini")]),
+	getAllAgents: vi.fn(async () => claudeSessionAgents),
+	getAllAgentsWithStoreState: vi.fn(async () => ({ agents: claudeSessionAgents, storeUnreadable: false })),
 	findConfig: vi.fn((agent: { configurations: unknown[] }) => agent.configurations[0]),
 }));
 vi.mock("../../shell-env", () => ({ getUserShell: vi.fn(() => "/bin/zsh") }));
@@ -71,7 +73,7 @@ vi.mock("../../rpc-handlers/tmux-pty", async () => {
 		launchTaskPty: vi.fn(async () => undefined),
 		// The real target resolution, so the shared-folder rule runs against the mocked transcripts.
 		resolveResumeTargets: actual.resolveResumeTargets,
-		savedAgentExists: actual.savedAgentExists,
+		savedAgentVerdict: actual.savedAgentVerdict,
 		restoreReopenedExtraPanes: vi.fn(async () => undefined),
 		agentOfLegacyPane: vi.fn(async () => null),
 	};

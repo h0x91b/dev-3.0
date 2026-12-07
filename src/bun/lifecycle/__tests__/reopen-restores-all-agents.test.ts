@@ -63,7 +63,7 @@ vi.mock("../../rpc-handlers/tmux-pty", () => ({
 	resolveResumeTargets: vi.fn((_project: unknown, _task: unknown, panes: Array<{ sessionId: string | null }>) => panes.map((pane) => ({ sessionId: pane.sessionId, mode: "exact" }))),
 	restoreReopenedExtraPanes: vi.fn(async () => undefined),
 	agentOfLegacyPane: vi.fn(async () => null),
-	savedAgentExists: vi.fn(async () => true),
+	savedAgentVerdict: vi.fn(async () => "exists" as const),
 }));
 vi.mock("../../rpc-handlers/settings-config", () => ({
 	resolveOperationalProjectConfig: vi.fn(async (p: Project) => ({ ...p, devScript: "", portCount: 0 })),
@@ -82,7 +82,7 @@ vi.mock("../../rpc-handlers/shared", () => ({
 
 import * as data from "../../data";
 import { loadSettingsSync } from "../../settings";
-import { agentOfLegacyPane, launchTaskPty, resolveResumeTargets, restoreReopenedExtraPanes, savedAgentExists } from "../../rpc-handlers/tmux-pty";
+import { agentOfLegacyPane, launchTaskPty, resolveResumeTargets, restoreReopenedExtraPanes, savedAgentVerdict } from "../../rpc-handlers/tmux-pty";
 import { pushCliAttention } from "../../rpc-handlers/shared";
 import { executeLifecycleEffect } from "../executor";
 
@@ -136,7 +136,7 @@ beforeEach(() => {
 	vi.mocked(data.updateTask).mockImplementation(async (_p, id, updates) => ({ id, ...updates }) as unknown as Task);
 	chooseTaskCodexConversations.mockResolvedValue(new Map());
 	vi.mocked(agentOfLegacyPane).mockResolvedValue(null);
-	vi.mocked(savedAgentExists).mockResolvedValue(true);
+	vi.mocked(savedAgentVerdict).mockResolvedValue("exists");
 	vi.mocked(resolveResumeTargets).mockImplementation(((_project: unknown, _task: unknown, panes: Array<{ sessionId: string | null }>) =>
 		panes.map((pane) => ({ sessionId: pane.sessionId, mode: "exact" }))) as never);
 	vi.mocked(loadSettingsSync).mockReturnValue({ defaultAgentId: "builtin-codex", defaultConfigId: "codex-default" } as never);
@@ -190,7 +190,7 @@ describe("reopen of a task with extra agents", () => {
 	});
 
 	it("a main whose saved agent was deleted starts fresh on the default agent, tells the user, and its extras are still restored", async () => {
-		vi.mocked(savedAgentExists).mockImplementation(async (id) => id !== "builtin-claude");
+		vi.mocked(savedAgentVerdict).mockImplementation(async (id) => (id === "builtin-claude" ? "deleted" : "exists"));
 		await executeLifecycleEffect(reopen(), context(savedTask([claudeMain, codexExtra])));
 		expect(launchArgs()[3]).toBeNull();
 		expect(launchArgs()[4]).toBeNull();
@@ -199,6 +199,43 @@ describe("reopen of a task with extra agents", () => {
 		expect(pushCliAttention).toHaveBeenCalledTimes(1);
 		expect(vi.mocked(pushCliAttention).mock.calls[0][0].reason).toBe("The agent this task's main pane ran on no longer exists, so it started fresh on the default agent.");
 		expect(vi.mocked(restoreReopenedExtraPanes).mock.calls[0][3]).toEqual([claudeMain, codexExtra]);
+	});
+
+	it("an unreadable agent store parks every saved agent behind a shell notice instead of starting the main fresh", async () => {
+		vi.mocked(savedAgentVerdict).mockResolvedValue("unknown");
+		const customMain = { ...claudeMain, agentId: "custom-claude" };
+		const saved = savedTask([customMain, codexExtra]);
+		const outcome = await executeLifecycleEffect(reopen(), context(saved));
+		expect(launchTaskPty).toHaveBeenCalledOnce();
+		const reason = "The agent store could not be read, so this task's saved agents were not started. Fix agents.json, then use Resume Session.";
+		// The saved agent is not in the list: nothing may resolve it, so the shell launch names no agent.
+		expect(launchArgs()[3]).toBeNull();
+		expect(launchArgs()[4]).toBeNull();
+		expect(launchArgs()[6]).toBe(false);
+		expect(launchArgs()[7]).toMatchObject({ shellNotice: reason });
+		expect(launchArgs()[7]).not.toHaveProperty("freshSessionId");
+		expect((launchArgs()[1] as Task).sessionState!.panes).toEqual([customMain, codexExtra]);
+		expect(restoreReopenedExtraPanes).not.toHaveBeenCalled();
+		expect(pushCliAttention).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(pushCliAttention).mock.calls[0][0].reason).toBe(reason);
+		expect(data.updateTask).not.toHaveBeenCalledWith(expect.anything(), TASK_ID, expect.objectContaining({ sessionState: expect.anything() }));
+		expect(outcome).toMatchObject({ followUp: { type: "preparationSucceeded" } });
+	});
+
+	it("a column agent entry saved on the task is neither the main nor restored as an extra", async () => {
+		const columnEntry = { ...agyExtra, columnAgent: true };
+		await executeLifecycleEffect(reopen(), context(savedTask([columnEntry, claudeMain, codexExtra])));
+		expect(launchArgs()[3]).toBe("builtin-claude");
+		expect(vi.mocked(restoreReopenedExtraPanes).mock.calls[0][3]).toEqual([claudeMain, codexExtra]);
+		expect((launchArgs()[1] as Task).sessionState!.panes).toEqual([claudeMain, codexExtra]);
+	});
+
+	it("a task holding only column agent entries reopens like one with no saved panes, keeping none of them", async () => {
+		await executeLifecycleEffect(reopen(), context(savedTask([{ ...agyExtra, columnAgent: true }, { ...codexExtra, columnAgent: true }], { agentId: "builtin-claude", configId: null })));
+		expect(launchArgs()[3]).toBe("builtin-claude");
+		expect((launchArgs()[1] as Task).sessionState).toBeUndefined();
+		expect(resolveResumeTargets).not.toHaveBeenCalled();
+		expect(restoreReopenedExtraPanes).not.toHaveBeenCalled();
 	});
 
 	it("a main whose saved agent exists raises no badge", async () => {
