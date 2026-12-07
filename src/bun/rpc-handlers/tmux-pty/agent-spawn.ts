@@ -170,6 +170,7 @@ export async function spawnAgentInTask(params: {
 		family: resolvedAgentFamily,
 	});
 	tmuxCmd = await applyModelVersionNotice(task.id, tmuxCmd, {
+		agentId: launchedAgentId,
 		baseCmd: resolvedBaseCmd,
 		family: resolvedAgentFamily,
 		launchModel: resolvedLaunchModel,

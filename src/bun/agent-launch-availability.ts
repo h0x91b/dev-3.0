@@ -74,6 +74,16 @@ export function resolveAgentLaunchBinary(
 	return { binaryName, resolvedPath: resolveBinaryPath(executable.name, overridePath).resolvedPath };
 }
 
+/** The binary a launch of `agentId` execs, or `baseCmd` itself when it cannot
+ *  be resolved: what a version check must ask, not the bare PATH name. */
+export function launchBinaryFor(
+	agentId: string,
+	baseCmd: string,
+	settings: Pick<GlobalSettings, "agentBinaryPaths" | "agentCustomBinaryPaths" | "strictAgentCustomBinaryPaths">,
+): string {
+	return resolveAgentLaunchBinary(agentId, baseCmd, settings).resolvedPath ?? baseCmd;
+}
+
 function lastPathSegment(path: string): string {
 	return path.split(/[\\/]/).pop() || path;
 }
