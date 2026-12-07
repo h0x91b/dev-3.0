@@ -14,8 +14,9 @@ const subject: TaskDialogSubject = {
 
 describe("taskDialogInfoFromSubject", () => {
 	it("maps a wire subject into the confirm info card, overview → body", () => {
-		expect(taskDialogInfoFromSubject("Ship it", subject)).toEqual({
+		expect(taskDialogInfoFromSubject("Ship it", "p1", subject)).toEqual({
 			title: "Ship it",
+			projectId: "p1",
 			body: "Almost done.",
 			seqLabel: "1159-1",
 			projectName: "dev-3.0",
@@ -25,12 +26,12 @@ describe("taskDialogInfoFromSubject", () => {
 	});
 
 	it("coerces a null overview to an undefined body", () => {
-		const info = taskDialogInfoFromSubject("T", { ...subject, overview: null });
+		const info = taskDialogInfoFromSubject("T", "p1", { ...subject, overview: null });
 		expect(info.body).toBeUndefined();
 	});
 
 	it("falls back to a title-only card when the subject is absent", () => {
-		expect(taskDialogInfoFromSubject("Only a title")).toEqual({ title: "Only a title" });
+		expect(taskDialogInfoFromSubject("Only a title", "p1")).toEqual({ title: "Only a title", projectId: "p1" });
 	});
 });
 
@@ -44,10 +45,11 @@ describe("taskDialogInfo", () => {
 			labelIds: ["l1"],
 			overview: "agent overview",
 		} as Task;
-		const project = { name: "dev-3.0", labels: [LABEL] } as Project;
+		const project = { id: "p1", name: "dev-3.0", labels: [LABEL] } as Project;
 
 		expect(taskDialogInfo(task, project)).toEqual({
 			title: "Do the thing",
+			projectId: "p1",
 			body: "agent overview",
 			seqLabel: "42",
 			projectName: "dev-3.0",
