@@ -748,14 +748,14 @@ describe("AgentLaunchRequestModal — variants", () => {
 
 	it("blurs the subject card for a task on a sensitive board in streamer mode", async () => {
 		setStreamerMode(true);
-		setSensitiveProjectIds(["proj-1"]);
+		setSensitiveProjectIds(["proj-1"], true);
 		try {
 			renderModal();
 			expect((await screen.findByText("Fix the parser")).className).toContain("streamer-private");
 			expect(screen.getByText("Parser drops trailing commas").className).toContain("streamer-private");
 		} finally {
 			setStreamerMode(false);
-			setSensitiveProjectIds([]);
+			setSensitiveProjectIds([], true);
 		}
 	});
 });
