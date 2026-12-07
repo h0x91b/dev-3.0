@@ -67,6 +67,12 @@ export interface TmuxLayout {
 
 // ---- Tmux sessions ----
 
+/** A project's Repo terminal in tmux. `busyCommands` is null when the panes could not be read. */
+export interface ProjectTerminalState {
+	running: boolean;
+	busyCommands: string[] | null;
+}
+
 export interface TmuxSessionInfo {
 	name: string;
 	cwd: string;

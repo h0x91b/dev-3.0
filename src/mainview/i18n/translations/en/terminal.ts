@@ -282,6 +282,13 @@ const terminal = {
 	"projectTerminal.backToBoard": "Back to Board",
 	"projectTerminal.shortcutHint": "\u2318`",
 	"projectTerminal.tooltipWithShortcut": "Repo: terminal and files (\u2318`)",
+	"projectTerminal.endSession": "End session",
+	"projectTerminal.endSessionTooltip": "Stop the shell. Back to Board keeps it running.",
+	"projectTerminal.endConfirmTitle": "End the Repo session?",
+	"projectTerminal.endConfirmMessage": "Still running: {commands}. Ending the session stops everything in it.",
+	"projectTerminal.endConfirmUnknown": "dev3 could not check what runs in this terminal. Ending the session stops everything in it.",
+	"projectTerminal.endFailed": "Could not end the Repo session: {error}",
+	"projectTerminal.running": "Repo: a shell is still running",
 
 	// Quick Shell (built-in Operations shell in $HOME)
 	"quickShell.open": "Quick Shell",

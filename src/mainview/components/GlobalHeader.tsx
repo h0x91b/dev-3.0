@@ -42,6 +42,7 @@ import ConnectionQualityIndicator from "./ConnectionQualityIndicator";
 import BottomSheet from "./BottomSheet";
 import Tooltip from "./Tooltip";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
+import { useProjectTerminalRunning } from "../hooks/useProjectTerminalRunning";
 import { useMobileBrowser } from "../hooks/useMobileBrowser";
 import { useIsControlHidden, useHiddenControls } from "../hooks/useIsControlHidden";
 import { restoreControl } from "../hidden-controls";
@@ -582,6 +583,9 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	// affordances (Pull) are meaningless and must be hidden.
 	const currentProject = currentProjectId ? projects.find((p) => p.id === currentProjectId) : undefined;
 	const isVirtualProject = currentProject?.kind === "virtual";
+	const repoShellRunning = useProjectTerminalRunning(currentProject && !isVirtualProject ? currentProject.id : null, route.screen);
+	// Off the Repo screen, a dot says Back to Board left its shell running.
+	const showRepoRunningDot = repoShellRunning && route.screen !== "project-terminal";
 	// Pull belongs to the git workflow, which a project can also switch off.
 	const showGitPull = !!currentProject && hasGitWorkflow(currentProject);
 	// Built-in Operations board pinned first; ⌘0 jumps to it, ⌘1-9 to the rest.
@@ -1439,7 +1443,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 				    exist" (same reason Git Pull below is hidden). */}
 				{"projectId" in route && !isVirtualProject && !isNarrow && !projectTerminalHidden && (
 					<HideableControl id="project-terminal-button">
-						<Tooltip content={t("projectTerminal.tooltipWithShortcut")} detail={t("ttip.header.projectTerminal")}>
+						<Tooltip content={showRepoRunningDot ? t("projectTerminal.running") : t("projectTerminal.tooltipWithShortcut")} detail={t("ttip.header.projectTerminal")}>
 							<button
 								onClick={() => {
 									if (route.screen === "project-terminal") {
@@ -1453,9 +1457,15 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 										? "text-accent bg-accent/15 hover:bg-accent/25"
 										: "text-fg-3 hover:text-fg hover:bg-elevated"
 								}`}
-								aria-label={t("projectTerminal.tooltipWithShortcut")}
+								aria-label={showRepoRunningDot ? `${t("projectTerminal.tooltipWithShortcut")}. ${t("projectTerminal.running")}` : t("projectTerminal.tooltipWithShortcut")}
+								data-repo-running={showRepoRunningDot || undefined}
 							>
-								<ProjectTerminalIcon className="w-[1.125rem] h-[1.125rem]" />
+								<span className="relative inline-flex">
+									<ProjectTerminalIcon className="w-[1.125rem] h-[1.125rem]" />
+									{showRepoRunningDot && (
+										<span data-testid="repo-running-dot" aria-hidden className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-accent" />
+									)}
+								</span>
 								{!compact && <span className="text-micro font-medium">{t("projectTerminal.open")}</span>}
 							</button>
 						</Tooltip>

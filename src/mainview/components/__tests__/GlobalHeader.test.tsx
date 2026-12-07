@@ -15,6 +15,7 @@ vi.mock("../../rpc", () => ({
 		request: {
 			getSystemMemory: vi.fn().mockResolvedValue(null),
 			getSystemLoad: vi.fn().mockResolvedValue(null),
+			getProjectTerminalState: vi.fn().mockResolvedValue({ running: false, busyCommands: [] }),
 			getTasks: vi.fn(),
 			applyUpdate: vi.fn(),
 			// The update plaque asks what a restart would interrupt (and whether it keeps
@@ -1297,6 +1298,9 @@ describe("GlobalHeader — project terminal button", () => {
 		vi.clearAllMocks();
 		mockedApi.request.getTasks.mockResolvedValue([]);
 	});
+	afterEach(() => {
+		mockedApi.request.getProjectTerminalState.mockResolvedValue({ running: false, busyCommands: [] });
+	});
 
 	it("shows the Repo button, keeps quick shell and tmux in the kebab, fires quick shell from it, and Repo opens the terminal", async () => {
 		const user = userEvent.setup();
@@ -1338,6 +1342,34 @@ describe("GlobalHeader — project terminal button", () => {
 			screen: "project",
 			projectId: "p1",
 		});
+	});
+
+	it("marks the Repo button while its shell still runs off the Repo screen", async () => {
+		mockedApi.request.getProjectTerminalState.mockResolvedValue({ running: true, busyCommands: [] });
+		renderHeader({ screen: "project", projectId: "p1" }, [project1, project2]);
+		expect(await screen.findByTestId("repo-running-dot")).toBeInTheDocument();
+		expect(mockedApi.request.getProjectTerminalState).toHaveBeenCalledWith({ projectId: "p1" });
+		expect(screen.getByLabelText("Repo: terminal and files (\u2318`). Repo: a shell is still running")).toBeInTheDocument();
+	});
+
+	it("drops the mark when the shell dies", async () => {
+		mockedApi.request.getProjectTerminalState.mockResolvedValue({ running: true, busyCommands: [] });
+		renderHeader({ screen: "project", projectId: "p1" }, [project1, project2]);
+		await screen.findByTestId("repo-running-dot");
+		act(() => { window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "p1" } })); });
+		expect(screen.queryByTestId("repo-running-dot")).not.toBeInTheDocument();
+	});
+
+	it("shows no mark when no shell runs, or on the Repo screen itself", async () => {
+		mockedApi.request.getProjectTerminalState.mockResolvedValue({ running: false, busyCommands: [] });
+		const { unmount } = renderHeader({ screen: "project", projectId: "p1" }, [project1, project2]);
+		await act(async () => {});
+		expect(screen.queryByTestId("repo-running-dot")).not.toBeInTheDocument();
+		unmount();
+		mockedApi.request.getProjectTerminalState.mockResolvedValue({ running: true, busyCommands: [] });
+		renderHeader({ screen: "project-terminal", projectId: "p1" }, [project1, project2]);
+		await act(async () => {});
+		expect(screen.queryByTestId("repo-running-dot")).not.toBeInTheDocument();
 	});
 
 });

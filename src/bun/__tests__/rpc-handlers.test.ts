@@ -11657,12 +11657,61 @@ describe("handlers.getProjectPtyUrl", () => {
 	});
 });
 
+/** Answers `has-session` from a queue of exit codes and `list-panes` with fixed output. */
+function routeProjectTerminalTmux(opts: { hasSessionExits: number[]; listPanes?: { exit: number; out: string } }) {
+	const exits = [...opts.hasSessionExits];
+	mockSpawn.mockImplementation((args: string[]) => {
+		const sub = args[3];
+		let exit = 0;
+		let out = "";
+		if (sub === "has-session") exit = exits.length > 1 ? exits.shift()! : (exits[0] ?? 1);
+		if (sub === "list-panes") ({ exit, out } = opts.listPanes ?? { exit: 0, out: "" });
+		return { stderr: new Response("").body, stdout: new Response(out).body, exited: Promise.resolve(exit) };
+	});
+}
+
+function tmuxCallsFor(sub: string): string[][] {
+	return mockSpawn.mock.calls.map((call) => call[0] as string[]).filter((args) => args[3] === sub);
+}
+
 describe("handlers.destroyProjectTerminal", () => {
 	beforeEach(() => vi.clearAllMocks());
 
 	it("destroys the project terminal session", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [1] });
 		await handlers.destroyProjectTerminal({ projectId: "proj-123" });
 		expect(pty.destroySession).toHaveBeenCalledWith("project-proj-123");
+	});
+
+	it("resolves only after tmux stops listing the dev3-pt session", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [0, 0, 1] });
+		await handlers.destroyProjectTerminal({ projectId: "abcdef12-3456" });
+		const probes = tmuxCallsFor("has-session");
+		expect(probes).toHaveLength(3);
+		expect(probes[0]).toContain("dev3-pt-abcdef12");
+	});
+});
+
+describe("handlers.getProjectTerminalState", () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it("reports no session when tmux has none", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [1] });
+		expect(await handlers.getProjectTerminalState({ projectId: "abcdef12-3456" })).toEqual({ running: false, busyCommands: [] });
+		expect(tmuxCallsFor("list-panes")).toHaveLength(0);
+	});
+
+	it("lists every pane's foreground command except idle shells", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [0], listPanes: { exit: 0, out: "%1\tzsh\n%2\t-zsh\n%3\tvim\n%4\tnode\n" } });
+		expect(await handlers.getProjectTerminalState({ projectId: "abcdef12-3456" })).toEqual({ running: true, busyCommands: ["vim", "node"] });
+		const listArgs = tmuxCallsFor("list-panes")[0];
+		expect(listArgs).toContain("-s");
+		expect(listArgs).toContain("dev3-pt-abcdef12");
+	});
+
+	it("reports an unknown pane state when list-panes fails", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [0], listPanes: { exit: 1, out: "" } });
+		expect(await handlers.getProjectTerminalState({ projectId: "abcdef12-3456" })).toEqual({ running: true, busyCommands: null });
 	});
 });
 

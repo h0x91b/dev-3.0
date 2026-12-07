@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { assertTaskWorkspacePresent, worktreeAccessState } from "../../task-workspace-guard";
-import type { PortInfo, PtyThroughputStats, WorktreeAccessState } from "../../../shared/types";
+import type { PortInfo, ProjectTerminalState, PtyThroughputStats, WorktreeAccessState } from "../../../shared/types";
 import * as data from "../../data";
 import * as pty from "../../pty-server";
 import { ptyWsUrl } from "../../pty-server-access";
@@ -11,7 +11,7 @@ import { getPortsForTask } from "../../port-scanner";
 import { throughputSnapshot } from "../../pty-throughput";
 import { getUserShell } from "../../shell-env";
 import { which } from "../../which";
-import { DEFAULT_TMUX_SOCKET } from "../../tmux";
+import { DEFAULT_TMUX_SOCKET, PANE_CURRENT_COMMAND_FORMAT, isShellCommand, projectTerminalSessionName, tmux } from "../../tmux";
 import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
 import { nativeTaskPanesAlive } from "../../native-task-panes";
 import { adoptOpenCodeServers } from "../../opencode-server";
@@ -264,11 +264,38 @@ export async function getProjectPtyUrl(params: { projectId: string }): Promise<s
 	return ptyWsUrl(pty.getPtyPort(), sessionKey);
 }
 
+const PROJECT_TERMINAL_GONE_TIMEOUT_MS = 2000;
+
 export async function destroyProjectTerminal(params: { projectId: string }): Promise<void> {
 	const sessionKey = `project-${params.projectId}`;
+	const sessionName = projectTerminalSessionName(params.projectId);
 	log.info("→ destroyProjectTerminal", { projectId: params.projectId.slice(0, 8) });
 	pty.destroySession(sessionKey);
+	// destroySession kills in the background; wait so the caller's next state read is true.
+	const deadline = Date.now() + PROJECT_TERMINAL_GONE_TIMEOUT_MS;
+	while (await tmux.hasSession(sessionName, { socket: DEFAULT_TMUX_SOCKET })) {
+		if (Date.now() > deadline) {
+			log.warn("destroyProjectTerminal: tmux session still listed after kill", { projectId: params.projectId.slice(0, 8), sessionName });
+			break;
+		}
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
 	log.info("← destroyProjectTerminal done");
+}
+
+export async function getProjectTerminalState(params: { projectId: string }): Promise<ProjectTerminalState> {
+	const sessionName = projectTerminalSessionName(params.projectId);
+	if (!(await tmux.hasSession(sessionName, { socket: DEFAULT_TMUX_SOCKET }))) {
+		return { running: false, busyCommands: [] };
+	}
+	try {
+		const panes = await tmux.listPanes(PANE_CURRENT_COMMAND_FORMAT, { target: sessionName, scope: "session", socket: DEFAULT_TMUX_SOCKET });
+		const busyCommands = panes.map((pane) => pane.currentCommand).filter((command) => command && !isShellCommand(command));
+		return { running: true, busyCommands };
+	} catch (err) {
+		log.warn("getProjectTerminalState: could not list panes", { projectId: params.projectId.slice(0, 8), error: String(err) });
+		return { running: true, busyCommands: null };
+	}
 }
 
 export async function getTaskPorts(params: { taskId: string }): Promise<PortInfo[]> {
