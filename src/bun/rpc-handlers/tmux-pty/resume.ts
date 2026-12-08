@@ -26,7 +26,7 @@ import type { ResumePaneMode, ResumePaneReport, ResumeUnavailableReason, TaskRes
 import { WAKE_SHELL_NOTICE } from "../../../shared/task-hibernate";
 import { mainAgentNeverStarted } from "../../../shared/agent-launch-failure";
 import { forgetAgyTask } from "../../agy-session-state";
-import { forgetTaskExitState } from "../../extra-agent-exit-state";
+import { forgetTaskExitState, notePaneStartedIdle } from "../../extra-agent-exit-state";
 import { prepareOpenCodeLaunch, stopOpenCodeServer, stopOpenCodeServers, writeOpenCodeLaunchScript } from "../../opencode-server";
 import { getPushMessage, buildCmdScript, generatedScriptLaunch, log, writeLaunchScript } from "../shared-pure";
 import { giveWindowRoom, splitAgentColumnPane } from "../../agent-column";
@@ -594,7 +594,10 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 						if (!newPaneId) throw new Error("The agent pane was not created.");
 					}
 					const resumedSessionId = openCodeSessionId ?? freshSessionId ?? paneResume;
-					if (newPaneId) paneIdUpdates.push({ index: i, paneId: newPaneId, accountId, sessionId: resumedSessionId, projectLogin, openCodeSessionId });
+					if (newPaneId) {
+						paneIdUpdates.push({ index: i, paneId: newPaneId, accountId, sessionId: resumedSessionId, projectLogin, openCodeSessionId });
+						notePaneStartedIdle(task.id, newPaneId);
+					}
 					reports[i] = { ...reports[i], status: "resumed", paneId: newPaneId ?? null, accountId: accountId ?? null, sessionId: resumedSessionId };
 					log.info("Resumed extra pane", { taskId: params.taskId.slice(0, 8), paneIndex: i, paneId: newPaneId, command: resumeCmd.slice(0, 100) });
 				} catch (err) {

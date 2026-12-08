@@ -71,6 +71,15 @@ export function finishPendingExit(exit: PendingExit): void {
 	if (pending.get(key) === exit) dropPending(key, () => false);
 }
 
+/**
+ * A pane just launched with no prompt (a resume): its agent comes up at its input and never
+ * reports a turn until someone types, so without this an exit would wait out the deadline.
+ */
+export function notePaneStartedIdle(taskId: string, paneId: string): void {
+	const key = exitKey(taskId, paneId);
+	if (!lastTurn.has(key)) lastTurn.set(key, { event: "Stop", at: Date.now() });
+}
+
 /** The pane's agent is gone while the pane lives on: its open turn will never see a Stop. */
 export function forgetPaneTurn(taskId: string, paneId: string): void {
 	lastTurn.delete(exitKey(taskId, paneId));

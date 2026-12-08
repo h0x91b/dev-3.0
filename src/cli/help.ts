@@ -149,7 +149,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "exit",
-				usage: "dev3 agent exit [--agent <handle>] [--task <id>] [--project <id>] [--reason <text>] [--json]",
+				usage: "dev3 agent exit [--agent <handle> [--now]] [--task <id>] [--project <id>] [--reason <text>] [--json]",
 				summary: "End an extra agent's session after its current turn; the task and its main agent keep running.",
 				details: [
 					"Without --agent it closes the agent that runs this command; end your turn right after it returns.",
@@ -158,7 +158,9 @@ const COMMANDS: CommandHelp[] = [
 					"the conversation stays on disk, and a task note records how to resume it.",
 					"Asks the user first; Settings -> Tasks & Board can turn it off for the agent's own task only. Decline exits 10. A pane with no turn end within 5 minutes is closed hard.",
 					`The task's main agent or the AI Review agent cannot be closed: the main agent exits ${CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT}, anything that is not an extra agent exits ${CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA}.`,
-					"Asking twice for the same pane is harmless: the second call says the exit is already scheduled.",
+					"Another agent that is idle (or was just resumed) closes at once; the reply says what any wait is for.",
+					"--now (with --agent) Skip the wait: an idle or unknown agent is asked to quit at once, a mid-turn one is closed hard.",
+					"Asking twice for the same pane is harmless: the second call says the exit is already scheduled; with --now it hurries it.",
 				],
 			},
 		],

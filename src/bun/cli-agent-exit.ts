@@ -5,7 +5,7 @@ import { LEGACY_AGENT_HANDLE_PREFIX, decodeAgentHandle } from "../shared/agent-h
 import { agentPaneRoles } from "./agent-message-target";
 import { resolveAgentExitTargets } from "./agent-graceful-exit";
 import { askSessionApproval, perTaskJoiner, sameRunAfterApproval } from "./cli-session-approval";
-import { captureExitBinding, exitBindingRefusal, extraAgentLabel, isExtraAgentExitScheduled, scheduleExtraAgentExit } from "./extra-agent-exit";
+import { EXTRA_AGENT_EXIT_DEADLINE_MS, type ExtraAgentExitWait, captureExitBinding, exitBindingRefusal, extraAgentLabel, scheduleExtraAgentExit, scheduledExtraAgentExitWait } from "./extra-agent-exit";
 import { AGENT_IDENTITY_UNSUPPORTED_DETAIL, resolveScheduledMessageAuthorPane } from "./scheduled-message-author";
 import { loadSettings } from "./settings";
 
@@ -20,6 +20,8 @@ export interface AgentExitOptions {
 	requestedAt?: number;
 	/** `--agent <handle>`: another agent of the task. */
 	agentHandle: string | null;
+	/** `--now`: another agent is not waited for; its own turn never is (that would cut the CLI call). */
+	now?: boolean;
 	reason?: ApprovalReason;
 }
 
@@ -58,9 +60,13 @@ async function performExit(opts: AgentExitOptions): Promise<CliAgentExitOutcome>
 
 	const self = requester?.id === task.id && opts.selfPaneId === paneId;
 	const agent = await extraAgentLabel(target.entry);
-	const outcome = (already: boolean): CliAgentExitOutcome => ({ outcome: "scheduled", taskId: task.id, seq: task.seq, paneId, agent, self, already });
-	// Before any dialog: a repeated call must not ask the user twice.
-	if (isExtraAgentExitScheduled(task.id, paneId)) return outcome(true);
+	const outcome = ({ already, wait }: { already: boolean; wait: ExtraAgentExitWait }): CliAgentExitOutcome => ({
+		outcome: "scheduled", taskId: task.id, seq: task.seq, paneId, agent, self, already, wait,
+		deadlineSeconds: Math.round(EXTRA_AGENT_EXIT_DEADLINE_MS / 1000),
+	});
+	// Before any dialog: a repeated call must not ask the user twice; `--now` hurries the one already scheduled.
+	const scheduled = scheduledExtraAgentExitWait(task.id, paneId, { now: opts.now && !self });
+	if (scheduled) return outcome({ already: true, wait: scheduled });
 
 	// Before a dialog opens: the exit is for the agent the user is shown.
 	const binding = await captureExitBinding(task, target);
@@ -78,7 +84,7 @@ async function performExit(opts: AgentExitOptions): Promise<CliAgentExitOutcome>
 		if (refusal) return notExtra(`The agent in pane ${paneId} changed while the dialog was open (${refusal}).`);
 		if (!(await resolveAgentExitTargets(current)).some((candidate) => candidate.paneId === paneId)) return notExtra(`The agent in pane ${paneId} is no longer running.`);
 	}
-	return outcome(scheduleExtraAgentExit(current, paneId, { self, binding, requestedAt: opts.requestedAt }).already);
+	return outcome(scheduleExtraAgentExit(current, paneId, { self, binding, requestedAt: opts.requestedAt, now: opts.now }));
 }
 
 /** Retries join the whole operation, approval included. Per target: two agents closing at once do not collide. */

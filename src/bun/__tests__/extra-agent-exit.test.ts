@@ -30,9 +30,10 @@ import {
 	isExtraAgentExitScheduled,
 	recordAgentTurnEvent,
 	scheduleExtraAgentExit,
+	scheduledExtraAgentExitWait,
 } from "../extra-agent-exit";
 import * as data from "../data";
-import { forgetPaneExitState, forgetTaskExitState, pending } from "../extra-agent-exit-state";
+import { forgetPaneExitState, forgetTaskExitState, notePaneStartedIdle, pending } from "../extra-agent-exit-state";
 import { addressedAgentRefusal } from "../agent-message-target";
 import { readPaneAgentIdentity } from "../scheduled-message-author";
 import { agentPidsUnder, readAgentProcessEvidence, resolveAgentExitTargets, waitForPanesToEmpty } from "../agent-graceful-exit";
@@ -57,7 +58,7 @@ const replaceAgent = (refusal: string) => {
 	vi.mocked(addressedAgentRefusal).mockResolvedValue(refusal);
 	vi.mocked(readPaneAgentIdentity).mockResolvedValue({ ok: true, author: replacement });
 };
-const schedule = (paneId = PANE, self = true, extra: { requestedAt?: number } = {}) => scheduleExtraAgentExit(task, paneId, { self, binding, ...extra });
+const schedule = (paneId = PANE, self = true, extra: { requestedAt?: number; now?: boolean } = {}) => scheduleExtraAgentExit(task, paneId, { self, binding, ...extra });
 const report = (event: "Stop" | "UserPromptSubmit", paneId = PANE, sessionId: string | null = SESSION) => recordAgentTurnEvent(task, paneId, event, sessionId);
 
 async function advance(ms: number) {
@@ -90,7 +91,7 @@ afterEach(() => {
 
 describe("extra agent exit scheduling", () => {
 	it("self: keeps the pane alone while the turn runs, then types the quit command a moment after the Stop", async () => {
-		expect(schedule(PANE, true)).toEqual({ scheduled: true, already: false });
+		expect(schedule(PANE, true)).toEqual({ scheduled: true, already: false, wait: "turn-end" });
 		await advance(60_000);
 		expect(deliverPaneInput).not.toHaveBeenCalled();
 		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
@@ -149,13 +150,65 @@ describe("extra agent exit scheduling", () => {
 	});
 
 	it("a second schedule for the same pane changes nothing and runs the exit once", async () => {
-		expect(schedule(PANE, true)).toEqual({ scheduled: true, already: false });
-		expect(schedule(PANE, false)).toEqual({ scheduled: true, already: true });
+		expect(schedule(PANE, true)).toEqual({ scheduled: true, already: false, wait: "turn-end" });
+		expect(schedule(PANE, false)).toEqual({ scheduled: true, already: true, wait: "turn-end" });
 		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(true);
 		await report("Stop", PANE);
 		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
 		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
 		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
+	});
+
+	it("an agent with no turn report says so, instead of claiming a turn is running", async () => {
+		expect(schedule(PANE, false)).toEqual({ scheduled: true, already: false, wait: "unknown" });
+		await advance(30_000);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+	});
+
+	it("a pane resumed with no prompt counts as idle: another agent's exit closes it at once (regression)", async () => {
+		notePaneStartedIdle(task.id, PANE);
+		expect(schedule(PANE, false)).toEqual({ scheduled: true, already: false, wait: "now" });
+		await advance(0);
+		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
+		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
+	});
+
+	it("the resume mark never hides a turn the pane already reported", async () => {
+		await report("UserPromptSubmit", PANE);
+		notePaneStartedIdle(task.id, PANE);
+		expect(schedule(PANE, false)).toEqual({ scheduled: true, already: false, wait: "turn-end" });
+		await advance(30_000);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+	});
+
+	it("--now types the quit command at once into an agent that reported nothing", async () => {
+		expect(schedule(PANE, false, { now: true })).toEqual({ scheduled: true, already: false, wait: "now" });
+		await advance(0);
+		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
+		expect(waitForPanesToEmpty).toHaveBeenCalledWith([target]);
+		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
+	});
+
+	it("--now closes a mid-turn agent hard, typing nothing into its turn", async () => {
+		await report("UserPromptSubmit", PANE);
+		expect(schedule(PANE, false, { now: true })).toEqual({ scheduled: true, already: false, wait: "now" });
+		await advance(0);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
+		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(false);
+	});
+
+	it("--now hurries an exit that was already waiting, and never a self exit", async () => {
+		schedule(PANE, false);
+		expect(scheduledExtraAgentExitWait(task.id, PANE)).toBe("unknown");
+		expect(scheduledExtraAgentExitWait(task.id, PANE, { now: true })).toBe("now");
+		await advance(0);
+		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledTimes(1);
+
+		schedule("%6", true);
+		expect(schedule("%6", true, { now: true })).toEqual({ scheduled: true, already: true, wait: "turn-end" });
+		expect(scheduledExtraAgentExitWait(task.id, "%6", { now: true })).toBe("turn-end");
+		expect(scheduledExtraAgentExitWait(task.id, "%7")).toBeNull();
 	});
 
 	it("a Stop after the exit started does not start it twice", async () => {

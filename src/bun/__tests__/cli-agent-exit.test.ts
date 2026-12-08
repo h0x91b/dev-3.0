@@ -13,11 +13,12 @@ vi.mock("../scheduled-message-author", () => ({
 	resolveScheduledMessageAuthorPane: vi.fn(),
 }));
 vi.mock("../extra-agent-exit", () => ({
+	EXTRA_AGENT_EXIT_DEADLINE_MS: 300_000,
 	captureExitBinding: vi.fn(async () => ({ author: null, sessionId: "s-extra", rootPid: 1 })),
 	exitBindingRefusal: vi.fn(async () => null),
 	extraAgentLabel: vi.fn(async () => "Codex / High"),
-	isExtraAgentExitScheduled: vi.fn(() => false),
-	scheduleExtraAgentExit: vi.fn(() => ({ scheduled: true, already: false })),
+	scheduledExtraAgentExitWait: vi.fn(() => null),
+	scheduleExtraAgentExit: vi.fn(() => ({ scheduled: true, already: false, wait: "turn-end" })),
 }));
 import { exitCliAgent } from "../cli-agent-exit";
 import { getTask } from "../data";
@@ -25,7 +26,7 @@ import { getPushMessage } from "../rpc-handlers/shared-pure";
 import { agentPaneRoles } from "../agent-message-target";
 import { resolveAgentExitTargets } from "../agent-graceful-exit";
 import { resolveScheduledMessageAuthorPane } from "../scheduled-message-author";
-import { captureExitBinding, exitBindingRefusal, isExtraAgentExitScheduled, scheduleExtraAgentExit } from "../extra-agent-exit";
+import { captureExitBinding, exitBindingRefusal, scheduleExtraAgentExit, scheduledExtraAgentExitWait } from "../extra-agent-exit";
 import { loadSettings } from "../settings";
 import { _resetAgentRequestsForTests, resolveAgentRequest, voidAgentRequest } from "../agent-requests";
 
@@ -49,7 +50,7 @@ beforeEach(() => {
 	vi.mocked(getTask).mockResolvedValue(task);
 	vi.mocked(agentPaneRoles).mockResolvedValue(new Map([["%1", "main"], ["%2", "agent"], ["%3", "review"]]));
 	vi.mocked(resolveAgentExitTargets).mockResolvedValue([{ paneId: "%2", rootPid: 1, entry } as never]);
-	vi.mocked(isExtraAgentExitScheduled).mockReturnValue(false);
+	vi.mocked(scheduledExtraAgentExitWait).mockReturnValue(null);
 	vi.mocked(exitBindingRefusal).mockResolvedValue(null);
 	vi.mocked(loadSettings).mockResolvedValue({ agentLaunchAutoApproveMinutes: 5 } as never);
 });
@@ -87,7 +88,7 @@ describe("dev3 agent exit --agent <handle>", () => {
 		vi.mocked(resolveScheduledMessageAuthorPane).mockResolvedValue({ ok: true, paneId: "%2" });
 		const pending = exit({ requester, selfPaneId: "%1", agentHandle: handle });
 		await answer(true);
-		await expect(pending).resolves.toEqual({ outcome: "scheduled", taskId: task.id, seq: 7, paneId: "%2", agent: "Codex / High", self: false, already: false });
+		await expect(pending).resolves.toEqual({ outcome: "scheduled", taskId: task.id, seq: 7, paneId: "%2", agent: "Codex / High", self: false, already: false, wait: "turn-end", deadlineSeconds: 300 });
 		expect(scheduleExtraAgentExit).toHaveBeenCalledWith(task, "%2", expect.objectContaining({ self: false, binding: expect.objectContaining({ sessionId: "s-extra" }) }));
 		expect(push.mock.calls[0][1]).toMatchObject({ requesterSeq: 9, sessionAction: { kind: "close-agent", paneId: "%2" } });
 	});
@@ -113,7 +114,7 @@ describe("dev3 agent exit — confirmation", () => {
 		expect(request.autoApproveAt).toBeGreaterThan(Date.now());
 		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
 		await answer(true);
-		await expect(pending).resolves.toEqual({ outcome: "scheduled", taskId: task.id, seq: 7, paneId: "%2", agent: "Codex / High", self: true, already: false });
+		await expect(pending).resolves.toEqual({ outcome: "scheduled", taskId: task.id, seq: 7, paneId: "%2", agent: "Codex / High", self: true, already: false, wait: "turn-end", deadlineSeconds: 300 });
 		expect(scheduleExtraAgentExit).toHaveBeenCalledWith(task, "%2", expect.objectContaining({ self: true, requestedAt: expect.any(Number) }));
 	});
 
@@ -169,14 +170,31 @@ describe("dev3 agent exit — confirmation", () => {
 	});
 
 	it("never asks again for a pane whose exit is already scheduled", async () => {
-		vi.mocked(isExtraAgentExitScheduled).mockReturnValue(true);
+		vi.mocked(scheduledExtraAgentExitWait).mockReturnValue("unknown");
 		await expect(exit()).resolves.toMatchObject({ outcome: "scheduled", paneId: "%2", already: true });
 		expect(push).not.toHaveBeenCalled();
 		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
 	});
 
+	it("--now hurries an exit already scheduled for another agent, and never its caller's own", async () => {
+		vi.mocked(scheduledExtraAgentExitWait).mockReturnValue("now");
+		vi.mocked(resolveScheduledMessageAuthorPane).mockResolvedValue({ ok: true, paneId: "%2" });
+		const handle = encodeAgentHandle({ paneId: "%2", sessionId: null, paneToken: "token", agentProcess: "77@Mon Jan 1 00:00:00 2024" });
+		await expect(exit({ requester: null, selfPaneId: null, agentHandle: handle, now: true })).resolves.toMatchObject({ already: true, wait: "now" });
+		expect(scheduledExtraAgentExitWait).toHaveBeenLastCalledWith(task.id, "%2", { now: true });
+		await exit({ now: true });
+		expect(scheduledExtraAgentExitWait).toHaveBeenLastCalledWith(task.id, "%2", { now: false });
+	});
+
+	it("passes --now on to a new schedule", async () => {
+		vi.mocked(loadSettings).mockResolvedValue({ confirmExtraAgentClose: false } as never);
+		vi.mocked(scheduleExtraAgentExit).mockReturnValue({ scheduled: true, already: false, wait: "now" });
+		await expect(exit({ now: true })).resolves.toMatchObject({ wait: "now", deadlineSeconds: 300 });
+		expect(scheduleExtraAgentExit).toHaveBeenCalledWith(task, "%2", expect.objectContaining({ now: true }));
+	});
+
 	it("reports an exit that another call scheduled while the dialog was open as already scheduled", async () => {
-		vi.mocked(scheduleExtraAgentExit).mockReturnValue({ scheduled: true, already: true });
+		vi.mocked(scheduleExtraAgentExit).mockReturnValue({ scheduled: true, already: true, wait: "turn-end" });
 		const pending = exit();
 		await answer(true);
 		await expect(pending).resolves.toMatchObject({ outcome: "scheduled", already: true });

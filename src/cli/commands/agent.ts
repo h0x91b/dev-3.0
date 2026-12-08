@@ -42,7 +42,7 @@ export async function handleAgent(subcommand: string | undefined, args: ParsedAr
 	if (subcommand === "resume") return handleResume(args, socketPath, context);
 	if (subcommand === "exit") return handleExit(args, socketPath, context);
 	if (subcommand === "aws-profiles") return handleAwsProfiles(args, socketPath);
-	if (subcommand !== "spawn") return exitUsage("Usage: dev3 agent list [--json] | dev3 agent aws-profiles list|set ... | dev3 agent spawn [--task <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff] [--window [name]] [--reason <text>] [--json] | dev3 agent resume [--task <id>] [--allow-agent-latest] [--account <id|system>] [--as-sender <id>] [--reason <text>] [--json] | dev3 agent exit [--agent <handle>] [--task <id>] [--project <id>] [--reason <text>] [--json]");
+	if (subcommand !== "spawn") return exitUsage("Usage: dev3 agent list [--json] | dev3 agent aws-profiles list|set ... | dev3 agent spawn [--task <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff] [--window [name]] [--reason <text>] [--json] | dev3 agent resume [--task <id>] [--allow-agent-latest] [--account <id|system>] [--as-sender <id>] [--reason <text>] [--json] | dev3 agent exit [--agent <handle> [--now]] [--task <id>] [--project <id>] [--reason <text>] [--json]");
 	rejectUnknownFlags(args, ["task", "task-id", "project", "agent", "config", "prompt", "handoff", "window", "json", "reason"]);
 	if (args.positional.length) return exitUsage("agent spawn takes flags, not positional arguments");
 	const rawTask = args.flags.task || args.flags["task-id"] || context?.taskId;
@@ -88,12 +88,15 @@ export async function handleAgent(subcommand: string | undefined, args: ParsedAr
  * The app only schedules the exit and answers; the pane closes once its turn is over.
  */
 async function handleExit(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
-	rejectUnknownFlags(args, ["task", "task-id", "project", "agent", "reason", "json"]);
+	rejectUnknownFlags(args, ["task", "task-id", "project", "agent", "now", "reason", "json"]);
 	if (args.positional.length) return exitUsage("agent exit takes flags, not positional arguments");
 	const handle = args.flags.agent?.trim();
 	if (args.flags.agent !== undefined && (!handle || handle === "true")) return exitUsage("--agent needs a handle. Copy one from `dev3 pane list --task <id>`.");
 	// An older dev3's handle passes through: the app says why it is refused.
 	if (handle && !handle.startsWith(LEGACY_AGENT_HANDLE_PREFIX) && !decodeAgentHandle(handle)) return exitUsage(`"${handle}" is not an agent handle. Copy one from \`dev3 pane list --task <id>\`.`);
+	const now = "now" in args.flags;
+	if (now && args.flags.now !== "true") return exitUsage("--now takes no value.");
+	if (now && !handle) return exitUsage("--now needs --agent <handle>: your own exit already runs the moment this turn ends.");
 	const paneId = selfPaneId();
 	if (!handle && !paneId) {
 		return exitError("dev3 agent exit without --agent must run inside an agent pane, and this shell has no pane id", "Pass --agent <handle> from `dev3 pane list` to close another extra agent.", CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA);
@@ -107,6 +110,7 @@ async function handleExit(args: ParsedArgs, socketPath: string, context: CliCont
 		...(context?.taskId ? { sourceTaskId: context.taskId } : {}),
 		...(paneId ? { selfPaneId: paneId } : {}),
 		...(handle ? { agentHandle: handle } : {}),
+		...(now ? { now: true } : {}),
 		...readReasonFlag(args),
 	};
 	let resp;
@@ -128,11 +132,20 @@ async function handleExit(args: ParsedArgs, socketPath: string, context: CliCont
 	}
 	if ("json" in args.flags) {
 		process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-	} else if (result.already) {
-		process.stdout.write(`Exit already scheduled for pane ${result.paneId}.\n`);
 	} else {
-		process.stdout.write(`Exit scheduled for pane ${result.paneId} (${result.agent}). It closes after its current turn ends.${result.self ? " End your turn now." : ""}\n`);
+		process.stdout.write(`${describeScheduledExit(result)}\n`);
 	}
+}
+
+/** Says what the close waits on, so an idle-looking pane that stays open is never a mystery. */
+export function describeScheduledExit(result: Extract<CliAgentExitOutcome, { outcome: "scheduled" }>): string {
+	const head = result.already ? `Exit already scheduled for pane ${result.paneId} (${result.agent}).` : `Exit scheduled for pane ${result.paneId} (${result.agent}).`;
+	if (result.self) return `${head} It closes after your current turn ends. End your turn now.`;
+	if (result.wait === "now") return `${head} Closing it now.`;
+	const minutes = Math.round(result.deadlineSeconds / 60);
+	const force = `Add --now to close it right away.`;
+	if (result.wait === "turn-end") return `${head} It is mid-turn: it closes when that turn ends, or in ${minutes} min at the latest. ${force}`;
+	return `${head} dev3 has no turn report from this agent, so it closes after its next turn ends, or in ${minutes} min at the latest. ${force}`;
 }
 
 function describePane(pane: ResumePaneReport): string {
