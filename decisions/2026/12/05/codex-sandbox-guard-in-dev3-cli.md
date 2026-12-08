@@ -24,6 +24,14 @@ Checked with Codex 0.173:
 
 ## Decision
 
+Three rules shaped it:
+
+- No shared per-worktree file that tracks which agents are live: agents of either mode start and
+  stop in any order, so such a file goes stale.
+- Prefer a stateless check made by each process from its own environment: the CLI reads
+  `CODEX_SANDBOX` at call time and keeps no state between calls.
+- Where a platform gives no such signal, keep the old mechanism there instead of guessing.
+
 A hybrid by platform, one entry point `syncCodexDev3Rules` (`src/bun/codex-rules.ts`).
 
 - **macOS.** The CLI decides. `codexSandboxRefusal` (`src/cli/codex-sandbox-guard.ts`), called in
