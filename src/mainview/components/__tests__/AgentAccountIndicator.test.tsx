@@ -298,17 +298,6 @@ describe("API tag on the pill", () => {
 		expect(apiTag(screen.getByTestId("agent-account-trigger"))).toBeNull();
 	});
 
-	it("shows the API tag while Auto names an API account", async () => {
-		mockedApi.request.listAgentAccounts.mockResolvedValue(stateWithApiAccount({ activeId: "cl-1" }));
-		mockedApi.request.previewAutoAccount.mockResolvedValue(
-			preview({ accountId: "api-1", label: "OpenRouter", assessed: [assessed("api-1"), assessed("cl-1")] }),
-		);
-		renderIndicator(claudeAgent, { value: "auto", onSelect: vi.fn() });
-
-		await screen.findByTitle("Auto · OpenRouter");
-		expect(apiTag(screen.getByTestId("agent-account-trigger"))).not.toBeNull();
-	});
-
 	it("follows an explicit pick, not the active account", async () => {
 		mockedApi.request.listAgentAccounts.mockResolvedValue(stateWithApiAccount({ activeId: "cl-1" }));
 		const first = renderIndicator(claudeAgent, { value: "api-1", onSelect: vi.fn() });

@@ -78,6 +78,16 @@ describe("parseClaudeIdentity", () => {
 		expect(foreignOrg?.planLabel, "a non-Claude org tier is no plan").toBeNull();
 	});
 
+	it("hides a personal organization name but keeps a team name", () => {
+		const login = (organizationName: string) =>
+			parseClaudeIdentity({ oauthAccount: { emailAddress: "dev@example.com", organizationName, organizationUuid: "org-1" } });
+		const personal = login("dev@example.com's Organization");
+		expect(personal?.organization, "personal org name is dropped").toBeNull();
+		expect(personal?.organizationId, "org id stays").toBe("org-1");
+		expect(login("Acme")?.organization, "a team name stays").toBe("Acme");
+		expect(login("other@example.com's Organization")?.organization, "another person's org name stays").toBe("other@example.com's Organization");
+	});
+
 	it("returns null without oauthAccount and tolerates a partial one", () => {
 		expect(parseClaudeIdentity({}), "returns null without oauthAccount").toBeNull();
 		expect(parseClaudeIdentity(null), "returns null without oauthAccount").toBeNull();

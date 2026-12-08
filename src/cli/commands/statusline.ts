@@ -28,7 +28,13 @@ import { dirname, join } from "node:path";
 import { parseClaudeIdentity } from "../../shared/agent-accounts";
 import { claudeConfigLocation, managedClaudeAccountIdForConfigDir, pinnedClaudeConfigDir } from "../../shared/claude-config-dir";
 import { resolveDev3Home } from "../../shared/dev3-home";
-import { formatStatusLineSegment, parseClaudeStatusLinePayload } from "../../shared/rate-limits";
+import {
+	type AgentRateLimitSnapshot,
+	formatStatusLineSegment,
+	hasReportedLimits,
+	isRateLimitSnapshotRecent,
+	parseClaudeStatusLinePayload,
+} from "../../shared/rate-limits";
 
 export const RATE_LIMITS_DIR = join(homedir(), ".dev3.0", "data", "rate-limits");
 export const CLAUDE_RATE_LIMIT_DUMP_PATH = join(RATE_LIMITS_DIR, "claude.json");
@@ -194,29 +200,30 @@ export function configDirDumpName(configDir: string): string {
 	return createHash("sha256").update(configDir).digest("hex").slice(0, 16);
 }
 
-function payloadHasWindows(payload: unknown): boolean {
-	return (parseClaudeStatusLinePayload(payload, 0)?.windows.length ?? 0) > 0;
-}
-
-function dumpFileHasWindows(path: string): boolean {
-	const dump = readJsonFile(path) as { payload?: unknown } | null;
-	return payloadHasWindows(dump?.payload);
+/** The existing account dump's reading, null when it is missing, unreadable or has no response yet. */
+function readDumpSnapshot(path: string): AgentRateLimitSnapshot | null {
+	const dump = readJsonFile(path) as { capturedAt?: unknown; payload?: unknown } | null;
+	return typeof dump?.capturedAt === "number" ? parseClaudeStatusLinePayload(dump.payload, dump.capturedAt) : null;
 }
 
 /**
- * Writes one statusLine payload to the account dump(s) and the task's session dump.
- * A payload without limit windows (a gateway model, a fresh session) never replaces
- * an account dump that still has them, or the UI reports "limits not reported".
+ * Writes one statusLine dump to the account file(s) and the task's session file. A reading
+ * without limits (a gateway model, a fresh session) never replaces a recent account dump
+ * that has them, or the UI reports "limits not reported".
  */
 export function writeStatusLineDumps(
-	serialized: string,
-	payload: unknown,
+	dump: { capturedAt: number; accountId: string | null; configDir?: string; payload: unknown },
+	snapshot: AgentRateLimitSnapshot | null,
 	accountTargets: string[],
 	sessionTarget: string | null,
 ): void {
-	const windowless = !payloadHasWindows(payload);
+	const serialized = JSON.stringify(dump);
+	const reportsLimits = !!snapshot && hasReportedLimits(snapshot);
 	for (const target of accountTargets) {
-		if (windowless && dumpFileHasWindows(target)) continue;
+		if (!reportsLimits) {
+			const existing = readDumpSnapshot(target);
+			if (existing && hasReportedLimits(existing) && isRateLimitSnapshotRecent(existing, dump.capturedAt)) continue;
+		}
 		// Single small write; the monitor tolerates a torn read by keeping the
 		// previous snapshot (deliberately no tmp+rename — see the on-disk layout
 		// invariants about renames under ~/.dev3.0/).
@@ -231,19 +238,12 @@ export function writeStatusLineDumps(
 	}
 }
 
-function dumpPayload(raw: string): void {
+function dumpPayload(payload: unknown, snapshot: AgentRateLimitSnapshot | null): void {
 	try {
 		const { accountId, configDir } = claudeDumpOwner(process.env, homedir(), process.cwd(), resolveDev3Home());
-		const payload = JSON.parse(raw);
-		const serialized = JSON.stringify({
-			capturedAt: Date.now(),
-			accountId,
-			...(configDir ? { configDir } : {}),
-			payload,
-		});
 		writeStatusLineDumps(
-			serialized,
-			payload,
+			{ capturedAt: Date.now(), accountId, ...(configDir ? { configDir } : {}), payload },
+			snapshot,
 			claudeDumpFilePaths(accountId, RATE_LIMITS_DIR, configDir),
 			sessionDumpFilePath(process.env.DEV3_TASK_ID),
 		);
@@ -265,7 +265,8 @@ export async function handleStatusLine(options: { account?: boolean } = {}): Pro
 	} catch {
 		return; // not JSON — nothing useful to dump or render
 	}
-	dumpPayload(raw);
+	const snapshot = parseClaudeStatusLinePayload(payload, Date.now());
+	dumpPayload(payload, snapshot);
 
 	const root = payload as { workspace?: { project_dir?: string; current_dir?: string } };
 	const projectDir = root?.workspace?.project_dir ?? root?.workspace?.current_dir ?? null;
@@ -273,7 +274,6 @@ export async function handleStatusLine(options: { account?: boolean } = {}): Pro
 	const original = process.env[STATUSLINE_NESTED_ENV] ? null : resolveOriginalStatusLine(projectDir);
 	const originalOut = original ? runOriginalStatusLine(original, raw, root?.workspace?.current_dir ?? projectDir) : "";
 
-	const snapshot = parseClaudeStatusLinePayload(payload, Date.now());
 	const usage = formatStatusLineSegment(snapshot, Date.now());
 	const account = options.account ? statusLineAccountLabel(process.env, homedir(), process.cwd(), resolveDev3Home()) : null;
 	const segment = [account, usage].filter(Boolean).join(" · ");

@@ -705,15 +705,9 @@ export default function AgentAccountIndicator({
 			? null
 			: t(globallyExcluded(id) ? "launch.accountExcludedEverywhere" : "launch.accountExcludedHere");
 
-	const selectedAccount: AgentAccount | null = keepsProjectLogin
+	const selectedAccount: AgentAccount | null = keepsProjectLogin || autoSelected
 		? null
 		: (kindState.accounts.find((a) => a.id === effectiveSelectedId) ?? null);
-	// The pill names Auto's preview, not the registry default — describe the account it names.
-	const shownAccount: AgentAccount | null = !autoSelected
-		? selectedAccount
-		: preview?.picked
-			? (kindState.accounts.find((a) => a.id === preview.accountId) ?? null)
-			: null;
 	// With managed accounts, the project's pin gets its own row and the system row is ~/.claude:
 	// picking the system login explicitly overrides the pin.
 	const projectPinDir = kind === "claude" ? (projectLogin?.configDir ?? null) : null;
@@ -897,7 +891,7 @@ export default function AgentAccountIndicator({
 						{activeLabel}
 					</span>
 				)}
-				{shownAccount?.auth === "api" ? (
+				{selectedAccount?.auth === "api" ? (
 					<span className="text-fg-3 text-micro px-1 py-px bg-raised rounded shrink-0">API</span>
 				) : null}
 				<span

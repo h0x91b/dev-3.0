@@ -1,3 +1,3 @@
 Short: Account tags and limits stay accurate
 
-The account switcher in the launch dialog and in settings showed an API tag under Auto taken from the default account; it now describes the account the pill names. A Max login whose plan sits only on the organization tier now gets its plan badge, and a statusline payload without rate-limit windows no longer overwrites an account's good limits snapshot.
+The account switcher no longer shows an API tag under Auto taken from the default account, and a personal "<email>'s Organization" name is no longer shown as an organization. A Max login whose plan sits only on the organization tier now gets its plan badge, and a reading without rate-limit windows no longer replaces a recent account snapshot that has them.
