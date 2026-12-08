@@ -46,9 +46,13 @@ vi.mock("../../rpc", () => ({
 			taskPaneState: vi.fn(),
 			tmuxNewWindow: vi.fn(),
 			tmuxCloseWindow: vi.fn(),
+			setMainAgentPane: vi.fn(),
 		},
 	},
 }));
+
+vi.mock("../../toast", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
+import { toast } from "../../toast";
 
 vi.mock("../../confirm", () => ({
 	confirm: vi.fn(),
@@ -411,5 +415,62 @@ describe("TaskPaneControls", () => {
 		await waitFor(() => expect(confirm).toHaveBeenCalled());
 		await new Promise((r) => setTimeout(r, 20));
 		expect(api.request.tmuxCloseWindow).toHaveBeenCalledTimes(1);
+	});
+
+	// ── Main agent ────────────────────────────────────────────────────────────
+
+	describe("choosing the main agent", () => {
+		const withAgents: TaskPaneState = {
+			...TMUX_TWO_PANE,
+			agentPanes: [
+				{ paneId: "%1", main: true, agent: "Claude / Default" },
+				{ paneId: "%2", main: false, agent: "Codex / High" },
+			],
+		};
+
+		beforeEach(() => {
+			vi.mocked(toast.success).mockClear();
+			vi.mocked(toast.error).mockClear();
+		});
+
+		async function openMenu() {
+			const user = userEvent.setup();
+			renderControls();
+			await user.click(await screen.findByLabelText("Choose pane layout"));
+			return user;
+		}
+
+		it("lists the live agents in the layout menu with the main one checked", async () => {
+			vi.mocked(api.request.taskPaneState).mockResolvedValue(withAgents);
+			await openMenu();
+			expect(await screen.findByText("Main agent")).toBeInTheDocument();
+			expect(screen.getByTestId("main-agent-%1")).toHaveAttribute("aria-checked", "true");
+			expect(screen.getByTestId("main-agent-%2")).toHaveAttribute("aria-checked", "false");
+		});
+
+		it("makes the clicked agent main and says so", async () => {
+			vi.mocked(api.request.taskPaneState).mockResolvedValue(withAgents);
+			vi.mocked(api.request.setMainAgentPane).mockResolvedValue({ outcome: "made-main", taskId: "task-1", seq: 1, paneId: "%2", previousPaneId: "%1", agent: "Codex / High", already: false });
+			const user = await openMenu();
+			await user.click(await screen.findByTestId("main-agent-%2"));
+			await waitFor(() => expect(api.request.setMainAgentPane).toHaveBeenCalledWith({ taskId: "task-1", paneId: "%2" }));
+			await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Codex / High is now the main agent", expect.anything()));
+		});
+
+		it("shows the refusal instead of a success", async () => {
+			vi.mocked(api.request.taskPaneState).mockResolvedValue(withAgents);
+			vi.mocked(api.request.setMainAgentPane).mockResolvedValue({ outcome: "refused", message: "The agent in pane %2 has exited" });
+			const user = await openMenu();
+			await user.click(await screen.findByTestId("main-agent-%2"));
+			await waitFor(() => expect(toast.error).toHaveBeenCalledWith("The agent in pane %2 has exited", expect.anything()));
+			expect(toast.success).not.toHaveBeenCalled();
+		});
+
+		it("does not offer a choice without two agents", async () => {
+			vi.mocked(api.request.taskPaneState).mockResolvedValue(TMUX_TWO_PANE);
+			await openMenu();
+			await screen.findByText("Swap Panes").catch(() => null);
+			expect(screen.queryByText("Main agent")).toBeNull();
+		});
 	});
 });

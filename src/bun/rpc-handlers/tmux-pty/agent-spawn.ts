@@ -1,5 +1,4 @@
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
-import type { AgentFamily } from "../../../shared/types";
 import { getPrimaryStopTarget, taskProtocolMode } from "../../../shared/types";
 import * as data from "../../data";
 import * as git from "../../git";
@@ -20,8 +19,12 @@ import { listNativeTaskAgents, writeNativeAgentAttribution } from "../../native-
 import type { NativeTaskAgent } from "../../../shared/types/task-lifecycle";
 import { type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery";
 import { handoffPrompt, prepareTaskHandoff, previewTaskHandoff } from "../../conversation-handoff";
-import type { HandoffPreview, SpawnAgentResult } from "../../../shared/conversation-handoff-model";
-import { mainPaneEntry } from "../../../shared/main-pane-entry";
+import type { HandoffSourceOption, SpawnAgentResult, TaskHandoffOptions } from "../../../shared/conversation-handoff-model";
+import { mainPaneEntry, withMainPane } from "../../../shared/main-pane-entry";
+import type { AgentFamily, Task } from "../../../shared/types";
+import { canBeMainAgent, liveTmuxPaneIds } from "../../main-agent";
+import { agentLabelFrom } from "../../extra-agent-exit";
+import { closeHandoffSource, handoffSourceEntry, sourceExitTarget } from "../../handoff-takeover";
 import { hasStablePaneIdentity, openTaskPaneInNamedWindow, AuxPaneUnavailableError, type AuxPaneHandle } from "../../task-aux-panes";
 import { splitAgentColumnPane } from "../../agent-column";
 import { NATIVE_AGENT_PANE_ID } from "../../agent-prompt-native";
@@ -42,12 +45,21 @@ export async function spawnAgentInTask(params: {
 	bedrockProfile?: string | null;
 	/** Hand the new agent a retelling of this task's newest conversation. */
 	handoff?: boolean;
+	/** With `handoff`: retell this agent pane's own conversation instead of the newest. tmux only. */
+	handoffFromPaneId?: string;
+	/** The new agent becomes the task's main agent. tmux only. */
+	asMain?: boolean;
+	/** With `handoff`: close the agent it came from once its current turn ends. tmux only. */
+	closeSource?: boolean;
 	/** The user asked for this pane from the UI: focus moves to it. Absent → background. */
 	focus?: boolean;
 	/** tmux only: open the pane in this named window of the task session (created when missing). */
 	window?: string;
 }): Promise<SpawnAgentResult> {
-	log.info("→ spawnAgentInTask", { taskId: params.taskId.slice(0, 8), agentId: params.agentId, configId: params.configId, handoff: params.handoff === true, promptChars: params.prompt?.length ?? 0 });
+	log.info("→ spawnAgentInTask", {
+		taskId: params.taskId.slice(0, 8), agentId: params.agentId, configId: params.configId, handoff: params.handoff === true,
+		handoffFrom: params.handoffFromPaneId ?? null, asMain: params.asMain === true, closeSource: params.closeSource === true, promptChars: params.prompt?.length ?? 0,
+	});
 
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
@@ -58,18 +70,38 @@ export async function spawnAgentInTask(params: {
 	assertTaskWorkspacePresent(project, task.worktreePath, task);
 	await assertLaunchAgentsInstalled([{ agentId: params.agentId, configId: params.configId }]);
 
+	if ((params.handoffFromPaneId || params.closeSource) && !params.handoff) {
+		throw new Error("Choosing the agent to hand off from, or closing it, needs a handoff.");
+	}
+	if ((params.handoffFromPaneId || params.asMain || params.closeSource) && taskTerminalBackendIdentity(task) === "native") {
+		throw new Error("Taking over as the main agent, choosing the agent to hand off from and closing it need a tmux task terminal.");
+	}
+	const registeredAtStart = task.sessionState?.panes ?? [];
+	let sourceEntry = params.handoffFromPaneId ? handoffSourceEntry(registeredAtStart, params.handoffFromPaneId) : undefined;
+
 	// Written BEFORE the split on purpose: a conversation that cannot be retold
 	// must fail with no pane opened, rather than leave a bare agent standing where
 	// the user asked for a takeover.
 	const handoff = params.handoff
 		? await prepareTaskHandoff(task, {
 			...(folderWorkDir(project, task) ? { containerDir: git.taskDir(project, task) } : {}),
-			sessionIds: taskSessionIds(project, task, task.worktreePath),
+			sessionIds: sourceEntry?.sessionId ? [sourceEntry.sessionId] : taskSessionIds(project, task, task.worktreePath),
 		})
 		: null;
 	if (params.handoff && !handoff) {
-		throw new Error("Nothing to hand over: no parseable agent transcript has been written for this task yet.");
+		throw new Error(sourceEntry
+			? `Nothing to hand over from pane ${sourceEntry.paneId}: its conversation has no parseable transcript in this worktree.`
+			: "Nothing to hand over: no parseable agent transcript has been written for this task yet.");
 	}
+
+	// The source to close is the pane whose conversation was retold; closing the main agent
+	// hands its role to the new one, or the task would be left with no main agent at all.
+	if (params.closeSource && !sourceEntry) {
+		sourceEntry = registeredAtStart.find((pane) => canBeMainAgent(pane) && !!pane.sessionId && pane.sessionId === handoff?.sessionId);
+		if (!sourceEntry) throw new Error("The conversation being handed over belongs to no running agent pane, so there is no source agent to close. Nothing was started.");
+	}
+	const asMain = params.asMain === true || (params.closeSource === true && sourceEntry === mainPaneEntry(registeredAtStart));
+	const closeTarget = params.closeSource && sourceEntry ? await sourceExitTarget(task, sourceEntry) : null;
 
 	// The pointer rides the new agent's own command line, the way a task's first
 	// launch carries its description. It used to be typed into the pane afterwards
@@ -270,13 +302,18 @@ export async function spawnAgentInTask(params: {
 		const { sessionId, paneId: _paneId, bedrockProfile: _bedrockProfile, projectLogin: _projectLogin, ...attribution } = paneEntry;
 		await writeNativeAgentAttribution(scriptPath, openCodeSessionId ? { ...attribution, sessionId } : attribution, { required: !!openCodeSessionId });
 	}
+	let tookMain = false;
 	try {
 		const existingPanes = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
+		const appended = [...existingPanes, paneEntry];
+		const promoted = asMain && newPaneId && handle.backend === "tmux" ? withMainPane(appended, newPaneId) : null;
+		tookMain = !!promoted;
 		const updated = await data.updateTask(project, task.id, {
 			agentId: launchedAgentId,
 			configId: launchedConfigId,
-			...(handle.backend === "tmux" ? { sessionState: { panes: [...existingPanes, paneEntry] } } : {}),
+			...(handle.backend === "tmux" ? { sessionState: { panes: promoted ?? appended } } : {}),
 		});
+		if (asMain && !tookMain) log.warn("The new agent could not take over as main: its pane has no id", { taskId: params.taskId.slice(0, 8) });
 		getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
 		if (openCodeSessionId && openCodeLaunch?.prompt) await startOpenCodePrompt(task.id, openCodeSessionId, openCodeLaunch.prompt);
 		log.info("Recorded the spawned agent", {
@@ -310,8 +347,19 @@ export async function spawnAgentInTask(params: {
 		});
 	}
 
+	const closingSource = closeTarget ? await closeHandoffSource(project, task.id, closeTarget) : null;
+
 	log.info("← spawnAgentInTask done", { taskId: params.taskId.slice(0, 8) });
-	return { paneId: handle.paneId, backend: handle.backend, agentId: launchedAgentId, configId: launchedConfigId, ...(params.window ? { window: params.window } : {}), handoff: handoffResult };
+	return {
+		paneId: handle.paneId,
+		backend: handle.backend,
+		agentId: launchedAgentId,
+		configId: launchedConfigId,
+		...(params.window ? { window: params.window } : {}),
+		handoff: handoffResult,
+		main: tookMain,
+		closingSource,
+	};
 }
 
 /**
@@ -319,15 +367,37 @@ export async function spawnAgentInTask(params: {
  * disk, so a task whose agent never wrote one gets a plain null and the picker
  * offers nothing rather than an option that would fail on click.
  */
-export async function previewTaskHandoffHandler(params: { taskId: string; projectId: string }): Promise<HandoffPreview | null> {
+export async function previewTaskHandoffHandler(params: { taskId: string; projectId: string }): Promise<TaskHandoffOptions | null> {
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
 	try {
-		return await previewTaskHandoff(task, { sessionIds: taskSessionIds(project, task, task.worktreePath) });
+		const newest = await previewTaskHandoff(task, { sessionIds: taskSessionIds(project, task, task.worktreePath) });
+		if (!newest) return null;
+		return { newest, sources: await handoffSources(task) };
 	} catch (error) {
 		log.warn("previewTaskHandoff failed; offering no handoff", { taskId: params.taskId.slice(0, 8), error: String(error) });
 		return null;
 	}
+}
+
+/** Each live agent pane's own conversation, main first. A pane whose transcript cannot be read is left out. */
+async function handoffSources(task: Task): Promise<HandoffSourceOption[]> {
+	if (taskTerminalBackendIdentity(task) === "native") return [];
+	const panes = task.sessionState?.panes ?? [];
+	const live = await liveTmuxPaneIds(task);
+	const candidates = panes.filter((pane) => canBeMainAgent(pane) && !!pane.sessionId && live.includes(pane.paneId!));
+	if (candidates.length === 0) return [];
+	const main = mainPaneEntry(panes);
+	const agents = await agentsList();
+	const sources = await Promise.all(candidates.map(async (pane): Promise<HandoffSourceOption | null> => {
+		const preview = await previewTaskHandoff(task, { sessionIds: [pane.sessionId!] }).catch(() => null);
+		return preview ? { paneId: pane.paneId!, main: pane === main, agent: agentLabelFrom(agents, pane), preview } : null;
+	}));
+	return sources.filter((source): source is HandoffSourceOption => source !== null).sort((a, b) => Number(b.main) - Number(a.main));
+}
+
+async function agentsList() {
+	return agents.getAllAgents().catch(() => []);
 }
 
 /** The "+ Agent" and bug-hunter panes of a native task, which sessionState.panes does not record. */

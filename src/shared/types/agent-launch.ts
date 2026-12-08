@@ -186,7 +186,18 @@ export interface AgentCancellationRequest {
  */
 export interface AgentLaunchRequest {
 	/** CLI +Agent request: one pane, not a task/variant launch. */
-	spawn?: { choice: LaunchVariant; prompt?: string; handoff: boolean; window?: string };
+	spawn?: {
+		choice: LaunchVariant;
+		prompt?: string;
+		handoff: boolean;
+		window?: string;
+		/** The handoff retells this agent's own conversation (`--from`). */
+		handoffFrom?: { paneId: string; agent: string };
+		/** The new agent takes over as the task's main agent (`--as-main`, or closing the main). */
+		asMain?: boolean;
+		/** The agent the handoff came from closes after its current turn (`--close-source`). */
+		closeSource?: boolean;
+	};
 	/** `dev3 agent resume`: restore these saved panes. The dialog offers no agent choice, only the
 	 *  Claude account; `accountId` is the current pick (undefined keeps each pane's saved account). */
 	resume?: { panes: ResumeDialogPane[]; accountId?: string | null };

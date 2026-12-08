@@ -123,6 +123,14 @@ const common = {
 	"agentLaunch.closeAgent": "Close agent",
 	"agentLaunch.closingAgent": "Closing…",
 	"agentLaunch.autoCloseAgentIn": "Closes on its own in {time}",
+	"agentLaunch.spawnHandoffFrom": "The new agent will receive the conversation of {agent} (pane {pane}).",
+	"agentLaunch.spawnAsMain": "The new agent takes over as the task's main agent.",
+	"agentLaunch.spawnCloseSource": "The agent it takes over from closes after its current turn. Its conversation stays saved.",
+	"agentLaunch.titleMakeMain": "Agent wants to change the main agent",
+	"agentLaunch.makeMainNote": "{agent} (pane {pane}) becomes the task's main agent: task messages reach it, and its turn end moves the card. The current main agent keeps running as an extra agent.",
+	"agentLaunch.makeMain": "Make main agent",
+	"agentLaunch.makingMain": "Switching…",
+	"agentLaunch.autoMakeMainIn": "Switches on its own in {time}",
 	"agentLaunch.autoApproveHeld": "Waiting for your answer",
 
 	// Vimium-style hint navigation

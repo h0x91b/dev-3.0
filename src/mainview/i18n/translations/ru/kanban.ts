@@ -571,6 +571,16 @@ const kanban = {
 	"spawnAgent.instructionLabel": "Дополнительный промпт",
 	"spawnAgent.instructionHint": "Уйдёт после пересказа как ваше следующее сообщение. Оставьте пустым, чтобы агент просто продолжил.",
 	"spawnAgent.instructionPlaceholder": "Необязательно — например: Теперь проверь безопасность решения",
+	"spawnAgent.sourceLabel": "Передать от",
+	"spawnAgent.sourceOption": "{agent} · {pane}",
+	"spawnAgent.sourceOptionMain": "{agent} · {pane} (главный)",
+	"spawnAgent.asMain": "Сделать нового агента главным",
+	"spawnAgent.asMainDesc": "Сообщения задачи и карточка будут следовать за ним. Нынешний главный агент продолжит работать как дополнительный.",
+	"spawnAgent.asMainLocked": "Обязательно: закрываемый агент — главный, а у задачи должен быть главный агент.",
+	"spawnAgent.closeSource": "Закрыть агента, от которого передаётся работа",
+	"spawnAgent.closeSourceNamed": "Закрыть {agent} после передачи",
+	"spawnAgent.closeSourceDesc": "Он закончит текущий ход и выйдет. Его разговор останется сохранённым.",
+	"spawnAgent.sourceLeftRunning": "Агент, от которого передана работа, продолжает работать: он изменился, прежде чем его удалось закрыть.",
 
 	// Watch
 	"task.devStarting": "запуск",

@@ -3,10 +3,12 @@ import { formatTaskRef } from "../../shared/task-refs";
 import type { SpawnAgentResult } from "../../shared/conversation-handoff-model";
 import type { CliResumeOutcome, ResumePaneReport } from "../../shared/agent-resume";
 import type { CliAgentExitOutcome } from "../../shared/agent-exit";
+import type { MainAgentOutcome } from "../../shared/main-agent";
 import { LEGACY_AGENT_HANDLE_PREFIX, decodeAgentHandle } from "../../shared/agent-handle";
 import {
 	CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT,
 	CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA,
+	CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED,
 	CLI_EXIT_CODE_LAUNCH_DECLINED,
 	CLI_EXIT_CODE_RESUME_ALREADY_RUNNING,
 	CLI_EXIT_CODE_RESUME_UNAVAILABLE,
@@ -41,9 +43,10 @@ export async function handleAgent(subcommand: string | undefined, args: ParsedAr
 	}
 	if (subcommand === "resume") return handleResume(args, socketPath, context);
 	if (subcommand === "exit") return handleExit(args, socketPath, context);
+	if (subcommand === "promote") return handlePromote(args, socketPath, context);
 	if (subcommand === "aws-profiles") return handleAwsProfiles(args, socketPath);
-	if (subcommand !== "spawn") return exitUsage("Usage: dev3 agent list [--json] | dev3 agent aws-profiles list|set ... | dev3 agent spawn [--task <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff] [--window [name]] [--reason <text>] [--json] | dev3 agent resume [--task <id>] [--allow-agent-latest] [--account <id|system>] [--as-sender <id>] [--reason <text>] [--json] | dev3 agent exit [--agent <handle>] [--task <id>] [--project <id>] [--reason <text>] [--json]");
-	rejectUnknownFlags(args, ["task", "task-id", "project", "agent", "config", "prompt", "handoff", "window", "json", "reason"]);
+	if (subcommand !== "spawn") return exitUsage("Usage: dev3 agent list [--json] | dev3 agent aws-profiles list|set ... | dev3 agent spawn [--task <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff [--from <handle>] [--close-source]] [--as-main] [--window [name]] [--reason <text>] [--json] | dev3 agent resume [--task <id>] [--allow-agent-latest] [--account <id|system>] [--as-sender <id>] [--reason <text>] [--json] | dev3 agent exit [--agent <handle>] [--task <id>] [--project <id>] [--reason <text>] [--json] | dev3 agent promote [--agent <handle>] [--task <id>] [--project <id>] [--reason <text>] [--json]");
+	rejectUnknownFlags(args, ["task", "task-id", "project", "agent", "config", "prompt", "handoff", "from", "as-main", "close-source", "window", "json", "reason"]);
 	if (args.positional.length) return exitUsage("agent spawn takes flags, not positional arguments");
 	const rawTask = args.flags.task || args.flags["task-id"] || context?.taskId;
 	if (!rawTask) return exitUsage("No task in context — pass --task <id>.");
@@ -54,6 +57,12 @@ export async function handleAgent(subcommand: string | undefined, args: ParsedAr
 	// A bare `--window` parses as "true": the shared default tab (a literal `--window true` too).
 	const windowName = "window" in args.flags ? (args.flags.window === "true" ? "Agents" : args.flags.window.trim()) : undefined;
 	if (windowName === "") return exitUsage("--window needs a name or no value (the default tab is Agents).");
+	const handoff = "handoff" in args.flags;
+	const from = args.flags.from?.trim();
+	if (args.flags.from !== undefined && (!from || from === "true")) return exitUsage("--from needs an agent handle. Copy one from `dev3 pane list --task <id>`.");
+	if (from && !from.startsWith(LEGACY_AGENT_HANDLE_PREFIX) && !decodeAgentHandle(from)) return exitUsage(`"${from}" is not an agent handle. Copy one from \`dev3 pane list --task <id>\`.`);
+	const closeSource = "close-source" in args.flags;
+	if ((from || closeSource) && !handoff) return exitUsage("--from and --close-source need --handoff.");
 	const projectId = resolveProjectId(args.flags.project, context);
 	const params = {
 		taskId: expandShortId(rawTask, context),
@@ -62,7 +71,10 @@ export async function handleAgent(subcommand: string | undefined, args: ParsedAr
 		agentId: args.flags.agent ?? null,
 		configId: args.flags.config ?? null,
 		...(prompt !== undefined ? { prompt } : {}),
-		handoff: "handoff" in args.flags,
+		handoff,
+		...(from ? { handoffFrom: from } : {}),
+		...("as-main" in args.flags ? { asMain: true } : {}),
+		...(closeSource ? { closeSource: true } : {}),
 		...(windowName ? { window: windowName } : {}),
 		...readReasonFlag(args),
 	};
@@ -80,7 +92,57 @@ export async function handleAgent(subcommand: string | undefined, args: ParsedAr
 	if (!result.approved) return exitError(result.stale ? "The target task's run ended before approval" : "User declined the launch request", "No agent was started.", CLI_EXIT_CODE_LAUNCH_DECLINED);
 	// The agent is already running here; a missing pane id must not read as a failure worth retrying.
 	if (!result.spawn) return exitError("Unexpected response to agent spawn");
-	process.stdout.write("json" in args.flags ? `${JSON.stringify(result.spawn, null, 2)}\n` : `Spawned agent ${result.spawn.agentId ?? "default"} in pane ${result.spawn.paneId || "(id unknown)"} (${result.spawn.backend}${result.spawn.window ? `, tab "${result.spawn.window}"` : ""}).\n`);
+	if ("json" in args.flags) {
+		process.stdout.write(`${JSON.stringify(result.spawn, null, 2)}\n`);
+		return;
+	}
+	const { spawn } = result;
+	process.stdout.write(`Spawned agent ${spawn.agentId ?? "default"} in pane ${spawn.paneId || "(id unknown)"} (${spawn.backend}${spawn.window ? `, tab "${spawn.window}"` : ""}).\n`);
+	if (spawn.main) process.stdout.write("It is now the task's main agent.\n");
+	if (spawn.closingSource) process.stdout.write(`Pane ${spawn.closingSource.paneId} (${spawn.closingSource.agent}) closes after its current turn.\n`);
+	else if (closeSource) process.stdout.write("The source agent was left running: it changed, or it is still the main agent.\n");
+}
+
+/** `dev3 agent promote`: an agent pane takes over as the task's main agent. */
+async function handlePromote(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
+	rejectUnknownFlags(args, ["task", "task-id", "project", "agent", "reason", "json"]);
+	if (args.positional.length) return exitUsage("agent promote takes flags, not positional arguments");
+	const handle = args.flags.agent?.trim();
+	if (args.flags.agent !== undefined && (!handle || handle === "true")) return exitUsage("--agent needs a handle. Copy one from `dev3 pane list --task <id>`.");
+	if (handle && !handle.startsWith(LEGACY_AGENT_HANDLE_PREFIX) && !decodeAgentHandle(handle)) return exitUsage(`"${handle}" is not an agent handle. Copy one from \`dev3 pane list --task <id>\`.`);
+	const paneId = selfPaneId();
+	if (!handle && !paneId) {
+		return exitError("dev3 agent promote without --agent must run inside an agent pane, and this shell has no pane id", "Pass --agent <handle> from `dev3 pane list`.", CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED);
+	}
+	const rawTask = args.flags.task || args.flags["task-id"] || context?.taskId;
+	if (!rawTask) return exitUsage("No task in context — pass --task <id>.");
+	const projectId = resolveProjectId(args.flags.project, context);
+	const params = {
+		taskId: expandShortId(rawTask, context),
+		...(projectId ? { projectId } : {}),
+		...(context?.taskId ? { sourceTaskId: context.taskId } : {}),
+		...(paneId ? { selfPaneId: paneId } : {}),
+		...(handle ? { agentHandle: handle } : {}),
+		...readReasonFlag(args),
+	};
+	let resp;
+	try {
+		resp = await withWaitHeartbeat(sendRequest(socketPath, "agent.promote", params, { timeoutMs: await launchApprovalTimeoutMs(socketPath) }));
+	} catch (err) {
+		if (err instanceof Error && err.message.startsWith("Socket timeout")) {
+			return exitError("Timed out waiting for the main-agent request", "The approval dialog may still be open; a later approval still applies it. Running the same command again waits on that same request.");
+		}
+		throw err;
+	}
+	if (!resp.ok) return exitError(resp.error || "Failed to change the main agent");
+	const result = resp.data as MainAgentOutcome;
+	if (result.outcome === "declined") {
+		return exitError(result.stale ? "The target task's run ended before approval" : "User declined changing the main agent", "Nothing changed.", CLI_EXIT_CODE_LAUNCH_DECLINED);
+	}
+	if (result.outcome === "refused") return exitError(result.message, undefined, CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED);
+	if ("json" in args.flags) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+	else if (result.already) process.stdout.write(`Pane ${result.paneId} (${result.agent}) is already the main agent of task ${formatTaskRef(result.seq)}.\n`);
+	else process.stdout.write(`Pane ${result.paneId} (${result.agent}) is now the main agent of task ${formatTaskRef(result.seq)}${result.previousPaneId ? `; pane ${result.previousPaneId} keeps running as an extra agent` : ""}.\n`);
 }
 
 /**

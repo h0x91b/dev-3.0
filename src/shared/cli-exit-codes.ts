@@ -51,6 +51,7 @@ export const CLI_EXIT_CODE_PROJECT_SETTING_FORBIDDEN = 49;
 export const CLI_EXIT_CODE_PROJECT_SETTING_UNAVAILABLE = 50;
 export const CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT = 51;
 export const CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA = 52;
+export const CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED = 53;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -365,5 +366,11 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA,
 		description:
 			"`dev3 agent exit` found no extra agent to close, so **nothing** was scheduled: the calling pane is not an agent pane (a plain shell, a `dev3 pane run` pane, a dev server), the shell has no pane environment, the `--agent` handle names no live agent, or the target is the AI Review column's agent. Only extra agents started with `dev3 agent spawn` or \"+ Agent\" can be closed.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED",
+		code: CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED,
+		description:
+			"`dev3 agent promote` found no agent pane that can become the task's main agent, so **nothing** changed and no dialog was shown: the calling shell has no pane id, the `--agent` handle names no live agent, the pane is a bug hunter or the AI Review agent, its agent has exited, or the task runs on the native terminal backend (which keeps its main agent in its first pane). Distinct from exit 1 so an agent picks another pane instead of retrying.",
 	},
 ] as const;

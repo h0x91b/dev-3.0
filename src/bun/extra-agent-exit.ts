@@ -12,7 +12,7 @@
 
 import { basename } from "node:path";
 import { getAgentAdapter } from "../shared/agent-adapters";
-import type { PaneSessionEntry, Project, Task } from "../shared/types";
+import type { CodingAgent, PaneSessionEntry, Project, Task } from "../shared/types";
 import { agentPidsUnder, readAgentProcessEvidence, resolveAgentExitTargets, waitForPanesToEmpty, type AgentExitTarget } from "./agent-graceful-exit";
 import { addressedAgentRefusal } from "./agent-message-target";
 import { buildResumeCommand, getAllAgents } from "./agents";
@@ -209,14 +209,20 @@ function afterRun(exit: PendingExit, outcome: "finished" | "wait-again"): void {
 	if (Date.now() >= exit.deadlineAt) begin(exit, "deadline");
 }
 
+type LabelledEntry = Pick<PaneSessionEntry, "agentCmd" | "agentId" | "configId">;
+
+/** The agent as the user knows it, from an already loaded registry. */
+export function agentLabelFrom(agents: readonly CodingAgent[], entry: LabelledEntry): string {
+	const agent = agents.find((candidate) => candidate.id === entry.agentId);
+	if (!agent) return basename(entry.agentCmd);
+	const config = agent.configurations.find((candidate) => candidate.id === entry.configId);
+	return config ? `${agent.name} / ${config.name}` : agent.name;
+}
+
 /** The agent as the user knows it: its name and preset, else the command it runs. */
-export async function extraAgentLabel(entry: Pick<PaneSessionEntry, "agentCmd" | "agentId" | "configId">): Promise<string> {
+export async function extraAgentLabel(entry: LabelledEntry): Promise<string> {
 	try {
-		const agent = (await getAllAgents()).find((candidate) => candidate.id === entry.agentId);
-		if (agent) {
-			const config = agent.configurations.find((candidate) => candidate.id === entry.configId);
-			return config ? `${agent.name} / ${config.name}` : agent.name;
-		}
+		return agentLabelFrom(await getAllAgents(), entry);
 	} catch (error) {
 		log.warn("could not read the agent registry for a label", { error: String(error) });
 	}

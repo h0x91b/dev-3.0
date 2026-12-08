@@ -20,7 +20,9 @@ export type AgentSessionAction =
 	| { kind: "hibernate"; paneCount: number }
 	| { kind: "wake-shell" }
 	/** An extra agent ends its session; `agentLabel` names it as the user knows it. */
-	| { kind: "close-agent"; paneId: string; agentLabel: string };
+	| { kind: "close-agent"; paneId: string; agentLabel: string }
+	/** Another agent of the task takes over as its main agent. */
+	| { kind: "make-main"; paneId: string; agentLabel: string };
 
 /** The first line of a task woken with a plain shell: the agent did not start, and its conversation is still saved. */
 export const WAKE_SHELL_NOTICE =
