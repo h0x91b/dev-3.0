@@ -12,6 +12,7 @@ import {
 	sessionDumpFilePath,
 	STATUSLINE_NESTED_ENV,
 	statusLineAccountLabel,
+	writeStatusLineDumps,
 } from "../commands/statusline";
 
 let tmp: string;
@@ -259,5 +260,53 @@ describe("statusLineAccountLabel", () => {
 		expect(statusLineAccountLabel({}, home, tmp, dev3Home)).toBeNull();
 		writeFileSync(join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "me@home.test" } }));
 		expect(statusLineAccountLabel({}, home, tmp, dev3Home), "system login email").toBe("me@home.test");
+	});
+});
+
+describe("writeStatusLineDumps", () => {
+	const withWindows = { rate_limits: { five_hour: { used_percentage: 40, resets_at: 1_900_000_000 } } };
+	const windowless = { model: { id: "gateway-model" }, cost: { total_api_duration_ms: 1200 } };
+	const dump = (payload: unknown) => JSON.stringify({ capturedAt: Date.now(), accountId: "acc-1", payload });
+
+	let account: string;
+	let session: string;
+	beforeEach(() => {
+		account = join(tmp, "rate-limits", "claude", "acc-1.json");
+		session = join(tmp, "rate-limits", "sessions", "task-1.json");
+	});
+
+	it("keeps an account dump that has windows when the payload has none, but still writes the session dump", () => {
+		const good = dump(withWindows);
+		mkdirSync(join(tmp, "rate-limits", "claude"), { recursive: true });
+		writeFileSync(account, good);
+		const fresh = dump(windowless);
+		writeStatusLineDumps(fresh, windowless, [account], session);
+		expect(readFileSync(account, "utf-8")).toBe(good);
+		expect(readFileSync(session, "utf-8")).toBe(fresh);
+	});
+
+	it("writes a windowless payload when no usable dump exists yet", () => {
+		const fresh = dump(windowless);
+		writeStatusLineDumps(fresh, windowless, [account], null);
+		expect(readFileSync(account, "utf-8")).toBe(fresh);
+	});
+
+	it("replaces a windowless or unreadable dump with a windowless payload", () => {
+		mkdirSync(join(tmp, "rate-limits", "claude"), { recursive: true });
+		writeFileSync(account, dump(windowless));
+		const fresh = JSON.stringify({ capturedAt: 2, accountId: "acc-1", payload: windowless });
+		writeStatusLineDumps(fresh, windowless, [account], null);
+		expect(readFileSync(account, "utf-8")).toBe(fresh);
+		writeFileSync(account, "{ torn");
+		writeStatusLineDumps(fresh, windowless, [account], null);
+		expect(readFileSync(account, "utf-8")).toBe(fresh);
+	});
+
+	it("overwrites a dump that has windows with a payload that has them", () => {
+		mkdirSync(join(tmp, "rate-limits", "claude"), { recursive: true });
+		writeFileSync(account, dump(withWindows));
+		const fresh = dump({ rate_limits: { five_hour: { used_percentage: 55, resets_at: 1_900_000_100 } } });
+		writeStatusLineDumps(fresh, JSON.parse(fresh).payload, [account], null);
+		expect(readFileSync(account, "utf-8")).toBe(fresh);
 	});
 });

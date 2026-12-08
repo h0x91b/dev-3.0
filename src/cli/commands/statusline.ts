@@ -194,30 +194,59 @@ export function configDirDumpName(configDir: string): string {
 	return createHash("sha256").update(configDir).digest("hex").slice(0, 16);
 }
 
+function payloadHasWindows(payload: unknown): boolean {
+	return (parseClaudeStatusLinePayload(payload, 0)?.windows.length ?? 0) > 0;
+}
+
+function dumpFileHasWindows(path: string): boolean {
+	const dump = readJsonFile(path) as { payload?: unknown } | null;
+	return payloadHasWindows(dump?.payload);
+}
+
+/**
+ * Writes one statusLine payload to the account dump(s) and the task's session dump.
+ * A payload without limit windows (a gateway model, a fresh session) never replaces
+ * an account dump that still has them, or the UI reports "limits not reported".
+ */
+export function writeStatusLineDumps(
+	serialized: string,
+	payload: unknown,
+	accountTargets: string[],
+	sessionTarget: string | null,
+): void {
+	const windowless = !payloadHasWindows(payload);
+	for (const target of accountTargets) {
+		if (windowless && dumpFileHasWindows(target)) continue;
+		// Single small write; the monitor tolerates a torn read by keeping the
+		// previous snapshot (deliberately no tmp+rename — see the on-disk layout
+		// invariants about renames under ~/.dev3.0/).
+		mkdirSync(dirname(target), { recursive: true });
+		writeFileSync(target, serialized);
+	}
+	// One file per task feeds the usage panel's Sessions block; the account dumps
+	// above are last-writer-wins, so they cannot tell concurrent tasks apart.
+	if (sessionTarget) {
+		mkdirSync(dirname(sessionTarget), { recursive: true });
+		writeFileSync(sessionTarget, serialized);
+	}
+}
+
 function dumpPayload(raw: string): void {
 	try {
 		const { accountId, configDir } = claudeDumpOwner(process.env, homedir(), process.cwd(), resolveDev3Home());
-		const capturedAt = Date.now();
+		const payload = JSON.parse(raw);
 		const serialized = JSON.stringify({
-			capturedAt,
+			capturedAt: Date.now(),
 			accountId,
 			...(configDir ? { configDir } : {}),
-			payload: JSON.parse(raw),
+			payload,
 		});
-		for (const target of claudeDumpFilePaths(accountId, RATE_LIMITS_DIR, configDir)) {
-			// Single small write; the monitor tolerates a torn read by keeping the
-			// previous snapshot (deliberately no tmp+rename — see the on-disk layout
-			// invariants about renames under ~/.dev3.0/).
-			mkdirSync(dirname(target), { recursive: true });
-			writeFileSync(target, serialized);
-		}
-		// One file per task feeds the usage panel's Sessions block; the account dumps
-		// above are last-writer-wins, so they cannot tell concurrent tasks apart.
-		const sessionTarget = sessionDumpFilePath(process.env.DEV3_TASK_ID);
-		if (sessionTarget) {
-			mkdirSync(dirname(sessionTarget), { recursive: true });
-			writeFileSync(sessionTarget, serialized);
-		}
+		writeStatusLineDumps(
+			serialized,
+			payload,
+			claudeDumpFilePaths(accountId, RATE_LIMITS_DIR, configDir),
+			sessionDumpFilePath(process.env.DEV3_TASK_ID),
+		);
 	} catch {
 		// disk/parse trouble must never break the visible statusLine
 	}

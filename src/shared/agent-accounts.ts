@@ -322,7 +322,9 @@ export function parseClaudeIdentity(claudeJson: unknown): AgentAccountIdentity |
 	const root = asRecord(claudeJson);
 	const oauth = asRecord(root?.oauthAccount);
 	if (!oauth) return null;
-	const plan = asString(oauth.userRateLimitTier);
+	// A personal Max org can carry the plan only on the org tier; other org tiers are not plans.
+	const orgTier = asString(oauth.organizationRateLimitTier);
+	const plan = asString(oauth.userRateLimitTier) ?? (orgTier?.startsWith("default_claude_") ? orgTier : null);
 	return {
 		email: asString(oauth.emailAddress),
 		organization: asString(oauth.organizationName),

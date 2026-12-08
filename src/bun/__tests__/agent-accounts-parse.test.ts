@@ -65,6 +65,19 @@ describe("parseClaudeIdentity", () => {
 		});
 	});
 
+	it("takes the plan from the user tier first, then from a Claude org tier", () => {
+		const login = (tiers: Record<string, unknown>) => parseClaudeIdentity({ oauthAccount: { emailAddress: "a@b.c", ...tiers } });
+		const userWins = login({ userRateLimitTier: "default_claude_pro", organizationRateLimitTier: "default_claude_max_5x" });
+		expect(userWins?.plan, "user tier wins").toBe("default_claude_pro");
+		expect(userWins?.planLabel, "user tier wins").toBe("Pro");
+		const orgFallback = login({ userRateLimitTier: null, organizationRateLimitTier: "default_claude_max_5x" });
+		expect(orgFallback?.plan, "org tier fills a null user tier").toBe("default_claude_max_5x");
+		expect(orgFallback?.planLabel, "org tier fills a null user tier").toBe("Max 5x");
+		const foreignOrg = login({ userRateLimitTier: null, organizationRateLimitTier: "default_raven" });
+		expect(foreignOrg?.plan, "a non-Claude org tier is no plan").toBeNull();
+		expect(foreignOrg?.planLabel, "a non-Claude org tier is no plan").toBeNull();
+	});
+
 	it("returns null without oauthAccount and tolerates a partial one", () => {
 		expect(parseClaudeIdentity({}), "returns null without oauthAccount").toBeNull();
 		expect(parseClaudeIdentity(null), "returns null without oauthAccount").toBeNull();
