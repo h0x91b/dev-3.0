@@ -64,6 +64,15 @@ describe("showExtensionTrustNotice", () => {
 		expect(toast.warning).toHaveBeenCalledTimes(2);
 	});
 
+	it("leaves out an extension the user had switched off: review does not turn it on", () => {
+		showExtensionTrustNotice(overview([
+			ext("off", "Switched off", { trustReason: "unverified", disabled: true }),
+			ext("focus", "Focus", { trustReason: "unverified" }),
+		]), t);
+		expect(toast.warning).toHaveBeenCalledTimes(1);
+		expect(String(vi.mocked(toast.warning).mock.calls[0][0])).not.toContain("Switched off");
+	});
+
 	it("says nothing for a folder dev3 never trusted, nor in a remote session", () => {
 		showExtensionTrustNotice(overview([ext("hand", "Hand copied", { trustReason: "never-trusted" })]), t);
 		vi.mocked(isRemote).mockReturnValue(true);

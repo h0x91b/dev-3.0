@@ -1251,6 +1251,7 @@ const settings = {
 	"extensions.trustReason.neverTrusted": "Added outside dev3. Review it before it runs.",
 	"extensions.trustReason.unverified": "dev3 now checks extension code — review once.",
 	"extensions.trustReason.changed": "Code changed since you trusted it. Review it before it runs.",
+	"extensions.untrustedStaysOff": "It stays off after review, as you set it.",
 	"extensions.trustNotice_one": "{names} is off until you review it. dev3 runs an extension only while its code is the code you trusted.",
 	"extensions.trustNotice_other": "{names} are off until you review them. dev3 runs an extension only while its code is the code you trusted.",
 	"extensions.trustNoticeAction": "Review",
@@ -1277,6 +1278,7 @@ const settings = {
 	"extensions.consent.cancel": "Cancel",
 	"extensions.consent.confirm": "Trust and install",
 	"extensions.consent.confirmTrust": "Trust and enable",
+	"extensions.consent.confirmTrustKeepOff": "Trust, keep it off",
 } as const;
 
 export default settings;

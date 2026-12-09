@@ -12,6 +12,8 @@ export interface ExtensionConsentRequest {
 	apiVersion: string;
 	/** "install" copies a picked folder in; "trust" approves one that is already there. */
 	mode: "install" | "trust";
+	/** A trust for an extension the user switched off: it stays off, so the button must not say "enable". */
+	keepsOff?: boolean;
 }
 
 const PRESS = "transition-[color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
@@ -122,7 +124,7 @@ export default function ExtensionConsentModal({
 						data-testid="extension-consent-confirm"
 						className={`px-4 py-2 text-sm font-medium rounded-lg bg-accent-fill text-white hover:bg-accent-fill-hover ${PRESS}`}
 					>
-						{request.mode === "install" ? t("extensions.consent.confirm") : t("extensions.consent.confirmTrust")}
+						{t(request.mode === "install" ? "extensions.consent.confirm" : request.keepsOff ? "extensions.consent.confirmTrustKeepOff" : "extensions.consent.confirmTrust")}
 					</button>
 				</div>
 			</div>

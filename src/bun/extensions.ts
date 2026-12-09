@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { atomicWriteFile } from "./atomic-write";
 import { withFileLock } from "./file-lock";
+import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import {
 	EXTENSION_API_VERSION,
@@ -29,6 +30,8 @@ import {
 // All three are NEW siblings under ~/.dev3.0 (AGENTS.md on-disk rules 2 and 5): nothing
 // here renames or migrates anything. Older versions read and rewrite the state file but
 // never touch the hash file, which is why the hashes live apart from it.
+const log = createLogger("extensions");
+
 export function extensionsDir(): string {
 	return `${DEV3_HOME}/extensions`;
 }
@@ -61,19 +64,34 @@ export async function loadExtensionsState(): Promise<ExtensionsStateFile> {
 	}
 }
 
-export async function loadTrustHashes(): Promise<ExtensionTrustHashesFile> {
+type TrustHashesRead = { file: ExtensionTrustHashesFile; unreadable: boolean };
+
+async function readTrustHashes(): Promise<TrustHashesRead> {
+	let text: string;
 	try {
-		return normalizeTrustHashes(JSON.parse(await readFile(trustHashesFilePath(), "utf8")));
+		text = await readFile(trustHashesFilePath(), "utf8");
 	} catch {
-		// Missing or torn: no hash is recorded, so nothing is trusted until it is reviewed again.
-		return normalizeTrustHashes(null);
+		return { file: normalizeTrustHashes(null), unreadable: false };
 	}
+	try {
+		return { file: normalizeTrustHashes(JSON.parse(text)), unreadable: false };
+	} catch {
+		// Torn or hand-broken: no hash is recorded, so nothing is trusted until it is reviewed again.
+		log.warn("Extension trust hashes file does not parse; every extension needs review", { path: trustHashesFilePath() });
+		return { file: normalizeTrustHashes(null), unreadable: true };
+	}
+}
+
+export async function loadTrustHashes(): Promise<ExtensionTrustHashesFile> {
+	return (await readTrustHashes()).file;
 }
 
 async function updateTrustHashes(change: (file: ExtensionTrustHashesFile) => void): Promise<void> {
 	const filePath = trustHashesFilePath();
 	await withFileLock(filePath, async () => {
-		const file = await loadTrustHashes();
+		const { file, unreadable } = await readTrustHashes();
+		// The next write replaces it, so keep a copy of what could not be read for whoever repairs it.
+		if (unreadable) await copyFile(filePath, `${filePath}.unreadable`);
 		change(file);
 		await mkdir(DEV3_HOME, { recursive: true });
 		await atomicWriteFile(filePath, JSON.stringify(normalizeTrustHashes(file), null, 2));
@@ -159,11 +177,11 @@ async function describeFolder(folderName: string, records: TrustRecords): Promis
 	const { manifest } = result;
 	const base = { id: manifest.id, manifest, codeHash: codeHash(result.hashes) };
 	const verdict = extensionTrustVerdict(records.state, records.hashes, manifest, result.hashes);
-	if (!verdict.trusted) return { ...base, status: "untrusted", trustReason: verdict.reason };
+	const disabled = records.state.disabledExtensions.includes(manifest.id);
+	if (!verdict.trusted) return { ...base, status: "untrusted", trustReason: verdict.reason, ...(disabled ? { disabled } : {}) };
 	const consentedAt = records.state.trust[manifest.id]?.consentedAt;
 	const problem = incompatibility(manifest);
 	if (problem) return { ...base, status: "incompatible", problem, consentedAt };
-	const disabled = records.state.disabledExtensions.includes(manifest.id);
 	return { ...base, status: disabled ? "disabled" : "active", consentedAt };
 }
 
@@ -212,12 +230,15 @@ function inspectionOf(folder: ExtensionFolder, sourcePath: string, records: Trus
 	};
 }
 
-/** Records the user's consent for exactly this code: the publisher in the state file, the hashes beside it. */
-async function recordConsent(manifest: ExtensionManifest, hashes: ExtensionCodeHashes): Promise<ExtensionsStateFile> {
+/**
+ * Records the user's consent for exactly this code: the publisher in the state file, the hashes beside it.
+ * Only an install switches the extension on; re-trusting keeps the user's on/off choice.
+ */
+async function recordConsent(manifest: ExtensionManifest, hashes: ExtensionCodeHashes, enable: boolean): Promise<ExtensionsStateFile> {
 	const now = new Date().toISOString();
 	const state = await updateExtensionsState((s) => {
 		s.trust[manifest.id] = { publisher: manifest.publisher, consentedAt: now };
-		s.disabledExtensions = s.disabledExtensions.filter((id) => id !== manifest.id);
+		if (enable) s.disabledExtensions = s.disabledExtensions.filter((id) => id !== manifest.id);
 	});
 	await updateTrustHashes((file) => {
 		file.extensions[manifest.id] = { ...hashes, recordedAt: now };
@@ -244,7 +265,7 @@ export async function installExtensionFromFolder(path: string, consent: boolean)
 		await atomicWriteFile(join(targetDir, EXTENSION_MANIFEST_FILE), folder.manifestBytes);
 		await atomicWriteFile(join(targetDir, EXTENSION_MAIN_FILE), folder.mainBytes);
 	}
-	const state = await recordConsent(manifest, folder.hashes);
+	const state = await recordConsent(manifest, folder.hashes, true);
 	return describeFolder(manifest.id, await loadTrustRecords(state));
 }
 
@@ -256,7 +277,7 @@ export async function trustInstalledExtension(id: string): Promise<InstalledExte
 	if (!isValidExtensionId(id)) throw new Error(`Invalid extension id: ${id}`);
 	const folder = await readExtensionFolder(join(extensionsDir(), id), id);
 	if (!folder.ok) throw new Error(folder.error);
-	const state = await recordConsent(folder.manifest, folder.hashes);
+	const state = await recordConsent(folder.manifest, folder.hashes, false);
 	return describeFolder(id, await loadTrustRecords(state));
 }
 

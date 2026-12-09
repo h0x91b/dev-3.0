@@ -9,6 +9,17 @@ vi.mock("../paths", () => ({ DEV3_HOME, OPS_DIR: `${DEV3_HOME}/ops` }));
 vi.mock("../file-lock", () => ({
 	withFileLock: async <T>(_filePath: string, fn: () => Promise<T>): Promise<T> => fn(),
 }));
+const beforeRead = vi.hoisted(() => ({ hook: null as ((path: string) => void) | null }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("node:fs/promises")>();
+	return {
+		...actual,
+		readFile: ((path: Parameters<typeof actual.readFile>[0], ...rest: unknown[]) => {
+			beforeRead.hook?.(String(path));
+			return (actual.readFile as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
+		}) as typeof actual.readFile,
+	};
+});
 
 import { getExtensionsOverview, readExtensionSource } from "../extensions";
 import { extensionsHandlers } from "../rpc-handlers/extensions";
@@ -50,6 +61,7 @@ function manifest(overrides: Record<string, unknown> = {}): Record<string, unkno
 }
 
 beforeEach(() => {
+	beforeRead.hook = null;
 	for (const dir of [DEV3_HOME, SOURCE]) rmSync(dir, { recursive: true, force: true });
 	mkdirSync(DEV3_HOME, { recursive: true });
 	delete process.env.DEV3_EXTENSIONS;
@@ -218,6 +230,58 @@ describe("trust bound to a content hash", () => {
 		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
 		writeFileSync(`${INSTALLED}/dev3-extension.json`, JSON.stringify(manifest({ publisher: "Someone else" })));
 		expect((await getExtensionsOverview()).extensions).toMatchObject([{ trustReason: "changed" }]);
+	});
+
+	it("re-trusting keeps an extension the user had switched off switched off", async () => {
+		writeExtension(SOURCE, manifest());
+		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await extensionsHandlers.setExtensionEnabled({ id: "focus-list", enabled: false });
+		writeFileSync(`${DEV3_HOME}/extensions-trust-hashes.json`, JSON.stringify({ version: 1, extensions: {} }));
+		expect((await getExtensionsOverview()).extensions).toMatchObject([{ status: "untrusted", trustReason: "unverified", disabled: true }]);
+		expect(await extensionsHandlers.trustExtension({ id: "focus-list" })).toMatchObject({ status: "disabled" });
+		await expect(readExtensionSource("focus-list")).rejects.toThrow(/not active/);
+	});
+
+	it("an install switches a disabled extension back on", async () => {
+		writeExtension(SOURCE, manifest());
+		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await extensionsHandlers.setExtensionEnabled({ id: "focus-list", enabled: false });
+		expect(await extensionsHandlers.installExtension({ path: SOURCE, consent: true })).toMatchObject({ status: "active" });
+	});
+
+	it("refuses to serve a bundle swapped between the trust check and the read", async () => {
+		writeExtension(SOURCE, manifest());
+		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		let reads = 0;
+		beforeRead.hook = (path) => {
+			if (path !== `${INSTALLED}/index.js`) return;
+			// The first read is the scan that finds it trusted; the swap lands just before the served read.
+			if (++reads === 2) writeFileSync(path, "export default { name: 'swapped', apply() {} };");
+		};
+		await expect(readExtensionSource("focus-list")).rejects.toThrow(/changed since it was trusted/);
+		expect(reads).toBe(2);
+	});
+
+	it("keeps fields a newer version added to the hash file when it writes it", async () => {
+		writeFileSync(`${DEV3_HOME}/extensions-trust-hashes.json`, JSON.stringify({
+			version: 2,
+			future: { a: 1 },
+			extensions: { other: { manifestSha256: sha256("m"), mainSha256: sha256("j"), recordedAt: "x", signature: "sig" } },
+		}));
+		writeExtension(SOURCE, manifest());
+		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		const file = readTrustHashes() as unknown as Record<string, unknown> & { extensions: Record<string, Record<string, unknown>> };
+		expect(file).toMatchObject({ version: 2, future: { a: 1 } });
+		expect(file.extensions.other).toMatchObject({ signature: "sig" });
+		expect(file.extensions["focus-list"]).toBeDefined();
+	});
+
+	it("keeps a copy of a hash file that does not parse before replacing it", async () => {
+		writeFileSync(`${DEV3_HOME}/extensions-trust-hashes.json`, "{ torn");
+		writeExtension(SOURCE, manifest());
+		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		expect(readFileSync(`${DEV3_HOME}/extensions-trust-hashes.json.unreadable`, "utf8")).toBe("{ torn");
+		expect(readTrustHashes().extensions["focus-list"]).toBeDefined();
 	});
 
 	it("ignores a hash file entry that is not a sha256", async () => {

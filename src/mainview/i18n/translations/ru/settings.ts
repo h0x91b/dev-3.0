@@ -1303,6 +1303,7 @@ const settings = {
 	"extensions.trustReason.neverTrusted": "Добавлено в обход dev3. Проверьте его, прежде чем запускать.",
 	"extensions.trustReason.unverified": "dev3 теперь проверяет код расширений — проверьте его один раз.",
 	"extensions.trustReason.changed": "Код изменился с тех пор, как вы ему доверились. Проверьте его, прежде чем запускать.",
+	"extensions.untrustedStaysOff": "После проверки оно останется выключенным, как вы и настроили.",
 	"extensions.trustNotice_one": "Расширение {names} выключено до проверки. dev3 запускает расширение, только пока его код совпадает с тем, которому вы доверились.",
 	"extensions.trustNotice_few": "Расширения {names} выключены до проверки. dev3 запускает расширение, только пока его код совпадает с тем, которому вы доверились.",
 	"extensions.trustNotice_many": "Расширения {names} выключены до проверки. dev3 запускает расширение, только пока его код совпадает с тем, которому вы доверились.",
@@ -1331,6 +1332,7 @@ const settings = {
 	"extensions.consent.cancel": "Отмена",
 	"extensions.consent.confirm": "Доверять и установить",
 	"extensions.consent.confirmTrust": "Доверять и включить",
+	"extensions.consent.confirmTrustKeepOff": "Доверять, оставить выключенным",
 };
 
 export default settings;

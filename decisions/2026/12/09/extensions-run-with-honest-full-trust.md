@@ -88,7 +88,7 @@ of implying a fence it does not have.
      host for this).
    - **What the user sees** (the trust PR builds it). Today Not trusted is only a status on the Settings → Extensions
      row, labelled "Added outside dev3", and the extension silently stops loading. The trust PR must add three things:
-     - a one-time notice (toast plus attention dot) naming the affected extensions, with a link to Settings → Extensions;
+     - a one-time notice (a toast) naming the affected extensions, with a link to Settings → Extensions;
      - a reason on the row that says why: "dev3 now checks extension code — review once" (first hash release),
        "Code changed since you trusted it" (hash mismatch), and "Added outside dev3" only for a folder dev3 never
        trusted;

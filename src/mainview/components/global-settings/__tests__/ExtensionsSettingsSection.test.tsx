@@ -138,6 +138,18 @@ describe("ExtensionsSettingsSection", () => {
 		}
 	});
 
+	it("tells a switched-off untrusted extension that it stays off after review", async () => {
+		vi.mocked(api.request.listExtensions).mockResolvedValue(overview({ extensions: [
+			{ ...focusList, trustReason: "unverified", disabled: true },
+		] }));
+		render(<ExtensionsSettingsSection t={t} />);
+		const row = await screen.findByTestId("extension-row-focus-list");
+		expect(within(row).getByText("extensions.trustReason.unverified extensions.untrustedStaysOff")).toBeInTheDocument();
+		fireEvent.click(within(row).getByText("extensions.trust"));
+		expect(await screen.findByText("extensions.consent.confirmTrustKeepOff")).toBeInTheDocument();
+		expect(screen.queryByText("extensions.consent.confirmTrust")).not.toBeInTheDocument();
+	});
+
 	it("in a remote session, hides install and lets the kill switch go only towards off", async () => {
 		vi.mocked(isRemote).mockReturnValue(true);
 		vi.mocked(api.request.listExtensions).mockResolvedValue(overview({ extensions: [{ ...focusList, status: "active" }] }));

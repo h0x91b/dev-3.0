@@ -57,6 +57,8 @@ export interface InstalledExtension {
 	problem?: string;
 	/** Set exactly when `status` is `untrusted`. */
 	trustReason?: ExtensionTrustReason;
+	/** An untrusted folder the user had switched off; it stays off once trusted again. */
+	disabled?: boolean;
 	/** A digest of the code on disk now (both files); absent for an invalid folder. */
 	codeHash?: string;
 	consentedAt?: string;
@@ -108,23 +110,26 @@ export interface ExtensionCodeHashes {
  * on-disk rule 5). Older versions never read or write this file.
  */
 export interface ExtensionTrustHashesFile {
-	version: 1;
+	version: number;
 	extensions: Record<string, ExtensionCodeHashes & { recordedAt: string }>;
 }
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
+/** Keeps fields it does not know, top-level and per entry, so a newer version's additions survive this one's writes. */
 export function normalizeTrustHashes(raw: unknown): ExtensionTrustHashesFile {
-	const file: ExtensionTrustHashesFile = { version: 1, extensions: {} };
-	const entries = raw && typeof raw === "object" ? (raw as Record<string, unknown>).extensions : undefined;
+	const top = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+	const version = typeof top.version === "number" ? top.version : 1;
+	const file = { ...top, version, extensions: {} } as ExtensionTrustHashesFile;
+	const entries = top.extensions;
 	if (!entries || typeof entries !== "object") return file;
 	for (const [id, value] of Object.entries(entries as Record<string, unknown>)) {
-		const rec = value as Record<string, unknown> | null;
-		if (!isValidExtensionId(id) || !rec) continue;
+		if (!isValidExtensionId(id) || !value || typeof value !== "object") continue;
+		const rec = value as Record<string, unknown>;
 		const { manifestSha256, mainSha256, recordedAt } = rec;
 		if (typeof manifestSha256 !== "string" || !SHA256_HEX.test(manifestSha256)) continue;
 		if (typeof mainSha256 !== "string" || !SHA256_HEX.test(mainSha256)) continue;
-		file.extensions[id] = { manifestSha256, mainSha256, recordedAt: typeof recordedAt === "string" ? recordedAt : "" };
+		file.extensions[id] = { ...rec, manifestSha256, mainSha256, recordedAt: typeof recordedAt === "string" ? recordedAt : "" };
 	}
 	return file;
 }

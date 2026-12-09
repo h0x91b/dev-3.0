@@ -130,8 +130,9 @@ row in Settings → Extensions says why, and **Review and trust…** shows the c
 | Code changed since you trusted it | `index.js`, `dev3-extension.json` or the publisher differs from what you consented to |
 | dev3 now checks extension code — review once | Trusted before dev3 recorded code hashes (or the hash entry is gone), so it asks once |
 
-When an extension stops running for one of the last two reasons, dev3 names it once in a notice with a link to
-Settings → Extensions.
+Reviewing keeps your on/off choice: an extension you had switched off stays off once trusted again. Installing
+switches it on. When an extension stops running for one of the last two reasons, dev3 names it once in a notice with a
+link to Settings → Extensions; one you had switched off is left out, because it was not running anyway.
 
 The hash catches edits by tools that do not know about dev3 (an agent, a sync tool, an accidental edit). It does not
 stop something that deliberately rewrites the hash file too: anything that can write the extension folder runs as you.

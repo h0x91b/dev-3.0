@@ -10,11 +10,11 @@ const MAX_SEEN = 200;
 /**
  * One key per thing worth telling: an extension that lost its trust because dev3 now checks code
  * (`unverified`), or one whose code changed since consent (`changed`, keyed by that code). A folder
- * dev3 never trusted is not news — its Settings row says so.
+ * dev3 never trusted is not news — its Settings row says so — and neither is one the user had switched off.
  */
 export function trustNoticeKeys(overview: ExtensionsOverview): { key: string; name: string }[] {
 	return overview.extensions.flatMap((ext) => {
-		if (ext.status !== "untrusted" || !ext.manifest) return [];
+		if (ext.status !== "untrusted" || !ext.manifest || ext.disabled) return [];
 		if (ext.trustReason === "unverified") return [{ key: `${ext.id}:unverified`, name: ext.manifest.name }];
 		if (ext.trustReason === "changed") return [{ key: `${ext.id}:changed:${ext.codeHash ?? ""}`, name: ext.manifest.name }];
 		return [];

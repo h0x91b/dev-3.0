@@ -42,6 +42,11 @@ function statusChip(ext: InstalledExtension, load: ExtensionLoadState | undefine
 	return { key: "extensions.status.active", tone: "accent" };
 }
 
+function untrustedDetail(ext: InstalledExtension, t: TFunction): string {
+	const reason = t(TRUST_REASON_KEYS[ext.trustReason ?? "never-trusted"]);
+	return ext.disabled ? `${reason} ${t("extensions.untrustedStaysOff")}` : reason;
+}
+
 const TRUST_REASON_KEYS: Record<ExtensionTrustReason, TranslationKey> = {
 	"never-trusted": "extensions.trustReason.neverTrusted",
 	unverified: "extensions.trustReason.unverified",
@@ -209,6 +214,7 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 											compatible: ext.status !== "incompatible",
 											apiVersion: overview?.apiVersion ?? "",
 											mode: "trust",
+											keepsOff: ext.disabled,
 											onConfirm: () => run(() => api.request.trustExtension({ id: ext.id })),
 										})}
 										onRemove={() => void remove(ext)}
@@ -290,7 +296,7 @@ function ExtensionRow({ t, ext, load, failure, extensionsOn, readOnly, onToggle,
 	const toggleable = ext.status === "active" || ext.status === "disabled";
 	const running = extensionsOn && ext.status === "active";
 	const detail = ext.problem
-		?? (ext.status === "untrusted" ? t(TRUST_REASON_KEYS[ext.trustReason ?? "never-trusted"]) : undefined)
+		?? (ext.status === "untrusted" ? untrustedDetail(ext, t) : undefined)
 		// The host's record wins; this window's own load error covers a host it could not reach.
 		?? (running && !failure && load?.state === "failed" ? load.error : undefined);
 	return (

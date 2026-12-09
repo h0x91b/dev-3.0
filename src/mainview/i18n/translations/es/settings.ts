@@ -1255,6 +1255,7 @@ const settings = {
 	"extensions.trustReason.neverTrusted": "Añadida fuera de dev3. Revísala antes de que se ejecute.",
 	"extensions.trustReason.unverified": "dev3 ahora comprueba el código de las extensiones: revísala una vez.",
 	"extensions.trustReason.changed": "El código cambió desde que confiaste en ella. Revísala antes de que se ejecute.",
+	"extensions.untrustedStaysOff": "Seguirá desactivada tras revisarla, como la dejaste.",
 	"extensions.trustNotice_one": "{names} está desactivada hasta que la revises. dev3 solo ejecuta una extensión mientras su código sea el que aprobaste.",
 	"extensions.trustNotice_other": "{names} están desactivadas hasta que las revises. dev3 solo ejecuta una extensión mientras su código sea el que aprobaste.",
 	"extensions.trustNoticeAction": "Revisar",
@@ -1281,6 +1282,7 @@ const settings = {
 	"extensions.consent.cancel": "Cancelar",
 	"extensions.consent.confirm": "Confiar e instalar",
 	"extensions.consent.confirmTrust": "Confiar y activar",
+	"extensions.consent.confirmTrustKeepOff": "Confiar y dejarla desactivada",
 };
 
 export default settings;
