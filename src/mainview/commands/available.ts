@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from "react";
 import { boardViewAction } from "../board-views/view-commands";
 import { openBoardView } from "../app-actions";
-import { getCommandsRegistry, type CommandCategory, type CommandContext, type CommandItem } from "./registry";
+import { getCommandsRegistry, type BuiltinCommand, type CommandCategory, type CommandContext, type PaletteCommand } from "./registry";
 import type { TranslationKey } from "../i18n";
 import { reportSlotItemFailure } from "../plugins/runtime";
+import { commandWhenContext } from "./public";
 
 export const COMMAND_CATEGORY_KEY: Record<CommandCategory, TranslationKey> = {
 	app: "command.category.app",
@@ -19,14 +20,15 @@ export const COMMAND_CATEGORY_KEY: Record<CommandCategory, TranslationKey> = {
 /** The board-view commands follow this one. */
 export const BOARD_COMMAND_ID = "builtin:view-board";
 
-export function useRegisteredCommands(): readonly CommandItem[] {
+export function useRegisteredCommands(): readonly PaletteCommand[] {
 	const registry = getCommandsRegistry();
 	const entries = useSyncExternalStore(registry.subscribe, registry.list);
 	return entries.map((entry) => entry.def);
 }
 
-function boardViewCommands(ctx: CommandContext): CommandItem[] {
+function boardViewCommands(ctx: CommandContext): BuiltinCommand[] {
 	return (ctx.boardViews ?? []).map((view, order) => ({
+		origin: "builtin",
 		id: boardViewAction(view.id),
 		order,
 		labelKey: "command.boardView",
@@ -37,7 +39,9 @@ function boardViewCommands(ctx: CommandContext): CommandItem[] {
 	}));
 }
 
-function hiddenByProjectKind(command: CommandItem, ctx: CommandContext): boolean {
+function hiddenByProjectKind(command: PaletteCommand, ctx: CommandContext): boolean {
+	// An extension command has no category; its own `when` decides.
+	if (command.origin === "extension") return false;
 	// An Operations board has no repository, so nothing could have run "in" it —
 	// an import scan would always answer nothing.
 	if (ctx.isVirtual && (command.category === "git" || command.category === "devserver" || command.category === "import")) return true;
@@ -45,9 +49,10 @@ function hiddenByProjectKind(command: CommandItem, ctx: CommandContext): boolean
 }
 
 /** A throwing rule drops only its own command, never the whole palette. */
-function isWhenMet(command: CommandItem, ctx: CommandContext): boolean {
+function isWhenMet(command: PaletteCommand, ctx: CommandContext): boolean {
 	try {
-		return command.when!(ctx);
+		// `=== true`: an extension's rule shows its command only on a real yes.
+		return command.origin === "extension" ? command.when!(commandWhenContext(ctx)) === true : command.when!(ctx);
 	} catch (err) {
 		console.error(`[commands] "${command.id}" visibility rule failed`, err);
 		reportSlotItemFailure("commands", command.id, "callback", "when() threw", err);
@@ -56,7 +61,7 @@ function isWhenMet(command: CommandItem, ctx: CommandContext): boolean {
 }
 
 /** Commands runnable in the current route context, in palette order. */
-export function availableCommands(commands: readonly CommandItem[], ctx: CommandContext): CommandItem[] {
+export function availableCommands(commands: readonly PaletteCommand[], ctx: CommandContext): PaletteCommand[] {
 	const views = boardViewCommands(ctx);
 	return commands
 		.flatMap((command) => (command.id === BOARD_COMMAND_ID ? [command, ...views] : [command]))

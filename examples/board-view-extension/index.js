@@ -3,6 +3,7 @@
 import { createElement as h, useEffect, useReducer } from "react";
 
 const VIEW_ID = "focus-list:focus";
+const COMMAND_ID = "focus-list:open-top";
 const OPEN = new Set(["todo", "in-progress", "user-questions", "review-by-ai", "review-by-user"]);
 
 // Inline styles cannot express :hover or :focus-visible, so the view ships its own small stylesheet,
@@ -70,10 +71,15 @@ function FocusRow({ board, task }) {
 	);
 }
 
+/** Open tasks of the board, highest priority first: what the view lists and the command opens. */
+function focusTasks(board) {
+	const tasks = board.tasks().filter((task) => OPEN.has(task.status));
+	return [...tasks].sort((a, b) => (a.priority ?? "P3").localeCompare(b.priority ?? "P3"));
+}
+
 function FocusList({ ctx }) {
 	const board = useBoard(ctx);
-	const tasks = board.tasks().filter((task) => OPEN.has(task.status));
-	const byPriority = [...tasks].sort((a, b) => (a.priority ?? "P3").localeCompare(b.priority ?? "P3"));
+	const byPriority = focusTasks(board);
 	return h(
 		"div",
 		{ className: "focus-list" },
@@ -95,16 +101,28 @@ function FocusList({ ctx }) {
 	);
 }
 
-// The default export is an ordinary Cordis plugin. `inject` makes it wait for a board.
+// The default export is an ordinary Cordis plugin. `inject` makes it wait for a board, so the
+// command below exists only while a board is open and can use that board through `ctx.board`.
 export default {
 	name: "focus-list",
-	inject: ["board", "boardViews"],
+	inject: ["board", "boardViews", "commands"],
 	apply(ctx) {
 		ctx.boardViews.register({
 			id: VIEW_ID,
 			label: "Focus list",
 			component: FocusList,
 			supportsNarrow: true,
+		});
+		// A ⇧⌘P palette command (extension API 1.2.0). `run` gets a small context of its own (`cmd`), not the plugin's `ctx`.
+		ctx.commands.register({
+			id: COMMAND_ID,
+			title: { en: "Open the top focus task", ru: "Открыть главную задачу фокуса", es: "Abrir la tarea principal del foco" },
+			scope: "project",
+			run(cmd) {
+				const [top] = focusTasks(ctx.board);
+				if (top) ctx.board.openTask(top.id);
+				else cmd.toast.info(cmd.locale === "ru" ? "На этой доске нет открытых задач." : cmd.locale === "es" ? "No hay tareas abiertas en este tablero." : "Nothing open on this board.");
+			},
 		});
 	},
 };

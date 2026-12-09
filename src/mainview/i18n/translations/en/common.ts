@@ -516,6 +516,7 @@ const common = {
 	"commandPalette.title": "Run a command",
 	"commandPalette.placeholder": "Type a command…",
 	"commandPalette.noResults": "No matching commands",
+	"commandPalette.fromExtension": "From {name}",
 	"commandPalette.hint": "↑↓ move · ⏎ run · esc cancel",
 	"command.category.app": "App",
 	"command.category.create": "Create",

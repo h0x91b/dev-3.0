@@ -16,7 +16,7 @@ const BOARD_VIEWS = [{ id: "builtin:kanban", name: "Kanban" }, { id: "acme:gantt
 
 function rows(ctx: CommandContext): string[] {
 	const registered = getCommandsRegistry().list().map((entry) => entry.def);
-	return availableCommands(registered, ctx).map((c) => `${c.category} ${c.labelKey}${c.labelVars ? ` ${JSON.stringify(c.labelVars)}` : ""}`);
+	return availableCommands(registered, ctx).map((c) => (c.origin === "builtin" ? `${c.category} ${c.labelKey}${c.labelVars ? ` ${JSON.stringify(c.labelVars)}` : ""}` : `extension ${c.id}`));
 }
 
 // Recorded from the static list this slot replaced: same rows, same order, for every flag combination.

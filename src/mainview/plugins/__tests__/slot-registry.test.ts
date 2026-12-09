@@ -23,7 +23,8 @@ interface Case {
 	create(root: Context): SlotRegistry<TestItem>;
 }
 
-const view = { component: () => null, supportsNarrow: true, label: "x" };
+// Also satisfies the public command contract (`title`, `run`).
+const view = { component: () => null, supportsNarrow: true, label: "x", title: "x", run: () => {} };
 
 const CASES: Case[] = [
 	{

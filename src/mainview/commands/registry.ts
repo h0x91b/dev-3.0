@@ -1,12 +1,14 @@
 import { defineAppSlot } from "../plugins/root";
 import { SlotRegistry } from "../plugins/slot-registry";
 import type { Context } from "cordis";
-import type { TranslationKey } from "../i18n";
+import type { Locale, TranslationKey } from "../i18n";
 import type { AppActionContext } from "../app-actions";
+import { isBuiltinItem } from "../plugins/slot-registry";
 import { reportSlotItemFailure } from "../plugins/runtime";
+import { commandRunContext, toExtensionCommand, type ExtensionCommandDef, type ExtensionCommandItem } from "./public";
 
-// Internal slot: built-ins only until the extension API opens it (no manifest kind yet,
-// so the runtime guard unloads any extension that registers here).
+// Public since extension API 1.2.0: an extension registers the commands its manifest
+// declares (`contributes.commands`) through the public contract in `public.ts`.
 declare module "cordis" {
 	interface Context {
 		commands: CommandsRegistry;
@@ -38,9 +40,13 @@ export interface CommandContext {
 	 * extensions alike, which the static native menu cannot list.
 	 */
 	boardViews?: readonly { id: string; name: string }[];
+	/** The route's ids and the UI locale, for an extension command's `when`. */
+	projectId?: string | null;
+	taskId?: string | null;
+	locale?: Locale;
 }
 
-/** One ⇧⌘P palette command. It runs itself; nothing routes it by id. */
+/** One built-in ⇧⌘P palette command. It runs itself; nothing routes it by id. */
 export interface CommandItem {
 	/** `builtin:<name>` for built-ins. */
 	id: string;
@@ -59,22 +65,37 @@ export interface CommandItem {
 	run: (ctx: AppActionContext) => void | Promise<void>;
 }
 
-export class CommandsRegistry extends SlotRegistry<CommandItem> {
+export type BuiltinCommand = CommandItem & { origin: "builtin" };
+
+/** What the slot holds. Origin comes from the id (`builtin:` or not), never from the def's shape. */
+export type PaletteCommand = BuiltinCommand | ExtensionCommandItem;
+
+export class CommandsRegistry extends SlotRegistry<PaletteCommand> {
 	constructor(ctx: Context) {
 		super(ctx, "commands", { kind: "contribute", noun: "command", builtinsFirst: true });
+	}
+
+	/**
+	 * Built-ins (`builtin:` ids) keep their internal item; everything else goes through the
+	 * public contract. An extension using a `builtin:` id is unloaded by the runtime guard.
+	 */
+	override register(def: CommandItem | ExtensionCommandDef): () => void {
+		const item: PaletteCommand = isBuiltinItem(def.id) ? { ...(def as CommandItem), origin: "builtin" } : toExtensionCommand(def as ExtensionCommandDef);
+		return super.register(item);
 	}
 }
 
 export const getCommandsRegistry = defineAppSlot((root) => new CommandsRegistry(root));
 
 /** Runs a palette command; a throw or a rejection is logged, never escapes into the caller. */
-export function runCommandSafely(command: CommandItem, ctx: AppActionContext): void {
+export function runCommandSafely(command: PaletteCommand, ctx: AppActionContext, locale: Locale): void {
 	const fail = (err: unknown) => {
 		console.error(`[commands] ${command.id} failed`, err);
 		reportSlotItemFailure("commands", command.id, "callback", "run() failed", err);
 	};
 	try {
-		Promise.resolve(command.run(ctx)).catch(fail);
+		const result = command.origin === "extension" ? command.run(commandRunContext(ctx, locale)) : command.run(ctx);
+		Promise.resolve(result).catch(fail);
 	} catch (err) {
 		fail(err);
 	}

@@ -3,7 +3,7 @@ import * as ReactJsxRuntime from "react/jsx-runtime";
 import * as ReactDom from "react-dom";
 import * as Cordis from "cordis";
 import type { Context, Fiber } from "cordis";
-import { extensionViewId, type ExtensionsOverview, type InstalledExtension } from "../../shared/extensions";
+import { extensionCommandId, extensionViewId, type ExtensionsOverview, type InstalledExtension } from "../../shared/extensions";
 import { EXTENSION_FAILURE_HISTORY_LIMIT, type ExtensionFailureKind, type ExtensionFailureRecord, type ExtensionFailureReport, type ExtensionFailuresSnapshot } from "../../shared/extension-failures";
 import { api } from "../rpc";
 import { getAppRoot, observeAppSlots, resetAppRootForTests } from "./root";
@@ -334,8 +334,11 @@ function isPlugin(value: unknown): boolean {
 
 async function loadExtension(ext: InstalledExtension): Promise<void> {
 	const manifest = ext.manifest!;
-	// The manifest knows one kind today; each new kind adds its slot name here.
-	const declared = new Map([["boardViews", new Set(manifest.contributes.boardViews.map((view) => extensionViewId(manifest.id, view.id)))]]);
+	// One entry per manifest kind, keyed by its slot name; a slot not listed here refuses the extension.
+	const declared = new Map([
+		["boardViews", new Set(manifest.contributes.boardViews.map((view) => extensionViewId(manifest.id, view.id)))],
+		["commands", new Set((manifest.contributes.commands ?? []).map((command) => extensionCommandId(manifest.id, command.id)))],
+	]);
 	let url: string | null = null;
 	installRegistryGuard();
 	sentFailures.delete(ext.id);
