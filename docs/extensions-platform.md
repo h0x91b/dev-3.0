@@ -210,8 +210,9 @@ come from the internal `taskMarkers` contribution slot (`src/mainview/task-marke
 - Before `taskDetailSections` opens: an extension metadata row over the budget of 3 is only logged today, and its
   reason must reach the extension's Extensions row; an extension section's heading is its own `title()`, and it must
   become the host-drawn `From <extension name>` label, which needs the extension's identity on the item; and a
-  section must stay read-only (links and navigation only), a contract rule the host cannot enforce under full trust. Its once-per-failure log (`reportedFailures` in `TaskDetailSections.tsx`) is module-global and
-  cleared only in tests, so it must reset when an extension unloads, or a reloaded one that fails the same way logs nothing.
+  section must stay read-only (links and navigation only), a contract rule the host cannot enforce under full trust.
+  Its once-per-failure log (`reportedFailures` in `TaskDetailSections.tsx`) is module-global and cleared only in
+  tests, so it must reset when an extension unloads, or a reloaded one that fails the same way logs nothing.
 
 ### Phase 5: dev3's own agent harness (Pi backend, Cordis frontend)
 
@@ -239,6 +240,10 @@ What it changes:
   user decides otherwise.
 - Release isolation: the harness ships behind a default-off setting in Settings → Advanced Experience (a setting,
   not a feature flag) until it is complete. Phases 1–4 keep shipping normally.
+- Extension trust gets revisited before any third-party harness slot opens. Extensions run with full trust today, and
+  next to the agent conversation they could read it, steer the agent and press approvals. The opaque-origin realm
+  with capabilities is the ready upgrade path (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`,
+  "Upgrade path").
 
 ## Tech debt
 
@@ -253,3 +258,5 @@ What it changes:
   with Phase 4's opening track, when public host services exist.
 - The reliability criteria that gate Phase 4's opening track (the internal track is not gated by them).
 - The order in which Phase 4's opening track exposes slot kinds to extensions.
+- Whether extensions keep full trust once third-party harness slots open, or move to the opaque-origin realm
+  (Phase 5; `decisions/2026/12/09/extensions-run-with-honest-full-trust.md`, "Upgrade path").

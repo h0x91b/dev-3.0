@@ -1,7 +1,7 @@
 # Extensions run with honest full trust
 
-Status: **Accepted on 2026-12-09.** Arseny chose variant H, honest full trust on the VS Code / Obsidian model (relayed
-by coordinator task seq:2526). This record states the decision only. The consent copy, hash-bound trust and bun-side
+Status: **Accepted on 2026-12-09.** Arseny chose honest full trust on the VS Code / Obsidian model (variant H in
+Alternatives; relayed by coordinator task seq:2526). This record states the decision only. The consent copy, hash-bound trust and bun-side
 validation below land in later PRs.
 
 ## Context
@@ -33,7 +33,8 @@ Verified in code and vendored packages on 2026-12-09 (Electrobun 1.18.1, Cordis 
   - On desktop, any code in the realm can therefore open its own encrypted RPC socket to bun.
   - In remote mode, the RPC WebSocket is same-origin and authenticated by an HttpOnly `SameSite=Strict` cookie
     (`src/bun/remote-access-server.ts`). The browser attaches that cookie to any same-origin socket the page opens.
-- **The RPC surface executes code by design.** `src/shared/types/rpc-schema.ts` has 385 methods. Some of them run code:
+- **The RPC surface executes code by design.** `src/shared/types/rpc-schema.ts` has several hundred methods. Some of
+  them run code:
   - `updateProjectSettings` (setup and dev scripts) followed by `runDevServer`;
   - `saveAgents` and `setAgentBinaryPath` (agent command lines);
   - `getPtyUrl` (a terminal anyone can type into);
@@ -47,6 +48,10 @@ Verified in code and vendored packages on 2026-12-09 (Electrobun 1.18.1, Cordis 
 - **Trust is not bound to content.** `isTrusted` (`src/bun/extensions.ts`) compares the stored `publisher` string with
   the publisher the manifest declares for itself. If someone rewrites `~/.dev3.0/extensions/<id>/index.js`, the
   extension stays trusted.
+- **Trust records are rewritten whole.** `normalizeExtensionsState` (`src/shared/extensions.ts`) rebuilds each trust
+  record as `{ publisher, consentedAt }`. `updateExtensionsState` writes that object back on every install, toggle,
+  kill-switch flip and uninstall. Any field a newer version adds to `extensions-state.json` is stripped the moment an
+  older version on the machine touches the file.
 - **Cordis `inject` is not access control.** On a missing service the context proxy builds the error but still
   resolves the property through `internal/get` (`node_modules/cordis/lib/index.js`, `ReflectService.handler`).
   `ctx.root` and plain globals stay reachable.
@@ -71,7 +76,13 @@ of implying a fence it does not have.
    `dev3-extension.json`).
    - Any change asks for consent again. That includes an update from the same publisher, which today skips consent.
    - A file changed on disk outside the install flow turns the extension **Not trusted** until it is reviewed.
-   - Older app versions ignore the new field. A trust record that has no hash yet adopts the current hash on first load.
+   - **The hashes live in a parallel file**, `~/.dev3.0/extensions-trust-hashes.json`, which older versions never read
+     or rewrite (on-disk rule 5 in `AGENTS.md`). They are not a field in `extensions-state.json`, because older
+     versions strip unknown fields there (Investigation).
+   - **No hash means Not trusted.** An extension trusted by `extensions-state.json` but with no matching entry in the
+     hash file is not trusted until the user reviews it again. Nothing adopts the current hash silently. So upgrading
+     to the first version with hash binding asks once for every installed extension, and so does deleting an entry by
+     hand.
 3. **B stays, as the contract shape only.** The narrow, documented `ctx.*` services and slot items are what dev3
    supports and versions under `EXTENSION_API_VERSION`. The docs call that a contract, not a boundary. Reaching past
    it (raw `api`, DOM, globals) is unsupported and may break without a version bump. New public services and slot
@@ -102,9 +113,15 @@ What this changes elsewhere:
   In the harness it can steer the agent and approve its tools.
 - **Buggy extension:** a throw is caught by the existing fallbacks, but a busy loop freezes the window and stray DOM or
   global writes can break dev3. The kill switch is the recovery.
-- **Compromised update:** hash-bound trust catches a silent swap by anything outside dev3, such as a supply-chain write
-  to the folder or a hijacked download. Two gaps remain. A re-consent the user clicks through still runs the new
-  code. And a trusted extension that is already loaded can call any RPC, `trustExtension` included.
+- **Compromised update:** the hash only stops writers that do not know about dev3, such as an agent, a sync tool or an
+  accidental edit changing `index.js` in place. It does not stop:
+  - a dev3-aware attacker: anything that can write the extension folder runs as the same user and can rewrite the
+    hash file too;
+  - a malicious update installed through Settings: install takes a folder and shows the consent dialog again, and a
+    re-consent the user clicks through runs the new code;
+  - a trusted extension that is already loaded: it can call any RPC, `trustExtension` included;
+  - an older app version on the machine: it still trusts by publisher alone, so it runs a swapped `index.js`. The newer
+    version then sees the mismatch and asks again.
 - **Remote mode:** a trusted extension runs in every remote browser session too, with that session's rights.
 
 ## Risks
@@ -112,7 +129,11 @@ What this changes elsewhere:
 - Consent fatigue: re-consent on every update trains users to click through.
 - The harness raises the stakes: a widget that can read a conversation full of code and secrets, and press Approve, is
   a much bigger grant than a board view.
-- Adopting the hash on first load trusts whatever is on disk at that moment.
+- The hash file is a second source of trust that can drift from `extensions-state.json`. The design resolves every
+  drift towards Not trusted, which costs an extra consent prompt (once at the upgrade, then after any version switch
+  that reinstalled an extension) but never re-trusts silently.
+- An older version running on the same machine ignores hashes entirely; hash binding applies only while a version that
+  has it is the one loading extensions.
 - Slot items that hand over live functions or components make a later move to the realm a 2.0.0 break. Item 3's
   data-first preference is the mitigation.
 
@@ -120,7 +141,7 @@ What this changes elsewhere:
 
 | Variant | Stops malicious? | Stops buggy? | Compromised update? | Cost and contract impact | Verdict |
 |---|---|---|---|---|---|
-| **H. Honest full trust + content-bound trust** | No, by stated design | No; kill switch recovers | Hash catches silent swaps | Lowest; no contract change | **Chosen** |
+| **H. Honest full trust + content-bound trust** | No, by stated design | No; kill switch recovers | Hash catches in-place edits by writers unaware of dev3 | Lowest; no contract change | **Chosen** |
 | **C + F. Opaque-origin realm per extension + install-time capabilities, data slots first** | Yes, within grants | Globals and crashes; loops only with a Worker | Contained to its grants | High once; data slots as a minor bump, board views at 2.0.0; same in desktop and remote | **Documented upgrade path** (below) |
 | **A. Validate dangerous writes in bun** | No: scripts, agent commands and PTY input have no checkable value | No | No | Low per handler, endless list | Kept as bun's own boundary (item 4), not an extension boundary |
 | **B. Narrow `ctx`, no `api`** | No: globals and the cookie socket remain | Partly | No | Low | Kept as the contract shape (item 3) |
