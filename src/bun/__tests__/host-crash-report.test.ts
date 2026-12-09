@@ -54,10 +54,11 @@ describe("buildBunReportTrace", () => {
 		expect(trace).toBe("1.3.14/l_10d9b296AAA2AA");
 	});
 
-	it("returns null without a Bun version or revision", () => {
+	it("returns null without a Bun version or a full revision", () => {
 		const input = { platform: "darwin", arch: "arm64", signal: null, frames: [] };
 		expect(buildBunReportTrace({ ...input, version: "", revision: "0d9b296" })).toBeNull();
 		expect(buildBunReportTrace({ ...input, version: "1.3.14", revision: "" })).toBeNull();
+		expect(buildBunReportTrace({ ...input, version: "1.3.14", revision: "0d9b2" })).toBeNull();
 	});
 
 	it("returns null for an unsupported platform", () => {

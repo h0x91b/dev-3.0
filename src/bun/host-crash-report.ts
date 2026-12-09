@@ -1,9 +1,6 @@
 /** Pure helpers for the host crash capture: bun.report links, .ips parsing, log-file bookkeeping. */
 
-const HOST_STDERR_KEEP = 10;
-const STDERR_TAIL_LINES = 40;
 export const STDERR_TAIL_CHARS = 8 * 1024;
-const TOP_FRAME_COUNT = 12;
 
 const VLQ_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -49,7 +46,7 @@ interface BunReportInput {
  */
 export function buildBunReportTrace(input: BunReportInput): string | null {
 	const platformChar = bunReportPlatformChar(input.platform, input.arch);
-	if (!platformChar || !input.version || !input.revision) return null;
+	if (!platformChar || !input.version || input.revision.length < 7) return null;
 	let out = `${input.version}/${platformChar}_1${input.revision.slice(0, 7)}${vlq(0)}${vlq(0)}`;
 	for (const frame of input.frames) out += frame.imageIndex === 0 ? vlq(frame.imageOffset - 1) : "_";
 	out += vlq(0);
@@ -57,8 +54,6 @@ export function buildBunReportTrace(input: BunReportInput): string | null {
 	out += reason ? `${reason}${vlq(0)}${vlq(0)}` : "1";
 	return out;
 }
-
-const BUN_REPORT_ORIGIN = "https://bun.report/";
 
 interface IpsImage {
 	name: string;
@@ -132,15 +127,7 @@ export function pickIpsForPid(candidates: ParsedIps[], pid: number): ParsedIps |
 	return best;
 }
 
-function faultingThreadOf(ips: ParsedIps): IpsThread | null {
-	return ips.faultingThread === null ? null : (ips.threads[ips.faultingThread] ?? null);
-}
-
-function frameLabel(ips: ParsedIps, frame: IpsFrame): string {
-	return `${ips.images[frame.imageIndex]?.name ?? "?"}+0x${frame.imageOffset.toString(16)}`;
-}
-
-export function extractStderrTail(text: string, maxLines = STDERR_TAIL_LINES, maxChars = STDERR_TAIL_CHARS): string {
+export function extractStderrTail(text: string, maxLines = 40, maxChars = STDERR_TAIL_CHARS): string {
 	const lines = text.split("\n");
 	while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
 	const tail = lines.slice(-maxLines).join("\n");
@@ -175,7 +162,7 @@ export interface BunRuntimeInfo {
 
 /** `ips` is null when only the stderr tail showed a panic. */
 export function buildCrashSummary(pid: number, ips: ParsedIps | null, stderrTail: string, bun: BunRuntimeInfo): CrashSummary {
-	const thread = ips ? faultingThreadOf(ips) : null;
+	const thread = ips && ips.faultingThread !== null ? (ips.threads[ips.faultingThread] ?? null) : null;
 	// A version change between the crash and this restart can make the link point at the wrong Bun.
 	const trace = ips && thread ? buildBunReportTrace({ ...bun, signal: ips.signal, frames: thread.frames }) : null;
 	return {
@@ -186,8 +173,8 @@ export function buildCrashSummary(pid: number, ips: ParsedIps | null, stderrTail
 		signal: ips?.signal ?? null,
 		faultingThread: ips?.faultingThread ?? null,
 		faultingThreadName: thread?.name ?? null,
-		frames: ips && thread ? thread.frames.slice(0, TOP_FRAME_COUNT).map((f) => frameLabel(ips, f)) : [],
-		bunReportUrl: trace ? BUN_REPORT_ORIGIN + trace : null,
+		frames: ips && thread ? thread.frames.slice(0, 12).map((f) => `${ips.images[f.imageIndex]?.name ?? "?"}+0x${f.imageOffset.toString(16)}`) : [],
+		bunReportUrl: trace ? `https://bun.report/${trace}` : null,
 		binaryUuid: ips?.images[0]?.uuid ?? null,
 		stderrTail,
 	};
@@ -204,7 +191,7 @@ export function hostLogBase(now: Date, pid: number): string {
 
 const HOST_FILE_RE = /^(host-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(\d+))\.(stderr\.log|crash\.json)$/;
 
-interface HostFileName {
+export interface HostFileName {
 	base: string;
 	pid: number;
 	createdAtMs: number;
@@ -224,7 +211,7 @@ export function parseHostFileName(name: string): HostFileName | null {
 }
 
 /** Files to delete: everything of a run older than the newest `keep` runs, unless that run's process is alive. */
-export function selectHostFilesToPrune(names: string[], isAlive: (pid: number) => boolean, keep = HOST_STDERR_KEEP): string[] {
+export function selectHostFilesToPrune(names: string[], isAlive: (pid: number) => boolean, keep = 10): string[] {
 	const runs = new Map<string, { pid: number; files: string[] }>();
 	for (const name of names) {
 		const parsed = parseHostFileName(name);

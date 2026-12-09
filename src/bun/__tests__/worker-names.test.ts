@@ -2,13 +2,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const SRC = join(__dirname, "../..");
+const HOST_SOURCES = [join(__dirname, ".."), join(__dirname, "../../cli"), join(__dirname, "../../shared")];
 const LINUX_THREAD_NAME_MAX = 15;
 
 function sourceFiles(dir: string): string[] {
 	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
 		const path = join(dir, entry.name);
-		if (entry.isDirectory()) return entry.name === "__tests__" ? [] : sourceFiles(path);
+		if (entry.isDirectory()) return entry.name === "__tests__" || entry.name === "node_modules" ? [] : sourceFiles(path);
 		return /\.tsx?$/.test(entry.name) ? [path] : [];
 	});
 }
@@ -31,7 +31,7 @@ function workerCalls(text: string): string[] {
 }
 
 describe("worker names", () => {
-	const calls = sourceFiles(SRC).flatMap((file) => workerCalls(readFileSync(file, "utf8")).map((call) => ({ file, call })));
+	const calls = HOST_SOURCES.flatMap(sourceFiles).flatMap((file) => workerCalls(readFileSync(file, "utf8")).map((call) => ({ file, call })));
 	const names = calls.map(({ call }) => /\bname:\s*"(dev3-[^"]*)"/.exec(call)?.[1]);
 
 	it("finds the dev3 Workers", () => {

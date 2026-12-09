@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createLogger, getLogPath } from "./logger";
 import {
 	buildCrashSummary, containsBunPanic, extractStderrTail, hostLogBase, parseHostFileName, parseIps, pickIpsForPid, selectHostFilesToPrune,
-	STDERR_TAIL_CHARS, type BunRuntimeInfo, type ParsedIps,
+	STDERR_TAIL_CHARS, type BunRuntimeInfo, type HostFileName, type ParsedIps,
 } from "./host-crash-report";
 
 const log = createLogger("host-crash");
@@ -27,8 +27,9 @@ function isProcessAlive(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
 		return true;
-	} catch (err) {
-		return (err as NodeJS.ErrnoException).code === "EPERM";
+	} catch {
+		// EPERM means another user's process reused the pid; every dev3 host runs as this user.
+		return false;
 	}
 }
 
@@ -52,17 +53,14 @@ async function loadDup2(platform: NodeJS.Platform): Promise<Dup2> {
 	return lib.symbols.dup2 as Dup2;
 }
 
-function pruneHostCrashFiles(dir: string): number {
-	let removed = 0;
+function pruneHostCrashFiles(dir: string): void {
 	for (const name of selectHostFilesToPrune(readdirSync(dir), isProcessAlive)) {
 		try {
 			unlinkSync(join(dir, name));
-			removed += 1;
 		} catch {
 			// Best effort: a file another process holds is left for the next prune.
 		}
 	}
-	return removed;
 }
 
 export interface RedirectOptions {
@@ -96,7 +94,7 @@ export async function redirectHostStderr(options: RedirectOptions = {}): Promise
 			const bun = (globalThis as { Bun?: { version?: string; revision?: string } }).Bun;
 			writeSync(fd, `${now.toISOString()} pid=${pid} app=${options.appBuild ?? "unknown"} bun=${bun?.version ?? "?"} revision=${bun?.revision ?? "?"}\n`);
 		} finally {
-			closeSync(fd);
+			if (fd !== 2) closeSync(fd);
 		}
 		pruneHostCrashFiles(dir);
 		return path;
@@ -174,7 +172,7 @@ export function reportPreviousHostCrashes(options: ReportOptions = {}): number {
 	const nowMs = options.nowMs ?? Date.now();
 	const bunGlobal = (globalThis as { Bun?: { version?: string; revision?: string } }).Bun;
 	const bun: BunRuntimeInfo = options.bun ?? {
-		version: bunGlobal?.version ?? "", revision: bunGlobal?.revision ?? "", platform: process.platform, arch: process.arch,
+		version: bunGlobal?.version ?? "", revision: bunGlobal?.revision ?? "", platform, arch: process.arch,
 	};
 	let names: string[];
 	try {
@@ -188,29 +186,45 @@ export function reportPreviousHostCrashes(options: ReportOptions = {}): number {
 	for (const name of names) {
 		const parsed = parseHostFileName(name);
 		if (!parsed || parsed.kind !== "stderr" || parsed.pid === currentPid || isAlive(parsed.pid)) continue;
-		const sidecar = `${parsed.base}.crash.json`;
-		if (existing.has(sidecar)) continue;
+		if (existing.has(`${parsed.base}.crash.json`)) continue;
 		try {
 			if (platform === "darwin") {
 				reports ??= scanCrashReports(options.reportsDir ?? join(homedir(), "Library", "Logs", "DiagnosticReports"), nowMs);
 			}
-			const since = parsed.createdAtMs - IPS_CLOCK_SLACK_MS;
-			const ips = pickIpsForPid((reports ?? []).filter((r) => r.mtimeMs >= since).map((r) => r.ips), parsed.pid);
-			const tail = extractStderrTail(readFileTail(join(dir, name), STDERR_TAIL_CHARS * 2));
-			const crashed = ips !== null || containsBunPanic(tail);
-			// A recent run may still get its .ips: leave it for the next launch instead of closing it as clean.
-			if (!crashed && nowMs - statSync(join(dir, name)).mtimeMs < RECENT_RUN_MS) continue;
-			const summary = crashed ? buildCrashSummary(parsed.pid, ips, tail, bun) : null;
-			if (summary) {
-				log.error("Previous dev3 run crashed", { ...summary });
-				reported += 1;
-			}
-			writeFileSync(join(dir, sidecar), JSON.stringify(summary ?? { crash: null }), { mode: 0o600 });
+			if (reportRun({ dir, name, parsed, platform, nowMs, bun, reports: reports ?? [] })) reported += 1;
 		} catch (err) {
 			log.warn("Could not inspect a previous host run", { error: String(err) });
 		}
 	}
 	return reported;
+}
+
+interface RunToReport {
+	dir: string;
+	name: string;
+	parsed: HostFileName;
+	platform: NodeJS.Platform;
+	nowMs: number;
+	bun: BunRuntimeInfo;
+	reports: IpsCandidate[];
+}
+
+/** Inspects one finished run and writes its sidecar; returns true when a crash was logged. */
+function reportRun({ dir, name, parsed, platform, nowMs, bun, reports }: RunToReport): boolean {
+	const since = parsed.createdAtMs - IPS_CLOCK_SLACK_MS;
+	const ips = pickIpsForPid(reports.filter((r) => r.mtimeMs >= since).map((r) => r.ips), parsed.pid);
+	const tail = extractStderrTail(readFileTail(join(dir, name), STDERR_TAIL_CHARS * 2));
+	const sidecar = join(dir, `${parsed.base}.crash.json`);
+	if (ips === null && !containsBunPanic(tail)) {
+		// macOS writes the .ips well after the crash: a recent run is left for the next launch instead of closed as clean.
+		if (platform === "darwin" && nowMs - statSync(join(dir, name)).mtimeMs < RECENT_RUN_MS) return false;
+		writeFileSync(sidecar, JSON.stringify({ crash: null }), { mode: 0o600 });
+		return false;
+	}
+	const summary = buildCrashSummary(parsed.pid, ips, tail, bun);
+	log.error("Previous dev3 run crashed", { ...summary });
+	writeFileSync(sidecar, JSON.stringify(summary), { mode: 0o600 });
+	return true;
 }
 
 /** Deferred so it never delays startup. */

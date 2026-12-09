@@ -117,9 +117,6 @@ const LAUNCH_BUILD = `${APP_VERSION}+${BUILD_COMMIT}@${BUILD_TIME}`;
 
 let lastBuildTime = BUILD_TIME;
 
-await redirectHostStderr({ appBuild: LAUNCH_BUILD });
-scheduleReportPreviousHostCrashes();
-
 log.info(`=== dev-3.0 starting [${lastBuildTime}] ===`);
 log.info("All data at", { dir: DEV3_HOME });
 log.info("Log files", { dir: getLogPath() });
@@ -157,6 +154,10 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 		setRunningPeerNotice(handoff.conflicts);
 	}
 }
+
+// After the handoff: a relaunch that exits there must not add a crash file or prune a real crashed run's.
+await redirectHostStderr({ appBuild: LAUNCH_BUILD });
+scheduleReportPreviousHostCrashes();
 
 // ── Search PATH, before ANY binary lookup ──
 // Windows spells the variable `Path`; a JS env object need not fold the case, and

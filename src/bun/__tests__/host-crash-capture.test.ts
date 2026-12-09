@@ -96,6 +96,15 @@ describe("reportPreviousHostCrashes", () => {
 		expect(readdirSync(dir)).toEqual(["host-20261208-100000-600.stderr.log"]);
 	});
 
+	it("marks a recent clean run at once on Linux, where no .ips can arrive", () => {
+		const { dir, reportsDir } = setup();
+		const log = join(dir, "host-20261208-100000-650.stderr.log");
+		writeFileSync(log, "header\n");
+		touch(log, nowMs - 60_000);
+		expect(reportPreviousHostCrashes({ ...options(dir, reportsDir), platform: "linux" })).toBe(0);
+		expect(JSON.parse(readFileSync(join(dir, "host-20261208-100000-650.crash.json"), "utf8"))).toEqual({ crash: null });
+	});
+
 	it("marks the same run clean once it is old", () => {
 		const { dir, reportsDir } = setup();
 		const log = join(dir, "host-20261208-100000-600.stderr.log");
