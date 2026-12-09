@@ -1742,6 +1742,16 @@ export type AppRPCSchema = {
 				params: { path: string };
 				response: void;
 			};
+			/** Desktop only: select the file in Finder / Explorer / the file manager. */
+			revealImageFile: {
+				params: { path: string };
+				response: void;
+			};
+			/** Desktop only: put PNG bytes on the host clipboard. */
+			copyImageToClipboard: {
+				params: { pngBase64: string };
+				response: void;
+			};
 			openFolder: {
 				params: { path: string };
 				response: void;

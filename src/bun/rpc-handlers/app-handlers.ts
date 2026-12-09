@@ -998,6 +998,27 @@ async function openImageFile(params: { path: string }): Promise<void> {
 	Utils.openPath(params.path);
 }
 
+async function revealImageFile(params: { path: string }): Promise<void> {
+	log.info("→ revealImageFile", { path: params.path });
+	if (!isFullyQualifiedPath(params.path, process.platform)) {
+		throw new Error("Invalid file path");
+	}
+	if (!existsSync(params.path)) throw new Error("File not found");
+	Utils.showItemInFolder(params.path);
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/** The renderer converts to PNG first: the native clipboard takes PNG only, and WKWebView's own clipboard write loses the click gesture across that async step. */
+async function copyImageToClipboard(params: { pngBase64: string }): Promise<void> {
+	const bytes = new Uint8Array(Buffer.from(params.pngBase64, "base64"));
+	if (bytes.length < PNG_SIGNATURE.length || PNG_SIGNATURE.some((b, i) => bytes[i] !== b)) {
+		throw new Error("Not a PNG image");
+	}
+	log.info("→ copyImageToClipboard", { bytes: bytes.length });
+	Utils.clipboardWriteImage(bytes);
+}
+
 async function openFolder(params: { path: string }): Promise<void> {
 	log.info("→ openFolder", { path: params.path });
 	if (!isFullyQualifiedPath(params.path, process.platform)) {
@@ -1263,6 +1284,8 @@ export const appHandlers = {
 	openArtifactInBrowser,
 	createArtifactLink,
 	openImageFile,
+	revealImageFile,
+	copyImageToClipboard,
 	openFolder,
 	openInApp,
 	openSystemSettings,

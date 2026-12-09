@@ -7,7 +7,7 @@ import { useReviewSend } from "../review/useReviewSend";
 import { useTaskReview } from "../review/useTaskReview";
 import { api } from "../rpc";
 import { PopupBlockedError, openFileInBrowser } from "../file-open-browser";
-import { isRemote } from "../utils/platform";
+import { isMac, isRemote } from "../utils/platform";
 import { useT } from "../i18n";
 import HelpSpot from "./HelpSpot";
 import { toast } from "../toast";
@@ -16,6 +16,7 @@ import { useFocusTrap } from "../utils/useFocusTrap";
 import { registerOverlayLayer } from "../utils/overlay-layers";
 import { downloadDataUrl, downloadUrl } from "../utils/downloadBytes";
 import ImageSaveMenu from "./ImageSaveMenu";
+import { copyImageDataUrl } from "../utils/copyImage";
 import Tooltip from "./Tooltip";
 import VideoFrameThumb, { ClipPlayBadge } from "./VideoFrameThumb";
 import { primeFirstFrame } from "../utils/video-first-frame";
@@ -586,6 +587,26 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		}
 	};
 
+	const copyImage = async () => {
+		setMenu(null);
+		if (!currentUrl || isError || isRemoved || isClip) return;
+		try {
+			await copyImageDataUrl(currentUrl);
+			toast.success(t("imageViewer.imageCopied"), { taskId });
+		} catch {
+			toast.error(t("imageViewer.copyImageFailed"), { taskId });
+		}
+	};
+
+	const revealFile = async () => {
+		setMenu(null);
+		try {
+			await api.request.revealImageFile({ path: current.storedPath });
+		} catch {
+			toast.error(t("imageViewer.revealFailed"), { taskId });
+		}
+	};
+
 	const canDelete = Boolean(projectId && taskId) && isDeletableSharedMedia(current);
 	const canPin = Boolean(projectId && taskId) && !isRemoved;
 	const togglePin = async () => {
@@ -750,83 +771,118 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 					</span>
 					<HelpSpot topicId="viewer.images" />
 					{isTall && !isClip && (
-						<button
-							type="button"
-							onClick={() => setFitOverride(fit === "width" ? "fit" : "width")}
-							title={fit === "width" ? t("imageViewer.fitScreen") : t("imageViewer.fitWidth")}
-							aria-label={fit === "width" ? t("imageViewer.fitScreen") : t("imageViewer.fitWidth")}
-							className={iconBtn}
-						>
-							<span className="text-base leading-none" style={{ fontFamily: ICON }}>{fit === "width" ? "" : ""}</span>
-						</button>
+						<Tooltip content={fit === "width" ? t("imageViewer.fitScreen") : t("imageViewer.fitWidth")}>
+							<button
+								type="button"
+								onClick={() => setFitOverride(fit === "width" ? "fit" : "width")}
+								aria-label={fit === "width" ? t("imageViewer.fitScreen") : t("imageViewer.fitWidth")}
+								className={iconBtn}
+							>
+								<span className="text-base leading-none" style={{ fontFamily: ICON }}>{fit === "width" ? "" : ""}</span>
+							</button>
+						</Tooltip>
 					)}
 					{canComment && clip !== "audio" && (
+						<Tooltip content={t(clip === "video" ? "imageViewer.videoCommentMode" : "imageViewer.commentMode")}>
+							<button
+								type="button"
+								onClick={() => { setCommentMode((on) => !on); setPendingMoment(null); clearMarks(); }}
+								aria-label={t(clip === "video" ? "imageViewer.videoCommentMode" : "imageViewer.commentMode")}
+								aria-pressed={commentMode}
+								data-testid="image-viewer-comment"
+								className={`${iconBtn} ${commentMode ? "bg-accent/10 text-accent" : ""}`}
+							>
+								<span className="text-base leading-none" style={{ fontFamily: ICON }}>{"\uf075"}</span>
+							</button>
+						</Tooltip>
+					)}
+					<Tooltip content={fullscreen ? t("imageViewer.exitFullscreen") : t("imageViewer.enterFullscreen")}>
 						<button
 							type="button"
-							onClick={() => { setCommentMode((on) => !on); setPendingMoment(null); clearMarks(); }}
-							title={t(clip === "video" ? "imageViewer.videoCommentMode" : "imageViewer.commentMode")}
-							aria-label={t(clip === "video" ? "imageViewer.videoCommentMode" : "imageViewer.commentMode")}
-							aria-pressed={commentMode}
-							data-testid="image-viewer-comment"
-							className={`${iconBtn} ${commentMode ? "bg-accent/10 text-accent" : ""}`}
+							onClick={() => setFullscreen((v) => !v)}
+							aria-label={fullscreen ? t("imageViewer.exitFullscreen") : t("imageViewer.enterFullscreen")}
+							data-testid="image-viewer-fullscreen"
+							className={iconBtn}
 						>
-							<span className="text-base leading-none" style={{ fontFamily: ICON }}>{"\uf075"}</span>
+							<span className="text-base leading-none" style={{ fontFamily: ICON }}>{fullscreen ? "" : ""}</span>
 						</button>
+					</Tooltip>
+					{!isClip && (
+						<Tooltip content={t("imageViewer.copyImage")}>
+							<button
+								type="button"
+								onClick={() => void copyImage()}
+								disabled={!currentUrl || isError || isRemoved}
+								aria-label={t("imageViewer.copyImage")}
+								data-testid="image-viewer-copy-image"
+								className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
+							>
+								<span className="text-base leading-none" style={{ fontFamily: ICON }}>{"\uf03e"}</span>
+							</button>
+						</Tooltip>
 					)}
-					<button
-						type="button"
-						onClick={() => setFullscreen((v) => !v)}
-						title={fullscreen ? t("imageViewer.exitFullscreen") : t("imageViewer.enterFullscreen")}
-						aria-label={fullscreen ? t("imageViewer.exitFullscreen") : t("imageViewer.enterFullscreen")}
-						data-testid="image-viewer-fullscreen"
-						className={iconBtn}
-					>
-						<span className="text-base leading-none" style={{ fontFamily: ICON }}>{fullscreen ? "" : ""}</span>
-					</button>
-					<button
-						type="button"
-						onClick={copyPath}
-						disabled={isRemoved}
-						title={copyLabel}
-						aria-label={copyLabel}
-						data-testid="image-viewer-copy-path"
-						className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
-					>
-						<span className={`text-base leading-none ${copied ? "text-success" : ""}`} style={{ fontFamily: ICON }}>{copied ? "" : ""}</span>
-					</button>
-					<button
-						type="button"
-						onClick={saveImage}
-						disabled={!currentUrl || isError || isRemoved}
-						title={downloadLabel}
-						aria-label={downloadLabel}
-						data-testid="image-viewer-download"
-						className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
-					>
-						<span className="text-base leading-none" style={{ fontFamily: ICON }}>{""}</span>
-					</button>
-					<button
-						type="button"
-						onClick={() => (isRemote() ? openFileInBrowser(current.storedPath) : api.request.openImageFile({ path: current.storedPath }))
-							.catch((err) => toast.error(t(err instanceof PopupBlockedError ? "imageViewer.popupBlocked" : "imageViewer.openFailed"), { taskId }))}
-						disabled={isRemoved}
-						title={isRemote() ? t("imageViewer.openInTab") : t("imageViewer.open")}
-						aria-label={isRemote() ? t("imageViewer.openInTab") : t("imageViewer.open")}
-						data-testid="image-viewer-open"
-						className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
-					>
-						<span className="text-base leading-none" style={{ fontFamily: ICON }}>{""}</span>
-					</button>
-					<button
-						type="button"
-						onClick={onClose}
-						title={t("imageViewer.close")}
-						aria-label={t("imageViewer.close")}
-						data-testid="image-viewer-close"
-						className={iconBtn}
-					>
-						<span className="text-lg leading-none" style={{ fontFamily: ICON }}>{""}</span>
-					</button>
+					<Tooltip content={copyLabel}>
+						<button
+							type="button"
+							onClick={copyPath}
+							disabled={isRemoved}
+							aria-label={copyLabel}
+							data-testid="image-viewer-copy-path"
+							className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
+						>
+							<span className={`text-base leading-none ${copied ? "text-success" : ""}`} style={{ fontFamily: ICON }}>{copied ? "" : ""}</span>
+						</button>
+					</Tooltip>
+					<Tooltip content={downloadLabel}>
+						<button
+							type="button"
+							onClick={saveImage}
+							disabled={!currentUrl || isError || isRemoved}
+							aria-label={downloadLabel}
+							data-testid="image-viewer-download"
+							className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
+						>
+							<span className="text-base leading-none" style={{ fontFamily: ICON }}>{""}</span>
+						</button>
+					</Tooltip>
+					<Tooltip content={isRemote() ? t("imageViewer.openInTab") : t("imageViewer.open")}>
+						<button
+							type="button"
+							onClick={() => (isRemote() ? openFileInBrowser(current.storedPath) : api.request.openImageFile({ path: current.storedPath }))
+								.catch((err) => toast.error(t(err instanceof PopupBlockedError ? "imageViewer.popupBlocked" : "imageViewer.openFailed"), { taskId }))}
+							disabled={isRemoved}
+							aria-label={isRemote() ? t("imageViewer.openInTab") : t("imageViewer.open")}
+							data-testid="image-viewer-open"
+							className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
+						>
+							<span className="text-base leading-none" style={{ fontFamily: ICON }}>{""}</span>
+						</button>
+					</Tooltip>
+					{!isRemote() && (
+						<Tooltip content={t(isMac() ? "imageViewer.revealFinder" : "imageViewer.revealFolder")}>
+							<button
+								type="button"
+								onClick={() => void revealFile()}
+								disabled={isRemoved}
+								aria-label={t(isMac() ? "imageViewer.revealFinder" : "imageViewer.revealFolder")}
+								data-testid="image-viewer-reveal"
+								className={`${iconBtn} disabled:opacity-40 disabled:cursor-default`}
+							>
+								<span className="text-base leading-none" style={{ fontFamily: ICON }}>{"\uf07c"}</span>
+							</button>
+						</Tooltip>
+					)}
+					<Tooltip content={t("imageViewer.close")}>
+						<button
+							type="button"
+							onClick={onClose}
+							aria-label={t("imageViewer.close")}
+							data-testid="image-viewer-close"
+							className={iconBtn}
+						>
+							<span className="text-lg leading-none" style={{ fontFamily: ICON }}>{""}</span>
+						</button>
+					</Tooltip>
 				</div>
 
 				{/* Stage (+ the review aside in comment mode) */}
@@ -1093,6 +1149,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						at={menu}
 						onDownload={saveImage}
 						onCopyPath={() => { setMenu(null); void copyPath(); }}
+						onCopyImage={!isClip && currentUrl && !isError && !isRemoved ? () => void copyImage() : undefined}
+						onReveal={!isRemote() && !isRemoved ? () => void revealFile() : undefined}
 						onClose={() => setMenu(null)}
 						onDelete={canDelete ? () => void deleteCurrent() : undefined}
 						onTogglePin={canPin ? () => void togglePin() : undefined}
