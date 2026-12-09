@@ -1065,12 +1065,15 @@ async function setTaskForeignCode(params: { taskId: string; projectId: string; f
 	return updated;
 }
 
-function assertStartBranchChangeable(task: Task): void {
+function assertStartBranchChangeable(project: Project, task: Task): void {
 	if (task.status !== "todo" || task.worktreePath) {
 		throw new Error(`The start branch can only be changed on a To Do task that has not started (got ${task.status}).`);
 	}
 	if (task.taskType === "pr-review") {
 		throw new Error("A review task starts on its pull request; create a new review task instead.");
+	}
+	if (!taskUsesWorktree(project, { ownWorktree: task.ownWorktree })) {
+		throw new Error("This task works in the project folder, so it has no start branch.");
 	}
 }
 
@@ -1080,16 +1083,18 @@ function assertStartBranchChangeable(task: Task): void {
  */
 export async function setTaskStartBranch(project: Project, taskId: string, ref: string | null): Promise<Task> {
 	const task = await data.getTask(project, taskId);
-	assertStartBranchChangeable(task);
+	assertStartBranchChangeable(project, task);
 	const branch = ref === null ? undefined : await resolveTaskStartRef({ project, branch: ref, ownWorktree: task.ownWorktree });
-	const foreignCode = branch && taskUsesWorktree(project, { ownWorktree: task.ownWorktree })
-		? await git.isForeignBranchRef(project.path, branch)
-		: false;
+	const foreignCode = branch ? await git.isForeignBranchRef(project.path, branch) : false;
 	const { task: updated } = await data.updateTaskWith(project, taskId, (current) => {
-		assertStartBranchChangeable(current);
-		const updates: Partial<Task> = { existingBranch: branch ?? null, foreignCode, preparationError: null };
-		// An Operations task's base is the attached repo's, never derived from a branch.
-		if (project.kind !== "virtual") updates.baseBranch = data.deriveTaskBaseBranch(project, branch);
+		assertStartBranchChangeable(project, current);
+		const updates: Partial<Task> = {
+			existingBranch: branch ?? null,
+			baseBranch: data.deriveTaskBaseBranch(project, branch),
+			foreignCode,
+			reviewedPr: null,
+			preparationError: null,
+		};
 		return { updates, result: undefined };
 	});
 	boardPorts.push("taskUpdated", { projectId: project.id, task: updated });

@@ -189,6 +189,7 @@ const kanban = {
 	"task.run": "Запустить",
 	"task.startFromBase": "Начать от {base}",
 	"task.startFromBaseFailed": "Не удалось сбросить стартовую ветку: {error}",
+	"task.startBranchMissingReviewHint": "Создайте новую задачу-ревью для другого pull request.",
 	"task.saveAndRun": "Сохранить и запустить",
 	"task.addVariant": "+ Вариант",
 	"task.preparing": "Подготовка…",

@@ -4884,6 +4884,7 @@ describe("handlers.setTaskStartBranch", () => {
 		status: "todo", seq: 7, title: "Keep me", description: "Keep this description",
 		existingBranch: "origin/diver/merged-away", baseBranch: "diver/merged-away", foreignCode: true,
 		preparationError: 'The branch "origin/diver/merged-away" this task starts from no longer exists.',
+		reviewedPr: { number: 42, url: "https://github.com/o/r/pull/42" },
 		...overrides,
 	});
 
@@ -4898,6 +4899,7 @@ describe("handlers.setTaskStartBranch", () => {
 		expect(saved.baseBranch).toBe("main");
 		expect(saved.foreignCode).toBe(false);
 		expect(saved.preparationError).toBeNull();
+		expect(saved.reviewedPr).toBeNull();
 		expect(saved).toMatchObject({ seq: 7, title: "Keep me", description: "Keep this description", id: "task-1" });
 		expect(git.refExists).not.toHaveBeenCalled();
 	});
@@ -4914,6 +4916,7 @@ describe("handlers.setTaskStartBranch", () => {
 		expect(data.deriveTaskBaseBranch).toHaveBeenCalledWith(project, "origin/feat/other");
 		expect(saved.foreignCode).toBe(true);
 		expect(saved.preparationError).toBeNull();
+		expect(saved.reviewedPr).toBeNull();
 	});
 
 	it("refuses a ref that does not exist and changes nothing", async () => {
@@ -4934,6 +4937,33 @@ describe("handlers.setTaskStartBranch", () => {
 		mockTaskWrites(stranded({ worktreePath: "/tmp/old-worktree" }));
 		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null })).rejects.toThrow(/To Do task that has not started/);
 		expect(data.updateTask).not.toHaveBeenCalled();
+	});
+
+	it("refuses a task that works in the project folder", async () => {
+		vi.mocked(data.getProject).mockResolvedValue(makeProject({ gitWorkflow: false }));
+		mockTaskWrites(stranded());
+
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null }))
+			.rejects.toThrow("This task works in the project folder, so it has no start branch.");
+		expect(data.updateTaskWith).not.toHaveBeenCalled();
+	});
+
+	it("refuses an Operations task, even one with its own worktree, and leaves its base branch alone", async () => {
+		const project = makeProject({ id: "vp1", kind: "virtual", path: "/tmp/test-dev3/ops/operations" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		mockTaskWrites(stranded({ projectId: "vp1", baseBranch: "release", attachedRepo: "/Users/me/repo", opsWorktree: true }));
+
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "vp1", branch: null }))
+			.rejects.toThrow("This task works in the project folder, so it has no start branch.");
+		expect(data.updateTaskWith).not.toHaveBeenCalled();
+	});
+
+	it("allows a task of a no-workflow project that has its own worktree", async () => {
+		vi.mocked(data.getProject).mockResolvedValue(makeProject({ gitWorkflow: false }));
+		mockTaskWrites(stranded({ ownWorktree: true }));
+
+		const saved = await handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null });
+		expect(saved.existingBranch).toBeNull();
 	});
 
 	it("refuses a review task", async () => {

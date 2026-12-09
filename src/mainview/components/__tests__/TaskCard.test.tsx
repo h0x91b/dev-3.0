@@ -257,23 +257,48 @@ describe("TaskCard", () => {
 	describe("start-branch-missing recovery button", () => {
 		const gone = startBranchMissingMessage("origin/feat/merged-away");
 
-		it("shows one button naming the base branch, only for a startable To Do task with that failure", () => {
-			const { unmount } = renderCard(makeTask({ preparationError: gone }));
+		it("shows one button naming the base branch for a startable To Do task with that failure", () => {
+			renderCard(makeTask({ preparationError: gone }));
 			expect(within(screen.getByRole("alert")).getAllByRole("button")).toHaveLength(1);
 			expect(within(screen.getByRole("alert")).getByRole("button", { name: `Start from ${project.defaultBaseBranch}` })).toBeEnabled();
-			unmount();
+		});
 
-			const hidden: Array<[string, Task]> = [
-				["review task", makeTask({ preparationError: gone, taskType: "pr-review" })],
-				["draft", makeTask({ preparationError: gone, draft: true })],
-				["other failure", makeTask({ preparationError: "tmux failed to spawn" })],
-				["no failure", makeTask()],
-			];
-			for (const [label, task] of hidden) {
-				renderCard(task);
-				expect(screen.queryByRole("button", { name: /^Start from /i }), label).toBeNull();
-				cleanup();
-			}
+		it.each<[string, Partial<Task>]>([
+			["review task", { preparationError: gone, taskType: "pr-review" }],
+			["draft", { preparationError: gone, draft: true }],
+			["other failure", { preparationError: "tmux failed to spawn" }],
+			["no failure", {}],
+		])("shows no button for a %s", (_label, overrides) => {
+			renderCard(makeTask(overrides));
+			expect(screen.queryByRole("button", { name: /^Start from /i })).toBeNull();
+		});
+
+		it("names the project's default base branch, not a hard-coded main", () => {
+			renderCard(makeTask({ preparationError: gone }), { projectOverride: { ...project, defaultBaseBranch: "develop" } });
+			expect(screen.getByRole("button", { name: "Start from develop" })).toBeEnabled();
+		});
+
+		it("tells a review task to create a new review, with no button", () => {
+			renderCard(makeTask({ preparationError: gone, taskType: "pr-review" }));
+			expect(within(screen.getByRole("alert")).getByText("Create a new review task for another pull request.")).toBeInTheDocument();
+		});
+
+		it("shows no review hint on an ordinary task", () => {
+			renderCard(makeTask({ preparationError: gone }));
+			expect(screen.queryByText("Create a new review task for another pull request.")).toBeNull();
+		});
+
+		it("disables the button while the reset is pending and re-enables it after a failure", async () => {
+			let rejectReset: (err: Error) => void = () => {};
+			mockedApi.request.setTaskStartBranch.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectReset = reject; }));
+			renderCard(makeTask({ preparationError: gone }));
+			const button = screen.getByRole("button", { name: `Start from ${project.defaultBaseBranch}` });
+
+			await userEvent.click(button);
+			expect(button).toBeDisabled();
+
+			rejectReset(new Error("boom"));
+			await waitFor(() => expect(button).toBeEnabled());
 		});
 
 		it("clears the start branch through the RPC, then starts the task like Run does", async () => {
@@ -300,7 +325,7 @@ describe("TaskCard", () => {
 
 			await waitFor(() => expect(mockedApi.request.setTaskStartBranch).toHaveBeenCalled());
 			expect(onLaunchVariants).not.toHaveBeenCalled();
-			expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Could not reset the start branch"), expect.anything());
+			expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn’t reset the start branch"), expect.anything());
 		});
 	});
 
