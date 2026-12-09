@@ -7,7 +7,7 @@ import { extensionViewId, type ExtensionsOverview, type InstalledExtension } fro
 import { EXTENSION_FAILURE_HISTORY_LIMIT, type ExtensionFailureKind, type ExtensionFailureRecord, type ExtensionFailureReport, type ExtensionFailuresSnapshot } from "../../shared/extension-failures";
 import { api } from "../rpc";
 import { getAppRoot, observeAppSlots, resetAppRootForTests } from "./root";
-import type { SlotItem, SlotRegistry } from "./slot-registry";
+import type { SlotEntry, SlotItem, SlotRegistry } from "./slot-registry";
 import { resetMenuRowFailuresForTests } from "./menu-rows";
 import { reloadPage } from "../tab-close-guard";
 
@@ -53,10 +53,13 @@ let builtinPlugins: readonly BuiltinPlugin[] = [];
 const builtinFibers = new Map<string, Fiber>();
 /** Per extension: its fiber, and the item ids its manifest declares, per slot name. */
 const extensionFibers = new Map<string, { fiber: Fiber; declared: ReadonlyMap<string, ReadonlySet<string>> }>();
+/** The index behind ownership lookups: each extension's current fiber, to its id. */
+const fiberOwners = new Map<Fiber, string>();
 let snapshot: RuntimeSnapshot = { overview: null, loads: {}, failures: {} };
 const listeners = new Set<() => void>();
 let guardInstalled = false;
-const guardedSlots = new Set<SlotRegistry<SlotItem>>();
+/** Items registered while an extension starts, before its fiber is known: checked once it is. */
+let unattributed: { slot: SlotRegistry<SlotItem>; entry: SlotEntry<SlotItem> }[] = [];
 /** The extension whose module is being evaluated / started right now (loads are serialized). */
 let loadingExtension: string | null = null;
 const refusals = new Map<string, string>();
@@ -133,7 +136,8 @@ function owningExtension(ctx: Context): string | undefined {
 function owningExtensionOfFiber(start: Fiber | undefined): string | undefined {
 	let fiber: Fiber | undefined = start;
 	for (let depth = 0; fiber && depth < 64; depth++) {
-		for (const [id, entry] of extensionFibers) if (entry.fiber === fiber) return id;
+		const id = fiberOwners.get(fiber);
+		if (id !== undefined) return id;
 		const parentFiber: Fiber | undefined = fiber.parent?.fiber;
 		if (parentFiber === fiber) break;
 		fiber = parentFiber;
@@ -272,7 +276,6 @@ function installRegistryGuard(): void {
 	guardInstalled = true;
 	watchPluginStates(getAppRoot());
 	observeAppSlots((slot) => {
-		guardedSlots.add(slot);
 		slot.onRefused((id, ctx) => {
 			const owner = owningExtension(ctx) ?? loadingExtension;
 			if (!owner) return;
@@ -280,29 +283,43 @@ function installRegistryGuard(): void {
 			refusals.set(owner, error);
 			reportExtensionFailure({ extensionId: owner, kind: "guard", message: error, slot: slot.name, itemId: id }, true);
 		});
-		slot.subscribe(enforceDeclaredItems);
+		slot.onRegistered((entry) => enforceDeclared(slot, entry));
 	});
 }
 
-function enforceDeclaredItems(): void {
-	for (const slot of guardedSlots) {
-		for (const item of slot.list()) {
-			const owner = owningExtension(item.ctx);
-			if (!owner) continue;
-			const entry = extensionFibers.get(owner);
-			if (entry && !entry.declared.get(slot.name)?.has(item.def.id)) {
-				const error = `registered an undeclared ${slot.noun} "${item.def.id}"`;
-				reportExtensionFailure({ extensionId: owner, kind: "guard", message: error, slot: slot.name, itemId: item.def.id }, true);
-				unloadExtension(owner, { state: "failed", error });
-			}
-		}
+/** Checks the one item that just landed, so loading N extensions costs N checks, not a rescan per change. */
+function enforceDeclared(slot: SlotRegistry<SlotItem>, item: SlotEntry<SlotItem>): void {
+	const owner = owningExtension(item.ctx);
+	if (!owner) {
+		if (loadingExtension) unattributed.push({ slot, entry: item });
+		return;
 	}
+	const entry = extensionFibers.get(owner);
+	if (entry && !entry.declared.get(slot.name)?.has(item.def.id)) {
+		const error = `registered an undeclared ${slot.noun} "${item.def.id}"`;
+		reportExtensionFailure({ extensionId: owner, kind: "guard", message: error, slot: slot.name, itemId: item.def.id }, true);
+		unloadExtension(owner, { state: "failed", error });
+	}
+}
+
+function enforceUnattributed(): void {
+	const pending = unattributed;
+	unattributed = [];
+	for (const { slot, entry } of pending) if (slot.get(entry.def.id) === entry) enforceDeclared(slot, entry);
+}
+
+function trackExtensionFiber(id: string, fiber: Fiber, declared: ReadonlyMap<string, ReadonlySet<string>>): void {
+	const previous = extensionFibers.get(id);
+	if (previous) fiberOwners.delete(previous.fiber);
+	extensionFibers.set(id, { fiber, declared });
+	fiberOwners.set(fiber, id);
 }
 
 function unloadExtension(id: string, outcome?: ExtensionLoadState): void {
 	const entry = extensionFibers.get(id);
 	if (entry) {
 		extensionFibers.delete(id);
+		fiberOwners.delete(entry.fiber);
 		void entry.fiber.dispose();
 	}
 	const loads = { ...snapshot.loads };
@@ -330,14 +347,14 @@ async function loadExtension(ext: InstalledExtension): Promise<void> {
 		if (!isPlugin(mod.default)) throw new Error("index.js must default-export a Cordis plugin");
 		loadingExtension = ext.id;
 		refusals.delete(ext.id);
+		unattributed = [];
 		const fiber = getAppRoot().plugin(mod.default as Parameters<Context["plugin"]>[0]);
-		extensionFibers.set(ext.id, { fiber, declared });
+		trackExtensionFiber(ext.id, fiber, declared);
 		// `plugin()` hands back a thenable wrapper; the fiber a plugin's context points at is
 		// what it resolves to, so ownership checks can only start once it has.
 		const started = await fiber;
-		const entry = extensionFibers.get(ext.id);
-		if (entry) entry.fiber = started;
-		enforceDeclaredItems();
+		if (extensionFibers.has(ext.id)) trackExtensionFiber(ext.id, started, declared);
+		enforceUnattributed();
 		if (!extensionFibers.has(ext.id)) return; // unloaded by the guard while starting
 		const refusal = refusals.get(ext.id);
 		if (refusal) throw new Error(refusal);
@@ -351,6 +368,7 @@ async function loadExtension(ext: InstalledExtension): Promise<void> {
 		unloadExtension(ext.id, { state: "failed", error: refusal ?? message });
 	} finally {
 		loadingExtension = null;
+		unattributed = [];
 		if (url) URL.revokeObjectURL(url);
 	}
 }
@@ -484,8 +502,9 @@ export function resetPluginsForTests(): void {
 	resetAppRootForTests();
 	builtinPlugins = [];
 	builtinFibers.clear();
-	guardedSlots.clear();
+	unattributed = [];
 	extensionFibers.clear();
+	fiberOwners.clear();
 	snapshot = { overview: null, loads: {}, failures: {} };
 	sentFailures.clear();
 	startedReported.clear();
