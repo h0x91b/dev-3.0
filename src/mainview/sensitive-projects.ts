@@ -125,7 +125,7 @@ export function useProjectPrivacy(): ProjectPrivacy {
 		[streamerMode, ids],
 	);
 	const maskClass = useCallback(
-		(ref: ProjectRef) => (isLocked(ref) || (streamerMode && !loaded && typeof ref === "string") ? MASK_CLASS : ""),
+		(ref: ProjectRef) => (isLocked(ref) || (streamerMode && !loaded && typeof ref === "string" && ref !== "") ? MASK_CLASS : ""),
 		[isLocked, streamerMode, loaded],
 	);
 	return useMemo(() => ({ streamerMode, isLocked, maskClass }), [streamerMode, isLocked, maskClass]);
