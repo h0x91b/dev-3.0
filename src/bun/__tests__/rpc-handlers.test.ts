@@ -4908,12 +4908,12 @@ describe("handlers.setTaskStartBranch", () => {
 	it("derives the base branch from the raw project record, as task creation does", async () => {
 		const project = makeProject({ defaultBaseBranch: "main" });
 		vi.mocked(data.getProject).mockResolvedValue(project);
-		vi.mocked(repoConfig.resolveProjectConfig).mockResolvedValueOnce({ ...project, defaultBaseBranch: "develop" });
 		mockTaskWrites(stranded());
 
 		const saved = await handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null });
 
 		expect(saved.baseBranch).toBe("main");
+		expect(repoConfig.resolveProjectConfig).not.toHaveBeenCalled();
 	});
 
 	it("points the task at another existing ref and recomputes foreignCode", async () => {
