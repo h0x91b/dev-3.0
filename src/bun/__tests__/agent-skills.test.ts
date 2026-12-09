@@ -969,6 +969,14 @@ describe("dev3-extensions skill content", () => {
 		expect(skill).toContain('const VIEW_ID = "my-view:main"');
 		expect(skill).toContain('"boardViews": [{ "id": "main", "label": "My view" }]');
 		expect(skill).toContain('inject: ["board", "boardViews"]');
+
+		// documents the public command contract (API 1.2.0), the narrow cmd context included
+		expect(skill).toContain("**`ctx.commands.register(def)`**");
+		for (const member of ["projectId", "taskId", "locale", "openDashboard()", "openProject(projectId)", "toast.info/success/error(message)"]) {
+			expect(skill, member).toContain(member);
+		}
+		expect(skill).toContain("`contributes.commands`");
+		expect(skill).toContain("callback failure in commands item");
 	});
 
 	it("never forges consent and stays out of the capped protocol body", () => {

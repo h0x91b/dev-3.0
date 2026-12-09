@@ -545,12 +545,12 @@ const TMUX_OPENAI_YAML = `interface:
 // ---- dev3-extensions skill (write a board-view extension) ----
 
 const EXTENSIONS_SKILL_DESCRIPTION =
-	"Write, install, screenshot and debug a dev3 board-view extension (a Cordis plugin that adds a view to the project board via ctx.board). Use when the user wants a custom board view, a dev3 extension or plugin, asks how to extend the dev3 board, or an extension shows Failed to load, Not trusted, Incompatible or falls back to Kanban.";
+	"Write, install, screenshot and debug a dev3 extension (a Cordis plugin that adds a view to the project board via ctx.board, or commands to the ⇧⌘P palette via ctx.commands). Use when the user wants a custom board view or palette command, a dev3 extension or plugin, asks how to extend dev3, or an extension shows Failed to load, Not trusted, Incompatible or falls back to Kanban.";
 
-const EXTENSIONS_SKILL_BODY = `# dev3-extensions — write, install, see and debug a board-view extension
+const EXTENSIONS_SKILL_BODY = `# dev3-extensions — write, install, see and debug a dev3 extension
 
-A dev3 **extension** adds **board views**: new ways to show a project or space board next to Kanban, Table,
-Tree and Attention. It is a folder with two files and no build step. This skill carries the whole contract,
+A dev3 **extension** adds **board views** (new ways to show a project or space board next to Kanban, Table,
+Tree and Attention) and **⇧⌘P palette commands**. It is a folder with two files and no build step. This skill carries the whole contract,
 so it works whether or not dev3's source is on this machine.
 
 > **Extensions are not sandboxed.** They run inside the dev3 window with the same rights as dev3 itself. Never
@@ -605,8 +605,9 @@ name that differs from the id is rejected.
 | \`id\` | 2–64 chars of \`a-z\`, \`0-9\`, \`-\`, starting with a letter or digit. \`builtin\`, \`dev3\`, \`third-party\`, \`third_party\` are reserved |
 | \`name\`, \`publisher\` | Required, max 80 chars. Shown in Settings and the consent dialog. Trust is bound to \`id\` + \`publisher\`: change the publisher and the user must consent again |
 | \`version\` | Semver, e.g. \`1.2.0\` |
-| \`engines.dev3\` | Semver range over the **extension API version** (\`1.1.0\` today; dev3 names it only in the consent dialog of an incompatible extension), not over the app version. Use \`^1.0.0\`. A range the app does not satisfy leaves it installed but **Incompatible** and off |
-| \`contributes.boardViews\` | 1–16 views, each \`{ id, label }\`; view id \`a-z0-9-\`, label max 40 chars. The id you register at runtime is \`<extension id>:<view id>\` |
+| \`engines.dev3\` | Semver range over the **extension API version** (\`1.2.0\` today; dev3 names it only in the consent dialog of an incompatible extension), not over the app version. Use \`^1.0.0\` for views only, \`^1.2.0\` once you add commands. A range the app does not satisfy leaves it installed but **Incompatible** and off |
+| \`contributes.boardViews\` | 0–16 views, each \`{ id, label }\`; view id \`a-z0-9-\`, label max 40 chars. The id you register at runtime is \`<extension id>:<view id>\` |
+| \`contributes.commands\` | 0–32 palette commands, each \`{ id }\` (API 1.2.0); the id you register is \`<extension id>:<command id>\`. At least one view or command in total |
 | \`main\` | Must be \`"index.js"\` |
 
 \`index.js\` — a complete, working starting point:
@@ -690,6 +691,36 @@ Everything you register is undone automatically when the plugin stops, so there 
 
 Registering an id the manifest does not declare, or one that another live view already owns (a \`builtin:\` id,
 another extension's id), makes dev3 unload the whole extension and mark it **Failed to load**.
+
+**\`ctx.commands.register(def)\`** — a ⇧⌘P palette command (API 1.2.0; add \`"commands"\` to \`inject\` and declare
+\`"commands": [{ "id": "open-top" }]\` in the manifest). Only these fields are read:
+
+| Field | Meaning |
+|---|---|
+| \`id\` | \`<extension id>:<command id>\`, exactly as declared |
+| \`title\` | A string, or \`{ en, ru?, es? }\` with \`en\` as the fallback; 1–80 chars each. dev3 translates nothing for you |
+| \`scope\` | \`"always"\` (default), \`"project"\` (the screen belongs to a project) or \`"task"\` (a task is open) |
+| \`order\` | Sorts your own commands; extension commands always list after every built-in |
+| \`when(cmd)\` | Optional; the command shows only when it returns exactly \`true\` |
+| \`run(cmd)\` | Required; may return a promise |
+
+\`cmd\` is the command's own context, **not** your plugin's \`ctx\`: \`projectId\`, \`taskId\` (or \`null\`), \`locale\`,
+\`openDashboard()\`, \`openProject(projectId)\`, \`toast.info/success/error(message)\`; \`when\` gets only the first
+three. No app state, no dispatch. Need the board? Register from a plugin that injects \`board\` too and use that
+plugin's \`ctx.board\` in \`run\`; its commands then exist only while a board is open. A plugin injecting only
+\`commands\` keeps them everywhere. The palette shows each row with "From <extension name>".
+
+\`\`\`js
+ctx.commands.register({
+  id: "my-view:open-top",
+  title: { en: "Open the top task", ru: "Открыть верхнюю задачу" },
+  scope: "project",
+  run(cmd) {
+    const [top] = ctx.board.tasks();
+    if (top) ctx.board.openTask(top.id); else cmd.toast.info("Nothing here.");
+  },
+});
+\`\`\`
 
 **\`ctx.board\`** — the board on screen. Read and act **only** through it; never reach into dev3's DOM or globals.
 
@@ -835,8 +866,8 @@ Where errors surface today — check all three, they do not overlap:
   start, render crash, callback, refused), the slot and item, and the message. It covers every window, a remote
   browser included, and clears when the extension's plugin next starts cleanly.
 - **Browser console** (\`agent-browser console\`, not \`errors\`) — one \`[extensions] <id> …\` line per failure:
-  \`failed to load: …\`, \`failed to start: …\` (\`apply\` threw after load), or \`render failure in boardViews item
-  <id>: …\`, each with its stack.
+  \`failed to load: …\`, \`failed to start: …\` (\`apply\` threw after load), \`render failure in boardViews item
+  <id>: …\`, or \`callback failure in commands item <id>: when() threw: …\` / \`run() failed: …\`, each with its stack.
 - **The board** — a red notice when it shows Kanban instead of the picked view: "This board view failed to
   load…" for a render crash, "The <name> extension failed to load…" (with a **Manage views…** button) for a load
   failure.
@@ -848,7 +879,7 @@ is no log file and no CLI for it yet.
 |---|---|---|
 | "This folder is not a dev3 extension: …" on install | Manifest invalid; the message names the field | Fix it against the field table |
 | **Invalid**, "folder name … does not match id" | Folder under \`extensions/\` is named differently from \`id\` | Rename the folder to the id |
-| **Incompatible** | \`engines.dev3\` does not admit API \`1.1.0\` | Use \`^1.0.0\` |
+| **Incompatible** | \`engines.dev3\` does not admit API \`1.2.0\` | Use \`^1.0.0\` (\`^1.2.0\` with commands) |
 | **Not trusted**, "Added outside dev3" | Copied in by hand, never trusted | User: "Review and trust…" in Settings → Extensions (scoped QA: \`trust_ext\`) |
 | **Not trusted**, "Code changed since you trusted it" | A file or the publisher differs from the recorded hash | User: "Review and trust…" or install again (scoped QA: \`trust_ext\` after the copy; check the publisher) |
 | **Not trusted**, "dev3 now checks extension code — review once" | A trust record with no hash entry: trusted before hashes, or the entry is gone | User: "Review and trust…" once (scoped QA: \`trust_ext\`) |
@@ -857,6 +888,10 @@ is no log file and no CLI for it yet.
 | **Failed to load**, "registered an undeclared board view …"; the view vanished from the switcher, Kanban with "The <name> extension failed to load…" | Registered id ≠ \`<id>:<view id>\` from the manifest | Make them match; the saved view choice comes back once it loads |
 | **Failed to load**, "tried to register board view …, which another view already owns" | Id collides with a built-in or another extension | Use your own prefix |
 | **Failed to load** with your own error message, Kanban with "The <name> extension failed to load…" | \`apply\` threw, while loading or (with \`inject: ["board", ...]\`) once a board opened; the console says \`failed to start\` for the latter | Fix \`apply\`; the stack is in the console line |
+| **Failed to load**, "registered an undeclared command …" | Command id ≠ \`<id>:<command id>\` from the manifest, or a \`builtin:\` id | Make them match |
+| **Failed to load**, "Command … needs a title" / "needs a run(cmd) function" | The \`register\` def is missing a valid \`title\` or \`run\` | Fix the def |
+| Your command is missing from ⇧⌘P, status **Active** | Its \`scope\` does not fit the current screen, \`when\` did not return \`true\` (or threw: see Settings), or its plugin injects \`board\` and no board is open | Check scope and \`when\`; open a board |
+| Command runs but throws | Settings row: "Item callback failed (commands · <id>)" with the message | The console line has the stack |
 | Board shows Kanban with a red "This board view failed to load…" notice; Settings says **Active** with "Crashed while rendering (boardViews · <id>)" under it | The component threw while rendering; the choice of view is kept | The console line has the stack |
 | View missing from the switcher, status **Active** | Board is narrow and \`supportsNarrow\` is false, or the view is on another board type | Check \`formFactor\`, widen the window |
 | Status **Extensions off** | Kill switch off, or the app was launched with \`DEV3_EXTENSIONS=off\` | Turn on Settings → Extensions → "Third-party extensions" (desktop only) |
@@ -890,8 +925,8 @@ ${EXTENSIONS_SKILL_BODY}`;
 
 const EXTENSIONS_OPENAI_YAML = `interface:
   display_name: "dev3 Extensions"
-  short_description: "Write, install, screenshot and debug a dev3 board-view extension"
-  default_prompt: "Use \$dev3-extensions to write a dev3 board-view extension and verify it renders."
+  short_description: "Write, install, screenshot and debug a dev3 extension"
+  default_prompt: "Use \$dev3-extensions to write a dev3 extension (board view or palette command) and verify it."
 `;
 
 // ---- dev3 Bug Hunter skill ----

@@ -1,7 +1,7 @@
-# Writing a board-view extension
+# Writing a dev3 extension
 
-A dev3 **extension** adds board views: new ways of showing a project or space board next to Kanban and Table.
-An extension is a folder with two files and no build tooling required. A complete working example lives in
+A dev3 **extension** adds board views (new ways of showing a project or space board next to Kanban and Table) and
+commands in the ⇧⌘P command palette. An extension is a folder with two files and no build tooling required. A complete working example lives in
 [`examples/board-view-extension`](../examples/board-view-extension).
 
 > **Extensions are not sandboxed.** They run in the dev3 window with the same rights as dev3 itself. dev3 asks for
@@ -55,8 +55,9 @@ my-extension/
 | `id` | 2–64 chars of `a-z`, `0-9`, `-`, starting with a letter or digit. Becomes the install folder name. `builtin`, `dev3`, `third-party` and `third_party` are reserved |
 | `name`, `publisher` | Shown in Settings and in the consent dialog (max 80 chars) |
 | `version` | Semver, e.g. `1.2.0` |
-| `engines.dev3` | A semver range over the **dev3 extension API version** (currently `1.1.0`; the consent dialog of an incompatible extension names it). It tracks the board contract below, not the app version. A range this app does not satisfy keeps the extension installed but **incompatible** and off |
-| `contributes.boardViews` | 1–16 views, each `{ id, label }`. The registered id must be `<extension id>:<view id>` |
+| `engines.dev3` | A semver range over the **dev3 extension API version** (currently `1.2.0`; the consent dialog of an incompatible extension names it). It tracks the contract below, not the app version. A range this app does not satisfy keeps the extension installed but **incompatible** and off. Commands need `^1.2.0` |
+| `contributes.boardViews` | 0–16 views, each `{ id, label }`. The registered id must be `<extension id>:<view id>` |
+| `contributes.commands` | 0–32 palette commands, each `{ id }` (API 1.2.0). The registered id must be `<extension id>:<command id>`. A manifest lists at least one view or command |
 | `main` | Must be `index.js` |
 
 ### `index.js`
@@ -115,6 +116,52 @@ Bundling JSX or TypeScript is fine — emit one ESM file with `react`, `react-do
 
 The source of truth for the types is [`src/mainview/board-views/board-service.ts`](https://github.com/h0x91b/dev-3.0/blob/main/src/mainview/board-views/board-service.ts) and [`registry.ts`](https://github.com/h0x91b/dev-3.0/blob/main/src/mainview/board-views/registry.ts) in the dev3 repository.
 
+## Commands (API 1.2.0)
+
+An extension adds ⇧⌘P palette commands through `ctx.commands`. Declare each one in the manifest
+(`"commands": [{ "id": "open-top" }]`), then register it from a plugin that injects `commands`:
+
+```js
+export default {
+  name: "focus-list",
+  inject: ["board", "boardViews", "commands"],
+  apply(ctx) {
+    ctx.commands.register({
+      id: "focus-list:open-top",
+      title: { en: "Open the top focus task", ru: "Открыть главную задачу фокуса" },
+      scope: "project",
+      run(cmd) {
+        const [top] = ctx.board.tasks();
+        if (top) ctx.board.openTask(top.id);
+        else cmd.toast.info("Nothing open on this board.");
+      },
+    });
+  },
+};
+```
+
+- **`ctx.commands.register(def)`** — `{ id, title, scope?, order?, when?, run }`. Only these fields are read; anything
+  else is ignored.
+  - `title`: a plain string, or a per-locale map `{ en, ru?, es? }` with `en` required (the fallback). 1–80 chars each.
+    dev3 does not translate it for you.
+  - `scope`: `"always"` (default), `"project"` (the current screen belongs to a project: its board, a task, its terminal or settings) or `"task"` (a task is
+    open).
+  - `order`: sorts your own commands. Extension commands always list after every built-in.
+  - `when(cmd)`: shows the command only when it returns exactly `true`.
+  - `run(cmd)`: may return a promise.
+- **`cmd`** is the command's own small context, not the plugin's `ctx`: `projectId` and `taskId` (or `null`) of where the
+  palette was opened, `locale` (`"en"`, `"ru"`, `"es"`), `openDashboard()`, `openProject(projectId)`, and
+  `toast.info` / `toast.success` / `toast.error(message)`. `when` gets only `projectId`, `taskId` and `locale`. There is
+  no app state and no dispatch on it, by design.
+- **Where it lives decides when it exists.** A plugin with `inject: ["commands"]` alone keeps its commands while the
+  extension runs. One that also injects `board` (like the example) starts only while a board is open, so its commands
+  exist only then, and its `run` may use that plugin's `ctx.board`.
+- The palette shows each command with a quiet "From <extension name>" hint, and typing the extension's name finds its
+  commands.
+- A `register` with no valid `title` or `run` throws, so the extension is marked **Failed to load**. A `when` that
+  throws hides only that command; a `run` that throws or rejects is logged. Both are reported like any other
+  failure (below) and the palette keeps working. An undeclared id, or a `builtin:` one, unloads the extension.
+
 ## Installing
 
 Settings → Extensions → **Install from folder…** (desktop app only). dev3 validates the manifest, shows what the
@@ -152,7 +199,8 @@ enable them, and show no trust notice.
 - A plugin whose `apply()` throws after the extension has loaded (with `inject: ["board", …]` it starts only once
   a board opens) marks the extension **Failed to load** too, logs `[extensions] <id> failed to start: …` and
   shows the same notice.
-- Every failure of an extension — load, start, a view's render crash, a callback that throws, an id dev3 refuses
+- Every failure of an extension — load, start, a view's render crash, a callback that throws (a command's `when` or
+  `run` included), an id dev3 refuses
   — is reported to the app, which keeps the latest one and a short history while it runs. The latest one is
   shown in red under the extension's row in Settings → Extensions, with the slot and item that failed. It clears
   the next time the extension's plugin starts cleanly. Nothing about it leaves your machine. A
@@ -161,4 +209,4 @@ enable them, and show no trust notice.
 ## Privacy
 
 dev3's anonymous telemetry records which board view is active only as `builtin:<id>` or `third_party` — never an
-extension's id or name.
+extension's id or name. Running an extension's command sends nothing.
