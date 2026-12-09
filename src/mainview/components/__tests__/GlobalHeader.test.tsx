@@ -167,6 +167,7 @@ function renderHeader(
 		updateAnnouncement?: number;
 		updateChangelog?: UpdateChangelog | null;
 		updateDownloadStatus?: string | null;
+		updateDownloadProgress?: number | null;
 		remoteAccessActive?: boolean;
 		suppressHelpCallout?: boolean;
 		helpDiscovered?: boolean;
@@ -204,6 +205,7 @@ function headerElement(
 				updateAnnouncement={extra?.updateAnnouncement}
 				updateChangelog={extra?.updateChangelog}
 				updateDownloadStatus={extra?.updateDownloadStatus}
+				updateDownloadProgress={extra?.updateDownloadProgress}
 				remoteAccessActive={extra?.remoteAccessActive ?? false}
 				suppressHelpCallout={extra?.suppressHelpCallout}
 				helpDiscovered={extra?.helpDiscovered}
@@ -1124,6 +1126,55 @@ describe("GlobalHeader — update countdown", () => {
 		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
 		expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
+	});
+
+	describe("install state on the Update chip", () => {
+		const chip = () => screen.getByRole("button", { name: /Version 1\.2\.3 is ready/i });
+
+		async function clickRestart(view: ReturnType<typeof renderHeader>) {
+			mockedApi.request.applyUpdate.mockReturnValue(new Promise(() => {}));
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			act(() => { fireEvent.click(screen.getByText(/Restart to Update \(\d+s\)/)); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			return view;
+		}
+
+		it("disables the chip and shows the restarting label after Restart is clicked", async () => {
+			await clickRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
+
+			expect(chip()).toBeDisabled();
+			expect(chip()).toHaveAttribute("aria-busy", "true");
+			expect(chip()).toHaveTextContent("Restarting...");
+		});
+
+		it("shows the real download percent on the chip while the apply downloads", async () => {
+			const view = await clickRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
+			view.rerender(headerElement({ screen: "dashboard" }, [project1], vi.fn(), [], {
+				updateVersion: "1.2.3",
+				updateDownloadStatus: "downloading",
+				updateDownloadProgress: 42,
+			}));
+
+			expect(chip()).toHaveTextContent("Downloading 42%");
+		});
+
+		it("ignores a second click while the restart is in flight", async () => {
+			await clickRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
+
+			act(() => { fireEvent.click(chip()); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
+		});
+
+		it("names the percent on the standalone progress pill", () => {
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], {
+				updateDownloadStatus: "downloading",
+				updateDownloadProgress: 7,
+			});
+
+			expect(screen.getByText("Downloading 7%")).toBeInTheDocument();
+		});
 	});
 
 	it("does not restart the moment remote access goes away — it starts a fresh timer", async () => {

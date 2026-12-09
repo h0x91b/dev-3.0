@@ -92,6 +92,8 @@ interface GlobalHeaderProps {
 	updateAnnouncement?: number;
 	updateChangelog?: UpdateChangelog | null;
 	updateDownloadStatus?: string | null;
+	/** Real download percent (0-100) while `updateDownloadStatus` is "downloading". */
+	updateDownloadProgress?: number | null;
 	remoteAccessActive: boolean;
 	/** False until help mode has been opened once — see `HELP_ATTRACTOR_SCREENS`. */
 	helpDiscovered?: boolean;
@@ -142,7 +144,16 @@ const COUNTS_CACHE_TTL = 30_000;
 /** How often the update toast re-reads remote/headless state while it is on screen. */
 const RESTART_CONTEXT_POLL_MS = 5_000;
 
-function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForward, canGoBack, canGoForward, updateVersion, updateAnnouncement, updateChangelog, updateDownloadStatus, remoteAccessActive, helpDiscovered, tourRunning, suppressHelpCallout, digitsFollowSpaces = false }: GlobalHeaderProps) {
+function UpdateSpinner() {
+	return (
+		<svg className="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+			<circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+			<path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+		</svg>
+	);
+}
+
+function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForward, canGoBack, canGoForward, updateVersion, updateAnnouncement, updateChangelog, updateDownloadStatus, updateDownloadProgress, remoteAccessActive, helpDiscovered, tourRunning, suppressHelpCallout, digitsFollowSpaces = false }: GlobalHeaderProps) {
 	const t = useT();
 	const highlightHelp = !helpDiscovered && !tourRunning && !suppressHelpCallout && HELP_ATTRACTOR_SCREENS.has(route.screen);
 	const privacy = useProjectPrivacy();
@@ -400,6 +411,13 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 		setSwitcherActivity(projectActivityRef.current);
 	}, [showProjectDropdown]);
 
+	// While the click-time download runs the button names the percent, afterwards the restart.
+	const downloadLabel =
+		typeof updateDownloadProgress === "number"
+			? t("update.downloadingPercent", { percent: String(updateDownloadProgress) })
+			: t("update.downloading");
+	const restartingLabel = updateDownloadStatus === "downloading" ? downloadLabel : t("update.restarting");
+
 	// Closing the prompt by any route — X, Postpone, "see all changes" — postpones:
 	// the timer is cancelled, and only the next announcement brings the prompt back.
 	function dismissToast() {
@@ -412,6 +430,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	}
 
 	async function handleRestart() {
+		if (restarting) return;
 		setRestarting(true);
 		if (countdownRef.current) {
 			clearInterval(countdownRef.current);
@@ -1194,12 +1213,9 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 				{/* Update download progress indicator */}
 				{updateDownloadStatus && updateDownloadStatus !== "error" && !updateVersion && (
 					<div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent/10 text-accent">
-						<svg className="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
-							<circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-							<path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-						</svg>
+						<UpdateSpinner />
 						<span className="text-micro font-semibold">
-							{updateDownloadStatus === "checking" ? t("update.checking") : t("update.downloading")}
+							{updateDownloadStatus === "checking" ? t("update.checking") : downloadLabel}
 						</span>
 					</div>
 				)}
@@ -1209,11 +1225,13 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 						<Tooltip content={t("update.readyTooltip", { version: updateVersion })} detail={t("ttip.header.updateReady")}>
 							<button
 								onClick={() => setShowUpdateDropdown((v) => !v)}
-								className="header-anim flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent/15 text-accent hover:bg-accent/25 transition-colors motion-safe:animate-pulse"
+								disabled={restarting}
+								aria-busy={restarting}
+								className={`header-anim flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent/15 text-accent transition-colors ${restarting ? "cursor-default" : "hover:bg-accent/25 motion-safe:animate-pulse"}`}
 								aria-label={t("update.readyTooltip", { version: updateVersion })}
 							>
-								<UpdateReadyIcon className="w-4 h-4" />
-								<span className="text-micro font-semibold">{t("update.readyLabel")}</span>
+								{restarting ? <UpdateSpinner /> : <UpdateReadyIcon className="w-4 h-4" />}
+								<span className="text-micro font-semibold">{restarting ? restartingLabel : t("update.readyLabel")}</span>
 							</button>
 					</Tooltip>
 						{showUpdateDropdown && (
@@ -1222,6 +1240,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 									version={updateVersion}
 									changelog={updateChangelog}
 									restarting={restarting}
+									restartingLabel={restartingLabel}
 									workingTasks={restartContext?.workingTasks ?? 0}
 									keepsRemoteLink={restartContext?.headless ?? false}
 									onRestart={handleRestart}

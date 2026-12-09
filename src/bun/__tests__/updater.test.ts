@@ -54,6 +54,7 @@ import {
 	shouldRemindAboutReadyUpdate,
 	READY_REMINDER_INTERVAL_MS,
 	updatesDisabled,
+	onUpdaterDownloadProgress,
 } from "../updater";
 
 /** Remote state as Electrobun's checkForUpdate() returns it: no updateReady. */
@@ -232,6 +233,29 @@ describe("attachUpdaterStatusLog", () => {
 
 		expect(mockUpdater.onStatusChange).toHaveBeenCalledOnce();
 	});
+
+	it("forwards the real download percent, once per integer change", () => {
+		const listener = vi.fn();
+		onUpdaterDownloadProgress(listener);
+		attachUpdaterStatusLog();
+		const feed = mockUpdater.onStatusChange.mock.calls[0][0] as (entry: object) => void;
+		const entry = (progress?: number, status = "download-progress") => ({
+			status,
+			message: "",
+			details: progress === undefined ? {} : { progress },
+		});
+
+		feed(entry(0));
+		feed(entry(0));
+		feed(entry(41.6));
+		feed(entry(42));
+		feed(entry(undefined));
+		feed(entry(50, "decompressing"));
+		feed(entry(100));
+
+		expect(listener.mock.calls.map(([p]) => p)).toEqual([0, 42, 100]);
+		onUpdaterDownloadProgress(null);
+	});
 });
 
 describe("downloadUpdateForChannel (same channel)", () => {
@@ -387,12 +411,13 @@ describe("ready-update guard (issue #1072)", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("remembers the downloaded version so the same version is not fetched again", async () => {
+	it("remembers the downloaded build so the same build is not fetched again", async () => {
 		await downloadUpdateForChannel("stable", vi.fn());
 
-		expect(isUpdateAlreadyReady("1.30.0")).toBe(true);
-		// A newer release is not "already downloaded".
-		expect(isUpdateAlreadyReady("1.31.0")).toBe(false);
+		expect(isUpdateAlreadyReady("bbbb2222bbbb2222")).toBe(true);
+		// A different build is not "already downloaded".
+		expect(isUpdateAlreadyReady("cccc3333cccc3333")).toBe(false);
+		expect(isUpdateAlreadyReady(undefined)).toBe(false);
 	});
 
 	it("forgets the version when the download fails, so the next check retries", async () => {
@@ -406,12 +431,12 @@ describe("ready-update guard (issue #1072)", () => {
 		const result = await promise;
 
 		expect(result.ok).toBe(false);
-		expect(isUpdateAlreadyReady("1.30.0")).toBe(false);
+		expect(isUpdateAlreadyReady("bbbb2222bbbb2222")).toBe(false);
 	});
 
 	it("reminds about a downloaded update only once per reminder interval, and never with nothing downloaded", () => {
 		expect(shouldRemindAboutReadyUpdate(Date.now() + READY_REMINDER_INTERVAL_MS)).toBe(false);
-		markUpdateReady("1.30.0", 1_000);
+		markUpdateReady("bbbb2222bbbb2222", "1.30.0", 1_000);
 
 		expect(shouldRemindAboutReadyUpdate(1_000)).toBe(false);
 		expect(shouldRemindAboutReadyUpdate(1_000 + READY_REMINDER_INTERVAL_MS)).toBe(true);
@@ -454,10 +479,10 @@ describe("startAutoCheck", () => {
 		expect(onRemind).not.toHaveBeenCalled();
 	});
 
-	it("skips the download for a version already waiting for restart", async () => {
+	it("skips the download for a build already waiting for restart", async () => {
 		const onUpdate = vi.fn();
 		const onRemind = vi.fn();
-		markUpdateReady("1.30.0");
+		markUpdateReady("bbbb2222bbbb2222", "1.30.0");
 
 		startAutoCheck(async () => "stable", onUpdate, vi.fn(), onRemind);
 		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS + CHECK_INTERVAL_MS);
@@ -468,7 +493,7 @@ describe("startAutoCheck", () => {
 	it("re-prompts the postponed update once the reminder interval elapses", async () => {
 		const onUpdate = vi.fn();
 		const onRemind = vi.fn();
-		markUpdateReady("1.30.0");
+		markUpdateReady("bbbb2222bbbb2222", "1.30.0");
 
 		startAutoCheck(async () => "stable", onUpdate, vi.fn(), onRemind);
 		// First checks stay silent, then one crosses the reminder interval.
@@ -480,7 +505,7 @@ describe("startAutoCheck", () => {
 
 	it("downloads a newer release even while an older one is ready", async () => {
 		const onUpdate = vi.fn();
-		markUpdateReady("1.30.0");
+		markUpdateReady("bbbb2222bbbb2222", "1.30.0");
 		vi.mocked(globalThis.fetch).mockResolvedValue({
 			ok: true,
 			status: 200,
@@ -491,6 +516,36 @@ describe("startAutoCheck", () => {
 		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
 
 		expect(onUpdate).toHaveBeenCalledWith("1.31.0", undefined);
+	});
+
+	it("re-downloads a newer canary build that shares the ready build's version string", async () => {
+		const onUpdate = vi.fn();
+		markUpdateReady("aaaa0000aaaa0000", "1.66.0+canary.aaaa000");
+		vi.mocked(globalThis.fetch).mockResolvedValue({
+			ok: true,
+			status: 200,
+			json: async () => ({ version: "1.66.0+canary.bbbb111", hash: "bbbb1111bbbb1111" }),
+		} as unknown as Response);
+
+		startAutoCheck(async () => "stable", onUpdate, vi.fn(), vi.fn());
+		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
+
+		expect(onUpdate).toHaveBeenCalledWith("1.66.0+canary.bbbb111", undefined);
+	});
+
+	it("does not re-download the canary build that is already ready", async () => {
+		const onUpdate = vi.fn();
+		markUpdateReady("bbbb1111bbbb1111", "1.66.0+canary.bbbb111");
+		vi.mocked(globalThis.fetch).mockResolvedValue({
+			ok: true,
+			status: 200,
+			json: async () => ({ version: "1.66.0+canary.bbbb111", hash: "bbbb1111bbbb1111" }),
+		} as unknown as Response);
+
+		startAutoCheck(async () => "stable", onUpdate, vi.fn(), vi.fn());
+		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
+
+		expect(onUpdate).not.toHaveBeenCalled();
 	});
 });
 

@@ -432,8 +432,7 @@ function App() {
 	const [updateAnnouncement, setUpdateAnnouncement] = useState(0);
 	// Download progress: null = idle, "checking" | "downloading" | "error"
 	const [updateDownloadStatus, setUpdateDownloadStatus] = useState<string | null>(null);
-	const updateStatusShownAtRef = useRef<number>(0);
-	const updateClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const [updateDownloadProgress, setUpdateDownloadProgress] = useState<number | null>(null);
 
 	// Remote access QR code modal
 	const [remoteQR, setRemoteQR] = useState<RemoteAccessQRData | null>(null);
@@ -2885,6 +2884,7 @@ function App() {
 			setUpdateVersion(version);
 			setUpdateChangelog(changelog ?? null);
 			setUpdateDownloadStatus(null); // clear download indicator once ready
+			setUpdateDownloadProgress(null);
 			setUpdateAnnouncement((n) => n + 1);
 		}
 		window.addEventListener("rpc:updateAvailable", onUpdateAvailable);
@@ -3106,35 +3106,20 @@ function App() {
 		return () => window.removeEventListener("rpc:automationRunsMissed", onAutomationRunsMissed);
 	}, []);
 
-	// Listen for update download progress (minimum 5s display time)
+	// Listen for update check / download progress
 	useEffect(() => {
-		const MIN_DISPLAY_MS = 5_000;
 		function onDownloadProgress(e: Event) {
-			const { status } = (e as CustomEvent).detail;
+			const { status, progress } = (e as CustomEvent).detail;
 			if (status === "complete" || status === "idle") {
-				// Clear after minimum display time
-				const elapsed = Date.now() - updateStatusShownAtRef.current;
-				const remaining = Math.max(0, MIN_DISPLAY_MS - elapsed);
-				if (updateClearTimerRef.current) clearTimeout(updateClearTimerRef.current);
-				updateClearTimerRef.current = setTimeout(() => {
-					setUpdateDownloadStatus(null);
-					updateClearTimerRef.current = null;
-				}, remaining);
-			} else {
-				// Show immediately, record timestamp
-				if (updateClearTimerRef.current) {
-					clearTimeout(updateClearTimerRef.current);
-					updateClearTimerRef.current = null;
-				}
-				updateStatusShownAtRef.current = Date.now();
-				setUpdateDownloadStatus(status); // "checking", "downloading", "error"
+				setUpdateDownloadStatus(null);
+				setUpdateDownloadProgress(null);
+				return;
 			}
+			setUpdateDownloadStatus(status); // "checking", "downloading", "error"
+			setUpdateDownloadProgress(status === "downloading" && typeof progress === "number" ? progress : null);
 		}
 		window.addEventListener("rpc:updateDownloadProgress", onDownloadProgress);
-		return () => {
-			window.removeEventListener("rpc:updateDownloadProgress", onDownloadProgress);
-			if (updateClearTimerRef.current) clearTimeout(updateClearTimerRef.current);
-		};
+		return () => window.removeEventListener("rpc:updateDownloadProgress", onDownloadProgress);
 	}, []);
 
 	// Listen for Cmd+, (Settings menu item)
@@ -3509,6 +3494,7 @@ function App() {
 						updateAnnouncement={updateAnnouncement}
 						updateChangelog={updateChangelog}
 						updateDownloadStatus={updateDownloadStatus}
+						updateDownloadProgress={updateDownloadProgress}
 						remoteAccessActive={remoteAccessActive}
 						helpDiscovered={globalSettings.helpModeDiscovered}
 						suppressHelpCallout={invitationVisible}

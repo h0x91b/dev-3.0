@@ -24,6 +24,8 @@ import {
 	getLocalVersion,
 	downloadUpdateForChannel,
 	isUpdateAlreadyReady,
+	onUpdaterDownloadProgress,
+	attachUpdaterStatusLog,
 } from "./updater";
 import { loadSettings, loadSettingsSync } from "./settings";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
@@ -988,6 +990,12 @@ const sendUpdateProgress = (status: string, progress?: number) => {
 	pushEverywhere("updateDownloadProgress", { status, progress });
 };
 
+// 100% ends the download indicator: a click-time apply pushes no "complete" of its own.
+onUpdaterDownloadProgress((progress) =>
+	progress >= 100 ? sendUpdateProgress("complete", 100) : sendUpdateProgress("downloading", progress),
+);
+attachUpdaterStatusLog();
+
 // --- Menu Event Handlers ---
 
 Electrobun.events.on("application-menu-clicked", async (e) => {
@@ -1043,7 +1051,7 @@ Electrobun.events.on("application-menu-clicked", async (e) => {
 			} else if (result.updateAvailable) {
 				// Already downloaded — answer instantly with the ready prompt instead
 				// of downloading the same tar again (issue #1072).
-				if (isUpdateAlreadyReady(result.version)) {
+				if (isUpdateAlreadyReady(result.hash)) {
 					sendUpdateProgress("idle");
 					pushEverywhere("updateAvailable", {
 						version: result.version,
