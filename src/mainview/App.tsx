@@ -561,9 +561,9 @@ function App() {
 	const filePreviewRef = useRef(filePreview);
 	filePreviewRef.current = filePreview;
 	const closeFilePreview = useCallback(() => {
-		const taskId = filePreviewRef.current?.taskId;
+		const preview = filePreviewRef.current;
 		setFilePreview(null);
-		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId, "file-preview");
+		if (preview?.taskId && preview.returnFocus !== "opener") restoreFocusAfterViewer(() => routeRef.current, preview.taskId, "file-preview");
 	}, []);
 	// Live for the app's lifetime: the launch dialog this state feeds outlives
 	// every visit to Settings and every provider connect, so a fetch-once

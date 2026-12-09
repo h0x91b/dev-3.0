@@ -163,7 +163,18 @@ describe("FileExplorerFrame", () => {
 		renderFrame();
 		await userEvent.click(await screen.findByRole("treeitem", { name: /README\.md/ }));
 		window.removeEventListener(OPEN_FILE_PREVIEW_EVENT, onPreview);
-		expect((onPreview.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ path: "/wt/README.md", taskId: "task-1" });
+		expect((onPreview.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ path: "/wt/README.md", taskId: "task-1", returnFocus: "opener" });
+	});
+
+	it("sends the keyboard to the terminal after a preview opened from the auto-hidden panel", async () => {
+		setFileExplorerMode("autohide");
+		const onPreview = vi.fn();
+		window.addEventListener(OPEN_FILE_PREVIEW_EVENT, onPreview);
+		renderFrame();
+		await userEvent.click(screen.getByRole("button", { name: "Show files" }));
+		await userEvent.click(await screen.findByRole("treeitem", { name: /README\.md/ }));
+		window.removeEventListener(OPEN_FILE_PREVIEW_EVENT, onPreview);
+		expect((onPreview.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ path: "/wt/README.md", returnFocus: "terminal" });
 	});
 
 	it("inserts a relative path into the task terminal from the context menu", async () => {

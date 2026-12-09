@@ -9,10 +9,9 @@ export type ViewerKind = "file-preview" | "image";
  * viewer's visibility:hidden on the terminal is already lifted when it focuses.
  * Any other modal still on screen (another viewer included) keeps the keyboard; the closing one is excluded.
  */
-export function restoreFocusAfterViewer(getRoute: () => Route, taskId: string, viewer: ViewerKind, fallback?: () => void): void {
+export function restoreFocusAfterViewer(getRoute: () => Route, taskId: string, viewer: ViewerKind): void {
 	requestAnimationFrame(() => {
 		if (document.querySelector(`[aria-modal='true']:not([data-viewer='${viewer}'])`)) return;
 		if (routeShowsTaskWorkspace(getRoute(), taskId)) requestTaskTerminalFocus(taskId, { currentPane: true });
-		else fallback?.();
 	});
 }

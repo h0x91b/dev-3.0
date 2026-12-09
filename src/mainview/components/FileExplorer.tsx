@@ -344,7 +344,7 @@ export default function FileExplorer({
 	}, [expanded, loadDir]);
 
 	const openFile = useCallback((entry: ExplorerEntry) => {
-		openFilePreview(entry.path, undefined, taskId ?? undefined);
+		openFilePreview(entry.path, undefined, taskId ?? undefined, onHandOff ? "terminal" : "opener");
 		onHandOff?.();
 	}, [taskId, onHandOff]);
 

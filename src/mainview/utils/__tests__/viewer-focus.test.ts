@@ -23,24 +23,19 @@ describe("restoreFocusAfterViewer", () => {
 	it("asks the task terminal for focus when its workspace is on screen", () => {
 		const onRequest = vi.fn();
 		const unsubscribe = subscribeTaskTerminalFocus("t1", onRequest);
-		const fallback = vi.fn();
-		restoreFocusAfterViewer(onTask, "t1", "image", fallback);
+		restoreFocusAfterViewer(onTask, "t1", "image");
 		unsubscribe();
 		expect(onRequest).toHaveBeenCalledTimes(1);
 		expect(onRequest).toHaveBeenCalledWith({ currentPane: true });
-		expect(fallback).not.toHaveBeenCalled();
 	});
 
-	it("requests nothing and skips the fallback while a non-viewer aria-modal is mounted", () => {
+	it("requests nothing while a non-viewer aria-modal is mounted", () => {
 		mountModal();
 		const onRequest = vi.fn();
 		const unsubscribe = subscribeTaskTerminalFocus("t1", onRequest);
-		const fallback = vi.fn();
-		restoreFocusAfterViewer(onTask, "t1", "image", fallback);
-		restoreFocusAfterViewer(() => ({ screen: "dashboard" }), "t1", "image", fallback);
+		restoreFocusAfterViewer(onTask, "t1", "image");
 		unsubscribe();
 		expect(onRequest).not.toHaveBeenCalled();
-		expect(fallback).not.toHaveBeenCalled();
 	});
 
 	it("requests nothing while a viewer of the other kind is mounted", () => {
@@ -61,14 +56,12 @@ describe("restoreFocusAfterViewer", () => {
 		expect(onRequest).toHaveBeenCalledWith({ currentPane: true });
 	});
 
-	it("runs the fallback and requests nothing on another route", () => {
+	it("requests nothing on another route", () => {
 		const onRequest = vi.fn();
 		const unsubscribe = subscribeTaskTerminalFocus("t1", onRequest);
-		const fallback = vi.fn();
-		restoreFocusAfterViewer(() => ({ screen: "task", projectId: "p1", taskId: "t2" }), "t1", "image", fallback);
-		restoreFocusAfterViewer(() => ({ screen: "dashboard" }), "t1", "image", fallback);
+		restoreFocusAfterViewer(() => ({ screen: "task", projectId: "p1", taskId: "t2" }), "t1", "image");
+		restoreFocusAfterViewer(() => ({ screen: "dashboard" }), "t1", "image");
 		unsubscribe();
 		expect(onRequest).not.toHaveBeenCalled();
-		expect(fallback).toHaveBeenCalledTimes(2);
 	});
 });

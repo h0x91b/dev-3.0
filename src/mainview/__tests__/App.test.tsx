@@ -1938,8 +1938,8 @@ it("digits follow the order just chosen, before the host has stored it", async (
 		const oneProject = [
 			{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
 		];
-		const openPreview = (taskId?: string) => act(() => {
-			window.dispatchEvent(new CustomEvent("dev3:openFilePreview", { detail: { path: "/a/x.ts", taskId } }));
+		const openPreview = (taskId?: string, returnFocus?: "terminal" | "opener") => act(() => {
+			window.dispatchEvent(new CustomEvent("dev3:openFilePreview", { detail: { path: "/a/x.ts", taskId, returnFocus } }));
 		});
 
 		beforeEach(() => {
@@ -1959,6 +1959,18 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			unsubscribe();
 		});
 
+		it("leaves the keyboard with the opener when it asked for focus back", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			openPreview("t-img", "opener");
+			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
+			await waitFor(() => expect(screen.queryByRole("button", { name: "Close file preview" })).not.toBeInTheDocument());
+			await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+			unsubscribe();
+			expect(onFocusRequest).not.toHaveBeenCalled();
+		});
+
 		it("requests no terminal focus when the preview was opened over a modal", async () => {
 			await renderApp();
 			const onFocusRequest = vi.fn();
@@ -1966,13 +1978,16 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			const modal = document.createElement("div");
 			modal.setAttribute("aria-modal", "true");
 			document.body.appendChild(modal);
-			openPreview("t-img");
-			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
-			await waitFor(() => expect(screen.queryByRole("button", { name: "Close file preview" })).not.toBeInTheDocument());
-			await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-			modal.remove();
-			unsubscribe();
-			expect(onFocusRequest).not.toHaveBeenCalled();
+			try {
+				openPreview("t-img");
+				await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
+				await waitFor(() => expect(screen.queryByRole("button", { name: "Close file preview" })).not.toBeInTheDocument());
+				await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+				expect(onFocusRequest).not.toHaveBeenCalled();
+			} finally {
+				modal.remove();
+				unsubscribe();
+			}
 		});
 
 		it("hands the keyboard back when the modal under the preview is gone by the time it closes", async () => {
@@ -2095,11 +2110,14 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			const modal = document.createElement("div");
 			modal.setAttribute("aria-modal", "true");
 			document.body.appendChild(modal);
-			openViewer();
-			await closeViewer();
-			modal.remove();
-			unsubscribe();
-			expect(onFocusRequest).not.toHaveBeenCalled();
+			try {
+				openViewer();
+				await closeViewer();
+				expect(onFocusRequest).not.toHaveBeenCalled();
+			} finally {
+				modal.remove();
+				unsubscribe();
+			}
 		});
 	});
 
