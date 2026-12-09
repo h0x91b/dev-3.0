@@ -21,6 +21,8 @@ export interface TaskDetailNoteActions {
 	onAddNote: () => void;
 	onUpdateNote: (noteId: string, content: string) => void;
 	onDeleteNote: (noteId: string) => void;
+	/** The note this view's "+ Add Note" just created, the only one that takes focus. */
+	focusNoteId: string | null;
 }
 
 export const TaskDetailNoteActionsContext = createContext<TaskDetailNoteActions | null>(null);
@@ -69,6 +71,7 @@ function Notes({ task }: TaskDetailItemProps) {
 					onSave={(content) => actions.onUpdateNote(note.id, content)}
 					onDelete={() => actions.onDeleteNote(note.id)}
 					clamp
+					autoFocus={note.id === actions.focusNoteId}
 				/>
 			))}
 		</div>

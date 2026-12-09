@@ -13,6 +13,7 @@ import MoveToProjectPicker from "./MoveToProjectPicker";
 import PriorityBadge from "./PriorityBadge";
 import { ImageAttachmentsStrip } from "./ImageAttachmentsStrip";
 import { TaskDetailNoteActionsContext } from "../task-detail-sections/builtins";
+import { addedNoteId } from "./NoteItem";
 import { TaskDetailMain, TaskDetailMeta, useTaskDetailEntries } from "../task-detail-sections/TaskDetailSections";
 import TaskArtifacts from "./task-info-panel/TaskArtifacts";
 import TaskSharedImages from "./task-info-panel/TaskSharedImages";
@@ -58,6 +59,7 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 	const isArchived = task.status === "completed" || task.status === "cancelled";
 	const [isEditing, setIsEditing] = useState(false);
 	const [editValue, setEditValue] = useState(task.description);
+	const [focusNoteId, setFocusNoteId] = useState<string | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [statusMenuOpen, setStatusMenuOpen] = useState(false);
 	const [movingStatus, setMovingStatus] = useState(false);
@@ -380,6 +382,7 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 				content: "",
 				source: "user",
 			});
+			setFocusNoteId(addedNoteId(task.notes, updated.notes));
 			dispatch({ type: "updateTask", task: updated });
 		} catch (err) {
 			toast.error(t("notes.failedAdd", { error: String(err) }), { taskId: task.id });
@@ -436,6 +439,7 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 			onAddNote={handleAddNote}
 			onUpdateNote={handleUpdateNote}
 			onDeleteNote={handleDeleteNote}
+			focusNoteId={focusNoteId}
 			onClose={onClose}
 			navigate={navigateAway}
 		/>;
@@ -731,6 +735,7 @@ interface ArchivedViewProps {
 	onAddNote: () => void;
 	onUpdateNote: (noteId: string, content: string) => void;
 	onDeleteNote: (noteId: string) => void;
+	focusNoteId: string | null;
 	onClose: () => void;
 	navigate?: (route: Route) => void;
 }
@@ -739,7 +744,7 @@ function ArchivedView({
 	task, project, color,
 	statusMenuOpen, setStatusMenuOpen,
 	movingStatus, onStatusMove, onMoveToCustomColumn,
-	onAddNote, onUpdateNote, onDeleteNote,
+	onAddNote, onUpdateNote, onDeleteNote, focusNoteId,
 	onClose, navigate,
 }: ArchivedViewProps) {
 	const t = useT();
@@ -748,7 +753,10 @@ function ArchivedView({
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	const entries = useTaskDetailEntries();
 	const scope = useMemo(() => ({ task, project, navigate }), [task, project, navigate]);
-	const noteActions = useMemo(() => ({ onAddNote, onUpdateNote, onDeleteNote }), [onAddNote, onUpdateNote, onDeleteNote]);
+	const noteActions = useMemo(
+		() => ({ onAddNote, onUpdateNote, onDeleteNote, focusNoteId }),
+		[onAddNote, onUpdateNote, onDeleteNote, focusNoteId],
+	);
 
 	// Close status menu on click outside
 	useEffect(() => {

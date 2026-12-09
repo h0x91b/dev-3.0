@@ -1,7 +1,7 @@
 # Extensions platform: macro plan and status
 
 A living document. Update it when a phase moves; it is the one place that says where the effort stands.
-Last updated: 2026-11-21.
+Last updated: 2026-12-09.
 
 ## The goal
 
@@ -19,7 +19,8 @@ developer experience is a first-class part of the goal, not an afterthought.
 | 1 | Board views on Cordis: the first real proof | Done; merged to `main` via #2143 (2026-11-07) |
 | 2 | Agent DX for writing extensions | Skill shipped (`dev3-extensions`, 2026-11-07); `dev3 extension` CLI not started |
 | 3 | Reliability bar: what "works well and reliably" means before migrating more | Partly covered by phase 1; versioning policy decided |
-| 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal foundations done (2026-11-21); Settings and the task header frame on their slots; header items next |
+| 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal migration track done (every surface on internal slots, built-ins only; shipped in v1.65.2); opening track next, gated by the opening-track preconditions below |
+| 5 | dev3's own agent harness: Pi backend, Cordis frontend | Not started; begins after the opening-track preconditions, behind a default-off setting |
 
 ### Phase 1: Board views on Cordis (umbrella PR #2143)
 
@@ -160,7 +161,12 @@ internal `taskDetailSections` contribution slot; the draft editor stays host-own
 `decisions/2026/11/22/task-detail-sections-slot.md`).
 A dashboard project's actions (the row icons and the narrow sheet) come from
 the internal `projectActions` contribution slot; reorder and the danger group stay with the host (`src/mainview/project-actions/`,
-`decisions/2026/11/22/project-actions-slot.md`). The public
+`decisions/2026/11/22/project-actions-slot.md`). The task workspace's right-hand dock draws its tabs
+from the internal `taskPanels` contribution slot, with the artifact viewer as the first built-in panel
+(`src/mainview/task-panels/`, `decisions/2026/11/21/task-panels-slot.md`,
+`decisions/2026/11/21/artifact-viewer-dock-panel.md`). The passive identity glyphs on a task card and a sidebar row
+come from the internal `taskMarkers` contribution slot (`src/mainview/task-markers/`,
+`decisions/2026/11/22/task-marker-slot.md`). The public
 `contributes` generalisation (plan item 0.4) waits for the opening track.
 
 **Opening-track preconditions.** Before any contribution slot opens to extensions:
@@ -205,6 +211,33 @@ the internal `projectActions` contribution slot; reorder and the danger group st
   renderer's JS realm. Its once-per-failure log (`reportedFailures` in `TaskDetailSections.tsx`) is module-global and
   cleared only in tests, so it must reset when an extension unloads, or a reloaded one that fails the same way logs nothing.
 
+### Phase 5: dev3's own agent harness (Pi backend, Cordis frontend)
+
+The Cordis GUI move (phases 1–4) is the frontend half of dev3's own agent harness. The backend is Pi, already a
+supported dev3 harness; the frontend is the Cordis slot platform. An agent conversation renders as HTML (images,
+widgets, HTML the agent writes) rather than a terminal, and every part of that UI is a plugin. Goals recorded on
+2026-11-21 and restated on 2026-12-09.
+
+Why:
+
+- **Memory.** Today every Claude Code or Codex task keeps a process alive even while idle, and hibernating is the only
+  lever. That is the main limit on how many agents run in parallel. The harness runs per message: it starts for one
+  turn and exits, while the UI keeps showing the conversation.
+- **Large text.** Terminal UIs are hard to use with large volumes of text.
+- **Customisation.** Backend and frontend can both be changed through plugins.
+
+Not the route: driving Claude Code or Codex in a per-turn non-interactive mode (`-p`). It loses their interactive
+features (backgrounding, switching between subagents, settings), so they would have to be rebuilt anyway.
+
+What it changes:
+
+- tmux becomes optional for harness tasks: showing a task needs no long-running executable. A user can still open
+  their own terminal session in it.
+- Order: Cordis first (phases 1–4). Harness work starts once the opening track's preconditions are met, unless the
+  user decides otherwise.
+- Release isolation: the harness ships behind a default-off setting in Settings → Advanced Experience (a setting,
+  not a feature flag) until it is complete. Phases 1–4 keep shipping normally.
+
 ## Tech debt
 
 - **Built-ins on the public contract only.** For now a built-in slot item may use internal modules (`api`,
@@ -217,4 +250,4 @@ the internal `projectActions` contribution slot; reorder and the danger group st
 - The order of `dev3 extension` CLI commands (`dev` + `status`/`logs` first is the proposal); it starts
   with Phase 4's opening track, when public host services exist.
 - The reliability criteria that gate Phase 4's opening track (the internal track is not gated by them).
-- The order inside Phase 4 beyond Settings and the task header.
+- The order in which Phase 4's opening track exposes slot kinds to extensions.
