@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("../settings", () => ({
 	loadSettings: vi.fn(async () => ({ agentsLayoutRevision: 10, agentBinaryPaths: {}, agentCustomBinaryPaths: {} })),
@@ -13,12 +13,16 @@ vi.mock("../agent-accounts", async (importOriginal) => ({
 	getActiveCodexSessionEnv: vi.fn(async () => ({})),
 }));
 
-import { getActiveCodexSessionEnv } from "../agent-accounts";
-import { getAllAgents, resolveCommandForAgent } from "../agents";
-import * as codexRules from "../codex-rules";
-import { DEV3_HOME } from "../paths";
 import { ENV_UNSET } from "../../shared/agent-accounts";
 import { CODEX_DEV3_RULES_HEADER } from "../../shared/codex-exec-policy";
+
+// The vm pool keeps one module cache per worker, so a neighbour file can leave `agents` bound to its own
+// `agent-accounts`. Loading everything fresh after a reset makes this file's mocks the ones in effect.
+let getActiveCodexSessionEnv: typeof import("../agent-accounts").getActiveCodexSessionEnv;
+let getAllAgents: typeof import("../agents").getAllAgents;
+let resolveCommandForAgent: typeof import("../agents").resolveCommandForAgent;
+let codexRules: typeof import("../codex-rules");
+let DEV3_HOME: string;
 
 const tempDir = () => mkdtempSync(join(tmpdir(), "dev3-codex-home-override-"));
 const rulesFile = (home: string) => join(home, "rules", "dev3.rules");
@@ -46,7 +50,15 @@ async function launch(worktreePath: string, presetHome: string | undefined, proj
 	return resolveCommandForAgent("builtin-codex", codex.configurations[0].id, ctx, { projectEnv });
 }
 
-beforeAll(() => mkdirSync(DEV3_HOME, { recursive: true }));
+beforeAll(async () => {
+	vi.resetModules();
+	({ getActiveCodexSessionEnv } = await import("../agent-accounts"));
+	({ getAllAgents, resolveCommandForAgent } = await import("../agents"));
+	codexRules = await import("../codex-rules");
+	({ DEV3_HOME } = await import("../paths"));
+	mkdirSync(DEV3_HOME, { recursive: true });
+});
+afterAll(() => vi.resetModules());
 afterEach(() => vi.restoreAllMocks());
 
 describe("a Codex preset with its own CODEX_HOME", () => {
