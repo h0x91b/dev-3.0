@@ -40,7 +40,10 @@ vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-import { _resetLaunchAfterState, _settleLaunchAfterProbes, armLaunchAfter, clearLaunchAfter, prerequisiteVariant, satisfyingMember, setLaunchAfterPreApproved, startLaunchAfterNow, evaluateLaunchAfter, LAUNCH_AFTER_PROBE_CONCURRENCY, LAUNCH_AFTER_PROBE_INTERVAL_MS, launchAfterRefusal, prerequisiteMembers, prerequisiteRefusal, tickLaunchAfter } from "../launch-after";
+// An earlier file in the same vm worker may have loaded launch-after against its own
+// `../data` mock; drop that cached graph so this file's mocks apply.
+vi.resetModules();
+const { _resetLaunchAfterState, _settleLaunchAfterProbes, armLaunchAfter, clearLaunchAfter, prerequisiteVariant, satisfyingMember, setLaunchAfterPreApproved, startLaunchAfterNow, evaluateLaunchAfter, LAUNCH_AFTER_PROBE_CONCURRENCY, LAUNCH_AFTER_PROBE_INTERVAL_MS, launchAfterRefusal, prerequisiteMembers, prerequisiteRefusal, tickLaunchAfter } = await import("../launch-after");
 
 const project = { id: "proj-1", path: "/repo" } as never;
 
