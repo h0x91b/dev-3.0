@@ -480,6 +480,7 @@ const common = {
 	// ActiveTasksSidebar
 	"sidebar.activeTasks": "Активные задачи",
 	"sidebar.crashed": "Эта боковая панель не загрузилась, поэтому показан встроенный список активных задач.",
+	"sidebar.builtinCrashed": "Список активных задач упал. Остальной экран задачи работает.",
 	"sidebar.extensionFailed": "Расширение «{name}» не загрузилось, поэтому показан встроенный список активных задач.",
 	"sidebar.noActiveTasks": "Нет активных задач",
 	"sidebar.noActiveTasksHint": "Запустите задачу с доски, чтобы она появилась здесь.",
@@ -952,6 +953,7 @@ const common = {
 	"githubRef.triedAsOne": "Проверенный аккаунт:",
 	"slots.more": "Ещё",
 	"destinationBody.crashed": "Этот экран не загрузился, поэтому показан встроенный.",
+	"destinationBody.builtinCrashed": "Этот экран упал. Вернитесь назад или откройте другой экран.",
 	"destinationBody.extensionFailed": "Расширение «{name}» не загрузилось, поэтому показан встроенный экран.",
 	"time.ago.minute_one": "{count} минуту назад",
 	"time.ago.minute_few": "{count} минуты назад",

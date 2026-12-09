@@ -82,6 +82,8 @@ export interface SlotHostProps<Item extends ReplaceSlotItem> {
 	ready?: boolean;
 	/** Shown above the fallback when the active item crashed; the saved choice stays. */
 	crashedMessage: ReactNode;
+	/** Shown alone when the fallback crashed too, so the error stops here instead of at the app root. */
+	builtinCrashedMessage: ReactNode;
 	/** Shown when the requested item's extension failed to load. */
 	failedMessage: (extensionName: string) => ReactNode;
 	/** Where the notices send the user, e.g. the Extensions settings. */
@@ -107,6 +109,7 @@ export function SlotHost<Item extends ReplaceSlotItem>({
 	fallback,
 	ready = true,
 	crashedMessage,
+	builtinCrashedMessage,
 	failedMessage,
 	manageAction,
 	fill = false,
@@ -126,10 +129,15 @@ export function SlotHost<Item extends ReplaceSlotItem>({
 					slot={slot}
 					resetKey={active?.def.id ?? ""}
 					fallback={() => (
-						<>
+						// The built-in is its own fallback, so a crash of the built-in lands here twice.
+						<SlotErrorBoundary
+							slot={slot}
+							resetKey={active?.def.id ?? ""}
+							fallback={() => <SlotNotice compact={compactNotice}>{builtinCrashedMessage}</SlotNotice>}
+						>
 							<SlotNotice compact={compactNotice}>{crashedMessage}</SlotNotice>
 							<FillBox fill={fill}>{fallback}</FillBox>
-						</>
+						</SlotErrorBoundary>
 					)}
 				>
 					{/* Until the built-ins register (a cold start's first frames), the fallback

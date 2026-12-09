@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { Context } from "cordis";
+import { Component, type ReactNode } from "react";
 import type { ActiveTasksSidebarProps } from "../../components/ActiveTasksSidebar";
 import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../../plugins/root";
@@ -10,16 +11,31 @@ import { getSidebarRegistry } from "../registry";
 import { Sidebar } from "../Sidebar";
 
 vi.mock("../../rpc", () => ({ api: { request: {} } }));
+/** Makes the list itself throw, so the registered built-in and the slot's fallback both crash. */
+const listCrash = vi.hoisted(() => ({ on: false }));
+
 vi.mock("../../components/ActiveTasksSidebar", () => ({
-	default: ({ activeTaskId, spaceId, navigate }: ActiveTasksSidebarProps) => (
-		<div data-testid="active-tasks">
+	default: ({ activeTaskId, spaceId, navigate }: ActiveTasksSidebarProps) => {
+		if (listCrash.on) throw new Error("active tasks boom");
+		return <div data-testid="active-tasks">
 			{`${activeTaskId}/${spaceId}`}
 			<button type="button" onClick={() => navigate({ screen: "dashboard" })}>
 				navigate
 			</button>
-		</div>
-	),
+		</div>;
+	},
 }));
+
+/** Stands in for the app root's boundary: anything reaching it took the whole window down. */
+class RootBoundary extends Component<{ children: ReactNode }, { escaped: boolean }> {
+	state = { escaped: false };
+	static getDerivedStateFromError() {
+		return { escaped: true };
+	}
+	render() {
+		return this.state.escaped ? <div data-testid="window-down" /> : this.props.children;
+	}
+}
 
 async function settle(): Promise<void> {
 	for (let tick = 0; tick < 50; tick++) await act(async () => {});
@@ -41,7 +57,10 @@ function renderSidebar(navigate: ActiveTasksSidebarProps["navigate"] = () => {})
 	);
 }
 
-beforeEach(() => resetPluginsForTests());
+beforeEach(() => {
+	resetPluginsForTests();
+	listCrash.on = false;
+});
 
 describe("Sidebar slot", () => {
 	it("draws the built-in Active Tasks list from the slot with the host's props", async () => {
@@ -115,5 +134,41 @@ describe("Sidebar slot", () => {
 		const Orphan = () => <div>{String(useSidebarProps())}</div>;
 		expect(() => render(<Orphan />)).toThrow("sidebar rendered outside any <Sidebar>");
 		errors.mockRestore();
+	});
+
+	describe("when the built-in list itself throws", () => {
+		function renderTaskView() {
+			return render(
+				<I18nProvider>
+					<RootBoundary>
+						<div data-testid="task-header" />
+						<Sidebar activeTaskId="t1" dispatch={() => {}} navigate={() => {}} agents={[]} bellCounts={new Map()} taskPorts={new Map()} />
+					</RootBoundary>
+				</I18nProvider>,
+			);
+		}
+
+		beforeEach(() => {
+			listCrash.on = true;
+			vi.spyOn(console, "error").mockImplementation(() => {});
+		});
+		afterEach(() => vi.mocked(console.error).mockRestore());
+
+		it("shows one inline notice and keeps the rest of the task view", async () => {
+			applyBuiltinPlugins([], [BUILTIN_SIDEBAR_PLUGIN]);
+			await settle();
+			renderTaskView();
+			expect(screen.queryByTestId("window-down")).toBeNull();
+			expect(screen.getByTestId("task-header")).toBeTruthy();
+			const alerts = screen.getAllByRole("alert");
+			expect(alerts).toHaveLength(1);
+			expect(alerts[0].textContent).toBe("The Active Tasks list crashed. The task view still works.");
+		});
+
+		it("holds before the built-ins have registered too", () => {
+			renderTaskView();
+			expect(screen.queryByTestId("window-down")).toBeNull();
+			expect(screen.getAllByRole("alert")).toHaveLength(1);
+		});
 	});
 });

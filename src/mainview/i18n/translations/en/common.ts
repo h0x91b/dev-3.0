@@ -450,6 +450,7 @@ const common = {
 	// ActiveTasksSidebar
 	"sidebar.activeTasks": "Active Tasks",
 	"sidebar.crashed": "This sidebar failed to load, so the built-in Active Tasks list is shown.",
+	"sidebar.builtinCrashed": "The Active Tasks list crashed. The task view still works.",
 	"sidebar.extensionFailed": "Extension “{name}” failed to load, so the built-in Active Tasks list is shown.",
 	"sidebar.noActiveTasks": "No active tasks",
 	"sidebar.noActiveTasksHint": "Start a task from the board to track it here.",
@@ -875,6 +876,7 @@ const common = {
 	"githubRef.triedAsOne": "Account asked:",
 	"slots.more": "More",
 	"destinationBody.crashed": "This screen failed to load, so the built-in one is shown.",
+	"destinationBody.builtinCrashed": "This screen crashed. Go back or pick another screen.",
 	"destinationBody.extensionFailed": "Extension “{name}” failed to load, so the built-in screen is shown.",
 	// Spoken relative time ("2 hours ago"); counts that agree with their noun.
 	"time.ago.minute_one": "a minute ago",

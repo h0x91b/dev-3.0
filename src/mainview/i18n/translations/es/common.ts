@@ -451,6 +451,7 @@ const common = {
 	// ActiveTasksSidebar
 	"sidebar.activeTasks": "Tareas activas",
 	"sidebar.crashed": "Esta barra lateral no se pudo cargar, así que se muestra la lista integrada de tareas activas.",
+	"sidebar.builtinCrashed": "La lista de tareas activas falló. El resto de la vista de la tarea sigue funcionando.",
 	"sidebar.extensionFailed": "La extensión «{name}» no se cargó, así que se muestra la lista integrada de tareas activas.",
 	"sidebar.noActiveTasks": "Sin tareas activas",
 	"sidebar.noActiveTasksHint": "Inicia una tarea desde el tablero para verla aquí.",
@@ -877,6 +878,7 @@ const common = {
 	"githubRef.triedAsOne": "Cuenta consultada:",
 	"slots.more": "Más",
 	"destinationBody.crashed": "Esta pantalla no se pudo cargar, así que se muestra la integrada.",
+	"destinationBody.builtinCrashed": "Esta pantalla falló. Vuelve atrás o abre otra pantalla.",
 	"destinationBody.extensionFailed": "La extensión «{name}» no se cargó, así que se muestra la pantalla integrada.",
 	"time.ago.minute_one": "hace un minuto",
 	"time.ago.minute_other": "hace {count} minutos",

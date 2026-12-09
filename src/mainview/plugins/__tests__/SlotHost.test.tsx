@@ -26,6 +26,7 @@ function host(props: { requestedId: string; active?: SlotEntry<ReplaceSlotItem>;
 			fallback={<Fallback />}
 			ready={props.ready}
 			crashedMessage="crashed"
+			builtinCrashedMessage="built-in crashed"
 			failedMessage={(name) => `${name} failed`}
 			manageAction={props.onManage && { label: "Manage", onClick: props.onManage }}
 			fill={props.fill}
@@ -89,5 +90,23 @@ describe("SlotHost", () => {
 		render(host({ requestedId: "ext:view", ready: false }));
 		expect(screen.getByRole("alert")).toBeTruthy();
 		expect(screen.queryByText("built-in")).toBeNull();
+	});
+
+	it("stops a crashing built-in at the slot with a single notice", () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		render(
+			<SlotHost
+				slot="testSlot"
+				requestedId="builtin:x"
+				active={entry("builtin:x", Boom)}
+				fallback={<Boom />}
+				crashedMessage="crashed"
+				builtinCrashedMessage="built-in crashed"
+				failedMessage={(name) => `${name} failed`}
+			/>,
+		);
+		const alerts = screen.getAllByRole("alert");
+		expect(alerts.map((alert) => alert.textContent)).toEqual(["built-in crashed"]);
+		vi.mocked(console.error).mockRestore();
 	});
 });

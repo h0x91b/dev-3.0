@@ -24,6 +24,7 @@ export function DestinationBody<D extends DestinationId>({ destination, props }:
 				active={active}
 				fallback={<SlotComponent ctx={getAppRoot()} component={builtin.component} />}
 				crashedMessage={t("destinationBody.crashed")}
+				builtinCrashedMessage={t("destinationBody.builtinCrashed")}
 				failedMessage={(name) => t("destinationBody.extensionFailed", { name })}
 				fill
 			/>
