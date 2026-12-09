@@ -58,6 +58,8 @@ import { completionOfferTitle, getCompletionOfferStyle, hasCompletionOffer, isCo
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
 import { agentMessageToast, type AgentMessageDetail, type AgentToastEnd } from "./agent-message-toast";
 import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agent-path-toast";
+import { getPluginsSnapshot, subscribePlugins } from "./plugins/runtime";
+import { showExtensionTrustNotice } from "./plugins/trust-notice";
 import { showAgentsStoreNoticeToast } from "./agents-store-notice-toast";
 import { useSpaces } from "./useSpaces";
 import { noteTrafficArrival } from "./agent-traffic";
@@ -2051,6 +2053,15 @@ function App() {
 		window.addEventListener("rpc:cliAttention", onCliAttention);
 		return () => window.removeEventListener("rpc:cliAttention", onCliAttention);
 	}, [dispatch, t]);
+
+	useEffect(() => {
+		const notify = () => {
+			const { overview } = getPluginsSnapshot();
+			if (overview) showExtensionTrustNotice(overview, t);
+		};
+		notify();
+		return subscribePlugins(notify);
+	}, [t]);
 
 	useEffect(() => {
 		const onStaleAgentPath = (e: Event) => showStaleAgentPathToast((e as CustomEvent).detail as StaleAgentPathDetail, t);

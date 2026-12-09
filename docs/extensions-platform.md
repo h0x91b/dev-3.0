@@ -113,9 +113,12 @@ subscription per slot, and a change in a slot a row does not read re-renders no 
 Open:
 
 - No sandbox, by decision: extensions are the user's own code with full trust
-  (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`). Still to build: consent copy that says what full
-  trust means (the agent conversation and approvals included), trust bound to a content hash, and bun-side validation
-  of value-checkable writes. An opaque-origin realm per extension is the documented upgrade path in that record.
+  (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`). Trust is bound to a content hash
+  (`~/.dev3.0/extensions-trust-hashes.json`; any code change asks again, with a reason on the Settings row and a
+  one-time notice), and bun validates the writes that have a checkable value
+  (`decisions/2026/12/09/bun-checks-value-checkable-writes.md`). Still to build: consent copy that says what full
+  trust means (the agent conversation and approvals included). An opaque-origin realm per extension is the
+  documented upgrade path in that record.
 - `EXTENSION_API_VERSION` is `1.1.0`. Policy decided (`decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`):
   minor per additive slot, service or manifest kind; major on any incompatible change (removal, rename, signature,
   type or semantics), after which extensions whose `engines.dev3` no longer matches show as incompatible and stay

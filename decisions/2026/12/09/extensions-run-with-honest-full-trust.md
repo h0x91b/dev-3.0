@@ -83,6 +83,9 @@ of implying a fence it does not have.
      hash file is not trusted until the user reviews it again. Nothing adopts the current hash silently. So upgrading
      to the first version with hash binding asks once for every installed extension, and so does deleting an entry by
      hand.
+   - Implemented: `extensionTrustVerdict` (`src/shared/extensions.ts`), the hash file in `src/bun/extensions.ts`,
+     and the notice in `src/mainview/plugins/trust-notice.ts` (a toast; the attention dot is task-scoped and has no
+     host for this).
    - **What the user sees** (the trust PR builds it). Today Not trusted is only a status on the Settings → Extensions
      row, labelled "Added outside dev3", and the extension silently stops loading. The trust PR must add three things:
      - a one-time notice (toast plus attention dot) naming the affected extensions, with a link to Settings → Extensions;
