@@ -165,6 +165,20 @@ export class AgentPromptLedger {
 		return false;
 	}
 
+	/**
+	 * Whether a conversation other than the reporting one (`ownKeys`: every key its prompts
+	 * may be filed under) still waits on the user: an open prompt or a queued Codex question.
+	 * While one does, no other pane's hook may take the card out of Has Questions. agy waits
+	 * are left to `agy-session-state`, which expires a pane that stopped reporting.
+	 */
+	waitingBeside(taskId: string, ownKeys: readonly (string | null)[]): boolean {
+		const task = this.tasks.get(taskId);
+		if (!task) return false;
+		for (const prompt of task.open.values()) if (prompt.harness !== "agy" && !ownKeys.includes(prompt.sessionId)) return true;
+		for (const queuedSession of task.queued.keys()) if (!ownKeys.includes(queuedSession)) return true;
+		return false;
+	}
+
 	/** The panes of this task showing a prompt; empty is the common case and costs no pane lookup. */
 	promptPanes(taskId: string): Set<string> {
 		const panes = new Set<string>();
