@@ -40,6 +40,13 @@ export interface ExtensionManifest {
 
 export type ExtensionStatus = "active" | "disabled" | "incompatible" | "invalid" | "untrusted";
 
+/**
+ * Why an extension is untrusted. `never-trusted`: dev3 has no consent for this folder. `unverified`: consent exists
+ * but no recorded code hash (the first release that checks, a version that predates it, or an entry deleted by
+ * hand). `changed`: its files or publisher differ from what the user consented to.
+ */
+export type ExtensionTrustReason = "never-trusted" | "unverified" | "changed";
+
 /** One folder under `~/.dev3.0/extensions/`, as the scanner saw it. No field comes from executing its code. */
 export interface InstalledExtension {
 	/** The folder name; equal to `manifest.id` whenever the manifest is valid. */
@@ -48,6 +55,12 @@ export interface InstalledExtension {
 	status: ExtensionStatus;
 	/** Why it is invalid or incompatible; absent otherwise. */
 	problem?: string;
+	/** Set exactly when `status` is `untrusted`. */
+	trustReason?: ExtensionTrustReason;
+	/** An untrusted folder the user had switched off; it stays off once trusted again. */
+	disabled?: boolean;
+	/** A digest of the code on disk now (both files); absent for an invalid folder. */
+	codeHash?: string;
 	consentedAt?: string;
 }
 
@@ -71,7 +84,7 @@ export interface ExtensionInspection {
 	sourcePath: string;
 	compatible: boolean;
 	problem?: string;
-	/** True when this id is already trusted for the same publisher, so no consent is asked (D10: first install only). */
+	/** True only when this exact code (both files) is already trusted, so no consent is asked. Any change asks again. */
 	alreadyTrusted: boolean;
 }
 
@@ -83,6 +96,62 @@ export interface ExtensionsStateFile {
 	disabledBuiltins: string[];
 	disabledExtensions: string[];
 	trust: Record<string, { publisher: string; consentedAt: string }>;
+}
+
+/** SHA-256 hex of each file dev3 loads, as `shasum -a 256` prints it. */
+export interface ExtensionCodeHashes {
+	manifestSha256: string;
+	mainSha256: string;
+}
+
+/**
+ * `~/.dev3.0/extensions-trust-hashes.json`: the code each consent was given for. A parallel file, not a field in
+ * `extensions-state.json`, because older versions rewrite that one and strip what they do not know (AGENTS.md
+ * on-disk rule 5). Older versions never read or write this file.
+ */
+export interface ExtensionTrustHashesFile {
+	version: number;
+	extensions: Record<string, ExtensionCodeHashes & { recordedAt: string }>;
+}
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/** Keeps fields it does not know, top-level and per entry, so a newer version's additions survive this one's writes. */
+export function normalizeTrustHashes(raw: unknown): ExtensionTrustHashesFile {
+	const top = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+	const version = typeof top.version === "number" ? top.version : 1;
+	const file = { ...top, version, extensions: {} } as ExtensionTrustHashesFile;
+	const entries = top.extensions;
+	if (!entries || typeof entries !== "object") return file;
+	for (const [id, value] of Object.entries(entries as Record<string, unknown>)) {
+		if (!isValidExtensionId(id) || !value || typeof value !== "object") continue;
+		const rec = value as Record<string, unknown>;
+		const { manifestSha256, mainSha256, recordedAt } = rec;
+		if (typeof manifestSha256 !== "string" || !SHA256_HEX.test(manifestSha256)) continue;
+		if (typeof mainSha256 !== "string" || !SHA256_HEX.test(mainSha256)) continue;
+		file.extensions[id] = { ...rec, manifestSha256, mainSha256, recordedAt: typeof recordedAt === "string" ? recordedAt : "" };
+	}
+	return file;
+}
+
+/**
+ * Trusted only when the consent record names this publisher AND the recorded hashes match the files now on disk.
+ * Every disagreement between the two files resolves to untrusted; nothing adopts the current hash.
+ */
+export function extensionTrustVerdict(
+	state: ExtensionsStateFile,
+	hashes: ExtensionTrustHashesFile,
+	manifest: ExtensionManifest,
+	actual: ExtensionCodeHashes,
+): { trusted: true } | { trusted: false; reason: ExtensionTrustReason } {
+	const consent = state.trust[manifest.id];
+	if (!consent) return { trusted: false, reason: "never-trusted" };
+	const pinned = hashes.extensions[manifest.id];
+	if (!pinned) return { trusted: false, reason: "unverified" };
+	if (consent.publisher !== manifest.publisher || pinned.manifestSha256 !== actual.manifestSha256 || pinned.mainSha256 !== actual.mainSha256) {
+		return { trusted: false, reason: "changed" };
+	}
+	return { trusted: true };
 }
 
 export function emptyExtensionsState(): ExtensionsStateFile {

@@ -5,7 +5,8 @@ An extension is a folder with two files and no build tooling required. A complet
 [`examples/board-view-extension`](../examples/board-view-extension).
 
 > **Extensions are not sandboxed.** They run in the dev3 window with the same rights as dev3 itself. dev3 asks for
-> consent once, when an extension is first installed, and every extension can be switched off at once (see below).
+> consent for the exact code you install, asks again whenever that code changes, and every extension can be switched
+> off at once (see below).
 
 ## Writing one with a coding agent
 
@@ -118,11 +119,27 @@ The source of truth for the types is [`src/mainview/board-views/board-service.ts
 
 Settings → Extensions → **Install from folder…** (desktop app only). dev3 validates the manifest, shows what the
 extension will be able to do, and copies `dev3-extension.json` and `index.js` into `~/.dev3.0/extensions/<id>/`.
-Installing a newer version from the same publisher skips the consent dialog; a different publisher asks again.
-A folder copied into `~/.dev3.0/extensions/` by hand shows up as **Not trusted** and runs only after you review it.
+Trust is tied to the code: at consent dev3 records the SHA-256 of both files in
+`~/.dev3.0/extensions-trust-hashes.json`, and any change asks for consent again, an update from the same publisher
+included. Reinstalling the identical files skips the dialog. An extension that is **Not trusted** does not run; its
+row in Settings → Extensions says why, and **Review and trust…** shows the consent and records the code as it is now:
+
+| Row says | Why |
+|---|---|
+| Added outside dev3 | The folder was copied into `~/.dev3.0/extensions/` by hand and never trusted |
+| Code changed since you trusted it | `index.js`, `dev3-extension.json` or the publisher differs from what you consented to |
+| dev3 now checks extension code — review once | Trusted before dev3 recorded code hashes (or the hash entry is gone), so it asks once |
+
+Reviewing keeps your on/off choice: an extension you had switched off stays off once trusted again. Installing
+switches it on. When an extension stops running for one of the last two reasons, dev3 names it once in a notice with a
+link to Settings → Extensions; one you had switched off is left out, because it was not running anyway.
+
+The hash catches edits by tools that do not know about dev3 (an agent, a sync tool, an accidental edit). It does not
+stop something that deliberately rewrites the hash file too: anything that can write the extension folder runs as you.
+An older dev3 on the same machine still trusts by publisher alone.
 
 Remote browser sessions (`dev3 remote`) run extensions that are already trusted, but cannot install, trust or
-enable them.
+enable them, and show no trust notice.
 
 ## When an extension breaks dev3
 

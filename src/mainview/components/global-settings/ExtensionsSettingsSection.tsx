@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { KANBAN_VIEW_ID } from "../../../shared/board-view-state";
-import { EXTENSION_AUTHOR_GUIDE_URL, type ExtensionsOverview, type InstalledExtension } from "../../../shared/extensions";
+import { EXTENSION_AUTHOR_GUIDE_URL, type ExtensionTrustReason, type ExtensionsOverview, type InstalledExtension } from "../../../shared/extensions";
 import type { ExtensionFailureEvent } from "../../../shared/extension-failures";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
@@ -41,6 +41,17 @@ function statusChip(ext: InstalledExtension, load: ExtensionLoadState | undefine
 	if (load?.state === "failed") return { key: "extensions.status.failed", tone: "danger" };
 	return { key: "extensions.status.active", tone: "accent" };
 }
+
+function untrustedDetail(ext: InstalledExtension, t: TFunction): string {
+	const reason = t(TRUST_REASON_KEYS[ext.trustReason ?? "never-trusted"]);
+	return ext.disabled ? `${reason} ${t("extensions.untrustedStaysOff")}` : reason;
+}
+
+const TRUST_REASON_KEYS: Record<ExtensionTrustReason, TranslationKey> = {
+	"never-trusted": "extensions.trustReason.neverTrusted",
+	unverified: "extensions.trustReason.unverified",
+	changed: "extensions.trustReason.changed",
+};
 
 function errorText(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
@@ -95,7 +106,7 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 			const installed = await api.request.installExtension({ path, consent: consentGiven });
 			toast.success(t("extensions.installed", { name: installed.manifest?.name ?? installed.id }), { source: "settings" });
 		});
-		// D10: consent only on first install (and again if the publisher changed).
+		// Consent unless this exact code is already trusted: any change asks again.
 		if (inspection.alreadyTrusted) {
 			await doInstall(false);
 			return;
@@ -203,6 +214,7 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 											compatible: ext.status !== "incompatible",
 											apiVersion: overview?.apiVersion ?? "",
 											mode: "trust",
+											keepsOff: ext.disabled,
 											onConfirm: () => run(() => api.request.trustExtension({ id: ext.id })),
 										})}
 										onRemove={() => void remove(ext)}
@@ -284,7 +296,7 @@ function ExtensionRow({ t, ext, load, failure, extensionsOn, readOnly, onToggle,
 	const toggleable = ext.status === "active" || ext.status === "disabled";
 	const running = extensionsOn && ext.status === "active";
 	const detail = ext.problem
-		?? (ext.status === "untrusted" ? t("extensions.untrustedHint") : undefined)
+		?? (ext.status === "untrusted" ? untrustedDetail(ext, t) : undefined)
 		// The host's record wins; this window's own load error covers a host it could not reach.
 		?? (running && !failure && load?.state === "failed" ? load.error : undefined);
 	return (

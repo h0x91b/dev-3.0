@@ -728,7 +728,8 @@ which is why \`useEffect(() => ctx.on(...), [ctx])\` in \`useBoard\` is all the 
 **On the user's real dev3 (today: a desktop click, not something you can do).**
 Tell the user: Settings → Extensions → **Install from folder…** → pick the folder → read the consent dialog →
 **Trust and install**. dev3 validates the manifest, copies \`dev3-extension.json\` and \`index.js\` into
-\`~/.dev3.0/extensions/<id>/\`, and records trust in \`~/.dev3.0/extensions-state.json\`. Then switch the board to
+\`~/.dev3.0/extensions/<id>/\`, and records trust in \`~/.dev3.0/extensions-state.json\` plus the SHA-256 of both files in
+\`~/.dev3.0/extensions-trust-hashes.json\`. Then switch the board to
 the view: the view switcher in the board's filter row, \`V\` then \`1\`–\`9\`, or View → Board View.
 
 - Installing works only in the **desktop app**. A remote/browser session (\`dev3 remote\`) runs views that are
@@ -737,8 +738,10 @@ the view: the view switcher in the board's filter row, \`V\` then \`1\`–\`9\`,
 - **Never write trust into the user's real \`~/.dev3.0/extensions-state.json\` yourself**, and never copy a folder
   into their \`~/.dev3.0/extensions/\` to get around consent: a hand-copied folder shows as **Not trusted**
   anyway, and forging the consent record defeats the one safety gate extensions have.
-- **Updating.** A changed \`index.js\` must be installed again (same flow). The same \`id\` + \`publisher\` skips the
-  consent dialog; a different publisher asks again. After reinstalling, reload the window.
+- **Updating.** Trust is bound to the code: any change to \`index.js\` or \`dev3-extension.json\` turns the
+  extension **Not trusted** ("Code changed since you trusted it") until the user installs it again or clicks
+  **Review and trust…**, and the consent dialog shows every time, same publisher or not. After that, reload the
+  window.
 
 ## 4. See it render
 
@@ -757,17 +760,28 @@ PORT=$(dev3 dev-server status | grep -oE 'DEV3_PORT0=[0-9]+' | cut -d= -f2)
 CODE=$(cat ~/.dev3.0/dev-web-access-code)
 \`\`\`
 
-Install and trust into the scoped home. Neither \`extensions/\` nor \`extensions-state.json\` exists there yet; this creates both, and the copy is all a later edit needs:
+Install and trust into the scoped home. None of \`extensions/\`, \`extensions-state.json\` or
+\`extensions-trust-hashes.json\` exists there yet; this creates all three. Trust is bound to the files' SHA-256, so
+\`trust_ext\` must run again after every copy:
 
 \`\`\`bash
 EXT=my-view                                   # = manifest id = folder name
 mkdir -p "$SCOPED/extensions/$EXT"
 cp path/to/$EXT/dev3-extension.json path/to/$EXT/index.js "$SCOPED/extensions/$EXT/"
-# Trust record, scoped home ONLY. publisher must equal the manifest's publisher.
-cat > "$SCOPED/extensions-state.json" <<JSON
+# Trust record plus code hashes, scoped home ONLY. publisher must equal the manifest's publisher.
+trust_ext() {
+  local dir="$SCOPED/extensions/$EXT"
+  local m=$(shasum -a 256 "$dir/dev3-extension.json" | cut -d' ' -f1)
+  local j=$(shasum -a 256 "$dir/index.js" | cut -d' ' -f1)
+  cat > "$SCOPED/extensions-state.json" <<JSON
 { "version": 1, "disabledBuiltins": [], "disabledExtensions": [],
   "trust": { "$EXT": { "publisher": "Your name", "consentedAt": "2026-01-01T00:00:00.000Z" } } }
 JSON
+  cat > "$SCOPED/extensions-trust-hashes.json" <<JSON
+{ "version": 1, "extensions": { "$EXT": { "manifestSha256": "$m", "mainSha256": "$j", "recordedAt": "2026-01-01T00:00:00.000Z" } } }
+JSON
+}
+trust_ext
 \`\`\`
 
 Seed a few tasks so the view has something to draw. Run the CLI from **outside** any worktree, because the
@@ -797,8 +811,9 @@ agent-browser close
 dev3 dev-server stop                    # only if you started it; leave someone else's running
 \`\`\`
 
-**Edit → see loop:** edit, copy \`index.js\` into \`$SCOPED/extensions/$EXT/\` again, \`agent-browser reload\`. No
-reinstall, no restart: dev3 reads the bundle from disk on every load. A failed extension stays failed until the
+**Edit → see loop:** edit, copy \`index.js\` into \`$SCOPED/extensions/$EXT/\` again, \`trust_ext\`,
+\`agent-browser reload\`. Skip \`trust_ext\` and the row reads "Code changed since you trusted it". No reinstall, no
+restart: dev3 reads the bundle from disk on every load. A failed extension stays failed until the
 page reloads. The reload lands on the dashboard again (the URL carries no board), so reopen the board; the board
 remembers your view choice.
 
@@ -834,7 +849,9 @@ is no log file and no CLI for it yet.
 | "This folder is not a dev3 extension: …" on install | Manifest invalid; the message names the field | Fix it against the field table |
 | **Invalid**, "folder name … does not match id" | Folder under \`extensions/\` is named differently from \`id\` | Rename the folder to the id |
 | **Incompatible** | \`engines.dev3\` does not admit API \`1.1.0\` | Use \`^1.0.0\` |
-| **Not trusted** | Copied in by hand, or the publisher changed | User: "Review and trust…" in Settings → Extensions (scoped QA: fix the trust record's publisher) |
+| **Not trusted**, "Added outside dev3" | Copied in by hand, never trusted | User: "Review and trust…" in Settings → Extensions (scoped QA: \`trust_ext\`) |
+| **Not trusted**, "Code changed since you trusted it" | A file or the publisher differs from the recorded hash | User: "Review and trust…" or install again (scoped QA: \`trust_ext\` after the copy; check the publisher) |
+| **Not trusted**, "dev3 now checks extension code — review once" | A trust record with no hash entry: trusted before hashes, or the entry is gone | User: "Review and trust…" once (scoped QA: \`trust_ext\`) |
 | **Failed to load**, "index.js must default-export a Cordis plugin" | No \`export default\`, or it is not an object with \`apply\` / a function | Default-export the plugin |
 | **Failed to load**, a syntax or \`Failed to resolve module specifier\` error | Not a valid ES module, or an import other than \`react\` / \`react-dom\` / \`react/jsx-runtime\` / \`cordis\` | Bundle into one ESM file with those four external |
 | **Failed to load**, "registered an undeclared board view …"; the view vanished from the switcher, Kanban with "The <name> extension failed to load…" | Registered id ≠ \`<id>:<view id>\` from the manifest | Make them match; the saved view choice comes back once it loads |

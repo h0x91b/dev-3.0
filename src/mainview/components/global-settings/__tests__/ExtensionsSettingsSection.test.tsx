@@ -124,6 +124,32 @@ describe("ExtensionsSettingsSection", () => {
 		expect(await screen.findByText("extensions.consent.confirmTrust")).toBeInTheDocument();
 	});
 
+	it.each([
+		["never-trusted", "extensions.trustReason.neverTrusted"],
+		["unverified", "extensions.trustReason.unverified"],
+		["changed", "extensions.trustReason.changed"],
+	] as const)("says why an extension is not trusted: %s", async (trustReason, key) => {
+		vi.mocked(api.request.listExtensions).mockResolvedValue(overview({ extensions: [{ ...focusList, trustReason }] }));
+		render(<ExtensionsSettingsSection t={t} />);
+		const row = await screen.findByTestId("extension-row-focus-list");
+		expect(within(row).getByText(key)).toBeInTheDocument();
+		for (const other of ["neverTrusted", "unverified", "changed"].map((k) => `extensions.trustReason.${k}`).filter((k) => k !== key)) {
+			expect(within(row).queryByText(other)).not.toBeInTheDocument();
+		}
+	});
+
+	it("tells a switched-off untrusted extension that it stays off after review", async () => {
+		vi.mocked(api.request.listExtensions).mockResolvedValue(overview({ extensions: [
+			{ ...focusList, trustReason: "unverified", disabled: true },
+		] }));
+		render(<ExtensionsSettingsSection t={t} />);
+		const row = await screen.findByTestId("extension-row-focus-list");
+		expect(within(row).getByText("extensions.trustReason.unverified extensions.untrustedStaysOff")).toBeInTheDocument();
+		fireEvent.click(within(row).getByText("extensions.trust"));
+		expect(await screen.findByText("extensions.consent.confirmTrustKeepOff")).toBeInTheDocument();
+		expect(screen.queryByText("extensions.consent.confirmTrust")).not.toBeInTheDocument();
+	});
+
 	it("in a remote session, hides install and lets the kill switch go only towards off", async () => {
 		vi.mocked(isRemote).mockReturnValue(true);
 		vi.mocked(api.request.listExtensions).mockResolvedValue(overview({ extensions: [{ ...focusList, status: "active" }] }));
