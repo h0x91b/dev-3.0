@@ -735,14 +735,14 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 								aria-checked={launchAfter.preApproved === true}
 								data-testid="task-card-start-without-asking"
 								onClick={handleToggleStartWithoutAsking}
-								className="flex w-full items-center gap-2 text-left px-3 py-1.5 text-xs text-fg hover:bg-fg/5 transition-colors"
+								className="flex w-full items-center justify-between gap-3 text-left px-3 py-1.5 text-xs text-fg hover:bg-fg/5 transition-colors"
 							>
+								{t("task.startWithoutAsking")}
 								<span aria-hidden="true" className={`flex h-3 w-3 flex-shrink-0 items-center justify-center rounded-sm border ${launchAfter.preApproved ? "border-accent bg-accent-fill text-white" : "border-edge-active"}`}>
 									{launchAfter.preApproved && (
 										<svg viewBox="0 0 12 12" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="2"><path d="M2.5 6.5l2.5 2.5 4.5-5" /></svg>
 									)}
 								</span>
-								{t("task.startWithoutAsking")}
 							</button>
 						)}
 						<button
