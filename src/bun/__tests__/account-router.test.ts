@@ -121,6 +121,25 @@ describe("pickAutoAccount", () => {
 		await expect(pickAutoAccount({ kind: "claude", reservationKey: "z" })).rejects.toBeInstanceOf(NoEligibleAccountError);
 	});
 
+	it("ranks only the logins the launch can use, and reserves only the pick", async () => {
+		setup([account("a"), account("b")], [snapshot("a", 10), snapshot("b", 40)]);
+		const canUse = vi.fn(async (id: string | null) => id === "b");
+		expect((await pickAutoAccount({ kind: "claude", reservationKey: "f1", canUse })).accountId).toBe("b");
+		const preview = await previewAutoAccount({ kind: "claude" });
+		expect(preview.assessed.find((a) => a.id === "a")?.reservedShort).toBe(0);
+	});
+
+	it("judges a login another one duplicates on its own, so a usable twin is not deduped away", async () => {
+		const twin = { identity: { email: "a@x", organization: "org", plan: "default_claude_max_5x", planLabel: "Max 5x", accountId: "uuid-a" } };
+		setup([account("a"), account("a-twin", twin)], [snapshot("a", 10), snapshot("a-twin", 30)]);
+		expect((await pickAutoAccount({ kind: "claude", reservationKey: "f2", canUse: (id) => id === "a-twin" })).accountId).toBe("a-twin");
+	});
+
+	it("fails like an exhausted pool when no login passes the filter", async () => {
+		setup([account("a"), account("b")], [snapshot("a", 10), snapshot("b", 40)]);
+		await expect(pickAutoAccount({ kind: "claude", reservationKey: "f3", canUse: () => false })).rejects.toBeInstanceOf(NoEligibleAccountError);
+	});
+
 	it("honours the project's exclusions", async () => {
 		setup([account("a"), account("b")], [snapshot("a", 10), snapshot("b", 40)]);
 		expect((await pickAutoAccount({ kind: "claude", exclusions: ["a"], reservationKey: "e" })).accountId).toBe("b");

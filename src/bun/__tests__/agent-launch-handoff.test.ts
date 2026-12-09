@@ -6,9 +6,11 @@ vi.mock("../logger", () => ({
 
 const getProject = vi.fn();
 const getTask = vi.fn();
+const loadTasks = vi.fn();
 vi.mock("../data", () => ({
 	getProject: (...args: unknown[]) => getProject(...args),
 	getTask: (...args: unknown[]) => getTask(...args),
+	loadTasks: (...args: unknown[]) => loadTasks(...args),
 }));
 
 const sendMessageImmediately = vi.fn();
@@ -272,7 +274,7 @@ describe("deliverLaunchHandoff — a launched Claude session", () => {
 
 	beforeEach(() => {
 		getTask.mockResolvedValue(claudeTask());
-		noteAgentLaunched("child-1234", SESSION, { startReceipts: true });
+		noteAgentLaunched("child-1234", SESSION, { startReceipts: true }, 0);
 	});
 
 	it("types nothing while the session has not started — badges the card, then gives up with a toast", async () => {
@@ -328,8 +330,8 @@ describe("deliverLaunchHandoff — a launched Claude session", () => {
 		const result = await runWithClock((elapsed) => {
 			if (elapsed === 10_000) {
 				getTask.mockResolvedValue(liveTask({ sessionState: { panes: [{ paneId: "%2", sessionId: "relaunch", agentCmd: "claude" }] } }));
-				noteAgentLaunched("child-1234", "relaunch", { startReceipts: true });
-				noteAgentSessionStarted("child-1234", "relaunch", "%2");
+				noteAgentLaunched("child-1234", "relaunch", { startReceipts: true }, 10_000);
+				noteAgentSessionStarted("child-1234", "relaunch", "%2", 10_000);
 			}
 		});
 		expect(result).toBe(false);
@@ -360,10 +362,9 @@ describe("deliverLaunchHandoff — a launched Claude session", () => {
 
 // A launched agent that dies at start leaves a bare shell in the pane. The note must never be
 // typed into it, and the launching agent must hear that its launch failed.
-describe("deliverLaunchHandoff — a launch that sends no SessionStart (a Claude resume)", () => {
-	const CONVERSATION = "99999999-2222-4333-8444-555555555555";
+describe("deliverLaunchHandoff — a launch without start receipts (Codex style)", () => {
 	const LAUNCH = "random-launch-id";
-	const resumedTask = () => liveTask({ seq: 12, sessionState: { panes: [{ paneId: "%1", sessionId: CONVERSATION, agentCmd: "claude" }] } });
+	const codexTask = () => liveTask({ seq: 12, sessionState: { panes: [{ paneId: "%1", sessionId: "thread-1", agentCmd: "codex" }] } });
 	const launcher = { id: "parent", seq: 7, status: "in-progress" };
 
 	let clock = 0;
@@ -388,7 +389,7 @@ describe("deliverLaunchHandoff — a launch that sends no SessionStart (a Claude
 	beforeEach(() => {
 		clock = 0;
 		sentAt = [];
-		getTask.mockResolvedValue(resumedTask());
+		getTask.mockResolvedValue(codexTask());
 		resolveTaskAcrossProjects.mockResolvedValue({ project, task: launcher });
 		sendMessageImmediately.mockImplementation(async () => {
 			sentAt.push(clock);
@@ -410,8 +411,16 @@ describe("deliverLaunchHandoff — a launch that sends no SessionStart (a Claude
 		expect(text).toContain("code 2");
 		expect(text).toContain("<seq:12>");
 		expect([target, from]).toEqual([null, null]);
-		expect(opts).toEqual({ hold: false, subject: "Launch of <seq:12> failed", origin: "dev3" });
+		expect(opts).toEqual({ subject: "Launch of <seq:12> failed", origin: "dev3" });
 		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "error", message: expect.stringContaining("exited") }));
+	});
+
+	// The launcher is usually a busy agent the user is typing into: its message queues like any other.
+	it("leaves the launcher message at the default hold", async () => {
+		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
+		noteAgentExited("child-1234", LAUNCH, 2, 0);
+		await run();
+		expect(launcherCalls()[0]![4]).not.toHaveProperty("hold");
 	});
 
 	it("qualifies the task reference when the launcher is on another project", async () => {
@@ -422,12 +431,47 @@ describe("deliverLaunchHandoff — a launch that sends no SessionStart (a Claude
 		expect(launcherCalls()[0]![4].subject).toBe("Launch of <seq:p1/12> failed");
 	});
 
-	it("types into a live resume only after the settle window", async () => {
+	describe("for a variant task", () => {
+		beforeEach(() => {
+			getTask.mockResolvedValue({ ...codexTask(), variantIndex: 2 });
+			noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
+			noteAgentExited("child-1234", LAUNCH, 2, 0);
+		});
+
+		it("names the variant while its seq is shared with a sibling", async () => {
+			loadTasks.mockResolvedValue([{ id: "child-1234", seq: 12 }, { id: "sibling", seq: 12 }]);
+			await run();
+			expect(launcherCalls()[0]![4].subject).toBe("Launch of <seq:12> (variant 2) failed");
+			expect(launcherCalls()[0]![1]).toContain("<seq:12> (variant 2)");
+		});
+
+		it("keeps the plain ref once the survivor is the only task on its seq", async () => {
+			loadTasks.mockResolvedValue([{ id: "child-1234", seq: 12 }]);
+			await run();
+			expect(launcherCalls()[0]![4].subject).toBe("Launch of <seq:12> failed");
+		});
+
+		it("names the variant when the board cannot be read", async () => {
+			loadTasks.mockRejectedValue(new Error("board unreadable"));
+			await run();
+			expect(launcherCalls()[0]![4].subject).toBe("Launch of <seq:12> (variant 2) failed");
+		});
+	});
+
+	it("types into a live launch only after the settle window, with no pane to aim at", async () => {
 		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
 		await expect(run()).resolves.toBe(true);
 		expect(handoffCalls()).toHaveLength(1);
 		expect(sentAt).toEqual([5_000]);
+		expect(handoffCalls()[0]![2]).toBeNull();
 		expect(launcherCalls()).toHaveLength(0);
+	});
+
+	it("aims at the main agent, never at a pane a stray receipt named", async () => {
+		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
+		noteAgentSessionStarted("child-1234", LAUNCH, "%9", 100);
+		await expect(run()).resolves.toBe(true);
+		expect(handoffCalls()[0]![2]).toBeNull();
 	});
 
 	it("does not type if the agent dies inside the settle window", async () => {
@@ -436,32 +480,6 @@ describe("deliverLaunchHandoff — a launch that sends no SessionStart (a Claude
 			if (elapsed === 4_000) noteAgentExited("child-1234", LAUNCH, 1, 4_000);
 		});
 		expect(result).toBe(false);
-		expect(handoffCalls()).toHaveLength(0);
-		expect(launcherCalls()).toHaveLength(1);
-	});
-
-	it("types at once into the pane of a SessionStart that carries the conversation id", async () => {
-		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
-		noteAgentSessionStarted("child-1234", CONVERSATION, "%9", 100);
-		await expect(run()).resolves.toBe(true);
-		expect(sentAt).toEqual([0]);
-		expect(handoffCalls()[0]![2]).toEqual({ kind: "pane", paneId: "%9" });
-	});
-
-	it("does not trust a SessionStart left by an earlier run of the same conversation", async () => {
-		noteAgentSessionStarted("child-1234", CONVERSATION, "%old", 100);
-		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 200);
-		clock = 200;
-		await expect(run()).resolves.toBe(true);
-		expect(sentAt).toEqual([5_200]);
-		expect(handoffCalls()[0]![2]).toBeNull();
-	});
-
-	it("abandons a session that started and then died", async () => {
-		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
-		noteAgentSessionStarted("child-1234", CONVERSATION, "%9", 100);
-		noteAgentExited("child-1234", LAUNCH, 2, 300);
-		await expect(run()).resolves.toBe(false);
 		expect(handoffCalls()).toHaveLength(0);
 		expect(launcherCalls()).toHaveLength(1);
 	});
@@ -523,5 +541,114 @@ describe("deliverLaunchHandoff — a launch that sends no SessionStart (a Claude
 		await expect(run()).resolves.toBe(false);
 		expect(sendMessageImmediately).not.toHaveBeenCalled();
 		expect(pushCliToast).toHaveBeenCalledTimes(1);
+	});
+});
+
+// A Claude resume keeps writing under its conversation id, so it is registered under that id like a
+// fresh launch and held to its own SessionStart.
+describe("deliverLaunchHandoff — a Claude resume", () => {
+	const CONVERSATION = "99999999-2222-4333-8444-555555555555";
+	const resumedTask = (sessionId = CONVERSATION) => liveTask({ seq: 12, sessionState: { panes: [{ paneId: "%1", sessionId, agentCmd: "claude" }] } });
+	const launcher = { id: "parent", seq: 7, status: "in-progress" };
+
+	let clock = 0;
+	let sentAt: number[] = [];
+
+	function run(onTick: (elapsedMs: number) => void = () => {}) {
+		return deliverLaunchHandoff({
+			projectId: "p1",
+			childTaskId: "child-1234",
+			source,
+			sleep: async (ms) => {
+				clock += ms;
+				onTick(clock);
+			},
+			now: () => clock,
+		});
+	}
+	const handoffCalls = () => sendMessageImmediately.mock.calls.filter((call) => call[4]?.subject === HANDOFF_SUBJECT);
+	const launcherCalls = () => sendMessageImmediately.mock.calls.filter((call) => call[4]?.subject !== HANDOFF_SUBJECT);
+
+	beforeEach(() => {
+		clock = 0;
+		sentAt = [];
+		getTask.mockResolvedValue(resumedTask());
+		resolveTaskAcrossProjects.mockResolvedValue({ project, task: launcher });
+		sendMessageImmediately.mockImplementation(async () => {
+			sentAt.push(clock);
+			return { status: "delivered", spilledPath: null };
+		});
+	});
+
+	it("waits for the SessionStart instead of typing after the settle window, then types into the pane that sent it", async () => {
+		noteAgentLaunched("child-1234", CONVERSATION, { startReceipts: true }, 0);
+		await expect(run((elapsed) => {
+			if (elapsed === 20_000) noteAgentSessionStarted("child-1234", CONVERSATION, "%9", 20_000);
+		})).resolves.toBe(true);
+		expect(sentAt).toEqual([20_000]);
+		expect(handoffCalls()[0]![2]).toEqual({ kind: "pane", paneId: "%9" });
+		expect(launcherCalls()).toHaveLength(0);
+	});
+
+	it("is not fooled by an earlier run of the same conversation: its start and exit were reset by the new launch", async () => {
+		noteAgentLaunched("child-1234", CONVERSATION, { startReceipts: true }, 0);
+		noteAgentSessionStarted("child-1234", CONVERSATION, "%old", 100);
+		noteAgentExited("child-1234", CONVERSATION, 0, 200);
+		noteAgentLaunched("child-1234", CONVERSATION, { startReceipts: true }, 1_000);
+		clock = 1_000;
+
+		await expect(run((elapsed) => {
+			if (elapsed === 9_000) noteAgentSessionStarted("child-1234", CONVERSATION, "%new", 9_000);
+		})).resolves.toBe(true);
+		expect(sentAt).toEqual([9_000]);
+		expect(handoffCalls()[0]![2]).toEqual({ kind: "pane", paneId: "%new" });
+		expect(launcherCalls()).toHaveLength(0);
+	});
+
+	it("abandons, and tells the launcher, when the resume exits before its SessionStart", async () => {
+		noteAgentLaunched("child-1234", CONVERSATION, { startReceipts: true }, 0);
+		await expect(run((elapsed) => {
+			if (elapsed === 2_000) noteAgentExited("child-1234", CONVERSATION, 2, 2_000);
+		})).resolves.toBe(false);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("code 2");
+	});
+
+	it("abandons a session that started and then died", async () => {
+		noteAgentLaunched("child-1234", CONVERSATION, { startReceipts: true }, 0);
+		noteAgentSessionStarted("child-1234", CONVERSATION, "%9", 100);
+		noteAgentExited("child-1234", CONVERSATION, 2, 300);
+		await expect(run()).resolves.toBe(false);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+	});
+
+	// L2's SessionStart can land before the next poll: the note is meant for L1 and must not reach L2.
+	it("abandons as restarted when the task restarts under a new conversation and the new SessionStart is already in", async () => {
+		noteAgentLaunched("child-1234", CONVERSATION, { startReceipts: true }, 0);
+		const result = await run((elapsed) => {
+			if (elapsed === 3_000) {
+				getTask.mockResolvedValue(resumedTask("new-conversation"));
+				noteAgentLaunched("child-1234", "new-conversation", { startReceipts: true }, 3_000);
+				noteAgentSessionStarted("child-1234", "new-conversation", "%2", 3_000);
+			}
+		});
+		expect(result).toBe(false);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()[0]![1]).toContain("restarted");
+	});
+
+	it("abandons as restarted when the task is resumed again under the same conversation id", async () => {
+		noteAgentLaunched("child-1234", CONVERSATION, { startReceipts: true }, 0);
+		const result = await run((elapsed) => {
+			if (elapsed === 3_000) {
+				noteAgentLaunched("child-1234", CONVERSATION, { startReceipts: true }, 3_000);
+				noteAgentSessionStarted("child-1234", CONVERSATION, "%2", 3_000);
+			}
+		});
+		expect(result).toBe(false);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()[0]![1]).toContain("restarted");
 	});
 });

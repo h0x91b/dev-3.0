@@ -4,7 +4,8 @@ import * as data from "../../data";
 import * as pty from "../../pty-server";
 import { ptyWsUrl } from "../../pty-server-access";
 import * as agents from "../../agents";
-import { codexAccountIdForHome, defaultAccountPaths, getActiveClaudeConfigDir } from "../../agent-accounts";
+import { autoRoutingContext, releaseAccountReservation } from "../../account-router";
+import { codexAccountIdForHome, effectiveClaudeConfigDir } from "../../agent-accounts";
 import { AUTO_ACCOUNT_ID, isAutoAccountId } from "../../../shared/agent-accounts";
 import { chooseTaskCodexConversations, claimCodexChoices, CodexSelectionRefusal, isCodexPane } from "../../codex-task-selection";
 import { getAgentAdapter } from "../../../shared/agent-adapters/registry";
@@ -287,7 +288,7 @@ export async function assertResumeAccountUsable(
 		throw new ResumeUnavailableError("account-invalid", "No saved pane runs Claude, so there is no account to switch. A Codex conversation stays on the account it started on.", reports);
 	}
 	try {
-		return (await getActiveClaudeConfigDir(accountId)) ?? defaultAccountPaths().claudeHome;
+		return await effectiveClaudeConfigDir(accountId);
 	} catch (err) {
 		throw new ResumeUnavailableError("account-invalid", err instanceof Error ? err.message : String(err), reports);
 	}
@@ -473,6 +474,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 				if (replaced()) break;
 				const pane = panes[i];
 				let openCodeSessionId: string | null = null;
+				const reservationKey = `${task.id}:resume-pane:${crypto.randomUUID()}`;
 				try {
 					const paneResume = targets[i].sessionId;
 					const codexHome = codexHomes.get(i);
@@ -485,6 +487,8 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 						? { sessionId: freshSessionId, accountId, accountFromStore: true, protocolMode }
 						: { resume: true, accountId, accountFromStore: true, protocolMode };
 					cmdOpts.projectEnv = projectEnv;
+					// Like the main pane: with no saved account Auto picks one that sees the conversation, for Claude only.
+					cmdOpts.autoRouting = await autoRoutingContext(project, reservationKey, projectEnv);
 					if (task.foreignCode) cmdOpts.foreignCode = true;
 					if (pane.projectLogin) cmdOpts.projectLogin = true;
 					cmdOpts.bedrockProfile = pane.bedrockProfile !== undefined ? pane.bedrockProfile : task.bedrockProfile;
@@ -506,6 +510,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 						resumeBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || pane.agentCmd;
 						resumeAgentFamily = resolved.agentFamily ?? resumeAgentFamily;
 						if (resolved.bedrockProfileMissing) await notifyBedrockProfileMissing(task);
+						if (resolved.accountPick) accountId = resolved.resolvedAccountId;
 						if (resolved.projectLoginKept) accountId = undefined;
 						projectLogin = !!resolved.projectLoginKept;
 						if (resolved.staleAccountDropped) {
@@ -569,6 +574,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					if (reports) reports[i] = { ...reports[i], status: "resumed", paneId: newPaneId ?? null, accountId: accountId ?? null, sessionId: resumedSessionId };
 					log.info("Resumed extra pane", { taskId: task.id.slice(0, 8), paneIndex: i, paneId: newPaneId, command: resumeCmd.slice(0, 100) });
 				} catch (err) {
+					releaseAccountReservation(reservationKey);
 					if (openCodeSessionId) await stopServer(openCodeSessionId);
 					log.warn("Failed to resume extra pane", { taskId: task.id.slice(0, 8), paneIndex: i, error: String(err) });
 					if (reports) reports[i] = { ...reports[i], status: "failed", detail: String(err) };

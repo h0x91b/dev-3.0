@@ -51,14 +51,15 @@ interface TaggedReservation extends AccountReservation {
 	kind: RoutableAccountKind;
 }
 
-/** What a fresh launch hands the command resolver so Auto can route it. */
+/** Whether a login can serve this launch at all; null is the system login. */
+export type AccountFilter = (accountId: string | null) => boolean | Promise<boolean>;
+
+/** What a launch hands the command resolver so Auto can route it; a resume of a conversation gets Claude only. */
 export interface AutoRoutingContext {
 	exclusions: readonly string[];
 	/** The project's env pins CLAUDE_CONFIG_DIR: Auto and the default account then keep that folder. */
 	claudeConfigPinned: boolean;
 	reservationKey: string;
-	/** A resume of an existing conversation: only Claude may route, since others keep it in the account's home. */
-	claudeOnly?: true;
 }
 
 /** The project's env pins its own Claude folder through CLAUDE_CONFIG_DIR. */
@@ -88,13 +89,17 @@ function liveReservations(kind: RoutableAccountKind, now: number): TaggedReserva
 }
 
 /** A project's exclusions only add to the app-wide ones; they never re-admit a login. */
-async function routingInputs(kind: RoutableAccountKind, exclusions: readonly string[]) {
+async function routingInputs(kind: RoutableAccountKind, exclusions: readonly string[], canUse?: AccountFilter) {
 	const [state, report, settings] = await Promise.all([
 		listAgentAccounts(),
 		Promise.resolve(getCachedRateLimitsReport() ?? getAgentRateLimitsReport()),
 		loadSettings(),
 	]);
-	return buildRoutableAccounts(kind, state, report, [...(settings.autoAccountExclusions ?? []), ...exclusions]);
+	const accounts = buildRoutableAccounts(kind, state, report, [...(settings.autoAccountExclusions ?? []), ...exclusions]);
+	if (!canUse) return accounts;
+	// Dropped before ranking, so a login another account duplicates is judged on its own folder.
+	const usable = await Promise.all(accounts.map((account) => canUse(account.id)));
+	return accounts.filter((_, i) => usable[i]);
 }
 
 /** Whether a launch left on the default should be routed for this harness. */
@@ -113,8 +118,10 @@ export async function pickAutoAccount(opts: {
 	exclusions?: readonly string[];
 	/** Tags the reservation so a failed launch can release it. */
 	reservationKey: string;
+	/** Logins it rejects are never ranked or reserved: a resume needs one that can see its conversation. */
+	canUse?: AccountFilter;
 }): Promise<AutoAccountPick> {
-	const accounts = await routingInputs(opts.kind, opts.exclusions ?? []);
+	const accounts = await routingInputs(opts.kind, opts.exclusions ?? [], opts.canUse);
 	const now = Date.now();
 	const result = routeAccount({ accounts, reservations: liveReservations(opts.kind, now), now, cooling: cooling.get(opts.kind) });
 	cooling.set(opts.kind, result.cooling);

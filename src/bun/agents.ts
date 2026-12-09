@@ -37,7 +37,7 @@ import { getCodexProfileForCurrentUiTheme, getCodexThemeForCurrentUiTheme } from
 import { ensureClaudeStatusLineSettings } from "./rate-limit-monitor";
 import { ensureAgentSystemPromptFile } from "./agent-system-prompt-file";
 import { leanProtocolReference, leanSkillBodyFor, skillBodyFor, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
-import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
+import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, effectiveClaudeConfigDir, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
 import { ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
 import { isAutoAccountDefault, pickAutoAccount, type AutoAccountPick, type AutoRoutingContext } from "./account-router";
 import { hasOmpFlag } from "../shared/agent-adapters/omp-flags";
@@ -1027,9 +1027,19 @@ interface LaunchAccount {
 	namesLogin?: true;
 }
 
+/** An account that cannot read the conversation's folder would resume nothing; an unusable one sees nothing. */
+async function claudeAccountSeesSession(accountId: string | null, sessionId: string): Promise<boolean> {
+	try {
+		return claudeConfigDirHasSession(await effectiveClaudeConfigDir(accountId), sessionId);
+	} catch {
+		return false;
+	}
+}
+
 /** Which account a launch uses, before any env is built. `"auto"` (or a
- *  default set to Auto, on a fresh launch) goes to the usage-balanced router;
- *  everything explicit passes through untouched. A preset that pins its own
+ *  default set to Auto, with no account named) goes to the usage-balanced router;
+ *  a resume of a conversation routes only Claude, onto an account that sees the
+ *  conversation, and never without its id. Everything explicit passes through untouched. A preset that pins its own
  *  config dir/home bypasses accounts entirely, so it is never routed. Auto with
  *  a project-pinned Claude folder, or no pick at all, keeps that folder: only an
  *  explicit account (or the system login) overrides a project pin, and a fresh
@@ -1084,10 +1094,18 @@ async function resolveLaunchAccount(
 		};
 	};
 	const routing = options?.autoRouting;
-	if (!routing || !isRoutableAccountKind(kind) || (routing.claudeOnly && kind !== "claude")) return settle(explicit);
+	if (!routing || !isRoutableAccountKind(kind) || (options?.resume && kind !== "claude")) return settle(explicit);
 	const wantsAuto = isAutoAccountId(requested) || ((requested === undefined || staleAccountDropped) && (await isAutoAccountDefault(kind)));
 	if (!wantsAuto) return settle(explicit);
-	const pick = await pickAutoAccount({ kind, exclusions: routing.exclusions, reservationKey: routing.reservationKey });
+	// A resume with no conversation id would `--continue` into whichever folder it lands on: it keeps the default.
+	const resumedSession = kind === "claude" && options?.resume ? options.sessionId ?? null : undefined;
+	if (resumedSession === null) return settle(explicit);
+	const pick = await pickAutoAccount({
+		kind,
+		exclusions: routing.exclusions,
+		reservationKey: routing.reservationKey,
+		...(resumedSession ? { canUse: (accountId: string | null) => claudeAccountSeesSession(accountId, resumedSession) } : {}),
+	});
 	return { accountId: pick.accountId, resolvedAccountId: pick.accountId, pick, namesLogin: true, ...(staleAccountDropped ? { staleAccountDropped } : {}) };
 }
 

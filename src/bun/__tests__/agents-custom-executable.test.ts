@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +23,7 @@ vi.mock("../agent-accounts", async (importOriginal) => {
 		claudeAccountRegistered: (id: string) => actual.claudeAccountRegistered(id, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountSignedIntoDir: (id: string, dir: string) => actual.claudeAccountSignedIntoDir(id, dir, state.paths as import("../agent-accounts").AccountPaths),
 		otherAccountsEnvCleanup: () => actual.otherAccountsEnvCleanup(state.paths as import("../agent-accounts").AccountPaths),
+		effectiveClaudeConfigDir: async (id: string | null) => (await actual.getActiveClaudeConfigDir(id, state.paths as import("../agent-accounts").AccountPaths)) ?? (state.paths as import("../agent-accounts").AccountPaths).claudeHome,
 		claudeAccountDir: (id: string, paths?: import("../agent-accounts").AccountPaths) => actual.claudeAccountDir(id, paths ?? (state.paths as import("../agent-accounts").AccountPaths)),
 	};
 });
@@ -478,7 +479,7 @@ describe("an account the project's own Claude folder is signed in to", () => {
 });
 
 describe("a resume that has no saved account", () => {
-	const routing = { exclusions: [], reservationKey: "k", claudeConfigPinned: false, claudeOnly: true } as never;
+	const routing = { exclusions: [], reservationKey: "k", claudeConfigPinned: false };
 	async function twoAccounts() {
 		const paths = state.paths as AccountPaths;
 		mkdirSync(paths.claudeHome, { recursive: true });
@@ -517,6 +518,82 @@ describe("a resume that has no saved account", () => {
 		expect(pickAutoAccount).not.toHaveBeenCalled();
 		expect(resolved.accountPick).toBeUndefined();
 		expect(resolved.extraEnv.CLAUDE_CONFIG_DIR).toBe(claudeAccountDir(saved.id, paths));
+	});
+
+	describe("that Auto routes", () => {
+		const SESSION = "5e5510a1-0000-4000-8000-000000000001";
+		/** Auto's candidates in rank order: the pick is the first one the launch's filter accepts. */
+		async function pickFirstUsable(candidates: Array<string | null>, opts: Parameters<typeof pickAutoAccount>[0]) {
+			for (const accountId of candidates) {
+				if (!opts.canUse || (await opts.canUse(accountId))) return { accountId, label: "", reason: { code: "test" } } as never;
+			}
+			throw new Error("nothing eligible");
+		}
+		/** A slot the user's own tool relinked to a folder that keeps its own, empty history. */
+		async function linkedSlot(paths: AccountPaths) {
+			const slot = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+			const own = join(root, "their-folder");
+			mkdirSync(join(own, "projects", "other"), { recursive: true });
+			rmSync(claudeAccountDir(slot.id, paths), { recursive: true });
+			symlinkSync(own, claudeAccountDir(slot.id, paths), "dir");
+			return slot;
+		}
+		async function arrange() {
+			const { paths, picked } = await twoAccounts();
+			mkdirSync(join(paths.claudeHome, "projects", "-repo"), { recursive: true });
+			writeFileSync(join(paths.claudeHome, "projects", "-repo", `${SESSION}.jsonl`), "{}\n");
+			return { paths, shared: picked, linked: await linkedSlot(paths) };
+		}
+		const resume = (sessionId?: string) => resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, ...(sessionId ? { sessionId } : {}), autoRouting: routing });
+
+		it("skips a linked slot with its own history and picks one that shares the store", async () => {
+			const { paths, shared, linked } = await arrange();
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([linked.id, shared.id], opts));
+			const resolved = await resume(SESSION);
+			expect(resolved.accountPick?.accountId).toBe(shared.id);
+			expect(resolved.extraEnv.CLAUDE_CONFIG_DIR).toBe(claudeAccountDir(shared.id, paths));
+		});
+
+		it("accepts the system login when its own folder holds the conversation", async () => {
+			const { linked } = await arrange();
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([linked.id, null], opts));
+			expect((await resume(SESSION)).accountPick?.accountId).toBeNull();
+		});
+
+		it("fails when no login can see it", async () => {
+			const { linked } = await arrange();
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([linked.id], opts));
+			await expect(resume(SESSION)).rejects.toThrow("nothing eligible");
+		});
+
+		it("does not route a resume that has no conversation id", async () => {
+			await arrange();
+			const resolved = await resume();
+			expect(pickAutoAccount).not.toHaveBeenCalled();
+			expect(resolved.accountPick).toBeUndefined();
+		});
+
+		it("puts no filter on a new conversation started under a resume", async () => {
+			await arrange();
+			await resolveCommandForAgent("builtin-claude", null, ctx, { sessionId: "brand-new", autoRouting: routing });
+			expect(vi.mocked(pickAutoAccount).mock.calls[0][0]).not.toHaveProperty("canUse");
+		});
+	});
+
+	it("keeps the system login when the resume names it", async () => {
+		await twoAccounts();
+		const resolved = await resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, sessionId: "s-1", accountId: null, autoRouting: routing });
+		expect(pickAutoAccount).not.toHaveBeenCalled();
+		expect(resolved.accountPick).toBeUndefined();
+		expect(resolved.resolvedAccountId).toBeNull();
+	});
+
+	it("routes a Codex session that starts a new conversation under a resume", async () => {
+		await twoAccounts();
+		state.pickId = null;
+		const resolved = await resolveCommandForAgent("builtin-codex", null, ctx, { sessionId: "new-conversation", autoRouting: routing });
+		expect(pickAutoAccount).toHaveBeenCalledTimes(1);
+		expect(resolved.accountPick?.accountId).toBeNull();
 	});
 
 	it("never routes a Codex resume, since its conversation lives in the account's home", async () => {

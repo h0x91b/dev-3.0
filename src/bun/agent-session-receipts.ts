@@ -101,15 +101,10 @@ export function isLatestAgentLaunch(taskId: string, sessionId: string): boolean 
 	return latestLaunch.get(taskId) === sessionId;
 }
 
-/** The record of the launch the task answers to now, for a harness whose own session id is not the launch id. */
+/** The record of the launch the task answers to now: the pane's own, whatever session id its agent reports. */
 export function latestAgentLaunchRecord(taskId: string): AgentSessionRecord | null {
 	const launchId = latestLaunch.get(taskId);
 	return launchId ? records.get(keyOf(taskId, launchId)) ?? null : null;
-}
-
-/** The id of that launch, to tell "the same launch" from "a newer one replaced it". */
-export function latestAgentLaunchId(taskId: string): string | null {
-	return latestLaunch.get(taskId) ?? null;
 }
 
 export function agentSessionRecord(taskId: string, sessionId: string): AgentSessionRecord | null {

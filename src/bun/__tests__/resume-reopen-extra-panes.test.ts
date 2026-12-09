@@ -25,11 +25,15 @@ vi.mock("../agents", () => ({
 	claudeLaunchKeepsProjectFolder: vi.fn(() => false),
 	getAllAgentsWithStoreState: vi.fn(),
 }));
-vi.mock("../agent-accounts", () => ({
-	codexAccountIdForHome: vi.fn(() => "codex-acct"),
-	defaultAccountPaths: vi.fn(() => ({ claudeHome: "/home/u/.claude" })),
-	getActiveClaudeConfigDir: vi.fn(async (id: string | null) => (id ? `/accounts/${id}` : null)),
-}));
+vi.mock("../agent-accounts", () => {
+	const getActiveClaudeConfigDir = vi.fn(async (id: string | null) => (id ? `/accounts/${id}` : null));
+	return {
+		codexAccountIdForHome: vi.fn(() => "codex-acct"),
+		defaultAccountPaths: vi.fn(() => ({ claudeHome: "/home/u/.claude" })),
+		getActiveClaudeConfigDir,
+		effectiveClaudeConfigDir: async (id: string | null) => (await getActiveClaudeConfigDir(id)) ?? "/home/u/.claude",
+	};
+});
 vi.mock("../agent-transcripts", () => ({
 	resolveResumableSessionIds: vi.fn((_wt: string, panes: Array<{ sessionId: string | null }>) =>
 		panes.map((p) => ({ sessionId: p.sessionId, substituted: false, startFresh: false, verified: true }))),
@@ -100,6 +104,7 @@ vi.mock("../rpc-handlers/tmux-pty/task-state", () => ({
 
 import * as data from "../data";
 import * as agents from "../agents";
+import { NoEligibleAccountError } from "../account-router";
 import { chooseTaskCodexConversations, CodexSelectionRefusal } from "../codex-task-selection";
 import { agentOfLegacyPane, resolveResumeTargets, restoreReopenedExtraPanes, savedAgentVerdict } from "../rpc-handlers/tmux-pty/resume";
 import { buildCmdScript, log } from "../rpc-handlers/shared-pure";
@@ -962,5 +967,36 @@ describe("the main pane of a reopen in a shared folder with no conversation id o
 
 	it("leaves a Claude main in its own worktree on the agent's latest", () => {
 		expect(modeOf(project, { ...claudeMain, sessionId: null }, "/wt")).toBe("agent-latest");
+	});
+});
+
+describe("an extra Claude pane restored with no saved account", () => {
+	const claudeExtra: PaneSessionEntry = { main: false, agentCmd: "claude", agentId: "builtin-claude", configId: "opus", sessionId: "s-extra" };
+	const pick = { accountId: "acct-b", label: "B", reason: { code: "lowest-short", short: 20, nextShort: 60 } };
+	const resolveOptions = () => vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3];
+
+	it("is offered to Auto for Claude only, and the pick is stored on the pane, not on the task", async () => {
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({ command: "claude --resume", extraEnv: {}, resolvedAccountId: "acct-b", accountPick: pick } as never);
+		await reopenExtras([claudeMain, claudeExtra]);
+
+		expect(resolveOptions()).toMatchObject({ resume: true, sessionId: "s-extra", accountId: undefined, autoRouting: { reservationKey: expect.stringContaining("t1:resume-pane:") } });
+		expect(savedPanes()[1]).toMatchObject({ agentId: "builtin-claude", accountId: "acct-b" });
+		expect(data.updateTask).not.toHaveBeenCalledWith(expect.anything(), "t1", expect.objectContaining({ accountId: expect.anything() }));
+	});
+
+	it("stays unrestored when Auto finds nothing, without failing the reopen", async () => {
+		vi.mocked(agents.resolveCommandForAgent).mockRejectedValueOnce(new NoEligibleAccountError("claude", null));
+		await expect(reopenExtras([claudeMain, claudeExtra, agyExtra])).resolves.toBeUndefined();
+
+		expect(launchedAgents()).toEqual(["builtin-claude", "builtin-agy"]);
+		expect(splitAgentColumnPane).toHaveBeenCalledTimes(1);
+		expect(log.warn).toHaveBeenCalledWith("Failed to resume extra pane", expect.objectContaining({ paneIndex: 1 }));
+		expect(savedPanes()[1].accountId).toBeUndefined();
+	});
+
+	it("keeps a saved account as it is", async () => {
+		await reopenExtras([claudeMain, { ...claudeExtra, accountId: "acct-saved" }]);
+		expect(resolveOptions()).toMatchObject({ accountId: "acct-saved" });
+		expect(savedPanes()[1].accountId).toBe("acct-saved");
 	});
 });

@@ -948,6 +948,11 @@ export async function getActiveClaudeConfigDir(
 	return selected.dir;
 }
 
+/** The Claude folder a launch on this account (null: the system login) reads its conversations from. */
+export async function effectiveClaudeConfigDir(accountId: string | null): Promise<string> {
+	return (await getActiveClaudeConfigDir(accountId)) ?? defaultAccountPaths().claudeHome;
+}
+
 /** Fan the profile's model overrides into the four Claude alias slots
  *  (`ANTHROPIC_DEFAULT_<SLOT>_MODEL` + `_NAME`/`_DESCRIPTION`). A non-empty
  *  master `model` wins and sets every slot to the same id (no display metadata);

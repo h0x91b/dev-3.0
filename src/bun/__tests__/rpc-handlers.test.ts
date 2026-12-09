@@ -5328,7 +5328,7 @@ describe("activateTask", () => {
 			"",
 			"/tmp/wt",
 			undefined,
-			expect.objectContaining({ resume: true, projectEnv: {}, protocolMode: "worktree", autoRouting: expect.objectContaining({ claudeOnly: true }) }),
+			expect.objectContaining({ resume: true, projectEnv: {}, protocolMode: "worktree", autoRouting: expect.objectContaining({ reservationKey: "k" }) }),
 		);
 	});
 
@@ -5399,7 +5399,7 @@ describe("activateTask", () => {
 			"builtin-claude",
 			null,
 			expect.objectContaining({ worktreePath: "/tmp/wt" }),
-			expect.objectContaining({ resume: true, projectEnv: {}, protocolMode: "worktree", autoRouting: expect.objectContaining({ claudeOnly: true }) }),
+			expect.objectContaining({ resume: true, projectEnv: {}, protocolMode: "worktree", autoRouting: expect.objectContaining({ reservationKey: "k" }) }),
 		);
 		expect(agents.resolveCommandForProject).not.toHaveBeenCalled();
 	});
@@ -14759,14 +14759,76 @@ describe("launchTaskPty", () => {
 		);
 	});
 
-	it("hands a resume the routing context, limited to Claude", async () => {
+	it("hands a resume the routing context", async () => {
 		const project = makeProject();
 		const task = makeTask({ accountId: "acct-a" });
 
 		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1" });
 
 		const options = vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3];
-		expect(options).toMatchObject({ accountId: "acct-a", resume: true, autoRouting: { reservationKey: "k", claudeOnly: true } });
+		expect(options).toMatchObject({ accountId: "acct-a", resume: true, autoRouting: { reservationKey: "k" } });
+	});
+
+	it("hands neither a reconnect nor a plain-shell launch the routing context", async () => {
+		const project = makeProject();
+		const task = makeTask();
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1", skipSessionPersist: true });
+		expect(vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3]).not.toHaveProperty("autoRouting");
+
+		await launchTaskPty(project, task, "/tmp/wt", null, null, false, false, { shellNotice: "parked" });
+		expect(accountRouter.autoRoutingContext).not.toHaveBeenCalled();
+		expect(vi.mocked(agents.resolveCommandForAgent)).toHaveBeenCalledTimes(1);
+	});
+
+	it("pins Auto's pick for a resume whose stored account was removed", async () => {
+		const project = makeProject();
+		const task = makeTask({ accountId: "acct-gone" });
+		const reason = { code: "lowest-short" as const, short: 20, nextShort: 60 };
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({
+			command: "claude", extraEnv: {}, agent: { baseCommand: "claude" }, resolvedAccountId: "acct-b", staleAccountDropped: true,
+			accountPick: { accountId: "acct-b", label: "B", reason },
+		} as never);
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1", accountId: "acct-gone" });
+
+		const patch = vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates).find((u) => u.sessionState);
+		expect(patch).toMatchObject({ accountId: "acct-b", accountPick: { reason } });
+		expect(patch?.sessionState?.panes[0].accountId).toBe("acct-b");
+	});
+
+	it("keeps the system login of a resume as null", async () => {
+		const project = makeProject();
+		const task = makeTask({ accountId: null });
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({
+			command: "claude", extraEnv: {}, agent: { baseCommand: "claude" }, resolvedAccountId: null,
+		} as never);
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1", accountId: null });
+
+		expect(vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3]).toMatchObject({ accountId: null });
+		const patch = vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates).find((u) => u.sessionState);
+		expect(patch).not.toHaveProperty("accountPick");
+		expect(patch?.sessionState?.panes[0].accountId).toBeNull();
+	});
+
+	it("routes a conversation-less fresh session like a first launch, whatever the agent", async () => {
+		const project = makeProject();
+		const task = makeTask({ accountId: undefined });
+		const reason = { code: "lowest-short" as const, short: 20, nextShort: 60 };
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({
+			command: "codex", extraEnv: {}, agent: { baseCommand: "codex" }, resolvedAccountId: "acct-c",
+			accountPick: { accountId: "acct-c", label: "C", reason },
+		} as never);
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-codex", "codex-default", false, true, { freshSessionId: "new-id" });
+
+		const options = vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3];
+		expect(options).toMatchObject({ sessionId: "new-id", autoRouting: { reservationKey: "k" } });
+		expect(options).not.toHaveProperty("resume");
+		const patch = vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates).find((u) => u.sessionState);
+		expect(patch).toMatchObject({ accountId: "acct-c", accountPick: { reason } });
+		expect(patch?.sessionState?.panes[0].accountId).toBe("acct-c");
 	});
 
 	it("pins Auto's pick for a resume that had no account, on the task and the pane", async () => {

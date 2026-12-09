@@ -522,9 +522,9 @@ async function launchTaskPtyOnce(
 	clearSetupHandoff(task.id);
 
 	const resumeFresh = resume && !!opts?.freshSessionId;
-	// A never-started relaunch has no conversation to stay with, so it routes like a first launch. Any other
-	// resume routes only Claude, and only when no account is saved: a Codex or OMP conversation lives in its account's home.
-	const continuesConversation = resume && !opts?.freshWithTaskPrompt;
+	// A resume that reopens its own conversation keeps the pane's saved account unless Auto picks one; a fresh
+	// session (never-started or conversation-less) routes like a first launch.
+	const resumesConversation = resume && !resumeFresh;
 	const ctx: agents.TemplateContext = {
 		taskTitle: task.title,
 		taskDescription: resumeFresh && !opts?.freshWithTaskPrompt ? "" : task.description,
@@ -576,10 +576,7 @@ async function launchTaskPtyOnce(
 		// A launch that resolved an agent records the preset it ran; only one that resolved none follows the card's.
 		let presetFollowsTask = true;
 		if (!skipSessionPersist && !opts?.shellNotice) {
-			cmdOptions.autoRouting = {
-				...(await autoRoutingContext(project, reservationKey, projectEnv)),
-				...(continuesConversation ? { claudeOnly: true as const } : {}),
-			};
+			cmdOptions.autoRouting = await autoRoutingContext(project, reservationKey, projectEnv);
 		}
 
 		if (resumeFresh) {
@@ -716,14 +713,17 @@ async function launchTaskPtyOnce(
 				: undefined;
 			// A resume passes the pane's own agent back in, so the default marker rides along with it.
 			const carriedDefault = resume && !!priorMain?.agentFromDefault && agentId === priorMain.agentId;
+			// A resume keeps the pane's saved account unless Auto picked one or the saved one was dropped.
+			const keepsSavedAccount = resumesConversation && !accountPick && !staleAccountDropped && !projectLoginKept;
+			const paneAccountId = keepsSavedAccount ? accountId
+				: (agentKey(resolvedBaseCmd, resolvedAgentFamily) === "codex" ? codexAccountIdForHome(extraEnv.CODEX_HOME) : undefined) ?? launchAccountId;
 			const paneEntry = {
 				main: true,
 				agentCmd: resolvedBaseCmd,
 				sessionId: effectiveSessionId ?? null,
 				agentId: agentId ?? task.agentId,
 				configId: paneConfigId,
-				accountId: continuesConversation && !accountPick && !staleAccountDropped && !projectLoginKept ? accountId : (agentKey(resolvedBaseCmd, resolvedAgentFamily) === "codex"
-					? codexAccountIdForHome(extraEnv.CODEX_HOME) : undefined) ?? launchAccountId,
+				accountId: paneAccountId,
 				agentFamily: resolvedAgentFamily,
 				sessionOriginCwd: carriedOriginCwd,
 				agentFromDefault: agentFromDefault || carriedDefault || undefined,
@@ -785,13 +785,14 @@ async function launchTaskPtyOnce(
 		family: resolvedAgentFamily,
 	});
 
-	// A fresh Claude session reports SessionStart once it is past its startup
-	// dialogs; remember the spawn so the handoff and the wrapper's exit report can
-	// tell "still at the trust prompt" from "running" (#2034).
+	// A Claude session reports SessionStart once it is past its startup dialogs;
+	// remember the spawn so the handoff and the wrapper's exit report can tell
+	// "still at the trust prompt" from "running" (#2034). A resume keeps writing
+	// under its conversation id, so it is tracked by that id.
 	// Never on a reconnect: the agent already running there kept its old session.
 	const trackedSessionId = opts?.shellNotice || skipSessionPersist ? null
 		: resumeFresh ? opts?.freshSessionId ?? null
-		: resume ? null
+		: resume ? sessionId ?? null
 		: freshLaunchSessionId;
 	let exitReport: string[] | undefined;
 	let registeredLaunchId: string | null = null;
@@ -806,7 +807,7 @@ async function launchTaskPtyOnce(
 		exitReport = agentExitReportArgv(task.id, trackedSessionId);
 	} else if (!opts?.shellNotice && !skipSessionPersist && resolvedBaseCmd && resolvedBaseCmd !== "bash"
 		&& await hookCliSupports(AGENT_EXITED_METHOD)) {
-		// No start receipts here (Codex, Gemini, a Claude resume…): a bare launch id
+		// No start receipts here (Codex, Gemini, a Claude resume without an id…): a bare launch id
 		// still ties the exit to this spawn, and only a non-zero code moves the card.
 		const launchId = crypto.randomUUID();
 		noteAgentLaunched(task.id, launchId, { startReceipts: false });
