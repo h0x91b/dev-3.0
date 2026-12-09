@@ -45,7 +45,10 @@ export const EXTRA_AGENT_EXIT_DEADLINE_MS = 300_000;
 /** Lets the Stop hook process itself finish before its pane is typed into. */
 export const EXTRA_AGENT_EXIT_SETTLE_MS = 1_000;
 
-type ExitTrigger = "turn-ended" | "idle" | "deadline";
+/** `deadline` and `forced` close the pane without typing: no prompt is proved to be there. */
+type ExitTrigger = "turn-ended" | "idle" | "deadline" | "forced";
+
+const closesHard = (trigger: ExitTrigger) => trigger === "deadline" || trigger === "forced";
 
 const MAX_TRACKED_PANES = 500;
 
@@ -131,18 +134,29 @@ export async function exitBindingRefusal(task: Task, paneId: string, binding: Ex
 }
 
 /**
+ * What a scheduled exit waits on: `now` — it already began; `turn-end` — a turn is running
+ * (the caller's own, or a prompt the target reported); `unknown` — the target reported no
+ * turn at all, so only its next Stop or the deadline can close it.
+ */
+export type ExtraAgentExitWait = "now" | "turn-end" | "unknown";
+
+/**
  * Plan the exit. `self`: the caller is that agent, so its own turn is running and the
  * next Stop is its end — unless one already arrived after the request started (the turn
  * ended while a dialog was open). Another agent that is idle (its last report was a Stop)
  * is closed at once; a busy or unknown one waits for its next Stop, up to the deadline.
+ * `now` skips that wait for another agent: the quit command is typed at once, and the
+ * pane is closed after the usual quit wait whether or not it was heard.
  */
 export function scheduleExtraAgentExit(
 	task: Task,
 	paneId: string,
-	opts: { self: boolean; binding: ExitBinding; requestedAt?: number },
-): { scheduled: true; already: boolean } {
+	opts: { self: boolean; binding: ExitBinding; requestedAt?: number; now?: boolean },
+): { scheduled: true; already: boolean; wait: ExtraAgentExitWait } {
 	const key = exitKey(task.id, paneId);
-	if (pending.has(key)) return { scheduled: true, already: true };
+	const hurry = !!opts.now && !opts.self;
+	const already = scheduledExtraAgentExitWait(task.id, paneId, { now: hurry });
+	if (already) return { scheduled: true, already: true, wait: already };
 	const exit: PendingExit = {
 		projectId: task.projectId,
 		taskId: task.id,
@@ -159,17 +173,37 @@ export function scheduleExtraAgentExit(
 		settleTimer: null,
 	};
 	pending.set(key, exit);
-	log.info("extra agent exit scheduled", { taskId: task.id.slice(0, 8), paneId, self: opts.self });
+	log.info("extra agent exit scheduled", { taskId: task.id.slice(0, 8), paneId, self: opts.self, now: hurry });
 	const report = lastTurn.get(key);
 	if (opts.self) {
 		if (report?.event === "Stop" && report.at > exit.requestedAt) armSettle(exit, 0);
+	} else if (hurry) {
+		hurryExit(exit);
 	} else if (report?.event === "Stop") {
 		begin(exit, "idle");
 	}
-	return { scheduled: true, already: false };
+	return { scheduled: true, already: false, wait: exit.phase === "running" ? "now" : pendingWait(exit) };
+}
+
+/** What the pane's already scheduled exit waits on (null: none is), hurrying it first when `now`. */
+export function scheduledExtraAgentExitWait(taskId: string, paneId: string, opts: { now?: boolean } = {}): ExtraAgentExitWait | null {
+	const exit = pending.get(exitKey(taskId, paneId));
+	if (!exit) return null;
+	if (opts.now && !exit.self) hurryExit(exit);
+	return exit.phase === "running" ? "now" : pendingWait(exit);
+}
+
+function pendingWait(exit: PendingExit): ExtraAgentExitWait {
+	if (exit.self) return "turn-end";
+	return lastTurn.has(exitKey(exit.taskId, exit.paneId)) ? "turn-end" : "unknown";
 }
 
 const lastEventIsPrompt = (exit: PendingExit) => lastTurn.get(exitKey(exit.taskId, exit.paneId))?.event === "UserPromptSubmit";
+
+/** `--now`: a quit typed into a reported turn would be lost, so that pane is closed hard; any other is asked to quit first. */
+function hurryExit(exit: PendingExit): void {
+	begin(exit, lastEventIsPrompt(exit) ? "forced" : "idle");
+}
 
 /** A turn ended: type after a short settle, unless a new prompt arrives first. */
 function armSettle(exit: PendingExit, delayMs: number): void {
@@ -193,7 +227,7 @@ function begin(exit: PendingExit, trigger: ExitTrigger): void {
 	exit.phase = "running";
 	if (exit.settleTimer) clearTimeout(exit.settleTimer);
 	exit.settleTimer = null;
-	if (trigger === "deadline") clearTimeout(exit.deadlineTimer);
+	if (closesHard(trigger)) clearTimeout(exit.deadlineTimer);
 	void runExit(exit, trigger).then((outcome) => afterRun(exit, outcome));
 }
 
@@ -366,6 +400,8 @@ async function runExit(exit: PendingExit, trigger: ExitTrigger): Promise<"finish
 		let typed = false;
 		if (trigger === "deadline") {
 			log.warn("no turn end within the deadline, closing the pane without typing", { taskId, paneId: exit.paneId });
+		} else if (trigger === "forced") {
+			log.info("exit forced while a turn runs, closing the pane without typing", { taskId, paneId: exit.paneId });
 		} else {
 			const refusal = await exitBindingRefusal(task, exit.paneId, exit.binding);
 			if (stopped(exit, "after the identity check")) return "finished";
@@ -381,7 +417,7 @@ async function runExit(exit: PendingExit, trigger: ExitTrigger): Promise<"finish
 		const refusal = await exitBindingRefusal(await data.getTask(project, exit.taskId), exit.paneId, exit.binding);
 		if (stopped(exit, "before the close")) return "finished";
 		if (refusal) return await dropped(refusal);
-		if (trigger !== "deadline" && !typed && lastEventIsPrompt(exit)) return "wait-again";
+		if (!closesHard(trigger) && !typed && lastEventIsPrompt(exit)) return "wait-again";
 		exit.closing = true;
 		let closed: CloseOutcome = "closed";
 		let failure: string | null = null;

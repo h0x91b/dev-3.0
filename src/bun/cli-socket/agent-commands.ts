@@ -242,6 +242,7 @@ export const agentHandlers: Record<string, Handler> = {
 			project, task, requester, requestedAt,
 			selfPaneId: typeof params.selfPaneId === "string" && params.selfPaneId.trim() ? params.selfPaneId.trim() : null,
 			agentHandle: typeof params.agentHandle === "string" && params.agentHandle.trim() ? params.agentHandle.trim() : null,
+			now: params.now === true,
 			...approvalReasonFromParams(params),
 		});
 	},
