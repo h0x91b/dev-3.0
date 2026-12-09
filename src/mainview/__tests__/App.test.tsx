@@ -14,6 +14,7 @@ vi.mock("../rpc", () => ({
 		return rpcTransport.isElectrobun;
 	},
 	getRpcConnectionState: vi.fn(() => "connected"),
+	getRoundTripProbe: vi.fn(() => null),
 	reconnectRpc: vi.fn(),
 	api: {
 		request: {
@@ -285,7 +286,7 @@ vi.mock("../confirm", () => ({
 import { initTaskSoundPlayback, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "../task-sounds";
 import { adjustZoom, applyZoom, ZOOM_STEP, DEFAULT_ZOOM } from "../zoom";
 import { setStreamerMode } from "../streamer-mode";
-import { isProjectMaskedForDisplay } from "../sensitive-projects";
+import { isProjectMaskedForDisplay, useProjectPrivacy } from "../sensitive-projects";
 import type { Project } from "../../shared/types";
 import { setAgentTrafficEnabledForTests, syncAgentTrafficFromGlobalSettings } from "../agent-traffic-flag";
 import { OPEN_AGENT_TRAFFIC_LOG_EVENT, openAgentTrafficLog } from "../agent-traffic-events";
@@ -5794,6 +5795,11 @@ describe("App launch requests for a dev3 variant", () => {
 	});
 });
 
+/** Renders the hook's verdict for one board, the class every id-keyed mask uses. */
+function MaskProbe({ id }: { id: string }) {
+	return <span data-testid="mask-probe" className={useProjectPrivacy().maskClass(id)} />;
+}
+
 describe("App publishes the sensitive project ids", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -5810,6 +5816,8 @@ describe("App publishes the sensitive project ids", () => {
 		await waitFor(() => expect(api.request.getProjects).toHaveBeenCalledTimes(2));
 		await act(async () => {});
 		expect(isProjectMaskedForDisplay("p-open")).toBe(true);
+		render(<MaskProbe id="p-open" />);
+		expect(screen.getByTestId("mask-probe").className).toContain("streamer-private");
 	});
 
 	it("unmasks public boards when the dashboard refresh succeeds after a failed load", async () => {
@@ -5819,8 +5827,17 @@ describe("App publishes the sensitive project ids", () => {
 				{ id: "p-secret", name: "Secret", path: "/s", sensitive: true } as Project,
 				{ id: "p-open", name: "Open", path: "/o" } as Project,
 			]);
-		await renderApp();
-		await waitFor(() => expect(isProjectMaskedForDisplay("p-open")).toBe(false));
-		expect(isProjectMaskedForDisplay("p-secret")).toBe(true);
+		render(
+			<I18nProvider>
+				<MaskProbe id="p-open" />
+				<MaskProbe id="p-secret" />
+				<App />
+			</I18nProvider>,
+		);
+		const [open, secret] = screen.getAllByTestId("mask-probe");
+		// Mounted before any list arrives, so the hook starts fail-closed.
+		expect(open.className).toContain("streamer-private");
+		await waitFor(() => expect(open.className).toBe(""));
+		expect(secret.className).toContain("streamer-private");
 	});
 });
