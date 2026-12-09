@@ -20,7 +20,7 @@ import Tooltip from "./Tooltip";
 import VideoFrameThumb, { ClipPlayBadge } from "./VideoFrameThumb";
 import { primeFirstFrame } from "../utils/video-first-frame";
 import VideoReviewBar, { SEEK_STEP_SECONDS, jumpVideo, seekVideoBy, seekVideoToEdge, stepVideoFrame, stepVideoRate, useFrameStepHold, useVideoFrameRate, type VideoMarker } from "./VideoReviewBar";
-import ReviewMarkerLayer, { MARKER_TOOLS, MarkerToolPicker, containedPictureBox, type MarkerShape, type StageBox } from "./ReviewMarkerLayer";
+import ReviewMarkerLayer, { MARKER_TOOLS, MarkerToolPicker, containedPictureBox, type MarkerShape, type SavedMarks, type StageBox } from "./ReviewMarkerLayer";
 import { frameAt, frameSeekTime, isAtMoment } from "../utils/video-playback";
 import { captureFrameStill, captureImageStill } from "../utils/frame-still";
 import { matchesShortcut } from "../keymap";
@@ -549,6 +549,14 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		if (stageRef.current) stageRef.current.scrollTop = 0;
 	}, [index, zoom.reset, clearMarks]);
 
+	// While a still is on its way, its comment counts as sending and send-all waits,
+	// so no comment reaches the agent without the frame it points at.
+	const heldSend = useMemo(() => (stillsInFlight.length === 0 ? send : {
+		...send,
+		sendingCommentIds: { ...send.sendingCommentIds, ...Object.fromEntries(stillsInFlight.map((id) => [id, true])) },
+	}), [send, stillsInFlight]);
+
+	// Every hook must run above this line: the list can shrink under the index for one render.
 	if (!current) return null;
 
 	const currentUrl = urls[current.id];
@@ -680,21 +688,20 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			? () => saveMarkedStill(projectId, `${fileStem(name)}-${Math.round(moment.time * 1000)}ms-markers.png`, () => captureFrameStill(clipUrl, moment.time, marks))
 			: null);
 	};
-	// While a still is on its way, its comment counts as sending and send-all waits,
-	// so no comment reaches the agent without the frame it points at.
-	const heldSend = useMemo(() => (stillsInFlight.length === 0 ? send : {
-		...send,
-		sendingCommentIds: { ...send.sendingCommentIds, ...Object.fromEntries(stillsInFlight.map((id) => [id, true])) },
-	}), [send, stillsInFlight]);
 	const savingLabel = t(clip === "video" ? "imageViewer.savingFrame" : "imageViewer.savingImage");
 	const stageStatus = stageHint?.text ?? (stillsInFlight.length > 0 ? savingLabel : null);
 	const imageReady = !isClip && canComment && pictureBox !== null && Boolean(currentUrl) && !isError && !isRemoved;
 	const showOverlay = imageReady && (commentMode || imageComments.length > 0);
-	// The active comment's markers are drawn in place of its region box; while a new
-	// comment is being marked, the other comments' regions step aside so numbers never mix.
-	const activeImage = imageComments.find((comment) => comment.id === activeCommentId);
-	const activeImagePoints = activeImage?.anchor.kind === "image-region" ? activeImage.anchor.points : undefined;
-	const activeImageMarks = activeImage && activeImagePoints?.length ? [{ commentId: activeImage.id, points: activeImagePoints, active: true }] : [];
+	// A comment with markers is always drawn as its markers, never as their bounding box,
+	// so leaving the image and coming back shows the same numbers; the active one stands out.
+	// While a new comment is being marked, every stored comment steps aside so numbers never mix.
+	const savedImageMarks: SavedMarks[] = imageDraft ? [] : imageComments.flatMap((comment, i) => {
+		const anchor = comment.anchor as ReviewImageRegionAnchor;
+		if (!anchor.points?.length) return [];
+		const label = t("infoPanel.diffReviewCommentItemOf", { number: String(i + 1), total: String(imageComments.length) });
+		return [{ commentId: comment.id, points: anchor.points, active: comment.id === activeCommentId, label }];
+	});
+	const activateImageComment = (id: string) => { setActiveCommentId(id); setCommentMode(true); setImageDraft(false); setDraftMarks([]); setSelectedMark(null); };
 	const showMarkerTools = canComment && ((clip === "video" && videoMarking && showFrameMarks) || (imageReady && commentMode));
 	// On the picture's own corner; a scrolling tall capture keeps it on the stage's corner instead.
 	const markerToolsBox = clip === "video" ? videoBox : fit === "fit" ? pictureBox : null;
@@ -896,11 +903,12 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						) : (
 							<div className="flex h-full w-full items-center justify-center text-fg-3 text-sm">{t("imageViewer.loading")}</div>
 						)}
-						{showOverlay && pictureBox && (commentMode || activeImageMarks.length > 0) && (
+						{showOverlay && pictureBox && (commentMode || savedImageMarks.length > 0) && (
 							<ReviewMarkerLayer
 								box={pictureBox}
 								draft={draftMarks}
-								saved={activeImageMarks}
+								saved={savedImageMarks}
+								onActivate={activateImageComment}
 								placing={commentMode}
 								tool={markTool}
 								selected={selectedMark}
@@ -914,9 +922,9 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								box={pictureBox}
 								activateFromBadge={commentMode}
 								comments={imageComments}
-								hiddenIds={imageDraft ? imageComments.map((comment) => comment.id) : activeImageMarks.map((item) => item.commentId)}
+								hiddenIds={imageDraft ? imageComments.map((comment) => comment.id) : savedImageMarks.map((item) => item.commentId)}
 								activeCommentId={activeCommentId}
-								onActivate={(id) => { setActiveCommentId(id); setCommentMode(true); setImageDraft(false); setDraftMarks([]); setSelectedMark(null); }}
+								onActivate={activateImageComment}
 							/>
 						)}
 						{showFrameMarks && videoBox && (

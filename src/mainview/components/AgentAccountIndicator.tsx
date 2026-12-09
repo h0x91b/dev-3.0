@@ -705,7 +705,7 @@ export default function AgentAccountIndicator({
 			? null
 			: t(globallyExcluded(id) ? "launch.accountExcludedEverywhere" : "launch.accountExcludedHere");
 
-	const selectedAccount: AgentAccount | null = keepsProjectLogin
+	const selectedAccount: AgentAccount | null = keepsProjectLogin || autoSelected
 		? null
 		: (kindState.accounts.find((a) => a.id === effectiveSelectedId) ?? null);
 	// With managed accounts, the project's pin gets its own row and the system row is ~/.claude:

@@ -325,10 +325,16 @@ export function parseClaudeIdentity(claudeJson: unknown): AgentAccountIdentity |
 	const root = asRecord(claudeJson);
 	const oauth = asRecord(root?.oauthAccount);
 	if (!oauth) return null;
-	const plan = asString(oauth.userRateLimitTier);
+	// A personal Max org can carry the plan only on the org tier; other org tiers are not plans.
+	const orgTier = asString(oauth.organizationRateLimitTier);
+	const plan = asString(oauth.userRateLimitTier) ?? (orgTier?.startsWith("default_claude_") ? orgTier : null);
+	const email = asString(oauth.emailAddress);
+	const orgName = asString(oauth.organizationName);
+	// Anthropic names a personal org "<email>'s Organization"; that is not a team to show.
+	const organization = email && orgName === `${email}'s Organization` ? null : orgName;
 	return {
-		email: asString(oauth.emailAddress),
-		organization: asString(oauth.organizationName),
+		email,
+		organization,
 		plan,
 		planLabel: claudePlanLabel(plan),
 		accountId: asString(oauth.accountUuid),
