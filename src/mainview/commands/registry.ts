@@ -61,7 +61,7 @@ export interface CommandItem {
 
 export class CommandsRegistry extends SlotRegistry<CommandItem> {
 	constructor(ctx: Context) {
-		super(ctx, "commands", { kind: "contribute", noun: "command" });
+		super(ctx, "commands", { kind: "contribute", noun: "command", builtinsFirst: true });
 	}
 }
 
