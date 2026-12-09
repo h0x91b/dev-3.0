@@ -4,17 +4,22 @@ import { api } from "../rpc";
 /**
  * True while the project's Repo shell still runs in tmux. Re-reads on project change, when
  * `refreshKey` changes (the header passes the screen), on window focus, and on shell death.
+ * A null `projectId` (no project, or the Repo button is not rendered) reads nothing.
  */
 export function useProjectTerminalRunning(projectId: string | null, refreshKey: string): boolean {
 	const [running, setRunning] = useState(false);
 
+	// Reset only on a project change, so the dot does not blink off on each screen change.
 	useEffect(() => {
 		setRunning(false);
+	}, [projectId]);
+
+	useEffect(() => {
 		if (!projectId) return;
 		let cancelled = false;
 		const read = () => {
-			api.request.getProjectTerminalState({ projectId })
-				.then((state) => { if (!cancelled) setRunning(state.running); })
+			api.request.isProjectTerminalRunning({ projectId })
+				.then((value) => { if (!cancelled) setRunning(value); })
 				.catch((err) => console.warn("[useProjectTerminalRunning] state read failed", { projectId: projectId.slice(0, 8), err }));
 		};
 		const onDied = (e: Event) => {

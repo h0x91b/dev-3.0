@@ -286,9 +286,14 @@ export async function destroyProjectTerminal(params: { projectId: string }): Pro
 	log.info("← destroyProjectTerminal done");
 }
 
+/** The header dot's cheap read: one `has-session`, no pane or process probe. */
+export async function isProjectTerminalRunning(params: { projectId: string }): Promise<boolean> {
+	return tmux.hasSession(`=${projectTerminalSessionName(params.projectId)}`, { socket: DEFAULT_TMUX_SOCKET });
+}
+
 export async function getProjectTerminalState(params: { projectId: string }): Promise<ProjectTerminalState> {
 	const sessionName = projectTerminalSessionName(params.projectId);
-	if (!(await tmux.hasSession(`=${sessionName}`, { socket: DEFAULT_TMUX_SOCKET }))) {
+	if (!(await isProjectTerminalRunning(params))) {
 		return { running: false, busyCommands: [] };
 	}
 	try {

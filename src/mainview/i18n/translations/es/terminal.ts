@@ -289,7 +289,7 @@ const terminal = {
 	"projectTerminal.endConfirmMessage": "Sigue en marcha: {commands}. Finalizar la sesión detiene todo lo que contiene.",
 	"projectTerminal.endConfirmUnknown": "dev3 no pudo comprobar qué se ejecuta en este terminal. Finalizar la sesión detiene todo lo que contiene.",
 	"projectTerminal.endFailed": "No se pudo finalizar la sesión de Repo: {error}",
-	"projectTerminal.running": "Repo: un shell sigue en marcha",
+	"projectTerminal.running": "Un shell sigue en marcha",
 
 	// Quick Shell (consola Operations integrada en $HOME)
 	"quickShell.open": "Shell rápido",
