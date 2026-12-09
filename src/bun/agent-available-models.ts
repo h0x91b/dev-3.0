@@ -57,6 +57,10 @@ async function resolveCodexEnv(
 	const explicitHome = defaultConfig?.envVars?.CODEX_HOME;
 	if (explicitHome) return { CODEX_HOME: explicitHome };
 	const accountEnv = await getActiveCodexSessionEnv(accountId);
+	for (const key of Object.keys(accountEnv)) {
+		const presetValue = defaultConfig?.envVars?.[key];
+		if (presetValue !== undefined) accountEnv[key] = presetValue;
+	}
 	return Object.keys(accountEnv).length > 0 ? accountEnv : undefined;
 }
 
