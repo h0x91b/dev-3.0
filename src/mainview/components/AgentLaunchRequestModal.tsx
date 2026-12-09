@@ -86,7 +86,10 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	const t = useT();
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	const reducedMotion = useReducedMotion();
-	const mask = useProjectPrivacy().maskClass(request.projectId);
+	const { maskClass } = useProjectPrivacy();
+	const mask = maskClass(request.projectId);
+	// The asker's text blurs when either board is sensitive.
+	const requesterMask = mask || maskClass(request.requesterProjectId);
 	const [agents, setAgents] = useState<CodingAgent[]>([]);
 	const [globalSettings, setGlobalSettings] = useState<GlobalSettings | null>(null);
 	// One row per variant the launch will start. Exactly one until the user adds
@@ -317,7 +320,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							: request.resume ? t("agentLaunch.titleResume") : request.spawn ? t("agentLaunch.titleSpawn") : request.scratch ? t("agentLaunch.titleScratch") : t("agentLaunch.title")}
 					</h2>
 
-					<p className={`text-fg-2 text-sm leading-relaxed ${mask}`}>
+					<p className={`text-fg-2 text-sm leading-relaxed ${requesterMask}`}>
 						{request.requesterSender
 							? t("agentLaunch.requestedBySender", {
 								label: request.requesterSender.label,
@@ -329,7 +332,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							})}
 					</p>
 
-					{request.reason && <ApprovalReasonNote reason={request.reason} projectId={request.projectId} />}
+					{request.reason && <ApprovalReasonNote reason={request.reason} projectId={request.projectId} requesterProjectId={request.requesterProjectId} />}
 					{request.openDependencies && <OpenDependenciesNote seqs={request.openDependencies} />}
 
 					<TaskDialogSubjectCard

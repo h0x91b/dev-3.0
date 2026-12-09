@@ -775,6 +775,21 @@ describe("AgentLaunchRequestModal — variants", () => {
 		}
 	});
 
+	it("blurs the asker's line and reason when only the asker's board is sensitive", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["asker-board"], true);
+		try {
+			const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
+			renderModal(makeRequest({ requesterProjectId: "asker-board", reason: { text: "Asker reason" }, spawn: { choice, prompt: "Target prompt", handoff: false } }));
+			expect((await screen.findByText("Asker reason")).className).toContain("streamer-private");
+			expect(screen.getByText(/Asking task/).className).toContain("streamer-private");
+			expect(screen.getByText("Target prompt").className).not.toContain("streamer-private");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		}
+	});
+
 	it("leaves the reason and the spawn prompt readable for a board that is not sensitive", async () => {
 		setStreamerMode(true);
 		setSensitiveProjectIds(["other-board"], true);

@@ -5,11 +5,13 @@ import { useProjectPrivacy } from "../sensitive-projects";
 /**
  * Why an agent asks for an approval-gated action (`--reason`). The text is
  * agent-supplied, so it renders as a plain text node — never HTML or markdown.
- * `projectId` is the target board: a sensitive one blurs the note in streamer mode.
+ * `projectId` is the target board, `requesterProjectId` the asker's: either one
+ * being sensitive blurs the note in streamer mode.
  */
-function ApprovalReasonNote({ reason, tone = "accent", projectId }: { reason: ApprovalReason; tone?: "accent" | "danger"; projectId?: string }) {
+function ApprovalReasonNote({ reason, tone = "accent", projectId, requesterProjectId }: { reason: ApprovalReason; tone?: "accent" | "danger"; projectId?: string; requesterProjectId?: string }) {
 	const t = useT();
-	const mask = useProjectPrivacy().maskClass(projectId);
+	const { maskClass } = useProjectPrivacy();
+	const mask = maskClass(projectId) || maskClass(requesterProjectId);
 	const label = reason.from
 		? t("approvalReason.fromTask", { seq: String(reason.from.seq), title: reason.from.title })
 		: t("approvalReason.label");

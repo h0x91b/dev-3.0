@@ -207,6 +207,8 @@ export interface AgentLaunchRequest {
 	scratch: boolean;
 	requesterSeq: number;
 	requesterTitle: string;
+	/** The asking task's board id: streamer mode masks its title and reason when that board is sensitive. */
+	requesterProjectId?: string;
 	/**
 	 * Set when a registered external sender asked (`--as-sender`) rather than a
 	 * task: the dialog names it instead of `#requesterSeq`. Self-asserted on a
