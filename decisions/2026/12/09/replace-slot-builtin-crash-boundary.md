@@ -17,12 +17,19 @@ callers, and all three escaped the same way: `sidebar`, `destinationBodies` and 
 `SlotErrorBoundary`. If the fallback throws too, that boundary renders one notice, the new required
 `builtinCrashedMessage` prop, and nothing else. Each caller passes its own line: `sidebar.builtinCrashed`,
 `destinationBody.builtinCrashed`, `boardView.builtinCrashed`. Everything outside the slot (task header, terminal,
-navigation, the board's filter row) stays mounted. The same `resetKey` resets both boundaries.
+navigation, the board's filter row) stays mounted. The inner boundary lives inside the outer one's fallback, so
+picking another item (the outer `resetKey`) resets both. Only the inner boundary reports the crash through
+`reportRenderCrash` (`src/mainview/report-render-crash.ts`, shared with `RootErrorBoundary`): diagnostics store
+plus best-effort `logRendererError`. That is what the app root did for these crashes before; a crashed extension
+whose built-in fallback works stays a console line, as before.
 
 ## Risks
-- The notice stays until the slot's reset key changes (another item is picked) or the host remounts. A built-in
-  that throws on every render has nothing better to show anyway.
-- Both boundaries log the error, so one crash prints two `[slots]` console lines.
+- The notice stays until another item is picked or the host remounts (the sidebar's notice says to open the
+  board and come back). A built-in that throws on every render has nothing better to show anyway.
+- Both boundaries log to the console, so a built-in crash prints two `[slots]` lines; the second names
+  `fallback of <id>`.
+- The root's "Restart with extensions off" is no longer offered for a built-in crash inside a slot. Extension
+  items inside built-ins sit behind their own boundaries, so they cannot be what crashed it.
 
 ## Alternatives considered
 - A boundary around the sidebar column in `ProjectView` only: it fixes one of three identical escapes, and the

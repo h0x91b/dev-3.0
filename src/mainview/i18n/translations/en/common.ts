@@ -450,7 +450,7 @@ const common = {
 	// ActiveTasksSidebar
 	"sidebar.activeTasks": "Active Tasks",
 	"sidebar.crashed": "This sidebar failed to load, so the built-in Active Tasks list is shown.",
-	"sidebar.builtinCrashed": "The Active Tasks list crashed. The task view still works.",
+	"sidebar.builtinCrashed": "The Active Tasks list crashed. Open the board and come back to try again; the task view still works.",
 	"sidebar.extensionFailed": "Extension “{name}” failed to load, so the built-in Active Tasks list is shown.",
 	"sidebar.noActiveTasks": "No active tasks",
 	"sidebar.noActiveTasksHint": "Start a task from the board to track it here.",

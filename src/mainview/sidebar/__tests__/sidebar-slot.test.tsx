@@ -162,7 +162,7 @@ describe("Sidebar slot", () => {
 			expect(screen.getByTestId("task-header")).toBeTruthy();
 			const alerts = screen.getAllByRole("alert");
 			expect(alerts).toHaveLength(1);
-			expect(alerts[0].textContent).toBe("The Active Tasks list crashed. The task view still works.");
+			expect(alerts[0].textContent).toBe("The Active Tasks list crashed. Open the board and come back to try again; the task view still works.");
 		});
 
 		it("holds before the built-ins have registered too", () => {

@@ -3,6 +3,7 @@ import type { Context } from "cordis";
 import { CordisContext } from "./react";
 import { failedExtensionForItem, getPluginsSnapshot, subscribePlugins } from "./runtime";
 import type { SlotEntry, SlotItem } from "./slot-registry";
+import { reportRenderCrash } from "../report-render-crash";
 
 /** What a replace slot shows: one component, rendered under its plugin's context. */
 export interface ReplaceSlotItem extends SlotItem {
@@ -24,6 +25,8 @@ interface BoundaryProps {
 	/** A new key resets the boundary: picking another item is a retry. */
 	resetKey: string;
 	fallback: (error: Error) => ReactNode;
+	/** Runs after the console line, for crashes that must also reach diagnostics. */
+	onCatch?: (error: Error, info: ErrorInfo) => void;
 	children: ReactNode;
 }
 
@@ -41,6 +44,7 @@ export class SlotErrorBoundary extends Component<BoundaryProps, { error: Error |
 
 	componentDidCatch(error: Error, info: ErrorInfo) {
 		console.error(`[slots] ${this.props.slot} item ${this.props.resetKey || "(fallback)"} crashed:`, error, info.componentStack);
+		this.props.onCatch?.(error, info);
 	}
 
 	render() {
@@ -132,8 +136,9 @@ export function SlotHost<Item extends ReplaceSlotItem>({
 						// The built-in is its own fallback, so a crash of the built-in lands here twice.
 						<SlotErrorBoundary
 							slot={slot}
-							resetKey={active?.def.id ?? ""}
+							resetKey={`fallback of ${active?.def.id || "(none)"}`}
 							fallback={() => <SlotNotice compact={compactNotice}>{builtinCrashedMessage}</SlotNotice>}
+							onCatch={(error, info) => reportRenderCrash(error, info.componentStack ?? null, `Built-in ${slot} item crashed: ${error.message || String(error)}`)}
 						>
 							<SlotNotice compact={compactNotice}>{crashedMessage}</SlotNotice>
 							<FillBox fill={fill}>{fallback}</FillBox>

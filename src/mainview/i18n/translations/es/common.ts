@@ -451,7 +451,7 @@ const common = {
 	// ActiveTasksSidebar
 	"sidebar.activeTasks": "Tareas activas",
 	"sidebar.crashed": "Esta barra lateral no se pudo cargar, así que se muestra la lista integrada de tareas activas.",
-	"sidebar.builtinCrashed": "La lista de tareas activas falló. El resto de la vista de la tarea sigue funcionando.",
+	"sidebar.builtinCrashed": "La lista de tareas activas falló. Abre el tablero y vuelve para intentarlo de nuevo; el resto de la vista de la tarea sigue funcionando.",
 	"sidebar.extensionFailed": "La extensión «{name}» no se cargó, así que se muestra la lista integrada de tareas activas.",
 	"sidebar.noActiveTasks": "Sin tareas activas",
 	"sidebar.noActiveTasksHint": "Inicia una tarea desde el tablero para verla aquí.",
