@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AgentAccountsState, ClaudePickLaunches, ProjectClaudeBackend, ProjectClaudeLogin } from "../../../shared/agent-accounts";
 import type { AgentRateLimitSnapshot, AgentRateLimitsReport } from "../../../shared/rate-limits";
@@ -260,6 +260,64 @@ describe("Auto (balanced)", () => {
 		await user.click(await screen.findByTestId("agent-account-trigger"));
 		expect(screen.queryByRole("menuitemradio", { name: /Auto \(balanced\)/ })).toBeNull();
 		expect(mockedApi.request.previewAutoAccount).not.toHaveBeenCalled();
+	});
+});
+
+describe("API tag on the pill", () => {
+	function stateWithApiAccount(overrides: Record<string, unknown> = {}) {
+		const base = makeState();
+		return makeState({
+			claude: {
+				...base.claude,
+				accounts: [
+					...base.claude.accounts,
+					{
+						id: "api-1",
+						kind: "claude",
+						label: "OpenRouter",
+						identity: null,
+						auth: "api",
+						api: { baseUrl: "https://openrouter.ai/api", model: null, slotModels: {}, hasApiKey: true, envKeys: [] },
+						createdAt: 2,
+					},
+				],
+				activeId: "api-1",
+				...overrides,
+			},
+		});
+	}
+
+	const apiTag = (pill: HTMLElement) => within(pill).queryByText("API");
+
+	it("shows no API tag while Auto names a subscription account, even if the active account is API", async () => {
+		mockedApi.request.listAgentAccounts.mockResolvedValue(stateWithApiAccount());
+		mockedApi.request.previewAutoAccount.mockResolvedValue(preview());
+		renderIndicator(claudeAgent, { value: "auto", onSelect: vi.fn() });
+
+		await screen.findByTitle("Auto · work@example.com");
+		expect(apiTag(screen.getByTestId("agent-account-trigger"))).toBeNull();
+	});
+
+	it("follows an explicit pick, not the active account", async () => {
+		mockedApi.request.listAgentAccounts.mockResolvedValue(stateWithApiAccount({ activeId: "cl-1" }));
+		const first = renderIndicator(claudeAgent, { value: "api-1", onSelect: vi.fn() });
+		await waitFor(() => expect(screen.getByTestId("agent-account-trigger").textContent).toContain("OpenRouter"));
+		expect(apiTag(screen.getByTestId("agent-account-trigger"))).not.toBeNull();
+		first.unmount();
+
+		mockedApi.request.listAgentAccounts.mockResolvedValue(stateWithApiAccount({ activeId: "api-1" }));
+		renderIndicator(claudeAgent, { value: "cl-1", onSelect: vi.fn() });
+		await waitFor(() => expect(screen.getByTestId("agent-account-trigger").textContent).toContain("work@example.com"));
+		expect(apiTag(screen.getByTestId("agent-account-trigger"))).toBeNull();
+	});
+
+	it("shows no API tag in the global switcher when the Auto default picks a subscription account", async () => {
+		mockedApi.request.listAgentAccounts.mockResolvedValue(stateWithApiAccount({ autoDefault: true }));
+		mockedApi.request.previewAutoAccount.mockResolvedValue(preview());
+		renderIndicator();
+
+		await screen.findByTitle("Auto · work@example.com");
+		expect(apiTag(screen.getByTestId("agent-account-trigger"))).toBeNull();
 	});
 });
 

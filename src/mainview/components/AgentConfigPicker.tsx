@@ -20,11 +20,12 @@ import {
 	providerCaptionForConfig,
 	resolveFavoriteChips,
 	prettifyModel,
+	type PickerGroup,
 } from "../utils/agentPicker";
 import { useModelCatalog } from "../hooks/useModelCatalog";
 import { useLiveModels } from "../hooks/useLiveModels";
 import { findAgentConfig, liveModelConfigId, parseLiveModelConfigId, withLiveModelConfigs, withSelectedLiveConfig } from "../../shared/agent-live-models";
-import { useUnavailableModels } from "../hooks/useUnavailableModels";
+import { useUnavailableModels, type UnavailableModelReason } from "../hooks/useUnavailableModels";
 import {
 	CLAUDE_ROLE_BUILTIN_MODEL,
 	catalogForCurrentRevision,
@@ -92,6 +93,29 @@ function lockedCaption(model: RecommendedModel, t: ReturnType<typeof useT>): str
 		// dialog wide, and the vendor is not the point — the slot is.
 		builtin: prettifyModel(CLAUDE_ROLE_BUILTIN_MODEL[model.pricedAgainst]).replace(/^Claude /, ""),
 	});
+}
+
+/** The reason shown for a flagged group: a known CLI floor wins, since it is
+ *  the one cause dev3 can name for sure. */
+function unavailableReasonForGroup(
+	group: PickerGroup,
+	reasons: ReadonlyMap<string, UnavailableModelReason> | null,
+): UnavailableModelReason | undefined {
+	const found = group.configs.flatMap((c) => (c.model ? [reasons?.get(c.model)] : [])).filter((r) => r != null);
+	return found.find((r) => r.kind === "cli-too-old") ?? found[0];
+}
+
+/** Catalog absence is never captioned with a cause dev3 cannot know: an older
+ *  CLI omits newer models, a current one omits retired ones (#2515). Only a
+ *  known version floor names one. */
+function unavailableModelCaption(reason: UnavailableModelReason, t: ReturnType<typeof useT>): string {
+	return reason.kind === "cli-too-old" ? t("launch.modelNeedsCliUpdate") : t("launch.modelUnavailable");
+}
+
+function unavailableModelToast(reason: UnavailableModelReason, t: ReturnType<typeof useT>): string {
+	return reason.kind === "cli-too-old"
+		? t("launch.modelNeedsCliUpdateToast", { required: reason.required, installed: reason.installed })
+		: t("launch.modelUnavailableToast");
 }
 
 interface AgentConfigPickerProps {
@@ -219,8 +243,9 @@ function AgentConfigPicker({
 			setConnectOpen(true);
 			return;
 		}
-		if (unavailableByLabel.has(value)) {
-			toast.info(t("launch.modelUnavailableToast"), { source: "settings" });
+		const reason = unavailableByLabel.get(value);
+		if (reason) {
+			toast.info(unavailableModelToast(reason, t), { source: "settings" });
 			return;
 		}
 		toast.info(t("pxpipe.disabledPresetToast"), {
@@ -318,9 +343,14 @@ function AgentConfigPicker({
 	// Provider → Model → Mode cascade: group the flat presets by model (UI-only;
 	// the leaf is still a plain configId).
 	const groups = buildPickerGroups(selectedAgent, unavailableModels);
-	// Group labels the account cannot use, so the Model row can disable + caption
-	// them and the disabled-click handler can explain why.
-	const unavailableByLabel = new Set(groups.filter((g) => g.unavailable).map((g) => g.label));
+	// Group labels the account cannot use, with why, so the Model row can disable
+	// + caption them and the disabled-click handler can explain it.
+	const unavailableByLabel = new Map(
+		groups.flatMap((g) => {
+			const reason = g.unavailable ? unavailableReasonForGroup(g, unavailableModels) : undefined;
+			return reason ? [[g.label, reason] as const] : [];
+		}),
+	);
 	// Keyed by group label, which is what the Model field's option values are.
 	const providerCaptions = new Map(
 		groups
@@ -508,10 +538,11 @@ function AgentConfigPicker({
 						growList
 						renderOption={(option) => {
 							const offered = lockedByLabel.get(option.value);
+							const unavailableReason = unavailableByLabel.get(option.value);
 							const caption = offered
 									? lockedCaption(offered, t)
-									: unavailableByLabel.has(option.value)
-										? t("launch.modelUnavailable")
+									: unavailableReason
+										? unavailableModelCaption(unavailableReason, t)
 										: providerCaptions.get(option.value);
 							return (
 								<span className="flex items-baseline gap-1.5 min-w-0">
@@ -565,6 +596,9 @@ function AgentConfigPicker({
 							label: getModeLeafLabel(c),
 						}))}
 						onChange={handleModeChange}
+						// A custom modeLabel ("Auto Code Mode · X-High") outgrows the narrowest
+						// column; clipped, sibling presets become indistinguishable (#2396).
+						growList
 					/>
 				</div>
 

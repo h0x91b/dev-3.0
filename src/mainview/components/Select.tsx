@@ -132,11 +132,12 @@ function SelectListbox({
 		const panel = panelRef.current;
 		if (!panel) return;
 		const a = anchor.getBoundingClientRect();
-		const rect = panel.getBoundingClientRect();
-		const height = rect.height;
+		// Layout size, not the bounding rect: the entry transition still scales the
+		// panel to 0.98 here, and a 2%-narrow reading lets it run into the window edge.
+		const height = panel.offsetHeight;
 		// A grown panel is wider than the trigger, so the edge check has to use the
 		// panel's own width — the trigger's would let it run off screen.
-		const width = Math.max(a.width, rect.width);
+		const width = Math.max(a.width, panel.offsetWidth);
 		const pad = 8;
 		let top = a.bottom + 4;
 		if (top + height > window.innerHeight - pad) {

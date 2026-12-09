@@ -176,6 +176,7 @@ describe("offerMergeCompletion", () => {
 			expect.objectContaining({
 				dialogInfo: expect.objectContaining({
 					title: "Wire Task",
+					projectId: "p1",
 					body: "some overview",
 					seqLabel: "99",
 					projectName: "Beta",

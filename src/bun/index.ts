@@ -14,6 +14,7 @@ import Electrobun, {
 import { startDisplayWatch } from "./display-watch";
 import { handlers, setPushMessage, getPushMessage, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, setAppForeground, isAppForeground, setFocusMode, getActiveContext } from "./rpc-handlers";
 import { applyFreezeDiagnosticsSetting, configureFreezeDiagnostics, recordFreezeDiagnostic, stopFreezeDiagnostics } from "./freeze-diagnostics";
+import { startPageMemorySampler } from "./page-memory";
 import { resolve } from "node:path";
 import { startRendererWatchdog } from "./renderer-watchdog";
 import { applyArtifactFreezeRecovery, markArtifactFreezeRecovered, recordArtifactFreezeEvidence } from "./artifact-freeze-recovery";
@@ -28,7 +29,8 @@ import { loadSettings, loadSettingsSync } from "./settings";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
-import { installSignalQuitConfirmation, isQuitConfirmed, markQuitConfirmed, markQuitDialogPending } from "./quit-manager";
+import { armQuitDialogWatchdog, installSignalQuitConfirmation, isQuitConfirmed, markQuitConfirmed, markQuitDialogPending, quitDialogAckTimeoutMs } from "./quit-manager";
+import { installSignalQuitWatch } from "./signal-quit-watch";
 import { initNativeNotifications } from "./native-notifications";
 import { adoptNativeWindowsMenu } from "./native-window-menu";
 import { initNativeMouseNav } from "./native-mouse-nav";
@@ -75,10 +77,11 @@ import type { WindowState } from "./window-state";
 import { pushEverywhere } from "./push-targets";
 import electrobunConfig, { cliBinaryName } from "../../electrobun.config";
 import { BUILD_BRANCH, BUILD_COMMIT, BUILD_TIME, UPDATES_DISABLED } from "../shared/build-info.generated";
+import { installManagedCli } from "./managed-cli-install";
 import { existsSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
-import { decideLaunchActivation, handOffToRunningInstance, requestOverUnixSocket, setLaunchActivationHost, shouldTryLaunchHandoff } from "./launch-handoff";
+import { decideLaunchActivation, handOffToRunningInstance, isWarnableMacPeer, requestOverUnixSocket, setLaunchActivationHost, setRunningPeerNotice, shouldTryLaunchHandoff } from "./launch-handoff";
 import { discoverPeerSockets } from "./instance-broadcast";
 import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
 
@@ -107,6 +110,8 @@ process.on("unhandledRejection", (reason) => {
 });
 
 const APP_VERSION = electrobunConfig.app.version;
+/** What the macOS handoff compares (a replaced bundle keeps its path); the time covers an "unknown" commit. */
+const LAUNCH_BUILD = `${APP_VERSION}+${BUILD_COMMIT}@${BUILD_TIME}`;
 
 let lastBuildTime = BUILD_TIME;
 
@@ -127,14 +132,24 @@ log.info("Log files", { dir: getLogPath() });
 	if (removed.length > 0) log.info("Launched by the OS: dropped the task env inherited from a dev3 pane", { removed });
 }
 
-// ── Linux: a relaunch hands off to the running instance (issue #2039) ──
+// ── Linux and macOS: a relaunch hands off to the running instance (issue #2039) ──
 // Before anything writes shared state: a window-less instance left behind by
 // a closed window opens a window instead of a second backend starting.
 if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
-	const takenOverBy = await handOffToRunningInstance({ peers: discoverPeerSockets, request: requestOverUnixSocket, bundle: PATHS.VIEWS_FOLDER });
-	if (takenOverBy) {
-		log.info("A running instance opened its window for this launch — exiting", { endpoint: takenOverBy });
+	const handoff = await handOffToRunningInstance({
+		peers: discoverPeerSockets,
+		request: requestOverUnixSocket,
+		bundle: PATHS.VIEWS_FOLDER,
+		build: LAUNCH_BUILD,
+		isWarnablePeer: process.platform === "darwin" ? isWarnableMacPeer : undefined,
+	});
+	if (handoff.takenOverBy) {
+		log.info("A running instance opened its window for this launch - exiting", { endpoint: handoff.takenOverBy });
 		await hardExit(0);
+	}
+	if (handoff.conflicts.length > 0 && process.platform === "darwin") {
+		log.warn("Another dev3 build is running on the same data - warning the user", { conflicts: handoff.conflicts });
+		setRunningPeerNotice(handoff.conflicts);
 	}
 }
 
@@ -168,11 +183,11 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 // resolveShellEnv() can take 5-30s on machines with heavy .zshrc — installing
 // the CLI after it means agents hit "no such file or directory" on startup.
 {
-	const { existsSync: fExists, mkdirSync: fMkdir, copyFileSync: fCopy, chmodSync: fChmod,
-		readFileSync: fRead, appendFileSync: fAppend, renameSync: fRename, unlinkSync: fUnlink } = await import("node:fs");
+	const { existsSync: fExists, readFileSync: fRead, appendFileSync: fAppend } = await import("node:fs");
 	const { resolve: fResolve } = await import("node:path");
 
-	// Copy the compiled CLI binary from the app bundle to ~/.dev3.0/bin/.
+	// Copy the compiled CLI binary from the app bundle to ~/.dev3.0/bin/, plus the
+	// sidecar its `dev3 remote` uses to find this bundle's UI (managed-cli-install.ts).
 	// A single binary ships: `dev3` is both the CLI and — via `dev3 remote` — the
 	// headless server (the server is bundled behind a dynamic import; see
 	// src/cli/commands/remote.ts). Overwritten on every start so it always
@@ -180,38 +195,6 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 	// Production: PATHS.VIEWS_FOLDER (<bundle>/Resources/app/views/) → ../cli/<name>
 	// Dev fallback: import.meta.dir (src/bun/) → ../cli/<name>
 	const cliBinDir = `${DEV3_HOME}/bin`;
-	const installBinary = (name: string): void => {
-		const prodSrc = fResolve(PATHS.VIEWS_FOLDER, "..", "cli", name);
-		const devSrc = fResolve(import.meta.dir, "..", "cli", name);
-		const bundledSrc = fExists(prodSrc) ? prodSrc : devSrc;
-		const dest = `${cliBinDir}/${name}`;
-		try {
-			fMkdir(cliBinDir, { recursive: true });
-			if (fExists(bundledSrc)) {
-				// Write to a temp sibling, chmod it, then atomically rename over the
-				// live path. copyFileSync truncates the destination in place, so an
-				// agent exec'ing `dev3` mid-copy (a real possibility — ~/.dev3.0 is
-				// shared across concurrently-running app instances, and every start
-				// rewrites this) could hit a partial binary → ENOEXEC. rename() is
-				// atomic within the same filesystem. (Same tmp+rename pattern as the
-				// data-layer atomic writes in data.ts.)
-				const tmpDest = `${dest}.tmp-${process.pid}`;
-				try {
-					fCopy(bundledSrc, tmpDest);
-					fChmod(tmpDest, 0o755);
-					fRename(tmpDest, dest);
-				} catch (copyErr) {
-					try { fUnlink(tmpDest); } catch { /* best-effort cleanup */ }
-					throw copyErr;
-				}
-				log.info(`${name} binary installed`, { from: bundledSrc, to: dest });
-			} else {
-				log.warn(`${name} binary not found in bundle (skip)`, { prodSrc, devSrc });
-			}
-		} catch (err) {
-			log.warn(`${name} setup failed (non-fatal)`, { error: String(err) });
-		}
-	};
 
 	// Windows ships `dev3.exe`; the bundle name is owned by electrobun.config so
 	// the copy map and this install path can never disagree.
@@ -220,7 +203,16 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 	// copy owns the CLI every agent on the machine runs, and a worktree build
 	// landing on it silently swaps everyone onto an unmerged branch. See
 	// managed-cli-guard.ts.
-	if (managedCliWriteAllowed(PATHS.VIEWS_FOLDER, DEV3_HOME)) installBinary(cliBinaryName());
+	if (managedCliWriteAllowed(PATHS.VIEWS_FOLDER, DEV3_HOME)) {
+		const name = cliBinaryName();
+		installManagedCli({
+			name,
+			binDir: cliBinDir,
+			sources: [fResolve(PATHS.VIEWS_FOLDER, "..", "cli", name), fResolve(import.meta.dir, "..", "cli", name)],
+			viewsDir: PATHS.VIEWS_FOLDER,
+			commit: BUILD_COMMIT,
+		}, log);
+	}
 
 	// Install dev3 skill into all supported AI agent directories (~/.claude, ~/.codex, etc.).
 	// Overwritten on every start to match the running app version (same pattern as CLI binary).
@@ -447,6 +439,8 @@ configureFreezeDiagnostics({
 });
 // The saved switch decides, so a Finder launch behaves like a terminal one.
 applyFreezeDiagnosticsSetting(loadSettingsSync().freezeDiagnosticsEnabled === true);
+// Local page-memory log for h0x91b/dev-3.0#2370 — macOS only, never leaves the machine.
+void startPageMemorySampler();
 
 // --- Application Menu ---
 
@@ -491,7 +485,7 @@ const readiness = createRendererReadinessWatchdog({
  * The desktop launch produced no renderer. Print the diagnostic, tear down
  * everything this process owns, and leave with the documented code.
  *
- * `markQuitConfirmed()` first: the `before-quit` gate below asks the renderer to
+ * `markQuitConfirmed()` first: the `before-quit` handler below asks the renderer to
  * confirm, and there is no renderer to answer — without this the app would sit
  * alive forever (proven on Windows, decision 174).
  */
@@ -501,10 +495,9 @@ function failDesktopLaunch(timeoutMs: number): void {
 	// Synchronous, because hardExit() below skips any buffered flush.
 	try { writeSync(2, `${diagnostic}\n`); } catch { /* stderr is closed — the log file still has it */ }
 	markQuitConfirmed();
-	try { runGlobalQuitCleanup(); } catch (err) { log.warn("Cleanup during failed launch failed", { error: String(err) }); }
-	// Async only because the OS-level exit needs a dynamic bun:ffi import; it
-	// never returns, so there is nothing to await.
-	void hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE);
+	try { runGlobalQuitCleanup(); }
+	catch (err) { log.error("Cleanup failed after an unusable desktop launch", { error: String(err) }); }
+	hardExit(CLI_EXIT_CODE_RENDERER_UNAVAILABLE);
 }
 
 async function openMainWindow(restore?: WindowState, background = false) {
@@ -555,12 +548,15 @@ setOpenNewWindow(() => {
 
 // The other half of the launch handoff above: a newcomer of this same install
 // asks us for a window. Bring one back if none is open, else raise the focused one.
-setLaunchActivationHost((bundle) => {
+setLaunchActivationHost((bundle, build) => {
 	const decision = decideLaunchActivation({
 		platform: process.platform,
 		bundle,
 		ownBundle: PATHS.VIEWS_FOLDER,
+		build,
+		ownBuild: LAUNCH_BUILD,
 		hostTaskId: process.env.DEV3_TASK_ID || null,
+		devLaunch: process.env.DEV3_FRESH_START === "1",
 		windowCount: getWindowCount(),
 	});
 	if (decision.activated) {
@@ -568,7 +564,7 @@ setLaunchActivationHost((bundle) => {
 		if (decision.open) void openMainWindow();
 		else focusFocusedWindow();
 	}
-	return { activated: decision.activated, reason: decision.reason };
+	return { activated: decision.activated, reason: decision.reason, build: decision.build };
 });
 
 // Reopen every window the last session ended with, each on its own saved
@@ -865,10 +861,10 @@ function runGlobalQuitCleanup(): void {
 	try { killModelSidecarNow(); } catch (err) { log.warn("killModelSidecarNow failed", { error: String(err) }); }
 }
 
-// Terminal/OS signals (Ctrl+C in `bun run dev`, kill, shutdown) bypass the
-// quit dialog below — they mark the quit confirmed before Electrobun's own
-// SIGINT/SIGTERM handlers call Utils.quit().
+// Terminal/OS signals (Ctrl+C, kill) bypass the quit dialog below. A runtime that
+// delivers them to JS hits the listener; on macOS they arrive as a native quit request.
 installSignalQuitConfirmation();
+const signalQuitWatch = await installSignalQuitWatch();
 
 // Single quit gate for EVERY quit trigger — Cmd+Q, menu Quit, closing the last
 // window (red X / Cmd+W), updater restart. Fires once per attempt.
@@ -887,6 +883,11 @@ installSignalQuitConfirmation();
 // PULL the pending flag on mount — a push would race the not-yet-mounted
 // renderer and get lost.
 Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
+	const signal = signalQuitWatch?.consume();
+	if (signal && !isQuitConfirmed()) {
+		log.info("Quit requested by a signal - skipping the confirmation dialog", { signal });
+		markQuitConfirmed();
+	}
 	if (isQuitConfirmed()) {
 		runGlobalQuitCleanup();
 		return;
@@ -905,6 +906,7 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 	// Cancel this quit and ask for confirmation.
 	e.response = { allow: false };
 
+	const ackTimeoutMs = quitDialogAckTimeoutMs(!!getFocusedWindow());
 	if (getFocusedWindow()) {
 		// Bring the window to the front first. A dock right-click → Quit does NOT
 		// activate the app on macOS, so without this the dialog would sit behind
@@ -919,6 +921,11 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 		markQuitDialogPending();
 		void openMainWindow();
 	}
+	armQuitDialogWatchdog(() => {
+		log.warn("No window showed the quit dialog - quitting without confirmation", { timeoutMs: ackTimeoutMs });
+		markQuitConfirmed();
+		Utils.quit();
+	}, ackTimeoutMs);
 });
 
 // A native notification click (macOS shim) only brings the window forward —

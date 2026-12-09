@@ -56,6 +56,7 @@ const STATUS: DevServerStatus = {
 		title: "Dev Server",
 		isDefault: true,
 		running: true,
+		exitCode: null,
 		devSessionName: "dev3-dev-aaaaaaaa",
 		viewerPaneId: "%17",
 		panePids: [81231],
@@ -302,6 +303,38 @@ describe("dev-server port conflicts", () => {
 describe("dev-server start --wait", () => {
 	afterEach(() => {
 		vi.useRealTimers();
+	});
+
+	// The wrapper keeps the pane open on a failed script, so `running` stays true.
+	it("fails on the first poll when the script exited but its pane is still open, naming the code", async () => {
+		mockSend.mockImplementation(async (_socket: string, method: string) => {
+			if (method === "devServer.start") return okResp(withServer({ devPorts: [] }));
+			return okResp(withServer({ exitCode: 1, devPorts: [] }));
+		});
+
+		await expect(
+			handleDevServer("start", { positional: [], flags: { wait: "true", timeout: "600" } }, SOCKET, CTX),
+		).rejects.toThrow("EXIT_1");
+		expect(stderrOutput).toContain('Dev server "dev" exited with code 1 before opening a port');
+		expect(mockSend.mock.calls.filter(([, method]) => method === "devServer.status")).toHaveLength(1);
+	});
+
+	it("keeps waiting for a server whose status carries no exitCode (older app)", async () => {
+		vi.useFakeTimers();
+		const { exitCode: _omitted, ...legacy } = STATUS.servers[0];
+		let statusCalls = 0;
+		mockSend.mockImplementation(async (_socket: string, method: string) => {
+			if (method === "devServer.start") return okResp(withServer({ devPorts: [] }));
+			statusCalls++;
+			const entry = statusCalls >= 2 ? { ...legacy, devPorts: [{ port: 50001, pid: 1, processName: "bun" }] } : { ...legacy, devPorts: [] };
+			return okResp({ ...STATUS, servers: [entry] });
+		});
+
+		const promise = handleDevServer("start", { positional: [], flags: { wait: "true" } }, SOCKET, CTX);
+		await vi.advanceTimersByTimeAsync(1000);
+		await promise;
+
+		expect(stdoutOutput).toContain("Ready: listening on 50001");
 	});
 
 	// The assigned port is the one the caller is about to curl, so it is the only
@@ -656,6 +689,29 @@ describe("dev-server --env", () => {
 	});
 });
 
+describe("dev-server status of a crashed script", () => {
+	it("prints the exit code as the state, and does not count the server as running", async () => {
+		mockSend.mockResolvedValue(okResp(withServer({ exitCode: 1, devPorts: [] })));
+
+		await handleDevServer("status", { positional: [], flags: {} }, SOCKET, CTX);
+
+		expect(stdoutOutput).toContain("Dev server has exited (code 1) for task");
+		expect(stdoutOutput).toContain("State:");
+		expect(stdoutOutput).toContain("exited (code 1)");
+		expect(stdoutOutput).not.toMatch(/State:\s+running/);
+	});
+
+	it("keeps the running count honest across several servers", async () => {
+		const crashed = { ...STATUS.servers[0], name: "api", isDefault: false, exitCode: 2 };
+		mockSend.mockResolvedValue(okResp({ ...STATUS, servers: [STATUS.servers[0], crashed] }));
+
+		await handleDevServer("status", { positional: [], flags: {} }, SOCKET, CTX);
+
+		expect(stdoutOutput).toContain("1 of 2 dev servers running");
+		expect(stdoutOutput).toContain("exited (code 2)");
+	});
+});
+
 // A project with several dev servers: which one a bare command means, how the
 // CLI names them, and what it prints when it cannot guess.
 describe("dev-server with several declared servers", () => {
@@ -777,6 +833,21 @@ describe("dev-server with several declared servers", () => {
 		expect(stdoutOutput).toContain("Waiting for api");
 		expect(stdoutOutput).toContain("Ready: listening on 55930");
 		vi.useRealTimers();
+	});
+
+	it("fails at once naming the watched server whose script crashed, while another one is up", async () => {
+		const apiCrashed = {
+			...MULTI,
+			servers: [MULTI.servers[0], { ...MULTI.servers[1], running: true, exitCode: 3 }],
+		};
+		mockSend.mockImplementation(async (_socket: string, method: string) =>
+			okResp(method === "devServer.start" ? MULTI : apiCrashed));
+
+		await expect(
+			handleDevServer("start", { positional: ["api"], flags: { wait: "true" } }, SOCKET, CTX),
+		).rejects.toThrow("EXIT_1");
+
+		expect(stderrOutput).toContain('Dev server "api" exited with code 3');
 	});
 });
 

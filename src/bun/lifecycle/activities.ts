@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import type {
 	PRCIStatus,
 	PRInfo,
@@ -10,6 +9,7 @@ import type {
 } from "../../shared/types";
 import { buildTaskDialogSubject, getTaskTitle, resolveTaskCompareBaseBranch, taskSkipsMergeSuggestion, taskUsesWorktree } from "../../shared/types";
 import { savedPrMergedFromBranch } from "../../shared/task-pull-requests";
+import { samePrStatus } from "./pr-status-cache";
 import * as data from "../data";
 import * as git from "../git";
 import * as github from "../github";
@@ -475,6 +475,7 @@ export function stopPRDetectionPoller(): void {
 export function _resetPRPollerState(): void {
 	forEachLifecycleActorRuntime((runtime) => {
 		delete runtime.prPromoted;
+		delete runtime.prPromotionDeferred;
 		delete runtime.prSignalKey;
 		delete runtime.prNextDue;
 		delete runtime.prPending;
@@ -633,6 +634,24 @@ function startPrWatchRun(taskId: string, run: Promise<void>): void {
 	});
 }
 
+/**
+ * Approximates the `prDetected` promotion rule in machine.ts on the poll's snapshot,
+ * so the log claims a move only when one is about to be requested.
+ */
+function logPrPromotion(task: Task, isOpenNonDraft: boolean, branch: string, pr: number): void {
+	const runtime = lifecycleActorRuntime(task.id);
+	const eligible = isOpenNonDraft && task.status === "review-by-user" && !runtime.prPromoted;
+	if (!eligible || !task.hibernated) delete runtime.prPromotionDeferred;
+	if (!eligible) return;
+	const fields = { taskId: task.id.slice(0, 8), branch, pr };
+	if (!task.hibernated) {
+		log.info("Open PR detected — promoting to review-by-colleague", fields);
+	} else if (!runtime.prPromotionDeferred) {
+		runtime.prPromotionDeferred = true;
+		log.info("Open PR detected — promotion to review-by-colleague deferred until the task wakes", fields);
+	}
+}
+
 export async function reportTaskPrStatus(
 	project: Project, task: Task, branchName: string, pr: GitHubPullRequestSummary,
 	suggestCompletion: boolean, checkedAt: number, skipUnchanged = false, trace: PollTrace = { stage: "" },
@@ -662,9 +681,8 @@ export async function reportTaskPrStatus(
 		authorLogin,
 		lastCommitAt,
 	};
-	if (skipUnchanged && task.prStatusCache) {
-		const { cachedAt: _, ...saved } = task.prStatusCache;
-		if (isDeepStrictEqual(saved, freshStatus)) return { found: isOpenPr, ciStatus, reported: true };
+	if (skipUnchanged && task.prStatusCache && samePrStatus(freshStatus, task.prStatusCache)) {
+		return { found: isOpenPr, ciStatus, reported: true };
 	}
 
 	const payload = {
@@ -690,13 +708,7 @@ export async function reportTaskPrStatus(
 	const signalKey = matchesBranch ? computeSignalKey(ciStatus, reviewState) : null;
 	const signalReason = signalKey ? reasonForSignal(ciStatus, reviewState) : undefined;
 	const isOpenNonDraft = isOpenPr && isDraft === false;
-	if (isOpenNonDraft && task.status === "review-by-user") {
-		log.info("Open PR detected — promoting to review-by-colleague", {
-			taskId: task.id.slice(0, 8),
-			branch: branchName,
-			pr: prNumber,
-		});
-	}
+	logPrPromotion(task, isOpenNonDraft, branchName, prNumber);
 	trace.stage = "dispatch-pr-detected";
 	await dispatchLifecycleFinding(project, task, {
 		type: "prDetected",
@@ -850,6 +862,7 @@ export async function checkOpenPRsForPromotion(tick?: PrTickInFlight): Promise<v
 		if (liveTaskIds.has(taskId)) return;
 		delete runtime.prNextDue;
 		delete runtime.prPending;
+		delete runtime.prPromotionDeferred;
 		delete runtime.prSignalKey;
 	});
 }

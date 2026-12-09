@@ -94,6 +94,19 @@ describe("TaskImageViewer", () => {
 		expect(mockedApi.request.openImageFile).not.toHaveBeenCalled();
 	});
 
+	it("survives the image list shrinking under the open index (React #300)", async () => {
+		const viewer = (images: SharedImage[]) => (
+			<I18nProvider>
+				<TaskImageViewer images={images} initialIndex={images.length - 1} onClose={vi.fn()} />
+			</I18nProvider>
+		);
+		const { rerender } = render(viewer(IMAGES));
+		await waitFor(() => expect(screen.getByTestId("viewer-main-image")).toHaveAttribute("alt", "three.png"));
+		rerender(viewer(IMAGES.slice(0, 1)));
+		await waitFor(() => expect(screen.getByTestId("viewer-main-image")).toHaveAttribute("alt", "one.png"));
+		expect(screen.getByText("1 / 1")).toBeInTheDocument();
+	});
+
 	it("opens on the newest image (initialIndex) and shows the counter", async () => {
 		renderViewer();
 		expect(screen.getByText("3 / 3")).toBeInTheDocument();
@@ -552,6 +565,43 @@ describe("TaskImageViewer comment mode", () => {
 		expect(screen.queryByTestId("image-review-region")).toBeNull();
 		await user.click(screen.getByRole("button", { name: "Cancel" }));
 		expect(screen.getByTestId("image-review-region")).toBeInTheDocument();
+	});
+
+	const savedMarkers = () => screen.queryAllByTestId("review-marker-saved").map((el) => ({ kind: el.dataset.kind, n: el.textContent }));
+
+	it("opens a stored marker comment as its numbered markers, not their bounding box, and its numbers open it", async () => {
+		const user = userEvent.setup();
+		const points = [{ n: 1, x: 0.27, y: 0.27 }, { n: 2, x: 0.52, y: 0.56 }, { n: 3, x: 0.76, y: 0.38 }];
+		renderCommentable({
+			id: "t1",
+			review: [{ id: "m1", body: "#1 #2 #3", createdAt: "2026-12-07T00:00:00.000Z", anchor: { kind: "image-region", imageId: "a", name: "one.png", path: "/wt/shared-images/a.png", caption: null, x: 0.27, y: 0.27, w: 0.49, h: 0.29, points } }],
+		});
+		await screen.findByTestId("viewer-main-image");
+		stubLayout();
+		await waitFor(() => expect(savedMarkers()).toEqual([{ kind: "point", n: "1" }, { kind: "point", n: "2" }, { kind: "point", n: "3" }]));
+		expect(screen.queryByTestId("image-review-region")).toBeNull();
+
+		await user.click(screen.getAllByRole("button", { name: "Comment 1/1" })[1]);
+		expect(screen.getByTestId("image-viewer-comment")).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getAllByRole("button", { name: "Comment 1/1" }).map((el) => el.getAttribute("aria-pressed"))).toEqual(["true", "true", "true"]);
+		expect(screen.getByTestId("image-review-thread")).toHaveTextContent("#1 #2 #3");
+	});
+
+	it("keeps a new comment's numbered markers after leaving the image and coming back", async () => {
+		const user = await openMarking();
+		for (const x of [100, 200, 300]) fireEvent.pointerDown(markerLayer(), { button: 0, clientX: x, clientY: 60 });
+		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "#1 #2 #3");
+		await user.click(screen.getByRole("button", { name: "Add comment" }));
+		await waitFor(() => expect(savedMarkers()).toHaveLength(3));
+
+		await user.click(screen.getByRole("button", { name: /next image/i }));
+		await waitFor(() => expect(screen.getByTestId("viewer-main-image")).toHaveAttribute("alt", "two.png"));
+		await user.click(screen.getByRole("button", { name: /previous image/i }));
+		await waitFor(() => expect(screen.getByTestId("viewer-main-image")).toHaveAttribute("alt", "one.png"));
+		stubLayout();
+
+		await waitFor(() => expect(savedMarkers()).toEqual([{ kind: "point", n: "1" }, { kind: "point", n: "2" }, { kind: "point", n: "3" }]));
+		expect(screen.queryByTestId("image-review-region")).toBeNull();
 	});
 });
 

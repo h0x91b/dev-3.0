@@ -1,6 +1,6 @@
 import type { ApprovalReason } from "../../shared/approval-reason";
 import { taskSeqLabel, type ApprovalRequester } from "../../shared/types";
-import { isProjectSilencedForDisplay } from "../sensitive-projects";
+import { isProjectMaskedForDisplay } from "../sensitive-projects";
 
 /** The asking task's seq as the board shows it, with its variant suffix ("7-2"). */
 export function requesterSeqLabel(requester: ApprovalRequester): string {
@@ -10,14 +10,16 @@ export function requesterSeqLabel(requester: ApprovalRequester): string {
 /**
  * Interpolation values for the "another task asks" dialog copy. Seqs are per board,
  * so the copy always names a board; `crossBoard` picks the strings that name both.
+ * The target's board is masked here, the asker's by `maskSilencedRequester`.
  */
-export function approvalRequesterVars(requester: ApprovalRequester, target: { seqLabel?: string; projectName?: string } | undefined) {
+export function approvalRequesterVars(requester: ApprovalRequester, target: { seqLabel?: string; projectName?: string } | undefined, targetProjectId: string) {
+	const targetName = target?.projectName && isProjectMaskedForDisplay(targetProjectId) ? PRIVATE_REQUESTER_MASK : target?.projectName;
 	const vars = {
 		seq: requesterSeqLabel(requester),
 		title: requester.title,
 		target: target?.seqLabel ?? "",
-		board: requester.projectName ?? target?.projectName ?? "",
-		targetBoard: target?.projectName ?? "",
+		board: requester.projectName ?? targetName ?? "",
+		targetBoard: targetName ?? "",
 	};
 	return { vars, crossBoard: !requester.sameBoard && !!requester.projectName && !!vars.targetBoard };
 }
@@ -25,10 +27,10 @@ export function approvalRequesterVars(requester: ApprovalRequester, target: { se
 /** Stands in for a private asker's board, title and reason on plain-text surfaces, where CSS blur cannot reach. */
 export const PRIVATE_REQUESTER_MASK = "••••••";
 
-/** Streamer mode on and the asker's board is sensitive: mask everything that task wrote before any surface sees it. */
+/** Streamer mode on and the asker's board is sensitive, or not yet known to be public: mask everything that task wrote before any surface sees it. */
 export function maskSilencedRequester<T extends { requester?: ApprovalRequester; reason?: ApprovalReason }>(request: T): T {
 	const r = request.requester;
-	if (!r || !isProjectSilencedForDisplay(r.projectId)) return request;
+	if (!r || !isProjectMaskedForDisplay(r.projectId)) return request;
 	const mask = PRIVATE_REQUESTER_MASK;
 	return {
 		...request,
