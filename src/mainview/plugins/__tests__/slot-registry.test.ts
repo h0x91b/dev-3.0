@@ -102,6 +102,14 @@ describe.each(CASES)("SlotRegistry contract: $title", ({ kind, noun, name, creat
 		expect(registry.get("p1:a")).toBeUndefined();
 	});
 
+	it("tells onRegistered about each new entry once, and nothing about a refused one", async () => {
+		const registered = vi.fn();
+		registry.onRegistered(registered);
+		const owner = await plugin("owner", [{ id: "shared" }, { id: "owner:b" }]);
+		await plugin("thief", [{ id: "shared" }]);
+		expect(registered.mock.calls.map(([entry]) => [entry.def.id, entry.ctx.fiber])).toEqual([["shared", owner], ["owner:b", owner]]);
+	});
+
 	it("lets the first live registration win and tells onRefused who was refused", async () => {
 		const refused = vi.fn();
 		registry.onRefused(refused);

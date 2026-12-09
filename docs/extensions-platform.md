@@ -182,9 +182,10 @@ come from the internal `taskMarkers` contribution slot (`src/mainview/task-marke
   opens) is reported the same way, from its fiber reaching `FAILED` (`internal/status`), and the extension is marked
   **Failed to load** instead of staying **Active**.
 - A page-shaped slot (settings sections) must place built-ins before extensions by origin, not by numeric `order` alone.
-- The extension guard rescans every item of every slot on each slot change (`enforceDeclaredItems` in
-  `plugins/runtime.ts`), so loading grows superlinearly (indicative, one dev laptop, 2026-11-22: 100 extensions ~25 ms, 400 ~300 ms). Before slots
-  open widely, check only the changed slot, or index items by owner.
+- Done (2026-12-09): the extension guard checks only the item that was just registered (`SlotRegistry.onRegistered`,
+  `enforceDeclared` in `plugins/runtime.ts`), and finds its owner through a fiber index instead of a scan of every
+  extension. It used to rescan every item of every slot on each change, so loading grew as N²;
+  `extension-load-budget.test.ts` now counts the items it reads and fails on a rescan.
 - Before `taskMenu` opens, a crashed submenu should show the one-line slot notice instead of an empty flyout
   (today it falls back to nothing, logged; a crashed phone sheet just closes).
 - Before `terminalCompanion` opens, the terminal must survive a companion swap (load, unload or crash); for example the

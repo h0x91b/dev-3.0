@@ -47,6 +47,7 @@ export class SlotRegistry<Item extends SlotItem> extends Service {
 	private readonly entries = new Map<string, SlotEntry<Item>>();
 	private readonly listeners = new Set<() => void>();
 	private readonly refusalListeners = new Set<(id: string, ctx: Context) => void>();
+	private readonly registeredListeners = new Set<(entry: SlotEntry<SlotItem>) => void>();
 	private snapshot: readonly SlotEntry<Item>[] = NO_ENTRIES;
 	private regionSnapshots = new Map<string, readonly SlotEntry<Item>[]>();
 
@@ -67,8 +68,8 @@ export class SlotRegistry<Item extends SlotItem> extends Service {
 			for (const listener of this.refusalListeners) listener(def.id, ctx);
 			throw new Error(`${capitalize(this.noun)} "${def.id}" is already registered`);
 		}
-		return ctx.effect(() => {
-			const entry = { def, ctx };
+		const entry = { def, ctx };
+		const dispose = ctx.effect(() => {
 			this.entries.set(def.id, entry);
 			this.changed();
 			return () => {
@@ -77,6 +78,9 @@ export class SlotRegistry<Item extends SlotItem> extends Service {
 				this.changed();
 			};
 		}, `${this.name}:${def.id}`);
+		// Only once the effect is in place: a listener that disposes the owner then takes the entry with it.
+		if (this.entries.get(def.id) === entry) for (const listener of this.registeredListeners) listener(entry);
+		return dispose;
 	}
 
 	/** Told when `register` refuses an id that a live plugin already owns, with the refused caller's context. */
@@ -84,6 +88,14 @@ export class SlotRegistry<Item extends SlotItem> extends Service {
 		this.refusalListeners.add(listener);
 		return () => {
 			this.refusalListeners.delete(listener);
+		};
+	};
+
+	/** Told about each entry once it is registered, after `subscribe` listeners: a check of one new item, not a rescan. */
+	readonly onRegistered = (listener: (entry: SlotEntry<SlotItem>) => void): (() => void) => {
+		this.registeredListeners.add(listener);
+		return () => {
+			this.registeredListeners.delete(listener);
 		};
 	};
 
