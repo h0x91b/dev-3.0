@@ -23,6 +23,11 @@ describe("preparationFailureMessage", () => {
 		});
 	});
 
+	it("points a CLI reader at the commands that unstick the task", () => {
+		expect(thrown).toContain("`dev3 task update --no-branch`");
+		expect(thrown).toContain("`--branch <ref>`");
+	});
+
 	it("renders it in the user's language, naming the branch", () => {
 		const message = preparationFailureMessage(thrown, tFor(ru));
 		expect(message).toBe(interpolate(ru["task.startBranchMissing"], { branch: "feat/dev3-global-env-defaults" }));

@@ -12,7 +12,7 @@ const START_BRANCH_MISSING = /^The branch "(.+)" this task starts from no longer
 export function startBranchMissingMessage(branch: string): string {
 	return `The branch "${branch}" this task starts from no longer exists. `
 		+ "It was probably deleted after its pull request merged. "
-		+ "Start a new task from another branch instead.";
+		+ "Run `dev3 task update --no-branch` to start it from the base branch, or `--branch <ref>` to pick another branch.";
 }
 
 /** Why a start-after wait ended without starting anything. Nothing was launched, so it is not a launch failure. */

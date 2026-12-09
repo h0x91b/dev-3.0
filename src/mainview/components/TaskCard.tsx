@@ -11,6 +11,7 @@ import { useLocale, useT } from "../i18n";
 import { createProjectLabel } from "../utils/createProjectLabel";
 import { formatBytes } from "../utils/formatBytes";
 import { isKnownPreparationFailure, preparationBannerText } from "../utils/preparationFailureMessage";
+import { classifyPreparationFailure } from "../../shared/preparation-failure";
 import { formatCountdown } from "../../shared/duration";
 import { trackEvent, agentNameFromId } from "../analytics";
 import { useStatusColors } from "../hooks/useStatusColors";
@@ -218,6 +219,25 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 			dispatch({ type: "updateTask", task: updated });
 		} catch (err) {
 			toast.error(t("task.startAfterRemoveFailed", { error: String(err) }), { taskId: task.id });
+		}
+	}
+
+	// A deleted start branch strands a To Do task; restarting from the base branch is the way out.
+	const [resettingStartBranch, setResettingStartBranch] = useState(false);
+	const canStartFromBase = isTodo && !isDraft && task.taskType !== "pr-review"
+		&& classifyPreparationFailure(task.preparationError).kind === "start-branch-missing";
+
+	async function handleStartFromBase(e: React.MouseEvent) {
+		e.stopPropagation();
+		setResettingStartBranch(true);
+		try {
+			const updated = await api.request.setTaskStartBranch({ taskId: task.id, projectId: project.id, branch: null });
+			dispatch({ type: "updateTask", task: updated });
+			onLaunchVariants(updated, "in-progress");
+		} catch (err) {
+			toast.error(t("task.startFromBaseFailed", { error: String(err) }), { taskId: task.id });
+		} finally {
+			setResettingStartBranch(false);
 		}
 	}
 
@@ -1178,14 +1198,26 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 								>
 									{""}
 								</span>
-								{/* A recognized failure is short and ends in the advice to act on, so it is
-								    never clamped; a raw error can be pages of git output. */}
-								<span
-									className={`break-words ${isKnownPreparationFailure(task.preparationError) ? "whitespace-pre-line" : "line-clamp-2"}`}
-									title={launchFailedText}
-								>
-									{launchFailedText}
-								</span>
+								<div className="flex min-w-0 flex-col items-start">
+									{/* A recognized failure is short and ends in the advice to act on, so it is
+									    never clamped; a raw error can be pages of git output. */}
+									<span
+										className={`break-words ${isKnownPreparationFailure(task.preparationError) ? "whitespace-pre-line" : "line-clamp-2"}`}
+										title={launchFailedText}
+									>
+										{launchFailedText}
+									</span>
+									{canStartFromBase && (
+										<button
+											type="button"
+											onClick={handleStartFromBase}
+											disabled={isDisabled || resettingStartBranch}
+											className="mt-1.5 inline-flex items-center rounded-md border border-danger/40 px-2 py-0.5 text-xs font-medium text-danger transition-[background-color,transform] duration-150 ease-out hover:bg-danger/15 motion-safe:active:scale-[0.96] disabled:opacity-50"
+										>
+											{t("task.startFromBase", { base: project.defaultBaseBranch || "main" })}
+										</button>
+									)}
+								</div>
 							</div>
 						)}
 

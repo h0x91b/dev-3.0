@@ -1629,6 +1629,37 @@ describe("epic flags", () => {
 	});
 });
 
+describe("task update --branch / --no-branch", () => {
+	it("sends the trimmed ref, or the clear flag, and says what the start branch is now", async () => {
+		mockSend.mockResolvedValue(okResp({ task: { ...FAKE_TASK, existingBranch: "origin/feat/x" } }));
+		await handleTask("update", args(["aaaaaaaa"], { branch: " origin/feat/x " }), SOCKET, null);
+		expect(mockSend).toHaveBeenLastCalledWith(SOCKET, "task.update", { taskId: "aaaaaaaa", branch: "origin/feat/x" });
+		expect(stderrOutput).toContain("Start branch: origin/feat/x.");
+
+		stderrOutput = "";
+		mockSend.mockResolvedValue(okResp({ task: { ...FAKE_TASK, existingBranch: null, baseBranch: "main" } }));
+		await handleTask("update", args(["aaaaaaaa"], { "no-branch": "true" }), SOCKET, null);
+		expect(mockSend).toHaveBeenLastCalledWith(SOCKET, "task.update", { taskId: "aaaaaaaa", noBranch: true });
+		expect(stderrOutput).toContain("starts a new branch from main");
+	});
+
+	it("combines with another flag, and rejects both together or a bare --branch", async () => {
+		mockSend.mockResolvedValue(okResp({ task: FAKE_TASK }));
+		await handleTask("update", args(["aaaaaaaa"], { "no-branch": "true", priority: "P1" }), SOCKET, null);
+		expect(mockSend).toHaveBeenLastCalledWith(SOCKET, "task.update", { taskId: "aaaaaaaa", noBranch: true, priority: "P1" });
+
+		mockSend.mockClear();
+		await expect(handleTask("update", args(["aaaaaaaa"], { branch: "origin/x", "no-branch": "true" }), SOCKET, null)).rejects.toThrow("EXIT_3");
+		await expect(handleTask("update", args(["aaaaaaaa"], { branch: "true" }), SOCKET, null)).rejects.toThrow("EXIT_3");
+		expect(mockSend).not.toHaveBeenCalled();
+	});
+
+	it("an unresolvable ref exits 18 and says nothing was changed", async () => {
+		mockSend.mockResolvedValue(errResp(`${TASK_REF_UNRESOLVED_PREFIX}no ref "origin/nope" in /p`));
+		await expect(handleTask("update", args(["aaaaaaaa"], { branch: "origin/nope" }), SOCKET, null)).rejects.toThrow("EXIT_18");
+	});
+});
+
 describe("--depends-on", () => {
 	const open = { taskId: "bbbbbbbb", seq: 12, title: "First", status: "in-progress", state: "open" };
 	const done = { taskId: "cccccccc", seq: 13, title: "Second", status: "completed", state: "done" };

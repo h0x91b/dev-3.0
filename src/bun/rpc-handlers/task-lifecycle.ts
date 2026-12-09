@@ -25,6 +25,7 @@ import { boardPorts } from "../board-operations/runtime";
 import { USER_ACTOR } from "../board-operations/types";
 import { getResourceUsage } from "../resource-monitor";
 import { isInsideOpsDir } from "../ops-worktree";
+import { resolveTaskStartRef } from "../task-start-ref";
 import { assertLaunchAgentsInstalled, routableLaunchKind } from "../agent-launch-availability";
 import {
 	nativeTerminalAvailability,
@@ -1064,6 +1065,38 @@ async function setTaskForeignCode(params: { taskId: string; projectId: string; f
 	return updated;
 }
 
+function assertStartBranchChangeable(task: Task): void {
+	if (task.status !== "todo" || task.worktreePath) {
+		throw new Error(`The start branch can only be changed on a To Do task that has not started (got ${task.status}).`);
+	}
+	if (task.taskType === "pr-review") {
+		throw new Error("A review task starts on its pull request; create a new review task instead.");
+	}
+}
+
+/**
+ * Re-point a not-yet-started task at another start ref, or at none (`null`: a new
+ * branch off the base). Unblocks a task whose start branch was deleted after its PR merged.
+ */
+export async function setTaskStartBranch(project: Project, taskId: string, ref: string | null): Promise<Task> {
+	const task = await data.getTask(project, taskId);
+	assertStartBranchChangeable(task);
+	const branch = ref === null ? undefined : await resolveTaskStartRef({ project, branch: ref, ownWorktree: task.ownWorktree });
+	const foreignCode = branch && taskUsesWorktree(project, { ownWorktree: task.ownWorktree })
+		? await git.isForeignBranchRef(project.path, branch)
+		: false;
+	const { task: updated } = await data.updateTaskWith(project, taskId, (current) => {
+		assertStartBranchChangeable(current);
+		const updates: Partial<Task> = { existingBranch: branch ?? null, foreignCode, preparationError: null };
+		// An Operations task's base is the attached repo's, never derived from a branch.
+		if (project.kind !== "virtual") updates.baseBranch = data.deriveTaskBaseBranch(project, branch);
+		return { updates, result: undefined };
+	});
+	boardPorts.push("taskUpdated", { projectId: project.id, task: updated });
+	log.info("← setTaskStartBranch", { taskId, hasRef: branch !== undefined });
+	return updated;
+}
+
 async function setTaskManualCompletion(params: { taskId: string; projectId: string; manualCompletion: boolean }): Promise<Task> {
 	log.info("→ setTaskManualCompletion", { taskId: params.taskId, manualCompletion: params.manualCompletion });
 	const project = await data.getProject(params.projectId);
@@ -1508,6 +1541,8 @@ export const taskLifecycleHandlers = {
 	clearUserOverview,
 	toggleTaskWatch,
 	setTaskForeignCode,
+	setTaskStartBranch: async (params: { taskId: string; projectId: string; branch: string | null }): Promise<Task> =>
+		setTaskStartBranch(await data.getProject(params.projectId), params.taskId, params.branch),
 	resolveReviewedPr,
 	setTaskManualCompletion,
 	setTaskCompletionOwner,
