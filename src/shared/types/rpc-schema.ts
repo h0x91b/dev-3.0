@@ -658,6 +658,16 @@ export type AppRPCSchema = {
 				params: { kind: AgentAccountKind; accountId: string };
 				response: { label: string; baseUrl: string; apiKey: string; model: string; slotModels: ClaudeSlotModels; envText: string; hasApiKey: boolean };
 			};
+			/** Extra env vars of an account as KEY=value lines. Values travel only here, on demand. */
+			getAgentAccountEnv: {
+				params: { kind: AgentAccountKind; accountId: string };
+				response: { envText: string };
+			};
+			/** Replace the account's extra env vars; empty text clears them. Refused for a Claude API profile. */
+			setAgentAccountEnv: {
+				params: { kind: AgentAccountKind; accountId: string; envText: string };
+				response: void;
+			};
 			updateAgentApiProfile: {
 				params: { kind: AgentAccountKind; accountId: string; label?: string; baseUrl?: string; apiKey?: string; model?: string; slotModels?: ClaudeSlotModels; envText?: string };
 				response: AgentAccount;

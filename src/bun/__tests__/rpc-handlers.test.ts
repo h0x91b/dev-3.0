@@ -421,13 +421,19 @@ vi.mock("../spawn", () => ({
 
 // Mock node:fs for existsSync and readdirSync (the symlink members keep the
 // real tmux module's shim management away from the runner's ~/.dev3.0/bin)
+const privateFds = vi.hoisted(() => ({ next: 100, paths: new Map<number, string>() }));
+
 vi.mock("node:fs", () => ({
 	accessSync: vi.fn(() => undefined),
 	constants: { X_OK: 1 },
 	existsSync: vi.fn(() => true),
 	readdirSync: vi.fn(() => []),
 	statSync: vi.fn(() => ({ isDirectory: () => true, isFile: () => true, mode: 0o755, size: 0 })),
-	openSync: vi.fn(() => 1),
+	openSync: vi.fn((path: unknown) => {
+		const fd = privateFds.next++;
+		privateFds.paths.set(fd, String(path));
+		return fd;
+	}),
 	fchmodSync: vi.fn(),
 	ftruncateSync: vi.fn(),
 	closeSync: vi.fn(),
@@ -441,6 +447,13 @@ vi.mock("node:fs", () => ({
 	rmSync: vi.fn(() => undefined),
 	symlinkSync: vi.fn(() => undefined),
 }));
+
+/** The [path, body] pairs written through a private launch script (open + write on a descriptor). */
+function privateScriptWrites(): [string, string][] {
+	return vi.mocked(writeFileSync).mock.calls
+		.filter(([target]) => typeof target === "number" && privateFds.paths.has(target))
+		.map(([target, body]) => [privateFds.paths.get(target as number)!, String(body)]);
+}
 
 const mockObjcGetClass = vi.fn(() => "NSApplication_ptr");
 const mockSelRegisterName = vi.fn((buf: Buffer) => `sel_${buf.toString().replace(/\0$/, "")}`);
@@ -485,7 +498,7 @@ import * as cowClone from "../cow-clone";
 import * as gitInit from "../git-init-in-place";
 import { listNativeTaskAgents } from "../native-agent-attribution";
 import { Utils } from "electrobun/bun";
-import { accessSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { accessSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { claudeEncodePath } from "../../shared/conversation-search-core";
 import {
 	createTaskPreparation,
@@ -11535,7 +11548,7 @@ describe("handlers.spawnAgentInTask", () => {
 		expect(splitCall).toBeDefined();
 		expect(splitCall![0]).toContain("DEV3_TASK_ID=abcd1234-full-id");
 		expect(splitCall![0]).toContain("DEV3_WORKTREE_ROOT=/tmp/wt");
-		const [, script] = (globalThis as any).Bun.write.mock.calls[0];
+		const [[, script]] = privateScriptWrites();
 		expect(script).toContain("export DEV3_ARTIFACT_TEMPLATE_DIR='/tmp/test-dev3/artifact-template-v1'");
 		expect(data.updateTask).toHaveBeenCalledWith(project, task.id, expect.objectContaining({
 			agentId: "builtin-claude",
@@ -12093,7 +12106,7 @@ describe("handlers.spawnBugHuntersInTask", () => {
 		// collapse the main left pane to 1/N of the window height.
 		const layoutCalls = mockSpawn.mock.calls.map((c) => c[0] as string[]).filter((args) => args.includes("select-layout"));
 		expect(layoutCalls).toHaveLength(0);
-		const writtenScripts = (globalThis as any).Bun.write.mock.calls.map(([, script]: [string, string]) => script);
+		const writtenScripts = privateScriptWrites().map(([, script]) => script);
 		expect(writtenScripts).toHaveLength(3);
 		for (const script of writtenScripts) {
 			expect(script).toContain("export DEV3_ARTIFACT_TEMPLATE_DIR='/tmp/test-dev3/artifact-template-v1'");
@@ -13257,8 +13270,8 @@ describe("resumeTask gives every Claude pane its own conversation (#1950)", () =
 			(globalThis as any).Bun.write = realWrite;
 		}
 
-		const pane = write.mock.calls.find(([path]) => String(path) === dev3TaskTempPath("task-1", "resume-pane-1.sh"));
-		expect(String(pane?.[1])).toContain("https://project.example");
+		const pane = privateScriptWrites().find(([path]) => path === dev3TaskTempPath("task-1", "resume-pane-1.sh"));
+		expect(pane?.[1]).toContain("https://project.example");
 	});
 
 	it("resumes every pane of a shared-folder task with the shared-folder protocol", async () => {
@@ -14880,8 +14893,8 @@ describe("launchTaskPty", () => {
 		try {
 			await launchTaskPty(project, task, "/tmp/codex-wt", "builtin-codex", "codex-default");
 
-			const runCall = writeSpy.mock.calls.find(([path]) => String(path).endsWith("-run.sh"));
-			expect(String(runCall?.[1] ?? "")).toContain("codex --dangerously-bypass-hook-trust --model gpt-test -- 'Run the task'");
+			const runCall = privateScriptWrites().find(([path]) => path.endsWith("-run.sh"));
+			expect(runCall?.[1] ?? "").toContain("codex --dangerously-bypass-hook-trust --model gpt-test -- 'Run the task'");
 		} finally {
 			writeSpy.mockRestore();
 		}
@@ -14908,8 +14921,8 @@ describe("launchTaskPty", () => {
 			await launchTaskPty(project, task, "/home/me/notes", "builtin-claude", "claude-default");
 
 			expect(setupAgentHooks).toHaveBeenCalledWith("/home/me/notes", "claude", expect.objectContaining({ claudeSettingsFile: CLAUDE_STATUSLINE_SETTINGS_PATH }));
-			const runCall = writeSpy.mock.calls.find(([path]) => String(path).endsWith("-run.sh"));
-			const script = String(runCall?.[1] ?? "");
+			const runCall = privateScriptWrites().find(([path]) => path.endsWith("-run.sh"));
+			const script = runCall?.[1] ?? "";
 			expect(script).toContain("claude --settings /home/me/.dev3.0/data/agent-hooks/claude-folder-settings-abc.json -- 'Run the task'");
 			expect(script).not.toContain(CLAUDE_STATUSLINE_SETTINGS_PATH);
 		} finally {
@@ -14937,8 +14950,8 @@ describe("launchTaskPty", () => {
 		try {
 			await launchTaskPty(project, task, "/tmp/codex-wt", "builtin-codex", "codex-default", false, true);
 
-			const runCall = writeSpy.mock.calls.find(([path]) => String(path).endsWith("-run.sh"));
-			expect(String(runCall?.[1] ?? "")).toContain("codex --dangerously-bypass-hook-trust resume 00000000-0000-4000-8000-0000c0de2704 --model gpt-test");
+			const runCall = privateScriptWrites().find(([path]) => path.endsWith("-run.sh"));
+			expect(runCall?.[1] ?? "").toContain("codex --dangerously-bypass-hook-trust resume 00000000-0000-4000-8000-0000c0de2704 --model gpt-test");
 		} finally {
 			writeSpy.mockRestore();
 		}
@@ -17806,8 +17819,8 @@ describe("triggerColumnAgentIfNeeded", () => {
 		try {
 			await triggerColumnAgentIfNeeded("review-by-ai", project, task);
 
-			const scriptCall = writeSpy.mock.calls.find(([path]) => String(path).endsWith("-col-agent.sh"));
-			expect(String(scriptCall?.[1] ?? "")).toContain("codex --dangerously-bypass-hook-trust 'Review'");
+			const scriptCall = privateScriptWrites().find(([path]) => path.endsWith("-col-agent.sh"));
+			expect(scriptCall?.[1] ?? "").toContain("codex --dangerously-bypass-hook-trust 'Review'");
 		} finally {
 			writeSpy.mockRestore();
 		}

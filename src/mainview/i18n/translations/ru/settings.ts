@@ -893,6 +893,12 @@ const settings = {
 	"settings.accountsEditApi": "Редактировать API-профиль",
 	"settings.accountsEditApiShort": "Изменить",
 	"settings.accountsEditApiFor": "Редактировать API-профиль — {label}",
+	"settings.accountsEnvShort": "Env",
+	"settings.accountsEnvFor": "Переменные окружения для {label}",
+	"settings.accountsEnv": "Переменные окружения",
+	"settings.accountsEnvHint": "Добавляются к каждому запуску на этом аккаунте; переменные самого пресета важнее. Запуски на других аккаунтах возвращают эти ключи к значению из shell или проекта. Одна строка — KEY=value. Строки с # не сохраняются.",
+	"settings.accountsEnvSaveFailed": "Не удалось сохранить переменные окружения для {label}: {error}",
+	"settings.accountsEnvSaved": "Переменные окружения сохранены",
 	"settings.accountsSwitchConfirmTitle": "Сменить активный аккаунт?",
 	"settings.accountsSwitchConfirmMessage": "Каждая НОВАЯ сессия агента — новые таски, spawn-агенты, team-агенты, bug hunters, авто-ревью — будет запускаться и тарифицироваться под «{name}». Уже запущенные сессии не затрагиваются и продолжают работать под текущим логином. Переключение действует на всю машину, пока вы не смените его обратно — ответственность на вас.\n\nАккаунт применяется только к агентам, которых запускает сам dev3 — используйте Spawn agent, Find bugs, Create task и другие кнопки в приложении. Если вы вручную запустите «claude» в терминале, dev3 не сможет подставить аккаунт, и будет использован ваш логин по умолчанию.",
 

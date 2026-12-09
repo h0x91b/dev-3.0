@@ -108,6 +108,17 @@ async function getAgentApiProfileDraft(params: { kind: AgentAccountKind; account
 	return draft;
 }
 
+async function getAgentAccountEnv(params: { kind: AgentAccountKind; accountId: string }): Promise<{ envText: string }> {
+	log.info("→ getAgentAccountEnv", { kind: params.kind, accountId: params.accountId });
+	return { envText: accounts.getAgentAccountEnvText(params.kind, params.accountId) };
+}
+
+async function setAgentAccountEnv(params: { kind: AgentAccountKind; accountId: string; envText: string }): Promise<void> {
+	log.info("→ setAgentAccountEnv", { kind: params.kind, accountId: params.accountId });
+	accounts.setAgentAccountEnvText(params.kind, params.accountId, params.envText);
+	log.info("← setAgentAccountEnv done");
+}
+
 async function updateAgentApiProfile(params: {
 	kind: AgentAccountKind;
 	accountId: string;
@@ -338,6 +349,8 @@ export const agentAccountHandlers = {
 	importAgentAccount,
 	addAgentApiProfile,
 	getAgentApiProfileDraft,
+	getAgentAccountEnv,
+	setAgentAccountEnv,
 	updateAgentApiProfile,
 	startAccountLogin,
 	beginAccountLogin,

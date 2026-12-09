@@ -534,7 +534,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					// Export the project env too, like a fresh spawn: a split pane otherwise inherits the main pane's.
 					const resumeScript = buildCmdScript(resumeCmd, paneEnv, { keepShell: true });
 					if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, resumeScript);
-					else await writeLaunchScript(scriptPath, resumeScript);
+					else await writeLaunchScript(scriptPath, resumeScript, { private: true });
 					const wrappedCmd = `bash "${scriptPath}"`;
 					// The preparation above awaited: the session may have been replaced meanwhile.
 					if (replaced()) {

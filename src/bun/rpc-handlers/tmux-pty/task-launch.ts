@@ -832,7 +832,7 @@ async function launchTaskPtyOnce(
 			const originalCmdPath = dev3TaskTempPath(task.id, `original-cmd${dialect.scriptExtension}`);
 			const originalCmd = buildCmdScript(tmuxCmd, env, { keepShell: true, shellPath: userShell, exitReport });
 			if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, originalCmdPath, originalCmd);
-			else await writeLaunchScript(originalCmdPath, originalCmd);
+			else await writeLaunchScript(originalCmdPath, originalCmd, { private: true });
 			// The retry wrapper hands over to that script; nothing outside it may report again.
 			exitReport = undefined;
 
@@ -869,7 +869,7 @@ async function launchTaskPtyOnce(
 		await writeLaunchScript(setupPath, project.setupScript + "\n");
 		const commandScript = buildCmdScript(tmuxCmd, env, { keepShell: true, shellPath: userShell, exitReport });
 		if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, cmdPath, commandScript);
-		else await writeLaunchScript(cmdPath, commandScript);
+		else await writeLaunchScript(cmdPath, commandScript, { private: true });
 		exitReport = undefined;
 
 		const startupScript = buildSetupStartupWrapper({
@@ -960,7 +960,7 @@ async function launchTaskPtyOnce(
 	const runScriptPath = launchRunScriptPath(task.id);
 	const runScript = buildCmdScript(tmuxCmd, env, { keepShell: !isSetupWrapper, shellPath: userShell, exitReport });
 	if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, runScriptPath, runScript);
-	else await writeLaunchScript(runScriptPath, runScript);
+	else await writeLaunchScript(runScriptPath, runScript, { private: true });
 	if (nativeBackend && openCodeSessionId) {
 		await writeNativeAgentAttribution(runScriptPath, {
 			agentCmd: resolvedBaseCmd,
@@ -1188,7 +1188,7 @@ export async function launchColumnAgent(
 			onExitCommand: options.onExitCommand,
 		});
 		if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, script);
-		else await writeLaunchScript(scriptPath, script);
+		else await writeLaunchScript(scriptPath, script, { private: true });
 
 		// The seam owns placement and dedup: the `columnAgent` purpose keeps at most one
 		// live pane per task, re-found by the command it was launched with, so a repeated
