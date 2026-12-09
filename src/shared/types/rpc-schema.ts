@@ -2305,9 +2305,11 @@ export type AppRPCSchema = {
 			 * A downloaded update waits for a restart. `reminder` marks a repeat
 			 * announcement of an already-announced version (the user postponed it),
 			 * telling the renderer to re-show the prompt even though the version
-			 * itself did not change.
+			 * itself did not change. `silent` marks a newer build that replaced an
+			 * already-ready one between reminders: the renderer swaps the version
+			 * without re-opening the restart prompt.
 			 */
-			updateAvailable: { version: string; changelog?: UpdateChangelog; reminder?: boolean };
+			updateAvailable: { version: string; changelog?: UpdateChangelog; reminder?: boolean; silent?: boolean };
 			branchMerged: { taskId: string; projectId: string; taskTitle: string; branchName: string; fingerprint: string | null; subject: TaskDialogSubject; shouldPrompt?: boolean; shouldNotify?: boolean };
 			manualCompletionChanged: { taskId: string; projectId: string; manualCompletion: boolean; selfCompletion?: boolean; taskSeq?: number; taskTitle?: string; projectName?: string };
 			/**

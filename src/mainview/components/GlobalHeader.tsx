@@ -237,12 +237,13 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const remoteEngaged = restartContext?.remoteActive === true;
 
 	// Show the toast on every update announcement — the first one and each periodic
-	// reminder for a postponed, already-downloaded version. Keeping this separate from
-	// the timer below is what lets the timer stop and start on remote state without
-	// re-opening a toast the user postponed.
+	// reminder for a postponed, already-downloaded version. A silent build swap changes
+	// the version without an announcement, so the version is not a dependency here.
+	// Keeping this separate from the timer below lets the timer stop and start on remote
+	// state without re-opening a toast the user postponed.
 	useEffect(() => {
-		if (updateVersion) setShowToast(true);
-	}, [updateVersion, updateAnnouncement]);
+		if (updateVersion && !restarting) setShowToast(true);
+	}, [updateAnnouncement]);
 
 	// The 5-minute countdown itself. It exists only while the toast is up AND remote
 	// access is off; flipping remote on mid-countdown stops it, flipping remote off
@@ -413,10 +414,10 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 
 	// While the click-time download runs the button names the percent, afterwards the restart.
 	const downloadLabel =
-		typeof updateDownloadProgress === "number"
+		typeof updateDownloadProgress === "number" && updateDownloadProgress > 0
 			? t("update.downloadingPercent", { percent: String(updateDownloadProgress) })
 			: t("update.downloading");
-	const restartingLabel = updateDownloadStatus === "downloading" ? downloadLabel : t("update.restarting");
+	const busyLabel = updateDownloadStatus === "downloading" ? downloadLabel : t("update.restarting");
 
 	// Closing the prompt by any route — X, Postpone, "see all changes" — postpones:
 	// the timer is cancelled, and only the next announcement brings the prompt back.
@@ -432,6 +433,8 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	async function handleRestart() {
 		if (restarting) return;
 		setRestarting(true);
+		dismissToast();
+		setShowUpdateDropdown(false);
 		if (countdownRef.current) {
 			clearInterval(countdownRef.current);
 			countdownRef.current = null;
@@ -1214,7 +1217,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 				{updateDownloadStatus && updateDownloadStatus !== "error" && !updateVersion && (
 					<div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent/10 text-accent">
 						<UpdateSpinner />
-						<span className="text-micro font-semibold">
+						<span className="text-micro font-semibold tabular-nums whitespace-nowrap">
 							{updateDownloadStatus === "checking" ? t("update.checking") : downloadLabel}
 						</span>
 					</div>
@@ -1225,13 +1228,14 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 						<Tooltip content={t("update.readyTooltip", { version: updateVersion })} detail={t("ttip.header.updateReady")}>
 							<button
 								onClick={() => setShowUpdateDropdown((v) => !v)}
+								data-testid="update-chip"
 								disabled={restarting}
 								aria-busy={restarting}
 								className={`header-anim flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent/15 text-accent transition-colors ${restarting ? "cursor-default" : "hover:bg-accent/25 motion-safe:animate-pulse"}`}
-								aria-label={t("update.readyTooltip", { version: updateVersion })}
+								aria-label={restarting ? busyLabel : t("update.readyTooltip", { version: updateVersion })}
 							>
 								{restarting ? <UpdateSpinner /> : <UpdateReadyIcon className="w-4 h-4" />}
-								<span className="text-micro font-semibold">{restarting ? restartingLabel : t("update.readyLabel")}</span>
+								<span className="text-micro font-semibold tabular-nums whitespace-nowrap">{restarting ? busyLabel : t("update.readyLabel")}</span>
 							</button>
 					</Tooltip>
 						{showUpdateDropdown && (
@@ -1240,7 +1244,6 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 									version={updateVersion}
 									changelog={updateChangelog}
 									restarting={restarting}
-									restartingLabel={restartingLabel}
 									workingTasks={restartContext?.workingTasks ?? 0}
 									keepsRemoteLink={restartContext?.headless ?? false}
 									onRestart={handleRestart}
@@ -1701,7 +1704,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 						)}
 						<div className="flex items-center gap-2 mt-2.5">
 							<button
-								onClick={() => { dismissToast(); handleRestart(); }}
+								onClick={handleRestart}
 								className="px-3 py-1.5 text-xs font-medium rounded-lg bg-accent-fill text-white hover:bg-accent-fill-hover transition-colors"
 							>
 								{countdown !== null && countdown > 0 ? t("update.restartCountdown", { seconds: String(countdown) }) : t("update.restartBtn")}

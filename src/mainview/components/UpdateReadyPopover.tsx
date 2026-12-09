@@ -63,8 +63,6 @@ interface UpdateReadyPopoverProps {
 	version: string;
 	changelog?: UpdateChangelog | null;
 	restarting: boolean;
-	/** Button text while `restarting`; defaults to "Restarting…". */
-	restartingLabel?: string;
 	/**
 	 * Agents working right now. A WARNING, never a gate: this is an explicit manual
 	 * action, but a supervisor-owned restart can interrupt those agents. The button
@@ -94,7 +92,6 @@ export default function UpdateReadyPopover({
 	version,
 	changelog,
 	restarting,
-	restartingLabel,
 	workingTasks = 0,
 	keepsRemoteLink = false,
 	onRestart,
@@ -158,7 +155,7 @@ export default function UpdateReadyPopover({
 					disabled={restarting}
 					className="w-full px-3 py-2 text-sm font-medium rounded-lg bg-accent-fill text-white hover:bg-accent-fill-hover transition-colors disabled:opacity-50"
 				>
-					{restarting ? (restartingLabel ?? t("update.restarting")) : t("update.restartBtn")}
+					{restarting ? t("update.restarting") : t("update.restartBtn")}
 				</button>
 			)}
 		</div>

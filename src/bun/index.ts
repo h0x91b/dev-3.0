@@ -25,7 +25,8 @@ import {
 	downloadUpdateForChannel,
 	isUpdateAlreadyReady,
 	onUpdaterDownloadProgress,
-	attachUpdaterStatusLog,
+	attachUpdaterStatusFeed,
+	shouldRemindAboutReadyUpdate,
 } from "./updater";
 import { loadSettings, loadSettingsSync } from "./settings";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
@@ -990,11 +991,8 @@ const sendUpdateProgress = (status: string, progress?: number) => {
 	pushEverywhere("updateDownloadProgress", { status, progress });
 };
 
-// 100% ends the download indicator: a click-time apply pushes no "complete" of its own.
-onUpdaterDownloadProgress((progress) =>
-	progress >= 100 ? sendUpdateProgress("complete", 100) : sendUpdateProgress("downloading", progress),
-);
-attachUpdaterStatusLog();
+onUpdaterDownloadProgress(sendUpdateProgress);
+attachUpdaterStatusFeed();
 
 // --- Menu Event Handlers ---
 
@@ -1127,7 +1125,9 @@ startAutoCheck(
 		const dlResult = await downloadUpdateForChannel(settings.updateChannel, sendUpdateProgress);
 		if (dlResult.ok) {
 			log.info("Auto-download complete, notifying renderer", { version });
-			pushEverywhere("updateAvailable", { version, changelog });
+			// A build swapped in behind a ready one re-announces only on the reminder cadence.
+			const silent = dlResult.replacedReady && !shouldRemindAboutReadyUpdate();
+			pushEverywhere("updateAvailable", silent ? { version, changelog, silent: true } : { version, changelog });
 		} else {
 			log.error("Auto-download failed", { error: dlResult.error });
 			sendUpdateProgress("error");

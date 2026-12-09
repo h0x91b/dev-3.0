@@ -39,12 +39,13 @@ vi.mock("../../shared/build-info.generated", async (importOriginal) => ({
 	},
 }));
 
+import { BUILD_ORDER } from "../../shared/build-info.generated";
 import {
 	applyUpdate,
-	attachUpdaterStatusLog,
+	attachUpdaterStatusFeed,
 	describeReturnedApply,
 	macBundleReplaceBlocker,
-	resetUpdaterStatusLogForTests,
+	resetUpdaterStatusFeedForTests,
 	downloadUpdateForChannel,
 	checkForUpdateWithChannel,
 	startAutoCheck,
@@ -221,40 +222,64 @@ describe("macBundleReplaceBlocker", () => {
 	});
 });
 
-describe("attachUpdaterStatusLog", () => {
+describe("attachUpdaterStatusFeed", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		resetUpdaterStatusLogForTests();
+		resetUpdaterStatusFeedForTests();
 	});
 
+	afterEach(() => onUpdaterDownloadProgress(null));
+
 	it("subscribes once to Electrobun's status feed", () => {
-		attachUpdaterStatusLog();
-		attachUpdaterStatusLog();
+		attachUpdaterStatusFeed();
+		attachUpdaterStatusFeed();
 
 		expect(mockUpdater.onStatusChange).toHaveBeenCalledOnce();
 	});
 
-	it("forwards the real download percent, once per integer change", () => {
-		const listener = vi.fn();
+	function feedWith(listener: (status: string, progress?: number) => void) {
 		onUpdaterDownloadProgress(listener);
-		attachUpdaterStatusLog();
+		attachUpdaterStatusFeed();
 		const feed = mockUpdater.onStatusChange.mock.calls[0][0] as (entry: object) => void;
-		const entry = (progress?: number, status = "download-progress") => ({
-			status,
-			message: "",
-			details: progress === undefined ? {} : { progress },
-		});
+		return (status: string, progress?: number) =>
+			feed({ status, message: "", details: progress === undefined ? {} : { progress } });
+	}
 
-		feed(entry(0));
-		feed(entry(0));
-		feed(entry(41.6));
-		feed(entry(42));
-		feed(entry(undefined));
-		feed(entry(50, "decompressing"));
-		feed(entry(100));
+	it("forwards the real download percent once per integer change and ignores 100", () => {
+		const listener = vi.fn();
+		const emit = feedWith(listener);
 
-		expect(listener.mock.calls.map(([p]) => p)).toEqual([0, 42, 100]);
-		onUpdaterDownloadProgress(null);
+		emit("download-progress", 0);
+		emit("download-progress", 0);
+		emit("download-progress", 41.6);
+		emit("download-progress", 42);
+		emit("download-progress");
+		emit("decompressing", 50);
+		emit("download-progress", 100);
+
+		expect(listener.mock.calls).toEqual([["downloading", 0], ["downloading", 42]]);
+	});
+
+	it("resets the dedupe on download-starting, so a second download reports from 0 again", () => {
+		const listener = vi.fn();
+		const emit = feedWith(listener);
+
+		emit("download-progress", 0);
+		emit("download-starting");
+		emit("download-progress", 0);
+
+		expect(listener.mock.calls).toEqual([["downloading", 0], ["downloading", 0]]);
+	});
+
+	it("ends the download on download-complete and reports errors", () => {
+		const listener = vi.fn();
+		const emit = feedWith(listener);
+
+		emit("download-progress", 100);
+		emit("download-complete");
+		emit("error");
+
+		expect(listener.mock.calls).toEqual([["complete", 100], ["error"]]);
 	});
 });
 
@@ -420,6 +445,23 @@ describe("ready-update guard (issue #1072)", () => {
 		expect(isUpdateAlreadyReady(undefined)).toBe(false);
 	});
 
+	it("reports whether the download replaced a ready build, and keeps the reminder clock", async () => {
+		markUpdateReady("aaaa0000aaaa0000", "1.29.0", 1_000);
+
+		const replaced = await downloadUpdateForChannel("stable", vi.fn());
+
+		expect(replaced.replacedReady).toBe(true);
+		// The new build inherits remindedAt=1_000: the reminder fires on the old cadence.
+		expect(shouldRemindAboutReadyUpdate(1_000 + READY_REMINDER_INTERVAL_MS - 1)).toBe(false);
+		expect(shouldRemindAboutReadyUpdate(1_000 + READY_REMINDER_INTERVAL_MS)).toBe(true);
+	});
+
+	it("reports a first download as not replacing anything", async () => {
+		const first = await downloadUpdateForChannel("stable", vi.fn());
+
+		expect(first.replacedReady).toBe(false);
+	});
+
 	it("forgets the version when the download fails, so the next check retries", async () => {
 		mockUpdater.downloadUpdate.mockImplementation(async () => {
 			// download failed — ready flag stays false
@@ -518,34 +560,43 @@ describe("startAutoCheck", () => {
 		expect(onUpdate).toHaveBeenCalledWith("1.31.0", undefined);
 	});
 
-	it("re-downloads a newer canary build that shares the ready build's version string", async () => {
-		const onUpdate = vi.fn();
-		markUpdateReady("aaaa0000aaaa0000", "1.66.0+canary.aaaa000");
-		vi.mocked(globalThis.fetch).mockResolvedValue({
-			ok: true,
-			status: 200,
-			json: async () => ({ version: "1.66.0+canary.bbbb111", hash: "bbbb1111bbbb1111" }),
-		} as unknown as Response);
+	describe("on the canary channel", () => {
+		const remoteCanary = (buildOrder: number, sha: string) =>
+			vi.mocked(globalThis.fetch).mockResolvedValue({
+				ok: true,
+				status: 200,
+				json: async () => ({
+					version: `1.66.0+canary.${sha.slice(0, 7)}`,
+					hash: `${sha}${sha}`,
+					buildOrder,
+				}),
+			} as unknown as Response);
 
-		startAutoCheck(async () => "stable", onUpdate, vi.fn(), vi.fn());
-		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
+		beforeEach(() => {
+			mockUpdater.localInfo.channel.mockResolvedValue("canary");
+			mockUpdater.localInfo.version.mockResolvedValue("1.66.0");
+			markUpdateReady("cccc3333cccc3333", "1.66.0+canary.cccc333");
+		});
 
-		expect(onUpdate).toHaveBeenCalledWith("1.66.0+canary.bbbb111", undefined);
-	});
+		it("re-downloads a newer build that shares the ready build's major.minor.patch", async () => {
+			const onUpdate = vi.fn();
+			remoteCanary(BUILD_ORDER + 2, "bbbb1111");
 
-	it("does not re-download the canary build that is already ready", async () => {
-		const onUpdate = vi.fn();
-		markUpdateReady("bbbb1111bbbb1111", "1.66.0+canary.bbbb111");
-		vi.mocked(globalThis.fetch).mockResolvedValue({
-			ok: true,
-			status: 200,
-			json: async () => ({ version: "1.66.0+canary.bbbb111", hash: "bbbb1111bbbb1111" }),
-		} as unknown as Response);
+			startAutoCheck(async () => "canary", onUpdate, vi.fn(), vi.fn());
+			await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
 
-		startAutoCheck(async () => "stable", onUpdate, vi.fn(), vi.fn());
-		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
+			expect(onUpdate).toHaveBeenCalledWith("1.66.0+canary.bbbb111", undefined);
+		});
 
-		expect(onUpdate).not.toHaveBeenCalled();
+		it("does not re-download the canary build that is already ready", async () => {
+			const onUpdate = vi.fn();
+			remoteCanary(BUILD_ORDER + 1, "cccc3333");
+
+			startAutoCheck(async () => "canary", onUpdate, vi.fn(), vi.fn());
+			await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
+
+			expect(onUpdate).not.toHaveBeenCalled();
+		});
 	});
 });
 

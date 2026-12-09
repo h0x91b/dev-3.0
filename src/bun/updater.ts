@@ -38,12 +38,13 @@ function withUpdaterLock<T>(fn: () => Promise<T>): Promise<T> {
  * `updateReady` flag cannot be trusted for this (any later checkForUpdate wipes
  * it — decision 106), so we remember it ourselves: it gates re-downloads and
  * paces the "still waiting for restart" reminder. Keyed by build hash, because
- * every canary build shares one version string.
+ * canary builds share major.minor.patch (`1.66.0+canary.<sha>`).
  */
 let readyUpdate: { hash: string; version: string; remindedAt: number } | null = null;
 
+/** A build that replaces a ready one inherits its reminder clock, so the 4-hour cadence holds. */
 export function markUpdateReady(hash: string, version: string, now: number = Date.now()): void {
-	readyUpdate = { hash, version, remindedAt: now };
+	readyUpdate = { hash, version, remindedAt: readyUpdate?.remindedAt ?? now };
 }
 
 export function clearReadyUpdate(): void {
@@ -83,7 +84,7 @@ interface UpdateCheckResult {
 	 * thing that can locate the artifact to install.
 	 */
 	sha?: string;
-	/** The offered build's hash — the identity of a downloaded build (canary versions repeat). */
+	/** The offered build's hash — the identity of a downloaded build (canary builds share major.minor.patch). */
 	hash?: string;
 	changelog?: UpdateChangelog;
 	error?: string;
@@ -177,7 +178,6 @@ export async function checkForUpdateWithChannel(channel: UpdateChannel): Promise
 		}
 		const changelog = remote.changelog ? { changelog: remote.changelog } : {};
 		const sha = remote.sha ? { sha: remote.sha } : {};
-		const hash = remote.hash ? { hash: remote.hash } : {};
 		if (decision.kind === "switch") {
 			return {
 				updateAvailable: true,
@@ -185,7 +185,7 @@ export async function checkForUpdateWithChannel(channel: UpdateChannel): Promise
 				switchTo: decision.to,
 				installsOlderBuild: decision.installsOlderBuild,
 				...sha,
-				...hash,
+				hash: remote.hash,
 				...changelog,
 			};
 		}
@@ -193,7 +193,7 @@ export async function checkForUpdateWithChannel(channel: UpdateChannel): Promise
 			updateAvailable: decision.kind === "update",
 			version: remote.version || "unknown",
 			...sha,
-			...hash,
+			hash: remote.hash,
 			...changelog,
 		};
 	} catch (err) {
@@ -206,9 +206,9 @@ export async function checkForUpdateWithChannel(channel: UpdateChannel): Promise
 export function downloadUpdateForChannel(
 	channel: UpdateChannel,
 	onProgress?: (status: string, progress?: number) => void,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; replacedReady: boolean }> {
 	return withUpdaterLock(async () => {
-		attachUpdaterStatusLog();
+		const replacedReady = readyUpdate !== null;
 		const result = await doDownloadUpdateForChannel(channel, onProgress);
 		// Remember (or forget) the waiting-for-restart build here, so every
 		// caller — auto-check, menu, Settings RPC — feeds the same guard.
@@ -218,7 +218,7 @@ export function downloadUpdateForChannel(
 		} else {
 			clearReadyUpdate();
 		}
-		return result;
+		return { ...result, replacedReady };
 	});
 }
 
@@ -386,32 +386,45 @@ export function applyUpdate(): Promise<void> {
 
 type UpdaterStatusEntry = { status: string; message: string; details?: { errorMessage?: string; progress?: number } };
 
-let statusLogAttached = false;
-let progressListener: ((progress: number) => void) | null = null;
+let statusFeedAttached = false;
+let progressListener: ((status: string, progress?: number) => void) | null = null;
 let lastForwardedPercent = -1;
 
-/** Receives Electrobun's real download percent (0-100), once per integer change. */
-export function onUpdaterDownloadProgress(cb: ((progress: number) => void) | null): void {
+/**
+ * Receives the download lifecycle from Electrobun's status feed: ("downloading", percent)
+ * once per integer below 100, then ("complete", 100) or ("error"). Streaming progress
+ * reaches 100 before decompression ends, so only `download-complete` ends a download.
+ */
+export function onUpdaterDownloadProgress(cb: ((status: string, progress?: number) => void) | null): void {
 	progressListener = cb;
 	lastForwardedPercent = -1;
 }
 
 function forwardDownloadProgress(entry: UpdaterStatusEntry): void {
-	const progress = entry.details?.progress;
-	if (entry.status !== "download-progress" || typeof progress !== "number") return;
-	const percent = Math.round(progress);
-	if (percent === lastForwardedPercent) return;
-	lastForwardedPercent = percent;
-	progressListener?.(percent);
+	if (entry.status === "download-starting") {
+		lastForwardedPercent = -1;
+	} else if (entry.status === "download-complete") {
+		progressListener?.("complete", 100);
+	} else if (entry.status === "error") {
+		progressListener?.("error");
+	} else if (entry.status === "download-progress") {
+		const progress = entry.details?.progress;
+		if (typeof progress !== "number") return;
+		const percent = Math.round(progress);
+		if (percent >= 100 || percent === lastForwardedPercent) return;
+		lastForwardedPercent = percent;
+		progressListener?.("downloading", percent);
+	}
 }
 
 /**
  * Electrobun reports updater failures only through its status feed (and stdout), never by
  * throwing, so without this the dev3 log of a failed update ends at "Applying update...".
+ * The same feed drives the download progress UI. The GUI process attaches it once at startup.
  */
-export function attachUpdaterStatusLog(): void {
-	if (statusLogAttached || typeof Updater.onStatusChange !== "function") return;
-	statusLogAttached = true;
+export function attachUpdaterStatusFeed(): void {
+	if (statusFeedAttached || typeof Updater.onStatusChange !== "function") return;
+	statusFeedAttached = true;
 	Updater.onStatusChange((entry: UpdaterStatusEntry) => {
 		forwardDownloadProgress(entry);
 		// Progress fires every ~500 KB; keep only the line that names the URL and the final one.
@@ -422,9 +435,9 @@ export function attachUpdaterStatusLog(): void {
 	});
 }
 
-/** Test seam: forget that the status log was attached. */
-export function resetUpdaterStatusLogForTests(): void {
-	statusLogAttached = false;
+/** Test seam: forget that the status feed was attached. */
+export function resetUpdaterStatusFeedForTests(): void {
+	statusFeedAttached = false;
 }
 
 /**
@@ -482,7 +495,6 @@ export function describeReturnedApply(history: UpdaterStatusEntry[]): string {
 }
 
 async function doApplyUpdate(): Promise<void> {
-	attachUpdaterStatusLog();
 	const info = Updater.updateInfo?.();
 	log.info("Applying update...", {
 		updateReady: info?.updateReady,

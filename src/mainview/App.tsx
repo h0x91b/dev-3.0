@@ -2880,12 +2880,12 @@ function App() {
 	// Listen for silent update ready notification
 	useEffect(() => {
 		function onUpdateAvailable(e: Event) {
-			const { version, changelog } = (e as CustomEvent).detail as { version: string; changelog?: UpdateChangelog };
+			const { version, changelog, silent } = (e as CustomEvent).detail as { version: string; changelog?: UpdateChangelog; silent?: boolean };
 			setUpdateVersion(version);
 			setUpdateChangelog(changelog ?? null);
 			setUpdateDownloadStatus(null); // clear download indicator once ready
 			setUpdateDownloadProgress(null);
-			setUpdateAnnouncement((n) => n + 1);
+			if (!silent) setUpdateAnnouncement((n) => n + 1);
 		}
 		window.addEventListener("rpc:updateAvailable", onUpdateAvailable);
 		return () => window.removeEventListener("rpc:updateAvailable", onUpdateAvailable);

@@ -1129,9 +1129,9 @@ describe("GlobalHeader — update countdown", () => {
 	});
 
 	describe("install state on the Update chip", () => {
-		const chip = () => screen.getByRole("button", { name: /Version 1\.2\.3 is ready/i });
+		const chip = () => screen.getByTestId("update-chip");
 
-		async function clickRestart(view: ReturnType<typeof renderHeader>) {
+		async function clickToastRestart(view: ReturnType<typeof renderHeader>) {
 			mockedApi.request.applyUpdate.mockReturnValue(new Promise(() => {}));
 			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 			act(() => { fireEvent.click(screen.getByText(/Restart to Update \(\d+s\)/)); });
@@ -1139,16 +1139,26 @@ describe("GlobalHeader — update countdown", () => {
 			return view;
 		}
 
+		/** Restart from the chip's popover, so the pinned toast stays open underneath. */
+		async function restartFromPopover() {
+			mockedApi.request.applyUpdate.mockReturnValue(new Promise(() => {}));
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			act(() => { fireEvent.click(chip()); });
+			act(() => { fireEvent.click(screen.getByText("Restart to Update")); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		}
+
 		it("disables the chip and shows the restarting label after Restart is clicked", async () => {
-			await clickRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
+			await clickToastRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
 
 			expect(chip()).toBeDisabled();
 			expect(chip()).toHaveAttribute("aria-busy", "true");
 			expect(chip()).toHaveTextContent("Restarting...");
+			expect(chip()).toHaveAttribute("aria-label", "Restarting...");
 		});
 
 		it("shows the real download percent on the chip while the apply downloads", async () => {
-			const view = await clickRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
+			const view = await clickToastRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
 			view.rerender(headerElement({ screen: "dashboard" }, [project1], vi.fn(), [], {
 				updateVersion: "1.2.3",
 				updateDownloadStatus: "downloading",
@@ -1158,13 +1168,50 @@ describe("GlobalHeader — update countdown", () => {
 			expect(chip()).toHaveTextContent("Downloading 42%");
 		});
 
-		it("ignores a second click while the restart is in flight", async () => {
-			await clickRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
+		it("falls back to the plain label while the download has no percent yet", async () => {
+			const view = await clickToastRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
+			view.rerender(headerElement({ screen: "dashboard" }, [project1], vi.fn(), [], {
+				updateVersion: "1.2.3",
+				updateDownloadStatus: "downloading",
+				updateDownloadProgress: 0,
+			}));
+
+			expect(chip()).toHaveTextContent("Downloading...");
+		});
+
+		it("closes the toast and the popover, keeps the busy state on the chip, and applies once", async () => {
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			await restartFromPopover();
+
+			expect(screen.queryByTestId("update-prompt-pinned")).not.toBeInTheDocument();
+			expect(screen.queryByText("Restart to Update")).not.toBeInTheDocument();
+			expect(chip()).toBeDisabled();
 
 			act(() => { fireEvent.click(chip()); });
+
+			expect(screen.queryByText("Restart to Update")).not.toBeInTheDocument();
+			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
+		});
+
+		it("does not re-open the toast on a new announcement while restarting", async () => {
+			const view = renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3", updateAnnouncement: 1 });
+			await restartFromPopover();
+
+			view.rerender(headerElement({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3", updateAnnouncement: 2 }));
+
+			expect(screen.queryByTestId("update-prompt-pinned")).not.toBeInTheDocument();
+		});
+
+		it("re-enables the chip with the ready label when the apply fails", async () => {
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			mockedApi.request.applyUpdate.mockRejectedValue(new Error("boom"));
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			act(() => { fireEvent.click(screen.getByText(/Restart to Update \(\d+s\)/)); });
 			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
-			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
+			expect(chip()).toBeEnabled();
+			expect(chip()).toHaveAttribute("aria-label", "Version 1.2.3 is ready to install");
+			expect(chip()).toHaveTextContent("Update");
 		});
 
 		it("names the percent on the standalone progress pill", () => {
@@ -1174,6 +1221,19 @@ describe("GlobalHeader — update countdown", () => {
 			});
 
 			expect(screen.getByText("Downloading 7%")).toBeInTheDocument();
+		});
+
+		it("does not re-open a postponed toast when the version changes without an announcement", () => {
+			const view = render(
+				headerElement({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3", updateAnnouncement: 1 }),
+			);
+			act(() => { fireEvent.click(screen.getByText("Postpone")); });
+
+			view.rerender(
+				headerElement({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3+canary.bbbb111", updateAnnouncement: 1 }),
+			);
+
+			expect(screen.queryByTestId("update-prompt-pinned")).not.toBeInTheDocument();
 		});
 	});
 
