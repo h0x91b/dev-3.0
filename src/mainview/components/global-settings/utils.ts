@@ -8,6 +8,7 @@ import type {
 	ProviderConfig,
 } from "../../../shared/types";
 import { DEFAULT_CLAUDE_CONFIG_ID } from "../../../shared/types";
+import { launchableExternalApps } from "../../../shared/external-apps";
 import { agentKey } from "../../../shared/agent-adapters/families";
 import { hasOmpFlag, OMP_APPROVAL_MODE } from "../../../shared/agent-adapters/omp-flags";
 import { buildProviderEnv, getProviderDefinition, providerPinnedModel } from "../../../shared/llm-provider";
@@ -110,9 +111,7 @@ export function reorderToTarget<T>(
 export function normalizeExternalApps(
 	apps: ExternalApp[],
 ): ExternalApp[] | undefined {
-	const validApps = apps.filter(
-		(app) => app.name.trim() && app.macAppName.trim(),
-	);
+	const validApps = launchableExternalApps(apps);
 	return validApps.length > 0 ? validApps : undefined;
 }
 

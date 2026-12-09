@@ -197,10 +197,12 @@ come from the internal `taskMarkers` contribution slot (`src/mainview/task-marke
   hides a built-in. The `…` is a new row control, so it needs its own /ux-principal pass and manifest entry.
 - Before `openInTargets` opens, its seam stays as it is: a target is data only, with no callback, and the host opens it
   through `openInApp({ appId })`, which bun refuses for any id outside `DEFAULT_EXTERNAL_APPS` and the user's
-  `settings.externalApps`. A target can only restyle an app bun detected. The residual route is the settings write
-  path: `saveGlobalSettings` accepts `externalApps` unvalidated, so renderer code can add an app and then open it by
-  id. Extensions keep full trust (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`), so before
-  opening, bun must validate `externalApps` writes.
+  `settings.externalApps`. A target can only restyle an app bun detected. The settings write path is validated:
+  `saveGlobalSettings` stores only launchable entries (a plain app name, no path or option, no built-in or duplicate
+  id), and `openInApp` filters the stored list again because older versions write it unchecked
+  (`src/shared/external-apps.ts`). Renderer code can still add any installed app by name and open it by id: no value
+  check tells an editor from any other app, and extensions keep full trust
+  (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`), so that residual is by design.
 - Before `fileViewers` opens, its anchoring contract (`data-preview-line` marks, `imageRef` on the picture) is public
   API and must be documented in `docs/extensions.md`, and an extension viewer that matches every file must not hide
   dev3's own viewers (rank built-ins first for kinds they own, or scope extension matchers by path).

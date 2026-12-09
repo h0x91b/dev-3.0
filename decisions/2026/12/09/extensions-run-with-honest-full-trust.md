@@ -102,7 +102,8 @@ of implying a fence it does not have.
    - that file writes stay inside their worktree;
    - that ids exist.
 
-   This does not contain an extension: methods that execute code by design stay reachable.
+   This does not contain an extension: methods that execute code by design stay reachable. Implemented in
+   `decisions/2026/12/09/bun-checks-value-checkable-writes.md`, which explains why "detected" is not checked at write.
 5. **The harness.** Trusted chrome stays host-owned: tool and launch approvals, the composer's send path, secret
    prompts, and account and model pickers are never slots. Under H that rule keeps the UI legible; it does not stop an
    extension. Before third-party harness slots open, the harness beta may revisit this decision. The upgrade path is

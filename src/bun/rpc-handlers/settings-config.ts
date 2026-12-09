@@ -4,7 +4,7 @@ import { recordAutoHibernatePolicyChange } from "../task-activity";
 import { noteInterfaceModeChange } from "../interface-onboarding";
 import { chmodSync, existsSync, mkdirSync, symlinkSync, unlinkSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { PATHS } from "../electrobun-platform";
 import type { AgentCheckResult, AgentModelAvailability, CodingAgent, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GlobalSettings, HarnessReadinessReport, Project, ProjectSettingsUpdate, RequirementCheckResult, RosettaWarningInfo, ShellAvailability, TelemetryProfile, TmuxRestartImpact, TmuxServerNotice } from "../../shared/types";
 import { SHELL_FALLBACK_ORDER, type ShellFlavor, shellCandidatePaths } from "../../shared/posix-shell";
@@ -31,6 +31,7 @@ import { collectLogRetentionUsage, pruneAllLogs } from "../log-retention";
 import { isRetentionDayCount, isShorterRetention, resolveLogRetentionDays, storedLogRetention, type LogRetentionUsage, type LogRetentionValue } from "../../shared/log-retention";
 import { resolveNeedsYouSoundToggles } from "../../shared/task-sound-statuses";
 import { toggleFavorite } from "../../shared/favorites";
+import { launchableExternalApps } from "../../shared/external-apps";
 import { DEV3_HOME } from "../paths";
 import { writeDev3SelfShim } from "../cli-self-install";
 import { isFreshStartMode } from "../fresh-start";
@@ -107,10 +108,25 @@ async function getResolvedProject(params: { projectId: string; taskId: string })
 	return resolved;
 }
 
+/**
+ * The folder whose `.dev3/config*.json` a config call reads or writes: the project itself, or the
+ * worktree of one of its own tasks. Any other folder is refused, so no caller can drop a config file
+ * (or, with auto-commit, a commit) into an arbitrary directory.
+ */
+async function projectConfigDir(project: Project, worktreePath: string | undefined): Promise<string> {
+	if (!worktreePath) return project.path;
+	const wanted = resolve(worktreePath);
+	if (wanted === resolve(project.path)) return project.path;
+	const tasks = await data.loadTasks(project);
+	const task = tasks.find((candidate) => candidate.worktreePath && resolve(candidate.worktreePath) === wanted);
+	if (!task?.worktreePath) throw new Error("Not a worktree of this project");
+	return task.worktreePath;
+}
+
 async function getProjectConfigs(params: { projectId: string; worktreePath?: string }): Promise<{ repo: Dev3RepoConfig; local: Dev3RepoConfig }> {
 	log.info("→ getProjectConfigs", { projectId: params.projectId, worktreePath: params.worktreePath });
 	const project = await data.getProject(params.projectId);
-	const configPath = params.worktreePath || project.path;
+	const configPath = await projectConfigDir(project, params.worktreePath);
 	// Repo config off: the files are not read, so the editor gets nothing to show
 	// or to save back. The UI replaces the Worktree tab with an explanation.
 	if (!repoConfigEnabled(project)) {
@@ -263,19 +279,19 @@ async function saveRepoConfig(params: { projectId: string; worktreePath?: string
 	assertValidEnvParam(params.env);
 	const project = await data.getProject(params.projectId);
 	assertRepoConfigEnabled(project);
-	const configPath = params.worktreePath || project.path;
+	const configPath = await projectConfigDir(project, params.worktreePath);
 	const config = extractConfigFromParams(params) as Dev3RepoConfig;
 	await repoConfig.saveRepoConfig(configPath, config);
 	clearProjectFoldersCache(project.id);
 	if (params.autoCommit && params.worktreePath) {
 		try {
-			const proc = spawn(["git", "-C", params.worktreePath, "add", ".dev3/config.json"]);
+			const proc = spawn(["git", "-C", configPath, "add", ".dev3/config.json"]);
 			const addCode = await proc.exited;
 			if (addCode !== 0) throw new Error(`git add exited with code ${addCode}`);
-			const commitProc = spawn(["git", "-C", params.worktreePath, "commit", "-m", "chore: update dev3 config"]);
+			const commitProc = spawn(["git", "-C", configPath, "commit", "-m", "chore: update dev3 config"]);
 			const commitCode = await commitProc.exited;
 			if (commitCode !== 0) throw new Error(`git commit exited with code ${commitCode}`);
-			log.info("Auto-committed .dev3/config.json", { worktreePath: params.worktreePath });
+			log.info("Auto-committed .dev3/config.json", { worktreePath: configPath });
 		} catch (err) {
 			log.warn("Auto-commit failed (non-fatal)", { error: String(err) });
 		}
@@ -288,7 +304,7 @@ async function saveLocalConfig(params: { projectId: string; worktreePath?: strin
 	assertValidEnvParam(params.env);
 	const project = await data.getProject(params.projectId);
 	assertRepoConfigEnabled(project);
-	const configPath = params.worktreePath || project.path;
+	const configPath = await projectConfigDir(project, params.worktreePath);
 	const config = extractConfigFromParams(params) as Dev3RepoConfig;
 	await repoConfig.saveRepoLocalConfig(configPath, config);
 	clearProjectFoldersCache(project.id);
@@ -298,7 +314,7 @@ async function saveLocalConfig(params: { projectId: string; worktreePath?: strin
 async function getRepoConfigSources(params: { projectId: string; worktreePath?: string }): Promise<ConfigSourceEntry[]> {
 	log.info("→ getRepoConfigSources", { projectId: params.projectId, worktreePath: params.worktreePath });
 	const project = await data.getProject(params.projectId);
-	const configPath = params.worktreePath || project.path;
+	const configPath = await projectConfigDir(project, params.worktreePath);
 	// No file is read, so no field can be attributed to one.
 	const sources = repoConfigEnabled(project) ? await repoConfig.getConfigSources(configPath) : [];
 	log.info("← getRepoConfigSources", { count: sources.length });
@@ -388,6 +404,17 @@ function serializeSettingsWrite<T>(run: () => Promise<T>): Promise<T> {
 	return result;
 }
 
+/**
+ * `openInApp` launches these by id, so only launchable entries reach the file. Dropped, not refused:
+ * every renderer save sends its whole snapshot, and a half-filled row must not fail an unrelated toggle.
+ */
+function externalAppsToStore(apps: unknown): GlobalSettings["externalApps"] {
+	const kept = launchableExternalApps(apps);
+	const sent = Array.isArray(apps) ? apps.length : 0;
+	if (kept.length < sent) log.warn("saveGlobalSettings: dropped external apps that cannot be launched", { sent, kept: kept.length });
+	return kept.length > 0 ? kept : undefined;
+}
+
 function saveGlobalSettings(params: GlobalSettings): Promise<void> {
 	return serializeSettingsWrite(() => saveGlobalSettingsNow(params));
 }
@@ -428,6 +455,7 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 			simplifiedMode: params.simplifiedMode ?? stored.simplifiedMode,
 			personalHiddenControls: params.personalHiddenControls ?? stored.personalHiddenControls,
 		}),
+		externalApps: externalAppsToStore(params.externalApps),
 		simplifiedModeSource: stored.simplifiedModeSource,
 		analyticsDistinctId: stored.analyticsDistinctId ?? params.analyticsDistinctId,
 		// The payload's own toggles win; a snapshot from before the split carries only the
