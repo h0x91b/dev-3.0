@@ -180,13 +180,13 @@ interface StartRefRequest {
 	branch?: string;
 	/** `--worktree`: the task gets its own worktree in a project with the git workflow off. */
 	ownWorktree?: boolean;
-	/** The caller has no `--pr` flag (`task update`), so the advice must not name it. */
-	noPrFlag?: boolean;
+	/** Which CLI command asks: `task update` has no `--pr`, so its advice must not name it. */
+	command?: "create" | "update";
 }
 
 /**
- * What a task is about, resolved BEFORE the task exists — the ref that becomes
- * its `existingBranch`, from which creation derives `foreignCode`. A ref decided
+ * What a task is about — the ref that becomes its `existingBranch`, resolved before
+ * the task exists or before `task update` re-points it, so `foreignCode` follows the ref. A ref decided
  * afterwards is a different guarantee: the trust decision would already be made.
  *
  * Returns undefined when neither flag was passed (an ordinary task on the base
@@ -194,7 +194,7 @@ interface StartRefRequest {
  * so a review task never lands quietly on `main`.
  */
 export async function resolveTaskStartRef(request: StartRefRequest): Promise<string | undefined> {
-	const { project, pr, branch, ownWorktree, noPrFlag } = request;
+	const { project, pr, branch, ownWorktree, command = "create" } = request;
 	if (pr && branch) throw unresolved("--pr and --branch name the same thing two ways — pass one of them.");
 	if (pr) {
 		if (!hasGitWorkflow(project)) {
@@ -228,7 +228,7 @@ export async function resolveTaskStartRef(request: StartRefRequest): Promise<str
 		const exists = (await git.refExists(project.path, `refs/remotes/${ref}`))
 			|| (await git.refExists(project.path, `refs/heads/${ref}`));
 		if (!exists) {
-			throw unresolved(`no ref "${ref}" in ${project.path} — fetch it first${noPrFlag ? "." : ", or pass --pr <number> to have dev3 fetch it."}`);
+			throw unresolved(`no ref "${ref}" in ${project.path} — fetch it first${command === "update" ? "." : ", or pass --pr <number> to have dev3 fetch it."}`);
 		}
 		return ref;
 	}

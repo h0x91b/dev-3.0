@@ -26,7 +26,6 @@ import { USER_ACTOR } from "../board-operations/types";
 import { getResourceUsage } from "../resource-monitor";
 import { isInsideOpsDir } from "../ops-worktree";
 import { resolveTaskStartRef } from "../task-start-ref";
-import * as repoConfig from "../repo-config";
 import { assertLaunchAgentsInstalled, routableLaunchKind } from "../agent-launch-availability";
 import {
 	nativeTerminalAvailability,
@@ -1077,7 +1076,9 @@ function assertStartBranchChangeable(project: Project, task: Task): void {
 		throw new Error("A review task starts on its pull request; create a new review task instead.");
 	}
 	if (!taskUsesWorktree(project, { ownWorktree: task.ownWorktree })) {
-		throw new Error("This task works in the project folder, so it has no start branch.");
+		throw new Error(project.kind === "virtual"
+			? "An Operations board has no repository, so its tasks have no start branch."
+			: "This task works in the project folder, so it has no start branch.");
 	}
 }
 
@@ -1088,15 +1089,13 @@ function assertStartBranchChangeable(project: Project, task: Task): void {
 export async function setTaskStartBranch(project: Project, taskId: string, ref: string | null): Promise<Task> {
 	const task = await data.getTask(project, taskId);
 	assertStartBranchChangeable(project, task);
-	const branch = ref === null ? undefined : await resolveTaskStartRef({ project, branch: ref, ownWorktree: task.ownWorktree, noPrFlag: true });
+	const branch = ref === null ? undefined : await resolveTaskStartRef({ project, branch: ref, ownWorktree: task.ownWorktree, command: "update" });
 	const foreignCode = branch ? await git.isForeignBranchRef(project.path, branch) : false;
-	// The card names the base from the resolved config, so derive it from the same.
-	const resolvedProject = await repoConfig.resolveProjectConfig(project);
 	const { task: updated } = await data.updateTaskWith(project, taskId, (current) => {
 		assertStartBranchChangeable(project, current);
 		const updates: Partial<Task> = {
 			existingBranch: branch ?? null,
-			baseBranch: data.deriveTaskBaseBranch(resolvedProject, branch),
+			baseBranch: data.deriveTaskBaseBranch(project, branch),
 			foreignCode,
 			reviewedPr: null,
 			preparationError: null,

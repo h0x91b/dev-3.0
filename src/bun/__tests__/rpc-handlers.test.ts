@@ -4904,7 +4904,8 @@ describe("handlers.setTaskStartBranch", () => {
 		expect(git.refExists).not.toHaveBeenCalled();
 	});
 
-	it("derives the base branch from the project's resolved config, not the raw record", async () => {
+	// Launch compares baseBranch against the raw record (getSourceTaskBranch), as task creation stores it.
+	it("derives the base branch from the raw project record, as task creation does", async () => {
 		const project = makeProject({ defaultBaseBranch: "main" });
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		vi.mocked(repoConfig.resolveProjectConfig).mockResolvedValueOnce({ ...project, defaultBaseBranch: "develop" });
@@ -4912,7 +4913,7 @@ describe("handlers.setTaskStartBranch", () => {
 
 		const saved = await handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null });
 
-		expect(saved.baseBranch).toBe("develop");
+		expect(saved.baseBranch).toBe("main");
 	});
 
 	it("points the task at another existing ref and recomputes foreignCode", async () => {
@@ -4965,7 +4966,7 @@ describe("handlers.setTaskStartBranch", () => {
 		mockTaskWrites(stranded({ projectId: "vp1", baseBranch: "release", attachedRepo: "/Users/me/repo", opsWorktree: true }));
 
 		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "vp1", branch: null }))
-			.rejects.toThrow("This task works in the project folder, so it has no start branch.");
+			.rejects.toThrow("An Operations board has no repository, so its tasks have no start branch.");
 		expect(data.updateTaskWith).not.toHaveBeenCalled();
 	});
 
