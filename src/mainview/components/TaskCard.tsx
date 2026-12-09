@@ -719,7 +719,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 				{afterPopoverOpen && (
 					<div
 						role="menu"
-						className="absolute bottom-full left-0 mb-1 z-30 min-w-[10rem] rounded-lg border border-edge bg-elevated shadow-lg py-1"
+						className="absolute bottom-full left-0 mb-1 z-30 min-w-[10rem] whitespace-nowrap rounded-lg border border-edge bg-elevated shadow-lg py-1"
 						onClick={(e) => e.stopPropagation()}
 					>
 						<button
