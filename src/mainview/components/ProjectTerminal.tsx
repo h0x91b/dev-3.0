@@ -36,8 +36,8 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessio
 	const t = useT();
 	const isNarrow = useNarrowViewport(CAROUSEL_MAX_WIDTH);
 	const [ptyUrl, setPtyUrl] = useState<string | null>(null);
-	// Why the terminal could not open; null while it is fine.
-	const [error, setError] = useState<string | null>(null);
+	// Why the terminal could not open; null while it is fine. Raw error text may hold paths, so it is masked.
+	const [error, setError] = useState<{ text: string; raw: boolean } | null>(null);
 	const [restarting, setRestarting] = useState(false);
 	// Same touch input model as TaskTerminal: compose mode by default, ⌨ raw toggle.
 	const touchInput = !isElectrobun && isTouchPrimary();
@@ -91,7 +91,7 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessio
 			} catch (err) {
 				if (cancelled) return;
 				console.error("[ProjectTerminal] getProjectPtyUrl FAILED:", err);
-				setError(errorText(err));
+				setError({ text: errorText(err), raw: true });
 			}
 		})();
 		return () => { cancelled = true; };
@@ -120,7 +120,7 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessio
 				console.warn("[ProjectTerminal] Repo shell exited right after it opened", { projectId: projectId.slice(0, 8) });
 				attachedAtRef.current = null;
 				setPtyUrl(null);
-				setError(t("projectTerminal.exitedAtStart"));
+				setError({ text: t("projectTerminal.exitedAtStart"), raw: false });
 				return;
 			}
 			toast.info(t("projectTerminal.shellExited"), { source: "terminal" });
@@ -182,7 +182,7 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessio
 			setError(null);
 		} catch (err) {
 			console.error("[ProjectTerminal] Restart failed:", err);
-			setError(errorText(err));
+			setError({ text: errorText(err), raw: true });
 		} finally {
 			setRestarting(false);
 		}
@@ -196,7 +196,7 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessio
 						<span className="text-lg">{"\u23F9"}</span>
 						<span>{t("projectTerminal.openFailed")}</span>
 					</div>
-					{error && <p className="text-fg-3 text-sm break-words streamer-private">{error}</p>}
+					{error.text && <p className={`text-fg-3 text-sm break-words ${error.raw ? "streamer-private" : ""}`}>{error.text}</p>}
 					<div className="flex gap-3 pt-2">
 						<button
 							onClick={handleRestart}

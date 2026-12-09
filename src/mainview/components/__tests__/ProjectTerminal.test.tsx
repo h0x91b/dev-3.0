@@ -330,7 +330,7 @@ describe("ProjectTerminal - ending the session", () => {
 		expect(onBack).not.toHaveBeenCalled();
 		expect(toast.info).not.toHaveBeenCalled();
 		expect(screen.getByText("Could not open the Repo terminal")).toBeInTheDocument();
-		expect(screen.getByText(/exited right after it started/)).toBeInTheDocument();
+		expect(screen.getByText(/exited right after it started/)).not.toHaveClass("streamer-private");
 		expect(warn).toHaveBeenCalled();
 		warn.mockRestore();
 	});
@@ -341,7 +341,7 @@ describe("ProjectTerminal - ending the session", () => {
 		const user = userEvent.setup();
 		renderTerminal();
 		expect(await screen.findByText("Could not open the Repo terminal")).toBeInTheDocument();
-		expect(screen.getByText("no tmux server")).toBeInTheDocument();
+		expect(screen.getByText("no tmux server")).toHaveClass("streamer-private");
 		await user.click(screen.getByRole("button", { name: "Try again" }));
 		expect(await screen.findByTestId("terminal-view")).toBeInTheDocument();
 		error.mockRestore();
