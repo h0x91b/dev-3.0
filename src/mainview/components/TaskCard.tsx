@@ -227,7 +227,6 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 	const startBranchMissing = isTodo && !isDraft
 		&& classifyPreparationFailure(task.preparationError).kind === "start-branch-missing";
 	const isReviewTask = task.taskType === "pr-review";
-	const startFromBaseLabel = project.defaultBaseBranch || "main";
 
 	async function handleStartFromBase(e: React.MouseEvent) {
 		e.stopPropagation();
@@ -1221,7 +1220,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 											disabled={isDisabled || resettingStartBranch}
 											className="mt-1.5 inline-flex items-center rounded-md border border-danger/40 px-2 py-0.5 text-xs font-medium text-danger transition-[background-color,transform] duration-150 ease-out hover:bg-danger/15 motion-safe:active:scale-[0.96] disabled:opacity-50"
 										>
-											{t("task.startFromBase", { base: startFromBaseLabel })}
+											{t("task.startFromBase", { base: project.defaultBaseBranch || "main" })}
 										</button>
 									)}
 								</div>
