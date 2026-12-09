@@ -1,8 +1,8 @@
 # Extensions run with honest full trust
 
 Status: **Accepted on 2026-12-09.** Arseny chose honest full trust on the VS Code / Obsidian model (variant H in
-Alternatives; relayed by coordinator task seq:2526). This record states the decision only. The consent copy, hash-bound trust and bun-side
-validation below land in later PRs.
+Alternatives; relayed by coordinator task seq:2526). This record states the decision only. The consent copy,
+hash-bound trust and bun-side validation below land in later PRs.
 
 ## Context
 
@@ -83,6 +83,14 @@ of implying a fence it does not have.
      hash file is not trusted until the user reviews it again. Nothing adopts the current hash silently. So upgrading
      to the first version with hash binding asks once for every installed extension, and so does deleting an entry by
      hand.
+   - **What the user sees** (the trust PR builds it). Today Not trusted is only a status on the Settings → Extensions
+     row, labelled "Added outside dev3", and the extension silently stops loading. The trust PR must add three things:
+     - a one-time notice (toast plus attention dot) naming the affected extensions, with a link to Settings → Extensions;
+     - a reason on the row that says why: "dev3 now checks extension code — review once" (first hash release),
+       "Code changed since you trusted it" (hash mismatch), and "Added outside dev3" only for a folder dev3 never
+       trusted;
+     - re-consent through the row's existing review button (`trustExtension`), which opens the full-trust consent and
+       records the new hash.
 3. **B stays, as the contract shape only.** The narrow, documented `ctx.*` services and slot items are what dev3
    supports and versions under `EXTENSION_API_VERSION`. The docs call that a contract, not a boundary. Reaching past
    it (raw `api`, DOM, globals) is unsupported and may break without a version bump. New public services and slot
