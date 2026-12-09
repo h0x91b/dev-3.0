@@ -5,17 +5,14 @@ import { isValidExtensionId } from "./extensions";
  * state bun keeps (`decisions/2026/12/09/extension-failure-channel.md`). Pure, shared by both sides.
  *
  * - `load`: the bundle did not import, has no plugin export, or `apply()` threw while it loaded.
- * - `apply`: the plugin's `apply()` threw after load (a plugin injecting `board` starts once a board opens).
- * - `effect`: an effect, child plugin or cleanup of a running plugin threw; the extension keeps running.
+ * - `apply`: the plugin's `apply()` threw after load (a plugin injecting `board` starts once a board opens),
+ *   or a plugin it started failed to start; only the first unloads the extension.
  * - `render`: one of its slot items threw while rendering.
  * - `callback`: one of its items' callbacks (`when`, `label`, `run`, …) threw or returned nothing usable.
  * - `guard`: dev3 refused something it did: an undeclared or foreign id, an item over a slot's budget.
  */
-export const EXTENSION_FAILURE_KINDS = ["load", "apply", "effect", "render", "callback", "guard"] as const;
+export const EXTENSION_FAILURE_KINDS = ["load", "apply", "render", "callback", "guard"] as const;
 export type ExtensionFailureKind = (typeof EXTENSION_FAILURE_KINDS)[number];
-
-/** Kinds after which the extension is no longer running in that window. */
-export const FATAL_EXTENSION_FAILURE_KINDS: ReadonlySet<ExtensionFailureKind> = new Set(["load", "apply"]);
 
 export const EXTENSION_FAILURE_HISTORY_LIMIT = 20;
 /** More records than this and the oldest-updated one is dropped: a bound on what a renderer can make bun hold. */

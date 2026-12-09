@@ -173,7 +173,7 @@ describe("ExtensionsSettingsSection", () => {
 			await screen.findByTestId("extension-row-focus-list");
 			await waitFor(() => expect(api.request.getExtensionFailures).toHaveBeenCalled());
 			act(() => {
-				window.dispatchEvent(new CustomEvent("rpc:extensionFailuresChanged", { detail: { failures: { "focus-list": { extensionId: "focus-list", current: crash, history: [crash] } } } }));
+				window.dispatchEvent(new CustomEvent("rpc:extensionFailuresChanged", { detail: { extensionId: "focus-list", record: { extensionId: "focus-list", current: crash, history: [crash] } } }));
 			});
 			expect(await screen.findByTestId("extension-failure")).toHaveTextContent("boom");
 		});

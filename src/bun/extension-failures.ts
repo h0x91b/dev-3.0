@@ -19,16 +19,16 @@ export function getExtensionFailures(): ExtensionFailuresSnapshot {
 	return Object.fromEntries(records);
 }
 
-/** Records one renderer report; a malformed one is ignored. Returns whether anything was recorded. */
-export function recordExtensionFailureReport(raw: unknown, now = new Date()): boolean {
+/** Records one renderer report; a malformed one is ignored. Returns the extension it was recorded for, or null. */
+export function recordExtensionFailureReport(raw: unknown, now = new Date()): string | null {
 	const report = normalizeExtensionFailureReport(raw);
-	if (!report) return false;
+	if (!report) return null;
 	const next = recordExtensionFailure(records.get(report.extensionId), report, now);
 	// Re-inserted, so the Map's order is least recently failed first.
 	records.delete(report.extensionId);
 	records.set(report.extensionId, next);
 	while (records.size > EXTENSION_FAILURE_RECORD_LIMIT) records.delete(records.keys().next().value!);
-	return true;
+	return report.extensionId;
 }
 
 /** A renderer loaded the extension cleanly: its current failure is over, the history stays. Returns whether that changed anything. */

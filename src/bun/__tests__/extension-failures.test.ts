@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// Uninstall must never touch a real extensions folder from a test.
+vi.mock("../extensions", async (importOriginal) => ({ ...(await importOriginal<typeof import("../extensions")>()), removeExtension: vi.fn(async () => {}) }));
 import { EXTENSION_FAILURE_HISTORY_LIMIT, EXTENSION_FAILURE_RECORD_LIMIT, normalizeExtensionFailureReport } from "../../shared/extension-failures";
 import { getExtensionFailures, markExtensionLoaded, recordExtensionFailureReport, resetExtensionFailuresForTests } from "../extension-failures";
 import { extensionsHandlers } from "../rpc-handlers/extensions";
@@ -65,9 +68,10 @@ describe("extension failure state", () => {
 });
 
 describe("extension failure RPC", () => {
-	it("records a report, pushes the whole state to every window, and serves it back", async () => {
+	it("records a report, pushes only that extension's record to every window, and serves it back", async () => {
+		recordExtensionFailureReport({ ...render, extensionId: "other" });
 		await extensionsHandlers.reportExtensionFailure(render);
-		expect(push).toHaveBeenCalledWith("extensionFailuresChanged", { failures: expect.objectContaining({ "focus-list": expect.objectContaining({ current: expect.objectContaining({ kind: "render" }) }) }) });
+		expect(push).toHaveBeenCalledWith("extensionFailuresChanged", { extensionId: "focus-list", record: expect.objectContaining({ current: expect.objectContaining({ kind: "render" }) }) });
 		expect((await extensionsHandlers.getExtensionFailures())["focus-list"].current?.message).toBe("boom");
 
 		push.mockReset();
@@ -80,6 +84,14 @@ describe("extension failure RPC", () => {
 		await extensionsHandlers.reportExtensionFailure({ kind: "render" });
 		await extensionsHandlers.reportExtensionLoaded({ id: "focus-list" });
 		expect(push).not.toHaveBeenCalled();
+	});
+
+	it("forgets an extension's failures when it is removed, and tells every window", async () => {
+		await extensionsHandlers.reportExtensionFailure(render);
+		push.mockReset();
+		await extensionsHandlers.uninstallExtension({ id: "focus-list" });
+		expect(getExtensionFailures()["focus-list"]).toBeUndefined();
+		expect(push).toHaveBeenCalledWith("extensionFailuresChanged", { extensionId: "focus-list", record: null });
 	});
 
 	it("accepts reports from a remote browser, which runs trusted extensions too", async () => {

@@ -61,7 +61,7 @@ async function setExtensionsEnabled(params: { enabled: boolean }): Promise<void>
 async function uninstallExtension(params: { id: string }): Promise<void> {
 	desktopOnly("Removing extensions");
 	await removeExtension(params.id);
-	if (forgetExtensionFailures(params.id)) pushExtensionFailures();
+	if (forgetExtensionFailures(params.id)) pushExtensionFailure(params.id);
 }
 
 /** The bundle text for the renderer's loader; the same RPC serves the desktop webview and remote browsers. */
@@ -69,8 +69,9 @@ async function getExtensionSource(params: { id: string }): Promise<string> {
 	return readExtensionSource(params.id);
 }
 
-function pushExtensionFailures(): void {
-	getPushMessage()?.("extensionFailuresChanged", { failures: readExtensionFailures() });
+/** Only the changed record travels: the whole state can be 200 extensions × 20 events with stacks. */
+function pushExtensionFailure(extensionId: string): void {
+	getPushMessage()?.("extensionFailuresChanged", { extensionId, record: readExtensionFailures()[extensionId] ?? null });
 }
 
 /** Per extension: the current failure and a short history, since the app started. Read by Settings and, later, the CLI. */
@@ -83,11 +84,12 @@ async function getExtensionFailures(): Promise<ExtensionFailuresSnapshot> {
  * Not desktop-only: a report changes no trust and runs nothing, and bun validates and bounds it.
  */
 async function reportExtensionFailure(params: unknown): Promise<void> {
-	if (recordExtensionFailureReport(params)) pushExtensionFailures();
+	const extensionId = recordExtensionFailureReport(params);
+	if (extensionId) pushExtensionFailure(extensionId);
 }
 
 async function reportExtensionLoaded(params: { id: string }): Promise<void> {
-	if (typeof params?.id === "string" && markExtensionLoaded(params.id)) pushExtensionFailures();
+	if (typeof params?.id === "string" && markExtensionLoaded(params.id)) pushExtensionFailure(params.id);
 }
 
 export const extensionsHandlers = {

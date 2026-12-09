@@ -138,7 +138,8 @@ enable them.
 - Every failure of an extension — load, start, a view's render crash, a callback that throws, an id dev3 refuses
   — is reported to the app, which keeps the latest one and a short history while it runs. The latest one is
   shown in red under the extension's row in Settings → Extensions, with the slot and item that failed. It clears
-  the next time the extension loads cleanly. Nothing about it leaves your machine.
+  the next time the extension's plugin starts cleanly. Nothing about it leaves your machine. A
+  `ctx.logger.error(...)` line is only a log line: it does not count as a failure.
 
 ## Privacy
 

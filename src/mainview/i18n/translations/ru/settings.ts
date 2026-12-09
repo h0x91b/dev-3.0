@@ -1296,7 +1296,6 @@ const settings = {
 	"extensions.status.off": "Расширения выключены",
 	"extensions.failureKind.load": "Не загрузилось",
 	"extensions.failureKind.apply": "Не запустилось",
-	"extensions.failureKind.effect": "Ошибка плагина",
 	"extensions.failureKind.render": "Упало при отрисовке",
 	"extensions.failureKind.callback": "Ошибка в обработчике элемента",
 	"extensions.failureKind.guard": "Отклонено dev3",

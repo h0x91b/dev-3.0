@@ -1244,7 +1244,6 @@ const settings = {
 	"extensions.status.off": "Extensions off",
 	"extensions.failureKind.load": "Failed to load",
 	"extensions.failureKind.apply": "Failed to start",
-	"extensions.failureKind.effect": "Plugin error",
 	"extensions.failureKind.render": "Crashed while rendering",
 	"extensions.failureKind.callback": "Item callback failed",
 	"extensions.failureKind.guard": "Refused by dev3",

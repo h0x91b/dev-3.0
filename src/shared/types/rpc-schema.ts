@@ -43,7 +43,7 @@ import type { Space, SpacesFile } from "./spaces";
 import type { BoardFilterState } from "../board-filter-state";
 import type { BoardRef, BoardViewState, NamedViewChange, NamedViewChangeResult } from "../board-view-state";
 import type { ExtensionInspection, ExtensionsOverview, InstalledExtension } from "../extensions";
-import type { ExtensionFailureReport, ExtensionFailuresSnapshot } from "../extension-failures";
+import type { ExtensionFailureRecord, ExtensionFailureReport, ExtensionFailuresSnapshot } from "../extension-failures";
 import type { Epic, EpicMember, EpicsFile } from "./epics";
 import type { AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, AgentLaunchRequest, LaunchAfterUntil, LaunchVariant, PendingMergeOffer, TaskDialogSubject } from "./agent-launch";
 import type { ScheduledMessageTarget } from "./scheduled-messages";
@@ -247,7 +247,7 @@ export type AppRPCSchema = {
 				params: ExtensionFailureReport;
 				response: void;
 			};
-			/** A renderer loaded the extension cleanly, which ends its current failure. */
+			/** A renderer has the extension's plugin running, which ends its current failure. */
 			reportExtensionLoaded: {
 				params: { id: string };
 				response: void;
@@ -2308,8 +2308,8 @@ export type AppRPCSchema = {
 			/** A project registered outside the renderer (`dev3 projects add|clone`). */
 			projectAdded: { project: Project };
 			spacesUpdated: { file: SpacesFile };
-			/** An extension failed, loaded cleanly after a failure, or was removed: the whole failure state. */
-			extensionFailuresChanged: { failures: ExtensionFailuresSnapshot };
+			/** An extension failed, started cleanly after a failure, or was removed: its record, null once gone. */
+			extensionFailuresChanged: { extensionId: string; record: ExtensionFailureRecord | null };
 			epicsUpdated: { file: EpicsFile };
 			taskSound: { status: TaskSoundStatus; taskId: string };
 			ptyDied: { taskId: string };

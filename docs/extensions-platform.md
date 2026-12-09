@@ -179,7 +179,7 @@ come from the internal `taskMarkers` contribution slot (`src/mainview/task-marke
   its Extensions row shows the reason (`reportSlotItemFailure`, `plugins/runtime.ts`;
   `decisions/2026/12/09/extension-failure-channel.md`).
 - Done (2026-12-09): a plugin whose `apply()` throws after load (it injects `board`, so it starts only once a board
-  opens) is reported the same way, through an exporter on the Cordis logger, and the extension is marked
+  opens) is reported the same way, from its fiber reaching `FAILED` (`internal/status`), and the extension is marked
   **Failed to load** instead of staying **Active**.
 - A page-shaped slot (settings sections) must place built-ins before extensions by origin, not by numeric `order` alone.
 - The extension guard rescans every item of every slot on each slot change (`enforceDeclaredItems` in

@@ -4,7 +4,7 @@ import * as ReactDom from "react-dom";
 import * as Cordis from "cordis";
 import type { Context, Fiber } from "cordis";
 import { extensionViewId, type ExtensionsOverview, type InstalledExtension } from "../../shared/extensions";
-import type { ExtensionFailureKind, ExtensionFailureReport, ExtensionFailuresSnapshot } from "../../shared/extension-failures";
+import { EXTENSION_FAILURE_HISTORY_LIMIT, type ExtensionFailureKind, type ExtensionFailureRecord, type ExtensionFailureReport, type ExtensionFailuresSnapshot } from "../../shared/extension-failures";
 import { api } from "../rpc";
 import { getAppRoot, observeAppSlots, resetAppRootForTests } from "./root";
 import type { SlotItem, SlotRegistry } from "./slot-registry";
@@ -25,7 +25,7 @@ export interface BuiltinPlugin {
 }
 
 /** `FiberState` is an ambient const enum, so not readable under isolatedModules. */
-const FIBER_LOADING = 1;
+const FIBER_ACTIVE = 2;
 const FIBER_FAILED = 3;
 // Persisted key; its board-era name stays, renaming it would forget every user's toggles.
 const DISABLED_BUILTINS_KEY = "dev3-disabled-board-views";
@@ -63,6 +63,8 @@ const refusals = new Map<string, string>();
 let syncChain: Promise<void> = Promise.resolve();
 /** Per extension, the failures already sent to bun since it last (re)loaded: a crash that repeats every render is sent once. */
 const sentFailures = new Map<string, Set<string>>();
+/** Extensions whose plugin was reported running to bun since they last (re)loaded. */
+const startedReported = new Set<string>();
 let failuresListenerInstalled = false;
 
 function publish(next: Partial<RuntimeSnapshot>): void {
@@ -139,22 +141,47 @@ function owningExtensionOfFiber(start: Fiber | undefined): string | undefined {
 	return undefined;
 }
 
+function describe(value: unknown): string {
+	if (value instanceof Error) return value.message || value.name;
+	if (typeof value === "string") return value;
+	try {
+		return JSON.stringify(value) ?? String(value);
+	} catch {
+		return String(value);
+	}
+}
+
 function errorParts(err: unknown): { message: string; stack?: string } {
-	if (err instanceof Error) return { message: err.message || err.name, stack: err.stack };
-	return { message: String(err) };
+	if (!(err instanceof Error)) return { message: describe(err) };
+	const cause = err.cause === undefined ? "" : ` (cause: ${describe(err.cause)})`;
+	return { message: describe(err) + cause, stack: err.stack };
 }
 
 /**
- * The one way an extension failure leaves the renderer: a console line, then a report to bun,
- * which keeps it for Settings and the CLI. Each distinct failure goes once per load of the extension.
+ * The one way an extension failure leaves the renderer: a console line and a report to bun, which keeps
+ * it for Settings and the CLI. Each distinct failure goes once per load of the extension, and at most
+ * `EXTENSION_FAILURE_HISTORY_LIMIT` non-fatal ones do: a callback whose message varies per task cannot
+ * flood bun. A failure that unloads the extension always goes.
  */
 function reportExtensionFailure(report: ExtensionFailureReport, unloads = false): void {
-	console.error(`[extensions] ${report.extensionId} ${failureHeadline(report, unloads)}: ${report.message}`, report.stack ?? "");
 	const key = [report.kind, report.slot ?? "", report.itemId ?? "", report.message].join("\u0000");
 	const sent = sentFailures.get(report.extensionId) ?? new Set<string>();
 	if (sent.has(key)) return;
-	sent.add(key);
 	sentFailures.set(report.extensionId, sent);
+	if (!unloads && sent.size >= EXTENSION_FAILURE_HISTORY_LIMIT) {
+		if (sent.has(OVERFLOW_KEY)) return;
+		sent.add(OVERFLOW_KEY);
+		send({ extensionId: report.extensionId, kind: report.kind, message: "more failures followed; they are not reported until the extension loads again" }, false);
+		return;
+	}
+	sent.add(key);
+	send(report, unloads);
+}
+
+const OVERFLOW_KEY = "\u0000overflow";
+
+function send(report: ExtensionFailureReport, unloads: boolean): void {
+	console.error(`[extensions] ${report.extensionId} ${failureHeadline(report, unloads)}: ${report.message}`, report.stack ?? "");
 	try {
 		void Promise.resolve(api.request.reportExtensionFailure(report)).catch((err) => console.warn("[extensions] could not report a failure:", err));
 	} catch (err) {
@@ -169,7 +196,7 @@ function failureHeadline({ kind, slot, itemId }: ExtensionFailureReport, unloads
 }
 
 /** The extension that owns a registered item id (`<extension id>:<local id>`), or null for a built-in or an unknown one. */
-export function extensionOfItem(itemId: string): string | null {
+function extensionOfItem(itemId: string): string | null {
 	const sep = itemId.indexOf(":");
 	if (sep <= 0 || itemId.startsWith("builtin:")) return null;
 	const id = itemId.slice(0, sep);
@@ -190,32 +217,43 @@ export function reportSlotItemFailure(slot: string, itemId: string, kind: Extrac
 	reportExtensionFailure({ extensionId, kind, message, stack: parts.stack, slot, itemId });
 }
 
+/** Tells bun once per load that the extension's plugin is running, which ends its current failure there. */
+function reportStarted(id: string): void {
+	if (startedReported.has(id)) return;
+	startedReported.add(id);
+	try {
+		void Promise.resolve(api.request.reportExtensionLoaded({ id })).catch(() => {});
+	} catch {
+		/* the host is unreachable: its stale failure clears on the next clean start */
+	}
+}
+
 /**
- * Cordis logs a plugin's own errors (an `apply()` that throws once its injections arrive, a failing
- * effect or cleanup) to its logger, which prints nothing by default. This is where those reach us.
+ * A plugin injecting `board` starts only once a board opens, long after `loadExtension` returned, and
+ * Cordis fails its fiber for good when `apply()` throws. Watching each extension fiber reach FAILED (or
+ * ACTIVE) catches that; a plain `ctx.logger.error` line changes no state and reports nothing.
  */
-function exportPluginErrors(root: Context): void {
-	root.logger.exporter({
-		levels: { default: 0 },
-		export(message) {
-			if (message.type !== "error") return;
-			const fiber = message.fiber?.deref();
-			const owner = owningExtensionOfFiber(fiber);
-			if (!fiber || !owner) return;
-			const err = message.args.find((arg) => arg instanceof Error) ?? message.args[0];
-			// Logged while the extension's own fiber is starting: its `apply()` threw, and Cordis
-			// fails the fiber for good. Anything else (an effect, a child plugin) leaves it running.
-			const startFailed = fiber.state === FIBER_LOADING && extensionFibers.get(owner)?.fiber === fiber;
-			queueMicrotask(() => onPluginError(owner, err, startFailed));
-		},
+function watchPluginStates(root: Context): void {
+	root.on("internal/status", (fiber) => {
+		if (fiber.state !== FIBER_ACTIVE && fiber.state !== FIBER_FAILED) return;
+		const owner = owningExtensionOfFiber(fiber);
+		if (!owner) return;
+		const own = extensionFibers.get(owner)?.fiber === fiber;
+		if (fiber.state === FIBER_ACTIVE) {
+			if (own) reportStarted(owner);
+			return;
+		}
+		// `await()` rejects with what `apply()` threw, cause included.
+		fiber.await().then(() => {}, (err: unknown) => onPluginFailed(owner, fiber, own, err));
 	});
 }
 
-function onPluginError(owner: string, err: unknown, startFailed: boolean): void {
-	if (!extensionFibers.has(owner)) return;
+function onPluginFailed(owner: string, fiber: Fiber, own: boolean, err: unknown): void {
+	const entry = extensionFibers.get(owner);
+	if (!entry || (own && entry.fiber !== fiber)) return;
 	const { message, stack } = errorParts(err);
-	if (!startFailed) {
-		reportExtensionFailure({ extensionId: owner, kind: "effect", message, stack });
+	if (!own) {
+		reportExtensionFailure({ extensionId: owner, kind: "apply", message: `a plugin it started failed: ${message}`, stack });
 		return;
 	}
 	// A refused registration was reported when it happened; the throw it caused adds nothing.
@@ -232,7 +270,7 @@ function onPluginError(owner: string, err: unknown, startFailed: boolean): void 
 function installRegistryGuard(): void {
 	if (guardInstalled) return;
 	guardInstalled = true;
-	exportPluginErrors(getAppRoot());
+	watchPluginStates(getAppRoot());
 	observeAppSlots((slot) => {
 		guardedSlots.add(slot);
 		slot.onRefused((id, ctx) => {
@@ -284,6 +322,7 @@ async function loadExtension(ext: InstalledExtension): Promise<void> {
 	let url: string | null = null;
 	installRegistryGuard();
 	sentFailures.delete(ext.id);
+	startedReported.delete(ext.id);
 	try {
 		const source = await api.request.getExtensionSource({ id: ext.id });
 		url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
@@ -302,13 +341,9 @@ async function loadExtension(ext: InstalledExtension): Promise<void> {
 		if (!extensionFibers.has(ext.id)) return; // unloaded by the guard while starting
 		const refusal = refusals.get(ext.id);
 		if (refusal) throw new Error(refusal);
-		if (started.state === FIBER_FAILED) throw new Error("its plugin failed to start");
 		publish({ loads: { ...snapshot.loads, [ext.id]: { state: "loaded" } } });
-		try {
-			void Promise.resolve(api.request.reportExtensionLoaded({ id: ext.id })).catch(() => {});
-		} catch {
-			/* the host is unreachable: its stale failure clears on the next clean load */
-		}
+		// Not before its plugin runs: one injecting `board` may still fail once a board opens.
+		if (started.state === FIBER_ACTIVE) reportStarted(ext.id);
 	} catch (err) {
 		const refusal = refusals.get(ext.id);
 		const { message, stack } = errorParts(err);
@@ -350,13 +385,17 @@ async function refreshFailures(): Promise<void> {
 	}
 }
 
-/** Bun pushes the whole failure state whenever any window reports, so every Settings screen stays current. */
+/** Bun pushes the changed record whenever any window reports, so every Settings screen stays current. */
 function listenForFailures(): void {
 	if (failuresListenerInstalled || typeof window === "undefined") return;
 	failuresListenerInstalled = true;
 	window.addEventListener("rpc:extensionFailuresChanged", (event) => {
-		const failures = (event as CustomEvent<{ failures?: ExtensionFailuresSnapshot }>).detail?.failures;
-		if (failures) publish({ failures });
+		const detail = (event as CustomEvent<{ extensionId?: string; record?: ExtensionFailureRecord | null }>).detail;
+		if (typeof detail?.extensionId !== "string") return;
+		const failures = { ...snapshot.failures };
+		if (detail.record) failures[detail.extensionId] = detail.record;
+		else delete failures[detail.extensionId];
+		publish({ failures });
 	});
 }
 
@@ -449,6 +488,7 @@ export function resetPluginsForTests(): void {
 	extensionFibers.clear();
 	snapshot = { overview: null, loads: {}, failures: {} };
 	sentFailures.clear();
+	startedReported.clear();
 	listeners.clear();
 	guardInstalled = false;
 	loadingExtension = null;

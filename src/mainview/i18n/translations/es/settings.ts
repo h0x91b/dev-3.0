@@ -1248,7 +1248,6 @@ const settings = {
 	"extensions.status.off": "Extensiones desactivadas",
 	"extensions.failureKind.load": "No se pudo cargar",
 	"extensions.failureKind.apply": "No se pudo iniciar",
-	"extensions.failureKind.effect": "Error del plugin",
 	"extensions.failureKind.render": "Falló al mostrarse",
 	"extensions.failureKind.callback": "Falló una función del elemento",
 	"extensions.failureKind.guard": "Rechazado por dev3",

@@ -818,7 +818,7 @@ Where errors surface today — check all three, they do not overlap:
 
 - **Settings → Extensions** — the status chip, and in red under the row the latest failure: its kind (load,
   start, render crash, callback, refused), the slot and item, and the message. It covers every window, a remote
-  browser included, and clears when the extension next loads cleanly.
+  browser included, and clears when the extension's plugin next starts cleanly.
 - **Browser console** (\`agent-browser console\`, not \`errors\`) — one \`[extensions] <id> …\` line per failure:
   \`failed to load: …\`, \`failed to start: …\` (\`apply\` threw after load), or \`render failure in boardViews item
   <id>: …\`, each with its stack.

@@ -6,7 +6,23 @@ import { api } from "../../rpc";
 import { I18nProvider } from "../../i18n";
 import { getAppRoot } from "../root";
 import { SlotErrorBoundary } from "../SlotHost";
-import { resolveMenuRow } from "../menu-rows";
+import { resolveMenuRow, runMenuItem } from "../menu-rows";
+import { SlotItems } from "../SlotItems";
+import { SlotRegistry } from "../slot-registry";
+import { EXTENSION_FAILURE_HISTORY_LIMIT } from "../../../shared/extension-failures";
+import { availableCommands } from "../../commands/available";
+import { runCommandSafely, type CommandItem } from "../../commands/registry";
+import { viewerMatches, type FileViewerItem, type FileViewerMatch } from "../../file-viewers/registry";
+import { guardGoToSource, reportGoToSourceFailure, type AnyGoToSource } from "../../go-to-sources/registry";
+import { placeOpenInRows } from "../../open-in-targets/rows";
+import type { OpenInTarget } from "../../open-in-targets/registry";
+import { selectTip } from "../../tips/rotation";
+import type { Tip } from "../../tips/registry";
+import { panelTitle, type TaskPanelDef } from "../../task-panels/registry";
+import { installTerminalLinks } from "../../terminal-links/host";
+import type { TerminalLinkEnv } from "../../terminal-links/registry";
+import { markDecorationCrashed, placeTerminalTabDecorations, type TerminalTabDecorationItem, type TerminalTabScope } from "../../terminal-tab-decorations/registry";
+import { placeTaskMarkers, type TaskMarkerItem, type TaskMarkerScope } from "../../task-markers/registry";
 import { getBoardViewRegistry } from "../../board-views/registry";
 import { TaskDetailMeta } from "../../task-detail-sections/TaskDetailSections";
 import { TASK_DETAIL_META_EXTENSION_BUDGET, type TaskDetailScope, type TaskDetailSectionItem } from "../../task-detail-sections/registry";
@@ -118,7 +134,8 @@ describe("load and start failures", () => {
 		});
 		await load(extension("late", ["v"]));
 		expect(getPluginsSnapshot().loads["late"]).toEqual({ state: "loaded" });
-		expect(api.request.reportExtensionLoaded).toHaveBeenCalledWith({ id: "late" });
+		// Its plugin has not run yet, so bun's failure from an earlier start must stand.
+		expect(api.request.reportExtensionLoaded).not.toHaveBeenCalled();
 		expect(reports()).toEqual([]);
 
 		act(() => {
@@ -127,6 +144,48 @@ describe("load and start failures", () => {
 		await waitFor(() => expect(reports()).toEqual([expect.objectContaining({ extensionId: "late", kind: "apply", message: "board was not what I expected" })]));
 		expect(getPluginsSnapshot().loads["late"]).toEqual({ state: "failed", error: "board was not what I expected" });
 		expect(vi.mocked(console.error).mock.calls.some((call) => String(call[0]).includes("[extensions] late failed to start"))).toBe(true);
+	});
+
+	it("tells bun a board-injecting plugin started only once it actually runs", async () => {
+		modules["patient"] = viewPlugin("patient", ["patient:v"]);
+		await load(extension("patient", ["v"]));
+		expect(api.request.reportExtensionLoaded).not.toHaveBeenCalled();
+		act(() => {
+			getAppRoot().provide("board", {} as never);
+		});
+		await waitFor(() => expect(api.request.reportExtensionLoaded).toHaveBeenCalledWith({ id: "patient" }));
+		expect(api.request.reportExtensionLoaded).toHaveBeenCalledTimes(1);
+	});
+
+	// Review of pr:2546: a diagnostic logged while starting once unloaded a healthy extension.
+	it("leaves an extension running when its apply() only logs an error through ctx.logger", async () => {
+		modules["chatty"] = {
+			name: "chatty",
+			inject: ["board", "boardViews"],
+			apply(ctx: Context) {
+				ctx.logger.error("just a diagnostic line, not a failure");
+				ctx.boardViews.register({ id: "chatty:v", label: "v", component: () => null, supportsNarrow: true });
+			},
+		};
+		await load(extension("chatty", ["v"]));
+		act(() => {
+			getAppRoot().provide("board", {} as never);
+		});
+		await waitFor(() => expect(getBoardViewRegistry().get("chatty:v")).toBeDefined());
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(getPluginsSnapshot().loads["chatty"]).toEqual({ state: "loaded" });
+		expect(reports()).toEqual([]);
+	});
+
+	it("keeps the thrown error and its cause, not only what Cordis logs", async () => {
+		modules["caused"] = viewPlugin("caused", [], () => {
+			throw new Error("outer", { cause: { code: 7 } });
+		});
+		await load(extension("caused", ["v"]));
+		act(() => {
+			getAppRoot().provide("board", {} as never);
+		});
+		await waitFor(() => expect(reports()).toEqual([expect.objectContaining({ kind: "apply", message: 'outer (cause: {"code":7})' })]));
 	});
 
 	it("keeps a built-in's plugin errors out of the channel", async () => {
@@ -210,10 +269,93 @@ describe("item failures", () => {
 	});
 });
 
-it("takes bun's pushed failure state into the snapshot", () => {
-	const failures = { "focus-list": { extensionId: "focus-list", current: null, history: [] } };
-	act(() => {
-		window.dispatchEvent(new CustomEvent("rpc:extensionFailuresChanged", { detail: { failures } }));
+it("merges the record bun pushes, and drops it when bun sends null", () => {
+	const record = { extensionId: "focus-list", current: null, history: [] };
+	const push = (detail: unknown) => act(() => {
+		window.dispatchEvent(new CustomEvent("rpc:extensionFailuresChanged", { detail }));
 	});
-	expect(getPluginsSnapshot().failures).toEqual(failures);
+	push({ extensionId: "other", record: { ...record, extensionId: "other" } });
+	push({ extensionId: "focus-list", record });
+	expect(Object.keys(getPluginsSnapshot().failures).sort()).toEqual(["focus-list", "other"]);
+	push({ extensionId: "focus-list", record: null });
+	expect(Object.keys(getPluginsSnapshot().failures)).toEqual(["other"]);
+});
+
+describe("volume", () => {
+	const failing = { id: "menus:x", region: "extensions", label: () => { throw new Error("no label"); } };
+
+	it("prints one console line and sends one report for a failure that repeats on every render", () => {
+		setExtensionLoadForTests("menus", { state: "loaded" });
+		for (let i = 0; i < 50; i++) resolveMenuRow("taskMenu", failing, {});
+		const lines = vi.mocked(console.error).mock.calls.filter((call) => String(call[0]).startsWith("[extensions]"));
+		expect(lines).toHaveLength(1);
+		expect(reports()).toHaveLength(1);
+	});
+
+	it("caps distinct reports per load with one marker, but never drops a failure that unloads it", async () => {
+		let broken = false;
+		modules["noisy"] = viewPlugin("noisy", ["noisy:v"], () => {
+			if (broken) throw new Error("finally broke");
+		});
+		await load(extension("noisy", ["v"]));
+		for (let i = 0; i < 50; i++) {
+			resolveMenuRow("taskMenu", { ...failing, id: "noisy:x", label: () => { throw new Error(`no label for task ${i}`); } }, {});
+		}
+		expect(reports()).toHaveLength(EXTENSION_FAILURE_HISTORY_LIMIT + 1);
+		expect(reports()[reports().length - 1]?.message).toMatch(/not reported until the extension loads again/);
+
+		vi.mocked(api.request.reportExtensionFailure).mockClear();
+		broken = true;
+		act(() => {
+			getAppRoot().provide("board", {} as never);
+		});
+		await waitFor(() => expect(reports()).toEqual([expect.objectContaining({ extensionId: "noisy", kind: "apply" })]));
+	});
+});
+
+/**
+ * Every slot host's failure path reports into the channel. A host whose report is removed fails its row:
+ * opening a slot to extensions relies on all of them.
+ */
+describe("every slot host reports an extension item's failure", () => {
+	const boom = () => {
+		throw new Error("boom");
+	};
+	const ID = "probe:item";
+	const cases: { slot: string; kind: string; run: () => void | Promise<void> }[] = [
+		{
+			slot: "probeSlot", kind: "callback",
+			run: () => {
+				const registry = new SlotRegistry<{ id: string; component: () => null; when: () => boolean }>(getAppRoot(), "probeSlot", { kind: "contribute", noun: "probe" });
+				getAppRoot().plugin({ name: "probe-host", apply: () => { registry.register({ id: ID, component: () => null, when: boom }); } });
+				render(<SlotItems registry={registry as never} scope={{}} />);
+			},
+		},
+		{ slot: "taskMenu", kind: "callback", run: async () => { runMenuItem("taskMenu", ID, boom, {}); await Promise.resolve(); } },
+		{ slot: "commands", kind: "callback", run: () => { availableCommands([{ id: ID, order: 0, labelKey: "command.boardView", category: "nav", scope: "global", when: boom, run: () => {} } as unknown as CommandItem], {} as never); } },
+		{ slot: "commands", kind: "callback", run: async () => { runCommandSafely({ id: ID, run: boom } as unknown as CommandItem, {} as never); await Promise.resolve(); } },
+		{ slot: "fileViewers", kind: "callback", run: () => { viewerMatches({ id: ID, matches: boom } as unknown as FileViewerItem, {} as FileViewerMatch); } },
+		{ slot: "goToSources", kind: "callback", run: () => { guardGoToSource({ id: ID } as AnyGoToSource, "rows", boom, []); } },
+		{ slot: "goToSources", kind: "callback", run: () => { reportGoToSourceFailure({ id: ID } as AnyGoToSource, "select", new Error("boom")); } },
+		{ slot: "openInTargets", kind: "callback", run: () => { placeOpenInRows([], [{ ctx: getAppRoot(), def: { id: ID, appId: 42 } as unknown as OpenInTarget }]); } },
+		{ slot: "tips", kind: "callback", run: () => { selectTip([{ id: ID, titleKey: "a", bodyKey: "b", icon: "x", score: 3, contexts: ["board"], when: boom } as unknown as Tip], { seen: {}, snoozedUntil: 0 } as never); } },
+		{ slot: "taskPanels", kind: "callback", run: () => { panelTitle({ id: ID, title: boom } as unknown as TaskPanelDef, ((key: string) => key) as never); } },
+		{ slot: "taskMarkers", kind: "callback", run: () => { placeTaskMarkers([{ ctx: getAppRoot(), def: { id: ID, when: boom } as unknown as TaskMarkerItem }], { surface: "card" } as TaskMarkerScope); } },
+		{ slot: "terminalTabDecorations", kind: "callback", run: () => { placeTerminalTabDecorations([{ ctx: getAppRoot(), def: { id: ID, when: boom } as unknown as TerminalTabDecorationItem }], ((key: string) => key) as never, {} as TerminalTabScope); } },
+		{ slot: "terminalTabDecorations", kind: "render", run: () => { markDecorationCrashed({ id: ID } as TerminalTabDecorationItem, new Error("boom")); } },
+		{
+			slot: "terminalLinks", kind: "callback",
+			run: async () => {
+				await getAppRoot().plugin({ name: "probe-links", inject: ["terminalLinks"], apply: (ctx: Context) => { ctx.terminalLinks.register({ id: ID, order: 0, create: boom } as never); } });
+				const term = { registerLinkProvider: () => {}, buffer: { active: { getLine: () => undefined, length: 0 } }, rows: 24 };
+				installTerminalLinks({ term, container: document.createElement("div"), taskId: "t", projectId: "p", t: () => ((key: string) => key), osc8UriFor: () => undefined, requestUnderlineRedraw: () => {} } as unknown as TerminalLinkEnv).dispose?.();
+			},
+		},
+	];
+
+	it.each(cases.map((c, index) => [`${c.slot} #${index}`, c] as const))("%s", async (_name, { slot, kind, run }) => {
+		setExtensionLoadForTests("probe", { state: "loaded" });
+		await run();
+		expect(reports()).toContainEqual(expect.objectContaining({ extensionId: "probe", slot, kind, itemId: ID }));
+	});
 });
