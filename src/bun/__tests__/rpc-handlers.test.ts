@@ -11693,6 +11693,23 @@ describe("handlers.destroyProjectTerminal", () => {
 	});
 });
 
+describe("handlers.isProjectTerminalRunning", () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it("answers from one exact has-session probe, with no pane or process read", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [0] });
+		expect(await handlers.isProjectTerminalRunning({ projectId: "abcdef12-3456" })).toBe(true);
+		expect(tmuxCallsFor("has-session")[0]).toContain("=dev3-pt-abcdef12");
+		expect(tmuxCallsFor("list-panes")).toHaveLength(0);
+		expect(mockSpawn.mock.calls.some((call) => (call[0] as string[])[0] === "ps")).toBe(false);
+	});
+
+	it("is false when tmux has no session", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [1] });
+		expect(await handlers.isProjectTerminalRunning({ projectId: "abcdef12-3456" })).toBe(false);
+	});
+});
+
 describe("handlers.getProjectTerminalState", () => {
 	beforeEach(() => vi.clearAllMocks());
 

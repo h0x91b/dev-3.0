@@ -583,7 +583,9 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	// affordances (Pull) are meaningless and must be hidden.
 	const currentProject = currentProjectId ? projects.find((p) => p.id === currentProjectId) : undefined;
 	const isVirtualProject = currentProject?.kind === "virtual";
-	const repoShellRunning = useProjectTerminalRunning(currentProject && !isVirtualProject ? currentProject.id : null, route.screen);
+	// Read only while the Repo button renders (same conditions as its JSX below).
+	const repoButtonShown = "projectId" in route && !!currentProject && !isVirtualProject && !isNarrow && !projectTerminalHidden;
+	const repoShellRunning = useProjectTerminalRunning(repoButtonShown ? currentProject.id : null, route.screen);
 	// Off the Repo screen, a dot says Back to Board left its shell running.
 	const showRepoRunningDot = repoShellRunning && route.screen !== "project-terminal";
 	// Pull belongs to the git workflow, which a project can also switch off.
@@ -1443,7 +1445,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 				    exist" (same reason Git Pull below is hidden). */}
 				{"projectId" in route && !isVirtualProject && !isNarrow && !projectTerminalHidden && (
 					<HideableControl id="project-terminal-button">
-						<Tooltip content={showRepoRunningDot ? t("projectTerminal.running") : t("projectTerminal.tooltipWithShortcut")} detail={t("ttip.header.projectTerminal")}>
+						<Tooltip content={t("projectTerminal.tooltipWithShortcut")} detail={showRepoRunningDot ? `${t("projectTerminal.running")}. ${t("ttip.header.projectTerminal")}` : t("ttip.header.projectTerminal")}>
 							<button
 								onClick={() => {
 									if (route.screen === "project-terminal") {

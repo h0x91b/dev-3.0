@@ -288,7 +288,7 @@ const terminal = {
 	"projectTerminal.endConfirmMessage": "Still running: {commands}. Ending the session stops everything in it.",
 	"projectTerminal.endConfirmUnknown": "dev3 could not check what runs in this terminal. Ending the session stops everything in it.",
 	"projectTerminal.endFailed": "Could not end the Repo session: {error}",
-	"projectTerminal.running": "Repo: a shell is still running",
+	"projectTerminal.running": "A shell is still running",
 
 	// Quick Shell (built-in Operations shell in $HOME)
 	"quickShell.open": "Quick Shell",

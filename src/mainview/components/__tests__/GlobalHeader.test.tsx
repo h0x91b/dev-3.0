@@ -1,5 +1,6 @@
 import { render, screen, act, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { syncHiddenControlsFromGlobalSettings } from "../../hidden-controls";
 import GlobalHeader from "../GlobalHeader";
 import { I18nProvider } from "../../i18n";
 import type { CodingAgent, Project, Task, UpdateChangelog } from "../../../shared/types";
@@ -15,7 +16,7 @@ vi.mock("../../rpc", () => ({
 		request: {
 			getSystemMemory: vi.fn().mockResolvedValue(null),
 			getSystemLoad: vi.fn().mockResolvedValue(null),
-			getProjectTerminalState: vi.fn().mockResolvedValue({ running: false, busyCommands: [] }),
+			isProjectTerminalRunning: vi.fn().mockResolvedValue(false),
 			getTasks: vi.fn(),
 			applyUpdate: vi.fn(),
 			// The update plaque asks what a restart would interrupt (and whether it keeps
@@ -1299,7 +1300,7 @@ describe("GlobalHeader — project terminal button", () => {
 		mockedApi.request.getTasks.mockResolvedValue([]);
 	});
 	afterEach(() => {
-		mockedApi.request.getProjectTerminalState.mockResolvedValue({ running: false, busyCommands: [] });
+		mockedApi.request.isProjectTerminalRunning.mockResolvedValue(false);
 	});
 
 	it("shows the Repo button, keeps quick shell and tmux in the kebab, fires quick shell from it, and Repo opens the terminal", async () => {
@@ -1345,15 +1346,35 @@ describe("GlobalHeader — project terminal button", () => {
 	});
 
 	it("marks the Repo button while its shell still runs off the Repo screen", async () => {
-		mockedApi.request.getProjectTerminalState.mockResolvedValue({ running: true, busyCommands: [] });
+		mockedApi.request.isProjectTerminalRunning.mockResolvedValue(true);
 		renderHeader({ screen: "project", projectId: "p1" }, [project1, project2]);
 		expect(await screen.findByTestId("repo-running-dot")).toBeInTheDocument();
-		expect(mockedApi.request.getProjectTerminalState).toHaveBeenCalledWith({ projectId: "p1" });
-		expect(screen.getByLabelText("Repo: terminal and files (\u2318`). Repo: a shell is still running")).toBeInTheDocument();
+		expect(mockedApi.request.isProjectTerminalRunning).toHaveBeenCalledWith({ projectId: "p1" });
+		expect(screen.getByLabelText("Repo: terminal and files (\u2318`). A shell is still running")).toBeInTheDocument();
+	});
+
+	it("keeps the mark across a screen change while the re-read is pending", async () => {
+		mockedApi.request.isProjectTerminalRunning.mockResolvedValue(true);
+		const { rerender } = renderHeader({ screen: "project", projectId: "p1" }, [project1, project2]);
+		await screen.findByTestId("repo-running-dot");
+		mockedApi.request.isProjectTerminalRunning.mockReturnValue(new Promise(() => {}));
+		rerender(headerElement({ screen: "project-settings", projectId: "p1", tab: "project" }, [project1, project2]));
+		expect(screen.getByTestId("repo-running-dot")).toBeInTheDocument();
+	});
+
+	it("reads nothing while the Repo button is hidden", async () => {
+		syncHiddenControlsFromGlobalSettings({ simplifiedMode: false, personalHiddenControls: ["project-terminal-button"] });
+		try {
+			renderHeader({ screen: "project", projectId: "p1" }, [project1, project2]);
+			await act(async () => {});
+			expect(mockedApi.request.isProjectTerminalRunning).not.toHaveBeenCalled();
+		} finally {
+			syncHiddenControlsFromGlobalSettings({ simplifiedMode: false, personalHiddenControls: [] });
+		}
 	});
 
 	it("drops the mark when the shell dies", async () => {
-		mockedApi.request.getProjectTerminalState.mockResolvedValue({ running: true, busyCommands: [] });
+		mockedApi.request.isProjectTerminalRunning.mockResolvedValue(true);
 		renderHeader({ screen: "project", projectId: "p1" }, [project1, project2]);
 		await screen.findByTestId("repo-running-dot");
 		act(() => { window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "p1" } })); });
@@ -1361,12 +1382,12 @@ describe("GlobalHeader — project terminal button", () => {
 	});
 
 	it("shows no mark when no shell runs, or on the Repo screen itself", async () => {
-		mockedApi.request.getProjectTerminalState.mockResolvedValue({ running: false, busyCommands: [] });
+		mockedApi.request.isProjectTerminalRunning.mockResolvedValue(false);
 		const { unmount } = renderHeader({ screen: "project", projectId: "p1" }, [project1, project2]);
 		await act(async () => {});
 		expect(screen.queryByTestId("repo-running-dot")).not.toBeInTheDocument();
 		unmount();
-		mockedApi.request.getProjectTerminalState.mockResolvedValue({ running: true, busyCommands: [] });
+		mockedApi.request.isProjectTerminalRunning.mockResolvedValue(true);
 		renderHeader({ screen: "project-terminal", projectId: "p1" }, [project1, project2]);
 		await act(async () => {});
 		expect(screen.queryByTestId("repo-running-dot")).not.toBeInTheDocument();

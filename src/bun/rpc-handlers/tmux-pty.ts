@@ -3,7 +3,7 @@ import { spawnBugHuntersInTask } from "./tmux-pty/bug-hunters";
 import { checkDevServer, getDevServerStatus, restartDevServer, runDevServer, stopDevServer } from "./tmux-pty/dev-servers";
 import { restartTask, resumeTask, wakeTaskShell } from "./tmux-pty/resume";
 import { dismissCloneFailures, dismissSetupFailure, rerunSetupScript } from "./tmux-pty/setup-rerun";
-import { checkWorktreeState, destroyProjectTerminal, getPortAllocations, getProjectPtyUrl, getProjectTerminalState, getPtyUrl, getTaskPorts, getTerminalPreview, openFileBrowser, terminalPtyStats } from "./tmux-pty/terminal-attach";
+import { checkWorktreeState, destroyProjectTerminal, getPortAllocations, getProjectPtyUrl, getProjectTerminalState, getPtyUrl, isProjectTerminalRunning, getTaskPorts, getTerminalPreview, openFileBrowser, terminalPtyStats } from "./tmux-pty/terminal-attach";
 import { exitCopyModeAllPanes, killTmuxSession, listTmuxSessions, setResourceMonitorBoost, tmuxAltClickMoveCursor, tmuxLayout, tmuxPanesInMode, tmuxSearchCancel, tmuxSearchStep, tmuxSearchUpdate, tmuxWindowNavigate } from "./tmux-pty/tmux-control";
 
 export { resolveBugHunterCompareRef, buildBugHunterPrompt } from "./tmux-pty/bug-hunters";
@@ -28,6 +28,7 @@ export const tmuxPtyHandlers = {
 	getProjectPtyUrl,
 	destroyProjectTerminal,
 	getProjectTerminalState,
+	isProjectTerminalRunning,
 	getTaskPorts,
 	getPortAllocations,
 	listTmuxSessions,

@@ -1061,6 +1061,11 @@ export type AppRPCSchema = {
 				params: { projectId: string };
 				response: ProjectTerminalState;
 			};
+			/** Whether the Repo terminal's tmux session exists; the header dot's cheap read. */
+			isProjectTerminalRunning: {
+				params: { projectId: string };
+				response: boolean;
+			};
 			/** Spawn a fresh scratch op in the built-in Operations board, launched with the default agent. */
 			openQuickShell: {
 				params: {};

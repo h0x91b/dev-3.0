@@ -306,7 +306,7 @@ const terminal = {
 	"projectTerminal.endConfirmMessage": "Ещё работает: {commands}. Завершение сессии остановит всё в нём.",
 	"projectTerminal.endConfirmUnknown": "dev3 не удалось проверить, что запущено в этом терминале. Завершение сессии остановит всё в нём.",
 	"projectTerminal.endFailed": "Не удалось завершить сессию Repo: {error}",
-	"projectTerminal.running": "Repo: оболочка ещё работает",
+	"projectTerminal.running": "Оболочка ещё работает",
 
 	// Quick Shell (встроенная Operations-консоль в $HOME)
 	"quickShell.open": "Быстрая консоль",
