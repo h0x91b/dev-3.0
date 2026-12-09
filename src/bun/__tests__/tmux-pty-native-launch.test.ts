@@ -362,6 +362,19 @@ describe("Codex model/CLI version notice (issue #1667)", () => {
 		);
 	});
 
+	it("reads the version of the binary the launch execs, not the bare PATH name", async () => {
+		// The picker asks the same per-binary probe; a custom Codex path must not be
+		// judged by whatever `codex` PATH finds (#2515 review).
+		resolveAsCodex("gpt-6-astra");
+		vi.mocked(sharedPure.resolveBinaryPath).mockReturnValueOnce({ resolvedPath: "/opt/old/codex" } as never);
+		vi.mocked(agents.getCodexVersionCached).mockResolvedValue("codex-cli 0.152.0");
+
+		await launchTaskPty(makeProject(), makeTask(), WORKTREE);
+
+		expect(agents.getCodexVersionCached).toHaveBeenCalledWith("/opt/old/codex");
+		expect(sharedPure.buildModelVersionGateWrapper).toHaveBeenCalledWith(expect.objectContaining({ installedVersion: "0.152.0" }));
+	});
+
 	it("says nothing on a Codex new enough to run the model, or when the version could not be read", async () => {
 		resolveAsCodex("gpt-6-astra");
 		for (const version of ["codex-cli 0.153.4", null]) {

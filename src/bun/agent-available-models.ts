@@ -23,12 +23,14 @@
 
 import { join } from "path";
 import { getActiveCodexSessionEnv } from "./agent-accounts";
-import { applyBinaryPathOverride } from "./agents";
+import { applyBinaryPathOverride, getCodexVersionCached } from "./agents";
+import { launchBinaryFor } from "./agent-launch-availability";
 import { codexHomeSignedIn } from "./harness-readiness";
 import { loadSettings } from "./settings";
 import { agentKey, getAgentAdapter } from "../shared/agent-adapters/registry";
 import type { ModelListProbeSpec } from "../shared/agent-adapters/types";
-import type { AgentConfiguration, AgentFamily, AgentModelAvailability, CodingAgent } from "../shared/types";
+import { CODEX_MODEL_MIN_CLI_VERSION, evaluateCodexModelSupport } from "../shared/agent-model-cli-requirements";
+import type { AgentConfiguration, AgentFamily, AgentModelAvailability, CliVersionGap, CodingAgent, GlobalSettings } from "../shared/types";
 import { resolveUserHome } from "../shared/user-home";
 import { spawn } from "./spawn";
 import { enforcedCustomBinaryPaths } from "./executable";
@@ -119,6 +121,26 @@ async function availableSlugs(
 	return slugs;
 }
 
+/** Which flagged models a known CLI floor explains: those get an update hint
+ *  instead of the neutral "not available". Asks the shared per-binary
+ *  `--version` probe the launch gate uses, for the binary a launch would exec,
+ *  and only when a flagged model has a floor at all. */
+async function codexVersionGaps(
+	unavailable: string[],
+	agentId: string,
+	launchCommand: string,
+	settings: GlobalSettings,
+): Promise<Record<string, CliVersionGap> | undefined> {
+	if (!unavailable.some((model) => CODEX_MODEL_MIN_CLI_VERSION[model] != null)) return undefined;
+	const versionText = await getCodexVersionCached(launchBinaryFor(agentId, launchCommand, settings));
+	const gaps: Record<string, CliVersionGap> = {};
+	for (const model of unavailable) {
+		const support = evaluateCodexModelSupport(model, versionText);
+		if (support.status === "too-old") gaps[model] = { installed: support.installed, required: support.required };
+	}
+	return Object.keys(gaps).length > 0 ? gaps : undefined;
+}
+
 /** For tests: forget every cached probe so a fresh spawn runs next time. */
 export function clearAvailableModelsCache(): void {
 	cache.clear();
@@ -180,5 +202,9 @@ export async function resolveModelAvailability(
 		seen.add(config.model);
 		unavailable.push(config.model);
 	}
-	return { status: "resolved", unavailable };
+	// The un-overridden command, as a launch resolves it: launchBinaryFor applies
+	// the custom path itself, exactly as the launch gate does.
+	const launchCommand = defaultConfig?.baseCommandOverride || agent.baseCommand;
+	const cliTooOld = isCodex ? await codexVersionGaps(unavailable, agent.id, launchCommand, settings) : undefined;
+	return cliTooOld ? { status: "resolved", unavailable, cliTooOld } : { status: "resolved", unavailable };
 }

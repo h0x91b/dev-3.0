@@ -788,22 +788,29 @@ export function resetCodexHelpProbe(): void {
 	codexHelpProbe = undefined;
 }
 
-let codexVersionProbe: Promise<string | null> | undefined;
+const codexVersionProbes = new Map<string, Promise<string | null>>();
 
 export function resetCodexVersionProbe(): void {
-	codexVersionProbe = undefined;
+	codexVersionProbes.clear();
 }
 
-export function detectCodexVersion(): Promise<string | null> {
-	return codexVersionProbe ??= probeCodex("--version");
+/** `<binary> --version`, probed once per binary: the launch gate and the model
+ *  picker must read the same answer for the binary a launch actually runs. */
+export function detectCodexVersion(binary = "codex"): Promise<string | null> {
+	let probe = codexVersionProbes.get(binary);
+	if (!probe) {
+		probe = probeCodex("--version", binary);
+		codexVersionProbes.set(binary, probe);
+	}
+	return probe;
 }
 
-async function probeCodex(flag: "--version" | "--help"): Promise<string | null> {
+async function probeCodex(flag: "--version" | "--help", binary = "codex"): Promise<string | null> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let proc: ReturnType<typeof spawn> | undefined;
 	const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
 	try {
-		proc = spawn(["codex", flag], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+		proc = spawn([binary, flag], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
 		const read = async (stream: ReadableStream<Uint8Array> | undefined): Promise<string> => {
 			if (!stream) return "";
 			const reader = stream.getReader();

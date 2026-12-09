@@ -18,7 +18,7 @@ import * as repoConfig from "../../repo-config";
 import { loadSettings } from "../../settings";
 import { getUserShell } from "../../shell-env";
 import { agentInstallCommand } from "../../../shared/agent-install";
-import { resolveAgentLaunchBinary } from "../../agent-launch-availability";
+import { launchBinaryFor, resolveAgentLaunchBinary } from "../../agent-launch-availability";
 import { setupAgentHooks } from "../../agent-hooks";
 import { CLAUDE_STATUSLINE_SETTINGS_PATH } from "../../rate-limit-monitor";
 import { quoteIfUnsafe } from "../../../shared/agent-adapters/shell";
@@ -298,10 +298,21 @@ const CODEX_UPGRADE_COMMAND = "brew upgrade codex   (npm: npm install -g @openai
 export async function applyModelVersionNotice(
 	taskId: string,
 	command: string,
-	opts: { baseCmd: string; family: AgentFamily | undefined; launchModel: string | undefined; userShell?: string },
+	opts: {
+		/** What the launch execs, when the caller already resolved it; else derived from `agentId`. */
+		binary?: string;
+		agentId?: string | null;
+		baseCmd: string;
+		family: AgentFamily | undefined;
+		launchModel: string | undefined;
+		userShell?: string;
+	},
 ): Promise<string> {
 	if (agentKey(opts.baseCmd, opts.family) !== "codex") return command;
-	const support = evaluateCodexModelSupport(opts.launchModel, await agents.getCodexVersionCached());
+	// The binary the launch execs (a custom path included), the same one the
+	// model picker asks, so the two never disagree about the version.
+	const binary = opts.binary ?? launchBinaryFor(opts.agentId ?? "", opts.baseCmd, await loadSettings());
+	const support = evaluateCodexModelSupport(opts.launchModel, await agents.getCodexVersionCached(binary));
 	if (support.status !== "too-old") return command;
 
 	log.warn("Codex CLI predates the launch model", {
@@ -775,6 +786,7 @@ async function launchTaskPtyOnce(
 		exitReport = agentExitReportArgv(task.id, launchId);
 	}
 
+	let launchBinary: string | undefined;
 	if (resolvedBaseCmd && resolvedBaseCmd !== "bash") {
 		const settings = await loadSettings();
 		const allAgents = await agents.getAllAgents();
@@ -784,6 +796,7 @@ async function launchTaskPtyOnce(
 		// A path cached for a previous base command must not vouch for the new
 		// one; a path the user set is theirs and always counts.
 		const { binaryName, resolvedPath: binaryPath, unverifiable } = resolveAgentLaunchBinary(matchedAgent?.id ?? launchedAgentId, resolvedBaseCmd, settings);
+		launchBinary = binaryPath;
 		if (!binaryPath && !unverifiable) {
 			// Only reachable past the launch-boundary check (a resume, or a binary
 			// removed mid-preparation): the pane waits for the install instead.
@@ -813,6 +826,7 @@ async function launchTaskPtyOnce(
 	}
 
 	tmuxCmd = await applyModelVersionNotice(task.id, tmuxCmd, {
+		binary: launchBinary ?? resolvedBaseCmd,
 		baseCmd: resolvedBaseCmd,
 		family: resolvedAgentFamily,
 		launchModel: resolvedLaunchModel,

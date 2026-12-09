@@ -14,6 +14,7 @@ import Electrobun, {
 import { startDisplayWatch } from "./display-watch";
 import { handlers, setPushMessage, getPushMessage, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, setAppForeground, isAppForeground, setFocusMode, getActiveContext } from "./rpc-handlers";
 import { applyFreezeDiagnosticsSetting, configureFreezeDiagnostics, recordFreezeDiagnostic, stopFreezeDiagnostics } from "./freeze-diagnostics";
+import { startPageMemorySampler } from "./page-memory";
 import { resolve } from "node:path";
 import { startRendererWatchdog } from "./renderer-watchdog";
 import { applyArtifactFreezeRecovery, markArtifactFreezeRecovered, recordArtifactFreezeEvidence } from "./artifact-freeze-recovery";
@@ -438,6 +439,8 @@ configureFreezeDiagnostics({
 });
 // The saved switch decides, so a Finder launch behaves like a terminal one.
 applyFreezeDiagnosticsSetting(loadSettingsSync().freezeDiagnosticsEnabled === true);
+// Local page-memory log for h0x91b/dev-3.0#2370 — macOS only, never leaves the machine.
+void startPageMemorySampler();
 
 // --- Application Menu ---
 

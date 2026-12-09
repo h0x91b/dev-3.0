@@ -19,7 +19,9 @@ import { requirePaneTask, resolveRequesterTask, resolveTaskFromParams, resumeAcc
 import { claudeSessionWatches, type ClaudeIdleEvent } from "../claude-session-watch";
 import { rememberTaskSession } from "../task-sessions";
 import { claimFileForTask } from "../file-leases";
-import { recordAgentTurnEvent } from "../extra-agent-exit";
+import { paneTurnOpen, recordAgentTurnEvent } from "../extra-agent-exit";
+import { forgetPaneTurn } from "../extra-agent-exit-state";
+import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { codexTurnWatches, type CodexTurnFailure } from "../codex-turn-watch";
 import { approvalReasonFromParams } from "../../shared/approval-reason";
 import { normalizeWindowName } from "../../shared/window-name";
@@ -40,6 +42,17 @@ async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
 		// The user just pressed Escape, so there is nothing new to call them about.
 		await moveTask({ projectId: project.id, taskId: task.id, newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true });
 	});
+}
+
+/**
+ * The task's own agent is mid-turn, so a Stop from any other conversation (an extra pane,
+ * a paneless session) must not end the run. A main agent back at its input without a
+ * Stop (Escape) is not busy, or nothing would ever move the card.
+ */
+function mainAgentBusyBeside(task: Task, stoppingPaneId: string | null): boolean {
+	const main = mainPaneEntry(task.sessionState?.panes ?? []);
+	if (!main?.paneId || main.paneId === stoppingPaneId) return false;
+	return paneTurnOpen(task.id, main.paneId) && !claudeSessionWatches.isIdle(task.id, main.paneId, main.sessionId);
 }
 
 /** A turn that stopped on the user: badge it and tell the OS, since they have likely walked away. */
@@ -94,7 +107,9 @@ export const agentHandlers: Record<string, Handler> = {
 				} else if ((params.paneId || params.paneless === true) && (
 					stopTarget === "review-by-user" || stopTarget === "review-by-ai" || stopTarget === "user-questions" || stopTarget === "in-progress"
 				)) {
-					target = claudeApprovals.stopParent(task.id, current.status, sessionId, stopTarget);
+					target = mainAgentBusyBeside(current, typeof params.paneId === "string" ? params.paneId : null)
+						? claudeApprovals.stopBesideBusyMain(task.id, current.status, sessionId)
+						: claudeApprovals.stopParent(task.id, current.status, sessionId, stopTarget);
 				}
 				if (target && (target !== current.status || current.customColumnId != null)) {
 					await moveTask({ projectId: task.projectId, taskId: task.id, newStatus: target, ifStatus: current.status });
@@ -141,7 +156,11 @@ export const agentHandlers: Record<string, Handler> = {
 		}
 		// The agent is gone, and so is any menu it showed: nothing is left to answer.
 		const promptPane = exitedPane ?? agentSessionRecord(task.id, sessionId)?.paneId ?? null;
-		if (promptPane) agentPromptLedger.closePane(task.id, promptPane);
+		if (promptPane) {
+			agentPromptLedger.closePane(task.id, promptPane);
+			// A turn it left open would hold every other pane's Stop beside a main agent that is gone.
+			forgetPaneTurn(task.id, promptPane);
+		}
 		// Its approval waits died with it; left behind, they would pin the next session in Has Questions.
 		// A resumed Claude reports a fresh launch id, so the pane's own conversation id is ended too.
 		const paneConversation = answersForTask && promptPane

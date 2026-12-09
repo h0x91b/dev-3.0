@@ -192,6 +192,20 @@ describe("AgentConfigPicker", () => {
 		expect(onChange).toHaveBeenLastCalledWith({ agentId: "builtin-claude", configId: "fable-bypass-xhigh" });
 	});
 
+	// h0x91b/dev-3.0#2396: a long custom modeLabel ("Auto Code Mode · X-High") was
+	// cut off because the open Mode list was pinned to the trigger's width.
+	it("lets the open Mode list grow past its trigger so long mode labels stay readable", async () => {
+		const user = userEvent.setup();
+		render(<Harness initial={{ agentId: "builtin-claude", configId: "fable-auto-medium" }} />);
+
+		await user.click(mode());
+
+		const panel = document.getElementById(mode().getAttribute("aria-controls") ?? "") as HTMLElement;
+		expect(panel.style.width).toBe("max-content");
+		expect(panel.style.minWidth).not.toBe("");
+		expect(panel.style.maxWidth).toBe("min(26rem, 92vw)");
+	});
+
 	// Provider is a property of the model, so it is a caption on the Model field —
 	// never a fourth thing to pick (docs/glossary.md § Model routing).
 	describe("the provider caption", () => {
