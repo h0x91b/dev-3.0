@@ -1657,6 +1657,8 @@ describe("task update --branch / --no-branch", () => {
 	it("an unresolvable ref exits 18 and says nothing was changed", async () => {
 		mockSend.mockResolvedValue(errResp(`${TASK_REF_UNRESOLVED_PREFIX}no ref "origin/nope" in /p`));
 		await expect(handleTask("update", args(["aaaaaaaa"], { branch: "origin/nope" }), SOCKET, null)).rejects.toThrow("EXIT_18");
+		expect(stderrOutput).toContain('no ref "origin/nope" in /p');
+		expect(stderrOutput).toContain("The start branch was not changed.");
 	});
 });
 

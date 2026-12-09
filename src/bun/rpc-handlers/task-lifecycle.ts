@@ -26,6 +26,7 @@ import { USER_ACTOR } from "../board-operations/types";
 import { getResourceUsage } from "../resource-monitor";
 import { isInsideOpsDir } from "../ops-worktree";
 import { resolveTaskStartRef } from "../task-start-ref";
+import * as repoConfig from "../repo-config";
 import { assertLaunchAgentsInstalled, routableLaunchKind } from "../agent-launch-availability";
 import {
 	nativeTerminalAvailability,
@@ -1066,8 +1067,11 @@ async function setTaskForeignCode(params: { taskId: string; projectId: string; f
 }
 
 function assertStartBranchChangeable(project: Project, task: Task): void {
-	if (task.status !== "todo" || task.worktreePath) {
+	if (task.status !== "todo") {
 		throw new Error(`The start branch can only be changed on a To Do task that has not started (got ${task.status}).`);
+	}
+	if (task.worktreePath) {
+		throw new Error("The start branch can only be changed on a task that has no worktree yet.");
 	}
 	if (task.taskType === "pr-review") {
 		throw new Error("A review task starts on its pull request; create a new review task instead.");
@@ -1084,13 +1088,15 @@ function assertStartBranchChangeable(project: Project, task: Task): void {
 export async function setTaskStartBranch(project: Project, taskId: string, ref: string | null): Promise<Task> {
 	const task = await data.getTask(project, taskId);
 	assertStartBranchChangeable(project, task);
-	const branch = ref === null ? undefined : await resolveTaskStartRef({ project, branch: ref, ownWorktree: task.ownWorktree });
+	const branch = ref === null ? undefined : await resolveTaskStartRef({ project, branch: ref, ownWorktree: task.ownWorktree, noPrFlag: true });
 	const foreignCode = branch ? await git.isForeignBranchRef(project.path, branch) : false;
+	// The card names the base from the resolved config, so derive it from the same.
+	const resolvedProject = await repoConfig.resolveProjectConfig(project);
 	const { task: updated } = await data.updateTaskWith(project, taskId, (current) => {
 		assertStartBranchChangeable(project, current);
 		const updates: Partial<Task> = {
 			existingBranch: branch ?? null,
-			baseBranch: data.deriveTaskBaseBranch(project, branch),
+			baseBranch: data.deriveTaskBaseBranch(resolvedProject, branch),
 			foreignCode,
 			reviewedPr: null,
 			preparationError: null,

@@ -4904,6 +4904,17 @@ describe("handlers.setTaskStartBranch", () => {
 		expect(git.refExists).not.toHaveBeenCalled();
 	});
 
+	it("derives the base branch from the project's resolved config, not the raw record", async () => {
+		const project = makeProject({ defaultBaseBranch: "main" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(repoConfig.resolveProjectConfig).mockResolvedValueOnce({ ...project, defaultBaseBranch: "develop" });
+		mockTaskWrites(stranded());
+
+		const saved = await handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null });
+
+		expect(saved.baseBranch).toBe("develop");
+	});
+
 	it("points the task at another existing ref and recomputes foreignCode", async () => {
 		const project = makeProject();
 		vi.mocked(data.getProject).mockResolvedValue(project);
@@ -4925,7 +4936,7 @@ describe("handlers.setTaskStartBranch", () => {
 		mockTaskWrites(stranded());
 
 		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: "origin/nope" }))
-			.rejects.toThrow(/no ref "origin\/nope"/);
+			.rejects.toThrow(/no ref "origin\/nope" in \S+ — fetch it first\.$/);
 		expect(data.updateTask).not.toHaveBeenCalled();
 	});
 
@@ -4935,7 +4946,7 @@ describe("handlers.setTaskStartBranch", () => {
 		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null })).rejects.toThrow(/To Do task that has not started/);
 
 		mockTaskWrites(stranded({ worktreePath: "/tmp/old-worktree" }));
-		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null })).rejects.toThrow(/To Do task that has not started/);
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null })).rejects.toThrow(/has no worktree yet/);
 		expect(data.updateTask).not.toHaveBeenCalled();
 	});
 

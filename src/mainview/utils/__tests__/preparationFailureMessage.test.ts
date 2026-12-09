@@ -23,6 +23,13 @@ describe("preparationFailureMessage", () => {
 		});
 	});
 
+	it("tells a review task to create a new review instead, and is still recognised", () => {
+		const review = startBranchMissingMessage("feat/x", "pr-review");
+		expect(review).toContain("Create a new review task for another pull request.");
+		expect(review).not.toContain("--no-branch");
+		expect(classifyPreparationFailure(review)).toMatchObject({ kind: "start-branch-missing", branch: "feat/x" });
+	});
+
 	it("points a CLI reader at the commands that unstick the task", () => {
 		expect(thrown).toContain("`dev3 task update --no-branch`");
 		expect(thrown).toContain("`--branch <ref>`");

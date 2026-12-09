@@ -180,6 +180,8 @@ interface StartRefRequest {
 	branch?: string;
 	/** `--worktree`: the task gets its own worktree in a project with the git workflow off. */
 	ownWorktree?: boolean;
+	/** The caller has no `--pr` flag (`task update`), so the advice must not name it. */
+	noPrFlag?: boolean;
 }
 
 /**
@@ -192,7 +194,7 @@ interface StartRefRequest {
  * so a review task never lands quietly on `main`.
  */
 export async function resolveTaskStartRef(request: StartRefRequest): Promise<string | undefined> {
-	const { project, pr, branch, ownWorktree } = request;
+	const { project, pr, branch, ownWorktree, noPrFlag } = request;
 	if (pr && branch) throw unresolved("--pr and --branch name the same thing two ways — pass one of them.");
 	if (pr) {
 		if (!hasGitWorkflow(project)) {
@@ -226,7 +228,7 @@ export async function resolveTaskStartRef(request: StartRefRequest): Promise<str
 		const exists = (await git.refExists(project.path, `refs/remotes/${ref}`))
 			|| (await git.refExists(project.path, `refs/heads/${ref}`));
 		if (!exists) {
-			throw unresolved(`no ref "${ref}" in ${project.path} — fetch it first, or pass --pr <number> to have dev3 fetch it.`);
+			throw unresolved(`no ref "${ref}" in ${project.path} — fetch it first${noPrFlag ? "." : ", or pass --pr <number> to have dev3 fetch it."}`);
 		}
 		return ref;
 	}

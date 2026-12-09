@@ -2,19 +2,15 @@ import { useEffect } from "react";
 import type { Task } from "../../shared/types";
 import { api } from "../rpc";
 
-const askedThisSession = new Set<string>();
-
-/** Keyed by the start ref too, so re-pointing a task at another branch asks again. */
-function lookupKey(task: Task): string {
-	return `${task.id}:${task.existingBranch}`;
-}
+/** Task id → the start ref last asked about; a different ref (or a return to an old one) asks again. */
+const askedThisSession = new Map<string, string | null>();
 
 /** A review task created before `reviewedPr` was stored, whose PR nobody has looked up yet. */
 export function needsReviewedPrLookup(task: Task): boolean {
 	return !task.reviewedPr
 		&& Boolean(task.existingBranch)
 		&& (task.taskType === "pr-review" || task.foreignCode === true)
-		&& !askedThisSession.has(lookupKey(task));
+		&& askedThisSession.get(task.id) !== task.existingBranch;
 }
 
 /**
@@ -25,8 +21,10 @@ export function needsReviewedPrLookup(task: Task): boolean {
 export function useReviewedPrBackfill(tasks: Task[]): void {
 	useEffect(() => {
 		for (const task of tasks) {
+			// Seen with another ref (cleared included): forget, so coming back to a ref asks again.
+			if (askedThisSession.has(task.id) && askedThisSession.get(task.id) !== task.existingBranch) askedThisSession.delete(task.id);
 			if (!needsReviewedPrLookup(task)) continue;
-			askedThisSession.add(lookupKey(task));
+			askedThisSession.set(task.id, task.existingBranch ?? null);
 			api.request.resolveReviewedPr({ projectId: task.projectId, taskId: task.id }).catch(() => {});
 		}
 	}, [tasks]);

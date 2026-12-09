@@ -227,6 +227,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 	const startBranchMissing = isTodo && !isDraft
 		&& classifyPreparationFailure(task.preparationError).kind === "start-branch-missing";
 	const isReviewTask = task.taskType === "pr-review";
+	const startFromBaseText = t("task.startFromBase", { base: project.defaultBaseBranch || "main" });
 
 	async function handleStartFromBase(e: React.MouseEvent) {
 		e.stopPropagation();
@@ -1201,26 +1202,27 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 								>
 									{""}
 								</span>
-								<div className="flex min-w-0 flex-col items-start">
+								<div className="flex min-w-0 flex-1 flex-col items-start">
 									{/* A recognized failure is short and ends in the advice to act on, so it is
 									    never clamped; a raw error can be pages of git output. */}
 									<span
-										className={`break-words ${isKnownPreparationFailure(task.preparationError) ? "whitespace-pre-line" : "line-clamp-2"}`}
+										className={`max-w-full break-words ${isKnownPreparationFailure(task.preparationError) ? "whitespace-pre-line" : "line-clamp-2"}`}
 										title={launchFailedText}
 									>
 										{launchFailedText}
 									</span>
 									{startBranchMissing && isReviewTask && (
-										<span className="mt-1 break-words">{t("task.startBranchMissingReviewHint")}</span>
+										<span className="mt-1 max-w-full break-words">{t("task.startBranchMissingReviewHint")}</span>
 									)}
 									{startBranchMissing && !isReviewTask && (
 										<button
 											type="button"
 											onClick={handleStartFromBase}
 											disabled={isDisabled || resettingStartBranch}
-											className="mt-1.5 inline-flex items-center rounded-md border border-danger/40 px-2 py-0.5 text-xs font-medium text-danger transition-[background-color,transform] duration-150 ease-out hover:bg-danger/15 motion-safe:active:scale-[0.96] disabled:opacity-50"
+											title={startFromBaseText}
+											className="mt-1.5 inline-flex max-w-full items-center rounded-md border border-danger/40 px-2 py-0.5 text-xs font-medium text-danger transition-[background-color,transform] duration-150 ease-out hover:bg-danger/15 motion-safe:active:scale-[0.96] disabled:opacity-50"
 										>
-											{t("task.startFromBase", { base: project.defaultBaseBranch || "main" })}
+											<span className="truncate">{startFromBaseText}</span>
 										</button>
 									)}
 								</div>
