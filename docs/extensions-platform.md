@@ -110,9 +110,10 @@ subscription per slot, and a change in a slot a row does not read re-renders no 
 
 Open:
 
-- No sandbox: consent, desktop-only install and the kill switch are the only defences. Isolation options and a
-  recommended path (an opaque-origin realm per extension behind a serializable `ctx`) are proposed, not decided, in
-  `decisions/2026/12/09/isolate-extensions-from-the-renderer-api.md`.
+- No sandbox, by decision: extensions are the user's own code with full trust
+  (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`). Still to build: consent copy that says what full
+  trust means (the agent conversation and approvals included), trust bound to a content hash, and bun-side validation
+  of value-checkable writes. An opaque-origin realm per extension is the documented upgrade path in that record.
 - `EXTENSION_API_VERSION` is `1.1.0`. Policy decided (`decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`):
   minor per additive slot, service or manifest kind; major on any incompatible change (removal, rename, signature,
   type or semantics), after which extensions whose `engines.dev3` no longer matches show as incompatible and stay
@@ -198,8 +199,8 @@ come from the internal `taskMarkers` contribution slot (`src/mainview/task-marke
   through `openInApp({ appId })`, which bun refuses for any id outside `DEFAULT_EXTERNAL_APPS` and the user's
   `settings.externalApps`. A target can only restyle an app bun detected. The residual route is the settings write
   path: `saveGlobalSettings` accepts `externalApps` unvalidated, so renderer code can add an app and then open it by
-  id. Before opening, either extensions must not reach `saveGlobalSettings` or raw `api.request` at all (today they
-  share the renderer's JS realm), or bun must validate `externalApps` writes.
+  id. Extensions keep full trust (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`), so before
+  opening, bun must validate `externalApps` writes.
 - Before `fileViewers` opens, its anchoring contract (`data-preview-line` marks, `imageRef` on the picture) is public
   API and must be documented in `docs/extensions.md`, and an extension viewer that matches every file must not hide
   dev3's own viewers (rank built-ins first for kinds they own, or scope extension matchers by path).
@@ -209,8 +210,7 @@ come from the internal `taskMarkers` contribution slot (`src/mainview/task-marke
 - Before `taskDetailSections` opens: an extension metadata row over the budget of 3 is only logged today, and its
   reason must reach the extension's Extensions row; an extension section's heading is its own `title()`, and it must
   become the host-drawn `From <extension name>` label, which needs the extension's identity on the item; and a
-  section must stay read-only (links and navigation only), which the host cannot enforce while extensions share the
-  renderer's JS realm. Its once-per-failure log (`reportedFailures` in `TaskDetailSections.tsx`) is module-global and
+  section must stay read-only (links and navigation only), a contract rule the host cannot enforce under full trust. Its once-per-failure log (`reportedFailures` in `TaskDetailSections.tsx`) is module-global and
   cleared only in tests, so it must reset when an extension unloads, or a reloaded one that fails the same way logs nothing.
 
 ### Phase 5: dev3's own agent harness (Pi backend, Cordis frontend)

@@ -1,1 +1,0 @@
-Drafted a proposal for keeping third-party extensions away from dev3's raw renderer API, comparing in-realm hardening, bun-side validation, a separate sandboxed realm, capability manifests and curated distribution, and linked it from the extensions platform doc as an open decision.
