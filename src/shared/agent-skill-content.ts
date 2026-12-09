@@ -380,14 +380,20 @@ Acting on another task? Pass \`--reason "<why>"\`: its approval dialog shows it.
 // Full manual status management — for agents without lifecycle hooks (Gemini, etc.),
 // and Cursor, whose hooks are only a safety net under this protocol.
 const skillStatusManual = (mode: ProtocolMode): string => `
+1. **Start of every turn** — \`~/.dev3.0/bin/dev3 task move --status in-progress --if-status-not review-by-ai\`.
+2. **End of every turn** — before your response you MUST move to **\`user-questions\`** (input needed; default while incomplete) or **\`review-by-user\`** (complete from your side).
+3. **\`in-progress\` is transient** — it MUST NEVER survive your response.
+
+Already in the target status is fine.
+${SKILL_CUSTOM_COLUMNS}${skillCompletionRequest(mode)}`;
+
+// Generic skill directories can be shared with Claude Code. Select the lifecycle
+// owner before falling back to the manual protocol for agents such as Cursor.
+const skillStatusGeneric = (mode: ProtocolMode): string => `
 ## Task status management (CRITICAL — NON-NEGOTIABLE)
 
-1. **Start of every turn** — \`~/.dev3.0/bin/dev3 task move --status in-progress --if-status-not review-by-ai\`.
-2. **End of every turn** — before your final response you MUST move to exactly one of two states: **\`user-questions\`** (you need input or the ball is on the user's side — **the default while the task is not complete**; UI: "Has Questions") or **\`review-by-user\`** (complete from your side; UI: "Your Review").
-3. **\`in-progress\` is transient** — it MUST NEVER survive your final response; it exists only while you actively work (UI: "Agent is Working").
-
-A \`task move\` failing because the task is already in that status is fine — continue.
-${SKILL_CUSTOM_COLUMNS}${skillCompletionRequest(mode)}`;
+Follow an injected protocol whose hooks own normal transitions; never repeat them with \`dev3 task move\`. Claude Code without one: read \`PROTOCOL.md\` beside this \`SKILL.md\` for hook-aware rules, not manual ones. No hook-owned transitions? Use manual rules, even with safety-net hooks:
+${skillStatusManual(mode)}`;
 
 // Simplified status management — for Claude Code (hooks handle everything automatically)
 const skillStatusHooks = (mode: ProtocolMode): string => `
@@ -463,7 +469,7 @@ const SKILL_STATUS: Record<SkillFamily, (mode: ProtocolMode) => string> = {
 	omp: (mode) => skillStatusNativeHooks("omp", mode),
 	pi: (mode) => skillStatusNativeHooks("pi", mode),
 	agy: (mode) => skillStatusNativeHooks("agy", mode),
-	generic: skillStatusManual,
+	generic: skillStatusGeneric,
 };
 
 // opencode kills a shell command after 120 s unless the call passes a longer timeout;

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -215,6 +215,23 @@ describe("installAgentSkills", () => {
 
 		expect(existsSync(join(tempHome, ".claude/skills/dev3/SKILL.md"))).toBe(true);
 		expect(existsSync(join(tempHome, ".claude/skills/dev3/PROTOCOL.md"))).toBe(true);
+	});
+
+	it("preserves Claude's hook-aware PROTOCOL.md when an aliased generic install overwrites SKILL.md", async () => {
+		const claudeSkillDir = join(tempHome, ".claude/skills/dev3");
+		mkdirSync(claudeSkillDir, { recursive: true });
+		mkdirSync(join(tempHome, ".agents/skills"), { recursive: true });
+		symlinkSync(claudeSkillDir, join(tempHome, ".agents/skills/dev3"), "junction");
+
+		const mod = await loadModule();
+		await mod.installAgentSkills();
+
+		const skill = readFileSync(join(claudeSkillDir, "SKILL.md"), "utf-8");
+		expect(skill).toBe(mod.getGenericSkillContent());
+		expect(skill).toContain("Claude Code without one: read `PROTOCOL.md`");
+		const protocol = readFileSync(join(claudeSkillDir, "PROTOCOL.md"), "utf-8");
+		expect(protocol).toBe(mod.CLAUDE_SKILL_BODY);
+		expect(protocol).toContain("Do NOT call `dev3 task move` for status changes — hooks handle it.");
 	});
 
 	it("keeps shared AGENTS.md neutral about hook-owned versus manual lifecycle", async () => {
