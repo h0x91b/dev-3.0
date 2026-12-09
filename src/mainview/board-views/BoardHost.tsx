@@ -492,6 +492,7 @@ function BoardHost(props: BoardHostProps) {
 					fallback={kanbanFallback}
 					ready={filter.visibilityReady}
 					crashedMessage={t("boardView.crashed")}
+					builtinCrashedMessage={t("boardView.builtinCrashed")}
 					failedMessage={(name) => t("boardView.extensionFailed", { name })}
 					manageAction={{ label: t("boardView.manage"), onClick: manageViews }}
 				/>
