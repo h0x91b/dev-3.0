@@ -1,4 +1,5 @@
 import type { Locale } from "../i18n";
+import { ALL_LOCALES } from "../i18n/types";
 import { toast } from "../toast";
 import { navigateTo, type AppActionContext } from "../app-actions";
 import { projectIdForRoute, routeTaskId } from "../state";
@@ -40,7 +41,7 @@ export interface ExtensionCommandDef {
 	id: string;
 	title: CommandTitle;
 	scope?: PublicCommandScope;
-	/** Order among this extension's commands; extensions always list after every built-in. */
+	/** Order among all extension commands (not only yours); extensions always list after every built-in. */
 	order?: number;
 	when?: (cmd: CommandWhenContext) => boolean;
 	run: (cmd: CommandRunContext) => void | Promise<void>;
@@ -58,17 +59,28 @@ export interface ExtensionCommandItem {
 }
 
 const MAX_TITLE = 80;
+const MAX_TOAST = 300;
 const SCOPES: readonly PublicCommandScope[] = ["always", "project", "task"];
 
 function isTitleText(value: unknown): value is string {
 	return typeof value === "string" && value.trim().length > 0 && value.length <= MAX_TITLE;
 }
 
-function isTitle(value: unknown): value is CommandTitle {
-	if (isTitleText(value)) return true;
-	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-	const map = value as Record<string, unknown>;
-	return isTitleText(map.en) && Object.values(map).every(isTitleText);
+/**
+ * A fresh frozen copy of a valid title, or null. Reads each known locale once, from own properties only,
+ * so nothing later reaches the extension's object: no inherited key, no getter, no mutation after register.
+ */
+function snapshotTitle(value: unknown): CommandTitle | null {
+	if (isTitleText(value)) return value;
+	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	const copy: Partial<Record<Locale, string>> = {};
+	for (const locale of ALL_LOCALES) {
+		if (!Object.prototype.hasOwnProperty.call(value, locale)) continue;
+		const text: unknown = (value as Record<string, unknown>)[locale];
+		if (!isTitleText(text)) return null;
+		copy[locale] = text;
+	}
+	return copy.en === undefined ? null : Object.freeze(copy as { en: string } & Partial<Record<Locale, string>>);
 }
 
 /**
@@ -77,15 +89,18 @@ function isTitle(value: unknown): value is CommandTitle {
  * which fails the registering plugin and reports through the failure channel.
  */
 export function toExtensionCommand(def: ExtensionCommandDef): ExtensionCommandItem {
-	const { id, title, scope = "always", order = 0, when, run } = (def ?? {}) as Partial<ExtensionCommandDef>;
-	if (!isTitle(title)) throw new Error(`Command "${id}" needs a title: a string or { en, ... } of 1-${MAX_TITLE} chars`);
+	// Each field is read exactly once, here; the stored item never points back at `def`.
+	const { id, title: rawTitle, scope = "always", order = 0, when, run } = (def ?? {}) as Partial<ExtensionCommandDef>;
+	const title = snapshotTitle(rawTitle);
+	if (!title) throw new Error(`Command "${id}" needs a title: a string or { en, ... } of 1-${MAX_TITLE} chars`);
 	if (!SCOPES.includes(scope)) throw new Error(`Command "${id}" has an unknown scope "${String(scope)}"`);
 	if (typeof run !== "function") throw new Error(`Command "${id}" needs a run(cmd) function`);
 	if (when !== undefined && typeof when !== "function") throw new Error(`Command "${id}" has a when that is not a function`);
 	if (typeof order !== "number" || !Number.isFinite(order)) throw new Error(`Command "${id}" has an order that is not a number`);
-	return { origin: "extension", id: id as string, order, title, scope, when, run };
+	return Object.freeze({ origin: "extension", id: id as string, order, title, scope, when, run });
 }
 
+/** Over a title `toExtensionCommand` snapshotted; never over an extension's own object. */
 export function resolveCommandTitle(title: CommandTitle, locale: Locale): string {
 	return typeof title === "string" ? title : (title[locale] ?? title.en);
 }
@@ -103,7 +118,8 @@ function requireId(value: unknown, what: string): string {
 export function commandRunContext(app: AppActionContext, locale: Locale): CommandRunContext {
 	const where = commandWhenContext({ projectId: projectIdForRoute(app.state.route), taskId: routeTaskId(app.state.route), locale });
 	const say = (variant: "info" | "success" | "error") => (message: string) => {
-		toast[variant](String(message));
+		const text = String(message);
+		toast[variant](text.length > MAX_TOAST ? `${text.slice(0, MAX_TOAST - 1)}…` : text);
 	};
 	return Object.freeze({
 		...where,

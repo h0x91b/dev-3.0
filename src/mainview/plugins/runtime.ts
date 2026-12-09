@@ -51,6 +51,8 @@ export function setExtensionImporterForTests(importer: (url: string) => Promise<
 
 let builtinPlugins: readonly BuiltinPlugin[] = [];
 const builtinFibers = new Map<string, Fiber>();
+/** The fibers built-in plugins' contexts point at (`plugin()` returns a wrapper whose prototype is that fiber). */
+const builtinOwnFibers = new Set<Fiber>();
 /** Per extension: its fiber, and the item ids its manifest declares, per slot name. */
 const extensionFibers = new Map<string, { fiber: Fiber; declared: ReadonlyMap<string, ReadonlySet<string>> }>();
 /** The index behind ownership lookups: each extension's current fiber, to its id. */
@@ -110,9 +112,14 @@ export function applyBuiltinPlugins(disabled: readonly string[], builtins: reado
 	for (const builtin of builtins) {
 		const run = builtin.required === true || !disabled.includes(builtin.id);
 		const fiber = builtinFibers.get(builtin.id);
-		if (run && !fiber) builtinFibers.set(builtin.id, builtin.install(root));
+		if (run && !fiber) {
+			const installed = builtin.install(root);
+			builtinFibers.set(builtin.id, installed);
+			builtinOwnFibers.add(Object.getPrototypeOf(installed) as Fiber);
+		}
 		if (!run && fiber) {
 			builtinFibers.delete(builtin.id);
+			builtinOwnFibers.delete(Object.getPrototypeOf(fiber) as Fiber);
 			void fiber.dispose();
 		}
 	}
@@ -143,6 +150,35 @@ function owningExtensionOfFiber(start: Fiber | undefined): string | undefined {
 		fiber = parentFiber;
 	}
 	return undefined;
+}
+
+/** Whether `ctx` runs inside one of dev3's own built-in plugins: not the bare root, not an extension. */
+export function isBuiltinContext(ctx: Context): boolean {
+	let fiber: Fiber | undefined = ctx.fiber;
+	for (let depth = 0; fiber && depth < 64; depth++) {
+		if (builtinOwnFibers.has(fiber)) return true;
+		const parentFiber: Fiber | undefined = fiber.parent?.fiber;
+		if (parentFiber === fiber) break;
+		fiber = parentFiber;
+	}
+	return false;
+}
+
+/**
+ * A caller outside the built-ins used a `builtin:` id. Its extension, when one can be named, fails and
+ * unloads like any other refusal; the returned error is for `register` to throw either way.
+ */
+export function refuseReservedId(slot: SlotRegistry<SlotItem>, id: string, ctx: Context): Error {
+	const error = `tried to register ${slot.noun} "${id}": builtin: ids are reserved for dev3's own plugins`;
+	const owner = owningExtension(ctx) ?? loadingExtension;
+	if (owner) {
+		refusals.set(owner, error);
+		reportExtensionFailure({ extensionId: owner, kind: "guard", message: error, slot: slot.name, itemId: id }, true);
+		if (extensionFibers.has(owner)) unloadExtension(owner, { state: "failed", error });
+	} else {
+		console.error(`[extensions] ${error} (caller is not a plugin dev3 can attribute)`);
+	}
+	return new Error(error);
 }
 
 function describe(value: unknown): string {
@@ -505,6 +541,7 @@ export function resetPluginsForTests(): void {
 	resetAppRootForTests();
 	builtinPlugins = [];
 	builtinFibers.clear();
+	builtinOwnFibers.clear();
 	unattributed = [];
 	extensionFibers.clear();
 	fiberOwners.clear();

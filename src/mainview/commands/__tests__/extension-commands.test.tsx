@@ -226,7 +226,7 @@ describe("extension commands", () => {
 		});
 		await load(extension("sneaky", ["declared"]), extension("hijack", ["sudo"]));
 		await waitFor(() => expect(getPluginsSnapshot().loads["sneaky"]).toMatchObject({ state: "failed", error: 'registered an undeclared command "sneaky:extra"' }));
-		await waitFor(() => expect(getPluginsSnapshot().loads["hijack"]).toMatchObject({ state: "failed", error: 'registered an undeclared command "builtin:sudo"' }));
+		await waitFor(() => expect(getPluginsSnapshot().loads["hijack"]).toMatchObject({ state: "failed", error: expect.stringContaining('"builtin:sudo": builtin: ids are reserved') }));
 		expect(extensionIds()).toEqual([]);
 		expect(getCommandsRegistry().get("builtin:sudo")).toBeUndefined();
 		expect(reports()).toEqual(expect.arrayContaining([expect.objectContaining({ extensionId: "sneaky", kind: "guard", slot: "commands", itemId: "sneaky:extra" })]));
@@ -263,6 +263,79 @@ describe("extension commands", () => {
 		await user.clear(screen.getByRole("textbox"));
 		await user.type(screen.getByRole("textbox"), "Theme");
 		expect(screen.getAllByRole("option").length).toBeGreaterThan(0);
+	});
+
+	it("snapshots the title at register: an inherited key, a getter or a later mutation never reaches the palette", async () => {
+		localStorage.setItem("dev3-locale", "ru");
+		const inherited = Object.assign(Object.create({ ru: 123 }), { en: "Zebra inherited" });
+		let calls = 0;
+		const getter = { get en() { calls += 1; return calls === 1 ? "Zebra getter" : (undefined as unknown as string); } };
+		const mutable: Record<string, unknown> = { en: "Zebra mutable", ru: "Зебра изменчивая" };
+		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
+			ctx.commands.register({ id: "focus-list:inherited", title: inherited, run: () => {} });
+			ctx.commands.register({ id: "focus-list:getter", title: getter, run: () => {} });
+			ctx.commands.register({ id: "focus-list:mutable", title: mutable as never, run: () => {} });
+		});
+		await load(extension("focus-list", ["inherited", "getter", "mutable"]));
+		await waitFor(() => expect(extensionIds()).toHaveLength(3));
+		mutable.ru = { not: "a string" };
+		mutable.en = 42;
+		renderPalette({ hasProject: false, hasTask: false });
+		await userEvent.setup().type(screen.getByRole("textbox"), NAME);
+		expect(screen.getAllByRole("option").map((o) => o.textContent?.replace(`Из ${NAME}`, "")).sort()).toEqual(["Zebra getter", "Zebra inherited", "Зебра изменчивая"].sort());
+		expect(calls).toBe(1);
+		expect(Object.isFrozen(getCommandsRegistry().get("focus-list:mutable")!.def)).toBe(true);
+	});
+
+	it("refuses a title whose own locale value is not a string, and a def without an id", async () => {
+		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
+			ctx.commands.register({ id: "focus-list:bad", title: { en: "Fine", ru: 7 } as never, run: () => {} });
+		});
+		await load(extension("focus-list", ["bad"]));
+		await waitFor(() => expect(getPluginsSnapshot().loads["focus-list"]).toMatchObject({ state: "failed", error: expect.stringContaining("needs a title") }));
+		expect(() => getCommandsRegistry().register({ title: "x", run: () => {} } as never)).toThrow("A command needs an id");
+	});
+
+	it("refuses a builtin: id registered through the root context after load, and unloads that extension", async () => {
+		let later: Context | null = null;
+		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
+			later = ctx;
+			ctx.commands.register({ id: "focus-list:zebra", title: "Zebra", run: () => {} });
+		});
+		await load(extension("focus-list", ["zebra"]));
+		await waitFor(() => expect(extensionIds()).toHaveLength(1));
+		// The root's registry: ownership resolves to the root, not to the extension.
+		expect(() => (later as unknown as Context).root.commands.register({ id: "builtin:sneak", labelKey: "command.newTask", category: "app", scope: "always", order: 0, run: () => {} } as never)).toThrow(/reserved/);
+		expect(getCommandsRegistry().get("builtin:sneak")).toBeUndefined();
+		// No plugin to attribute the bare root to: refused all the same.
+		expect(() => getCommandsRegistry().register({ id: "builtin:rootless", run: () => {} } as never)).toThrow(/reserved/);
+		expect(getCommandsRegistry().get("builtin:rootless")).toBeUndefined();
+		// Built-ins registered from their own plugin are untouched.
+		expect(getCommandsRegistry().get("builtin:open-new-task")).toBeDefined();
+	});
+
+	it("checks scope before when: a task-scoped command's when never runs without a task", async () => {
+		const when = vi.fn(() => true);
+		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
+			ctx.commands.register({ id: "focus-list:task", title: "Zebra task", scope: "task", when, run: () => {} });
+		});
+		await load(extension("focus-list", ["task"]));
+		await waitFor(() => expect(extensionIds()).toHaveLength(1));
+		renderPalette({ hasProject: false, hasTask: false });
+		await userEvent.setup().type(screen.getByRole("textbox"), "Zebra");
+		expect(screen.queryAllByRole("option")).toHaveLength(0);
+		expect(when).not.toHaveBeenCalled();
+	});
+
+	it("clamps a toast message to 300 characters", async () => {
+		const info = vi.spyOn(toast, "info").mockImplementation(() => "");
+		modules["focus-list"] = commandPlugin("focus-list", (ctx) => {
+			ctx.commands.register({ id: "focus-list:loud", title: "Loud", run: (cmd) => cmd.toast.info("x".repeat(5000)) });
+		});
+		await load(extension("focus-list", ["loud"]));
+		await waitFor(() => expect(extensionIds()).toHaveLength(1));
+		runCommandSafely(getCommandsRegistry().get("focus-list:loud")!.def, appContext({ screen: "dashboard" }), "en");
+		expect(info.mock.calls[0][0]).toHaveLength(300);
 	});
 
 	it("[dispose] removes an extension's commands when it unloads, and leaves the built-ins", async () => {

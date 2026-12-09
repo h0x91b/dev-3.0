@@ -55,7 +55,7 @@ my-extension/
 | `id` | 2–64 chars of `a-z`, `0-9`, `-`, starting with a letter or digit. Becomes the install folder name. `builtin`, `dev3`, `third-party` and `third_party` are reserved |
 | `name`, `publisher` | Shown in Settings and in the consent dialog (max 80 chars) |
 | `version` | Semver, e.g. `1.2.0` |
-| `engines.dev3` | A semver range over the **dev3 extension API version** (currently `1.2.0`; the consent dialog of an incompatible extension names it). It tracks the contract below, not the app version. A range this app does not satisfy keeps the extension installed but **incompatible** and off. Commands need `^1.2.0` |
+| `engines.dev3` | A semver range over the **dev3 extension API version** (currently `1.2.0`; the consent dialog of an incompatible extension names it). It tracks the contract below, not the app version. A range this app does not satisfy keeps the extension installed but **incompatible** and off. A manifest that declares `commands` must admit nothing older than `1.2.0` (e.g. `^1.2.0`), or it is refused as invalid |
 | `contributes.boardViews` | 0–16 views, each `{ id, label }`. The registered id must be `<extension id>:<view id>` |
 | `contributes.commands` | 0–32 palette commands, each `{ id }` (API 1.2.0). The registered id must be `<extension id>:<command id>`. A manifest lists at least one view or command |
 | `main` | Must be `index.js` |
@@ -143,11 +143,14 @@ export default {
 - **`ctx.commands.register(def)`** — `{ id, title, scope?, order?, when?, run }`. Only these fields are read; anything
   else is ignored.
   - `title`: a plain string, or a per-locale map `{ en, ru?, es? }` with `en` required (the fallback). 1–80 chars each.
-    dev3 does not translate it for you.
+    dev3 copies it at `register` (own properties only), so changing the object later changes nothing; register again
+    to retitle. dev3 does not translate it for you.
   - `scope`: `"always"` (default), `"project"` (the current screen belongs to a project: its board, a task, its terminal or settings) or `"task"` (a task is
     open).
-  - `order`: sorts your own commands. Extension commands always list after every built-in.
-  - `when(cmd)`: shows the command only when it returns exactly `true`.
+  - `order`: sorts among all extension commands, not only yours (ties keep registration order). Extension commands
+    always list after every built-in.
+  - `when(cmd)`: shows the command only when it returns exactly `true`. It runs only where `scope` already allows the
+    command, so a `"task"` command's `when` always sees a `taskId`.
   - `run(cmd)`: may return a promise.
 - **`cmd`** is the command's own small context, not the plugin's `ctx`: `projectId` and `taskId` (or `null`) of where the
   palette was opened, `locale` (`"en"`, `"ru"`, `"es"`), `openDashboard()`, `openProject(projectId)`, and
@@ -160,7 +163,8 @@ export default {
   commands.
 - A `register` with no valid `title` or `run` throws, so the extension is marked **Failed to load**. A `when` that
   throws hides only that command; a `run` that throws or rejects is logged. Both are reported like any other
-  failure (below) and the palette keeps working. An undeclared id, or a `builtin:` one, unloads the extension.
+  failure (below) and the palette keeps working. An undeclared id unloads the extension. A `builtin:` id is refused from any extension context (the plugin's own
+  `ctx` or `ctx.root`), and unloads the extension.
 
 ## Installing
 

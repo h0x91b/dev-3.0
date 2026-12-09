@@ -67,9 +67,9 @@ export function availableCommands(commands: readonly PaletteCommand[], ctx: Comm
 		.flatMap((command) => (command.id === BOARD_COMMAND_ID ? [command, ...views] : [command]))
 		.filter((command) => {
 			if (hiddenByProjectKind(command, ctx)) return false;
-			if (command.when && !isWhenMet(command, ctx)) return false;
-			if (command.scope === "task") return ctx.hasTask;
-			if (command.scope === "project") return ctx.hasProject;
-			return true;
+			// Scope first: a `when` never runs where its command could not be offered anyway.
+			if (command.scope === "task" && !ctx.hasTask) return false;
+			if (command.scope === "project" && !ctx.hasProject) return false;
+			return !command.when || isWhenMet(command, ctx);
 		});
 }

@@ -605,7 +605,7 @@ name that differs from the id is rejected.
 | \`id\` | 2–64 chars of \`a-z\`, \`0-9\`, \`-\`, starting with a letter or digit. \`builtin\`, \`dev3\`, \`third-party\`, \`third_party\` are reserved |
 | \`name\`, \`publisher\` | Required, max 80 chars. Shown in Settings and the consent dialog. Trust is bound to \`id\` + \`publisher\`: change the publisher and the user must consent again |
 | \`version\` | Semver, e.g. \`1.2.0\` |
-| \`engines.dev3\` | Semver range over the **extension API version** (\`1.2.0\` today; dev3 names it only in the consent dialog of an incompatible extension), not over the app version. Use \`^1.0.0\` for views only, \`^1.2.0\` once you add commands. A range the app does not satisfy leaves it installed but **Incompatible** and off |
+| \`engines.dev3\` | Semver range over the **extension API version** (\`1.2.0\` today; dev3 names it only in the consent dialog of an incompatible extension), not over the app version. Use \`^1.0.0\` for views only; once you add commands it must admit nothing older than \`1.2.0\` (\`^1.2.0\`), or install refuses it. A range the app does not satisfy leaves it installed but **Incompatible** and off |
 | \`contributes.boardViews\` | 0–16 views, each \`{ id, label }\`; view id \`a-z0-9-\`, label max 40 chars. The id you register at runtime is \`<extension id>:<view id>\` |
 | \`contributes.commands\` | 0–32 palette commands, each \`{ id }\` (API 1.2.0); the id you register is \`<extension id>:<command id>\`. At least one view or command in total |
 | \`main\` | Must be \`"index.js"\` |
@@ -698,10 +698,10 @@ another extension's id), makes dev3 unload the whole extension and mark it **Fai
 | Field | Meaning |
 |---|---|
 | \`id\` | \`<extension id>:<command id>\`, exactly as declared |
-| \`title\` | A string, or \`{ en, ru?, es? }\` with \`en\` as the fallback; 1–80 chars each. dev3 translates nothing for you |
+| \`title\` | A string, or \`{ en, ru?, es? }\` with \`en\` as the fallback; 1–80 chars each. Copied at \`register\` (own properties only): mutating it later does nothing. dev3 translates nothing for you |
 | \`scope\` | \`"always"\` (default), \`"project"\` (the screen belongs to a project) or \`"task"\` (a task is open) |
-| \`order\` | Sorts your own commands; extension commands always list after every built-in |
-| \`when(cmd)\` | Optional; the command shows only when it returns exactly \`true\` |
+| \`order\` | Sorts among all extension commands (not only yours); extension commands always list after every built-in |
+| \`when(cmd)\` | Optional; the command shows only when it returns exactly \`true\`. Runs only where \`scope\` allows it |
 | \`run(cmd)\` | Required; may return a promise |
 
 \`cmd\` is the command's own context, **not** your plugin's \`ctx\`: \`projectId\`, \`taskId\` (or \`null\`), \`locale\`,
@@ -888,7 +888,9 @@ is no log file and no CLI for it yet.
 | **Failed to load**, "registered an undeclared board view …"; the view vanished from the switcher, Kanban with "The <name> extension failed to load…" | Registered id ≠ \`<id>:<view id>\` from the manifest | Make them match; the saved view choice comes back once it loads |
 | **Failed to load**, "tried to register board view …, which another view already owns" | Id collides with a built-in or another extension | Use your own prefix |
 | **Failed to load** with your own error message, Kanban with "The <name> extension failed to load…" | \`apply\` threw, while loading or (with \`inject: ["board", ...]\`) once a board opened; the console says \`failed to start\` for the latter | Fix \`apply\`; the stack is in the console line |
-| **Failed to load**, "registered an undeclared command …" | Command id ≠ \`<id>:<command id>\` from the manifest, or a \`builtin:\` id | Make them match |
+| **Failed to load**, "registered an undeclared command …" | Command id ≠ \`<id>:<command id>\` from the manifest | Make them match |
+| **Failed to load**, "… builtin: ids are reserved for dev3's own plugins" | A \`builtin:\` id, through your \`ctx\` or \`ctx.root\` | Use your own prefix |
+| "This folder is not a dev3 extension: contributes.commands needs engines.dev3 to start at 1.2.0 …" on install | Commands declared with an older \`engines.dev3\` floor | Use \`^1.2.0\` |
 | **Failed to load**, "Command … needs a title" / "needs a run(cmd) function" | The \`register\` def is missing a valid \`title\` or \`run\` | Fix the def |
 | Your command is missing from ⇧⌘P, status **Active** | Its \`scope\` does not fit the current screen, \`when\` did not return \`true\` (or threw: see Settings), or its plugin injects \`board\` and no board is open | Check scope and \`when\`; open a board |
 | Command runs but throws | Settings row: "Item callback failed (commands · <id>)" with the message | The console line has the stack |

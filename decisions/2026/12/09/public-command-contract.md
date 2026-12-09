@@ -14,7 +14,13 @@ security boundary.
 - **Public item** (`src/mainview/commands/public.ts`): `{ id, title, scope?, order?, when?, run }`.
   `CommandsRegistry.register` picks the path **by id origin**, never by shape: `builtin:` keeps `CommandItem`, anything
   else goes through `toExtensionCommand`, which copies only the public fields (a smuggled `labelKey`, `category` or
-  `shortcutId` is dropped) and throws on a bad def, failing the plugin through the failure channel.
+  `shortcutId` is dropped) and throws on a bad def, failing the plugin through the failure channel. Each field is read
+  once; the title is snapshotted into a fresh frozen object from own string properties, so an inherited key, a getter
+  or a later mutation cannot hand the palette a non-string (which crashed the whole app in review). A `builtin:` id is
+  accepted only from a built-in plugin's fiber (`isBuiltinContext`): through `ctx.root` it used to pass the guard and
+  get the full `AppActionContext`.
+- **Engines floor:** a manifest with `contributes.commands` must admit nothing older than 1.2.0
+  (`MANIFEST_KIND_SINCE`, `rangeStartsAtOrAbove`); on a 1.1 host the slot is undeclared and the whole extension unloads.
 - **Narrow context:** `when(cmd)` gets `{ projectId, taskId, locale }`; `run(cmd)` adds `openDashboard()`,
   `openProject(id)` and `toast.info/success/error`. Frozen, built per run. Board work goes through a plugin that also
   injects `board` and its own `ctx.board`, so its commands exist only while a board is open: Cordis lifetimes, no
@@ -26,7 +32,8 @@ security boundary.
   row shows "From <extension name>" there instead (/ux-principal: compliant with the bible's add-only rule; same copy as
   extension settings sections), and project-kind rules belong in its own `when`. Typing the extension's name finds its
   rows (`getSearchText`); the hint itself is not matched.
-- **Order and failures:** `builtinsFirst` already lists every built-in first. A throwing `when` hides its command and a
+- **Order and failures:** `builtinsFirst` already lists every built-in first; `order` sorts among all extension
+  commands. Scope is checked before `when`, so `when` never runs where the command cannot be offered. A throwing `when` hides its command and a
   throwing or rejecting `run` is logged; both report through `reportSlotItemFailure`. `when` must return exactly
   `true`. Running an extension command sends no telemetry.
 

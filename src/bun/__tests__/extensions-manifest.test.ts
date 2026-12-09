@@ -33,8 +33,22 @@ describe("validateExtensionManifest", () => {
 	});
 
 	it("accepts a commands-only manifest (API 1.2.0) and keeps only each command's id", () => {
-		const result = validateExtensionManifest({ ...valid, contributes: { commands: [{ id: "copy-ids", title: "ignored" }] } }, "focus-list");
+		const result = validateExtensionManifest({ ...valid, engines: { dev3: "^1.2.0" }, contributes: { commands: [{ id: "copy-ids", title: "ignored" }] } }, "focus-list");
 		expect(result.ok && result.manifest.contributes).toEqual({ boardViews: [], commands: [{ id: "copy-ids" }] });
+	});
+
+	it("requires an engines.dev3 range that starts at 1.2.0 once it declares commands", () => {
+		const withCommands = (dev3: string) => validateExtensionManifest({ ...valid, engines: { dev3 }, contributes: { ...valid.contributes, commands: [{ id: "a" }] } });
+		for (const range of ["^1.2.0", "^1.2", ">=1.2.0 <2.0.0", "~1.3.0", ">1.1", "1.2.x", "^1.2.0 || ^2.0.0"]) {
+			expect(withCommands(range).ok, range).toBe(true);
+		}
+		for (const range of ["^1.0.0", "^1.1.0", ">=1.0.0", "*", "1.x", "<2.0.0", "^1.0.0 || ^1.2.0", "banana"]) {
+			const result = withCommands(range);
+			expect(result.ok, range).toBe(false);
+			if (!result.ok) expect(result.error, range).toMatch(/contributes\.commands needs engines\.dev3 to start at 1\.2\.0/);
+		}
+		// Views alone keep accepting an older floor.
+		expect(validateExtensionManifest(valid).ok).toBe(true);
 	});
 
 	it("rejects each malformed manifest with a specific error", () => {

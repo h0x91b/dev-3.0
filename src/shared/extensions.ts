@@ -35,6 +35,12 @@ export interface ExtensionCommandContribution {
 /** At most this many palette commands per extension. */
 export const EXTENSION_MAX_COMMANDS = 32;
 
+/**
+ * The API version each manifest kind arrived in. A manifest using a kind must not admit an older API in
+ * `engines.dev3`: on such a host the kind's slot is undeclared and the guard unloads the whole extension.
+ */
+export const MANIFEST_KIND_SINCE: Readonly<Record<"commands", string>> = { commands: "1.2.0" };
+
 export interface ExtensionManifest {
 	id: string;
 	name: string;
@@ -230,6 +236,10 @@ export function validateExtensionManifest(raw: unknown, folderName?: string): Ma
 	if (views.list.length === 0 && commands.list.length === 0) {
 		return { ok: false, error: "contributes must list at least one board view or command" };
 	}
+	const engineRange = (engines.dev3 as string).trim();
+	if (commands.list.length > 0 && !rangeStartsAtOrAbove(engineRange, MANIFEST_KIND_SINCE.commands)) {
+		return { ok: false, error: `contributes.commands needs engines.dev3 to start at ${MANIFEST_KIND_SINCE.commands} or later, e.g. "^${MANIFEST_KIND_SINCE.commands}"` };
+	}
 	return {
 		ok: true,
 		manifest: {
@@ -354,6 +364,39 @@ function comparatorMatches(version: Triple, comparator: string): boolean | null 
 		}
 		default: return given === 3 ? c === 0 : c >= 0 && compare(version, bump(parts, given)) < 0;
 	}
+}
+
+/** The lowest version one comparator admits, or null when it is unparsable. `<` / `<=` admit 0.0.0. */
+function comparatorFloor(comparator: string): Triple | null {
+	const match = /^(\^|~|>=|<=|>|<|=)?\s*(.+)$/.exec(comparator);
+	if (!match) return null;
+	const op = match[1] ?? "";
+	const target = parseLoose(match[2]);
+	if (!target) return null;
+	if (op === "<" || op === "<=") return [0, 0, 0];
+	if (op === ">") return target.given < 3 ? bump(target.parts, target.given) : [target.parts[0], target.parts[1], target.parts[2] + 1];
+	return target.parts;
+}
+
+/**
+ * Whether every version `range` admits is at least `floor`: the lowest version of each `||` alternative
+ * (the highest floor among its AND-ed comparators) is compared. An unparsable range never passes.
+ */
+export function rangeStartsAtOrAbove(range: string, floor: string): boolean {
+	const min = parseLoose(floor);
+	if (!min || min.given !== 3) return false;
+	const alternatives = range.split("||").map((alt) => alt.trim());
+	return alternatives.every((alt) => {
+		if (alt === "") return false;
+		const comparators = alt.replace(/(\^|~|>=|<=|>|<|=)\s+/g, "$1").split(/\s+/);
+		let lowest: Triple = [0, 0, 0];
+		for (const comparator of comparators) {
+			const bound = comparatorFloor(comparator);
+			if (!bound) return false;
+			if (compare(bound, lowest) > 0) lowest = bound;
+		}
+		return compare(lowest, min.parts) >= 0;
+	});
 }
 
 /**

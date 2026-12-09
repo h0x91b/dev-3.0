@@ -180,7 +180,13 @@ come from the internal `taskMarkers` contribution slot (`src/mainview/task-marke
 **Opening track.** Each slot opens in its own PR: a manifest kind (declared ids the guard allows), a public item type
 and a narrow `cmd`-style context instead of the internal one, origin chosen by id (`builtin:` keeps the internal
 path), host-drawn source attribution, failures through the failure channel, a minor version bump, `docs/extensions.md`,
-the example extension and the `dev3-extensions` skill.
+the example extension and the `dev3-extensions` skill. Three rules learned on `commands`:
+- **Snapshot validated public input; never keep a live reference.** Copy each field once at `register` (own properties,
+  checked type) into a frozen host object; a getter, an inherited key or a later mutation must not reach the host.
+- **A `builtin:` id is accepted only from a built-in plugin's context** (`isBuiltinContext`, `plugins/runtime.ts`),
+  never from `ctx.root` or another non-built-in caller (`refuseReservedId`).
+- **A new manifest kind requires an engines floor** (`MANIFEST_KIND_SINCE`, `src/shared/extensions.ts`): a manifest
+  using it must not admit an older API, or an older host unloads the whole extension.
 - Done (2026-12-09): `commands` (⇧⌘P), API 1.2.0. `contributes.commands` declares ids; an extension registers
   `{ id, title, scope?, order?, when?, run }` and `when`/`run` receive only `projectId`, `taskId`, `locale`, navigation
   to the dashboard or a project, and a toast (`src/mainview/commands/public.ts`). Rows list after every built-in with a

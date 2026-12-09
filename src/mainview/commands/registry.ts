@@ -4,7 +4,7 @@ import type { Context } from "cordis";
 import type { Locale, TranslationKey } from "../i18n";
 import type { AppActionContext } from "../app-actions";
 import { isBuiltinItem } from "../plugins/slot-registry";
-import { reportSlotItemFailure } from "../plugins/runtime";
+import { isBuiltinContext, refuseReservedId, reportSlotItemFailure } from "../plugins/runtime";
 import { commandRunContext, toExtensionCommand, type ExtensionCommandDef, type ExtensionCommandItem } from "./public";
 
 // Public since extension API 1.2.0: an extension registers the commands its manifest
@@ -76,12 +76,16 @@ export class CommandsRegistry extends SlotRegistry<PaletteCommand> {
 	}
 
 	/**
-	 * Built-ins (`builtin:` ids) keep their internal item; everything else goes through the
-	 * public contract. An extension using a `builtin:` id is unloaded by the runtime guard.
+	 * Built-ins keep their internal item; everything else goes through the public contract. A `builtin:`
+	 * id is the key to the internal path, so only a caller inside a built-in plugin may use one.
 	 */
 	override register(def: CommandItem | ExtensionCommandDef): () => void {
-		const item: PaletteCommand = isBuiltinItem(def.id) ? { ...(def as CommandItem), origin: "builtin" } : toExtensionCommand(def as ExtensionCommandDef);
-		return super.register(item);
+		const id: unknown = def?.id;
+		if (typeof id !== "string" || id.length === 0) throw new Error("A command needs an id: \"<extension id>:<command id>\"");
+		if (!isBuiltinItem(id)) return super.register(toExtensionCommand(def as ExtensionCommandDef));
+		// Reached through a plugin's context, `this.ctx` is the caller's (see SlotRegistry.register).
+		if (!isBuiltinContext(this.ctx)) throw refuseReservedId(this, id, this.ctx);
+		return super.register({ ...(def as CommandItem), origin: "builtin" });
 	}
 }
 
