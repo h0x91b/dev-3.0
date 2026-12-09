@@ -30,7 +30,10 @@ export function ensureCodexDev3Rules(codexHome: string, userHome: string, platfo
 			existing = readFileSync(path, "utf-8");
 		} catch (err) {
 			// Only a missing file is ours to write; an unreadable one may be the user's.
-			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+			if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+				log.info("Codex dev3.rules is unreadable, left untouched", { path });
+				return;
+			}
 		}
 		if (existing === wanted) return;
 		if (existing !== null && !existing.startsWith(CODEX_DEV3_RULES_HEADER)) {

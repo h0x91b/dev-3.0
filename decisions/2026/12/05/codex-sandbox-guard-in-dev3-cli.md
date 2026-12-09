@@ -40,7 +40,7 @@ A hybrid by platform, one entry point `syncCodexDev3Rules` (`src/bun/codex-rules
   `--instance` was given (the old rules always prompted on it). It exits with
   `CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED` (53) and tells the agent to re-run with
   `sandbox_permissions="require_escalated"`; Codex then asks the user, and the approved run has no
-  `CODEX_SANDBOX`, so it passes. `hook` and `statusline` pass; `remote`, `gui` and `update`
+  `CODEX_SANDBOX`, so it passes. `statusline` and the existing `hook` subcommands pass (they start no process; a future one is guarded by default); `remote`, `gui` and `update`
   pass only with a literal `--help`. dev3 deletes `rules/dev3.rules`, only when it starts with dev3's header.
 - **Linux and Windows.** The guard is an env check, so it stays inert there, and dev3 writes
   `rules/dev3.rules` as before. Bypass still prompts on those platforms; that is accepted.

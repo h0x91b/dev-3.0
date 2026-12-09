@@ -1196,7 +1196,7 @@ async function applyCodexAccountEnv(
 	// Codex resolves a relative CODEX_HOME from the launch dir, not from this process.
 	const syncHome = (home: string) => syncCodexDev3Rules(launchDir ? resolvePath(launchDir, home) : home, homedir());
 	if (extraEnv.CODEX_HOME) {
-		syncHome(extraEnv.CODEX_HOME);
+		if (extraEnv.CODEX_HOME !== ENV_UNSET) syncHome(extraEnv.CODEX_HOME);
 		return;
 	}
 	try {
@@ -1205,7 +1205,7 @@ async function applyCodexAccountEnv(
 		log.warn("Failed to resolve active Codex account env", { error: String(err) });
 	}
 	// Launch env order: project env, then these extras, so an account home above wins over it.
-	if (!extraEnv.CODEX_HOME && projectEnv?.CODEX_HOME) syncHome(projectEnv.CODEX_HOME);
+	if (!extraEnv.CODEX_HOME && projectEnv?.CODEX_HOME && projectEnv.CODEX_HOME !== ENV_UNSET) syncHome(projectEnv.CODEX_HOME);
 }
 
 /** Inject the selected omp or pi account's PI_CODING_AGENT_DIR (its own
