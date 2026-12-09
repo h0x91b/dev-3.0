@@ -1938,7 +1938,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 		const oneProject = [
 			{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
 		];
-		const openPreview = (taskId?: string, returnFocus?: "terminal" | "opener") => act(() => {
+		const openPreview = (taskId?: string, returnFocus?: "opener") => act(() => {
 			window.dispatchEvent(new CustomEvent("dev3:openFilePreview", { detail: { path: "/a/x.ts", taskId, returnFocus } }));
 		});
 
@@ -1997,14 +1997,16 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			const underOpen = document.createElement("div");
 			underOpen.setAttribute("aria-modal", "true");
 			document.body.appendChild(underOpen);
-			act(() => {
+			try {
+				openPreview("t-img");
+				await screen.findByRole("button", { name: "Close file preview" });
 				underOpen.remove();
-				window.dispatchEvent(new CustomEvent("dev3:openFilePreview", { detail: { path: "/a/x.ts", taskId: "t-img" } }));
-			});
-			await screen.findByRole("button", { name: "Close file preview" });
-			await userEvent.click(screen.getByRole("button", { name: "Close file preview" }));
-			await waitFor(() => expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true }));
-			unsubscribe();
+				await userEvent.click(screen.getByRole("button", { name: "Close file preview" }));
+				await waitFor(() => expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true }));
+			} finally {
+				underOpen.remove();
+				unsubscribe();
+			}
 		});
 
 		it("waits for the image viewer: closing the preview asks for nothing until the viewer closes too", async () => {
@@ -2091,16 +2093,16 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			const underOpen = document.createElement("div");
 			underOpen.setAttribute("aria-modal", "true");
 			document.body.appendChild(underOpen);
-			act(() => {
+			try {
+				openViewer();
+				await screen.findByTestId("image-viewer");
 				underOpen.remove();
-				window.dispatchEvent(new CustomEvent("dev3:openImageViewer", {
-					detail: { taskId: "t-img", projectId: "p1", images: [image] },
-				}));
-			});
-			await screen.findByTestId("image-viewer");
-			await closeViewer();
-			unsubscribe();
-			expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true });
+				await closeViewer();
+				expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true });
+			} finally {
+				underOpen.remove();
+				unsubscribe();
+			}
 		});
 
 		it("requests no terminal focus when the viewer was opened over a modal", async () => {

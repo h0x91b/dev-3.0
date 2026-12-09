@@ -19,8 +19,8 @@ export interface OpenFilePreviewDetail {
 	line?: number;
 	/** Owning task, so the preview's toasts can name where they came from. */
 	taskId?: string;
-	/** Where the keyboard goes on close: the task terminal (default) or back to the opener that stays on screen. */
-	returnFocus?: "terminal" | "opener";
+	/** "opener": on close the keyboard stays with the opener that remains on screen, not the task terminal. */
+	returnFocus?: "opener";
 }
 
 export function openFilePreview(path: string, line?: number, taskId?: string, returnFocus?: OpenFilePreviewDetail["returnFocus"]): void {
