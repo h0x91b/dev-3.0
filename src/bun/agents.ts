@@ -37,7 +37,7 @@ import { getCodexProfileForCurrentUiTheme, getCodexThemeForCurrentUiTheme } from
 import { ensureClaudeStatusLineSettings } from "./rate-limit-monitor";
 import { ensureAgentSystemPromptFile } from "./agent-system-prompt-file";
 import { leanProtocolReference, leanSkillBodyFor, skillBodyFor, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
-import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, effectiveClaudeConfigDir, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
+import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, claudeTranscriptConfigDir, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
 import { ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
 import { isAutoAccountDefault, pickAutoAccount, type AutoAccountPick, type AutoRoutingContext } from "./account-router";
 import { hasOmpFlag } from "../shared/agent-adapters/omp-flags";
@@ -1031,7 +1031,7 @@ interface LaunchAccount {
  *  transcript of this worktree. An account that cannot be resolved sees nothing. */
 function claudeAccountSeesConversation(accountId: string | null, sessionId: string | undefined, worktreePath: string): boolean {
 	try {
-		const configDir = effectiveClaudeConfigDir(accountId);
+		const configDir = claudeTranscriptConfigDir(accountId);
 		return sessionId ? claudeConfigDirHasSession(configDir, sessionId) : newestWorktreeTranscript(configDir, worktreePath) !== null;
 	} catch {
 		return false;

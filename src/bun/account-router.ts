@@ -28,7 +28,7 @@ const log = createLogger("account-router");
 export class NoEligibleAccountError extends Error {
 	override name = "NoEligibleAccountError";
 
-	/** `conversation`: accounts have room, but none can see the conversation being resumed. */
+	/** `conversation`: no routable account can see the conversation being resumed, so waiting for quota will not help. */
 	constructor(
 		readonly kind: RoutableAccountKind,
 		readonly earliestResetAt: number | null,

@@ -23,7 +23,7 @@ vi.mock("../agent-accounts", async (importOriginal) => {
 		claudeAccountRegistered: (id: string) => actual.claudeAccountRegistered(id, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountSignedIntoDir: (id: string, dir: string) => actual.claudeAccountSignedIntoDir(id, dir, state.paths as import("../agent-accounts").AccountPaths),
 		otherAccountsEnvCleanup: () => actual.otherAccountsEnvCleanup(state.paths as import("../agent-accounts").AccountPaths),
-		effectiveClaudeConfigDir: (id: string | null) => actual.effectiveClaudeConfigDir(id, state.paths as import("../agent-accounts").AccountPaths),
+		claudeTranscriptConfigDir: (id: string | null) => actual.claudeTranscriptConfigDir(id, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountDir: (id: string, paths?: import("../agent-accounts").AccountPaths) => actual.claudeAccountDir(id, paths ?? (state.paths as import("../agent-accounts").AccountPaths)),
 	};
 });

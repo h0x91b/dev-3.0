@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	claudeAccountDir,
-	effectiveClaudeConfigDir,
+	claudeTranscriptConfigDir,
 	getActiveClaudeConfigDir,
 	getActiveClaudeSessionEnv,
 	importCurrentClaudeAccount,
@@ -312,16 +312,16 @@ describe("the Claude folder a resume would read, for an account created before ~
 
 	it("is judged by the store a launch would link, and nothing is written to look", async () => {
 		const { id, dir } = await unbackfilledAccount();
-		expect(effectiveClaudeConfigDir(id, paths)).toBe(paths.claudeHome);
-		expect(claudeConfigDirHasSession(effectiveClaudeConfigDir(id, paths), SESSION)).toBe(true);
+		expect(claudeTranscriptConfigDir(id, paths)).toBe(paths.claudeHome);
+		expect(claudeConfigDirHasSession(claudeTranscriptConfigDir(id, paths), SESSION)).toBe(true);
 		expect(() => lstatSync(join(dir, "projects"))).toThrow();
 	});
 
 	it("is the account's own folder once it has a projects entry, linked or real", async () => {
 		const { id, dir } = await unbackfilledAccount();
 		mkdirSync(join(dir, "projects", "other"), { recursive: true });
-		expect(effectiveClaudeConfigDir(id, paths)).toBe(dir);
-		expect(claudeConfigDirHasSession(effectiveClaudeConfigDir(id, paths), SESSION)).toBe(false);
+		expect(claudeTranscriptConfigDir(id, paths)).toBe(dir);
+		expect(claudeConfigDirHasSession(claudeTranscriptConfigDir(id, paths), SESSION)).toBe(false);
 	});
 
 	it("is the slot itself for a linked slot with no store of its own, which sees nothing", async () => {
@@ -329,8 +329,8 @@ describe("the Claude folder a resume would read, for an account created before ~
 		const target = makeDir("their folder");
 		rmSync(dir, { recursive: true });
 		symlinkSync(target, dir, "dir");
-		expect(effectiveClaudeConfigDir(id, paths)).toBe(dir);
-		expect(claudeConfigDirHasSession(effectiveClaudeConfigDir(id, paths), SESSION)).toBe(false);
+		expect(claudeTranscriptConfigDir(id, paths)).toBe(dir);
+		expect(claudeConfigDirHasSession(claudeTranscriptConfigDir(id, paths), SESSION)).toBe(false);
 	});
 
 	it("an explicit switch backfills the link first, so the account sees the conversation", async () => {

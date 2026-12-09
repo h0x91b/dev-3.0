@@ -957,10 +957,10 @@ export function claudeAccountConfigDir(accountIdOverride?: string | null, paths:
 	return selectedClaudeAccount(loadRegistry(paths), accountIdOverride, paths)?.dir ?? null;
 }
 
-/** The Claude folder a launch on this account (null: the system login) reads its conversations from,
+/** The folder whose `projects` holds the transcripts a launch on this account (null: the system login) reads,
  *  resolved without writing. A managed dir with no `projects` entry yet reads the store the launch's
  *  scaffolding would link into it: the system one. */
-export function effectiveClaudeConfigDir(accountId: string | null, paths: AccountPaths = defaultAccountPaths()): string {
+export function claudeTranscriptConfigDir(accountId: string | null, paths: AccountPaths = defaultAccountPaths()): string {
 	const dir = claudeAccountConfigDir(accountId, paths);
 	if (!dir) return paths.claudeHome;
 	if (isLinkedClaudeSlot(dir) || !isSharedClaudeEntry("projects")) return dir;
