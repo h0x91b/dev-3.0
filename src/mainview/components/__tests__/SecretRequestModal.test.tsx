@@ -23,6 +23,7 @@ describe("secret dialog", () => {
 			mount();
 			expect(screen.getByText("Upload").className).toContain("streamer-private");
 			expect(screen.getByText(JSON.stringify(request.command, null, 2), { normalizer: (text) => text }).className).toContain("streamer-private");
+			expect(document.querySelector('label[for="secret-value"]')?.className).toContain("streamer-private");
 		} finally {
 			setStreamerMode(false);
 			setSensitiveProjectIds([], true);

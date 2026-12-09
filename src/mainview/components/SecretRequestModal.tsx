@@ -62,7 +62,7 @@ export default function SecretRequestModal({ request, onDone }: { request: Secre
 						</div>
 						<p id="secret-privacy" className="text-sm text-fg-2">{t("secret.privacy")}</p>
 						<p className="text-sm text-fg-2">{t("secret.trust")}</p>
-						<label className="block text-sm text-fg" htmlFor="secret-value">{t("secret.value", { name: request.env })}</label>
+						<label className={`block text-sm text-fg ${mask}`} htmlFor="secret-value">{t("secret.value", { name: request.env })}</label>
 						<input ref={inputRef} id="secret-value" type="password" required maxLength={SECRET_MAX_LENGTH}
 							disabled={busy || !transportAllowed} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
 							data-ph-mask data-private data-lpignore="true" data-1p-ignore="true"
