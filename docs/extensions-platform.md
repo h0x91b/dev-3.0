@@ -19,7 +19,7 @@ developer experience is a first-class part of the goal, not an afterthought.
 | 1 | Board views on Cordis: the first real proof | Done; merged to `main` via #2143 (2026-11-07) |
 | 2 | Agent DX for writing extensions | Skill shipped (`dev3-extensions`, 2026-11-07); `dev3 extension` CLI not started |
 | 3 | Reliability bar: what "works well and reliably" means before migrating more | Partly covered by phase 1; versioning policy decided |
-| 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal foundations done (2026-11-21); Settings and the task header frame on their slots; header items next |
+| 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal migration track done (every surface on internal slots, built-ins only; shipped in v1.65.2); opening track next, gated by the opening-track preconditions below |
 
 ### Phase 1: Board views on Cordis (umbrella PR #2143)
 
@@ -217,4 +217,4 @@ the internal `projectActions` contribution slot; reorder and the danger group st
 - The order of `dev3 extension` CLI commands (`dev` + `status`/`logs` first is the proposal); it starts
   with Phase 4's opening track, when public host services exist.
 - The reliability criteria that gate Phase 4's opening track (the internal track is not gated by them).
-- The order inside Phase 4 beyond Settings and the task header.
+- The order in which Phase 4's opening track exposes slot kinds to extensions.

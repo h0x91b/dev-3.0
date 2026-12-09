@@ -44,6 +44,13 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp }: N
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const [expanded, setExpanded] = useState(false);
 	const [overflows, setOverflows] = useState(false);
+	const editingRef = useRef(false);
+	const valueRef = useRef(value);
+	valueRef.current = value;
+	const onDeleteRef = useRef(onDelete);
+	onDeleteRef.current = onDelete;
+	const discardedRef = useRef(false);
+	const pastingRef = useRef(false);
 
 	// Only a folded body can be measured, so the verdict is taken while clamped
 	// and kept across the expand — unfolded content never overflows itself.
@@ -78,6 +85,7 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp }: N
 	}, [onSave]);
 
 	const { handlePaste, isPasting, pasteKind } = useClipboardPaste(projectId ?? "", insertPath);
+	pastingRef.current = isPasting;
 	const { handleDragOver, handleDragEnter, handleDragLeave, handleDrop, isDragging } = useFileDrop(projectId ?? "", insertPath, taskId);
 
 	const handleRemovePath = useCallback((pathToRemove: string) => {
@@ -101,6 +109,39 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp }: N
 		setValue(note.content);
 		setExpanded(false);
 	}, [note.id]);
+
+	// The same note can be on screen twice (inspector preview under the notes
+	// overlay); the copy nobody is typing in follows the saved content.
+	useEffect(() => {
+		if (!editingRef.current) setValue(note.content);
+	}, [note.content]);
+
+	/** A user note abandoned blank only costs a slot of the per-task note cap. */
+	const discardIfBlank = useCallback(() => {
+		if (discardedRef.current || pastingRef.current || valueRef.current.trim() !== "") return;
+		discardedRef.current = true;
+		onDeleteRef.current();
+	}, []);
+
+	function handleBlur(e: React.FocusEvent<HTMLTextAreaElement>) {
+		// The window losing focus blurs the field but leaves it active: not an abandon.
+		if (document.activeElement === e.currentTarget) return;
+		editingRef.current = false;
+		discardIfBlank();
+	}
+
+	function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+		if (e.key === "Escape" && value.trim() === "") e.currentTarget.blur();
+	}
+
+	// Closing the surface removes the field without a blur. The isConnected check
+	// keeps StrictMode's simulated unmount (DOM still attached) from deleting.
+	useEffect(() => {
+		const el = textareaRef.current;
+		return () => {
+			if (el && !el.isConnected && editingRef.current) discardIfBlank();
+		};
+	}, [discardIfBlank]);
 
 	return (
 		<div className="mb-2 rounded-lg bg-base border border-edge p-2 group">
@@ -166,6 +207,9 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp }: N
 						ref={textareaRef}
 						value={value}
 						onChange={handleChange}
+						onFocus={() => { editingRef.current = true; }}
+						onBlur={handleBlur}
+						onKeyDown={handleKeyDown}
 						onPaste={projectId ? handlePaste : undefined}
 						className="w-full bg-transparent text-xs text-fg-2 resize-none outline-none min-h-[2.5rem] rounded"
 						placeholder={t("notes.placeholder")}
