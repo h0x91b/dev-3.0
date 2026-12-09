@@ -94,7 +94,7 @@ export async function redirectHostStderr(options: RedirectOptions = {}): Promise
 			const bun = (globalThis as { Bun?: { version?: string; revision?: string } }).Bun;
 			writeSync(fd, `${now.toISOString()} pid=${pid} app=${options.appBuild ?? "unknown"} bun=${bun?.version ?? "?"} revision=${bun?.revision ?? "?"}\n`);
 		} finally {
-			if (fd !== 2) closeSync(fd);
+			closeSync(fd);
 		}
 		pruneHostCrashFiles(dir);
 		return path;
