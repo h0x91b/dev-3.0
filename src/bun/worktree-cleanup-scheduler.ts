@@ -8,6 +8,7 @@ import { DEV3_HOME } from "./paths";
 import { loadSettings } from "./settings";
 import type { WorktreeCleanupResult } from "./worktree-cleanup-job";
 import { runSharedMediaRetention, tombstonePrunedClips, type SharedMediaRetentionDeps } from "./shared-media-retention";
+import { WORKER_NAMES } from "./worker-names";
 
 const log = createLogger("worktree-cleanup");
 
@@ -120,7 +121,7 @@ function readState(): WorktreeCleanupState {
 
 function runInWorker(path: string): Promise<WorktreeCleanupResult> {
 	return new Promise((resolve, reject) => {
-		const worker = new Worker(path, { workerData: { dev3Home: DEV3_HOME } });
+		const worker = new Worker(path, { name: WORKER_NAMES.worktreeCleanup, workerData: { dev3Home: DEV3_HOME } });
 		let settled = false;
 		const finish = (settle: () => void) => {
 			if (settled) return;

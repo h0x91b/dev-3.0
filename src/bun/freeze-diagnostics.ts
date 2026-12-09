@@ -5,6 +5,7 @@ import { createLogger, getLogPath } from "./logger";
 import type { FreezeBeat, FreezeMessage, PtyOutputRequest } from "./freeze-diagnostics/protocol";
 import { PTY_OUTPUT_PIN_AFTER_MS, PTY_OUTPUT_RING_CHARS, ptyOutputRecorder } from "./freeze-diagnostics/pty-output";
 import { parsePaneSessionKey } from "../shared/pane-session-key";
+import { WORKER_NAMES } from "./worker-names";
 
 const log = createLogger("freeze-diagnostics");
 let observer: Worker | null = null;
@@ -139,7 +140,7 @@ function startCollector(options: { workerPath: string; version: string; build: s
 			stop();
 			return;
 		}
-		worker = new Worker(options.workerPath, { workerData: {
+		worker = new Worker(options.workerPath, { name: WORKER_NAMES.freezeObserver, workerData: {
 			hostPid: process.pid, directory: freezeDiagnosticsDirectory(), version: options.version, build: options.build,
 		} });
 		observer = worker;

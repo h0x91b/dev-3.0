@@ -1,0 +1,220 @@
+import {
+	closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync, writeSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { createLogger, getLogPath } from "./logger";
+import {
+	buildCrashSummary, containsBunPanic, extractStderrTail, hostLogBase, parseHostFileName, parseIps, pickIpsForPid, selectHostFilesToPrune,
+	STDERR_TAIL_BYTES, type BunRuntimeInfo, type ParsedIps,
+} from "./host-crash-report";
+
+const log = createLogger("host-crash");
+
+const IPS_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const IPS_MAX_FILES = 30;
+const IPS_MAX_BYTES = 5 * 1024 * 1024;
+const IPS_CLOCK_SLACK_MS = 60 * 1000;
+// ReportCrash writes the .ips about 30 s after the crash.
+const REPORT_DELAY_MS = 2 * 60 * 1000;
+const RECENT_RUN_MS = 10 * 60 * 1000;
+
+function crashDir(): string {
+	return join(getLogPath(), "crash");
+}
+
+function isProcessAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (err) {
+		return (err as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+function isTestRun(): boolean {
+	return Boolean(process.env.VITEST) || process.env.NODE_ENV === "test";
+}
+
+export type Dup2 = (oldFd: number, newFd: number) => number;
+
+async function loadDup2(platform: NodeJS.Platform): Promise<Dup2> {
+	const { dlopen, FFIType } = await import("bun:ffi");
+	const lib = dlopen(platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
+		dup2: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+	});
+	return lib.symbols.dup2 as Dup2;
+}
+
+export function pruneHostCrashFiles(dir: string, isAlive: (pid: number) => boolean = isProcessAlive): number {
+	let removed = 0;
+	for (const name of selectHostFilesToPrune(readdirSync(dir), isAlive)) {
+		try {
+			unlinkSync(join(dir, name));
+			removed += 1;
+		} catch {
+			// Best effort: a file another process holds is left for the next prune.
+		}
+	}
+	return removed;
+}
+
+export interface RedirectOptions {
+	appBuild?: string;
+	platform?: NodeJS.Platform;
+	isTTY?: boolean;
+	dir?: string;
+	now?: Date;
+	pid?: number;
+	dup2?: Dup2;
+}
+
+/**
+ * The packaged app has stdio on /dev/null, so Bun's panic line is lost. Point fd 2 at a per-launch file.
+ * Returns the file path, or null when skipped or failed.
+ */
+export async function redirectHostStderr(options: RedirectOptions = {}): Promise<string | null> {
+	const platform = options.platform ?? process.platform;
+	if (platform !== "darwin" && platform !== "linux") return null;
+	if (options.isTTY ?? process.stderr.isTTY) return null;
+	if (isTestRun() && !options.dir) return null;
+	try {
+		const dir = options.dir ?? crashDir();
+		const pid = options.pid ?? process.pid;
+		const now = options.now ?? new Date();
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		const path = join(dir, `${hostLogBase(now, pid)}.stderr.log`);
+		const fd = openSync(path, "a", 0o600);
+		try {
+			const dup2 = options.dup2 ?? (await loadDup2(platform));
+			if (dup2(fd, 2) !== 2) throw new Error("dup2 did not return fd 2");
+			const bun = (globalThis as { Bun?: { version?: string; revision?: string } }).Bun;
+			writeSync(fd, `${now.toISOString()} pid=${pid} app=${options.appBuild ?? "unknown"} bun=${bun?.version ?? "?"} revision=${bun?.revision ?? "?"}\n`);
+		} finally {
+			closeSync(fd);
+		}
+		pruneHostCrashFiles(dir);
+		return path;
+	} catch (err) {
+		log.warn("Could not redirect host stderr to a file", { error: String(err) });
+		return null;
+	}
+}
+
+function readFileTail(path: string, maxBytes: number): string {
+	const fd = openSync(path, "r");
+	try {
+		const size = fstatSync(fd).size;
+		const length = Math.min(size, maxBytes);
+		const buffer = Buffer.alloc(length);
+		readSync(fd, buffer, 0, length, size - length);
+		return buffer.toString("utf8");
+	} finally {
+		closeSync(fd);
+	}
+}
+
+interface IpsCandidate {
+	mtimeMs: number;
+	ips: ParsedIps;
+}
+
+function scanCrashReports(dir: string, nowMs: number): IpsCandidate[] {
+	let names: string[];
+	try {
+		names = readdirSync(dir).filter((n) => n.startsWith("bun-") && n.endsWith(".ips"));
+	} catch {
+		return [];
+	}
+	const found: Array<{ path: string; mtimeMs: number }> = [];
+	for (const name of names) {
+		try {
+			const path = join(dir, name);
+			const st = statSync(path);
+			if (st.isFile() && nowMs - st.mtimeMs <= IPS_MAX_AGE_MS && st.size <= IPS_MAX_BYTES) found.push({ path, mtimeMs: st.mtimeMs });
+		} catch {
+			// Vanished between listing and stat.
+		}
+	}
+	found.sort((a, b) => b.mtimeMs - a.mtimeMs);
+	const out: IpsCandidate[] = [];
+	for (const { path, mtimeMs } of found.slice(0, IPS_MAX_FILES)) {
+		try {
+			const ips = parseIps(readFileSync(path, "utf8"));
+			if (ips) out.push({ mtimeMs, ips });
+		} catch {
+			// Unreadable report: skip it.
+		}
+	}
+	return out;
+}
+
+export interface ReportOptions {
+	dir?: string;
+	reportsDir?: string;
+	platform?: NodeJS.Platform;
+	pid?: number;
+	nowMs?: number;
+	isAlive?: (pid: number) => boolean;
+	bun?: BunRuntimeInfo;
+}
+
+/** Log the crash of each earlier host run that left a stderr file but no sidecar yet; returns how many were reported. */
+export function reportPreviousHostCrashes(options: ReportOptions = {}): number {
+	const dir = options.dir ?? crashDir();
+	const platform = options.platform ?? process.platform;
+	const currentPid = options.pid ?? process.pid;
+	const isAlive = options.isAlive ?? isProcessAlive;
+	const nowMs = options.nowMs ?? Date.now();
+	const bunGlobal = (globalThis as { Bun?: { version?: string; revision?: string } }).Bun;
+	const bun: BunRuntimeInfo = options.bun ?? {
+		version: bunGlobal?.version ?? "", revision: bunGlobal?.revision ?? "", platform: process.platform, arch: process.arch,
+	};
+	let names: string[];
+	try {
+		names = readdirSync(dir);
+	} catch {
+		return 0;
+	}
+	const sidecars = new Set(names);
+	let reports: IpsCandidate[] | null = null;
+	let reported = 0;
+	for (const name of names) {
+		const parsed = parseHostFileName(name);
+		if (!parsed || parsed.kind !== "stderr" || parsed.pid === currentPid || isAlive(parsed.pid)) continue;
+		const sidecar = `${parsed.base}.crash.json`;
+		if (sidecars.has(sidecar)) continue;
+		try {
+			if (platform === "darwin") {
+				reports ??= scanCrashReports(options.reportsDir ?? join(homedir(), "Library", "Logs", "DiagnosticReports"), nowMs);
+			}
+			const since = parsed.createdAtMs - IPS_CLOCK_SLACK_MS;
+			const ips = pickIpsForPid((reports ?? []).filter((r) => r.mtimeMs >= since).map((r) => r.ips), parsed.pid);
+			const tail = extractStderrTail(readFileTail(join(dir, name), STDERR_TAIL_BYTES * 2));
+			const crashed = ips !== null || containsBunPanic(tail);
+			// A recent run may still get its .ips: leave it for the next launch instead of closing it as clean.
+			if (!crashed && nowMs - statSync(join(dir, name)).mtimeMs < RECENT_RUN_MS) continue;
+			const summary = crashed ? buildCrashSummary(parsed.pid, ips, tail, bun) : null;
+			if (summary) {
+				log.error("Previous dev3 run crashed", { ...summary });
+				reported += 1;
+			}
+			writeFileSync(join(dir, sidecar), JSON.stringify(summary ?? { crash: null }), { mode: 0o600 });
+		} catch (err) {
+			log.warn("Could not inspect a previous host run", { error: String(err) });
+		}
+	}
+	return reported;
+}
+
+/** Deferred so it never delays startup. */
+export function scheduleReportPreviousHostCrashes(): void {
+	if (isTestRun()) return;
+	setTimeout(() => {
+		try {
+			reportPreviousHostCrashes();
+		} catch (err) {
+			log.warn("Previous host crash report failed", { error: String(err) });
+		}
+	}, REPORT_DELAY_MS).unref();
+}

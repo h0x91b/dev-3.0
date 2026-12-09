@@ -1,0 +1,160 @@
+import { describe, expect, it } from "vitest";
+import {
+	buildBunReportTrace, buildCrashSummary, containsBunPanic, extractStderrTail, hostLogBase, parseHostFileName, parseIps, pickIpsForPid,
+	selectHostFilesToPrune, vlq, type IpsFrame,
+} from "../host-crash-report";
+
+const FRAMES: Array<[number, number]> = [
+	[0, 52255300], [0, 52218912], [0, 15551472], [1, 56], [0, 52839748], [0, 40784912], [0, 43359628],
+	[0, 1315908], [0, 4736056], [0, 20945588], [0, 15173912], [0, 25771692], [0, 3937504], [0, 19514612],
+];
+const toFrames = (pairs: Array<[number, number]>): IpsFrame[] => pairs.map(([imageIndex, imageOffset]) => ({ imageIndex, imageOffset }));
+
+function ipsText(body: Record<string, unknown>): string {
+	return `${JSON.stringify({ app_name: "bun", slice_uuid: "u" })}\n${JSON.stringify(body)}`;
+}
+
+const BODY = {
+	pid: 4242,
+	procName: "bun",
+	procLaunch: "2026-12-08 10:00:00.000 +0000",
+	captureTime: "2026-12-08 11:00:00.000 +0000",
+	exception: { type: "EXC_BREAKPOINT", signal: "SIGTRAP" },
+	faultingThread: 1,
+	threads: [
+		{ frames: [{ imageOffset: 1, imageIndex: 0 }] },
+		{ name: "Worker", frames: FRAMES.map(([imageIndex, imageOffset]) => ({ imageIndex, imageOffset })) },
+	],
+	usedImages: [{ name: "bun", uuid: "AAAA-BBBB" }, { name: "libsystem_kernel.dylib", uuid: "CCCC" }],
+};
+
+describe("vlq", () => {
+	it("encodes signed values", () => {
+		expect(vlq(0)).toBe("A");
+		expect(vlq(1)).toBe("C");
+		expect(vlq(-1)).toBe("D");
+		expect(vlq(16)).toBe("gB");
+	});
+
+	it("stays correct above 2^31", () => {
+		expect(vlq(2 ** 31)).toBe("ggggggE");
+	});
+});
+
+describe("buildBunReportTrace", () => {
+	it("matches the trace accepted by the bun.report remap service", () => {
+		const trace = buildBunReportTrace({
+			version: "1.3.14", revision: "0d9b296aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", platform: "darwin", arch: "arm64", signal: "SIGTRAP", frames: toFrames(FRAMES),
+		});
+		expect(trace).toBe("1.3.14/M_10d9b296AAmkt1jD+hmzjD++l1d_m0i5kD+gq5tC24u2yCmkqwCujihJmrt+nBuxk+c2q/kxB+tqwHmvinlBA1");
+	});
+
+	it("adds a zero fault address after a memory-fault signal", () => {
+		const trace = buildBunReportTrace({ version: "1.3.14", revision: "0d9b296", platform: "linux", arch: "x64", signal: "SIGSEGV", frames: [] });
+		expect(trace).toBe("1.3.14/l_10d9b296AAA2AA");
+	});
+
+	it("returns null for an unsupported platform", () => {
+		expect(buildBunReportTrace({ version: "1", revision: "abcdefg", platform: "win32", arch: "x64", signal: null, frames: [] })).toBeNull();
+	});
+});
+
+describe("parseIps", () => {
+	it("reads the body after the header line", () => {
+		const ips = parseIps(ipsText(BODY))!;
+		expect(ips.pid).toBe(4242);
+		expect(ips.signal).toBe("SIGTRAP");
+		expect(ips.threads[1].name).toBe("Worker");
+		expect(ips.threads[1].frames).toHaveLength(14);
+		expect(ips.images[0]).toEqual({ name: "bun", uuid: "AAAA-BBBB" });
+	});
+
+	it("rejects malformed input", () => {
+		expect(parseIps("no newline")).toBeNull();
+		expect(parseIps("{}\nnot json")).toBeNull();
+		expect(parseIps(ipsText({ procName: "bun" }))).toBeNull();
+	});
+});
+
+describe("pickIpsForPid", () => {
+	it("matches by pid and prefers the latest capture", () => {
+		const a = parseIps(ipsText({ ...BODY, captureTime: "2026-12-08 11:00:00" }))!;
+		const b = parseIps(ipsText({ ...BODY, captureTime: "2026-12-08 12:00:00" }))!;
+		const other = parseIps(ipsText({ ...BODY, pid: 1 }))!;
+		expect(pickIpsForPid([a, other, b], 4242)).toBe(b);
+		expect(pickIpsForPid([other], 4242)).toBeNull();
+	});
+});
+
+describe("extractStderrTail", () => {
+	it("keeps the last lines and drops trailing blanks", () => {
+		const text = Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\n") + "\n\n";
+		const tail = extractStderrTail(text, 3);
+		expect(tail).toBe("line 97\nline 98\nline 99");
+	});
+
+	it("caps the size", () => {
+		expect(extractStderrTail("x".repeat(20000), 40, 100)).toHaveLength(100);
+	});
+});
+
+describe("containsBunPanic", () => {
+	it("spots Bun crash output", () => {
+		expect(containsBunPanic("panic(Worker): boom")).toBe(true);
+		expect(containsBunPanic("oh no: Bun has crashed")).toBe(true);
+		expect(containsBunPanic("https://bun.report/1.3.14/M_1")).toBe(true);
+		expect(containsBunPanic("warning: nothing")).toBe(false);
+	});
+});
+
+describe("buildCrashSummary", () => {
+	const bun = { version: "1.3.14", revision: "0d9b296", platform: "darwin", arch: "arm64" };
+
+	it("summarises the faulting thread", () => {
+		const summary = buildCrashSummary(4242, parseIps(ipsText(BODY)), "tail", bun);
+		expect(summary.faultingThread).toBe(1);
+		expect(summary.faultingThreadName).toBe("Worker");
+		expect(summary.frames).toHaveLength(12);
+		expect(summary.frames[0]).toBe(`bun+0x${(52255300).toString(16)}`);
+		expect(summary.frames[3]).toBe("libsystem_kernel.dylib+0x38");
+		expect(summary.bunReportUrl).toBe("https://bun.report/1.3.14/M_10d9b296AAmkt1jD+hmzjD++l1d_m0i5kD+gq5tC24u2yCmkqwCujihJmrt+nBuxk+c2q/kxB+tqwHmvinlBA1");
+		expect(summary.binaryUuid).toBe("AAAA-BBBB");
+	});
+
+	it("works from a stderr panic alone", () => {
+		const summary = buildCrashSummary(7, null, "panic(Worker)", bun);
+		expect(summary.frames).toEqual([]);
+		expect(summary.bunReportUrl).toBeNull();
+		expect(summary.stderrTail).toBe("panic(Worker)");
+	});
+});
+
+describe("host log files", () => {
+	it("names a file by UTC time and pid and parses it back", () => {
+		const base = hostLogBase(new Date("2026-12-09T08:05:03Z"), 321);
+		expect(base).toBe("host-20261209-080503-321");
+		expect(parseHostFileName(`${base}.stderr.log`)).toEqual({
+			base, pid: 321, createdAtMs: Date.UTC(2026, 11, 9, 8, 5, 3), kind: "stderr",
+		});
+		expect(parseHostFileName(`${base}.crash.json`)?.kind).toBe("sidecar");
+		expect(parseHostFileName("2026-12-09.log")).toBeNull();
+		expect(parseHostFileName("host-x.stderr.log")).toBeNull();
+	});
+
+	it("prunes runs beyond the newest N with their sidecars and spares live pids", () => {
+		const names: string[] = [];
+		for (let i = 1; i <= 5; i++) {
+			const base = `host-2026120${i}-100000-${100 + i}`;
+			names.push(`${base}.stderr.log`);
+			if (i % 2 === 1) names.push(`${base}.crash.json`);
+		}
+		names.push("unrelated.txt");
+		const removed = selectHostFilesToPrune(names, (pid) => pid === 102, 2);
+		expect(removed.sort()).toEqual([
+			"host-20261201-100000-101.crash.json",
+			"host-20261201-100000-101.stderr.log",
+			"host-20261203-100000-103.crash.json",
+			"host-20261203-100000-103.stderr.log",
+		]);
+	});
+});

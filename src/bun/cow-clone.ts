@@ -14,6 +14,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { createLogger } from "./logger";
 import { spawn } from "./spawn";
+import { WORKER_NAMES } from "./worker-names";
 
 const log = createLogger("cow-clone");
 
@@ -207,7 +208,7 @@ function runClonefileWorker(path: string, job: ClonefileJob): Promise<ClonefileR
 		let reply: ClonefileReply | null = null;
 		let worker: Worker;
 		try {
-			worker = new Worker(path, { workerData: job });
+			worker = new Worker(path, { name: WORKER_NAMES.cowClone, workerData: job });
 		} catch (error) {
 			resolve({ ok: false, error: `clonefile worker did not start: ${String(error)}` });
 			return;
