@@ -1027,10 +1027,12 @@ interface LaunchAccount {
 	namesLogin?: true;
 }
 
-/** An account that cannot read the conversation's folder would resume nothing; an unusable one sees nothing. */
-async function claudeAccountSeesSession(accountId: string | null, sessionId: string): Promise<boolean> {
+/** Whether a resume on this account finds its conversation: the saved id, or with none (`--continue`) any
+ *  transcript of this worktree. An account that cannot be resolved sees nothing. */
+function claudeAccountSeesConversation(accountId: string | null, sessionId: string | undefined, worktreePath: string): boolean {
 	try {
-		return claudeConfigDirHasSession(await effectiveClaudeConfigDir(accountId), sessionId);
+		const configDir = effectiveClaudeConfigDir(accountId);
+		return sessionId ? claudeConfigDirHasSession(configDir, sessionId) : newestWorktreeTranscript(configDir, worktreePath) !== null;
 	} catch {
 		return false;
 	}
@@ -1097,14 +1099,13 @@ async function resolveLaunchAccount(
 	if (!routing || !isRoutableAccountKind(kind) || (options?.resume && kind !== "claude")) return settle(explicit);
 	const wantsAuto = isAutoAccountId(requested) || ((requested === undefined || staleAccountDropped) && (await isAutoAccountDefault(kind)));
 	if (!wantsAuto) return settle(explicit);
-	// A resume with no conversation id would `--continue` into whichever folder it lands on: it keeps the default.
-	const resumedSession = kind === "claude" && options?.resume ? options.sessionId ?? null : undefined;
-	if (resumedSession === null) return settle(explicit);
+	// A Claude resume routes only onto an account whose folder holds its conversation (`--continue`: this worktree's).
+	const resumes = kind === "claude" && !!options?.resume;
 	const pick = await pickAutoAccount({
 		kind,
 		exclusions: routing.exclusions,
 		reservationKey: routing.reservationKey,
-		...(resumedSession ? { canUse: (accountId: string | null) => claudeAccountSeesSession(accountId, resumedSession) } : {}),
+		...(resumes ? { canUse: (accountId: string | null) => claudeAccountSeesConversation(accountId, options?.sessionId, worktreePath) } : {}),
 	});
 	return { accountId: pick.accountId, resolvedAccountId: pick.accountId, pick, namesLogin: true, ...(staleAccountDropped ? { staleAccountDropped } : {}) };
 }

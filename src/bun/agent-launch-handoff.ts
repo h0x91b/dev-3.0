@@ -1,8 +1,7 @@
 import { getAgentAdapter } from "../shared/agent-adapters";
-import { seqIsShared } from "../shared/agent-message-envelope";
 import { formatTaskRefFor } from "../shared/task-refs";
 import { type AgentMessageSource, getTaskTitle, type Project, type ScheduledMessageTarget, type Task } from "../shared/types";
-import { type AgentSessionRecord, latestAgentLaunchRecord } from "./agent-session-receipts";
+import { type AgentSessionRecord, latestAgentLaunch } from "./agent-session-receipts";
 import * as data from "./data";
 import { taskDir } from "./git";
 import { createLogger } from "./logger";
@@ -79,10 +78,10 @@ export const HANDOFF_SUBJECT = "Started by a peer agent";
  * onto the pane, then typed into that pane. A launch with no record at all (an older CLI, an app
  * restart) keeps the pane-exists rule.
  *
- * A launch that sends no SessionStart (Codex, Gemini, a Claude resume without a conversation id) is
- * typed into only after it has stayed alive for a settle window; an exit before that abandons the note
- * instead of typing it into the bare shell. A restart while waiting abandons it too. Every abandoned
- * note also messages the launching task.
+ * A launch that sends no SessionStart (Codex, Gemini, a Claude resume) is typed into only after it
+ * has stayed alive for a settle window; an exit before that abandons the note instead of typing it
+ * into the bare shell. A restart while waiting abandons it too, and so does a launch that started
+ * no agent at all. Every abandoned note also messages the launching task.
  *
  * Best-effort and never throws — the child still runs if the note never lands.
  */
@@ -101,7 +100,7 @@ export async function deliverLaunchHandoff(opts: {
 	const shortId = opts.childTaskId.slice(0, 8);
 	let badged = false;
 	let failingSince: number | null = null;
-	let boundLaunchedAt: number | null = null;
+	let boundLaunchId: string | null = null;
 	let boundPaneId: string | null = null;
 
 	while (now() < startedAt + STARTUP_CEILING_MS) {
@@ -114,6 +113,8 @@ export async function deliverLaunchHandoff(opts: {
 				return false;
 			}
 			const panes = task.sessionState?.panes ?? [];
+			// A launch that ran no agent (a refused or notice-only one) parks its panes: nothing here can take a note.
+			if (!task.preparing && panes[0]?.parked) return await abandon(project, task, opts, { kind: "no-agent" });
 			if (!task.preparing && panes.length > 0 && waitsForSessionCapture(panes[0]!)) {
 				const main = panes[0]!;
 				// A relaunch brings a new pane (and its own handoff): the pane seen first is the one meant.
@@ -125,7 +126,7 @@ export async function deliverLaunchHandoff(opts: {
 				}
 				// Exit wins over the captured session: the pane outlives agy as a bare shell, and a hook that
 				// fired just before the exit still leaves its conversation id there.
-				const launch = latestAgentLaunchRecord(task.id);
+				const launch = latestAgentLaunch(task.id)?.record;
 				if (launch?.exitedAt != null) return await abandon(project, task, opts, { kind: "exited", exitCode: launch.exitCode });
 				if (main.sessionId) {
 					return await sendHandoff(project, task, opts, main.paneId ? { kind: "pane", paneId: main.paneId } : null);
@@ -136,14 +137,14 @@ export async function deliverLaunchHandoff(opts: {
 					pushCliAttention({ taskId: task.id, projectId: project.id, reason: STARTUP_WAIT_REASON });
 				}
 			} else if (!task.preparing && panes.length > 0) {
-				const launch = latestAgentLaunchRecord(task.id);
-				if (!launch) {
+				const latest = latestAgentLaunch(task.id);
+				if (!latest) {
 					// No record at all: an older CLI or an app restart. Nothing says the agent is dead, so keep the pane rule.
 					if (now() >= startedAt + MAX_WAIT_MS) break;
 					return await sendHandoff(project, task, opts, null);
 				}
-				const verdict = judgeLaunch(launch, boundLaunchedAt, now());
-				boundLaunchedAt = launch.launchedAt;
+				const verdict = judgeLaunch(latest, boundLaunchId, now());
+				boundLaunchId = latest.id;
 				if (verdict.kind === "send") return await sendHandoff(project, task, opts, verdict.target);
 				if (verdict.kind === "abandon") return await abandon(project, task, opts, verdict.reason);
 				if (!badged && now() >= startedAt + MAX_WAIT_MS) {
@@ -180,21 +181,21 @@ type LaunchVerdict =
 	| { kind: "abandon"; reason: AbandonReason };
 
 /**
- * What the task's latest launch says about typing the note. `boundLaunchedAt` is the launch the
+ * What the task's latest launch says about typing the note. `boundLaunchId` is the launch the
  * handoff first saw: a different one now means a restart, and the note is meant for the agent that is gone.
  * A launch with start receipts is typed into only after its SessionStart, into the pane that sent it;
- * one without them (Codex, Gemini) only after it has stayed alive for a settle window.
+ * one without them (Codex, Gemini, a Claude resume) only after it has stayed alive for a settle window.
  */
-function judgeLaunch(launch: AgentSessionRecord, boundLaunchedAt: number | null, nowMs: number): LaunchVerdict {
-	if (boundLaunchedAt !== null && launch.launchedAt !== boundLaunchedAt) return { kind: "abandon", reason: { kind: "restarted" } };
+function judgeLaunch({ id, record }: { id: string; record: AgentSessionRecord }, boundLaunchId: string | null, nowMs: number): LaunchVerdict {
+	if (boundLaunchId !== null && id !== boundLaunchId) return { kind: "abandon", reason: { kind: "restarted" } };
 	// Exit wins over start: whatever the agent reported, its pane is a bare shell now.
-	if (launch.exitedAt !== null) return { kind: "abandon", reason: { kind: "exited", exitCode: launch.exitCode } };
-	if (launch.startReceipts) {
-		const target: ScheduledMessageTarget | null = launch.paneId ? { kind: "pane", paneId: launch.paneId } : null;
-		return launch.startedAt !== null ? { kind: "send", target } : { kind: "wait" };
+	if (record.exitedAt !== null) return { kind: "abandon", reason: { kind: "exited", exitCode: record.exitCode } };
+	if (record.startReceipts) {
+		const target: ScheduledMessageTarget | null = record.paneId ? { kind: "pane", paneId: record.paneId } : null;
+		return record.startedAt !== null ? { kind: "send", target } : { kind: "wait" };
 	}
 	// A random launch id never learns its pane, so the note goes to the task's main agent.
-	return nowMs >= (launch.launchedAt ?? 0) + LAUNCH_SETTLE_MS ? { kind: "send", target: null } : { kind: "wait" };
+	return nowMs >= (record.launchedAt ?? 0) + LAUNCH_SETTLE_MS ? { kind: "send", target: null } : { kind: "wait" };
 }
 
 function waitsForSessionCapture(pane: { agentCmd?: string; agentFamily?: Parameters<typeof getAgentAdapter>[1] | null }): boolean {
@@ -219,12 +220,13 @@ async function sendHandoff(
 	return true;
 }
 
-type AbandonReason = { kind: "exited"; exitCode: number | null } | { kind: "restarted" } | { kind: "never-ready" };
+type AbandonReason = { kind: "exited"; exitCode: number | null } | { kind: "restarted" } | { kind: "never-ready" } | { kind: "no-agent" };
 
 const TOAST_TEXT: Record<AbandonReason["kind"], string> = {
 	exited: "This task was launched by an agent, but its agent exited before the handoff note could be delivered.",
 	restarted: "This task was launched by an agent, but its agent was restarted before the handoff note could be delivered.",
 	"never-ready": "This task was launched by an agent, but the handoff note could not be delivered.",
+	"no-agent": "This task was launched by an agent, but no agent was started in it, so the handoff note could not be delivered.",
 };
 
 async function abandon(project: Project, task: Task, opts: { source: AgentMessageSource }, reason: AbandonReason): Promise<false> {
@@ -244,17 +246,20 @@ function launcherText(ref: string, reason: AbandonReason): string {
 			return `Task ${ref} was launched by you, but its agent was restarted before it took the handoff note, so the note was not typed. Check that task's terminal.`;
 		case "never-ready":
 			return `Task ${ref} was launched by you, but its agent never became ready for the handoff note, so nothing was typed. Check that task's terminal.`;
+		case "no-agent":
+			return `Task ${ref} was launched by you, but no agent was started in it, so the handoff note was not typed. Check that task's terminal.`;
 	}
 }
 
 /** Tell the launching task its launch did not take. Best-effort: a launcher that is gone or finished is skipped. */
 async function notifyLauncher(project: Project, task: Task, source: AgentMessageSource, reason: AbandonReason): Promise<void> {
 	try {
-		const { resolveTaskAcrossProjects } = await import("./cli-socket/task-resolution");
+		const { resolveTaskAcrossProjects, isSeqSharedOnBoard } = await import("./cli-socket/task-resolution");
 		const launcher = await resolveTaskAcrossProjects(source.taskId);
 		if (!launcher) return;
 		const ref = formatTaskRefFor(task.seq, project.id, launcher.project.id);
-		const named = (await namesVariant(project, task)) ? `${ref} (variant ${task.variantIndex})` : ref;
+		// A variant shares its seq with its siblings, so the seq alone would not say which task failed.
+		const named = task.variantIndex != null && (await isSeqSharedOnBoard(project, task)) ? `${ref} (variant ${task.variantIndex})` : ref;
 		// Held like any message to a busy agent: the user may be typing into the launcher.
 		await sendMessageImmediately(launcher.task, launcherText(named, reason), null, null, {
 			subject: `Launch of ${named} failed`,
@@ -262,16 +267,6 @@ async function notifyLauncher(project: Project, task: Task, source: AgentMessage
 		});
 	} catch (err) {
 		log.warn("Could not tell the launcher its launch failed", { taskId: task.id.slice(0, 8), error: String(err) });
-	}
-}
-
-/** A variant shares its seq with its siblings, so the seq alone does not say which task failed. Pessimistic if the board cannot be read. */
-async function namesVariant(project: Project, task: Task): Promise<boolean> {
-	if (task.variantIndex == null) return false;
-	try {
-		return seqIsShared(task, await data.loadTasks(project));
-	} catch {
-		return true;
 	}
 }
 

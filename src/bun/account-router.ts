@@ -27,14 +27,18 @@ const log = createLogger("account-router");
 export class NoEligibleAccountError extends Error {
 	override name = "NoEligibleAccountError";
 
+	/** `conversation`: accounts have room, but none can see the conversation being resumed. */
 	constructor(
 		readonly kind: RoutableAccountKind,
 		readonly earliestResetAt: number | null,
+		readonly reason: "limits" | "conversation" = "limits",
 	) {
 		super(
-			earliestResetAt
-				? `No ${kind} subscription account has room for Auto until ${new Date(earliestResetAt).toISOString()}`
-				: `No ${kind} subscription account is available for Auto`,
+			reason === "conversation"
+				? `Auto has no ${kind} account that can see this conversation`
+				: earliestResetAt
+					? `No ${kind} subscription account has room for Auto until ${new Date(earliestResetAt).toISOString()}`
+					: `No ${kind} subscription account is available for Auto`,
 		);
 	}
 }
@@ -89,17 +93,13 @@ function liveReservations(kind: RoutableAccountKind, now: number): TaggedReserva
 }
 
 /** A project's exclusions only add to the app-wide ones; they never re-admit a login. */
-async function routingInputs(kind: RoutableAccountKind, exclusions: readonly string[], canUse?: AccountFilter) {
+async function routingInputs(kind: RoutableAccountKind, exclusions: readonly string[]) {
 	const [state, report, settings] = await Promise.all([
 		listAgentAccounts(),
 		Promise.resolve(getCachedRateLimitsReport() ?? getAgentRateLimitsReport()),
 		loadSettings(),
 	]);
-	const accounts = buildRoutableAccounts(kind, state, report, [...(settings.autoAccountExclusions ?? []), ...exclusions]);
-	if (!canUse) return accounts;
-	// Dropped before ranking, so a login another account duplicates is judged on its own folder.
-	const usable = await Promise.all(accounts.map((account) => canUse(account.id)));
-	return accounts.filter((_, i) => usable[i]);
+	return buildRoutableAccounts(kind, state, report, [...(settings.autoAccountExclusions ?? []), ...exclusions]);
 }
 
 /** Whether a launch left on the default should be routed for this harness. */
@@ -121,14 +121,21 @@ export async function pickAutoAccount(opts: {
 	/** Logins it rejects are never ranked or reserved: a resume needs one that can see its conversation. */
 	canUse?: AccountFilter;
 }): Promise<AutoAccountPick> {
-	const accounts = await routingInputs(opts.kind, opts.exclusions ?? [], opts.canUse);
+	const all = await routingInputs(opts.kind, opts.exclusions ?? []);
+	// Dropped before ranking, so a login another account duplicates is judged on its own folder.
+	// Metered and excluded logins are dropped by the router anyway, so the filter never reads their folders.
+	const usable = opts.canUse ? await Promise.all(all.map((account) => account.metered || account.excluded || opts.canUse!(account.id))) : null;
+	const accounts = usable ? all.filter((_, i) => usable[i]) : all;
 	const now = Date.now();
-	const result = routeAccount({ accounts, reservations: liveReservations(opts.kind, now), now, cooling: cooling.get(opts.kind) });
+	const live = liveReservations(opts.kind, now);
+	const result = routeAccount({ accounts, reservations: live, now, cooling: cooling.get(opts.kind) });
 	cooling.set(opts.kind, result.cooling);
 	if (!result.picked) {
+		// The filter is to blame only when the same pool without it would have had a pick.
+		const blamesFilter = accounts.length < all.length && routeAccount({ accounts: all, reservations: live, now, cooling: cooling.get(opts.kind) }).picked;
 		const earliest = result.reason.code === "none" ? result.reason.earliestResetAt : null;
-		log.info("Auto account: nothing eligible", { kind: opts.kind, earliest });
-		throw new NoEligibleAccountError(opts.kind, earliest);
+		log.info("Auto account: nothing eligible", { kind: opts.kind, earliest, blamesFilter });
+		throw new NoEligibleAccountError(opts.kind, earliest, blamesFilter ? "conversation" : "limits");
 	}
 	reservations.push({
 		key: opts.reservationKey,

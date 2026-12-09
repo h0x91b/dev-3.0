@@ -214,6 +214,13 @@ describe("reopen of a Claude task when Auto finds no account", () => {
 		expect(outcome).toMatchObject({ followUp: { type: "preparationSucceeded" } });
 	});
 
+	it("tells the user to pick an account when none can see the conversation", async () => {
+		chooseTaskCodexConversations.mockResolvedValue(new Map());
+		vi.mocked(launchTaskPty).mockRejectedValueOnce(new NoEligibleAccountError("claude", null, "conversation"));
+		await executeLifecycleEffect(reopen(), context(task({ agentId: "builtin-claude", configId: null })));
+		expect(launchArgs()[7]).toMatchObject({ shellNotice: "Auto has no claude account that can see this conversation. Pick an account in Resume Session, or use Start Fresh." });
+	});
+
 	it("still fails the preparation for any other launch error", async () => {
 		chooseTaskCodexConversations.mockResolvedValue(new Map());
 		vi.mocked(launchTaskPty).mockRejectedValueOnce(new Error("boom"));

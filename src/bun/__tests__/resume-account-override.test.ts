@@ -22,11 +22,12 @@ vi.mock("../agents", () => ({
 }));
 vi.mock("../agent-accounts", () => {
 	const getActiveClaudeConfigDir = vi.fn(async (id: string | null) => (id ? `/accounts/${id}` : null));
+	const effectiveClaudeConfigDir = vi.fn((id: string | null) => (id ? `/accounts/${id}` : "/home/u/.claude"));
 	return {
 		codexAccountIdForHome: vi.fn(() => "codex-acct"),
 		defaultAccountPaths: vi.fn(() => ({ claudeHome: "/home/u/.claude" })),
 		getActiveClaudeConfigDir,
-		effectiveClaudeConfigDir: async (id: string | null) => (await getActiveClaudeConfigDir(id)) ?? "/home/u/.claude",
+		effectiveClaudeConfigDir,
 	};
 });
 vi.mock("../agent-transcripts", () => ({
@@ -76,7 +77,7 @@ vi.mock("../rpc-handlers/tmux-pty/task-state", () => ({
 
 import * as data from "../data";
 import * as agents from "../agents";
-import { getActiveClaudeConfigDir } from "../agent-accounts";
+import { effectiveClaudeConfigDir } from "../agent-accounts";
 import { claudeConfigDirHasSession } from "../agent-transcripts";
 import { chooseTaskCodexConversations } from "../codex-task-selection";
 import { launchTaskPty } from "../rpc-handlers/tmux-pty/task-launch";
@@ -170,7 +171,7 @@ describe("resume with an account override", () => {
 		arrange([claudePane]);
 		await resumeTaskSession("t1");
 		expect(launchedAccount()).toBe("acct-old");
-		expect(getActiveClaudeConfigDir).not.toHaveBeenCalled();
+		expect(effectiveClaudeConfigDir).not.toHaveBeenCalled();
 		expect(vi.mocked(data.updateTask).mock.calls.some((call) => "accountId" in call[2])).toBe(false);
 	});
 
@@ -246,7 +247,7 @@ describe("resume with an account override", () => {
 		expect(launchTaskPty).not.toHaveBeenCalled();
 
 		arrange([claudePane]);
-		vi.mocked(getActiveClaudeConfigDir).mockRejectedValueOnce(new Error("Unknown Claude account: nope"));
+		vi.mocked(effectiveClaudeConfigDir).mockImplementationOnce(() => { throw new Error("Unknown Claude account: nope"); });
 		await expect(resumeTaskSession("t1", { accountId: "nope" })).rejects.toMatchObject({ reason: "account-invalid", message: "Unknown Claude account: nope" });
 		expect(wakeIfHibernated).not.toHaveBeenCalled();
 	});

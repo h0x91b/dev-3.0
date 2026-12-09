@@ -20,11 +20,12 @@ vi.mock("../agents", () => ({
 }));
 vi.mock("../agent-accounts", () => {
 	const getActiveClaudeConfigDir = vi.fn(async (id: string | null) => (id ? `/accounts/${id}` : null));
+	const effectiveClaudeConfigDir = vi.fn((id: string | null) => (id ? `/accounts/${id}` : "/home/u/.claude"));
 	return {
 		codexAccountIdForHome: vi.fn(() => "codex-acct"),
 		defaultAccountPaths: vi.fn(() => ({ claudeHome: "/home/u/.claude" })),
 		getActiveClaudeConfigDir,
-		effectiveClaudeConfigDir: async (id: string | null) => (await getActiveClaudeConfigDir(id)) ?? "/home/u/.claude",
+		effectiveClaudeConfigDir,
 	};
 });
 vi.mock("../agent-transcripts", () => ({

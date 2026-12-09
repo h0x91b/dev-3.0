@@ -288,7 +288,7 @@ export async function assertResumeAccountUsable(
 		throw new ResumeUnavailableError("account-invalid", "No saved pane runs Claude, so there is no account to switch. A Codex conversation stays on the account it started on.", reports);
 	}
 	try {
-		return await effectiveClaudeConfigDir(accountId);
+		return effectiveClaudeConfigDir(accountId);
 	} catch (err) {
 		throw new ResumeUnavailableError("account-invalid", err instanceof Error ? err.message : String(err), reports);
 	}
@@ -457,7 +457,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 			const livePaneIds = (await pty.listPaneIds(task.id, socket)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
 			const mainPaneId = anchorPaneId && livePaneIds.includes(anchorPaneId) ? anchorPaneId : livePaneIds[0] ?? null;
 			const restoreWindowSizing = await giveWindowRoom(task.id, socket);
-			const paneIdUpdates: Array<{ index: number; paneId: string; accountId: string | null | undefined; sessionId: string | null; projectLogin: boolean; openCodeSessionId: string | null }> = [];
+			const paneIdUpdates: Array<{ index: number; paneId: string; accountId: string | null | undefined; sessionId: string | null; projectLogin: boolean; openCodeSessionId: string | null; reservationKey: string }> = [];
 			// A surviving session may not have been reattached since the app restarted: refresh once, before any tab opens.
 			if (panes.some((pane, i) => i > 0 && !skip?.has(i) && pane.window)) {
 				const session = taskSessionName(task.id);
@@ -475,6 +475,8 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 				const pane = panes[i];
 				let openCodeSessionId: string | null = null;
 				const reservationKey = `${task.id}:resume-pane:${crypto.randomUUID()}`;
+				// A pane that never spawned gives its Auto reservation back, whichever way the iteration ends.
+				let spawned = false;
 				try {
 					const paneResume = targets[i].sessionId;
 					const codexHome = codexHomes.get(i);
@@ -570,14 +572,18 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 						break;
 					}
 					const resumedSessionId = openCodeSessionId ?? freshSessionId ?? paneResume;
-					if (newPaneId) paneIdUpdates.push({ index: i, paneId: newPaneId, accountId, sessionId: resumedSessionId, projectLogin, openCodeSessionId });
+					if (newPaneId) {
+						spawned = true;
+						paneIdUpdates.push({ index: i, paneId: newPaneId, accountId, sessionId: resumedSessionId, projectLogin, openCodeSessionId, reservationKey });
+					}
 					if (reports) reports[i] = { ...reports[i], status: "resumed", paneId: newPaneId ?? null, accountId: accountId ?? null, sessionId: resumedSessionId };
 					log.info("Resumed extra pane", { taskId: task.id.slice(0, 8), paneIndex: i, paneId: newPaneId, command: resumeCmd.slice(0, 100) });
 				} catch (err) {
-					releaseAccountReservation(reservationKey);
 					if (openCodeSessionId) await stopServer(openCodeSessionId);
 					log.warn("Failed to resume extra pane", { taskId: task.id.slice(0, 8), paneIndex: i, error: String(err) });
 					if (reports) reports[i] = { ...reports[i], status: "failed", detail: String(err) };
+				} finally {
+					if (!spawned) releaseAccountReservation(reservationKey);
 				}
 			}
 			await restoreWindowSizing();
@@ -585,6 +591,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 			/** Closes panes nobody recorded and stops their OpenCode servers, each guarded so one failure leaves no other behind. */
 			const discard = async (updates: typeof paneIdUpdates, detail: string) => {
 				for (const update of updates) {
+					releaseAccountReservation(update.reservationKey);
 					await tmux.killPane(update.paneId, { socket }).catch((closeError) => {
 						log.warn("Could not close an unregistered resumed pane", { paneId: update.paneId, error: String(closeError) });
 					});

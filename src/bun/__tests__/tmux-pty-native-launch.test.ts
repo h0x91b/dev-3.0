@@ -270,7 +270,7 @@ import { getAgentAdapter } from "../../shared/agent-adapters/registry";
 import { claudeSessionStartHookInstalled } from "../../shared/agent-hooks";
 import { hookCliSupports } from "../hook-cli-capability";
 import { mainAgentNeverStarted } from "../../shared/agent-launch-failure";
-import { agentSessionRecord, isLatestAgentLaunch, noteAgentExited, noteAgentLaunched, noteAgentSessionStarted, resetAgentSessionRecordsForTests } from "../agent-session-receipts";
+import { agentSessionRecord, isLatestAgentLaunch, noteAgentExited, resetAgentSessionRecordsForTests } from "../agent-session-receipts";
 
 const { launchTaskPty, tmuxPtyHandlers } = await import("../rpc-handlers/tmux-pty");
 
@@ -1195,23 +1195,41 @@ describe("launch registration of a fresh Claude session", () => {
 		expect(exitReports()).toEqual([]);
 	});
 
-	it("registers a Claude resume under its conversation id with start receipts, and the exit report carries that id", async () => {
+	it("reports a resumed conversation's exit under a launch id of its own, never the old session id: a resume sends no SessionStart", async () => {
 		await launchTaskPty(makeProject(), makeTask(), WORKTREE, null, null, false, true, { sessionId: "old-session" });
-		expect(launchReport()).toEqual({ launchId: "old-session", startReceipts: true });
+		const { launchId, startReceipts } = launchReport();
+		expect(launchId).not.toBe("old-session");
+		expect(startReceipts).toBe(false);
+		expect(agentSessionRecord(TASK_ID, "old-session")).toBeNull();
 	});
 
-	it("starts a resume's record clean: an earlier run of the same conversation leaves no start or exit behind", async () => {
-		noteAgentLaunched(TASK_ID, "old-session", { startReceipts: true }, 100);
-		noteAgentSessionStarted(TASK_ID, "old-session", "%old", 200);
-		noteAgentExited(TASK_ID, "old-session", 0, 300);
+	it("gives every resume of the same conversation a launch id of its own", async () => {
 		await launchTaskPty(makeProject(), makeTask(), WORKTREE, null, null, false, true, { sessionId: "old-session" });
-		expect(agentSessionRecord(TASK_ID, "old-session")).toMatchObject({ startedAt: null, paneId: null, exitedAt: null, exitCode: null, startReceipts: true });
-		expect(isLatestAgentLaunch(TASK_ID, "old-session")).toBe(true);
+		const first = launchReport().launchId;
+		vi.mocked(sharedPure.buildCmdScript).mockClear();
+		await launchTaskPty(makeProject(), makeTask(), WORKTREE, null, null, false, true, { sessionId: "old-session" });
+		const second = launchReport().launchId;
+		expect(second).not.toBe(first);
+		expect(isLatestAgentLaunch(TASK_ID, second)).toBe(true);
+		expect(isLatestAgentLaunch(TASK_ID, first)).toBe(false);
 	});
 
-	it("reports a Claude exit before the resume's SessionStart as early", async () => {
+	it("a resume's early exit is not 'early' (it never expected a SessionStart) and leaves the pane's conversation resumable", async () => {
 		await launchTaskPty(makeProject(), makeTask(), WORKTREE, null, null, false, true, { sessionId: "old-session" });
-		expect(noteAgentExited(TASK_ID, "old-session", 1)).toBe("early");
+		const { launchId } = launchReport();
+		expect(noteAgentExited(TASK_ID, launchId, 2)).toBe("crashed");
+		const failure = { exitCode: 2, at: "t", output: null, neverStarted: false, sessionId: launchId };
+		expect(mainAgentNeverStarted({ launchFailure: failure, sessionState: { panes: [{ sessionId: "old-session" }] } } as unknown as Task)).toBe(false);
+	});
+
+	it("clears the failure of an earlier launch when a resume starts, but keeps one recorded for the resume itself", async () => {
+		await launchTaskPty(makeProject(), makeTask(), WORKTREE, null, null, false, true, { sessionId: "old-session" });
+		const { launchId } = launchReport();
+		const row = (sessionId: string) => ({ launchFailure: { exitCode: 2, at: "t", output: null, neverStarted: true, sessionId } }) as Task;
+		const mutator = vi.mocked(data.updateTaskWith).mock.calls.map((call) => call[2] as (t: Task) => { updates: Partial<Task> })
+			.find((candidate) => "launchFailure" in candidate(row("earlier-launch")).updates)!;
+		expect(mutator(row("earlier-launch")).updates).toEqual({ launchFailure: undefined });
+		expect(mutator(row(launchId)).updates).toEqual({});
 	});
 
 	it("gives a resume without a conversation id a launch id of its own and no start receipts", async () => {
@@ -1219,15 +1237,6 @@ describe("launch registration of a fresh Claude session", () => {
 		const { launchId, startReceipts } = launchReport();
 		expect(launchId).toMatch(/^[0-9a-f-]{36}$/);
 		expect(startReceipts).toBe(false);
-	});
-
-	it("gives a resume without the SessionStart hook an exit-only launch id of its own", async () => {
-		vi.mocked(claudeSessionStartHookInstalled).mockReturnValue(false);
-		await launchTaskPty(makeProject(), makeTask(), WORKTREE, null, null, false, true, { sessionId: "old-session" });
-		const { launchId, startReceipts } = launchReport();
-		expect(launchId).not.toBe("old-session");
-		expect(startReceipts).toBe(false);
-		expect(agentSessionRecord(TASK_ID, "old-session")).toBeNull();
 	});
 
 	it("falls back to an exit-only report when the worktree's settings lack dev3's SessionStart hook", async () => {

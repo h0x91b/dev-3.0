@@ -383,7 +383,7 @@ async function launchReopenedMain(
 		await launchTaskPty(project, task, worktreePath, agentId, configId, true, resume, opts);
 	} catch (error) {
 		if (!(error instanceof NoEligibleAccountError)) throw error;
-		const reason = `${error.message}. Use Resume Session once an account has room.`;
+		const reason = `${error.message}. ${error.reason === "conversation" ? "Pick an account in Resume Session, or use Start Fresh." : "Use Resume Session once an account has room."}`;
 		log.warn("Reopen found no account for Auto — opening a plain shell", { taskId: task.id.slice(0, 8), reason: error.message });
 		pushCliAttention({ taskId: task.id, projectId: task.projectId, reason });
 		await launchTaskPty(project, task, worktreePath, agentId, configId, true, false, { ...extraOpts, shellNotice: reason });

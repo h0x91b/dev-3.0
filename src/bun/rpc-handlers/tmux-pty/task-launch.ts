@@ -785,14 +785,14 @@ async function launchTaskPtyOnce(
 		family: resolvedAgentFamily,
 	});
 
-	// A Claude session reports SessionStart once it is past its startup dialogs;
-	// remember the spawn so the handoff and the wrapper's exit report can tell
-	// "still at the trust prompt" from "running" (#2034). A resume keeps writing
-	// under its conversation id, so it is tracked by that id.
+	// A fresh Claude session reports SessionStart once it is past its startup
+	// dialogs; remember the spawn so the handoff and the wrapper's exit report can
+	// tell "still at the trust prompt" from "running" (#2034). A resume sends no
+	// SessionStart (the hook matcher excludes it), so it gets a launch id per spawn.
 	// Never on a reconnect: the agent already running there kept its old session.
 	const trackedSessionId = opts?.shellNotice || skipSessionPersist ? null
 		: resumeFresh ? opts?.freshSessionId ?? null
-		: resume ? sessionId ?? null
+		: resume ? null
 		: freshLaunchSessionId;
 	let exitReport: string[] | undefined;
 	let registeredLaunchId: string | null = null;
@@ -807,7 +807,7 @@ async function launchTaskPtyOnce(
 		exitReport = agentExitReportArgv(task.id, trackedSessionId);
 	} else if (!opts?.shellNotice && !skipSessionPersist && resolvedBaseCmd && resolvedBaseCmd !== "bash"
 		&& await hookCliSupports(AGENT_EXITED_METHOD)) {
-		// No start receipts here (Codex, Gemini, a Claude resume without an id…): a bare launch id
+		// No start receipts here (Codex, Gemini, a Claude resume…): a bare launch id
 		// still ties the exit to this spawn, and only a non-zero code moves the card.
 		const launchId = crypto.randomUUID();
 		noteAgentLaunched(task.id, launchId, { startReceipts: false });

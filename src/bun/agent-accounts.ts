@@ -942,15 +942,19 @@ export async function getActiveClaudeConfigDir(
 	accountIdOverride?: string | null,
 	paths: AccountPaths = defaultAccountPaths(),
 ): Promise<string | null> {
-	const selected = selectedClaudeAccount(loadRegistry(paths), accountIdOverride, paths);
-	if (!selected) return null;
-	scaffoldClaudeAccountDir(selected.dir, paths); // backfill entries added since this account was created
-	return selected.dir;
+	const dir = claudeAccountConfigDir(accountIdOverride, paths);
+	if (dir) scaffoldClaudeAccountDir(dir, paths); // backfill entries added since this account was created
+	return dir;
+}
+
+/** The folder `getActiveClaudeConfigDir` would return, resolved without writing anything; null is ~/.claude. */
+export function claudeAccountConfigDir(accountIdOverride?: string | null, paths: AccountPaths = defaultAccountPaths()): string | null {
+	return selectedClaudeAccount(loadRegistry(paths), accountIdOverride, paths)?.dir ?? null;
 }
 
 /** The Claude folder a launch on this account (null: the system login) reads its conversations from. */
-export async function effectiveClaudeConfigDir(accountId: string | null): Promise<string> {
-	return (await getActiveClaudeConfigDir(accountId)) ?? defaultAccountPaths().claudeHome;
+export function effectiveClaudeConfigDir(accountId: string | null, paths: AccountPaths = defaultAccountPaths()): string {
+	return claudeAccountConfigDir(accountId, paths) ?? paths.claudeHome;
 }
 
 /** Fan the profile's model overrides into the four Claude alias slots

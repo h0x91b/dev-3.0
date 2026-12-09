@@ -137,7 +137,19 @@ describe("pickAutoAccount", () => {
 
 	it("fails like an exhausted pool when no login passes the filter", async () => {
 		setup([account("a"), account("b")], [snapshot("a", 10), snapshot("b", 40)]);
-		await expect(pickAutoAccount({ kind: "claude", reservationKey: "f3", canUse: () => false })).rejects.toBeInstanceOf(NoEligibleAccountError);
+		await expect(pickAutoAccount({ kind: "claude", reservationKey: "f3", canUse: () => false })).rejects.toMatchObject({ reason: "conversation", message: "Auto has no claude account that can see this conversation" });
+	});
+
+	it("never asks the filter about a metered or excluded login", async () => {
+		setup([account("a"), account("api", { auth: "api", identity: null }), account("x")], [snapshot("a", 10), snapshot("x", 10)]);
+		const canUse = vi.fn(async (_id: string | null) => true);
+		await pickAutoAccount({ kind: "claude", exclusions: ["x"], reservationKey: "f5", canUse });
+		expect(canUse.mock.calls.map(([id]) => id)).toEqual(["a"]);
+	});
+
+	it("blames the limits, not the filter, when the usable logins are all spent", async () => {
+		setup([account("a"), account("b")], [snapshot("a", 99, 99), snapshot("b", 99, 99)]);
+		await expect(pickAutoAccount({ kind: "claude", reservationKey: "f4", canUse: (id) => id === "b" })).rejects.toMatchObject({ reason: "limits" });
 	});
 
 	it("honours the project's exclusions", async () => {

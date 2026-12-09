@@ -445,7 +445,7 @@ export async function withSenderAgent(source: AgentMessageSource, params: Record
 }
 
 /** {@link seqIsShared} against a project's live task list; pessimistic if it cannot be read. */
-async function isSeqSharedOnBoard(project: Project, task: Task): Promise<boolean> {
+export async function isSeqSharedOnBoard(project: Project, task: Task): Promise<boolean> {
 	try {
 		return seqIsShared(task, await data.loadTasks(project));
 	} catch {

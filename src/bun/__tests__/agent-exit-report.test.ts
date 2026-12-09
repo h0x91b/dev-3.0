@@ -25,6 +25,7 @@ import * as data from "../data";
 import { tmux } from "../tmux";
 import { forgetClaudeSessionDump } from "../rate-limit-monitor";
 import { agentSessionRecord, noteAgentLaunched, resetAgentSessionRecordsForTests } from "../agent-session-receipts";
+import { mainAgentNeverStarted } from "../../shared/agent-launch-failure";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import { claudeApprovals } from "../claude-approval-state";
 
@@ -302,6 +303,30 @@ describe("the failed launch's cause is kept on the task", () => {
 		await sessionStarted("%2");
 		await agentHandlers["agent.sessionStarted"]!({ taskId: "task", projectId: "project", sessionId: "another-session", source: "clear", paneId: "%3" });
 		expect(data.updateTask).not.toHaveBeenCalled();
+		expect(data.updateTaskWith).not.toHaveBeenCalled();
+	});
+});
+
+// A resume sends no SessionStart and gets a launch id per invocation. A failure recorded under that id
+// must never look like "the conversation never existed": the next Resume would start it over.
+describe("a Claude resume's launch", () => {
+	const LAUNCH = "99999999-8888-4777-8666-555555555555";
+
+	it("exiting early moves the card, and its failure does not make the pane's conversation look never started", async () => {
+		noteAgentLaunched("task", LAUNCH, { startReceipts: false });
+		await expect(agentHandlers["agent.exited"]!({ taskId: "task", projectId: "project", sessionId: LAUNCH, exitCode: 2, paneId: "%1" })).resolves.toEqual({ moved: true });
+
+		const mutator = vi.mocked(data.updateTaskWith).mock.calls[0]![2] as (t: Task) => { updates: Partial<Task> };
+		const launchFailure = mutator(fixtures.task).updates.launchFailure;
+		expect(launchFailure).toMatchObject({ neverStarted: false, sessionId: LAUNCH });
+		expect(mainAgentNeverStarted({ ...fixtures.task, launchFailure })).toBe(false);
+	});
+
+	it("a late exit report of an older run of the same conversation leaves the new launch alone", async () => {
+		noteAgentLaunched("task", "older-run", { startReceipts: false });
+		noteAgentLaunched("task", LAUNCH, { startReceipts: false });
+		await expect(agentHandlers["agent.exited"]!({ taskId: "task", projectId: "project", sessionId: "older-run", exitCode: 1, paneId: "%1" })).resolves.toEqual({ moved: false });
+		expect(agentSessionRecord("task", LAUNCH)).toMatchObject({ exitedAt: null, exitCode: null });
 		expect(data.updateTaskWith).not.toHaveBeenCalled();
 	});
 });

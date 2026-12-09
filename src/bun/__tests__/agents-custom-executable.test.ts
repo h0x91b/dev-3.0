@@ -23,7 +23,7 @@ vi.mock("../agent-accounts", async (importOriginal) => {
 		claudeAccountRegistered: (id: string) => actual.claudeAccountRegistered(id, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountSignedIntoDir: (id: string, dir: string) => actual.claudeAccountSignedIntoDir(id, dir, state.paths as import("../agent-accounts").AccountPaths),
 		otherAccountsEnvCleanup: () => actual.otherAccountsEnvCleanup(state.paths as import("../agent-accounts").AccountPaths),
-		effectiveClaudeConfigDir: async (id: string | null) => (await actual.getActiveClaudeConfigDir(id, state.paths as import("../agent-accounts").AccountPaths)) ?? (state.paths as import("../agent-accounts").AccountPaths).claudeHome,
+		effectiveClaudeConfigDir: (id: string | null) => actual.effectiveClaudeConfigDir(id, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountDir: (id: string, paths?: import("../agent-accounts").AccountPaths) => actual.claudeAccountDir(id, paths ?? (state.paths as import("../agent-accounts").AccountPaths)),
 	};
 });
@@ -539,9 +539,10 @@ describe("a resume that has no saved account", () => {
 			return slot;
 		}
 		async function arrange() {
-			const { paths, picked } = await twoAccounts();
+			const paths = state.paths as AccountPaths;
 			mkdirSync(join(paths.claudeHome, "projects", "-repo"), { recursive: true });
 			writeFileSync(join(paths.claudeHome, "projects", "-repo", `${SESSION}.jsonl`), "{}\n");
+			const { picked } = await twoAccounts();
 			return { paths, shared: picked, linked: await linkedSlot(paths) };
 		}
 		const resume = (sessionId?: string) => resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, ...(sessionId ? { sessionId } : {}), autoRouting: routing });
@@ -566,11 +567,15 @@ describe("a resume that has no saved account", () => {
 			await expect(resume(SESSION)).rejects.toThrow("nothing eligible");
 		});
 
-		it("does not route a resume that has no conversation id", async () => {
-			await arrange();
-			const resolved = await resume();
-			expect(pickAutoAccount).not.toHaveBeenCalled();
-			expect(resolved.accountPick).toBeUndefined();
+		it("routes a resume with no conversation id only onto an account that holds a transcript of this worktree", async () => {
+			const { paths, shared, linked } = await arrange();
+			mkdirSync(claudeTranscriptDir(paths.claudeHome, ctx.worktreePath), { recursive: true });
+			writeFileSync(join(claudeTranscriptDir(paths.claudeHome, ctx.worktreePath), "older.jsonl"), "{}\n");
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([linked.id, shared.id], opts));
+			expect((await resume()).accountPick?.accountId).toBe(shared.id);
+
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([linked.id], opts));
+			await expect(resume()).rejects.toThrow("nothing eligible");
 		});
 
 		it("puts no filter on a new conversation started under a resume", async () => {
