@@ -22,10 +22,14 @@ export function formatDate(iso: string): string {
 	}
 }
 
-/** The note `addTaskNote` just appended: the one id in `after` that `before` lacks. */
+/**
+ * The user note `addTaskNote` just appended: the newest user-sourced id in `after` that `before`
+ * lacks. An agent's `dev3 note add` can land while the add is in flight.
+ */
 export function addedNoteId(before: TaskNote[] | undefined, after: TaskNote[] | undefined): string | null {
 	const known = new Set((before ?? []).map((note) => note.id));
-	return (after ?? []).find((note) => !known.has(note.id))?.id ?? null;
+	const added = (after ?? []).filter((note) => !known.has(note.id) && note.source === "user");
+	return added.length > 0 ? added[added.length - 1].id : null;
 }
 
 /** Lines an agent-written note shows before it folds. Written out literally —
@@ -61,6 +65,8 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp, aut
 	const onDeleteRef = useRef(onDelete);
 	onDeleteRef.current = onDelete;
 	const discardedRef = useRef(false);
+	/** Local text the saved content has not caught up with yet. */
+	const dirtyRef = useRef(false);
 	const pastingRef = useRef(false);
 
 	// Only a folded body can be measured, so the verdict is taken while clamped
@@ -72,6 +78,7 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp, aut
 	}, [clamp, expanded, note.content]);
 
 	const insertPath = useCallback((path: string) => {
+		dirtyRef.current = true;
 		setValue((prev) => {
 			const el = textareaRef.current;
 			if (!el) {
@@ -103,6 +110,7 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp, aut
 
 	const handleRemovePath = useCallback((pathToRemove: string) => {
 		const next = removeImagePath(value, pathToRemove);
+		dirtyRef.current = true;
 		setValue(next);
 		onSave(next);
 	}, [value, onSave]);
@@ -113,6 +121,7 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp, aut
 
 	function handleChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
 		const newValue = e.target.value;
+		dirtyRef.current = true;
 		setValue(newValue);
 		debouncedSave(newValue);
 	}
@@ -124,9 +133,10 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp, aut
 	}, [note.id]);
 
 	// The same note can be on screen twice (inspector preview under the notes
-	// overlay); the copy nobody is typing in follows the saved content.
+	// overlay); a copy with no unsaved typing follows the saved content.
 	useEffect(() => {
-		if (!editingRef.current) setValue(note.content);
+		if (note.content === valueRef.current) dirtyRef.current = false;
+		else if (!dirtyRef.current) setValue(note.content);
 	}, [note.content]);
 
 	/** The × and the blank-note cleanup can both fire for one note; the delete goes out once. */
@@ -149,6 +159,8 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp, aut
 		if (attaching()) return;
 		editingRef.current = false;
 		discardIfBlank();
+		// Another copy of this note may be focused next; it must see this text, not the stale save.
+		debouncedSave.flush();
 	}
 
 	function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {

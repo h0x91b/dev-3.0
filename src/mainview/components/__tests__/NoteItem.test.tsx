@@ -165,6 +165,31 @@ describe("NoteItem — abandoned blank notes", () => {
 		expect(field().value).toBe("abc");
 	});
 
+	it("lets a focused copy with no typing of its own follow the saved content", () => {
+		const { rerenderWith, onDelete } = renderItem(userNote(""));
+		rerenderWith(userNote("typed in the other copy"));
+		expect(field().value).toBe("typed in the other copy");
+		clickAway();
+		expect(onDelete).not.toHaveBeenCalled();
+	});
+
+	it("saves typed text at once when the field loses focus", () => {
+		const { onSave } = renderItem(userNote(""));
+		fireEvent.change(field(), { target: { value: "hello" } });
+		clickAway();
+		expect(onSave).toHaveBeenCalledWith("hello");
+	});
+
+	it("discards on blur again once a drag ended without a dragleave", () => {
+		const { onDelete } = renderItem(userNote(""), { projectId: "p1" });
+		fireEvent.dragEnter(field().parentElement!);
+		act(() => {
+			window.dispatchEvent(new Event("dragend"));
+		});
+		clickAway();
+		expect(onDelete).toHaveBeenCalledTimes(1);
+	});
+
 	it("shows saved content in a copy of the note that is not being edited", () => {
 		const { rerenderWith, onDelete } = renderItem(userNote(""), { autoFocus: false });
 		rerenderWith(userNote("typed in the overlay"));
@@ -180,5 +205,12 @@ describe("addedNoteId", () => {
 		const before = [userNote("a", "n1"), userNote("b", "n2")];
 		expect(addedNoteId(before, [userNote("b", "n2"), userNote("", "n3")])).toBe("n3");
 		expect(addedNoteId(before, before)).toBeNull();
+	});
+
+	it("skips an agent note that landed while the add was in flight", () => {
+		const before = [userNote("a", "n1")];
+		const agent: TaskNote = { ...userNote("finding", "n2"), source: "ai" };
+		expect(addedNoteId(before, [...before, agent, userNote("", "n3")])).toBe("n3");
+		expect(addedNoteId(before, [...before, userNote("", "n3"), agent])).toBe("n3");
 	});
 });

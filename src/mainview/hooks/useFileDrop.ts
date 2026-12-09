@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useT } from "../i18n";
 import { toast } from "../toast";
 import { uploadDroppedFile } from "../utils/uploadDroppedFile";
@@ -22,6 +22,21 @@ export function useFileDrop(
 	const dragCounter = useRef(0);
 	const uploadsInFlight = useRef(0);
 	const isDropBusy = useCallback(() => dragCounter.current > 0 || uploadsInFlight.current > 0, []);
+
+	// WebKit can skip the last dragleave (a drag cancelled outside the window); any drag's end
+	// or drop anywhere means nothing is being dragged over this zone any more.
+	useEffect(() => {
+		const reset = () => {
+			dragCounter.current = 0;
+			setIsDragging(false);
+		};
+		window.addEventListener("dragend", reset);
+		window.addEventListener("drop", reset);
+		return () => {
+			window.removeEventListener("dragend", reset);
+			window.removeEventListener("drop", reset);
+		};
+	}, []);
 
 	const handleDragOver = useCallback((e: React.DragEvent) => {
 		e.preventDefault();
