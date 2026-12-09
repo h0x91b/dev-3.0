@@ -370,6 +370,7 @@ const settings = {
 	"settings.externalAppsDesc": "Кастомные приложения для меню «Открыть в...». Стандартные приложения (Finder, VS Code, Cursor и т.д.) определяются автоматически.",
 	"settings.externalAppName": "Отображаемое имя",
 	"settings.externalAppMacName": "Имя macOS-приложения (для open -a)",
+	"settings.externalAppMacNameInvalid": "Укажите имя приложения, как его показывает Finder, например Fork. До этого строка не сохраняется.",
 	"settings.addExternalApp": "Добавить",
 	"settings.focusMode": "Режим фокуса",
 	"settings.focusModeDesc": "Поставить пинги внимания от агентов на паузу — тосты, бейджи, события просмотра и нативные уведомления появятся после выхода из режима фокуса.",

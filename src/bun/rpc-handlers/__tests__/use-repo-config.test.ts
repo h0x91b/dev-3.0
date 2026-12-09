@@ -22,7 +22,10 @@ const mocks = vi.hoisted(() => ({
 	saveRepoConfig: vi.fn(),
 	saveRepoLocalConfig: vi.fn(),
 	pushMessage: vi.fn(),
+	spawn: vi.fn(() => ({ exited: Promise.resolve(0) })),
 }));
+
+vi.mock("../../spawn", () => ({ spawn: mocks.spawn }));
 
 vi.mock("electrobun/bun", () => ({
 	PATHS: { VIEWS_FOLDER: "/fake-bundle/Resources/app/views/" },
@@ -183,7 +186,7 @@ describe("writing .dev3 files while the switch is off", () => {
 });
 
 // The renderer names the folder; bun only reads or writes a `.dev3` file in the project itself or in one of
-// its own tasks' worktrees, so no caller can drop a config file (or an auto-commit) into any other directory.
+// its own tasks' worktrees, so no RPC caller can drop a config file (or an auto-commit) into any other directory.
 describe("the config folder belongs to the project", () => {
 	it("reads and writes in a worktree of one of the project's tasks", async () => {
 		const h = await handlers();
@@ -193,6 +196,12 @@ describe("the config folder belongs to the project", () => {
 		expect(mocks.saveRepoLocalConfig).toHaveBeenCalledWith("/wt", { setupScript: "y" });
 		await h.getProjectConfigs({ projectId: "p1", worktreePath: "/wt" });
 		expect(mocks.loadRepoConfigRaw).toHaveBeenCalledWith("/wt");
+	});
+
+	it("auto-commits in the worktree as stored, not as the caller spelled it", async () => {
+		await (await handlers()).saveRepoConfig({ projectId: "p1", worktreePath: "/wt/./", autoCommit: true, setupScript: "x" });
+		expect(mocks.spawn).toHaveBeenCalledWith(["git", "-C", "/wt", "add", ".dev3/config.json"]);
+		expect(mocks.spawn).toHaveBeenCalledWith(["git", "-C", "/wt", "commit", "-m", "chore: update dev3 config"]);
 	});
 
 	it("accepts the project's own path named explicitly", async () => {
@@ -214,5 +223,6 @@ describe("the config folder belongs to the project", () => {
 		expect(mocks.saveRepoLocalConfig).not.toHaveBeenCalled();
 		expect(mocks.loadRepoConfigRaw).not.toHaveBeenCalled();
 		expect(mocks.getConfigSources).not.toHaveBeenCalled();
+		expect(mocks.spawn).not.toHaveBeenCalled();
 	});
 });

@@ -14,6 +14,9 @@ describe("externalAppProblem", () => {
 		["a blank name", { id: "x", name: " ", macAppName: "X" }],
 		["an overlong app name", { id: "x", name: "X", macAppName: "X".repeat(129) }],
 		["a newline", { id: "x", name: "X", macAppName: "X\nY" }],
+		["a newline in the id", { id: "x\ny", name: "X", macAppName: "X" }],
+		["an overlong id", { id: "x".repeat(129), name: "X", macAppName: "X" }],
+		["a newline in the name", { id: "x", name: "X\nY", macAppName: "X" }],
 		["not an object", "X"],
 		["null", null],
 	])("refuses %s", (_what, app) => {

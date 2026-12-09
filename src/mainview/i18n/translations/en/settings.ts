@@ -362,6 +362,7 @@ const settings = {
 	"settings.externalAppsDesc": "Custom apps for the \"Open in...\" context menu. Default apps (Finder, VS Code, Cursor, etc.) are detected automatically.",
 	"settings.externalAppName": "Display name",
 	"settings.externalAppMacName": "macOS app name (used with open -a)",
+	"settings.externalAppMacNameInvalid": "Enter the app's name as Finder shows it, such as Fork. Not saved until then.",
 	"settings.addExternalApp": "Add App",
 	"settings.focusMode": "Focus mode",
 	"settings.focusModeDesc": "Pause agent attention pings — queues toasts, badges, viewer events, and native notifications until Focus Mode ends.",

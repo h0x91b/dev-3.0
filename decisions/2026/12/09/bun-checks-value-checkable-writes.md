@@ -26,19 +26,27 @@ commit) into whatever `worktreePath` the caller named.
   (`externalAppsToStore`, dropped with a warning, never refused); `knownExternalApps` in `app-handlers.ts` filters the
   stored list again before `openInApp`, because older versions write the file unchecked. The renderer's
   `normalizeExternalApps` uses the same filter.
-- `projectConfigDir` in `settings-config.ts`: the four repo-config calls accept only the project's own path or the
-  worktree of one of its tasks, and refuse anything else with "Not a worktree of this project".
+- `projectConfigDir` (`src/bun/project-config-dir.ts`): the four repo-config RPCs and the CLI's `config.set`,
+  `config.unset`, `config.show` and `config.export` accept only the project's own path or the worktree of one of its
+  tasks (same folder by resolved or real path, returned as stored), and refuse anything else with "Not a worktree of
+  this project".
+- `assertWriteStaysInside` (`src/bun/confined-write.ts`): every config write and the `.gitignore` append refuse a
+  symlink in the path (`.dev3`, the file, `.gitignore`) that leads out of the checkout or is broken. A reviewed
+  branch controls those files, so a committed `.dev3 -> ../elsewhere` must not turn a save into a write elsewhere.
+- Settings → Workspace says under the field when an app name would be dropped (a path, a leading `-`).
 - Execute-by-design methods (`updateProjectSettings` scripts, `saveAgents`, `setAgentBinaryPath`, `getPtyUrl`,
   automations, agent messages) are out of scope: a script or a command line has no valid value to check.
 
 ## Risks
 
-- A row whose app name contains `/` is dropped silently on the next save. `openInApp` already refused it.
+- A row whose app name is a path is not saved; the field says so. `openInApp` already refused it before.
 - Renderer code can still add any installed app by name and open it by id. That is the full-trust residual, by design.
 
 ## Alternatives considered
 
 - Refuse the whole save on a bad entry: rejected, it fails unrelated toggles while a row is half filled.
 - Check `open -Ra` at write: rejected, see Investigation.
+- Accept `.app` paths, which `open -a` takes: rejected. A path launches any bundle anywhere, a `.app` committed in a
+  reviewed branch's worktree included; a name only reaches apps LaunchServices already knows.
 - Confine `openInApp` paths to project worktrees: not done here; paths are a read-side launch, not a write, and the
   menus also open project roots and files whose ownership would need its own audit.

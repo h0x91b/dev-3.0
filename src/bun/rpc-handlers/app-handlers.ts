@@ -1103,9 +1103,6 @@ async function openInApp(params: { appId: string; path: string }): Promise<void>
 		throw new Error("Unknown app");
 	}
 	const appName = app.macAppName;
-	if (!appName || appName.includes("/")) {
-		throw new Error("Invalid app name");
-	}
 	if (appName === "Finder") {
 		spawn(["open", params.path], { stdout: "ignore", stderr: "ignore" });
 		return;

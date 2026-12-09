@@ -20,10 +20,16 @@ export function externalAppProblem(app: unknown): string | null {
 	if (DEFAULT_APP_IDS.has(id)) return `id "${id}" belongs to a built-in app`;
 	if (typeof name !== "string" || !name.trim() || name.length > MAX_NAME_LENGTH || CONTROL_CHARS.test(name)) return "invalid name";
 	if (typeof macAppName !== "string" || !macAppName.trim() || macAppName.length > MAX_NAME_LENGTH) return "invalid app name";
-	if (CONTROL_CHARS.test(macAppName) || macAppName.includes("/") || macAppName.trim().startsWith("-")) {
-		return "the app name must be a plain application name, not a path or an option";
-	}
+	if (!isPlainAppName(macAppName)) return "the app name must be a plain application name, not a path or an option";
 	return null;
+}
+
+/**
+ * Whether `open -a` receives `macAppName` as a bare app name: no path (an arbitrary `.app` anywhere,
+ * a worktree included, would launch), no leading dash that could read as an option, no control characters.
+ */
+export function isPlainAppName(macAppName: string): boolean {
+	return !CONTROL_CHARS.test(macAppName) && !macAppName.includes("/") && !macAppName.trim().startsWith("-");
 }
 
 /**

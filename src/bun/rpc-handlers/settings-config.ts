@@ -4,12 +4,13 @@ import { recordAutoHibernatePolicyChange } from "../task-activity";
 import { noteInterfaceModeChange } from "../interface-onboarding";
 import { chmodSync, existsSync, mkdirSync, symlinkSync, unlinkSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { PATHS } from "../electrobun-platform";
 import type { AgentCheckResult, AgentModelAvailability, CodingAgent, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GlobalSettings, HarnessReadinessReport, Project, ProjectSettingsUpdate, RequirementCheckResult, RosettaWarningInfo, ShellAvailability, TelemetryProfile, TmuxRestartImpact, TmuxServerNotice } from "../../shared/types";
 import { SHELL_FALLBACK_ORDER, type ShellFlavor, shellCandidatePaths } from "../../shared/posix-shell";
 import { getUserShell, resolveUserShell, setShellPreference } from "../shell-env";
 import * as data from "../data";
+import { projectConfigDir } from "../project-config-dir";
 import * as git from "../git";
 import * as agents from "../agents";
 import { resolveModelAvailability } from "../agent-available-models";
@@ -106,21 +107,6 @@ async function getResolvedProject(params: { projectId: string; taskId: string })
 	});
 	log.debug("← getResolvedProject");
 	return resolved;
-}
-
-/**
- * The folder whose `.dev3/config*.json` a config call reads or writes: the project itself, or the
- * worktree of one of its own tasks. Any other folder is refused, so no caller can drop a config file
- * (or, with auto-commit, a commit) into an arbitrary directory.
- */
-async function projectConfigDir(project: Project, worktreePath: string | undefined): Promise<string> {
-	if (!worktreePath) return project.path;
-	const wanted = resolve(worktreePath);
-	if (wanted === resolve(project.path)) return project.path;
-	const tasks = await data.loadTasks(project);
-	const task = tasks.find((candidate) => candidate.worktreePath && resolve(candidate.worktreePath) === wanted);
-	if (!task?.worktreePath) throw new Error("Not a worktree of this project");
-	return task.worktreePath;
 }
 
 async function getProjectConfigs(params: { projectId: string; worktreePath?: string }): Promise<{ repo: Dev3RepoConfig; local: Dev3RepoConfig }> {

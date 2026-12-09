@@ -8,7 +8,7 @@ import type {
 	ProviderConfig,
 } from "../../../shared/types";
 import { DEFAULT_CLAUDE_CONFIG_ID } from "../../../shared/types";
-import { launchableExternalApps } from "../../../shared/external-apps";
+import { externalAppProblem, launchableExternalApps } from "../../../shared/external-apps";
 import { agentKey } from "../../../shared/agent-adapters/families";
 import { hasOmpFlag, OMP_APPROVAL_MODE } from "../../../shared/agent-adapters/omp-flags";
 import { buildProviderEnv, getProviderDefinition, providerPinnedModel } from "../../../shared/llm-provider";
@@ -106,6 +106,25 @@ export function reorderToTarget<T>(
 	const insertAt = side === "after" ? targetIndex + 1 : targetIndex;
 	without.splice(insertAt, 0, moved);
 	return without;
+}
+
+/**
+ * The host's settings, plus the external-app rows still being typed here. Those are never saved (bun stores
+ * only launchable apps), so adopting a pushed snapshot as is would delete a row out from under the user.
+ */
+export function keepDraftExternalApps(local: GlobalSettings, host: GlobalSettings): GlobalSettings {
+	const hostApps = host.externalApps ?? [];
+	const byId = new Map(hostApps.map((app) => [app.id, app]));
+	const localApps = local.externalApps ?? [];
+	if (!localApps.some((app) => !byId.has(app.id) && externalAppProblem(app) !== null)) return host;
+	// By position: a row edited into an unsavable value keeps its place instead of dropping to the bottom.
+	const merged = localApps.flatMap((app) => {
+		const saved = byId.get(app.id);
+		if (saved) return [saved];
+		return externalAppProblem(app) !== null ? [app] : [];
+	});
+	const placed = new Set(merged.map((app) => app.id));
+	return { ...host, externalApps: [...merged, ...hostApps.filter((app) => !placed.has(app.id))] };
 }
 
 export function normalizeExternalApps(
