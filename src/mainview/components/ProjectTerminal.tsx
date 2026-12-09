@@ -16,21 +16,28 @@ import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import { toastClearanceRef } from "../toast-clearance";
 import { confirm } from "../confirm";
 import { toast } from "../toast";
+import Tooltip from "./Tooltip";
+
+/** A shell that exits this soon after the view attaches failed to start: show the error, do not leave. */
+export const PROJECT_SHELL_EARLY_EXIT_MS = 5000;
 
 interface ProjectTerminalProps {
 	projectId: string;
 	projectPath: string;
 	projectName: string;
 	onBack: () => void;
+	/** Leaves after the session ended (End session or the shells exited), replacing this screen in history. */
+	onSessionGone?: () => void;
 	onEditFolders?: () => void;
 }
 
 /** The project's "Repo" screen: a shell in the main checkout with its file explorer beside it. */
-function ProjectTerminal({ projectId, projectPath, projectName, onBack, onEditFolders }: ProjectTerminalProps) {
+function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessionGone, onEditFolders }: ProjectTerminalProps) {
 	const t = useT();
 	const isNarrow = useNarrowViewport(CAROUSEL_MAX_WIDTH);
 	const [ptyUrl, setPtyUrl] = useState<string | null>(null);
-	const [error, setError] = useState(false);
+	// Why the terminal could not open; null while it is fine.
+	const [error, setError] = useState<string | null>(null);
 	const [restarting, setRestarting] = useState(false);
 	// Same touch input model as TaskTerminal: compose mode by default, ⌨ raw toggle.
 	const touchInput = !isElectrobun && isTouchPrimary();
@@ -79,40 +86,52 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onEditFo
 			try {
 				const url = await api.request.getProjectPtyUrl({ projectId });
 				if (cancelled) return;
+				attachedAtRef.current = Date.now();
 				setPtyUrl(url);
 			} catch (err) {
 				if (cancelled) return;
 				console.error("[ProjectTerminal] getProjectPtyUrl FAILED:", err);
-				setError(true);
+				setError(errorText(err));
 			}
 		})();
 		return () => { cancelled = true; };
 	}, [projectId]);
 
 	// Leaving is one-shot: End session's own kill also fires projectPtyDied.
-	const onBackRef = useRef(onBack);
-	onBackRef.current = onBack;
+	const onGoneRef = useRef(onSessionGone ?? onBack);
+	onGoneRef.current = onSessionGone ?? onBack;
 	const leftRef = useRef(false);
 	const endingRef = useRef(false);
+	const attachedAtRef = useRef<number | null>(null);
 	function leave() {
 		if (leftRef.current) return;
 		leftRef.current = true;
-		onBackRef.current();
+		onGoneRef.current();
 	}
 
 	useEffect(() => {
 		leftRef.current = false;
 		function onProjectPtyDied(e: Event) {
 			const detail = (e as CustomEvent).detail;
-			// The attached client exited (shells gone or session killed): reopening Repo starts fresh.
-			if (detail?.projectId === projectId && !endingRef.current) leave();
+			if (detail?.projectId !== projectId || endingRef.current || leftRef.current) return;
+			const attachedAt = attachedAtRef.current;
+			// Dying right after attach means the shell or attach failed (bad rc file, bad $SHELL): keep the error screen.
+			if (attachedAt !== null && Date.now() - attachedAt < PROJECT_SHELL_EARLY_EXIT_MS) {
+				console.warn("[ProjectTerminal] Repo shell exited right after it opened", { projectId: projectId.slice(0, 8) });
+				attachedAtRef.current = null;
+				setPtyUrl(null);
+				setError(t("projectTerminal.exitedAtStart"));
+				return;
+			}
+			toast.info(t("projectTerminal.shellExited"), { source: "terminal" });
+			leave();
 		}
 		window.addEventListener("rpc:projectPtyDied", onProjectPtyDied);
 		return () => {
 			leftRef.current = true;
 			window.removeEventListener("rpc:projectPtyDied", onProjectPtyDied);
 		};
-	}, [projectId]);
+	}, [projectId, t]);
 
 	/** A restarted app has forgotten the session; ask for it again so the open view reconnects. */
 	async function reregisterSession(): Promise<boolean> {
@@ -158,32 +177,33 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onEditFo
 			// Destroy old session first, then get a fresh one
 			await api.request.destroyProjectTerminal({ projectId }).catch(() => {});
 			const url = await api.request.getProjectPtyUrl({ projectId });
+			attachedAtRef.current = Date.now();
 			setPtyUrl(url);
-			setError(false);
+			setError(null);
 		} catch (err) {
 			console.error("[ProjectTerminal] Restart failed:", err);
-			setError(true);
+			setError(errorText(err));
 		} finally {
 			setRestarting(false);
 		}
 	}
 
-	if (error) {
+	if (error !== null) {
 		return (
 			<div className="flex items-center justify-center h-full">
 				<div className="bg-raised border border-edge rounded-lg p-6 max-w-md w-full space-y-4">
 					<div className="flex items-center gap-2 font-medium text-fg">
 						<span className="text-lg">{"\u23F9"}</span>
-						<span>{t("projectTerminal.sessionEnded")}</span>
+						<span>{t("projectTerminal.openFailed")}</span>
 					</div>
-					<p className="text-fg-3 text-sm">{t("projectTerminal.sessionEndedDesc")}</p>
+					{error && <p className="text-fg-3 text-sm break-words streamer-private">{error}</p>}
 					<div className="flex gap-3 pt-2">
 						<button
 							onClick={handleRestart}
 							disabled={restarting}
 							className="flex-1 px-4 py-2 bg-accent-fill text-white rounded text-sm font-medium hover:bg-accent-fill-hover transition-colors disabled:opacity-50"
 						>
-							{restarting ? t("terminal.connecting") : t("projectTerminal.restart")}
+							{restarting ? t("terminal.connecting") : t("projectTerminal.tryAgain")}
 						</button>
 					</div>
 				</div>
@@ -207,15 +227,16 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onEditFo
 					<kbd className="text-dense text-fg-muted/60 font-mono px-1.5 py-0.5 rounded bg-elevated border border-edge">
 						{t("projectTerminal.shortcutHint")}
 					</kbd>
-					<button
-						type="button"
-						onClick={handleEndSession}
-						disabled={ending || !ptyUrl}
-						title={t("projectTerminal.endSessionTooltip")}
-						className="header-anim px-2 py-0.5 rounded text-xs text-fg-3 hover:text-danger hover:bg-elevated transition-colors disabled:opacity-50"
-					>
-						{t("projectTerminal.endSession")}
-					</button>
+					<Tooltip content={t("projectTerminal.endSessionTooltip")}>
+						<button
+							type="button"
+							onClick={handleEndSession}
+							disabled={ending || !ptyUrl}
+							className="header-anim px-2 py-0.5 rounded text-xs text-fg-3 hover:text-danger hover:bg-elevated transition-colors disabled:opacity-50"
+						>
+							{t("projectTerminal.endSession")}
+						</button>
+					</Tooltip>
 					<HelpSpot topicId="terminal.quick-shell" />
 				</div>
 			</div>
@@ -261,6 +282,10 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onEditFo
 			)}
 		</div>
 	);
+}
+
+function errorText(err: unknown): string {
+	return err instanceof Error ? err.message : String(err);
 }
 
 export default ProjectTerminal;

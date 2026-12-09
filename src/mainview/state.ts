@@ -447,17 +447,27 @@ function normalizeProjectPath(path: string): string {
 /** `inheritSpace: false` marks a project SWITCH: it lands on that project alone, never on the space board left behind. */
 export interface NavigateOptions {
 	inheritSpace?: boolean;
+	/** Overwrite the current entry, so Back skips a screen the user just closed. */
+	replace?: boolean;
+}
+
+function sameRoute(a: Route, b: Route): boolean {
+	const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+	return [...keys].every((key) => (a as Record<string, unknown>)[key] === (b as Record<string, unknown>)[key]);
 }
 
 /** Push `route` onto the history stack, truncating any forward entries. */
-function pushRoute(state: AppState, requested: Route, inherit = true): AppState {
+function pushRoute(state: AppState, requested: Route, inherit = true, replace = false): AppState {
 	// Inheritance happens here and not in stepHistory/replaceRoute: Back and
 	// Forward must replay stored routes verbatim, or the stack stops matching
 	// where the user has been.
 	const route = inherit ? inheritSpace(state.route, requested) : requested;
+	const previous = state.routeHistory[state.historyIndex - 1];
+	// Replacing with the entry right before it collapses onto that entry instead of doubling it.
+	if (replace && previous && sameRoute(previous, route)) return stepHistory({ ...state, routeHistory: state.routeHistory.slice(0, state.historyIndex) }, state.historyIndex - 1);
 	const { bellCounts, bellReasons, questionBells } = clearBellForRoute(state, route);
 	// Truncate any forward history beyond the current index, then push
-	const base = state.routeHistory.slice(0, state.historyIndex + 1);
+	const base = state.routeHistory.slice(0, replace ? state.historyIndex : state.historyIndex + 1);
 	base.push(route);
 	// Trim oldest entries if over the limit
 	const routeHistory = base.length > HISTORY_LIMIT ? base.slice(base.length - HISTORY_LIMIT) : base;
@@ -589,7 +599,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
 function reduceBoard(state: AppState, action: AppAction): AppState {
 	switch (action.type) {
 		case "navigate":
-			return pushRoute(state, action.route, action.inheritSpace !== false);
+			return pushRoute(state, action.route, action.inheritSpace !== false, action.replace === true);
 		case "goBack":
 			return stepHistory(state, state.historyIndex - 1);
 		case "goForward":
