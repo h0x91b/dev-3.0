@@ -69,11 +69,17 @@ export function evaluateLaunchAfter(cond: LaunchAfter, members: Task[]): LaunchA
 	return prNumbers.length ? { kind: "probe", prNumbers } : { kind: "abandon", reason: "no-pr" };
 }
 
-/** The prerequisite run the waiting task follows: the one a probe saw merge, the merged or completed member, else the armed task. */
+/** The prerequisite run the waiting task follows: the one a probe saw merge, the merged member, the first to complete, else the armed task. */
 export function satisfyingMember(cond: LaunchAfter, members: Task[], satisfiedById?: string): Task | null {
 	const probed = satisfiedById ? members.find((t) => t.id === satisfiedById) : undefined;
-	const done = probed ?? (cond.until === "merged" ? members.find(isPrMerged) : members.find((t) => t.status === "completed"));
+	const done = probed ?? (cond.until === "merged" ? members.find(isPrMerged) : firstCompleted(members));
 	return done ?? members.find((t) => t.id === cond.taskId) ?? members[0] ?? null;
+}
+
+/** The member that reached Completed first, the one that fired the condition. Board order breaks ties and missing times. */
+function firstCompleted(members: Task[]): Task | undefined {
+	const at = (t: Task) => Date.parse(t.statusEnteredAt ?? t.movedAt ?? "") || Infinity;
+	return members.filter((t) => t.status === "completed").reduce<Task | undefined>((best, t) => (best && at(best) <= at(t) ? best : t), undefined);
 }
 
 /** The agent, config and login `prereq` ran on, as a launch variant; null when it ran on plain defaults. A run Auto routed inherits Auto, not its pick. */

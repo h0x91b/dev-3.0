@@ -523,6 +523,16 @@ describe("start-after inherits the prerequisite's agent and login", () => {
 		expect(satisfyingMember(cond(), [])).toBeNull();
 	});
 
+	it("follows the variant that completed first when several have, whatever their board order", () => {
+		const members = [
+			task({ id: "late", groupId: "g", status: "completed", statusEnteredAt: "2026-11-04T12:00:00.000Z" }),
+			task({ id: "early", groupId: "g", status: "completed", statusEnteredAt: "2026-11-04T11:00:00.000Z" }),
+			task({ id: "legacy", groupId: "g", status: "completed" }),
+		];
+		expect(satisfyingMember(cond({ taskId: "late" }), members)?.id).toBe("early");
+		expect(satisfyingMember(cond(), [members[2]!, members[0]!])?.id).toBe("late");
+	});
+
 	it("starts now on the inherited agent too", async () => {
 		store = [task({ id: "a", status: "in-progress", ...ran }), task({ id: "b", seq: 2, launchAfter: cond() })];
 		await startLaunchAfterNow(project, store[1]!);
