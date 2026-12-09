@@ -1,8 +1,14 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { redirectHostStderr, reportPreviousHostCrashes } from "../host-crash-capture";
+
+const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
+vi.mock("../logger", () => ({
+	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() }),
+	getLogPath: () => "/nonexistent-log-dir",
+}));
 
 let root: string;
 beforeEach(() => {
@@ -11,7 +17,7 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("redirectHostStderr", () => {
-	const base = { platform: "linux" as const, isTTY: false, pid: 55, now: new Date("2026-12-09T08:05:03Z"), appBuild: "1.0.0+abc" };
+	const base = { platform: "linux" as const, stderrIsDevNull: true, pid: 55, now: new Date("2026-12-09T08:05:03Z"), appBuild: "1.0.0+abc" };
 
 	it("points fd 2 at a fresh private file and writes a header", async () => {
 		const dir = join(root, "crash");
@@ -20,13 +26,13 @@ describe("redirectHostStderr", () => {
 		expect(path).toBe(join(dir, "host-20261209-080503-55.stderr.log"));
 		expect(dup2).toHaveBeenCalledWith(expect.any(Number), 2);
 		expect(readFileSync(path!, "utf8")).toContain("pid=55 app=1.0.0+abc");
+		expect(statSync(path!).mode & 0o777).toBe(0o600);
 	});
 
-	it("skips a terminal, an unsupported platform and tests", async () => {
+	it("skips a stderr that is not /dev/null and an unsupported platform", async () => {
 		const dup2 = vi.fn(() => 2);
-		expect(await redirectHostStderr({ ...base, dir: root, dup2, isTTY: true })).toBeNull();
+		expect(await redirectHostStderr({ ...base, dir: root, dup2, stderrIsDevNull: false })).toBeNull();
 		expect(await redirectHostStderr({ ...base, dir: root, dup2, platform: "win32" })).toBeNull();
-		expect(await redirectHostStderr({ ...base, dup2 })).toBeNull();
 		expect(dup2).not.toHaveBeenCalled();
 	});
 
@@ -111,12 +117,38 @@ describe("reportPreviousHostCrashes", () => {
 		expect(readdirSync(dir)).toContain("host-20261208-100000-700.crash.json");
 	});
 
+	it("does not take its own logger echo of a crash summary for a new crash", () => {
+		const { dir, reportsDir } = setup();
+		const summary = JSON.stringify({ stderrTail: "panic(main thread): boom\nhttps://bun.report/1.3.14/M_1" });
+		const echo = `\x1b[2m12:00:00.000\x1b[0m \x1b[31mERROR\x1b[0m \x1b[2m[host-crash]\x1b[0m Previous dev3 run crashed \x1b[2m${summary}\x1b[0m`;
+		const log = join(dir, "host-20261208-100000-800.stderr.log");
+		writeFileSync(log, `header\n${echo}\n`);
+		touch(log, nowMs - 11 * 60_000);
+		expect(reportPreviousHostCrashes(options(dir, reportsDir))).toBe(0);
+	});
+
+	it("warns when DiagnosticReports cannot be read, but not when it is missing", () => {
+		const { dir } = setup();
+		const log = join(dir, "host-20261208-100000-900.stderr.log");
+		writeFileSync(log, "header\n");
+		touch(log, nowMs - 11 * 60_000);
+		const notADir = join(root, "file");
+		writeFileSync(notADir, "x");
+		warn.mockClear();
+		reportPreviousHostCrashes(options(dir, join(root, "missing")));
+		expect(warn).not.toHaveBeenCalled();
+		rmSync(join(dir, "host-20261208-100000-900.crash.json"));
+		reportPreviousHostCrashes(options(dir, notADir));
+		expect(warn).toHaveBeenCalledTimes(1);
+	});
+
 	it("marks a clean run, and leaves live and current runs alone", () => {
 		const { dir, reportsDir } = setup();
-		writeFileSync(join(dir, "host-20261208-100000-400.stderr.log"), "header\n");
-		writeFileSync(join(dir, "host-20261208-100000-1.stderr.log"), "header\n");
-		writeFileSync(join(dir, "host-20261208-100000-500.stderr.log"), "header\n");
-		touch(join(dir, "host-20261208-100000-400.stderr.log"), nowMs - 11 * 60_000);
+		for (const pid of [400, 1, 500]) {
+			const file = join(dir, `host-20261208-100000-${pid}.stderr.log`);
+			writeFileSync(file, "header\n");
+			touch(file, nowMs - 11 * 60_000);
+		}
 		const isAlive = (pid: number) => pid === 500;
 		expect(reportPreviousHostCrashes({ ...options(dir, reportsDir), isAlive })).toBe(0);
 		expect(JSON.parse(readFileSync(join(dir, "host-20261208-100000-400.crash.json"), "utf8"))).toEqual({ crash: null });

@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { Utils } from "./electrobun-platform";
 import { createLogger } from "./logger";
-import { WORKER_NAMES } from "./worker-names";
 
 const log = createLogger("clipboard");
 
@@ -60,7 +59,7 @@ function readInWorker(path: string, timeoutMs: number): Promise<HostClipboardIma
 	return new Promise((resolve, reject) => {
 		let worker: Worker;
 		try {
-			worker = new Worker(path, { name: WORKER_NAMES.clipboardImage, workerData: { libraryPath: nativeLibraryPath() } satisfies ClipboardImageJob });
+			worker = new Worker(path, { name: "dev3-clipboard", workerData: { libraryPath: nativeLibraryPath() } satisfies ClipboardImageJob });
 		} catch (error) {
 			reject(new Error(`Clipboard worker did not start: ${String(error)}`));
 			return;

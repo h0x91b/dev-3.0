@@ -4,9 +4,9 @@
 The packaged app's bun process has stdin, stdout and stderr on /dev/null, so Bun's panic line and its bun.report link were lost when the host crashed. Every Worker was also named "Worker" (Electrobun runs the whole dev3 app inside one), so macOS crash reports could not say which thread failed. The first crash found this way was the Bun 1.3.14 threadsafe JSCallback bug oven-sh/bun#33840; the Bun upgrade is tracked in h0x91b/dev-3.0#2538.
 
 ## Decision
-- `src/bun/host-crash-capture.ts` `redirectHostStderr()` points fd 2 at `<logs>/crash/host-<UTC time>-<pid>.stderr.log` with `dup2` through `bun:ffi`, on macOS and Linux, unless stderr is a terminal. The newest 10 runs are kept; a run whose pid is still alive is never pruned.
-- `reportPreviousHostCrashes()` runs 5 s after startup. For each earlier run without a `.crash.json` sidecar it looks for a matching `bun-*.ips` report in `~/Library/Logs/DiagnosticReports` (macOS) and for a Bun panic in the stderr tail, logs `Previous dev3 run crashed` and writes the sidecar.
-- Every dev3 Worker gets a name from `src/bun/worker-names.ts`; an unnamed "Worker" in a crash report is the dev3 app thread.
+- `src/bun/host-crash-capture.ts` `redirectHostStderr()` points fd 2 at `<logs>/crash/host-<UTC time>-<pid>.stderr.log` with `dup2` through `bun:ffi`, on macOS and Linux, and only when fd 2 is `/dev/null` (compared by device and inode): a terminal or a pipe, such as a dev run under an agent shell, keeps its stderr. The newest 10 runs are kept; a run whose pid is still alive is never pruned.
+- `reportPreviousHostCrashes()` runs 2 minutes after startup. For each earlier run without a `.crash.json` sidecar it looks for a matching `bun-*.ips` report in `~/Library/Logs/DiagnosticReports` (macOS) and for a Bun panic in the stderr tail, logs `Previous dev3 run crashed` and writes the sidecar. Panic detection matches only Bun's own lines at the start of a line, so the host's own log echo of that summary, which lands in the next run's stderr file, is never taken for a new crash.
+- Every dev3 Worker gets a `dev3-*` name at its `new Worker(` call (at most 15 characters, the Linux thread-name limit), checked by `worker-names.test.ts`; an unnamed "Worker" in a crash report is the dev3 app thread.
 - The bun.report link is built locally in `src/bun/host-crash-report.ts` (port of Bun's own encoder). It is never fetched.
 
 ## Risks

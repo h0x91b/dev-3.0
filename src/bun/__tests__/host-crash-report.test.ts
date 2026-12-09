@@ -54,6 +54,12 @@ describe("buildBunReportTrace", () => {
 		expect(trace).toBe("1.3.14/l_10d9b296AAA2AA");
 	});
 
+	it("returns null without a Bun version or revision", () => {
+		const input = { platform: "darwin", arch: "arm64", signal: null, frames: [] };
+		expect(buildBunReportTrace({ ...input, version: "", revision: "0d9b296" })).toBeNull();
+		expect(buildBunReportTrace({ ...input, version: "1.3.14", revision: "" })).toBeNull();
+	});
+
 	it("returns null for an unsupported platform", () => {
 		expect(buildBunReportTrace({ version: "1", revision: "abcdefg", platform: "win32", arch: "x64", signal: null, frames: [] })).toBeNull();
 	});
@@ -73,6 +79,21 @@ describe("parseIps", () => {
 		expect(parseIps("no newline")).toBeNull();
 		expect(parseIps("{}\nnot json")).toBeNull();
 		expect(parseIps(ipsText({ procName: "bun" }))).toBeNull();
+	});
+
+	it.each([
+		["threads is null", { threads: null }],
+		["a thread is null", { threads: [null] }],
+		["frames is null", { threads: [{ name: "Worker", frames: null }] }],
+		["a frame is junk", { threads: [{ frames: [null, 5, { imageOffset: "x" }] }] }],
+		["usedImages is not an array", { usedImages: "bun" }],
+		["an image is null", { usedImages: [null] }],
+		["faultingThread is out of range", { faultingThread: 99 }],
+		["faultingThread is negative", { faultingThread: -1 }],
+	])("does not throw when %s", (_label, patch) => {
+		const ips = parseIps(ipsText({ ...BODY, ...patch }));
+		expect(ips).not.toBeNull();
+		expect(() => buildCrashSummary(4242, ips, "", { version: "1.3.14", revision: "0d9b296", platform: "darwin", arch: "arm64" })).not.toThrow();
 	});
 });
 
@@ -104,6 +125,17 @@ describe("containsBunPanic", () => {
 		expect(containsBunPanic("oh no: Bun has crashed")).toBe(true);
 		expect(containsBunPanic("https://bun.report/1.3.14/M_1")).toBe(true);
 		expect(containsBunPanic("warning: nothing")).toBe(false);
+	});
+
+	it("matches the multi-line crash block with an indented link", () => {
+		const block = "====\nBun v1.3.14\npanic(main thread): boom\noh no: Bun has crashed. This indicates a bug in Bun.\n\n https://bun.report/1.3.14/M_1\n";
+		expect(containsBunPanic(`log line\n${block}`)).toBe(true);
+	});
+
+	it("ignores the host's own logger echo of a crash summary", () => {
+		const summary = JSON.stringify({ stderrTail: "panic(main thread): boom\nhttps://bun.report/1.3.14/M_1", bunReportUrl: "https://bun.report/1.3.14/M_1" });
+		const echo = `\x1b[2m12:00:00.000\x1b[0m \x1b[31mERROR\x1b[0m \x1b[2m[host-crash]\x1b[0m Previous dev3 run crashed \x1b[2m${summary}\x1b[0m`;
+		expect(containsBunPanic(`header\n${echo}\n`)).toBe(false);
 	});
 });
 

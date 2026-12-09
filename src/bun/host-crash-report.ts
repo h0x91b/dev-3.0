@@ -1,9 +1,9 @@
 /** Pure helpers for the host crash capture: bun.report links, .ips parsing, log-file bookkeeping. */
 
-export const HOST_STDERR_KEEP = 10;
-export const STDERR_TAIL_LINES = 40;
-export const STDERR_TAIL_BYTES = 8 * 1024;
-export const TOP_FRAME_COUNT = 12;
+const HOST_STDERR_KEEP = 10;
+const STDERR_TAIL_LINES = 40;
+export const STDERR_TAIL_CHARS = 8 * 1024;
+const TOP_FRAME_COUNT = 12;
 
 const VLQ_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -20,7 +20,7 @@ export function vlq(n: number): string {
 	return out;
 }
 
-export function bunReportPlatformChar(platform: string, arch: string): string | null {
+function bunReportPlatformChar(platform: string, arch: string): string | null {
 	if (platform === "darwin") return arch === "arm64" ? "M" : arch === "x64" ? "m" : null;
 	if (platform === "linux") return arch === "arm64" ? "L" : arch === "x64" ? "l" : null;
 	return null;
@@ -34,7 +34,7 @@ export interface IpsFrame {
 	symbol?: string;
 }
 
-export interface BunReportInput {
+interface BunReportInput {
 	version: string;
 	revision: string;
 	platform: string;
@@ -49,7 +49,7 @@ export interface BunReportInput {
  */
 export function buildBunReportTrace(input: BunReportInput): string | null {
 	const platformChar = bunReportPlatformChar(input.platform, input.arch);
-	if (!platformChar) return null;
+	if (!platformChar || !input.version || !input.revision) return null;
 	let out = `${input.version}/${platformChar}_1${input.revision.slice(0, 7)}${vlq(0)}${vlq(0)}`;
 	for (const frame of input.frames) out += frame.imageIndex === 0 ? vlq(frame.imageOffset - 1) : "_";
 	out += vlq(0);
@@ -58,14 +58,14 @@ export function buildBunReportTrace(input: BunReportInput): string | null {
 	return out;
 }
 
-export const BUN_REPORT_ORIGIN = "https://bun.report/";
+const BUN_REPORT_ORIGIN = "https://bun.report/";
 
-export interface IpsImage {
+interface IpsImage {
 	name: string;
 	uuid: string | null;
 }
 
-export interface IpsThread {
+interface IpsThread {
 	name: string | null;
 	frames: IpsFrame[];
 }
@@ -132,23 +132,24 @@ export function pickIpsForPid(candidates: ParsedIps[], pid: number): ParsedIps |
 	return best;
 }
 
-export function faultingThreadOf(ips: ParsedIps): IpsThread | null {
+function faultingThreadOf(ips: ParsedIps): IpsThread | null {
 	return ips.faultingThread === null ? null : (ips.threads[ips.faultingThread] ?? null);
 }
 
-export function frameLabel(ips: ParsedIps, frame: IpsFrame): string {
+function frameLabel(ips: ParsedIps, frame: IpsFrame): string {
 	return `${ips.images[frame.imageIndex]?.name ?? "?"}+0x${frame.imageOffset.toString(16)}`;
 }
 
-export function extractStderrTail(text: string, maxLines = STDERR_TAIL_LINES, maxBytes = STDERR_TAIL_BYTES): string {
+export function extractStderrTail(text: string, maxLines = STDERR_TAIL_LINES, maxChars = STDERR_TAIL_CHARS): string {
 	const lines = text.split("\n");
 	while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
 	const tail = lines.slice(-maxLines).join("\n");
-	return tail.length > maxBytes ? tail.slice(-maxBytes) : tail;
+	return tail.length > maxChars ? tail.slice(-maxChars) : tail;
 }
 
+/** Anchored at line start so the host's own log echo of an earlier crash summary never matches. */
 export function containsBunPanic(text: string): boolean {
-	return /panic\(|oh no:|bun\.report/.test(text);
+	return /^\s*(panic\(|oh no: Bun has crashed|https:\/\/bun\.report\/)/m.test(text);
 }
 
 export interface CrashSummary {
@@ -194,17 +195,16 @@ export function buildCrashSummary(pid: number, ips: ParsedIps | null, stderrTail
 
 // ── Host stderr log files ──
 
-const pad = (n: number, width = 2) => String(n).padStart(width, "0");
+const pad = (n: number) => String(n).padStart(2, "0");
 
 export function hostLogBase(now: Date, pid: number): string {
-	const d = now;
-	const stamp = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}-${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}`;
+	const stamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`;
 	return `host-${stamp}-${pid}`;
 }
 
 const HOST_FILE_RE = /^(host-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(\d+))\.(stderr\.log|crash\.json)$/;
 
-export interface HostFileName {
+interface HostFileName {
 	base: string;
 	pid: number;
 	createdAtMs: number;

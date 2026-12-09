@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createLogger, getLogPath } from "./logger";
 import {
 	buildCrashSummary, containsBunPanic, extractStderrTail, hostLogBase, parseHostFileName, parseIps, pickIpsForPid, selectHostFilesToPrune,
-	STDERR_TAIL_BYTES, type BunRuntimeInfo, type ParsedIps,
+	STDERR_TAIL_CHARS, type BunRuntimeInfo, type ParsedIps,
 } from "./host-crash-report";
 
 const log = createLogger("host-crash");
@@ -32,8 +32,14 @@ function isProcessAlive(pid: number): boolean {
 	}
 }
 
-function isTestRun(): boolean {
-	return Boolean(process.env.VITEST) || process.env.NODE_ENV === "test";
+function isStderrDevNull(): boolean {
+	try {
+		const err = fstatSync(2);
+		const devNull = statSync("/dev/null");
+		return err.dev === devNull.dev && err.ino === devNull.ino;
+	} catch {
+		return false;
+	}
 }
 
 export type Dup2 = (oldFd: number, newFd: number) => number;
@@ -46,9 +52,9 @@ async function loadDup2(platform: NodeJS.Platform): Promise<Dup2> {
 	return lib.symbols.dup2 as Dup2;
 }
 
-export function pruneHostCrashFiles(dir: string, isAlive: (pid: number) => boolean = isProcessAlive): number {
+function pruneHostCrashFiles(dir: string): number {
 	let removed = 0;
-	for (const name of selectHostFilesToPrune(readdirSync(dir), isAlive)) {
+	for (const name of selectHostFilesToPrune(readdirSync(dir), isProcessAlive)) {
 		try {
 			unlinkSync(join(dir, name));
 			removed += 1;
@@ -62,7 +68,7 @@ export function pruneHostCrashFiles(dir: string, isAlive: (pid: number) => boole
 export interface RedirectOptions {
 	appBuild?: string;
 	platform?: NodeJS.Platform;
-	isTTY?: boolean;
+	stderrIsDevNull?: boolean;
 	dir?: string;
 	now?: Date;
 	pid?: number;
@@ -70,14 +76,13 @@ export interface RedirectOptions {
 }
 
 /**
- * The packaged app has stdio on /dev/null, so Bun's panic line is lost. Point fd 2 at a per-launch file.
- * Returns the file path, or null when skipped or failed.
+ * The packaged app has stdio on /dev/null, so Bun's panic line is lost. Point fd 2 at a per-launch file,
+ * only when it is /dev/null: a terminal or pipe is left alone. Returns the file path, or null when skipped or failed.
  */
 export async function redirectHostStderr(options: RedirectOptions = {}): Promise<string | null> {
 	const platform = options.platform ?? process.platform;
 	if (platform !== "darwin" && platform !== "linux") return null;
-	if (options.isTTY ?? process.stderr.isTTY) return null;
-	if (isTestRun() && !options.dir) return null;
+	if (!(options.stderrIsDevNull ?? isStderrDevNull())) return null;
 	try {
 		const dir = options.dir ?? crashDir();
 		const pid = options.pid ?? process.pid;
@@ -123,7 +128,8 @@ function scanCrashReports(dir: string, nowMs: number): IpsCandidate[] {
 	let names: string[];
 	try {
 		names = readdirSync(dir).filter((n) => n.startsWith("bun-") && n.endsWith(".ips"));
-	} catch {
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") log.warn("Could not read DiagnosticReports", { error: String(err) });
 		return [];
 	}
 	const found: Array<{ path: string; mtimeMs: number }> = [];
@@ -176,21 +182,21 @@ export function reportPreviousHostCrashes(options: ReportOptions = {}): number {
 	} catch {
 		return 0;
 	}
-	const sidecars = new Set(names);
+	const existing = new Set(names);
 	let reports: IpsCandidate[] | null = null;
 	let reported = 0;
 	for (const name of names) {
 		const parsed = parseHostFileName(name);
 		if (!parsed || parsed.kind !== "stderr" || parsed.pid === currentPid || isAlive(parsed.pid)) continue;
 		const sidecar = `${parsed.base}.crash.json`;
-		if (sidecars.has(sidecar)) continue;
+		if (existing.has(sidecar)) continue;
 		try {
 			if (platform === "darwin") {
 				reports ??= scanCrashReports(options.reportsDir ?? join(homedir(), "Library", "Logs", "DiagnosticReports"), nowMs);
 			}
 			const since = parsed.createdAtMs - IPS_CLOCK_SLACK_MS;
 			const ips = pickIpsForPid((reports ?? []).filter((r) => r.mtimeMs >= since).map((r) => r.ips), parsed.pid);
-			const tail = extractStderrTail(readFileTail(join(dir, name), STDERR_TAIL_BYTES * 2));
+			const tail = extractStderrTail(readFileTail(join(dir, name), STDERR_TAIL_CHARS * 2));
 			const crashed = ips !== null || containsBunPanic(tail);
 			// A recent run may still get its .ips: leave it for the next launch instead of closing it as clean.
 			if (!crashed && nowMs - statSync(join(dir, name)).mtimeMs < RECENT_RUN_MS) continue;
@@ -209,7 +215,6 @@ export function reportPreviousHostCrashes(options: ReportOptions = {}): number {
 
 /** Deferred so it never delays startup. */
 export function scheduleReportPreviousHostCrashes(): void {
-	if (isTestRun()) return;
 	setTimeout(() => {
 		try {
 			reportPreviousHostCrashes();

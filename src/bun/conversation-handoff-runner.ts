@@ -2,7 +2,6 @@ import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { executeHandoffJob, type HandoffJob, type HandoffJobResult } from "./conversation-handoff-job";
 import { createLogger } from "./logger";
-import { WORKER_NAMES } from "./worker-names";
 
 const log = createLogger("handoff");
 
@@ -26,7 +25,7 @@ export interface RunHandoffJobOptions {
 
 function runInWorker(path: string, job: HandoffJob, { timeoutMs }: RunHandoffJobOptions): Promise<HandoffJobResult> {
 	return new Promise((resolve, reject) => {
-		const worker = new Worker(path, { name: WORKER_NAMES.conversationHandoff, workerData: job });
+		const worker = new Worker(path, { name: "dev3-handoff", workerData: job });
 		let settled = false;
 		const finish = (settle: () => void) => {
 			if (settled) return;
