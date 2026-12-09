@@ -2,6 +2,7 @@ import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useT, type TFunction } from "../i18n";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
+import { reportSlotItemFailure } from "../plugins/runtime";
 import { isBuiltinItem } from "../plugins/SlotItems";
 import type { SlotEntry } from "../plugins/slot-registry";
 import {
@@ -25,7 +26,8 @@ export function useTaskDetailEntries(): readonly SlotEntry<TaskDetailSectionItem
 const reportedFailures = new Set<string>();
 
 /** Once per item and failure: the view re-runs `when` and `label` on every render. */
-function reportOnce(id: string, failure: string, err?: unknown): void {
+function reportOnce(id: string, failure: string, err?: unknown, kind: "callback" | "guard" = "callback"): void {
+	reportSlotItemFailure("taskDetailSections", id, kind, failure, err);
 	const key = `${id}\u0000${failure}`;
 	if (reportedFailures.has(key)) return;
 	reportedFailures.add(key);
@@ -156,7 +158,7 @@ export function TaskDetailMeta({ scope, entries }: { scope: TaskDetailScope; ent
 		}
 		return [{ entry, label, Value: entry.def.value }];
 	});
-	for (const { entry } of labelled.slice(TASK_DETAIL_META_EXTENSION_BUDGET)) reportOnce(entry.def.id, "over the metadata row budget");
+	for (const { entry } of labelled.slice(TASK_DETAIL_META_EXTENSION_BUDGET)) reportOnce(entry.def.id, `over the metadata row budget of ${TASK_DETAIL_META_EXTENSION_BUDGET}`, undefined, "guard");
 	return (
 		<>
 			{builtins.map((entry) => {

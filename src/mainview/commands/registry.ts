@@ -3,6 +3,7 @@ import { SlotRegistry } from "../plugins/slot-registry";
 import type { Context } from "cordis";
 import type { TranslationKey } from "../i18n";
 import type { AppActionContext } from "../app-actions";
+import { reportSlotItemFailure } from "../plugins/runtime";
 
 // Internal slot: built-ins only until the extension API opens it (no manifest kind yet,
 // so the runtime guard unloads any extension that registers here).
@@ -68,7 +69,10 @@ export const getCommandsRegistry = defineAppSlot((root) => new CommandsRegistry(
 
 /** Runs a palette command; a throw or a rejection is logged, never escapes into the caller. */
 export function runCommandSafely(command: CommandItem, ctx: AppActionContext): void {
-	const fail = (err: unknown) => console.error(`[commands] ${command.id} failed`, err);
+	const fail = (err: unknown) => {
+		console.error(`[commands] ${command.id} failed`, err);
+		reportSlotItemFailure("commands", command.id, "callback", "run() failed", err);
+	};
 	try {
 		Promise.resolve(command.run(ctx)).catch(fail);
 	} catch (err) {

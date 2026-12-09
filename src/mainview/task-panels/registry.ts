@@ -4,6 +4,7 @@ import type { Task } from "../../shared/types";
 import type { TFunction } from "../i18n";
 import { defineAppSlot } from "../plugins/root";
 import { SlotRegistry, type SlotItem } from "../plugins/slot-registry";
+import { reportSlotItemFailure } from "../plugins/runtime";
 
 // Internal for now: no manifest kind declares `taskPanels`, so the extension guard
 // unloads any extension that registers here (decisions/2026/11/21/task-panels-slot.md).
@@ -58,6 +59,7 @@ export function panelTitle(def: TaskPanelDef, t: TFunction): string {
 	try {
 		return def.title(t);
 	} catch (err) {
+		reportSlotItemFailure("taskPanels", def.id, "callback", "title() threw", err);
 		if (!reportedTitleFailures.has(def)) {
 			reportedTitleFailures.add(def);
 			console.error(`[slots] title() of task panel ${def.id} threw; showing its id:`, err);

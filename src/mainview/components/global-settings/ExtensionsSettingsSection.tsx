@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { KANBAN_VIEW_ID } from "../../../shared/board-view-state";
 import { EXTENSION_AUTHOR_GUIDE_URL, type ExtensionsOverview, type InstalledExtension } from "../../../shared/extensions";
+import type { ExtensionFailureEvent } from "../../../shared/extension-failures";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
 import { confirm } from "../../confirm";
@@ -190,6 +191,7 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 										t={t}
 										ext={ext}
 										load={runtime.loads[ext.id]}
+										failure={runtime.failures[ext.id]?.current ?? null}
 										extensionsOn={extensionsOn}
 										readOnly={remote || busy}
 										onToggle={(enabled) => run(async () => {
@@ -251,10 +253,25 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 	);
 }
 
-function ExtensionRow({ t, ext, load, extensionsOn, readOnly, onToggle, onTrust, onRemove }: {
+/** The current failure as one line: what went wrong, where, and the error's own message. */
+function FailureLine({ t, failure }: { t: TFunction; failure: ExtensionFailureEvent }) {
+	const where = failure.itemId ? [failure.slot, failure.itemId].filter(Boolean).join(" · ") : null;
+	return (
+		<p className="text-danger text-xs break-words" data-testid="extension-failure">
+			<span className="font-medium">{t(`extensions.failureKind.${failure.kind}` as TranslationKey)}</span>
+			{where && <span className="text-fg-3"> ({where})</span>}
+			{": "}
+			{failure.message}
+		</p>
+	);
+}
+
+function ExtensionRow({ t, ext, load, failure, extensionsOn, readOnly, onToggle, onTrust, onRemove }: {
 	t: TFunction;
 	ext: InstalledExtension;
 	load: ExtensionLoadState | undefined;
+	/** Bun's current failure for it, from any window; null once it has loaded cleanly since. */
+	failure: ExtensionFailureEvent | null;
 	extensionsOn: boolean;
 	readOnly: boolean;
 	onToggle: (enabled: boolean) => void;
@@ -265,9 +282,11 @@ function ExtensionRow({ t, ext, load, extensionsOn, readOnly, onToggle, onTrust,
 	const manifest = ext.manifest;
 	const name = manifest?.name ?? ext.id;
 	const toggleable = ext.status === "active" || ext.status === "disabled";
+	const running = extensionsOn && ext.status === "active";
 	const detail = ext.problem
 		?? (ext.status === "untrusted" ? t("extensions.untrustedHint") : undefined)
-		?? (load?.state === "failed" && extensionsOn && ext.status === "active" ? load.error : undefined);
+		// The host's record wins; this window's own load error covers a host it could not reach.
+		?? (running && !failure && load?.state === "failed" ? load.error : undefined);
 	return (
 		<li className="px-4 py-2.5 space-y-1.5" data-testid={`extension-row-${ext.id}`}>
 			<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -316,6 +335,7 @@ function ExtensionRow({ t, ext, load, extensionsOn, readOnly, onToggle, onTrust,
 				</div>
 			</div>
 			{detail && <p className="text-fg-3 text-xs break-words">{detail}</p>}
+			{!detail && running && failure && <FailureLine t={t} failure={failure} />}
 		</li>
 	);
 }

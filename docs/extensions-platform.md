@@ -69,10 +69,12 @@ The gaps today (status after the skill):
    trust record itself. Never on the real `~/.dev3.0`.
 2. Edit → reload works only on a scoped instance (copy `index.js`, reload the page); a real install needs a
    reinstall per change.
-3. Load failures are visible only in the UI and the console. Every load failure now logs
-   `[extensions] <id> failed to load`, and a board whose picked view belongs to a failed extension says so with a
-   notice instead of silently showing Kanban. `agent-browser errors` misses the console lines; `agent-browser
-   console` has them.
+3. Failures reach bun but no CLI yet. Every extension failure (load, `apply()` after load, an item's render crash
+   or callback, a guard refusal) logs an `[extensions] <id> …` console line and is reported to bun, which keeps
+   the current failure and the last 20 events per extension in memory (`getExtensionFailures` RPC,
+   `decisions/2026/12/09/extension-failure-channel.md`). Settings → Extensions shows the reason on the row; a
+   `dev3 extension status` CLI reading that RPC is the next step. `agent-browser errors` misses the console
+   lines; `agent-browser console` has them.
 4. Outside a dev3 clone there are no types for `ctx.board`; the skill and `docs/extensions.md` carry the prose.
 5. Screenshot recipe: closed for the in-clone case (scoped QA, in the skill). The no-clone case has no way to run
    a throwaway instance yet, and no released build with extensions existed to try it against on 2026-11-07.
@@ -173,11 +175,12 @@ come from the internal `taskMarkers` contribution slot (`src/mainview/task-marke
 `contributes` generalisation (plan item 0.4) waits for the opening track.
 
 **Opening-track preconditions.** Before any contribution slot opens to extensions:
-- A render crash of an extension's item must be reported into that extension's failure state, so its Extensions
-  row shows the reason (today the item only vanishes).
-- A plugin whose `apply()` throws after load (it injects `board`, so it starts only once a board opens) must be
-  reported the same way: today `loadExtension` (`plugins/runtime.ts`) checks for a failed start only while loading,
-  so the extension stays **Active** with no notice and no console line.
+- Done (2026-12-09): a render crash of an extension's item is reported into that extension's failure state, and
+  its Extensions row shows the reason (`reportSlotItemFailure`, `plugins/runtime.ts`;
+  `decisions/2026/12/09/extension-failure-channel.md`).
+- Done (2026-12-09): a plugin whose `apply()` throws after load (it injects `board`, so it starts only once a board
+  opens) is reported the same way, through an exporter on the Cordis logger, and the extension is marked
+  **Failed to load** instead of staying **Active**.
 - A page-shaped slot (settings sections) must place built-ins before extensions by origin, not by numeric `order` alone.
 - The extension guard rescans every item of every slot on each slot change (`enforceDeclaredItems` in
   `plugins/runtime.ts`), so loading grows superlinearly (indicative, one dev laptop, 2026-11-22: 100 extensions ~25 ms, 400 ~300 ms). Before slots
@@ -207,8 +210,7 @@ come from the internal `taskMarkers` contribution slot (`src/mainview/task-marke
   The host must also ignore a `data-preview-line` that is not an integer within `1..lineCount` of the loaded text (today
   a garbage mark anchors a comment to wrong lines or `NaN`), and the contract must say that a non-built-in viewer for a
   kind other than text or image is wrapped in the host's scrolling `overflow-auto p-4` box, which built-ins draw themselves.
-- Before `taskDetailSections` opens: an extension metadata row over the budget of 3 is only logged today, and its
-  reason must reach the extension's Extensions row; an extension section's heading is its own `title()`, and it must
+- Before `taskDetailSections` opens: an extension section's heading is its own `title()`, and it must
   become the host-drawn `From <extension name>` label, which needs the extension's identity on the item; and a
   section must stay read-only (links and navigation only), a contract rule the host cannot enforce under full trust.
   Its once-per-failure log (`reportedFailures` in `TaskDetailSections.tsx`) is module-global and cleared only in

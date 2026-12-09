@@ -7,6 +7,7 @@ import type { useProjectPrivacy } from "../sensitive-projects";
 import type { TaskQueryContext } from "../utils/taskSearch";
 import { defineAppSlot } from "../plugins/root";
 import { SlotRegistry, type SlotItem } from "../plugins/slot-registry";
+import { reportSlotItemFailure } from "../plugins/runtime";
 
 // Internal for now: no manifest kind declares `goToSources`, so the extension guard
 // unloads any extension that registers here (decisions/2026/11/22/go-to-sources-slot.md).
@@ -102,6 +103,7 @@ export function reportGoToSourceFailure(source: AnyGoToSource, callback: GoToSou
 		seen.add(callback);
 	}
 	console.error(`[goToSources] ${callback} of go-to source ${source.id} threw:`, err);
+	reportSlotItemFailure("goToSources", source.id, "callback", `${callback} threw`, err);
 }
 
 export function resetGoToSourceFailuresForTests(): void {

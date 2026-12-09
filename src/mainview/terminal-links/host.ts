@@ -3,6 +3,7 @@ import type { BufferRange, RowScan } from "../terminal-file-links";
 import { sharedScanLinks } from "../terminal-link-underlines";
 import type { TouchLink } from "../terminal-touch-links";
 import { getTerminalLinksRegistry, type TerminalLinkEnv, type TerminalLinkInstance, type TerminalLinkProviderDef } from "./registry";
+import { reportSlotItemFailure } from "../plugins/runtime";
 
 interface Live {
 	def: TerminalLinkProviderDef;
@@ -30,6 +31,7 @@ export function installTerminalLinks(env: TerminalLinkEnv): TerminalLinksHandle 
 	// refAt runs per mousemove and underlines per redraw: a broken provider logs each failing call once.
 	const reported = new Set<string>();
 	function report(def: TerminalLinkProviderDef, what: string, error: unknown): void {
+		reportSlotItemFailure("terminalLinks", def.id, "callback", `${what} failed`, error);
 		const key = `${def.id}\u0000${what}`;
 		if (reported.has(key)) return;
 		reported.add(key);

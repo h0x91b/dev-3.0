@@ -12,7 +12,7 @@ import { applyBuiltinPlugins, getPluginsSnapshot, resetPluginsForTests, setExten
  * visit); the wall-clock ceiling is only a backstop and is deliberately loose.
  */
 
-vi.mock("../../rpc", () => ({ api: { request: { listExtensions: vi.fn(), getExtensionSource: vi.fn(), setExtensionsEnabled: vi.fn() } } }));
+vi.mock("../../rpc", () => ({ api: { request: { listExtensions: vi.fn(), getExtensionSource: vi.fn(), setExtensionsEnabled: vi.fn(), getExtensionFailures: vi.fn(async () => ({})), reportExtensionFailure: vi.fn(async () => {}), reportExtensionLoaded: vi.fn(async () => {}) } } }));
 
 const N = 100;
 /** Measured ~25 ms for 100 on a dev laptop: a backstop far above that, never a timing check. */
