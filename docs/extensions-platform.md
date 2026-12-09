@@ -110,7 +110,9 @@ subscription per slot, and a change in a slot a row does not read re-renders no 
 
 Open:
 
-- No sandbox: consent, desktop-only install and the kill switch are the only defences.
+- No sandbox: consent, desktop-only install and the kill switch are the only defences. Isolation options and a
+  recommended path (an opaque-origin realm per extension behind a serializable `ctx`) are proposed, not decided, in
+  `decisions/2026/12/09/isolate-extensions-from-the-renderer-api.md`.
 - `EXTENSION_API_VERSION` is `1.1.0`. Policy decided (`decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`):
   minor per additive slot, service or manifest kind; major on any incompatible change (removal, rename, signature,
   type or semantics), after which extensions whose `engines.dev3` no longer matches show as incompatible and stay
