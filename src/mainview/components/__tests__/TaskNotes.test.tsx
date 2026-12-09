@@ -1,5 +1,9 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act, within } from "@testing-library/react";
+import { useState } from "react";
 import TaskNotes from "../task-info-panel/TaskNotes";
+import TaskNotesOverlay from "../TaskNotesOverlay";
+import { api } from "../../rpc";
+import type { AppAction } from "../../state";
 import { I18nProvider } from "../../i18n";
 import type { Project, Task, TaskNote } from "../../../shared/types";
 
@@ -156,3 +160,41 @@ describe("TaskNotes", () => {
 		expect(screen.queryByText("Show more")).toBeNull();
 	});
 });
+
+describe("TaskNotes — inspector preview under the wide notes overlay", () => {
+	/** The wide inspector keeps its preview mounted while the overlay is open, as TaskHeader does. */
+	function InspectorWithOverlay({ initial }: { initial: Task }) {
+		const [task, setTask] = useState(initial);
+		const dispatch = (action: AppAction) => {
+			if (action.type === "updateTask") setTask(action.task);
+		};
+		return (
+			<I18nProvider>
+				<div data-testid="preview">
+					<TaskNotes task={task} project={project} dispatch={dispatch} onShowAll={() => {}} />
+				</div>
+				<TaskNotesOverlay task={task} project={project} dispatch={dispatch} onClose={() => {}} />
+			</I18nProvider>
+		);
+	}
+
+	it("focuses the new note only where + Add Note was pressed, and keeps it", async () => {
+		Object.defineProperty(window, "innerWidth", { configurable: true, value: 1600 });
+		const notes = [aiNote(1), aiNote(2), aiNote(3), aiNote(4)];
+		const blank: TaskNote = { ...aiNote(5, ""), source: "user" };
+		vi.mocked(api.request.addTaskNote).mockResolvedValue(makeTask([...notes, blank]));
+		render(<InspectorWithOverlay initial={makeTask(notes)} />);
+
+		const dialog = screen.getByRole("dialog");
+		await act(async () => {
+			fireEvent.click(within(dialog).getByText("+ Add Note"));
+		});
+
+		// The newest note is in both lists; only the overlay's copy took focus.
+		const editors = screen.getAllByPlaceholderText(/./).filter((el) => el.tagName === "TEXTAREA");
+		expect(editors).toHaveLength(2);
+		expect(dialog.contains(document.activeElement)).toBe(true);
+		expect(api.request.deleteTaskNote).not.toHaveBeenCalled();
+	});
+});
+

@@ -14,10 +14,14 @@ export function useFileDrop(
 	handleDragLeave: (e: React.DragEvent) => void;
 	handleDrop: (e: React.DragEvent) => void;
 	isDragging: boolean;
+	/** True from drag-enter until every dropped file is inserted; read at event time, not render time. */
+	isDropBusy: () => boolean;
 } {
 	const t = useT();
 	const [isDragging, setIsDragging] = useState(false);
 	const dragCounter = useRef(0);
+	const uploadsInFlight = useRef(0);
+	const isDropBusy = useCallback(() => dragCounter.current > 0 || uploadsInFlight.current > 0, []);
 
 	const handleDragOver = useCallback((e: React.DragEvent) => {
 		e.preventDefault();
@@ -56,6 +60,7 @@ export function useFileDrop(
 				: dropZone.querySelector<HTMLElement>("textarea, input, [contenteditable='true']");
 			editor?.focus();
 
+			uploadsInFlight.current += files.length;
 			void Promise.all(files.map(async (file) => {
 				try {
 					const uploadedPath = await uploadDroppedFile(projectId, file);
@@ -69,11 +74,13 @@ export function useFileDrop(
 					toast.error(hostPath
 						? t("fileDrop.tooLargePathInserted", { name: file.name })
 						: t("fileDrop.uploadFailed", { error: String(err instanceof Error ? err.message : err) }), { taskId });
+				} finally {
+					uploadsInFlight.current--;
 				}
 			}));
 		},
 		[onFileDropped, projectId, taskId, t],
 	);
 
-	return { handleDragOver, handleDragEnter, handleDragLeave, handleDrop, isDragging };
+	return { handleDragOver, handleDragEnter, handleDragLeave, handleDrop, isDragging, isDropBusy };
 }

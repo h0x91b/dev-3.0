@@ -1,19 +1,30 @@
 import { StrictMode } from "react";
 import { render, screen, fireEvent, act } from "@testing-library/react";
-import { NoteItem } from "../NoteItem";
+import { NoteItem, addedNoteId } from "../NoteItem";
 import { I18nProvider } from "../../i18n";
 import type { TaskNote } from "../../../shared/types";
+
+const paste = vi.hoisted(() => ({ inFlight: false }));
+vi.mock("../../hooks/useClipboardPaste", () => ({
+	useClipboardPaste: () => ({ handlePaste: () => {}, isPasting: paste.inFlight, pasteKind: "image" }),
+}));
+
+const upload = vi.hoisted(() => ({ resolve: null as ((path: string) => void) | null }));
+vi.mock("../../utils/uploadDroppedFile", () => ({
+	uploadDroppedFile: () => new Promise<string>((resolve) => { upload.resolve = resolve; }),
+}));
 
 function userNote(content = "", id = "n1"): TaskNote {
 	return { id, content, source: "user", createdAt: "2025-06-15T10:00:00Z", updatedAt: "2025-06-15T10:00:00Z" };
 }
 
-function renderItem(note: TaskNote, opts?: { strict?: boolean }) {
+function renderItem(note: TaskNote, opts?: { strict?: boolean; autoFocus?: boolean; projectId?: string }) {
 	const onDelete = vi.fn();
 	const onSave = vi.fn();
+	const autoFocus = opts?.autoFocus ?? true;
 	const tree = (n: TaskNote) => (
 		<I18nProvider>
-			<NoteItem note={n} onSave={onSave} onDelete={onDelete} />
+			<NoteItem note={n} onSave={onSave} onDelete={onDelete} autoFocus={autoFocus} projectId={opts?.projectId} />
 		</I18nProvider>
 	);
 	const wrap = (n: TaskNote) => (opts?.strict ? <StrictMode>{tree(n)}</StrictMode> : tree(n));
@@ -33,6 +44,10 @@ function clickAway() {
 }
 
 describe("NoteItem — abandoned blank notes", () => {
+	beforeEach(() => {
+		paste.inFlight = false;
+		upload.resolve = null;
+	});
 	afterEach(() => {
 		document.body.innerHTML = "";
 	});
@@ -78,8 +93,7 @@ describe("NoteItem — abandoned blank notes", () => {
 	});
 
 	it("leaves alone a blank note nobody was editing when it unmounts", () => {
-		// Not "" so it does not autofocus: a copy shown on another surface.
-		const { onDelete, unmount } = renderItem(userNote(" "));
+		const { onDelete, unmount } = renderItem(userNote(""), { autoFocus: false });
 		expect(document.activeElement).not.toBe(field());
 		unmount();
 		expect(onDelete).not.toHaveBeenCalled();
@@ -90,21 +104,81 @@ describe("NoteItem — abandoned blank notes", () => {
 		expect(onDelete).not.toHaveBeenCalled();
 	});
 
-	it("asks for the delete at most once", () => {
+	it("sends one delete when the × is clicked on a blank note it just blurred", () => {
+		const { onDelete } = renderItem(userNote(""));
+		// Pressing the × blurs the field first, which already discards the note.
+		clickAway();
+		fireEvent.click(screen.getByTitle("Delete note"));
+		expect(onDelete).toHaveBeenCalledTimes(1);
+	});
+
+	it("sends no save after the blank note was deleted", () => {
+		const { onSave, unmount } = renderItem(userNote(""));
+		fireEvent.change(field(), { target: { value: "a" } });
+		fireEvent.change(field(), { target: { value: "" } });
+		clickAway();
+		unmount(); // flushes the pending debounced save
+		expect(onSave).not.toHaveBeenCalled();
+	});
+
+	it("keeps a blank note while a pasted image is still uploading", () => {
+		paste.inFlight = true;
 		const { onDelete, unmount } = renderItem(userNote(""));
 		clickAway();
+		unmount();
+		expect(onDelete).not.toHaveBeenCalled();
+	});
+
+	it("keeps a blank note that a dragged file blurs on its way in", () => {
+		const { onDelete } = renderItem(userNote(""), { projectId: "p1" });
+		fireEvent.dragEnter(field().parentElement!);
+		clickAway();
+		expect(onDelete).not.toHaveBeenCalled();
+	});
+
+	it("still discards the blank note on close after a drag blurred it and left", () => {
+		const { onDelete, unmount } = renderItem(userNote(""), { projectId: "p1" });
+		const zone = field().parentElement!;
+		fireEvent.dragEnter(zone);
+		clickAway();
+		fireEvent.dragLeave(zone);
 		unmount();
 		expect(onDelete).toHaveBeenCalledTimes(1);
 	});
 
-	it("shows saved content in a copy of the note that is not being edited", () => {
-		const { rerenderWith, onDelete } = renderItem(userNote(""));
+	it("keeps a blank note while its dropped file is uploading, then shows the file", async () => {
+		const { onDelete } = renderItem(userNote(""), { projectId: "p1" });
+		const file = new File(["x"], "shot.png", { type: "image/png" });
+		fireEvent.drop(field().parentElement!, { dataTransfer: { files: [file] } });
 		clickAway();
-		onDelete.mockClear();
+		expect(onDelete).not.toHaveBeenCalled();
+		await act(async () => upload.resolve?.("uploads/shot.png"));
+		expect(field().value).toContain("uploads/shot.png");
+		clickAway();
+		expect(onDelete).not.toHaveBeenCalled();
+	});
+
+	it("keeps what is being typed when an older save comes back", () => {
+		const { rerenderWith } = renderItem(userNote(""));
+		fireEvent.change(field(), { target: { value: "abc" } });
+		rerenderWith(userNote("ab"));
+		expect(field().value).toBe("abc");
+	});
+
+	it("shows saved content in a copy of the note that is not being edited", () => {
+		const { rerenderWith, onDelete } = renderItem(userNote(""), { autoFocus: false });
 		rerenderWith(userNote("typed in the overlay"));
 		expect(field().value).toBe("typed in the overlay");
 		act(() => field().focus());
 		clickAway();
 		expect(onDelete).not.toHaveBeenCalled();
+	});
+});
+
+describe("addedNoteId", () => {
+	it("names the note the add appended, even when the cap evicted the oldest", () => {
+		const before = [userNote("a", "n1"), userNote("b", "n2")];
+		expect(addedNoteId(before, [userNote("b", "n2"), userNote("", "n3")])).toBe("n3");
+		expect(addedNoteId(before, before)).toBeNull();
 	});
 });

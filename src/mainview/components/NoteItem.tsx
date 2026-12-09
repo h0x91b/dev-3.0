@@ -22,6 +22,12 @@ export function formatDate(iso: string): string {
 	}
 }
 
+/** The note `addTaskNote` just appended: the one id in `after` that `before` lacks. */
+export function addedNoteId(before: TaskNote[] | undefined, after: TaskNote[] | undefined): string | null {
+	const known = new Set((before ?? []).map((note) => note.id));
+	return (after ?? []).find((note) => !known.has(note.id))?.id ?? null;
+}
+
 /** Lines an agent-written note shows before it folds. Written out literally —
  *  Tailwind scans source text, so an interpolated class name never ships. */
 const CLAMP_CLASS = "line-clamp-6";
@@ -34,9 +40,14 @@ interface NoteItemProps {
 	taskId?: string;
 	/** Fold an agent-written body to {@link CLAMP_CLASS} with a show-more toggle. */
 	clamp?: boolean;
+	/**
+	 * Only the surface whose "+ Add Note" created the note: the same note can be on screen twice,
+	 * and a second autofocus would blur, and so discard, the first.
+	 */
+	autoFocus?: boolean;
 }
 
-export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp }: NoteItemProps) {
+export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp, autoFocus }: NoteItemProps) {
 	const t = useT();
 	const [value, setValue] = useState(note.content);
 	const isAi = note.source === "ai";
@@ -86,7 +97,9 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp }: N
 
 	const { handlePaste, isPasting, pasteKind } = useClipboardPaste(projectId ?? "", insertPath);
 	pastingRef.current = isPasting;
-	const { handleDragOver, handleDragEnter, handleDragLeave, handleDrop, isDragging } = useFileDrop(projectId ?? "", insertPath, taskId);
+	const { handleDragOver, handleDragEnter, handleDragLeave, handleDrop, isDragging, isDropBusy } = useFileDrop(projectId ?? "", insertPath, taskId);
+	/** An attachment on its way in: the note is about to stop being blank. */
+	const attaching = useCallback(() => pastingRef.current || isDropBusy(), [isDropBusy]);
 
 	const handleRemovePath = useCallback((pathToRemove: string) => {
 		const next = removeImagePath(value, pathToRemove);
@@ -95,7 +108,7 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp }: N
 	}, [value, onSave]);
 
 	const debouncedSave = useDebouncedCallback((content: string) => {
-		onSave(content);
+		if (!discardedRef.current) onSave(content);
 	}, 800);
 
 	function handleChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
@@ -116,16 +129,24 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp }: N
 		if (!editingRef.current) setValue(note.content);
 	}, [note.content]);
 
-	/** A user note abandoned blank only costs a slot of the per-task note cap. */
-	const discardIfBlank = useCallback(() => {
-		if (discardedRef.current || pastingRef.current || valueRef.current.trim() !== "") return;
+	/** The × and the blank-note cleanup can both fire for one note; the delete goes out once. */
+	const deleteOnce = useCallback(() => {
+		if (discardedRef.current) return;
 		discardedRef.current = true;
 		onDeleteRef.current();
 	}, []);
 
+	/** A user note left blank only costs a slot of the per-task note cap. */
+	const discardIfBlank = useCallback(() => {
+		if (attaching() || valueRef.current.trim() !== "") return;
+		deleteOnce();
+	}, [attaching, deleteOnce]);
+
 	function handleBlur(e: React.FocusEvent<HTMLTextAreaElement>) {
 		// The window losing focus blurs the field but leaves it active: not an abandon.
 		if (document.activeElement === e.currentTarget) return;
+		// A native drop can blur the field before it lands; the drop focuses it again.
+		if (attaching()) return;
 		editingRef.current = false;
 		discardIfBlank();
 	}
@@ -154,7 +175,7 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp }: N
 				<div className="flex items-center gap-1.5">
 					<span className="text-dense text-fg-muted">{formatDate(note.updatedAt)}</span>
 					<button
-						onClick={onDelete}
+						onClick={deleteOnce}
 						className="opacity-0 group-hover:opacity-100 text-fg-muted hover:text-danger transition-opacity p-0.5"
 						title={t("notes.delete")}
 					>
@@ -213,7 +234,7 @@ export function NoteItem({ note, onSave, onDelete, projectId, taskId, clamp }: N
 						onPaste={projectId ? handlePaste : undefined}
 						className="w-full bg-transparent text-xs text-fg-2 resize-none outline-none min-h-[2.5rem] rounded"
 						placeholder={t("notes.placeholder")}
-						autoFocus={note.content === ""}
+						autoFocus={autoFocus}
 					/>
 					{isPasting && (
 						<span className="text-dense text-accent animate-pulse">{t(pasteKind === "text" ? "paste.savingText" : "images.pasting")}</span>
