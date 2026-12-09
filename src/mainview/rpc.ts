@@ -750,6 +750,10 @@ function initBrowserApi(): ApiShape {
 			// No-op in browser — you don't quit the host app from a remote tab.
 		},
 
+		async ackQuitDialog(): Promise<void> {
+			// No-op in browser - the quit gate only asks desktop windows.
+		},
+
 		async consumePendingQuitDialog(): Promise<boolean> {
 			// Never pending in browser — the reopen-to-confirm flow is desktop-only.
 			return false;

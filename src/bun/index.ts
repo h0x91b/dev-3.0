@@ -29,7 +29,8 @@ import { loadSettings, loadSettingsSync } from "./settings";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
-import { installSignalQuitConfirmation, isQuitConfirmed, markQuitConfirmed, markQuitDialogPending } from "./quit-manager";
+import { armQuitDialogWatchdog, installSignalQuitConfirmation, isQuitConfirmed, markQuitConfirmed, markQuitDialogPending, quitDialogAckTimeoutMs } from "./quit-manager";
+import { installSignalQuitWatch } from "./signal-quit-watch";
 import { initNativeNotifications } from "./native-notifications";
 import { adoptNativeWindowsMenu } from "./native-window-menu";
 import { initNativeMouseNav } from "./native-mouse-nav";
@@ -80,7 +81,7 @@ import { installManagedCli } from "./managed-cli-install";
 import { existsSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { rehydrateTaskLifecycles } from "./lifecycle/rehydrate";
-import { decideLaunchActivation, handOffToRunningInstance, requestOverUnixSocket, setLaunchActivationHost, shouldTryLaunchHandoff } from "./launch-handoff";
+import { decideLaunchActivation, handOffToRunningInstance, isWarnableMacPeer, requestOverUnixSocket, setLaunchActivationHost, setRunningPeerNotice, shouldTryLaunchHandoff } from "./launch-handoff";
 import { discoverPeerSockets } from "./instance-broadcast";
 import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
 
@@ -109,6 +110,8 @@ process.on("unhandledRejection", (reason) => {
 });
 
 const APP_VERSION = electrobunConfig.app.version;
+/** What the macOS handoff compares (a replaced bundle keeps its path); the time covers an "unknown" commit. */
+const LAUNCH_BUILD = `${APP_VERSION}+${BUILD_COMMIT}@${BUILD_TIME}`;
 
 let lastBuildTime = BUILD_TIME;
 
@@ -129,14 +132,24 @@ log.info("Log files", { dir: getLogPath() });
 	if (removed.length > 0) log.info("Launched by the OS: dropped the task env inherited from a dev3 pane", { removed });
 }
 
-// ── Linux: a relaunch hands off to the running instance (issue #2039) ──
+// ── Linux and macOS: a relaunch hands off to the running instance (issue #2039) ──
 // Before anything writes shared state: a window-less instance left behind by
 // a closed window opens a window instead of a second backend starting.
 if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
-	const takenOverBy = await handOffToRunningInstance({ peers: discoverPeerSockets, request: requestOverUnixSocket, bundle: PATHS.VIEWS_FOLDER });
-	if (takenOverBy) {
-		log.info("A running instance opened its window for this launch — exiting", { endpoint: takenOverBy });
+	const handoff = await handOffToRunningInstance({
+		peers: discoverPeerSockets,
+		request: requestOverUnixSocket,
+		bundle: PATHS.VIEWS_FOLDER,
+		build: LAUNCH_BUILD,
+		isWarnablePeer: process.platform === "darwin" ? isWarnableMacPeer : undefined,
+	});
+	if (handoff.takenOverBy) {
+		log.info("A running instance opened its window for this launch - exiting", { endpoint: handoff.takenOverBy });
 		await hardExit(0);
+	}
+	if (handoff.conflicts.length > 0 && process.platform === "darwin") {
+		log.warn("Another dev3 build is running on the same data - warning the user", { conflicts: handoff.conflicts });
+		setRunningPeerNotice(handoff.conflicts);
 	}
 }
 
@@ -535,12 +548,15 @@ setOpenNewWindow(() => {
 
 // The other half of the launch handoff above: a newcomer of this same install
 // asks us for a window. Bring one back if none is open, else raise the focused one.
-setLaunchActivationHost((bundle) => {
+setLaunchActivationHost((bundle, build) => {
 	const decision = decideLaunchActivation({
 		platform: process.platform,
 		bundle,
 		ownBundle: PATHS.VIEWS_FOLDER,
+		build,
+		ownBuild: LAUNCH_BUILD,
 		hostTaskId: process.env.DEV3_TASK_ID || null,
+		devLaunch: process.env.DEV3_FRESH_START === "1",
 		windowCount: getWindowCount(),
 	});
 	if (decision.activated) {
@@ -548,7 +564,7 @@ setLaunchActivationHost((bundle) => {
 		if (decision.open) void openMainWindow();
 		else focusFocusedWindow();
 	}
-	return { activated: decision.activated, reason: decision.reason };
+	return { activated: decision.activated, reason: decision.reason, build: decision.build };
 });
 
 // Reopen every window the last session ended with, each on its own saved
@@ -845,10 +861,10 @@ function runGlobalQuitCleanup(): void {
 	try { killModelSidecarNow(); } catch (err) { log.warn("killModelSidecarNow failed", { error: String(err) }); }
 }
 
-// Terminal/OS signals (Ctrl+C in `bun run dev`, kill, shutdown) bypass the
-// quit dialog below — they mark the quit confirmed before Electrobun's own
-// SIGINT/SIGTERM handlers call Utils.quit().
+// Terminal/OS signals (Ctrl+C, kill) bypass the quit dialog below. A runtime that
+// delivers them to JS hits the listener; on macOS they arrive as a native quit request.
 installSignalQuitConfirmation();
+const signalQuitWatch = await installSignalQuitWatch();
 
 // Single quit gate for EVERY quit trigger — Cmd+Q, menu Quit, closing the last
 // window (red X / Cmd+W), updater restart. Fires once per attempt.
@@ -867,6 +883,11 @@ installSignalQuitConfirmation();
 // PULL the pending flag on mount — a push would race the not-yet-mounted
 // renderer and get lost.
 Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
+	const signal = signalQuitWatch?.consume();
+	if (signal && !isQuitConfirmed()) {
+		log.info("Quit requested by a signal - skipping the confirmation dialog", { signal });
+		markQuitConfirmed();
+	}
 	if (isQuitConfirmed()) {
 		runGlobalQuitCleanup();
 		return;
@@ -885,6 +906,7 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 	// Cancel this quit and ask for confirmation.
 	e.response = { allow: false };
 
+	const ackTimeoutMs = quitDialogAckTimeoutMs(!!getFocusedWindow());
 	if (getFocusedWindow()) {
 		// Bring the window to the front first. A dock right-click → Quit does NOT
 		// activate the app on macOS, so without this the dialog would sit behind
@@ -899,6 +921,11 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 		markQuitDialogPending();
 		void openMainWindow();
 	}
+	armQuitDialogWatchdog(() => {
+		log.warn("No window showed the quit dialog - quitting without confirmation", { timeoutMs: ackTimeoutMs });
+		markQuitConfirmed();
+		Utils.quit();
+	}, ackTimeoutMs);
 });
 
 // A native notification click (macOS shim) only brings the window forward —

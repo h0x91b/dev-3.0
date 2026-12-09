@@ -1,5 +1,7 @@
 # A Linux relaunch hands off to the running instance
 
+> Partly superseded on 2026-12-05 by `decisions/2026/12/05/macos-quit-cannot-leave-an-orphan.md`: macOS now sends the request too, and a macOS peer also requires the same build.
+
 ## 1. Context
 
 `exitOnLastWindowClosed: false` keeps the backend alive after the last window closes. On macOS that is correct: the dock brings it back, and the OS never starts a second copy of a bundle. Linux has neither. In issue #2039 every close-and-relaunch left one more window-less backend, and four of them ended up loading and saving the same tasks.

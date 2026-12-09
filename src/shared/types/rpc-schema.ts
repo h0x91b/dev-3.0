@@ -1253,6 +1253,11 @@ export type AppRPCSchema = {
 				params: void;
 				response: boolean;
 			};
+			/** The quit dialog is on screen; without this the gate quits after a bounded wait. */
+			ackQuitDialog: {
+				params: void;
+				response: void;
+			};
 			/**
 			 * Read-and-clear a deep link (`dev3://…`) that arrived while the app sat
 			 * window-less in the dock. The reopened renderer pulls it on mount and
@@ -1878,6 +1883,11 @@ export type AppRPCSchema = {
 			consumeArtifactFreezeNotice: {
 				params: Record<string, never>;
 				response: { freezeAt: number } | null;
+			};
+			/** One-shot: other dev3 builds found running on the same data at launch (macOS). */
+			consumeRunningPeerNotice: {
+				params: Record<string, never>;
+				response: Array<{ pid: number; reason: "other-install" | "other-build" | "older-build"; version?: string }>;
 			};
 			listBranches: {
 				params: { projectId: string };
