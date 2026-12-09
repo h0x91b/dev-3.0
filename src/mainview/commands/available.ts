@@ -3,6 +3,7 @@ import { boardViewAction } from "../board-views/view-commands";
 import { openBoardView } from "../app-actions";
 import { getCommandsRegistry, type CommandCategory, type CommandContext, type CommandItem } from "./registry";
 import type { TranslationKey } from "../i18n";
+import { reportSlotItemFailure } from "../plugins/runtime";
 
 export const COMMAND_CATEGORY_KEY: Record<CommandCategory, TranslationKey> = {
 	app: "command.category.app",
@@ -49,6 +50,7 @@ function isWhenMet(command: CommandItem, ctx: CommandContext): boolean {
 		return command.when!(ctx);
 	} catch (err) {
 		console.error(`[commands] "${command.id}" visibility rule failed`, err);
+		reportSlotItemFailure("commands", command.id, "callback", "when() threw", err);
 		return false;
 	}
 }

@@ -5,6 +5,7 @@ import type { TFunction } from "../i18n";
 import { defineAppSlot } from "../plugins/root";
 import { SlotRegistry, type SlotEntry, type SlotItem } from "../plugins/slot-registry";
 import { isBuiltinItem } from "../plugins/SlotItems";
+import { reportSlotItemFailure } from "../plugins/runtime";
 
 // Internal for now: no manifest kind declares `terminalTabDecorations`, so the extension guard
 // unloads any extension that registers here (decisions/2026/11/22/terminal-tab-decorations-slot.md).
@@ -48,6 +49,7 @@ const crashListeners = new Set<() => void>();
 
 /** Once per registered decoration and callback: the row calls them for every tab on every poll. */
 function reportDecorationFailure(def: TerminalTabDecorationItem, callback: Callback, err: unknown): void {
+	reportSlotItemFailure("terminalTabDecorations", def.id, callback === "render" ? "render" : "callback", callback === "render" ? "" : `${callback} threw`, err);
 	const seen = reportedFailures.get(def) ?? new Set<Callback>();
 	if (seen.has(callback)) return;
 	seen.add(callback);

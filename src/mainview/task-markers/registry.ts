@@ -5,6 +5,7 @@ import type { TFunction } from "../i18n";
 import { defineAppSlot } from "../plugins/root";
 import { SlotRegistry, type SlotEntry, type SlotItem } from "../plugins/slot-registry";
 import { isBuiltinItem } from "../plugins/SlotItems";
+import { reportSlotItemFailure } from "../plugins/runtime";
 
 // Internal for now: no manifest kind declares `taskMarkers`, so the extension guard
 // unloads any extension that registers here (decisions/2026/11/22/task-marker-slot.md).
@@ -46,6 +47,7 @@ const reportedFailures = new Set<string>();
 
 /** Once per marker and callback: a board calls them for every card on every render. */
 function reportOnce(id: string, callback: "when" | "label", err: unknown): void {
+	reportSlotItemFailure("taskMarkers", id, "callback", `${callback}() threw`, err);
 	const key = `${id}\u0000${callback}`;
 	if (reportedFailures.has(key)) return;
 	reportedFailures.add(key);

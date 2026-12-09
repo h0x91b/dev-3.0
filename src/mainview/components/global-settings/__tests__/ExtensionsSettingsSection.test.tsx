@@ -5,6 +5,7 @@ import { EXTENSION_AUTHOR_GUIDE_URL } from "../../../../shared/extensions";
 import { api } from "../../../rpc";
 import { openFolderPicker } from "../../../folder-picker";
 import { isRemote } from "../../../utils/platform";
+import { act } from "@testing-library/react";
 import { resetPluginsForTests } from "../../../plugins/runtime";
 import ExtensionsSettingsSection from "../ExtensionsSettingsSection";
 
@@ -18,6 +19,9 @@ vi.mock("../../../rpc", () => ({
 			setExtensionEnabled: vi.fn(),
 			setBuiltinBoardViewEnabled: vi.fn(),
 			getExtensionSource: vi.fn().mockRejectedValue(new Error("not in tests")),
+			getExtensionFailures: vi.fn(async () => ({})),
+			reportExtensionFailure: vi.fn(async () => {}),
+			reportExtensionLoaded: vi.fn(async () => {}),
 		},
 	},
 }));
@@ -145,5 +149,42 @@ describe("ExtensionsSettingsSection", () => {
 		render(<ExtensionsSettingsSection t={t} />);
 		expect(await screen.findByText("extensions.killSwitchLockedEnv")).toBeInTheDocument();
 		expect(screen.getAllByRole("switch")[0]).toHaveAttribute("tabindex", "-1");
+	});
+
+	describe("failure reasons", () => {
+		const active: InstalledExtension = { ...focusList, status: "active" };
+		const crash = {
+			extensionId: "focus-list", kind: "render" as const, message: "boom", slot: "boardViews", itemId: "focus-list:focus",
+			at: "2026-12-09T10:00:00.000Z", lastAt: "2026-12-09T10:00:00.000Z", count: 1,
+		};
+
+		it("shows the host's current failure on the row, with the slot and item that failed", async () => {
+			vi.mocked(api.request.listExtensions).mockResolvedValue(overview({ extensions: [active] }));
+			vi.mocked(api.request.getExtensionFailures).mockResolvedValue({ "focus-list": { extensionId: "focus-list", current: crash, history: [crash] } });
+			render(<ExtensionsSettingsSection t={t} />);
+			const line = await screen.findByTestId("extension-failure");
+			expect(line).toHaveTextContent("extensions.failureKind.render (boardViews · focus-list:focus): boom");
+		});
+
+		it("follows a failure bun pushes from another window", async () => {
+			vi.mocked(api.request.listExtensions).mockResolvedValue(overview({ extensions: [active] }));
+			vi.mocked(api.request.getExtensionFailures).mockResolvedValue({});
+			render(<ExtensionsSettingsSection t={t} />);
+			await screen.findByTestId("extension-row-focus-list");
+			await waitFor(() => expect(api.request.getExtensionFailures).toHaveBeenCalled());
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:extensionFailuresChanged", { detail: { extensionId: "focus-list", record: { extensionId: "focus-list", current: crash, history: [crash] } } }));
+			});
+			expect(await screen.findByTestId("extension-failure")).toHaveTextContent("boom");
+		});
+
+		it("shows no failure for an extension that is switched off", async () => {
+			vi.mocked(api.request.listExtensions).mockResolvedValue(overview({ extensions: [{ ...focusList, status: "disabled" }] }));
+			vi.mocked(api.request.getExtensionFailures).mockResolvedValue({ "focus-list": { extensionId: "focus-list", current: crash, history: [crash] } });
+			render(<ExtensionsSettingsSection t={t} />);
+			await screen.findByTestId("extension-row-focus-list");
+			await waitFor(() => expect(api.request.getExtensionFailures).toHaveBeenCalled());
+			expect(screen.queryByTestId("extension-failure")).not.toBeInTheDocument();
+		});
 	});
 });

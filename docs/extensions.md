@@ -132,10 +132,14 @@ enable them.
 - A view that throws while rendering falls back to Kanban on its own; your view choice is kept.
 - A view whose extension failed to load also falls back to Kanban, with a notice naming the extension; the reason
   is under its row in Settings → Extensions and in the console as `[extensions] <id> failed to load: …`.
-- Known gap: a plugin whose `apply()` throws after the extension has loaded (with `inject: ["board", …]` it
-  starts only once a board opens) is not reported. The extension stays **Active**, the view drops out of the
-  switcher, the board shows Kanban with no notice and nothing is logged. Catch and log inside `apply` while
-  debugging; reporting it is tracked for the opening track.
+- A plugin whose `apply()` throws after the extension has loaded (with `inject: ["board", …]` it starts only once
+  a board opens) marks the extension **Failed to load** too, logs `[extensions] <id> failed to start: …` and
+  shows the same notice.
+- Every failure of an extension — load, start, a view's render crash, a callback that throws, an id dev3 refuses
+  — is reported to the app, which keeps the latest one and a short history while it runs. The latest one is
+  shown in red under the extension's row in Settings → Extensions, with the slot and item that failed. It clears
+  the next time the extension's plugin starts cleanly. Nothing about it leaves your machine. A
+  `ctx.logger.error(...)` line is only a log line: it does not count as a failure.
 
 ## Privacy
 

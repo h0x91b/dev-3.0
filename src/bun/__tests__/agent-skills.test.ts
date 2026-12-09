@@ -986,21 +986,24 @@ describe("dev3-extensions skill content", () => {
 	});
 
 	it("names real console lines and known gaps honestly", () => {
-		// names the render-crash console line the slot host really prints
+		// names the console lines the extension runtime really prints
 		const skill = getExtensionsSkillContent();
-		const slotHost = readFileSync(join(__dirname, "../../mainview/plugins/SlotHost.tsx"), "utf8");
+		const runtime = readFileSync(join(__dirname, "../../mainview/plugins/runtime.ts"), "utf8");
 
-		expect(slotHost).toContain("`[slots] ${this.props.slot} item ${");
-		expect(skill).toContain("`[slots] boardViews item <id> crashed: …`");
+		expect(runtime).toContain('return "failed to start"');
+		expect(runtime).toContain('return "failed to load"');
+		expect(runtime).toContain("`${kind} failure in ${slot ?? \"a slot\"} item ${itemId}`");
+		expect(skill).toContain("`failed to start: …`");
+		expect(skill).toContain("render failure in boardViews item");
 		expect(skill).not.toContain("[board-views] view");
 
-		// does not promise Failed to load for an apply() that throws after load
+		// an apply() that throws after load is reported now, and the docs no longer call it a gap
 		const docs = readFileSync(join(__dirname, "../../../docs/extensions.md"), "utf8");
 		const platform = readFileSync(join(__dirname, "../../../docs/extensions-platform.md"), "utf8");
 
-		expect(skill).toContain("that throw is not reported yet (known gap, tracked for the opening track)");
-		expect(docs).toContain("Known gap: a plugin whose `apply()` throws after the extension has loaded");
-		expect(platform).toContain("A plugin whose `apply()` throws after load");
+		expect(skill).not.toContain("not reported yet");
+		expect(docs).not.toContain("Known gap");
+		expect(platform).toContain("Done (2026-12-09): a plugin whose `apply()` throws after load");
 
 		// names the missing tooling plainly, in one replaceable section
 		expect(skill).toContain("## What is not there yet (be honest with the user)");
