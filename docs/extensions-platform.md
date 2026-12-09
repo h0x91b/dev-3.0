@@ -274,6 +274,10 @@ What it changes:
   with capabilities is the ready upgrade path (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`,
   "Upgrade path").
 
+Design (H0, proposed, waiting for approval): `decisions/2026/12/09/own-harness-design.md`. Pi runs once per message in
+RPC mode and exits; the transcript is pi's JSONL under a new `~/.dev3.0/data/<slug>/harness/<taskId>/` path. That
+record also maps the lifecycle, splits the plugin surface into a UI tier and a pi-side tier, and slices H1–H6.
+
 ## Tech debt
 
 - **Built-ins on the public contract only.** For now a built-in slot item may use internal modules (`api`,
