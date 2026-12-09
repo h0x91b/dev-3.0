@@ -362,6 +362,7 @@ const settings = {
 	"settings.externalAppsDesc": "Aplicaciones personalizadas para el menú \"Abrir en...\". Las aplicaciones predeterminadas (Finder, VS Code, Cursor, etc.) se detectan automáticamente.",
 	"settings.externalAppName": "Nombre para mostrar",
 	"settings.externalAppMacName": "Nombre de app macOS (para open -a)",
+	"settings.externalAppMacNameInvalid": "Escribe el nombre de la app como aparece en Finder, por ejemplo Fork. No se guarda hasta entonces.",
 	"settings.addExternalApp": "Agregar",
 	"settings.focusMode": "Modo concentración",
 	"settings.focusModeDesc": "Pausa los avisos de atención de los agentes: pone en cola toasts, insignias, visores y notificaciones nativas hasta salir del modo concentración.",

@@ -15,6 +15,7 @@ import { editJsonMember } from "../shared/config-file-edit";
 import { sanitizeEnvMap } from "../shared/env-text";
 import { applyAgentEnvDefaults } from "../shared/agent-env-defaults";
 import { loadSettings } from "./settings";
+import { assertWriteStaysInside } from "./confined-write";
 import { createLogger } from "./logger";
 import * as git from "./git";
 
@@ -104,8 +105,9 @@ export async function loadRepoConfig(projectPath: string): Promise<Dev3RepoConfi
 
 /** Write config to .dev3/config.json. Creates .dev3/ directory if needed. */
 export async function saveRepoConfig(projectPath: string, config: Dev3RepoConfig): Promise<void> {
-	mkdirSync(`${projectPath}/${CONFIG_DIR}`, { recursive: true });
 	const filePath = `${projectPath}/${CONFIG_FILE}`;
+	assertWriteStaysInside(projectPath, filePath);
+	mkdirSync(`${projectPath}/${CONFIG_DIR}`, { recursive: true });
 	writeFileSync(filePath, JSON.stringify({ ...foreignKeys(filePath), ...config }, null, 2) + "\n");
 	log.info("Saved repo config", { path: filePath });
 	await ensureGitignore(projectPath);
@@ -113,8 +115,9 @@ export async function saveRepoConfig(projectPath: string, config: Dev3RepoConfig
 
 /** Write config to .dev3/config.local.json. Creates .dev3/ directory if needed. */
 export async function saveRepoLocalConfig(projectPath: string, config: Dev3RepoConfig): Promise<void> {
-	mkdirSync(`${projectPath}/${CONFIG_DIR}`, { recursive: true });
 	const filePath = `${projectPath}/${LOCAL_CONFIG_FILE}`;
+	assertWriteStaysInside(projectPath, filePath);
+	mkdirSync(`${projectPath}/${CONFIG_DIR}`, { recursive: true });
 	writeFileSync(filePath, JSON.stringify({ ...foreignKeys(filePath), ...config }, null, 2) + "\n");
 	log.info("Saved local repo config", { path: filePath });
 	await ensureGitignore(projectPath);
@@ -124,6 +127,7 @@ export async function saveRepoLocalConfig(projectPath: string, config: Dev3RepoC
 export async function ensureGitignore(projectPath: string): Promise<void> {
 	const gitignorePath = `${projectPath}/.gitignore`;
 	const entry = ".dev3/config.local.json";
+	assertWriteStaysInside(projectPath, gitignorePath);
 
 	let content = "";
 	if (existsSync(gitignorePath)) {
