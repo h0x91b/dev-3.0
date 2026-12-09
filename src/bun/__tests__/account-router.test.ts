@@ -147,9 +147,25 @@ describe("pickAutoAccount", () => {
 		expect(canUse.mock.calls.map(([id]) => id)).toEqual(["a"]);
 	});
 
-	it("blames the limits, not the filter, when the usable logins are all spent", async () => {
-		setup([account("a"), account("b")], [snapshot("a", 99, 99), snapshot("b", 99, 99)]);
+	it("blames the limits when a login that can see the conversation is merely hot", async () => {
+		setup([account("a"), account("b")], [snapshot("a", 10), snapshot("b", 95)]);
 		await expect(pickAutoAccount({ kind: "claude", reservationKey: "f4", canUse: (id) => id === "b" })).rejects.toMatchObject({ reason: "limits" });
+	});
+
+	it("blames the conversation when no login can see it, even if every one is hot", async () => {
+		setup([account("a"), account("b")], [snapshot("a", 95), snapshot("b", 96)]);
+		await expect(pickAutoAccount({ kind: "claude", reservationKey: "f6", canUse: () => false })).rejects.toMatchObject({ reason: "conversation" });
+	});
+
+	it("leaves the cooling of logins a filtered pick skipped as it was", async () => {
+		setup([account("a"), account("b")], [snapshot("a", 95), snapshot("b", 60)]);
+		expect((await pickAutoAccount({ kind: "claude", reservationKey: "c1" })).accountId).toBe("b");
+		releaseAccountReservation("c1");
+		// Between the readmit and the hot line: `a` stays out only while it is still cooling.
+		setup([account("a"), account("b")], [snapshot("a", 87), snapshot("b", 89)]);
+		expect((await pickAutoAccount({ kind: "claude", reservationKey: "c2", canUse: (id) => id === "b" })).accountId).toBe("b");
+		releaseAccountReservation("c2");
+		expect((await pickAutoAccount({ kind: "claude", reservationKey: "c3" })).accountId).toBe("b");
 	});
 
 	it("honours the project's exclusions", async () => {

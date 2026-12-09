@@ -529,6 +529,11 @@ describe("a resume that has no saved account", () => {
 			}
 			throw new Error("nothing eligible");
 		}
+		function makeEmptyFolder(): string {
+			const own = join(root, "bare-folder");
+			mkdirSync(own, { recursive: true });
+			return own;
+		}
 		/** A slot the user's own tool relinked to a folder that keeps its own, empty history. */
 		async function linkedSlot(paths: AccountPaths) {
 			const slot = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
@@ -559,6 +564,27 @@ describe("a resume that has no saved account", () => {
 			const { linked } = await arrange();
 			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([linked.id, null], opts));
 			expect((await resume(SESSION)).accountPick?.accountId).toBeNull();
+		});
+
+		it("picks a managed account whose projects link was never backfilled, judged by the system store", async () => {
+			const paths = state.paths as AccountPaths;
+			mkdirSync(paths.claudeHome, { recursive: true });
+			const account = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+			mkdirSync(join(paths.claudeHome, "projects", "-repo"), { recursive: true });
+			writeFileSync(join(paths.claudeHome, "projects", "-repo", `${SESSION}.jsonl`), "{}\n");
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([account.id], opts));
+			expect((await resume(SESSION)).accountPick?.accountId).toBe(account.id);
+		});
+
+		it("still rejects a linked slot with no store of its own", async () => {
+			const paths = state.paths as AccountPaths;
+			mkdirSync(join(paths.claudeHome, "projects", "-repo"), { recursive: true });
+			writeFileSync(join(paths.claudeHome, "projects", "-repo", `${SESSION}.jsonl`), "{}\n");
+			const slot = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+			rmSync(claudeAccountDir(slot.id, paths), { recursive: true });
+			symlinkSync(makeEmptyFolder(), claudeAccountDir(slot.id, paths), "dir");
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([slot.id], opts));
+			await expect(resume(SESSION)).rejects.toThrow("nothing eligible");
 		});
 
 		it("fails when no login can see it", async () => {

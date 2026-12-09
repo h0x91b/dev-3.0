@@ -5,7 +5,7 @@ import * as pty from "../../pty-server";
 import { ptyWsUrl } from "../../pty-server-access";
 import * as agents from "../../agents";
 import { autoRoutingContext, releaseAccountReservation } from "../../account-router";
-import { codexAccountIdForHome, effectiveClaudeConfigDir } from "../../agent-accounts";
+import { codexAccountIdForHome, defaultAccountPaths, getActiveClaudeConfigDir } from "../../agent-accounts";
 import { AUTO_ACCOUNT_ID, isAutoAccountId } from "../../../shared/agent-accounts";
 import { chooseTaskCodexConversations, claimCodexChoices, CodexSelectionRefusal, isCodexPane } from "../../codex-task-selection";
 import { getAgentAdapter } from "../../../shared/agent-adapters/registry";
@@ -288,7 +288,7 @@ export async function assertResumeAccountUsable(
 		throw new ResumeUnavailableError("account-invalid", "No saved pane runs Claude, so there is no account to switch. A Codex conversation stays on the account it started on.", reports);
 	}
 	try {
-		return effectiveClaudeConfigDir(accountId);
+		return (await getActiveClaudeConfigDir(accountId)) ?? defaultAccountPaths().claudeHome;
 	} catch (err) {
 		throw new ResumeUnavailableError("account-invalid", err instanceof Error ? err.message : String(err), reports);
 	}

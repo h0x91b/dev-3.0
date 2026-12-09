@@ -7,6 +7,7 @@
 import {
 	ROUTING_PARAMS,
 	buildRoutableAccounts,
+	coolKey,
 	routeAccount,
 	type AccountPickReason,
 	type AccountReservation,
@@ -122,18 +123,22 @@ export async function pickAutoAccount(opts: {
 	canUse?: AccountFilter;
 }): Promise<AutoAccountPick> {
 	const all = await routingInputs(opts.kind, opts.exclusions ?? []);
-	// Dropped before ranking, so a login another account duplicates is judged on its own folder.
+	const { canUse } = opts;
 	// Metered and excluded logins are dropped by the router anyway, so the filter never reads their folders.
-	const usable = opts.canUse ? await Promise.all(all.map((account) => account.metered || account.excluded || opts.canUse!(account.id))) : null;
+	const usable = canUse ? await Promise.all(all.map((account) => account.metered || account.excluded || canUse(account.id))) : null;
+	// Dropped before ranking, so a login another account duplicates is judged on its own folder.
 	const accounts = usable ? all.filter((_, i) => usable[i]) : all;
 	const now = Date.now();
-	const live = liveReservations(opts.kind, now);
-	const result = routeAccount({ accounts, reservations: live, now, cooling: cooling.get(opts.kind) });
-	cooling.set(opts.kind, result.cooling);
+	const result = routeAccount({ accounts, reservations: liveReservations(opts.kind, now), now, cooling: cooling.get(opts.kind) });
+	// A filtered pass says nothing about the logins it left out: their hysteresis stays as it was.
+	const outKeys = new Set(all.filter((_, i) => usable && !usable[i]).flatMap((account) => [coolKey(account.id, "short"), coolKey(account.id, "weekly")]));
+	const kept = [...(cooling.get(opts.kind) ?? [])].filter((key) => outKeys.has(key));
+	cooling.set(opts.kind, new Set([...kept, ...result.cooling]));
 	if (!result.picked) {
-		// The filter is to blame only when the same pool without it would have had a pick.
-		const blamesFilter = accounts.length < all.length && routeAccount({ accounts: all, reservations: live, now, cooling: cooling.get(opts.kind) }).picked;
 		const earliest = result.reason.code === "none" ? result.reason.earliestResetAt : null;
+		// The filter is to blame only when it left no routable login of a pool that had some: waiting cannot fix that.
+		const routable = (list: typeof all) => list.some((account) => !account.metered && !account.excluded);
+		const blamesFilter = !!canUse && routable(all) && !routable(accounts);
 		log.info("Auto account: nothing eligible", { kind: opts.kind, earliest, blamesFilter });
 		throw new NoEligibleAccountError(opts.kind, earliest, blamesFilter ? "conversation" : "limits");
 	}

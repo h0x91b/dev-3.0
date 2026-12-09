@@ -18,16 +18,11 @@ vi.mock("../agents", () => ({
 	buildResumeCommand: vi.fn(() => "claude --resume"),
 	claudeLaunchKeepsProjectFolder: vi.fn(() => false),
 }));
-vi.mock("../agent-accounts", () => {
-	const getActiveClaudeConfigDir = vi.fn(async (id: string | null) => (id ? `/accounts/${id}` : null));
-	const effectiveClaudeConfigDir = vi.fn((id: string | null) => (id ? `/accounts/${id}` : "/home/u/.claude"));
-	return {
-		codexAccountIdForHome: vi.fn(() => "codex-acct"),
-		defaultAccountPaths: vi.fn(() => ({ claudeHome: "/home/u/.claude" })),
-		getActiveClaudeConfigDir,
-		effectiveClaudeConfigDir,
-	};
-});
+vi.mock("../agent-accounts", () => ({
+	codexAccountIdForHome: vi.fn(() => "codex-acct"),
+	defaultAccountPaths: vi.fn(() => ({ claudeHome: "/home/u/.claude" })),
+	getActiveClaudeConfigDir: vi.fn(async (id: string | null) => (id ? `/accounts/${id}` : null)),
+}));
 vi.mock("../agent-transcripts", () => ({
 	resolveResumableSessionIds: vi.fn((_wt: string, panes: Array<{ sessionId: string | null }>) =>
 		panes.map((p) => ({ sessionId: p.sessionId, substituted: false, startFresh: false, verified: true }))),

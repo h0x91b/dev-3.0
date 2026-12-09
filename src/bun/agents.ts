@@ -1041,7 +1041,8 @@ function claudeAccountSeesConversation(accountId: string | null, sessionId: stri
 /** Which account a launch uses, before any env is built. `"auto"` (or a
  *  default set to Auto, with no account named) goes to the usage-balanced router;
  *  a resume of a conversation routes only Claude, onto an account that sees the
- *  conversation, and never without its id. Everything explicit passes through untouched. A preset that pins its own
+ *  conversation (`--continue`: one holding a transcript of this worktree).
+ *  Everything explicit passes through untouched. A preset that pins its own
  *  config dir/home bypasses accounts entirely, so it is never routed. Auto with
  *  a project-pinned Claude folder, or no pick at all, keeps that folder: only an
  *  explicit account (or the system login) overrides a project pin, and a fresh

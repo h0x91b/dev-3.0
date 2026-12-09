@@ -147,7 +147,7 @@ export function classifyWindows(snapshot: AgentRateLimitSnapshot): WindowPair {
 	return { short: timed[0] ?? null, long: timed.length > 1 ? timed[timed.length - 1] : null };
 }
 
-const coolKey = (id: string | null, which: "short" | "weekly") => `${id ?? "system"}:${which}`;
+export const coolKey = (id: string | null, which: "short" | "weekly") => `${id ?? "system"}:${which}`;
 const sameId = (a: string | null, b: string | null) => (a ?? null) === (b ?? null);
 
 export function reservedLoad(

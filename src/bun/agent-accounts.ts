@@ -159,6 +159,11 @@ const CLAUDE_PRIVATE_PATTERNS = [/credential/i, /^auth/i, /token/i, /\.key$/i];
 /** OS junk — no reason to share, just noise in the account dir. */
 const CLAUDE_IGNORED_ENTRIES = [".DS_Store", ".localized"];
 
+/** Whether scaffolding links this ~/.claude entry into every managed account dir. */
+function isSharedClaudeEntry(entry: string): boolean {
+	return !isPrivateClaudeEntry(entry) && !CLAUDE_IGNORED_ENTRIES.includes(entry);
+}
+
 export function isPrivateClaudeEntry(entry: string): boolean {
 	if (CLAUDE_PRIVATE_ENTRIES.includes(entry)) return true;
 	if (CLAUDE_PRIVATE_PREFIXES.some((prefix) => entry.startsWith(prefix))) return true;
@@ -952,9 +957,19 @@ export function claudeAccountConfigDir(accountIdOverride?: string | null, paths:
 	return selectedClaudeAccount(loadRegistry(paths), accountIdOverride, paths)?.dir ?? null;
 }
 
-/** The Claude folder a launch on this account (null: the system login) reads its conversations from. */
+/** The Claude folder a launch on this account (null: the system login) reads its conversations from,
+ *  resolved without writing. A managed dir with no `projects` entry yet reads the store the launch's
+ *  scaffolding would link into it: the system one. */
 export function effectiveClaudeConfigDir(accountId: string | null, paths: AccountPaths = defaultAccountPaths()): string {
-	return claudeAccountConfigDir(accountId, paths) ?? paths.claudeHome;
+	const dir = claudeAccountConfigDir(accountId, paths);
+	if (!dir) return paths.claudeHome;
+	if (isLinkedClaudeSlot(dir) || !isSharedClaudeEntry("projects")) return dir;
+	try {
+		lstatSync(join(dir, "projects"));
+		return dir;
+	} catch {
+		return paths.claudeHome;
+	}
 }
 
 /** Fan the profile's model overrides into the four Claude alias slots
@@ -1096,7 +1111,7 @@ function scaffoldClaudeAccountDir(dir: string, paths: AccountPaths): void {
 		log.warn("Cannot read ~/.claude — account dir gets no shared entries", { error: String(err) });
 	}
 	for (const entry of entries) {
-		if (isPrivateClaudeEntry(entry) || CLAUDE_IGNORED_ENTRIES.includes(entry)) continue;
+		if (!isSharedClaudeEntry(entry)) continue;
 		const linkPath = join(dir, entry);
 		try {
 			lstatSync(linkPath);
