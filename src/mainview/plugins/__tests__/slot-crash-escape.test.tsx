@@ -18,7 +18,7 @@ import { resetBoardViewCommandsForTests } from "../../board-views/view-commands"
 import { resetPreviousBoardViewsForTests } from "../../board-views/BoardHost";
 import CommandPaletteModal from "../../components/CommandPaletteModal";
 import { BUILTIN_COMMANDS_PLUGIN } from "../../commands/builtins";
-import { runCommandSafely, type CommandItem } from "../../commands/registry";
+import { runCommandSafely, type PaletteCommand } from "../../commands/registry";
 import type { AppActionContext } from "../../app-actions";
 import { BUILTIN_DESTINATION_BODIES } from "../../destination-bodies/builtins";
 import { DestinationBody } from "../../destination-bodies/DestinationBody";
@@ -236,13 +236,13 @@ const CASES: CrashCase[] = [
 		builtins: [BUILTIN_COMMANDS_PLUGIN],
 		contribute(ctx) {
 			ctx.commands.register({
-				id: "crash:command", order: 0, labelKey: "command.boardView", labelVars: { name: "Crash probe" }, category: "nav", scope: "always",
+				id: "crash:command", title: "Crash probe", scope: "always",
 				...(callback === "when" ? { when: boom } : {}), run: boom,
 			});
 		},
 		render() {
 			// App hands the palette's pick to runCommandSafely.
-			const onRun = (command: CommandItem) => runCommandSafely(command, {} as AppActionContext);
+			const onRun = (command: PaletteCommand) => runCommandSafely(command, { state: { route: { screen: "dashboard" } } } as AppActionContext, "en");
 			mount(<CommandPaletteModal context={{ hasProject: true, hasTask: true }} onRun={onRun} onClose={vi.fn()} />);
 		},
 		async interact() {

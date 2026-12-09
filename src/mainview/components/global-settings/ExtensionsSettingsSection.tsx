@@ -311,9 +311,11 @@ function ExtensionRow({ t, ext, load, failure, extensionsOn, readOnly, onToggle,
 					</div>
 					{manifest && (
 						<p className="text-fg-3 text-xs truncate mt-0.5">
-							{t("extensions.byPublisher", { publisher: manifest.publisher, version: manifest.version })}
-							{" · "}
-							{t("extensions.views", { views: manifest.contributes.boardViews.map((v) => v.label).join(", ") })}
+							{[
+								t("extensions.byPublisher", { publisher: manifest.publisher, version: manifest.version }),
+								manifest.contributes.boardViews.length > 0 && t("extensions.views", { views: manifest.contributes.boardViews.map((v) => v.label).join(", ") }),
+								(manifest.contributes.commands?.length ?? 0) > 0 && t.plural("extensions.commands", manifest.contributes.commands!.length),
+							].filter(Boolean).join(" · ")}
 						</p>
 					)}
 				</div>

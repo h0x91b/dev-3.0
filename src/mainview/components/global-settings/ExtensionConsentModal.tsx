@@ -80,9 +80,16 @@ export default function ExtensionConsentModal({
 					<p className="text-fg-3 text-xs break-words">
 						{t("extensions.byPublisher", { publisher: manifest.publisher, version: manifest.version })}
 					</p>
-					<p className="text-fg-3 text-xs break-words">
-						{t("extensions.consent.views", { views: manifest.contributes.boardViews.map((v) => v.label).join(", ") })}
-					</p>
+					{manifest.contributes.boardViews.length > 0 && (
+						<p className="text-fg-3 text-xs break-words">
+							{t("extensions.consent.views", { views: manifest.contributes.boardViews.map((v) => v.label).join(", ") })}
+						</p>
+					)}
+					{(manifest.contributes.commands?.length ?? 0) > 0 && (
+						<p className="text-fg-3 text-xs break-words">
+							{t.plural("extensions.consent.commands", manifest.contributes.commands!.length)}
+						</p>
+					)}
 					{request.sourcePath && (
 						<div className="pt-1.5">
 							<p className="text-fg-3 text-xs">{t("extensions.consent.folder")}</p>

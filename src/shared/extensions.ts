@@ -3,8 +3,8 @@
  * its validation, and the host-side state. Pure — the bun side does the file I/O and semver.
  */
 
-/** The version of the board-view contract (`ctx.board`, `ctx.boardViews`) an extension's `engines.dev3` is matched against. */
-export const EXTENSION_API_VERSION = "1.1.0";
+/** The version of the extension contract (`ctx.board`, `ctx.boardViews`, `ctx.commands`) an extension's `engines.dev3` is matched against. */
+export const EXTENSION_API_VERSION = "1.2.0";
 
 /** The public author guide; it also tells an agent outside a dev3 clone where the `dev3-extensions` skill comes from. */
 export const EXTENSION_AUTHOR_GUIDE_URL = "https://github.com/h0x91b/dev-3.0/blob/main/docs/extensions.md";
@@ -27,6 +27,20 @@ export interface ExtensionViewContribution {
 	label: string;
 }
 
+export interface ExtensionCommandContribution {
+	/** Local id; the registered command id is `<extensionId>:<id>`. */
+	id: string;
+}
+
+/** At most this many palette commands per extension. */
+export const EXTENSION_MAX_COMMANDS = 32;
+
+/**
+ * The API version each manifest kind arrived in. A manifest using a kind must not admit an older API in
+ * `engines.dev3`: on such a host the kind's slot is undeclared and the guard unloads the whole extension.
+ */
+export const MANIFEST_KIND_SINCE: Readonly<Record<"commands", string>> = { commands: "1.2.0" };
+
 export interface ExtensionManifest {
 	id: string;
 	name: string;
@@ -34,7 +48,8 @@ export interface ExtensionManifest {
 	publisher: string;
 	/** A semver range over `EXTENSION_API_VERSION`. */
 	engines: { dev3: string };
-	contributes: { boardViews: ExtensionViewContribution[] };
+	/** At least one contribution in total; a kind the manifest leaves out is empty. `commands` since API 1.2.0. */
+	contributes: { boardViews: ExtensionViewContribution[]; commands?: ExtensionCommandContribution[] };
 	main: typeof EXTENSION_MAIN_FILE;
 }
 
@@ -213,19 +228,17 @@ export function validateExtensionManifest(raw: unknown, folderName?: string): Ma
 	}
 	const main = m.main ?? EXTENSION_MAIN_FILE;
 	if (main !== EXTENSION_MAIN_FILE) return { ok: false, error: `main must be "${EXTENSION_MAIN_FILE}"` };
-	const contributes = m.contributes as Record<string, unknown> | undefined;
-	const views = contributes && typeof contributes === "object" ? contributes.boardViews : undefined;
-	if (!Array.isArray(views) || views.length === 0) return { ok: false, error: "contributes.boardViews must list at least one view" };
-	if (views.length > 16) return { ok: false, error: "contributes.boardViews lists more than 16 views" };
-	const seen = new Set<string>();
-	const boardViews: ExtensionViewContribution[] = [];
-	for (const view of views) {
-		const v = view as Record<string, unknown> | null;
-		if (!v || typeof v.id !== "string" || !VIEW_ID_PATTERN.test(v.id)) return { ok: false, error: "each board view needs an id of a-z, 0-9 and '-'" };
-		if (seen.has(v.id)) return { ok: false, error: `board view "${v.id}" is listed twice` };
-		if (!nonEmptyString(v.label, 40)) return { ok: false, error: `board view "${v.id}" needs a label (max 40 chars)` };
-		seen.add(v.id);
-		boardViews.push({ id: v.id, label: v.label.trim() });
+	const contributes = m.contributes && typeof m.contributes === "object" ? (m.contributes as Record<string, unknown>) : {};
+	const views = validateViews(contributes.boardViews);
+	if (!views.ok) return views;
+	const commands = validateCommands(contributes.commands);
+	if (!commands.ok) return commands;
+	if (views.list.length === 0 && commands.list.length === 0) {
+		return { ok: false, error: "contributes must list at least one board view or command" };
+	}
+	const engineRange = (engines.dev3 as string).trim();
+	if (commands.list.length > 0 && !rangeStartsAtOrAbove(engineRange, MANIFEST_KIND_SINCE.commands)) {
+		return { ok: false, error: `contributes.commands needs engines.dev3 to start at ${MANIFEST_KIND_SINCE.commands} or later, e.g. "^${MANIFEST_KIND_SINCE.commands}"` };
 	}
 	return {
 		ok: true,
@@ -235,15 +248,55 @@ export function validateExtensionManifest(raw: unknown, folderName?: string): Ma
 			version: m.version,
 			publisher: (m.publisher as string).trim(),
 			engines: { dev3: (engines.dev3 as string).trim() },
-			contributes: { boardViews },
+			contributes: { boardViews: views.list, commands: commands.list },
 			main: EXTENSION_MAIN_FILE,
 		},
 	};
 }
 
+type ListValidation<T> = { ok: true; list: T[] } | { ok: false; error: string };
+
+function validateViews(views: unknown): ListValidation<ExtensionViewContribution> {
+	if (views === undefined) return { ok: true, list: [] };
+	if (!Array.isArray(views)) return { ok: false, error: "contributes.boardViews must be a list" };
+	if (views.length > 16) return { ok: false, error: "contributes.boardViews lists more than 16 views" };
+	const seen = new Set<string>();
+	const list: ExtensionViewContribution[] = [];
+	for (const view of views) {
+		const v = view as Record<string, unknown> | null;
+		if (!v || typeof v.id !== "string" || !VIEW_ID_PATTERN.test(v.id)) return { ok: false, error: "each board view needs an id of a-z, 0-9 and '-'" };
+		if (seen.has(v.id)) return { ok: false, error: `board view "${v.id}" is listed twice` };
+		if (!nonEmptyString(v.label, 40)) return { ok: false, error: `board view "${v.id}" needs a label (max 40 chars)` };
+		seen.add(v.id);
+		list.push({ id: v.id, label: v.label.trim() });
+	}
+	return { ok: true, list };
+}
+
+function validateCommands(commands: unknown): ListValidation<ExtensionCommandContribution> {
+	if (commands === undefined) return { ok: true, list: [] };
+	if (!Array.isArray(commands)) return { ok: false, error: "contributes.commands must be a list" };
+	if (commands.length > EXTENSION_MAX_COMMANDS) return { ok: false, error: `contributes.commands lists more than ${EXTENSION_MAX_COMMANDS} commands` };
+	const seen = new Set<string>();
+	const list: ExtensionCommandContribution[] = [];
+	for (const command of commands) {
+		const c = command as Record<string, unknown> | null;
+		if (!c || typeof c.id !== "string" || !VIEW_ID_PATTERN.test(c.id)) return { ok: false, error: "each command needs an id of a-z, 0-9 and '-'" };
+		if (seen.has(c.id)) return { ok: false, error: `command "${c.id}" is listed twice` };
+		seen.add(c.id);
+		list.push({ id: c.id });
+	}
+	return { ok: true, list };
+}
+
 /** The full registered id of a contributed view. */
 export function extensionViewId(extensionId: string, viewId: string): string {
 	return `${extensionId}:${viewId}`;
+}
+
+/** The full registered id of a contributed palette command. */
+export function extensionCommandId(extensionId: string, commandId: string): string {
+	return `${extensionId}:${commandId}`;
 }
 
 /**
@@ -311,6 +364,39 @@ function comparatorMatches(version: Triple, comparator: string): boolean | null 
 		}
 		default: return given === 3 ? c === 0 : c >= 0 && compare(version, bump(parts, given)) < 0;
 	}
+}
+
+/** The lowest version one comparator admits, or null when it is unparsable. `<` / `<=` admit 0.0.0. */
+function comparatorFloor(comparator: string): Triple | null {
+	const match = /^(\^|~|>=|<=|>|<|=)?\s*(.+)$/.exec(comparator);
+	if (!match) return null;
+	const op = match[1] ?? "";
+	const target = parseLoose(match[2]);
+	if (!target) return null;
+	if (op === "<" || op === "<=") return [0, 0, 0];
+	if (op === ">") return target.given < 3 ? bump(target.parts, target.given) : [target.parts[0], target.parts[1], target.parts[2] + 1];
+	return target.parts;
+}
+
+/**
+ * Whether every version `range` admits is at least `floor`: the lowest version of each `||` alternative
+ * (the highest floor among its AND-ed comparators) is compared. An unparsable range never passes.
+ */
+export function rangeStartsAtOrAbove(range: string, floor: string): boolean {
+	const min = parseLoose(floor);
+	if (!min || min.given !== 3) return false;
+	const alternatives = range.split("||").map((alt) => alt.trim());
+	return alternatives.every((alt) => {
+		if (alt === "") return false;
+		const comparators = alt.replace(/(\^|~|>=|<=|>|<|=)\s+/g, "$1").split(/\s+/);
+		let lowest: Triple = [0, 0, 0];
+		for (const comparator of comparators) {
+			const bound = comparatorFloor(comparator);
+			if (!bound) return false;
+			if (compare(bound, lowest) > 0) lowest = bound;
+		}
+		return compare(lowest, min.parts) >= 0;
+	});
 }
 
 /**

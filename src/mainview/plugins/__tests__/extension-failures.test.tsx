@@ -11,7 +11,7 @@ import { SlotItems } from "../SlotItems";
 import { SlotRegistry } from "../slot-registry";
 import { EXTENSION_FAILURE_HISTORY_LIMIT } from "../../../shared/extension-failures";
 import { availableCommands } from "../../commands/available";
-import { runCommandSafely, type CommandItem } from "../../commands/registry";
+import { runCommandSafely, type PaletteCommand } from "../../commands/registry";
 import { viewerMatches, type FileViewerItem, type FileViewerMatch } from "../../file-viewers/registry";
 import { guardGoToSource, reportGoToSourceFailure, type AnyGoToSource } from "../../go-to-sources/registry";
 import { placeOpenInRows } from "../../open-in-targets/rows";
@@ -332,8 +332,8 @@ describe("every slot host reports an extension item's failure", () => {
 			},
 		},
 		{ slot: "taskMenu", kind: "callback", run: async () => { runMenuItem("taskMenu", ID, boom, {}); await Promise.resolve(); } },
-		{ slot: "commands", kind: "callback", run: () => { availableCommands([{ id: ID, order: 0, labelKey: "command.boardView", category: "nav", scope: "global", when: boom, run: () => {} } as unknown as CommandItem], {} as never); } },
-		{ slot: "commands", kind: "callback", run: async () => { runCommandSafely({ id: ID, run: boom } as unknown as CommandItem, {} as never); await Promise.resolve(); } },
+		{ slot: "commands", kind: "callback", run: () => { availableCommands([{ origin: "extension", id: ID, order: 0, title: "Probe", scope: "always", when: boom, run: () => {} } as PaletteCommand], {} as never); } },
+		{ slot: "commands", kind: "callback", run: async () => { runCommandSafely({ origin: "extension", id: ID, run: boom } as unknown as PaletteCommand, { state: { route: { screen: "dashboard" } } } as never, "en"); await Promise.resolve(); } },
 		{ slot: "fileViewers", kind: "callback", run: () => { viewerMatches({ id: ID, matches: boom } as unknown as FileViewerItem, {} as FileViewerMatch); } },
 		{ slot: "goToSources", kind: "callback", run: () => { guardGoToSource({ id: ID } as AnyGoToSource, "rows", boom, []); } },
 		{ slot: "goToSources", kind: "callback", run: () => { reportGoToSourceFailure({ id: ID } as AnyGoToSource, "select", new Error("boom")); } },

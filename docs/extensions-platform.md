@@ -19,7 +19,7 @@ developer experience is a first-class part of the goal, not an afterthought.
 | 1 | Board views on Cordis: the first real proof | Done; merged to `main` via #2143 (2026-11-07) |
 | 2 | Agent DX for writing extensions | Skill shipped (`dev3-extensions`, 2026-11-07); `dev3 extension` CLI not started |
 | 3 | Reliability bar: what "works well and reliably" means before migrating more | Partly covered by phase 1; versioning policy decided |
-| 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal migration track done (every surface on internal slots, built-ins only; shipped in v1.65.2); opening track next, gated by the opening-track preconditions below |
+| 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal migration track done (every surface on internal slots, built-ins only; shipped in v1.65.2); opening track started: `commands` is the first slot opened (API 1.2.0), the template for the rest |
 | 5 | dev3's own agent harness: Pi backend, Cordis frontend | Not started; begins after the opening-track preconditions, behind a default-off setting |
 
 ### Phase 1: Board views on Cordis (umbrella PR #2143)
@@ -119,10 +119,10 @@ Open:
   (`decisions/2026/12/09/bun-checks-value-checkable-writes.md`). Still to build: consent copy that says what full
   trust means (the agent conversation and approvals included). An opaque-origin realm per extension is the
   documented upgrade path in that record.
-- `EXTENSION_API_VERSION` is `1.1.0`. Policy decided (`decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`):
+- `EXTENSION_API_VERSION` is `1.2.0` (`commands` opened, 2026-12-09). Policy decided (`decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`):
   minor per additive slot, service or manifest kind; major on any incompatible change (removal, rename, signature,
   type or semantics), after which extensions whose `engines.dev3` no longer matches show as incompatible and stay
-  off, with a migration note in `docs/extensions.md`. It stays `1.1.0` through the internal migration track.
+  off, with a migration note in `docs/extensions.md`. It stayed `1.1.0` through the internal migration track.
 - Cordis is a release candidate; moving to 4.0 stable is a deliberate bump that must re-run the runtime tests.
 
 ### Phase 4: Migrating dev3 itself
@@ -176,6 +176,21 @@ from the internal `taskPanels` contribution slot, with the artifact viewer as th
 come from the internal `taskMarkers` contribution slot (`src/mainview/task-markers/`,
 `decisions/2026/11/22/task-marker-slot.md`). The public
 `contributes` generalisation (plan item 0.4) waits for the opening track.
+
+**Opening track.** Each slot opens in its own PR: a manifest kind (declared ids the guard allows), a public item type
+and a narrow `cmd`-style context instead of the internal one, origin chosen by id (`builtin:` keeps the internal
+path), host-drawn source attribution, failures through the failure channel, a minor version bump, `docs/extensions.md`,
+the example extension and the `dev3-extensions` skill. Three rules learned on `commands`:
+- **Snapshot validated public input; never keep a live reference.** Copy each field once at `register` (own properties,
+  checked type) into a frozen host object; a getter, an inherited key or a later mutation must not reach the host.
+- **A `builtin:` id is accepted only from a built-in plugin's context** (`isBuiltinContext`, `plugins/runtime.ts`),
+  never from `ctx.root` or another non-built-in caller (`refuseReservedId`).
+- **A new manifest kind requires an engines floor** (`MANIFEST_KIND_SINCE`, `src/shared/extensions.ts`): a manifest
+  using it must not admit an older API, or an older host unloads the whole extension.
+- Done (2026-12-09): `commands` (⇧⌘P), API 1.2.0. `contributes.commands` declares ids; an extension registers
+  `{ id, title, scope?, order?, when?, run }` and `when`/`run` receive only `projectId`, `taskId`, `locale`, navigation
+  to the dashboard or a project, and a toast (`src/mainview/commands/public.ts`). Rows list after every built-in with a
+  "From <extension name>" hint (`decisions/2026/12/09/public-command-contract.md`).
 
 **Opening-track preconditions.** Before any contribution slot opens to extensions:
 - Done (2026-12-09): a render crash of an extension's item is reported into that extension's failure state, and

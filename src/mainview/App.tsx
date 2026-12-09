@@ -110,7 +110,7 @@ import { useTaskSwitcher } from "./hooks/useTaskSwitcher";
 import TaskSwitcherOverlay from "./components/TaskSwitcherOverlay";
 import GoToPalette, { type GoToMode } from "./components/GoToPalette";
 import CommandPaletteModal from "./components/CommandPaletteModal";
-import { runCommandSafely, type CommandItem } from "./commands/registry";
+import { runCommandSafely, type PaletteCommand } from "./commands/registry";
 import { isBoardMounted, runBoardViewCommand } from "./board-views/view-commands";
 import CoordinatorFinderModal from "./components/CoordinatorFinderModal";
 import OpenInPickerModal from "./components/OpenInPickerModal";
@@ -223,7 +223,7 @@ function App() {
 		dispatch({ type: "addBell", taskId: entry.taskId, reason: entry.message, force: true });
 	}, [dispatch]);
 	const t = useT();
-	const [, setLocale] = useLocale();
+	const [locale, setLocale] = useLocale();
 	const [terminalImmersive, setTerminalImmersive] = useState(false);
 	const terminalImmersiveVisible = terminalImmersive && isTaskTerminalRoute(state.route);
 	const skipNextTerminalCopyResetRef = useRef(false);
@@ -1406,11 +1406,11 @@ function App() {
 
 	// Run a command from the Cmd+Shift+P action palette against the current route.
 	const runCommand = useCallback(
-		(command: CommandItem) => {
+		(command: PaletteCommand) => {
 			closeNavPalette("command");
-			runCommandSafely(command, { state, dispatch, setLocale, t });
+			runCommandSafely(command, { state, dispatch, setLocale, t }, locale);
 		},
-		[state, dispatch, setLocale, closeNavPalette],
+		[state, dispatch, setLocale, closeNavPalette, locale],
 	);
 
 	// Browser-mode menu bar (`AppMenuBar`) dispatches through the same router as
@@ -3601,6 +3601,8 @@ function App() {
 					context={{
 						hasProject: Boolean(getProjectIdForRoute(state.route)),
 						hasTask: Boolean(routeTaskId(state.route)),
+						projectId: getProjectIdForRoute(state.route) ?? null,
+						taskId: routeTaskId(state.route),
 						isVirtual: state.projects.find((p) => p.id === getProjectIdForRoute(state.route))?.kind === "virtual",
 						gitless: (() => {
 							const project = state.projects.find((p) => p.id === getProjectIdForRoute(state.route));
