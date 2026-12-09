@@ -17,6 +17,8 @@ vi.mock("../../rpc", () => ({
 			previewSharedMediaDelete: vi.fn(),
 			setSharedMediaPinned: vi.fn(),
 			uploadImageBase64: vi.fn(),
+			copyImageToClipboard: vi.fn().mockResolvedValue(undefined),
+			revealImageFile: vi.fn().mockResolvedValue(undefined),
 		},
 	},
 }));
@@ -90,6 +92,19 @@ describe("TaskImageViewer", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Open in new tab" }));
 		expect(fileOpen.openFileInBrowser).toHaveBeenCalledWith("/wt/shared-images/c.png");
 		expect(mockedApi.request.openImageFile).not.toHaveBeenCalled();
+	});
+
+	it("survives the image list shrinking under the open index (React #300)", async () => {
+		const viewer = (images: SharedImage[]) => (
+			<I18nProvider>
+				<TaskImageViewer images={images} initialIndex={images.length - 1} onClose={vi.fn()} />
+			</I18nProvider>
+		);
+		const { rerender } = render(viewer(IMAGES));
+		await waitFor(() => expect(screen.getByTestId("viewer-main-image")).toHaveAttribute("alt", "three.png"));
+		rerender(viewer(IMAGES.slice(0, 1)));
+		await waitFor(() => expect(screen.getByTestId("viewer-main-image")).toHaveAttribute("alt", "one.png"));
+		expect(screen.getByText("1 / 1")).toBeInTheDocument();
 	});
 
 	it("opens on the newest image (initialIndex) and shows the counter", async () => {
@@ -252,6 +267,44 @@ describe("TaskImageViewer", () => {
 			fireEvent.keyDown(window, { key: "Escape" });
 			expect(screen.queryByTestId("image-save-menu")).toBeNull();
 			expect(onClose).not.toHaveBeenCalled();
+		});
+
+		it("copies the picture itself as PNG from the right-click menu", async () => {
+			renderViewer();
+			fireEvent.contextMenu(await screen.findByTestId("viewer-main-image"));
+			await userEvent.click(screen.getByTestId("image-save-menu-copy-image"));
+			await waitFor(() => expect(mockedApi.request.copyImageToClipboard).toHaveBeenCalledWith({ pngBase64: "AAAA" }));
+			expect(screen.queryByTestId("image-save-menu")).toBeNull();
+		});
+
+		it("reveals the stored file from the right-click menu", async () => {
+			renderViewer();
+			fireEvent.contextMenu(await screen.findByTestId("viewer-main-image"));
+			await userEvent.click(screen.getByTestId("image-save-menu-reveal"));
+			expect(mockedApi.request.revealImageFile).toHaveBeenCalledWith({ path: "/wt/shared-images/c.png" });
+		});
+
+		it("copies the image and reveals its file from the header buttons", async () => {
+			renderViewer();
+			await screen.findByTestId("viewer-main-image");
+			await userEvent.click(screen.getByTestId("image-viewer-copy-image"));
+			await waitFor(() => expect(mockedApi.request.copyImageToClipboard).toHaveBeenCalledWith({ pngBase64: "AAAA" }));
+			await userEvent.click(screen.getByTestId("image-viewer-reveal"));
+			expect(mockedApi.request.revealImageFile).toHaveBeenCalledWith({ path: "/wt/shared-images/c.png" });
+		});
+
+		// The host's file manager is useless to a remote browser.
+		it("offers no reveal item in remote mode", async () => {
+			platform.remote = true;
+			try {
+				renderViewer();
+				fireEvent.contextMenu(await screen.findByTestId("viewer-main-image"));
+				expect(screen.getByTestId("image-save-menu-copy-image")).toBeInTheDocument();
+				expect(screen.queryByTestId("image-save-menu-reveal")).toBeNull();
+				expect(screen.queryByTestId("image-viewer-reveal")).toBeNull();
+			} finally {
+				platform.remote = false;
+			}
 		});
 
 		it("disables the header download while the bytes are unavailable", async () => {

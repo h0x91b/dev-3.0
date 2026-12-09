@@ -195,7 +195,7 @@ export async function spawnAgentInTask(params: {
 			openCodeSessionId = prepared.sessionId;
 			await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, buildCmdScript(tmuxCmd, env));
 		} else {
-			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env));
+			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env), { private: true });
 		}
 		// A surviving session may not have been reattached since the app restarted: re-point its hooks first.
 		if (params.window && taskTerminalBackendIdentity(task) === "tmux") {

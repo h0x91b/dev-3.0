@@ -658,6 +658,16 @@ export type AppRPCSchema = {
 				params: { kind: AgentAccountKind; accountId: string };
 				response: { label: string; baseUrl: string; apiKey: string; model: string; slotModels: ClaudeSlotModels; envText: string; hasApiKey: boolean };
 			};
+			/** Extra env vars of an account as KEY=value lines. Values travel only here, on demand. */
+			getAgentAccountEnv: {
+				params: { kind: AgentAccountKind; accountId: string };
+				response: { envText: string };
+			};
+			/** Replace the account's extra env vars; empty text clears them. Refused for a Claude API profile. */
+			setAgentAccountEnv: {
+				params: { kind: AgentAccountKind; accountId: string; envText: string };
+				response: void;
+			};
 			updateAgentApiProfile: {
 				params: { kind: AgentAccountKind; accountId: string; label?: string; baseUrl?: string; apiKey?: string; model?: string; slotModels?: ClaudeSlotModels; envText?: string };
 				response: AgentAccount;
@@ -1253,6 +1263,11 @@ export type AppRPCSchema = {
 				params: void;
 				response: boolean;
 			};
+			/** The quit dialog is on screen; without this the gate quits after a bounded wait. */
+			ackQuitDialog: {
+				params: void;
+				response: void;
+			};
 			/**
 			 * Read-and-clear a deep link (`dev3://…`) that arrived while the app sat
 			 * window-less in the dock. The reopened renderer pulls it on mount and
@@ -1727,6 +1742,16 @@ export type AppRPCSchema = {
 				params: { path: string };
 				response: void;
 			};
+			/** Desktop only: select the file in Finder / Explorer / the file manager. */
+			revealImageFile: {
+				params: { path: string };
+				response: void;
+			};
+			/** Desktop only: put PNG bytes on the host clipboard. */
+			copyImageToClipboard: {
+				params: { pngBase64: string };
+				response: void;
+			};
 			openFolder: {
 				params: { path: string };
 				response: void;
@@ -1878,6 +1903,11 @@ export type AppRPCSchema = {
 			consumeArtifactFreezeNotice: {
 				params: Record<string, never>;
 				response: { freezeAt: number } | null;
+			};
+			/** One-shot: other dev3 builds found running on the same data at launch (macOS). */
+			consumeRunningPeerNotice: {
+				params: Record<string, never>;
+				response: Array<{ pid: number; reason: "other-install" | "other-build" | "older-build"; version?: string }>;
 			};
 			listBranches: {
 				params: { projectId: string };

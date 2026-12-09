@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ImageLightbox } from "../ImageLightbox";
 import { clearDataUrlCache } from "../../utils/imageDataUrlCache";
@@ -10,8 +10,15 @@ vi.mock("../../rpc", () => ({
 		request: {
 			readImageBase64: vi.fn().mockResolvedValue(null),
 			openImageFile: vi.fn(),
+			copyImageToClipboard: vi.fn().mockResolvedValue(undefined),
+			revealImageFile: vi.fn().mockResolvedValue(undefined),
 		},
 	},
+}));
+
+vi.mock("../../utils/platform", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../utils/platform")>()),
+	isRemote: () => false,
 }));
 
 const paths = ["/img1.png", "/img2.png", "/img3.png"];
@@ -107,6 +114,16 @@ describe("ImageLightbox download", () => {
 		await userEvent.click(screen.getByTestId("image-save-menu-download"));
 		expect(names).toEqual(["img1.png"]);
 		expect(screen.queryByTestId("image-save-menu")).toBeNull();
+	});
+
+	it("copies the image and reveals its file from the right-click menu", async () => {
+		renderLightbox(2);
+		fireEvent.contextMenu(await screen.findByRole("img"));
+		await userEvent.click(screen.getByTestId("image-save-menu-copy-image"));
+		await waitFor(() => expect(api.request.copyImageToClipboard).toHaveBeenCalledWith({ pngBase64: "AAAA" }));
+		fireEvent.contextMenu(screen.getByRole("img"));
+		await userEvent.click(screen.getByTestId("image-save-menu-reveal"));
+		expect(api.request.revealImageFile).toHaveBeenCalledWith({ path: "/img3.png" });
 	});
 
 	it("closes the right-click menu on Escape without closing the lightbox", async () => {

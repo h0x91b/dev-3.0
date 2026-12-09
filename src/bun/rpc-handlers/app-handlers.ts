@@ -18,7 +18,7 @@ import * as git from "../git";
 import * as pty from "../pty-server";
 import { ptyHttpUrl } from "../pty-server-access";
 import { loadSettings, saveSettings } from "../settings";
-import { consumeQuitDialogPending, markQuitConfirmed } from "../quit-manager";
+import { ackQuitDialog, consumeQuitDialogPending, markQuitConfirmed } from "../quit-manager";
 import { consumePendingDeepLinkNav as consumeDeepLinkNavPending } from "../deep-link-nav";
 import { parseDeepLink, type DeepLinkNav } from "../../shared/deep-link";
 import { resolveDeepLink as resolveDeepLinkTarget } from "../deep-link";
@@ -45,6 +45,7 @@ import { recordPageMemoryCounters } from "../page-memory";
 import { sanitizePageMemoryCounters } from "../../shared/page-memory";
 import { forgetClientBeat, recordClientBeat } from "../focus-tracker";
 import { consumeArtifactFreezeNotice } from "../artifact-freeze-recovery";
+import { consumeRunningPeerNotice } from "../launch-handoff";
 import { applyMenuContext, type MenuContext } from "../../shared/application-menu";
 import { loadSharedArtifactContent, loadSharedArtifactDownload, sharedArtifactDownloadKind, sharedArtifactHtmlPath, sharedArtifactLinkScope } from "../shared-artifacts";
 import { mintFileLink } from "../file-links";
@@ -997,6 +998,27 @@ async function openImageFile(params: { path: string }): Promise<void> {
 	Utils.openPath(params.path);
 }
 
+async function revealImageFile(params: { path: string }): Promise<void> {
+	log.info("→ revealImageFile", { path: params.path });
+	if (!isFullyQualifiedPath(params.path, process.platform)) {
+		throw new Error("Invalid file path");
+	}
+	if (!existsSync(params.path)) throw new Error("File not found");
+	Utils.showItemInFolder(params.path);
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/** The renderer converts to PNG first: the native clipboard takes PNG only, and WKWebView's own clipboard write loses the click gesture across that async step. */
+async function copyImageToClipboard(params: { pngBase64: string }): Promise<void> {
+	const bytes = new Uint8Array(Buffer.from(params.pngBase64, "base64"));
+	if (bytes.length < PNG_SIGNATURE.length || PNG_SIGNATURE.some((b, i) => bytes[i] !== b)) {
+		throw new Error("Not a PNG image");
+	}
+	log.info("→ copyImageToClipboard", { bytes: bytes.length });
+	Utils.clipboardWriteImage(bytes);
+}
+
 async function openFolder(params: { path: string }): Promise<void> {
 	log.info("→ openFolder", { path: params.path });
 	if (!isFullyQualifiedPath(params.path, process.platform)) {
@@ -1211,11 +1233,13 @@ export const appHandlers = {
 		if (clean && typeof clientId === "string") recordPageMemoryCounters(clientId.slice(0, 16), clean);
 	},
 	consumeArtifactFreezeNotice: () => consumeArtifactFreezeNotice(),
+	consumeRunningPeerNotice: () => consumeRunningPeerNotice(),
 	quitApp,
 	getLaunchLocationIssue,
 	moveAppToApplications,
 	requestQuit,
 	consumePendingQuitDialog,
+	ackQuitDialog: async () => ackQuitDialog(),
 	consumePendingDeepLinkNav,
 	resolveDeepLinkNav,
 	resolveTaskPrRef,
@@ -1260,6 +1284,8 @@ export const appHandlers = {
 	openArtifactInBrowser,
 	createArtifactLink,
 	openImageFile,
+	revealImageFile,
+	copyImageToClipboard,
 	openFolder,
 	openInApp,
 	openSystemSettings,

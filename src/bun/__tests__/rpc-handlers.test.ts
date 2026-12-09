@@ -40,6 +40,8 @@ vi.mock("electrobun/bun", () => ({
 		quit: vi.fn(),
 		clipboardAvailableFormats: vi.fn(() => []),
 		clipboardReadImage: vi.fn(() => null),
+		clipboardWriteImage: vi.fn(),
+		showItemInFolder: vi.fn(),
 	},
 	Updater: {
 		localInfo: {
@@ -421,13 +423,19 @@ vi.mock("../spawn", () => ({
 
 // Mock node:fs for existsSync and readdirSync (the symlink members keep the
 // real tmux module's shim management away from the runner's ~/.dev3.0/bin)
+const privateFds = vi.hoisted(() => ({ next: 100, paths: new Map<number, string>() }));
+
 vi.mock("node:fs", () => ({
 	accessSync: vi.fn(() => undefined),
 	constants: { X_OK: 1 },
 	existsSync: vi.fn(() => true),
 	readdirSync: vi.fn(() => []),
 	statSync: vi.fn(() => ({ isDirectory: () => true, isFile: () => true, mode: 0o755, size: 0 })),
-	openSync: vi.fn(() => 1),
+	openSync: vi.fn((path: unknown) => {
+		const fd = privateFds.next++;
+		privateFds.paths.set(fd, String(path));
+		return fd;
+	}),
 	fchmodSync: vi.fn(),
 	ftruncateSync: vi.fn(),
 	closeSync: vi.fn(),
@@ -441,6 +449,13 @@ vi.mock("node:fs", () => ({
 	rmSync: vi.fn(() => undefined),
 	symlinkSync: vi.fn(() => undefined),
 }));
+
+/** The [path, body] pairs written through a private launch script (open + write on a descriptor). */
+function privateScriptWrites(): [string, string][] {
+	return vi.mocked(writeFileSync).mock.calls
+		.filter(([target]) => typeof target === "number" && privateFds.paths.has(target))
+		.map(([target, body]) => [privateFds.paths.get(target as number)!, String(body)]);
+}
 
 const mockObjcGetClass = vi.fn(() => "NSApplication_ptr");
 const mockSelRegisterName = vi.fn((buf: Buffer) => `sel_${buf.toString().replace(/\0$/, "")}`);
@@ -485,7 +500,7 @@ import * as cowClone from "../cow-clone";
 import * as gitInit from "../git-init-in-place";
 import { listNativeTaskAgents } from "../native-agent-attribution";
 import { Utils } from "electrobun/bun";
-import { accessSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { accessSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { claudeEncodePath } from "../../shared/conversation-search-core";
 import {
 	createTaskPreparation,
@@ -537,7 +552,9 @@ const {
 	launchTaskWithAgentChoice,
 } = await import("../rpc-handlers");
 const { splitAgentColumnPane } = await import("../agent-column");
+const { beginSetupRestore, setupRestoreIsCurrent } = await import("../rpc-handlers/tmux-pty/setup-restore-gate");
 const {
+	cleanupTaskTmuxState,
 	handlePaneExited,
 	routePaneExited,
 	launchColumnAgent,
@@ -1165,6 +1182,32 @@ describe("uploadFileBase64", () => {
 		// The suffix itself must be at most 200 bytes
 		const suffix = basename.replace(/^upload-\d+-[0-9a-f]{4}-/, "");
 		expect(Buffer.byteLength(suffix, "utf8")).toBeLessThanOrEqual(200);
+	});
+});
+
+describe("copyImageToClipboard / revealImageFile", () => {
+	beforeEach(() => {
+		Object.defineProperty(process, "platform", { value: "darwin", writable: true });
+		vi.clearAllMocks();
+	});
+
+	it("writes PNG bytes to the native clipboard and refuses anything else", async () => {
+		const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
+		await handlers.copyImageToClipboard({ pngBase64: png.toString("base64") });
+		expect(Array.from(vi.mocked(Utils.clipboardWriteImage).mock.calls[0][0])).toEqual(Array.from(png));
+		await expect(handlers.copyImageToClipboard({ pngBase64: Buffer.from("GIF89a").toString("base64") })).rejects.toThrow(/PNG/);
+		expect(Utils.clipboardWriteImage).toHaveBeenCalledTimes(1);
+	});
+
+	it("reveals an existing absolute path and refuses relative or missing ones", async () => {
+		vi.mocked(existsSync).mockReturnValue(true);
+		await handlers.revealImageFile({ path: "/wt/shared-images/a.png" });
+		expect(Utils.showItemInFolder).toHaveBeenCalledWith("/wt/shared-images/a.png");
+		await expect(handlers.revealImageFile({ path: "a.png" })).rejects.toThrow(/Invalid/);
+		vi.mocked(existsSync).mockReturnValue(false);
+		await expect(handlers.revealImageFile({ path: "/gone.png" })).rejects.toThrow(/not found/);
+		vi.mocked(existsSync).mockReturnValue(true);
+		expect(Utils.showItemInFolder).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -1841,6 +1884,41 @@ describe("launchTaskWithAgentChoice", () => {
 		});
 
 		expect(data.setTaskPriority).not.toHaveBeenCalled();
+	});
+
+	it("a reopen with saved panes keeps the picked agent off the card, a first launch writes it", async () => {
+		// The saved panes run on their own agents, so the dialog's pick would only mislabel the card.
+		const project = makeProject();
+		const pane = { main: true, agentCmd: "claude", agentId: "builtin-claude", configId: "opus", sessionId: "s1" };
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.updateTask).mockImplementation(async (_p, id, patch) => ({ ...makeTask({ id }), ...patch }));
+		setPushMessage(vi.fn());
+		const picked = { agentId: "builtin-codex", configId: "codex-default", accountId: "acct-9", bedrockProfile: "prof" };
+		const patched = () => vi.mocked(data.updateTask).mock.calls.map((call) => call[2] as Record<string, unknown>);
+
+		vi.mocked(data.getTask).mockResolvedValue(makeTask({ id: "task-1", status: "completed", agentId: "builtin-claude", sessionState: { panes: [pane] } as Task["sessionState"] }));
+		await launchTaskWithAgentChoice({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", choice: { variants: [picked] } });
+		expect(patched().some((patch) => "agentId" in patch && patch.agentId === "builtin-codex")).toBe(false);
+		expect(patched().some((patch) => "accountId" in patch && patch.accountId === "acct-9")).toBe(false);
+
+		vi.mocked(data.updateTask).mockClear();
+		vi.mocked(data.getTask).mockResolvedValue(makeTask({ id: "task-1", status: "completed", agentId: "builtin-claude" }));
+		await launchTaskWithAgentChoice({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", choice: { variants: [picked] } });
+		expect(patched().some((patch) => patch.agentId === "builtin-codex")).toBe(true);
+	});
+
+	it("a reopen whose saved list holds only column agent entries still writes the pick onto the card", async () => {
+		const project = makeProject();
+		const columnPane = { main: false, columnAgent: true, agentCmd: "opencode", agentId: "builtin-opencode", configId: "v2", sessionId: "ses-1" };
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.getTask).mockResolvedValue(makeTask({ id: "task-1", status: "completed", agentId: "builtin-claude", sessionState: { panes: [columnPane] } as Task["sessionState"] }));
+		vi.mocked(data.updateTask).mockImplementation(async (_p, id, patch) => ({ ...makeTask({ id }), ...patch }));
+		setPushMessage(vi.fn());
+
+		await launchTaskWithAgentChoice({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", choice: { variants: [{ agentId: "builtin-codex", configId: "codex-default", accountId: "acct-9" }] } });
+
+		const patches = vi.mocked(data.updateTask).mock.calls.map((call) => call[2] as Record<string, unknown>);
+		expect(patches.some((patch) => patch.agentId === "builtin-codex" && patch.accountId === "acct-9")).toBe(true);
 	});
 
 	// The agent-request dialog's variant picker ends here. Asserting the control
@@ -11498,7 +11576,7 @@ describe("handlers.spawnAgentInTask", () => {
 		expect(splitCall).toBeDefined();
 		expect(splitCall![0]).toContain("DEV3_TASK_ID=abcd1234-full-id");
 		expect(splitCall![0]).toContain("DEV3_WORKTREE_ROOT=/tmp/wt");
-		const [, script] = (globalThis as any).Bun.write.mock.calls[0];
+		const [[, script]] = privateScriptWrites();
 		expect(script).toContain("export DEV3_ARTIFACT_TEMPLATE_DIR='/tmp/test-dev3/artifact-template-v1'");
 		expect(data.updateTask).toHaveBeenCalledWith(project, task.id, expect.objectContaining({
 			agentId: "builtin-claude",
@@ -12056,7 +12134,7 @@ describe("handlers.spawnBugHuntersInTask", () => {
 		// collapse the main left pane to 1/N of the window height.
 		const layoutCalls = mockSpawn.mock.calls.map((c) => c[0] as string[]).filter((args) => args.includes("select-layout"));
 		expect(layoutCalls).toHaveLength(0);
-		const writtenScripts = (globalThis as any).Bun.write.mock.calls.map(([, script]: [string, string]) => script);
+		const writtenScripts = privateScriptWrites().map(([, script]) => script);
 		expect(writtenScripts).toHaveLength(3);
 		for (const script of writtenScripts) {
 			expect(script).toContain("export DEV3_ARTIFACT_TEMPLATE_DIR='/tmp/test-dev3/artifact-template-v1'");
@@ -13220,8 +13298,8 @@ describe("resumeTask gives every Claude pane its own conversation (#1950)", () =
 			(globalThis as any).Bun.write = realWrite;
 		}
 
-		const pane = write.mock.calls.find(([path]) => String(path) === dev3TaskTempPath("task-1", "resume-pane-1.sh"));
-		expect(String(pane?.[1])).toContain("https://project.example");
+		const pane = privateScriptWrites().find(([path]) => path === dev3TaskTempPath("task-1", "resume-pane-1.sh"));
+		expect(pane?.[1]).toContain("https://project.example");
 	});
 
 	it("resumes every pane of a shared-folder task with the shared-folder protocol", async () => {
@@ -13259,6 +13337,37 @@ describe("resumeTask gives every Claude pane its own conversation (#1950)", () =
 		expect((outcome as { result: { panes: { sessionId: string | null }[] } }).result.panes[2].sessionId).toBe(minted);
 	});
 
+	it("does not store the minted id for an agent that cannot take a pre-assigned one", async () => {
+		const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty");
+		seedStore([NEWEST]);
+		(data.getTask as any).mockResolvedValue(makeTask({
+			worktreePath: WORKTREE,
+			sessionState: { panes: [claudePane("never-prompted-main"), claudePane(NEWEST)] },
+		}));
+		vi.mocked(agents.supportsPreAssignedSessionId).mockReturnValue(false);
+		await resumeTaskSession("task-1", { requireSessionIds: true });
+		const persisted = (data.updateTask as any).mock.calls.find((call: any[]) => call[2]?.sessionState)[2];
+		expect(persisted.sessionState.panes[0].sessionId).toBeNull();
+	});
+
+	it("any new launch of the task cancels a reopen still waiting to add its extra agents", async () => {
+		const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty");
+		seedStore([NEWEST]);
+		(data.getTask as any).mockResolvedValue(makeTask({
+			worktreePath: WORKTREE,
+			sessionState: { panes: [claudePane(MAIN), claudePane(NEWEST)] },
+		}));
+		const token = beginSetupRestore("task-1");
+		await resumeTaskSession("task-1", { requireSessionIds: true });
+		expect(setupRestoreIsCurrent("task-1", token)).toBe(false);
+	});
+
+	it("tearing the task's terminal state down cancels a reopen still waiting to add its extra agents", () => {
+		const token = beginSetupRestore("task-1");
+		cleanupTaskTmuxState("task-1");
+		expect(setupRestoreIsCurrent("task-1", token)).toBe(false);
+	});
+
 	it("starts a main pane with nothing of its own on a new conversation, without the brief", async () => {
 		// Its `--continue` would open NEWEST, which pane 1 is resuming at the same time.
 		const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty");
@@ -13270,7 +13379,9 @@ describe("resumeTask gives every Claude pane its own conversation (#1950)", () =
 			sessionState: { panes: [claudePane("never-prompted-main"), claudePane(NEWEST), claudePane("never-prompted-extra")] },
 		}));
 
+		vi.mocked(agents.supportsPreAssignedSessionId).mockReturnValue(true);
 		const outcome = await resumeTaskSession("task-1", { requireSessionIds: true });
+		vi.mocked(agents.supportsPreAssignedSessionId).mockReturnValue(false);
 
 		const [mainCall] = (agents.resolveCommandForAgent as any).mock.calls;
 		expect(mainCall[3].resume).toBeUndefined();
@@ -14239,6 +14350,41 @@ describe("the last agent's conversation survives its pane exit", () => {
 		]);
 	});
 
+	it("a parked extra waiting for a reopened task's agent pane is neither dropped nor adopted when the setup pane exits", async () => {
+		const parkedExtra = { ...agentB, paneId: null, parked: true };
+		const { project, task } = arrange([{ ...agentA, paneId: null }, parkedExtra]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%7"]);
+		await handlePaneExited(task.id, "%0");
+		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...agentA, paneId: "%7" }, parkedExtra]);
+	});
+
+	it("keeps an extra whose pane id was stored after the live panes were listed, instead of dropping it as dead", async () => {
+		const restored = { ...agentB, paneId: "%9" };
+		const { task } = arrange([agentA, { ...agentB, paneId: null, parked: true }]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%0"]);
+		const writes: Array<Partial<Task>> = [];
+		vi.mocked(data.updateTaskWith).mockImplementation((async (_p: unknown, _id: string, mutator: (current: Task) => { updates: Partial<Task>; result: unknown }) => {
+			const { updates, result } = mutator({ ...task, sessionState: { panes: [agentA, restored] } } as Task);
+			writes.push(updates);
+			return { task, result };
+		}) as never);
+		await handlePaneExited(task.id, "%5");
+		expect(writes).toEqual([{}]);
+	});
+
+	it("drops the pane that just exited even when its id was stored after the live panes were listed", async () => {
+		const { task } = arrange([agentA, { ...agentB, paneId: null, parked: true }]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%0"]);
+		const writes: Array<Partial<Task>> = [];
+		vi.mocked(data.updateTaskWith).mockImplementation((async (_p: unknown, _id: string, mutator: (current: Task) => { updates: Partial<Task>; result: unknown }) => {
+			const { updates, result } = mutator({ ...task, sessionState: { panes: [agentA, { ...agentB, paneId: "%9" }] } } as Task);
+			writes.push(updates);
+			return { task, result };
+		}) as never);
+		await handlePaneExited(task.id, "%9");
+		expect(writes[0].sessionState?.panes).toEqual([agentA]);
+	});
+
 	it("drops a closed agent while another lives, parks the survivor when it exits later, and Resume continues that one", async () => {
 		const { project, task } = arrange([agentA, agentB]);
 		vi.mocked(pty.listPaneIds).mockResolvedValue(["%1"]);
@@ -14775,8 +14921,8 @@ describe("launchTaskPty", () => {
 		try {
 			await launchTaskPty(project, task, "/tmp/codex-wt", "builtin-codex", "codex-default");
 
-			const runCall = writeSpy.mock.calls.find(([path]) => String(path).endsWith("-run.sh"));
-			expect(String(runCall?.[1] ?? "")).toContain("codex --dangerously-bypass-hook-trust --model gpt-test -- 'Run the task'");
+			const runCall = privateScriptWrites().find(([path]) => path.endsWith("-run.sh"));
+			expect(runCall?.[1] ?? "").toContain("codex --dangerously-bypass-hook-trust --model gpt-test -- 'Run the task'");
 		} finally {
 			writeSpy.mockRestore();
 		}
@@ -14803,8 +14949,8 @@ describe("launchTaskPty", () => {
 			await launchTaskPty(project, task, "/home/me/notes", "builtin-claude", "claude-default");
 
 			expect(setupAgentHooks).toHaveBeenCalledWith("/home/me/notes", "claude", expect.objectContaining({ claudeSettingsFile: CLAUDE_STATUSLINE_SETTINGS_PATH }));
-			const runCall = writeSpy.mock.calls.find(([path]) => String(path).endsWith("-run.sh"));
-			const script = String(runCall?.[1] ?? "");
+			const runCall = privateScriptWrites().find(([path]) => path.endsWith("-run.sh"));
+			const script = runCall?.[1] ?? "";
 			expect(script).toContain("claude --settings /home/me/.dev3.0/data/agent-hooks/claude-folder-settings-abc.json -- 'Run the task'");
 			expect(script).not.toContain(CLAUDE_STATUSLINE_SETTINGS_PATH);
 		} finally {
@@ -14832,8 +14978,8 @@ describe("launchTaskPty", () => {
 		try {
 			await launchTaskPty(project, task, "/tmp/codex-wt", "builtin-codex", "codex-default", false, true);
 
-			const runCall = writeSpy.mock.calls.find(([path]) => String(path).endsWith("-run.sh"));
-			expect(String(runCall?.[1] ?? "")).toContain("codex --dangerously-bypass-hook-trust resume 00000000-0000-4000-8000-0000c0de2704 --model gpt-test");
+			const runCall = privateScriptWrites().find(([path]) => path.endsWith("-run.sh"));
+			expect(runCall?.[1] ?? "").toContain("codex --dangerously-bypass-hook-trust resume 00000000-0000-4000-8000-0000c0de2704 --model gpt-test");
 		} finally {
 			writeSpy.mockRestore();
 		}
@@ -17701,8 +17847,8 @@ describe("triggerColumnAgentIfNeeded", () => {
 		try {
 			await triggerColumnAgentIfNeeded("review-by-ai", project, task);
 
-			const scriptCall = writeSpy.mock.calls.find(([path]) => String(path).endsWith("-col-agent.sh"));
-			expect(String(scriptCall?.[1] ?? "")).toContain("codex --dangerously-bypass-hook-trust 'Review'");
+			const scriptCall = privateScriptWrites().find(([path]) => path.endsWith("-col-agent.sh"));
+			expect(scriptCall?.[1] ?? "").toContain("codex --dangerously-bypass-hook-trust 'Review'");
 		} finally {
 			writeSpy.mockRestore();
 		}

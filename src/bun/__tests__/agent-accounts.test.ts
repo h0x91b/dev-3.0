@@ -536,6 +536,26 @@ describe("claude login flow", () => {
 		const state = await listAgentAccounts(paths);
 		expect(state.claude.accounts).toHaveLength(2);
 	});
+
+	it("labels a personal organization of the same email as Personal, not the bare email", async () => {
+		seedClaudeLogin();
+		await importCurrentClaudeAccount(paths);
+		const { accountId } = await prepareClaudeLogin(paths);
+		writeFileSync(
+			join(claudeAccountDir(accountId, paths), ".claude.json"),
+			JSON.stringify({
+				oauthAccount: {
+					emailAddress: "main@example.com",
+					organizationName: "main@example.com's Organization",
+					organizationUuid: "org-personal",
+					accountUuid: "claude-acc-1",
+				},
+			}),
+		);
+
+		const account = await completeClaudeLogin(accountId, paths, confirmedStatus("main@example.com"));
+		expect(account.label).toBe("main@example.com (Personal)");
+	});
 });
 
 describe("Claude organizations sharing one login", () => {

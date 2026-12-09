@@ -1,5 +1,9 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act, within } from "@testing-library/react";
+import { useState } from "react";
 import TaskNotes from "../task-info-panel/TaskNotes";
+import TaskNotesOverlay from "../TaskNotesOverlay";
+import { api } from "../../rpc";
+import type { AppAction } from "../../state";
 import { I18nProvider } from "../../i18n";
 import type { Project, Task, TaskNote } from "../../../shared/types";
 
@@ -156,3 +160,84 @@ describe("TaskNotes", () => {
 		expect(screen.queryByText("Show more")).toBeNull();
 	});
 });
+
+describe("TaskNotes — inspector preview under the wide notes overlay", () => {
+	/** The wide inspector keeps its preview mounted while the overlay is open, as TaskHeader does. */
+	function InspectorWithOverlay({ initial }: { initial: Task }) {
+		const [task, setTask] = useState(initial);
+		const dispatch = (action: AppAction) => {
+			if (action.type === "updateTask") setTask(action.task);
+		};
+		return (
+			<I18nProvider>
+				<div data-testid="preview">
+					<TaskNotes task={task} project={project} dispatch={dispatch} onShowAll={() => {}} />
+				</div>
+				<TaskNotesOverlay task={task} project={project} dispatch={dispatch} onClose={() => {}} />
+			</I18nProvider>
+		);
+	}
+
+	it("focuses the new note only where + Add Note was pressed, and keeps it", async () => {
+		Object.defineProperty(window, "innerWidth", { configurable: true, value: 1600 });
+		const notes = [aiNote(1), aiNote(2), aiNote(3), aiNote(4)];
+		const blank: TaskNote = { ...aiNote(5, ""), source: "user" };
+		vi.mocked(api.request.addTaskNote).mockResolvedValue(makeTask([...notes, blank]));
+		render(<InspectorWithOverlay initial={makeTask(notes)} />);
+
+		const dialog = screen.getByRole("dialog");
+		await act(async () => {
+			fireEvent.click(within(dialog).getByText("+ Add Note"));
+		});
+
+		// The newest note is in both lists; only the overlay's copy took focus.
+		const editors = screen.getAllByPlaceholderText(/./).filter((el) => el.tagName === "TEXTAREA");
+		expect(editors).toHaveLength(2);
+		expect(dialog.contains(document.activeElement)).toBe(true);
+		expect(api.request.deleteTaskNote).not.toHaveBeenCalled();
+	});
+
+	it("keeps text typed in the preview when Show all opens before the save lands", async () => {
+		Object.defineProperty(window, "innerWidth", { configurable: true, value: 1600 });
+		const mine: TaskNote = { ...aiNote(4, ""), source: "user" };
+		const notes = [aiNote(1), aiNote(2), aiNote(3), mine];
+		vi.mocked(api.request.deleteTaskNote).mockClear();
+		vi.mocked(api.request.updateTaskNote).mockImplementation(async ({ noteId, content }) =>
+			makeTask(notes.map((note) => (note.id === noteId ? { ...note, content } : note))),
+		);
+
+		function InspectorThenOverlay() {
+			const [task, setTask] = useState(makeTask(notes));
+			const [overlay, setOverlay] = useState(false);
+			const dispatch = (action: AppAction) => {
+				if (action.type === "updateTask") setTask(action.task);
+			};
+			return (
+				<I18nProvider>
+					<div data-testid="preview">
+						<TaskNotes task={task} project={project} dispatch={dispatch} onShowAll={() => setOverlay(true)} />
+					</div>
+					{overlay && <TaskNotesOverlay task={task} project={project} dispatch={dispatch} onClose={() => {}} />}
+				</I18nProvider>
+			);
+		}
+		render(<InspectorThenOverlay />);
+
+		const preview = within(screen.getByTestId("preview")).getByRole("textbox");
+		act(() => preview.focus());
+		fireEvent.change(preview, { target: { value: "hello" } });
+		// Clicking "Show all" blurs the preview well inside the 800 ms save delay.
+		await act(async () => preview.blur());
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("task-notes-show-all"));
+		});
+
+		const copy = within(screen.getByRole("dialog")).getByRole("textbox") as HTMLTextAreaElement;
+		expect(copy.value).toBe("hello");
+		act(() => copy.focus());
+		await act(async () => copy.blur());
+		expect(api.request.deleteTaskNote).not.toHaveBeenCalled();
+		expect(api.request.updateTaskNote).toHaveBeenCalledWith(expect.objectContaining({ noteId: "n4", content: "hello" }));
+	});
+});
+
