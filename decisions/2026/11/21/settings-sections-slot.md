@@ -38,8 +38,8 @@ the slot ships with built-ins only: no manifest kind, no public `ctx.*` service,
 ## Risks
 Before the slot opens to extensions, a section's render crash must be reported into its extension's failure state,
 so the Extensions row shows the reason; today it only vanishes (precondition in `docs/extensions-platform.md`).
-Before the slot opens to extensions, the page must place built-ins before extensions by origin (as `<SlotItems>`
-does): today numeric `order` alone sorts, so an extension passing `order: -1` would rise above the built-ins.
+Resolved on 2026-12-09: the slot is `builtinsFirst` (`SlotOptions`, `plugins/slot-registry.ts`), so built-ins come
+before extensions by origin; an extension passing `order: -1` no longer rises above them.
 The controller context re-renders every section on any settings change, as the prop-passing switch did. Built-ins
 must be installed before Settings renders: tests that mount `GlobalSettings` call `applyBuiltinPlugins`.
 

@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { CordisContext } from "./react";
 import { SlotErrorBoundary } from "./SlotHost";
 import { reportSlotItemFailure } from "./runtime";
-import type { SlotEntry, SlotItem, SlotRegistry } from "./slot-registry";
+import { isBuiltinItem, type SlotEntry, type SlotItem, type SlotRegistry } from "./slot-registry";
 
 /** Where an item is drawn: in the bar itself, or as a row of the "More" menu. */
 export type SlotItemPlacement = "inline" | "overflow";
@@ -63,11 +63,6 @@ export interface SlotItemMenuRequest {
 }
 
 const MENU_ITEM = '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]';
-
-/** Built-ins register `builtin:<id>`; everything else came from an extension. */
-export function isBuiltinItem(id: string): boolean {
-	return id.startsWith("builtin:");
-}
 
 function isShown<Scope>(slot: string, entry: SlotEntry<ContributionSlotItem<Scope>>, scope: Scope): boolean {
 	if (!entry.def.when) return true;

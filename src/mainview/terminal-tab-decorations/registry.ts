@@ -3,8 +3,7 @@ import type { ComponentType } from "react";
 import type { TmuxWindowEntry } from "../../shared/types";
 import type { TFunction } from "../i18n";
 import { defineAppSlot } from "../plugins/root";
-import { SlotRegistry, type SlotEntry, type SlotItem } from "../plugins/slot-registry";
-import { isBuiltinItem } from "../plugins/SlotItems";
+import { isBuiltinItem, SlotRegistry, type SlotEntry, type SlotItem } from "../plugins/slot-registry";
 import { reportSlotItemFailure } from "../plugins/runtime";
 
 // Internal for now: no manifest kind declares `terminalTabDecorations`, so the extension guard

@@ -184,7 +184,13 @@ come from the internal `taskMarkers` contribution slot (`src/mainview/task-marke
 - Done (2026-12-09): a plugin whose `apply()` throws after load (it injects `board`, so it starts only once a board
   opens) is reported the same way, from its fiber reaching `FAILED` (`internal/status`), and the extension is marked
   **Failed to load** instead of staying **Active**.
-- A page-shaped slot (settings sections) must place built-ins before extensions by origin, not by numeric `order` alone.
+- Done (2026-12-09): a page-shaped slot places built-ins before extensions by origin, not by `order` alone. A slot
+  opts in with `builtinsFirst` (`SlotOptions`, `plugins/slot-registry.ts`), so `list()` and `listRegion()` already come
+  that way: `settingsSections`, `boardViews` (already open: an untyped `order` could put an extension view before
+  Kanban), `commands` and `goToSources`. Slots whose hosts already split by origin keep doing so (`SlotItems`, the menus,
+  `taskDetailSections`, `taskPanels`, `taskMarkers`, `terminalTabDecorations`, `projectActions`). `fileViewers`,
+  `terminalLinks` and `openInTargets` stay ordered by `order` on purpose: there it is precedence (which item claims a
+  file, a link or an app's row), a separate decision before each opens. `tips` has its own item below.
 - Done (2026-12-09): the extension guard checks only the item that was just registered (`SlotRegistry.onRegistered`,
   `enforceDeclared` in `plugins/runtime.ts`), and finds its owner through a fiber index instead of a scan of every
   extension. It used to rescan every item of every slot on each change, so loading grew as N²;

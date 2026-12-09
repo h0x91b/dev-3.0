@@ -3,8 +3,7 @@ import { useT, type TFunction } from "../i18n";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
 import { reportSlotItemFailure } from "../plugins/runtime";
-import { isBuiltinItem } from "../plugins/SlotItems";
-import type { SlotEntry } from "../plugins/slot-registry";
+import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
 import {
 	TASK_DETAIL_MAIN_EXTENSION_BUDGET,
 	TASK_DETAIL_META_EXTENSION_BUDGET,

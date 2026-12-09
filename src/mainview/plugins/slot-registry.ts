@@ -27,6 +27,13 @@ export interface SlotOptions {
 	kind: SlotKind;
 	/** Lower-case singular for messages, e.g. "board view". */
 	noun: string;
+	/** A page-shaped slot: `list()` puts every built-in before every extension, whatever their `order`. */
+	builtinsFirst?: boolean;
+}
+
+/** Built-ins register `builtin:<id>`; everything else came from an extension. */
+export function isBuiltinItem(id: string): boolean {
+	return id.startsWith("builtin:");
 }
 
 // `FiberState` is an ambient const enum (unreadable under isolatedModules): 0 PENDING, 1 LOADING, 2 ACTIVE.
@@ -44,6 +51,7 @@ const NO_ENTRIES: readonly never[] = [];
 export class SlotRegistry<Item extends SlotItem> extends Service {
 	readonly kind: SlotKind;
 	readonly noun: string;
+	private readonly builtinsFirst: boolean;
 	private readonly entries = new Map<string, SlotEntry<Item>>();
 	private readonly listeners = new Set<() => void>();
 	private readonly refusalListeners = new Set<(id: string, ctx: Context) => void>();
@@ -55,6 +63,7 @@ export class SlotRegistry<Item extends SlotItem> extends Service {
 		super(ctx, name);
 		this.kind = options.kind;
 		this.noun = options.noun;
+		this.builtinsFirst = options.builtinsFirst === true;
 	}
 
 	register(def: Item): () => void {
@@ -99,7 +108,7 @@ export class SlotRegistry<Item extends SlotItem> extends Service {
 		};
 	};
 
-	/** Every entry, by `order` then registration. The same array until something changes. */
+	/** Every entry, by origin in a `builtinsFirst` slot, then `order`, then registration. The same array until something changes. */
 	readonly list = (): readonly SlotEntry<Item>[] => this.snapshot;
 
 	/** The entries of one region, in `list()` order; the same array until something changes. */
@@ -127,7 +136,8 @@ export class SlotRegistry<Item extends SlotItem> extends Service {
 
 	private changed(): void {
 		// Array.prototype.sort is stable, so equal orders keep registration order.
-		this.snapshot = [...this.entries.values()].sort((a, b) => (a.def.order ?? 0) - (b.def.order ?? 0));
+		const origin = (entry: SlotEntry<Item>) => (this.builtinsFirst && !isBuiltinItem(entry.def.id) ? 1 : 0);
+		this.snapshot = [...this.entries.values()].sort((a, b) => origin(a) - origin(b) || (a.def.order ?? 0) - (b.def.order ?? 0));
 		this.regionSnapshots = new Map();
 		for (const listener of this.listeners) listener();
 	}

@@ -112,7 +112,7 @@ export function resetGoToSourceFailuresForTests(): void {
 
 export class GoToSourceRegistry extends SlotRegistry<AnyGoToSource> {
 	constructor(ctx: Context) {
-		super(ctx, "goToSources", { kind: "contribute", noun: "go-to source" });
+		super(ctx, "goToSources", { kind: "contribute", noun: "go-to source", builtinsFirst: true });
 	}
 }
 

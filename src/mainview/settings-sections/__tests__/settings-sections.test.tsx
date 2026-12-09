@@ -162,3 +162,30 @@ describe("settingsSections dispose", () => {
 		}
 	});
 });
+
+describe("settingsSections origin order", () => {
+	function LivePage() {
+		return <SettingsCategoryPage region="projectSettings.global" sections={useRegisteredSettingsSections()} />;
+	}
+
+	it("draws an extension's section after every built-in, even with a far lower order", async () => {
+		const register = (name: string, id: string, order: number) =>
+			getAppRoot().plugin({
+				name,
+				inject: ["settingsSections"],
+				apply(ctx: Context) {
+					ctx.settingsSections.register({ id, region: "projectSettings.global", order, entries: [], component: () => <p>{id}</p> });
+				},
+			});
+		const plugins = [register("early-builtin", "builtin:probe-a", 10), register("pushy", "pushy:section", -1000), register("late-builtin", "builtin:probe-b", 900)];
+		try {
+			await act(async () => {
+				await Promise.all(plugins);
+			});
+			const { container } = render(<I18nProvider><LivePage /></I18nProvider>);
+			expect([...container.querySelectorAll("p")].map((p) => p.textContent)).toEqual(["builtin:probe-a", "builtin:probe-b", "pushy:section"]);
+		} finally {
+			await Promise.all(plugins.map((plugin) => plugin.dispose()));
+		}
+	});
+});
