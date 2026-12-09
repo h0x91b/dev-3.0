@@ -408,9 +408,10 @@ function forwardDownloadProgress(entry: UpdaterStatusEntry): void {
 	} else if (entry.status === "error") {
 		progressListener?.("error");
 	} else if (entry.status === "download-progress") {
+		// No percent (fetch start, or no Content-Length) still announces the download once, unmeasured.
 		const progress = entry.details?.progress;
-		if (typeof progress !== "number") return;
-		const percent = Math.round(progress);
+		if (typeof progress !== "number" && lastForwardedPercent >= 0) return;
+		const percent = typeof progress === "number" ? Math.round(progress) : 0;
 		if (percent >= 100 || percent === lastForwardedPercent) return;
 		lastForwardedPercent = percent;
 		progressListener?.("downloading", percent);

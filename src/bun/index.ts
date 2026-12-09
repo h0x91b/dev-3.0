@@ -1054,7 +1054,6 @@ Electrobun.events.on("application-menu-clicked", async (e) => {
 					pushEverywhere("updateAvailable", {
 						version: result.version,
 						changelog: result.changelog,
-						reminder: true,
 					});
 					return;
 				}
@@ -1136,7 +1135,7 @@ startAutoCheck(
 	sendUpdateProgress,
 	(version, changelog) => {
 		log.info("Re-prompting for the downloaded update", { version });
-		pushEverywhere("updateAvailable", { version, changelog, reminder: true });
+		pushEverywhere("updateAvailable", { version, changelog });
 	},
 );
 

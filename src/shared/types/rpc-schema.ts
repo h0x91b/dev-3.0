@@ -2302,14 +2302,12 @@ export type AppRPCSchema = {
 			accountLoginChanged: { kind: AgentAccountKind; state: AccountLoginState | null };
 			gitOpCompleted: { taskId: string; projectId: string; operation: string; ok: boolean };
 			/**
-			 * A downloaded update waits for a restart. `reminder` marks a repeat
-			 * announcement of an already-announced version (the user postponed it),
-			 * telling the renderer to re-show the prompt even though the version
-			 * itself did not change. `silent` marks a newer build that replaced an
-			 * already-ready one between reminders: the renderer swaps the version
-			 * without re-opening the restart prompt.
+			 * A downloaded update waits for a restart. Every push re-shows the prompt,
+			 * a repeat of a postponed version included, except `silent`: a newer build
+			 * that replaced an already-ready one between reminders, which only swaps
+			 * the version.
 			 */
-			updateAvailable: { version: string; changelog?: UpdateChangelog; reminder?: boolean; silent?: boolean };
+			updateAvailable: { version: string; changelog?: UpdateChangelog; silent?: boolean };
 			branchMerged: { taskId: string; projectId: string; taskTitle: string; branchName: string; fingerprint: string | null; subject: TaskDialogSubject; shouldPrompt?: boolean; shouldNotify?: boolean };
 			manualCompletionChanged: { taskId: string; projectId: string; manualCompletion: boolean; selfCompletion?: boolean; taskSeq?: number; taskTitle?: string; projectName?: string };
 			/**

@@ -435,10 +435,6 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 		setRestarting(true);
 		dismissToast();
 		setShowUpdateDropdown(false);
-		if (countdownRef.current) {
-			clearInterval(countdownRef.current);
-			countdownRef.current = null;
-		}
 		try {
 			// Belt-and-suspenders: the route is already persisted (debounced) on
 			// every navigation, but flush the exact current route synchronously
@@ -450,7 +446,6 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			// server has nothing to relaunch it). Stop pretending a restart is coming.
 			if (outcome && !outcome.restarting) {
 				setRestarting(false);
-				dismissToast();
 				toast.info(outcome.message ?? t("update.installedNoRestart"), { source: "update" });
 			}
 		} catch (err) {

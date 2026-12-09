@@ -271,6 +271,18 @@ describe("attachUpdaterStatusFeed", () => {
 		expect(listener.mock.calls).toEqual([["downloading", 0], ["downloading", 0]]);
 	});
 
+	it("announces a download without Content-Length once, unmeasured", () => {
+		const listener = vi.fn();
+		const emit = feedWith(listener);
+
+		emit("download-starting");
+		emit("download-progress");
+		emit("download-progress");
+		emit("download-progress", 100);
+
+		expect(listener.mock.calls).toEqual([["downloading", 0]]);
+	});
+
 	it("ends the download on download-complete and reports errors", () => {
 		const listener = vi.fn();
 		const emit = feedWith(listener);
