@@ -18,7 +18,7 @@ import * as git from "../git";
 import * as pty from "../pty-server";
 import { ptyHttpUrl } from "../pty-server-access";
 import { loadSettings, saveSettings } from "../settings";
-import { consumeQuitDialogPending, markQuitConfirmed } from "../quit-manager";
+import { ackQuitDialog, consumeQuitDialogPending, markQuitConfirmed } from "../quit-manager";
 import { consumePendingDeepLinkNav as consumeDeepLinkNavPending } from "../deep-link-nav";
 import { parseDeepLink, type DeepLinkNav } from "../../shared/deep-link";
 import { resolveDeepLink as resolveDeepLinkTarget } from "../deep-link";
@@ -45,6 +45,7 @@ import { recordPageMemoryCounters } from "../page-memory";
 import { sanitizePageMemoryCounters } from "../../shared/page-memory";
 import { forgetClientBeat, recordClientBeat } from "../focus-tracker";
 import { consumeArtifactFreezeNotice } from "../artifact-freeze-recovery";
+import { consumeRunningPeerNotice } from "../launch-handoff";
 import { applyMenuContext, type MenuContext } from "../../shared/application-menu";
 import { loadSharedArtifactContent, loadSharedArtifactDownload, sharedArtifactDownloadKind, sharedArtifactHtmlPath, sharedArtifactLinkScope } from "../shared-artifacts";
 import { mintFileLink } from "../file-links";
@@ -1211,11 +1212,13 @@ export const appHandlers = {
 		if (clean && typeof clientId === "string") recordPageMemoryCounters(clientId.slice(0, 16), clean);
 	},
 	consumeArtifactFreezeNotice: () => consumeArtifactFreezeNotice(),
+	consumeRunningPeerNotice: () => consumeRunningPeerNotice(),
 	quitApp,
 	getLaunchLocationIssue,
 	moveAppToApplications,
 	requestQuit,
 	consumePendingQuitDialog,
+	ackQuitDialog: async () => ackQuitDialog(),
 	consumePendingDeepLinkNav,
 	resolveDeepLinkNav,
 	resolveTaskPrRef,
