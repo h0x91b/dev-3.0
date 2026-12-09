@@ -1223,7 +1223,7 @@ const settings = {
 	"boardCopy.failed.other": "Copia del tablero de {name} no escrita. dev3 lo reintenta en 30 segundos.",
 	// Settings → Extensions (board-view extensions)
 	"settings.categoryExtensions": "Extensiones",
-	"settings.categoryExtensionsDesc": "Vistas del tablero: las integradas y las de terceros.",
+	"settings.categoryExtensionsDesc": "Vistas del tablero integradas, y extensiones que añaden vistas y comandos a la paleta.",
 	"extensions.killSwitch": "Extensiones de terceros",
 	"extensions.killSwitchDesc": "Desactiva todas las extensiones a la vez. Las vistas integradas siguen funcionando.",
 	"extensions.killSwitchLockedEnv": "Desactivadas en este arranque por DEV3_EXTENSIONS=off.",
@@ -1232,7 +1232,7 @@ const settings = {
 	"extensions.builtinsDesc": "Elige qué vistas ofrece el selector del tablero.",
 	"extensions.alwaysOn": "Siempre activa: la vista de respaldo",
 	"extensions.installedTitle": "Extensiones instaladas",
-	"extensions.installedDesc": "Vistas del tablero tuyas y de terceros. Se ejecutan con los mismos permisos que dev3.",
+	"extensions.installedDesc": "Vistas del tablero y comandos de la paleta tuyos y de terceros. Se ejecutan con los mismos permisos que dev3.",
 	"extensions.empty": "No hay extensiones instaladas.",
 	"extensions.emptyHint": "Para crear una, consulta docs/extensions.md en el repositorio de dev3.",
 	"extensions.install": "Instalar desde carpeta…",

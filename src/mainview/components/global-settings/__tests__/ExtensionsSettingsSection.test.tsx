@@ -27,7 +27,7 @@ vi.mock("../../../rpc", () => ({
 }));
 vi.mock("../../../folder-picker", () => ({ openFolderPicker: vi.fn() }));
 vi.mock("../../../utils/platform", () => ({ isRemote: vi.fn(() => false) }));
-vi.mock("../../../i18n", () => ({ useT: () => ((key: string) => key) }));
+vi.mock("../../../i18n", () => ({ useT: () => Object.assign((key: string) => key, { plural: (key: string, count: number) => `${key}:${count}` }) }));
 
 const t = ((key: string) => key) as never;
 
@@ -122,6 +122,22 @@ describe("ExtensionsSettingsSection", () => {
 		expect(within(row).getByTestId("extension-status")).toHaveTextContent("extensions.status.untrusted");
 		fireEvent.click(within(row).getByText("extensions.trust"));
 		expect(await screen.findByText("extensions.consent.confirmTrust")).toBeInTheDocument();
+	});
+
+	it("summarises a commands-only extension (API 1.2.0) on its row and in the consent", async () => {
+		const plural = Object.assign((key: string) => key, { plural: (key: string, count: number) => `${key}:${count}` }) as never;
+		const commandsOnly: InstalledExtension = {
+			...focusList,
+			manifest: { ...focusList.manifest!, contributes: { boardViews: [], commands: [{ id: "a" }, { id: "b" }] } },
+		};
+		vi.mocked(api.request.listExtensions).mockResolvedValue(overview({ extensions: [commandsOnly] }));
+		render(<ExtensionsSettingsSection t={plural} />);
+		const row = await screen.findByTestId("extension-row-focus-list");
+		expect(row).toHaveTextContent("extensions.commands:2");
+		expect(row).not.toHaveTextContent("extensions.views");
+		fireEvent.click(within(row).getByText("extensions.trust"));
+		expect(await screen.findByText("extensions.consent.commands:2")).toBeInTheDocument();
+		expect(screen.queryByText("extensions.consent.views")).not.toBeInTheDocument();
 	});
 
 	it.each([
