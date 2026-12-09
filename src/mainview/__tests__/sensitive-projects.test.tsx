@@ -96,6 +96,19 @@ describe("before the project list has loaded", () => {
 		act(() => streamer.setStreamerMode(false));
 	});
 
+	it("leaves an empty id unmasked, the same verdict as isLocked", async () => {
+		vi.resetModules();
+		const fresh = await import("../sensitive-projects");
+		const streamer = await import("../streamer-mode");
+		function FreshProbe() {
+			return <span data-testid="fresh" className={fresh.useProjectPrivacy().maskClass("")} />;
+		}
+		act(() => streamer.setStreamerMode(true));
+		render(<FreshProbe />);
+		expect(screen.getByTestId("fresh").className).toBe("");
+		act(() => streamer.setStreamerMode(false));
+	});
+
 	it("masks nothing while streamer mode is off", async () => {
 		vi.resetModules();
 		const fresh = await import("../sensitive-projects");
