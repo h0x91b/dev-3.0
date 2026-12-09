@@ -1283,8 +1283,10 @@ function derivedAccountLabel(
 			const workspaceId = shortCodexWorkspaceId(identity);
 			const workspace = identity.organization ?? (workspaceId ? `Workspace ${workspaceId}` : null);
 			if (workspace) label = `${identity.email} (${workspace})`;
-		} else if (emailTaken && identity.organization) {
-			label = `${identity.email} (${identity.organization})`;
+		} else if (emailTaken) {
+			// A personal org has no name (parseClaudeIdentity drops it), so its id marks it apart.
+			const org = identity.organization ?? (identity.organizationId ? "Personal" : null);
+			if (org) label = `${identity.email} (${org})`;
 		}
 	}
 	return label;
