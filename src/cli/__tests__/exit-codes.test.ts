@@ -38,6 +38,10 @@ describe("CLI exit code registry", () => {
 		expect(exitCodes.CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA).toBe(52);
 	});
 
+	it("gives a refused main-agent promotion its own code", () => {
+		expect(exitCodes.CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED).toBe(53);
+	});
+
 	it("documents every registered exit code in docs/cli-exit-codes.md", () => {
 		const doc = readFileSync(DOC_PATH, "utf-8");
 

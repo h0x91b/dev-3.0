@@ -16,6 +16,23 @@ export interface HandoffPreview {
 	fidelity: ConversationFidelity["level"];
 }
 
+/** One agent pane whose own conversation a handoff can retell. */
+export interface HandoffSourceOption {
+	paneId: string;
+	/** It is the task's main agent now. */
+	main: boolean;
+	/** The agent as the user knows it: name and preset. */
+	agent: string;
+	preview: HandoffPreview;
+}
+
+/** What the "+ Agent" dialog may hand over: the newest conversation, and each live agent's own. */
+export interface TaskHandoffOptions {
+	newest: HandoffPreview;
+	/** Live agent panes with a retellable conversation, main first; empty on the native backend. */
+	sources: HandoffSourceOption[];
+}
+
 /** What actually happened to the retelling after the new agent's pane opened. */
 export interface HandoffOutcome {
 	path: string;
@@ -33,4 +50,8 @@ export interface SpawnAgentResult {
 	window?: string;
 	/** Null when the spawn was an ordinary extra agent, with nothing handed over. */
 	handoff: HandoffOutcome | null;
+	/** The new agent took over as the task's main agent. */
+	main: boolean;
+	/** The agent the handoff came from, scheduled to close after its current turn. */
+	closingSource: { paneId: string; agent: string } | null;
 }

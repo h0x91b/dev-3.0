@@ -165,6 +165,67 @@ describe("agent exit", () => {
 		expect(sendRequest).not.toHaveBeenCalled();
 	});
 });
+describe("agent spawn takeover flags", () => {
+	const HANDLE = encodeAgentHandle({ paneId: "%1", sessionId: null, paneToken: "token", agentProcess: "77@Mon Jan 1 00:00:00 2024" });
+	it("sends the handoff source, the takeover and the close", async () => {
+		await spawn({ handoff: "true", from: HANDLE, "as-main": "true", "close-source": "true" });
+		expect(vi.mocked(sendRequest).mock.lastCall![2]).toMatchObject({ handoff: true, handoffFrom: HANDLE, asMain: true, closeSource: true });
+	});
+	it("says when the new agent took over and which agent closes", async () => {
+		vi.mocked(sendRequest).mockImplementation(async (_socket, method) => ({ id: "1", ok: true, data: method === "approval.policy" ? { autoApproveMs: 0 } : { approved: true, spawn: { paneId: "%9", backend: "tmux", agentId: "builtin-codex", configId: null, handoff: null, main: true, closingSource: { paneId: "%1", agent: "Claude / Default" } } } }));
+		await spawn({ handoff: "true", "close-source": "true" });
+		expect(output).toBe("Spawned agent builtin-codex in pane %9 (tmux).\nIt is now the task's main agent.\nPane %1 (Claude / Default) closes after its current turn.\n");
+	});
+	it("refuses --from and --close-source without --handoff, and a bad --from handle", async () => {
+		const cases: Record<string, string>[] = [{ from: HANDLE }, { "close-source": "true" }, { handoff: "true", from: "true" }, { handoff: "true", from: "not-a-handle!" }];
+		for (const flags of cases) {
+			await expect(spawn(flags), JSON.stringify(flags)).rejects.toThrow("EXIT_3");
+		}
+		expect(sendRequest).not.toHaveBeenCalledWith(expect.anything(), "agent.spawn", expect.anything(), expect.anything());
+	});
+});
+describe("agent promote", () => {
+	const HANDLE = encodeAgentHandle({ paneId: "%2", sessionId: null, paneToken: "token", agentProcess: "77@Mon Jan 1 00:00:00 2024" });
+	const made = { outcome: "made-main", taskId: context.taskId, seq: 4, paneId: "%2", previousPaneId: "%1", agent: "Codex / High", already: false };
+	const respond = (data: unknown) => vi.mocked(sendRequest).mockImplementation(async (_socket, method) => ({ id: "1", ok: true, data: method === "approval.policy" ? { autoApproveMs: 0 } : data }));
+	const promote = (flags: Record<string, string> = {}, ctx: CliContext | null = context) => handleAgent("promote", { flags, positional: [] }, "/tmp/agent.sock", ctx);
+	let stderr = "";
+	beforeEach(() => {
+		stderr = "";
+		vi.mocked(process.stderr.write).mockImplementation((s) => { stderr += s; return true; });
+		vi.stubEnv("TMUX_PANE", "%2");
+		vi.stubEnv("DEV3_PANE_ID", "");
+		respond(made);
+	});
+	afterEach(() => vi.unstubAllEnvs());
+
+	it("promotes the calling pane, attributed to its task", async () => {
+		await promote();
+		expect(sendRequest).toHaveBeenLastCalledWith("/tmp/agent.sock", "agent.promote", { taskId: context.taskId, projectId: context.projectId, sourceTaskId: context.taskId, selfPaneId: "%2" }, { timeoutMs: 600000 });
+		expect(output).toBe("Pane %2 (Codex / High) is now the main agent of task <seq:4>; pane %1 keeps running as an extra agent.\n");
+	});
+	it("promotes another agent by handle and prints JSON", async () => {
+		await promote({ agent: HANDLE, json: "true" });
+		expect(vi.mocked(sendRequest).mock.lastCall![2]).toMatchObject({ agentHandle: HANDLE });
+		expect(JSON.parse(output)).toEqual(made);
+	});
+	it("maps a refusal to its own code and a decline to the launch-declined code", async () => {
+		respond({ outcome: "refused", message: "Pane %2 is a bug hunter" });
+		await expect(promote()).rejects.toThrow("EXIT_53");
+		expect(stderr).toContain("bug hunter");
+		respond({ outcome: "declined", taskId: context.taskId, seq: 4 });
+		await expect(promote()).rejects.toThrow("EXIT_10");
+	});
+	it("refuses a shell with no pane id and bad arguments before sending", async () => {
+		vi.stubEnv("TMUX_PANE", "");
+		await expect(promote()).rejects.toThrow("EXIT_53");
+		const cases: Record<string, string>[] = [{ agent: "true" }, { agent: "not-a-handle!" }, { yes: "true" }];
+		for (const flags of cases) {
+			await expect(promote(flags), JSON.stringify(flags)).rejects.toThrow("EXIT_3");
+		}
+		expect(sendRequest).not.toHaveBeenCalled();
+	});
+});
 describe("agent resume", () => {
 	const resumed = {
 		outcome: "resumed",

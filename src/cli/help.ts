@@ -12,7 +12,7 @@ import { MAX_MESSAGE_SUBJECT_LENGTH, MESSAGE_SUBJECT_WORD_GUIDANCE } from "../sh
 import type { CliCommandSpec } from "../shared/codex-exec-policy";
 import { PANE_RUN_VERB } from "../bun/pane-run-store";
 import { DEV_SERVER_LOG_SINK_VERB } from "../shared/dev-server-log";
-import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
 
 /** One subcommand of a command group (e.g. `task create`). */
 export interface SubcommandHelp {
@@ -99,7 +99,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "spawn",
-				usage: "dev3 agent spawn [--task <id>] [--project <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff] [--window [name]] [--reason <text>] [--json]",
+				usage: "dev3 agent spawn [--task <id>] [--project <id>] [--agent <id>] [--config <id>] [--prompt <text>|-] [--handoff [--from <handle>] [--close-source]] [--as-main] [--window [name]] [--reason <text>] [--json]",
 				summary: "Add one agent pane to a running task, sharing its existing folder.",
 				details: [
 					"--task <id>     Target task, or the current task. Supports seq:<N>.",
@@ -109,8 +109,12 @@ const COMMANDS: CommandHelp[] = [
 					"Preset-defined credentials and provider routing still apply.",
 					"--prompt <text> Initial instructions; - reads stdin, @file reads a file.",
 					"--handoff       Also retell the target task's latest conversation.",
+					"--from <handle> With --handoff: retell this agent's own conversation instead (handle from `dev3 pane list`).",
+					"--as-main       The new agent becomes the task's main agent: task messages and the card follow it.",
+					"--close-source  With --handoff: the agent it came from quits after its current turn; its conversation stays on disk.",
+					"                Closing the main agent implies --as-main. --from, --as-main and --close-source are tmux only.",
 					"--window [name] Open the agent in its own tab (default Agents, shared; found or created) instead of a split. tmux only.",
-					"--json          Print pane ID, backend, agent/config IDs and handoff result.",
+					"--json          Print pane ID, backend, agent/config IDs, handoff result, main and the closing source.",
 					"--reason <text> Why you ask, shown in the approval dialog (plain text, max 500 chars).",
 					"From a task worktree, asks the user to approve and pick the agent in the app.",
 					"The configured launch auto-approval policy applies; decline exits 10.",
@@ -159,6 +163,19 @@ const COMMANDS: CommandHelp[] = [
 					"Asks the user first; Settings -> Tasks & Board can turn it off for the agent's own task only. Decline exits 10. A pane with no turn end within 5 minutes is closed hard.",
 					`The task's main agent or the AI Review agent cannot be closed: the main agent exits ${CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT}, anything that is not an extra agent exits ${CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA}.`,
 					"Asking twice for the same pane is harmless: the second call says the exit is already scheduled.",
+				],
+			},
+			{
+				name: "promote",
+				usage: "dev3 agent promote [--agent <handle>] [--task <id>] [--project <id>] [--reason <text>] [--json]",
+				summary: "Make an agent pane the task's main agent; the previous main keeps running as an extra agent.",
+				details: [
+					"Without --agent it promotes the agent that runs this command.",
+					"--agent <handle> Promote another agent of the task; the handle is the one `dev3 pane list` prints.",
+					"The main agent receives task messages sent without --agent, its turn end moves the card, and resume relaunches it first.",
+					`From a task worktree, asks the user to approve in the app; decline exits ${CLI_EXIT_CODE_LAUNCH_DECLINED}.`,
+					`A pane that cannot be the main agent (bug hunter, AI Review, exited, native terminal backend) exits ${CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED}.`,
+					"Promoting the current main agent is harmless: it says so and changes nothing.",
 				],
 			},
 		],

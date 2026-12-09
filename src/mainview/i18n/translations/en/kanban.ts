@@ -538,6 +538,16 @@ const kanban = {
 	"spawnAgent.instructionLabel": "Follow-up prompt",
 	"spawnAgent.instructionHint": "Sent after the retelling as your next message. Leave empty to just continue.",
 	"spawnAgent.instructionPlaceholder": "Optional — e.g. Now review the security of the solution",
+	"spawnAgent.sourceLabel": "Hand off from",
+	"spawnAgent.sourceOption": "{agent} · {pane}",
+	"spawnAgent.sourceOptionMain": "{agent} · {pane} (main)",
+	"spawnAgent.asMain": "Make the new agent the main agent",
+	"spawnAgent.asMainDesc": "Task messages and the card follow it. The current main agent keeps running as an extra.",
+	"spawnAgent.asMainLocked": "Required: the agent you close is the main agent, and a task needs one.",
+	"spawnAgent.closeSource": "Close the agent it takes over from",
+	"spawnAgent.closeSourceNamed": "Close {agent} after the handoff",
+	"spawnAgent.closeSourceDesc": "It finishes its current turn, then quits. Its conversation stays saved.",
+	"spawnAgent.sourceLeftRunning": "The agent you handed off from was left running: it changed before it could be closed.",
 
 	// Watch
 	"task.devStarting": "starting",

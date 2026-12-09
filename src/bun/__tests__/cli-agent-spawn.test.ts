@@ -29,7 +29,7 @@ beforeEach(() => {
 	vi.mocked(getTask).mockResolvedValue(task);
 	vi.mocked(getPushMessage).mockReturnValue(push);
 	vi.mocked(settingsConfigHandlers.checkAgentAvailability).mockResolvedValue([{ agentId: "agent-1", installed: true }] as any);
-	vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mockResolvedValue({ paneId: "%9", backend: "tmux", agentId: "agent-1", configId: "config-1", handoff: null });
+	vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mockResolvedValue({ paneId: "%9", backend: "tmux", agentId: "agent-1", configId: "config-1", handoff: null, main: false, closingSource: null });
 });
 afterEach(() => _resetAgentRequestsForTests());
 async function answer(approved: boolean, launch?: any) {
@@ -189,7 +189,7 @@ describe("managed CLI agent spawning", () => {
 		expect(push).not.toHaveBeenCalled();
 	});
 	it("runs a human CLI launch directly and preserves the native result", async () => {
-		vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mockResolvedValue({ paneId: "native-9", backend: "native", agentId: "agent-1", configId: "config-1", handoff: null });
+		vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mockResolvedValue({ paneId: "native-9", backend: "native", agentId: "agent-1", configId: "config-1", handoff: null, main: false, closingSource: null });
 		expect(await spawnCliAgent(options(null))).toMatchObject({ spawn: { backend: "native" } });
 		expect(push).not.toHaveBeenCalled();
 	});

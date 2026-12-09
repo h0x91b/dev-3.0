@@ -125,6 +125,14 @@ const common = {
 	"agentLaunch.closeAgent": "Закрыть агента",
 	"agentLaunch.closingAgent": "Закрываю…",
 	"agentLaunch.autoCloseAgentIn": "Закроется само через {time}",
+	"agentLaunch.spawnHandoffFrom": "Новый агент получит разговор {agent} (панель {pane}).",
+	"agentLaunch.spawnAsMain": "Новый агент станет главным агентом задачи.",
+	"agentLaunch.spawnCloseSource": "Агент, от которого передаётся работа, закроется после текущего хода. Его разговор останется сохранённым.",
+	"agentLaunch.titleMakeMain": "Агент хочет сменить главного агента",
+	"agentLaunch.makeMainNote": "{agent} (панель {pane}) станет главным агентом задачи: ему будут приходить сообщения задачи, а конец его хода будет двигать карточку. Нынешний главный агент продолжит работать как дополнительный.",
+	"agentLaunch.makeMain": "Сделать главным",
+	"agentLaunch.makingMain": "Переключаю…",
+	"agentLaunch.autoMakeMainIn": "Переключится само через {time}",
 	"agentLaunch.autoApproveHeld": "Ждёт вашего ответа",
 
 	// Навигация в стиле Vimium

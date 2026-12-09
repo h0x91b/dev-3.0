@@ -4,7 +4,7 @@ import type { RPCSchema } from "electrobun/bun";
 import type { PageMemoryCounters } from "../page-memory";
 import type { ConversationMatch } from "../conversation-search-core";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
-import type { HandoffPreview, SpawnAgentResult } from "../conversation-handoff-model";
+import type { SpawnAgentResult, TaskHandoffOptions } from "../conversation-handoff-model";
 import type { TaskConversationView } from "../task-conversation-model";
 import type { AgentRateLimitsReport } from "../rate-limits";
 import type { LibraryReport } from "../library";
@@ -12,6 +12,7 @@ import type { AutoAccountPreview } from "../account-routing";
 import type { AccountLoginState, AgentAccount, AgentAccountKind, AgentAccountsState, ClaudePickLaunches, ClaudeSlotModels, PinnedClaudeLogin, ProjectClaudeLogin } from "../agent-accounts";
 import type { TerminalBackendIdentity } from "../terminal-backend-identity";
 import type { TaskPaneState, TaskPaneAction, TmuxCloseWindowResult } from "../task-panes";
+import type { MainAgentOutcome } from "../main-agent";
 import type { DeepLinkNav } from "../deep-link";
 import type { TaskPrRefPreview, TaskPrRefResolution } from "../task-refs";
 import type { GitHubRefPreview } from "../github-refs";
@@ -1592,6 +1593,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; action: TaskPaneAction };
 				response: TaskPaneState;
 			};
+			/** Make another live agent pane the task's main agent (tmux only). */
+			setMainAgentPane: {
+				params: { taskId: string; paneId: string };
+				response: MainAgentOutcome;
+			};
 			tmuxNewWindow: {
 				params: { taskId: string };
 				response: void;
@@ -1650,15 +1656,21 @@ export type AppRPCSchema = {
 					accountId?: string | null;
 					bedrockProfile?: string | null;
 					handoff?: boolean;
+					/** With `handoff`: retell this agent pane's own conversation. tmux only. */
+					handoffFromPaneId?: string;
+					/** The new agent becomes the task's main agent. tmux only. */
+					asMain?: boolean;
+					/** With `handoff`: close the agent it came from after its current turn. tmux only. */
+					closeSource?: boolean;
 					/** The user asked for this pane from the UI: focus moves to it. Absent → background. */
 					focus?: boolean;
 				};
 				response: SpawnAgentResult;
 			};
-			/** What a handoff from this task would retell, or null when nothing has. */
+			/** What a handoff from this task would retell (the newest conversation, and each live agent's own), or null when nothing has. */
 			previewTaskHandoff: {
 				params: { taskId: string; projectId: string };
-				response: HandoffPreview | null;
+				response: TaskHandoffOptions | null;
 			};
 			/** Extra agents of a native task (not in sessionState.panes), with their launch account. */
 			getNativeTaskAgents: {

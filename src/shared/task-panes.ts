@@ -88,6 +88,14 @@ export type TmuxCloseWindowResult =
 	| { closed: false; reason: "agentWindow"; windowId: string }
 	| { closed: false; reason: "lastWindow" | "notFound" };
 
+/** One agent pane the user may make the task's main agent. */
+export interface TaskAgentPane {
+	paneId: string;
+	main: boolean;
+	/** The agent as the user knows it: name and preset. */
+	agent: string;
+}
+
 export interface TaskPaneState {
 	backend: TaskPaneBackendKind;
 	panes: TaskPaneInfo[];
@@ -99,6 +107,11 @@ export interface TaskPaneState {
 	 * agent's pane is gone; absent when the task is unknown.
 	 */
 	agentPaneId?: string | null;
+	/**
+	 * tmux only: the live agent panes that may hold the main role, so the user can pick
+	 * one. Absent while fewer than two exist — with one there is nothing to choose.
+	 */
+	agentPanes?: TaskAgentPane[];
 	/** Native only: the serialized shared SplitTree that produced `panes`. */
 	layout: string | null;
 	/** Native only: the preset the shared layout currently matches, if any. */

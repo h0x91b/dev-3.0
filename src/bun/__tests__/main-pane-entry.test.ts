@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { mainPaneEntry } from "../../shared/main-pane-entry";
+import { mainPaneEntry, withMainPane } from "../../shared/main-pane-entry";
 
-type Entry = { main?: boolean; id?: string };
+type Entry = { main?: boolean; id?: string; paneId?: string | null };
 
 describe("mainPaneEntry", () => {
 	it("is the entry flagged `main: true`, wherever it stands", () => {
@@ -22,5 +22,23 @@ describe("mainPaneEntry", () => {
 
 	it("never promotes an entry marked `main: false`", () => {
 		expect(mainPaneEntry<Entry>([{ main: false }])).toBeUndefined();
+	});
+});
+
+describe("withMainPane", () => {
+	it("moves the chosen pane to index 0 as the only main, keeping the others in order", () => {
+		const panes: Entry[] = [{ main: true, paneId: "%1" }, { main: false, paneId: "%2" }, { main: false, paneId: "%3" }];
+		const next = withMainPane(panes, "%3");
+		expect(next?.map((pane) => [pane.paneId, pane.main])).toEqual([["%3", true], ["%1", false], ["%2", false]]);
+		expect(mainPaneEntry(next ?? [])?.paneId).toBe("%3");
+	});
+
+	it("demotes an unflagged legacy main, so it can never win the index-0 fallback again", () => {
+		const next = withMainPane<Entry>([{ paneId: "%1" }, { main: false, paneId: "%2" }], "%2");
+		expect(next?.map((pane) => pane.main)).toEqual([true, false]);
+	});
+
+	it("is null when no entry has the pane id", () => {
+		expect(withMainPane<Entry>([{ main: true, paneId: "%1" }], "%9")).toBeNull();
 	});
 });

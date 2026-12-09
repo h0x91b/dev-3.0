@@ -83,6 +83,8 @@ import { taskPeek } from "../task-peek";
 import type { TaskPeekSnapshot } from "../../shared/task-peek";
 import { createLogger } from "../logger";
 import { mainAgentPaneId } from "../agent-message-target";
+import { mainAgentChoices, setMainAgentPane as setMainAgent } from "../main-agent";
+import type { MainAgentOutcome } from "../../shared/main-agent";
 import type { Task } from "../../shared/types";
 
 const log = createLogger("task-panes");
@@ -163,6 +165,7 @@ async function tmuxTaskPaneState(taskId: string, task: Task | null): Promise<Tas
 		activePaneId: panes[paneLayout.activeIndex]?.paneId ?? null,
 		zoomedPaneId: paneLayout.zoomed ? (panes[paneLayout.activeIndex]?.paneId ?? null) : null,
 		agentPaneId: task ? liveAgentPaneId(task, tmuxLayout.panes.map((pane) => pane.paneId)) : undefined,
+		...(task ? { agentPanes: await mainAgentChoices(task, tmuxLayout.panes.map((pane) => pane.paneId)) } : {}),
 		layout: null,
 		layoutPreset: null,
 		capabilities,
@@ -756,7 +759,15 @@ async function peekTaskTerminal(params: {
 
 // ── Export ────────────────────────────────────────────────────────────────────
 
+/** The user picked another agent pane as the task's main agent (Layout menu, palette). */
+async function setMainAgentPane(params: { taskId: string; paneId: string }): Promise<MainAgentOutcome> {
+	const { task, project } = await findTaskAcrossProjects(params.taskId);
+	if (!task || !project) throw new Error(`Task not found: ${params.taskId}`);
+	return setMainAgent(project, task, params.paneId);
+}
+
 export const taskPanesHandlers = {
+	setMainAgentPane,
 	taskPaneState,
 	taskPaneAction,
 	tmuxNewWindow,

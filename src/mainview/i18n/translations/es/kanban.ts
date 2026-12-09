@@ -537,6 +537,16 @@ const kanban = {
 	"spawnAgent.instructionLabel": "Prompt de seguimiento",
 	"spawnAgent.instructionHint": "Se envía después del resumen como tu siguiente mensaje. Déjalo vacío para que simplemente continúe.",
 	"spawnAgent.instructionPlaceholder": "Opcional — p. ej.: Ahora revisa la seguridad de la solución",
+	"spawnAgent.sourceLabel": "Relevar a",
+	"spawnAgent.sourceOption": "{agent} · {pane}",
+	"spawnAgent.sourceOptionMain": "{agent} · {pane} (principal)",
+	"spawnAgent.asMain": "Hacer del nuevo agente el agente principal",
+	"spawnAgent.asMainDesc": "Los mensajes de la tarea y la tarjeta lo siguen. El agente principal actual sigue funcionando como adicional.",
+	"spawnAgent.asMainLocked": "Obligatorio: el agente que cierras es el principal, y una tarea necesita uno.",
+	"spawnAgent.closeSource": "Cerrar el agente al que releva",
+	"spawnAgent.closeSourceNamed": "Cerrar {agent} tras el relevo",
+	"spawnAgent.closeSourceDesc": "Termina su turno actual y luego sale. Su conversación queda guardada.",
+	"spawnAgent.sourceLeftRunning": "El agente al que relevaste sigue en marcha: cambió antes de poder cerrarlo.",
 
 	// Watch
 	"task.devStarting": "iniciando",

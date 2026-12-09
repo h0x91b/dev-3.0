@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import SpawnAgentModal from "../SpawnAgentModal";
 import { I18nProvider } from "../../i18n";
 import { subscribeTaskTerminalFocus } from "../../terminal-focus-request";
 import type { CodingAgent, GlobalSettings, Project, Task } from "../../../shared/types";
+import type { TaskPaneState } from "../../../shared/task-panes";
+import { PANE_STATE_EVENT } from "../../pane-state-bus";
 
 const claudeAgent: CodingAgent = {
 	id: "builtin-claude",
@@ -70,7 +72,7 @@ vi.mock("../../rpc", () => ({
 				taskSortOrder: "oldest-first",
 				updateChannel: "stable",
 			}),
-			spawnAgentInTask: vi.fn().mockResolvedValue({ handoff: null }),
+			spawnAgentInTask: vi.fn().mockResolvedValue({ handoff: null, main: false, closingSource: null }),
 			previewTaskHandoff: vi.fn().mockResolvedValue(null),
 			getProjectClaudeLogin: vi.fn().mockResolvedValue({ configDir: null, identity: null }),
 			listAgentAccounts: vi.fn().mockResolvedValue({
@@ -187,7 +189,8 @@ describe("SpawnAgentModal", () => {
 	});
 
 	describe("handing the conversation to the new agent", () => {
-		const preview = { source: "claude" as const, sessionId: "s1", turns: 12, toolCalls: 40, fidelity: "full" as const };
+		const newest = { source: "claude" as const, sessionId: "s1", turns: 12, toolCalls: 40, fidelity: "full" as const };
+		const preview = { newest, sources: [] };
 
 		it("offers nothing when this task has no conversation to retell", async () => {
 			mockedApi.request.previewTaskHandoff.mockResolvedValue(null);
@@ -309,6 +312,86 @@ describe("SpawnAgentModal", () => {
 			await vi.waitFor(() => {
 				expect(mockedApi.request.spawnAgentInTask).toHaveBeenCalledWith(expect.objectContaining({ handoff: true, prompt: "Review the security" }));
 			});
+		});
+	});
+
+	describe("taking over from another agent", () => {
+		const mainPreview = { source: "claude" as const, sessionId: "s-main", turns: 12, toolCalls: 40, fidelity: "full" as const };
+		const extraPreview = { source: "codex" as const, sessionId: "s-extra", turns: 3, toolCalls: 5, fidelity: "full" as const };
+		const options = {
+			newest: extraPreview,
+			sources: [
+				{ paneId: "%1", main: true, agent: "Claude / Default", preview: mainPreview },
+				{ paneId: "%4", main: false, agent: "Codex / Default", preview: extraPreview },
+			],
+		};
+
+		function deliverPaneState(backend: TaskPaneState["backend"], activePaneId: string | null = null) {
+			const state: TaskPaneState = { backend, panes: [], activePaneId, zoomedPaneId: null, layout: null, layoutPreset: null, capabilities: [] };
+			act(() => {
+				window.dispatchEvent(new CustomEvent(PANE_STATE_EVENT, { detail: { taskId: baseTask.id, state } }));
+			});
+		}
+
+		it("defaults the source to the agent the user is looking at and sends it", async () => {
+			const user = userEvent.setup();
+			mockedApi.request.previewTaskHandoff.mockResolvedValue(options);
+			renderModal();
+			deliverPaneState("tmux", "%1");
+
+			await user.click(await screen.findByTestId("spawn-agent-handoff"));
+			expect(screen.getByText(/retelling of the Claude Code session so far \(12 turns\)/)).toBeInTheDocument();
+			await user.click(screen.getByTestId("spawn-agent-submit"));
+
+			await vi.waitFor(() => {
+				expect(mockedApi.request.spawnAgentInTask).toHaveBeenCalledWith(expect.objectContaining({ handoff: true, handoffFromPaneId: "%1" }));
+			});
+			expect(mockedApi.request.spawnAgentInTask.mock.calls[0][0]).not.toHaveProperty("asMain");
+		});
+
+		it("asks to take over as main only when the box is ticked", async () => {
+			const user = userEvent.setup();
+			mockedApi.request.previewTaskHandoff.mockResolvedValue(options);
+			renderModal();
+			deliverPaneState("tmux");
+
+			await user.click(await screen.findByTestId("spawn-agent-handoff"));
+			await user.click(screen.getByTestId("spawn-agent-as-main"));
+			await user.click(screen.getByTestId("spawn-agent-submit"));
+
+			await vi.waitFor(() => {
+				expect(mockedApi.request.spawnAgentInTask).toHaveBeenCalledWith(expect.objectContaining({ handoffFromPaneId: "%4", asMain: true }));
+			});
+		});
+
+		it("locks the takeover on when the agent being closed is the main agent", async () => {
+			const user = userEvent.setup();
+			mockedApi.request.previewTaskHandoff.mockResolvedValue(options);
+			renderModal();
+			deliverPaneState("tmux", "%1");
+
+			await user.click(await screen.findByTestId("spawn-agent-handoff"));
+			await user.click(screen.getByTestId("spawn-agent-close-source"));
+			const asMain = screen.getByTestId("spawn-agent-as-main");
+			expect(asMain).toBeChecked();
+			expect(asMain).toBeDisabled();
+			await user.click(screen.getByTestId("spawn-agent-submit"));
+
+			await vi.waitFor(() => {
+				expect(mockedApi.request.spawnAgentInTask).toHaveBeenCalledWith(expect.objectContaining({ handoffFromPaneId: "%1", asMain: true, closeSource: true }));
+			});
+		});
+
+		it("offers no takeover controls on the native terminal backend", async () => {
+			const user = userEvent.setup();
+			mockedApi.request.previewTaskHandoff.mockResolvedValue(options);
+			renderModal();
+			deliverPaneState("native");
+
+			await user.click(await screen.findByTestId("spawn-agent-handoff"));
+			expect(screen.queryByTestId("spawn-agent-as-main")).toBeNull();
+			expect(screen.queryByTestId("spawn-agent-close-source")).toBeNull();
+			expect(screen.queryByLabelText("Hand off from")).toBeNull();
 		});
 	});
 
@@ -526,7 +609,7 @@ describe("SpawnAgentModal", () => {
 		beforeEach(() => {
 			// Earlier cases leave implementations behind (clearAllMocks keeps them):
 			// a rejecting spawn and an uninstalled agent both block the success path.
-			mockedApi.request.spawnAgentInTask.mockResolvedValue({ paneId: "%9", backend: "tmux", agentId: null, configId: null, handoff: null });
+			mockedApi.request.spawnAgentInTask.mockResolvedValue({ paneId: "%9", backend: "tmux", agentId: null, configId: null, handoff: null, main: false, closingSource: null });
 			mockedApi.request.checkAgentAvailability.mockResolvedValue([
 				{ agentId: "builtin-claude", name: "Claude", baseCommand: "claude", installed: true, resolvedPath: "/usr/local/bin/claude" },
 			]);

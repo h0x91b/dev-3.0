@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task } from "../../shared/types";
-import type { HandoffPreview } from "../../shared/conversation-handoff-model";
+import type { HandoffPreview, HandoffSourceOption, TaskHandoffOptions } from "../../shared/conversation-handoff-model";
 import { CONVERSATION_SOURCE_LABELS } from "../../shared/conversation-import-model";
 import { agentPromptMayHaveLanded } from "../../shared/agent-prompt-delivery";
 import { getTaskTitle } from "../../shared/types";
@@ -20,6 +20,8 @@ import { useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import { requestTaskTerminalFocus } from "../terminal-focus-request";
 import { useReducedMotion } from "../utils/useReducedMotion";
+import { useTaskPaneState } from "../hooks/useTaskPaneState";
+import Select from "./Select";
 
 const NOT_INSTALLED_ID = "spawn-agent-not-installed";
 
@@ -52,16 +54,41 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 	// Null until the scan answers, and null forever when this task has no parseable
 	// transcript — the option is then not offered rather than offered and failing.
-	const [handoffPreview, setHandoffPreview] = useState<HandoffPreview | null>(null);
+	const [handoffOptions, setHandoffOptions] = useState<TaskHandoffOptions | null>(null);
 	const [handoff, setHandoff] = useState(false);
 	// The user's next message after the retelling; only ever sent with a handoff.
 	const [instruction, setInstruction] = useState("");
+	// Which agent's conversation to retell; null retells the newest one.
+	const [sourcePaneId, setSourcePaneId] = useState<string | null>(null);
+	const [asMain, setAsMain] = useState(false);
+	const [closeSource, setCloseSource] = useState(false);
+	const paneState = useTaskPaneState(task.id);
+	// Taking over and closing the source rewrite the tmux pane registry; the native backend has none.
+	const takeoverSupported = paneState?.backend === "tmux";
 
 	useEffect(() => {
 		api.request.previewTaskHandoff({ taskId: task.id, projectId: project.id })
-			.then(setHandoffPreview)
+			.then(setHandoffOptions)
 			.catch(() => {});
 	}, [task.id, project.id]);
+
+	// Default to the agent the user is looking at, else the one that wrote the newest conversation.
+	const sources = handoffOptions?.sources ?? [];
+	useEffect(() => {
+		if (sources.length < 2) return;
+		const focused = sources.find((source) => source.paneId === paneState?.activePaneId);
+		const newest = sources.find((source) => source.preview.sessionId === handoffOptions?.newest.sessionId);
+		setSourcePaneId((current) => current ?? (focused ?? newest ?? sources[0]).paneId);
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [handoffOptions]);
+
+	const selectedSource: HandoffSourceOption | undefined = sourcePaneId
+		? sources.find((source) => source.paneId === sourcePaneId)
+		: sources.find((source) => source.preview.sessionId === handoffOptions?.newest.sessionId);
+	const handoffPreview: HandoffPreview | null = selectedSource?.preview ?? handoffOptions?.newest ?? null;
+	// Closing the main agent hands its role to the new one, or the task would have no main agent.
+	const closingMain = closeSource && selectedSource?.main === true;
+	const takesMain = asMain || closingMain;
 
 	useEffect(() => {
 		api.request.checkAgentAvailability().then(setAgentAvailability).catch(() => {});
@@ -110,7 +137,7 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 		window.addEventListener("keydown", handleKey);
 		return () => window.removeEventListener("keydown", handleKey);
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [spawning, globalSettings, agentId, configId, accountId, bedrockProfile, handoff, instruction]);
+	}, [spawning, globalSettings, agentId, configId, accountId, bedrockProfile, handoff, instruction, sourcePaneId, asMain, closeSource]);
 
 	const handleToggleFavorite = useToggleFavorite(setGlobalSettings);
 
@@ -125,6 +152,13 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 		setSpawning(true);
 		setError(null);
 		const nextInstruction = handoff ? instruction.trim() : "";
+		const takeover = handoff && takeoverSupported
+			? {
+				...(sourcePaneId && sources.length > 1 ? { handoffFromPaneId: sourcePaneId } : {}),
+				...(takesMain ? { asMain: true } : {}),
+				...(closeSource ? { closeSource: true } : {}),
+			}
+			: {};
 		try {
 			const result = await api.request.spawnAgentInTask({
 				taskId: task.id,
@@ -134,6 +168,7 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 				accountId,
 				bedrockProfile,
 				handoff,
+				...takeover,
 				focus: true,
 				...(nextInstruction ? { prompt: nextInstruction } : {}),
 			});
@@ -145,7 +180,8 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 			} else if (result?.handoff) {
 				toast.success(t("spawnAgent.handoffSent"));
 			}
-			trackEvent("spawn_extra_agent", { project_id: project.id, agent_id: agentId ?? "default", handoff });
+			if (closeSource && result && !result.closingSource) toast.info(t("spawnAgent.sourceLeftRunning"));
+			trackEvent("spawn_extra_agent", { project_id: project.id, agent_id: agentId ?? "default", handoff, as_main: !!result?.main, close_source: !!result?.closingSource });
 			trackAgentLaunched(agents, agentId, configId);
 			spawnedRef.current = true;
 			// The terminal holds this until the new pane is attachable, then types
@@ -233,7 +269,11 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 										onChange={(e) => {
 											setHandoff(e.target.checked);
 											// An unticked handoff sends no instruction, so none may linger to reappear later.
-											if (!e.target.checked) setInstruction("");
+											if (!e.target.checked) {
+												setInstruction("");
+												setAsMain(false);
+												setCloseSource(false);
+											}
 										}}
 										className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0"
 										data-testid="spawn-agent-handoff"
@@ -248,6 +288,62 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 										</span>
 									</span>
 								</label>
+								{handoff && sources.length > 1 && takeoverSupported && (
+									<div className="ml-[1.625rem] mt-2.5">
+										<label htmlFor="spawn-agent-source" className="text-fg-2 text-xs font-medium block">
+											{t("spawnAgent.sourceLabel")}
+										</label>
+										<div className="mt-1">
+											<Select
+												id="spawn-agent-source"
+												value={sourcePaneId ?? ""}
+												options={sources.map((source) => ({
+													value: source.paneId,
+													label: t(source.main ? "spawnAgent.sourceOptionMain" : "spawnAgent.sourceOption", { agent: source.agent, pane: source.paneId }),
+												}))}
+												onChange={(value) => setSourcePaneId(value || null)}
+											/>
+										</div>
+									</div>
+								)}
+								{handoff && takeoverSupported && (
+									<div className="ml-[1.625rem] mt-2.5 space-y-1.5">
+										<label className="flex items-start gap-2.5 cursor-pointer">
+											<input
+												type="checkbox"
+												checked={takesMain}
+												disabled={closingMain}
+												onChange={(e) => setAsMain(e.target.checked)}
+												aria-describedby={closingMain ? "spawn-agent-as-main-locked" : undefined}
+												className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0 disabled:opacity-60"
+												data-testid="spawn-agent-as-main"
+											/>
+											<span>
+												<span className="text-fg text-xs font-medium block">{t("spawnAgent.asMain")}</span>
+												<span id="spawn-agent-as-main-locked" className="text-fg-3 text-xs block mt-0.5">
+													{t(closingMain ? "spawnAgent.asMainLocked" : "spawnAgent.asMainDesc")}
+												</span>
+											</span>
+										</label>
+										<label className="flex items-start gap-2.5 cursor-pointer">
+											<input
+												type="checkbox"
+												checked={closeSource}
+												onChange={(e) => setCloseSource(e.target.checked)}
+												className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0"
+												data-testid="spawn-agent-close-source"
+											/>
+											<span>
+												<span className="text-fg text-xs font-medium block">
+													{selectedSource
+														? t("spawnAgent.closeSourceNamed", { agent: selectedSource.agent })
+														: t("spawnAgent.closeSource")}
+												</span>
+												<span className="text-fg-3 text-xs block mt-0.5">{t("spawnAgent.closeSourceDesc")}</span>
+											</span>
+										</label>
+									</div>
+								)}
 								{handoff && (
 									<div className="ml-[1.625rem] mt-2.5">
 										<label htmlFor="spawn-agent-instruction" className="text-fg-2 text-xs font-medium block">
