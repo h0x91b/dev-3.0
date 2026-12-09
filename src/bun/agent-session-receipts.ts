@@ -107,6 +107,11 @@ export function latestAgentLaunchRecord(taskId: string): AgentSessionRecord | nu
 	return launchId ? records.get(keyOf(taskId, launchId)) ?? null : null;
 }
 
+/** The id of that launch, to tell "the same launch" from "a newer one replaced it". */
+export function latestAgentLaunchId(taskId: string): string | null {
+	return latestLaunch.get(taskId) ?? null;
+}
+
 export function agentSessionRecord(taskId: string, sessionId: string): AgentSessionRecord | null {
 	return records.get(keyOf(taskId, sessionId)) ?? null;
 }

@@ -1084,7 +1084,7 @@ async function resolveLaunchAccount(
 		};
 	};
 	const routing = options?.autoRouting;
-	if (!routing || !isRoutableAccountKind(kind)) return settle(explicit);
+	if (!routing || !isRoutableAccountKind(kind) || (routing.claudeOnly && kind !== "claude")) return settle(explicit);
 	const wantsAuto = isAutoAccountId(requested) || ((requested === undefined || staleAccountDropped) && (await isAutoAccountDefault(kind)));
 	if (!wantsAuto) return settle(explicit);
 	const pick = await pickAutoAccount({ kind, exclusions: routing.exclusions, reservationKey: routing.reservationKey });

@@ -57,6 +57,8 @@ export interface AutoRoutingContext {
 	/** The project's env pins CLAUDE_CONFIG_DIR: Auto and the default account then keep that folder. */
 	claudeConfigPinned: boolean;
 	reservationKey: string;
+	/** A resume of an existing conversation: only Claude may route, since others keep it in the account's home. */
+	claudeOnly?: true;
 }
 
 /** The project's env pins its own Claude folder through CLAUDE_CONFIG_DIR. */

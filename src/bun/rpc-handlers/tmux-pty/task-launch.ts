@@ -522,8 +522,9 @@ async function launchTaskPtyOnce(
 	clearSetupHandoff(task.id);
 
 	const resumeFresh = resume && !!opts?.freshSessionId;
-	// A never-started relaunch has no conversation to stay with, so it routes its account like a first launch.
-	const routesAccount = !resume || !!opts?.freshWithTaskPrompt;
+	// A never-started relaunch has no conversation to stay with, so it routes like a first launch. Any other
+	// resume routes only Claude, and only when no account is saved: a Codex or OMP conversation lives in its account's home.
+	const continuesConversation = resume && !opts?.freshWithTaskPrompt;
 	const ctx: agents.TemplateContext = {
 		taskTitle: task.title,
 		taskDescription: resumeFresh && !opts?.freshWithTaskPrompt ? "" : task.description,
@@ -574,8 +575,11 @@ async function launchTaskPtyOnce(
 		let freshSessionId: string | null = null;
 		// A launch that resolved an agent records the preset it ran; only one that resolved none follows the card's.
 		let presetFollowsTask = true;
-		if (routesAccount && !skipSessionPersist && !opts?.shellNotice) {
-			cmdOptions.autoRouting = await autoRoutingContext(project, reservationKey, projectEnv);
+		if (!skipSessionPersist && !opts?.shellNotice) {
+			cmdOptions.autoRouting = {
+				...(await autoRoutingContext(project, reservationKey, projectEnv)),
+				...(continuesConversation ? { claudeOnly: true as const } : {}),
+			};
 		}
 
 		if (resumeFresh) {
@@ -718,7 +722,7 @@ async function launchTaskPtyOnce(
 				sessionId: effectiveSessionId ?? null,
 				agentId: agentId ?? task.agentId,
 				configId: paneConfigId,
-				accountId: !routesAccount && !staleAccountDropped && !projectLoginKept ? accountId : (agentKey(resolvedBaseCmd, resolvedAgentFamily) === "codex"
+				accountId: continuesConversation && !accountPick && !staleAccountDropped && !projectLoginKept ? accountId : (agentKey(resolvedBaseCmd, resolvedAgentFamily) === "codex"
 					? codexAccountIdForHome(extraEnv.CODEX_HOME) : undefined) ?? launchAccountId,
 				agentFamily: resolvedAgentFamily,
 				sessionOriginCwd: carriedOriginCwd,

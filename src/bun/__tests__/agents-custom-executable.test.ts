@@ -35,6 +35,7 @@ import { DEV3_HOME } from "../paths";
 import { claudeTranscriptDir } from "../../shared/conversation-search-core";
 import { resetStaleAgentPathNoticesForTests } from "../stale-agent-path";
 import { setPushMessage } from "../rpc-handlers/shared-pure";
+import { isAutoAccountDefault, pickAutoAccount } from "../account-router";
 
 const ctx = { taskTitle: "t", taskDescription: "d", projectName: "p", projectPath: "/p", worktreePath: "/w" };
 let root: string;
@@ -473,5 +474,55 @@ describe("an account the project's own Claude folder is signed in to", () => {
 		await expect(resolveClaudePickLaunch(other.id, where)).resolves.toEqual({ projectFolder: false, keepsProjectBackend: false });
 		await expect(resolveClaudePickLaunch(account.id, { ...where, resume: true, sessionId: "elsewhere" })).resolves.toMatchObject({ projectFolder: false });
 		await expect(resolveClaudePickLaunch(account.id, { ...where, resume: true, sessionId: "s-4" })).resolves.toMatchObject({ projectFolder: true });
+	});
+});
+
+describe("a resume that has no saved account", () => {
+	const routing = { exclusions: [], reservationKey: "k", claudeConfigPinned: false, claudeOnly: true } as never;
+	async function twoAccounts() {
+		const paths = state.paths as AccountPaths;
+		mkdirSync(paths.claudeHome, { recursive: true });
+		const picked = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+		const saved = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+		state.pickId = picked.id;
+		vi.mocked(pickAutoAccount).mockClear();
+		return { paths, picked, saved };
+	}
+
+	it("routes a Claude resume through Auto, not through the registry default", async () => {
+		const { paths, picked } = await twoAccounts();
+		const resolved = await resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, sessionId: "s-1", autoRouting: routing });
+		expect(resolved.accountPick?.accountId).toBe(picked.id);
+		expect(resolved.resolvedAccountId).toBe(picked.id);
+		expect(resolved.extraEnv.CLAUDE_CONFIG_DIR).toBe(claudeAccountDir(picked.id, paths));
+	});
+
+	it("fails the launch when Auto has nothing eligible, with no fallback to the default", async () => {
+		await twoAccounts();
+		vi.mocked(pickAutoAccount).mockRejectedValueOnce(new Error("nothing eligible"));
+		await expect(resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, sessionId: "s-1", autoRouting: routing })).rejects.toThrow("nothing eligible");
+	});
+
+	it("keeps the default when Auto is off", async () => {
+		await twoAccounts();
+		vi.mocked(isAutoAccountDefault).mockResolvedValueOnce(false);
+		const resolved = await resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, sessionId: "s-1", autoRouting: routing });
+		expect(pickAutoAccount).not.toHaveBeenCalled();
+		expect(resolved.accountPick).toBeUndefined();
+	});
+
+	it("keeps a saved Claude account as it is", async () => {
+		const { paths, saved } = await twoAccounts();
+		const resolved = await resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, sessionId: "s-1", accountId: saved.id, accountFromStore: true, autoRouting: routing });
+		expect(pickAutoAccount).not.toHaveBeenCalled();
+		expect(resolved.accountPick).toBeUndefined();
+		expect(resolved.extraEnv.CLAUDE_CONFIG_DIR).toBe(claudeAccountDir(saved.id, paths));
+	});
+
+	it("never routes a Codex resume, since its conversation lives in the account's home", async () => {
+		await twoAccounts();
+		const resolved = await resolveCommandForAgent("builtin-codex", null, ctx, { resume: true, sessionId: "s-1", autoRouting: routing });
+		expect(pickAutoAccount).not.toHaveBeenCalled();
+		expect(resolved.accountPick).toBeUndefined();
 	});
 });
