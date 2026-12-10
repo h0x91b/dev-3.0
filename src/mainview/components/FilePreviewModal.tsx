@@ -23,10 +23,10 @@ import { getFileViewerRegistry, viewerMatches, type FileViewerItem, type FileVie
 import { BUILTIN_FILE_VIEWERS } from "../file-viewers/builtins";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
-import { isBuiltinItem } from "../plugins/SlotItems";
 import { PopupBlockedError, downloadFile, errorText, openFileInNewTab, opensInBrowserTab, opensSafelyOnWindows, windowsHostOpenAvailable } from "../file-open-browser";
 // Token colours for both themes — the diff viewer's own stylesheet, scoped to its wrapper class.
 import "@git-diff-view/react/styles/diff-view-pure.css";
+import { isBuiltinItem } from "../plugins/slot-registry";
 
 interface FilePreviewModalProps {
 	path: string;

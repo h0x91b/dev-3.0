@@ -60,4 +60,4 @@ Vocabulary for running an agent CLI against arbitrary LLM providers through dev3
 - **Board query** — the board's token filter string. One per board, shared by every board view, so switching view keeps the filter.
 - **View layout** — what a board view owns: grouping, sort, columns, buckets, collapsed state. Kept per board, per view and per form factor (wide / narrow).
 - **Saved view** - a named instance of a board view: view type, layout and query, stored per board in `board-saved-views.json`, beside the working view's `board-views.json`. Applying one loads it into the board's unnamed working view; edits after that mark it edited until it is updated or reverted.
-- **Extension** — a user-installed package contributing board views. It runs with the host's full privileges after one consent at first install; it is not sandboxed.
+- **Extension** — a user-installed package contributing board views. It runs with the host's full privileges after consent, which is bound to a hash of its code: any change asks again. It is not sandboxed.

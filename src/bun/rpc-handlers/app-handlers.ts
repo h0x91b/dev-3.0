@@ -10,6 +10,7 @@ import { resolveDroppedFilePath as resolveDragPath, type DroppedFile } from "../
 import type { AgentSkillInfo, LaunchLocationIssue, AutoConfigureResult, BoardCopyOffer, ChangelogEntry, ExternalApp, FolderEntry, FolderListing, GitInitOffer, Project, SharedArtifact, TipState, UpdatePopoverPreview } from "../../shared/types";
 import { BUILTIN_OPS_BOARD_NAME, DEFAULT_EXTERNAL_APPS, STUCK_PREPARATION_FETCH_THRESHOLD_MS, extractRepoName } from "../../shared/types";
 import { parseChangelogCredits } from "../../shared/changelog-credits";
+import { launchableExternalApps } from "../../shared/external-apps";
 import { buildUpdateChangelog, changedKeysFromPaths, changelogEntryKey, countMergedPrs, resolvePrevTag, selectReleaseWindow } from "../../shared/update-changelog";
 import * as data from "../data";
 import * as spacesData from "../spaces-data";
@@ -1079,10 +1080,13 @@ function resolveZedCli(): string | null {
 	return null;
 }
 
-/** The apps a path may open in: the built-in defaults, then the user's own from Settings. */
+/**
+ * The apps a path may open in: the built-in defaults, then the user's own from Settings. The user's are
+ * filtered again here, because an older dev3 on the machine writes the same file without checking them.
+ */
 async function knownExternalApps(): Promise<ExternalApp[]> {
 	const settings = await loadSettings();
-	return [...DEFAULT_EXTERNAL_APPS, ...(settings.externalApps ?? [])];
+	return [...DEFAULT_EXTERNAL_APPS, ...launchableExternalApps(settings.externalApps ?? [])];
 }
 
 /**
@@ -1099,9 +1103,6 @@ async function openInApp(params: { appId: string; path: string }): Promise<void>
 		throw new Error("Unknown app");
 	}
 	const appName = app.macAppName;
-	if (!appName || appName.includes("/")) {
-		throw new Error("Invalid app name");
-	}
 	if (appName === "Finder") {
 		spawn(["open", params.path], { stdout: "ignore", stderr: "ignore" });
 		return;

@@ -4,8 +4,7 @@ import { useT } from "../i18n";
 import { createPortal } from "react-dom";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
-import type { SlotEntry } from "../plugins/slot-registry";
-import { isBuiltinItem } from "../plugins/SlotItems";
+import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
 import { closeTaskPanel, dockedPanelIds, getTaskDocks, resolveActiveTab, getTaskDockSeat, getTaskDockSeatsVersion, subscribeTaskDocks } from "./dock-store";
 import { getTaskPanelsRegistry, type TaskPanelDef, type TaskPanelPresentation } from "./registry";
 

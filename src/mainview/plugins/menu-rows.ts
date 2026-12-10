@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { SlotEntry, SlotItem, SlotRegistry } from "./slot-registry";
+import { reportSlotItemFailure } from "./runtime";
 
 /** What every menu slot's item shares: a group, a guarded label and visibility, and how its row looks. */
 export interface MenuSlotItem<Scope, Group extends string> extends SlotItem {
@@ -38,6 +39,7 @@ export function useMenuSlotEntries<Item extends SlotItem>(registry: SlotRegistry
 const reported = new Set<string>();
 
 export function reportResolveFailure(slot: string, id: string, err: unknown): void {
+	reportSlotItemFailure(slot, id, "callback", "failed to resolve", err);
 	const key = `${slot}\u0000${id}`;
 	if (reported.has(key)) return;
 	reported.add(key);
@@ -93,7 +95,10 @@ export function groupMenuRows<Scope, Group extends string, Item extends MenuSlot
 
 /** A failing row reports itself; it never escapes into the click or goes unhandled. */
 export function runMenuItem<Scope>(slot: string, id: string, run: ((scope: Scope) => void | Promise<void>) | undefined, scope: Scope): void {
-	const fail = (err: unknown) => console.error(`[${slot}] "${id}" failed`, err);
+	const fail = (err: unknown) => {
+		console.error(`[${slot}] "${id}" failed`, err);
+		reportSlotItemFailure(slot, id, "callback", "run() failed", err);
+	};
 	try {
 		void Promise.resolve(run?.(scope)).catch(fail);
 	} catch (err) {

@@ -52,7 +52,8 @@ async function settle(): Promise<void> {
 
 /** A plugin, and a plugin nested inside it, both registering into `slot`. */
 function contributor(slot: string, prefix: string): Fiber {
-	const probe = (id: string): SlotItem & Record<string, unknown> => ({ id, region: "probe-region", component: () => null });
+	// `title` and `run` satisfy the public command contract, which keeps only its own fields (no region).
+	const probe = (id: string): SlotItem & Record<string, unknown> => ({ id, region: "probe-region", component: () => null, title: "Probe", run: () => {} });
 	return getAppRoot().plugin({
 		name: `${prefix}-parent`,
 		inject: [slot],
@@ -107,14 +108,17 @@ describe("slot dispose", () => {
 		await settle();
 		expect(ids(slot)).toEqual(["keeper:a", "keeper:b", "keeper:child", "leaving:a", "leaving:b", "leaving:child"]);
 		const regionBefore = slot.listRegion("probe-region");
+		const keepsRegions = regionBefore.length > 0 || name !== "commands";
 		const notified = vi.fn();
 		const unsubscribe = slot.subscribe(notified);
 
 		await leaving.dispose();
 
 		expect(ids(slot)).toEqual(["keeper:a", "keeper:b", "keeper:child"]);
-		expect(slot.listRegion("probe-region").map((entry) => entry.def.id).sort()).toEqual(["keeper:a", "keeper:b", "keeper:child"]);
-		expect(slot.listRegion("probe-region")).not.toBe(regionBefore);
+		if (keepsRegions) {
+			expect(slot.listRegion("probe-region").map((entry) => entry.def.id).sort()).toEqual(["keeper:a", "keeper:b", "keeper:child"]);
+			expect(slot.listRegion("probe-region")).not.toBe(regionBefore);
+		}
 		expect(notified).toHaveBeenCalled();
 		unsubscribe();
 

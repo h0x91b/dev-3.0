@@ -37,6 +37,7 @@ import type { SettingsPresetTarget } from "../state";
 import { applySimplifyViewPreset, unapplySimplifyViewPreset } from "../hidden-controls";
 import {
 	DEFAULT_GLOBAL_SETTINGS,
+	keepDraftExternalApps,
 	normalizeExternalApps,
 	resolveTheme,
 	toStoredDiffViewMode,
@@ -139,7 +140,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	const adoptHostSettings = useCallback((next: GlobalSettingsType) => {
 		hostSettingsLoadedRef.current = true;
 		setHostSettingsLoaded(true);
-		setGlobalSettingsState(next);
+		setGlobalSettingsState(keepDraftExternalApps(globalSettingsRef.current, next));
 	}, [setGlobalSettingsState]);
 
 	// Every save sends the WHOLE object. Until the host has answered that object is

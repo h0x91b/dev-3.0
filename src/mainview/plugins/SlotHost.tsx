@@ -1,7 +1,7 @@
 import { Component, useSyncExternalStore, type ComponentType, type ErrorInfo, type ReactNode } from "react";
 import type { Context } from "cordis";
 import { CordisContext } from "./react";
-import { failedExtensionForItem, getPluginsSnapshot, subscribePlugins } from "./runtime";
+import { failedExtensionForItem, getPluginsSnapshot, reportSlotItemFailure, subscribePlugins } from "./runtime";
 import type { SlotEntry, SlotItem } from "./slot-registry";
 import { reportRenderCrash } from "../report-render-crash";
 
@@ -24,6 +24,8 @@ interface BoundaryProps {
 	slot: string;
 	/** A new key resets the boundary: picking another item is a retry. */
 	resetKey: string;
+	/** The item it isolates, when `resetKey` is not that item's id; an extension's crash is reported to its failure state. */
+	itemId?: string;
 	fallback: (error: Error) => ReactNode;
 	/** Runs after the console line, for crashes that must also reach diagnostics. */
 	onCatch?: (error: Error, info: ErrorInfo) => void;
@@ -44,6 +46,7 @@ export class SlotErrorBoundary extends Component<BoundaryProps, { error: Error |
 
 	componentDidCatch(error: Error, info: ErrorInfo) {
 		console.error(`[slots] ${this.props.slot} item ${this.props.resetKey || "(fallback)"} crashed:`, error, info.componentStack);
+		reportSlotItemFailure(this.props.slot, this.props.itemId ?? this.props.resetKey, "render", "", error);
 		this.props.onCatch?.(error, info);
 	}
 

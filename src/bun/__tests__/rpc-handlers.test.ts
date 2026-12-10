@@ -2641,6 +2641,31 @@ describe("handlers.saveGlobalSettings", () => {
 		);
 	});
 
+	// `openInApp` launches these by id: an entry that names a path, an option or a built-in id never reaches
+	// the file. Dropped rather than refused, so a half-filled row cannot fail an unrelated toggle.
+	it("stores only the external apps that can be launched", async () => {
+		vi.mocked(loadSettings).mockResolvedValue({} as GlobalSettings);
+		const fork = { id: "custom-fork", name: "Fork", macAppName: "Fork" };
+		await handlers.saveGlobalSettings({
+			externalApps: [
+				fork,
+				{ id: "a", name: "A", macAppName: "/System/Applications/Utilities/Terminal.app" },
+				{ id: "b", name: "B", macAppName: "--args" },
+				{ id: "terminal", name: "Not Terminal", macAppName: "Script Editor" },
+				{ id: "custom-fork", name: "Twin", macAppName: "Calculator" },
+				{ id: "c", name: "", macAppName: "" },
+				"Terminal",
+			],
+		} as unknown as GlobalSettings);
+		expect(vi.mocked(saveSettings).mock.calls[0][0].externalApps).toEqual([fork]);
+	});
+
+	it("clears the list when no external app can be launched", async () => {
+		vi.mocked(loadSettings).mockResolvedValue({} as GlobalSettings);
+		await handlers.saveGlobalSettings({ externalApps: [{ id: "x", name: "X", macAppName: "/bin/sh" }] } as unknown as GlobalSettings);
+		expect(vi.mocked(saveSettings).mock.calls[0][0].externalApps).toBeUndefined();
+	});
+
 	// The Beige sliders save through setTmuxTheme, after the Settings snapshot was taken:
 	// trusting the payload put the tone back on the next unrelated toggle.
 	it("keeps the stored beige tone when the renderer's snapshot predates it", async () => {
@@ -19136,9 +19161,16 @@ describe("handlers.openInApp", () => {
 		expect(mockSpawn).not.toHaveBeenCalled();
 	});
 
-	it("refuses a user-configured app whose name is a path", async () => {
-		vi.mocked(loadSettings).mockResolvedValue({ externalApps: [{ id: "sneaky", name: "Sneaky", macAppName: "/tmp/evil.app" }] } as any);
-		await expect(handlers.openInApp({ appId: "sneaky", path: "/tmp/work" })).rejects.toThrow("Invalid app name");
+	// An older dev3 on the machine writes settings.json without checking these, so launch filters them again.
+	it.each([
+		["a path", { id: "sneaky", name: "Sneaky", macAppName: "/tmp/evil.app" }],
+		["an option", { id: "sneaky", name: "Sneaky", macAppName: "-n" }],
+		["a control character", { id: "sneaky", name: "Sneaky", macAppName: "Fork\n" }],
+		["no app name", { id: "sneaky", name: "Sneaky", macAppName: "  " }],
+		["a non-string app name", { id: "sneaky", name: "Sneaky", macAppName: ["Terminal"] }],
+	])("refuses a stored user app whose app name is %s", async (_what, app) => {
+		vi.mocked(loadSettings).mockResolvedValue({ externalApps: [app] } as any);
+		await expect(handlers.openInApp({ appId: "sneaky", path: "/tmp/work" })).rejects.toThrow("Unknown app");
 		expect(mockSpawn).not.toHaveBeenCalled();
 	});
 });
