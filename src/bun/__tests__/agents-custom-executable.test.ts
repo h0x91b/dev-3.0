@@ -9,6 +9,11 @@ vi.mock("../account-router", () => ({
 	pickAutoAccount: vi.fn(async () => ({ accountId: state.pickId, reason: { code: "test" } })),
 }));
 
+vi.mock("../agent-transcripts", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../agent-transcripts")>();
+	return { ...actual, claudeConfigDirHasSession: vi.fn(actual.claudeConfigDirHasSession) };
+});
+
 vi.mock("../settings", () => ({
 	loadSettings: vi.fn(async () => state.settings),
 	saveSettings: vi.fn(async () => undefined),
@@ -37,6 +42,7 @@ import { claudeTranscriptDir } from "../../shared/conversation-search-core";
 import { resetStaleAgentPathNoticesForTests } from "../stale-agent-path";
 import { setPushMessage } from "../rpc-handlers/shared-pure";
 import { isAutoAccountDefault, pickAutoAccount } from "../account-router";
+import { claudeConfigDirHasSession } from "../agent-transcripts";
 
 const ctx = { taskTitle: "t", taskDescription: "d", projectName: "p", projectPath: "/p", worktreePath: "/w" };
 let root: string;
@@ -585,6 +591,22 @@ describe("a resume that has no saved account", () => {
 			symlinkSync(makeEmptyFolder(), claudeAccountDir(slot.id, paths), "dir");
 			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([slot.id], opts));
 			await expect(resume(SESSION)).rejects.toThrow("nothing eligible");
+		});
+
+		it("scans a projects store shared by several accounts once per routing call", async () => {
+			const { paths, shared, linked } = await arrange();
+			const second = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([linked.id, shared.id, second.id], opts));
+			vi.mocked(claudeConfigDirHasSession).mockClear();
+			expect((await resume(SESSION)).accountPick?.accountId).toBe(shared.id);
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => {
+				expect(await opts.canUse?.(shared.id)).toBe(true);
+				expect(await opts.canUse?.(second.id)).toBe(true);
+				return { accountId: second.id, label: "", reason: { code: "test" } } as never;
+			});
+			vi.mocked(claudeConfigDirHasSession).mockClear();
+			await resume(SESSION);
+			expect(claudeConfigDirHasSession).toHaveBeenCalledTimes(1);
 		});
 
 		it("fails when no login can see it", async () => {

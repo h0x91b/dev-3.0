@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
@@ -1029,11 +1029,23 @@ interface LaunchAccount {
 }
 
 /** Whether a resume on this account finds its conversation: the saved id, or with none (`--continue`) any
- *  transcript of this worktree. An account that cannot be resolved sees nothing. */
-function claudeAccountSeesConversation(accountId: string | null, sessionId: string | undefined, worktreePath: string): boolean {
+ *  transcript of this worktree. An account that cannot be resolved sees nothing. Accounts sharing one projects
+ *  store give one answer, so `scanned` (keyed by the store's real path) holds it for the rest of the routing call. */
+function claudeAccountSeesConversation(accountId: string | null, sessionId: string | undefined, worktreePath: string, scanned: Map<string, boolean>): boolean {
 	try {
 		const configDir = claudeTranscriptConfigDir(accountId);
-		return sessionId ? claudeConfigDirHasSession(configDir, sessionId) : newestWorktreeTranscript(configDir, worktreePath) !== null;
+		const store = join(configDir, "projects");
+		let storeKey = store;
+		try {
+			storeKey = realpathSync(store);
+		} catch {
+			// A missing store has nothing to share: the unresolved path keys it.
+		}
+		const known = scanned.get(storeKey);
+		if (known !== undefined) return known;
+		const sees = sessionId ? claudeConfigDirHasSession(configDir, sessionId) : newestWorktreeTranscript(configDir, worktreePath) !== null;
+		scanned.set(storeKey, sees);
+		return sees;
 	} catch {
 		return false;
 	}
@@ -1103,11 +1115,12 @@ async function resolveLaunchAccount(
 	if (!wantsAuto) return settle(explicit);
 	// A Claude resume routes only onto an account whose folder holds its conversation (`--continue`: this worktree's).
 	const resumes = kind === "claude" && !!options?.resume;
+	const scanned = new Map<string, boolean>();
 	const pick = await pickAutoAccount({
 		kind,
 		exclusions: routing.exclusions,
 		reservationKey: routing.reservationKey,
-		...(resumes ? { canUse: (accountId: string | null) => claudeAccountSeesConversation(accountId, options?.sessionId, worktreePath) } : {}),
+		...(resumes ? { canUse: (accountId: string | null) => claudeAccountSeesConversation(accountId, options?.sessionId, worktreePath, scanned) } : {}),
 	});
 	return { accountId: pick.accountId, resolvedAccountId: pick.accountId, pick, namesLogin: true, ...(staleAccountDropped ? { staleAccountDropped } : {}) };
 }

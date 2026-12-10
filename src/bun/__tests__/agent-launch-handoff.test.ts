@@ -609,7 +609,7 @@ describe("deliverLaunchHandoff — a Claude resume", () => {
 	});
 });
 
-// A launch that ran no agent parks the task's panes. Whatever the receipts say, nothing can take the note.
+// A launch that ran no agent parks the task's panes or leaves none. Whatever the receipts say, nothing can take the note.
 describe("deliverLaunchHandoff — a launch that ran no agent", () => {
 	const launcher = { id: "parent", seq: 7, status: "in-progress" };
 	const parkedTask = (agentCmd = "claude") =>
@@ -634,8 +634,18 @@ describe("deliverLaunchHandoff — a launch that ran no agent", () => {
 		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
 		const [, text, , , opts] = sendMessageImmediately.mock.calls[0]!;
 		expect(opts.subject).toBe("Launch of <seq:12> failed");
-		expect(text).toContain("no agent was started");
-		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "error", message: expect.stringContaining("no agent was started") }));
+		expect(text).toContain("no agent is running");
+		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "error", message: expect.stringContaining("no agent is running") }));
+	});
+
+	it("abandons at once when nothing is saved for the task, as after a reopen that fell back to a shell", async () => {
+		getTask.mockResolvedValue(liveTask({ seq: 12, sessionState: undefined }));
+		await expect(run()).resolves.toBe(false);
+		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
+		const [, text, , , opts] = sendMessageImmediately.mock.calls[0]!;
+		expect(opts.subject).toBe("Launch of <seq:12> failed");
+		expect(text).toContain("no agent is running");
+		expect(getTask).toHaveBeenCalledTimes(1);
 	});
 
 	it("covers an agy pane too, which would otherwise type into the shell on its saved session id", async () => {

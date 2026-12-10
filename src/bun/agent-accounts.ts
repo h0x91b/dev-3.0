@@ -967,6 +967,7 @@ export function claudeAccountConfigDir(accountIdOverride?: string | null, paths:
 export function claudeTranscriptConfigDir(accountId: string | null, paths: AccountPaths = defaultAccountPaths()): string {
 	const dir = claudeAccountConfigDir(accountId, paths);
 	if (!dir) return paths.claudeHome;
+	// The second test guards `projects` ever leaving the shared entries: every managed dir then keeps its own store.
 	if (isLinkedClaudeSlot(dir) || !isSharedClaudeEntry("projects")) return dir;
 	try {
 		lstatSync(join(dir, "projects"));

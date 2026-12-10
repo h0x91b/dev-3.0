@@ -80,8 +80,8 @@ export const HANDOFF_SUBJECT = "Started by a peer agent";
  *
  * A launch that sends no SessionStart (Codex, Gemini, a Claude resume) is typed into only after it
  * has stayed alive for a settle window; an exit before that abandons the note instead of typing it
- * into the bare shell. A restart while waiting abandons it too, and so does a launch that started
- * no agent at all. Every abandoned note also messages the launching task.
+ * into the bare shell. A restart while waiting abandons it too, and so does a launch that has no
+ * agent running (none started, or its pane parked after it died). Every abandoned note also messages the launching task.
  *
  * Best-effort and never throws — the child still runs if the note never lands.
  */
@@ -113,8 +113,8 @@ export async function deliverLaunchHandoff(opts: {
 				return false;
 			}
 			const panes = task.sessionState?.panes ?? [];
-			// A launch that ran no agent (a refused or notice-only one) parks its panes: nothing here can take a note.
-			if (!task.preparing && panes[0]?.parked) return await abandon(project, task, opts, { kind: "no-agent" });
+			// No pane, or a parked one (refused or notice-only launch, or its agent died), has no agent to take a note.
+			if (!task.preparing && (panes.length === 0 || panes[0]!.parked)) return await abandon(project, task, opts, { kind: "no-agent" });
 			if (!task.preparing && panes.length > 0 && waitsForSessionCapture(panes[0]!)) {
 				const main = panes[0]!;
 				// A relaunch brings a new pane (and its own handoff): the pane seen first is the one meant.
@@ -226,7 +226,7 @@ const TOAST_TEXT: Record<AbandonReason["kind"], string> = {
 	exited: "This task was launched by an agent, but its agent exited before the handoff note could be delivered.",
 	restarted: "This task was launched by an agent, but its agent was restarted before the handoff note could be delivered.",
 	"never-ready": "This task was launched by an agent, but the handoff note could not be delivered.",
-	"no-agent": "This task was launched by an agent, but no agent was started in it, so the handoff note could not be delivered.",
+	"no-agent": "This task was launched by an agent, but no agent is running in it, so the handoff note could not be delivered.",
 };
 
 async function abandon(project: Project, task: Task, opts: { source: AgentMessageSource }, reason: AbandonReason): Promise<false> {
@@ -247,7 +247,7 @@ function launcherText(ref: string, reason: AbandonReason): string {
 		case "never-ready":
 			return `Task ${ref} was launched by you, but its agent never became ready for the handoff note, so nothing was typed. Check that task's terminal.`;
 		case "no-agent":
-			return `Task ${ref} was launched by you, but no agent was started in it, so the handoff note was not typed. Check that task's terminal.`;
+			return `Task ${ref} was launched by you, but no agent is running in it, so the handoff note was not typed. Check that task's terminal.`;
 	}
 }
 
