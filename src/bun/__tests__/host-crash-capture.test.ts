@@ -36,8 +36,10 @@ describe("redirectHostStderr", () => {
 		expect(dup2).not.toHaveBeenCalled();
 	});
 
-	it("survives a failing dup2", async () => {
-		expect(await redirectHostStderr({ ...base, dir: join(root, "crash"), dup2: () => -1 })).toBeNull();
+	it("survives a failing dup2 and leaves no empty file behind", async () => {
+		const dir = join(root, "crash");
+		expect(await redirectHostStderr({ ...base, dir, dup2: () => -1 })).toBeNull();
+		expect(readdirSync(dir)).toEqual([]);
 	});
 });
 
@@ -76,6 +78,24 @@ describe("reportPreviousHostCrashes", () => {
 		expect(sidecar).toMatchObject({ pid: 200, signal: "SIGTRAP", faultingThreadName: "Worker", frames: ["bun+0x64"] });
 		expect(sidecar.bunReportUrl).toMatch(/^https:\/\/bun\.report\/1\.3\.14\/M_10d9b296/);
 		expect(reportPreviousHostCrashes(options(dir, reportsDir))).toBe(0);
+	});
+
+	it("builds the link from the Bun named in the crashed run's header, not the running one", () => {
+		const { dir, reportsDir } = setup();
+		writeFileSync(join(dir, "host-20261208-100000-210.stderr.log"), "2026-12-08T10:00:00.000Z pid=210 app=x bun=1.3.10 revision=1234567890\n");
+		writeFileSync(join(reportsDir, "bun-2026-12-08-110000.ips"), ips(210));
+		utimesSync(join(reportsDir, "bun-2026-12-08-110000.ips"), createdAt.getTime() / 1000 + 3000, createdAt.getTime() / 1000 + 3000);
+		expect(reportPreviousHostCrashes(options(dir, reportsDir))).toBe(1);
+		const sidecar = JSON.parse(readFileSync(join(dir, "host-20261208-100000-210.crash.json"), "utf8"));
+		expect(sidecar.bunReportUrl).toMatch(/^https:\/\/bun\.report\/1\.3\.10\/M_11234567/);
+	});
+
+	it("passes the run's creation time to the liveness check and ignores a reused pid", () => {
+		const { dir, reportsDir } = setup();
+		writeFileSync(join(dir, "host-20261208-100000-220.stderr.log"), "header\npanic(Worker): boom\n");
+		const isAlive = vi.fn(() => false);
+		expect(reportPreviousHostCrashes({ ...options(dir, reportsDir), isAlive })).toBe(1);
+		expect(isAlive).toHaveBeenCalledWith(220, createdAt.getTime());
 	});
 
 	it("reports a panic seen only in stderr", () => {

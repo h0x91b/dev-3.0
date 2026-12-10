@@ -1,6 +1,7 @@
 /** Pure helpers for the host crash capture: bun.report links, .ips parsing, log-file bookkeeping. */
 
 export const STDERR_TAIL_CHARS = 8 * 1024;
+export const CLOCK_SLACK_MS = 60 * 1000;
 
 const VLQ_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -127,8 +128,21 @@ export function pickIpsForPid(candidates: ParsedIps[], pid: number): ParsedIps |
 	return best;
 }
 
+/** The Bun that wrote a host stderr file, from its header line; null unless both fields are real. */
+export function parseHostHeaderBun(text: string): { version: string; revision: string } | null {
+	const m = /^\S+ pid=\d+ app=\S* bun=(\S+) revision=(\S+)/.exec(text);
+	return m && m[1] !== "?" && m[2] !== "?" ? { version: m[1], revision: m[2] } : null;
+}
+
+/** A live pid belongs to the run only if the process started no later than the run's file was created. */
+export function processBelongsToRun(startedAtMs: number | null, runCreatedAtMs: number): boolean {
+	return startedAtMs === null || startedAtMs <= runCreatedAtMs + CLOCK_SLACK_MS;
+}
+
+const ANSI_ESCAPE = /\u001b\[[0-9;?]*[A-Za-z]/g;
+
 export function extractStderrTail(text: string, maxLines = 40, maxChars = STDERR_TAIL_CHARS): string {
-	const lines = text.split("\n");
+	const lines = text.replace(ANSI_ESCAPE, "").split("\n");
 	while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
 	const tail = lines.slice(-maxLines).join("\n");
 	return tail.length > maxChars ? tail.slice(-maxChars) : tail;
@@ -211,18 +225,18 @@ export function parseHostFileName(name: string): HostFileName | null {
 }
 
 /** Files to delete: everything of a run older than the newest `keep` runs, unless that run's process is alive. */
-export function selectHostFilesToPrune(names: string[], isAlive: (pid: number) => boolean, keep = 10): string[] {
-	const runs = new Map<string, { pid: number; files: string[] }>();
+export function selectHostFilesToPrune(names: string[], isAlive: (pid: number, createdAtMs: number) => boolean, keep = 10): string[] {
+	const runs = new Map<string, { pid: number; createdAtMs: number; files: string[] }>();
 	for (const name of names) {
 		const parsed = parseHostFileName(name);
 		if (!parsed) continue;
-		const run = runs.get(parsed.base) ?? { pid: parsed.pid, files: [] };
+		const run = runs.get(parsed.base) ?? { pid: parsed.pid, createdAtMs: parsed.createdAtMs, files: [] };
 		run.files.push(name);
 		runs.set(parsed.base, run);
 	}
 	const bases = [...runs.keys()].sort().reverse();
 	return bases.slice(keep).flatMap((base) => {
 		const run = runs.get(base)!;
-		return isAlive(run.pid) ? [] : run.files;
+		return isAlive(run.pid, run.createdAtMs) ? [] : run.files;
 	});
 }

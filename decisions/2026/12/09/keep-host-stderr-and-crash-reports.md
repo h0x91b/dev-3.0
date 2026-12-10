@@ -11,7 +11,9 @@ The packaged app's bun process has stdin, stdout and stderr on /dev/null, so Bun
 
 ## Risks
 - Children spawned with inherited stderr now write into the launch file. It is bounded by per-launch files and the keep-10 rule.
-- The link uses the running Bun version; an in-app update between the crash and the restart can make it wrong. The crashed binary uuid is logged so this can be checked.
+- The link uses the Bun version and revision from the header line of the crashed run's own stderr file, and falls back to the running Bun only when that header is missing or unknown. The crashed binary uuid is logged so the link can be checked.
+- Once fd 2 is the file, the logger's own `console.warn`/`console.error` lines land there too, so the stderr tail is mostly copies of app-log warnings with the colours stripped.
+- A pid left by a run before a reboot can belong to an unrelated live process. A run counts as alive only if its process started no later than the run's file was created (plus a 60 s slack), read with `ps -o lstart=`; if `ps` fails the pid counts as alive, so a run is never pruned on a guess.
 - ReportCrash writes the `.ips` about 30 s after the crash, so the check runs 2 minutes after startup. On macOS a run with no match whose stderr file changed less than 10 minutes ago is left unmarked and checked again at the next launch; on Linux there is no `.ips`, so it is closed at once.
 
 ## Alternatives considered

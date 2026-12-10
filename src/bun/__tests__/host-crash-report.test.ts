@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-	buildBunReportTrace, buildCrashSummary, containsBunPanic, extractStderrTail, hostLogBase, parseHostFileName, parseIps, pickIpsForPid,
-	selectHostFilesToPrune, vlq, type IpsFrame,
+	buildBunReportTrace, buildCrashSummary, containsBunPanic, extractStderrTail, hostLogBase, parseHostFileName, parseHostHeaderBun, parseIps,
+	pickIpsForPid, processBelongsToRun, selectHostFilesToPrune, vlq, type IpsFrame,
 } from "../host-crash-report";
 
 const FRAMES: Array<[number, number]> = [
@@ -115,6 +115,12 @@ describe("extractStderrTail", () => {
 		expect(tail).toBe("line 97\nline 98\nline 99");
 	});
 
+	it("strips ANSI colour codes, and a panic is still found in the stripped tail", () => {
+		const tail = extractStderrTail("\x1b[2m12:00:00.000\x1b[0m \x1b[31mWARN \x1b[0m [x] hi\n\x1b[1mpanic(main thread): boom\x1b[0m\n");
+		expect(tail).toBe("12:00:00.000 WARN  [x] hi\npanic(main thread): boom");
+		expect(containsBunPanic(tail)).toBe(true);
+	});
+
 	it("caps the size", () => {
 		expect(extractStderrTail("x".repeat(20000), 40, 100)).toHaveLength(100);
 	});
@@ -137,6 +143,36 @@ describe("containsBunPanic", () => {
 		const summary = JSON.stringify({ stderrTail: "panic(main thread): boom\nhttps://bun.report/1.3.14/M_1", bunReportUrl: "https://bun.report/1.3.14/M_1" });
 		const echo = `\x1b[2m12:00:00.000\x1b[0m \x1b[31mERROR\x1b[0m \x1b[2m[host-crash]\x1b[0m Previous dev3 run crashed \x1b[2m${summary}\x1b[0m`;
 		expect(containsBunPanic(`header\n${echo}\n`)).toBe(false);
+	});
+});
+
+describe("parseHostHeaderBun", () => {
+	it("reads the Bun version and revision from the header line", () => {
+		expect(parseHostHeaderBun("2026-12-09T08:05:03.000Z pid=55 app=1.0.0+abc@t bun=1.3.13 revision=aaaaaaa\nmore")).toEqual({ version: "1.3.13", revision: "aaaaaaa" });
+	});
+
+	it("returns null for a missing header or an unknown field", () => {
+		expect(parseHostHeaderBun("")).toBeNull();
+		expect(parseHostHeaderBun("panic(main thread): boom")).toBeNull();
+		expect(parseHostHeaderBun("2026-12-09T08:05:03.000Z pid=55 app=x bun=? revision=?")).toBeNull();
+		expect(parseHostHeaderBun("2026-12-09T08:05:03.000Z pid=55 app=x bun=1.3.13 revision=?")).toBeNull();
+	});
+});
+
+describe("processBelongsToRun", () => {
+	const created = Date.UTC(2026, 11, 9, 8, 5, 3);
+
+	it("accepts a process that started before the run's file or within the clock slack", () => {
+		expect(processBelongsToRun(created - 5000, created)).toBe(true);
+		expect(processBelongsToRun(created + 30_000, created)).toBe(true);
+	});
+
+	it("rejects a process that started well after the run, a reused pid", () => {
+		expect(processBelongsToRun(created + 3600_000, created)).toBe(false);
+	});
+
+	it("keeps a pid alive when the start time cannot be read", () => {
+		expect(processBelongsToRun(null, created)).toBe(true);
 	});
 });
 
@@ -189,5 +225,14 @@ describe("host log files", () => {
 			"host-20261203-100000-103.crash.json",
 			"host-20261203-100000-103.stderr.log",
 		]);
+	});
+
+	it("passes the run's creation time to the liveness check", () => {
+		const seen: Array<[number, number]> = [];
+		selectHostFilesToPrune(["host-20261201-100000-101.stderr.log", "host-20261202-100000-102.stderr.log"], (pid, createdAtMs) => {
+			seen.push([pid, createdAtMs]);
+			return false;
+		}, 1);
+		expect(seen).toEqual([[101, Date.UTC(2026, 11, 1, 10)]]);
 	});
 });

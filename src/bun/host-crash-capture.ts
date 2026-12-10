@@ -1,12 +1,13 @@
 import {
-	closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync, writeSync,
+	closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createLogger, getLogPath } from "./logger";
+import { spawnSync } from "./spawn";
 import {
-	buildCrashSummary, containsBunPanic, extractStderrTail, hostLogBase, parseHostFileName, parseIps, pickIpsForPid, selectHostFilesToPrune,
-	STDERR_TAIL_CHARS, type BunRuntimeInfo, type HostFileName, type ParsedIps,
+	buildCrashSummary, CLOCK_SLACK_MS, containsBunPanic, extractStderrTail, hostLogBase, parseHostFileName, parseHostHeaderBun, parseIps,
+	pickIpsForPid, processBelongsToRun, selectHostFilesToPrune, STDERR_TAIL_CHARS, type BunRuntimeInfo, type HostFileName, type ParsedIps,
 } from "./host-crash-report";
 
 const log = createLogger("host-crash");
@@ -14,7 +15,6 @@ const log = createLogger("host-crash");
 const IPS_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const IPS_MAX_FILES = 30;
 const IPS_MAX_BYTES = 5 * 1024 * 1024;
-const IPS_CLOCK_SLACK_MS = 60 * 1000;
 // ReportCrash writes the .ips about 30 s after the crash.
 const REPORT_DELAY_MS = 2 * 60 * 1000;
 const RECENT_RUN_MS = 10 * 60 * 1000;
@@ -23,14 +23,25 @@ function crashDir(): string {
 	return join(getLogPath(), "crash");
 }
 
-function isProcessAlive(pid: number): boolean {
+function processStartMs(pid: number): number | null {
+	try {
+		const result = spawnSync(["ps", "-p", String(pid), "-o", "lstart="], { stdout: "pipe", stderr: "ignore", env: { LC_ALL: "C" } });
+		const ms = Date.parse(result.stdout.toString().trim().replace(/\s+/g, " "));
+		return result.exitCode === 0 && Number.isFinite(ms) ? ms : null;
+	} catch {
+		return null;
+	}
+}
+
+/** A pid reused by an unrelated process after a reboot is not the run; an unreadable start time counts as alive. */
+function isHostRunAlive(pid: number, createdAtMs: number): boolean {
 	try {
 		process.kill(pid, 0);
-		return true;
 	} catch {
 		// EPERM means another user's process reused the pid; every dev3 host runs as this user.
 		return false;
 	}
+	return processBelongsToRun(processStartMs(pid), createdAtMs);
 }
 
 function isStderrDevNull(): boolean {
@@ -54,7 +65,7 @@ async function loadDup2(platform: NodeJS.Platform): Promise<Dup2> {
 }
 
 function pruneHostCrashFiles(dir: string): void {
-	for (const name of selectHostFilesToPrune(readdirSync(dir), isProcessAlive)) {
+	for (const name of selectHostFilesToPrune(readdirSync(dir), isHostRunAlive)) {
 		try {
 			unlinkSync(join(dir, name));
 		} catch {
@@ -89,8 +100,13 @@ export async function redirectHostStderr(options: RedirectOptions = {}): Promise
 		const path = join(dir, `${hostLogBase(now, pid)}.stderr.log`);
 		const fd = openSync(path, "a", 0o600);
 		try {
-			const dup2 = options.dup2 ?? (await loadDup2(platform));
-			if (dup2(fd, 2) !== 2) throw new Error("dup2 did not return fd 2");
+			try {
+				const dup2 = options.dup2 ?? (await loadDup2(platform));
+				if (dup2(fd, 2) !== 2) throw new Error("dup2 did not return fd 2");
+			} catch (err) {
+				rmSync(path, { force: true });
+				throw err;
+			}
 			const bun = (globalThis as { Bun?: { version?: string; revision?: string } }).Bun;
 			writeSync(fd, `${now.toISOString()} pid=${pid} app=${options.appBuild ?? "unknown"} bun=${bun?.version ?? "?"} revision=${bun?.revision ?? "?"}\n`);
 		} finally {
@@ -101,6 +117,16 @@ export async function redirectHostStderr(options: RedirectOptions = {}): Promise
 	} catch (err) {
 		log.warn("Could not redirect host stderr to a file", { error: String(err) });
 		return null;
+	}
+}
+
+function readFileHead(path: string, maxBytes: number): string {
+	const fd = openSync(path, "r");
+	try {
+		const buffer = Buffer.alloc(maxBytes);
+		return buffer.toString("utf8", 0, readSync(fd, buffer, 0, maxBytes, 0));
+	} finally {
+		closeSync(fd);
 	}
 }
 
@@ -159,7 +185,7 @@ export interface ReportOptions {
 	platform?: NodeJS.Platform;
 	pid?: number;
 	nowMs?: number;
-	isAlive?: (pid: number) => boolean;
+	isAlive?: (pid: number, createdAtMs: number) => boolean;
 	bun?: BunRuntimeInfo;
 }
 
@@ -168,7 +194,7 @@ export function reportPreviousHostCrashes(options: ReportOptions = {}): number {
 	const dir = options.dir ?? crashDir();
 	const platform = options.platform ?? process.platform;
 	const currentPid = options.pid ?? process.pid;
-	const isAlive = options.isAlive ?? isProcessAlive;
+	const isAlive = options.isAlive ?? isHostRunAlive;
 	const nowMs = options.nowMs ?? Date.now();
 	const bunGlobal = (globalThis as { Bun?: { version?: string; revision?: string } }).Bun;
 	const bun: BunRuntimeInfo = options.bun ?? {
@@ -185,8 +211,8 @@ export function reportPreviousHostCrashes(options: ReportOptions = {}): number {
 	let reported = 0;
 	for (const name of names) {
 		const parsed = parseHostFileName(name);
-		if (!parsed || parsed.kind !== "stderr" || parsed.pid === currentPid || isAlive(parsed.pid)) continue;
-		if (existing.has(`${parsed.base}.crash.json`)) continue;
+		if (!parsed || parsed.kind !== "stderr" || parsed.pid === currentPid || existing.has(`${parsed.base}.crash.json`)) continue;
+		if (isAlive(parsed.pid, parsed.createdAtMs)) continue;
 		try {
 			if (platform === "darwin") {
 				reports ??= scanCrashReports(options.reportsDir ?? join(homedir(), "Library", "Logs", "DiagnosticReports"), nowMs);
@@ -211,9 +237,11 @@ interface RunToReport {
 
 /** Inspects one finished run and writes its sidecar; returns true when a crash was logged. */
 function reportRun({ dir, name, parsed, platform, nowMs, bun, reports }: RunToReport): boolean {
-	const since = parsed.createdAtMs - IPS_CLOCK_SLACK_MS;
+	const since = parsed.createdAtMs - CLOCK_SLACK_MS;
 	const ips = pickIpsForPid(reports.filter((r) => r.mtimeMs >= since).map((r) => r.ips), parsed.pid);
 	const tail = extractStderrTail(readFileTail(join(dir, name), STDERR_TAIL_CHARS * 2));
+	// The link must come from the Bun that crashed, not the one running now.
+	const crashedBun = { ...bun, ...parseHostHeaderBun(readFileHead(join(dir, name), 512)) };
 	const sidecar = join(dir, `${parsed.base}.crash.json`);
 	if (ips === null && !containsBunPanic(tail)) {
 		// macOS writes the .ips well after the crash: a recent run is left for the next launch instead of closed as clean.
@@ -221,7 +249,7 @@ function reportRun({ dir, name, parsed, platform, nowMs, bun, reports }: RunToRe
 		writeFileSync(sidecar, JSON.stringify({ crash: null }), { mode: 0o600 });
 		return false;
 	}
-	const summary = buildCrashSummary(parsed.pid, ips, tail, bun);
+	const summary = buildCrashSummary(parsed.pid, ips, tail, crashedBun);
 	log.error("Previous dev3 run crashed", { ...summary });
 	writeFileSync(sidecar, JSON.stringify(summary), { mode: 0o600 });
 	return true;
