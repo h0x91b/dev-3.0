@@ -17,7 +17,11 @@
  *   account's own HOME; no other key of that file is read.
  */
 
+import { agentKey } from "./agent-adapters/families";
+import type { AgentFamily } from "./types";
+
 export type AgentAccountKind = "claude" | "codex" | "omp" | "pi" | "agy";
+export const AGENT_ACCOUNT_KINDS: readonly AgentAccountKind[] = ["claude", "codex", "omp", "pi", "agy"];
 
 /** Harnesses whose managed account is an agent dir passed as PI_CODING_AGENT_DIR. */
 export type AgentDirAccountKind = "omp" | "pi";
@@ -38,9 +42,17 @@ export function isAutoAccountId(accountId: string | null | undefined): accountId
 
 /** Harnesses whose limits dev3 reads, so Auto can balance them. */
 export type RoutableAccountKind = "claude" | "codex" | "agy";
+export const ROUTABLE_ACCOUNT_KINDS: readonly RoutableAccountKind[] = ["claude", "codex", "agy"];
 
 export function isRoutableAccountKind(kind: AgentAccountKind | null | undefined): kind is RoutableAccountKind {
 	return kind === "claude" || kind === "codex" || kind === "agy";
+}
+
+/** The account registry an agent draws from, keyed like the backend: a declared family wins over the
+ *  command. Path prefixes and wrapper args ("/opt/bin/claude --foo") are tolerated. */
+export function agentAccountKind(baseCommand: string, agentFamily?: AgentFamily): AgentAccountKind | null {
+	const key = agentKey(baseCommand.trim().split(/\s+/)[0] ?? "", agentFamily);
+	return AGENT_ACCOUNT_KINDS.find((kind) => kind === key) ?? null;
 }
 
 /** Set on an agy launch that runs on a managed account (HOME itself is set beside them). Every other

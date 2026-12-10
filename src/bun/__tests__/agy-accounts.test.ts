@@ -9,6 +9,7 @@ import {
 	agyAccountDir,
 	agyAccountHome,
 	completeAgyLogin,
+	discardStagedLogin,
 	effectiveAccountId,
 	getActiveAgySessionEnv,
 	listAgentAccounts,
@@ -52,6 +53,10 @@ function signIn(id: string, email: string | null, extra: Record<string, unknown>
 	const dir = join(agyAccountHome(id, paths), ".gemini", "antigravity-cli");
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(join(dir, "antigravity-oauth-token"), JSON.stringify({ token: "SECRET-TOKEN", auth_method: "oauth", ...(email ? { id_token_email: email } : {}), ...extra }));
+}
+
+function agyTokenPath(id: string): string {
+	return join(agyAccountHome(id, paths), ".gemini", "antigravity-cli", "antigravity-oauth-token");
 }
 
 async function addAccount(email: string): Promise<string> {
@@ -265,16 +270,59 @@ describe("agy identity and sign-in", () => {
 		expect((await listAgentAccounts(paths)).agy.accounts).toHaveLength(1);
 	});
 
-	it("signs an existing account in again: only a changed token file counts, and no second account appears", async () => {
+	it("signs an existing account in again through a fresh staging dir, and the new token replaces the old one", async () => {
 		const id = await addAccount("a@example.com");
 		const again = await prepareAgyLogin(paths, { accountId: id });
-		expect(again.accountId).toBe(id);
-		expect(stagedLoginHasIdentity("agy", id, paths)).toBe(false);
-		signIn(id, "a@example.com", { token: "NEW" });
-		expect(stagedLoginHasIdentity("agy", id, paths)).toBe(true);
-		await completeAgyLogin(id, paths);
+		expect(again.accountId).not.toBe(id);
+		expect(stagedLoginHasIdentity("agy", again.accountId, paths)).toBe(false);
+		signIn(again.accountId, "a@example.com", { token: "NEW" });
+		expect(stagedLoginHasIdentity("agy", again.accountId, paths)).toBe(true);
+		const account = await completeAgyLogin(again.accountId, paths);
+		expect(account.id).toBe(id);
+		expect(readFileSync(agyTokenPath(id), "utf-8")).toContain("NEW");
+		expect(statSync(agyTokenPath(id)).mode & 0o777).toBe(0o600);
+		expect(existsSync(agyAccountDir(again.accountId, paths))).toBe(false);
 		expect((await listAgentAccounts(paths)).agy.accounts).toHaveLength(1);
 		await expect(prepareAgyLogin(paths, { accountId: "unknown" })).rejects.toThrow(/Unknown agy account/);
+	});
+
+	it("leaves the account's token untouched when a re-login signs in as another registered account", async () => {
+		const a = await addAccount("a@example.com");
+		await addAccount("b@example.com");
+		const before = readFileSync(agyTokenPath(a), "utf-8");
+		const again = await prepareAgyLogin(paths, { accountId: a });
+		signIn(again.accountId, "b@example.com", { token: "B-TOKEN" });
+		await expect(completeAgyLogin(again.accountId, paths)).rejects.toThrow(/already added/);
+		expect(readFileSync(agyTokenPath(a), "utf-8")).toBe(before);
+		expect(discardStagedLogin("agy", again.accountId, paths)).toBe(true);
+		expect(existsSync(agyAccountDir(again.accountId, paths))).toBe(false);
+		expect(readFileSync(agyTokenPath(a), "utf-8")).toBe(before);
+	});
+
+	it("gives a re-login terminal the account's saved env, but keeps it out of the copyable command", async () => {
+		const id = await addAccount("a@example.com");
+		setAgentAccountEnvText("agy", id, "MY_VAR=secret-value", paths);
+		const again = await prepareAgyLogin(paths, { accountId: id });
+		expect(again.launch.env.MY_VAR).toBe("secret-value");
+		expect(again.loginCommand).not.toContain("secret-value");
+		expect((await prepareAgyLogin(paths)).launch.env.MY_VAR).toBeUndefined();
+	});
+
+	it("quotes the paths of the copyable sign-in command", async () => {
+		const prepared = await prepareAgyLogin(paths);
+		expect(prepared.loginCommand).toContain(`HOME='${agyAccountHome(prepared.accountId, paths)}'`);
+		expect(prepared.loginCommand.endsWith(" agy")).toBe(true);
+	});
+
+	it("is switched off on Windows: no sign-in, and no account env on a launch", async () => {
+		const id = await addAccount("a@example.com");
+		const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+		try {
+			await expect(prepareAgyLogin(paths)).rejects.toThrow(/not supported on Windows/);
+			expect(await getActiveAgySessionEnv(id, paths)).toEqual({});
+		} finally {
+			platform.mockRestore();
+		}
 	});
 
 	it("removes the account dir without touching the real home it links to", async () => {

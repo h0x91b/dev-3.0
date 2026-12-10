@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { CodingAgent, ColumnAgentConfig, CustomColumn } from "../../../shared/types";
+import type { AgentCheckResult, CodingAgent, ColumnAgentConfig, CustomColumn } from "../../../shared/types";
 import { CUSTOM_COLUMN_INSTRUCTION_MAX_CHARS } from "../../../shared/types";
 import { useT } from "../../i18n";
 import AgentConfigPicker from "../AgentConfigPicker";
@@ -12,10 +12,11 @@ interface CustomColumnRowProps {
 	onUpdate: (name: string, color: string, llmInstruction: string, agentConfig?: ColumnAgentConfig | null) => void;
 	onDelete: () => void;
 	availableAgents: CodingAgent[];
+	agentAvailability: AgentCheckResult[];
 	projectId: string;
 }
 
-export function CustomColumnRow({ column, saving, onUpdate, onDelete, availableAgents, projectId }: CustomColumnRowProps) {
+export function CustomColumnRow({ column, saving, onUpdate, onDelete, availableAgents, agentAvailability, projectId }: CustomColumnRowProps) {
 	const t = useT();
 	const [name, setName] = useState(column.name);
 	const [color, setColor] = useState(column.color);
@@ -137,6 +138,7 @@ export function CustomColumnRow({ column, saving, onUpdate, onDelete, availableA
 						<AgentConfigPicker
 							idPrefix={`column-agent-${column.id}`}
 							agents={availableAgents}
+							agentAvailability={agentAvailability}
 							projectId={projectId}
 							agentId={agentId}
 							configId={configId}

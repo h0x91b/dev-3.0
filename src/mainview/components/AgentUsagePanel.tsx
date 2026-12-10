@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AgentAccountIdentity, AgentAccountKind, AgentAccountsState, PinnedClaudeLogin } from "../../shared/agent-accounts";
-import { AUTO_ACCOUNT_ID, managedCodexTwin, shortClaudeConfigDir } from "../../shared/agent-accounts";
+import type { AgentAccountIdentity, AgentAccountKind, AgentAccountsState, PinnedClaudeLogin, RoutableAccountKind } from "../../shared/agent-accounts";
+import { AUTO_ACCOUNT_ID, ROUTABLE_ACCOUNT_KINDS, managedCodexTwin, shortClaudeConfigDir } from "../../shared/agent-accounts";
 import type { AgentRateLimitSnapshot, AgentRateLimitsReport } from "../../shared/rate-limits";
 import { findAgySnapshotByEmail, findRateLimitSnapshot, hasReportedLimits, isUnlimitedRateLimitSnapshot, newerRateLimitSnapshot } from "../../shared/rate-limits";
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { useT, type TFunction } from "../i18n";
 import { notifyAgentAccountsChanged } from "./AgentAccountIndicator";
+import { autoRowEarned } from "./auto-account-ui";
 import UsageSessionsStrip from "./UsageSessionsStrip";
 import {
 	ACCOUNT_CARD_CLASS,
@@ -21,8 +22,7 @@ import {
 } from "./rate-limit-ui";
 
 /** Account kinds with limit windows shown per account; omp and pi report none. */
-type UsageKind = "claude" | "codex" | "agy";
-const KINDS: UsageKind[] = ["claude", "codex", "agy"];
+type UsageKind = RoutableAccountKind;
 /** Kimi rows come from opted-in catalog providers, not from agent accounts. */
 type UsageSource = UsageKind | "kimi";
 
@@ -97,13 +97,8 @@ function rowsForKind(
 	// second login: its readings land on the managed row and never get one of their own.
 	const codexTwin = kind === "codex" ? managedCodexTwin(accounts) : null;
 
-	// Auto is worth a row once two subscription logins could be balanced. agy's system login is
-	// never routed (its email is unreadable), so only signed-in managed accounts count.
-	const systemIdentity = kind === "claude" ? accounts?.claude.systemIdentity : kind === "codex" ? accounts?.codex.currentIdentity : null;
-	const subscriptionLogins = kind === "agy"
-		? (kindState?.accounts.filter((a) => a.identity?.email).length ?? 0)
-		: (kindState?.accounts.filter((a) => a.auth !== "api").length ?? 0) + (systemIdentity && !codexTwin ? 1 : 0);
-	if (autoDefault || subscriptionLogins >= 2) {
+	// Auto is worth a row once two distinct subscription logins could be balanced.
+	if (accounts && autoRowEarned(accounts, kind)) {
 		rows.push({
 			key: `${kind}:auto`,
 			kind,
@@ -173,12 +168,14 @@ function rowsForKind(
 
 	for (const account of kindState?.accounts ?? []) {
 		const own = kind === "agy" ? findAgySnapshotByEmail(report, account.identity?.email) : findRateLimitSnapshot(report, kind, account.id);
+		const line = resolveAccount(kind, accounts, account.id) ?? named(account.label);
 		rows.push({
 			key: `${kind}:${account.id}`,
 			kind,
 			accountId: account.id,
 			configDir: null,
-			account: resolveAccount(kind, accounts, account.id) ?? named(account.label),
+			// agy's token file carries no plan: the plan badge comes from the matched dump.
+			account: kind === "agy" ? { ...line, planLabel: line.planLabel ?? own?.planType ?? null } : line,
 			chip: null,
 			snap: account.id === codexTwin?.id ? newerRateLimitSnapshot(own, findRateLimitSnapshot(report, kind, null)) : own,
 			isDefault: account.id === activeId,
@@ -219,6 +216,13 @@ function rowsForKind(
 		const configDir = snap.configDir ?? null;
 		if (known.has(rowIdentity(id, configDir))) continue;
 		const dirChip = configDir ? labels.projectLogin(shortClaudeConfigDir(configDir)) : null;
+		const agyIdentity = kind === "agy"
+			? identityLine({ email: snap.accountLabel ?? null, organization: null, plan: null, planLabel: snap.planType, accountId: null })
+			: null;
+		// With no managed agy account the readings are plain information, as they were before accounts.
+		const agyInformational: AccountLine | null = kind === "agy" && !kindState?.accounts.length
+			? { name: snap.accountLabel ?? null, email: snap.accountLabel ?? null, organization: null, planLabel: snap.planType, isApi: false }
+			: null;
 		rows.push({
 			key: `${kind}:orphan:${rowIdentity(id, configDir)}`,
 			kind,
@@ -227,11 +231,11 @@ function rowsForKind(
 			account: configDir
 				? named(dirChip!)
 				: kind === "agy"
-					? identityLine({ email: snap.accountLabel ?? null, organization: null, plan: null, planLabel: snap.planType, accountId: null }) ?? named(labels.unmanaged)
+					? agyInformational ?? agyIdentity ?? named(labels.unmanaged)
 					: resolveAccount(kind, accounts, id),
 			// A reading from the provider's own login while a managed account is the
 			// default: name it, so "why can't I pick this one?" answers itself.
-			chip: configDir ? null : kind === "agy" ? labels.unmanaged : id === null ? (kind === "codex" ? labels.unmanaged : labels.systemLogin) : null,
+			chip: configDir ? null : kind === "agy" ? (agyIdentity && !agyInformational ? labels.unmanaged : null) : id === null ? (kind === "codex" ? labels.unmanaged : labels.systemLogin) : null,
 			snap,
 			isDefault: false,
 			selectable: false,
@@ -261,6 +265,7 @@ function kimiRows(report: AgentRateLimitsReport): UsageRow[] {
 function UsageRowCard({
 	row,
 	now,
+	readOnly,
 	inert,
 	focusable,
 	onSetDefault,
@@ -270,6 +275,7 @@ function UsageRowCard({
 }: {
 	row: UsageRow;
 	now: number;
+	readOnly: boolean;
 	inert: boolean;
 	/** Roving tabindex: one stop per group, so Tab does not walk every account. */
 	focusable: boolean;
@@ -334,8 +340,8 @@ function UsageRowCard({
 			) : null}
 		</>
 	);
-	// Kimi rows are read-only readings: no radio, no tab stop, nothing to switch.
-	if (row.kind === "kimi") return <div className={`${ACCOUNT_CARD_CLASS} w-full text-left`}>{body}</div>;
+	// Read-only readings (Kimi, agy before any managed account): no radio, no tab stop, nothing to switch.
+	if (readOnly) return <div className={`${ACCOUNT_CARD_CLASS} w-full text-left`}>{body}</div>;
 	return (
 		<button
 			ref={rowRef}
@@ -445,11 +451,13 @@ export default function AgentUsagePanel({
 		auto: t("launch.accountAuto"),
 	};
 	const blocks: { kind: UsageSource; rows: UsageRow[] }[] = [
-		...KINDS.map((kind) => ({ kind, rows: rowsForKind(kind, accounts, report, pinnedLogins, labels, projectPinned) })),
+		...ROUTABLE_ACCOUNT_KINDS.map((kind) => ({ kind, rows: rowsForKind(kind, accounts, report, pinnedLogins, labels, projectPinned) })),
 		{ kind: "kimi" as const, rows: kimiRows(report) },
 	].filter((block) => block.rows.length > 0);
 
 	const armed = interactive || dwelled;
+	// Kimi, and agy until a managed agy account exists, are readings only.
+	const isReadOnly = (kind: UsageSource) => kind === "kimi" || (kind === "agy" && !accounts?.agy.accounts.length);
 	const isInert = (row: UsageRow) => busy || !armed || !row.selectable || row.isDefault;
 	orderedKeys.current = blocks.flatMap((block) => block.rows.map((row) => ({ key: row.key, isDefault: row.isDefault })));
 
@@ -523,7 +531,7 @@ export default function AgentUsagePanel({
 							{SOURCE_NAMES[block.kind] ?? block.kind}
 						</div>
 						<div
-							role={block.kind === "kimi" ? "group" : "radiogroup"}
+							role={isReadOnly(block.kind) ? "group" : "radiogroup"}
 							aria-label={SOURCE_NAMES[block.kind] ?? block.kind}
 							className="space-y-1"
 						>
@@ -532,10 +540,11 @@ export default function AgentUsagePanel({
 									key={row.key}
 									row={row}
 									now={now}
+									readOnly={isReadOnly(row.kind)}
 									inert={isInert(row)}
 									focusable={row.key === stop?.key}
 									onSetDefault={() => {
-										if (row.kind === "kimi") return;
+										if (row.kind === "kimi" || isReadOnly(row.kind)) return;
 										void setDefault(row.kind, row.accountId, spokenName(row, SOURCE_NAMES[row.kind] ?? row.kind));
 									}}
 									onKeyDown={onRowKeyDown(block.rows, index)}

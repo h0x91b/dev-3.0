@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import type { AccountPickReason, AssessedAccount, AutoAccountPreview } from "../../shared/account-routing";
-import type { AgentAccountKind } from "../../shared/agent-accounts";
+import { autoCandidateCount, buildRoutableAccounts, type AccountPickReason, type AssessedAccount, type AutoAccountPreview } from "../../shared/account-routing";
+import type { AgentAccountKind, AgentAccountsState, RoutableAccountKind } from "../../shared/agent-accounts";
 import { isRoutableAccountKind } from "../../shared/agent-accounts";
 import { formatResetDelta } from "../../shared/rate-limits";
 import type { useT } from "../i18n";
@@ -14,6 +14,11 @@ const NEVER_AUTO: ReadonlySet<AssessedAccount["status"]> = new Set(["metered", "
 /** Logins Auto could choose between — the Auto row only earns its place at two. */
 export function autoCandidateTotal(preview: AutoAccountPreview | null): number {
 	return preview ? preview.assessed.filter((a) => !NEVER_AUTO.has(a.status)).length : 0;
+}
+
+/** The Auto row earns its place at two distinct subscription logins, and keeps it while it is the default. */
+export function autoRowEarned(state: AgentAccountsState, kind: RoutableAccountKind): boolean {
+	return state[kind].autoDefault === true || autoCandidateCount(buildRoutableAccounts(kind, state, null)) >= 2;
 }
 
 /** What Auto would pick right now, refreshed on every new limit reading. */

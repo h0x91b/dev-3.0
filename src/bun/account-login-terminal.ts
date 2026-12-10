@@ -44,6 +44,8 @@ export const ACCOUNT_LOGIN_PROBE_TIMEOUT_MS = 10_000;
 /** Replayed to a viewer that (re)opens mid-login; output lives in memory only. */
 export const ACCOUNT_LOGIN_REPLAY_CHARS = 64 * 1024;
 const KILL_GRACE_MS = 2_000;
+/** Only agy can sign a named account in again, so a clash of targets is always agy's. */
+const ANOTHER_SIGN_IN_MESSAGE = "Another Antigravity sign-in is in progress.";
 
 const ACTIVE_PHASES: ReadonlySet<AccountLoginPhase> = new Set(["ready", "running", "verifying", "exited", "missing-executable"]);
 const WATCHED_PHASES: ReadonlySet<AccountLoginPhase> = new Set(["running", "exited", "missing-executable"]);
@@ -94,8 +96,8 @@ export interface AccountLoginDeps {
 interface LoginRecord {
 	state: AccountLoginState;
 	accountId: string;
-	/** The sign-in renews an account that already exists: a restart keeps its id. */
-	relogin: boolean;
+	/** The account this sign-in renews, if any: a restart renews the same one. */
+	reloginOf: string | undefined;
 	prepared: PreparedAccountLogin;
 	proc: LoginProcess | null;
 	viewers: Set<ExternalPtyViewer>;
@@ -371,7 +373,10 @@ export function createAccountLoginManager(deps: AccountLoginDeps) {
 		const existing = byKind.get(kind);
 		// One sign-in per CLI at a time: a second window joins it instead of racing a
 		// second OAuth callback (Codex binds one fixed localhost port).
-		if (existing && ACTIVE_PHASES.has(existing.state.phase)) return { ...existing.state };
+		if (existing && ACTIVE_PHASES.has(existing.state.phase)) {
+			if (existing.reloginOf !== opts.accountId) throw new Error(ANOTHER_SIGN_IN_MESSAGE);
+			return { ...existing.state };
+		}
 		if (existing) close(existing.state.loginId);
 		try {
 			deps.sweepAbandoned(kind);
@@ -385,7 +390,7 @@ export function createAccountLoginManager(deps: AccountLoginDeps) {
 		const loginId = crypto.randomUUID();
 		const record: LoginRecord = {
 			accountId: prepared.accountId,
-			relogin: opts.accountId !== undefined,
+			reloginOf: opts.accountId,
 			prepared,
 			proc: null,
 			viewers: new Set(),
@@ -486,7 +491,7 @@ export function createAccountLoginManager(deps: AccountLoginDeps) {
 		const record = findById(loginId);
 		if (!record) throw new Error(ACCOUNT_LOGIN_ENDED_MESSAGE);
 		const { kind } = record.state;
-		const accountId = record.relogin ? record.accountId : undefined;
+		const accountId = record.reloginOf;
 		close(loginId);
 		const fresh = await start(kind, { ...opts, ...(accountId ? { accountId } : {}) });
 		return begin(fresh.loginId);

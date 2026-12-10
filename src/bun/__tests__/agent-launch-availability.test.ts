@@ -20,6 +20,7 @@ const claudeAgent: CodingAgent = {
 	configurations: [
 		{ id: "claude-default", name: "Default" },
 		{ id: "claude-wrapper", name: "Wrapper", baseCommandOverride: "my-claude" },
+		{ id: "claude-opus", name: "Opus", model: "claude-opus-5" },
 	],
 	defaultConfigId: "claude-default",
 };
@@ -44,7 +45,7 @@ vi.mock("../rpc-handlers/shared-pure", () => ({
 }));
 
 import { loadSettings } from "../settings";
-import { AgentNotInstalledError, assertLaunchAgentsInstalled, findMissingLaunchAgent } from "../agent-launch-availability";
+import { AgentNotInstalledError, assertLaunchAgentsInstalled, findMissingLaunchAgent, routableLaunch } from "../agent-launch-availability";
 import { isAgentNotInstalledError } from "../../shared/agent-install";
 
 beforeEach(() => {
@@ -184,5 +185,16 @@ describe("assertLaunchAgentsInstalled", () => {
 		expect(error).toBeInstanceOf(AgentNotInstalledError);
 		expect(isAgentNotInstalledError(String(error))).toBe(true);
 		expect(String(error)).toContain("Oh My Pi is not installed on the machine running dev3");
+	});
+});
+
+describe("routableLaunch", () => {
+	it("returns the harness and the model of the preset the launch picks", async () => {
+		expect(await routableLaunch({ agentId: "builtin-claude", configId: "claude-opus" })).toEqual({ kind: "claude", model: "claude-opus-5" });
+		expect(await routableLaunch({ agentId: "builtin-claude", configId: "claude-default" })).toEqual({ kind: "claude", model: undefined });
+	});
+
+	it("is null for a harness Auto cannot balance", async () => {
+		expect(await routableLaunch({ agentId: "builtin-omp", configId: "omp-default" })).toBeNull();
 	});
 });

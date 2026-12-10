@@ -93,12 +93,12 @@ function launchedAgent(
 	settings: GlobalSettings,
 	agentId: string | null | undefined,
 	configId: string | null | undefined,
-): { agent: CodingAgent; baseCmd: string } | null {
+): { agent: CodingAgent; config: ReturnType<typeof findConfig>; baseCmd: string } | null {
 	// A null agent means the default, exactly as resolveCommandForProject picks it.
 	const agent = allAgents.find((a) => a.id === (agentId ?? settings.defaultAgentId));
 	if (!agent) return null;
 	const config = findConfig(agent, configId ?? (agentId ? null : settings.defaultConfigId));
-	return { agent, baseCmd: config?.baseCommandOverride || agent.baseCommand };
+	return { agent, config, baseCmd: config?.baseCommandOverride || agent.baseCommand };
 }
 
 /**
@@ -154,21 +154,14 @@ export async function assertLaunchAgentsInstalled(
 	if (missing) throw new AgentNotInstalledError(missing);
 }
 
-/** The harness a launch choice runs, when Auto can balance its accounts. */
-export async function routableLaunchKind(
+/** The harness a launch choice runs when Auto can balance its accounts, with the
+ *  preset's model (agy Auto reads the limits of the model's family). */
+export async function routableLaunch(
 	launch: { agentId?: string | null; configId?: string | null },
-): Promise<RoutableAccountKind | null> {
+): Promise<{ kind: RoutableAccountKind; model: string | undefined } | null> {
 	const [allAgents, settings] = await Promise.all([getAllAgents(), loadSettings()]);
 	const launched = launchedAgent(allAgents, settings, launch.agentId, launch.configId);
 	if (!launched) return null;
 	const key = agentKey(launched.baseCmd, launched.agent.agentFamily);
-	return key === "claude" || key === "codex" || key === "agy" ? key : null;
-}
-
-/** The model a launch choice's preset carries (agy Auto reads the limits of its family). */
-export async function launchPresetModel(launch: { agentId?: string | null; configId?: string | null }): Promise<string | undefined> {
-	const [allAgents, settings] = await Promise.all([getAllAgents(), loadSettings()]);
-	const agent = allAgents.find((a) => a.id === (launch.agentId ?? settings.defaultAgentId));
-	if (!agent) return undefined;
-	return findConfig(agent, launch.configId ?? (launch.agentId ? null : settings.defaultConfigId))?.model;
+	return key === "claude" || key === "codex" || key === "agy" ? { kind: key, model: launched.config?.model } : null;
 }

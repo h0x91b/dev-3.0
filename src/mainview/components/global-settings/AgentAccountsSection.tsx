@@ -9,17 +9,19 @@ import type {
 	ClaudeSlotModel,
 	ClaudeSlotModels,
 } from "../../../shared/agent-accounts";
-import type { AccountLoginState } from "../../../shared/agent-accounts";
-import { ACCOUNT_LOGIN_STARTED_MESSAGE, AUTO_ACCOUNT_ID, CLAUDE_MODEL_SLOTS, codexWorkspaceIdNeeded, isAccountLoginRefusal, isAgentDirAccountKind, managedCodexTwin, shortClaudeConfigDir, shortCodexWorkspaceId } from "../../../shared/agent-accounts";
+import type { AccountLoginState, RoutableAccountKind } from "../../../shared/agent-accounts";
+import { ACCOUNT_LOGIN_STARTED_MESSAGE, AGENT_ACCOUNT_KINDS, AUTO_ACCOUNT_ID, CLAUDE_MODEL_SLOTS, codexWorkspaceIdNeeded, isAccountLoginRefusal, isAgentDirAccountKind, isRoutableAccountKind, managedCodexTwin, shortClaudeConfigDir, shortCodexWorkspaceId } from "../../../shared/agent-accounts";
 import { api, isElectrobun } from "../../rpc";
 import AccountLoginModal, { AGENT_NAMES, loginPhaseTitle } from "./AccountLoginModal";
 import { confirm } from "../../confirm";
 import { toast } from "../../toast";
 import type { TFunction } from "../../i18n";
+import { isWindows } from "../../utils/platform";
 import { AGENT_ACCOUNTS_CHANGED_EVENT, notifyAgentAccountsChanged, usePinnedClaudeLogins } from "../AgentAccountIndicator";
 import Tooltip from "../Tooltip";
 import { ToggleSwitch } from "../project-settings/fields";
 import { exclusionKey } from "../../../shared/account-routing";
+import { autoRowEarned } from "../auto-account-ui";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
 
@@ -154,6 +156,7 @@ function AccountRow({
 	autoSwitch,
 	showWorkspaceId,
 	onSignIn,
+	signInDisabled,
 	t,
 }: {
 	kind: AgentAccountKind;
@@ -180,6 +183,7 @@ function AccountRow({
 	showWorkspaceId?: boolean;
 	/** agy: run the sign-in again for this account. */
 	onSignIn?: () => void;
+	signInDisabled?: boolean;
 	t: TFunction;
 }) {
 	const [editing, setEditing] = useState(false);
@@ -301,7 +305,8 @@ function AccountRow({
 							event.stopPropagation();
 							onSignIn();
 						}}
-						className="text-accent hover:text-accent-emphasis text-xs hover:bg-elevated-hover px-1.5 py-0.5 rounded transition-[opacity,color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] shrink-0"
+						className="text-accent hover:text-accent-emphasis text-xs hover:bg-elevated-hover px-1.5 py-0.5 rounded transition-[opacity,color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] shrink-0 disabled:opacity-50"
+						disabled={signInDisabled}
 						aria-label={t("settings.accountsSignInAgainFor", { label })}
 					>
 						{t("settings.accountsSignInAgain")}
@@ -831,7 +836,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 
 	useEffect(() => {
 		// A sign-in outlives this screen (another window, a reload, a hidden modal) — pick it back up.
-		for (const kind of ["claude", "codex", "omp", "pi", "agy"] as const) {
+		for (const kind of AGENT_ACCOUNT_KINDS) {
 			api.request.getAccountLogin({ kind })
 				.then((login) => setLogins((prev) => ({ ...prev, [kind]: login })))
 				.catch(() => {});
@@ -886,10 +891,12 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 			confirmLabel: t("settings.accountAddChoiceSignIn"),
 			cancelLabel: t("kanban.cancel"),
 		};
-		// Nothing is created until the user chooses.
-		const choice = claude
-			? await confirm({ ...options, alternativeAction: { label: t("settings.accountLoginAddUnsigned"), value: "unsigned" } })
-			: await confirm(options);
+		// Nothing is created until the user chooses; a re-login renews an account that already exists.
+		const choice = accountId
+			? true
+			: claude
+				? await confirm({ ...options, alternativeAction: { label: t("settings.accountLoginAddUnsigned"), value: "unsigned" } })
+				: await confirm(options);
 		if (!choice) return;
 		setLoginBusy(true);
 		let started: AccountLoginState | null = null;
@@ -1089,7 +1096,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 	);
 
 	const handleAutoExcluded = useCallback(
-		(kind: "claude" | "codex" | "agy", accountId: string | null, excluded: boolean) =>
+		(kind: RoutableAccountKind, accountId: string | null, excluded: boolean) =>
 			run(() => api.request.setAutoAccountExcluded({ kind, accountId, excluded })),
 		[run],
 	);
@@ -1108,6 +1115,8 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 		extraRows: ReactNode,
 		emptyHint: ReactNode,
 	) {
+		// Managed agy accounts need symlinks and a HOME override; the host refuses them on Windows.
+		const agyUnsupported = kind === "agy" && isWindows();
 		return (
 			<div className="bg-raised border border-edge rounded-xl p-4 space-y-2.5">
 				<div className="flex items-center gap-2">
@@ -1123,14 +1132,16 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 							{t("settings.accountsImportCurrent")}
 						</button>
 					) : null}
-					<button
-						type="button"
-						onClick={() => (logins[kind] ? setShownLogin(kind) : void handleStartAdd(kind))}
-						disabled={busy || loginBusy || apiForm !== null}
-						className="px-2.5 py-1 text-accent text-xs font-medium hover:bg-accent/10 rounded-lg transition-[opacity,color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] disabled:opacity-50"
-					>
-						{t("settings.accountsAdd")}
-					</button>
+					{agyUnsupported ? null : (
+						<button
+							type="button"
+							onClick={() => (logins[kind] ? setShownLogin(kind) : void handleStartAdd(kind))}
+							disabled={busy || loginBusy || apiForm !== null}
+							className="px-2.5 py-1 text-accent text-xs font-medium hover:bg-accent/10 rounded-lg transition-[opacity,color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] disabled:opacity-50"
+						>
+							{t("settings.accountsAdd")}
+						</button>
+					)}
 					{kind === "claude" ? (
 						<button
 							type="button"
@@ -1153,7 +1164,8 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 							identity={account.identity}
 							api={account.api}
 							note={(kind === "claude" || kind === "agy") && account.auth !== "api" && !account.identity ? t("settings.accountsNotSignedIn") : null}
-							onSignIn={kind === "agy" ? () => (logins[kind] ? setShownLogin(kind) : void handleStartAdd(kind, account.id)) : undefined}
+							onSignIn={kind === "agy" && !agyUnsupported ? () => (logins[kind] ? setShownLogin(kind) : void handleStartAdd(kind, account.id)) : undefined}
+							signInDisabled={busy || loginBusy || apiForm !== null}
 							isActive={account.id === activeId}
 							onActivate={account.id === activeId ? undefined : () => handleSetActive(kind, account.id)}
 							onRename={account.auth === "api" ? undefined : (label) => handleRename(kind, account.id, label)}
@@ -1275,23 +1287,15 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 
 	// "Auto (balanced)" sits beside the accounts as one more default: it earns its
 	// row once two subscription logins could be balanced, and keeps it while chosen.
-	const autoBalances = (kind: "claude" | "codex" | "agy") => {
-		const kindState = state[kind];
-		// agy's system login stays out of Auto: its email is not readable (the token lives in the Keychain).
-		const systemIdentity = kind === "claude" ? state.claude.systemIdentity : kind === "codex" ? state.codex.currentIdentity : null;
-		// ~/.codex signed into a managed account's identity is not a second login.
-		const separateSystemLogin = !!systemIdentity && !(kind === "codex" && managedCodexTwin(state));
-		const logins = kindState.accounts.filter((a) => a.auth !== "api" && (kind !== "agy" || a.identity)).length + (separateSystemLogin ? 1 : 0);
-		return kindState.autoDefault === true || logins >= 2;
-	};
+	const autoBalances = (kind: RoutableAccountKind) => autoRowEarned(state, kind);
 	function autoSwitchFor(kind: AgentAccountKind, accountId: string | null) {
-		if (kind !== "claude" && kind !== "codex" && kind !== "agy") return undefined;
+		if (!isRoutableAccountKind(kind)) return undefined;
 		if (!state || !autoBalances(kind)) return undefined;
 		const excluded = state[kind].autoExcluded?.includes(exclusionKey(kind, accountId)) === true;
 		return { included: !excluded, onToggle: () => handleAutoExcluded(kind, accountId, !excluded) };
 	}
 	const codexSystemSwitch = codexTwin ? undefined : autoSwitchFor("codex", null);
-	const autoRow = (kind: "claude" | "codex" | "agy") => {
+	const autoRow = (kind: RoutableAccountKind) => {
 		const kindState = state[kind];
 		if (!autoBalances(kind)) return null;
 		return (

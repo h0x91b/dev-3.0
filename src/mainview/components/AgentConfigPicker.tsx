@@ -1,11 +1,11 @@
-import { isAutoAccountId, isRoutableAccountKind } from "../../shared/agent-accounts";
+import { agentAccountKind, isAutoAccountId, isRoutableAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentCheckResult, AgentConfiguration, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
 import { isFavorite } from "../../shared/favorites";
 import { useT } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
-import AgentAccountIndicator, { agentAccountKindForCommand } from "./AgentAccountIndicator";
+import AgentAccountIndicator from "./AgentAccountIndicator";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
 import {
@@ -396,8 +396,8 @@ function AgentConfigPicker({
 		const nextConfigId = agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null;
 		// An account belongs to one registry, so a Claude account cannot travel to a
 		// Codex launch: crossing registries drops back to the new harness's default.
-		const prevKind = selectedAgent ? agentAccountKindForCommand(selectedAgent.baseCommand) : null;
-		const nextKind = agent ? agentAccountKindForCommand(agent.baseCommand) : null;
+		const prevKind = selectedAgent ? agentAccountKind(selectedAgent.baseCommand, selectedAgent.agentFamily) : null;
+		const nextKind = agent ? agentAccountKind(agent.baseCommand, agent.agentFamily) : null;
 		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
 		const autoTravels = isAutoAccountId(accountId) && isRoutableAccountKind(nextKind);
 		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);

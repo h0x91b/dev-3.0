@@ -961,7 +961,8 @@ async function launchTaskPtyOnce(
 	}
 
 	const runScriptPath = launchRunScriptPath(task.id);
-	const runScript = buildCmdScript(tmuxCmd, env, { keepShell: !isSetupWrapper, shellPath: userShell, exitReport });
+	// A setup script and its fallback shell are not the agent: they keep the user's HOME, while the agent script above keeps the account's.
+	const runScript = buildCmdScript(tmuxCmd, isSetupWrapper ? taskSessionEnv(env) : env, { keepShell: !isSetupWrapper, shellPath: userShell, exitReport });
 	if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, runScriptPath, runScript);
 	else await writeLaunchScript(runScriptPath, runScript, { private: true });
 	if (nativeBackend && openCodeSessionId) {
@@ -988,7 +989,7 @@ async function launchTaskPtyOnce(
 	// command, hooks, trust, account, env, ports, and wrapper script feed both
 	// backends. Only the session itself differs.
 	if (nativeBackend) {
-		await launchNativeTaskSession(project, task, worktreePath, runScriptPath, env, userShell);
+		await launchNativeTaskSession(project, task, worktreePath, runScriptPath, taskSessionEnv(env), userShell);
 		progress.sessionCreated = true;
 		// Behind a setup wrapper the brief waits for its verdict instead (onSuccess above).
 		if (openCodeSessionId && openCodeLaunch?.prompt && !isSetupWrapper) await startOpenCodePrompt(task.id, openCodeSessionId, openCodeLaunch.prompt);

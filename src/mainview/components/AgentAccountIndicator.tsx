@@ -11,7 +11,7 @@ import type {
 	PinnedClaudeLogin,
 	ProjectClaudeLogin,
 } from "../../shared/agent-accounts";
-import { AUTO_ACCOUNT_ID, type ProjectClaudeBackend, codexWorkspaceIdNeeded, isAgentDirAccountKind, isAutoAccountId, isRoutableAccountKind, shortClaudeConfigDir, shortCodexWorkspaceId } from "../../shared/agent-accounts";
+import { AUTO_ACCOUNT_ID, type ProjectClaudeBackend, agentAccountKind, codexWorkspaceIdNeeded, isAgentDirAccountKind, isAutoAccountId, isRoutableAccountKind, shortClaudeConfigDir, shortCodexWorkspaceId } from "../../shared/agent-accounts";
 import { exclusionKey } from "../../shared/account-routing";
 import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./auto-account-ui";
 import type { CodingAgent } from "../../shared/types";
@@ -61,20 +61,6 @@ export function leaveLaunchForAccountSettings(close: () => void, notice: string)
 	close();
 	openAgentAccountSettings();
 	toast.info(notice, { source: "settings" });
-}
-
-/** Which account registry an agent's base command draws from. Handles path
- *  prefixes ("/opt/bin/claude") and wrapper args ("claude --foo"); anything
- *  that isn't claude/codex/omp/pi/agy has no account switcher — the indicator hides. */
-export function agentAccountKindForCommand(baseCommand: string): AgentAccountKind | null {
-	const first = baseCommand.trim().split(/\s+/)[0] ?? "";
-	const name = first.split("/").pop() ?? "";
-	if (name === "claude") return "claude";
-	if (name === "codex") return "codex";
-	if (name === "omp") return "omp";
-	if (name === "pi") return "pi";
-	if (name === "agy") return "agy";
-	return null;
 }
 
 export function useAgentAccountsState(enabled: boolean): AgentAccountsState | null {
@@ -635,7 +621,7 @@ export default function AgentAccountIndicator({
 	model?: string | null;
 }) {
 	const t = useT();
-	const kind = agent ? agentAccountKindForCommand(agent.baseCommand) : null;
+	const kind = agent ? agentAccountKind(agent.baseCommand, agent.agentFamily) : null;
 	const state = useAgentAccountsState(kind !== null);
 	const projectLogin = useProjectClaudeLogin(projectId, kind === "claude");
 	const isLocal = !!onSelect;

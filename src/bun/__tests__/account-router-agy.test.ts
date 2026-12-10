@@ -79,8 +79,15 @@ describe("Auto for agy accounts", () => {
 
 	it("defers a launch until the reset of the family its model uses", async () => {
 		setup([account("a")], [dump("a", { "gemini-5h": 97, "gemini-weekly": 30, "3p-5h": 10, "3p-weekly": 10 })]);
-		expect(await autoLaunchDeferral(project, [{ accountId: "auto" }], ["agy"], ["gemini-4-neon-high"])).toBeGreaterThan(Date.now());
-		expect(await autoLaunchDeferral(project, [{ accountId: "auto" }], ["agy"], ["claude-sonnet-5"])).toBeNull();
+		expect(await autoLaunchDeferral(project, [{ accountId: "auto" }], [{ kind: "agy", model: "gemini-4-neon-high" }])).toBeGreaterThan(Date.now());
+		expect(await autoLaunchDeferral(project, [{ accountId: "auto" }], [{ kind: "agy", model: "claude-sonnet-5" }])).toBeNull();
+	});
+
+	it("keeps reservations of the two quota families apart", async () => {
+		setup([account("a")], [dump("a", { "gemini-5h": 10, "gemini-weekly": 10, "3p-5h": 10, "3p-weekly": 10 })]);
+		for (let i = 0; i < 3; i++) await pickAutoAccount({ kind: "agy", reservationKey: `r${i}`, model: "gemini-4-neon-high" });
+		expect((await previewAutoAccount({ kind: "agy", model: "gemini-4-neon-high" })).assessed[0].reservedShort).toBeGreaterThan(0);
+		expect((await previewAutoAccount({ kind: "agy", model: "claude-sonnet-5" })).assessed[0].reservedShort).toBe(0);
 	});
 
 	it("keeps hysteresis of the two quota families apart", async () => {

@@ -282,6 +282,20 @@ describe("AgentAccountsSection", () => {
 			expect(screen.getByText("Not signed in")).toBeTruthy();
 			await user.click(screen.getByRole("button", { name: "Sign Unsigned in again" }));
 			expect(mockedApi.request.startAccountLogin).toHaveBeenCalledWith({ kind: "agy", remoteViewer: true, accountId: "g-1" });
+			expect(mockedConfirm).not.toHaveBeenCalled();
+		});
+
+		it("offers no Add account and no Sign in again on Windows", async () => {
+			const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+			try {
+				mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { accounts: [agyAccount("g-1", "me@example.com")], activeId: null } }));
+				renderSection();
+				await screen.findByText("agy default (system login)");
+				expect(screen.getAllByText("Add account")).toHaveLength(4);
+				expect(screen.queryByRole("button", { name: /Sign .* in again/ })).toBeNull();
+			} finally {
+				platform.mockRestore();
+			}
 		});
 
 		it("offers Auto once two accounts are signed in, with a switch per account and none for an unsigned one", async () => {

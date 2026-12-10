@@ -98,6 +98,7 @@ import {
 	shortCodexWorkspaceId,
 } from "../shared/agent-accounts";
 import { ENV_KEY_RE } from "../shared/env-text";
+import { posixShellQuote } from "../shared/platform-launch";
 import { writePiLoginExtension } from "../shared/pi-login-extension";
 import { ensureCodexDev3Rules } from "./codex-rules";
 import { createLogger } from "./logger";
@@ -1848,6 +1849,7 @@ export function discardStagedLogin(kind: AgentAccountKind, accountId: string, pa
 	if (registeredAccountIds(kind, paths).has(accountId)) return false;
 	removeAccountSlot(stagedAccountDir(kind, accountId, paths));
 	checkedAuthFingerprints.delete(accountId);
+	agyReloginTargets.delete(accountId);
 	return true;
 }
 
@@ -2067,7 +2069,7 @@ export async function removeAgentAccount(kind: AgentAccountKind, accountId: stri
 		agyRegistry.accounts = agyRegistry.accounts.filter((e) => e.id !== accountId);
 		if (agyRegistry.activeId === accountId) agyRegistry.activeId = null;
 		saveAgyRegistry(agyRegistry, paths);
-		removeAgyAccountDir(accountId, paths);
+		rmSync(agyAccountDir(accountId, paths), { recursive: true, force: true }); // links inside, never their targets
 		rmSync(accountEnvFile(kind, accountId, paths), { force: true });
 		return;
 	}
@@ -2248,11 +2250,6 @@ function scaffoldAgyAccountHome(id: string, paths: AccountPaths): string {
 	return home;
 }
 
-/** Delete an account dir without following its links: the home's entries are links into the real home. */
-function removeAgyAccountDir(id: string, paths: AccountPaths): void {
-	rmSync(agyAccountDir(id, paths), { recursive: true, force: true });
-}
-
 /** The env of an agy launch on a managed account: its own HOME, the file token store, and the markers
  *  a wrapper reads. Sign-in adds DEV3_AGY_ACCOUNT_LOGIN. */
 function agyAccountLaunchEnv(id: string, paths: AccountPaths): Record<string, string> {
@@ -2271,6 +2268,7 @@ export async function getActiveAgySessionEnv(
 	accountIdOverride?: string | null,
 	paths: AccountPaths = defaultAccountPaths(),
 ): Promise<Record<string, string>> {
+	if (process.platform === "win32") return {};
 	const registry = loadAgyRegistry(paths);
 	const id = resolveAccountIdOverride(registry.activeId, accountIdOverride);
 	if (id && registry.accounts.some((e) => e.id === id)) {
@@ -2281,45 +2279,37 @@ export async function getActiveAgySessionEnv(
 	return Object.fromEntries(AGY_ACCOUNT_ENV_KEYS.map((key) => [key, ENV_UNSET]));
 }
 
-/** Sign-in baselines: the token file's fingerprint at staging, so a re-login of an account that
- *  already has a token is told apart from the old one. */
-const agyLoginBaselines = new Map<string, string>();
-
-function agyTokenFingerprint(id: string, paths: AccountPaths): string {
-	try {
-		const stat = statSync(agyTokenFile(id, paths));
-		return `${stat.size}:${stat.mtimeMs}`;
-	} catch {
-		return "-";
-	}
-}
+/** A re-login signs in inside a fresh staging dir, so the account's own token stays untouched
+ *  until the new one is verified. Maps the staging id to the account it renews. */
+const agyReloginTargets = new Map<string, string>();
 
 function agyLoginHasIdentity(id: string, paths: AccountPaths): boolean {
-	if (!readAgyAccountIdentity(id, paths)) return false;
-	const baseline = agyLoginBaselines.get(id);
-	return baseline === undefined || baseline !== agyTokenFingerprint(id, paths);
+	return readAgyAccountIdentity(id, paths) !== null;
 }
 
-/** Stage a sign-in: a fresh account dir, or an existing account's (`accountId`). The account is not
- *  registered until completeAgyLogin finds the token file. Runs agy bare: it asks to sign in on its first run. */
+/** Stage a sign-in in a fresh account dir. With `accountId` it renews that account: the staged token
+ *  replaces the account's own only once verified. Nothing is registered until completeAgyLogin finds
+ *  the token file. Runs agy bare: it asks to sign in on its first run. */
 export async function prepareAgyLogin(
 	paths: AccountPaths = defaultAccountPaths(),
 	opts: { accountId?: string } = {},
 ): Promise<PreparedAccountLogin> {
-	const existing = opts.accountId !== undefined;
+	if (process.platform === "win32") throw new Error("Managed Antigravity accounts are not supported on Windows");
 	if (opts.accountId !== undefined && !loadAgyRegistry(paths).accounts.some((e) => e.id === opts.accountId)) {
 		throw new Error(`Unknown agy account: ${opts.accountId}`);
 	}
-	const id = opts.accountId ?? crypto.randomUUID();
+	const id = crypto.randomUUID();
 	const home = scaffoldAgyAccountHome(id, paths);
-	if (existing) agyLoginBaselines.set(id, agyTokenFingerprint(id, paths));
-	else markStagedLogin(agyAccountDir(id, paths));
+	markStagedLogin(agyAccountDir(id, paths));
+	if (opts.accountId !== undefined) agyReloginTargets.set(id, opts.accountId);
 	const env = { ...agyAccountLaunchEnv(id, paths), [AGY_ACCOUNT_LOGIN_ENV]: "1" };
-	const assignments = Object.entries(env).map(([key, value]) => `${key}='${value}'`).join(" ");
-	return { accountId: id, loginCommand: `${assignments} agy`, launch: { command: "agy", args: [], env, cwd: home } };
+	const assignments = Object.entries(env).map(([key, value]) => `${key}=${posixShellQuote(value)}`).join(" ");
+	const accountEnv = opts.accountId !== undefined ? readAccountEnv("agy", opts.accountId, paths) : {};
+	return { accountId: id, loginCommand: `${assignments} agy`, launch: { command: "agy", args: [], env: { ...env, ...accountEnv }, cwd: home } };
 }
 
-/** Register the staged account once its token file names an email, or re-verify an existing one. */
+/** Register the staged account once its token file names an email. A re-login instead moves the
+ *  verified token into the account it renews and drops the staging dir. */
 export async function completeAgyLogin(
 	accountId: string,
 	paths: AccountPaths = defaultAccountPaths(),
@@ -2328,21 +2318,33 @@ export async function completeAgyLogin(
 	const identity = readAgyAccountIdentity(accountId, paths);
 	if (!identity?.email) throw new LoginNotReadyError("Login not detected yet. Finish the sign-in in the terminal.");
 	const registry = loadAgyRegistry(paths);
+	const targetId = agyReloginTargets.get(accountId);
+	const ownId = targetId ?? accountId;
 	const email = identity.email.toLowerCase();
-	const twin = registry.accounts.find((e) => e.id !== accountId && readAgyAccountIdentity(e.id, paths)?.email?.toLowerCase() === email);
+	const twin = registry.accounts.find((e) => e.id !== ownId && readAgyAccountIdentity(e.id, paths)?.email?.toLowerCase() === email);
 	if (twin) throw new Error(`This Antigravity account is already added ("${twin.label}")`);
 	if (opts.stillWanted && !opts.stillWanted()) throw new LoginNotReadyError("This sign-in was closed.");
 	chmodSync(agyTokenFile(accountId, paths), 0o600);
-	agyLoginBaselines.delete(accountId);
-	let entry = registry.accounts.find((e) => e.id === accountId);
-	if (!entry) {
-		entry = { id: accountId, label: identity.email, createdAt: Date.now() };
-		registry.accounts.push(entry);
-		registry.activeId = accountId; // newly added becomes the default preselect
-		saveAgyRegistry(registry, paths);
-		unmarkStagedLogin(agyAccountDir(accountId, paths));
-		log.info("agy account added", { accountId: accountId.slice(0, 8) });
+	if (targetId !== undefined) {
+		const target = registry.accounts.find((e) => e.id === targetId);
+		if (!target) throw new Error(`Unknown agy account: ${targetId}`);
+		scaffoldAgyAccountHome(targetId, paths);
+		const tokenFile = agyTokenFile(targetId, paths);
+		copyFileSync(agyTokenFile(accountId, paths), `${tokenFile}.tmp`);
+		chmodSync(`${tokenFile}.tmp`, 0o600);
+		renameSync(`${tokenFile}.tmp`, tokenFile);
+		agyReloginTargets.delete(accountId);
+		rmSync(agyAccountDir(accountId, paths), { recursive: true, force: true });
+		return agyToAccount(target, paths);
 	}
+	const registered = registry.accounts.find((e) => e.id === accountId);
+	if (registered) return agyToAccount(registered, paths);
+	const entry: AgyRegistryEntry = { id: accountId, label: identity.email, createdAt: Date.now() };
+	registry.accounts.push(entry);
+	registry.activeId = accountId; // newly added becomes the default preselect
+	saveAgyRegistry(registry, paths);
+	unmarkStagedLogin(agyAccountDir(accountId, paths));
+	log.info("agy account added", { accountId: accountId.slice(0, 8) });
 	return agyToAccount(entry, paths);
 }
 

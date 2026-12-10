@@ -150,22 +150,22 @@ describe("autoRoutingContext", () => {
 describe("autoLaunchDeferral", () => {
 	it("returns the earliest reset when every Auto variant is blocked", async () => {
 		setup([account("a")], [snapshot("a", 95)]);
-		const at = await autoLaunchDeferral(project, [{ accountId: "auto" }], ["claude"]);
+		const at = await autoLaunchDeferral(project, [{ accountId: "auto" }], [{ kind: "claude", model: undefined }]);
 		expect(at).toBeGreaterThan(Date.now());
 	});
 
 	it("leaves launches that can go now, explicit picks and non-routable harnesses alone", async () => {
 		setup([account("a")], [snapshot("a", 95)]);
-		expect(await autoLaunchDeferral(project, [{ accountId: "a" }], ["claude"])).toBeNull();
+		expect(await autoLaunchDeferral(project, [{ accountId: "a" }], [{ kind: "claude", model: undefined }])).toBeNull();
 		expect(await autoLaunchDeferral(project, [{ accountId: "auto" }], [null])).toBeNull();
-		expect(await autoLaunchDeferral(project, [{ accountId: undefined }], ["claude"])).toBeNull();
+		expect(await autoLaunchDeferral(project, [{ accountId: undefined }], [{ kind: "claude", model: undefined }])).toBeNull();
 		setup([account("a")], [snapshot("a", 30)]);
-		expect(await autoLaunchDeferral(project, [{ accountId: "auto" }], ["claude"])).toBeNull();
+		expect(await autoLaunchDeferral(project, [{ accountId: "auto" }], [{ kind: "claude", model: undefined }])).toBeNull();
 	});
 
 	it("follows a default set to Auto", async () => {
 		state.settings = { autoAccountDefault: { claude: true } };
 		setup([account("a")], [snapshot("a", 95)]);
-		expect(await autoLaunchDeferral(project, [{ accountId: undefined }], ["claude"])).not.toBeNull();
+		expect(await autoLaunchDeferral(project, [{ accountId: undefined }], [{ kind: "claude", model: undefined }])).not.toBeNull();
 	});
 });

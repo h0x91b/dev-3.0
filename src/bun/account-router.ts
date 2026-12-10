@@ -48,8 +48,8 @@ export interface AutoAccountPick {
 
 interface TaggedReservation extends AccountReservation {
 	key: string;
-	/** Both harnesses' system logins are `accountId: null`, so the kind keeps them apart. */
-	kind: RoutableAccountKind;
+	/** Both harnesses' system logins are `accountId: null`, so the scope keeps them apart; agy's two quota families stay apart too. */
+	scope: string;
 }
 
 /** What a fresh launch hands the command resolver so Auto can route it. */
@@ -86,9 +86,9 @@ function routingScope(kind: RoutableAccountKind, model?: string | null): string 
 	return kind === "agy" ? `agy:${agyQuotaFamily(model)}` : kind;
 }
 
-function liveReservations(kind: RoutableAccountKind, now: number): TaggedReservation[] {
+function liveReservations(scope: string, now: number): TaggedReservation[] {
 	reservations = reservations.filter((r) => now - r.at < ROUTING_PARAMS.reservationMs);
-	return reservations.filter((r) => r.kind === kind);
+	return reservations.filter((r) => r.scope === scope);
 }
 
 /** A project's exclusions only add to the app-wide ones; they never re-admit a login. */
@@ -123,7 +123,7 @@ export async function pickAutoAccount(opts: {
 	const accounts = await routingInputs(opts.kind, opts.exclusions ?? [], opts.model);
 	const now = Date.now();
 	const scope = routingScope(opts.kind, opts.model);
-	const result = routeAccount({ accounts, reservations: liveReservations(opts.kind, now), now, cooling: cooling.get(scope) });
+	const result = routeAccount({ accounts, reservations: liveReservations(scope, now), now, cooling: cooling.get(scope) });
 	cooling.set(scope, result.cooling);
 	if (!result.picked) {
 		const earliest = result.reason.code === "none" ? result.reason.earliestResetAt : null;
@@ -132,7 +132,7 @@ export async function pickAutoAccount(opts: {
 	}
 	reservations.push({
 		key: opts.reservationKey,
-		kind: opts.kind,
+		scope,
 		accountId: result.accountId,
 		at: now,
 		short: ROUTING_PARAMS.reserveShort,
@@ -150,7 +150,8 @@ export async function previewAutoAccount(opts: {
 }): Promise<AutoAccountPreview> {
 	const accounts = await routingInputs(opts.kind, opts.exclusions ?? [], opts.model);
 	const now = Date.now();
-	const result = routeAccount({ accounts, reservations: liveReservations(opts.kind, now), now, cooling: cooling.get(routingScope(opts.kind, opts.model)) });
+	const scope = routingScope(opts.kind, opts.model);
+	const result = routeAccount({ accounts, reservations: liveReservations(scope, now), now, cooling: cooling.get(scope) });
 	return { picked: result.picked, accountId: result.accountId, label: result.label, reason: result.reason, assessed: result.assessed };
 }
 
@@ -173,22 +174,22 @@ export function resetAccountRouterForTests(): void {
 export async function autoLaunchDeferral(
 	project: Project,
 	variants: ReadonlyArray<{ accountId?: string | null }>,
-	kinds: ReadonlyArray<RoutableAccountKind | null>,
-	/** The preset model of each variant, for the agy limit family. */
-	models: ReadonlyArray<string | undefined> = [],
+	/** Per variant: its harness and preset model (the agy limit family), null when Auto cannot route it. */
+	routes: ReadonlyArray<{ kind: RoutableAccountKind; model: string | undefined } | null>,
 ): Promise<number | null> {
 	if (!variants.length) return null;
 	let routing: AutoRoutingContext | null = null;
 	let at = 0;
 	for (let i = 0; i < variants.length; i++) {
-		const kind = kinds[i];
+		const route = routes[i];
 		const accountId = variants[i].accountId;
-		if (!kind) return null;
+		if (!route) return null;
+		const { kind, model } = route;
 		const wantsAuto = isAutoAccountId(accountId) || (accountId === undefined && (await isAutoAccountDefault(kind)));
 		if (!wantsAuto) return null;
 		routing ??= await autoRoutingContext(project, "deferral-probe");
 		if (kind === "claude" && routing.claudeConfigPinned) return null;
-		const preview = await previewAutoAccount({ kind, exclusions: routing.exclusions, model: models[i] });
+		const preview = await previewAutoAccount({ kind, exclusions: routing.exclusions, model });
 		if (preview.picked) return null;
 		const earliest = preview.reason.code === "none" ? preview.reason.earliestResetAt : null;
 		if (earliest == null) throw new NoEligibleAccountError(kind, null);

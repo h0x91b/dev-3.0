@@ -25,7 +25,8 @@ vi.mock("../../confirm", () => ({
 import { api } from "../../rpc";
 import { confirm } from "../../confirm";
 import { I18nProvider } from "../../i18n";
-import AgentAccountIndicator, { agentAccountKindForCommand } from "../AgentAccountIndicator";
+import { agentAccountKind } from "../../../shared/agent-accounts";
+import AgentAccountIndicator from "../AgentAccountIndicator";
 import ResumeAccountPicker from "../ResumeAccountPicker";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../../state";
 
@@ -331,16 +332,22 @@ describe("API tag on the pill", () => {
 	});
 });
 
-describe("agentAccountKindForCommand", () => {
+describe("agentAccountKind", () => {
 	it("maps claude/codex commands (with paths and args) to their kind", () => {
-		expect(agentAccountKindForCommand("claude")).toBe("claude");
-		expect(agentAccountKindForCommand("/opt/homebrew/bin/claude --continue")).toBe("claude");
-		expect(agentAccountKindForCommand("codex")).toBe("codex");
-		expect(agentAccountKindForCommand("/opt/homebrew/bin/omp")).toBe("omp");
-		expect(agentAccountKindForCommand("/opt/homebrew/bin/pi")).toBe("pi");
-		expect(agentAccountKindForCommand("/opt/homebrew/bin/agy --continue")).toBe("agy");
-		expect(agentAccountKindForCommand("gemini")).toBeNull();
-		expect(agentAccountKindForCommand("")).toBeNull();
+		expect(agentAccountKind("claude")).toBe("claude");
+		expect(agentAccountKind("/opt/homebrew/bin/claude --continue")).toBe("claude");
+		expect(agentAccountKind("codex")).toBe("codex");
+		expect(agentAccountKind("/opt/homebrew/bin/omp")).toBe("omp");
+		expect(agentAccountKind("/opt/homebrew/bin/pi")).toBe("pi");
+		expect(agentAccountKind("/opt/homebrew/bin/agy --continue")).toBe("agy");
+		expect(agentAccountKind("gemini")).toBeNull();
+		expect(agentAccountKind("")).toBeNull();
+	});
+
+	it("follows a declared family over the command, so a custom wrapper keeps its picker", () => {
+		expect(agentAccountKind("/opt/bin/my-agy-wrapper", "agy")).toBe("agy");
+		expect(agentAccountKind("claude", "none")).toBeNull();
+		expect(agentAccountKind("my-wrapper")).toBeNull();
 	});
 });
 
@@ -428,6 +435,12 @@ describe("AgentAccountIndicator", () => {
 		expect(screen.queryByText("work@example.com")).toBeNull();
 		await user.click(screen.getByText("b@example.com"));
 		expect(onSelect).toHaveBeenCalledWith("g-2");
+	});
+
+	it("agy: a custom wrapper declared as the agy family still gets the account picker", async () => {
+		mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { activeId: null, accounts: [] } }));
+		renderIndicator({ ...agyAgent, id: "custom-agy", baseCommand: "/opt/bin/my-agy-wrapper", agentFamily: "agy" }, { onSelect: vi.fn() });
+		expect((await screen.findByTestId("agent-account-trigger")).textContent).toContain("agy default (system login)");
 	});
 
 	it("agy: shows each account's usage rings, read by its email, not its id", async () => {

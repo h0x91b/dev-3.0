@@ -656,6 +656,16 @@ describe("agy sign-in", () => {
 		expect(env.procs[1].opts.env.DEV3_AGY_ACCOUNT_ID).toBe("acc-existing");
 	});
 
+	it("joins a second sign-in of the same target and refuses one for another account", async () => {
+		const env = setup({ prepare });
+		const first = await env.startRunning("agy", { remoteViewer: false, accountId: "acc-a" } as never);
+		const same = await env.manager.start("agy", { remoteViewer: false, accountId: "acc-a" });
+		expect(same.loginId).toBe(first.loginId);
+		await expect(env.manager.start("agy", { remoteViewer: false, accountId: "acc-b" })).rejects.toThrow("Another Antigravity sign-in is in progress");
+		await expect(env.manager.start("agy", { remoteViewer: false })).rejects.toThrow("Another Antigravity sign-in is in progress");
+		expect(env.procs).toHaveLength(1);
+	});
+
 	it("runs a custom agy path set in settings, the same one a task launch uses", async () => {
 		vi.mocked(loadSettings).mockResolvedValueOnce({ agentCustomBinaryPaths: { "builtin-agy": process.execPath } } as never);
 		expect(await resolveLoginExecutable("agy", "agy")).toBe(process.execPath);
