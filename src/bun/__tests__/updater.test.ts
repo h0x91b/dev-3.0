@@ -1,7 +1,7 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from "vitest";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 // Electrobun's real Updater.checkForUpdate() overwrites its in-memory state
 // with the parsed remote update.json, which only contains {version, hash} —
@@ -31,6 +31,8 @@ vi.mock("../electrobun-platform", () => ({
 	PATHS: {},
 }));
 vi.mock("../quit-manager", () => ({ markQuitConfirmed }));
+const { applyLinuxUpdate } = vi.hoisted(() => ({ applyLinuxUpdate: vi.fn() }));
+vi.mock("../linux-update/apply", () => ({ applyLinuxUpdate }));
 // DEV3_DISABLE_UPDATES=1 is baked in at build time; a getter lets one describe flip it.
 vi.mock("../../shared/build-info.generated", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../shared/build-info.generated")>()),
@@ -78,12 +80,17 @@ function setPlatform(platform: NodeJS.Platform, execPath = process.execPath) {
 const realPlatform = process.platform;
 const realExecPath = process.execPath;
 
-// The macOS apply pre-flight walks the bundle around process.execPath; tests opt into it.
+// Electrobun's own apply runs on macOS only; its pre-flight walks the bundle around
+// process.execPath, so the default is a writable fake bundle that passes it.
+const fakeMacBundle = join(mkdtempSync(join(tmpdir(), "dev3-updater-")), "dev-3.0.app");
+mkdirSync(join(fakeMacBundle, "Contents", "MacOS"), { recursive: true });
+const fakeMacExecPath = join(fakeMacBundle, "Contents", "MacOS", "bun");
 beforeEach(() => {
 	clearReadyUpdate();
-	setPlatform("linux");
+	setPlatform("darwin", fakeMacExecPath);
 });
 afterEach(() => setPlatform(realPlatform, realExecPath));
+afterAll(() => rmSync(dirname(fakeMacBundle), { recursive: true, force: true }));
 
 describe("applyUpdate", () => {
 	let ready: boolean;
@@ -177,6 +184,24 @@ describe("applyUpdate", () => {
 		expect(mockUpdater.downloadUpdate).not.toHaveBeenCalled();
 		expect(mockUpdater.applyUpdate).not.toHaveBeenCalled();
 		expect(markQuitConfirmed).not.toHaveBeenCalled();
+	});
+});
+
+describe("applyUpdate on Linux (#2553)", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		setPlatform("linux");
+		mockUpdater.updateInfo.mockImplementation(() => ({ ...remoteState, updateReady: true }));
+		mockUpdater.downloadUpdate.mockResolvedValue(undefined);
+		applyLinuxUpdate.mockRejectedValue(QUIT);
+	});
+
+	it("swaps the running bundle itself and never lets Electrobun install into {appDataFolder}/app", async () => {
+		await expect(applyUpdate()).rejects.toBe(QUIT);
+
+		expect(applyLinuxUpdate).toHaveBeenCalledOnce();
+		expect(mockUpdater.applyUpdate).not.toHaveBeenCalled();
+		expect(markQuitConfirmed).toHaveBeenCalledOnce();
 	});
 });
 
