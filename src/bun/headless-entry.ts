@@ -261,6 +261,12 @@ applyFullShellEnvToProcess(shellEnv, (await loadSettings()).importShellEnv !== f
 	} catch (err) {
 		console.error("[headless] dev3 skill install failed (non-fatal):", err);
 	}
+	try {
+		const { syncCodexAccountRules } = await import("./agent-accounts");
+		syncCodexAccountRules();
+	} catch (err) {
+		console.error("[headless] Codex account rules sync failed (non-fatal):", err);
+	}
 }
 
 // ── CLI socket server (required — CLI tool talks to the app over this) ──

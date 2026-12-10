@@ -558,7 +558,14 @@ function App() {
 	const closeImageViewer = useCallback(() => {
 		const taskId = imageViewerRef.current?.taskId;
 		setImageViewer(null);
-		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId);
+		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId, "image");
+	}, []);
+	const filePreviewRef = useRef(filePreview);
+	filePreviewRef.current = filePreview;
+	const closeFilePreview = useCallback(() => {
+		const preview = filePreviewRef.current;
+		setFilePreview(null);
+		if (preview?.taskId && preview.returnFocus !== "opener") restoreFocusAfterViewer(() => routeRef.current, preview.taskId, "file-preview");
 	}, []);
 	// Live for the app's lifetime: the launch dialog this state feeds outlives
 	// every visit to Settings and every provider connect, so a fetch-once
@@ -4195,7 +4202,7 @@ function App() {
 					taskId={filePreview.taskId}
 					projectId={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)?.projectId}
 					task={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)}
-					onClose={() => setFilePreview(null)}
+					onClose={closeFilePreview}
 				/>
 			)}
 			{/* Transport health is not immersive chrome either — a dropped socket must

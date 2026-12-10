@@ -10,7 +10,7 @@ import { updateTaskMetadata, type TaskMetadataChange } from "../board-operations
 import { boardPorts } from "../board-operations/runtime";
 import { AGENT_ACTOR } from "../board-operations/types";
 import { resolveTaskStartRef } from "../task-start-ref";
-import { createScratchTask, createTask, deleteTask, getPushMessage, moveTask } from "../rpc-handlers";
+import { createScratchTask, createTask, deleteTask, getPushMessage, moveTask, setTaskStartBranch } from "../rpc-handlers";
 import { deliverAgentPrompt } from "../agent-prompt-delivery";
 import type { AgentPromptDeliveryStatus } from "../../shared/agent-prompt-delivery";
 import { loadSettings } from "../settings";
@@ -532,6 +532,9 @@ export const taskHandlers: Record<string, Handler> = {
 		const dependsOn = await readDependencyRefs(params.dependsOn, "--depends-on", project);
 		const dropDependencies = params.noDependsOn === true ? "all" as const : await readDependencyRefs(params.noDependsOn, "--no-depends-on", project);
 		if (!startAfter && launchSuggestionRequested(params)) throw new Error("--agent/--config on task update only apply together with --start-after.");
+		if (params.branch !== undefined && params.noBranch === true) throw new Error("--branch and --no-branch cannot be combined.");
+		if (params.branch !== undefined && (typeof params.branch !== "string" || !params.branch.trim())) throw new Error("--branch needs a ref.");
+		const startBranchChange = params.noBranch === true ? { ref: null } : typeof params.branch === "string" ? { ref: params.branch } : undefined;
 		if (params.manualCompletion !== undefined) {
 			if (typeof params.manualCompletion !== "boolean") {
 				throw new Error("manualCompletion must be a boolean");
@@ -563,8 +566,9 @@ export const taskHandlers: Record<string, Handler> = {
 			&& !clearStartAfter
 			&& !dependsOn
 			&& !dropDependencies
+			&& !startBranchChange
 		) {
-			throw new Error("Nothing to update. Provide --title, --description, --priority, --manual-completion, --self-completion, --type, --epic, --no-epic, --depends-on, --no-depends-on, --start-after or --no-start-after.");
+			throw new Error("Nothing to update. Provide --title, --description, --priority, --manual-completion, --self-completion, --type, --epic, --no-epic, --depends-on, --no-depends-on, --start-after, --no-start-after, --branch or --no-branch.");
 		}
 		// Every link refusal is found before the first write, so a refused update changes nothing.
 		const board = dependsOn || dropDependencies || startAfter ? await data.loadTasks(project) : [];
@@ -576,6 +580,8 @@ export const taskHandlers: Record<string, Handler> = {
 
 		let updated = task;
 		let titlePreserved = false;
+		// The only write that can refuse for reasons outside this command's flags, so it goes first.
+		if (startBranchChange) updated = await setTaskStartBranch(project, task.id, startBranchChange.ref);
 		if (Object.keys(change).length > 0) {
 			const result = await updateTaskMetadata(boardPorts, project, task.id, change, AGENT_ACTOR);
 			updated = result.task;

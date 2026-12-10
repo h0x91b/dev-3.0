@@ -837,16 +837,18 @@ function isDev3Entry(group: MatcherGroup | HookEntry): boolean {
  * command — `pane run`, `dev-server start`, `agent spawn`, `automations run`,
  * `remote`, `update`, the internal `__pane-run` runner — is deliberately absent,
  * so the harness's own check (auto-mode classifier, permission prompt) still
- * judges it. The Codex prompt rules are this list's complement (`codex-exec-policy.ts`).
+ * judges it. Codex asks about everything outside it: on macOS the CLI refuses it
+ * in the sandbox (`src/cli/codex-sandbox-guard.ts`), elsewhere prompt rules do.
  * Issue #2043; see `decisions/2026/10/26/narrow-dev3-agent-permissions.md`.
  */
 export const DEV3_AUTO_APPROVED_SUBCOMMANDS = [
 	"current", "task", "tasks", "note", "overview", "label", "review", "spaces", "space",
 	"projects list", "project list", "keep-alive", "events", "message", "notify", "attention",
-	"peek", "show-image", "show-video", "show-artifact", "artifact-template", "conversations",
+	"peek", "show-image", "show-media", "show-artifact", "artifact-template", "conversations",
 	"vents", "pr", "config show", "config export", "automations list", "automations show",
 	"automations templates", "agent list", "agent resume", "agent exit", "dev-server status", "dev-server logs",
 	"dev-server stop", "pane list", "pane logs", "pane close", "ui state",
+	"stats productivity", "stats usage", "stats limits", "stats memory", "stats prices", "approvals list",
 ] as const;
 
 /**
