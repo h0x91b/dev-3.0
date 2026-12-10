@@ -106,9 +106,7 @@ async function routingInputs(kind: RoutableAccountKind, exclusions: readonly str
 /** Whether a launch left on the default should be routed for this harness. */
 export async function isAutoAccountDefault(kind: RoutableAccountKind): Promise<boolean> {
 	const flag = (await loadSettings()).autoAccountDefault?.[kind];
-	if (flag !== true) return false;
-	// Only agy's rule reads the account state; skip the registry load for the others.
-	return kind !== "agy" || autoDefaultApplies(kind, flag, await listAgentAccounts());
+	return flag === true && autoDefaultApplies(kind, flag, await listAgentAccounts());
 }
 
 /**
