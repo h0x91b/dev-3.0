@@ -1,223 +1,391 @@
 # dev3's own agent harness: Pi backend, Cordis frontend (H0 design)
 
-Status: **Proposed on 2026-12-09**, waiting for the user's approval. H1 and later start only after it. Track H in
-`docs/extensions-platform.md` (Phase 5). Where a choice below lists options, the recommended one is marked **(rec)**.
+Status: **Decided on 2026-12-10.**
+- **Decided by the user:** D1 (the runner is the pi SDK inside dev3's bun process, against H0's recommendation), D3's
+  approval policy, D4's output format (Markdown rendered by dev3, no agent HTML), and D5 (harness tasks are hidden while
+  the setting is off).
+- **Recommended by H0** and reviewed in <seq:2770>: everything else. Where a choice lists options, the recommended one
+  is marked **(rec)**.
+
+H1 can start. Track H lives in `docs/extensions-platform.md` (Phase 5).
 
 ## Context
 
 Every Claude Code or Codex task keeps a process resident while idle, and hibernating is the only lever; that caps how
 many agents a machine runs. Terminal UIs are poor at large text. The user's requirements for dev3's own harness:
 
-- **One harness run per user message**, then the process exits. Memory is the main win.
-- **tmux is optional.** The task UI shows with no agent process running; a user may still open their own terminal.
-- **The conversation is HTML on Cordis**, extendable by plugins.
+- **One harness turn per user message**, then nothing task-specific stays resident. Memory is the main win.
+- **tmux is optional.** The task UI shows with no agent running; a user may still open their own terminal.
+- **The conversation is rendered by dev3 on Cordis**, extendable by plugins.
 - **It ships behind a default-off setting** in Settings → Advanced Experience (not a feature flag) until complete.
 
 Driving Claude Code or Codex per turn (`-p`) was rejected earlier: it loses their interactive features.
 
 ## Investigation
 
-Verified on 2026-12-09 against **pi 1.3.0** (`@earendil-works/pi-coding-agent`, brew, Node 22), its bundled
-`docs/` and `dist/`, and live runs. Each run used an isolated `PI_CODING_AGENT_DIR` and a local fake
-OpenAI-compatible endpoint on 127.0.0.1, so no credentials and no network. The bash tool ran for real, under a dev3-style
-gate extension. Nothing was installed and no global config was touched.
+Verified against **pi 1.3.0** (`@earendil-works/pi-coding-agent`, brew), its bundled `docs/` and `dist/`, and live
+runs on 2026-12-09 (RPC) and 2026-12-10 (SDK under **Bun 1.3.14**). Every run used an isolated agent dir and a local fake
+OpenAI-compatible endpoint on 127.0.0.1, so there were no credentials and no network. The bash tool ran for real under a
+dev3-style gate extension. Nothing was installed and no global config was touched.
 
-### 1. One run, then exit; resume; approvals; cancel; streaming
+### 1. One turn, resume, approvals, cancel
 
-- **Modes** (`docs/cli-integration.md`): print (final text only), json (events, prompts fixed at start, stdin unused),
-  rpc (JSONL commands on stdin, events on stdout, "long-lived"), SDK (in-process). RPC lives exactly as long as we
-  keep its stdin open, so "one run" = spawn, `prompt`, wait for `agent_settled`, close stdin. **Measured:** the
-  process exits 6–13 ms after `agent_settled`, exit code 0.
+- **Modes** (`docs/cli-integration.md`, `docs/sdk.md`): print, json, rpc, and the SDK. The SDK doc names Bun as a
+  supported host. `createAgentSession()` → `session.prompt()` resolves when the run is finished, retries included →
+  `session.dispose()`.
 - **Settle, not end:** `agent_end` can be followed by retries, compaction or queued work; `agent_settled` is final
-  (`docs/rpc.md`, "Run lifecycle"). The runner keys on `agent_settled`.
-- **Resume:** `--session-dir <dir> --session-id <id>` opens that session or creates it. With `--session-dir` the file
-  is `<dir>/<timestamp>_<id>.jsonl`, flat, not grouped by cwd. Lookup is by the header's `id`, not the filename
-  (verified by a hand-built file). **Measured:** three separate processes on one id sent the model 2 → 6 → 10
-  messages, so the whole history came back each time.
-- **Approvals mid-turn:** plain pi never asks (`docs/security.md`). A `tool_call` handler can await
-  `ctx.ui.confirm()`, which RPC turns into an `extension_ui_request`. The client answers it with
-  `extension_ui_response` (`docs/rpc-extension-ui.md`). JSON and print modes have no UI. **Measured:** allow runs the
-  tool; deny persists `toolResult.isError: true` with the reason, and the model continues.
-- **Park instead of wait:** a `tool_call` result `{ block: true, terminate: true }` ends the run after that tool batch
-  (`dist/core/extensions/types.d.ts`, `ToolCallEventResult`). **Measured:** one model request, then settle and exit.
-  So an approval can wait on disk instead of in a live process.
-- **Cancel:** the RPC `abort` command. **Measured:** abort at 800 ms into a 3 s model call: `agent_settled.aborted:
-  true`, the assistant message is persisted with `stopReason: "aborted"`, and the process exits after we close stdin.
-- **Streaming:** `message_update` carries deltas (`text_delta`, `thinking_delta`, `toolcall_delta`); `message_end`
-  is the authoritative message. Tools emit `tool_execution_start/update/end` (`docs/json.md`).
-- **Queueing:** while a run is live, `steer` (after the current tool batch) and `follow_up` (after the run) are
-  accepted; a bare `prompt` during streaming is an error (`docs/rpc-commands.md`).
+  (`docs/rpc.md`). A prompt that an extension command or input handler consumes (`disposition: "handled"`) starts no
+  run and emits no `agent_settled`. **Measured (SDK):** `/hello` handled by an extension command: `prompt()` resolved,
+  0 events, 0 model requests. So the runner awaits `prompt()`, never `agent_settled` alone.
+- **Resume:** with a session dir, the file is `<dir>/<timestamp>_<id>.jsonl`, and lookup is by the header's `id`
+  (`SessionManager.findById`). **Measured:** three separate RPC processes on one id sent the model 2 → 6 → 10 messages.
+  SDK turns resumed the same way.
+- **Approvals:** plain pi never asks (`docs/security.md`). A `tool_call` handler can await `ctx.ui.confirm()`, and the
+  host supplies the UI through `session.bindExtensions({ uiContext })`. Deny persists `toolResult.isError: true`.
+- **Park:** a `tool_call` result `{ block: true, terminate: true }` ends the run only if **every** finalized result in
+  the batch terminates (`dist/core/extensions/types.d.ts:1094`, `pi-agent-core/dist/agent-loop.js:466`). **Measured:**
+  one gated call parks in 1 model request. A `read` and a gated `bash` in one batch made a second model request: the run
+  went on.
+- **Cancel:** `session.abort()`. In RPC, abort at 800 ms into a 3 s call persisted `stopReason: "aborted"`.
+  **Measured (SDK): `abort()` never returns while an extension handler's promise never settles.** It was still pending
+  after a 5 s grace period, with the turn stuck at `tool_execution_start`.
 
 ### 2. Transcript on disk
 
-- Pi's session is JSONL: a `session` header (`version: 3`), then a tree of entries (`id`/`parentId`). Entry types
-  include `message` (system/user/assistant/toolResult/custom), `model_change`, `compaction` and `usage`
-  (`docs/session-format.md`). Compaction keeps every original entry in the file.
-- **Pi rewrites the file in place** when it migrates an older session version: `migrateToCurrentVersion` →
-  `_rewriteFile()` (`dist/core/session-manager.js:722`). So a newer pi can upgrade a file that an older dev3 then reads.
+Pi's session is JSONL: a `session` header (`version: 3`), then a tree of entries (`docs/session-format.md`).
+Compaction keeps every original entry. **Pi rewrites the file in place** when it migrates an older header version
+(`dist/core/session-manager.js:722`).
 
 ### 3. dev3 today
 
-- Every text a task's agent receives (`dev3 message`, scheduled messages, the PR, merge and rebase hand-offs) already
-  goes through one seam, `deliverAgentPrompt` (`src/bun/agent-prompt-delivery.ts`), with tmux and native arms.
-- Status comes from hooks. For pi that is a generated extension (`src/shared/pi-status-extension.ts`) calling
-  `dev3 hook pi` on `agent_start`, tool events, `ui_prompt_start/end` and `agent_settled`.
-- pi already reads dev3's skills from `~/.agents/skills/` and takes the protocol through `--append-system-prompt
-  <file>`, on fresh and resumed launches alike, because the session keeps no appended prompt
-  (`agent-support-matrix.md`). Accounts work through `PI_CODING_AGENT_DIR`.
-- A precedent for the setting: `experimentalAgentTraffic` "leaves no trace" while it is off
-  (`src/shared/types/global-settings.ts`, `settings.agentTrafficCaveat`).
+- Every text a task's agent receives goes through `deliverAgentPrompt` (`src/bun/agent-prompt-delivery.ts`), which has
+  tmux and native arms. Status comes from hooks; for pi that is `src/shared/pi-status-extension.ts` → `dev3 hook pi`.
+- pi reads dev3's skills from `~/.agents/skills/`. That includes the full `dev3` skill, which has the tmux, pane, peek
+  and hibernate sections.
+- dev3's main process installs `uncaughtException` and `unhandledRejection` handlers that log and keep running
+  (`src/bun/index.ts`).
+- Markdown already renders through Streamdown 2.5.0 in `MarkdownContent` (`src/mainview/components/pr-review/markdown.tsx`):
+  - URLs are hardened, with a scheme allowlist in `safeLinkHref`;
+  - `remarkHtmlAsText` keeps raw HTML literal;
+  - relative URLs are nonce tokens;
+  - disk images go through `readFilePreview`;
+  - Mermaid is supported.
 
-### 4. Memory baseline (this machine: macOS 26.6.2, 128 GB, 2026-12-09)
+  See `decisions/2026/08/13/streamdown-markdown-mermaid.md` and `decisions/2026/08/17/relative-markdown-urls-are-nonce-tokens.md`.
+- `experimentalAgentTraffic` is the precedent for a setting that "leaves no trace" while off.
+- "Runtime" is already a glossary term (the lifecycle phase) and a persisted field, `Task.runtimeState.runtime`.
 
-Method: `ps -axo pid,ppid,rss,pcpu` snapshot. Claude Code is every `~/.local/bin/claude`; "tree" adds its descendant
-processes (MCP servers). macOS `footprint -p` is the physical footprint. For pi, a sampler read the RSS of the pi
-process tree every 40 ms during an 8–12 s run (two model calls 4 s apart plus one bash tool), three runs.
+### 4. Memory (this machine: macOS 26.6.2, 128 GB)
 
-| | RSS, self | RSS, with children | Footprint | While idle |
-|---|---|---|---|---|
-| Claude Code, 24 idle tasks (<1 % CPU) | median 490 MB (365–946) | median 704 MB (581–3027); sum **20.9 GB** | median ≈ 340 MB (86–595), all 26 | resident |
-| pi, one run (RPC) | 118–121 MB | same (no MCP configured) | 79 MB | **0, no process** |
+Method:
+- **RSS** comes from `ps` or `process.memoryUsage()`.
+- **Footprint** is macOS `footprint -p`. It is the honest number, because RSS counts mapped and shared pages: dev3's
+  own bun process showed 7.1 GB RSS against a 486 MB footprint after 17 h.
+- **SDK runs** are sequential or concurrent turns in one bun process against the fake endpoint. Each turn builds every
+  service, prompts, gets 2 model calls and 1 bash call, then disposes.
 
-- Startup: first event 230–320 ms warm; 1.8 s on the very first run (compile cache cold).
-- A 39 MB session (4 000 messages, all of it sent as context) resumed with its first event at 270–290 ms and a 465–473
-  MB peak. Per-run cost grows with the session file and the active context, and only while the run lasts.
-- Caveats: the fake provider sent no TLS traffic and used small requests; this run had no MCP servers, skills or
-  context files. RSS counts shared pages in every process. The comparison is per-task residency, not a benchmark.
-- The idle Claude Code children are MCP servers (Playwright, Trino, REA…), about 40–50 MB each. A pi task with MCP
-  configured would start them **per run**, costing latency instead of memory.
+| Configuration | RSS | Footprint | Idle cost |
+|---|---|---|---|
+| Claude Code, 24 idle tasks (2026-12-09) | median 490 MB self, 704 MB with MCP children; sum 20.9 GB | median ≈ 340 MB | resident |
+| pi RPC child, one run (2026-12-09) | 118–121 MB | 79 MB | 0, the process exits |
+| SDK, empty bun → pi imported → 1 turn | 30 → 142 → 174 MB | 114 MB after 1 turn | stays |
+| SDK, 600–1 400 sequential turns, main thread | plateau ≈ 400 MB (344 at 200, 404 at 1 400) | 161 MB at 600 | stays |
+| SDK, 24 tasks concurrently × 20 rounds | 612–652 MB | 298 MB | stays |
+| SDK, one long-lived Worker, 600 turns, then `terminate()` | 404 MB | 239 MB → 74 MB after terminate | released on recycle |
+| SDK, a new Worker per turn, 50 turns | 416 MB and still rising | n/a | leaks |
 
-### 5. FreeHand lessons that apply
+- The **JS heap stayed flat** at 27–30 MB over 1 400 turns, so `dispose()` releases the session's objects. The RSS
+  growth is native high water that bun does not return to the OS. `MIMALLOC_PURGE_DELAY=0` did not change it.
+- Growth was the same with one growing session and with a fresh session per turn, so it is per turn, not per byte
+  of history.
+- **Turn latency:** 32–37 ms per in-process turn against the fake, versus 230–320 ms to the first event for an RPC child
+  and 246 ms per Worker-per-turn.
+- A 39 MB session (RPC, 2026-12-09) peaked at about 470 MB during its run. In-process, that peak lands in dev3's
+  process.
 
-From the FreeHand research (`seq:2734` reports): describe the environment instead of prescribing workflow. Give the
-model a meter (turn, context, cost) instead of instructions. Boundaries belong to the environment, not to
-per-action approval prompts. History is a file in the provider's format. Lower-tier models still benefit from presets.
+### 5. In-process containment (SDK, measured 2026-12-10)
+
+| Scenario | Result |
+|---|---|
+| A tool_call handler throws | pi catches it; the turn settles |
+| An extension's timer throws outside pi | dev3-style `uncaughtException` handler logs it; the turn still settles; the process survives |
+| A tool_call handler never resolves; deadline 1 s → `abort()` | `abort()` hangs (above). The only way out is to abandon the session |
+| A tool_call handler spins synchronously for 4 s on the host thread | the host event loop froze: 4 of 85 expected heartbeats; the deadline timer could not fire |
+| The same spin inside a Worker | the host kept beating (58 of 60), and `worker.terminate()` ended it at the deadline |
+| Per-task env | `createBashTool(cwd, { spawnHook })` gave bash `DEV3_TASK_ID=task-xyz`; without it bash sees the host's env |
+| Per-account agent dir | `new Worker(url, { env })` gives the worker its own `process.env`; a write inside it did not reach the host |
+
+Process-global state: pi reads `getAgentDir()` = `process.env.PI_CODING_AGENT_DIR` where the SDK option does not reach.
+That covers MCP config, MCP OAuth tokens, the MCP log, auth and model store defaults, and the crash log (review I1).
+`configureHttpDispatcher` (undici's global dispatcher) is called by the CLI entry points only, not by the SDK path.
+
+### 6. Packaging
+
+`@earendil-works/pi-coding-agent@1.3.0` is on the Artifactory mirror; its tarball answered 200 on 2026-12-10, and the
+mirror's latest is 1.6.1. The installed tree is about 148 MB with WASM, `quickjs-wasi` and the photon image library.
+It also loads extensions with `jiti` through dynamic imports. Nothing here proves it bundles into Electrobun's
+`main.js`.
+
+### 7. FreeHand lessons that apply
+
+From <seq:2734>:
+- Describe the environment instead of prescribing workflow.
+- Give the model a meter (turn, context, cost).
+- Boundaries belong to the environment, not to per-action prompts.
+- History is a file in the provider's format.
 
 ## Decision
 
-### D1. Runner: dev3's bun process spawns `pi --mode rpc` once per message
+### D1. Runner: the pi SDK inside dev3's bun process (decided by the user)
 
-| Option | Trade-off |
-|---|---|
-| **A. RPC child per message (rec)** | Process boundary, memory freed at exit, pi upgrades independently; dialogs, `abort` and `steer` all work |
-| B. pi SDK inside dev3's bun | No spawn cost, but agent memory, full-trust pi extensions and any hang or crash live in dev3 itself; pi targets Node (`engines.node >= 22.19`) |
-| C. `pi --mode json` per message | Simplest, but stdin is unused, so no dialogs, no `steer`, cancel only by signal |
-| D. A dev3 wrapper script per message embedding the SDK | Same as A plus a layer to maintain |
+**Where in the process.**
+- A. The main thread: lowest footprint, measured at 161 MB after 600 turns. One stuck extension freezes dev3's whole
+  event loop, and a hung `abort()` leaves no recovery.
+- **B. One long-lived harness Worker per account (rec).** Still in-process. The main thread never imports pi. A hang is
+  ended by `terminate()`. The memory high water is released by recycling the worker (239 → 74 MB). The `env` option
+  gives each account its own `PI_CODING_AGENT_DIR`, which closes review I1 without mutating `process.env`. The cost is
+  higher than A (239 MB) and terminating kills every live turn in that worker.
+- C. A Worker per turn: 246 ms per turn, and RSS kept rising (416 MB after 50 turns).
 
-A run: spawn with `cwd` = worktree, `--session-dir` + `--session-id` (D2), `--model`, the account's
-`PI_CODING_AGENT_DIR`, `DEV3_TASK_ID`, the harness protocol file and dev3's own pi extension. Then `prompt` and stream
-events to the renderer as push messages. Wait for `agent_settled`, close stdin, reap. One run per task at a time,
-guarded by a lock. A run that dev3 quits under (stdin EOF) or that crashes is marked `interrupted` and the task moves
-to Has Questions with a "Continue" action.
+**A turn**, all inside the account's worker:
+1. Take the task lock (below).
+2. `SessionManager.findById` then `open`, or `create(cwd, dir, { id })` (D2).
+3. Build every service explicitly from the account dir: `ModelRuntime.create({ authPath, modelsPath })`,
+   `SettingsManager`, and `DefaultResourceLoader({ cwd, agentDir, appendSystemPrompt, skillsOverride,
+   additionalExtensionPaths })`.
+4. `createAgentSession({ cwd, agentDir, … })` with a `createBashTool(cwd, { spawnHook })` that sets the task's whole
+   env: `DEV3_TASK_ID`, the account's variables and dev3's patched `PATH`.
+5. `bindExtensions({ uiContext })`, with dev3's host UI for confirm and select.
+6. `subscribe` → stream to the renderer.
+7. Await `prompt()` under the deadline.
+8. `dispose()`, then release the lock.
+
+Nothing task-specific outlives the turn: the model runtime, loader, session and listeners are all per turn. Only module
+code stays: pi itself, and extension factories, which pi caches per cwd and clears when the cwd changes.
+
+**Containment.**
+- **Deadlines:** every turn gets a wall deadline, plus an idle deadline with no event for N minutes. Then `abort()` with
+  a grace period. If `abort()` does not return (measured), the runner disposes without awaiting, marks the turn
+  `interrupted` and recycles the worker once it has no other live turn.
+- **Heartbeat:** the worker posts one every second. Ten silent seconds means a synchronous hang: the runner terminates
+  the worker, and every live turn in it becomes `interrupted` with a "Continue" action.
+- **Errors:** per-turn `try/finally`, the worker's `onerror`, and dev3's existing process handlers keep the app alive.
+- **Memory:** the runner recycles an idle worker after M turns or above a footprint threshold. H2 picks the numbers.
+
+**Trust (W3).** In-process there is no `--no-approve` flag, so the runner passes `resolveProjectTrust` to
+`reload()`:
+- `false` for a `foreignCode` task, so the branch's `.pi/extensions`, `.pi/mcp.json` and `.pi/settings.json` never load;
+- otherwise the account's saved pi decision, defaulting to `false`, because nobody can answer a prompt.
+
+`AGENTS.md` and `CLAUDE.md` context files load regardless of trust, as they do in pi.
+
+**Packaging and version (I3).**
+- `@earendil-works/pi-coding-agent` is an exact-version dependency (no `^`). It installs through the Artifactory
+  mirror via the repo's `.npmrc`; mirror URLs are scrubbed from `bun.lock`. Pick a release at least two weeks old,
+  because fresh tarballs can 403 there.
+- A pi upgrade is a dev3 release.
+- H2a's first gate is loading pi from the **packaged** `.app`. If bundling breaks jiti or WASM, ship pi's tree as a
+  copied resource and import it by path.
+- The user's own `pi` on PATH (the terminal pi preset) is unrelated and never opens harness transcripts.
+- pi declares `node >= 22.19`. Bun ran every scenario here. MCP, codemode, OAuth and images are untested under Bun.
+
+**Trusted tier in-process.** The user's enabled pi extensions are passed as `additionalExtensionPaths` to the worker's
+resource loader and loaded by pi's jiti. They run with the worker's rights, which are dev3's process rights. Consent
+says so.
+
+**Lock (W9).** `harness/<taskId>/run.lock` holds `{ pid, instance, runId, startedAt }` and is created exclusively.
+Liveness is the pid being alive plus a heartbeat mtime. A stale lock is taken over and noted in the ledger. Only the lock
+holder drains the task's on-disk message queue, so two dev3 instances never write one session tree.
+
+**dev3 quit, update or crash (W4).** In-process there is no runner to detach: every live turn dies with dev3. Options:
+- (a) a detached host: impossible without returning to a child process;
+- **(b) Defer (rec):** quit and the updater wait for live turns, with a "Quit anyway";
+- (c) Accept: interrupt and resume.
+
+(b) and (c) together: whatever still dies is marked `interrupted` in the ledger. The transcript shows its dangling tool
+call as "interrupted", not as an error (N8). A dev3 crash takes every live turn with it.
 
 ### D2. Transcript: pi's own JSONL in a new dev3-owned path
 
 | Option | Trade-off |
 |---|---|
-| **A. `~/.dev3.0/data/<slug>/harness/<taskId>/` via `--session-dir` (rec)** | Survives the worktree, one place per task, independent of account switches |
-| B. pi's default `~/.pi/agent/sessions/--<cwd>--/` | Grouped by the worktree path, which dies with the task; split per account dir |
+| **A. `~/.dev3.0/data/<slug>/harness/<taskId>/` (rec)** | Survives the worktree, one place per task, independent of account switches |
+| B. pi's default `~/.pi/agent/sessions/--<cwd>--/` | Keyed by the worktree path, which dies with the task; split per account |
 | C. Inside the worktree | Destroyed at completion |
-| D. A dev3-normalised copy next to pi's file | Two sources of truth that drift |
+| D. A dev3-normalised copy next to pi's file | Two sources of truth |
 
-The folder holds pi's `<timestamp>_dev3-<taskId>.jsonl` and dev3's `runs.jsonl`, an append-only ledger with one record
-per run: id, start, end, exit, outcome, pi version, pending approval or question. It is a **new parallel path**:
-nothing existing is moved, renamed or rewritten, and the slug is the frozen `projectSlug()`. Readers must tolerate
-unknown entry types and fields; an unknown entry renders as a generic block, never as an error. Since pi migrates files
-in place (Investigation §2), the runner refuses to run a pi older than the version recorded in the ledger. This keeps
-N-2 dev3 builds reading the transcript and never lets an older pi touch a newer file.
+The folder holds pi's `<timestamp>_dev3-<taskId>.jsonl`, dev3's `runs.jsonl` and `run.lock`. The ledger is
+append-only, one record per turn: id, start, end, outcome, pi version, session header version, and the pending approval
+or question. It is a **new parallel path** under the frozen `projectSlug()`; nothing existing is moved or renamed.
+
+**Versions (W8).** The writer is the pi that dev3 embeds, so an older dev3 means an older pi.
+- **The runner** refuses to open a session whose header version is newer than its pi's, or whose ledger names a newer
+  pi. An old pi can therefore never migrate a newer file.
+- **The reader** renders known entries and shows unknown ones as generic blocks. A newer header version is read-only,
+  with "Update dev3 to continue".
+
+**Retention (N9).** The folder is deleted with the task, kept on complete and cancel, and indexed by the conversation
+archive (H4c).
 
 ### D3. The lifecycle without a pane
 
-- **Status:** the runner observes the events itself, with no hook round trip. Spawn or `agent_start` →
-  `in-progress`. `agent_settled` → `review-by-user` (`review-by-ai` when Automatic AI Review is on). A parked approval
-  or question → `user-questions`. A stop with an error or a non-zero exit → `user-questions` plus an attention badge,
-  like Claude's `StopFailure`. `dev3 hook pi` is not used for harness tasks.
-- **Approvals:** the mechanism is a hybrid. The gate waits live through `ctx.ui.confirm` for a short window, then
-  parks with `block + terminate`. The answer starts the next run, which pre-approves exactly the parked call (by an
-  argument hash). Options:
-  1. Never ask, as upstream pi does.
-  2. Always wait live: the process stays resident for as long as the user is away.
-  3. Always park: every approval costs a model turn.
-  4. **Hybrid (rec).**
+- **Status** comes from `session.subscribe` events, with no hook round trip:
 
-  The default policy stays **never ask**, matching today's pi preset and the FreeHand lesson. An opt-in "ask for
-  destructive tools" policy reads MCP-style `annotations`. Approvals are host-owned UI, never a slot
-  (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`, Decision 5).
-- **Questions:** dev3's pi extension registers an `ask_user` tool (`model-only`, `terminate: true`). Its options render
-  as host-owned UI, and the answer becomes the next user message. A plain question in the final text needs nothing:
-  the run ends anyway.
-- **`dev3 message` and every hand-off:** `deliverAgentPrompt` gets a third arm, `harness`. No live run → start one with
-  the envelope as the prompt. A live run → RPC `follow_up` (rec; `steer` is an option for a "now" send). Messages that
-  arrive together become one run, as the tmux hold does today. Queued messages are written to disk first, so a restart
-  loses none. Scheduled messages, `dev3 pr watch` and the Create-PR, merge and rebase hand-offs need no change of their own.
-- **CLI inside a run:** the agent's bash runs `dev3 …` with `DEV3_TASK_ID` and cwd = worktree, unchanged. Notes, overview,
-  labels and `dev3 pr create` work as they do now. Blocking commands (`task move --status completed`, up to 10 min)
-  keep the run alive. An approved completion destroys the worktree and kills the run, while the transcript survives in D2.
-- **Notes at start:** the first run of a session gets the 5 newest notes, as Claude's `SessionStart` does.
-- **Protocol and skills:** skills come unchanged from `~/.agents/skills/`. The protocol goes through
-  `--append-system-prompt <file>` on every run, because pi does not persist it. It is a **harness body variant** in
-  `src/shared/agent-skill-content.ts`: no tmux, panes, peek, hibernate or "typed text" sections, and runs and status
-  described as the environment does them. It stays under `AGENT_SKILL_BODY_LIMIT` and gets its own budget-test entry.
-  A meter line (turn, context, cost) goes into the run's context through the extension, as FreeHand does.
-- **Surfaces that do not apply:** hibernate, wake, restart-agent-session, auto-hibernate and extra agents are hidden for
-  harness tasks. `dev3 peek` answers with the transcript tail. A user terminal is a plain shell pane opened on demand.
+  | Event | Column |
+  |---|---|
+  | A turn starts | `in-progress` |
+  | `prompt()` resolves | `review-by-user` (`review-by-ai` with Automatic AI Review) |
+  | A parked approval or question | `user-questions` |
+  | Error, deadline or interrupt | `user-questions` + attention |
 
-### D4. Plugin surface: two tiers
+- **Approvals (policy decided by the user).** The default is **never ask**, as upstream pi does. Opt-in "ask for
+  destructive tools" (it reads MCP-style `annotations`) uses the hybrid: a short live `confirm` through the host UI, then
+  park. Options: never ask, always wait live, always park, **hybrid (rec, accepted)**.
+  - Parking blocks **every** call in the batch with `terminate` (W1).
+  - On approval, the next turn's dev3 extension runs the approved call itself and injects its result. It does not wait
+    for the model to re-issue an identical call.
+  - A new user message while an approval is parked denies the call with "the user sent a new message instead".
+  - Approvals are host-owned, never a slot (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`).
+- **Questions:** dev3's built-in extension registers `ask_user` (`model-only`, `terminate`), with the same
+  batch rule. Its options render as host UI, and the answer becomes the next message.
+- **Inbound text:** `deliverAgentPrompt` gets a `harness` arm. With no live turn it starts one. With a live turn it calls
+  `session.followUp()` (rec; `steer()` for a "now" send). Messages are written to the on-disk queue first, and the lock
+  holder drains them, so messages arriving together become one turn and a restart loses none.
+- **CLI inside a turn:** the agent's bash runs `dev3 …` with `DEV3_TASK_ID` from the spawn hook and cwd = the worktree.
+  Blocking commands keep the turn alive. An approved completion destroys the worktree and ends the turn; the transcript
+  survives in D2.
+- **Notes:** the first turn of a session gets the 5 newest notes.
+- **Protocol (W5):** a **harness body variant** in `src/shared/agent-skill-content.ts` is passed as
+  `appendSystemPrompt` on every turn. It keeps the dev-server section and drops tmux, panes, peek and hibernate. It
+  stays under `AGENT_SKILL_BODY_LIMIT` with its own budget-test entry. Options:
+  - **`skillsOverride` filters out the shared `dev3` skill (rec)**, so the model sees one protocol;
+  - make the shared skill harness-aware;
+  - state precedence in the body.
 
-- **UI tier:** Cordis slots in the renderer, under honest full trust, with data-shaped contracts:
-  - `harnessMessageRenderers`, keyed by content-block type or custom message `customType`;
-  - `harnessToolRenderers`, keyed by `toolName`, with a `next()` fallback chain mirroring pi's `registerToolRenderer`;
-  - `harnessPanels`: side panels such as a PR tracker or a browser.
+  A meter line (turn, context, cost) comes from dev3's extension.
+- **tmux (W6):** the agent itself needs no terminal. `dev3 dev-server` and `dev3 pane run` keep working through a
+  terminal session created on demand (tmux or native) that is not attached to the agent. A user terminal is a plain
+  shell opened on demand.
+- **Hidden for harness tasks:** hibernate, wake, restart-agent-session, auto-hibernate and extra agents. `dev3 peek`
+  answers with the transcript tail.
 
-  Built-ins render text, thinking, bash, edit/write diffs, read and images. **Agent-authored HTML** renders in an
-  opaque-origin sandboxed iframe (`sandbox` without `allow-same-origin`), because the agent's HTML is untrusted content.
-  Options: a sandboxed iframe **(rec)**; sanitised inline HTML (fragile, and no scripts means no widgets); a dev3
-  artifact link only (loses the inline value).
-- **Trusted tier:** pi extensions in the pi process: tools, providers, context transforms, gates. dev3 passes the
-  enabled ones with `--extension` per run. Consent is the same full-trust consent as UI extensions, worded as "this
-  runs code with your account's rights". A pi tool's `details` pairs with a UI renderer of the same key, so one
-  extension can ship both halves.
+### D4. Output: Markdown rendered by dev3; plugins in two tiers (format decided by the user)
+
+The agent writes Markdown, as it does today. dev3 renders it in its own chat-style conversation view on Cordis with
+the existing `MarkdownContent` (Streamdown), switched from `mode="static"` to streaming, so partial Markdown renders
+while text arrives. **There is no agent-authored HTML and no iframe in v1.** An agent that wants HTML makes a dev3
+artifact (`dev3 show-artifact`), shown as a link card.
+
+- **Sanitising:** raw HTML in agent text stays literal (`remarkHtmlAsText`), and Streamdown's hardener runs.
+- **Links:** `http`, `https` and `mailto` only (`safeLinkHref`), opened outside the app. Relative and path links resolve
+  in the worktree. `<seq:N>` and `<pr:N>` become links.
+- **Images:** worktree-relative images go through `readFilePreview`, which caps their size and gates their path.
+  Remote images: **click to load (rec)**, against loading them inline as PR descriptions do, or never. A transcript is
+  partly attacker-influenced, because the agent reads web pages, so it must not fetch on view.
+- **Code blocks:** highlighting plus a copy action; Mermaid as in PR review.
+- **Other content:** thinking is collapsed. Tool calls are host cards: bash with output, edit/write as a diff through
+  the existing diff view, and read.
+
+Plugin tiers:
+- **UI tier (H5):** Cordis slots that extend the Markdown renderer and the conversation:
+  - `harnessMarkdownBlocks`, keyed by a fenced-code language (for example ` ```chart `), with fallback to the plain code
+    block;
+  - `harnessToolRenderers`, keyed by `toolName`, with a `next()` chain;
+  - `harnessPanels`.
+
+  They are data-shaped and run under honest full trust.
+- **Trusted tier:** pi extensions in the account's worker (D1).
 - **Never slots:** the composer's send path, approvals, `ask_user` answers, secret prompts, account and model pickers.
 
-### D5. Release isolation
+### D5. Release isolation: one setting; off means hidden (decided by the user)
 
-One global setting, `experimentalOwnHarness`, default off, listed in Settings → Advanced Experience. While it is off
-the harness leaves no trace: no preset, no create option, no conversation view, no runner start. Harness tasks created
-while it was on keep showing their transcript read-only when it is turned off, with the composer disabled. Data is
-never hidden or lost. Recommended over the alternatives: a per-project toggle multiplies the states to test; an env var
-fails the "a setting the user switches on" requirement; a hidden build flag ships dead code.
+`experimentalOwnHarness`, default off, in Settings → Advanced Experience. A task is a harness task when it has the new
+optional field **`Task.agentHost: "harness"`**, deliberately not `runtime`, which is taken (W7). The field goes into
+`docs/glossary.md`.
 
-### D6. Slicing (each PR small, straight to `main`, all of it behind D5)
+While the setting is off, nothing about harness tasks is visible or running, and their data stays on disk untouched.
+Turning the setting back on shows them again. The filter sits at these choke points:
 
-| PR | Ships | Behind the setting by |
-|---|---|---|
-| **H1** | The setting; task `runtime: "harness"` (optional field); create flow and an empty conversation view in place of the terminal; no tmux session for such tasks | The option and the view exist only while it is on |
-| **H2** | `src/bun/harness/` runner (D1), D2 storage and ledger, lock, abort, crash recovery; host-owned composer; transcript RPC + push events; plain-text rendering. The fake OpenAI endpoint becomes a test fixture | Only `runtime: "harness"` tasks reach it |
-| **H3** | Conversation UI on internal Cordis slots: built-in message and tool renderers, streaming, sandboxed HTML; approvals and composer host-owned | Same view as H1 |
-| **H4** | D3: statuses from events, the `harness` arm of `deliverAgentPrompt`, hybrid approvals, `ask_user`, notes, the harness protocol body, hidden pane-only surfaces, peek | Harness tasks only |
-| **H5** | D4: open the harness slots to extensions (minor `EXTENSION_API_VERSION` bump, docs, example); trusted-tier install, consent and per-run `--extension` | Slots register only while it is on |
-| **H6** | Dogfooding on the user's machine. Memory and parallelism measured against Claude Code with the method above, plus a real provider; then a release decision | No code beyond fixes |
+1. **The bun read seam:** `loadTasks` and `getTask` in `src/bun/data.ts`.
+   - They drop harness tasks, and `getTask` answers "not found".
+   - Every RPC list, socket CLI command, remote-mode client, poller and scheduler reads through them. No module outside
+     `data.ts` writes tasks.json, so filtering a read cannot erase anything on disk.
+   - Consumers where hiding would cost data or mislead a decision get an explicit unfiltered read:
+     - boot recovery's protected worktree paths;
+     - shared-media retention and deletion;
+     - board copy;
+     - the storage-switch and git-workflow blockers;
+     - port, resource and disk attribution.
+   - The setting is read from a module cache, refreshed at boot and on save, like `setFocusMode`.
+2. **The push seam:** `setPushMessage` (`src/bun/rpc-handlers/shared-pure.ts`). It drops `taskUpdated` for a harness
+   task, and id-only pushes (removal, sound, attention, toast, merge) for ids in an in-memory set that `data.ts` keeps.
+   It covers windows, browser clients and peer-instance broadcasts.
+3. **The notification seam:** `deliverTaskNotification` (`src/bun/rpc-handlers/shared.ts`), next to the existing
+   `isProjectSilenced` gate. It covers OS notifications, web push, outbound hooks and the notification log.
+4. **The CLI's direct reads:** the task lookups in `src/cli/context.ts` and `dev3 conversations`. They read the setting
+   straight from `settings.json`, as `src/cli/commands/pr.ts` does. `dev3 doctor --worktrees` stays unfiltered.
+
+`Task.hidden` is not reused: it already means "hidden from the Active Tasks sidebar". The new setting joins the
+`normalizeSettings` whitelist. An older build rewrites `settings.json` without unknown keys, so it turns the setting
+off, which fails safe (hidden). The harness tasks do not run while hidden: the runner, the schedulers and the pollers
+see no task.
+
+**Inbound traffic while off (W10).**
+- `dev3 message`, scheduled messages, `--start-after` and `pr watch` aimed at a hidden task are refused with a new
+  documented exit code in `src/shared/cli-exit-codes.ts`. Nothing is queued silently, because nobody could see the
+  queue.
+- The merge and rebase hand-offs skip a hidden task.
+- `dev3 task create` refuses a harness task while the setting is off.
+- Boot recovery never treats a harness task as a lost tmux run (W7).
+
+### D6. Slicing (each PR small, straight to `main`, all behind D5)
+
+| PR | Ships |
+|---|---|
+| **H1** | The setting, `Task.agentHost`, the glossary entry, the D5 choke-point filter and exit code; create flow and an empty view in place of the terminal; boot recovery skips harness tasks in this build |
+| **H2a** | `src/bun/harness/` headless: account worker, turn, D2 storage and ledger, lock, deadlines, heartbeat, recycle. Contract tests against the fake endpoint, which becomes a fixture: everything measured in Investigation §1 and §5. Also a memory regression check, and loading pi from the packaged app |
+| **H2b** | Host-owned composer; transcript RPC and push events; the Markdown conversation view, text only |
+| **H3** | Tool cards, thinking, streaming polish, images and links per D4, the interrupted and version states |
+| **H4a** | Statuses from events, the `harness` arm of `deliverAgentPrompt`, the on-disk queue |
+| **H4b** | Hybrid approvals, injected approved calls, `ask_user` |
+| **H4c** | The harness protocol body and skill filter, notes, hidden pane-only surfaces, peek, the conversation archive |
+| **H5** | Open the D4 slots (minor `EXTENSION_API_VERSION` bump, docs, example); trusted-tier install and consent |
+| **H6** | Dogfooding: footprint against Claude Code with the §4 method plus concurrent peaks, a real provider, MCP startup per turn, Windows; then a release decision |
 
 ## Risks
 
-- **Per-run cost:** every run re-reads the whole session file and respawns MCP servers. A 39 MB file still started in
-  under 0.3 s, but heavy MCP setups add latency per message. H6 measures this with a real provider.
-- **pi drift:** the RPC protocol, event names and session format belong to pi, and pi rewrites files on migration (D2
-  pins the minimum version). The matrix verified pi 0.99.2 and this design 1.3.0. Contract tests in H2 run a real pi
-  against the fake endpoint.
-- **Older dev3 builds** see a harness task with no tmux session. H1 must check what N-1 and N-2 do with it, and must not
-  let them try to launch an agent for it.
-- **Never-ask default:** a pi agent runs every tool without asking. The boundary is the environment (worktree, account,
-  OS user), as it is for today's pi preset. The opt-in gate is a convenience, not a sandbox.
-- **Adoption,** not technology, is the hard part. The harness must reach parity on the daily flows (messages, PRs,
-  approvals, notes) before users move.
+- **The in-process trade (user's choice).** These are the honest costs against a child process:
+  - pi and every trusted extension share dev3's process;
+  - a dev3 crash or quit ends every turn;
+  - a runaway session can take the app's memory with it (a 39 MB session peaked at about 470 MB);
+  - the high water stays until the worker recycles;
+  - process-level state (`process.title`, signals, `chdir`) is shared even across workers.
+
+  Workers contain the event loop and the JS heap, not the process.
+- **Hung abort:** measured. The design abandons the session and recycles the worker, so a misbehaving extension costs
+  every turn in its account's worker.
+- **Bun is not pi's declared host:** pi targets Node. A silent incompatibility in an untested path (MCP, codemode,
+  OAuth) shows up as a turn failure, not a crash. H2a's contract tests are the guard.
+- **pi drift:** events, session format and SDK signatures belong to pi. A version upgrade is a dev3 change with the
+  contract tests rerun.
+- **Older dev3 builds** see `agentHost` as an unknown field. H1 verifies that N-1 and N-2 do not try to launch an
+  agent for such a task.
+- **Never-ask default:** a harness agent runs every tool without asking. The boundary is the environment (worktree,
+  account, OS user), as for today's pi preset.
+- **Telemetry (N3):** the harness adds no egress. Prompts, transcripts and tool output never leave the machine. Any
+  later turn-count or duration event goes through `telemetryEnabled()` and the buckets in `telemetry-profile.ts`.
+- **Adoption,** not technology, is the hard part: parity on messages, PRs, approvals and notes comes first.
 
 ## Alternatives considered
 
-- **Claude Code or Codex per turn (`-p`)**: rejected by the user earlier; their interactive features would need
-  rebuilding anyway.
-- **A custom GUI over Claude Code or Codex**: rejected; the backend would stay closed and resident.
-- **A FreeHand-style harness of our own**: a minimal loop is attractive, but pi already provides sessions, providers,
-  accounts, extensions and RPC, and dev3 already supports it. Building a loop would redo that work.
-- **Keeping one pi RPC process per task alive between messages**: lower latency, but it gives back the memory win the
-  harness exists for.
+- **`pi --mode rpc` child per message:** H0's recommendation. Rejected by the user on 2026-12-10 in favour of the SDK in-process. It gave a
+  process boundary and released all memory at exit (79 MB footprint per run, 0 idle), for 230–320 ms of startup per
+  turn and a spawn per message.
+- **`pi --mode json` per message:** no dialogs and no `steer`; cancel only by signal.
+- **Agent-authored HTML in a sandboxed iframe, or sanitised inline HTML:** rejected by the user. Markdown plus dev3
+  artifacts covers it, and renderer slots come later.
+- **Harness tasks read-only while the setting is off:** rejected by the user in favour of hiding them.
+- **Claude Code or Codex per turn, or a custom GUI over them:** rejected earlier; their backends stay closed and
+  resident.
+- **A FreeHand-style loop of our own:** pi already provides sessions, providers, accounts, extensions and an SDK.
+- **One pi session kept alive per task between messages:** gives back the memory win.

@@ -20,7 +20,7 @@ developer experience is a first-class part of the goal, not an afterthought.
 | 2 | Agent DX for writing extensions | Skill shipped (`dev3-extensions`, 2026-11-07); `dev3 extension` CLI not started |
 | 3 | Reliability bar: what "works well and reliably" means before migrating more | Partly covered by phase 1; versioning policy decided |
 | 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal migration track done (every surface on internal slots, built-ins only; shipped in v1.65.2); opening track started: `commands` is the first slot opened (API 1.2.0), the template for the rest |
-| 5 | dev3's own agent harness: Pi backend, Cordis frontend | Not started; begins after the opening-track preconditions, behind a default-off setting |
+| 5 | dev3's own agent harness: Pi backend, Cordis frontend | Design decided (H0, 2026-12-10); H1 not started; ships behind a default-off setting |
 
 ### Phase 1: Board views on Cordis (umbrella PR #2143)
 
@@ -246,15 +246,15 @@ the example extension and the `dev3-extensions` skill. Three rules learned on `c
 ### Phase 5: dev3's own agent harness (Pi backend, Cordis frontend)
 
 The Cordis GUI move (phases 1–4) is the frontend half of dev3's own agent harness. The backend is Pi, already a
-supported dev3 harness; the frontend is the Cordis slot platform. An agent conversation renders as HTML (images,
-widgets, HTML the agent writes) rather than a terminal, and every part of that UI is a plugin. Goals recorded on
+supported dev3 harness; the frontend is the Cordis slot platform. The agent writes Markdown, which dev3 renders in a
+chat-style view rather than a terminal, and the renderer and the rest of that UI extend through plugins. Goals recorded on
 2026-11-21 and restated on 2026-12-09.
 
 Why:
 
 - **Memory.** Today every Claude Code or Codex task keeps a process alive even while idle, and hibernating is the only
-  lever. That is the main limit on how many agents run in parallel. The harness runs per message: it starts for one
-  turn and exits, while the UI keeps showing the conversation.
+  lever. That is the main limit on how many agents run in parallel. The harness runs per message: one turn, then
+  nothing task-specific stays resident, while the UI keeps showing the conversation.
 - **Large text.** Terminal UIs are hard to use with large volumes of text.
 - **Customisation.** Backend and frontend can both be changed through plugins.
 
@@ -274,9 +274,11 @@ What it changes:
   with capabilities is the ready upgrade path (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`,
   "Upgrade path").
 
-Design (H0, proposed, waiting for approval): `decisions/2026/12/09/own-harness-design.md`. Pi runs once per message in
-RPC mode and exits; the transcript is pi's JSONL under a new `~/.dev3.0/data/<slug>/harness/<taskId>/` path. That
-record also maps the lifecycle, splits the plugin surface into a UI tier and a pi-side tier, and slices H1–H6.
+Design (H0, decided on 2026-12-10): `decisions/2026/12/09/own-harness-design.md`. The pi SDK runs inside dev3's bun
+process, in one worker per account, for one turn per message, and the session is disposed after it. The transcript is
+pi's JSONL under a new `~/.dev3.0/data/<slug>/harness/<taskId>/` path. Output is Markdown rendered by dev3, and harness
+tasks are hidden while the setting is off. The record also maps the lifecycle and the two plugin tiers, and slices
+H1–H6.
 
 ## Tech debt
 
