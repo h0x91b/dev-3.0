@@ -407,10 +407,20 @@ describe("staleServerBinary", () => {
 
 	// lsof names a hardlinked file by the link last looked up; once the bundle is gone it prints the bare basename.
 	it("recognises a mirror-hosted server by its inode dir whatever path lsof names, and reports a deleted mirror", () => {
-		expect(staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF(MIRRORED(7), 7) }, [MIRRORED(7), `${MIRRORS}/7`]).d)).toBeNull();
-		expect(staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF("/tmux", 7) }, [`${MIRRORS}/7`]).d)).toBeNull();
-		expect(staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF("/tmux", 7) }).d)).toBeNull();
+		expect(staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF(MIRRORED(7), 7, 2) }, [MIRRORED(7), `${MIRRORS}/7`]).d)).toBeNull();
+		expect(staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF("/tmux", 7, 2) }, [`${MIRRORS}/7`]).d)).toBeNull();
+		expect(staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF("/tmux", 7, 2) }).d)).toBeNull();
 		expect(staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF(MIRRORED(7), 7, 0) }).d)).toBe("deleted");
+	});
+
+	// Seen on three Macs in Dec 2026: an update or a same-version reinstall gives the bundle's tmux a new inode,
+	// the old mirror keeps the server's file alive with one link, and tccd stops crediting that server.
+	it("reports a server whose mirror outlived its bundle, whatever path lsof names", () => {
+		const replaced = (path: string) =>
+			staleServerBinary(OPTS, deps(SERVER, { exitCode: 0, out: LSOF(path, 7, 1) }, [BUNDLED, MIRRORED(7), `${MIRRORS}/7`], { [BUNDLED]: 8 }).d);
+		expect(replaced(MIRRORED(7))).toBe("deleted");
+		expect(replaced("/tmux")).toBe("deleted");
+		expect(replaced(BUNDLED)).toBe("deleted");
 	});
 
 	it("reports an executable with nothing left at its path, or in another still present dev3 bundle", () => {
