@@ -127,14 +127,14 @@ export function parseProcLaunch(text: string | null): number | null {
 	return Number.isFinite(ms) ? ms : null;
 }
 
-/** The newest report for `pid` whose process launched when the run's file was created; an unreadable launch time is accepted. */
+/** The newest report for `pid` whose process launched no later than the run's file was created; an unreadable launch time is accepted. */
 export function pickIpsForPid(candidates: ParsedIps[], pid: number, runCreatedAtMs: number): ParsedIps | null {
 	let best: ParsedIps | null = null;
 	for (const c of candidates) {
 		if (c.pid !== pid) continue;
 		const launchedAt = parseProcLaunch(c.procLaunch);
 		// A dead run's pid can be reused by an unrelated Bun that crashes later.
-		if (launchedAt !== null && Math.abs(launchedAt - runCreatedAtMs) > CLOCK_SLACK_MS) continue;
+		if (launchedAt !== null && launchedAt > runCreatedAtMs + CLOCK_SLACK_MS) continue;
 		if (!best || (c.captureTime ?? "") >= (best.captureTime ?? "")) best = c;
 	}
 	return best;
