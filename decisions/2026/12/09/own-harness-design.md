@@ -1,14 +1,18 @@
 # dev3's own agent harness: Pi backend, Cordis frontend (H0 design)
 
-Status: **Decided on 2026-12-10.**
-- **Decided by the user:** D1 (the runner is the pi SDK inside dev3's bun process, against H0's recommendation), D3's
-  approval policy, D4's output format (Markdown rendered by dev3, no agent HTML), and D5 (harness tasks are hidden while
-  the setting is off).
-- **Needs the user's approval:** D1's placement inside the process, **one long-lived Worker per account** (H0's
-  recommendation; the user chose "in-process", and this keeps pi off dev3's main thread). Also D1's packaging, **pi
-  bundled as a lazily imported chunk**.
-- **Recommended by H0** and reviewed in <seq:2770>: everything else. Where a choice lists options, the recommended one
-  is marked **(rec)**.
+Status: **Accepted (decided by the user on 2026-12-11).**
+- **The user's own choices (2026-12-10):**
+  - D1: the runner is the pi SDK inside dev3's bun process, against H0's recommendation;
+  - D3: the approval policy;
+  - D4: the output format, Markdown rendered by dev3 with no agent HTML;
+  - D5: harness tasks are hidden while the setting is off.
+- **Approved by the user on 2026-12-11:**
+  - D1's placement: **one long-lived Worker per account**;
+  - D1's packaging: **pi bundled as a lazily imported chunk**;
+  - the design overall, including D5's storage: harness tasks in a parallel `harness-tasks.json` with their own
+    worktree root.
+- **Proposed by H0** and reviewed in <seq:2770>: the rest. Where a choice lists options, the recommended one is marked
+  **(rec)**.
 
 The packaging spike (D6, S0) comes first; if it fails, D1 is reopened. Track H lives in `docs/extensions-platform.md` (Phase 5).
 
@@ -239,14 +243,16 @@ call as "interrupted", not as an error (N8). A dev3 crash takes every live turn 
 
 | Option | Trade-off |
 |---|---|
-| **A. `~/.dev3.0/data/<slug>/harness/<taskId>/` (rec)** | Survives the worktree, one place per task, independent of account switches |
+| **A. `<projectDataDir>/harness/<taskId>/` (rec)** | Survives the worktree, one place per task, independent of account switches |
 | B. pi's default `~/.pi/agent/sessions/--<cwd>--/` | Keyed by the worktree path, which dies with the task; split per account |
 | C. Inside the worktree | Destroyed at completion |
 | D. A dev3-normalised copy next to pi's file | Two sources of truth |
 
 The folder holds pi's `<timestamp>_dev3-<taskId>.jsonl`, dev3's `runs.jsonl` and `run.lock`. The ledger is
 append-only, one record per turn: id, start, end, outcome, pi version, session header version, and the pending approval
-or question. It is a **new parallel path** under the frozen `projectSlug()`; nothing existing is moved or renamed.
+or question. It is a **new parallel path** resolved through `projectDataDir()` (`src/shared/project-storage.ts`). By
+default that is `~/.dev3.0/data/<slug>/` under the frozen `projectSlug()`. Under in-project storage it is
+`<project>/.dev3/data/`, and the storage switch's tree copy carries it along. Nothing existing is moved or renamed.
 
 **Versions (W8).** The writer is the pi that dev3 embeds, so an older dev3 means an older pi.
 - **The runner** refuses to open a session whose header version is newer than its pi's, or whose ledger names a newer
@@ -375,9 +381,33 @@ default agent in that worktree, and nothing shipped later can fix that build. Op
 - **A. Keep harness tasks in a parallel file (rec):** `harness-tasks.json` next to `tasks.json`, the
   "new parallel path" pattern from AGENTS.md. Older builds never read it, so they never see the tasks. "Hidden while
   off" is then simply not loading that file. `data.ts` reads both files, and every mutator routes by `agentHost`.
+  - **Location:** the file lives in `projectDataDir()` like `tasks.json`, so in-project storage keeps it in the
+    project.
+  - **Worktree root (R2-W2):** harness task dirs get their own root, `~/.dev3.0/harness-worktrees/<slug>/<id>/`
+    (`<project>/.dev3/harness-worktrees/` under in-project storage). An older build's `dev3 doctor --worktrees` scans
+    only `worktrees/` roots. Without this, it would report every harness task dir as `orphaned` ("no task record in
+    any project"), and a user who trusts that report would delete merged ones with `--orphans`. The daily cleanup job
+    never prunes orphans, so the risk is a manual run. The new build's `taskDirFor` and doctor learn the new root.
+    Options:
+    - **a separate root (rec)**;
+    - a marker file in the task dir, which older doctors ignore anyway, so it does not help;
+    - accept it as a residual risk.
+  - **Every direct reader of `tasks.json` must also read `harness-tasks.json` (R2-W1).** These bypass `data.ts`
+    (grep of `projectTasksFile` and `tasks.json`, 2026-12-10):
+    - `src/cli/context.ts`, in seven places: `resolveFromWorktreePath`, `resolveFromVirtualPath`, `resolveFromEnv`
+      (`DEV3_TASK_ID`, which is what every `dev3` call made by the harness agent depends on), the legacy-path probe,
+      `taskIdsWithSeq`, `expandShortId` and `readTaskDirect`;
+    - `src/cli/commands/conversations.ts` `loadProjectTasks`;
+    - `src/cli/commands/doctor-worktrees.ts` `readTasks`, also used by the daily cleanup job;
+    - `src/bun/rpc-handlers/settings-config.ts`, the storage-switch file comparison;
+    - `src/bun/project-storage-switch.ts` `restampUnstartedTasks`, which must restamp unstarted harness tasks too.
+
+    H1 routes all of them through one shared helper that returns both files. The n5 test fails on any new direct
+    parse of a tasks file, not only on new `loadTasks` callers.
   - **Cost, seq:** an older build allocates seqs from `tasks.json` alone (`nextSeq`), so it can reuse a harness task's
-    seq. The new build allocates from both files. On a duplicate seq found at load time it re-seqs the harness task
-    and notes it in the ledger; the task `id` never changes.
+    seq. The new build allocates from both files. On a duplicate seq found at load time it re-seqs the harness task,
+    keeping the `id`, and records the old seq as an alias on the task and in the ledger. A `seq:N` lookup that hits an
+    alias then warns about the ambiguity instead of silently picking one task (r2-n2).
 - B. Reuse a marker older builds refuse to activate (draft, or a terminal status). It is a lie in the data model, and a
   draft has no worktree, so worktree cleanup could act on it.
 - C. Accept the risk, and rely on H1 verifying N-1 and N-2 by hand.
@@ -402,7 +432,7 @@ builds, but it would make it the only setting that does.
 | PR | Ships |
 |---|---|
 | **S0** | Spike, not merged as product code: pi built as a chunk inside Electrobun's build, a worker started from the packaged `.app`, the fake-endpoint turn with an extension, an image and codemode; the size delta measured on the real artifact. A failure reopens D1 |
-| **H1** | The setting, `Task.agentHost`, `harness-tasks.json` and its seq rule, the glossary entry, the D5 choke-point filter, the `loadTasks` caller classification and its test, the exit code; the create flow and an empty view in place of the terminal; boot recovery skips harness tasks in this build |
+| **H1** | The setting, `Task.agentHost`, `harness-tasks.json` with its seq and alias rule, the harness worktree root, the shared tasks-file helper for every direct reader (D5), the glossary entry, the D5 choke-point filter, the `loadTasks` caller classification and its test, the exit code; the create flow and an empty view in place of the terminal; boot recovery skips harness tasks in this build |
 | **H2a** | `src/bun/harness/` headless: account worker, turn, D2 storage and ledger, lock, deadlines, heartbeat, recycle. Contract tests against the fake endpoint, which becomes a fixture: everything in Investigation §1, §5 and the Appendix, plus the `foreignCode` trust test (D1). Also a memory regression check |
 | **H2b** | Host-owned composer; transcript RPC and push events; the Markdown conversation view, text only |
 | **H3** | Tool cards, thinking, streaming polish, images and links per D4, the interrupted and version states |
@@ -430,8 +460,12 @@ builds, but it would make it the only setting that does.
   OAuth) shows up as a turn failure, not a crash. H2a's contract tests are the guard.
 - **pi drift:** events, session format and SDK signatures belong to pi. A version upgrade is a dev3 change with the
   contract tests rerun.
-- **Older dev3 builds** never see harness tasks, because they live in `harness-tasks.json` (D5). What remains is a
-  possible duplicate seq, which the new build repairs, and the stripped setting, which fails safe.
+- **Older dev3 builds** never see harness tasks on the board, because they live in `harness-tasks.json`, nor their
+  task dirs in `doctor --worktrees`, because those have their own root (D5). What remains:
+  - a possible duplicate seq, which the new build repairs and keeps as an alias;
+  - the stripped setting, which fails safe;
+  - an older build's shared-media retention, which cannot see harness tasks' references, so after 60 days it may prune
+    media that only a harness task uses.
 - **Never-ask default:** a harness agent runs every tool without asking. The boundary is the environment (worktree,
   account, OS user), as for today's pi preset.
 - **Telemetry (N3):** the harness adds no egress. Prompts, transcripts and tool output never leave the machine. Any

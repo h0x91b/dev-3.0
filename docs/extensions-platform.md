@@ -20,7 +20,7 @@ developer experience is a first-class part of the goal, not an afterthought.
 | 2 | Agent DX for writing extensions | Skill shipped (`dev3-extensions`, 2026-11-07); `dev3 extension` CLI not started |
 | 3 | Reliability bar: what "works well and reliably" means before migrating more | Partly covered by phase 1; versioning policy decided |
 | 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal migration track done (every surface on internal slots, built-ins only; shipped in v1.65.2); opening track started: `commands` is the first slot opened (API 1.2.0), the template for the rest |
-| 5 | dev3's own agent harness: Pi backend, Cordis frontend | Design decided (H0, 2026-12-10); H1 not started; ships behind a default-off setting |
+| 5 | dev3's own agent harness: Pi backend, Cordis frontend | Design accepted (H0, 2026-12-11); S0 spike and H1 not started; ships behind a default-off setting |
 
 ### Phase 1: Board views on Cordis (umbrella PR #2143)
 
@@ -274,9 +274,9 @@ What it changes:
   with capabilities is the ready upgrade path (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`,
   "Upgrade path").
 
-Design (H0, decided on 2026-12-10): `decisions/2026/12/09/own-harness-design.md`. The pi SDK runs inside dev3's bun
+Design (H0, accepted on 2026-12-11): `decisions/2026/12/09/own-harness-design.md`. The pi SDK runs inside dev3's bun
 process, in one worker per account, for one turn per message, and the session is disposed after it. The transcript is
-pi's JSONL under a new `~/.dev3.0/data/<slug>/harness/<taskId>/` path. Output is Markdown rendered by dev3, and harness
+pi's JSONL under a new `harness/<taskId>/` folder in the project's data dir. Output is Markdown rendered by dev3, and harness
 tasks are hidden while the setting is off. The record also maps the lifecycle and the two plugin tiers, and slices
 H1–H6.
 
