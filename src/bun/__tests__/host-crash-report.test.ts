@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	buildBunReportTrace, buildCrashSummary, containsBunPanic, extractStderrTail, hostLogBase, parseHostFileName, parseHostHeaderBun, parseIps,
-	pickIpsForPid, processBelongsToRun, selectHostFilesToPrune, vlq, type IpsFrame,
+	parseProcLaunch, pickIpsForPid, selectHostFilesToPrune, vlq, type IpsFrame,
 } from "../host-crash-report";
 
 const FRAMES: Array<[number, number]> = [
@@ -103,8 +103,22 @@ describe("pickIpsForPid", () => {
 		const a = parseIps(ipsText({ ...BODY, captureTime: "2026-12-08 11:00:00" }))!;
 		const b = parseIps(ipsText({ ...BODY, captureTime: "2026-12-08 12:00:00" }))!;
 		const other = parseIps(ipsText({ ...BODY, pid: 1 }))!;
-		expect(pickIpsForPid([a, other, b], 4242)).toBe(b);
-		expect(pickIpsForPid([other], 4242)).toBeNull();
+		const created = Date.UTC(2026, 11, 8, 10);
+		expect(pickIpsForPid([a, other, b], 4242, created)).toBe(b);
+		expect(pickIpsForPid([other], 4242, created)).toBeNull();
+	});
+
+	it("does not match a report of a later process that reused the pid", () => {
+		const reused = parseIps(ipsText({ ...BODY, procLaunch: "2026-12-09 13:06:16.1234 +0000" }))!;
+		expect(pickIpsForPid([reused], 4242, Date.UTC(2026, 11, 8, 10))).toBeNull();
+		expect(pickIpsForPid([reused], 4242, Date.UTC(2026, 11, 9, 13, 6, 40))).toBe(reused);
+	});
+
+	it("accepts a report whose launch time is missing or unreadable", () => {
+		const missing = parseIps(ipsText({ ...BODY, procLaunch: undefined }))!;
+		const junk = parseIps(ipsText({ ...BODY, procLaunch: "yesterday" }))!;
+		expect(pickIpsForPid([missing], 4242, 0)).toBe(missing);
+		expect(pickIpsForPid([junk], 4242, 0)).toBe(junk);
 	});
 });
 
@@ -161,20 +175,16 @@ describe("parseHostHeaderBun", () => {
 	});
 });
 
-describe("processBelongsToRun", () => {
-	const created = Date.UTC(2026, 11, 9, 8, 5, 3);
-
-	it("accepts a process that started before the run's file or within the clock slack", () => {
-		expect(processBelongsToRun(created - 5000, created)).toBe(true);
-		expect(processBelongsToRun(created + 30_000, created)).toBe(true);
+describe("parseProcLaunch", () => {
+	it("reads the .ips launch time with its zone offset", () => {
+		expect(parseProcLaunch("2026-12-07 22:29:22.5565 +0300")).toBe(Date.UTC(2026, 11, 7, 19, 29, 22, 556));
+		expect(parseProcLaunch("2026-12-07 22:29:22 -0130")).toBe(Date.UTC(2026, 11, 7, 23, 59, 22));
 	});
 
-	it("rejects a process that started well after the run, a reused pid", () => {
-		expect(processBelongsToRun(created + 3600_000, created)).toBe(false);
-	});
-
-	it("keeps a pid alive when the start time cannot be read", () => {
-		expect(processBelongsToRun(null, created)).toBe(true);
+	it("returns null for anything else", () => {
+		expect(parseProcLaunch(null)).toBeNull();
+		expect(parseProcLaunch("")).toBeNull();
+		expect(parseProcLaunch("2026-12-07")).toBeNull();
 	});
 });
 

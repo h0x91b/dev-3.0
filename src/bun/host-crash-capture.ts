@@ -7,7 +7,7 @@ import { createLogger, getLogPath } from "./logger";
 import { spawnSync } from "./spawn";
 import {
 	buildCrashSummary, CLOCK_SLACK_MS, containsBunPanic, extractStderrTail, hostLogBase, parseHostFileName, parseHostHeaderBun, parseIps,
-	pickIpsForPid, processBelongsToRun, selectHostFilesToPrune, STDERR_TAIL_CHARS, type BunRuntimeInfo, type HostFileName, type ParsedIps,
+	pickIpsForPid, selectHostFilesToPrune, STDERR_TAIL_CHARS, type BunRuntimeInfo, type HostFileName, type ParsedIps,
 } from "./host-crash-report";
 
 const log = createLogger("host-crash");
@@ -25,8 +25,8 @@ function crashDir(): string {
 
 function processStartMs(pid: number): number | null {
 	try {
-		const result = spawnSync(["ps", "-p", String(pid), "-o", "lstart="], { stdout: "pipe", stderr: "ignore", env: { LC_ALL: "C" } });
-		const ms = Date.parse(result.stdout.toString().trim().replace(/\s+/g, " "));
+		const result = spawnSync(["ps", "-p", String(pid), "-o", "lstart="], { stdout: "pipe", stderr: "ignore", env: { LC_ALL: "C", TZ: "UTC" } });
+		const ms = Date.parse(`${result.stdout.toString().trim().replace(/\s+/g, " ")} UTC`);
 		return result.exitCode === 0 && Number.isFinite(ms) ? ms : null;
 	} catch {
 		return null;
@@ -41,7 +41,8 @@ function isHostRunAlive(pid: number, createdAtMs: number): boolean {
 		// EPERM means another user's process reused the pid; every dev3 host runs as this user.
 		return false;
 	}
-	return processBelongsToRun(processStartMs(pid), createdAtMs);
+	const startedAtMs = processStartMs(pid);
+	return startedAtMs === null || startedAtMs <= createdAtMs + CLOCK_SLACK_MS;
 }
 
 function isStderrDevNull(): boolean {
@@ -183,7 +184,6 @@ export interface ReportOptions {
 	dir?: string;
 	reportsDir?: string;
 	platform?: NodeJS.Platform;
-	pid?: number;
 	nowMs?: number;
 	isAlive?: (pid: number, createdAtMs: number) => boolean;
 	bun?: BunRuntimeInfo;
@@ -193,7 +193,6 @@ export interface ReportOptions {
 export function reportPreviousHostCrashes(options: ReportOptions = {}): number {
 	const dir = options.dir ?? crashDir();
 	const platform = options.platform ?? process.platform;
-	const currentPid = options.pid ?? process.pid;
 	const isAlive = options.isAlive ?? isHostRunAlive;
 	const nowMs = options.nowMs ?? Date.now();
 	const bunGlobal = (globalThis as { Bun?: { version?: string; revision?: string } }).Bun;
@@ -211,7 +210,7 @@ export function reportPreviousHostCrashes(options: ReportOptions = {}): number {
 	let reported = 0;
 	for (const name of names) {
 		const parsed = parseHostFileName(name);
-		if (!parsed || parsed.kind !== "stderr" || parsed.pid === currentPid || existing.has(`${parsed.base}.crash.json`)) continue;
+		if (!parsed || parsed.kind !== "stderr" || existing.has(`${parsed.base}.crash.json`)) continue;
 		if (isAlive(parsed.pid, parsed.createdAtMs)) continue;
 		try {
 			if (platform === "darwin") {
@@ -238,10 +237,8 @@ interface RunToReport {
 /** Inspects one finished run and writes its sidecar; returns true when a crash was logged. */
 function reportRun({ dir, name, parsed, platform, nowMs, bun, reports }: RunToReport): boolean {
 	const since = parsed.createdAtMs - CLOCK_SLACK_MS;
-	const ips = pickIpsForPid(reports.filter((r) => r.mtimeMs >= since).map((r) => r.ips), parsed.pid);
+	const ips = pickIpsForPid(reports.filter((r) => r.mtimeMs >= since).map((r) => r.ips), parsed.pid, parsed.createdAtMs);
 	const tail = extractStderrTail(readFileTail(join(dir, name), STDERR_TAIL_CHARS * 2));
-	// The link must come from the Bun that crashed, not the one running now.
-	const crashedBun = { ...bun, ...parseHostHeaderBun(readFileHead(join(dir, name), 512)) };
 	const sidecar = join(dir, `${parsed.base}.crash.json`);
 	if (ips === null && !containsBunPanic(tail)) {
 		// macOS writes the .ips well after the crash: a recent run is left for the next launch instead of closed as clean.
@@ -249,6 +246,8 @@ function reportRun({ dir, name, parsed, platform, nowMs, bun, reports }: RunToRe
 		writeFileSync(sidecar, JSON.stringify({ crash: null }), { mode: 0o600 });
 		return false;
 	}
+	// The link must come from the Bun that crashed, not the one running now.
+	const crashedBun = { ...bun, ...parseHostHeaderBun(readFileHead(join(dir, name), 512)) };
 	const summary = buildCrashSummary(parsed.pid, ips, tail, crashedBun);
 	log.error("Previous dev3 run crashed", { ...summary });
 	writeFileSync(sidecar, JSON.stringify(summary), { mode: 0o600 });

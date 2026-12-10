@@ -119,10 +119,22 @@ export function parseIps(text: string): ParsedIps | null {
 	};
 }
 
-export function pickIpsForPid(candidates: ParsedIps[], pid: number): ParsedIps | null {
+/** `2026-12-09 13:06:16.1234 +0300` as epoch ms, or null when it does not look like that. */
+export function parseProcLaunch(text: string | null): number | null {
+	const m = text ? /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d+))? ([+-]\d{2})(\d{2})$/.exec(text) : null;
+	if (!m) return null;
+	const ms = Date.parse(`${m[1]}T${m[2]}.${(m[3] ?? "").padEnd(3, "0").slice(0, 3)}${m[4]}:${m[5]}`);
+	return Number.isFinite(ms) ? ms : null;
+}
+
+/** The newest report for `pid` whose process launched when the run's file was created; an unreadable launch time is accepted. */
+export function pickIpsForPid(candidates: ParsedIps[], pid: number, runCreatedAtMs: number): ParsedIps | null {
 	let best: ParsedIps | null = null;
 	for (const c of candidates) {
 		if (c.pid !== pid) continue;
+		const launchedAt = parseProcLaunch(c.procLaunch);
+		// A dead run's pid can be reused by an unrelated Bun that crashes later.
+		if (launchedAt !== null && Math.abs(launchedAt - runCreatedAtMs) > CLOCK_SLACK_MS) continue;
 		if (!best || (c.captureTime ?? "") >= (best.captureTime ?? "")) best = c;
 	}
 	return best;
@@ -133,11 +145,6 @@ export function parseHostHeaderBun(text: string): { version: string; revision: s
 	// `app=` is the build label and holds spaces, so match the fields that end the line.
 	const m = / pid=\d+ app=.* bun=(\S+) revision=(\S+)$/.exec(text.split("\n", 1)[0]);
 	return m && m[1] !== "?" && m[2] !== "?" ? { version: m[1], revision: m[2] } : null;
-}
-
-/** A live pid belongs to the run only if the process started no later than the run's file was created. */
-export function processBelongsToRun(startedAtMs: number | null, runCreatedAtMs: number): boolean {
-	return startedAtMs === null || startedAtMs <= runCreatedAtMs + CLOCK_SLACK_MS;
 }
 
 const ANSI_ESCAPE = /\u001b\[[0-9;?]*[A-Za-z]/g;
@@ -178,7 +185,6 @@ export interface BunRuntimeInfo {
 /** `ips` is null when only the stderr tail showed a panic. */
 export function buildCrashSummary(pid: number, ips: ParsedIps | null, stderrTail: string, bun: BunRuntimeInfo): CrashSummary {
 	const thread = ips && ips.faultingThread !== null ? (ips.threads[ips.faultingThread] ?? null) : null;
-	// A version change between the crash and this restart can make the link point at the wrong Bun.
 	const trace = ips && thread ? buildBunReportTrace({ ...bun, signal: ips.signal, frames: thread.frames }) : null;
 	return {
 		pid,

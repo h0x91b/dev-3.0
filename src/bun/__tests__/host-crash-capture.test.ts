@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { redirectHostStderr, reportPreviousHostCrashes } from "../host-crash-capture";
+import { hostLogBase } from "../host-crash-report";
 
 const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("../logger", () => ({
@@ -62,7 +63,7 @@ describe("reportPreviousHostCrashes", () => {
 		})}`;
 
 	const options = (dir: string, reportsDir: string) => ({
-		dir, reportsDir, platform: "darwin" as const, pid: 1, isAlive: () => false, bun, nowMs: createdAt.getTime() + 3600_000,
+		dir, reportsDir, platform: "darwin" as const, isAlive: () => false, bun, nowMs: createdAt.getTime() + 3600_000,
 	});
 
 	it("reports a crash matched by pid and writes a sidecar", () => {
@@ -171,9 +172,17 @@ describe("reportPreviousHostCrashes", () => {
 		expect(warn).toHaveBeenCalledTimes(1);
 	});
 
-	it("marks a clean run, and leaves live and current runs alone", () => {
+	it("never reports this host's own file", () => {
 		const { dir, reportsDir } = setup();
-		for (const pid of [400, 1, 500]) {
+		const own = `${hostLogBase(new Date(), process.pid)}.stderr.log`;
+		writeFileSync(join(dir, own), "header\npanic(Worker): boom\n");
+		expect(reportPreviousHostCrashes({ ...options(dir, reportsDir), platform: "linux", isAlive: undefined, nowMs: Date.now() })).toBe(0);
+		expect(readdirSync(dir)).toEqual([own]);
+	});
+
+	it("marks a clean run, and leaves a live run alone", () => {
+		const { dir, reportsDir } = setup();
+		for (const pid of [400, 500]) {
 			const file = join(dir, `host-20261208-100000-${pid}.stderr.log`);
 			writeFileSync(file, "header\n");
 			touch(file, nowMs - 11 * 60_000);
