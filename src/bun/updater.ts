@@ -72,7 +72,7 @@ export function shouldRemindAboutReadyUpdate(now: number = Date.now()): boolean 
 	return true;
 }
 
-/** A replacement re-announces only on the reminder cadence; a true answer consumes the slot (resets remindedAt), so call it once per finished download. */
+/** A replacement re-announces only on the reminder cadence; announcing a replacement consumes the reminder slot (resets remindedAt), so call it once per finished download. */
 export function shouldAnnounceDownload(replacedReady: boolean, now: number = Date.now()): boolean {
 	return !replacedReady || shouldRemindAboutReadyUpdate(now);
 }
