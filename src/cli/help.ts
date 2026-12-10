@@ -253,8 +253,8 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "update",
-				usage: 'dev3 task update [<id>] [--title "..."] [--description "..." | --description -] [--priority P0..P4] [--manual-completion on|off] [--self-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>[,<id>...]]] [--start-after <id> [--until completed|merged] [--agent <id> [--config <id>]] | --no-start-after]',
-				summary: "Update a task's title, description, priority, completion policy, type, epic, dependencies, or start-after condition.",
+				usage: 'dev3 task update [<id>] [--title "..."] [--description "..." | --description -] [--priority P0..P4] [--manual-completion on|off] [--self-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>[,<id>...]]] [--start-after <id> [--until completed|merged] [--agent <id> [--config <id>]] | --no-start-after] [--branch <ref> | --no-branch]',
+				summary: "Update a task's title, description, priority, completion policy, type, epic, dependencies, start-after condition, or start branch.",
 				details: [
 					"--title <text>        New title (cannot be empty).",
 					'--description <text>  New description ("" clears it); use - to read it from stdin.',
@@ -284,6 +284,10 @@ const COMMANDS: CommandHelp[] = [
 					"                      as `task create --start-after`, --agent/--config included.",
 					"                      The awaited task also counts as a dependency while the condition is set.",
 					"--no-start-after      Drop the condition; the task waits for a manual start again.",
+					"--branch <ref>        Change the ref a To Do task starts on (`origin/feat/x`, a fork's",
+					"                      `owner/feat/x`, a local branch); it must exist locally. Use it when",
+					"                      the old start branch was deleted. Exit 18 if the ref does not resolve.",
+					"--no-branch           Clear the start ref: the task starts a new branch from the base branch.",
 					"--force               Overwrite a user-edited title (diagnostics only — avoid).",
 				],
 			},

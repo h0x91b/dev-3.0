@@ -1421,6 +1421,14 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; foreignCode: boolean };
 				response: Task;
 			};
+			/**
+			 * Re-point a To Do task that has not started at another start ref, or at none
+			 * (`null`: start from the base branch). Clears the preparation error.
+			 */
+			setTaskStartBranch: {
+				params: { taskId: string; projectId: string; branch: string | null };
+				response: Task;
+			};
 			/** The project's last explicit AWS profile pick; null when it never made one. */
 			getRememberedBedrockProfile: {
 				params: { projectId: string };

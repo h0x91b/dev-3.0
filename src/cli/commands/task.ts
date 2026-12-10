@@ -490,11 +490,11 @@ async function createTask(args: ParsedArgs, socketPath: string, context: CliCont
 }
 
 async function updateTask(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
-	args = withBooleanFlags(args, ["no-epic", "no-start-after"]);
-	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "title", "description", "priority", "manual-completion", "self-completion", "type", "force", "print-role", "epic", "no-epic", "start-after", "until", "no-start-after", "agent", "config", "depends-on", "no-depends-on"]);
+	args = withBooleanFlags(args, ["no-epic", "no-start-after", "no-branch"]);
+	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "title", "description", "priority", "manual-completion", "self-completion", "type", "force", "print-role", "epic", "no-epic", "start-after", "until", "no-start-after", "agent", "config", "depends-on", "no-depends-on", "branch", "no-branch"]);
 	const taskId = resolveTaskId(args, context);
 	if (!taskId) {
-		exitUsage("Usage: dev3 task update <id|--task id|--task-id id|--id id> [--title '...'] [--description '...'] [--priority P0..P4] [--manual-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>[,<id>...]]] [--start-after <id> [--until completed|merged] | --no-start-after]");
+		exitUsage("Usage: dev3 task update <id|--task id|--task-id id|--id id> [--title '...'] [--description '...'] [--priority P0..P4] [--manual-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>[,<id>...]]] [--start-after <id> [--until completed|merged] | --no-start-after] [--branch <ref> | --no-branch]");
 	}
 
 	const startAfter = startAfterParams(args);
@@ -503,8 +503,14 @@ async function updateTask(args: ParsedArgs, socketPath: string, context: CliCont
 	if (startAfter.startAfter === undefined && (args.flags.agent !== undefined || args.flags.config !== undefined)) {
 		exitUsage("--agent/--config on task update only apply together with --start-after.");
 	}
+	const rawBranch = args.flags.branch;
+	const noBranch = args.flags["no-branch"] === "true";
+	if (noBranch && rawBranch !== undefined) exitUsage("--branch and --no-branch cannot be combined.");
+	if (rawBranch !== undefined && (!rawBranch.trim() || rawBranch === "true")) exitUsage("--branch needs a ref (for example origin/feat/x).");
 	const params: Record<string, unknown> = { taskId, ...epicParams(args), ...startAfter, ...dependencyParams(args) };
 	if (noStartAfter) params.noStartAfter = true;
+	if (rawBranch !== undefined) params.branch = rawBranch.trim();
+	if (noBranch) params.noBranch = true;
 	// Armed from inside a task, the launch later asks the user the way that agent's own move would.
 	if (startAfter.startAfter !== undefined && context?.taskId) params.sourceTaskId = context.taskId;
 	// Text written from a task on another board gets that board's refs qualified.
@@ -578,14 +584,22 @@ async function updateTask(args: ParsedArgs, socketPath: string, context: CliCont
 		&& params.noEpic === undefined
 		&& params.startAfter === undefined
 		&& !noStartAfter
+		&& rawBranch === undefined
+		&& !noBranch
 		&& params.dependsOn === undefined
 		&& params.noDependsOn === undefined
 	) {
-		exitUsage("Provide --title, --description, --priority, --manual-completion, --self-completion, --type, --epic, --no-epic, --depends-on, --no-depends-on, --start-after or --no-start-after to update");
+		exitUsage("Provide --title, --description, --priority, --manual-completion, --self-completion, --type, --epic, --no-epic, --depends-on, --no-depends-on, --start-after, --no-start-after, --branch or --no-branch to update");
 	}
 
 	const resp = await sendRequest(socketPath, "task.update", params);
-	if (!resp.ok) exitEpicRequestFailed(resp, "Failed to update task");
+	if (!resp.ok) {
+		const marker = resp.error?.indexOf(TASK_REF_UNRESOLVED_PREFIX) ?? -1;
+		if (marker >= 0 && resp.error) {
+			exitError(resp.error.slice(marker + TASK_REF_UNRESOLVED_PREFIX.length), "The start branch was not changed.", CLI_EXIT_CODE_TASK_REF_UNRESOLVED);
+		}
+		exitEpicRequestFailed(resp, "Failed to update task");
+	}
 
 	const result = resp.data as Task | { task: Task; titlePreserved?: boolean; roleDelivery?: string; rolePrompt?: string; rolePromptSource?: string };
 	const task = "task" in result ? result.task : result;
@@ -619,6 +633,8 @@ async function updateTask(args: ParsedArgs, socketPath: string, context: CliCont
 	} else if (noStartAfter) {
 		process.stderr.write("Start-after cleared: this task starts only when someone starts it.\n");
 	}
+	if (params.branch !== undefined) process.stderr.write(`Start branch: ${task.existingBranch}.\n`);
+	else if (noBranch) process.stderr.write(`Start branch cleared: the task starts a new branch from ${task.baseBranch}.\n`);
 	if (params.dependsOn !== undefined || params.noDependsOn !== undefined) {
 		const links = dependencyIds(task).length;
 		process.stderr.write(links ? `Dependencies: ${links}. See them with: dev3 task show seq:${task.seq}\n` : "Dependencies: none.\n");
