@@ -620,3 +620,44 @@ describe("resolveLoginExecutable with a custom executable", () => {
 		expect(await resolveLoginExecutable("claude", "claude"), "uses a working custom path").toBe(process.execPath);
 	});
 });
+
+describe("agy sign-in", () => {
+	const agyEnv = (id: string) => ({ HOME: `/acct/${id}/home`, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1", DEV3_AGY_ACCOUNT_DIR: `/acct/${id}`, DEV3_AGY_ACCOUNT_ID: id, DEV3_AGY_ACCOUNT_LOGIN: "1" });
+	const prepare = vi.fn(async (_kind: AgentAccountKind, opts: { deviceAuth: boolean; accountId?: string }): Promise<PreparedAccountLogin> => {
+		const accountId = opts.accountId ?? "acc-new";
+		return { accountId, loginCommand: "agy", launch: { command: "agy", args: [], env: agyEnv(accountId), cwd: `/acct/${accountId}/home` } };
+	});
+
+	it("runs agy bare with the account env, the file token store and the login flag, and never device auth", async () => {
+		const env = setup({ prepare });
+		const state = await env.startRunning("agy", { remoteViewer: true });
+		expect(state).toMatchObject({ phase: "running", executable: "agy", deviceAuth: false });
+		expect(env.procs[0].argv).toEqual(["/usr/local/bin/agy"]);
+		expect(env.procs[0].opts.env).toMatchObject(agyEnv("acc-new"));
+		expect(env.procs[0].opts.cwd).toBe("/acct/acc-new/home");
+	});
+
+	it("keeps the whole HOME and strips nothing the user's env authenticates with", () => {
+		const env = loginEnv({ HOME: "/home/me", OPENAI_API_KEY: "o", GEMINI_API_KEY: "g" }, agyEnv("x"), "agy");
+		expect(env.HOME).toBe("/acct/x/home");
+		expect(env.DEV3_AGY_ACCOUNT_LOGIN).toBe("1");
+		expect(env.OPENAI_API_KEY).toBe("o");
+		expect(env.GEMINI_API_KEY).toBe("g");
+	});
+
+	it("signs an existing account in again: the sign-in names it, and a restart keeps naming it", async () => {
+		const env = setup({ prepare });
+		const first = await env.startRunning("agy", { remoteViewer: false, accountId: "acc-existing" } as never);
+		expect(prepare).toHaveBeenLastCalledWith("agy", { deviceAuth: false, accountId: "acc-existing" });
+		env.procs[0].exit(1);
+		await flush();
+		await env.manager.restart(first.loginId, { remoteViewer: false });
+		expect(prepare).toHaveBeenLastCalledWith("agy", { deviceAuth: false, accountId: "acc-existing" });
+		expect(env.procs[1].opts.env.DEV3_AGY_ACCOUNT_ID).toBe("acc-existing");
+	});
+
+	it("runs a custom agy path set in settings, the same one a task launch uses", async () => {
+		vi.mocked(loadSettings).mockResolvedValueOnce({ agentCustomBinaryPaths: { "builtin-agy": process.execPath } } as never);
+		expect(await resolveLoginExecutable("agy", "agy")).toBe(process.execPath);
+	});
+});

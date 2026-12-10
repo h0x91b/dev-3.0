@@ -46,6 +46,13 @@ const ompAgent: CodingAgent = {
 	configurations: [],
 };
 
+const agyAgent: CodingAgent = {
+	id: "builtin-agy",
+	name: "Antigravity",
+	baseCommand: "agy",
+	configurations: [],
+};
+
 const piAgent: CodingAgent = {
 	id: "builtin-pi",
 	name: "Pi",
@@ -92,6 +99,7 @@ function makeState(overrides?: Partial<AgentAccountsState>): AgentAccountsState 
 		codex: { accounts: [], activeId: null, currentIdentity: null },
 		omp: { accounts: [], activeId: null },
 		pi: { accounts: [], activeId: null },
+		agy: { accounts: [], activeId: null },
 		...overrides,
 	};
 }
@@ -103,6 +111,7 @@ function renderIndicator(
 		onSelect?: (accountId: string | null | undefined) => void;
 		onAddAccount?: () => void;
 		projectId?: string;
+		model?: string;
 	},
 ) {
 	return render(
@@ -113,6 +122,7 @@ function renderIndicator(
 				onSelect={opts?.onSelect}
 				onAddAccount={opts?.onAddAccount}
 				projectId={opts?.projectId}
+				model={opts?.model}
 			/>
 		</I18nProvider>,
 	);
@@ -328,6 +338,7 @@ describe("agentAccountKindForCommand", () => {
 		expect(agentAccountKindForCommand("codex")).toBe("codex");
 		expect(agentAccountKindForCommand("/opt/homebrew/bin/omp")).toBe("omp");
 		expect(agentAccountKindForCommand("/opt/homebrew/bin/pi")).toBe("pi");
+		expect(agentAccountKindForCommand("/opt/homebrew/bin/agy --continue")).toBe("agy");
 		expect(agentAccountKindForCommand("gemini")).toBeNull();
 		expect(agentAccountKindForCommand("")).toBeNull();
 	});
@@ -392,6 +403,68 @@ describe("AgentAccountIndicator", () => {
 		expect(screen.queryByText("omp work")).toBeNull();
 		await user.click(screen.getByText("Personal OpenRouter"));
 		expect(onSelect).toHaveBeenCalledWith("pi-1");
+	});
+
+	it("agy: lists its own accounts beside the system login and picks per launch", async () => {
+		const agyAccount = (id: string, email: string) => ({
+			id,
+			kind: "agy" as const,
+			label: email,
+			identity: { email, organization: null, plan: null, planLabel: null, accountId: null },
+			auth: "oauth" as const,
+			api: null,
+			createdAt: 0,
+		});
+		mockedApi.request.listAgentAccounts.mockResolvedValue(
+			makeState({ agy: { activeId: null, accounts: [agyAccount("g-1", "a@example.com"), agyAccount("g-2", "b@example.com")] } }),
+		);
+		const onSelect = vi.fn();
+		const user = userEvent.setup();
+		renderIndicator(agyAgent, { onSelect });
+
+		const trigger = await screen.findByTestId("agent-account-trigger");
+		expect(trigger.textContent).toContain("agy default (system login)");
+		await user.click(trigger);
+		expect(screen.queryByText("work@example.com")).toBeNull();
+		await user.click(screen.getByText("b@example.com"));
+		expect(onSelect).toHaveBeenCalledWith("g-2");
+	});
+
+	it("agy: shows each account's usage rings, read by its email, not its id", async () => {
+		const agyAccount = (id: string, email: string) => ({
+			id,
+			kind: "agy" as const,
+			label: email,
+			identity: { email, organization: null, plan: null, planLabel: null, accountId: null },
+			auth: "oauth" as const,
+			api: null,
+			createdAt: 0,
+		});
+		mockedApi.request.listAgentAccounts.mockResolvedValue(
+			makeState({ agy: { activeId: null, accounts: [agyAccount("g-1", "a@example.com"), agyAccount("g-2", "b@example.com")] } }),
+		);
+		const reading = (email: string, used: number) =>
+			makeSnapshot({
+				source: "agy",
+				accountId: `hash-of-${email}`,
+				accountLabel: email.toUpperCase(),
+				windows: [{ id: "gemini-5h", usedPercent: used, resetsAt: null, windowMinutes: 300 }],
+			});
+		mockedApi.request.getAgentRateLimits.mockResolvedValue(makeReport([reading("a@example.com", 37), reading("b@example.com", 82)]));
+		const user = userEvent.setup();
+		renderIndicator(agyAgent, { onSelect: vi.fn() });
+
+		await user.click(await screen.findByTestId("agent-account-trigger"));
+		expect(await screen.findByText("37% used")).toBeTruthy();
+		expect(screen.getByText("82% used")).toBeTruthy();
+	});
+
+	it("agy: previews Auto with the preset's model, so the right quota family is read", async () => {
+		mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { activeId: null, accounts: [] } }));
+		const user = userEvent.setup();
+		renderIndicator(agyAgent, { onSelect: vi.fn(), model: "claude-sonnet-5", projectId: "p1" });
+		await user.click(await screen.findByTestId("agent-account-trigger"));
+		await waitFor(() => expect(mockedApi.request.previewAutoAccount).toHaveBeenCalledWith({ kind: "agy", projectId: "p1", model: "claude-sonnet-5" }));
 	});
 
 	it("shows the active managed account label on the trigger", async () => {

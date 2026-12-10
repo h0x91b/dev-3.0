@@ -162,5 +162,13 @@ export async function routableLaunchKind(
 	const launched = launchedAgent(allAgents, settings, launch.agentId, launch.configId);
 	if (!launched) return null;
 	const key = agentKey(launched.baseCmd, launched.agent.agentFamily);
-	return key === "claude" || key === "codex" ? key : null;
+	return key === "claude" || key === "codex" || key === "agy" ? key : null;
+}
+
+/** The model a launch choice's preset carries (agy Auto reads the limits of its family). */
+export async function launchPresetModel(launch: { agentId?: string | null; configId?: string | null }): Promise<string | undefined> {
+	const [allAgents, settings] = await Promise.all([getAllAgents(), loadSettings()]);
+	const agent = allAgents.find((a) => a.id === (launch.agentId ?? settings.defaultAgentId));
+	if (!agent) return undefined;
+	return findConfig(agent, launch.configId ?? (launch.agentId ? null : settings.defaultConfigId))?.model;
 }

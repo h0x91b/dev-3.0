@@ -37,8 +37,8 @@ import { getCodexProfileForCurrentUiTheme, getCodexThemeForCurrentUiTheme } from
 import { ensureClaudeStatusLineSettings } from "./rate-limit-monitor";
 import { ensureAgentSystemPromptFile } from "./agent-system-prompt-file";
 import { leanProtocolReference, leanSkillBodyFor, skillBodyFor, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
-import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
-import { ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
+import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveAgySessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
+import { AGY_ACCOUNT_ENV_KEYS, ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
 import { isAutoAccountDefault, pickAutoAccount, type AutoAccountPick, type AutoRoutingContext } from "./account-router";
 import { hasOmpFlag } from "../shared/agent-adapters/omp-flags";
 import { findAgentConfig } from "../shared/agent-live-models";
@@ -1043,6 +1043,8 @@ async function resolveLaunchAccount(
 	worktreePath: string,
 	/** False for a picker's question: no session starts, so the log names no launch. */
 	logsLaunch = true,
+	/** The preset's model: Auto picks the agy limit windows by it. */
+	model?: string,
 ): Promise<LaunchAccount> {
 	const kind: AgentAccountKind | null = isClaudeCommand(baseCmd, family)
 		? "claude"
@@ -1050,10 +1052,12 @@ async function resolveLaunchAccount(
 			? "codex"
 			: agentKey(baseCmd, family) === "omp"
 				? "omp"
-				: null;
+				: agentKey(baseCmd, family) === "agy"
+					? "agy"
+					: null;
 	const requested = options?.accountId;
 	let explicit = isAutoAccountId(requested) ? undefined : requested;
-	const bypassed = kind === "claude" ? !!extraEnv.CLAUDE_CONFIG_DIR : kind === "codex" ? !!extraEnv.CODEX_HOME : kind === "omp" ? !!extraEnv.PI_CODING_AGENT_DIR : true;
+	const bypassed = kind === "claude" ? !!extraEnv.CLAUDE_CONFIG_DIR : kind === "codex" ? !!extraEnv.CODEX_HOME : kind === "omp" ? !!extraEnv.PI_CODING_AGENT_DIR : kind === "agy" ? !!extraEnv.HOME : true;
 	if (!kind || bypassed) return { accountId: explicit, resolvedAccountId: undefined };
 	let staleAccountDropped: true | undefined;
 	if (kind === "claude" && options?.accountFromStore && typeof explicit === "string" && !claudeAccountRegistered(explicit)) {
@@ -1087,7 +1091,7 @@ async function resolveLaunchAccount(
 	if (!routing || !isRoutableAccountKind(kind)) return settle(explicit);
 	const wantsAuto = isAutoAccountId(requested) || ((requested === undefined || staleAccountDropped) && (await isAutoAccountDefault(kind)));
 	if (!wantsAuto) return settle(explicit);
-	const pick = await pickAutoAccount({ kind, exclusions: routing.exclusions, reservationKey: routing.reservationKey });
+	const pick = await pickAutoAccount({ kind, exclusions: routing.exclusions, reservationKey: routing.reservationKey, model });
 	return { accountId: pick.accountId, resolvedAccountId: pick.accountId, pick, namesLogin: true, ...(staleAccountDropped ? { staleAccountDropped } : {}) };
 }
 
@@ -1145,7 +1149,7 @@ function fillAccountEnv(
  *  resolved: a restored shell value must not read as an explicit override (e.g. `ANTHROPIC_MODEL`). */
 function fillOtherAccountsEnv(baseCmd: string, family: AgentFamily | undefined, extraEnv: Record<string, string>, projectEnv: Record<string, string> | undefined): void {
 	const kind = agentKey(baseCmd, family);
-	if (!isClaudeCommand(baseCmd, family) && kind !== "codex" && kind !== "omp" && kind !== "pi") return;
+	if (!isClaudeCommand(baseCmd, family) && kind !== "codex" && kind !== "omp" && kind !== "pi" && kind !== "agy") return;
 	for (const [key, value] of Object.entries(otherAccountsEnvCleanup())) {
 		if (!(key in extraEnv) && !(projectEnv && key in projectEnv)) extraEnv[key] = value;
 	}
@@ -1196,6 +1200,21 @@ async function applyCodexAccountEnv(
 	} catch (err) {
 		log.warn("Failed to resolve active Codex account env", { error: String(err) });
 	}
+}
+
+/** Inject the selected agy account's HOME and markers into an agy launch, whatever binary the preset
+ *  runs. Only new sessions are affected; the system login unsets the markers and keeps its HOME. */
+async function applyAgyAccountEnv(
+	baseCmd: string,
+	extraEnv: Record<string, string>,
+	accountId?: string | null,
+	family?: AgentFamily,
+	projectEnv?: Record<string, string>,
+): Promise<void> {
+	// A preset that sets its own HOME pins its home, as a preset's CODEX_HOME does.
+	if (agentKey(baseCmd, family) !== "agy" || extraEnv.HOME) return;
+	// Not caught: a home that cannot be built must fail the launch, not run agy on the system login.
+	fillAccountEnv(extraEnv, await getActiveAgySessionEnv(accountId), projectEnv, (key) => AGY_ACCOUNT_ENV_KEYS.includes(key));
 }
 
 /** Inject the selected omp or pi account's PI_CODING_AGENT_DIR (its own
@@ -1359,11 +1378,12 @@ export async function resolveCommandForAgent(
 		Object.assign(extraEnv, config.envVars, presetModelSlotEnv(agentProvider(agentWithPath, config), config.model, config.envVars));
 	}
 	const bedrockProfile = applyBedrockProfileEnv(agentWithPath, config, extraEnv, options);
-	const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, ctx.projectPath, ctx.worktreePath);
+	const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, ctx.projectPath, ctx.worktreePath, true, config?.model);
 	await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig, options?.projectEnv, account.envAccountId);
 	applyProjectClaudeEnv(baseCmd, agentWithPath.agentFamily, extraEnv, account, options?.projectEnv);
 	await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
 	await applyAgentDirAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
+	await applyAgyAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
 	// After the account env: its CLAUDE_CONFIG_DIR names the user settings to check.
 	const providerOpts = withProviderOptions(applyStatusLineOption(options, settings, bedrockProfile, extraEnv, ctx.worktreePath), agentWithPath, config);
 	const routed = await applyModelRoleLaunch(baseCmd, config, extraEnv, providerOpts, agentWithPath.agentFamily);
@@ -1533,11 +1553,12 @@ export async function resolveCommandForProject(
 			...presetModelSlotEnv(agentProvider(agentWithPath, config), config?.model, config?.envVars),
 		};
 		const bedrockProfile = applyBedrockProfileEnv(agentWithPath, config, extraEnv, options);
-		const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, project.path, worktreePath);
+		const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, project.path, worktreePath, true, config?.model);
 		await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig, options?.projectEnv, account.envAccountId);
 		applyProjectClaudeEnv(baseCmd, agentWithPath.agentFamily, extraEnv, account, options?.projectEnv);
 		await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
 		await applyAgentDirAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
+		await applyAgyAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
 		const providerOpts = withProviderOptions(applyStatusLineOption(options, settings, bedrockProfile, extraEnv, ctx.worktreePath), agentWithPath, config);
 		const routed = await applyModelRoleLaunch(baseCmd, config, extraEnv, providerOpts, agentWithPath.agentFamily);
 		const launchConfig = withOmpLaunchDefaults(

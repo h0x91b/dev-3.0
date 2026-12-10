@@ -1,5 +1,5 @@
 /**
- * In-app sign-in for managed Claude Code / Codex / omp / pi accounts.
+ * In-app sign-in for managed Claude Code / Codex / omp / pi / agy accounts.
  *
  * The provider's own login command runs in a PTY on the backend host — never in
  * the viewing browser — scoped to a staged account dir by env alone. Viewers see
@@ -69,7 +69,7 @@ export interface LoginSpawnOptions {
 }
 
 export interface AccountLoginDeps {
-	prepare(kind: AgentAccountKind, opts: { deviceAuth: boolean }): Promise<PreparedAccountLogin>;
+	prepare(kind: AgentAccountKind, opts: { deviceAuth: boolean; accountId?: string }): Promise<PreparedAccountLogin>;
 	complete(kind: AgentAccountKind, accountId: string, ctx: { signal: AbortSignal; stillWanted: () => boolean }): Promise<AgentAccount>;
 	hasIdentity(kind: AgentAccountKind, accountId: string): boolean;
 	/** Register the staged dir as an account without a sign-in (Claude only). */
@@ -94,6 +94,8 @@ export interface AccountLoginDeps {
 interface LoginRecord {
 	state: AccountLoginState;
 	accountId: string;
+	/** The sign-in renews an account that already exists: a restart keeps its id. */
+	relogin: boolean;
 	prepared: PreparedAccountLogin;
 	proc: LoginProcess | null;
 	viewers: Set<ExternalPtyViewer>;
@@ -147,7 +149,7 @@ export function loginEnv(
 		if (value !== undefined) env[key] = value;
 	}
 	env.CLAUDECODE = undefined;
-	// omp's and pi's logins only store sign-ins; whatever the env authenticates is the user's own setup.
+	// omp's, pi's and agy's logins only store sign-ins; whatever the env authenticates is the user's own setup.
 	const authKeys = kind === "claude" ? accounts.CLAUDE_ENV_AUTH_KEYS : kind === "codex" ? accounts.CODEX_ENV_AUTH_KEYS : [];
 	for (const key of authKeys) env[key] = undefined;
 	env.TERM = "xterm-256color";
@@ -365,7 +367,7 @@ export function createAccountLoginManager(deps: AccountLoginDeps) {
 		}
 	}
 
-	async function start(kind: AgentAccountKind, opts: { remoteViewer: boolean }): Promise<AccountLoginState> {
+	async function start(kind: AgentAccountKind, opts: { remoteViewer: boolean; accountId?: string }): Promise<AccountLoginState> {
 		const existing = byKind.get(kind);
 		// One sign-in per CLI at a time: a second window joins it instead of racing a
 		// second OAuth callback (Codex binds one fixed localhost port).
@@ -378,11 +380,12 @@ export function createAccountLoginManager(deps: AccountLoginDeps) {
 		}
 
 		const deviceAuth = kind === "codex" && (opts.remoteViewer || deps.headless);
-		const prepared = await deps.prepare(kind, { deviceAuth });
+		const prepared = await deps.prepare(kind, { deviceAuth, ...(opts.accountId ? { accountId: opts.accountId } : {}) });
 		const startedAt = deps.now();
 		const loginId = crypto.randomUUID();
 		const record: LoginRecord = {
 			accountId: prepared.accountId,
+			relogin: opts.accountId !== undefined,
 			prepared,
 			proc: null,
 			viewers: new Set(),
@@ -482,9 +485,10 @@ export function createAccountLoginManager(deps: AccountLoginDeps) {
 	async function restart(loginId: string, opts: { remoteViewer: boolean }): Promise<AccountLoginState> {
 		const record = findById(loginId);
 		if (!record) throw new Error(ACCOUNT_LOGIN_ENDED_MESSAGE);
-		const kind = record.state.kind;
+		const { kind } = record.state;
+		const accountId = record.relogin ? record.accountId : undefined;
 		close(loginId);
-		const fresh = await start(kind, opts);
+		const fresh = await start(kind, { ...opts, ...(accountId ? { accountId } : {}) });
 		return begin(fresh.loginId);
 	}
 
@@ -617,13 +621,17 @@ export const accountLogins = createAccountLoginManager({
 			? accounts.prepareClaudeLogin()
 			: isAgentDirAccountKind(kind)
 				? accounts.prepareAgentDirLogin(kind)
-				: accounts.prepareCodexLogin(undefined, opts),
+				: kind === "agy"
+					? accounts.prepareAgyLogin(undefined, opts)
+					: accounts.prepareCodexLogin(undefined, opts),
 	complete: (kind, id, ctx) =>
 		kind === "claude"
 			? accounts.completeClaudeLogin(id, accounts.defaultAccountPaths(), runClaudeAuthStatus, ctx)
 			: isAgentDirAccountKind(kind)
 				? accounts.completeAgentDirLogin(kind, id, accounts.defaultAccountPaths(), undefined, ctx)
-				: accounts.completeCodexLogin(id, accounts.defaultAccountPaths(), ctx),
+				: kind === "agy"
+					? accounts.completeAgyLogin(id, accounts.defaultAccountPaths(), ctx)
+					: accounts.completeCodexLogin(id, accounts.defaultAccountPaths(), ctx),
 	hasIdentity: (kind, id) => accounts.stagedLoginHasIdentity(kind, id),
 	addWithoutLogin: (_kind, id) => accounts.registerStagedClaudeAccount(id),
 	discard: (kind, id) => accounts.discardStagedLogin(kind, id),

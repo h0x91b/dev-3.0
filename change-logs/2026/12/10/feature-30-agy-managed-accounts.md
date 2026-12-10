@@ -1,0 +1,4 @@
+Short: Antigravity accounts and Auto
+
+Antigravity (agy) is now a managed account kind like Codex. Settings → Accounts adds agy accounts through the embedded sign-in terminal (and signs one in again), a task or preset can run on a chosen account, resume keeps the account, the per-account Env field works, and Auto balances signed-in agy accounts by their limits: Gemini models read the Gemini windows, any other model the third-party ones. An account is its own HOME, so every agy launch on it, with any binary or wrapper, gets HOME, the file token store and the DEV3_AGY_ACCOUNT_DIR and DEV3_AGY_ACCOUNT_ID markers.
+ Agent lists now put installed agents first, and the header usage popover shows agy accounts like Codex ones.

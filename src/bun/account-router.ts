@@ -6,6 +6,7 @@
  */
 import {
 	ROUTING_PARAMS,
+	agyQuotaFamily,
 	buildRoutableAccounts,
 	routeAccount,
 	type AccountPickReason,
@@ -78,7 +79,12 @@ export async function autoRoutingContext(
 }
 
 let reservations: TaggedReservation[] = [];
-const cooling = new Map<RoutableAccountKind, Set<string>>();
+const cooling = new Map<string, Set<string>>();
+
+/** Hysteresis is kept per harness; agy's two quota families are separate quotas. */
+function routingScope(kind: RoutableAccountKind, model?: string | null): string {
+	return kind === "agy" ? `agy:${agyQuotaFamily(model)}` : kind;
+}
 
 function liveReservations(kind: RoutableAccountKind, now: number): TaggedReservation[] {
 	reservations = reservations.filter((r) => now - r.at < ROUTING_PARAMS.reservationMs);
@@ -86,13 +92,13 @@ function liveReservations(kind: RoutableAccountKind, now: number): TaggedReserva
 }
 
 /** A project's exclusions only add to the app-wide ones; they never re-admit a login. */
-async function routingInputs(kind: RoutableAccountKind, exclusions: readonly string[]) {
+async function routingInputs(kind: RoutableAccountKind, exclusions: readonly string[], model?: string | null) {
 	const [state, report, settings] = await Promise.all([
 		listAgentAccounts(),
 		Promise.resolve(getCachedRateLimitsReport() ?? getAgentRateLimitsReport()),
 		loadSettings(),
 	]);
-	return buildRoutableAccounts(kind, state, report, [...(settings.autoAccountExclusions ?? []), ...exclusions]);
+	return buildRoutableAccounts(kind, state, report, [...(settings.autoAccountExclusions ?? []), ...exclusions], undefined, model);
 }
 
 /** Whether a launch left on the default should be routed for this harness. */
@@ -111,11 +117,14 @@ export async function pickAutoAccount(opts: {
 	exclusions?: readonly string[];
 	/** Tags the reservation so a failed launch can release it. */
 	reservationKey: string;
+	/** The launch's model: agy limits are read per model family. */
+	model?: string | null;
 }): Promise<AutoAccountPick> {
-	const accounts = await routingInputs(opts.kind, opts.exclusions ?? []);
+	const accounts = await routingInputs(opts.kind, opts.exclusions ?? [], opts.model);
 	const now = Date.now();
-	const result = routeAccount({ accounts, reservations: liveReservations(opts.kind, now), now, cooling: cooling.get(opts.kind) });
-	cooling.set(opts.kind, result.cooling);
+	const scope = routingScope(opts.kind, opts.model);
+	const result = routeAccount({ accounts, reservations: liveReservations(opts.kind, now), now, cooling: cooling.get(scope) });
+	cooling.set(scope, result.cooling);
 	if (!result.picked) {
 		const earliest = result.reason.code === "none" ? result.reason.earliestResetAt : null;
 		log.info("Auto account: nothing eligible", { kind: opts.kind, earliest });
@@ -137,10 +146,11 @@ export async function pickAutoAccount(opts: {
 export async function previewAutoAccount(opts: {
 	kind: RoutableAccountKind;
 	exclusions?: readonly string[];
+	model?: string | null;
 }): Promise<AutoAccountPreview> {
-	const accounts = await routingInputs(opts.kind, opts.exclusions ?? []);
+	const accounts = await routingInputs(opts.kind, opts.exclusions ?? [], opts.model);
 	const now = Date.now();
-	const result = routeAccount({ accounts, reservations: liveReservations(opts.kind, now), now, cooling: cooling.get(opts.kind) });
+	const result = routeAccount({ accounts, reservations: liveReservations(opts.kind, now), now, cooling: cooling.get(routingScope(opts.kind, opts.model)) });
 	return { picked: result.picked, accountId: result.accountId, label: result.label, reason: result.reason, assessed: result.assessed };
 }
 
@@ -164,6 +174,8 @@ export async function autoLaunchDeferral(
 	project: Project,
 	variants: ReadonlyArray<{ accountId?: string | null }>,
 	kinds: ReadonlyArray<RoutableAccountKind | null>,
+	/** The preset model of each variant, for the agy limit family. */
+	models: ReadonlyArray<string | undefined> = [],
 ): Promise<number | null> {
 	if (!variants.length) return null;
 	let routing: AutoRoutingContext | null = null;
@@ -176,7 +188,7 @@ export async function autoLaunchDeferral(
 		if (!wantsAuto) return null;
 		routing ??= await autoRoutingContext(project, "deferral-probe");
 		if (kind === "claude" && routing.claudeConfigPinned) return null;
-		const preview = await previewAutoAccount({ kind, exclusions: routing.exclusions });
+		const preview = await previewAutoAccount({ kind, exclusions: routing.exclusions, model: models[i] });
 		if (preview.picked) return null;
 		const earliest = preview.reason.code === "none" ? preview.reason.earliestResetAt : null;
 		if (earliest == null) throw new NoEligibleAccountError(kind, null);

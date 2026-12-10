@@ -19,6 +19,7 @@ import type { AgentAccountIdentity, AgentAccountsState, RoutableAccountKind } fr
 import { codexLoginKey, managedCodexTwin } from "./agent-accounts";
 import {
 	BUDGET_WINDOW_IDS,
+	findAgySnapshotByEmail,
 	findRateLimitSnapshot,
 	isUnlimitedRateLimitSnapshot,
 	newerRateLimitSnapshot,
@@ -347,8 +348,24 @@ export function isMeteredPlan(plan: string | null | undefined): boolean {
 	return !!plan && /usage[_-]?based/i.test(plan);
 }
 
+/** agy reports two quota families: `gemini-*` windows for Gemini models, `3p-*` for the third-party
+ *  models inside agy (Claude, GPT-OSS). A launch with no model counts as Gemini. */
+export type AgyQuotaFamily = "gemini" | "3p";
+
+export function agyQuotaFamily(model: string | null | undefined): AgyQuotaFamily {
+	return !model || model.trim().toLowerCase().startsWith("gemini") ? "gemini" : "3p";
+}
+
+/** The reading of one agy login (matched by email), narrowed to the windows of the model's quota family. */
+function agySnapshotFor(report: AgentRateLimitsReport | null, email: string | null | undefined, family: AgyQuotaFamily): AgentRateLimitSnapshot | null {
+	const snapshot = findAgySnapshotByEmail(report, email);
+	if (!snapshot) return null;
+	return { ...snapshot, windows: snapshot.windows.filter((w) => w.id.startsWith(`${family}-`)) };
+}
+
 function dedupeKeyFor(kind: RoutableAccountKind, identity: AgentAccountIdentity | null): string | null {
 	if (kind === "codex") return codexLoginKey(identity);
+	if (kind === "agy") return identity?.email ? `email:${identity.email.toLowerCase()}` : null;
 	if (!identity?.accountId) return null;
 	return identity.organizationId
 		? `${identity.accountId}|org:${identity.organizationId}`
@@ -366,8 +383,11 @@ export function buildRoutableAccounts(
 	report: AgentRateLimitsReport | null,
 	exclusions: readonly string[] = [],
 	systemLabel = "Default login",
+	/** The launch's model: picks the agy quota family. */
+	model?: string | null,
 ): RoutableAccount[] {
 	const excluded = new Set(exclusions);
+	if (kind === "agy") return buildAgyRoutableAccounts(state, report, excluded, agyQuotaFamily(model));
 	const snapshotFor = (id: string | null) => (report ? findRateLimitSnapshot(report, kind, id) : null);
 	const kindState = state[kind];
 	const twin = kind === "codex" ? managedCodexTwin(state) : null;
@@ -399,6 +419,29 @@ export function buildRoutableAccounts(
 		});
 	}
 	return out;
+}
+
+/** An agy account without an email is not signed in, so Auto never picks it. The system login stays
+ *  out: with the token in the Keychain, dev3 has no clean way to know which email it is. */
+function buildAgyRoutableAccounts(
+	state: AgentAccountsState,
+	report: AgentRateLimitsReport | null,
+	excluded: ReadonlySet<string>,
+	family: AgyQuotaFamily,
+): RoutableAccount[] {
+	return state.agy.accounts
+		.filter((account) => account.identity?.email)
+		.map((account) => {
+			const snapshot = agySnapshotFor(report, account.identity?.email, family);
+			return {
+				id: account.id,
+				label: account.label,
+				metered: isMeteredPlan(snapshot?.planType),
+				excluded: excluded.has(account.id),
+				dedupeKey: dedupeKeyFor("agy", account.identity),
+				snapshot,
+			};
+		});
 }
 
 /** Subscription logins Auto could ever choose between (ignores live usage). */

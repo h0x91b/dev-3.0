@@ -21,6 +21,8 @@ export function useAutoAccountPreview(
 	kind: AgentAccountKind | null,
 	projectId: string | undefined,
 	enabled: boolean,
+	/** The preset's model: agy limits are read per model family. */
+	model?: string | null,
 ): AutoAccountPreview | null {
 	const [preview, setPreview] = useState<AutoAccountPreview | null>(null);
 	const routable = isRoutableAccountKind(kind);
@@ -30,7 +32,7 @@ export function useAutoAccountPreview(
 		const load = () => {
 			// Promise.resolve also absorbs a missing RPC on plain-object api mocks.
 			Promise.resolve()
-				.then(() => api.request.previewAutoAccount({ kind: kind as AgentAccountKind, projectId: projectId ?? null }))
+				.then(() => api.request.previewAutoAccount({ kind: kind as AgentAccountKind, projectId: projectId ?? null, ...(model ? { model } : {}) }))
 				.then((next) => {
 					if (!cancelled) setPreview(next ?? null);
 				})
@@ -44,7 +46,7 @@ export function useAutoAccountPreview(
 			window.removeEventListener("rpc:agentRateLimitsUpdated", load);
 			window.removeEventListener("dev3:agentAccountsChanged", load);
 		};
-	}, [enabled, routable, kind, projectId]);
+	}, [enabled, routable, kind, projectId, model]);
 	return enabled && routable ? preview : null;
 }
 

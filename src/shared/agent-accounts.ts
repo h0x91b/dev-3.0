@@ -13,9 +13,11 @@
  *   identityKey, orgName?}]}` — omp's own token-free listing of its OAuth rows.
  * - Pi: the provider ids and credential types in the account's `auth.json`
  *   (pi's documented credential file); values are never read.
+ * - Antigravity (agy): `id_token_email` of `antigravity-oauth-token` under the
+ *   account's own HOME; no other key of that file is read.
  */
 
-export type AgentAccountKind = "claude" | "codex" | "omp" | "pi";
+export type AgentAccountKind = "claude" | "codex" | "omp" | "pi" | "agy";
 
 /** Harnesses whose managed account is an agent dir passed as PI_CODING_AGENT_DIR. */
 export type AgentDirAccountKind = "omp" | "pi";
@@ -35,11 +37,23 @@ export function isAutoAccountId(accountId: string | null | undefined): accountId
 }
 
 /** Harnesses whose limits dev3 reads, so Auto can balance them. */
-export type RoutableAccountKind = "claude" | "codex";
+export type RoutableAccountKind = "claude" | "codex" | "agy";
 
 export function isRoutableAccountKind(kind: AgentAccountKind | null | undefined): kind is RoutableAccountKind {
-	return kind === "claude" || kind === "codex";
+	return kind === "claude" || kind === "codex" || kind === "agy";
 }
+
+/** Set on an agy launch that runs on a managed account (HOME itself is set beside them). Every other
+ *  agy launch unsets them: the long-lived tmux server keeps the env of earlier launches. */
+export const AGY_FILE_TOKEN_ENV = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
+export const AGY_ACCOUNT_DIR_ENV = "DEV3_AGY_ACCOUNT_DIR";
+export const AGY_ACCOUNT_ID_ENV = "DEV3_AGY_ACCOUNT_ID";
+/** Set only by the sign-in of an account, never by a task launch or a resume. */
+export const AGY_ACCOUNT_LOGIN_ENV = "DEV3_AGY_ACCOUNT_LOGIN";
+export const AGY_ACCOUNT_ENV_KEYS: readonly string[] = [AGY_FILE_TOKEN_ENV, AGY_ACCOUNT_DIR_ENV, AGY_ACCOUNT_ID_ENV, AGY_ACCOUNT_LOGIN_ENV];
+
+/** agy keeps `<home>/.gemini/antigravity-cli`; an account's HOME is `<account dir>/home`. */
+export const AGY_ACCOUNT_HOME_DIR = "home";
 
 /** One provider sign-in held inside a managed agent-dir account. A single agent
  *  dir can hold several (`/login` to ChatGPT and to Copilot, say). */
@@ -187,6 +201,15 @@ export interface AgentAccountsState {
 		accounts: AgentAccount[];
 		/** Default account for new pi launches; null = pi's own ~/.pi/agent. */
 		activeId: string | null;
+	};
+	agy: {
+		accounts: AgentAccount[];
+		/** Default account for new agy launches; null = the system login (the real HOME). */
+		activeId: string | null;
+		/** New launches left on the default go to Auto (the usage-balanced router). */
+		autoDefault?: boolean;
+		/** Exclusion keys of the accounts Auto never picks in any project. */
+		autoExcluded?: string[];
 	};
 }
 
@@ -409,6 +432,13 @@ export function managedCodexTwin(state: AgentAccountsState | null): AgentAccount
 	const key = codexLoginKey(state?.codex.currentIdentity);
 	if (!key) return null;
 	return state?.codex.accounts.find((a) => a.auth !== "api" && codexLoginKey(a.identity) === key) ?? null;
+}
+
+/** Parse the agy login file (`antigravity-oauth-token`) into an identity. Only `id_token_email` is read:
+ *  the token itself never leaves this function. Null when the email is missing. */
+export function parseAgyIdentity(tokenFile: unknown): AgentAccountIdentity | null {
+	const email = asString(asRecord(tokenFile)?.id_token_email);
+	return email ? { email, organization: null, plan: null, planLabel: null, accountId: null } : null;
 }
 
 /** Parse `omp usage accounts --json` output. Throws on a payload that is not

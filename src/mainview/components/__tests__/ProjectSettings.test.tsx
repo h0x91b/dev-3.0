@@ -47,6 +47,7 @@ vi.mock("../../rpc", () => ({
 				claude: { accounts: [], activeId: null, systemConfigDir: "/home/me/.claude", systemIdentity: null },
 				codex: { accounts: [], activeId: null, currentIdentity: null },
 				omp: { accounts: [], activeId: null },
+				agy: { accounts: [], activeId: null },
 			}),
 		},
 	},
@@ -1099,6 +1100,7 @@ describe("environment variables editor", () => {
 				},
 				codex: { accounts: [], activeId: null, currentIdentity: null },
 				omp: { accounts: [], activeId: null },
+				agy: { accounts: [], activeId: null },
 			} as never);
 			const mockSave = api.request.updateProjectSettings as ReturnType<typeof vi.fn>;
 			mockSave.mockClear();

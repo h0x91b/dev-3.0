@@ -433,7 +433,7 @@ describe("saveSettings", () => {
 			focusMode: true,
 			agentRateLimitTracking: false,
 			statusLineShowAccount: true,
-			autoAccountDefault: { claude: true },
+			autoAccountDefault: { claude: true, agy: true },
 			autoAccountExclusions: ["system:claude"],
 			watchByDefault: true,
 			suggestCompletingTasksAfterMerge: false,

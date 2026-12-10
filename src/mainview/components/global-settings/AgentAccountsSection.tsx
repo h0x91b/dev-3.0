@@ -153,6 +153,7 @@ function AccountRow({
 	labelPublic,
 	autoSwitch,
 	showWorkspaceId,
+	onSignIn,
 	t,
 }: {
 	kind: AgentAccountKind;
@@ -177,6 +178,8 @@ function AccountRow({
 	autoSwitch?: { included: boolean; onToggle: () => void };
 	/** Codex: another login shares this email, so show the workspace id. */
 	showWorkspaceId?: boolean;
+	/** agy: run the sign-in again for this account. */
+	onSignIn?: () => void;
 	t: TFunction;
 }) {
 	const [editing, setEditing] = useState(false);
@@ -290,6 +293,19 @@ function AccountRow({
 					<span className="text-success text-xs px-1.5 py-0.5 bg-success/15 rounded shrink-0">
 						{t("settings.accountsActive")}
 					</span>
+				) : null}
+				{onSignIn ? (
+					<button
+						type="button"
+						onClick={(event) => {
+							event.stopPropagation();
+							onSignIn();
+						}}
+						className="text-accent hover:text-accent-emphasis text-xs hover:bg-elevated-hover px-1.5 py-0.5 rounded transition-[opacity,color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] shrink-0"
+						aria-label={t("settings.accountsSignInAgainFor", { label })}
+					>
+						{t("settings.accountsSignInAgain")}
+					</button>
 				) : null}
 				{onEditApi ? (
 					<button
@@ -794,7 +810,7 @@ function LoginInProgressRow({ login, onOpen, onCancel, t }: { login: AccountLogi
 export default function AgentAccountsSection({ t }: { t: TFunction }) {
 	const [state, setState] = useState<AgentAccountsState | null>(null);
 	const pinnedLogins = usePinnedClaudeLogins();
-	const [logins, setLogins] = useState<Record<AgentAccountKind, AccountLoginState | null>>({ claude: null, codex: null, omp: null, pi: null });
+	const [logins, setLogins] = useState<Record<AgentAccountKind, AccountLoginState | null>>({ claude: null, codex: null, omp: null, pi: null, agy: null });
 	// Which sign-in is on screen; hiding the modal leaves the login running on the host.
 	const [shownLogin, setShownLogin] = useState<AgentAccountKind | null>(null);
 	const [loginBusy, setLoginBusy] = useState(false);
@@ -815,7 +831,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 
 	useEffect(() => {
 		// A sign-in outlives this screen (another window, a reload, a hidden modal) — pick it back up.
-		for (const kind of ["claude", "codex", "omp", "pi"] as const) {
+		for (const kind of ["claude", "codex", "omp", "pi", "agy"] as const) {
 			api.request.getAccountLogin({ kind })
 				.then((login) => setLogins((prev) => ({ ...prev, [kind]: login })))
 				.catch(() => {});
@@ -861,7 +877,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 		[run],
 	);
 
-	const handleStartAdd = useCallback(async (kind: AgentAccountKind) => {
+	const handleStartAdd = useCallback(async (kind: AgentAccountKind, accountId?: string) => {
 		const agent = AGENT_NAMES[kind];
 		const claude = kind === "claude";
 		const options = {
@@ -879,7 +895,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 		let started: AccountLoginState | null = null;
 		let created = false;
 		try {
-			const response = await api.request.startAccountLogin({ kind, remoteViewer: !isElectrobun });
+			const response = await api.request.startAccountLogin({ kind, remoteViewer: !isElectrobun, ...(accountId ? { accountId } : {}) });
 			const { created: wasCreated, ...state } = response;
 			created = wasCreated;
 			started = state;
@@ -1073,7 +1089,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 	);
 
 	const handleAutoExcluded = useCallback(
-		(kind: "claude" | "codex", accountId: string | null, excluded: boolean) =>
+		(kind: "claude" | "codex" | "agy", accountId: string | null, excluded: boolean) =>
 			run(() => api.request.setAutoAccountExcluded({ kind, accountId, excluded })),
 		[run],
 	);
@@ -1096,8 +1112,8 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 			<div className="bg-raised border border-edge rounded-xl p-4 space-y-2.5">
 				<div className="flex items-center gap-2">
 					<span className="text-fg text-sm font-semibold flex-1">{title}</span>
-					{/* omp and pi have no single "current login" to import: an account is a fresh agent dir. */}
-					{!isAgentDirAccountKind(kind) ? (
+					{/* omp, pi and agy have no single "current login" to import: an account is a fresh agent dir or home. */}
+					{!isAgentDirAccountKind(kind) && kind !== "agy" ? (
 						<button
 							type="button"
 							onClick={() => handleImport(kind)}
@@ -1136,7 +1152,8 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 							label={account.label}
 							identity={account.identity}
 							api={account.api}
-							note={kind === "claude" && account.auth !== "api" && !account.identity ? t("settings.accountsNotSignedIn") : null}
+							note={(kind === "claude" || kind === "agy") && account.auth !== "api" && !account.identity ? t("settings.accountsNotSignedIn") : null}
+							onSignIn={kind === "agy" ? () => (logins[kind] ? setShownLogin(kind) : void handleStartAdd(kind, account.id)) : undefined}
 							isActive={account.id === activeId}
 							onActivate={account.id === activeId ? undefined : () => handleSetActive(kind, account.id)}
 							onRename={account.auth === "api" ? undefined : (label) => handleRename(kind, account.id, label)}
@@ -1156,7 +1173,8 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 										}
 							}
 							envKeys={account.envKeys}
-							autoSwitch={account.auth === "api" ? undefined : autoSwitchFor(kind, account.id)}
+							// An agy account that is not signed in is never routed, so it has nothing to switch.
+							autoSwitch={account.auth === "api" || (kind === "agy" && !account.identity) ? undefined : autoSwitchFor(kind, account.id)}
 							showWorkspaceId={kind === "codex" && workspaceIdNeeded(account.identity)}
 							t={t}
 						/>
@@ -1257,22 +1275,23 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 
 	// "Auto (balanced)" sits beside the accounts as one more default: it earns its
 	// row once two subscription logins could be balanced, and keeps it while chosen.
-	const autoBalances = (kind: "claude" | "codex") => {
+	const autoBalances = (kind: "claude" | "codex" | "agy") => {
 		const kindState = state[kind];
-		const systemIdentity = kind === "claude" ? state.claude.systemIdentity : state.codex.currentIdentity;
+		// agy's system login stays out of Auto: its email is not readable (the token lives in the Keychain).
+		const systemIdentity = kind === "claude" ? state.claude.systemIdentity : kind === "codex" ? state.codex.currentIdentity : null;
 		// ~/.codex signed into a managed account's identity is not a second login.
 		const separateSystemLogin = !!systemIdentity && !(kind === "codex" && managedCodexTwin(state));
-		const logins = kindState.accounts.filter((a) => a.auth !== "api").length + (separateSystemLogin ? 1 : 0);
+		const logins = kindState.accounts.filter((a) => a.auth !== "api" && (kind !== "agy" || a.identity)).length + (separateSystemLogin ? 1 : 0);
 		return kindState.autoDefault === true || logins >= 2;
 	};
 	function autoSwitchFor(kind: AgentAccountKind, accountId: string | null) {
-		if (kind !== "claude" && kind !== "codex") return undefined;
+		if (kind !== "claude" && kind !== "codex" && kind !== "agy") return undefined;
 		if (!state || !autoBalances(kind)) return undefined;
 		const excluded = state[kind].autoExcluded?.includes(exclusionKey(kind, accountId)) === true;
 		return { included: !excluded, onToggle: () => handleAutoExcluded(kind, accountId, !excluded) };
 	}
 	const codexSystemSwitch = codexTwin ? undefined : autoSwitchFor("codex", null);
-	const autoRow = (kind: "claude" | "codex") => {
+	const autoRow = (kind: "claude" | "codex" | "agy") => {
 		const kindState = state[kind];
 		if (!autoBalances(kind)) return null;
 		return (
@@ -1290,6 +1309,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 	};
 	const claudeActiveId = state.claude.autoDefault ? AUTO_ACCOUNT_ID : state.claude.activeId;
 	const codexActiveId = state.codex.autoDefault ? AUTO_ACCOUNT_ID : state.codex.activeId;
+	const agyActiveId = state.agy.autoDefault ? AUTO_ACCOUNT_ID : state.agy.activeId;
 
 	return (
 		<SettingsEntry anchor="agent-accounts">
@@ -1368,6 +1388,24 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 					onActivate={state.pi.activeId === null ? undefined : () => handleSetActive("pi", null)}
 					t={t}
 				/>,
+				null,
+			)}
+			{renderAgentBlock(
+				"agy",
+				"Antigravity (agy)",
+				state.agy.accounts,
+				agyActiveId,
+				<>
+					{autoRow("agy")}
+					<AccountRow
+						kind="agy"
+						label={t("settings.accountsAgyDefaultLogin")}
+						identity={null}
+						isActive={agyActiveId === null}
+						onActivate={agyActiveId === null ? undefined : () => handleSetActive("agy", null)}
+						t={t}
+					/>
+				</>,
 				null,
 			)}
 			<p className="text-fg-muted text-xs">{t("settings.accountsNewSessionsHint")}</p>

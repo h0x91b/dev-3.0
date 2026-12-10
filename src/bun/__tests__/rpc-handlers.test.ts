@@ -268,6 +268,7 @@ vi.mock("../codex-task-selection", () => ({ chooseTaskCodexConversations: vi.fn(
 vi.mock("../agent-launch-availability", () => ({
 	assertLaunchAgentsInstalled: vi.fn(async () => undefined),
 	routableLaunchKind: vi.fn(async () => null),
+	launchPresetModel: vi.fn(async () => undefined),
 	resolveAgentLaunchBinary: vi.fn(() => ({ binaryName: "claude", resolvedPath: "/usr/local/bin/claude" })),
 	launchBinaryFor: vi.fn((_agentId: string, baseCmd: string) => baseCmd),
 	AgentNotInstalledError: class extends Error {},
@@ -567,6 +568,7 @@ const { PR_POLLER_HEARTBEAT_MS, PR_TASK_POLL_TIMEOUT_MS, PR_TICK_STALL_MS, runPR
 const { log: pollerLog } = await import("../rpc-handlers/shared-pure");
 const { AuxPaneUnavailableError } = await import("../task-aux-panes");
 const { placePaneSession } = await import("../pane-session-capture");
+const { ensureAgentTrust } = await import("../rpc-handlers/tmux-pty/task-launch");
 const { dev3TaskTempPath } = await import("../temp-paths");
 const { _resetLifecycleActorsForTest } = await import("../lifecycle/service");
 
@@ -2721,6 +2723,12 @@ describe("handlers.saveGlobalSettings", () => {
 		await expect(handlers.setAutoAccountExcluded({ kind: "omp", accountId: "o-1", excluded: true })).rejects.toThrow();
 	});
 
+	it("takes an agy account out of Auto in every project by its id", async () => {
+		vi.mocked(loadSettings).mockResolvedValue({} as GlobalSettings);
+		await handlers.setAutoAccountExcluded({ kind: "agy", accountId: "agy-1", excluded: true });
+		expect(vi.mocked(saveSettings).mock.lastCall?.[0].autoAccountExclusions).toEqual(["agy-1"]);
+	});
+
 	// The switch has to reach the collector in this session: a diagnostic that
 	// only starts at the next launch is useless while the app is misbehaving.
 	it("starts and stops the freeze collector when the stored switch changes", async () => {
@@ -4286,6 +4294,30 @@ describe("virtual task lifecycle", () => {
 		expect(pty.createSession).toHaveBeenCalledWith("task-1", "vp1", "/tmp/test-dev3/ops/operations/task-1/work", expect.anything(), expect.anything(), expect.anything());
 		expect(result.worktreePath).toBe("/tmp/test-dev3/ops/operations/task-1/work");
 		expect(result.branchName).toBeNull();
+	});
+
+	it("an agy account launch exports its HOME in the pane script but keeps it out of the tmux session env", async () => {
+		const project = vproject();
+		const task = makeTask({ projectId: "vp1", status: "todo", worktreePath: null });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.getTask).mockResolvedValue(task);
+		mockTaskWrites(task);
+		const home = "/accounts/agy/acc-1/home";
+		const extraEnv = { HOME: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1", DEV3_AGY_ACCOUNT_DIR: "/accounts/agy/acc-1", DEV3_AGY_ACCOUNT_ID: "acc-1", DEV3_AGY_ACCOUNT_LOGIN: ENV_UNSET };
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({ command: "agy", agent: { id: "builtin-agy", baseCommand: "agy" }, extraEnv } as never);
+		vi.mocked(agents.resolveCommandForProject).mockResolvedValueOnce({ command: "agy", agent: { id: "builtin-agy", baseCommand: "agy" }, extraEnv } as never);
+
+		await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "vp1", newStatus: "in-progress" });
+
+		const sessionEnv = vi.mocked(pty.createSession).mock.calls[0][4] as Record<string, string>;
+		expect(sessionEnv.HOME).toBeUndefined();
+		expect(sessionEnv.DEV3_AGY_ACCOUNT_ID).toBeUndefined();
+		expect(sessionEnv.DEV3_AGY_ACCOUNT_LOGIN).toBe(ENV_UNSET);
+		expect(sessionEnv.DEV3_TASK_ID).toBe("task-1");
+		const scripts = privateScriptWrites().map(([, body]) => body).join("\n");
+		expect(scripts).toContain(`export HOME='${home}'`);
+		expect(scripts).toContain("export DEV3_AGY_ACCOUNT_ID='acc-1'");
+		expect(scripts).toContain("unset DEV3_AGY_ACCOUNT_LOGIN");
 	});
 
 	it("uses a chosen fixed folder (opsWorkDir) instead of a managed dir", async () => {
@@ -11760,6 +11792,30 @@ describe("handlers.spawnAgentInTask", () => {
 		// 3rd arg is the per-launch accountId (undefined here → registry default);
 		// 4th is the launch env, which decides the Claude config dir the trust lands in.
 		expect(agents.ensureClaudeTrust).toHaveBeenCalledWith("/tmp/wt", project.path, undefined, expect.any(Object));
+	});
+
+	describe("ensureAgentTrust account id", () => {
+		const TRUST_ARGS = ["/tmp/wt", "/tmp/proj"] as const;
+
+		it("does not hand a non-Claude account id to the Claude trust lookup", async () => {
+			await ensureAgentTrust(...TRUST_ARGS, "agy", "agy-account-1", false, "agy");
+			expect(agents.ensureClaudeTrust).toHaveBeenCalledWith("/tmp/wt", "/tmp/proj", null, undefined);
+		});
+
+		it("keeps the account id for a Claude launch", async () => {
+			vi.mocked(agents.isClaudeCommand).mockImplementation(((cmd: string) => cmd === "claude") as never);
+			try {
+				await ensureAgentTrust(...TRUST_ARGS, "claude", "claude-account-1", false, "claude");
+				expect(agents.ensureClaudeTrust).toHaveBeenCalledWith("/tmp/wt", "/tmp/proj", "claude-account-1", undefined);
+			} finally {
+				vi.mocked(agents.isClaudeCommand).mockImplementation((() => false) as never);
+			}
+		});
+
+		it("leaves an unset account id unset for any agent", async () => {
+			await ensureAgentTrust(...TRUST_ARGS, "agy", undefined, false, "agy");
+			expect(agents.ensureClaudeTrust).toHaveBeenCalledWith("/tmp/wt", "/tmp/proj", undefined, undefined);
+		});
 	});
 
 	// The tmux pane registry is what recovery reconciles against live tmux panes,

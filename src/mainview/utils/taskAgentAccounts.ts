@@ -38,6 +38,7 @@ const PIN_ENV_KEY: Record<AgentAccountKind, string> = {
 	codex: "CODEX_HOME",
 	omp: "PI_CODING_AGENT_DIR",
 	pi: "PI_CODING_AGENT_DIR",
+	agy: "HOME",
 };
 
 function resolveAccount(
@@ -68,7 +69,7 @@ function resolveAccount(
 }
 
 function accountKindOf(key: string): AgentAccountKind | null {
-	return key === "claude" || key === "codex" || key === "omp" || key === "pi" ? key : null;
+	return key === "claude" || key === "codex" || key === "omp" || key === "pi" || key === "agy" ? key : null;
 }
 
 export function describeTaskAgentAccounts(

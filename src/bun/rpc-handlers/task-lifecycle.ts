@@ -25,7 +25,7 @@ import { boardPorts } from "../board-operations/runtime";
 import { USER_ACTOR } from "../board-operations/types";
 import { getResourceUsage } from "../resource-monitor";
 import { isInsideOpsDir } from "../ops-worktree";
-import { assertLaunchAgentsInstalled, routableLaunchKind } from "../agent-launch-availability";
+import { assertLaunchAgentsInstalled, launchPresetModel, routableLaunchKind } from "../agent-launch-availability";
 import {
 	nativeTerminalAvailability,
 	readTaskTerminalBackendState,
@@ -588,7 +588,8 @@ async function deferAutoLaunchUntilReset(
 	variants: LaunchVariant[],
 ): Promise<Task | null> {
 	const kinds = await Promise.all(variants.map((v) => routableLaunchKind(v)));
-	const at = await autoLaunchDeferral(project, variants, kinds);
+	const models = await Promise.all(variants.map((v) => launchPresetModel(v)));
+	const at = await autoLaunchDeferral(project, variants, kinds, models);
 	if (at == null) return null;
 	const when = new Date(Math.max(at, Date.now() + 60_000));
 	const updated = await data.updateTask(project, task.id, { scheduledLaunch: { at: when.toISOString(), targetStatus, variants } });
