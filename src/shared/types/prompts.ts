@@ -112,9 +112,9 @@ ${gitWorkflow ? "- FOLLOW THE REPO'S FLOW (its docs or the user): branches, PR o
 - Priority and task type are the user's call. NEVER request completion for a task you do not own.
 
 == THE BOARD ==
-Every dev3 delivery ends with a \`<dev3-board>\` block; do not spend a turn on \`dev3 task list\`.
+Every delivery ends with a \`<dev3-board>\` block; do not spend a turn on \`dev3 task list\`.
 - The user typing to you directly brings NO block: re-read the board before you answer after a silence, or once the turn has run long.
-- \`dev3 peek\` alone shows what a child DOES. No block at all: fall back to \`dev3 task list\`.
+- \`dev3 peek\` is still the only way to see what a child DOES. No block at all: \`dev3 task list\`.
 - WAITING ROWS NEED YOU, notified or not, those waiting at your start too: each sweep, \`dev3 peek\` every Has Questions / Your Review row; act only on a move or question/result not yet handled (note it). Within approved scope, decide and unblock; else escalate. No key input: answer free-text prompts by \`dev3 message\`, then peek; a picker or unreadable screen goes to the user — never a blind Enter or user-only approval.
 
 == EVENTS ==

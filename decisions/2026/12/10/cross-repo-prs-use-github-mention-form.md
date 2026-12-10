@@ -13,14 +13,14 @@
 ## 3. Decision
 
 - No new token. The protocol body ("Naming tasks and PRs", `src/shared/agent-skill-content.ts`), the coordinator brief (`src/shared/types/prompts.ts`) and ask-dev3 (`src/bun/agent-skills.ts`) teach `<pr:N>` for the task's own repo and `owner/repo#N` for any other.
-- The protocol line for `pr watch` says `--pr` is a PR in this repo. `handlePrWatch` (`src/cli/commands/pr-watch.ts`) answers a URL or `owner/repo#N` with "a PR in another repository cannot be watched" instead of the bare "takes a number".
-- The protocol body sits near its Windows cap, so the added words were paid for by cutting the message-delivery bullet's "expect a reply about 15 seconds" clause, which the "waits for ~15s of quiet" sentence before it already implies. The coordinator brief paid by rewording its `dev3 peek` line.
+- `handlePrWatch` (`src/cli/commands/pr-watch.ts`) answers a URL or `owner/repo#N` with "a PR in another repository cannot be watched" instead of the bare "takes a number"; its help and ask-dev3 say so too.
+- The protocol body sits near its Windows cap, so the added words were paid for by folding the message-delivery bullet's reply-time clause into the sentence before it ("…, so a reply takes about 15 seconds"). The `pr watch` line in the protocol was left alone for the same reason; an agent passing the form it was taught gets the CLI's refusal. The coordinator brief paid by dropping "dev3" from "Every dev3 delivery" and "fall back to" from its no-block fallback.
 
 ## 4. Risks
 
 - An agent may still write `<pr:proj/N>` for another board project's repo. That form stays valid and resolves correctly; only a repo outside the board needs the GitHub form.
 - GitHub Enterprise PRs have no host in `owner/repo#N`; a full URL remains the fallback there.
-- Watching a PR in another repo is still impossible; the CLI now says so rather than following the wrong PR.
+- Watching a PR in another repo is still impossible. The CLI refuses a URL or `owner/repo#N`, but a bare number meant for another repo still follows this repo's PR with that number.
 
 ## 5. Alternatives considered
 
