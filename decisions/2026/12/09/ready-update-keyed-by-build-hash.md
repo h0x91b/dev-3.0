@@ -6,7 +6,7 @@ The updater remembered the downloaded update by version string and compared it w
 
 ## Decision
 
-`src/bun/updater.ts` stores the ready build as `{ hash, version, remindedAt }` and `isUpdateAlreadyReady(hash)` matches the manifest hash only. A newer build that replaces a ready one is pre-downloaded in the background and announced silently (`updateAvailable.silent`): it inherits the old `remindedAt`, and only the existing 4-hour reminder may re-open the restart prompt. Download progress comes from Electrobun's status feed (`attachUpdaterStatusFeed`): percents below 100 are forwarded, and the download ends on `download-complete`, not on 100%, because streaming progress reaches 100 before decompression finishes.
+`src/bun/updater.ts` stores the ready build as `{ hash, version, remindedAt }` and `isUpdateAlreadyReady(hash)` matches the manifest hash only. A newer build that replaces a ready one is pre-downloaded in the background and announced silently (`updateAvailable.silent`): it inherits the old `remindedAt`, and only the existing 4-hour reminder may re-open the restart prompt. That announce decision lives in `shouldAnnounceDownload`. A failed download keeps the previous ready build untouched (hash, version, `remindedAt`), since its bundle is still on disk. Download progress comes from Electrobun's status feed (`attachUpdaterStatusFeed`): percents below 100 are forwarded, and the download ends on `download-complete`, not on 100%, because streaming progress reaches 100 before decompression finishes.
 
 ## Risks
 

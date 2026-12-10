@@ -26,7 +26,7 @@ import {
 	isUpdateAlreadyReady,
 	onUpdaterDownloadProgress,
 	attachUpdaterStatusFeed,
-	shouldRemindAboutReadyUpdate,
+	shouldAnnounceDownload,
 } from "./updater";
 import { loadSettings, loadSettingsSync } from "./settings";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
@@ -1124,8 +1124,7 @@ startAutoCheck(
 		const dlResult = await downloadUpdateForChannel(settings.updateChannel, sendUpdateProgress);
 		if (dlResult.ok) {
 			log.info("Auto-download complete, notifying renderer", { version });
-			// A build swapped in behind a ready one re-announces only on the reminder cadence.
-			const silent = dlResult.replacedReady && !shouldRemindAboutReadyUpdate();
+			const silent = !shouldAnnounceDownload(dlResult.replacedReady);
 			pushEverywhere("updateAvailable", silent ? { version, changelog, silent: true } : { version, changelog });
 		} else {
 			log.error("Auto-download failed", { error: dlResult.error });

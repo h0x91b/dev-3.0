@@ -72,6 +72,11 @@ export function shouldRemindAboutReadyUpdate(now: number = Date.now()): boolean 
 	return true;
 }
 
+/** A build swapped in behind a ready one re-announces only on the reminder cadence. */
+export function shouldAnnounceDownload(replacedReady: boolean, now: number = Date.now()): boolean {
+	return !replacedReady || shouldRemindAboutReadyUpdate(now);
+}
+
 type UpdateJson = UpdateManifest & { changelog?: UpdateChangelog | null };
 
 interface UpdateCheckResult {
@@ -210,13 +215,11 @@ export function downloadUpdateForChannel(
 	return withUpdaterLock(async () => {
 		const replacedReady = readyUpdate !== null;
 		const result = await doDownloadUpdateForChannel(channel, onProgress);
-		// Remember (or forget) the waiting-for-restart build here, so every
-		// caller — auto-check, menu, Settings RPC — feeds the same guard.
+		// Remember the waiting-for-restart build here, so every caller feeds the
+		// same guard. A failed download keeps the previous ready build as is.
 		if (result.ok) {
 			const info = Updater.updateInfo?.();
 			if (info?.hash && info.version) markUpdateReady(info.hash, info.version);
-		} else {
-			clearReadyUpdate();
 		}
 		return { ...result, replacedReady };
 	});
@@ -571,7 +574,6 @@ export function startAutoCheck(
 				return;
 			}
 
-			onProgress?.("checking");
 			const channel = await getChannel();
 			const result = await checkForUpdateWithChannel(channel);
 

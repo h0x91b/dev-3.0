@@ -19,6 +19,7 @@ import { HighlightedText } from "./PaletteShell";
 import { lastProjectForSpace } from "../utils/spaceBoardMemory";
 import { useCompact } from "../utils/useCompact";
 import { useEscapeKey } from "../hooks/useEscapeKey";
+import { useUpdateDownloadProgress } from "../hooks/useUpdateState";
 import { api, isElectrobun } from "../rpc";
 import { digitKeyLabel, isMac, isRemote } from "../utils/platform";
 import { subscribeFullscreen, isFullscreenActive, isFullscreenSupported, toggleFullscreen } from "../fullscreen";
@@ -91,9 +92,6 @@ interface GlobalHeaderProps {
 	/** Counter bumped on every update announcement, including repeats of the same version. */
 	updateAnnouncement?: number;
 	updateChangelog?: UpdateChangelog | null;
-	updateDownloadStatus?: string | null;
-	/** Real download percent (0-100) while `updateDownloadStatus` is "downloading". */
-	updateDownloadProgress?: number | null;
 	remoteAccessActive: boolean;
 	/** False until help mode has been opened once — see `HELP_ATTRACTOR_SCREENS`. */
 	helpDiscovered?: boolean;
@@ -153,8 +151,9 @@ function UpdateSpinner() {
 	);
 }
 
-function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForward, canGoBack, canGoForward, updateVersion, updateAnnouncement, updateChangelog, updateDownloadStatus, updateDownloadProgress, remoteAccessActive, helpDiscovered, tourRunning, suppressHelpCallout, digitsFollowSpaces = false }: GlobalHeaderProps) {
+function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForward, canGoBack, canGoForward, updateVersion, updateAnnouncement, updateChangelog, remoteAccessActive, helpDiscovered, tourRunning, suppressHelpCallout, digitsFollowSpaces = false }: GlobalHeaderProps) {
 	const t = useT();
+	const { status: downloadStatus, progress: downloadProgress } = useUpdateDownloadProgress();
 	const highlightHelp = !helpDiscovered && !tourRunning && !suppressHelpCallout && HELP_ATTRACTOR_SCREENS.has(route.screen);
 	const privacy = useProjectPrivacy();
 	const { file: spacesFile } = useSpaces();
@@ -249,8 +248,9 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	// access is off; flipping remote on mid-countdown stops it, flipping remote off
 	// starts a fresh five minutes rather than resuming a stale one — the user only
 	// just handed the machine back.
+	const hasUpdate = !!updateVersion;
 	useEffect(() => {
-		if (!showToast || !updateVersion) return;
+		if (!showToast || !hasUpdate) return;
 		if (remoteEngaged) {
 			setCountdown(null);
 			return;
@@ -264,7 +264,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			clearInterval(id);
 			if (countdownRef.current === id) countdownRef.current = null;
 		};
-	}, [showToast, updateVersion, updateAnnouncement, remoteEngaged]);
+	}, [showToast, hasUpdate, updateAnnouncement, remoteEngaged]);
 
 	// Auto-restart when countdown reaches 0.
 	//
@@ -414,10 +414,10 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 
 	// While the click-time download runs the button names the percent, afterwards the restart.
 	const downloadLabel =
-		typeof updateDownloadProgress === "number" && updateDownloadProgress > 0
-			? t("update.downloadingPercent", { percent: String(updateDownloadProgress) })
+		typeof downloadProgress === "number" && downloadProgress > 0
+			? t("update.downloadingPercent", { percent: String(downloadProgress) })
 			: t("update.downloading");
-	const busyLabel = updateDownloadStatus === "downloading" ? downloadLabel : t("update.restarting");
+	const busyLabel = downloadStatus === "downloading" ? downloadLabel : t("update.restarting");
 
 	// Closing the prompt by any route — X, Postpone, "see all changes" — postpones:
 	// the timer is cancelled, and only the next announcement brings the prompt back.
@@ -1209,11 +1209,11 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			{/* Actions — tmux sessions, changelog, project settings, global settings, external links */}
 			<div className="flex items-center gap-0.5 flex-shrink-0" data-help-id="header.utilities">
 				{/* Update download progress indicator */}
-				{updateDownloadStatus && updateDownloadStatus !== "error" && !updateVersion && (
+				{downloadStatus && downloadStatus !== "error" && !updateVersion && (
 					<div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent/10 text-accent">
 						<UpdateSpinner />
 						<span className="text-micro font-semibold tabular-nums whitespace-nowrap">
-							{updateDownloadStatus === "checking" ? t("update.checking") : downloadLabel}
+							{downloadStatus === "checking" ? t("update.checking") : downloadLabel}
 						</span>
 					</div>
 				)}

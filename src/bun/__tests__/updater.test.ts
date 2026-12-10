@@ -53,6 +53,7 @@ import {
 	clearReadyUpdate,
 	isUpdateAlreadyReady,
 	shouldRemindAboutReadyUpdate,
+	shouldAnnounceDownload,
 	READY_REMINDER_INTERVAL_MS,
 	updatesDisabled,
 	onUpdaterDownloadProgress,
@@ -474,7 +475,7 @@ describe("ready-update guard (issue #1072)", () => {
 		expect(first.replacedReady).toBe(false);
 	});
 
-	it("forgets the version when the download fails, so the next check retries", async () => {
+	it("does not record the build when the download fails, so the next check retries", async () => {
 		mockUpdater.downloadUpdate.mockImplementation(async () => {
 			// download failed — ready flag stays false
 		});
@@ -488,6 +489,31 @@ describe("ready-update guard (issue #1072)", () => {
 		expect(isUpdateAlreadyReady("bbbb2222bbbb2222")).toBe(false);
 	});
 
+	it("keeps the previous ready build when a replacement download fails", async () => {
+		markUpdateReady("aaaa0000aaaa0000", "1.29.0", 1_000);
+		mockUpdater.downloadUpdate.mockImplementation(async () => {
+			// download failed — ready flag stays false
+		});
+		vi.useFakeTimers();
+
+		const promise = downloadUpdateForChannel("stable", vi.fn());
+		await vi.advanceTimersByTimeAsync(120_000);
+		const failed = await promise;
+		vi.useRealTimers();
+
+		expect(failed.ok).toBe(false);
+		expect(isUpdateAlreadyReady("aaaa0000aaaa0000")).toBe(true);
+		expect(shouldRemindAboutReadyUpdate(1_000 + READY_REMINDER_INTERVAL_MS - 1)).toBe(false);
+
+		mockUpdater.downloadUpdate.mockImplementation(async () => {
+			ready = true;
+		});
+		const retried = await downloadUpdateForChannel("stable", vi.fn());
+
+		expect(retried.replacedReady).toBe(true);
+		expect(shouldAnnounceDownload(retried.replacedReady, 1_000 + 1)).toBe(false);
+	});
+
 	it("reminds about a downloaded update only once per reminder interval, and never with nothing downloaded", () => {
 		expect(shouldRemindAboutReadyUpdate(Date.now() + READY_REMINDER_INTERVAL_MS)).toBe(false);
 		markUpdateReady("bbbb2222bbbb2222", "1.30.0", 1_000);
@@ -497,6 +523,26 @@ describe("ready-update guard (issue #1072)", () => {
 		// The reminder just fired — the next check must stay silent.
 		expect(shouldRemindAboutReadyUpdate(1_000 + READY_REMINDER_INTERVAL_MS + 1)).toBe(false);
 		expect(shouldRemindAboutReadyUpdate(1_000 + 2 * READY_REMINDER_INTERVAL_MS + 1)).toBe(true);
+	});
+});
+
+describe("shouldAnnounceDownload", () => {
+	it("announces a first download", () => {
+		expect(shouldAnnounceDownload(false, 1_000)).toBe(true);
+	});
+
+	it("keeps a replacement silent inside the reminder interval", () => {
+		markUpdateReady("bbbb2222bbbb2222", "1.30.0", 1_000);
+
+		expect(shouldAnnounceDownload(true, 1_000 + 1)).toBe(false);
+		expect(shouldAnnounceDownload(true, 1_000 + READY_REMINDER_INTERVAL_MS - 1)).toBe(false);
+	});
+
+	it("announces a replacement once the interval elapses, then goes silent again", () => {
+		markUpdateReady("bbbb2222bbbb2222", "1.30.0", 1_000);
+
+		expect(shouldAnnounceDownload(true, 1_000 + READY_REMINDER_INTERVAL_MS)).toBe(true);
+		expect(shouldAnnounceDownload(true, 1_000 + READY_REMINDER_INTERVAL_MS + 1)).toBe(false);
 	});
 });
 
@@ -531,6 +577,15 @@ describe("startAutoCheck", () => {
 
 		expect(onUpdate).toHaveBeenCalledWith("1.30.0", undefined);
 		expect(onRemind).not.toHaveBeenCalled();
+	});
+
+	it("never emits a checking status from the background check", async () => {
+		const onProgress = vi.fn();
+
+		startAutoCheck(async () => "stable", vi.fn(), onProgress, vi.fn());
+		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
+
+		expect(onProgress).not.toHaveBeenCalledWith("checking");
 	});
 
 	it("skips the download for a build already waiting for restart", async () => {

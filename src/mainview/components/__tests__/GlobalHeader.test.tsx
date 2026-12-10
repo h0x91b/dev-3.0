@@ -157,6 +157,10 @@ function makeBreadcrumbTask(overrides?: Partial<Task>): Task {
 	};
 }
 
+function emitDownloadProgress(detail: { status: string; progress?: number }) {
+	act(() => { window.dispatchEvent(new CustomEvent("rpc:updateDownloadProgress", { detail })); });
+}
+
 function renderHeader(
 	route: Route,
 	projects: Project[] = [project1, project2],
@@ -166,8 +170,6 @@ function renderHeader(
 		updateVersion?: string | null;
 		updateAnnouncement?: number;
 		updateChangelog?: UpdateChangelog | null;
-		updateDownloadStatus?: string | null;
-		updateDownloadProgress?: number | null;
 		remoteAccessActive?: boolean;
 		suppressHelpCallout?: boolean;
 		helpDiscovered?: boolean;
@@ -204,8 +206,6 @@ function headerElement(
 				updateVersion={extra?.updateVersion}
 				updateAnnouncement={extra?.updateAnnouncement}
 				updateChangelog={extra?.updateChangelog}
-				updateDownloadStatus={extra?.updateDownloadStatus}
-				updateDownloadProgress={extra?.updateDownloadProgress}
 				remoteAccessActive={extra?.remoteAccessActive ?? false}
 				suppressHelpCallout={extra?.suppressHelpCallout}
 				helpDiscovered={extra?.helpDiscovered}
@@ -728,11 +728,12 @@ describe("GlobalHeader — project switcher dropdown", () => {
 	});
 
 	it("shows the downloading / checking indicator and nothing on error", () => {
-		const view = renderHeader({ screen: "dashboard" }, [project1, project2], vi.fn(), [], { updateDownloadStatus: "downloading" });
+		renderHeader({ screen: "dashboard" }, [project1, project2]);
+		emitDownloadProgress({ status: "downloading" });
 		expect(screen.getByText("Downloading...")).toBeInTheDocument();
-		view.rerender(headerElement({ screen: "dashboard" }, [project1, project2], vi.fn(), [], { updateDownloadStatus: "checking" }));
+		emitDownloadProgress({ status: "checking" });
 		expect(screen.getByText("Checking...")).toBeInTheDocument();
-		view.rerender(headerElement({ screen: "dashboard" }, [project1, project2], vi.fn(), [], { updateDownloadStatus: "error" }));
+		emitDownloadProgress({ status: "error" });
 		expect(screen.queryByText("Downloading...")).not.toBeInTheDocument();
 		expect(screen.queryByText("Checking...")).not.toBeInTheDocument();
 	});
@@ -743,8 +744,9 @@ describe("GlobalHeader — project switcher dropdown", () => {
 			[project1, project2],
 			vi.fn(),
 			[],
-			{ updateVersion: "1.2.3", updateDownloadStatus: "downloading" },
+			{ updateVersion: "1.2.3" },
 		);
+		emitDownloadProgress({ status: "downloading" });
 		expect(screen.queryByText("Downloading...")).not.toBeInTheDocument();
 		// Should show the "Update" ready button instead
 		expect(screen.getByText("Update")).toBeInTheDocument();
@@ -1035,6 +1037,18 @@ describe("GlobalHeader — update countdown", () => {
 		expect(screen.getByText(/\(297s\)/)).toBeInTheDocument();
 	});
 
+	it("keeps counting down when a silent swap changes the version", () => {
+		const view = renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3", updateAnnouncement: 1 });
+		act(() => { vi.advanceTimersByTime(3000); });
+		expect(screen.getByText(/\(297s\)/)).toBeInTheDocument();
+
+		view.rerender(headerElement({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.4", updateAnnouncement: 1 }));
+
+		expect(screen.getByText(/\(297s\)/)).toBeInTheDocument();
+		act(() => { vi.advanceTimersByTime(1000); });
+		expect(screen.getByText(/\(296s\)/)).toBeInTheDocument();
+	});
+
 	it("shows Postpone button instead of Later", () => {
 		renderHeader(
 			{ screen: "dashboard" },
@@ -1158,23 +1172,15 @@ describe("GlobalHeader — update countdown", () => {
 		});
 
 		it("shows the real download percent on the chip while the apply downloads", async () => {
-			const view = await clickToastRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
-			view.rerender(headerElement({ screen: "dashboard" }, [project1], vi.fn(), [], {
-				updateVersion: "1.2.3",
-				updateDownloadStatus: "downloading",
-				updateDownloadProgress: 42,
-			}));
+			await clickToastRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
+			emitDownloadProgress({ status: "downloading", progress: 42 });
 
 			expect(chip()).toHaveTextContent("Downloading 42%");
 		});
 
 		it("falls back to the plain label while the download has no percent yet", async () => {
-			const view = await clickToastRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
-			view.rerender(headerElement({ screen: "dashboard" }, [project1], vi.fn(), [], {
-				updateVersion: "1.2.3",
-				updateDownloadStatus: "downloading",
-				updateDownloadProgress: 0,
-			}));
+			await clickToastRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
+			emitDownloadProgress({ status: "downloading", progress: 0 });
 
 			expect(chip()).toHaveTextContent("Downloading...");
 		});
@@ -1215,10 +1221,8 @@ describe("GlobalHeader — update countdown", () => {
 		});
 
 		it("names the percent on the standalone progress pill", () => {
-			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], {
-				updateDownloadStatus: "downloading",
-				updateDownloadProgress: 7,
-			});
+			renderHeader({ screen: "dashboard" }, [project1]);
+			emitDownloadProgress({ status: "downloading", progress: 7 });
 
 			expect(screen.getByText("Downloading 7%")).toBeInTheDocument();
 		});
