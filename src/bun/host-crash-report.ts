@@ -130,7 +130,8 @@ export function pickIpsForPid(candidates: ParsedIps[], pid: number): ParsedIps |
 
 /** The Bun that wrote a host stderr file, from its header line; null unless both fields are real. */
 export function parseHostHeaderBun(text: string): { version: string; revision: string } | null {
-	const m = /^\S+ pid=\d+ app=\S* bun=(\S+) revision=(\S+)/.exec(text);
+	// `app=` is the build label and holds spaces, so match the fields that end the line.
+	const m = / pid=\d+ app=.* bun=(\S+) revision=(\S+)$/.exec(text.split("\n", 1)[0]);
 	return m && m[1] !== "?" && m[2] !== "?" ? { version: m[1], revision: m[2] } : null;
 }
 

@@ -90,7 +90,7 @@ describe("reportPreviousHostCrashes", () => {
 		expect(sidecar.bunReportUrl).toMatch(/^https:\/\/bun\.report\/1\.3\.10\/M_11234567/);
 	});
 
-	it("passes the run's creation time to the liveness check and ignores a reused pid", () => {
+	it("passes the run's creation time to the liveness check", () => {
 		const { dir, reportsDir } = setup();
 		writeFileSync(join(dir, "host-20261208-100000-220.stderr.log"), "header\npanic(Worker): boom\n");
 		const isAlive = vi.fn(() => false);

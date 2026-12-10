@@ -149,6 +149,8 @@ describe("containsBunPanic", () => {
 describe("parseHostHeaderBun", () => {
 	it("reads the Bun version and revision from the header line", () => {
 		expect(parseHostHeaderBun("2026-12-09T08:05:03.000Z pid=55 app=1.0.0+abc@t bun=1.3.13 revision=aaaaaaa\nmore")).toEqual({ version: "1.3.13", revision: "aaaaaaa" });
+		expect(parseHostHeaderBun("2026-12-10T20:00:00.000Z pid=55 app=1.31.0+f199f7a@Wed, 9 Dec 2026 · W50 · 13:09:36 bun=1.3.14 revision=0d9b296af\n")).toEqual({ version: "1.3.14", revision: "0d9b296af" });
+		expect(parseHostHeaderBun("2026-12-10T20:00:00.000Z pid=55 app=x\nlater bun=1.3.14 revision=0d9b296af")).toBeNull();
 	});
 
 	it("returns null for a missing header or an unknown field", () => {
