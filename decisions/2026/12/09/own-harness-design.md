@@ -4,10 +4,13 @@ Status: **Decided on 2026-12-10.**
 - **Decided by the user:** D1 (the runner is the pi SDK inside dev3's bun process, against H0's recommendation), D3's
   approval policy, D4's output format (Markdown rendered by dev3, no agent HTML), and D5 (harness tasks are hidden while
   the setting is off).
+- **Needs the user's approval:** D1's placement inside the process, **one long-lived Worker per account** (H0's
+  recommendation; the user chose "in-process", and this keeps pi off dev3's main thread). Also D1's packaging, **pi
+  bundled as a lazily imported chunk**.
 - **Recommended by H0** and reviewed in <seq:2770>: everything else. Where a choice lists options, the recommended one
   is marked **(rec)**.
 
-H1 can start. Track H lives in `docs/extensions-platform.md` (Phase 5).
+The packaging spike (D6, S0) comes first; if it fails, D1 is reopened. Track H lives in `docs/extensions-platform.md` (Phase 5).
 
 ## Context
 
@@ -75,56 +78,45 @@ Compaction keeps every original entry. **Pi rewrites the file in place** when it
 - `experimentalAgentTraffic` is the precedent for a setting that "leaves no trace" while off.
 - "Runtime" is already a glossary term (the lifecycle phase) and a persisted field, `Task.runtimeState.runtime`.
 
-### 4. Memory (this machine: macOS 26.6.2, 128 GB)
+### 4. Memory (tables in the Appendix)
 
-Method:
-- **RSS** comes from `ps` or `process.memoryUsage()`.
-- **Footprint** is macOS `footprint -p`. It is the honest number, because RSS counts mapped and shared pages: dev3's
-  own bun process showed 7.1 GB RSS against a 486 MB footprint after 17 h.
-- **SDK runs** are sequential or concurrent turns in one bun process against the fake endpoint. Each turn builds every
-  service, prompts, gets 2 model calls and 1 bash call, then disposes.
+- Claude Code idles at a median footprint of about 340 MB per task; 24 tasks sum to 20.9 GB RSS.
+- In-process, the pi SDK adds:
+  - about 114 MB of footprint to a bun process after the first turn;
+  - 161 MB after 600 sequential turns;
+  - 298 MB with 24 tasks running concurrently.
+- The **JS heap stays flat** (27–30 MB over 1 400 turns), so `dispose()` releases each session. The RSS growth is
+  native high water that bun keeps. Recycling a Worker releases it (239 → 74 MB).
+- An in-process turn costs 32–37 ms of overhead, against 230–320 ms of startup for an RPC child.
+- A 39 MB session peaked at about 470 MB during its run. In-process, that peak lands in dev3's process.
 
-| Configuration | RSS | Footprint | Idle cost |
-|---|---|---|---|
-| Claude Code, 24 idle tasks (2026-12-09) | median 490 MB self, 704 MB with MCP children; sum 20.9 GB | median ≈ 340 MB | resident |
-| pi RPC child, one run (2026-12-09) | 118–121 MB | 79 MB | 0, the process exits |
-| SDK, empty bun → pi imported → 1 turn | 30 → 142 → 174 MB | 114 MB after 1 turn | stays |
-| SDK, 600–1 400 sequential turns, main thread | plateau ≈ 400 MB (344 at 200, 404 at 1 400) | 161 MB at 600 | stays |
-| SDK, 24 tasks concurrently × 20 rounds | 612–652 MB | 298 MB | stays |
-| SDK, one long-lived Worker, 600 turns, then `terminate()` | 404 MB | 239 MB → 74 MB after terminate | released on recycle |
-| SDK, a new Worker per turn, 50 turns | 416 MB and still rising | n/a | leaks |
+### 5. In-process containment (table in the Appendix)
 
-- The **JS heap stayed flat** at 27–30 MB over 1 400 turns, so `dispose()` releases the session's objects. The RSS
-  growth is native high water that bun does not return to the OS. `MIMALLOC_PURGE_DELAY=0` did not change it.
-- Growth was the same with one growing session and with a fresh session per turn, so it is per turn, not per byte
-  of history.
-- **Turn latency:** 32–37 ms per in-process turn against the fake, versus 230–320 ms to the first event for an RPC child
-  and 246 ms per Worker-per-turn.
-- A 39 MB session (RPC, 2026-12-09) peaked at about 470 MB during its run. In-process, that peak lands in dev3's
-  process.
+- Throws are survivable.
+- **`abort()` hangs forever** behind a never-settling extension promise.
+- A synchronous spin freezes the host event loop, unless it runs in a Worker, where `terminate()` ends it.
+- `createBashTool(cwd, { spawnHook })` sets bash's env per task.
+- `new Worker(url, { env })` gives each account its own `process.env`.
+- pi still reads `process.env.PI_CODING_AGENT_DIR` (`getAgentDir()`) in places the SDK option does not reach: MCP
+  config and OAuth tokens, the MCP log, auth and model store defaults, and the crash log.
+- **The SDK trusts the project by default:**
+  - `SettingsManager.fromStorageWithPaths` uses `projectTrusted ?? true` and reads the project's `.pi/settings.json`
+    in its constructor (`dist/core/settings-manager.js:238-240`);
+  - `resolveProjectTrust` acts only on a `reload()` that receives it (`dist/core/resource-loader.js:362-365`);
+  - the CLI modes skip unresolved project resources instead.
 
-### 5. In-process containment (SDK, measured 2026-12-10)
+### 6. Packaging (measured 2026-12-10)
 
-| Scenario | Result |
-|---|---|
-| A tool_call handler throws | pi catches it; the turn settles |
-| An extension's timer throws outside pi | dev3-style `uncaughtException` handler logs it; the turn still settles; the process survives |
-| A tool_call handler never resolves; deadline 1 s → `abort()` | `abort()` hangs (above). The only way out is to abandon the session |
-| A tool_call handler spins synchronously for 4 s on the host thread | the host event loop froze: 4 of 85 expected heartbeats; the deadline timer could not fire |
-| The same spin inside a Worker | the host kept beating (58 of 60), and `worker.terminate()` ended it at the deadline |
-| Per-task env | `createBashTool(cwd, { spawnHook })` gave bash `DEV3_TASK_ID=task-xyz`; without it bash sees the host's env |
-| Per-account agent dir | `new Worker(url, { env })` gives the worker its own `process.env`; a write inside it did not reach the host |
-
-Process-global state: pi reads `getAgentDir()` = `process.env.PI_CODING_AGENT_DIR` where the SDK option does not reach.
-That covers MCP config, MCP OAuth tokens, the MCP log, auth and model store defaults, and the crash log (review I1).
-`configureHttpDispatcher` (undici's global dispatcher) is called by the CLI entry points only, not by the SDK path.
-
-### 6. Packaging
-
-`@earendil-works/pi-coding-agent@1.3.0` is on the Artifactory mirror; its tarball answered 200 on 2026-12-10, and the
-mirror's latest is 1.6.1. The installed tree is about 148 MB with WASM, `quickjs-wasi` and the photon image library.
-It also loads extensions with `jiti` through dynamic imports. Nothing here proves it bundles into Electrobun's
-`main.js`.
+- `@earendil-works/pi-coding-agent@1.3.0` is on the Artifactory mirror (tarball 200); the mirror's latest is 1.6.1.
+- The installed tree is about 148 MB, or 25 MB as a tar.gz.
+- `bun build dist/index.js --target=bun` produces **one 11.9 MB file (2.1 MB gzipped)**. It ran a full turn from a
+  directory with no `node_modules`.
+- File extensions in that bundle fail **silently**: jiti cannot find `typebox`, and the error lands in
+  `getExtensions().errors`. With `--define PI_BUNDLED_NODE=true`, pi switches to its own embedded virtual modules, and
+  a TypeScript extension loaded and ran.
+- Not yet tried from the bundle: the WASM paths (photon image resize, `quickjs-wasi` for codemode), and Electrobun's
+  own build.
+- For scale, dev3's installed `.app` is 351 MB.
 
 ### 7. FreeHand lessons that apply
 
@@ -150,9 +142,16 @@ From <seq:2734>:
 **A turn**, all inside the account's worker:
 1. Take the task lock (below).
 2. `SessionManager.findById` then `open`, or `create(cwd, dir, { id })` (D2).
-3. Build every service explicitly from the account dir: `ModelRuntime.create({ authPath, modelsPath })`,
-   `SettingsManager`, and `DefaultResourceLoader({ cwd, agentDir, appendSystemPrompt, skillsOverride,
-   additionalExtensionPaths })`.
+3. Build every service explicitly from the account dir:
+   - `ModelRuntime.create({ authPath, modelsPath })`;
+   - `SettingsManager.create(cwd, agentDir, { projectTrusted: false })`;
+   - `DefaultResourceLoader({ cwd, agentDir, settingsManager, appendSystemPrompt, skillsOverride,
+     additionalExtensionPaths, extensionFactories })`.
+
+   The `extensionFactories` are dev3's own extension plus `createMcpExtension()`, `createCodemodeExtension()` and
+   `createToolSearchExtension()`, because the SDK, unlike the CLI, does not add them (`docs/sdk.md`). MCP servers
+   therefore connect on every turn's `session_start`. Then `reload({ resolveProjectTrust })` (Trust, below). Any
+   `getExtensions().errors` fails the turn visibly.
 4. `createAgentSession({ cwd, agentDir, … })` with a `createBashTool(cwd, { spawnHook })` that sets the task's whole
    env: `DEV3_TASK_ID`, the account's variables and dev3's patched `PATH`.
 5. `bindExtensions({ uiContext })`, with dev3's host UI for confirm and select.
@@ -164,28 +163,59 @@ Nothing task-specific outlives the turn: the model runtime, loader, session and 
 code stays: pi itself, and extension factories, which pi caches per cwd and clears when the cwd changes.
 
 **Containment.**
-- **Deadlines:** every turn gets a wall deadline, plus an idle deadline with no event for N minutes. Then `abort()` with
-  a grace period. If `abort()` does not return (measured), the runner disposes without awaiting, marks the turn
-  `interrupted` and recycles the worker once it has no other live turn.
-- **Heartbeat:** the worker posts one every second. Ten silent seconds means a synchronous hang: the runner terminates
-  the worker, and every live turn in it becomes `interrupted` with a "Continue" action.
+- **Deadlines:**
+  - **Wall deadline:** every turn has one, measured in hours.
+  - **Idle deadline (DW5):** it counts only while **no tool is running** and no model event arrives. A running tool is
+    activity, so `dev3 task move --status completed` and other blocking CLI calls (up to 10 min) never trip it; a
+    tool's own limit is its timeout.
+  - **On expiry:** `abort()` with a grace period. If `abort()` does not return (measured), the runner disposes without
+    awaiting, marks the turn `interrupted`, and recycles the worker once it has no other live turn.
+- **Heartbeat (n4):** the worker stamps its own clock every second and reports it. The host judges silence by those
+  stamps after it has drained its queue, and acts only after two consecutive misses (≥ 10 s). That way a freeze of
+  dev3's own main thread cannot convict a healthy worker. A confirmed hang terminates the worker, and every live turn
+  in it becomes `interrupted` with a "Continue" action.
 - **Errors:** per-turn `try/finally`, the worker's `onerror`, and dev3's existing process handlers keep the app alive.
-- **Memory:** the runner recycles an idle worker after M turns or above a footprint threshold. H2 picks the numbers.
+- **Memory (n2):**
+  - **Idle timeout:** a worker with no live turn is terminated after a few minutes, so between bursts the cost
+    returns to the floor. Measured: 74 MB footprint for the process after a recycle, against 239 MB.
+  - **Busy worker:** it is recycled after M turns, at its next idle moment.
+  - **Thresholds:** footprint is per process and cannot be attributed to one worker. Any threshold therefore reads the
+    whole process and triggers recycling of idle workers first. H2a picks the numbers.
 
-**Trust (W3).** In-process there is no `--no-approve` flag, so the runner passes `resolveProjectTrust` to
-`reload()`:
-- `false` for a `foreignCode` task, so the branch's `.pi/extensions`, `.pi/mcp.json` and `.pi/settings.json` never load;
-- otherwise the account's saved pi decision, defaulting to `false`, because nobody can answer a prompt.
+**Trust (W3, DW1).** The SDK defaults to *trusted* (Investigation §5), so the safe default is explicit in two places.
+- **The settings manager** is constructed with `projectTrusted: false`, so the project's `.pi/settings.json` is not
+  read at construction.
+- **`resolveProjectTrust` goes to every `reload()`:**
+  - `false` for a `foreignCode` task, so the branch's `.pi/extensions`, `.pi/mcp.json` and `.pi/settings.json` never
+    load;
+  - otherwise the account's saved pi decision, defaulting to `false`, because nobody can answer a prompt.
+- **No other path builds a session.** The runner never calls `createAgentSession` without its own loader and settings
+  manager.
+- **The contract test:** H2a runs a `foreignCode` worktree carrying `.pi/extensions` and `.pi/settings.json`, and
+  proves neither loads, also after an extension calls `ctx.reload()`.
 
 `AGENTS.md` and `CLAUDE.md` context files load regardless of trust, as they do in pi.
+
+**Worker env (n1).** The worker's env is dev3's **patched** `process.env` (the PATH that `src/bun/spawn.ts` relies
+on) plus the account's variables. MCP stdio servers and extensions' own spawns inherit it. Bash additionally gets the
+task's variables through its `spawnHook`.
 
 **Packaging and version (I3).**
 - `@earendil-works/pi-coding-agent` is an exact-version dependency (no `^`). It installs through the Artifactory
   mirror via the repo's `.npmrc`; mirror URLs are scrubbed from `bun.lock`. Pick a release at least two weeks old,
   because fresh tarballs can 403 there.
 - A pi upgrade is a dev3 release.
-- H2a's first gate is loading pi from the **packaged** `.app`. If bundling breaks jiti or WASM, ship pi's tree as a
-  copied resource and import it by path.
+- **Every user pays the size (DW2),** setting on or off. Options:
+
+  | Option | Cost |
+  |---|---|
+  | **A. Bundle pi as a separate chunk (rec)** | Built with `PI_BUNDLED_NODE=true`, imported only by the harness worker: +11.9 MB on disk, about +2.1 MB compressed per download (measured), about 3 % of the 351 MB app. While the setting is off it is never imported: no memory and no CPU, only bytes on disk |
+  | B. Download pi on first enable into `~/.dev3.0` (versioned, hash-verified) | No size cost, but a second update channel; enabling fails offline and behind registries like this machine's mirror |
+  | C. Ship pi's `node_modules` tree | 148 MB (25 MB compressed), for no gain over A |
+
+- **The packaging spike, S0, runs before H1** (D6). It builds that chunk inside Electrobun's build, starts a worker from
+  the **packaged** `.app`, and runs the fake-endpoint turn with an extension, an image and codemode. If it fails, D1 is
+  reopened before any harness data model ships.
 - The user's own `pi` on PATH (the terminal pi preset) is unrelated and never opens harness transcripts.
 - pi declares `node >= 22.19`. Bun ran every scenario here. MCP, codemode, OAuth and images are untested under Bun.
 
@@ -242,8 +272,15 @@ archive (H4c).
   destructive tools" (it reads MCP-style `annotations`) uses the hybrid: a short live `confirm` through the host UI, then
   park. Options: never ask, always wait live, always park, **hybrid (rec, accepted)**.
   - Parking blocks **every** call in the batch with `terminate` (W1).
-  - On approval, the next turn's dev3 extension runs the approved call itself and injects its result. It does not wait
-    for the model to re-issue an identical call.
+  - On approval, the next turn's dev3 extension runs the approved call itself (DW4). It does not wait for the model to
+    re-issue an identical call.
+    - **Transcript shape:** the parked call already has its `toolResult` (blocked, `isError`), so the outcome is **not**
+      a second result for that `toolCallId`; that would break the provider's tool_use/tool_result pairing. Instead it
+      is a custom message (`customType: "dev3.approvedCall"`, via `sendMessage`), carrying the tool, its arguments,
+      who approved it and when, and the output. It enters the next turn's context ahead of the user's text.
+    - **Before running:** dev3 re-checks the worktree path and the argument hash recorded when the call was parked.
+    - **Expiry:** an approval expires (default 24 h, or when the worktree's HEAD moved). An expired approval becomes
+      "approval expired; ask again" and nothing runs.
   - A new user message while an approval is parked denies the call with "the user sent a new message instead".
   - Approvals are host-owned, never a slot (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`).
 - **Questions:** dev3's built-in extension registers `ask_user` (`model-only`, `terminate`), with the same
@@ -325,10 +362,32 @@ Turning the setting back on shows them again. The filter sits at these choke poi
 4. **The CLI's direct reads:** the task lookups in `src/cli/context.ts` and `dev3 conversations`. They read the setting
    straight from `settings.json`, as `src/cli/commands/pr.ts` does. `dev3 doctor --worktrees` stays unfiltered.
 
-`Task.hidden` is not reused: it already means "hidden from the Active Tasks sidebar". The new setting joins the
-`normalizeSettings` whitelist. An older build rewrites `settings.json` without unknown keys, so it turns the setting
-off, which fails safe (hidden). The harness tasks do not run while hidden: the runner, the schedulers and the pollers
-see no task.
+`Task.hidden` is not reused: it already means "hidden from the Active Tasks sidebar". The harness tasks do not run while
+hidden: the runner, the schedulers and the pollers see no task.
+
+**H1 audit (n5).** About 43 `src/bun` modules call `loadTasks`. H1 ships the classification (filtered or unfiltered,
+and why) as a table plus a test that fails on a new unclassified caller. A missed destructive consumer, such as orphan
+or retention logic acting on an "absent" task, would lose data.
+
+**Older builds (DW3).** A build without this design has no filter, and it would show a harness task as an ordinary
+card with no terminal. Its own flows (open terminal, restart agent, keep-alive, auto-resume) could then launch the
+default agent in that worktree, and nothing shipped later can fix that build. Options:
+- **A. Keep harness tasks in a parallel file (rec):** `harness-tasks.json` next to `tasks.json`, the
+  "new parallel path" pattern from AGENTS.md. Older builds never read it, so they never see the tasks. "Hidden while
+  off" is then simply not loading that file. `data.ts` reads both files, and every mutator routes by `agentHost`.
+  - **Cost, seq:** an older build allocates seqs from `tasks.json` alone (`nextSeq`), so it can reuse a harness task's
+    seq. The new build allocates from both files. On a duplicate seq found at load time it re-seqs the harness task
+    and notes it in the ledger; the task `id` never changes.
+- B. Reuse a marker older builds refuse to activate (draft, or a terminal status). It is a lie in the data model, and a
+  draft has no worktree, so worktree cleanup could act on it.
+- C. Accept the risk, and rely on H1 verifying N-1 and N-2 by hand.
+
+**The setting itself.** `normalizeSettings` (`src/bun/settings.ts`) is a key whitelist, and every released build
+rewrites `settings.json` from its own list. One launch of an older build therefore strips `experimentalOwnHarness`, as
+it does any newer setting. The user then finds the harness tasks gone until they switch it back on. That fails safe.
+So it does not look like data loss, Settings → Advanced Experience shows, next to the off toggle, how many harness
+tasks are kept on disk. That line is the only trace while off. Moving the flag into its own file would survive older
+builds, but it would make it the only setting that does.
 
 **Inbound traffic while off (W10).**
 - `dev3 message`, scheduled messages, `--start-after` and `pr watch` aimed at a hidden task are refused with a new
@@ -342,8 +401,9 @@ see no task.
 
 | PR | Ships |
 |---|---|
-| **H1** | The setting, `Task.agentHost`, the glossary entry, the D5 choke-point filter and exit code; create flow and an empty view in place of the terminal; boot recovery skips harness tasks in this build |
-| **H2a** | `src/bun/harness/` headless: account worker, turn, D2 storage and ledger, lock, deadlines, heartbeat, recycle. Contract tests against the fake endpoint, which becomes a fixture: everything measured in Investigation §1 and §5. Also a memory regression check, and loading pi from the packaged app |
+| **S0** | Spike, not merged as product code: pi built as a chunk inside Electrobun's build, a worker started from the packaged `.app`, the fake-endpoint turn with an extension, an image and codemode; the size delta measured on the real artifact. A failure reopens D1 |
+| **H1** | The setting, `Task.agentHost`, `harness-tasks.json` and its seq rule, the glossary entry, the D5 choke-point filter, the `loadTasks` caller classification and its test, the exit code; the create flow and an empty view in place of the terminal; boot recovery skips harness tasks in this build |
+| **H2a** | `src/bun/harness/` headless: account worker, turn, D2 storage and ledger, lock, deadlines, heartbeat, recycle. Contract tests against the fake endpoint, which becomes a fixture: everything in Investigation §1, §5 and the Appendix, plus the `foreignCode` trust test (D1). Also a memory regression check |
 | **H2b** | Host-owned composer; transcript RPC and push events; the Markdown conversation view, text only |
 | **H3** | Tool cards, thinking, streaming polish, images and links per D4, the interrupted and version states |
 | **H4a** | Statuses from events, the `harness` arm of `deliverAgentPrompt`, the on-disk queue |
@@ -364,12 +424,14 @@ see no task.
   Workers contain the event loop and the JS heap, not the process.
 - **Hung abort:** measured. The design abandons the session and recycles the worker, so a misbehaving extension costs
   every turn in its account's worker.
+- **Size:** pi adds about 12 MB to every install, about 2 MB per compressed download, including for users who never
+  enable the setting (D1, measured on a standalone bundle; S0 re-measures it on the real artifact).
 - **Bun is not pi's declared host:** pi targets Node. A silent incompatibility in an untested path (MCP, codemode,
   OAuth) shows up as a turn failure, not a crash. H2a's contract tests are the guard.
 - **pi drift:** events, session format and SDK signatures belong to pi. A version upgrade is a dev3 change with the
   contract tests rerun.
-- **Older dev3 builds** see `agentHost` as an unknown field. H1 verifies that N-1 and N-2 do not try to launch an
-  agent for such a task.
+- **Older dev3 builds** never see harness tasks, because they live in `harness-tasks.json` (D5). What remains is a
+  possible duplicate seq, which the new build repairs, and the stripped setting, which fails safe.
 - **Never-ask default:** a harness agent runs every tool without asking. The boundary is the environment (worktree,
   account, OS user), as for today's pi preset.
 - **Telemetry (N3):** the harness adds no egress. Prompts, transcripts and tool output never leave the machine. Any
@@ -389,3 +451,36 @@ see no task.
   resident.
 - **A FreeHand-style loop of our own:** pi already provides sessions, providers, accounts, extensions and an SDK.
 - **One pi session kept alive per task between messages:** gives back the memory win.
+
+## Appendix: measurements
+
+Machine: macOS 26.6.2, 128 GB. Fake OpenAI-compatible endpoint on 127.0.0.1. Each SDK turn builds every service,
+prompts, gets 2 model calls and 1 bash call, then disposes. Footprint is macOS `footprint -p`; RSS overstates, because
+it counts mapped and shared pages. After 17 h, dev3's own bun process showed 7.1 GB RSS against a 486 MB footprint.
+
+| Configuration | RSS | Footprint | Idle cost |
+|---|---|---|---|
+| Claude Code, 24 idle tasks (2026-12-09) | median 490 MB self, 704 MB with MCP children; sum 20.9 GB | median ≈ 340 MB | resident |
+| pi RPC child, one run (2026-12-09) | 118–121 MB | 79 MB | 0, the process exits |
+| SDK, empty bun → pi imported → 1 turn | 30 → 142 → 174 MB | 114 MB after 1 turn | stays |
+| SDK, 600–1 400 sequential turns, main thread | plateau ≈ 400 MB (344 at 200, 404 at 1 400) | 161 MB at 600 | stays |
+| SDK, 24 tasks concurrently × 20 rounds | 612–652 MB | 298 MB | stays |
+| SDK, one long-lived Worker, 600 turns, then `terminate()` | 404 MB | 239 MB → 74 MB after terminate | released on recycle |
+| SDK, a new Worker per turn, 50 turns | 416 MB and still rising | n/a | leaks |
+
+- The JS heap stayed at 27–30 MB throughout. `MIMALLOC_PURGE_DELAY=0` did not change the RSS.
+- Growth was the same with one growing session and with a fresh session per turn.
+- In-process turns took 32–37 ms each, and a Worker per turn took 246 ms. An RPC child reached its first event in
+  230–320 ms warm and 1.8 s cold.
+
+| Containment scenario | Result |
+|---|---|
+| A tool_call handler throws | pi catches it; the turn settles |
+| An extension's timer throws outside pi | dev3-style `uncaughtException` handler logs it; the turn settles; the process survives |
+| A tool_call handler never resolves; deadline 1 s → `abort()` | `abort()` still pending after a 5 s grace; turn stuck at `tool_execution_start` |
+| A tool_call handler spins synchronously for 4 s on the host thread | host event loop froze: 4 of 85 expected heartbeats; the deadline timer could not fire |
+| The same spin inside a Worker | host kept beating (58 of 60); `worker.terminate()` ended it at the deadline |
+| `createBashTool(cwd, { spawnHook })` | bash saw `DEV3_TASK_ID=task-xyz`; without it bash sees the host's env |
+| `new Worker(url, { env })` | the worker saw its own `PI_CODING_AGENT_DIR`; a write inside it did not reach the host |
+| `/hello` handled by an extension command | `prompt()` resolved with 0 events and 0 model requests |
+| `read` + parked `bash` in one batch | a second model request: the run continued |
