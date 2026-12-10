@@ -1596,7 +1596,7 @@ export function renderHelp(command: string, subcommand?: string): string | null 
 }
 
 /** Commands that render their own (richer) --help inside their handlers. */
-const OWNS_HELP = new Set(["remote", "gui", "update"]);
+export const OWNS_HELP = new Set(["remote", "gui", "update"]);
 
 /**
  * What `main()` should do about `--help` for a given argv (minus the leading

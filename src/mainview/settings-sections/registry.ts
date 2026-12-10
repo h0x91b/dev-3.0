@@ -33,7 +33,7 @@ export interface SettingsSectionItem {
 
 export class SettingsSectionsRegistry extends SlotRegistry<SettingsSectionItem> {
 	constructor(ctx: Context) {
-		super(ctx, "settingsSections", { kind: "contribute", noun: "settings section" });
+		super(ctx, "settingsSections", { kind: "contribute", noun: "settings section", builtinsFirst: true });
 	}
 }
 

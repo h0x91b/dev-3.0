@@ -1,5 +1,10 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+	EXTENSION_API_VERSION,
+	extensionCommandId,
+	extensionViewId,
 	boardViewTelemetryId,
 	extensionsEnvLock,
 	normalizeExtensionsState,
@@ -21,9 +26,29 @@ describe("validateExtensionManifest", () => {
 	it("accepts a complete manifest, defaults main, and requires a matching install folder", () => {
 		const { main: _main, ...withoutMain } = valid;
 		const result = validateExtensionManifest(withoutMain, "focus-list");
-		expect(result).toEqual({ ok: true, manifest: { ...valid } });
+		// A kind the manifest leaves out comes back empty.
+		expect(result).toEqual({ ok: true, manifest: { ...valid, contributes: { ...valid.contributes, commands: [] } } });
 		// The install folder must carry the manifest id.
 		expect(validateExtensionManifest(valid, "other-name").ok).toBe(false);
+	});
+
+	it("accepts a commands-only manifest (API 1.2.0) and keeps only each command's id", () => {
+		const result = validateExtensionManifest({ ...valid, engines: { dev3: "^1.2.0" }, contributes: { commands: [{ id: "copy-ids", title: "ignored" }] } }, "focus-list");
+		expect(result.ok && result.manifest.contributes).toEqual({ boardViews: [], commands: [{ id: "copy-ids" }] });
+	});
+
+	it("requires an engines.dev3 range that starts at 1.2.0 once it declares commands", () => {
+		const withCommands = (dev3: string) => validateExtensionManifest({ ...valid, engines: { dev3 }, contributes: { ...valid.contributes, commands: [{ id: "a" }] } });
+		for (const range of ["^1.2.0", "^1.2", ">=1.2.0 <2.0.0", "~1.3.0", ">1.1", "1.2.x", "^1.2.0 || ^2.0.0"]) {
+			expect(withCommands(range).ok, range).toBe(true);
+		}
+		for (const range of ["^1.0.0", "^1.1.0", ">=1.0.0", "*", "1.x", "<2.0.0", "^1.0.0 || ^1.2.0", "banana"]) {
+			const result = withCommands(range);
+			expect(result.ok, range).toBe(false);
+			if (!result.ok) expect(result.error, range).toMatch(/contributes\.commands needs engines\.dev3 to start at 1\.2\.0/);
+		}
+		// Views alone keep accepting an older floor.
+		expect(validateExtensionManifest(valid).ok).toBe(true);
 	});
 
 	it("rejects each malformed manifest with a specific error", () => {
@@ -35,7 +60,12 @@ describe("validateExtensionManifest", () => {
 			["a non-semver version", { ...valid, version: "one" }, /version/],
 			["no engines.dev3", { ...valid, engines: {} }, /engines\.dev3/],
 			["another main file", { ...valid, main: "../../steal.js" }, /main must be/],
-			["no views", { ...valid, contributes: { boardViews: [] } }, /at least one view/],
+			["no contributions", { ...valid, contributes: { boardViews: [] } }, /at least one board view or command/],
+			["no contributes", { ...valid, contributes: undefined }, /at least one board view or command/],
+			["a command list that is not a list", { ...valid, contributes: { commands: "copy" } }, /contributes\.commands must be a list/],
+			["a command id with a colon", { ...valid, contributes: { commands: [{ id: "builtin:new-task" }] } }, /each command/],
+			["a duplicate command", { ...valid, contributes: { commands: [{ id: "a" }, { id: "a" }] } }, /command "a" is listed twice/],
+			["too many commands", { ...valid, contributes: { commands: Array.from({ length: 33 }, (_, i) => ({ id: `c${i}` })) } }, /more than 32 commands/],
 			["a duplicate view", { ...valid, contributes: { boardViews: [{ id: "a", label: "A" }, { id: "a", label: "B" }] } }, /listed twice/],
 			["a view id with a colon", { ...valid, contributes: { boardViews: [{ id: "builtin:kanban", label: "K" }] } }, /each board view/],
 		] as Array<[string, unknown, RegExp]>) {
@@ -43,6 +73,20 @@ describe("validateExtensionManifest", () => {
 			expect(result.ok, name).toBe(false);
 			if (!result.ok) expect(result.error, name).toMatch(error);
 		}
+	});
+});
+
+describe("the example extension", () => {
+	it("is a valid manifest for this API version, and its code registers every id it declares", () => {
+		const dir = join(__dirname, "../../../examples/board-view-extension");
+		const result = validateExtensionManifest(JSON.parse(readFileSync(join(dir, "dev3-extension.json"), "utf8")), "focus-list");
+		const code = readFileSync(join(dir, "index.js"), "utf8");
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(satisfiesRange(EXTENSION_API_VERSION, result.manifest.engines.dev3)).toBe(true);
+		expect(result.manifest.contributes.commands?.length).toBeGreaterThan(0);
+		for (const view of result.manifest.contributes.boardViews) expect(code).toContain(`"${extensionViewId("focus-list", view.id)}"`);
+		for (const command of result.manifest.contributes.commands ?? []) expect(code).toContain(`"${extensionCommandId("focus-list", command.id)}"`);
 	});
 });
 

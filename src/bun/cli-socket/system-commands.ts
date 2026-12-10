@@ -8,8 +8,10 @@ import { NATIVE_PANE_INPUT_METHOD, runNativePaneInputAsOwner } from "../pane-inp
 import type { PaneInputProgram } from "../../shared/pane-input";
 import { clearProjectFoldersCache } from "../project-folders";
 import * as repoConfig from "../repo-config";
+import { assertWriteStaysInside } from "../confined-write";
+import { projectConfigDir } from "../project-config-dir";
 import { COMMAND_BEARING_CONFIG_KEYS, resolveConfigPath } from "../../shared/config-schema";
-import type { Project } from "../../shared/types";
+import type { Project, Task } from "../../shared/types";
 import { LAUNCH_ACTIVATE_METHOD, handleLaunchActivate } from "../launch-handoff";
 import { log, type Handler } from "./shared";
 import { readEnvParam, readServerParams, resolveTaskFromParams } from "./task-resolution";
@@ -113,9 +115,8 @@ export const systemHandlers: Record<string, Handler> = {
 	"config.export": async (params) => {
 		const projectId = params.projectId as string;
 		if (!projectId) throw new Error("projectId is required");
-		const worktreePath = params.worktreePath as string | undefined;
 		const project = await data.getProject(projectId);
-		const configPath = worktreePath || project.path;
+		const configPath = await projectConfigDir(project, (params.worktreePath as string | undefined) || undefined);
 		// migrateProjectConfig is a no-op while repo config is off, so exporting
 		// would report a path it never wrote. Say why instead.
 		if (!repoConfigEnabled(project)) {
@@ -212,15 +213,12 @@ async function configTarget(params: Record<string, unknown>): Promise<{ project:
 	if (!projectId) throw new Error("projectId is required");
 	const project = await data.getProject(projectId);
 	if (project.kind === "virtual") throw new Error("Operations boards have no .dev3 config files.");
-	const worktreePath = (params.worktreePath as string | undefined) || undefined;
-	let foreignCode = false;
-	if (typeof params.taskId === "string" && params.taskId) {
-		try {
-			foreignCode = (await data.loadTasks(project)).find((t) => t.id === params.taskId)?.foreignCode === true;
-		} catch {
-			// Unknown task: treat its worktree as the user's own, like a launch would.
-		}
-	}
+	const requested = (params.worktreePath as string | undefined) || undefined;
+	const tasks = await data.loadTasks(project).catch(() => [] as Task[]);
+	const worktreePath = requested ? await projectConfigDir(project, requested, tasks) : undefined;
+	// An unknown task's worktree is treated as the user's own, like a launch would.
+	const foreignCode = typeof params.taskId === "string" && params.taskId !== ""
+		&& tasks.find((t) => t.id === params.taskId)?.foreignCode === true;
 	return { project, worktreePath, foreignCode };
 }
 
@@ -243,6 +241,7 @@ async function editConfigKey(params: Record<string, unknown>, mode: "set" | "uns
 		throw new Error(`${key} can run code, and this task holds foreign code: set it from the project's own checkout or Project Settings, not from this worktree.`);
 	}
 	const file = repoConfig.configFilePath(base, local);
+	assertWriteStaysInside(base, file);
 	let edit: { previous: unknown; value: unknown };
 	try {
 		edit = repoConfig.editConfigFile(file, key, sub, mode === "set" ? params.value : undefined);
