@@ -44,8 +44,6 @@ export const ACCOUNT_LOGIN_PROBE_TIMEOUT_MS = 10_000;
 /** Replayed to a viewer that (re)opens mid-login; output lives in memory only. */
 export const ACCOUNT_LOGIN_REPLAY_CHARS = 64 * 1024;
 const KILL_GRACE_MS = 2_000;
-/** Only agy can sign a named account in again, so a clash of targets is always agy's. */
-const ANOTHER_SIGN_IN_MESSAGE = "Another Antigravity sign-in is in progress.";
 
 const ACTIVE_PHASES: ReadonlySet<AccountLoginPhase> = new Set(["ready", "running", "verifying", "exited", "missing-executable"]);
 const WATCHED_PHASES: ReadonlySet<AccountLoginPhase> = new Set(["running", "exited", "missing-executable"]);
@@ -374,7 +372,7 @@ export function createAccountLoginManager(deps: AccountLoginDeps) {
 		// One sign-in per CLI at a time: a second window joins it instead of racing a
 		// second OAuth callback (Codex binds one fixed localhost port).
 		if (existing && ACTIVE_PHASES.has(existing.state.phase)) {
-			if (existing.reloginOf !== opts.accountId) throw new Error(ANOTHER_SIGN_IN_MESSAGE);
+			if (existing.reloginOf !== opts.accountId) throw new Error("Another Antigravity sign-in is in progress."); // only agy signs a named account in again
 			return { ...existing.state };
 		}
 		if (existing) close(existing.state.loginId);
@@ -409,6 +407,7 @@ export function createAccountLoginManager(deps: AccountLoginDeps) {
 				phase: "ready",
 				sessionKey: null,
 				deviceAuth,
+				...(opts.accountId ? { reloginOf: opts.accountId } : {}),
 				manualCommand: prepared.loginCommand,
 				executable: prepared.launch.command,
 				installUrl: installUrl(kind),

@@ -7,6 +7,7 @@
 import {
 	ROUTING_PARAMS,
 	agyQuotaFamily,
+	autoDefaultApplies,
 	buildRoutableAccounts,
 	routeAccount,
 	type AccountPickReason,
@@ -18,6 +19,7 @@ import { isAutoAccountId, type RoutableAccountKind } from "../shared/agent-accou
 import { pinnedClaudeConfigDir } from "../shared/claude-config-dir";
 import type { Project } from "../shared/types";
 import { listAgentAccounts } from "./agent-accounts";
+import type { AutoLaunchRoute } from "./agent-launch-availability";
 import { resolveProjectEnv } from "./repo-config";
 import { getAgentRateLimitsReport, getCachedRateLimitsReport } from "./rate-limit-monitor";
 import { loadSettings } from "./settings";
@@ -103,7 +105,8 @@ async function routingInputs(kind: RoutableAccountKind, exclusions: readonly str
 
 /** Whether a launch left on the default should be routed for this harness. */
 export async function isAutoAccountDefault(kind: RoutableAccountKind): Promise<boolean> {
-	return (await loadSettings()).autoAccountDefault?.[kind] === true;
+	const flag = (await loadSettings()).autoAccountDefault?.[kind];
+	return flag === true && autoDefaultApplies(kind, flag, await listAgentAccounts());
 }
 
 /**
@@ -175,7 +178,7 @@ export async function autoLaunchDeferral(
 	project: Project,
 	variants: ReadonlyArray<{ accountId?: string | null }>,
 	/** Per variant: its harness and preset model (the agy limit family), null when Auto cannot route it. */
-	routes: ReadonlyArray<{ kind: RoutableAccountKind; model: string | undefined } | null>,
+	routes: ReadonlyArray<AutoLaunchRoute | null>,
 ): Promise<number | null> {
 	if (!variants.length) return null;
 	let routing: AutoRoutingContext | null = null;

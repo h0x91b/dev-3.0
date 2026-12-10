@@ -285,17 +285,36 @@ describe("AgentAccountsSection", () => {
 			expect(mockedConfirm).not.toHaveBeenCalled();
 		});
 
-		it("offers no Add account and no Sign in again on Windows", async () => {
-			const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-			try {
-				mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { accounts: [agyAccount("g-1", "me@example.com")], activeId: null } }));
-				renderSection();
-				await screen.findByText("agy default (system login)");
-				expect(screen.getAllByText("Add account")).toHaveLength(4);
-				expect(screen.queryByRole("button", { name: /Sign .* in again/ })).toBeNull();
-			} finally {
-				platform.mockRestore();
-			}
+		it("reopens a hidden sign-in only for its own target, and asks the host for any other", async () => {
+			const errorToast = vi.spyOn(toast, "error").mockImplementation(() => "test-toast");
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { accounts: [agyAccount("g-1", "me@example.com")], activeId: null } }));
+			mockedApi.request.startAccountLogin
+				.mockResolvedValueOnce(agyLogin({ reloginOf: "g-1" }))
+				.mockRejectedValueOnce(new Error("Another Antigravity sign-in is in progress."));
+			const user = userEvent.setup();
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			await user.click(screen.getByRole("button", { name: "Sign me@example.com in again" }));
+			await user.click(await screen.findByRole("button", { name: "Hide; sign-in keeps running" }));
+			expect(mockedApi.request.startAccountLogin).toHaveBeenCalledTimes(1);
+
+			await user.click(screen.getAllByText("Add account")[4]);
+			await waitFor(() => expect(mockedApi.request.startAccountLogin).toHaveBeenCalledTimes(2));
+			expect(mockedApi.request.startAccountLogin).toHaveBeenLastCalledWith({ kind: "agy", remoteViewer: true });
+			await waitFor(() => expect(errorToast).toHaveBeenCalledWith(expect.stringContaining("Another Antigravity sign-in is in progress"), expect.anything()));
+
+			await user.click(screen.getByRole("button", { name: "Sign me@example.com in again" }));
+			expect(mockedApi.request.startAccountLogin).toHaveBeenCalledTimes(2);
+			expect(await screen.findByText("Sign in to Antigravity")).toBeTruthy();
+			errorToast.mockRestore();
+		});
+
+		it("offers no Add account and no Sign in again when the host does not support managed agy accounts", async () => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { accounts: [agyAccount("g-1", "me@example.com")], activeId: null, supported: false } }));
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			expect(screen.getAllByText("Add account")).toHaveLength(4);
+			expect(screen.queryByRole("button", { name: /Sign .* in again/ })).toBeNull();
 		});
 
 		it("offers Auto once two accounts are signed in, with a switch per account and none for an unsigned one", async () => {

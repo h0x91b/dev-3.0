@@ -649,6 +649,7 @@ describe("agy sign-in", () => {
 		const env = setup({ prepare });
 		const first = await env.startRunning("agy", { remoteViewer: false, accountId: "acc-existing" } as never);
 		expect(prepare).toHaveBeenLastCalledWith("agy", { deviceAuth: false, accountId: "acc-existing" });
+		expect(first.reloginOf).toBe("acc-existing");
 		env.procs[0].exit(1);
 		await flush();
 		await env.manager.restart(first.loginId, { remoteViewer: false });

@@ -44,7 +44,7 @@ export function isAutoAccountId(accountId: string | null | undefined): accountId
 export type RoutableAccountKind = "claude" | "codex" | "agy";
 export const ROUTABLE_ACCOUNT_KINDS: readonly RoutableAccountKind[] = ["claude", "codex", "agy"];
 
-export function isRoutableAccountKind(kind: AgentAccountKind | null | undefined): kind is RoutableAccountKind {
+export function isRoutableAccountKind(kind: string | null | undefined): kind is RoutableAccountKind {
 	return kind === "claude" || kind === "codex" || kind === "agy";
 }
 
@@ -218,6 +218,8 @@ export interface AgentAccountsState {
 		accounts: AgentAccount[];
 		/** Default account for new agy launches; null = the system login (the real HOME). */
 		activeId: string | null;
+		/** The host can run managed agy accounts; false on Windows (absent reads as true). */
+		supported?: boolean;
 		/** New launches left on the default go to Auto (the usage-balanced router). */
 		autoDefault?: boolean;
 		/** Exclusion keys of the accounts Auto never picks in any project. */
@@ -265,6 +267,8 @@ export interface AccountLoginState {
 	sessionKey: string | null;
 	/** The provider's device-code flow (URL + code) instead of a host-side browser callback. */
 	deviceAuth: boolean;
+	/** The account this sign-in renews; absent for an Add. */
+	reloginOf?: string;
 	/** Fallback for a host where the embedded process cannot start. */
 	manualCommand: string;
 	executable: string;

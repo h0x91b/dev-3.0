@@ -16,7 +16,6 @@ import AccountLoginModal, { AGENT_NAMES, loginPhaseTitle } from "./AccountLoginM
 import { confirm } from "../../confirm";
 import { toast } from "../../toast";
 import type { TFunction } from "../../i18n";
-import { isWindows } from "../../utils/platform";
 import { AGENT_ACCOUNTS_CHANGED_EVENT, notifyAgentAccountsChanged, usePinnedClaudeLogins } from "../AgentAccountIndicator";
 import Tooltip from "../Tooltip";
 import { ToggleSwitch } from "../project-settings/fields";
@@ -1107,6 +1106,12 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 		[run],
 	);
 
+	// A running sign-in is reopened only for the same target; another target goes to the host, which refuses it.
+	function openOrStartLogin(kind: AgentAccountKind, accountId?: string) {
+		if (logins[kind] && logins[kind]!.reloginOf === accountId) setShownLogin(kind);
+		else void handleStartAdd(kind, accountId);
+	}
+
 	function renderAgentBlock(
 		kind: AgentAccountKind,
 		title: string,
@@ -1115,8 +1120,8 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 		extraRows: ReactNode,
 		emptyHint: ReactNode,
 	) {
-		// Managed agy accounts need symlinks and a HOME override; the host refuses them on Windows.
-		const agyUnsupported = kind === "agy" && isWindows();
+		// Managed agy accounts need symlinks and a HOME override; a Windows host refuses them.
+		const agyUnsupported = kind === "agy" && state?.agy.supported === false;
 		return (
 			<div className="bg-raised border border-edge rounded-xl p-4 space-y-2.5">
 				<div className="flex items-center gap-2">
@@ -1135,7 +1140,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 					{agyUnsupported ? null : (
 						<button
 							type="button"
-							onClick={() => (logins[kind] ? setShownLogin(kind) : void handleStartAdd(kind))}
+							onClick={() => openOrStartLogin(kind)}
 							disabled={busy || loginBusy || apiForm !== null}
 							className="px-2.5 py-1 text-accent text-xs font-medium hover:bg-accent/10 rounded-lg transition-[opacity,color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] disabled:opacity-50"
 						>
@@ -1164,7 +1169,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 							identity={account.identity}
 							api={account.api}
 							note={(kind === "claude" || kind === "agy") && account.auth !== "api" && !account.identity ? t("settings.accountsNotSignedIn") : null}
-							onSignIn={kind === "agy" && !agyUnsupported ? () => (logins[kind] ? setShownLogin(kind) : void handleStartAdd(kind, account.id)) : undefined}
+							onSignIn={kind === "agy" && !agyUnsupported ? () => openOrStartLogin(kind, account.id) : undefined}
 							signInDisabled={busy || loginBusy || apiForm !== null}
 							isActive={account.id === activeId}
 							onActivate={account.id === activeId ? undefined : () => handleSetActive(kind, account.id)}
@@ -1287,17 +1292,16 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 
 	// "Auto (balanced)" sits beside the accounts as one more default: it earns its
 	// row once two subscription logins could be balanced, and keeps it while chosen.
-	const autoBalances = (kind: RoutableAccountKind) => autoRowEarned(state, kind);
 	function autoSwitchFor(kind: AgentAccountKind, accountId: string | null) {
 		if (!isRoutableAccountKind(kind)) return undefined;
-		if (!state || !autoBalances(kind)) return undefined;
+		if (!state || !autoRowEarned(state, kind)) return undefined;
 		const excluded = state[kind].autoExcluded?.includes(exclusionKey(kind, accountId)) === true;
 		return { included: !excluded, onToggle: () => handleAutoExcluded(kind, accountId, !excluded) };
 	}
 	const codexSystemSwitch = codexTwin ? undefined : autoSwitchFor("codex", null);
 	const autoRow = (kind: RoutableAccountKind) => {
 		const kindState = state[kind];
-		if (!autoBalances(kind)) return null;
+		if (!autoRowEarned(state, kind)) return null;
 		return (
 			<AccountRow
 				kind={kind}

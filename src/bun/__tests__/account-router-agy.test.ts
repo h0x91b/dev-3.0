@@ -13,7 +13,7 @@ vi.mock("../rate-limit-monitor", () => ({
 vi.mock("../settings", () => ({ loadSettings: vi.fn(async () => state.settings) }));
 vi.mock("../repo-config", () => ({ resolveProjectEnv: vi.fn(async () => ({})) }));
 
-import { NoEligibleAccountError, autoLaunchDeferral, pickAutoAccount, previewAutoAccount, resetAccountRouterForTests } from "../account-router";
+import { NoEligibleAccountError, autoLaunchDeferral, isAutoAccountDefault, pickAutoAccount, previewAutoAccount, resetAccountRouterForTests } from "../account-router";
 
 const H = 3_600_000;
 const project = { id: "p1", path: "/repo", autoAccountExclusions: [] } as unknown as Project;
@@ -81,6 +81,15 @@ describe("Auto for agy accounts", () => {
 		setup([account("a")], [dump("a", { "gemini-5h": 97, "gemini-weekly": 30, "3p-5h": 10, "3p-weekly": 10 })]);
 		expect(await autoLaunchDeferral(project, [{ accountId: "auto" }], [{ kind: "agy", model: "gemini-4-neon-high" }])).toBeGreaterThan(Date.now());
 		expect(await autoLaunchDeferral(project, [{ accountId: "auto" }], [{ kind: "agy", model: "claude-sonnet-5" }])).toBeNull();
+	});
+
+	it("leaves launches on the system login when Auto is the saved default but no managed agy account exists", async () => {
+		setup([], []);
+		state.settings = { autoAccountDefault: { agy: true } };
+		expect(await isAutoAccountDefault("agy")).toBe(false);
+		expect(await autoLaunchDeferral(project, [{ accountId: undefined }], [{ kind: "agy", model: undefined }])).toBeNull();
+		setup([account("a")], []);
+		expect(await isAutoAccountDefault("agy")).toBe(true);
 	});
 
 	it("keeps reservations of the two quota families apart", async () => {

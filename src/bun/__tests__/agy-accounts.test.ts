@@ -299,6 +299,24 @@ describe("agy identity and sign-in", () => {
 		expect(readFileSync(agyTokenPath(a), "utf-8")).toBe(before);
 	});
 
+	it("refuses a re-login as a different Google account and leaves the token untouched", async () => {
+		const a = await addAccount("a@example.com");
+		const before = readFileSync(agyTokenPath(a), "utf-8");
+		const again = await prepareAgyLogin(paths, { accountId: a });
+		signIn(again.accountId, "other@example.com", { token: "OTHER" });
+		await expect(completeAgyLogin(again.accountId, paths)).rejects.toThrow("This sign-in is for other@example.com, but the account is a@example.com");
+		expect(readFileSync(agyTokenPath(a), "utf-8")).toBe(before);
+	});
+
+	it("accepts a re-login for an account whose own token is missing", async () => {
+		const a = await addAccount("a@example.com");
+		unlinkSync(agyTokenPath(a));
+		const again = await prepareAgyLogin(paths, { accountId: a });
+		signIn(again.accountId, "other@example.com", { token: "NEW" });
+		expect((await completeAgyLogin(again.accountId, paths)).identity?.email).toBe("other@example.com");
+		expect(readFileSync(agyTokenPath(a), "utf-8")).toContain("NEW");
+	});
+
 	it("gives a re-login terminal the account's saved env, but keeps it out of the copyable command", async () => {
 		const id = await addAccount("a@example.com");
 		setAgentAccountEnvText("agy", id, "MY_VAR=secret-value", paths);
@@ -320,6 +338,7 @@ describe("agy identity and sign-in", () => {
 		try {
 			await expect(prepareAgyLogin(paths)).rejects.toThrow(/not supported on Windows/);
 			expect(await getActiveAgySessionEnv(id, paths)).toEqual({});
+			expect((await listAgentAccounts(paths)).agy.supported).toBe(false);
 		} finally {
 			platform.mockRestore();
 		}

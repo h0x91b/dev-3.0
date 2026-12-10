@@ -8,7 +8,7 @@
  * task is moved or worktree created, so a missing binary refuses the launch
  * instead of starting a dead pane under "Agent is Working".
  */
-import type { CodingAgent, GlobalSettings } from "../shared/types";
+import type { AgentConfiguration, CodingAgent, GlobalSettings } from "../shared/types";
 import { agentAlternativeInstallCommand, agentInstallCommand, agentNotInstalledMessage } from "../shared/agent-install";
 import { findConfig, getAllAgents } from "./agents";
 import { agentBinaryPathOverride, brokenCustomPath, customExecutableMessage, enforcedCustomBinaryPaths, isExecutableFile } from "./executable";
@@ -17,7 +17,7 @@ import { resolveBinaryPath } from "./rpc-handlers/shared-pure";
 import { loadSettings } from "./settings";
 import { agentKey } from "../shared/agent-adapters/families";
 import { agentCommandExecutable } from "../shared/agent-command-executable";
-import type { RoutableAccountKind } from "../shared/agent-accounts";
+import { isRoutableAccountKind, type RoutableAccountKind } from "../shared/agent-accounts";
 
 const log = createLogger("agent-launch-availability");
 
@@ -93,7 +93,7 @@ function launchedAgent(
 	settings: GlobalSettings,
 	agentId: string | null | undefined,
 	configId: string | null | undefined,
-): { agent: CodingAgent; config: ReturnType<typeof findConfig>; baseCmd: string } | null {
+): { agent: CodingAgent; config: AgentConfiguration | undefined; baseCmd: string } | null {
 	// A null agent means the default, exactly as resolveCommandForProject picks it.
 	const agent = allAgents.find((a) => a.id === (agentId ?? settings.defaultAgentId));
 	if (!agent) return null;
@@ -154,14 +154,20 @@ export async function assertLaunchAgentsInstalled(
 	if (missing) throw new AgentNotInstalledError(missing);
 }
 
+/** A launch's harness and preset model: what Auto needs to route it (agy limits are read per model family). */
+export interface AutoLaunchRoute {
+	kind: RoutableAccountKind;
+	model: string | undefined;
+}
+
 /** The harness a launch choice runs when Auto can balance its accounts, with the
  *  preset's model (agy Auto reads the limits of the model's family). */
 export async function routableLaunch(
 	launch: { agentId?: string | null; configId?: string | null },
-): Promise<{ kind: RoutableAccountKind; model: string | undefined } | null> {
+): Promise<AutoLaunchRoute | null> {
 	const [allAgents, settings] = await Promise.all([getAllAgents(), loadSettings()]);
 	const launched = launchedAgent(allAgents, settings, launch.agentId, launch.configId);
 	if (!launched) return null;
 	const key = agentKey(launched.baseCmd, launched.agent.agentFamily);
-	return key === "claude" || key === "codex" || key === "agy" ? { kind: key, model: launched.config?.model } : null;
+	return isRoutableAccountKind(key) ? { kind: key, model: launched.config?.model } : null;
 }

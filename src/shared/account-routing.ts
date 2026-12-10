@@ -444,6 +444,12 @@ function buildAgyRoutableAccounts(
 		});
 }
 
+/** Whether Auto is the default for a harness: the saved flag, except for agy with no managed account,
+ *  where the system login is all there is and nothing is routed (launches stay as before accounts). */
+export function autoDefaultApplies(kind: RoutableAccountKind, flag: boolean | undefined, state: AgentAccountsState): boolean {
+	return flag === true && (kind !== "agy" || state.agy.accounts.length > 0);
+}
+
 /** Subscription logins Auto could ever choose between (ignores live usage). */
 export function autoCandidateCount(accounts: RoutableAccount[]): number {
 	const keys = new Set<string>();

@@ -15,8 +15,8 @@ import type {
 	ProjectClaudeLogin,
 } from "../../shared/agent-accounts";
 import type { ClaudeApiProfileDraft } from "../agent-accounts";
-import { isAgentDirAccountKind, isAutoAccountId, isRoutableAccountKind, parseEnvLines, shortCodexWorkspaceId, type ProjectClaudeBackend, type RoutableAccountKind } from "../../shared/agent-accounts";
-import { exclusionKey, systemLoginExclusionKey, type AutoAccountPreview } from "../../shared/account-routing";
+import { ROUTABLE_ACCOUNT_KINDS, isAgentDirAccountKind, isAutoAccountId, isRoutableAccountKind, parseEnvLines, shortCodexWorkspaceId, type ProjectClaudeBackend, type RoutableAccountKind } from "../../shared/agent-accounts";
+import { autoDefaultApplies, exclusionKey, systemLoginExclusionKey, type AutoAccountPreview } from "../../shared/account-routing";
 import { previewAutoAccount as previewAutoAccountNow } from "../account-router";
 import { loadSettings, saveSettings } from "../settings";
 import { pinnedClaudeConfigDir } from "../../shared/claude-config-dir";
@@ -45,9 +45,9 @@ async function listAgentAccounts(): Promise<AgentAccountsState> {
 	log.info("→ listAgentAccounts");
 	const state = await accounts.listAgentAccounts();
 	const autoDefault = (await loadSettings()).autoAccountDefault;
-	if (autoDefault?.claude) state.claude.autoDefault = true;
-	if (autoDefault?.codex) state.codex.autoDefault = true;
-	if (autoDefault?.agy) state.agy.autoDefault = true;
+	for (const kind of ROUTABLE_ACCOUNT_KINDS) {
+		if (autoDefaultApplies(kind, autoDefault?.[kind], state)) state[kind].autoDefault = true;
+	}
 	const excluded = (await loadSettings()).autoAccountExclusions ?? [];
 	for (const kind of ["claude", "codex", "agy"] as const) {
 		const keys = excluded.filter((key) => key === systemLoginExclusionKey(kind) || state[kind].accounts.some((a) => a.id === key));

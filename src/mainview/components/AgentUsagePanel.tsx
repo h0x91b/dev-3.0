@@ -98,7 +98,7 @@ function rowsForKind(
 	const codexTwin = kind === "codex" ? managedCodexTwin(accounts) : null;
 
 	// Auto is worth a row once two distinct subscription logins could be balanced.
-	if (accounts && autoRowEarned(accounts, kind)) {
+	if (accounts && kindState && autoRowEarned(accounts, kind)) {
 		rows.push({
 			key: `${kind}:auto`,
 			kind,

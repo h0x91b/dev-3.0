@@ -1826,7 +1826,7 @@ export function stagedLoginHasIdentity(kind: AgentAccountKind, accountId: string
 	if (isAgentDirAccountKind(kind)) {
 		return authStoreFingerprint(kind, agentDirAccountDir(kind, accountId, paths)) !== checkedAuthFingerprints.get(accountId);
 	}
-	if (kind === "agy") return agyLoginHasIdentity(accountId, paths);
+	if (kind === "agy") return readAgyAccountIdentity(accountId, paths) !== null;
 	return Boolean(parseCodexIdentity(safeReadJson(codexAccountAuthFile(accountId, paths)))?.accountId);
 }
 
@@ -2192,6 +2192,7 @@ function agyAccountsState(paths: AccountPaths): AgentAccountsState["agy"] {
 	return {
 		accounts: registry.accounts.map((entry) => agyToAccount(entry, paths)),
 		activeId: registry.accounts.some((e) => e.id === registry.activeId) ? registry.activeId : null,
+		supported: process.platform !== "win32",
 	};
 }
 
@@ -2283,10 +2284,6 @@ export async function getActiveAgySessionEnv(
  *  until the new one is verified. Maps the staging id to the account it renews. */
 const agyReloginTargets = new Map<string, string>();
 
-function agyLoginHasIdentity(id: string, paths: AccountPaths): boolean {
-	return readAgyAccountIdentity(id, paths) !== null;
-}
-
 /** Stage a sign-in in a fresh account dir. With `accountId` it renews that account: the staged token
  *  replaces the account's own only once verified. Nothing is registered until completeAgyLogin finds
  *  the token file. Runs agy bare: it asks to sign in on its first run. */
@@ -2328,6 +2325,10 @@ export async function completeAgyLogin(
 	if (targetId !== undefined) {
 		const target = registry.accounts.find((e) => e.id === targetId);
 		if (!target) throw new Error(`Unknown agy account: ${targetId}`);
+		const currentEmail = readAgyAccountIdentity(targetId, paths)?.email;
+		if (currentEmail && currentEmail.toLowerCase() !== email) {
+			throw new Error(`This sign-in is for ${identity.email}, but the account is ${currentEmail}. Sign in with the same Google account, or add it as a new account.`);
+		}
 		scaffoldAgyAccountHome(targetId, paths);
 		const tokenFile = agyTokenFile(targetId, paths);
 		copyFileSync(agyTokenFile(accountId, paths), `${tokenFile}.tmp`);
@@ -2337,8 +2338,6 @@ export async function completeAgyLogin(
 		rmSync(agyAccountDir(accountId, paths), { recursive: true, force: true });
 		return agyToAccount(target, paths);
 	}
-	const registered = registry.accounts.find((e) => e.id === accountId);
-	if (registered) return agyToAccount(registered, paths);
 	const entry: AgyRegistryEntry = { id: accountId, label: identity.email, createdAt: Date.now() };
 	registry.accounts.push(entry);
 	registry.activeId = accountId; // newly added becomes the default preselect
