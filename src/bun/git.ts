@@ -1007,6 +1007,43 @@ async function listWorktreeRegistrations(projectPath: string): Promise<WorktreeR
 	return result.ok ? parseWorktreeRegistrations(result.stdout) : [];
 }
 
+/**
+ * Git's lock reason on an open task's worktree. Git prints it to whoever runs
+ * `git worktree remove` on it, so it speaks to that person or agent.
+ * See decisions/2026/12/10/lock-open-task-worktrees.md.
+ */
+export const TASK_WORKTREE_LOCK_REASON =
+	"dev3: this worktree belongs to an open dev3 task. Do not remove it by hand; dev3 removes it when the task is completed or cancelled.";
+
+function isTaskWorktreeLock(reason: string | null | undefined): boolean {
+	return !!reason && reason.startsWith("dev3:");
+}
+
+async function findWorktreeRegistration(projectPath: string, path: string): Promise<WorktreeRegistration | undefined> {
+	const target = canonicalWorktreePath(path);
+	return (await listWorktreeRegistrations(projectPath)).find((candidate) => canonicalWorktreePath(candidate.path) === target);
+}
+
+/**
+ * Lock an open task's worktree so a stray `git worktree remove --force` or
+ * `git worktree prune` — typically an agent in another task cleaning up after
+ * `gh pr merge --delete-branch` — cannot take it. Best effort: never throws.
+ */
+export async function lockTaskWorktree(project: Project, wtPath: string): Promise<boolean> {
+	if (!isManagedTaskWorktreePath(project, wtPath) || !existsSync(wtPath)) return false;
+	try {
+		const registration = await findWorktreeRegistration(project.path, wtPath);
+		if (!registration) return false;
+		if (registration.lockedReason) return isTaskWorktreeLock(registration.lockedReason);
+		const result = await run(["git", "worktree", "lock", "--reason", TASK_WORKTREE_LOCK_REASON, wtPath], project.path);
+		if (!result.ok) log.warn("Could not lock task worktree", { wtPath, stderr: result.stderr });
+		return result.ok;
+	} catch (err) {
+		log.warn("Could not lock task worktree", { wtPath, error: String(err) });
+		return false;
+	}
+}
+
 function canonicalWorktreePath(candidate: string): string {
 	let existingAncestor = resolvePath(candidate);
 	const missingSegments: string[] = [];
@@ -1166,7 +1203,13 @@ export async function assertWorkspaceReclaimable(wtPath: string): Promise<void> 
  * not work here — a failed add still creates the directory as a side effect.
  */
 async function reclaimStaleWorktreeDir(project: Project, wtPath: string): Promise<void> {
-	if (!existsSync(wtPath)) return;
+	// Our own lock outlives the folder, and git refuses to `worktree add` over a locked path.
+	const ownLock = isTaskWorktreeLock((await findWorktreeRegistration(project.path, wtPath))?.lockedReason);
+	if (ownLock) await run(["git", "worktree", "unlock", wtPath], project.path);
+	if (!existsSync(wtPath)) {
+		if (ownLock) await run(["git", "worktree", "prune"], project.path);
+		return;
+	}
 	log.warn("Reclaiming leftover worktree directory", { wtPath, projectPath: project.path });
 	await run(["git", "worktree", "remove", "--force", wtPath], project.path);
 	if (existsSync(wtPath)) {
@@ -1367,12 +1410,26 @@ async function resolveVariantBase(projectPath: string, existingBranch: string): 
 	throw new WorkspaceReclaimRefusedError("base-diverged", { branch: existingBranch, sha: `${localTip.slice(0, 12)} vs ${remoteName}/${remoteBranch} ${remoteTip.slice(0, 12)}` });
 }
 
+type CreatedWorktree = { worktreePath: string; branchName: string; variantBranchesKept?: VariantBranchesKept };
+
+/** Creates the task's worktree and locks it for as long as the task stays open. */
 export async function createWorktree(
 	project: Project,
 	task: Task,
 	existingBranch?: string,
 	variantBranchName?: string,
-): Promise<{ worktreePath: string; branchName: string; variantBranchesKept?: VariantBranchesKept }> {
+): Promise<CreatedWorktree> {
+	const created = await addTaskWorktree(project, task, existingBranch, variantBranchName);
+	await lockTaskWorktree(project, created.worktreePath);
+	return created;
+}
+
+async function addTaskWorktree(
+	project: Project,
+	task: Task,
+	existingBranch?: string,
+	variantBranchName?: string,
+): Promise<CreatedWorktree> {
 	await reportCurrentPreparationStage("creating-worktree");
 	const startedAt = performance.now();
 	const wtPath = worktreePath(project, task);
@@ -3801,6 +3858,7 @@ export async function removeWorktree(
 	const registration = (await listWorktreeRegistrations(project.path))
 		.find((candidate) => canonicalWorktreePath(candidate.path) === canonicalWorktreePath(targetPath));
 	const lockedInitializing = registration?.lockedReason === "initializing";
+	const doubleForce = lockedInitializing || isTaskWorktreeLock(registration?.lockedReason);
 
 	// Read live branch name before removing — it may differ from task.branchName
 	// if the agent renamed the branch (e.g. `git branch -m dev3/task-xxx dev3/fix-login`).
@@ -3810,7 +3868,7 @@ export async function removeWorktree(
 	const branchToDelete = liveBranch ?? task.branchName;
 
 	if (worktreeDirPresent || lockedInitializing) {
-		const removeArgs = lockedInitializing
+		const removeArgs = doubleForce
 			? ["git", "worktree", "remove", "--force", "--force", targetPath]
 			: ["git", "worktree", "remove", "--force", targetPath];
 		const removeResult = await run(
@@ -3855,6 +3913,8 @@ export async function removeWorktree(
 			path: targetPath,
 			taskId: task.id,
 		});
+		// `prune` skips locked entries, so our own lock goes first.
+		if (doubleForce) await run(["git", "worktree", "unlock", targetPath], project.path);
 		await run(["git", "worktree", "prune"], project.path);
 	}
 

@@ -16,6 +16,7 @@ vi.mock("../../git", () => ({
 	virtualWorkDir: vi.fn(),
 	getCurrentBranch: vi.fn(() => Promise.resolve("fix/active")),
 	recoverStaleInitializingWorktrees: vi.fn(() => Promise.resolve([])),
+	lockTaskWorktree: vi.fn(() => Promise.resolve(true)),
 }));
 
 vi.mock("../../pty-server", () => ({
@@ -118,6 +119,34 @@ describe("rehydrateTaskLifecycles", () => {
 		const [recoveryProject, protectedPaths] = vi.mocked(git.recoverStaleInitializingWorktrees).mock.calls[0];
 		expect(recoveryProject).toBe(currentProject);
 		expect([...protectedPaths]).toEqual([activePath]);
+	});
+});
+
+// Worktrees made before open tasks were locked get the lock on the first boot (h0x91b/dev-3.0#2552).
+describe("boot locks open task worktrees", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	async function bootWith(tasks: Task[]): Promise<void> {
+		vi.mocked(data.loadProjects).mockResolvedValue([project()]);
+		vi.mocked(data.loadTasks).mockResolvedValue(tasks);
+		await rehydrateTaskLifecycles();
+	}
+
+	it("locks the worktree of an open task that is waiting for review", async () => {
+		await bootWith([task({ status: "review-by-user", worktreePath: "/managed/open/worktree", branchName: "fix/open" })]);
+
+		expect(git.lockTaskWorktree).toHaveBeenCalledWith(expect.objectContaining({ id: "project-1" }), "/managed/open/worktree");
+	});
+
+	it("leaves a worktree that is being torn down or prepared unlocked", async () => {
+		await bootWith([
+			task({ id: "teardown-bbbb-cccc-dddd-eeeeeeeeeeee", status: "in-progress", worktreePath: "/managed/a/worktree", runtimeState: { runtime: "tearing-down", updatedAt: 1 } as Task["runtimeState"] }),
+			task({ id: "prepare0-bbbb-cccc-dddd-eeeeeeeeeeee", status: "in-progress", worktreePath: "/managed/b/worktree", preparing: true }),
+		]);
+
+		expect(git.lockTaskWorktree).not.toHaveBeenCalled();
 	});
 });
 

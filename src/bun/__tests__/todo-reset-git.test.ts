@@ -169,7 +169,7 @@ describe("reset branch policy (task-owned)", () => {
 		const outcome = await removeWorktree(p, task({ worktreePath: wt.worktreePath, branchName: OWN }), { branchPolicy: "task-owned", beforeBranchDelete: note });
 		expect(outcome.kept).toEqual([{ name: OWN, reason: "delete-failed" }]);
 		expect(branchExists(repo, OWN)).toBe(true);
-		g(`git worktree remove --force "${other}"`, repo.local);
+		g(`git worktree remove --force --force "${other}"`, repo.local);
 	});
 
 	it("worktree already gone (second reset): judges the recorded branch, notes it from rev-parse, then deletes", async () => {
@@ -212,7 +212,7 @@ describe("createWorktree judges leftovers before destroying anything", () => {
 		const p = project(repo.local);
 		const first = await createWorktree(p, task());
 		const sha = commit(first.worktreePath, "kept.txt");
-		g(`git worktree remove --force "${first.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${first.worktreePath}"`, repo.local);
 		await expect(createWorktree(p, task())).rejects.toMatchObject({ name: "WorkspaceReclaimRefusedError", kind: "unique-commits" });
 		expect(g(`git rev-parse ${OWN}`, repo.local).trim()).toBe(sha);
 	});
@@ -252,7 +252,7 @@ describe("createWorktree judges leftovers before destroying anything", () => {
 		const p = project(repo.local);
 		const first = await createWorktree(p, task());
 		const dir = first.worktreePath;
-		g(`git worktree remove --force "${dir}"`, repo.local);
+		g(`git worktree remove --force --force "${dir}"`, repo.local);
 		g(`git branch -D ${OWN}`, repo.local);
 		const { mkdirSync } = await import("fs");
 		mkdirSync(dir, { recursive: true });
@@ -276,7 +276,7 @@ describe("createWorktree judges leftovers before destroying anything", () => {
 	it("reclaims an empty leftover folder", async () => {
 		const p = project(repo.local);
 		const first = await createWorktree(p, task());
-		g(`git worktree remove --force "${first.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${first.worktreePath}"`, repo.local);
 		const { mkdirSync } = await import("fs");
 		mkdirSync(first.worktreePath, { recursive: true });
 		await expect(createWorktree(p, task())).resolves.toMatchObject({ branchName: OWN });
@@ -298,7 +298,7 @@ describe("createWorktree judges leftovers before destroying anything", () => {
 		g(`git branch -f cas-probe ${g("git -C ../cas-wt rev-parse HEAD", repo.local).trim()}`, repo.local);
 		expect(() => g(`git update-ref -d refs/heads/cas-probe ${old}`, repo.local)).toThrow();
 		expect(g("git branch --list cas-probe", repo.local).trim()).toContain("cas-probe");
-		g(`git worktree remove --force "${casWt}"`, repo.local);
+		g(`git worktree remove --force --force "${casWt}"`, repo.local);
 	});
 });
 
@@ -323,7 +323,7 @@ describe("F2: retry cleanup never deletes a pre-existing branch", () => {
 		const p = project(repo.local);
 		const first = await createWorktree(p, task());
 		const sha = commit(first.worktreePath, "kept.txt");
-		g(`git worktree remove --force "${first.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${first.worktreePath}"`, repo.local);
 		// git itself reports "already exists" first, so play the transient failure
 		// the reviewer described: the first add answers with lock contention.
 		race.beforeSpawn = (cmd) => {
@@ -348,7 +348,7 @@ describe("F2: retry cleanup never deletes a pre-existing branch", () => {
 		const p = project(repo.local);
 		const first = await createWorktree(p, task());
 		const sha = commit(first.worktreePath, "kept.txt");
-		g(`git worktree remove --force "${first.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${first.worktreePath}"`, repo.local);
 		const lock = join(repo.local, ".git", "config.lock");
 		writeFileSync(lock, "");
 		const before = spawnedCommands.length;
@@ -375,7 +375,7 @@ describe("F4: fresh variant branch, old one kept", () => {
 		g("git branch feat/x", repo.local);
 		const first = await createWorktree(p, VARIANT(), "feat/x", "feat/x-v1");
 		const oldTip = commit(first.worktreePath, "old-run.txt");
-		g(`git worktree remove --force "${first.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${first.worktreePath}"`, repo.local);
 		// The base moved on since the first run.
 		g("git checkout -q feat/x && git commit -q --allow-empty -m base-moved && git checkout -q main", repo.local);
 		const baseNow = g("git rev-parse feat/x", repo.local).trim();
