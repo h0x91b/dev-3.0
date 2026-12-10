@@ -1,5 +1,4 @@
-import { join } from "node:path";
-import { executableDeleted, parseLsofExecutable } from "../../shared/tmux-server-executable";
+import { executableDeleted, parseLsofExecutable, serverMirror } from "../../shared/tmux-server-executable";
 import type { CheckResult } from "./doctor";
 import { DOCS_URL, classifyAccessError, findTerminalHost, macPrivacyFolder, type RepoAccessDeps } from "./doctor-repo-access";
 
@@ -20,8 +19,8 @@ export interface TmuxServerDeps extends Pick<RepoAccessDeps, "platform" | "home"
 
 const LABEL = "tmux server";
 const RESTART_HINTS = [
-	"An update or uninstall deleted the tmux this server runs, so macOS can cut every pane's folder access at its next check.",
-	"Relaunch dev-3.0 and choose \"Restart terminals\" in its notice once no agent is mid-turn; agents come back with `dev3 agent resume`.",
+	"An update, reinstall or uninstall replaced the dev-3.0 copy this server runs, so macOS can cut every pane's folder access at its next check.",
+	"Click \"Restart terminals\" in dev-3.0's header once no agent is mid-turn; agents come back with `dev3 agent resume`.",
 ];
 // This check cannot tell a launchd server from one an older dev3 daemonized, and a restart is the fix for the latter.
 const DENIED_HINTS = [
@@ -37,13 +36,15 @@ export function checkTmuxServer(deps: TmuxServerDeps): CheckResult | null {
 	if (host?.kind !== "tmux" || !host.path.includes(".app/Contents/")) return null;
 	const lsof = deps.lsofExecutable(host.pid);
 	const executable = lsof === null ? null : parseLsofExecutable(lsof);
-	const deleted = executable !== null && executableDeleted(executable, deps.inode);
+	const gone = executable !== null && executableDeleted(executable, deps.inode);
+	const mirror = executable && serverMirror(executable, deps.mirrorRoot, (path) => deps.inode(path) !== null);
+	const deleted = gone || mirror?.orphaned === true;
 	const runs = !executable
 		? ", executable unreadable"
-		: deleted
+		: gone
 			? ` runs ${executable.path} (inode ${executable.inode ?? "?"}), which is no longer on disk`
-			: executable.inode !== null && deps.inode(join(deps.mirrorRoot, String(executable.inode))) !== null
-				? ` runs its update-proof copy in ${join(deps.mirrorRoot, String(executable.inode))}`
+			: mirror
+				? ` runs its copy in ${mirror.dir}${mirror.orphaned ? ", whose dev-3.0 bundle was since replaced" : ""}`
 				: ` runs ${executable.path}`;
 	const probe = probeProtectedProject(deps);
 	const detail = `pid ${host.pid}${runs}; ${probe.text}`;

@@ -132,9 +132,10 @@ Technical Support describes the same weak link for helpers that daemonize
 **Fixed for the bundled tmux:** dev-3.0 now starts that server as a per-user launchd job, which
 macOS treats as its own responsible process and credits to the dev-3.0 app, so the app's existing
 grants keep working after restarts and updates. The job runs a hardlinked copy of the app under
-`~/.dev3.0/tmux-host/<number>/`, which an update never deletes: macOS 27 denies a server whose own
-file an update removed. A server still running a deleted tmux gets a "Restart terminals" notice at
-launch. A server started by an older version keeps the old
+`~/.dev3.0/tmux-host/<number>/`, so the file it runs survives an update. That copy does not keep
+access, though: once an update or a reinstall replaces the app, macOS stops crediting the running
+server. While the server runs a deleted or replaced copy, a "Restart terminals" warning stays in the
+app header, in the desktop app and in remote and mobile browsers alike. A server started by an older version keeps the old
 behaviour until it exits — dev-3.0 shows a warning toast at launch while one is running. It exits
 on its own once no task has a terminal open, at your next log-out, or at once if you run
 `tmux -L dev3 kill-server` and accept losing every running task terminal. Homebrew, PATH and custom tmux binaries still start the old way,
@@ -145,7 +146,8 @@ server you cannot restart yet, the Full Disk Access workaround below still appli
 tells a deleted repository, a file-permission problem and an `Operation not permitted` denial
 apart — Git prints `not a git repository` for all three. For a denial it lists the possible causes
 and names the binary that hosts the terminal. Its `tmux server` line names the server's pid, says
-whether the file it runs is still on disk or is the update-proof copy, and lists a project folder in
+whether the file it runs is still on disk, or is the hardlinked copy and whether the app it copied was
+since replaced, and lists a project folder in
 `~/Documents`, `~/Desktop` or similar from that terminal.
 
 ### 1. Find the tmux binary that is actually running

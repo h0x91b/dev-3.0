@@ -19,7 +19,7 @@ import { columnAgentFailureCopy } from "./utils/columnAgentFailureToast";
 import { preparationFailureMessage } from "./utils/preparationFailureMessage";
 import { handleMenuAction } from "./menuRouter";
 import { trackPageView, trackEvent, registerAgents } from "./analytics";
-import type { AgentLaunchChoice, ApprovalRequester, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus, UpdateChangelog } from "../shared/types";
+import type { AgentLaunchChoice, ApprovalRequester, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, Task, TaskDialogSubject, TaskStatus, UpdateChangelog } from "../shared/types";
 import { ACTIVE_STATUSES, DEFAULT_COMPLETION_OFFER_STYLE, hasGitWorkflow, orderProjectsForDisplay, getTaskTitle } from "../shared/types";
 import type { DeepLinkNav } from "../shared/deep-link";
 import { useGlobalShortcut } from "./hooks/useGlobalShortcut";
@@ -84,7 +84,6 @@ import RemoteAccessDownNotice from "./components/RemoteAccessDownNotice";
 import RemoteSignIn from "./components/RemoteSignIn";
 import RemoteAccessExposedPorts from "./components/RemoteAccessExposedPorts";
 import { ConfirmHost, confirm, whenConfirmHostMounted } from "./confirm";
-import { STALE_TMUX_SERVER_MESSAGE, describeTmuxRestartImpact } from "./tmux-restart-impact";
 import SecretRequestModal from "./components/SecretRequestModal";
 import type { SecretRequest } from "../shared/secret-request";
 import AgentLaunchRequestModal from "./components/AgentLaunchRequestModal";
@@ -779,62 +778,6 @@ function App() {
 			.getLaunchLocationIssue()
 			.then(setLaunchLocationIssue)
 			.catch((err) => console.error("Failed to check the launch location:", err));
-	}, []);
-
-	// A tmux server started outside launchd, or running a tmux from another or a
-	// deleted bundle, loses folder access (decisions/2026/10/26/tmux-server-as-launchd-job.md). Once per launch.
-	useEffect(() => {
-		api.request
-			.getTmuxServerNotice()
-			.then(({ predatesLaunchd, staleBinary }) => {
-				if (staleBinary) {
-					showStaleServerNotice(staleBinary);
-				} else if (predatesLaunchd) {
-					toast.warning(t("terminal.legacyTmuxServer"), { source: "terminal", durationMs: 15_000 });
-				}
-			})
-			.catch((err) => console.error("Failed to check the tmux server:", err));
-
-		function showStaleServerNotice(staleBinary: StaleTmuxServer) {
-			toast.warning(t(STALE_TMUX_SERVER_MESSAGE[staleBinary]), {
-				source: "terminal",
-				// A coming access loss or an undrivable server waits for the user: a timed toast went
-				// unseen at launch. Another running copy legitimately shares the server, so that one must not nag forever.
-				durationMs: staleBinary === "elsewhere" ? 15_000 : Infinity,
-				actions: [{ label: t("terminal.restartTerminals"), emphasis: true, onClick: () => void restartTmuxServer(staleBinary) }],
-			});
-		}
-
-		// The action dismisses the toast before the dialog answers, so Cancel or a failure brings it back.
-		async function restartTmuxServer(staleBinary: StaleTmuxServer) {
-			const ok = await confirm({
-				title: t("terminal.restartTerminalsTitle"),
-				message: t("terminal.restartTerminalsMessage"),
-				confirmLabel: t("terminal.restartNow"),
-				cancelLabel: t("terminal.restartLater"),
-				danger: true,
-				focusCancel: true,
-				deferred: {
-					pending: t("terminal.restartImpactPending"),
-					promise: api.request.getTmuxRestartImpact().then((impact) => describeTmuxRestartImpact(impact, t)),
-					unknown: t("terminal.restartImpactUnknown"),
-					// The user decides on what is listed, so it must be on screen before Restart now works.
-					gateConfirm: true,
-					gateTimeoutMs: 5_000,
-				},
-			});
-			if (!ok) {
-				showStaleServerNotice(staleBinary);
-				return;
-			}
-			try {
-				await api.request.restartTmuxServer();
-				toast.success(t("terminal.restartTerminalsDone"), { source: "terminal" });
-			} catch (err) {
-				toast.error(t("terminal.restartTerminalsFailed", { error: String(err) }), { source: "terminal" });
-				showStaleServerNotice(staleBinary);
-			}
-		}
 	}, []);
 
 	// Navigation guard for unsaved-changes prompts (e.g. ProjectSettings, diff viewer)
