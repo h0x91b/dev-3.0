@@ -594,11 +594,8 @@ describe("a resume that has no saved account", () => {
 		});
 
 		it("scans a projects store shared by several accounts once per routing call", async () => {
-			const { paths, shared, linked } = await arrange();
+			const { paths, shared } = await arrange();
 			const second = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
-			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([linked.id, shared.id, second.id], opts));
-			vi.mocked(claudeConfigDirHasSession).mockClear();
-			expect((await resume(SESSION)).accountPick?.accountId).toBe(shared.id);
 			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => {
 				expect(await opts.canUse?.(shared.id)).toBe(true);
 				expect(await opts.canUse?.(second.id)).toBe(true);

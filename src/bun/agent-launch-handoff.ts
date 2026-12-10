@@ -81,7 +81,8 @@ export const HANDOFF_SUBJECT = "Started by a peer agent";
  * A launch that sends no SessionStart (Codex, Gemini, a Claude resume) is typed into only after it
  * has stayed alive for a settle window; an exit before that abandons the note instead of typing it
  * into the bare shell. A restart while waiting abandons it too, and so does a launch that has no
- * agent running (none started, or its pane parked after it died). Every abandoned note also messages the launching task.
+ * agent running (none started, or its pane parked after it died). Every abandoned note also
+ * messages the launching task.
  *
  * Best-effort and never throws — the child still runs if the note never lands.
  */
