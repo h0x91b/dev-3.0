@@ -28,7 +28,7 @@ function emptyAccounts(): AgentAccountsState {
 		codex: { accounts: [], activeId: null, currentIdentity: null },
 		omp: { accounts: [], activeId: null },
 		pi: { accounts: [], activeId: null },
-		agy: { accounts: [], activeId: null },
+		agy: { supported: true, accounts: [], activeId: null },
 	};
 }
 

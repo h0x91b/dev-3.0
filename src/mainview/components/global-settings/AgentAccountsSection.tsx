@@ -1121,7 +1121,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 		emptyHint: ReactNode,
 	) {
 		// Managed agy accounts need symlinks and a HOME override; a Windows host refuses them.
-		const agyUnsupported = kind === "agy" && state?.agy.supported === false;
+		const agyUnsupported = kind === "agy" && state !== null && !state.agy.supported;
 		return (
 			<div className="bg-raised border border-edge rounded-xl p-4 space-y-2.5">
 				<div className="flex items-center gap-2">

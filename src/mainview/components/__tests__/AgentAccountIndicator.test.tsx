@@ -100,7 +100,7 @@ function makeState(overrides?: Partial<AgentAccountsState>): AgentAccountsState 
 		codex: { accounts: [], activeId: null, currentIdentity: null },
 		omp: { accounts: [], activeId: null },
 		pi: { accounts: [], activeId: null },
-		agy: { accounts: [], activeId: null },
+		agy: { supported: true, accounts: [], activeId: null },
 		...overrides,
 	};
 }
@@ -423,7 +423,7 @@ describe("AgentAccountIndicator", () => {
 			createdAt: 0,
 		});
 		mockedApi.request.listAgentAccounts.mockResolvedValue(
-			makeState({ agy: { activeId: null, accounts: [agyAccount("g-1", "a@example.com"), agyAccount("g-2", "b@example.com")] } }),
+			makeState({ agy: { supported: true, activeId: null, accounts: [agyAccount("g-1", "a@example.com"), agyAccount("g-2", "b@example.com")] } }),
 		);
 		const onSelect = vi.fn();
 		const user = userEvent.setup();
@@ -438,7 +438,7 @@ describe("AgentAccountIndicator", () => {
 	});
 
 	it("agy: a custom wrapper declared as the agy family still gets the account picker", async () => {
-		mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { activeId: null, accounts: [] } }));
+		mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { supported: true, activeId: null, accounts: [] } }));
 		renderIndicator({ ...agyAgent, id: "custom-agy", baseCommand: "/opt/bin/my-agy-wrapper", agentFamily: "agy" }, { onSelect: vi.fn() });
 		expect((await screen.findByTestId("agent-account-trigger")).textContent).toContain("agy default (system login)");
 	});
@@ -454,7 +454,7 @@ describe("AgentAccountIndicator", () => {
 			createdAt: 0,
 		});
 		mockedApi.request.listAgentAccounts.mockResolvedValue(
-			makeState({ agy: { activeId: null, accounts: [agyAccount("g-1", "a@example.com"), agyAccount("g-2", "b@example.com")] } }),
+			makeState({ agy: { supported: true, activeId: null, accounts: [agyAccount("g-1", "a@example.com"), agyAccount("g-2", "b@example.com")] } }),
 		);
 		const reading = (email: string, used: number) =>
 			makeSnapshot({
@@ -473,7 +473,7 @@ describe("AgentAccountIndicator", () => {
 	});
 
 	it("agy: previews Auto with the preset's model, so the right quota family is read", async () => {
-		mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { activeId: null, accounts: [] } }));
+		mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { supported: true, activeId: null, accounts: [] } }));
 		const user = userEvent.setup();
 		renderIndicator(agyAgent, { onSelect: vi.fn(), model: "claude-sonnet-5", projectId: "p1" });
 		await user.click(await screen.findByTestId("agent-account-trigger"));

@@ -35,7 +35,7 @@ const accounts = {
 	},
 	omp: { accounts: [], activeId: null },
 	pi: { accounts: [], activeId: null },
-	agy: { accounts: [], activeId: null },
+	agy: { supported: true, accounts: [], activeId: null },
 } as AgentAccountsState;
 
 function pane(over: Partial<PaneSessionEntry>): PaneSessionEntry {

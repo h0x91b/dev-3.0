@@ -42,7 +42,7 @@ function setup(accounts: AgentAccount[], snapshots: AgentRateLimitSnapshot[]): v
 		codex: { accounts: [], activeId: null, currentIdentity: null },
 		omp: { accounts: [], activeId: null },
 		pi: { accounts: [], activeId: null },
-		agy: { accounts, activeId: null },
+		agy: { supported: true, accounts, activeId: null },
 	} satisfies AgentAccountsState;
 	state.report = { snapshots, generatedAt: Date.now() };
 }

@@ -25,7 +25,7 @@ function codexState(managed: AgentAccountIdentity[], current: AgentAccountIdenti
 		},
 		omp: { accounts: [], activeId: null },
 		pi: { accounts: [], activeId: null },
-		agy: { accounts: [], activeId: null },
+		agy: { supported: true, accounts: [], activeId: null },
 	};
 }
 
@@ -78,7 +78,7 @@ describe("AutoAccountExclusions — agy accounts", () => {
 
 	it("gives each signed-in account a switch and an unsigned one none; the system login is not routed", async () => {
 		const state = codexState([], null);
-		state.agy = { accounts: [agy("g1", "a@example.test"), agy("g2", "b@example.test"), agy("g3", null)], activeId: null };
+		state.agy = { accounts: [agy("g1", "a@example.test"), agy("g2", "b@example.test"), agy("g3", null)], activeId: null, supported: true };
 		await renderExclusions(state);
 		await waitFor(() => expect(screen.getAllByRole("switch")).toHaveLength(2));
 		expect(screen.queryByText("Unsigned agy")).toBeNull();
@@ -86,7 +86,7 @@ describe("AutoAccountExclusions — agy accounts", () => {
 
 	it("shows nothing for a single agy account", async () => {
 		const state = codexState([], null);
-		state.agy = { accounts: [agy("g1", "a@example.test")], activeId: null };
+		state.agy = { accounts: [agy("g1", "a@example.test")], activeId: null, supported: true };
 		const { container } = await renderExclusions(state);
 		await new Promise((r) => setTimeout(r, 0));
 		expect(container.querySelector('[data-testid="auto-account-exclusions"]')).toBeNull();

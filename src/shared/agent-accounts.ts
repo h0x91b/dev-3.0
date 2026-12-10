@@ -218,8 +218,8 @@ export interface AgentAccountsState {
 		accounts: AgentAccount[];
 		/** Default account for new agy launches; null = the system login (the real HOME). */
 		activeId: string | null;
-		/** The host can run managed agy accounts; false on Windows (absent reads as true). */
-		supported?: boolean;
+		/** The host can run managed agy accounts; false on Windows. */
+		supported: boolean;
 		/** New launches left on the default go to Auto (the usage-balanced router). */
 		autoDefault?: boolean;
 		/** Exclusion keys of the accounts Auto never picks in any project. */

@@ -35,7 +35,7 @@ function accounts(): AgentAccountsState {
 		codex: { accounts: [], activeId: null, currentIdentity: null },
 		omp: { accounts: [], activeId: null },
 		pi: { accounts: [], activeId: null },
-		agy: { accounts: [], activeId: null },
+		agy: { supported: true, accounts: [], activeId: null },
 	};
 }
 
@@ -61,7 +61,7 @@ function sameEmailAccounts(): AgentAccountsState {
 		codex: { accounts: [], activeId: null, currentIdentity: null },
 		omp: { accounts: [], activeId: null },
 		pi: { accounts: [], activeId: null },
-		agy: { accounts: [], activeId: null },
+		agy: { supported: true, accounts: [], activeId: null },
 	};
 }
 
@@ -542,7 +542,7 @@ describe("AgentUsagePanel — ~/.codex beside a managed Codex account (#1964)", 
 			},
 			omp: { accounts: [], activeId: null },
 			pi: { accounts: [], activeId: null },
-			agy: { accounts: [], activeId: null },
+			agy: { supported: true, accounts: [], activeId: null },
 		};
 	}
 
@@ -727,7 +727,7 @@ describe("AgentUsagePanel Antigravity group", () => {
 	});
 	const agyState = (agyAccounts: ReturnType<typeof agyAccount>[], activeId: string | null = null, autoDefault = false): AgentAccountsState => ({
 		...accounts(),
-		agy: { accounts: agyAccounts, activeId, ...(autoDefault ? { autoDefault } : {}) },
+		agy: { supported: true, accounts: agyAccounts, activeId, ...(autoDefault ? { autoDefault } : {}) },
 	});
 	const renderAgy = (snapshots: AgentRateLimitsReport["snapshots"], state: AgentAccountsState = accounts()) =>
 		render(

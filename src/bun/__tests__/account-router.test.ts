@@ -60,7 +60,7 @@ function setup(accounts: AgentAccount[], snapshots: AgentRateLimitSnapshot[]): v
 		codex: { accounts: [], activeId: null, currentIdentity: null },
 		omp: { accounts: [], activeId: null },
 			pi: { accounts: [], activeId: null },
-			agy: { accounts: [], activeId: null },
+			agy: { supported: true, accounts: [], activeId: null },
 	};
 	state.accounts = accountsState;
 	state.report = { snapshots, generatedAt: Date.now() } satisfies AgentRateLimitsReport;
@@ -108,7 +108,7 @@ describe("pickAutoAccount", () => {
 			codex: { accounts: [], activeId: null, currentIdentity: { email: "x@x", organization: null, plan: null, planLabel: null, accountId: "uuid-x" } },
 			omp: { accounts: [], activeId: null },
 			pi: { accounts: [], activeId: null },
-			agy: { accounts: [], activeId: null },
+			agy: { supported: true, accounts: [], activeId: null },
 		};
 		state.accounts = accountsState;
 		state.report = { snapshots: [], generatedAt: Date.now() } satisfies AgentRateLimitsReport;

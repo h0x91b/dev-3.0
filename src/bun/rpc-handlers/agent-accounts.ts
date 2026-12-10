@@ -44,12 +44,10 @@ function accountLogDetails(account: AgentAccount) {
 async function listAgentAccounts(): Promise<AgentAccountsState> {
 	log.info("→ listAgentAccounts");
 	const state = await accounts.listAgentAccounts();
-	const autoDefault = (await loadSettings()).autoAccountDefault;
+	const settings = await loadSettings();
+	const excluded = settings.autoAccountExclusions ?? [];
 	for (const kind of ROUTABLE_ACCOUNT_KINDS) {
-		if (autoDefaultApplies(kind, autoDefault?.[kind], state)) state[kind].autoDefault = true;
-	}
-	const excluded = (await loadSettings()).autoAccountExclusions ?? [];
-	for (const kind of ["claude", "codex", "agy"] as const) {
+		if (autoDefaultApplies(kind, settings.autoAccountDefault?.[kind], state)) state[kind].autoDefault = true;
 		const keys = excluded.filter((key) => key === systemLoginExclusionKey(kind) || state[kind].accounts.some((a) => a.id === key));
 		if (keys.length) state[kind].autoExcluded = keys;
 	}

@@ -79,7 +79,7 @@ function makeState(overrides?: Partial<AgentAccountsState>): AgentAccountsState 
 		codex: { accounts: [], activeId: null, currentIdentity: null },
 		omp: { accounts: [], activeId: null },
 		pi: { accounts: [], activeId: null },
-		agy: { accounts: [], activeId: null },
+		agy: { supported: true, accounts: [], activeId: null },
 		...overrides,
 	};
 }
@@ -254,7 +254,7 @@ describe("AgentAccountsSection", () => {
 		});
 
 		it("has its own block with no import, listing its accounts and the system login", async () => {
-			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { accounts: [agyAccount("g-1", "me@example.com")], activeId: null } }));
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { supported: true, accounts: [agyAccount("g-1", "me@example.com")], activeId: null } }));
 			renderSection();
 			expect(await screen.findByText("Antigravity (agy)")).toBeTruthy();
 			expect(screen.getByText("me@example.com")).toBeTruthy();
@@ -274,7 +274,7 @@ describe("AgentAccountsSection", () => {
 		});
 
 		it("signs an existing account in again by naming it, and marks an unsigned one", async () => {
-			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { accounts: [agyAccount("g-1", null)], activeId: null } }));
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { supported: true, accounts: [agyAccount("g-1", null)], activeId: null } }));
 			mockedApi.request.startAccountLogin.mockResolvedValue(agyLogin());
 			const user = userEvent.setup();
 			renderSection();
@@ -287,7 +287,7 @@ describe("AgentAccountsSection", () => {
 
 		it("reopens a hidden sign-in only for its own target, and asks the host for any other", async () => {
 			const errorToast = vi.spyOn(toast, "error").mockImplementation(() => "test-toast");
-			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { accounts: [agyAccount("g-1", "me@example.com")], activeId: null } }));
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { supported: true, accounts: [agyAccount("g-1", "me@example.com")], activeId: null } }));
 			mockedApi.request.startAccountLogin
 				.mockResolvedValueOnce(agyLogin({ reloginOf: "g-1" }))
 				.mockRejectedValueOnce(new Error("Another Antigravity sign-in is in progress."));
@@ -319,7 +319,7 @@ describe("AgentAccountsSection", () => {
 
 		it("offers Auto once two accounts are signed in, with a switch per account and none for an unsigned one", async () => {
 			mockedApi.request.listAgentAccounts.mockResolvedValue(
-				makeState({ agy: { accounts: [agyAccount("g-1", "a@example.com"), agyAccount("g-2", "b@example.com"), agyAccount("g-3", null)], activeId: null } }),
+				makeState({ agy: { supported: true, accounts: [agyAccount("g-1", "a@example.com"), agyAccount("g-2", "b@example.com"), agyAccount("g-3", null)], activeId: null } }),
 			);
 			const user = userEvent.setup();
 			renderSection();
@@ -335,7 +335,7 @@ describe("AgentAccountsSection", () => {
 		});
 
 		it("offers no Auto for one account", async () => {
-			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { accounts: [agyAccount("g-1", "a@example.com")], activeId: null } }));
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { supported: true, accounts: [agyAccount("g-1", "a@example.com")], activeId: null } }));
 			renderSection();
 			await screen.findByText("agy default (system login)");
 			const block = within(screen.getByText("Antigravity (agy)").parentElement!.parentElement!);
