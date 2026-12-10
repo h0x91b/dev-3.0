@@ -17,29 +17,50 @@ export function linuxBundleLauncher(bundleRoot: string): string {
 	return join(bundleRoot, "bin", "launcher");
 }
 
+export function linuxBundleIcon(bundleRoot: string): string {
+	return join(bundleRoot, "Resources", "AppIcon.png");
+}
+
 /** `<root>/bin/launcher` → `<root>`; null for anything that is not a bundle launcher. */
 export function bundleRootOfLauncher(launcher: string): string | null {
 	if (!launcher.startsWith("/") || !launcher.endsWith("/bin/launcher")) return null;
 	return dirname(dirname(launcher));
 }
 
-/** Desktop Entry spec: an argument with reserved characters must be double-quoted. */
-function quoteExecArg(arg: string): string {
-	if (!/[\s"'\\$`]/.test(arg)) return arg;
-	return `"${arg.replace(/(["`$\\])/g, "\\$1")}"`;
+const EXEC_RESERVED = /[\s"'\\><~|&;$*?#()`]/;
+
+/**
+ * Desktop Entry spec, three layers: `%` doubles (field codes), an argument with
+ * reserved characters is double-quoted with `"`, `` ` ``, `$`, `\` backslash-escaped,
+ * and the whole value is a string, whose own escaping doubles every backslash.
+ */
+export function encodeExecArg(arg: string): string {
+	let value = arg.replace(/%/g, "%%");
+	if (EXEC_RESERVED.test(value)) value = `"${value.replace(/(["`$\\])/g, "\\$1")}"`;
+	return value.replace(/\\/g, "\\\\");
+}
+
+/** Inverse of {@link encodeExecArg} for a single-argument Exec; null for anything else. */
+export function decodeExecArg(raw: string): string | null {
+	let value = raw.trim().replace(/\\(.)/g, (_m, c: string) => ({ s: " ", n: "\n", t: "\t", r: "\r" })[c] ?? c);
+	if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+		value = value.slice(1, -1).replace(/\\(["`$\\])/g, "$1");
+	} else if (EXEC_RESERVED.test(value)) {
+		return null;
+	}
+	if (value.replace(/%%/g, "").includes("%")) return null;
+	return value.replace(/%%/g, "%");
 }
 
 export function buildLinuxDesktopEntry(input: { bundleRoot: string; iconExists: boolean }): string {
-	const launcher = linuxBundleLauncher(input.bundleRoot);
-	const iconPath = join(input.bundleRoot, "Resources", "AppIcon.png");
 	return [
 		"[Desktop Entry]",
 		"Version=1.0",
 		"Type=Application",
 		"Name=dev-3.0",
 		"Comment=Terminal-centric project manager for AI coding agents",
-		`Exec=${quoteExecArg(launcher)}`,
-		input.iconExists ? `Icon=${iconPath}` : "Icon=dev-3.0",
+		`Exec=${encodeExecArg(linuxBundleLauncher(input.bundleRoot))}`,
+		input.iconExists ? `Icon=${linuxBundleIcon(input.bundleRoot)}` : "Icon=dev-3.0",
 		"Terminal=false",
 		"StartupWMClass=dev-3.0",
 		"Categories=Utility;Development;",
@@ -47,19 +68,49 @@ export function buildLinuxDesktopEntry(input: { bundleRoot: string; iconExists: 
 	].join("\n");
 }
 
+/** Line indexes of the main `[Desktop Entry]` group; `[Desktop Action …]` groups are not it. */
+function mainGroupLines(lines: string[]): number[] {
+	const result: number[] = [];
+	let inMain = false;
+	lines.forEach((line, i) => {
+		const header = line.trim().match(/^\[(.+)\]$/);
+		if (header) inMain = header[1] === "Desktop Entry";
+		else if (inMain) result.push(i);
+	});
+	return result;
+}
+
 /**
- * The bundle launcher an entry's `Exec=` runs, or null when it runs anything else
- * (a wrapper script, extra arguments) — a hand-edited entry is never ours to follow
- * or rewrite.
+ * The bundle launcher the main group's `Exec=` runs, or null when it runs anything
+ * else (a wrapper script, extra arguments) — a hand-edited entry is never ours to
+ * follow or rewrite.
  */
 export function readDesktopEntryLauncher(body: string): string | null {
-	const line = body.split("\n").find((l) => l.startsWith("Exec="));
-	if (!line) return null;
-	let exec = line.slice("Exec=".length).trim();
-	if (exec.startsWith('"') && exec.endsWith('"') && exec.length >= 2) {
-		exec = exec.slice(1, -1).replace(/\\(["`$\\])/g, "$1");
-	} else if (/\s/.test(exec)) {
-		return null;
+	const lines = body.split("\n");
+	const execIndex = mainGroupLines(lines).find((i) => lines[i].startsWith("Exec="));
+	if (execIndex === undefined) return null;
+	const launcher = decodeExecArg(lines[execIndex].slice("Exec=".length));
+	return launcher && bundleRootOfLauncher(launcher) ? launcher : null;
+}
+
+/**
+ * Re-point an entry at another bundle by rewriting only its main group's `Exec=`,
+ * and `Icon=` when that names the old bundle's icon; every other line is kept.
+ */
+export function repointDesktopEntry(body: string, input: { fromRoot: string; toRoot: string; iconExists: boolean }): string {
+	const lines = body.split("\n");
+	for (const i of mainGroupLines(lines)) {
+		if (lines[i].startsWith("Exec=")) {
+			lines[i] = `Exec=${encodeExecArg(linuxBundleLauncher(input.toRoot))}`;
+		} else if (lines[i] === `Icon=${linuxBundleIcon(input.fromRoot)}` && input.iconExists) {
+			lines[i] = `Icon=${linuxBundleIcon(input.toRoot)}`;
+		}
 	}
-	return bundleRootOfLauncher(exec) ? exec : null;
+	return lines.join("\n");
+}
+
+/** Leftover siblings of an interrupted in-place update: `.<name>.update-*` and `.<name>.previous-*`. */
+export function updateLeftoverPrefixes(bundleRoot: string): { staging: string; previous: string } {
+	const name = bundleRoot.split("/").pop() ?? "";
+	return { staging: `.${name}.update-`, previous: `.${name}.previous-` };
 }

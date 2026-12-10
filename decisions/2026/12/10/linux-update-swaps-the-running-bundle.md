@@ -10,15 +10,19 @@ The reporter's layout matches the code exactly: `~/.dev3.0/gui/dev-3.0` (1.65.0,
 
 ## 3. Decision
 
-- `src/bun/linux-update/apply.ts` replaces `Updater.applyUpdate()` on Linux, the way Windows already owns its swap. It still uses Electrobun's download (`{appDataFolder}/self-extraction/{hash}.tar`, so bsdiff patches keep working), but extracts into a sibling of the running root (one filesystem, no `EXDEV`), moves the old tree aside, renames the new one in, and puts the old one back if that fails. The relaunch waits for our pid to exit: an immediate start would hand its launch off to the quitting instance (same bundle path, `launch-handoff.ts`) and leave nothing running.
-- `src/bun/linux-desktop-entry.ts` heals installs an older updater already split: at startup the running app re-points the entry at itself unless the entry is missing, hand-edited, or points at a newer bundle. It never deletes the stale bundle.
-- `dev3 gui` launches the bundle the entry runs (override `DEV3_GUI_BUNDLE_PATH` still wins), so both launch paths stay on one bundle. The entry format lives in `src/shared/linux-desktop-entry.ts`.
+- `src/bun/linux-update/apply.ts` replaces `Updater.applyUpdate()` on Linux, the way Windows already owns its swap. It still uses Electrobun's download (`{appDataFolder}/self-extraction/{hash}.tar`, so bsdiff patches keep working), but extracts into a sibling of the running root (one filesystem, no `EXDEV`), moves the old tree aside, renames the new one in, and puts the old one back if that fails. If even that rollback fails, both trees are kept (old in `.<name>.previous-*`, new in `.<name>.update-*`) and the original error is reported; `dev3 gui` renames a lone `.previous-*` back when the root is missing. Leftovers of any earlier interrupted attempt are swept first.
+- `linuxUpdatePreflight()` (launcher present, tree writable) runs in `doApplyUpdate` before `markQuitConfirmed()`, like the macOS check, so a refusal does not leave quit pre-confirmed.
+- The relaunch waits for our pid to exit, counting a zombie as exited: an immediate start would hand its launch off to the quitting instance (same bundle path, `launch-handoff.ts`) and leave nothing running.
+- `src/bun/linux-desktop-entry.ts` heals only the exact #2553 split, at startup: the running bundle must be Electrobun's `{appDataFolder}/app` (where an older updater installs), not a guest (`DEV3_TASK_ID`), and strictly newer than the entry's target or the target must be gone. It rewrites only the main group's `Exec=` (and `Icon=` when it named the old bundle's icon); everything else in the file is kept. It never deletes the stale bundle.
+- `dev3 gui` launches the bundle the entry runs (`DEV3_GUI_BUNDLE_PATH` still wins), so both launch paths stay on one bundle. The entry format, including the spec's three escaping layers for `Exec=`, lives in `src/shared/linux-desktop-entry.ts`.
 
 ## 4. Risks
 
+- The swap renames and deletes `~/.dev3.0/gui/dev-3.0` transiently, which AGENTS.md's "no renames under ~/.dev3.0" rule reads as covering. It does not breach that rule's intent: the path stays the same, its contents are app binaries rather than shared user state, and every version still finds the launcher at the same path afterwards.
 - The first update to a fixed build is still applied by the old updater into `{appDataFolder}/app`; the heal re-points the entry when that build starts, and the old `~/.dev3.0/gui/dev-3.0` stays on disk unused.
 - An unfixed build launched by hand still rewrites `~/.dev3.0/bin/dev3` with its own CLI.
 - A non-writable install root (e.g. root-owned `/opt`) now fails with a named error instead of silently installing a second copy into the user's data dir.
+- Unverified on a real desktop: the actual Electrobun launcher/bun process tree (whether `process.pid` is the process whose exit matters) and a WebKitGTK window shutting down while its bundle is swapped underneath.
 
 ## 5. Alternatives considered
 

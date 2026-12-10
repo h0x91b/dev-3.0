@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, unlinkSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync, chmodSync, unlinkSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import type { ParsedArgs } from "../args";
 import { rejectUnknownFlags } from "../flag-validation";
@@ -15,6 +15,7 @@ import {
 	bundleRootOfLauncher,
 	linuxDesktopEntryPath,
 	readDesktopEntryLauncher,
+	updateLeftoverPrefixes,
 } from "../../shared/linux-desktop-entry";
 
 /**
@@ -158,11 +159,29 @@ function guiBundleRoot(): string {
 			try {
 				launcher = readDesktopEntryLauncher(readFileSync(entryPath, "utf-8"));
 			} catch { /* unreadable entry — fall back to the default root */ }
-			const root = launcher && existsSync(launcher) ? bundleRootOfLauncher(launcher) : null;
-			if (root) return root;
+			const root = launcher ? bundleRootOfLauncher(launcher) : null;
+			if (root && (existsSync(launcher as string) || interruptedBundle(root))) return root;
 		}
 	}
 	return defaultGuiBundleRoot();
+}
+
+/** The old bundle an in-place update left beside a missing root when it was interrupted mid-swap. */
+function interruptedBundle(bundleRoot: string): string | null {
+	const { previous } = updateLeftoverPrefixes(bundleRoot);
+	const parent = dirname(bundleRoot);
+	let entries: string[];
+	try {
+		entries = readdirSync(parent);
+	} catch {
+		return null;
+	}
+	const candidates = entries
+		.filter((entry) => entry.startsWith(previous))
+		.map((entry) => join(parent, entry))
+		.filter((dir) => existsSync(resolve(dir, "bin", "launcher")));
+	candidates.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+	return candidates[0] ?? null;
 }
 
 export async function handleGui(subcommand: string | undefined, args: ParsedArgs): Promise<void> {
@@ -239,7 +258,13 @@ async function launchLinuxApp(): Promise<void> {
 	const launcher = resolve(bundleRoot, "bin", "launcher");
 
 	if (!existsSync(launcher)) {
-		await installLinuxBundle(bundleRoot);
+		const previous = interruptedBundle(bundleRoot);
+		if (previous) {
+			renameSync(previous, bundleRoot);
+			process.stdout.write(`Restored the dev-3.0 bundle an interrupted update left at ${previous}\n`);
+		} else {
+			await installLinuxBundle(bundleRoot);
+		}
 	}
 
 	const missing = probeMissingLibs(bundleRoot);

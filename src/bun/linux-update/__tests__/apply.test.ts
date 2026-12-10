@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const { platform, spawnMock, quitMock } = vi.hoisted(() => ({
+const { platform, spawnMock, quitMock, renameHook } = vi.hoisted(() => ({
+	renameHook: { fail: null as null | ((from: string, to: string) => boolean) },
 	platform: {
 		viewsFolder: "",
 		appDataFolder: "",
@@ -28,9 +29,21 @@ vi.mock("../../electrobun-platform", () => ({
 	Utils: { quit: quitMock },
 }));
 vi.mock("../../spawn", () => ({ spawn: spawnMock }));
+vi.mock("node:fs", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("node:fs")>();
+	return {
+		...actual,
+		renameSync: (from: string, to: string) => {
+			if (renameHook.fail?.(from, to)) throw Object.assign(new Error(`EXDEV: rename ${from}`), { code: "EXDEV" });
+			return actual.renameSync(from, to);
+		},
+	};
+});
 
 import {
+	BundleRollbackError,
 	applyLinuxUpdate,
+	linuxUpdatePreflight,
 	buildLinuxRelaunchCommand,
 	installLinuxBundle,
 	pruneExtractionFolder,
@@ -64,6 +77,7 @@ beforeEach(() => {
 	home = mkdtempSync(join(tmpdir(), "dev3-linux-update-"));
 	spawnMock.mockClear();
 	quitMock.mockClear();
+	renameHook.fail = null;
 });
 
 afterEach(() => rmSync(home, { recursive: true, force: true }));
@@ -108,6 +122,55 @@ describe("installLinuxBundle", () => {
 		rmSync(paths.tarPath);
 		await expect(installLinuxBundle({ paths, appName: "dev-3.0", extract: fakeExtract() })).rejects.toThrow("missing");
 		expect(marker(root)).toBe("old");
+	});
+});
+
+describe("installLinuxBundle failure paths", () => {
+	let root: string;
+	let appData: string;
+
+	beforeEach(() => {
+		root = join(home, "gui", "dev-3.0");
+		appData = join(home, "appdata");
+		makeBundle(root, "old");
+		mkdirSync(join(appData, "self-extraction"), { recursive: true });
+		writeFileSync(join(appData, "self-extraction", `${platform.hash}.tar`), "tar");
+	});
+
+	it("sweeps an interrupted attempt's staging and previous dirs, whatever their hash", async () => {
+		for (const leftover of [".dev-3.0.update-0000aaaa", ".dev-3.0.previous-1111bbbb"]) {
+			mkdirSync(join(home, "gui", leftover, "bin"), { recursive: true });
+		}
+		mkdirSync(join(home, "gui", ".unrelated"));
+
+		const paths = resolveLinuxUpdatePaths(root, appData, platform.hash);
+		await installLinuxBundle({ paths, appName: "dev-3.0", extract: fakeExtract() });
+
+		expect(readdirSync(join(home, "gui")).sort()).toEqual([".unrelated", "dev-3.0"]);
+	});
+
+	it("keeps the original error and both bundles when even the rollback rename fails", async () => {
+		const paths = resolveLinuxUpdatePaths(root, appData, platform.hash);
+		renameHook.fail = (_from, to) => to === root;
+
+		const failure = installLinuxBundle({ paths, appName: "dev-3.0", extract: fakeExtract() });
+
+		await expect(failure).rejects.toBeInstanceOf(BundleRollbackError);
+		await failure.catch((err: BundleRollbackError) => {
+			expect(String(err.original)).toContain(`EXDEV: rename ${join(paths.stagingDir, "dev-3.0")}`);
+			expect(err.message).toContain(paths.previousDir);
+		});
+		expect(marker(paths.previousDir)).toBe("old");
+		expect(marker(join(paths.stagingDir, "dev-3.0"))).toBe("new");
+	});
+});
+
+describe("linuxUpdatePreflight", () => {
+	it("passes a bundle with a launcher the user owns, and names a missing launcher", () => {
+		const root = join(home, "dev-3.0");
+		makeBundle(root, "old");
+		expect(linuxUpdatePreflight(join(root, "Resources", "app", "views"))).toBeNull();
+		expect(linuxUpdatePreflight(join(home, "nowhere", "Resources", "app", "views"))).toContain("no launcher");
 	});
 });
 
@@ -178,7 +241,7 @@ describe("applyLinuxUpdate (#2553)", () => {
 		platform.viewsFolder = join(home, "nowhere", "Resources", "app", "views");
 		platform.appDataFolder = join(home, "appdata");
 
-		await expect(applyLinuxUpdate(fakeExtract())).rejects.toThrow("cannot tell which bundle");
+		await expect(applyLinuxUpdate(fakeExtract())).rejects.toThrow("no launcher");
 		expect(spawnMock).not.toHaveBeenCalled();
 		expect(quitMock).not.toHaveBeenCalled();
 	});

@@ -31,8 +31,11 @@ vi.mock("../electrobun-platform", () => ({
 	PATHS: {},
 }));
 vi.mock("../quit-manager", () => ({ markQuitConfirmed }));
-const { applyLinuxUpdate } = vi.hoisted(() => ({ applyLinuxUpdate: vi.fn() }));
-vi.mock("../linux-update/apply", () => ({ applyLinuxUpdate }));
+const { applyLinuxUpdate, linuxUpdatePreflight } = vi.hoisted(() => ({
+	applyLinuxUpdate: vi.fn(),
+	linuxUpdatePreflight: vi.fn((): string | null => null),
+}));
+vi.mock("../linux-update/apply", () => ({ applyLinuxUpdate, linuxUpdatePreflight }));
 // DEV3_DISABLE_UPDATES=1 is baked in at build time; a getter lets one describe flip it.
 vi.mock("../../shared/build-info.generated", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../shared/build-info.generated")>()),
@@ -194,6 +197,7 @@ describe("applyUpdate on Linux (#2553)", () => {
 		mockUpdater.updateInfo.mockImplementation(() => ({ ...remoteState, updateReady: true }));
 		mockUpdater.downloadUpdate.mockResolvedValue(undefined);
 		applyLinuxUpdate.mockRejectedValue(QUIT);
+		linuxUpdatePreflight.mockReturnValue(null);
 	});
 
 	it("swaps the running bundle itself and never lets Electrobun install into {appDataFolder}/app", async () => {
@@ -202,6 +206,16 @@ describe("applyUpdate on Linux (#2553)", () => {
 		expect(applyLinuxUpdate).toHaveBeenCalledOnce();
 		expect(mockUpdater.applyUpdate).not.toHaveBeenCalled();
 		expect(markQuitConfirmed).toHaveBeenCalledOnce();
+	});
+
+	it("refuses a bundle it cannot replace before opening the quit gate or downloading", async () => {
+		linuxUpdatePreflight.mockReturnValueOnce("dev3 cannot replace itself: /opt/dev-3.0 is not writable by this user.");
+
+		await expect(applyUpdate()).rejects.toThrow("/opt/dev-3.0 is not writable");
+
+		expect(markQuitConfirmed).not.toHaveBeenCalled();
+		expect(mockUpdater.downloadUpdate).not.toHaveBeenCalled();
+		expect(applyLinuxUpdate).not.toHaveBeenCalled();
 	});
 });
 

@@ -452,6 +452,14 @@ async function doApplyUpdate(): Promise<void> {
 			throw new Error(blocker);
 		}
 	}
+	if (process.platform === "linux") {
+		const { linuxUpdatePreflight } = await import("./linux-update/apply");
+		const blocker = linuxUpdatePreflight();
+		if (blocker) {
+			log.error("applyUpdate: the running Linux bundle cannot be replaced", { blocker });
+			throw new Error(blocker);
+		}
+	}
 
 	// Always re-run downloadUpdate() before applying — it is the ONLY call that
 	// can (re)set Electrobun's in-memory updateReady flag, and it is cheap when

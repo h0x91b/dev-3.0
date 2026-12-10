@@ -14,6 +14,7 @@ type SpawnSyncHandler = (args: readonly string[]) => SpawnSyncResult;
 interface FsState {
 	existing: Set<string>;
 	written: Map<string, string | Uint8Array>;
+	renamed: Array<[string, string]>;
 }
 
 interface SpawnState {
@@ -33,6 +34,23 @@ vi.mock("node:fs", () => ({
 		fsState.existing.add(p);
 	},
 	chmodSync: () => {},
+	readdirSync: (dir: string) => {
+		const names = new Set<string>();
+		for (const p of fsState.existing) {
+			if (p.startsWith(`${dir}/`)) names.add(p.slice(dir.length + 1).split("/")[0]);
+		}
+		return [...names];
+	},
+	renameSync: (from: string, to: string) => {
+		for (const p of [...fsState.existing]) {
+			if (p === from || p.startsWith(`${from}/`)) {
+				fsState.existing.delete(p);
+				fsState.existing.add(to + p.slice(from.length));
+			}
+		}
+		fsState.renamed.push([from, to]);
+	},
+	statSync: () => ({ mtimeMs: 0 }),
 	unlinkSync: (p: string) => {
 		fsState.existing.delete(p);
 		fsState.written.delete(p);
@@ -92,7 +110,7 @@ let sigIntBefore = 0;
 let sigTermBefore = 0;
 
 beforeEach(() => {
-	fsState = { existing: new Set(), written: new Map() };
+	fsState = { existing: new Set(), written: new Map(), renamed: [] };
 	spawnState = {
 		calls: [],
 		syncCalls: [],
@@ -229,6 +247,21 @@ describe("dev3 gui — Linux path", () => {
 			expect(fetchSpy).not.toHaveBeenCalled();
 			const launcherCall = spawnState.calls.find((c) => c.cmd === launcher);
 			expect(launcherCall).toBeDefined();
+		} finally {
+			fetchSpy.mockRestore();
+		}
+	});
+
+	it("restores the bundle an interrupted in-place update left beside a missing root, without downloading", async () => {
+		const previous = `${home}/.dev3.0/gui/.dev-3.0.previous-abcdef012345`;
+		fsState.existing.add(`${previous}/bin/launcher`);
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("nope"));
+
+		try {
+			await handleGui(undefined, args());
+			expect(fsState.renamed).toEqual([[previous, bundleRoot]]);
+			expect(fetchSpy).not.toHaveBeenCalled();
+			expect(spawnState.calls[spawnState.calls.length - 1]?.cmd).toBe(launcher);
 		} finally {
 			fetchSpy.mockRestore();
 		}

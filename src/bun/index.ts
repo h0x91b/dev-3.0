@@ -312,11 +312,17 @@ if (process.platform === "win32") {
 
 // An updater older than #2553 installed into a second bundle; the entry must follow the one running.
 if (process.platform === "linux") {
-	getLocalVersion()
-		.then(({ version, channel }) => {
+	Promise.all([getLocalVersion(), Updater.appDataFolder()])
+		.then(([{ version, channel }, appDataFolder]) => {
 			if (updatesDisabled(channel)) return;
 			const runningRoot = runningLinuxBundleRoot(PATHS.VIEWS_FOLDER);
-			const result = reconcileLinuxDesktopEntry({ home: resolveUserHome(), runningRoot, runningVersion: version });
+			const result = reconcileLinuxDesktopEntry({
+				home: resolveUserHome(),
+				runningRoot,
+				runningVersion: version,
+				updaterAppRoot: resolve(appDataFolder, "app"),
+				hostTaskId: process.env.DEV3_TASK_ID || null,
+			});
 			log.info("Linux desktop entry reconciled", { result, runningRoot });
 		})
 		.catch((err) => log.warn("Could not reconcile the Linux desktop entry", { error: String(err) }));

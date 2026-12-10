@@ -4,7 +4,7 @@ import { PATHS, Updater, Utils } from "../electrobun-platform";
 import { createLogger } from "../logger";
 import { spawn } from "../spawn";
 import { findBundleReplaceObstacle } from "../bundle-replace-check";
-import { linuxBundleLauncher } from "../../shared/linux-desktop-entry";
+import { linuxBundleLauncher, updateLeftoverPrefixes } from "../../shared/linux-desktop-entry";
 
 const log = createLogger("linux-update");
 
@@ -49,6 +49,14 @@ export function findExtractedBundle(stagingDir: string, appName: string): string
 	return candidates.length === 1 ? candidates[0] : null;
 }
 
+/** The old bundle could not be put back: it sits in `previousDir`, the new one stays staged. */
+export class BundleRollbackError extends Error {
+	constructor(readonly original: unknown, readonly rollback: unknown, readonly previousDir: string) {
+		super(`${String(original)} (and restoring the previous bundle failed: ${String(rollback)}; it is kept at ${previousDir})`);
+		this.name = "BundleRollbackError";
+	}
+}
+
 /**
  * Put `newBundle` where `runningRoot` is. The old tree is moved aside rather than
  * deleted first, so a failed second rename puts it back instead of leaving no app.
@@ -60,7 +68,16 @@ export function swapBundleDir(paths: { runningRoot: string; newBundle: string; p
 	try {
 		renameSync(paths.newBundle, paths.runningRoot);
 	} catch (err) {
-		renameSync(paths.previousDir, paths.runningRoot);
+		try {
+			renameSync(paths.previousDir, paths.runningRoot);
+		} catch (rollbackErr) {
+			log.error("Linux update: could not restore the previous bundle", {
+				error: String(err),
+				rollbackError: String(rollbackErr),
+				previousDir: paths.previousDir,
+			});
+			throw new BundleRollbackError(err, rollbackErr, paths.previousDir);
+		}
 		throw err;
 	}
 	try {
@@ -70,20 +87,55 @@ export function swapBundleDir(paths: { runningRoot: string; newBundle: string; p
 	}
 }
 
+/** Staging/previous dirs an interrupted earlier attempt (any hash) left next to the running bundle. */
+export function sweepUpdateLeftovers(runningRoot: string): void {
+	const { staging, previous } = updateLeftoverPrefixes(runningRoot);
+	const parent = dirname(runningRoot);
+	for (const entry of readdirSync(parent)) {
+		if (!entry.startsWith(staging) && !entry.startsWith(previous)) continue;
+		try {
+			rmSync(join(parent, entry), { recursive: true, force: true });
+		} catch (err) {
+			log.warn("Could not remove an interrupted update's leftovers", { entry, error: String(err) });
+		}
+	}
+}
+
 /**
  * Waits for this process to exit before starting the new launcher: starting it at once
  * would let the newcomer hand its launch off to us (same bundle path, see
- * launch-handoff.ts) while we are quitting, and then nothing would be left running.
+ * launch-handoff.ts) while we are quitting. A zombie counts as exited: `kill -0` succeeds
+ * on one, and a parent that never reaps it would otherwise stall the relaunch forever.
  */
+const RELAUNCH_SCRIPT = [
+	`alive() { kill -0 "$1" 2>/dev/null && [ "$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -c1)" != Z ]; }`,
+	`while alive "$1"; do sleep 0.5; done`,
+	`sleep 1`,
+	`exec "$2"`,
+].join("; ");
+
 export function buildLinuxRelaunchCommand(pid: number, launcher: string): string[] {
 	return [
 		"sh",
 		"-c",
-		'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; sleep 1; exec "$2"',
+		RELAUNCH_SCRIPT,
 		"dev3-relaunch",
 		String(pid),
 		launcher,
 	];
+}
+
+/**
+ * Why this Linux app cannot update itself in place, or null. Runs before the quit
+ * gate is opened, so a refusal leaves the quit confirmation intact.
+ */
+export function linuxUpdatePreflight(viewsFolder: string = PATHS.VIEWS_FOLDER): string | null {
+	const runningRoot = runningLinuxBundleRoot(viewsFolder);
+	const launcher = linuxBundleLauncher(runningRoot);
+	if (!existsSync(launcher)) {
+		return `Linux update: the running app has no launcher at ${launcher}, so it cannot tell which bundle to replace.`;
+	}
+	return linuxBundleReplaceBlocker(runningRoot);
 }
 
 export function linuxBundleReplaceBlocker(runningRoot: string): string | null {
@@ -132,8 +184,9 @@ export async function installLinuxBundle(input: {
 	if (!existsSync(paths.tarPath)) {
 		throw new Error(`Linux update: downloaded archive is missing at ${paths.tarPath}`);
 	}
-	rmSync(paths.stagingDir, { recursive: true, force: true });
+	sweepUpdateLeftovers(paths.runningRoot);
 	mkdirSync(paths.stagingDir, { recursive: true });
+	let keepStaging = false;
 	try {
 		await input.extract(paths.tarPath, paths.stagingDir);
 		const newBundle = findExtractedBundle(paths.stagingDir, input.appName);
@@ -143,8 +196,11 @@ export async function installLinuxBundle(input: {
 			if (existsSync(file)) chmodSync(file, 0o755);
 		}
 		swapBundleDir({ runningRoot: paths.runningRoot, newBundle, previousDir: paths.previousDir });
+	} catch (err) {
+		keepStaging = err instanceof BundleRollbackError;
+		throw err;
 	} finally {
-		rmSync(paths.stagingDir, { recursive: true, force: true });
+		if (!keepStaging) rmSync(paths.stagingDir, { recursive: true, force: true });
 	}
 }
 
@@ -157,12 +213,9 @@ export async function applyLinuxUpdate(extract: ExtractTar = extractWithBun): Pr
 	const hash = Updater.updateInfo?.()?.hash;
 	if (!hash) throw new Error("Linux update: no downloaded update to apply");
 
-	const runningRoot = runningLinuxBundleRoot(PATHS.VIEWS_FOLDER);
-	if (!existsSync(linuxBundleLauncher(runningRoot))) {
-		throw new Error(`Linux update: the running app has no launcher at ${linuxBundleLauncher(runningRoot)}, so it cannot tell which bundle to replace.`);
-	}
-	const blocker = linuxBundleReplaceBlocker(runningRoot);
+	const blocker = linuxUpdatePreflight();
 	if (blocker) throw new Error(blocker);
+	const runningRoot = runningLinuxBundleRoot(PATHS.VIEWS_FOLDER);
 
 	const appDataFolder = await Updater.appDataFolder();
 	const local = (await Updater.getLocalInfo()) as { name: string };
