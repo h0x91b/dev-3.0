@@ -50,7 +50,7 @@ import {
 	checkForUpdateWithChannel,
 	startAutoCheck,
 	markUpdateReady,
-	clearReadyUpdate,
+	resetReadyUpdateForTests,
 	isUpdateAlreadyReady,
 	shouldRemindAboutReadyUpdate,
 	shouldAnnounceDownload,
@@ -83,7 +83,7 @@ const realExecPath = process.execPath;
 
 // The macOS apply pre-flight walks the bundle around process.execPath; tests opt into it.
 beforeEach(() => {
-	clearReadyUpdate();
+	resetReadyUpdateForTests();
 	setPlatform("linux");
 });
 afterEach(() => setPlatform(realPlatform, realExecPath));
@@ -503,7 +503,7 @@ describe("ready-update guard (issue #1072)", () => {
 
 		expect(failed.ok).toBe(false);
 		expect(isUpdateAlreadyReady("aaaa0000aaaa0000")).toBe(true);
-		expect(shouldRemindAboutReadyUpdate(1_000 + READY_REMINDER_INTERVAL_MS - 1)).toBe(false);
+		expect(shouldRemindAboutReadyUpdate(1_000 + READY_REMINDER_INTERVAL_MS)).toBe(true);
 
 		mockUpdater.downloadUpdate.mockImplementation(async () => {
 			ready = true;
@@ -511,7 +511,7 @@ describe("ready-update guard (issue #1072)", () => {
 		const retried = await downloadUpdateForChannel("stable", vi.fn());
 
 		expect(retried.replacedReady).toBe(true);
-		expect(shouldAnnounceDownload(retried.replacedReady, 1_000 + 1)).toBe(false);
+		expect(shouldAnnounceDownload(retried.replacedReady, 1_000 + READY_REMINDER_INTERVAL_MS + 1)).toBe(false);
 	});
 
 	it("reminds about a downloaded update only once per reminder interval, and never with nothing downloaded", () => {
@@ -552,7 +552,7 @@ describe("startAutoCheck", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
-		clearReadyUpdate();
+		resetReadyUpdateForTests();
 		mockUpdater.localInfo.channel.mockResolvedValue("stable");
 		mockUpdater.localInfo.version.mockResolvedValue("1.29.0");
 		vi.spyOn(globalThis, "fetch").mockResolvedValue({
@@ -572,20 +572,11 @@ describe("startAutoCheck", () => {
 		const onUpdate = vi.fn();
 		const onRemind = vi.fn();
 
-		startAutoCheck(async () => "stable", onUpdate, vi.fn(), onRemind);
+		startAutoCheck(async () => "stable", onUpdate, onRemind);
 		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
 
 		expect(onUpdate).toHaveBeenCalledWith("1.30.0", undefined);
 		expect(onRemind).not.toHaveBeenCalled();
-	});
-
-	it("never emits a checking status from the background check", async () => {
-		const onProgress = vi.fn();
-
-		startAutoCheck(async () => "stable", vi.fn(), onProgress, vi.fn());
-		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
-
-		expect(onProgress).not.toHaveBeenCalledWith("checking");
 	});
 
 	it("skips the download for a build already waiting for restart", async () => {
@@ -593,7 +584,7 @@ describe("startAutoCheck", () => {
 		const onRemind = vi.fn();
 		markUpdateReady("bbbb2222bbbb2222", "1.30.0");
 
-		startAutoCheck(async () => "stable", onUpdate, vi.fn(), onRemind);
+		startAutoCheck(async () => "stable", onUpdate, onRemind);
 		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS + CHECK_INTERVAL_MS);
 
 		expect(onUpdate).not.toHaveBeenCalled();
@@ -604,7 +595,7 @@ describe("startAutoCheck", () => {
 		const onRemind = vi.fn();
 		markUpdateReady("bbbb2222bbbb2222", "1.30.0");
 
-		startAutoCheck(async () => "stable", onUpdate, vi.fn(), onRemind);
+		startAutoCheck(async () => "stable", onUpdate, onRemind);
 		// First checks stay silent, then one crosses the reminder interval.
 		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS + READY_REMINDER_INTERVAL_MS + CHECK_INTERVAL_MS);
 
@@ -621,7 +612,7 @@ describe("startAutoCheck", () => {
 			json: async () => ({ version: "1.31.0", hash: "cccc3333cccc3333" }),
 		} as unknown as Response);
 
-		startAutoCheck(async () => "stable", onUpdate, vi.fn(), vi.fn());
+		startAutoCheck(async () => "stable", onUpdate, vi.fn());
 		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
 
 		expect(onUpdate).toHaveBeenCalledWith("1.31.0", undefined);
@@ -649,7 +640,7 @@ describe("startAutoCheck", () => {
 			const onUpdate = vi.fn();
 			remoteCanary(BUILD_ORDER + 2, "bbbb1111");
 
-			startAutoCheck(async () => "canary", onUpdate, vi.fn(), vi.fn());
+			startAutoCheck(async () => "canary", onUpdate, vi.fn());
 			await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
 
 			expect(onUpdate).toHaveBeenCalledWith("1.66.0+canary.bbbb111", undefined);
@@ -659,7 +650,7 @@ describe("startAutoCheck", () => {
 			const onUpdate = vi.fn();
 			remoteCanary(BUILD_ORDER + 1, "cccc3333");
 
-			startAutoCheck(async () => "canary", onUpdate, vi.fn(), vi.fn());
+			startAutoCheck(async () => "canary", onUpdate, vi.fn());
 			await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
 
 			expect(onUpdate).not.toHaveBeenCalled();
@@ -712,13 +703,11 @@ describe("build-time update opt-out (DEV3_DISABLE_UPDATES=1)", () => {
 		vi.useFakeTimers();
 		const fetchSpy = vi.spyOn(globalThis, "fetch");
 		const onUpdate = vi.fn();
-		const onProgress = vi.fn();
 
-		startAutoCheck(async () => "stable", onUpdate, onProgress, vi.fn());
+		startAutoCheck(async () => "stable", onUpdate, vi.fn());
 		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
 
 		expect(onUpdate).not.toHaveBeenCalled();
-		expect(onProgress).not.toHaveBeenCalled();
 		expect(fetchSpy).not.toHaveBeenCalled();
 	});
 });

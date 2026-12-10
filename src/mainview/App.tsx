@@ -24,7 +24,7 @@ import { ACTIVE_STATUSES, DEFAULT_COMPLETION_OFFER_STYLE, hasGitWorkflow, orderP
 import type { DeepLinkNav } from "../shared/deep-link";
 import { useGlobalShortcut } from "./hooks/useGlobalShortcut";
 import { useAgents } from "./hooks/useAgents";
-import { useUpdateAnnouncements } from "./hooks/useUpdateState";
+import { useUpdateAnnouncements } from "./hooks/useUpdateAnnouncements";
 import { isRemote } from "./utils/platform";
 import { isTypingContext } from "./utils/typing-context";
 import { installHorizontalWheelBridge } from "./utils/horizontal-wheel";

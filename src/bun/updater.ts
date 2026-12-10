@@ -47,7 +47,7 @@ export function markUpdateReady(hash: string, version: string, now: number = Dat
 	readyUpdate = { hash, version, remindedAt: readyUpdate?.remindedAt ?? now };
 }
 
-export function clearReadyUpdate(): void {
+export function resetReadyUpdateForTests(): void {
 	readyUpdate = null;
 }
 
@@ -72,7 +72,7 @@ export function shouldRemindAboutReadyUpdate(now: number = Date.now()): boolean 
 	return true;
 }
 
-/** A build swapped in behind a ready one re-announces only on the reminder cadence. */
+/** A replacement re-announces only on the reminder cadence; a true answer consumes the slot (resets remindedAt), so call it once per finished download. */
 export function shouldAnnounceDownload(replacedReady: boolean, now: number = Date.now()): boolean {
 	return !replacedReady || shouldRemindAboutReadyUpdate(now);
 }
@@ -216,7 +216,8 @@ export function downloadUpdateForChannel(
 		const replacedReady = readyUpdate !== null;
 		const result = await doDownloadUpdateForChannel(channel, onProgress);
 		// Remember the waiting-for-restart build here, so every caller feeds the
-		// same guard. A failed download keeps the previous ready build as is.
+		// same guard. A failed download keeps the previous ready state; it may be stale,
+		// which is harmless because applyUpdate re-downloads the current build.
 		if (result.ok) {
 			const info = Updater.updateInfo?.();
 			if (info?.hash && info.version) markUpdateReady(info.hash, info.version);
@@ -562,7 +563,6 @@ async function doApplyUpdate(): Promise<void> {
 export function startAutoCheck(
 	getChannel: () => Promise<UpdateChannel>,
 	onUpdate: (version: string, changelog?: UpdateChangelog) => void,
-	onProgress?: (status: string, progress?: number) => void,
 	onRemind?: (version: string, changelog?: UpdateChangelog) => void,
 ): void {
 	const doCheck = async () => {
@@ -577,16 +577,12 @@ export function startAutoCheck(
 			const channel = await getChannel();
 			const result = await checkForUpdateWithChannel(channel);
 
-			if (!result.updateAvailable) {
-				onProgress?.("idle");
-				return;
-			}
+			if (!result.updateAvailable) return;
 
 			// Already downloaded and waiting for a restart: never re-download it
 			// (issue #1072), but keep reminding the user on a slower cadence so
 			// nobody sits on an old version for days.
 			if (isUpdateAlreadyReady(result.hash)) {
-				onProgress?.("idle");
 				if (shouldRemindAboutReadyUpdate()) {
 					log.info("Reminding about downloaded update", { version: getReadyUpdateVersion() });
 					onRemind?.(result.version, result.changelog);
@@ -600,7 +596,6 @@ export function startAutoCheck(
 			onUpdate(result.version, result.changelog);
 		} catch (err) {
 			log.error("Auto-check failed", { error: String(err) });
-			onProgress?.("idle");
 		}
 	};
 

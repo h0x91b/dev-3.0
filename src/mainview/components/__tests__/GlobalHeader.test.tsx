@@ -63,6 +63,7 @@ vi.mock("../../toast", () => ({
 
 import { api } from "../../rpc";
 import { toast } from "../../toast";
+import { resetUpdateDownloadProgressForTests } from "../../hooks/useUpdateDownloadProgress";
 
 const mockedApi = vi.mocked(api, true);
 
@@ -99,7 +100,10 @@ function mockMatchMedia(compact: boolean) {
 
 // Default to the roomy layout (labels visible). happy-dom's default viewport is
 // 1024px, which would otherwise trip the compact breakpoint and hide labels.
-beforeEach(() => mockMatchMedia(false));
+beforeEach(() => {
+	mockMatchMedia(false);
+	resetUpdateDownloadProgressForTests();
+});
 
 const project1: Project = {
 	id: "p1",

@@ -1131,7 +1131,6 @@ startAutoCheck(
 			sendUpdateProgress("error");
 		}
 	},
-	sendUpdateProgress,
 	(version, changelog) => {
 		log.info("Re-prompting for the downloaded update", { version });
 		pushEverywhere("updateAvailable", { version, changelog });

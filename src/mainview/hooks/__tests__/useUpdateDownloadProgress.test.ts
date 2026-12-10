@@ -1,33 +1,14 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
-import { useUpdateAnnouncements, useUpdateDownloadProgress } from "../useUpdateState";
+import { useUpdateDownloadProgress, resetUpdateDownloadProgressForTests } from "../useUpdateDownloadProgress";
 
 function emit(name: string, detail: unknown) {
 	act(() => { window.dispatchEvent(new CustomEvent(name, { detail })); });
 }
 
-describe("useUpdateAnnouncements", () => {
-	it("bumps the announcement on a plain event", () => {
-		const { result } = renderHook(() => useUpdateAnnouncements());
-
-		emit("rpc:updateAvailable", { version: "1.2.3" });
-
-		expect(result.current.updateVersion).toBe("1.2.3");
-		expect(result.current.updateAnnouncement).toBe(1);
-	});
-
-	it("updates the version but not the announcement on a silent event", () => {
-		const { result } = renderHook(() => useUpdateAnnouncements());
-		emit("rpc:updateAvailable", { version: "1.2.3" });
-
-		emit("rpc:updateAvailable", { version: "1.2.4", silent: true });
-
-		expect(result.current.updateVersion).toBe("1.2.4");
-		expect(result.current.updateAnnouncement).toBe(1);
-	});
-});
-
 describe("useUpdateDownloadProgress", () => {
+	beforeEach(resetUpdateDownloadProgressForTests);
+
 	it("reports the percent while downloading", () => {
 		const { result } = renderHook(() => useUpdateDownloadProgress());
 
@@ -52,5 +33,15 @@ describe("useUpdateDownloadProgress", () => {
 		emit("rpc:updateAvailable", { version: "1.2.3" });
 
 		expect(result.current).toEqual({ status: null, progress: null });
+	});
+
+	it("keeps the progress across an unmount and remount", () => {
+		const first = renderHook(() => useUpdateDownloadProgress());
+		emit("rpc:updateDownloadProgress", { status: "downloading", progress: 42 });
+		first.unmount();
+
+		const second = renderHook(() => useUpdateDownloadProgress());
+
+		expect(second.result.current).toEqual({ status: "downloading", progress: 42 });
 	});
 });
