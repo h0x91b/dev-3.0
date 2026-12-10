@@ -112,6 +112,7 @@ describe("pickIpsForPid", () => {
 		const reused = parseIps(ipsText({ ...BODY, procLaunch: "2026-12-09 13:06:16.1234 +0000" }))!;
 		expect(pickIpsForPid([reused], 4242, Date.UTC(2026, 11, 8, 10))).toBeNull();
 		expect(pickIpsForPid([reused], 4242, Date.UTC(2026, 11, 9, 13, 6, 40))).toBe(reused);
+		expect(pickIpsForPid([reused], 4242, Date.UTC(2026, 11, 9, 13, 11, 16))).toBe(reused);
 	});
 
 	it("accepts a report whose launch time is missing or unreadable", () => {
