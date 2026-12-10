@@ -27,6 +27,7 @@ export function TerminalCompanion(props: TerminalCompanionProps) {
 			<SlotErrorBoundary
 				slot="terminalCompanion"
 				resetKey={resetKey}
+				itemId={active?.def.id ?? ""}
 				fallback={() => <ReplacementCrashedContext.Provider value={replacementCrashed && dismissedFor !== resetKey ? dismiss : null}>{builtin}</ReplacementCrashedContext.Provider>}
 			>
 				{/* Until the built-ins register, the fallback renders as the same component type,

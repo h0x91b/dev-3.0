@@ -58,6 +58,8 @@ import { completionOfferTitle, getCompletionOfferStyle, hasCompletionOffer, isCo
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
 import { agentMessageToast, type AgentMessageDetail, type AgentToastEnd } from "./agent-message-toast";
 import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agent-path-toast";
+import { getPluginsSnapshot, subscribePlugins } from "./plugins/runtime";
+import { showExtensionTrustNotice } from "./plugins/trust-notice";
 import { showAgentsStoreNoticeToast } from "./agents-store-notice-toast";
 import { useSpaces } from "./useSpaces";
 import { noteTrafficArrival } from "./agent-traffic";
@@ -108,7 +110,7 @@ import { useTaskSwitcher } from "./hooks/useTaskSwitcher";
 import TaskSwitcherOverlay from "./components/TaskSwitcherOverlay";
 import GoToPalette, { type GoToMode } from "./components/GoToPalette";
 import CommandPaletteModal from "./components/CommandPaletteModal";
-import { runCommandSafely, type CommandItem } from "./commands/registry";
+import { runCommandSafely, type PaletteCommand } from "./commands/registry";
 import { isBoardMounted, runBoardViewCommand } from "./board-views/view-commands";
 import CoordinatorFinderModal from "./components/CoordinatorFinderModal";
 import OpenInPickerModal from "./components/OpenInPickerModal";
@@ -221,7 +223,7 @@ function App() {
 		dispatch({ type: "addBell", taskId: entry.taskId, reason: entry.message, force: true });
 	}, [dispatch]);
 	const t = useT();
-	const [, setLocale] = useLocale();
+	const [locale, setLocale] = useLocale();
 	const [terminalImmersive, setTerminalImmersive] = useState(false);
 	const terminalImmersiveVisible = terminalImmersive && isTaskTerminalRoute(state.route);
 	const skipNextTerminalCopyResetRef = useRef(false);
@@ -556,7 +558,14 @@ function App() {
 	const closeImageViewer = useCallback(() => {
 		const taskId = imageViewerRef.current?.taskId;
 		setImageViewer(null);
-		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId);
+		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId, "image");
+	}, []);
+	const filePreviewRef = useRef(filePreview);
+	filePreviewRef.current = filePreview;
+	const closeFilePreview = useCallback(() => {
+		const preview = filePreviewRef.current;
+		setFilePreview(null);
+		if (preview?.taskId && preview.returnFocus !== "opener") restoreFocusAfterViewer(() => routeRef.current, preview.taskId, "file-preview");
 	}, []);
 	// Live for the app's lifetime: the launch dialog this state feeds outlives
 	// every visit to Settings and every provider connect, so a fetch-once
@@ -1404,11 +1413,11 @@ function App() {
 
 	// Run a command from the Cmd+Shift+P action palette against the current route.
 	const runCommand = useCallback(
-		(command: CommandItem) => {
+		(command: PaletteCommand) => {
 			closeNavPalette("command");
-			runCommandSafely(command, { state, dispatch, setLocale, t });
+			runCommandSafely(command, { state, dispatch, setLocale, t }, locale);
 		},
-		[state, dispatch, setLocale, closeNavPalette],
+		[state, dispatch, setLocale, closeNavPalette, locale],
 	);
 
 	// Browser-mode menu bar (`AppMenuBar`) dispatches through the same router as
@@ -2051,6 +2060,15 @@ function App() {
 		window.addEventListener("rpc:cliAttention", onCliAttention);
 		return () => window.removeEventListener("rpc:cliAttention", onCliAttention);
 	}, [dispatch, t]);
+
+	useEffect(() => {
+		const notify = () => {
+			const { overview } = getPluginsSnapshot();
+			if (overview) showExtensionTrustNotice(overview, t);
+		};
+		notify();
+		return subscribePlugins(notify);
+	}, [t]);
 
 	useEffect(() => {
 		const onStaleAgentPath = (e: Event) => showStaleAgentPathToast((e as CustomEvent).detail as StaleAgentPathDetail, t);
@@ -3590,6 +3608,8 @@ function App() {
 					context={{
 						hasProject: Boolean(getProjectIdForRoute(state.route)),
 						hasTask: Boolean(routeTaskId(state.route)),
+						projectId: getProjectIdForRoute(state.route) ?? null,
+						taskId: routeTaskId(state.route),
 						isVirtual: state.projects.find((p) => p.id === getProjectIdForRoute(state.route))?.kind === "virtual",
 						gitless: (() => {
 							const project = state.projects.find((p) => p.id === getProjectIdForRoute(state.route));
@@ -4182,7 +4202,7 @@ function App() {
 					taskId={filePreview.taskId}
 					projectId={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)?.projectId}
 					task={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)}
-					onClose={() => setFilePreview(null)}
+					onClose={closeFilePreview}
 				/>
 			)}
 			{/* Transport health is not immersive chrome either — a dropped socket must

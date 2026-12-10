@@ -39,6 +39,7 @@ vi.mock("../../rpc", () => ({
 			startScheduledLaunchNow: vi.fn(),
 			startTaskLaunchAfterNow: vi.fn(),
 			clearTaskLaunchAfter: vi.fn(),
+			setTaskStartBranch: vi.fn(),
 			refreshTaskPrStatus: vi.fn().mockResolvedValue(undefined),
 			getAgentRateLimits: vi.fn().mockResolvedValue({ snapshots: [], sessions: [], generatedAt: 0 }),
 		},
@@ -242,7 +243,7 @@ describe("TaskCard", () => {
 
 	it("shows a deleted start branch in full, with the advice, and clamps a raw error", () => {
 		const { unmount } = renderCard(makeTask({ preparationError: startBranchMissingMessage("feat/merged-away") }));
-		const advice = within(screen.getByRole("alert")).getByText(/Start a new task from another branch instead\./);
+		const advice = within(screen.getByRole("alert")).getByText(/probably deleted after its pull request merged\./);
 		expect(advice).not.toHaveClass("line-clamp-2");
 		expect(advice).toHaveAttribute("title", advice.textContent);
 		unmount();
@@ -251,6 +252,81 @@ describe("TaskCard", () => {
 		const raw = within(screen.getByRole("alert")).getByText(/fatal: something long/);
 		expect(raw).toHaveClass("line-clamp-2");
 		expect(raw).toHaveAttribute("title", "Launch failed: fatal: something long from git");
+	});
+
+	describe("start-branch-missing recovery button", () => {
+		const gone = startBranchMissingMessage("origin/feat/merged-away");
+
+		it("shows one button naming the base branch for a startable To Do task with that failure", () => {
+			renderCard(makeTask({ preparationError: gone }));
+			expect(within(screen.getByRole("alert")).getAllByRole("button")).toHaveLength(1);
+			expect(within(screen.getByRole("alert")).getByRole("button", { name: `Start from ${project.defaultBaseBranch}` })).toBeEnabled();
+		});
+
+		it.each<[string, Partial<Task>]>([
+			["review task", { preparationError: gone, taskType: "pr-review" }],
+			["draft", { preparationError: gone, draft: true }],
+			["other failure", { preparationError: "tmux failed to spawn" }],
+			["no failure", {}],
+		])("shows no button for a %s", (_label, overrides) => {
+			renderCard(makeTask(overrides));
+			expect(screen.queryByRole("button", { name: /^Start from /i })).toBeNull();
+		});
+
+		it("names the project's default base branch, not a hard-coded main", () => {
+			renderCard(makeTask({ preparationError: gone }), { projectOverride: { ...project, defaultBaseBranch: "develop" } });
+			expect(screen.getByRole("button", { name: "Start from develop" })).toBeEnabled();
+		});
+
+		it("tells a review task to create a new review, with no button", () => {
+			renderCard(makeTask({ preparationError: gone, taskType: "pr-review" }));
+			expect(within(screen.getByRole("alert")).getByText("Create a new review task for another pull request.")).toBeInTheDocument();
+		});
+
+		it("shows no review hint on an ordinary task", () => {
+			renderCard(makeTask({ preparationError: gone }));
+			expect(screen.queryByText("Create a new review task for another pull request.")).toBeNull();
+		});
+
+		it("disables the button while the reset is pending and re-enables it after a failure", async () => {
+			let rejectReset: (err: Error) => void = () => {};
+			mockedApi.request.setTaskStartBranch.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectReset = reject; }));
+			renderCard(makeTask({ preparationError: gone }));
+			const button = screen.getByRole("button", { name: `Start from ${project.defaultBaseBranch}` });
+
+			await userEvent.click(button);
+			expect(button).toBeDisabled();
+
+			rejectReset(new Error("boom"));
+			await waitFor(() => expect(button).toBeEnabled());
+		});
+
+		it("clears the start branch through the RPC, then starts the task like Run does", async () => {
+			const task = makeTask({ preparationError: gone });
+			const updated = makeTask({ preparationError: null, existingBranch: null });
+			mockedApi.request.setTaskStartBranch.mockResolvedValueOnce(updated);
+			const dispatch = vi.fn();
+			const onLaunchVariants = vi.fn();
+			renderCard(task, { dispatch, onLaunchVariants });
+
+			await userEvent.click(screen.getByRole("button", { name: `Start from ${project.defaultBaseBranch}` }));
+
+			await waitFor(() => expect(onLaunchVariants).toHaveBeenCalledWith(updated, "in-progress"));
+			expect(mockedApi.request.setTaskStartBranch).toHaveBeenCalledWith({ projectId: project.id, taskId: task.id, branch: null });
+			expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: updated });
+		});
+
+		it("does not start the task when the reset fails", async () => {
+			mockedApi.request.setTaskStartBranch.mockRejectedValueOnce(new Error("boom"));
+			const onLaunchVariants = vi.fn();
+			renderCard(makeTask({ preparationError: gone }), { onLaunchVariants });
+
+			await userEvent.click(screen.getByRole("button", { name: `Start from ${project.defaultBaseBranch}` }));
+
+			await waitFor(() => expect(mockedApi.request.setTaskStartBranch).toHaveBeenCalled());
+			expect(onLaunchVariants).not.toHaveBeenCalled();
+			expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Couldn’t reset the start branch"), expect.anything());
+		});
 	});
 
 	beforeEach(() => {

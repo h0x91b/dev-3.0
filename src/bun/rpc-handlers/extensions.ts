@@ -1,4 +1,6 @@
 import type { ExtensionInspection, ExtensionsOverview, InstalledExtension } from "../../shared/extensions";
+import type { ExtensionFailuresSnapshot } from "../../shared/extension-failures";
+import { forgetExtensionFailures, getExtensionFailures as readExtensionFailures, markExtensionLoaded, recordExtensionFailureReport } from "../extension-failures";
 import {
 	getExtensionsOverview,
 	inspectExtensionFolder,
@@ -11,6 +13,7 @@ import {
 	trustInstalledExtension,
 } from "../extensions";
 import { isRemoteRpcCall } from "../rpc-origin";
+import { getPushMessage } from "./shared-pure";
 
 /**
  * D12: installing, trusting and enabling third-party code happens on the desktop
@@ -58,11 +61,35 @@ async function setExtensionsEnabled(params: { enabled: boolean }): Promise<void>
 async function uninstallExtension(params: { id: string }): Promise<void> {
 	desktopOnly("Removing extensions");
 	await removeExtension(params.id);
+	if (forgetExtensionFailures(params.id)) pushExtensionFailure(params.id);
 }
 
 /** The bundle text for the renderer's loader; the same RPC serves the desktop webview and remote browsers. */
 async function getExtensionSource(params: { id: string }): Promise<string> {
 	return readExtensionSource(params.id);
+}
+
+/** Only the changed record travels: the whole state can be 200 extensions × 20 events with stacks. */
+function pushExtensionFailure(extensionId: string): void {
+	getPushMessage()?.("extensionFailuresChanged", { extensionId, record: readExtensionFailures()[extensionId] ?? null });
+}
+
+/** Per extension: the current failure and a short history, since the app started. Read by Settings and, later, the CLI. */
+async function getExtensionFailures(): Promise<ExtensionFailuresSnapshot> {
+	return readExtensionFailures();
+}
+
+/**
+ * Any renderer, a remote browser included, reports what went wrong in the extensions it runs.
+ * Not desktop-only: a report changes no trust and runs nothing, and bun validates and bounds it.
+ */
+async function reportExtensionFailure(params: unknown): Promise<void> {
+	const extensionId = recordExtensionFailureReport(params);
+	if (extensionId) pushExtensionFailure(extensionId);
+}
+
+async function reportExtensionLoaded(params: { id: string }): Promise<void> {
+	if (typeof params?.id === "string" && markExtensionLoaded(params.id)) pushExtensionFailure(params.id);
 }
 
 export const extensionsHandlers = {
@@ -75,4 +102,7 @@ export const extensionsHandlers = {
 	setExtensionsEnabled,
 	uninstallExtension,
 	getExtensionSource,
+	getExtensionFailures,
+	reportExtensionFailure,
+	reportExtensionLoaded,
 };

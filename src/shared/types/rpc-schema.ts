@@ -43,6 +43,7 @@ import type { Space, SpacesFile } from "./spaces";
 import type { BoardFilterState } from "../board-filter-state";
 import type { BoardRef, BoardViewState, NamedViewChange, NamedViewChangeResult } from "../board-view-state";
 import type { ExtensionInspection, ExtensionsOverview, InstalledExtension } from "../extensions";
+import type { ExtensionFailureRecord, ExtensionFailureReport, ExtensionFailuresSnapshot } from "../extension-failures";
 import type { Epic, EpicMember, EpicsFile } from "./epics";
 import type { AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, AgentLaunchRequest, LaunchAfterUntil, LaunchVariant, PendingMergeOffer, TaskDialogSubject } from "./agent-launch";
 import type { ScheduledMessageTarget } from "./scheduled-messages";
@@ -235,6 +236,21 @@ export type AppRPCSchema = {
 			getExtensionSource: {
 				params: { id: string };
 				response: string;
+			};
+			/** Each extension's current failure and recent history since the app started (in memory). */
+			getExtensionFailures: {
+				params: void;
+				response: ExtensionFailuresSnapshot;
+			};
+			/** A renderer reports a failure of an extension it runs; bun validates, bounds and broadcasts it. */
+			reportExtensionFailure: {
+				params: ExtensionFailureReport;
+				response: void;
+			};
+			/** A renderer has the extension's plugin running, which ends its current failure. */
+			reportExtensionLoaded: {
+				params: { id: string };
+				response: void;
 			};
 			getEpics: {
 				params: Record<string, never>;
@@ -1405,6 +1421,14 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; foreignCode: boolean };
 				response: Task;
 			};
+			/**
+			 * Re-point a To Do task that has not started at another start ref, or at none
+			 * (`null`: start from the base branch). Clears the preparation error.
+			 */
+			setTaskStartBranch: {
+				params: { taskId: string; projectId: string; branch: string | null };
+				response: Task;
+			};
 			/** The project's last explicit AWS profile pick; null when it never made one. */
 			getRememberedBedrockProfile: {
 				params: { projectId: string };
@@ -2292,6 +2316,8 @@ export type AppRPCSchema = {
 			/** A project registered outside the renderer (`dev3 projects add|clone`). */
 			projectAdded: { project: Project };
 			spacesUpdated: { file: SpacesFile };
+			/** An extension failed, started cleanly after a failure, or was removed: its record, null once gone. */
+			extensionFailuresChanged: { extensionId: string; record: ExtensionFailureRecord | null };
 			epicsUpdated: { file: EpicsFile };
 			taskSound: { status: TaskSoundStatus; taskId: string };
 			ptyDied: { taskId: string };

@@ -65,8 +65,9 @@ import { handleDoctor } from "./commands/doctor";
 import { handleUpdate } from "./commands/update";
 import { TOLERATE_APP_OFFLINE_FLAG } from "../shared/agent-hooks";
 import { BUILD_TIME, BUILD_COMMIT, BUILD_VERSION } from "../shared/build-info.generated";
-import { CLI_EXIT_CODE_INSTANCE_NOT_FOUND, CLI_EXIT_CODE_SUCCESS } from "../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED, CLI_EXIT_CODE_INSTANCE_NOT_FOUND, CLI_EXIT_CODE_SUCCESS } from "../shared/cli-exit-codes";
 import { INSTANCE_FLAG, INSTANCE_SELECTOR_SYNTAX, parseInstanceSelector } from "../shared/cli-instance";
+import { codexSandboxRefusal } from "./codex-sandbox-guard";
 import { installEpipeGuard, isEpipeError } from "./epipe";
 import { resolveHelp } from "./help";
 
@@ -88,7 +89,7 @@ Commands:
   dev3 task terminal-backend [--task <id>] [--to tmux|native]  Inspect/switch this task's terminal backend
   dev3 task hibernate [<id>|--task <id>] [--json]  Park a task: stop agent, terminal, dev server; keep the worktree
   dev3 task wake [<id>|--task <id>] --resume|--shell [--json]  Wake a hibernated task (resume the agent, or a plain shell)
-  dev3 task update [--task <id>] --title "..." [--description "..." | --description -] [--manual-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>...]] [--start-after <id> [--until completed|merged] | --no-start-after]  Update task fields
+  dev3 task update [--task <id>] --title "..." [--description "..." | --description -] [--manual-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>...]] [--start-after <id> [--until completed|merged] | --no-start-after] [--branch <ref> | --no-branch]  Update task fields
   dev3 task create --title "..." [--description "..." | --description -] [--pr <n> | --branch <ref>] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--start-after <id> [--until completed|merged]]  Create a new task (To Do)
                                          (--pr <n> starts the worktree on that pull request's branch and implies --type pr-review)
   dev3 note add "..." [--content "..."] [--task <id>] [--source user]  Add note to a task
@@ -286,7 +287,15 @@ async function main(): Promise<void> {
 		return;
 	}
 	const restArgs = subcommand ? rawArgs.slice(2) : rawArgs.slice(1);
-	const args = resolveFileArgs(parseArgs(restArgs));
+	const parsedArgs = parseArgs(restArgs);
+	const sandboxRefusal = codexSandboxRefusal(process.env, {
+		command, subcommand, instance: instanceValue, helpFlag: parsedArgs.flags.help === "true",
+	});
+	if (sandboxRefusal) {
+		process.stderr.write(`${sandboxRefusal}\n`);
+		process.exit(CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED);
+	}
+	const args = resolveFileArgs(parsedArgs);
 
 	// Generated agent hooks on platforms without a POSIX shell cannot collapse
 	// CLI_EXIT_CODE_APP_NOT_RUNNING themselves, so they ask for it here: still

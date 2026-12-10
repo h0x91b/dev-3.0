@@ -8,7 +8,8 @@ import { useViewportClamp } from "../hooks/useViewportClamp";
 import { createPortal } from "react-dom";
 import { CordisContext } from "./react";
 import { SlotErrorBoundary } from "./SlotHost";
-import type { SlotEntry, SlotItem, SlotRegistry } from "./slot-registry";
+import { reportSlotItemFailure } from "./runtime";
+import { isBuiltinItem, type SlotEntry, type SlotItem, type SlotRegistry } from "./slot-registry";
 
 /** Where an item is drawn: in the bar itself, or as a row of the "More" menu. */
 export type SlotItemPlacement = "inline" | "overflow";
@@ -63,17 +64,13 @@ export interface SlotItemMenuRequest {
 
 const MENU_ITEM = '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]';
 
-/** Built-ins register `builtin:<id>`; everything else came from an extension. */
-export function isBuiltinItem(id: string): boolean {
-	return id.startsWith("builtin:");
-}
-
-function isShown<Scope>(entry: SlotEntry<ContributionSlotItem<Scope>>, scope: Scope): boolean {
+function isShown<Scope>(slot: string, entry: SlotEntry<ContributionSlotItem<Scope>>, scope: Scope): boolean {
 	if (!entry.def.when) return true;
 	try {
 		return entry.def.when(scope);
 	} catch (err) {
 		console.error(`[slots] when() of ${entry.def.id} threw; hiding it:`, err);
+		reportSlotItemFailure(slot, entry.def.id, "callback", "when() threw", err);
 		return false;
 	}
 }
@@ -287,7 +284,7 @@ export function SlotItems<Scope>({ registry, region, scope, layout, budget, budg
 		[registry, region],
 	);
 	const entries = useSyncExternalStore(registry.subscribe, getEntries);
-	const shown = entries.filter((entry) => isShown(entry, scope));
+	const shown = entries.filter((entry) => isShown(registry.name, entry, scope));
 	const place = (ids: ReadonlySet<string> | null) => placeSlotItems(shown, layout, budget, budgetExempt, ids ?? undefined);
 	// The measured set only moves placement when an extension item competes for the budget.
 	const rendered = useRenderedItems(
