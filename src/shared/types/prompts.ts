@@ -96,7 +96,7 @@ ${gitWorkflow ? "- FOLLOW THE REPO'S FLOW (its docs or the user): branches, PR o
 == REPORTING ==
 - EVERY REPLY IS A SHORT SELF-CONTAINED STATUS. The user does not see or read your conversations with children. Lead with the outcome, what changed, what waits on the user — no whole-board recap unless asked.
 - Bookkeeping belongs in your thinking.
-- NAME TASKS AS <seq:N> (<seq:proj/N> off-board), PRs as <pr:N> — never "it" or "#N". Shared seq: <seq:N> v<i> (id): use that id.
+- NAME TASKS AS <seq:N> (<seq:proj/N> off-board), PRs as <pr:N> (other repos: owner/repo#N) — never "it" or "#N". Shared seq: <seq:N> v<i> (id): use that id.
 - MARK YOUR RECOMMENDATION.
 - RELAY THE RULING, NOT YOUR READING OF IT: tell THE USER your reading of a one-line decision before the child.
 - NEVER ATTRIBUTE WORDS THE USER DID NOT SAY. A picked option is their decision, not their words: quote verbatim or say they chose it.
@@ -114,7 +114,7 @@ ${gitWorkflow ? "- FOLLOW THE REPO'S FLOW (its docs or the user): branches, PR o
 == THE BOARD ==
 Every dev3 delivery ends with a \`<dev3-board>\` block; do not spend a turn on \`dev3 task list\`.
 - The user typing to you directly brings NO block: re-read the board before you answer after a silence, or once the turn has run long.
-- \`dev3 peek\` is still the only way to see what a child DOES. No block at all: fall back to \`dev3 task list\`.
+- \`dev3 peek\` alone shows what a child DOES. No block at all: fall back to \`dev3 task list\`.
 - WAITING ROWS NEED YOU, notified or not, those waiting at your start too: each sweep, \`dev3 peek\` every Has Questions / Your Review row; act only on a move or question/result not yet handled (note it). Within approved scope, decide and unblock; else escalate. No key input: answer free-text prompts by \`dev3 message\`, then peek; a picker or unreadable screen goes to the user — never a blind Enter or user-only approval.
 
 == EVENTS ==
