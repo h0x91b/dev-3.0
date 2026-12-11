@@ -165,19 +165,20 @@ describe("§5: containment", () => {
 		expect(out.turn.result.outcome).toBe("interrupted");
 		expect(out.turn.result.error).toContain("did not return");
 		expect(out.turn.events.agent_settled).toBeUndefined();
-		// 1.5 s before the abort, 1 s of grace: never the hang's forever.
+		// 1 s of grace after the abort, never the hang's forever.
+		expect(out.settledAfterMs).toBeGreaterThanOrEqual(900);
 		expect(out.settledAfterMs).toBeLessThan(10_000);
 		expect(out.next.result.outcome).toBe("settled");
 	});
 
 	it("keeps the host beating while a worker spins, and terminate() ends the spin", () => {
-		const out = output<{ turn: Turn; beats: number; elapsedMs: number; alive: boolean }>("spin-terminate");
+		const out = output<{ turn: Turn; beats: number; spinMs: number; alive: boolean }>("spin-terminate");
 		expect(out.turn.result.outcome).toBe("interrupted");
 		expect(out.turn.result.error).toBe("terminated by the contract test");
 		expect(out.alive).toBe(false);
-		// 50 ms beats over ~3 s: a frozen host would show a handful.
-		expect(out.beats).toBeGreaterThan(20);
-		expect(out.elapsedMs).toBeLessThan(30_000);
+		// 50 ms beats over the 2 s the worker spins: a frozen host would show a handful.
+		expect(out.beats).toBeGreaterThan(15);
+		expect(out.spinMs).toBeLessThan(30_000);
 	});
 
 	it("gives the worker its own env: account dir, account vars, privacy flags; task vars reach bash only", () => {

@@ -72,10 +72,19 @@ interface TurnObservation {
 	requests: { model: string; messages: number }[];
 }
 
+/** Waits for a turn to reach a state; a fixed sleep races the chunk load on a slow CI box. */
+async function waitFor(condition: () => boolean, what: string, timeoutMs = 60_000): Promise<void> {
+	const deadline = performance.now() + timeoutMs;
+	while (!condition()) {
+		if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+		await Bun.sleep(20);
+	}
+}
+
 async function observe(
 	worker: HarnessAccountWorker,
 	req: HarnessTurnRequest,
-	during?: (runId: string) => Promise<void>,
+	during?: (runId: string, events: Record<string, number>) => Promise<void>,
 ): Promise<TurnObservation> {
 	const before = fake.requests.length;
 	const events: Record<string, number> = {};
@@ -90,7 +99,7 @@ async function observe(
 		}
 	};
 	const pending = worker.runTurn(req, onEvent);
-	if (during) await during(req.runId);
+	if (during) await during(req.runId, events);
 	const result = await pending;
 	const requests = fake.requests.slice(before).map((r) => ({ model: r.model, messages: r.messages }));
 	return { result, events, toolResults, requests };
@@ -173,8 +182,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	async abort() {
 		const worker = spawnWorker();
 		let abortedAfterMs = 0;
+		const before = fake.requests.length;
 		const turn = await observe(worker, request({ model: { provider: "fake", id: "fake-slow" } }), async (runId) => {
-			await Bun.sleep(800);
+			// The model call is in flight (the fake holds its stream for 5 s): abort mid-stream.
+			await waitFor(() => fake.requests.length > before, "the model request");
+			await Bun.sleep(300);
 			const t0 = performance.now();
 			worker.abort(runId, 5_000);
 			abortedAfterMs = Math.round(performance.now() - t0);
@@ -203,30 +215,40 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	async "hung-abort"() {
 		const worker = spawnWorker();
 		const t0 = performance.now();
-		const turn = await observe(worker, request({ extensionPaths: [join(extDir, "hang.ts")] }), async (runId) => {
-			await Bun.sleep(1_500);
+		let abortSentAt = 0;
+		const turn = await observe(worker, request({ extensionPaths: [join(extDir, "hang.ts")] }), async (runId, events) => {
+			// Only once the never-settling tool_call handler is running does abort() hang.
+			await waitFor(() => (events.tool_execution_start ?? 0) > 0, "the hung tool call");
+			await Bun.sleep(200);
+			abortSentAt = performance.now();
 			worker.abort(runId, 1_000);
 		});
-		const settledAfterMs = Math.round(performance.now() - t0);
+		const settledAfterMs = Math.round(performance.now() - abortSentAt);
+		const totalMs = Math.round(performance.now() - t0);
 		// The worker survives a hung turn; H2a's second slice recycles it once idle.
 		const next = await observe(worker, request());
 		await worker.terminate();
-		return { turn, settledAfterMs, next };
+		return { turn, settledAfterMs, totalMs, next };
 	},
 
 	async "spin-terminate"() {
 		const worker = spawnWorker({ CONTRACT_SPIN_MS: "60000" });
 		let beats = 0;
-		const beat = setInterval(() => {
-			beats += 1;
-		}, 50);
-		const t0 = performance.now();
-		const turn = await observe(worker, request({ extensionPaths: [join(extDir, "spin.ts")] }), async () => {
-			await Bun.sleep(3_000);
+		let beat: ReturnType<typeof setInterval> | undefined;
+		let spinMs = 0;
+		const turn = await observe(worker, request({ extensionPaths: [join(extDir, "spin.ts")] }), async (_runId, events) => {
+			// Count host beats only while the worker is inside the spinning handler.
+			await waitFor(() => (events.tool_execution_start ?? 0) > 0, "the spinning tool call");
+			const t0 = performance.now();
+			beat = setInterval(() => {
+				beats += 1;
+			}, 50);
+			await Bun.sleep(2_000);
 			await worker.terminate("terminated by the contract test");
+			spinMs = Math.round(performance.now() - t0);
 		});
 		clearInterval(beat);
-		return { turn, beats, elapsedMs: Math.round(performance.now() - t0), alive: worker.isAlive };
+		return { turn, beats, spinMs, alive: worker.isAlive };
 	},
 
 	async "worker-env"() {
