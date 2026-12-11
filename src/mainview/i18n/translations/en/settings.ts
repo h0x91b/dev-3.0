@@ -823,6 +823,7 @@ const settings = {
 	"settings.accountLoginHide": "Hide; sign-in keeps running",
 	"settings.accountLoginHideHint": "Hide this window. The sign-in keeps running; reopen it from this list.",
 	"settings.accountLoginRowRunning": "Sign-in in progress",
+	"settings.accountLoginRowRelogin": "Signing in again: {label}",
 	"settings.accountLoginRowDone": "Signed in — account added",
 	"settings.accountLoginRowOpen": "Open",
 	"settings.accountLoginStartFailed": "Couldn’t start sign-in: {error}",

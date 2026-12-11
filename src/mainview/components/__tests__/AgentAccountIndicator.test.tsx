@@ -472,6 +472,69 @@ describe("AgentAccountIndicator", () => {
 		expect(screen.getByText("82% used")).toBeTruthy();
 	});
 
+	describe("agy: the 'will fail' warning follows the launch model's quota family", () => {
+		const openWith = async (model: string, windows: { id: string; usedPercent: number }[]) => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(
+				makeState({
+					agy: {
+						supported: true,
+						activeId: null,
+						accounts: [
+							{
+								id: "g-1",
+								kind: "agy" as const,
+								label: "a@example.com",
+								identity: { email: "a@example.com", organization: null, plan: null, planLabel: null, accountId: null },
+								auth: "oauth" as const,
+								api: null,
+								createdAt: 0,
+							},
+						],
+					},
+				}),
+			);
+			mockedApi.request.getAgentRateLimits.mockResolvedValue(
+				makeReport([
+					makeSnapshot({
+						source: "agy",
+						accountId: "hash-a",
+						accountLabel: "A@EXAMPLE.COM",
+						windows: windows.map((w) => ({ ...w, resetsAt: null, windowMinutes: 300 })),
+					}),
+				]),
+			);
+			const user = userEvent.setup();
+			renderIndicator(agyAgent, { onSelect: vi.fn(), model });
+			await user.click(await screen.findByTestId("agent-account-trigger"));
+			await screen.findByText("95% used");
+		};
+
+		it("does not warn on a Gemini launch when only the third-party window is spent", async () => {
+			await openWith("gemini-3-pro", [
+				{ id: "3p-5h", usedPercent: 95 },
+				{ id: "gemini-5h", usedPercent: 15 },
+			]);
+			expect(screen.getByText("15% used")).toBeTruthy();
+			expect(screen.queryByText(/this launch will fail/)).toBeNull();
+		});
+
+		it("warns on a third-party launch when its own window is spent", async () => {
+			await openWith("claude-sonnet-5", [
+				{ id: "3p-5h", usedPercent: 95 },
+				{ id: "gemini-5h", usedPercent: 15 },
+			]);
+			expect(screen.getByText(/this launch will fail/)).toBeTruthy();
+		});
+
+		it("warns on a Gemini launch when the Gemini window is spent", async () => {
+			await openWith("gemini-3-pro", [
+				{ id: "3p-5h", usedPercent: 15 },
+				{ id: "gemini-5h", usedPercent: 95 },
+			]);
+			expect(screen.getByText(/this launch will fail/)).toBeTruthy();
+		});
+	});
+
 	it("agy: previews Auto with the preset's model, so the right quota family is read", async () => {
 		mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { supported: true, activeId: null, accounts: [] } }));
 		const user = userEvent.setup();

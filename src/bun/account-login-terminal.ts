@@ -19,7 +19,7 @@
  */
 
 import { extname } from "node:path";
-import { ACCOUNT_LOGIN_ENDED_MESSAGE, ACCOUNT_LOGIN_FOUND_MESSAGE, ACCOUNT_LOGIN_NOT_ADDABLE_MESSAGE, ACCOUNT_LOGIN_STARTED_MESSAGE, isAgentDirAccountKind, type AccountLoginPhase, type AccountLoginState, type AgentAccount, type AgentAccountKind } from "../shared/agent-accounts";
+import { ACCOUNT_LOGIN_ENDED_MESSAGE, ACTIVE_LOGIN_PHASES, ACCOUNT_LOGIN_FOUND_MESSAGE, ACCOUNT_LOGIN_NOT_ADDABLE_MESSAGE, ACCOUNT_LOGIN_STARTED_MESSAGE, isAgentDirAccountKind, type AccountLoginPhase, type AccountLoginState, type AgentAccount, type AgentAccountKind } from "../shared/agent-accounts";
 import { DEFAULT_AGENTS } from "../shared/types";
 import * as accounts from "./agent-accounts";
 import type { PreparedAccountLogin } from "./agent-accounts";
@@ -45,7 +45,6 @@ export const ACCOUNT_LOGIN_PROBE_TIMEOUT_MS = 10_000;
 export const ACCOUNT_LOGIN_REPLAY_CHARS = 64 * 1024;
 const KILL_GRACE_MS = 2_000;
 
-const ACTIVE_PHASES: ReadonlySet<AccountLoginPhase> = new Set(["ready", "running", "verifying", "exited", "missing-executable"]);
 const WATCHED_PHASES: ReadonlySet<AccountLoginPhase> = new Set(["running", "exited", "missing-executable"]);
 
 export interface LoginTerminal {
@@ -157,8 +156,12 @@ export function loginEnv(
 	return { ...env, ...scoped };
 }
 
+function builtinAgent(kind: AgentAccountKind) {
+	return DEFAULT_AGENTS.find((agent) => agent.id === `builtin-${kind}`);
+}
+
 function installUrl(kind: AgentAccountKind): string | null {
-	return DEFAULT_AGENTS.find((agent) => agent.id === `builtin-${kind}`)?.installUrl ?? null;
+	return builtinAgent(kind)?.installUrl ?? null;
 }
 
 function shortId(id: string): string {
@@ -371,8 +374,8 @@ export function createAccountLoginManager(deps: AccountLoginDeps) {
 		const existing = byKind.get(kind);
 		// One sign-in per CLI at a time: a second window joins it instead of racing a
 		// second OAuth callback (Codex binds one fixed localhost port).
-		if (existing && ACTIVE_PHASES.has(existing.state.phase)) {
-			if (existing.reloginOf !== opts.accountId) throw new Error("Another Antigravity sign-in is in progress."); // only agy signs a named account in again
+		if (existing && ACTIVE_LOGIN_PHASES.has(existing.state.phase)) {
+			if (existing.reloginOf !== opts.accountId) throw new Error(`Another ${builtinAgent(kind)?.name ?? kind} sign-in is in progress.`); // only agy signs a named account in again
 			return { ...existing.state };
 		}
 		if (existing) close(existing.state.loginId);
@@ -432,7 +435,7 @@ export function createAccountLoginManager(deps: AccountLoginDeps) {
 		if (record.state.phase === "ready") {
 			if (record.beginning) throw new Error(ACCOUNT_LOGIN_STARTED_MESSAGE);
 		} else {
-			throw new Error(ACTIVE_PHASES.has(record.state.phase) ? ACCOUNT_LOGIN_STARTED_MESSAGE : ACCOUNT_LOGIN_ENDED_MESSAGE);
+			throw new Error(ACTIVE_LOGIN_PHASES.has(record.state.phase) ? ACCOUNT_LOGIN_STARTED_MESSAGE : ACCOUNT_LOGIN_ENDED_MESSAGE);
 		}
 		const { kind } = record.state;
 		record.beginning = true;
@@ -456,14 +459,14 @@ export function createAccountLoginManager(deps: AccountLoginDeps) {
 			record.beginning = false;
 		}
 		if (byKind.get(kind) !== record) throw new Error(ACCOUNT_LOGIN_ENDED_MESSAGE);
-		if (!ACTIVE_PHASES.has(record.state.phase)) return { ...record.state };
+		if (!ACTIVE_LOGIN_PHASES.has(record.state.phase)) return { ...record.state };
 		schedulePoll(record);
 		return { ...record.state };
 	}
 
 	function expire(record: LoginRecord): void {
 		record.expiryTimer = null;
-		if (byKind.get(record.state.kind) !== record || !ACTIVE_PHASES.has(record.state.phase)) return;
+		if (byKind.get(record.state.kind) !== record || !ACTIVE_LOGIN_PHASES.has(record.state.phase)) return;
 		clearTimers(record);
 		stopProcess(record);
 		setPhase(record, "expired");

@@ -857,6 +857,7 @@ const settings = {
 	"settings.accountLoginHide": "Свернуть; вход продолжится",
 	"settings.accountLoginHideHint": "Скрыть окно. Вход продолжится — вернуться к нему можно из этого списка.",
 	"settings.accountLoginRowRunning": "Идёт вход",
+	"settings.accountLoginRowRelogin": "Повторный вход: {label}",
 	"settings.accountLoginRowDone": "Вход выполнен — аккаунт добавлен",
 	"settings.accountLoginRowOpen": "Открыть",
 	"settings.accountLoginStartFailed": "Не удалось начать вход: {error}",

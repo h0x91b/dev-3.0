@@ -42,6 +42,7 @@
 import {
 	chmodSync,
 	copyFileSync,
+	cpSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
@@ -2069,10 +2070,12 @@ export async function removeAgentAccount(kind: AgentAccountKind, accountId: stri
 		return;
 	}
 	if (kind === "agy") {
+		const rescued = planAgyHomeRescue(accountId, paths); // throws on a name clash, before anything changes
 		const agyRegistry = loadAgyRegistry(paths);
 		agyRegistry.accounts = agyRegistry.accounts.filter((e) => e.id !== accountId);
 		if (agyRegistry.activeId === accountId) agyRegistry.activeId = null;
 		saveAgyRegistry(agyRegistry, paths);
+		for (const { from, to } of rescued) moveEntry(from, to);
 		rmSync(agyAccountDir(accountId, paths), { recursive: true, force: true }); // links inside, never their targets
 		rmSync(accountEnvFile(kind, accountId, paths), { force: true });
 		return;
@@ -2234,6 +2237,56 @@ function linkMissingEntries(source: string, target: string, skip: ReadonlySet<st
 		} catch (err) {
 			log.warn("Failed to link entry into an agy account home", { entry, error: String(err) });
 		}
+	}
+}
+
+/** Real (non-link) entries a tool created in an account home, each with its path in the real home.
+ *  Throws when any of those paths is taken, so a removal moves nothing until every name is free. */
+function planAgyHomeRescue(id: string, paths: AccountPaths): { from: string; to: string }[] {
+	const realHome = paths.userHome ?? homedir();
+	const home = agyAccountHome(id, paths);
+	const found: { from: string; to: string; shown: string }[] = [];
+	const collect = (fromDir: string, toDir: string, shownPrefix: string, owned: ReadonlySet<string>): void => {
+		let names: string[];
+		try {
+			names = readdirSync(fromDir);
+		} catch {
+			return;
+		}
+		for (const name of names) {
+			if (owned.has(name) || lstatSync(join(fromDir, name)).isSymbolicLink()) continue;
+			found.push({ from: join(fromDir, name), to: join(toDir, name), shown: `${shownPrefix}${name}` });
+		}
+	};
+	collect(home, realHome, "~/", new Set([AGY_STATE_DIR]));
+	collect(join(home, AGY_STATE_DIR), join(realHome, AGY_STATE_DIR), `~/${AGY_STATE_DIR}/`, new Set([AGY_CLI_DIR]));
+	const taken = found.filter((f) => pathExists(f.to));
+	if (taken.length > 0) {
+		throw new Error(
+			`Cannot remove the account: files created in its home clash with files in your home: ${taken.map((f) => f.shown).join(", ")}. Move or delete them, then try again.`,
+		);
+	}
+	return found;
+}
+
+function pathExists(path: string): boolean {
+	try {
+		lstatSync(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Move a file or dir, copying across devices when a rename cannot do it. */
+function moveEntry(from: string, to: string): void {
+	mkdirSync(dirname(to), { recursive: true });
+	try {
+		renameSync(from, to);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "EXDEV") throw err;
+		cpSync(from, to, { recursive: true, preserveTimestamps: true });
+		rmSync(from, { recursive: true, force: true });
 	}
 }
 

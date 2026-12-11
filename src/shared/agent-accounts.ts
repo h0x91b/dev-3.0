@@ -243,6 +243,9 @@ export type AccountLoginPhase =
 	| "failed"
 	| "expired";
 
+/** Phases in which a sign-in still holds its CLI's single slot. */
+export const ACTIVE_LOGIN_PHASES: ReadonlySet<AccountLoginPhase> = new Set(["ready", "running", "verifying", "exited", "missing-executable"]);
+
 /** Why the host refuses "start" or "add without signing in" for a sign-in someone else already moved on. */
 export const ACCOUNT_LOGIN_ENDED_MESSAGE = "This sign-in has already ended.";
 export const ACCOUNT_LOGIN_STARTED_MESSAGE = "This sign-in has already started.";

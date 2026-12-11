@@ -826,6 +826,7 @@ const settings = {
 	"settings.accountLoginHide": "Ocultar; el inicio de sesión sigue",
 	"settings.accountLoginHideHint": "Oculta esta ventana. El inicio de sesión sigue; vuelve a abrirlo desde esta lista.",
 	"settings.accountLoginRowRunning": "Inicio de sesión en curso",
+	"settings.accountLoginRowRelogin": "Nuevo inicio de sesión: {label}",
 	"settings.accountLoginRowDone": "Sesión iniciada: cuenta añadida",
 	"settings.accountLoginRowOpen": "Abrir",
 	"settings.accountLoginStartFailed": "No se pudo iniciar sesión: {error}",

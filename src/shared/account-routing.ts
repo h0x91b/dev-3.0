@@ -365,11 +365,15 @@ export function agyQuotaFamily(model: string | null | undefined): AgyQuotaFamily
 	return !model || model.trim().toLowerCase().startsWith("gemini") ? "gemini" : "3p";
 }
 
+/** One agy reading narrowed to the windows of a quota family. */
+export function narrowAgySnapshot(snapshot: AgentRateLimitSnapshot, family: AgyQuotaFamily): AgentRateLimitSnapshot {
+	return { ...snapshot, windows: snapshot.windows.filter((w) => w.id.startsWith(`${family}-`)) };
+}
+
 /** The reading of one agy login (matched by email), narrowed to the windows of the model's quota family. */
 function agySnapshotFor(report: AgentRateLimitsReport | null, email: string | null | undefined, family: AgyQuotaFamily): AgentRateLimitSnapshot | null {
 	const snapshot = findAgySnapshotByEmail(report, email);
-	if (!snapshot) return null;
-	return { ...snapshot, windows: snapshot.windows.filter((w) => w.id.startsWith(`${family}-`)) };
+	return snapshot ? narrowAgySnapshot(snapshot, family) : null;
 }
 
 function dedupeKeyFor(kind: RoutableAccountKind, identity: AgentAccountIdentity | null): string | null {

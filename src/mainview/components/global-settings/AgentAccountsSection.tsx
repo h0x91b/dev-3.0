@@ -10,7 +10,7 @@ import type {
 	ClaudeSlotModels,
 } from "../../../shared/agent-accounts";
 import type { AccountLoginState, RoutableAccountKind } from "../../../shared/agent-accounts";
-import { ACCOUNT_LOGIN_STARTED_MESSAGE, AGENT_ACCOUNT_KINDS, AUTO_ACCOUNT_ID, CLAUDE_MODEL_SLOTS, codexWorkspaceIdNeeded, isAccountLoginRefusal, isAgentDirAccountKind, isRoutableAccountKind, managedCodexTwin, shortClaudeConfigDir, shortCodexWorkspaceId } from "../../../shared/agent-accounts";
+import { ACCOUNT_LOGIN_STARTED_MESSAGE, ACTIVE_LOGIN_PHASES, AGENT_ACCOUNT_KINDS, AUTO_ACCOUNT_ID, CLAUDE_MODEL_SLOTS, codexWorkspaceIdNeeded, isAccountLoginRefusal, isAgentDirAccountKind, isRoutableAccountKind, managedCodexTwin, shortClaudeConfigDir, shortCodexWorkspaceId } from "../../../shared/agent-accounts";
 import { api, isElectrobun } from "../../rpc";
 import AccountLoginModal, { AGENT_NAMES, loginPhaseTitle } from "./AccountLoginModal";
 import { confirm } from "../../confirm";
@@ -771,7 +771,19 @@ function AccountEnvEditor({
 }
 
 /** A sign-in the modal no longer shows: it is still running (or finished) on the host. */
-function LoginInProgressRow({ login, onOpen, onCancel, t }: { login: AccountLoginState; onOpen: () => void; onCancel: () => void; t: TFunction }) {
+/** Only the account's name is private in streamer mode; the sentence around it stays readable. */
+function ReloginRunningText({ label, t }: { label: string; t: TFunction }) {
+	const [before, after] = t("settings.accountLoginRowRelogin", { label: "\u0000" }).split("\u0000");
+	return (
+		<>
+			{before}
+			<span className="streamer-private">{label}</span>
+			{after}
+		</>
+	);
+}
+
+function LoginInProgressRow({ login, reloginLabel, onOpen, onCancel, t }: { login: AccountLoginState; reloginLabel: string | null; onOpen: () => void; onCancel: () => void; t: TFunction }) {
 	const done = login.phase === "succeeded" || login.phase === "added-unsigned";
 	const attention = login.phase === "failed" || login.phase === "expired" || login.phase === "exited" || login.phase === "missing-executable";
 	const idle = login.phase === "ready";
@@ -788,7 +800,9 @@ function LoginInProgressRow({ login, onOpen, onCancel, t }: { login: AccountLogi
 					? t("settings.accountLoginRowDone")
 					: attention
 						? loginPhaseTitle(login, !isElectrobun, t)
-						: t("settings.accountLoginRowRunning")}
+						: reloginLabel !== null
+							? <ReloginRunningText label={reloginLabel} t={t} />
+							: t("settings.accountLoginRowRunning")}
 			</span>
 			<button
 				type="button"
@@ -1112,6 +1126,17 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 		else void handleStartAdd(kind, accountId);
 	}
 
+	function reloginLabelOf(kind: AgentAccountKind, accounts: AgentAccount[]): string | null {
+		const target = logins[kind]?.reloginOf;
+		return target ? (accounts.find((a) => a.id === target)?.label ?? null) : null;
+	}
+
+	// The host holds one agy sign-in at a time: a button for another target would only end in its refusal.
+	function agySignInBlocked(kind: AgentAccountKind, accountId?: string): boolean {
+		const login = logins[kind];
+		return kind === "agy" && !!login && ACTIVE_LOGIN_PHASES.has(login.phase) && login.reloginOf !== accountId;
+	}
+
 	function renderAgentBlock(
 		kind: AgentAccountKind,
 		title: string,
@@ -1141,7 +1166,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 						<button
 							type="button"
 							onClick={() => openOrStartLogin(kind)}
-							disabled={busy || loginBusy || apiForm !== null}
+							disabled={busy || loginBusy || apiForm !== null || agySignInBlocked(kind)}
 							className="px-2.5 py-1 text-accent text-xs font-medium hover:bg-accent/10 rounded-lg transition-[opacity,color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96] disabled:opacity-50"
 						>
 							{t("settings.accountsAdd")}
@@ -1170,7 +1195,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 							api={account.api}
 							note={(kind === "claude" || kind === "agy") && account.auth !== "api" && !account.identity ? t("settings.accountsNotSignedIn") : null}
 							onSignIn={kind === "agy" && !agyUnsupported ? () => openOrStartLogin(kind, account.id) : undefined}
-							signInDisabled={busy || loginBusy || apiForm !== null}
+							signInDisabled={busy || loginBusy || apiForm !== null || agySignInBlocked(kind, account.id)}
 							isActive={account.id === activeId}
 							onActivate={account.id === activeId ? undefined : () => handleSetActive(kind, account.id)}
 							onRename={account.auth === "api" ? undefined : (label) => handleRename(kind, account.id, label)}
@@ -1218,6 +1243,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 				{logins[kind] && shownLogin !== kind ? (
 					<LoginInProgressRow
 						login={logins[kind]!}
+						reloginLabel={reloginLabelOf(kind, accounts)}
 						onOpen={() => setShownLogin(kind)}
 						onCancel={() => void handleCloseLogin(logins[kind]!)}
 						t={t}

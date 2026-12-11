@@ -12,7 +12,7 @@ import type {
 	ProjectClaudeLogin,
 } from "../../shared/agent-accounts";
 import { AUTO_ACCOUNT_ID, type ProjectClaudeBackend, agentAccountKind, codexWorkspaceIdNeeded, isAgentDirAccountKind, isAutoAccountId, isRoutableAccountKind, shortClaudeConfigDir, shortCodexWorkspaceId } from "../../shared/agent-accounts";
-import { exclusionKey } from "../../shared/account-routing";
+import { agyQuotaFamily, exclusionKey, narrowAgySnapshot, type AgyQuotaFamily } from "../../shared/account-routing";
 import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./auto-account-ui";
 import type { CodingAgent } from "../../shared/types";
 import type {
@@ -217,6 +217,8 @@ interface RowUsage {
 	snap: AgentRateLimitSnapshot | null;
 	/** "unreported": a live reading from a plan that reports no limits. */
 	state: "used" | "unlimited" | "unreported" | "none";
+	/** agy only: the launch model's quota family; the "will fail" warning reads just its windows. */
+	agyFamily?: AgyQuotaFamily;
 }
 
 interface QuotaLine {
@@ -277,7 +279,8 @@ function RowQuota({ usage, now }: { usage: RowUsage; now: number }) {
 	if (!usage.snap || usage.state !== "used") return null;
 	const lines = quotaLines(usage.snap, labelOf, spendDetail);
 	if (lines.length === 0) return null;
-	const exhausted = lines.some((line) => line.usedPercent >= RATE_LIMIT_DANGER_PERCENT);
+	const launchLines = usage.agyFamily ? quotaLines(narrowAgySnapshot(usage.snap, usage.agyFamily), labelOf, spendDetail) : lines;
+	const exhausted = launchLines.some((line) => line.usedPercent >= RATE_LIMIT_DANGER_PERCENT);
 	const lastKey = lines[lines.length - 1]?.key;
 	return (
 		<span className="mt-1 block">
@@ -756,7 +759,8 @@ export default function AgentAccountIndicator({
 		if (!snap) return { snap: null, state: "none" };
 		if (isUnlimitedRateLimitSnapshot(snap)) return { snap, state: "unlimited" };
 		if (!hasReportedLimits(snap)) return { snap, state: "unreported" };
-		return { snap, state: snap.windows.length > 0 || snap.monthlyCredits ? "used" : "none" };
+		const agyFamily = kind === "agy" ? agyQuotaFamily(model) : undefined;
+		return { snap, state: snap.windows.length > 0 || snap.monthlyCredits ? "used" : "none", agyFamily };
 	};
 
 	const rows: PopoverRow[] = [];

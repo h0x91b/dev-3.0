@@ -352,4 +352,32 @@ describe("agy identity and sign-in", () => {
 		expect(existsSync(join(paths.userHome!, ".gemini", "antigravity-cli", "settings.json"))).toBe(true);
 		expect((await listAgentAccounts(paths)).agy.accounts).toHaveLength(0);
 	});
+
+	it("moves files a tool created in the account home into the real home on removal", async () => {
+		const id = await addAccount("a@example.com");
+		const home = agyAccountHome(id, paths);
+		writeFileSync(join(home, ".newrc"), "rc");
+		mkdirSync(join(home, ".cache-new"));
+		writeFileSync(join(home, ".cache-new", "x"), "x");
+		writeFileSync(join(home, ".gemini", "settings.json"), "{\"a\":1}");
+		await removeAgentAccount("agy", id, paths);
+		expect(existsSync(agyAccountDir(id, paths))).toBe(false);
+		expect(readFileSync(join(paths.userHome!, ".newrc"), "utf-8")).toBe("rc");
+		expect(readFileSync(join(paths.userHome!, ".cache-new", "x"), "utf-8")).toBe("x");
+		expect(readFileSync(join(paths.userHome!, ".gemini", "settings.json"), "utf-8")).toBe("{\"a\":1}");
+	});
+
+	it("refuses to remove when a created file clashes with the real home, and changes nothing", async () => {
+		const id = await addAccount("a@example.com");
+		const home = agyAccountHome(id, paths);
+		writeFileSync(join(home, ".newrc"), "mine");
+		writeFileSync(join(home, ".gemini", "settings.json"), "account");
+		writeFileSync(join(paths.userHome!, ".gemini", "settings.json"), "real");
+		await expect(removeAgentAccount("agy", id, paths)).rejects.toThrow(/~\/\.gemini\/settings\.json/);
+		expect(existsSync(agyAccountDir(id, paths))).toBe(true);
+		expect(readFileSync(join(home, ".newrc"), "utf-8")).toBe("mine");
+		expect(existsSync(join(paths.userHome!, ".newrc"))).toBe(false);
+		expect(readFileSync(join(paths.userHome!, ".gemini", "settings.json"), "utf-8")).toBe("real");
+		expect((await listAgentAccounts(paths)).agy.accounts).toHaveLength(1);
+	});
 });
