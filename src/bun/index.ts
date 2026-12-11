@@ -24,6 +24,7 @@ import {
 	getLocalVersion,
 	downloadUpdateForChannel,
 	isUpdateAlreadyReady,
+	updatesDisabled,
 } from "./updater";
 import { loadSettings, loadSettingsSync } from "./settings";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
@@ -64,6 +65,8 @@ import { managedCliWriteAllowed } from "./managed-cli-guard";
 import { syncCodexAccountRules } from "./agent-accounts";
 import { ensureCodexConfigFile } from "./codex-config";
 import { ensureWindowsShortcuts } from "./windows-shortcuts";
+import { reconcileLinuxDesktopEntry } from "./linux-desktop-entry";
+import { runningLinuxBundleRoot } from "./linux-update/apply";
 import { buildSourceLabel, makeTitle } from "./app-utils";
 import { buildApplicationMenu, getMenuContext, MENU_ACTIONS, onMenuContextChange, type MenuContext } from "../shared/application-menu";
 import { openLogsDirectory } from "./menu-actions";
@@ -305,6 +308,24 @@ if (process.platform === "win32") {
 			}),
 		)
 		.catch((err) => log.warn("Skipping Windows shortcuts: the local channel is unknown", { error: String(err) }));
+}
+
+// An updater older than #2553 installed into a second bundle; the entry must follow the one running.
+if (process.platform === "linux") {
+	Promise.all([getLocalVersion(), Updater.appDataFolder()])
+		.then(([{ version, channel }, appDataFolder]) => {
+			if (updatesDisabled(channel)) return;
+			const runningRoot = runningLinuxBundleRoot(PATHS.VIEWS_FOLDER);
+			const result = reconcileLinuxDesktopEntry({
+				home: resolveUserHome(),
+				runningRoot,
+				runningVersion: version,
+				updaterAppRoot: resolve(appDataFolder, "app"),
+				hostTaskId: process.env.DEV3_TASK_ID || null,
+			});
+			log.info("Linux desktop entry reconciled", { result, runningRoot });
+		})
+		.catch((err) => log.warn("Could not reconcile the Linux desktop entry", { error: String(err) }));
 }
 
 if (shellEnv.lang) {
