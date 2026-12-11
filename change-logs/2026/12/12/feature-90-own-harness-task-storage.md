@@ -1,3 +1,3 @@
-Short: Groundwork for dev3's own harness
+Short: Own harness beta: create harness tasks
 
-Groundwork for dev3's own agent harness behind the default-off `experimentalOwnHarness` beta: harness tasks live in a parallel `harness-tasks.json` and their own `harness-worktrees/` root, so older builds never see them, and while the beta is off they are hidden from the board, search, notifications and the CLI, which refuses commands naming one with exit code 54.
+A default-off Own harness (beta) switch in Settings → Advanced Experience lets New Task create a task that runs in dev3's own agent harness instead of a terminal; in this build such a task gets its folder in a separate `harness-worktrees/` root and an empty conversation view, and the agent itself arrives in a later beta. Harness tasks live in a parallel `harness-tasks.json`, so older builds never see them, and while the switch is off they are hidden from the board, search, notifications, the board copy and the CLI, which refuses commands naming one with exit code 54.

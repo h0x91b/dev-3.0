@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { inProjectDataDir, projectWorktreesRoot } from "../shared/project-storage";
+import { inProjectDataDir, projectHarnessWorktreesRoot, projectWorktreesRoot } from "../shared/project-storage";
 import { DEV3_HOME } from "./paths";
 import { excludeFromBackups } from "./backup-exclusion";
 
@@ -13,11 +13,17 @@ function ensureSelfIgnoringDir(dir: string): void {
 	writeFileSync(file, IN_PROJECT_GITIGNORE);
 }
 
-/** Creates `<project>/.dev3/data` and `.dev3/worktrees`, each ignoring itself in git, worktrees kept out of backups. */
-export async function ensureInProjectStorageDirs(projectPath: string): Promise<void> {
+/**
+ * Creates `<project>/.dev3/data` and `.dev3/worktrees`, each ignoring itself in git, worktrees kept
+ * out of backups. `.dev3/harness-worktrees` gets the same, but only once a harness task needs it.
+ */
+export async function ensureInProjectStorageDirs(projectPath: string, options: { harness?: boolean } = {}): Promise<void> {
 	ensureSelfIgnoringDir(inProjectDataDir(projectPath));
-	const worktrees = projectWorktreesRoot(DEV3_HOME, projectPath, "project");
-	ensureSelfIgnoringDir(worktrees);
-	// `tmutil` can take seconds; it is best-effort and never throws, so nothing waits on it.
-	void excludeFromBackups(worktrees);
+	const roots = [projectWorktreesRoot(DEV3_HOME, projectPath, "project")];
+	if (options.harness) roots.push(projectHarnessWorktreesRoot(DEV3_HOME, projectPath, "project"));
+	for (const root of roots) {
+		ensureSelfIgnoringDir(root);
+		// `tmutil` can take seconds; it is best-effort and never throws, so nothing waits on it.
+		void excludeFromBackups(root);
+	}
 }

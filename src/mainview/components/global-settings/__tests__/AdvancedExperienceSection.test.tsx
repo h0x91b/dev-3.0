@@ -24,10 +24,12 @@ function renderSection(
 		running: false,
 		directory: "/home/logs/freeze",
 	},
+	harnessTaskCount: number | null = null,
 ) {
 	const onAgentTrafficToggle = vi.fn();
 	const onTerminalBidiToggle = vi.fn();
 	const onFreezeDiagnosticsToggle = vi.fn();
+	const onOwnHarnessToggle = vi.fn();
 	const onSimplifyModeToggle = vi.fn();
 	render(
 		<I18nProvider>
@@ -35,8 +37,10 @@ function renderSection(
 				t={t}
 				globalSettings={globalSettings as GlobalSettings}
 				freezeDiagnostics={freezeDiagnostics}
+				harnessTaskCount={harnessTaskCount}
 				onTerminalBidiToggle={onTerminalBidiToggle}
 				onAgentTrafficToggle={onAgentTrafficToggle}
+				onOwnHarnessToggle={onOwnHarnessToggle}
 				onFreezeDiagnosticsToggle={onFreezeDiagnosticsToggle}
 			/>
 		</I18nProvider>,
@@ -45,7 +49,9 @@ function renderSection(
 		onAgentTrafficToggle,
 		onTerminalBidiToggle,
 		onFreezeDiagnosticsToggle,
+		onOwnHarnessToggle,
 		onSimplifyModeToggle,
+		ownHarnessToggle: screen.getByLabelText("settings.ownHarness"),
 		toggle: screen.getByLabelText("settings.agentTraffic"),
 		bidiToggle: screen.getByLabelText("settings.terminalBidi"),
 		freezeToggle: screen.getByLabelText("settings.freezeDiagnostics"),
@@ -161,5 +167,36 @@ describe("AdvancedExperienceSection — freeze diagnostics", () => {
 		expect(screen.queryByText("settings.freezeDiagnosticsUnsupported")).toBeNull();
 		await userEvent.click(freezeToggle);
 		expect(onFreezeDiagnosticsToggle).not.toHaveBeenCalled();
+	});
+});
+
+describe("AdvancedExperienceSection — own harness", () => {
+	it("is off when nothing is stored", () => {
+		expect(renderSection({}).ownHarnessToggle.getAttribute("aria-checked")).toBe("false");
+	});
+
+	it("shows on for a stored opt-in", () => {
+		expect(renderSection({ experimentalOwnHarness: true }).ownHarnessToggle.getAttribute("aria-checked")).toBe("true");
+	});
+
+	it("asks to turn it on from the default state", async () => {
+		const { onOwnHarnessToggle, ownHarnessToggle } = renderSection({});
+		await userEvent.click(ownHarnessToggle);
+		expect(onOwnHarnessToggle).toHaveBeenCalledWith(true);
+	});
+
+	it("quotes the hidden harness tasks on disk while off", () => {
+		renderSection({}, null, 3);
+		expect(screen.getByTestId("own-harness-hidden-count").textContent).toBe("settings.ownHarnessHiddenCount|3");
+	});
+
+	it("says nothing about a count while on", () => {
+		renderSection({ experimentalOwnHarness: true }, null, 3);
+		expect(screen.queryByTestId("own-harness-hidden-count")).toBeNull();
+	});
+
+	it("says nothing with no harness tasks on disk", () => {
+		renderSection({}, null, 0);
+		expect(screen.queryByTestId("own-harness-hidden-count")).toBeNull();
 	});
 });

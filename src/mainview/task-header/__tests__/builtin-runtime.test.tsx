@@ -63,6 +63,11 @@ describe("runtime items", () => {
 		expect(order()).toEqual(["open-in", "file-explorer", "ports", "images", "artifacts"]);
 	});
 
+	it("leaves the terminal-side controls out of a harness task", () => {
+		renderRuntime({ task: { ...baseTask, agentHost: "harness" } as Task });
+		expect(order()).toEqual(["open-in", "ports", "images", "artifacts"]);
+	});
+
 	it("draws nothing on the narrow summary bar", () => {
 		renderRuntime({ layout: NARROW });
 		expect(order()).toEqual([]);

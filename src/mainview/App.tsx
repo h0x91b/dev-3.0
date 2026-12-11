@@ -41,7 +41,7 @@ import AddProjectModal from "./components/AddProjectModal";
 import ImportConversationsModal from "./components/ImportConversationsModal";
 import CreateTaskModal from "./components/CreateTaskModal";
 import LaunchVariantsModal from "./components/LaunchVariantsModal";
-import { LAUNCH_REQUESTED_EVENT, type LaunchRequestedDetail } from "./utils/moveTaskToStatus";
+import { LAUNCH_REQUESTED_EVENT, startHarnessTask, type LaunchRequestedDetail } from "./utils/moveTaskToStatus";
 import ProjectView from "./components/ProjectView";
 import TaskWorkspaceView from "./components/TaskWorkspaceView";
 import ProjectTerminal from "./components/ProjectTerminal";
@@ -503,11 +503,17 @@ function App() {
 	// To Do card through the same launch modal the board uses.
 	useEffect(() => {
 		const onLaunchRequested = (e: Event) => {
-			setLaunchModal((e as CustomEvent<LaunchRequestedDetail>).detail);
+			const detail = (e as CustomEvent<LaunchRequestedDetail>).detail;
+			// A harness task has no agent or variants to pick: start it, or ignore an add-attempts ask.
+			if (detail.task.agentHost === "harness") {
+				if (detail.mode !== "addAttempts") void startHarnessTask({ task: detail.task, project: detail.project, dispatch, t });
+				return;
+			}
+			setLaunchModal(detail);
 		};
 		window.addEventListener(LAUNCH_REQUESTED_EVENT, onLaunchRequested);
 		return () => window.removeEventListener(LAUNCH_REQUESTED_EVENT, onLaunchRequested);
-	}, []);
+	},[dispatch, t]);
 	// Lightbox for images an agent surfaced via `dev3 show-image`, bound to a task.
 	// `newIds` freezes which images were unread at open time: opening marks them
 	// read, so without the snapshot the "these three are new" highlight would

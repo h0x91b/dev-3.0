@@ -2694,6 +2694,17 @@ describe("handlers.saveGlobalSettings", () => {
 		);
 	});
 
+	// A snapshot without the key turned the beta off and hid every harness task (review W5 of <pr:2563>).
+	it("keeps the stored Own harness switch unless the payload names it", async () => {
+		vi.mocked(data.loadProjects).mockResolvedValue([]);
+		vi.mocked(loadSettings).mockResolvedValue({ experimentalOwnHarness: true } as GlobalSettings);
+		await handlers.saveGlobalSettings({ updateChannel: "beta" } as unknown as GlobalSettings);
+		expect(vi.mocked(saveSettings).mock.lastCall?.[0].experimentalOwnHarness).toBe(true);
+
+		await handlers.saveGlobalSettings({ updateChannel: "beta", experimentalOwnHarness: false } as unknown as GlobalSettings);
+		expect(vi.mocked(saveSettings).mock.lastCall?.[0].experimentalOwnHarness).toBe(false);
+	});
+
 	// The Auto default is set from the account surfaces, never from this snapshot;
 	// trusting the payload switched Auto off (or back on) on the next unrelated save.
 	it("keeps the stored Auto account default whatever the renderer's snapshot says", async () => {
@@ -3069,6 +3080,25 @@ describe("handlers.createTask", () => {
 		expect(result).toEqual(task);
 		expect(data.addTask).toHaveBeenCalledWith(project, "New task", "todo", undefined);
 		expect(git.createWorktree).not.toHaveBeenCalled();
+	});
+
+	it("stores a harness task as one and refuses a harness scratch task", async () => {
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.addTask).mockResolvedValue(makeTask({ agentHost: "harness" }));
+
+		await handlers.createTask({ projectId: "proj-1", description: "Harness task", agentHost: "harness" });
+		expect(data.addTask).toHaveBeenCalledWith(project, "Harness task", "todo", { agentHost: "harness" });
+
+		await expect(handlers.createTask({ projectId: "proj-1", description: "", scratch: true, agentHost: "harness" }))
+			.rejects.toThrow(/cannot be a scratch task/);
+	});
+
+	it("refuses the agent-less start for a terminal task", async () => {
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.getTask).mockResolvedValueOnce(makeTask({ status: "todo" }));
+		await expect(handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" })).rejects.toThrow(/Only a harness task/);
 	});
 
 	it("creates an in-progress task with worktree + PTY", async () => {
@@ -14848,6 +14878,15 @@ describe("launchTaskPty", () => {
 		// this block toggle process.env.SHELL, so reset the cache to honor it.
 		const shellEnv = await import("../shell-env");
 		shellEnv._resetUserShellCacheForTests();
+	});
+
+	// Every terminal launch passes here: resume, wake, a reattach, a retry.
+	it("never opens a terminal for a harness task", async () => {
+		const project = makeProject();
+		const task = makeTask({ agentHost: "harness" });
+
+		await expect(launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default")).rejects.toThrow(/has no terminal session/);
+		expect(pty.createSession).not.toHaveBeenCalled();
 	});
 
 	it("injects the absolute task-local artifact starter path into the session", async () => {

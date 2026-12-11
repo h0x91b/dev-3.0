@@ -372,4 +372,15 @@ describe("harness tasks (harness-tasks.json, harness-worktrees/)", () => {
 		expect(readTaskDirect(TEST_PROJECT_ID, "seq:7")).toMatchObject({ id: TASK_ID, agentHost: "harness" });
 		expect(expandShortId(SHORT, null)).toBe(TASK_ID);
 	});
+
+	it("follows a seq alias only while no task holds that seq", async () => {
+		const { readTaskDirect } = await import("../context");
+		writeFileSync(SETTINGS_FILE, JSON.stringify({ experimentalOwnHarness: true }));
+		writeFileSync(`${TEST_TASK_DATA_DIR}/harness-tasks.json`, JSON.stringify([{ id: TASK_ID, seq: 7, seqAliases: [3] }]));
+		expect(readTaskDirect(TEST_PROJECT_ID, "seq:3")).toMatchObject({ id: TASK_ID });
+
+		const holder = { id: "cafe0000-1111-2222-3333-444444444444", seq: 3 };
+		writeFileSync(`${TEST_TASK_DATA_DIR}/tasks.json`, JSON.stringify([holder]));
+		expect(readTaskDirect(TEST_PROJECT_ID, "seq:3")).toMatchObject({ id: holder.id });
+	});
 });

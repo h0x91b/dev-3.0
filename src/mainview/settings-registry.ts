@@ -871,6 +871,16 @@ export const SETTINGS_ENTRIES = [
 		storage: "global",
 	},
 	{
+		id: "experimental-own-harness",
+		category: "system",
+		section: "advanced-experience",
+		titleKey: "settings.ownHarness",
+		descriptionKey: "settings.ownHarnessDesc",
+		anchor: "experimental-own-harness",
+		globalField: "experimentalOwnHarness",
+		storage: "global",
+	},
+	{
 		id: "freeze-diagnostics",
 		category: "system",
 		section: "advanced-experience",
@@ -953,8 +963,6 @@ export const SETTINGS_GLOBAL_FIELD_EXCLUSIONS = [
 	"newProjectsStoreInProject",
 	// Edited inside the artifact-template entry, which is registered by `artifactTemplate`.
 	"artifactTemplatePath",
-	// The own-harness beta: the host filter ships first, its Advanced Experience row in the next H1 slice.
-	"experimentalOwnHarness",
 ] as const satisfies readonly (keyof GlobalSettings)[];
 
 /** Runtime list used by the registry integrity test; the type check catches schema drift. */

@@ -14,7 +14,10 @@ type Classification = { filtered?: string; unfiltered?: string; port?: string };
 const CALLERS: Record<string, Classification> = {
 	"src/bun/agent-exit-probe.ts": { filtered: "probes agents of running tasks; a hidden task runs nothing" },
 	"src/bun/auto-hibernate.ts": { filtered: "hibernation candidates; a hidden task has no terminal" },
-	"src/bun/board-copy.ts": { unfiltered: "board copy: a copy without hidden tasks would lose them on restore" },
+	"src/bun/board-copy.ts": {
+		filtered: "export: the copy may be committed, so a hidden harness task stays out of it",
+		unfiltered: "restore: an empty-board check and id clashes must count hidden tasks too",
+	},
 	"src/bun/board-operations/labels.ts": { filtered: "label edits on the visible board; a hidden task keeps its ids" },
 	"src/bun/cli-socket/approvals.ts": { filtered: "approval dialogs name visible tasks only" },
 	"src/bun/cli-socket/board-metadata-commands.ts": { filtered: "CLI surface: hidden means hidden from the CLI" },
@@ -64,6 +67,7 @@ const CALLERS: Record<string, Classification> = {
 		unfiltered: "media retention: a hidden task may still reference a file",
 	},
 	"src/bun/worktree-disk-usage.ts": { unfiltered: "disk attribution: a hidden task's worktree must not look orphaned" },
+	"src/bun/harness-visibility-switch.ts": { unfiltered: "the Own harness switch counts and announces exactly the hidden harness tasks" },
 };
 
 /** Generated text, not code: the bundled changelog quotes identifiers. */

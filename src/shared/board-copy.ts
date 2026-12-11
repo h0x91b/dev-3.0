@@ -58,6 +58,8 @@ export const BOARD_COPY_TASK_FIELDS = [
 	"userLabelIds", "notes", "review", "customColumnId", "history", "movements", "movementsDropped", "watched",
 	"manualCompletion", "selfCompletion", "draft", "hidden", "foreignCode", "taskType", "completedDiffStats", "origin",
 	"statusDurations", "statusEnteredAt", "focusMs", "focusByHour",
+	// Without these a restored harness task would land in tasks.json as a terminal task.
+	"agentHost", "seqAliases",
 ] as const satisfies readonly (keyof Task)[];
 
 export type BoardCopyTaskField = (typeof BOARD_COPY_TASK_FIELDS)[number];
