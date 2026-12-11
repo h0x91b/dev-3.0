@@ -177,6 +177,18 @@ describe("dev3 pr watch", () => {
 		expect(send).not.toHaveBeenCalled();
 	});
 
+	it("says a PR in another repository cannot be watched when --pr gets a URL or owner/repo#N", async () => {
+		for (const pr of ["https://github.com/org/b/pull/84", "org/b#84"]) {
+			stderr = "";
+			expect(await run({ pr }), pr).toBe(3);
+			expect(stderr).toContain("A PR in another repository cannot be watched");
+		}
+		stderr = "";
+		expect(await run({ pr: "abc" })).toBe(3);
+		expect(stderr).not.toContain("another repository");
+		expect(send).not.toHaveBeenCalled();
+	});
+
 	it("lists the watches with --list", async () => {
 		send.mockResolvedValue({
 			id: "1",
