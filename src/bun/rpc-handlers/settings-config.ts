@@ -45,7 +45,7 @@ import { collectTelemetryProfile } from "../telemetry-profile";
 import { runBoardCopy } from "../board-copy";
 import { ensureInProjectStorageDirs } from "../in-project-storage";
 import { copyHomeDataIntoProject, copyProjectDataToHome } from "../project-storage-switch";
-import { projectTasksFile, storesInProject } from "../../shared/project-storage";
+import { projectTaskFiles, storesInProject } from "../../shared/project-storage";
 import { withFileLock } from "../file-lock";
 import { recordStorageSwitch } from "../project-storage-live";
 import { projectClaudeFolderSupported } from "../../shared/agent-env-defaults";
@@ -59,6 +59,7 @@ import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow
 
 import { writeShellInit } from "../shell-init";
 import { previewShellPrompt } from "../shell-prompt-preview";
+import { setOwnHarnessEnabled } from "../harness-visibility";
 
 /** Reject malformed env maps at the RPC boundary — the UI validates too, but
  *  saves must not depend on the client being well-behaved. */
@@ -134,7 +135,7 @@ async function getProjectConfigFiles(params: { projectId: string }): Promise<{ h
 }
 
 async function assertGitWorkflowSwitchAllowed(project: Project, next: boolean): Promise<void> {
-	const blocker = gitWorkflowSwitchBlocker(project, await data.loadTasks(project));
+	const blocker = gitWorkflowSwitchBlocker(project, await data.loadTasksUnfiltered(project));
 	if (blocker?.reason === "virtual") throw new Error("Operations boards have no git workflow to switch on");
 	if (blocker?.reason === "live-tasks") {
 		throw new Error(`Finish ${blocker.count} running task(s) or move them back to To Do before switching the git workflow`);
@@ -153,7 +154,7 @@ async function hasTrackedInProjectData(projectPath: string): Promise<boolean> {
 }
 
 async function assertStorageSwitchAllowed(project: Project, next: "project" | "home"): Promise<void> {
-	const blocker = storageSwitchBlocker(project, await data.loadTasks(project));
+	const blocker = storageSwitchBlocker(project, await data.loadTasksUnfiltered(project));
 	if (blocker?.reason === "virtual") throw new Error("Operations boards have no project folder to keep data in");
 	if (blocker?.reason === "live-tasks") {
 		throw new Error(`Finish ${blocker.count} running task(s) before switching where dev3 keeps this project's data`);
@@ -169,7 +170,8 @@ async function assertStorageSwitchAllowed(project: Project, next: "project" | "h
 async function switchProjectStorage(project: Project, next: "project" | "home"): Promise<"project" | undefined> {
 	await assertStorageSwitchAllowed(project, next);
 	const storageRoot = next === "project" ? "project" as const : undefined;
-	const [from, to] = [projectTasksFile(DEV3_HOME, project), projectTasksFile(DEV3_HOME, { ...project, storageRoot })];
+	// The board file's lock is the one every task write takes, harness-tasks.json included.
+	const [from, to] = [projectTaskFiles(DEV3_HOME, project).board, projectTaskFiles(DEV3_HOME, { ...project, storageRoot }).board];
 	await Promise.all([from, to].map((file) => mkdir(dirname(file), { recursive: true })));
 	// Sorted like moveTaskToProject's locks, so the two can never deadlock.
 	const [first, second] = [from, to].sort();
@@ -461,6 +463,7 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		beigeWarmth: stored.beigeWarmth,
 	};
 	await saveSettings(next);
+	setOwnHarnessEnabled(next.experimentalOwnHarness === true);
 	await noteInterfaceModeChange(stored.simplifiedMode === true, next.simplifiedMode === true, stored.simplifiedModeSource === "fresh");
 	// Turning the artifact popup off after a freeze recovery turned it on is the
 	// user overruling us; the recovery stands down for good rather than switching

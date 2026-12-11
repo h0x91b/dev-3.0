@@ -66,6 +66,8 @@ vi.mock("../changelog-bundled", () => ({
 vi.mock("../pr-watch-runner", () => ({ runPrWatches: vi.fn(async () => undefined), mergeOfferHeld: vi.fn(() => false), hasMergeOfferHold: vi.fn(() => false) }));
 
 vi.mock("../data", () => ({
+	// Unfiltered reads mirror the filtered mock: these suites run with the harness setting off and no harness tasks.
+	loadTasksUnfiltered: vi.fn((...args: unknown[]) => (data.loadTasks as (...a: unknown[]) => unknown)(...args)),
 	getProject: vi.fn(),
 	getTask: vi.fn(),
 	loadProjects: vi.fn(),

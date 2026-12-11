@@ -953,6 +953,8 @@ export const SETTINGS_GLOBAL_FIELD_EXCLUSIONS = [
 	"newProjectsStoreInProject",
 	// Edited inside the artifact-template entry, which is registered by `artifactTemplate`.
 	"artifactTemplatePath",
+	// The own-harness beta: the host filter ships first, its Advanced Experience row in the next H1 slice.
+	"experimentalOwnHarness",
 ] as const satisfies readonly (keyof GlobalSettings)[];
 
 /** Runtime list used by the registry integrity test; the type check catches schema drift. */
@@ -982,6 +984,7 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"taskHeaderLayout",
 	"experimentalAgentTraffic",
 	"freezeDiagnosticsEnabled",
+	"experimentalOwnHarness",
 	"agentTrafficExperiment",
 	"playSoundOnTaskComplete",
 	"playSoundOnTaskQuestions",

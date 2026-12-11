@@ -8,7 +8,7 @@ vi.mock("node:fs", () => ({
 vi.mock("../../data", () => ({
 	loadProjects: vi.fn(),
 	loadVirtualProjects: vi.fn(() => Promise.resolve([])),
-	loadTasks: vi.fn(),
+	loadTasksUnfiltered: vi.fn(),
 }));
 
 vi.mock("../../git", () => ({
@@ -110,7 +110,7 @@ describe("rehydrateTaskLifecycles", () => {
 		});
 		const staleTask = task({ id: "stale000-bbbb-cccc-dddd-eeeeeeeeeeee" });
 		vi.mocked(data.loadProjects).mockResolvedValue([currentProject]);
-		vi.mocked(data.loadTasks).mockResolvedValue([activeTask, staleTask]);
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([activeTask, staleTask]);
 
 		await rehydrateTaskLifecycles();
 
@@ -136,7 +136,7 @@ describe("boot terminal probe", () => {
 
 	async function bootWith(overrides: Partial<Task>): Promise<void> {
 		vi.mocked(data.loadProjects).mockResolvedValue([project()]);
-		vi.mocked(data.loadTasks).mockResolvedValue([
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([
 			task({ status: "in-progress", worktreePath: "/managed/active/worktree", branchName: "fix/active", ...overrides }),
 		]);
 		await rehydrateTaskLifecycles();
@@ -179,7 +179,7 @@ describe("boot recovery and runs owned by another instance", () => {
 
 	async function bootPreparing(runtimeState: Task["runtimeState"]): Promise<void> {
 		vi.mocked(data.loadProjects).mockResolvedValue([project()]);
-		vi.mocked(data.loadTasks).mockResolvedValue([
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([
 			task({ status: "in-progress", preparing: true, preparingStage: "creating-worktree", runtimeState }),
 		]);
 		await rehydrateTaskLifecycles();
@@ -239,5 +239,31 @@ describe("boot recovery and runs owned by another instance", () => {
 		expect(discoverPeerSockets).not.toHaveBeenCalled();
 		expect(peerEndpointForPid).not.toHaveBeenCalled();
 		expect(dispatchLifecycleEvent).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("harness tasks at boot", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it("never treats a harness task as a lost terminal run, and keeps its worktree protected even while hidden", async () => {
+		const harnessPath = "/harness/12345678/worktree";
+		const harnessTask = task({
+			id: "12345678-bbbb-cccc-dddd-eeeeeeeeeeee",
+			status: "in-progress",
+			worktreePath: harnessPath,
+			agentHost: "harness",
+			runtimeState: { runtime: "running", updatedAt: 1 },
+		});
+		vi.mocked(data.loadProjects).mockResolvedValue([project()]);
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([harnessTask]);
+
+		await rehydrateTaskLifecycles();
+
+		expect(dispatchLifecycleEvent).not.toHaveBeenCalled();
+		expect(pty.tmuxSessionExists).not.toHaveBeenCalled();
+		const [, protectedPaths] = vi.mocked(git.recoverStaleInitializingWorktrees).mock.calls[0];
+		expect([...protectedPaths]).toEqual([harnessPath]);
 	});
 });

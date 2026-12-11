@@ -97,11 +97,11 @@ export async function resolveTaskConsumers(
 	const wanted = new Map(entries.map((e) => [e.shortId, e.rss]));
 	const resolved: MemoryTaskConsumer[] = [];
 	try {
-		const { loadProjects, loadVirtualProjects, loadTasks } = await import("./data");
+		const { loadProjects, loadVirtualProjects, loadTasksUnfiltered } = await import("./data");
 		const projects = [...(await loadProjects()), ...(await loadVirtualProjects())];
 		for (const project of projects) {
 			if (wanted.size === 0) break;
-			for (const task of await loadTasks(project)) {
+			for (const task of await loadTasksUnfiltered(project)) {
 				const shortId = task.id.slice(0, 8);
 				const rss = wanted.get(shortId);
 				if (rss === undefined) continue;
@@ -139,10 +139,10 @@ export async function getBusyTaskShortIds(): Promise<Set<string>> {
 		log.warn("Could not list tmux sessions for the orphan scan", { error: String(err) });
 	}
 	try {
-		const { loadProjects, loadVirtualProjects, loadTasks } = await import("./data");
+		const { loadProjects, loadVirtualProjects, loadTasksUnfiltered } = await import("./data");
 		const active = new Set<TaskStatus>(ACTIVE_STATUSES);
 		for (const project of [...(await loadProjects()), ...(await loadVirtualProjects())]) {
-			for (const task of await loadTasks(project)) {
+			for (const task of await loadTasksUnfiltered(project)) {
 				if (active.has(task.status)) busy.add(task.id.slice(0, 8));
 			}
 		}

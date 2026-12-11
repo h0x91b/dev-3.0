@@ -27,6 +27,7 @@ import {
 	updatesDisabled,
 } from "./updater";
 import { loadSettings, loadSettingsSync } from "./settings";
+import { setOwnHarnessEnabled } from "./harness-visibility";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
@@ -628,6 +629,8 @@ setPushMessage((name, payload) => {
 // Initialize the backend gate before background pollers and CLI requests can
 // raise agent notifications. Queued entries flush when Focus Mode is disabled.
 setFocusMode(loadSettingsSync().focusMode === true);
+// Before any poller or CLI request reads a board: harness tasks stay hidden unless the beta is on.
+setOwnHarnessEnabled(loadSettingsSync().experimentalOwnHarness === true);
 
 applySavedTmuxPanePreferences(loadSettingsSync());
 

@@ -171,7 +171,7 @@ export async function exportBoardCopy(project: Project, options: { compareWithDi
 	const state = stateFor(project.id);
 	const firstWrite = !state.written;
 	const known = options.compareWithDisk || firstWrite ? null : state.written;
-	const tasks = await data.loadTasks(project);
+	const tasks = await data.loadTasksUnfiltered(project);
 	const previousManifest = known ? known.get(BOARD_COPY_MANIFEST) ?? null : await readIfExists(join(dir, BOARD_COPY_MANIFEST));
 	if (previousManifest !== null) assertSafeToReplace(previousManifest, tasks.length, firstWrite);
 	const { files, taskFiles } = desiredFiles(project, tasks);
@@ -340,7 +340,7 @@ export async function boardCopyOfferForNewProject(project: Project): Promise<Boa
 	if (!offer) return null;
 	// A copy of an empty board has nothing to restore.
 	if (offer.status === "ok" && offer.taskCount === 0) return null;
-	const tasks = await data.loadTasks(project);
+	const tasks = await data.loadTasksUnfiltered(project);
 	return tasks.length === 0 ? offer : null;
 }
 
@@ -388,7 +388,7 @@ export async function restoreBoardCopy(projectId: string, options: { now?: Date 
 	const takenIds = new Set<string>();
 	for (const other of [...await data.loadProjects(), ...await data.loadVirtualProjects()]) {
 		if (other.id === project.id) continue;
-		for (const task of await data.loadTasks(other).catch(() => [] as Task[])) takenIds.add(task.id);
+		for (const task of await data.loadTasksUnfiltered(other).catch(() => [] as Task[])) takenIds.add(task.id);
 	}
 	const restored = restoreTasksFromCopy(copies, project.id, {
 		now: (options.now ?? new Date()).toISOString(),

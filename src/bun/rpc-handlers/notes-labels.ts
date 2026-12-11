@@ -211,7 +211,7 @@ async function markTaskSharedItemsRead(params: {
 /** What deleting these clips would remove and free; nothing is touched. */
 async function previewSharedMediaDeletion(params: { taskId: string; projectId: string; mediaIds: string[]; skipRefused?: boolean }) {
 	const project = await data.getProject(params.projectId);
-	return previewSharedMediaDelete(project, params.taskId, params.mediaIds, data.loadTasks, { skipRefused: params.skipRefused });
+	return previewSharedMediaDelete(project, params.taskId, params.mediaIds, data.loadTasksUnfiltered, { skipRefused: params.skipRefused });
 }
 
 /** Keep (pin) or release one shared item; automatic cleanup skips pinned items. */

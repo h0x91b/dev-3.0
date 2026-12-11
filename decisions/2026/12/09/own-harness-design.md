@@ -113,7 +113,9 @@ Compaction keeps every original entry. **Pi rewrites the file in place** when it
 
 - `@earendil-works/pi-coding-agent@1.3.0` is on the Artifactory mirror (tarball 200); the mirror's latest is 1.6.1.
 - The installed tree is about 148 MB, or 25 MB as a tar.gz.
-- `bun build dist/index.js --target=bun` produces **one 11.9 MB file (2.1 MB gzipped)**. It ran a full turn from a
+- `bun build dist/index.js --target=bun` produces **one 11.9 MB file (2.1 MB gzipped)**. *Superseded on 2026-12-11 by the S0
+  spike (<seq:2786>, caveat 1): `bun build` cannot build the chunk. Bun 1.3.14 emits an undeclared `Type2` for pi-ai's
+  `Type` re-export in 5 of 6 builds, so extensions importing `Type` fail to load; the chunk is built with esbuild.* It ran a full turn from a
   directory with no `node_modules`.
 - File extensions in that bundle fail **silently**: jiti cannot find `typebox`, and the error lands in
   `getExtensions().errors`. With `--define PI_BUNDLED_NODE=true`, pi switches to its own embedded virtual modules, and

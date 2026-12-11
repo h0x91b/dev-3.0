@@ -335,3 +335,41 @@ describe("resolveProjectId", () => {
 		expect(resolveProjectId("proj-elsewhere-2", null, checkout)).toBe("proj-elsewhere-2");
 	});
 });
+
+describe("harness tasks (harness-tasks.json, harness-worktrees/)", () => {
+	const SHORT = "deadbeef";
+	const TASK_ID = `${SHORT}-1111-2222-3333-444444444444`;
+	const HARNESS_WORKTREE = `${HOME}/.dev3.0/harness-worktrees/${TEST_SLUG}/${SHORT}/worktree`;
+	const SETTINGS_FILE = `${HOME}/.dev3.0/settings.json`;
+
+	beforeEach(() => {
+		mkdirSync(HARNESS_WORKTREE, { recursive: true });
+		writeFileSync(`${TEST_TASK_DATA_DIR}/harness-tasks.json`, JSON.stringify([{ id: TASK_ID, seq: 7 }]));
+	});
+
+	afterEach(() => {
+		rmSync(`${HOME}/.dev3.0/harness-worktrees`, { recursive: true, force: true });
+		rmSync(SETTINGS_FILE, { force: true });
+	});
+
+	it("parses a cwd under the harness root", async () => {
+		const { detectFromWorktreePath } = await import("../context");
+		expect(detectFromWorktreePath(`${HARNESS_WORKTREE}/src`)).toMatchObject({
+			projectSlug: TEST_SLUG,
+			taskShortId: SHORT,
+			rootName: "harness-worktrees",
+		});
+	});
+
+	it("resolves a harness task only while the own-harness setting is on", async () => {
+		const { detectContext, readTaskDirect, expandShortId } = await import("../context");
+		expect(detectContext(HARNESS_WORKTREE)).toBeNull();
+		expect(readTaskDirect(TEST_PROJECT_ID, TASK_ID)).toBeNull();
+		expect(expandShortId(SHORT, null)).toBe(SHORT);
+
+		writeFileSync(SETTINGS_FILE, JSON.stringify({ experimentalOwnHarness: true }));
+		expect(detectContext(HARNESS_WORKTREE)).toMatchObject({ projectId: TEST_PROJECT_ID, taskId: TASK_ID, worktreePath: HARNESS_WORKTREE });
+		expect(readTaskDirect(TEST_PROJECT_ID, "seq:7")).toMatchObject({ id: TASK_ID, agentHost: "harness" });
+		expect(expandShortId(SHORT, null)).toBe(TASK_ID);
+	});
+});

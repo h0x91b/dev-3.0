@@ -252,3 +252,28 @@ describe("sensitive projects are silenced while streamer mode is on", () => {
 		expect(push).not.toHaveBeenCalled();
 	});
 });
+
+describe("harness tasks hidden by the own-harness setting", () => {
+	it("post no notification and push no event while the setting is off", async () => {
+		const { setOwnHarnessEnabled, _resetHarnessVisibility } = await import("../harness-visibility");
+		_resetHarnessVisibility();
+		vi.mocked(postNativeTaskNotification).mockReturnValue(true);
+		const push = vi.fn();
+		setPushMessage(push);
+		const { getPushMessage } = await import("../rpc-handlers/shared");
+		const hidden = makeTask({ agentHost: "harness" });
+
+		notifyFromCliDesktop({ task: hidden, body: "done" });
+		getPushMessage()?.("taskUpdated", { projectId: hidden.projectId, task: hidden });
+		expect(postNativeTaskNotification).not.toHaveBeenCalled();
+		expect(Utils.showNotification).not.toHaveBeenCalled();
+		expect(push).not.toHaveBeenCalled();
+
+		setOwnHarnessEnabled(true);
+		notifyFromCliDesktop({ task: hidden, body: "done" });
+		getPushMessage()?.("taskUpdated", { projectId: hidden.projectId, task: hidden });
+		expect(postNativeTaskNotification).toHaveBeenCalledTimes(1);
+		expect(push).toHaveBeenCalledWith("taskUpdated", expect.anything());
+		_resetHarnessVisibility();
+	});
+});
