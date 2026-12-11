@@ -49,12 +49,17 @@ export function isCliVersionAtLeast(version: CliVersion | null, threshold: CliVe
  * bundled `models.json` on `main` and on `rust-v0.171.0-alpha.12` the same day,
  * so they too arrive via the server catalog; no client-side floor is known.
  *
+ * `gpt-6.3-astra` (released 2026-12-11) declares `minimal_client_version`
+ * `0.177.0` in `models.json` on `main` (openai/codex#67276); no release tag
+ * bundles it yet, so it arrives via the server catalog with that floor.
+ *
  * `src/bun/__tests__/agent-model-cli-requirements.test.ts` fails when a
  * builtin Codex preset names a model absent from this map: adding a preset for
  * a fresh model must state its requirement, even when that is `null`.
  */
 export const CODEX_MODEL_MIN_CLI_VERSION: Readonly<Record<string, string | null>> = {
 	"gpt-6-astra": "0.153.1",
+	"gpt-6.3-astra": "0.177.0",
 	"gpt-6.2-astra": null,
 	"gpt-6.2-sol": null,
 	"gpt-6.1-sol": null,
