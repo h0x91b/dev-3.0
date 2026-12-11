@@ -526,6 +526,15 @@ describe("AgentAccountIndicator", () => {
 			expect(screen.getByText(/this launch will fail/)).toBeTruthy();
 		});
 
+		it("does not warn on a third-party launch when only the Gemini window is spent", async () => {
+			await openWith("claude-sonnet-5", [
+				{ id: "3p-5h", usedPercent: 15 },
+				{ id: "gemini-5h", usedPercent: 95 },
+			]);
+			expect(screen.getByText("15% used")).toBeTruthy();
+			expect(screen.queryByText(/this launch will fail/)).toBeNull();
+		});
+
 		it("warns on a Gemini launch when the Gemini window is spent", async () => {
 			await openWith("gemini-3-pro", [
 				{ id: "3p-5h", usedPercent: 15 },

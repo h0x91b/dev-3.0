@@ -2255,14 +2255,8 @@ function planAgyHomeRescue(id: string, paths: AccountPaths): { from: string; to:
 	const found: { from: string; to: string; shown: string }[] = [];
 	for (const { sub, owned } of AGY_HOME_LEVELS) {
 		const fromDir = join(home, sub);
-		let names: string[];
-		try {
-			names = readdirSync(fromDir);
-		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
-			throw err;
-		}
-		for (const name of names) {
+		if (!pathExists(fromDir) || !lstatSync(fromDir).isDirectory()) break; // never walk through a link to someone else's files
+		for (const name of readdirSync(fromDir)) {
 			if (name === owned || lstatSync(join(fromDir, name)).isSymbolicLink()) continue;
 			found.push({ from: join(fromDir, name), to: join(realHome, sub, name), shown: join("~", sub, name) });
 		}
@@ -2280,8 +2274,9 @@ function pathExists(path: string): boolean {
 	try {
 		lstatSync(path);
 		return true;
-	} catch {
-		return false;
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+		throw err;
 	}
 }
 

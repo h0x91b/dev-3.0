@@ -160,9 +160,6 @@ function builtinAgent(kind: AgentAccountKind) {
 	return DEFAULT_AGENTS.find((agent) => agent.id === `builtin-${kind}`);
 }
 
-function installUrl(kind: AgentAccountKind): string | null {
-	return builtinAgent(kind)?.installUrl ?? null;
-}
 
 function shortId(id: string): string {
 	return id.slice(0, 8);
@@ -413,7 +410,7 @@ export function createAccountLoginManager(deps: AccountLoginDeps) {
 				...(opts.accountId ? { reloginOf: opts.accountId } : {}),
 				manualCommand: prepared.loginCommand,
 				executable: prepared.launch.command,
-				installUrl: installUrl(kind),
+				installUrl: builtinAgent(kind)?.installUrl ?? null,
 				exitCode: null,
 				error: null,
 				pending: null,

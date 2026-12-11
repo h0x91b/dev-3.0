@@ -367,6 +367,19 @@ describe("agy identity and sign-in", () => {
 		expect(readFileSync(join(paths.userHome!, ".gemini", "settings.json"), "utf-8")).toBe("{\"a\":1}");
 	});
 
+	it("does not walk into a .gemini the account home holds as a link", async () => {
+		const id = await addAccount("a@example.com");
+		const home = agyAccountHome(id, paths);
+		const elsewhere = join(root, "elsewhere-gemini");
+		mkdirSync(elsewhere);
+		writeFileSync(join(elsewhere, "keep.json"), "keep");
+		rmSync(join(home, ".gemini"), { recursive: true, force: true });
+		symlinkSync(elsewhere, join(home, ".gemini"));
+		await removeAgentAccount("agy", id, paths);
+		expect(readFileSync(join(elsewhere, "keep.json"), "utf-8")).toBe("keep");
+		expect(existsSync(join(paths.userHome!, ".gemini", "keep.json"))).toBe(false);
+	});
+
 	it("refuses to remove when a created file clashes with the real home, and changes nothing", async () => {
 		const id = await addAccount("a@example.com");
 		const home = agyAccountHome(id, paths);
