@@ -38,6 +38,7 @@ import { resolveLaunchProject, rootProjectFor } from "../ops-worktree";
 import { chooseTaskCodexConversations } from "../codex-task-selection";
 import { dumpTerminalTaskConversations } from "../conversation-archive";
 import * as data from "../data";
+import { isHarnessTask } from "../harness-visibility";
 import { recordPullRequestSighting } from "../../shared/task-pull-requests";
 import { PR_STATUS_CACHE_REFRESH_MS, samePrStatus } from "./pr-status-cache";
 import * as git from "../git";
@@ -515,7 +516,9 @@ async function prepareTask(
 	return withTaskPreparationRunId(task.id, launch.label, effect.runId, async () => {
 		// The board/CLI move path reaches here without an RPC-side check; refuse
 		// before a worktree exists. A reopen keeps its retry pane (it may hold work).
-		if (!effect.isReopen) {
+		// A harness task gets its folder but never a terminal agent: nothing to check or launch.
+		const harness = isHarnessTask(task);
+		if (!effect.isReopen && !harness) {
 			await preparationStep(task, effect.runId, "resolving-config", "checkAgentInstalled", () => (
 				assertLaunchAgentsInstalled([{ agentId: launch.agentId, configId: launch.configId }])
 			));
@@ -546,7 +549,7 @@ async function prepareTask(
 					runCowClones(launchProject, task, workDir, task.attachedRepo!)
 				));
 			}
-			await preparationStep(task, effect.runId, "launching-pty", "launchTaskPty", async () => {
+			if (!harness) await preparationStep(task, effect.runId, "launching-pty", "launchTaskPty", async () => {
 				const extraOpts = opsWorktree ? { branchName: opsWorktree.branchName } : {};
 				if (effect.isReopen) {
 					await launchReopenedPty(project, launchProject, task, workDir, launch, extraOpts);
@@ -597,7 +600,7 @@ async function prepareTask(
 			"runCowClones",
 			() => runCowClones(resolved, task, worktree.worktreePath),
 		);
-		await preparationStep(
+		if (!harness) await preparationStep(
 			task,
 			effect.runId,
 			"launching-pty",

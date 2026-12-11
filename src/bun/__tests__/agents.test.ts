@@ -685,12 +685,14 @@ describe("mergeWithDefaults — preserves user-defined order", () => {
 	it("keeps GPT-6.x Sol and Luna selectable next to the Astra default, and launches each when chosen", async () => {
 		const codex = DEFAULT_AGENTS.find((agent) => agent.id === "builtin-codex")!;
 		const models = new Set(codex.configurations.map((config) => config.model));
+		expect(models.has("gpt-6.3-astra")).toBe(true);
 		expect(models.has("gpt-6.2-astra")).toBe(true);
 		expect(models.has("gpt-6.2-sol")).toBe(true);
 		expect(models.has("gpt-6.1-sol")).toBe(true);
 		expect(models.has("gpt-6-sol")).toBe(true);
 		expect(models.has("gpt-6-luna")).toBe(true);
 		expect(findConfig(codex, undefined)?.model).toBe("gpt-6-astra");
+		expect(findConfig(codex, "codex-6.3-astra-medium-bypass")?.model).toBe("gpt-6.3-astra");
 		expect(findConfig(codex, "codex-6.2-astra-medium-bypass")?.model).toBe("gpt-6.2-astra");
 		expect(findConfig(codex, "codex-6.2-sol-medium-bypass")?.model).toBe("gpt-6.2-sol");
 		expect(findConfig(codex, "codex-6.1-sol-medium-bypass")?.model).toBe("gpt-6.1-sol");
@@ -703,7 +705,12 @@ describe("mergeWithDefaults — preserves user-defined order", () => {
 		const omitted = await resolveAgentCommand(codex, findConfig(codex, undefined), makeCtx());
 		expect(omitted).toContain("gpt-6-astra");
 		expect(omitted).not.toContain("gpt-6.2-");
+		expect(omitted).not.toContain("gpt-6.3-");
 		expect(omitted).not.toContain("gpt-6.1-sol");
+		const explicitAstra63 = await resolveAgentCommand(codex, findConfig(codex, "codex-6.3-astra-ultra"), makeCtx());
+		expect(explicitAstra63).toContain("gpt-6.3-astra");
+		expect(explicitAstra63).toContain('model_reasoning_effort="ultra"');
+		expect(explicitAstra63).not.toContain("danger-full-access");
 		const explicitAstra = await resolveAgentCommand(codex, findConfig(codex, "codex-6.2-astra-high-bypass"), makeCtx());
 		expect(explicitAstra).toContain("gpt-6.2-astra");
 		expect(explicitAstra).toContain('model_reasoning_effort="high"');
@@ -722,6 +729,7 @@ describe("mergeWithDefaults — preserves user-defined order", () => {
 	it("ships canonical model labels on every Codex preset", () => {
 		const codex = DEFAULT_AGENTS.find((agent) => agent.id === "builtin-codex")!;
 		const expectedLabels: Record<string, string> = {
+			"gpt-6.3-astra": "GPT-6.3 Astra",
 			"gpt-6.2-astra": "GPT-6.2 Astra",
 			"gpt-6.2-sol": "GPT-6.2 Sol",
 			"gpt-6.1-sol": "GPT-6.1 Sol",

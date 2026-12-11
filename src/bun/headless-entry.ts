@@ -49,6 +49,7 @@ import { configureClonefileWorker } from "./cow-clone";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { startBackgroundSchedulers, stopBackgroundSchedulers } from "./background-schedulers";
 import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
+import { setOwnHarnessEnabled } from "./harness-visibility";
 
 const log = createLogger("headless");
 
@@ -313,6 +314,7 @@ setPushMessage((name, payload) => {
 // agent notifications for a browser session.
 const startupSettings = await loadSettings();
 setFocusMode(startupSettings.focusMode === true);
+setOwnHarnessEnabled(startupSettings.experimentalOwnHarness === true);
 applySavedTmuxPanePreferences(startupSettings);
 
 // Port-tunnels module needs the same broadcast hook for `exposedPortsChanged`

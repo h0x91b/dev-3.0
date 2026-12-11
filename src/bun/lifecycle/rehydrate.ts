@@ -9,6 +9,7 @@ import { log } from "../rpc-handlers/shared";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { nativeTaskPanesAlive } from "../native-task-panes";
 import { dispatchLifecycleEvent } from "./service";
+import { isHarnessTask } from "../harness-visibility";
 import { foreignRunOwner } from "./run-ownership";
 
 function shouldRehydrate(task: Task): boolean {
@@ -80,7 +81,8 @@ async function rehydrateTask(project: Project, task: Task): Promise<void> {
 function protectedWorktreePaths(project: Project, tasks: Task[]): Set<string> {
 	const paths = new Set<string>();
 	for (const task of tasks) {
-		if (!shouldRehydrate(task)) continue;
+		// A harness task's worktree is never a stale run to recover, whether or not it is hidden.
+		if (!shouldRehydrate(task) && !isHarnessTask(task)) continue;
 		const path = expectedWorktreePath(project, task);
 		if (path) paths.add(path);
 	}
@@ -94,7 +96,8 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 	];
 	const work: Promise<void>[] = [];
 	for (const project of projects) {
-		const tasks = await data.loadTasks(project);
+		// Unfiltered: hidden harness tasks still own their worktrees.
+		const tasks = await data.loadTasksUnfiltered(project);
 		if (tasks.some((task) => taskUsesWorktree(project, task))) {
 			try {
 				await git.recoverStaleInitializingWorktrees(
@@ -109,7 +112,8 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 			}
 		}
 		for (const task of tasks) {
-			if (!shouldRehydrate(task)) continue;
+			// No tmux run to lose: the harness has its own recovery (design W7).
+			if (isHarnessTask(task) || !shouldRehydrate(task)) continue;
 			const owner = foreignRunOwner(task);
 			if (owner) {
 				log.info("Lifecycle boot left a run another live instance may own", {

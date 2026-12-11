@@ -1,0 +1,41 @@
+import type { Project, Task } from "../shared/types";
+import * as data from "./data";
+import { isHarnessTask, isOwnHarnessEnabled, setOwnHarnessEnabled } from "./harness-visibility";
+
+type Push = ((name: string, payload: unknown) => void) | null | undefined;
+
+async function allProjects(): Promise<Project[]> {
+	return [...await data.loadProjects(), ...await data.loadVirtualProjects()];
+}
+
+async function harnessTasks(): Promise<Task[]> {
+	const found: Task[] = [];
+	for (const project of await allProjects()) {
+		for (const task of await data.loadTasksUnfiltered(project)) {
+			if (isHarnessTask(task)) found.push(task);
+		}
+	}
+	return found;
+}
+
+/** Every harness task on disk, whether the switch shows it or not; Settings quotes it while off. */
+export async function countHarnessTasks(): Promise<number> {
+	return (await harnessTasks()).length;
+}
+
+/**
+ * Flip the Own harness switch and tell every open surface, reusing the board's own
+ * events: going off removes each harness card before the push seam starts dropping
+ * their ids, going on adds them back once it lets them through.
+ */
+export async function applyOwnHarnessSetting(enabled: boolean, push: Push): Promise<void> {
+	if (enabled === isOwnHarnessEnabled()) return;
+	const tasks = await harnessTasks();
+	if (!enabled) {
+		for (const task of tasks) push?.("taskRemoved", { projectId: task.projectId, taskId: task.id });
+		setOwnHarnessEnabled(false);
+		return;
+	}
+	setOwnHarnessEnabled(true);
+	for (const task of tasks) push?.("taskUpdated", { projectId: task.projectId, task });
+}

@@ -2107,3 +2107,42 @@ describe("CreateTaskModal — task type presets", () => {
 		expect(mockedApi.request.createTask.mock.calls[0][0].taskType).toBeUndefined();
 	});
 });
+
+// ================================================================
+// Runs in: dev3's own harness (beta, setting-gated)
+// ================================================================
+
+describe("CreateTaskModal — Runs in", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockedApi.request.createTask.mockResolvedValue(mockTask);
+		mockedApi.request.getProjectCurrentBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false, behindOrigin: 0 });
+		mockedApi.request.listAgentSkills.mockResolvedValue([]);
+	});
+
+	it("offers no host choice while Own harness is off", async () => {
+		mockedApi.request.getGlobalSettings.mockResolvedValue({} as GlobalSettings);
+		renderModal({ onCreateAndRun: vi.fn() });
+		await waitFor(() => expect(mockedApi.request.getGlobalSettings).toHaveBeenCalled());
+		expect(screen.queryByTestId("agent-host-harness")).not.toBeInTheDocument();
+	});
+
+	it("creates a harness task with no Save & Start or Scratch once the harness is picked", async () => {
+		mockedApi.request.getGlobalSettings.mockResolvedValue({ experimentalOwnHarness: true } as GlobalSettings);
+		renderModal({ onCreateAndRun: vi.fn() });
+		const harness = await screen.findByTestId("agent-host-harness");
+		expect(screen.getByTestId("agent-host-terminal")).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByText("Save & Start")).toBeInTheDocument();
+
+		await userEvent.click(harness);
+		expect(harness).toHaveAttribute("aria-checked", "true");
+		expect(screen.queryByText("Save & Start")).not.toBeInTheDocument();
+		expect(screen.queryByText("Scratch Task")).not.toBeInTheDocument();
+
+		await fillText(screen.getByPlaceholderText("Describe what needs to be done..."), "Try the harness");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(mockedApi.request.createTask).toHaveBeenCalledWith(
+			expect.objectContaining({ description: "Try the harness", agentHost: "harness" }),
+		));
+	});
+});

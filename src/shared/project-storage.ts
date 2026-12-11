@@ -23,6 +23,7 @@ export type StorageTask = {
 	id: string;
 	taskDirLocation?: "project";
 	worktreePath?: string | null;
+	agentHost?: "harness";
 };
 
 function shortId(taskId: string): string {
@@ -56,8 +57,25 @@ export function projectDataDir(dev3Home: string, project: StorageProject): strin
 	return storesInProject(project) ? inProjectDataDir(project.path) : legacyProjectDataDir(dev3Home, project.path);
 }
 
+export const TASKS_FILE_NAME = "tasks.json";
+/**
+ * Harness tasks (`Task.agentHost: "harness"`) live in a parallel file next to
+ * `tasks.json`, so builds that predate the harness never read them
+ * (`decisions/2026/12/09/own-harness-design.md`, D5).
+ */
+export const HARNESS_TASKS_FILE_NAME = "harness-tasks.json";
+
 export function projectTasksFile(dev3Home: string, project: StorageProject): string {
-	return `${projectDataDir(dev3Home, project)}/tasks.json`;
+	return `${projectDataDir(dev3Home, project)}/${TASKS_FILE_NAME}`;
+}
+
+export function projectHarnessTasksFile(dev3Home: string, project: StorageProject): string {
+	return `${projectDataDir(dev3Home, project)}/${HARNESS_TASKS_FILE_NAME}`;
+}
+
+/** Every file holding a project's task records, `tasks.json` first. */
+export function projectTaskFiles(dev3Home: string, project: StorageProject): { board: string; harness: string } {
+	return { board: projectTasksFile(dev3Home, project), harness: projectHarnessTasksFile(dev3Home, project) };
 }
 
 /** Parent of a project's task dirs, for task dirs created in `location`. */
@@ -67,9 +85,24 @@ export function projectWorktreesRoot(dev3Home: string, projectPath: string, loca
 		: `${dev3Home}/worktrees/${projectStorageKey(projectPath)}`;
 }
 
-/** Both roots a project's task dirs may sit under, whatever the current setting. */
+/**
+ * Parent of a project's harness task dirs. A root of its own, so an older build's
+ * `doctor --worktrees`, which scans only `worktrees/`, never reports them as orphans.
+ */
+export function projectHarnessWorktreesRoot(dev3Home: string, projectPath: string, location?: "project"): string {
+	return location === "project"
+		? `${inProjectRoot(projectPath)}/harness-worktrees`
+		: `${dev3Home}/harness-worktrees/${projectStorageKey(projectPath)}`;
+}
+
+/** Every root a project's task dirs may sit under, whatever the current setting. */
 export function allProjectWorktreesRoots(dev3Home: string, projectPath: string): string[] {
-	return [projectWorktreesRoot(dev3Home, projectPath), projectWorktreesRoot(dev3Home, projectPath, "project")];
+	return [
+		projectWorktreesRoot(dev3Home, projectPath),
+		projectWorktreesRoot(dev3Home, projectPath, "project"),
+		projectHarnessWorktreesRoot(dev3Home, projectPath),
+		projectHarnessWorktreesRoot(dev3Home, projectPath, "project"),
+	];
 }
 
 /**
@@ -87,10 +120,11 @@ export function taskDirFor(dev3Home: string, project: StorageProject, task: Stor
 			if (stored === `${root}/${id}/worktree`) return `${root}/${id}`;
 		}
 	}
-	return `${projectWorktreesRoot(dev3Home, project.path, task.taskDirLocation)}/${id}`;
+	const root = task.agentHost === "harness" ? projectHarnessWorktreesRoot : projectWorktreesRoot;
+	return `${root(dev3Home, project.path, task.taskDirLocation)}/${id}`;
 }
 
-const IN_PROJECT_TASK_PATH_RE = /^(.+)\/\.dev3\/worktrees\/([0-9a-f]{8})(?:\/(.*))?$/i;
+const IN_PROJECT_TASK_PATH_RE = /^(.+)\/\.dev3\/(worktrees|harness-worktrees)\/([0-9a-f]{8})(?:\/(.*))?$/i;
 
 /**
  * Recognise a path inside an in-project task dir. `inWorktree` is true for the
@@ -102,9 +136,9 @@ export function parseInProjectTaskPath(
 	const path = toPosixSeparators(rawPath).replace(/\/+$/, "");
 	const match = IN_PROJECT_TASK_PATH_RE.exec(path);
 	if (!match) return null;
-	const [, projectPath, id, rest = ""] = match;
+	const [, projectPath, rootName, id, rest = ""] = match;
 	const inWorktree = rest === "worktree" || rest.startsWith("worktree/");
-	return { projectPath, shortId: id.toLowerCase(), taskDir: `${projectPath}/${IN_PROJECT_DIR}/worktrees/${id}`, inWorktree };
+	return { projectPath, shortId: id.toLowerCase(), taskDir: `${projectPath}/${IN_PROJECT_DIR}/${rootName}/${id}`, inWorktree };
 }
 
 /** True for any path at or below an in-project task dir. */

@@ -29,7 +29,7 @@ import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./ch
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
-import type { Task } from "./task";
+import type { Task, TaskAgentHost } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
 import type { ColumnAgentConfig, ColumnAgentFailureReason, ColumnAgentIdentity } from "./column-agents";
 import type { AgentModelAvailability, CodingAgent } from "./coding-agents";
@@ -796,7 +796,7 @@ export type AppRPCSchema = {
 				 * `renameTask`'s customTitle: this does NOT mark the title user-edited,
 				 * so an agent may still rename it.
 				 */
-				params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean };
+				params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean; agentHost?: TaskAgentHost };
 				response: Task;
 			};
 			/** Stored PR a review task reviews; looks it up once for tasks created before it was stored. */
@@ -853,6 +853,11 @@ export type AppRPCSchema = {
 			setTaskHidden: {
 				params: { taskId: string; projectId: string; hidden: boolean };
 				response: Task[];
+			};
+			/** Starts a To Do harness task without the agent launch modal: folder only, no terminal. */
+			startHarnessTask: {
+				params: { taskId: string; projectId: string };
+				response: Task;
 			};
 			moveTask: {
 				// `clientPlayedSound`: the initiating renderer owns this move's sound — it
@@ -2055,6 +2060,11 @@ export type AppRPCSchema = {
 			getFreezeDiagnosticsStatus: {
 				params: void;
 				response: { supported: boolean; running: boolean; directory: string };
+			};
+			/** Harness tasks on disk, shown or not; Settings quotes the count while Own harness is off. */
+			getHarnessTaskCount: {
+				params: void;
+				response: { count: number };
 			};
 			getPreventSleepState: {
 				params: void;

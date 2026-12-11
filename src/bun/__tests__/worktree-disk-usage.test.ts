@@ -4,7 +4,7 @@ vi.mock("../spawn", () => ({ spawn: vi.fn(), spawnSync: vi.fn() }));
 vi.mock("../data", () => ({
 	loadProjects: vi.fn(async () => [{ id: "p1" }]),
 	loadVirtualProjects: vi.fn(async () => [{ id: "ops", kind: "virtual" }]),
-	loadTasks: vi.fn(async (project: { id: string }) =>
+	loadTasksUnfiltered: vi.fn(async (project: { id: string }) =>
 		project.id === "ops"
 			? [
 					{ id: "eeeeeeee-5", title: "Own folder", worktreePath: "/Users/me/.openclaw", opsWorkDir: "/Users/me/.openclaw" },

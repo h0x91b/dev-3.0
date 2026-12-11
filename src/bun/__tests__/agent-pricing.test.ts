@@ -64,6 +64,8 @@ describe("resolveModelRate", () => {
 		expect(resolveModelRate("gpt-5-codex"), "prices Codex models with OpenAI cached-input rates").toMatchObject({ input: 1.25, output: 10, cacheRead: 0.125 });
 
 		// prices the GPT-6 lineup at its short-context API rates
+		expect(resolveModelRate("gpt-6.3-astra"), "prices the GPT-6 lineup at its short-context API rates").toMatchObject({ input: 8, output: 40, cacheWrite5m: 10, cacheRead: 0.4 });
+		expect(resolveModelRate("openai/gpt-6.3-astra"), "prices the GPT-6 lineup at its short-context API rates").toMatchObject({ input: 8, output: 40 });
 		expect(resolveModelRate("gpt-6.2-astra"), "prices the GPT-6 lineup at its short-context API rates").toMatchObject({ input: 8, output: 40, cacheWrite5m: 10, cacheRead: 0.4 });
 		expect(resolveModelRate("gpt-6.2-sol"), "prices the GPT-6 lineup at its short-context API rates").toMatchObject({ input: 2, output: 10, cacheWrite5m: 2.5, cacheRead: 0.1 });
 		expect(resolveModelRate("openai/gpt-6.2-astra"), "prices the GPT-6 lineup at its short-context API rates").toMatchObject({ input: 8, output: 40 });

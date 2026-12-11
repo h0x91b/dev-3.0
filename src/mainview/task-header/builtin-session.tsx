@@ -201,8 +201,10 @@ function PaneControlsItem() {
 	);
 }
 
+/** Every session control drives a terminal agent; a harness task has none (Task.agentHost). */
 function item(id: string, component: ComponentType<SlotItemProps>, when?: TaskHeaderItem["when"]): TaskHeaderItem {
-	return { id: `builtin:session.${id}`, region: "session", label: `taskHeaderItem.session.${id}` as TranslationKey, component, when };
+	const terminalWhen: TaskHeaderItem["when"] = (scope) => scope.task.agentHost !== "harness" && (when ? when(scope) : true);
+	return { id: `builtin:session.${id}`, region: "session", label: `taskHeaderItem.session.${id}` as TranslationKey, component, when: terminalWhen };
 }
 
 /** The session bar, left to right; the narrow sheet's session section reads the same order. */

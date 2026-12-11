@@ -102,6 +102,8 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	// and flashing that on every macOS/Linux launch would put a plainly wrong sentence
 	// on screen — worse than a toggle that is briefly live on Windows.
 	const [prOriginTaskLinkSupported, setPrOriginTaskLinkSupported] = useState(true);
+	// Null until the host answers; the Own harness row only quotes a known count.
+	const [harnessTaskCount, setHarnessTaskCount] = useState<number | null>(null);
 	// Null until the host answers whether this machine can be sampled at all.
 	const [freezeDiagnostics, setFreezeDiagnostics] = useState<
 		{ supported: boolean; running: boolean; directory: string } | null
@@ -283,6 +285,12 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	useEffect(() => {
 		refreshFreezeDiagnostics();
 	}, [refreshFreezeDiagnostics]);
+
+	useEffect(() => {
+		api.request.getHarnessTaskCount()
+			.then((result) => setHarnessTaskCount(result.count))
+			.catch(() => {});
+	}, []);
 
 	useEffect(() => {
 		return () => clearTimeout(resetTimerRef.current);
@@ -847,6 +855,17 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
+	const handleOwnHarnessToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange(
+				// Sent either way: the host keeps its stored value when the key is absent.
+				{ experimentalOwnHarness: enabled },
+				{ tracking: { setting: "experimental_own_harness", value: String(enabled) } },
+			);
+		},
+		[persistSettingChange],
+	);
+
 	const handleFreezeDiagnosticsToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange(
@@ -1040,6 +1059,8 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		cliArmedInstance,
 		cliInstallStatus,
 		freezeDiagnostics,
+		harnessTaskCount,
+		handleOwnHarnessToggle,
 		hostSettingsLoaded,
 		nativeTerminalAvailability,
 		newTaskTerminalBackend,

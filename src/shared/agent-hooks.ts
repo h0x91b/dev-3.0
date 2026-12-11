@@ -563,13 +563,13 @@ function claudePermissionCommand(questionsCmd: string, dialect: HookCliDialect):
 
 /**
  * True when `folder` is a working directory dev3 created and removes with the
- * task: a worktree or ops folder under the dev3 home, or an in-project task dir.
+ * task: a worktree, harness or ops folder under the dev3 home, or an in-project task dir.
  */
 export function isDev3OwnedFolder(folder: string, env: Record<string, string | undefined> = process.env): boolean {
 	const normalize = (path: string) => path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
 	const target = normalize(folder);
 	const home = normalize(resolveDev3Home(env));
-	return [`${home}/worktrees/`, `${home}/ops/`].some((root) => target.startsWith(root)) || isInProjectTaskPath(target);
+	return [`${home}/worktrees/`, `${home}/harness-worktrees/`, `${home}/ops/`].some((root) => target.startsWith(root)) || isInProjectTaskPath(target);
 }
 
 export function buildClaudeHooks(

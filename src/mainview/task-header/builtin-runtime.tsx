@@ -137,6 +137,9 @@ function ArtifactsItem() {
 }
 
 const notVirtual = (scope: TaskHeaderScope) => scope.project.kind !== "virtual";
+// Scripts, the dev server and the file explorer open beside a terminal a harness task does not have.
+const hasTerminal = (scope: TaskHeaderScope) => scope.task.agentHost !== "harness";
+const terminalNotVirtual = (scope: TaskHeaderScope) => notVirtual(scope) && hasTerminal(scope);
 
 function item(id: string, component: ComponentType<SlotItemProps>, when?: TaskHeaderItem["when"]): TaskHeaderItem {
 	return { id: `builtin:runtime.${id}`, region: "runtime", label: `taskHeaderItem.runtime.${id}` as TranslationKey, component, when };
@@ -145,10 +148,10 @@ function item(id: string, component: ComponentType<SlotItemProps>, when?: TaskHe
 /** The runtime bar, left to right; registration order is display order. */
 export const RUNTIME_ITEMS: readonly TaskHeaderItem[] = [
 	item("open-in", OpenInItem),
-	item("file-explorer", FileExplorerItem),
-	item("scripts", ScriptsItem, notVirtual),
-	item("dev-server", DevServerItem, notVirtual),
-	item("dev-server-setup", DevServerSetupItem, notVirtual),
+	item("file-explorer", FileExplorerItem, hasTerminal),
+	item("scripts", ScriptsItem, terminalNotVirtual),
+	item("dev-server", DevServerItem, terminalNotVirtual),
+	item("dev-server-setup", DevServerSetupItem, terminalNotVirtual),
 	item("ports", PortsItem),
 	item("images", ImagesItem),
 	item("artifacts", ArtifactsItem),

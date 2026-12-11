@@ -1467,6 +1467,7 @@ const COMMANDS: CommandHelp[] = [
 					"                 watch, so subscribe after the push you wait for (the message names the SHA).",
 					"                 Its merge offers no completion of your task. Your own branch's PR behaves as",
 					"                 without --pr. No such PR exits 38; already merged or closed exits 43.",
+					"                 A PR in another repository cannot be watched: a URL or owner/repo#N is refused.",
 					"--off [--pr <N>] Remove every watch of the task, or only those on PR N. --list prints them.",
 					"The command stores the subscription in the app and exits; dev3 types the message into",
 					"this agent when it is quiet. Never poll `gh` or set a timer for it.",

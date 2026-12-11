@@ -276,8 +276,10 @@ function BuiltinAdvancedExperienceSection() {
 			t={s.t}
 			globalSettings={s.globalSettings}
 			freezeDiagnostics={s.freezeDiagnostics}
+			harnessTaskCount={s.harnessTaskCount}
 			onTerminalBidiToggle={s.handleTerminalBidiToggle}
 			onAgentTrafficToggle={s.handleAgentTrafficToggle}
+			onOwnHarnessToggle={s.handleOwnHarnessToggle}
 			onFreezeDiagnosticsToggle={s.handleFreezeDiagnosticsToggle}
 		/>
 	);

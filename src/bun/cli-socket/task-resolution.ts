@@ -2,7 +2,8 @@ import type { AgentMessageSource, Project, Task, TaskEpicRef, TaskOriginParent }
 import { getEpicById } from "../epics-data";
 import { seqIsShared } from "../../shared/agent-message-envelope";
 import { parseTaskHandle, projectMatchesQualifier } from "../../shared/task-refs";
-import { ID_PREFIX_MIN_LENGTH, getTaskTitle, isCoordinatorTask, parentTaskIdOf } from "../../shared/types";
+import { HARNESS_TASK_HIDDEN_PREFIX, ID_PREFIX_MIN_LENGTH, getTaskTitle, isCoordinatorTask, parentTaskIdOf } from "../../shared/types";
+import { isOwnHarnessEnabled } from "../harness-visibility";
 import * as data from "../data";
 import { loadEffectiveTaskHistory } from "../task-blobs";
 import { captureSenderAgent } from "../scheduled-message-author";
@@ -97,6 +98,15 @@ export function findTaskByRef(tasks: Task[], ref: string, variantIndex?: number)
 		return findByIdPrefix(tasks, ref, "task");
 	}
 	const matches = tasks.filter((t) => taskMatchesSeqRef(t, parsed));
+	// The task holding the seq now wins for good; an alias answers only while nobody does.
+	if (matches.length === 0) {
+		const aliased = tasks.filter((t) => t.seqAliases?.includes(parsed.seq));
+		if (aliased.length === 1) return aliased[0];
+		if (aliased.length > 1) {
+			const shown = aliased.map((t) => `${t.id.slice(0, 8)} (now seq:${t.seq})`).join(", ");
+			throw new Error(`Task ref "${ref}" is ambiguous: ${aliased.length} renumbered harness tasks once held seq:${parsed.seq} (${shown}). Address one of them by id.`);
+		}
+	}
 	if (variantIndex !== undefined && matches.length > 0) {
 		const picked = matches.filter((t) => t.variantIndex === variantIndex);
 		if (picked.length === 0) {
@@ -148,6 +158,8 @@ export function taskNotFoundError(ref: string, scopedProject?: Project): Error {
  * plain message rather than swallowing the real error.
  */
 export async function scopedTaskNotFoundError(ref: string, scopedProject: Project): Promise<Error> {
+	const hidden = await hiddenHarnessTaskError(ref, [scopedProject]);
+	if (hidden) return hidden;
 	const base = taskNotFoundError(ref, scopedProject);
 	try {
 		const elsewhere: string[] = [];
@@ -173,6 +185,38 @@ export async function scopedTaskNotFoundError(ref: string, scopedProject: Projec
 	} catch {
 		return base;
 	}
+}
+
+/**
+ * The refusal for a ref that names a harness task hidden by the setting, or null.
+ * A hidden task answers "not found" everywhere; this tells a caller WHY, with its
+ * own exit code, so nothing aimed at it is queued silently (design D5, W10).
+ */
+export async function hiddenHarnessTaskError(ref: string, projects: Project[]): Promise<Error | null> {
+	if (isOwnHarnessEnabled()) return null;
+	const seqRef = parseSeqRef(ref);
+	const boardRef = seqRef ? `seq:${seqRef.seq}` : ref;
+	for (const project of projects) {
+		let hidden: Task[];
+		try {
+			hidden = await data.loadHiddenHarnessTasks(project);
+		} catch {
+			continue;
+		}
+		if (hidden.length === 0) continue;
+		let match: Task | null;
+		try {
+			match = findTaskByRef(hidden, boardRef);
+		} catch {
+			match = hidden[0];
+		}
+		if (!match) continue;
+		return new Error(
+			`${HARNESS_TASK_HIDDEN_PREFIX}Task ${ref} is run by dev3's own harness, which is off ` +
+			"(Settings → Advanced Experience). Nothing was sent or changed.",
+		);
+	}
+	return null;
 }
 
 /**
@@ -269,7 +313,7 @@ export async function resolveReviewTask(taskId: string, projectId: string | unde
 		const project = await data.getProject(projectId);
 		const tasks = await data.loadTasks(project);
 		const found = findTaskByRef(tasks, taskId);
-		if (!found) throw taskNotFoundError(taskId, project);
+		if (!found) throw await scopedTaskNotFoundError(taskId, project);
 		return { project, task: found };
 	}
 	const found = await resolveTaskAcrossProjects(taskId);
@@ -321,6 +365,10 @@ export async function resolveTaskAcrossProjects(taskId: string, variantIndex?: n
 			const shown = matches.map((m) => `${m.task.id.slice(0, 8)} (${m.project.name})`).join(", ");
 			throw new Error(`Task ref "${taskId}" matches ${matches.length} tasks across projects (${shown}). Pass --project to disambiguate.`);
 		}
+		if (matches.length === 0) {
+			const hidden = await hiddenHarnessTaskError(taskId, projects);
+			if (hidden) throw hidden;
+		}
 		return matches[0] ?? null;
 	}
 
@@ -334,6 +382,8 @@ export async function resolveTaskAcrossProjects(taskId: string, variantIndex?: n
 			if (err instanceof Error && err.message.startsWith("Ambiguous")) throw err;
 		}
 	}
+	const hidden = await hiddenHarnessTaskError(taskId, projects);
+	if (hidden) throw hidden;
 	return null;
 }
 

@@ -133,6 +133,14 @@ export function taskResetConsentMatches(task: ResetConsentFields, consent: TaskR
  */
 export const TASK_REF_UNRESOLVED_PREFIX = "task-ref-unresolved: ";
 
+/**
+ * Prefix on the rejection of any CLI request that names a harness task while
+ * the own-harness beta is off (`dev3 message`, scheduled messages,
+ * `--start-after`, `pr watch`, …). The CLI strips it and exits with
+ * `CLI_EXIT_CODE_HARNESS_TASK_HIDDEN`, so the string is a contract.
+ */
+export const HARNESS_TASK_HIDDEN_PREFIX = "harness-task-hidden: ";
+
 export const MERGE_COMPLETE_ELIGIBLE_STATUSES: TaskStatus[] = [
 	"user-questions",
 	"review-by-user",

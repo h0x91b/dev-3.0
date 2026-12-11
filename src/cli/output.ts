@@ -1,10 +1,12 @@
 import {
 	CLI_EXIT_CODE_APP_NOT_RUNNING,
 	CLI_EXIT_CODE_COMMAND_FAILED,
+	CLI_EXIT_CODE_HARNESS_TASK_HIDDEN,
 	CLI_EXIT_CODE_INTERNAL_ERROR,
 	CLI_EXIT_CODE_SUCCESS,
 	CLI_EXIT_CODE_USAGE_ERROR,
 } from "../shared/cli-exit-codes";
+import { HARNESS_TASK_HIDDEN_PREFIX } from "../shared/types/task-status";
 
 /**
  * Print a table with column headers and rows.
@@ -36,6 +38,12 @@ export function printDetail(fields: Array<[string, string]>): void {
 }
 
 export function exitError(message: string, detail?: string, code = CLI_EXIT_CODE_COMMAND_FAILED): never {
+	// Every command surfaces the server's error here, so a hidden harness task gets its own code whichever command hit it.
+	const hidden = message.indexOf(HARNESS_TASK_HIDDEN_PREFIX);
+	if (hidden !== -1) {
+		message = message.slice(0, hidden) + message.slice(hidden + HARNESS_TASK_HIDDEN_PREFIX.length);
+		code = CLI_EXIT_CODE_HARNESS_TASK_HIDDEN;
+	}
 	process.stderr.write(`error: ${message}\n`);
 	if (detail) {
 		for (const line of detail.split("\n")) {

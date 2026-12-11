@@ -131,9 +131,9 @@ export function newestWorktreeConversation(
 	return null;
 }
 
-/** The task container directory that holds `worktree/`, `logs/`, `diffs/`. */
-export function taskContainerDir(dev3Home: string, projectSlug: string, taskShortId: string): string {
-	return `${dev3Home}/worktrees/${projectSlug}/${taskShortId}`;
+/** The task container directory that holds `worktree/`, `logs/`, `diffs/`; harness tasks sit under `harness-worktrees`. */
+export function taskContainerDir(dev3Home: string, projectSlug: string, taskShortId: string, rootName: "worktrees" | "harness-worktrees" = "worktrees"): string {
+	return `${dev3Home}/${rootName}/${projectSlug}/${taskShortId}`;
 }
 
 /** Where one task's parsed conversations are kept. */

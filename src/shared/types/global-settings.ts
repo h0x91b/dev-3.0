@@ -162,6 +162,12 @@ export interface GlobalSettings {
 	 * too, not only for the next launch.
 	 */
 	freezeDiagnosticsEnabled?: boolean;
+	/**
+	 * Beta: dev3's own agent harness. Off unless the key is an explicit `true`.
+	 * While off, harness tasks are hidden everywhere — board, search, CLI,
+	 * notifications — and nothing runs for them; their data stays on disk.
+	 */
+	experimentalOwnHarness?: boolean;
 	/** Effective hidden ids, retained for older installed versions. */
 	hiddenControls?: string[];
 	/** Personal choices survive applying and removing the Simplified Mode preset. */

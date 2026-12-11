@@ -8,8 +8,10 @@ export default function AdvancedExperienceSection({
 	t,
 	globalSettings,
 	freezeDiagnostics,
+	harnessTaskCount = null,
 	onTerminalBidiToggle,
 	onAgentTrafficToggle,
+	onOwnHarnessToggle,
 	onFreezeDiagnosticsToggle,
 }: {
 	t: TFunction;
@@ -17,8 +19,11 @@ export default function AdvancedExperienceSection({
 	/** Null until the host answers — the row stays inert rather than guessing
 	 *  that the machine running the app can be sampled. */
 	freezeDiagnostics: { supported: boolean; running: boolean; directory: string } | null;
+	/** Harness tasks on disk; null until the host answers. Quoted only while the beta is off. */
+	harnessTaskCount?: number | null;
 	onTerminalBidiToggle: (enabled: boolean) => void;
 	onAgentTrafficToggle: (enabled: boolean) => void;
+	onOwnHarnessToggle: (enabled: boolean) => void;
 	onFreezeDiagnosticsToggle: (enabled: boolean) => void;
 }) {
 	// Default-on: absent is "never chose", not "off".
@@ -26,6 +31,8 @@ export default function AdvancedExperienceSection({
 	const trafficEnabled = globalSettings.experimentalAgentTraffic !== false;
 	// Default-off: only an explicit true opts in.
 	const freezeEnabled = globalSettings.freezeDiagnosticsEnabled === true;
+	const ownHarnessEnabled = globalSettings.experimentalOwnHarness === true;
+	const hiddenHarnessCount = !ownHarnessEnabled && harnessTaskCount ? harnessTaskCount : 0;
 	const freezeSupported = freezeDiagnostics?.supported === true;
 
 	return (
@@ -70,6 +77,30 @@ export default function AdvancedExperienceSection({
 					/>
 					<p className="text-fg-muted text-xs mt-2">
 						{t("settings.agentTrafficCaveat")}
+					</p>
+				</div>
+			</SettingsEntry>
+
+			<SettingsEntry anchor="experimental-own-harness">
+				<div>
+					<p className="block text-fg text-sm font-semibold mb-2">
+						{t("settings.ownHarness")}
+					</p>
+					<p className="text-fg-3 text-sm mb-3">{t("settings.ownHarnessDesc")}</p>
+					<SettingsToggle
+						checked={ownHarnessEnabled}
+						ariaLabel={t("settings.ownHarness")}
+						onLabel={t("settings.on")}
+						offLabel={t("settings.off")}
+						onToggle={() => onOwnHarnessToggle(!ownHarnessEnabled)}
+					/>
+					{hiddenHarnessCount > 0 ? (
+						<p className="text-fg-2 text-xs mt-2 tabular-nums" data-testid="own-harness-hidden-count">
+							{t.plural("settings.ownHarnessHiddenCount", hiddenHarnessCount)}
+						</p>
+					) : null}
+					<p className="text-fg-muted text-xs mt-2">
+						{t("settings.ownHarnessCaveat")}
 					</p>
 				</div>
 			</SettingsEntry>
