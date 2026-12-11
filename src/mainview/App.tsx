@@ -506,14 +506,14 @@ function App() {
 			const detail = (e as CustomEvent<LaunchRequestedDetail>).detail;
 			// A harness task has no agent or variants to pick: start it, or ignore an add-attempts ask.
 			if (detail.task.agentHost === "harness") {
-				if (detail.mode !== "addAttempts") void startHarnessTask({ task: detail.task, project: detail.project, dispatch, t });
+				if (detail.mode !== "addAttempts") void startHarnessTask({ task: detail.task, project: detail.project, targetStatus: detail.targetStatus, dispatch, t });
 				return;
 			}
 			setLaunchModal(detail);
 		};
 		window.addEventListener(LAUNCH_REQUESTED_EVENT, onLaunchRequested);
 		return () => window.removeEventListener(LAUNCH_REQUESTED_EVENT, onLaunchRequested);
-	},[dispatch, t]);
+	}, [dispatch, t]);
 	// Lightbox for images an agent surfaced via `dev3 show-image`, bound to a task.
 	// `newIds` freezes which images were unread at open time: opening marks them
 	// read, so without the snapshot the "these three are new" highlight would

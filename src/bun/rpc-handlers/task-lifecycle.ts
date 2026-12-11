@@ -1531,11 +1531,16 @@ async function setNewTaskTerminalBackend(params: {
  * Start a To Do harness task: the lifecycle prepares its folder under the harness root and
  * launches nothing, since a harness task never has a terminal agent to pick.
  */
-async function startHarnessTask(params: { taskId: string; projectId: string }): Promise<Task> {
+async function startHarnessTask(params: { taskId: string; projectId: string; targetStatus?: TaskStatus }): Promise<Task> {
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
 	if (!isHarnessTask(task)) throw new Error("Only a harness task starts without an agent launch");
-	return moveTask({ taskId: task.id, projectId: project.id, newStatus: "in-progress", enforceAllowedTransition: true, explicitLaunch: true });
+	if (task.status !== "todo") throw new Error(`Only a To Do harness task can be started (got ${task.status})`);
+	// Like spawnVariants, a launch lands in any active column it was dropped on; the agent
+	// transition table (todo → in-progress only) is for agents, not for the user's drop.
+	const newStatus = params.targetStatus ?? "in-progress";
+	if (!ACTIVE_STATUSES.includes(newStatus)) throw new Error(`A harness task starts into an active column (got ${newStatus})`);
+	return moveTask({ taskId: task.id, projectId: project.id, newStatus, explicitLaunch: true });
 }
 
 export const taskLifecycleHandlers = {

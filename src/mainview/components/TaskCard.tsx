@@ -1372,7 +1372,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 							{devServerControl}
 							{watchButton}
 							<div className="flex-1" />
-							{isActive && !spawnVariantHidden && (
+							{isActive && !spawnVariantHidden && task.agentHost !== "harness" && (
 								<Tooltip content={t("task.addVariant")} detail={t("ttip.task.addVariant")}>
 									<button
 										onClick={(e) => {

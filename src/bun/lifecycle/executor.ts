@@ -766,6 +766,12 @@ export async function runCleanupScript(
 	transition: CleanupTransition,
 ): Promise<void> {
 	if (!task.worktreePath || !existsSync(task.worktreePath)) return;
+	// A harness task never ran the setup script (it lives in the terminal launch), so there is
+	// nothing for the cleanup to undo, and it must not start a tmux server (own-harness D5).
+	if (isHarnessTask(task)) {
+		log.info("Skipping the cleanup script: a harness task never ran the setup script", { taskId: task.id.slice(0, 8) });
+		return;
+	}
 	// With the git workflow off the task ran in the user's own folder, which a
 	// cleanup script written for a throwaway worktree must never touch.
 	if (project.kind !== "virtual" && !taskUsesWorktree(project, task)) return;

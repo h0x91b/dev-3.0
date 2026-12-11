@@ -18,6 +18,7 @@ vi.mock("../rpc", () => ({
 	api: {
 		request: {
 			getSystemMemory: vi.fn().mockResolvedValue(null),
+			startHarnessTask: vi.fn(),
 			getAllProjectTasks: vi.fn().mockResolvedValue([]),
 			getSystemLoad: vi.fn().mockResolvedValue(null),
 			checkSystemRequirements: vi.fn().mockResolvedValue([]),
@@ -289,6 +290,7 @@ import { setAgentTrafficEnabledForTests, syncAgentTrafficFromGlobalSettings } fr
 import { OPEN_AGENT_TRAFFIC_LOG_EVENT, openAgentTrafficLog } from "../agent-traffic-events";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { installTaskPanelBuiltins } from "../task-panels/__tests__/install-builtins";
+import { LAUNCH_REQUESTED_EVENT, type LaunchRequestedDetail } from "../utils/moveTaskToStatus";
 
 const mockedAdjustZoom = vi.mocked(adjustZoom);
 
@@ -5742,5 +5744,44 @@ describe("Browser-mode Safari top band", () => {
 		const header = screen.getByRole("banner", { name: "Application header" });
 		expect(header).not.toHaveClass("sticky", "pt-[env(safe-area-inset-top,0px)]");
 		expect(header.querySelector(".glass-header")).not.toBeNull();
+	});
+});
+
+describe("App launch requests for a harness task", () => {
+	const project = { id: "proj-h", name: "P", path: "/p" } as never;
+	const harnessTask = { id: "h-1", seq: 4, projectId: "proj-h", title: "H", status: "todo", agentHost: "harness" } as never;
+
+	beforeEach(() => {
+		(window as Window & { __electrobunWebviewId?: number }).__electrobunWebviewId = 1;
+		rpcTransport.isElectrobun = true;
+		vi.clearAllMocks();
+		vi.mocked(api.request.checkSystemRequirements).mockResolvedValue([]);
+		vi.mocked(api.request.getProjects).mockResolvedValue([]);
+		vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: null });
+		vi.mocked(api.request.listTmuxSessions).mockResolvedValue([]);
+		vi.mocked(api.request.startHarnessTask).mockResolvedValue({ ...(harnessTask as object), status: "user-questions" } as never);
+	});
+
+	function requestLaunch(detail: Partial<LaunchRequestedDetail>) {
+		act(() => {
+			window.dispatchEvent(new CustomEvent(LAUNCH_REQUESTED_EVENT, {
+				detail: { task: harnessTask, project, targetStatus: "in-progress", ...detail },
+			}));
+		});
+	}
+
+	it("starts it in the dropped column instead of opening the launch modal", async () => {
+		await renderApp();
+		requestLaunch({ targetStatus: "user-questions" });
+		await waitFor(() => expect(api.request.startHarnessTask).toHaveBeenCalledWith({ taskId: "h-1", projectId: "proj-h", targetStatus: "user-questions" }));
+		expect(document.getElementById("launch-variants-title")).toBeNull();
+	});
+
+	it("ignores an add-attempts ask, since a harness task has no variants", async () => {
+		await renderApp();
+		requestLaunch({ mode: "addAttempts" });
+		await act(async () => { await Promise.resolve(); });
+		expect(api.request.startHarnessTask).not.toHaveBeenCalled();
+		expect(document.getElementById("launch-variants-title")).toBeNull();
 	});
 });
