@@ -505,6 +505,7 @@ export default function FilePreviewModal({ path, line, taskId, projectId, task, 
 				ref={trapRef}
 				role="dialog"
 				aria-modal="true"
+				data-viewer="file-preview"
 				aria-labelledby="file-preview-title"
 				tabIndex={-1}
 				data-size={size}

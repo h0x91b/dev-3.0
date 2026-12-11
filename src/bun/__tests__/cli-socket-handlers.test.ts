@@ -113,6 +113,7 @@ vi.mock("../rpc-handlers", () => {
 		createTask: vi.fn(),
 		deleteTask: vi.fn(),
 		moveTask: vi.fn(),
+		setTaskStartBranch: vi.fn(),
 		runCleanupScript: vi.fn(),
 		emitTaskSound: vi.fn(),
 		getPushMessage: vi.fn(() => null),
@@ -284,7 +285,7 @@ import * as data from "../data";
 import * as git from "../git";
 import { rememberTaskSession } from "../task-sessions";
 import * as pty from "../pty-server";
-import { activateTask, createTask, deleteTask, moveTask, getPushMessage, notifyFromCliDesktop, isAppForeground, getActiveContext, isNotificationSuppressed, activeNotificationSuppression, isProjectSilenced, pushCliAttention, dropQueuedAttention, pushCliToast, pushCliShowImage, pushCliShowArtifact, setFocusMode, clearMergeNotification } from "../rpc-handlers";
+import { activateTask, createTask, deleteTask, moveTask, setTaskStartBranch, getPushMessage, notifyFromCliDesktop, isAppForeground, getActiveContext, isNotificationSuppressed, activeNotificationSuppression, isProjectSilenced, pushCliAttention, dropQueuedAttention, pushCliToast, pushCliShowImage, pushCliShowArtifact, setFocusMode, clearMergeNotification } from "../rpc-handlers";
 import { appendNotificationLog } from "../notification-log";
 import { loadSettings } from "../settings";
 import { deliverAgentPrompt } from "../agent-prompt-delivery";
@@ -1538,6 +1539,43 @@ describe("task.update — priority", () => {
 		expect(data.setTaskPriority).toHaveBeenCalledWith(project, task.id, "P0");
 		expect(pushFn).toHaveBeenCalledTimes(1);
 		expect((resp.data as { task: Task }).task.priority).toBe("P0");
+	});
+});
+
+describe("task.update: start branch", () => {
+	const project = makeProject();
+	const stranded = makeTask({ id: "stranded-11111111", seq: 21, status: "todo", worktreePath: null, branchName: null, existingBranch: "origin/gone" });
+
+	beforeEach(() => {
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockResolvedValue([stranded]);
+		vi.mocked(setTaskStartBranch).mockReset();
+		vi.mocked(setTaskStartBranch).mockResolvedValue({ ...stranded, existingBranch: null } as Task);
+	});
+
+	it("--no-branch clears the ref and --branch sets it, both through the shared operation", async () => {
+		const cleared = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", noBranch: true }));
+		expect(cleared.ok).toBe(true);
+		expect(setTaskStartBranch).toHaveBeenLastCalledWith(project, stranded.id, null);
+
+		const set = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", branch: " origin/feat/x " }));
+		expect(set.ok).toBe(true);
+		expect(setTaskStartBranch).toHaveBeenLastCalledWith(project, stranded.id, " origin/feat/x ");
+	});
+
+	it("refuses both flags together and an empty ref, and writes nothing", async () => {
+		const both = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", branch: "origin/x", noBranch: true }));
+		expect(both.ok).toBe(false);
+		const empty = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", branch: "  " }));
+		expect(empty.ok).toBe(false);
+		expect(setTaskStartBranch).not.toHaveBeenCalled();
+	});
+
+	it("passes the refusal of the shared operation back to the caller", async () => {
+		vi.mocked(setTaskStartBranch).mockRejectedValue(new Error("A review task starts on its pull request; create a new review task instead."));
+		const resp = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", noBranch: true }));
+		expect(resp.ok).toBe(false);
+		expect(resp.error).toContain("A review task starts on its pull request");
 	});
 });
 

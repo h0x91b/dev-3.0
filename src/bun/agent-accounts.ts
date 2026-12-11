@@ -87,7 +87,7 @@ import {
 } from "../shared/agent-accounts";
 import { ENV_KEY_RE } from "../shared/env-text";
 import { writePiLoginExtension } from "../shared/pi-login-extension";
-import { ensureCodexDev3Rules } from "./codex-rules";
+import { syncCodexDev3Rules } from "./codex-rules";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { spawn } from "./spawn";
@@ -503,9 +503,7 @@ function ensureCodexAccountHome(id: string, paths: AccountPaths): string {
 			log.warn("Failed to symlink shared codex entry", { entry, error: String(err) });
 		}
 	}
-	// `rules/` is per CODEX_HOME and stays unshared: Codex saves the user's
-	// approvals there, so each account gets its own copy of dev3's file instead.
-	ensureCodexDev3Rules(dir, dirname(paths.codexHome));
+	syncCodexDev3Rules(dir, dirname(paths.codexHome));
 	return dir;
 }
 
@@ -780,6 +778,12 @@ function currentCodexIdentity(paths: AccountPaths, registry: Registry): AgentAcc
 		return codexAccountIdentity(entry.id, paths)?.accountId === identity.accountId;
 	});
 	return withCodexWorkspaceName(identity, matchingEntry?.workspaceName);
+}
+
+/** Sync dev3's Codex rules into every existing managed account home at startup; a
+ *  resumed pane can start in one without going through `ensureCodexAccountHome`. */
+export function syncCodexAccountRules(paths: AccountPaths = defaultAccountPaths()): void {
+	for (const dir of listCodexAccountDirs(paths)) syncCodexDev3Rules(dir, dirname(paths.codexHome));
 }
 
 /** Absolute dirs of every managed codex account (each a per-account CODEX_HOME).

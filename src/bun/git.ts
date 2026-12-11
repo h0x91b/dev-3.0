@@ -1528,7 +1528,7 @@ export async function createWorktree(
 
 			log.error("Failed to create worktree from existing branch", { stderr: result.stderr, taskId: task.id });
 			if (!await resolveRef(project.path, existingBranch)) {
-				throw new Error(startBranchMissingMessage(existingBranch));
+				throw new Error(startBranchMissingMessage(existingBranch, task.taskType));
 			}
 			throw new Error(`Failed to create worktree: ${result.stderr}`);
 		}

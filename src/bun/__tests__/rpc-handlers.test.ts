@@ -4895,6 +4895,125 @@ describe("git-operations guards — virtual (Operations) tasks", () => {
 });
 
 // ================================================================
+// handlers.setTaskStartBranch
+// ================================================================
+
+describe("handlers.setTaskStartBranch", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(git.refExists).mockResolvedValue(true);
+		vi.mocked(git.isForeignBranchRef).mockResolvedValue(false);
+	});
+
+	const stranded = (overrides?: Partial<Task>) => makeTask({
+		status: "todo", seq: 7, title: "Keep me", description: "Keep this description",
+		existingBranch: "origin/diver/merged-away", baseBranch: "diver/merged-away", foreignCode: true,
+		preparationError: 'The branch "origin/diver/merged-away" this task starts from no longer exists.',
+		reviewedPr: { number: 42, url: "https://github.com/o/r/pull/42" },
+		...overrides,
+	});
+
+	it("clears the start branch: base branch back to the project default, flags and error cleared, identity untouched", async () => {
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		mockTaskWrites(stranded());
+
+		const saved = await handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null });
+
+		expect(saved.existingBranch).toBeNull();
+		expect(saved.baseBranch).toBe("main");
+		expect(saved.foreignCode).toBe(false);
+		expect(saved.preparationError).toBeNull();
+		expect(saved.reviewedPr).toBeNull();
+		expect(saved).toMatchObject({ seq: 7, title: "Keep me", description: "Keep this description", id: "task-1" });
+		expect(git.refExists).not.toHaveBeenCalled();
+	});
+
+	// Launch compares baseBranch against the raw record (getSourceTaskBranch), as task creation stores it.
+	it("derives the base branch from the raw project record, as task creation does", async () => {
+		const project = makeProject({ defaultBaseBranch: "main" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		mockTaskWrites(stranded());
+
+		const saved = await handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null });
+
+		expect(saved.baseBranch).toBe("main");
+		expect(repoConfig.resolveProjectConfig).not.toHaveBeenCalled();
+	});
+
+	it("points the task at another existing ref and recomputes foreignCode", async () => {
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(git.isForeignBranchRef).mockResolvedValue(true);
+		mockTaskWrites(stranded());
+
+		const saved = await handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: "origin/feat/other" });
+
+		expect(saved.existingBranch).toBe("origin/feat/other");
+		expect(data.deriveTaskBaseBranch).toHaveBeenCalledWith(project, "origin/feat/other");
+		expect(saved.foreignCode).toBe(true);
+		expect(saved.preparationError).toBeNull();
+		expect(saved.reviewedPr).toBeNull();
+	});
+
+	it("refuses a ref that does not exist and changes nothing", async () => {
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(git.refExists).mockResolvedValue(false);
+		mockTaskWrites(stranded());
+
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: "origin/nope" }))
+			.rejects.toThrow(/no ref "origin\/nope" in \S+ — fetch it first\.$/);
+		expect(data.updateTask).not.toHaveBeenCalled();
+	});
+
+	it("refuses a task that is not a fresh To Do task", async () => {
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		mockTaskWrites(makeTask({ status: "in-progress", existingBranch: "origin/x" }));
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null })).rejects.toThrow(/To Do task that has not started/);
+
+		mockTaskWrites(stranded({ worktreePath: "/tmp/old-worktree" }));
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null })).rejects.toThrow(/has no worktree yet/);
+		expect(data.updateTask).not.toHaveBeenCalled();
+	});
+
+	it("refuses a task that works in the project folder", async () => {
+		vi.mocked(data.getProject).mockResolvedValue(makeProject({ gitWorkflow: false }));
+		mockTaskWrites(stranded());
+
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null }))
+			.rejects.toThrow("This task works in the project folder, so it has no start branch.");
+		expect(data.updateTaskWith).not.toHaveBeenCalled();
+	});
+
+	it("refuses an Operations task, even one with its own worktree, and leaves its base branch alone", async () => {
+		const project = makeProject({ id: "vp1", kind: "virtual", path: "/tmp/test-dev3/ops/operations" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		mockTaskWrites(stranded({ projectId: "vp1", baseBranch: "release", attachedRepo: "/Users/me/repo", opsWorktree: true }));
+
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "vp1", branch: null }))
+			.rejects.toThrow("An Operations board has no repository, so its tasks have no start branch.");
+		expect(data.updateTaskWith).not.toHaveBeenCalled();
+	});
+
+	it("allows a task of a no-workflow project that has its own worktree", async () => {
+		vi.mocked(data.getProject).mockResolvedValue(makeProject({ gitWorkflow: false }));
+		mockTaskWrites(stranded({ ownWorktree: true }));
+
+		const saved = await handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null });
+		expect(saved.existingBranch).toBeNull();
+	});
+
+	it("refuses a review task", async () => {
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		mockTaskWrites(stranded({ taskType: "pr-review" }));
+
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null }))
+			.rejects.toThrow("A review task starts on its pull request; create a new review task instead.");
+		expect(data.updateTask).not.toHaveBeenCalled();
+	});
+});
+
+// ================================================================
 // handlers.editTask
 // ================================================================
 
