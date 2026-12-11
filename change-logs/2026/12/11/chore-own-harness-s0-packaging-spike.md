@@ -1,0 +1,1 @@
+Spike (not for release): build the pi SDK into a lazily loaded `harness/` chunk inside the packaged app and drive it from a Bun Worker through an env-gated probe, to prove the own-harness runner can ship in-process.

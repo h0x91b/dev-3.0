@@ -456,6 +456,12 @@ configureHandoffWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "conversatio
 configureClonefileWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clonefile-worker.js"));
 configureClipboardImageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clipboard-image-worker.js"));
 configureWorktreeCleanupWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "worktree-cleanup-worker.js"));
+// S0 harness spike (decisions/2026/12/09/own-harness-design.md): inert unless this env var is set
+// at launch, and imported lazily so a normal start never parses it.
+if (process.env.DEV3_HARNESS_SPIKE_OUT) {
+	const spikeOut = process.env.DEV3_HARNESS_SPIKE_OUT;
+	void import("./harness/spike-probe").then((m) => m.runHarnessSpike(spikeOut, resolve(PATHS.VIEWS_FOLDER, "..")));
+}
 configureFreezeDiagnostics({
 	workerPath: resolve(PATHS.VIEWS_FOLDER, "..", "freeze-diagnostics", "worker.ts"),
 	version: APP_VERSION, build: lastBuildTime,

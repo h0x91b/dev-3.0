@@ -1,0 +1,94 @@
+/**
+ * Builds the pi SDK into `dist/harness/` (copied into the app as `harness/`), the lazily
+ * imported chunk the own-harness design (decisions/2026/12/09/own-harness-design.md, D1)
+ * ships. Only the harness worker imports it; the main thread never does.
+ *
+ * esbuild, not `bun build`: Bun 1.3.14's bundler NON-DETERMINISTICALLY emits an undeclared
+ * `Type2` for pi-ai's `Type` re-export (5 of 6 builds of the same input), and every pi extension
+ * that imports `Type` then fails to load. Not rolldown either: its output evaluates pi's lazy
+ * modules eagerly, +66 MB (split) to +250 MB (one file) of footprint at load. esbuild keeps
+ * them lazy and is what pi's own release uses.
+ *
+ * What else a plain bundle of pi gets wrong outside its own node_modules:
+ * - `undici` and `node-fetch` stay external: Bun's built-ins replace them at run time;
+ * - `PI_BUNDLED_NODE=true` switches file extensions to pi's embedded virtual modules;
+ * - bundled-node codemode spawns its worker from a data: URL, which Bun rejects (NameTooLong),
+ *   so it is pointed at the shipped `codemode-worker.js` next to the chunk;
+ * - image resizing runs in pi's own short-lived `image-resize-worker.js`, shipped next to the chunk;
+ * - `quickjs.wasm` and `photon_rs_bg.wasm` are copied next to the chunk;
+ * - pi walks up from the chunk for a package.json (it found dev3's own), so one is written.
+ */
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const ROOT = resolve(import.meta.dir, "..");
+// `// @bun` first: Bun then skips its runtime transpiler for this file. Without it the first
+// import after every install costs ~270 MB of footprint and ~220 ms (cached afterwards).
+const BANNER =
+	'// @bun\nimport { createRequire as __piCreateRequire } from "node:module"; const require = __piCreateRequire(import.meta.url);';
+const PI_PACKAGE = join(ROOT, "node_modules", "@earendil-works", "pi-coding-agent");
+export const HARNESS_OUT_DIR = join(ROOT, "dist", "harness");
+
+async function bundle(entry: string, outfile: string): Promise<void> {
+	const esbuild = await import("esbuild");
+	await esbuild.build({
+		entryPoints: [entry],
+		outfile,
+		bundle: true,
+		platform: "node",
+		format: "esm",
+		target: "esnext",
+		// `// @bun` also skips the transpiler that supplies CommonJS's `__dirname` (photon reads
+		// its wasm through it), so every free use is pointed at the output file's own directory.
+		define: { PI_BUNDLED_NODE: "true", __dirname: "import.meta.dirname", __filename: "import.meta.filename" },
+		banner: { js: BANNER },
+		// Bun provides these itself (as `bun build --target=bun` assumes); the npm undici does not
+		// run under Bun (`webidl.util.markAsUncloneable is not a function`).
+		external: ["undici", "node-fetch"],
+		logLevel: "warning",
+	});
+}
+
+/** Bun cannot start a ~100 KB data: URL worker; use the file URL pi already resolved. */
+export function useCodemodeWorkerFile(source: string): string {
+	const dataUrl =
+		"codemodeWorkerDataUrl ??= new URL(`data:text/javascript;base64,${readFileSync(specifier).toString(\"base64\")}`);";
+	const count = source.split(dataUrl).length - 1;
+	if (count !== 1) throw new Error(`[build-harness-chunk] expected one codemode data: URL, found ${count}`);
+	return source.replace(dataUrl, "codemodeWorkerDataUrl ??= specifier;");
+}
+
+async function main(): Promise<void> {
+	rmSync(HARNESS_OUT_DIR, { recursive: true, force: true });
+	mkdirSync(HARNESS_OUT_DIR, { recursive: true });
+	if (!existsSync(join(PI_PACKAGE, "package.json"))) {
+		// Same rule as bifrost: an absent optional payload ships an empty dir, never a broken build.
+		console.warn("[build-harness-chunk] @earendil-works/pi-coding-agent is not installed: dist/harness stays empty");
+		return;
+	}
+	const pkg = JSON.parse(readFileSync(join(PI_PACKAGE, "package.json"), "utf8"));
+	const chunk = join(HARNESS_OUT_DIR, "pi-sdk.js");
+	await bundle(join(ROOT, "src/bun/harness/pi-entry.ts"), chunk);
+	await bundle(join(PI_PACKAGE, "dist/extensions/codemode/worker.js"), join(HARNESS_OUT_DIR, "codemode-worker.js"));
+	// Without it pi resizes images in-process, and photon's WASM memory (~300 MB after one
+	// 2600 px image) then stays in the harness worker until it is recycled.
+	await bundle(join(PI_PACKAGE, "dist/utils/image-resize-worker.js"), join(HARNESS_OUT_DIR, "image-resize-worker.js"));
+	// One flat directory: pi resolves its workers and wasm next to `import.meta.url`.
+	const holders = readdirSync(HARNESS_OUT_DIR).filter((f) => f.endsWith(".js")).map((f) => join(HARNESS_OUT_DIR, f)).filter(
+		(f) => readFileSync(f, "utf8").includes("codemodeWorkerDataUrl ??="),
+	);
+	if (holders.length !== 1) throw new Error(`[build-harness-chunk] codemode worker URL found in ${holders.length} files`);
+	writeFileSync(holders[0], useCodemodeWorkerFile(readFileSync(holders[0], "utf8")));
+
+	for (const asset of ["@silvia-odwyer/photon-node/photon_rs_bg.wasm", "quickjs-wasi/quickjs.wasm"]) {
+		const from = require.resolve(asset, { paths: [PI_PACKAGE] });
+		copyFileSync(from, join(HARNESS_OUT_DIR, asset.slice(asset.lastIndexOf("/") + 1)));
+	}
+	writeFileSync(
+		join(HARNESS_OUT_DIR, "package.json"),
+		`${JSON.stringify({ name: pkg.name, version: pkg.version, type: "module", piConfig: pkg.piConfig }, null, 2)}\n`,
+	);
+	console.log(`[build-harness-chunk] pi ${pkg.version} → ${HARNESS_OUT_DIR}`);
+}
+
+if (import.meta.main) await main();

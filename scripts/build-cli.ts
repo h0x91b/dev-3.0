@@ -29,6 +29,7 @@ export const WORKER_ENTRIES = [
 	"src/bun/workers/clonefile-worker.ts",
 	"src/bun/workers/clipboard-image-worker.ts",
 	"src/bun/workers/worktree-cleanup-worker.ts",
+	"src/bun/workers/harness-worker.ts",
 ];
 
 function runOrExit(command: string[], label: string): void {
@@ -74,6 +75,7 @@ function main(): void {
 		);
 	}
 
+	runOrExit([process.execPath, "scripts/build-harness-chunk.ts"], "harness pi chunk");
 	runOrExit([process.execPath, "scripts/build-native.ts"], "native build");
 	console.log(`[build-cli] built ${plan.outfile}`);
 }
