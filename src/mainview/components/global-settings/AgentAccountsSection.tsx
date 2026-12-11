@@ -770,7 +770,6 @@ function AccountEnvEditor({
 	);
 }
 
-/** A sign-in the modal no longer shows: it is still running (or finished) on the host. */
 /** Only the account's name is private in streamer mode; the sentence around it stays readable. */
 function ReloginRunningText({ label, t }: { label: string; t: TFunction }) {
 	const [before, after] = t("settings.accountLoginRowRelogin", { label: "\u0000" }).split("\u0000");
@@ -783,6 +782,7 @@ function ReloginRunningText({ label, t }: { label: string; t: TFunction }) {
 	);
 }
 
+/** A sign-in the modal no longer shows: it is still running (or finished) on the host. */
 function LoginInProgressRow({ login, reloginLabel, onOpen, onCancel, t }: { login: AccountLoginState; reloginLabel: string | null; onOpen: () => void; onCancel: () => void; t: TFunction }) {
 	const done = login.phase === "succeeded" || login.phase === "added-unsigned";
 	const attention = login.phase === "failed" || login.phase === "expired" || login.phase === "exited" || login.phase === "missing-executable";
