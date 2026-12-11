@@ -1416,7 +1416,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 
 				{/* A server that lost folder access breaks every terminal, so this warning never
 				    folds into the kebab: the phone is where the old launch toast went unseen. */}
-				<TmuxServerPill iconOnly={compact || isNarrow} />
+				<TmuxServerPill compact={compact} narrow={isNarrow} />
 
 				{/* Prevent-sleep lives in the kebab sheet only, at every width: it is on for
 				    everyone and practically never switched off, so a permanent header slot

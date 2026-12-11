@@ -32,6 +32,7 @@ vi.mock("../../rpc", () => ({
 			deleteTask: vi.fn(),
 			getSystemMemory: vi.fn().mockResolvedValue(null),
 			getSystemLoad: vi.fn().mockResolvedValue(null),
+			getTmuxServerNotice: vi.fn().mockResolvedValue({ predatesLaunchd: false, staleBinary: null }),
 			getTasks: vi.fn().mockResolvedValue([]),
 			saveLastRoute: vi.fn(),
 			getProjectCurrentBranch: vi.fn().mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false, behindOrigin: 0 }),
