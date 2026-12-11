@@ -76,6 +76,7 @@ export async function handleAgent(subcommand: string | undefined, args: ParsedAr
 			if (json) process.stdout.write(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`);
 			return exitError(message, "The approval dialog may still be open; a later approval can still launch the agent. Do not blindly retry.");
 		}
+		if (json) process.stdout.write(`${JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }, null, 2)}\n`);
 		throw err;
 	}
 	if (!resp.ok) {

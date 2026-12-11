@@ -97,6 +97,17 @@ describe("agent spawn", () => {
 			approved: false,
 			error: "User declined the launch request",
 		});
+
+		output = "";
+		vi.mocked(sendRequest).mockImplementation(async (_socket, method) => {
+			if (method === "approval.policy") return { id: "1", ok: true, data: { autoApproveMs: 0 } };
+			throw new Error("Empty response from server");
+		});
+		await expect(spawn({ json: "true" })).rejects.toThrow("Empty response from server");
+		expect(JSON.parse(output)).toEqual({
+			ok: false,
+			error: "Empty response from server",
+		});
 	});
 	it("waits beyond a configured long auto-approval deadline", async () => {
 		vi.mocked(sendRequest).mockResolvedValueOnce({ id: "1", ok: true, data: { autoApproveMs: 1200000 } });
