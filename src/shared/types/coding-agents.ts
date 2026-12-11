@@ -373,6 +373,14 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 		installUrl: "https://github.com/openai/codex",
 		configurations: [
 			// Newest generation first: the picker lists model groups in this order.
+			// --- GPT-6.3 Astra ---
+			...createCodexReasoningPresets(
+				"gpt-6.3-astra",
+				"GPT-6.3 Astra",
+				"codex-6.3-astra",
+				["medium", "low", "high", "xhigh", "max", "ultra"],
+				["medium", "low", "high", "xhigh", "max", "ultra"],
+			),
 			// --- GPT-6.2 Astra ---
 			...createCodexReasoningPresets(
 				"gpt-6.2-astra",
