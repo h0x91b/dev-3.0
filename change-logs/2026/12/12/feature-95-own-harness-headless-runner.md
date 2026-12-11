@@ -1,0 +1,3 @@
+Short: Own harness beta: headless pi runner
+
+The Own harness beta now ships its engine: pi 1.7.0 is bundled as a separate chunk that is loaded only inside one background worker per account, and only once the Own harness switch is on, so with the switch off it costs disk space and nothing else. A turn builds every pi service from the account's own folder, never trusts the project's `.pi/` config by default and never for someone else's branch, keeps pi's telemetry, version checks and startup network off, and survives a crashing or hanging extension; the conversation view that drives it arrives in a later beta.

@@ -1,0 +1,120 @@
+/**
+ * While `experimentalOwnHarness` is off, no worker is spawned, so the pi chunk is never
+ * imported (it is loaded only inside the worker). `harness-import-boundary.test.ts` proves
+ * nothing else can load it.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const spawned = vi.hoisted(() => ({ workers: [] as { path: string; options: { env: Record<string, string> } }[] }));
+
+vi.mock("node:worker_threads", () => ({
+	Worker: class {
+		private exitListeners: (() => void)[] = [];
+		constructor(path: string, options: { env: Record<string, string> }) {
+			spawned.workers.push({ path, options });
+		}
+		on(event: string, listener: () => void) {
+			if (event === "exit") this.exitListeners.push(listener);
+		}
+		postMessage() {}
+		async terminate() {
+			for (const listener of this.exitListeners) listener();
+			return 0;
+		}
+	},
+}));
+
+import { _resetHarnessVisibility, setOwnHarnessEnabled } from "../../harness-visibility";
+import {
+	_resetHarnessRuntime,
+	configureHarnessRuntime,
+	HarnessUnavailableError,
+	harnessAccountWorker,
+	liveHarnessWorkerCount,
+	stopAllHarnessWorkers,
+} from "../runner";
+
+const account = { id: "acc-1", agentDir: "/accounts/acc-1" };
+let appRoot = "";
+
+function shipChunk(): void {
+	mkdirSync(join(appRoot, "workers"), { recursive: true });
+	mkdirSync(join(appRoot, "harness"), { recursive: true });
+	writeFileSync(join(appRoot, "workers", "harness-worker.js"), "");
+	writeFileSync(join(appRoot, "harness", "pi-sdk.js"), "");
+}
+
+function reason(fn: () => unknown): string | undefined {
+	try {
+		fn();
+	} catch (error) {
+		return error instanceof HarnessUnavailableError ? error.reason : `unexpected: ${String(error)}`;
+	}
+	return undefined;
+}
+
+beforeEach(() => {
+	appRoot = mkdtempSync(join(tmpdir(), "dev3-harness-runner-"));
+	spawned.workers.length = 0;
+	_resetHarnessVisibility();
+	_resetHarnessRuntime();
+});
+
+afterEach(() => {
+	rmSync(appRoot, { recursive: true, force: true });
+});
+
+describe("harnessAccountWorker", () => {
+	it("spawns nothing while the setting is off, even with the chunk shipped", () => {
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		expect(reason(() => harnessAccountWorker(account))).toBe("disabled");
+		expect(spawned.workers).toHaveLength(0);
+	});
+
+	it("refuses when the runtime was never configured", () => {
+		setOwnHarnessEnabled(true);
+		expect(reason(() => harnessAccountWorker(account))).toBe("not-configured");
+	});
+
+	it("refuses when this build carries no pi chunk", () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		expect(reason(() => harnessAccountWorker(account))).toBe("chunk-missing");
+		expect(spawned.workers).toHaveLength(0);
+	});
+
+	it("spawns one worker per account once on, with the account dir and the privacy flags", () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		const first = harnessAccountWorker(account);
+		expect(harnessAccountWorker(account)).toBe(first);
+		harnessAccountWorker({ id: "acc-2", agentDir: "/accounts/acc-2" });
+		expect(spawned.workers.map((w) => w.path)).toEqual([
+			join(appRoot, "workers", "harness-worker.js"),
+			join(appRoot, "workers", "harness-worker.js"),
+		]);
+		expect(spawned.workers[0].options.env).toMatchObject({
+			PI_CODING_AGENT_DIR: "/accounts/acc-1",
+			PI_OFFLINE: "1",
+			PI_TELEMETRY: "0",
+			PI_SKIP_VERSION_CHECK: "1",
+		});
+	});
+
+	it("stops every worker, and spawns a fresh one afterwards", async () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		const first = harnessAccountWorker(account);
+		expect(liveHarnessWorkerCount()).toBe(1);
+		await stopAllHarnessWorkers("test");
+		expect(first.isAlive).toBe(false);
+		expect(liveHarnessWorkerCount()).toBe(0);
+		expect(harnessAccountWorker(account)).not.toBe(first);
+	});
+});

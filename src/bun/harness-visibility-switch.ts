@@ -1,6 +1,7 @@
 import type { Project, Task } from "../shared/types";
 import * as data from "./data";
 import { isHarnessTask, isOwnHarnessEnabled, setOwnHarnessEnabled } from "./harness-visibility";
+import { stopAllHarnessWorkers } from "./harness/runner";
 
 type Push = ((name: string, payload: unknown) => void) | null | undefined;
 
@@ -34,6 +35,8 @@ export async function applyOwnHarnessSetting(enabled: boolean, push: Push): Prom
 	if (!enabled) {
 		for (const task of tasks) push?.("taskRemoved", { projectId: task.projectId, taskId: task.id });
 		setOwnHarnessEnabled(false);
+		// Off means nothing runs: the workers go, and with them every live turn.
+		await stopAllHarnessWorkers("the own harness was turned off");
 		return;
 	}
 	setOwnHarnessEnabled(true);
