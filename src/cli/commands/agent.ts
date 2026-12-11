@@ -66,21 +66,36 @@ export async function handleAgent(subcommand: string | undefined, args: ParsedAr
 		...(windowName ? { window: windowName } : {}),
 		...readReasonFlag(args),
 	};
+	const json = "json" in args.flags;
 	let resp;
 	try {
 		resp = await withWaitHeartbeat(sendRequest(socketPath, "agent.spawn", params, { timeoutMs: await launchApprovalTimeoutMs(socketPath) }));
 	} catch (err) {
 		if (err instanceof Error && err.message.startsWith("Socket timeout")) {
-			return exitError("Timed out waiting for the launch", "The approval dialog may still be open; a later approval can still launch the agent. Do not blindly retry.");
+			const message = "Timed out waiting for the launch";
+			if (json) process.stdout.write(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`);
+			return exitError(message, "The approval dialog may still be open; a later approval can still launch the agent. Do not blindly retry.");
 		}
 		throw err;
 	}
-	if (!resp.ok) return exitError(resp.error || "Failed to spawn agent");
+	if (!resp.ok) {
+		const message = resp.error || "Failed to spawn agent";
+		if (json) process.stdout.write(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`);
+		return exitError(message);
+	}
 	const result = resp.data as { approved: boolean; stale?: boolean; spawn?: SpawnAgentResult };
-	if (!result.approved) return exitError(result.stale ? "The target task's run ended before approval" : "User declined the launch request", "No agent was started.", CLI_EXIT_CODE_LAUNCH_DECLINED);
+	if (!result.approved) {
+		const message = result.stale ? "The target task's run ended before approval" : "User declined the launch request";
+		if (json) process.stdout.write(`${JSON.stringify({ ok: false, approved: false, ...(result.stale ? { stale: true } : {}), error: message }, null, 2)}\n`);
+		return exitError(message, "No agent was started.", CLI_EXIT_CODE_LAUNCH_DECLINED);
+	}
 	// The agent is already running here; a missing pane id must not read as a failure worth retrying.
-	if (!result.spawn) return exitError("Unexpected response to agent spawn");
-	process.stdout.write("json" in args.flags ? `${JSON.stringify(result.spawn, null, 2)}\n` : `Spawned agent ${result.spawn.agentId ?? "default"} in pane ${result.spawn.paneId || "(id unknown)"} (${result.spawn.backend}${result.spawn.window ? `, tab "${result.spawn.window}"` : ""}).\n`);
+	if (!result.spawn) {
+		const message = "Unexpected response to agent spawn";
+		if (json) process.stdout.write(`${JSON.stringify({ ok: false, error: message }, null, 2)}\n`);
+		return exitError(message);
+	}
+	process.stdout.write(json ? `${JSON.stringify(result.spawn, null, 2)}\n` : `Spawned agent ${result.spawn.agentId ?? "default"} in pane ${result.spawn.paneId || "(id unknown)"} (${result.spawn.backend}${result.spawn.window ? `, tab "${result.spawn.window}"` : ""}).\n`);
 }
 
 /**

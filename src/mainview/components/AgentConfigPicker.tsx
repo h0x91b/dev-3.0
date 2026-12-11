@@ -1,4 +1,5 @@
-import { isAutoAccountId, isRoutableAccountKind } from "../../shared/agent-accounts";
+import { isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
+import { agentKey } from "../../shared/agent-adapters/families";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentCheckResult, AgentConfiguration, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
 import { isFavorite } from "../../shared/favorites";
@@ -393,20 +394,31 @@ function AgentConfigPicker({
 		revision?.updates.some((update) => update.configId === editablePreset.id)
 	);
 
+	function effectiveAccountKind(agent: CodingAgent | undefined, cfgId: string | null): AgentAccountKind | null {
+		if (!agent) return null;
+		const override = cfgId ? findAgentConfig(agent, cfgId)?.baseCommandOverride : undefined;
+		return agentAccountKindForCommand(agentKey(override || agent.baseCommand, agent.agentFamily));
+	}
+
+	function emitSelection(nextAgentId: string | null, nextConfigId: string | null) {
+		// An account belongs to one registry, so a Claude account cannot travel to a
+		// Codex launch: crossing registries drops back to the new harness's default.
+		const nextAgent = agents.find((a) => a.id === nextAgentId);
+		const prevKind = effectiveAccountKind(selectedAgent, configId);
+		const nextKind = effectiveAccountKind(nextAgent, nextConfigId);
+		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
+		const autoTravels = isAutoAccountId(accountId) && isRoutableAccountKind(nextKind);
+		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);
+		onChange({ agentId: nextAgentId, configId: nextConfigId });
+	}
+
 	function handleProviderChange(nextAgentId: string | null) {
 		// Reset config to the new harness's default (which also picks its default
 		// Model group + Mode via decomposition on render).
 		const agent = agents.find((a) => a.id === nextAgentId);
 		const nextConfigId = agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null;
-		// An account belongs to one registry, so a Claude account cannot travel to a
-		// Codex launch: crossing registries drops back to the new harness's default.
-		const prevKind = selectedAgent ? agentAccountKindForCommand(selectedAgent.baseCommand) : null;
-		const nextKind = agent ? agentAccountKindForCommand(agent.baseCommand) : null;
-		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
-		const autoTravels = isAutoAccountId(accountId) && isRoutableAccountKind(nextKind);
-		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);
 		modelPickedByHand.current = false;
-		onChange({ agentId: nextAgentId, configId: nextConfigId });
+		emitSelection(nextAgentId, nextConfigId);
 	}
 
 	function handleModelChange(groupLabel: string) {
@@ -423,11 +435,11 @@ function AgentConfigPicker({
 		if (!group) return;
 		const prev = (selectedAgent && findAgentConfig(selectedAgent, configId)) ?? null;
 		const next = pickConfigForModelChange(group, prev);
-		onChange({ agentId, configId: next?.id ?? group.configs[0]?.id ?? null });
+		emitSelection(agentId, next?.id ?? group.configs[0]?.id ?? null);
 	}
 
 	function handleModeChange(nextConfigId: string) {
-		onChange({ agentId, configId: nextConfigId || null });
+		emitSelection(agentId, nextConfigId || null);
 	}
 
 	// Favorites quick-pick: ordered/resolved chips for the popover list + whether
@@ -673,7 +685,8 @@ function AgentConfigPicker({
 					anchorEl={favCaretRef.current}
 					triggerRef={favCaretRef}
 					onApply={(a, c) => {
-						onChange({ agentId: a, configId: c });
+						modelPickedByHand.current = false;
+						emitSelection(a, c);
 						setFavMenuOpen(false);
 					}}
 					onRemove={(a, c) => onToggleFavorite?.(a, c)}
