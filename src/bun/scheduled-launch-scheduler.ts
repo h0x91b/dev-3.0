@@ -5,6 +5,7 @@ import { createLogger } from "./logger";
 import { AgentNotInstalledError } from "./agent-launch-availability";
 import { NoEligibleAccountError } from "./account-router";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
+import { isHiddenHarnessTask } from "./harness-visibility";
 import { tickLaunchAfter } from "./launch-after";
 
 const log = createLogger("scheduled-launch-scheduler");
@@ -61,11 +62,13 @@ async function tick(): Promise<void> {
 }
 
 async function tickProject(project: Project): Promise<void> {
-	const tasks = await data.loadTasks(project);
+	// Unfiltered: a hidden harness task a board task waits for is still there, not "gone".
+	const allTasks = await data.loadTasksUnfiltered(project);
+	const tasks = allTasks.filter((task) => !isHiddenHarnessTask(task));
 	const now = Date.now();
 	// "Start after" conditions ride the same tick and the same task read; a fault there must not cost "Start in".
 	try {
-		await tickLaunchAfter(project, tasks, now);
+		await tickLaunchAfter(project, allTasks, now);
 	} catch (err) {
 		log.error("Start-after pass failed", { projectId: project.id.slice(0, 8), error: String(err) });
 	}

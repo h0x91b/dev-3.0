@@ -18,7 +18,14 @@ import { lstatSync, readdirSync, readFileSync, rmSync, statSync, type Dirent } f
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { projectStorageKey } from "../../shared/project-storage-key";
-import { legacyProjectDataDir, projectTasksFile, projectWorktreesRoot } from "../../shared/project-storage";
+import {
+	HARNESS_TASKS_FILE_NAME,
+	TASKS_FILE_NAME,
+	legacyProjectDataDir,
+	projectHarnessWorktreesRoot,
+	projectTaskFiles,
+	projectWorktreesRoot,
+} from "../../shared/project-storage";
 import { DEV3_HOME } from "../../bun/paths";
 
 /** How a task directory relates to the task records dev3 still has. */
@@ -296,9 +303,14 @@ function readTasksFile(deps: Pick<WorktreeScanDeps, "readFile">, file: string): 
  * The live file comes last so its records win over the copy a switch left behind.
  */
 export function readTasks(deps: Pick<WorktreeScanDeps, "dev3Home" | "readFile">, project: RawProject): RawTask[] {
+	// Unfiltered on purpose: a harness task hidden by its setting still owns its dir.
+	const live = projectTaskFiles(deps.dev3Home, project);
+	const legacy = legacyProjectDataDir(deps.dev3Home, project.path);
 	const files = new Set([
-		`${legacyProjectDataDir(deps.dev3Home, project.path)}/tasks.json`,
-		projectTasksFile(deps.dev3Home, project),
+		`${legacy}/${TASKS_FILE_NAME}`,
+		`${legacy}/${HARNESS_TASKS_FILE_NAME}`,
+		live.board,
+		live.harness,
 	]);
 	return [...files].flatMap((file) => readTasksFile(deps, file));
 }
@@ -394,13 +406,19 @@ function recommend(entry: Omit<WorktreeEntry, "recommendation">): string {
 /** Scan every project's worktree root and classify every task directory. */
 export function collectWorktreeReport(deps: WorktreeScanDeps): WorktreeReport {
 	const homeRoot = `${deps.dev3Home}/worktrees`;
+	// Harness task dirs have their own root, so builds before it never call them orphans.
+	const harnessHomeRoot = `${deps.dev3Home}/harness-worktrees`;
 	const projects = readProjects(deps);
 	const inProjectRoots = projects
 		.filter((p) => p.kind !== "virtual")
-		.map((p) => ({ slug: projectStorageKey(p.path), root: projectWorktreesRoot(deps.dev3Home, p.path, "project") }))
+		.flatMap((p) => [
+			{ slug: projectStorageKey(p.path), root: projectWorktreesRoot(deps.dev3Home, p.path, "project") },
+			{ slug: projectStorageKey(p.path), root: projectHarnessWorktreesRoot(deps.dev3Home, p.path, "project") },
+		])
 		.filter(({ root }) => deps.exists(root));
 	const homeExists = deps.exists(homeRoot);
-	if (!homeExists && inProjectRoots.length === 0) {
+	const harnessHomeExists = deps.exists(harnessHomeRoot);
+	if (!homeExists && !harnessHomeExists && inProjectRoots.length === 0) {
 		return {
 			projects: [],
 			entries: [],
@@ -411,7 +429,8 @@ export function collectWorktreeReport(deps: WorktreeScanDeps): WorktreeReport {
 			rootMissing: true,
 		};
 	}
-	const roots = [...(homeExists ? [homeRoot] : []), ...inProjectRoots.map(({ root }) => root)];
+	const homeRoots = [...(homeExists ? [homeRoot] : []), ...(harnessHomeExists ? [harnessHomeRoot] : [])];
+	const roots = [...homeRoots, ...inProjectRoots.map(({ root }) => root)];
 	const projectBySlug = new Map<string, RawProject>();
 	for (const project of projects) projectBySlug.set(projectStorageKey(project.path), project);
 
@@ -427,14 +446,14 @@ export function collectWorktreeReport(deps: WorktreeScanDeps): WorktreeReport {
 
 	// Each location is a directory holding `<shortId>/` task dirs for one slug.
 	const locations: Array<{ slug: string; parent: string }> = [];
-	if (homeExists) {
+	for (const root of homeRoots) {
 		let slugs: string[];
 		try {
-			slugs = deps.listDirs(homeRoot).sort();
+			slugs = deps.listDirs(root).sort();
 		} catch {
 			slugs = [];
 		}
-		for (const slug of slugs) locations.push({ slug, parent: join(homeRoot, slug) });
+		for (const slug of slugs) locations.push({ slug, parent: join(root, slug) });
 	}
 	for (const { slug, root } of inProjectRoots) locations.push({ slug, parent: root });
 

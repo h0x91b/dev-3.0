@@ -672,3 +672,30 @@ describe("dev3 doctor --worktrees", () => {
 		});
 	});
 });
+
+describe("collectWorktreeReport — harness task dirs", () => {
+	const ROOT = `${HOME}/harness-worktrees`;
+	const base = fixtureDeps();
+	const deps = fixtureDeps({
+		listDirs: (dir) => {
+			if (dir === ROOT) return [SLUG];
+			if (dir === `${ROOT}/${SLUG}`) return ["12345678", "87654321"];
+			return base.listDirs(dir);
+		},
+		exists: (path) =>
+			[ROOT, `${ROOT}/${SLUG}/12345678`, `${ROOT}/${SLUG}/12345678/worktree`, `${ROOT}/${SLUG}/87654321`].includes(path) || base.exists(path),
+		// The setting is off, yet doctor still reads the harness file: a hidden task is not an orphan.
+		readFile: (path) =>
+			path === `${HOME}/data/${SLUG}/harness-tasks.json`
+				? JSON.stringify([{ id: "12345678-0000-0000-0000-000000000000", seq: 20, status: "in-progress", createdAt: daysAgo(1) }])
+				: base.readFile(path),
+	});
+
+	it("scans the harness root and matches its dirs against harness-tasks.json", () => {
+		const r = collectWorktreeReport(deps);
+		expect(r.roots).toEqual([`${HOME}/worktrees`, ROOT]);
+		expect(entry(r.entries, "12345678")).toMatchObject({ dir: `${ROOT}/${SLUG}/12345678`, category: "live-open" });
+		expect(entry(r.entries, "87654321").category).not.toBe("live-open");
+		expect(entry(r.entries, "aaaaaaaa").category).toBe("live-open");
+	});
+});

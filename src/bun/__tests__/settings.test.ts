@@ -404,6 +404,7 @@ describe("saveSettings", () => {
 			taskHeaderLayout: { order: { git: ["builtin:git.push", "builtin:git.commit"] }, overflow: ["builtin:runtime.ports"], pinned: ["ext:item"] },
 			experimentalAgentTraffic: true,
 			freezeDiagnosticsEnabled: true,
+			experimentalOwnHarness: true,
 			autoCleanupTaskHistory: false,
 			logRetentionDays: 730,
 			leanAgentProtocol: true,
