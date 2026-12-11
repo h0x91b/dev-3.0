@@ -21,10 +21,10 @@ const DELETED: TmuxServerNotice = { predatesLaunchd: false, staleBinary: "delete
 const notice = vi.mocked(api.request.getTmuxServerNotice);
 const pill = () => screen.queryByTestId("tmux-server-pill");
 
-function renderPill(iconOnly = false) {
+function renderPill(compact = false) {
 	render(
 		<I18nProvider>
-			<TmuxServerPill iconOnly={iconOnly} />
+			<TmuxServerPill compact={compact} narrow={false} />
 		</I18nProvider>,
 	);
 }
@@ -55,7 +55,7 @@ describe("TmuxServerPill", () => {
 		expect(await screen.findByRole("button", { name: reason })).toHaveTextContent("Restart terminals");
 	});
 
-	it("drops the label when icon-only, keeping the reason for screen readers", async () => {
+	it("drops the label when compact, keeping the reason for screen readers", async () => {
 		notice.mockResolvedValue(DELETED);
 		renderPill(true);
 		expect(await screen.findByRole("button", { name: /Restart terminals: .*deleted or replaced/ })).toHaveTextContent("");
