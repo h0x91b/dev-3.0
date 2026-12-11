@@ -92,6 +92,8 @@ export interface AssessedAccount {
 	shortResetsAt: number | null;
 	weeklyResetsAt: number | null;
 	stale: boolean;
+	/** The reading had no short window, so `shortEff` is an assumption. */
+	shortMissing?: true;
 	/** Predicted pp still reserved by recent launches. */
 	reservedShort: number;
 	activeReservations: number;
@@ -138,12 +140,17 @@ interface WindowPair {
 	long: RateLimitWindow | null;
 }
 
+/** A lone window longer than this is a weekly-style cap, never the short window. */
+export const SHORT_WINDOW_MAX_MINUTES = 24 * 60;
+
 /** Timed windows only, shortest first: the shortest is the "short" window, the
- *  longest the "weekly" one. Codex reports real lengths, so nothing assumes 5h/7d. */
+ *  longest the "weekly" one. Codex reports real lengths, so nothing assumes 5h/7d.
+ *  Claude often reports `seven_day` alone; that window is the weekly one, not a short one. */
 export function classifyWindows(snapshot: AgentRateLimitSnapshot): WindowPair {
 	const timed = snapshot.windows
 		.filter((w) => !BUDGET_WINDOW_IDS.has(w.id))
 		.sort((a, b) => (a.windowMinutes ?? Number.POSITIVE_INFINITY) - (b.windowMinutes ?? Number.POSITIVE_INFINITY));
+	if (timed.length === 1 && (timed[0].windowMinutes ?? 0) > SHORT_WINDOW_MAX_MINUTES) return { short: null, long: timed[0] };
 	return { short: timed[0] ?? null, long: timed.length > 1 ? timed[timed.length - 1] : null };
 }
 
@@ -201,15 +208,16 @@ function assess(
 	if (isUnlimitedRateLimitSnapshot(snap)) return { ...out, tier: "unlimited" };
 	if (snap.spendLimit) return { ...out, status: "metered" };
 	const { short, long } = classifyWindows(snap);
-	if (!short) return { ...out, status: "no-limits" };
+	if (!short && !long) return { ...out, status: "no-limits" };
 
 	const ageHours = Math.max(0, now - snap.capturedAt) / 3_600_000;
 	const stale = now - snap.capturedAt > p.freshMs;
-	const shortReset = short.resetsAt != null && short.resetsAt <= now;
+	const shortReset = short?.resetsAt != null && short.resetsAt <= now;
 	// Eligibility reads the measured (drifted) usage; reservations only rank. A
 	// reservation is a guess that expires in minutes, so letting it make an account
-	// hot deferred a burst until a reset hours away.
-	let shortMeasured = shortReset ? p.resetFloor : short.usedPercent;
+	// hot deferred a burst until a reset hours away. A short window the reading
+	// left out counts like one that rolled over, and still drifts while stale.
+	let shortMeasured = !short || shortReset ? p.resetFloor : short.usedPercent;
 	if (!shortReset && stale) shortMeasured += Math.min(p.staleShortCap, p.staleShortPpPerHour * ageHours);
 	shortMeasured = Math.min(100, shortMeasured);
 	const shortEff = Math.min(100, shortMeasured + load.short);
@@ -238,9 +246,10 @@ function assess(
 		shortEff,
 		weeklyEff,
 		pace,
-		shortResetsAt: shortReset ? null : short.resetsAt,
+		shortResetsAt: !short || shortReset ? null : short.resetsAt,
 		weeklyResetsAt,
 		stale,
+		...(short ? {} : { shortMissing: true as const }),
 	};
 	const shortCooling = cooling.has(coolKey(acc.id, "short")) && !shortReset;
 	const hot = shortCooling ? shortMeasured > p.hotReadmit : shortMeasured >= p.hot;
@@ -298,7 +307,7 @@ export function routeAccount(input: RoutingInput): RoutingResult {
 		});
 		const pick = band[0];
 		const short = pick.shortEff as number;
-		if (known.length === 1) return done(pick, { code: "only", short });
+		if (known.length === 1) return done(pick, { code: "only", short: pick.shortMissing ? null : short });
 		if (band.length === 1) {
 			const nextShort = Math.min(...known.filter((a) => a !== pick).map((a) => a.shortEff as number));
 			return done(pick, { code: "lowest-short", short, nextShort });
