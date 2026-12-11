@@ -2,8 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { useT } from "../i18n";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
 import { OverflowDotsIcon } from "../components/HeaderIcons";
-import type { SlotEntry } from "../plugins/slot-registry";
-import { isBuiltinItem } from "../plugins/SlotItems";
+import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
 import { activateTaskPanel, closeTaskPanel, dockedPanelIds, resolveActiveTab, setTaskDockSeat, useTaskDock } from "./dock-store";
 import { getTaskPanelsRegistry, panelTitle, type TaskPanelDef } from "./registry";
 

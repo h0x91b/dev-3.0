@@ -27,6 +27,13 @@ export interface SlotOptions {
 	kind: SlotKind;
 	/** Lower-case singular for messages, e.g. "board view". */
 	noun: string;
+	/** A page-shaped slot: `list()` puts every built-in before every extension, whatever their `order`. */
+	builtinsFirst?: boolean;
+}
+
+/** Built-ins register `builtin:<id>`; everything else came from an extension. */
+export function isBuiltinItem(id: string): boolean {
+	return id.startsWith("builtin:");
 }
 
 // `FiberState` is an ambient const enum (unreadable under isolatedModules): 0 PENDING, 1 LOADING, 2 ACTIVE.
@@ -44,9 +51,11 @@ const NO_ENTRIES: readonly never[] = [];
 export class SlotRegistry<Item extends SlotItem> extends Service {
 	readonly kind: SlotKind;
 	readonly noun: string;
+	private readonly builtinsFirst: boolean;
 	private readonly entries = new Map<string, SlotEntry<Item>>();
 	private readonly listeners = new Set<() => void>();
 	private readonly refusalListeners = new Set<(id: string, ctx: Context) => void>();
+	private readonly registeredListeners = new Set<(entry: SlotEntry<SlotItem>) => void>();
 	private snapshot: readonly SlotEntry<Item>[] = NO_ENTRIES;
 	private regionSnapshots = new Map<string, readonly SlotEntry<Item>[]>();
 
@@ -54,6 +63,7 @@ export class SlotRegistry<Item extends SlotItem> extends Service {
 		super(ctx, name);
 		this.kind = options.kind;
 		this.noun = options.noun;
+		this.builtinsFirst = options.builtinsFirst === true;
 	}
 
 	register(def: Item): () => void {
@@ -67,8 +77,8 @@ export class SlotRegistry<Item extends SlotItem> extends Service {
 			for (const listener of this.refusalListeners) listener(def.id, ctx);
 			throw new Error(`${capitalize(this.noun)} "${def.id}" is already registered`);
 		}
-		return ctx.effect(() => {
-			const entry = { def, ctx };
+		const entry = { def, ctx };
+		const dispose = ctx.effect(() => {
 			this.entries.set(def.id, entry);
 			this.changed();
 			return () => {
@@ -77,6 +87,9 @@ export class SlotRegistry<Item extends SlotItem> extends Service {
 				this.changed();
 			};
 		}, `${this.name}:${def.id}`);
+		// Only once the effect is in place: a listener that disposes the owner then takes the entry with it.
+		if (this.entries.get(def.id) === entry) for (const listener of this.registeredListeners) listener(entry);
+		return dispose;
 	}
 
 	/** Told when `register` refuses an id that a live plugin already owns, with the refused caller's context. */
@@ -87,7 +100,15 @@ export class SlotRegistry<Item extends SlotItem> extends Service {
 		};
 	};
 
-	/** Every entry, by `order` then registration. The same array until something changes. */
+	/** Told about each entry once it is registered, after `subscribe` listeners: a check of one new item, not a rescan. */
+	readonly onRegistered = (listener: (entry: SlotEntry<SlotItem>) => void): (() => void) => {
+		this.registeredListeners.add(listener);
+		return () => {
+			this.registeredListeners.delete(listener);
+		};
+	};
+
+	/** Every entry, by origin in a `builtinsFirst` slot, then `order`, then registration. The same array until something changes. */
 	readonly list = (): readonly SlotEntry<Item>[] => this.snapshot;
 
 	/** The entries of one region, in `list()` order; the same array until something changes. */
@@ -115,7 +136,8 @@ export class SlotRegistry<Item extends SlotItem> extends Service {
 
 	private changed(): void {
 		// Array.prototype.sort is stable, so equal orders keep registration order.
-		this.snapshot = [...this.entries.values()].sort((a, b) => (a.def.order ?? 0) - (b.def.order ?? 0));
+		const origin = (entry: SlotEntry<Item>) => (this.builtinsFirst && !isBuiltinItem(entry.def.id) ? 1 : 0);
+		this.snapshot = [...this.entries.values()].sort((a, b) => origin(a) - origin(b) || (a.def.order ?? 0) - (b.def.order ?? 0));
 		this.regionSnapshots = new Map();
 		for (const listener of this.listeners) listener();
 	}

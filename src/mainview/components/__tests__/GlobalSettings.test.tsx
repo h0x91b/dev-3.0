@@ -50,6 +50,7 @@ vi.mock("../../rpc", () => ({
 				.fn()
 				.mockResolvedValue({ available: true, tmuxSupported: true, diagnostics: [] }),
 			getNewTaskTerminalBackend: vi.fn().mockResolvedValue({ backend: null }),
+			getHarnessTaskCount: vi.fn().mockResolvedValue({ count: 0 }),
 			getAppVersion: vi.fn().mockResolvedValue({ version: "0.0.0", channel: "stable", leanProtocolForcedByEnv: false }),
 			getShellAvailability: vi.fn().mockResolvedValue({
 				resolved: { path: "/bin/zsh", flavor: "zsh", requested: "auto", fellBack: false },

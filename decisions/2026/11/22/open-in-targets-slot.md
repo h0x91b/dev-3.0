@@ -1,5 +1,9 @@
 # The "Open in…" rows as an internal `openInTargets` slot, opened only by app id
 
+> Superseded in part on 2026-12-09 by `decisions/2026/12/09/bun-checks-value-checkable-writes.md`: `saveGlobalSettings`
+> now stores only launchable `externalApps` and `openInApp` filters them again; the "Residual route" risk below is
+> narrowed to adding an installed app by name.
+
 ## Context
 
 Phase 4 of the GUI move to Cordis plugins (coordinator task seq:2526, inventory item 2.4) moves the editors and

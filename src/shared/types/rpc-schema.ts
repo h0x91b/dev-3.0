@@ -29,7 +29,7 @@ import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./ch
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
-import type { Task } from "./task";
+import type { Task, TaskAgentHost } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
 import type { ColumnAgentConfig, ColumnAgentFailureReason, ColumnAgentIdentity } from "./column-agents";
 import type { AgentModelAvailability, CodingAgent } from "./coding-agents";
@@ -43,6 +43,7 @@ import type { Space, SpacesFile } from "./spaces";
 import type { BoardFilterState } from "../board-filter-state";
 import type { BoardRef, BoardViewState, NamedViewChange, NamedViewChangeResult } from "../board-view-state";
 import type { ExtensionInspection, ExtensionsOverview, InstalledExtension } from "../extensions";
+import type { ExtensionFailureRecord, ExtensionFailureReport, ExtensionFailuresSnapshot } from "../extension-failures";
 import type { Epic, EpicMember, EpicsFile } from "./epics";
 import type { AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, AgentLaunchRequest, LaunchAfterUntil, LaunchVariant, PendingMergeOffer, TaskDialogSubject } from "./agent-launch";
 import type { ScheduledMessageTarget } from "./scheduled-messages";
@@ -235,6 +236,21 @@ export type AppRPCSchema = {
 			getExtensionSource: {
 				params: { id: string };
 				response: string;
+			};
+			/** Each extension's current failure and recent history since the app started (in memory). */
+			getExtensionFailures: {
+				params: void;
+				response: ExtensionFailuresSnapshot;
+			};
+			/** A renderer reports a failure of an extension it runs; bun validates, bounds and broadcasts it. */
+			reportExtensionFailure: {
+				params: ExtensionFailureReport;
+				response: void;
+			};
+			/** A renderer has the extension's plugin running, which ends its current failure. */
+			reportExtensionLoaded: {
+				params: { id: string };
+				response: void;
 			};
 			getEpics: {
 				params: Record<string, never>;
@@ -779,7 +795,7 @@ export type AppRPCSchema = {
 				 * `renameTask`'s customTitle: this does NOT mark the title user-edited,
 				 * so an agent may still rename it.
 				 */
-				params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean };
+				params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean; agentHost?: TaskAgentHost };
 				response: Task;
 			};
 			/** Stored PR a review task reviews; looks it up once for tasks created before it was stored. */
@@ -836,6 +852,11 @@ export type AppRPCSchema = {
 			setTaskHidden: {
 				params: { taskId: string; projectId: string; hidden: boolean };
 				response: Task[];
+			};
+			/** Starts a To Do harness task without the agent launch modal: folder only, no terminal. */
+			startHarnessTask: {
+				params: { taskId: string; projectId: string };
+				response: Task;
 			};
 			moveTask: {
 				// `clientPlayedSound`: the initiating renderer owns this move's sound — it
@@ -1403,6 +1424,14 @@ export type AppRPCSchema = {
 			 */
 			setTaskForeignCode: {
 				params: { taskId: string; projectId: string; foreignCode: boolean };
+				response: Task;
+			};
+			/**
+			 * Re-point a To Do task that has not started at another start ref, or at none
+			 * (`null`: start from the base branch). Clears the preparation error.
+			 */
+			setTaskStartBranch: {
+				params: { taskId: string; projectId: string; branch: string | null };
 				response: Task;
 			};
 			/** The project's last explicit AWS profile pick; null when it never made one. */
@@ -2031,6 +2060,11 @@ export type AppRPCSchema = {
 				params: void;
 				response: { supported: boolean; running: boolean; directory: string };
 			};
+			/** Harness tasks on disk, shown or not; Settings quotes the count while Own harness is off. */
+			getHarnessTaskCount: {
+				params: void;
+				response: { count: number };
+			};
 			getPreventSleepState: {
 				params: void;
 				response: { enabled: boolean; available: boolean; forcedByRemote: boolean };
@@ -2292,6 +2326,8 @@ export type AppRPCSchema = {
 			/** A project registered outside the renderer (`dev3 projects add|clone`). */
 			projectAdded: { project: Project };
 			spacesUpdated: { file: SpacesFile };
+			/** An extension failed, started cleanly after a failure, or was removed: its record, null once gone. */
+			extensionFailuresChanged: { extensionId: string; record: ExtensionFailureRecord | null };
 			epicsUpdated: { file: EpicsFile };
 			taskSound: { status: TaskSoundStatus; taskId: string };
 			ptyDied: { taskId: string };

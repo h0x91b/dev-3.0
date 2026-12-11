@@ -130,6 +130,7 @@ describe("built-in palette commands", () => {
 		const eventNames = effects.flatMap((effect) => ("event" in effect ? [effect.event] : []));
 		for (const n of eventNames) window.addEventListener(n, listen);
 		try {
+			if (command!.origin !== "builtin") throw new Error("not a built-in");
 			await command!.run(ctx);
 		} finally {
 			for (const n of eventNames) window.removeEventListener(n, listen);

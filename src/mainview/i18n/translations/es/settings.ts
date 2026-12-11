@@ -362,6 +362,7 @@ const settings = {
 	"settings.externalAppsDesc": "Aplicaciones personalizadas para el menú \"Abrir en...\". Las aplicaciones predeterminadas (Finder, VS Code, Cursor, etc.) se detectan automáticamente.",
 	"settings.externalAppName": "Nombre para mostrar",
 	"settings.externalAppMacName": "Nombre de app macOS (para open -a)",
+	"settings.externalAppMacNameInvalid": "Escribe el nombre de la app como aparece en Finder, por ejemplo Fork. No se guarda hasta entonces.",
 	"settings.addExternalApp": "Agregar",
 	"settings.focusMode": "Modo concentración",
 	"settings.focusModeDesc": "Pausa los avisos de atención de los agentes: pone en cola toasts, insignias, visores y notificaciones nativas hasta salir del modo concentración.",
@@ -920,6 +921,13 @@ const settings = {
 		"Mira lo que tus agentes se escriben entre sí: tareas y mensajes reales de las últimas 24 horas, con acceso al historial anterior conservado. Se abre con ⇧⌘M y dentro eliges la presentación: Experimento 2, un grafo plano de tarjetas, o Experimento 1, una órbita 3D.",
 	"settings.agentTrafficCaveat":
 		"Mientras está desactivado la función no deja rastro: ni control en la cabecera, ni atajo, ni entrada de menú, ni comando de la paleta. Los mensajes se guardan en disco de todos modos, así que al activarla verás el historial que ya tienes. El estado de lectura es por navegador, así que leer en el escritorio deja el distintivo encendido en el móvil.",
+	"settings.ownHarness": "Harness propio (beta)",
+	"settings.ownHarnessDesc":
+		"Permite que una tarea ejecute su agente dentro de dev3 en lugar de un terminal. Al activarlo, Nueva tarea muestra la opción Se ejecuta en. En esta versión una tarea del harness recibe su carpeta y una vista de conversación vacía; el agente llegará en una beta posterior.",
+	"settings.ownHarnessCaveat":
+		"Mientras está desactivado, las tareas del harness siguen en disco pero se ocultan en todas partes: el tablero, la búsqueda, la CLI de dev3 y las notificaciones. Vuelve a activarlo para verlas.",
+	"settings.ownHarnessHiddenCount_one": "{count} tarea del harness se guarda en disco y está oculta.",
+	"settings.ownHarnessHiddenCount_other": "{count} tareas del harness se guardan en disco y están ocultas.",
 
 	"settings.freezeDiagnostics": "Registrar bloqueos de la app (macOS)",
 	"settings.freezeDiagnosticsDesc":
@@ -1222,7 +1230,7 @@ const settings = {
 	"boardCopy.failed.other": "Copia del tablero de {name} no escrita. dev3 lo reintenta en 30 segundos.",
 	// Settings → Extensions (board-view extensions)
 	"settings.categoryExtensions": "Extensiones",
-	"settings.categoryExtensionsDesc": "Vistas del tablero: las integradas y las de terceros.",
+	"settings.categoryExtensionsDesc": "Vistas del tablero integradas, y extensiones que añaden vistas y comandos a la paleta.",
 	"extensions.killSwitch": "Extensiones de terceros",
 	"extensions.killSwitchDesc": "Desactiva todas las extensiones a la vez. Las vistas integradas siguen funcionando.",
 	"extensions.killSwitchLockedEnv": "Desactivadas en este arranque por DEV3_EXTENSIONS=off.",
@@ -1231,7 +1239,7 @@ const settings = {
 	"extensions.builtinsDesc": "Elige qué vistas ofrece el selector del tablero.",
 	"extensions.alwaysOn": "Siempre activa: la vista de respaldo",
 	"extensions.installedTitle": "Extensiones instaladas",
-	"extensions.installedDesc": "Vistas del tablero tuyas y de terceros. Se ejecutan con los mismos permisos que dev3.",
+	"extensions.installedDesc": "Vistas del tablero y comandos de la paleta tuyos y de terceros. Se ejecutan con los mismos permisos que dev3.",
 	"extensions.empty": "No hay extensiones instaladas.",
 	"extensions.emptyHint": "Para crear una, consulta docs/extensions.md en el repositorio de dev3.",
 	"extensions.install": "Instalar desde carpeta…",
@@ -1246,7 +1254,18 @@ const settings = {
 	"extensions.status.untrusted": "Sin confianza",
 	"extensions.status.failed": "No se pudo cargar",
 	"extensions.status.off": "Extensiones desactivadas",
-	"extensions.untrustedHint": "Añadida fuera de dev3. Revísala antes de que se ejecute.",
+	"extensions.failureKind.load": "No se pudo cargar",
+	"extensions.failureKind.apply": "No se pudo iniciar",
+	"extensions.failureKind.render": "Falló al mostrarse",
+	"extensions.failureKind.callback": "Falló una función del elemento",
+	"extensions.failureKind.guard": "Rechazado por dev3",
+	"extensions.trustReason.neverTrusted": "Añadida fuera de dev3. Revísala antes de que se ejecute.",
+	"extensions.trustReason.unverified": "dev3 ahora comprueba el código de las extensiones: revísala una vez.",
+	"extensions.trustReason.changed": "El código cambió desde que confiaste en ella. Revísala antes de que se ejecute.",
+	"extensions.untrustedStaysOff": "Seguirá desactivada tras revisarla, como la dejaste.",
+	"extensions.trustNotice_one": "{names} está desactivada hasta que la revises. dev3 solo ejecuta una extensión mientras su código sea el que aprobaste.",
+	"extensions.trustNotice_other": "{names} están desactivadas hasta que las revises. dev3 solo ejecuta una extensión mientras su código sea el que aprobaste.",
+	"extensions.trustNoticeAction": "Revisar",
 	"extensions.trust": "Revisar y confiar…",
 	"extensions.remove": "Quitar",
 	"extensions.removeConfirmTitle": "¿Quitar {name}?",
@@ -1254,6 +1273,8 @@ const settings = {
 	"extensions.enableAria": "Activar {name}",
 	"extensions.byPublisher": "{publisher} · v{version}",
 	"extensions.views": "Vistas: {views}",
+	"extensions.commands_one": "{count} comando de la paleta",
+	"extensions.commands_other": "{count} comandos de la paleta",
 	"extensions.inspectFailed": "Esta carpeta no es una extensión de dev3: {error}",
 	"extensions.actionFailed": "No se pudieron cambiar las extensiones: {error}",
 	"extensions.installed": "{name} instalada",
@@ -1265,11 +1286,14 @@ const settings = {
 	"extensions.consent.canAct": "Mover, lanzar, cancelar y borrar tareas. Los pasos destructivos te seguirán preguntando",
 	"extensions.consent.canRun": "Hacer todo lo que puede hacer dev3, incluido ejecutar comandos en este equipo",
 	"extensions.consent.views": "Añade vistas del tablero: {views}",
+	"extensions.consent.commands_one": "Añade {count} comando a la paleta de comandos",
+	"extensions.consent.commands_other": "Añade {count} comandos a la paleta de comandos",
 	"extensions.consent.folder": "Carpeta",
 	"extensions.consent.incompatible": "Necesita la API de extensiones de dev3 {range} y esta app ofrece {version}, así que seguirá desactivada hasta que se actualice.",
 	"extensions.consent.cancel": "Cancelar",
 	"extensions.consent.confirm": "Confiar e instalar",
 	"extensions.consent.confirmTrust": "Confiar y activar",
+	"extensions.consent.confirmTrustKeepOff": "Confiar y dejarla desactivada",
 };
 
 export default settings;

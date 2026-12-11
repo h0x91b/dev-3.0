@@ -27,8 +27,10 @@ import {
 	onUpdaterDownloadProgress,
 	attachUpdaterStatusFeed,
 	shouldAnnounceDownload,
+	updatesDisabled,
 } from "./updater";
 import { loadSettings, loadSettingsSync } from "./settings";
+import { setOwnHarnessEnabled } from "./harness-visibility";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
@@ -64,8 +66,11 @@ import { killModelSidecarNow } from "./model-sidecar";
 import { installAgentSkills } from "./agent-skills";
 import { retireLowBattery } from "./low-battery";
 import { managedCliWriteAllowed } from "./managed-cli-guard";
+import { syncCodexAccountRules } from "./agent-accounts";
 import { ensureCodexConfigFile } from "./codex-config";
 import { ensureWindowsShortcuts } from "./windows-shortcuts";
+import { reconcileLinuxDesktopEntry } from "./linux-desktop-entry";
+import { runningLinuxBundleRoot } from "./linux-update/apply";
 import { buildSourceLabel, makeTitle } from "./app-utils";
 import { buildApplicationMenu, getMenuContext, MENU_ACTIONS, onMenuContextChange, type MenuContext } from "../shared/application-menu";
 import { openLogsDirectory } from "./menu-actions";
@@ -292,6 +297,7 @@ if (shellEnv.path) {
 // Codex profile migration depends on `codex --version`. Run it only after the
 // user's shell PATH is available; the app bundle starts with a minimal PATH.
 await ensureCodexConfigFile(homedir());
+syncCodexAccountRules();
 
 // Windows has no other entry point: nothing but the unpublished Setup extractor
 // ever writes a .lnk, so without this a zip user cannot start dev3 after a reboot.
@@ -306,6 +312,24 @@ if (process.platform === "win32") {
 			}),
 		)
 		.catch((err) => log.warn("Skipping Windows shortcuts: the local channel is unknown", { error: String(err) }));
+}
+
+// An updater older than #2553 installed into a second bundle; the entry must follow the one running.
+if (process.platform === "linux") {
+	Promise.all([getLocalVersion(), Updater.appDataFolder()])
+		.then(([{ version, channel }, appDataFolder]) => {
+			if (updatesDisabled(channel)) return;
+			const runningRoot = runningLinuxBundleRoot(PATHS.VIEWS_FOLDER);
+			const result = reconcileLinuxDesktopEntry({
+				home: resolveUserHome(),
+				runningRoot,
+				runningVersion: version,
+				updaterAppRoot: resolve(appDataFolder, "app"),
+				hostTaskId: process.env.DEV3_TASK_ID || null,
+			});
+			log.info("Linux desktop entry reconciled", { result, runningRoot });
+		})
+		.catch((err) => log.warn("Could not reconcile the Linux desktop entry", { error: String(err) }));
 }
 
 if (shellEnv.lang) {
@@ -608,6 +632,8 @@ setPushMessage((name, payload) => {
 // Initialize the backend gate before background pollers and CLI requests can
 // raise agent notifications. Queued entries flush when Focus Mode is disabled.
 setFocusMode(loadSettingsSync().focusMode === true);
+// Before any poller or CLI request reads a board: harness tasks stay hidden unless the beta is on.
+setOwnHarnessEnabled(loadSettingsSync().experimentalOwnHarness === true);
 
 applySavedTmuxPanePreferences(loadSettingsSync());
 

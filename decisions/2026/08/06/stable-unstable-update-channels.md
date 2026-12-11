@@ -1,5 +1,7 @@
 # Stable and unstable update channels
 
+> Partly superseded on 2026-12-10 by `decisions/2026/12/10/linux-update-swaps-the-running-bundle.md`: on Linux the running app is not necessarily `{appDataFolder}/app`, and dev3 now swaps the running bundle itself. The cross-channel refusal on Linux stays.
+
 Companion record: `decisions/2026/08/06/extract-reusable-release-build-workflows.md`. It owns the
 release-pipeline refactor the channel work needed, and everything that refactor taught: the
 publish-guard finding, the equivalence-anchor rule, the dead recovery branches, the coverage caps.

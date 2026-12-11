@@ -7,6 +7,9 @@ import {
 	legacyProjectDataDir,
 	parseInProjectTaskPath,
 	projectDataDir,
+	projectHarnessTasksFile,
+	projectHarnessWorktreesRoot,
+	projectTaskFiles,
 	projectTasksFile,
 	projectWorktreesRoot,
 	storesInProject,
@@ -47,7 +50,38 @@ describe("worktrees roots", () => {
 	it("picks the root by location and lists both roots", () => {
 		expect(projectWorktreesRoot(HOME, "/src/repo")).toBe(`${HOME}/worktrees/src-repo`);
 		expect(projectWorktreesRoot(HOME, "/src/repo", "project")).toBe("/src/repo/.dev3/worktrees");
-		expect(allProjectWorktreesRoots(HOME, "/src/repo")).toEqual([`${HOME}/worktrees/src-repo`, "/src/repo/.dev3/worktrees"]);
+		expect(allProjectWorktreesRoots(HOME, "/src/repo")).toEqual([
+			`${HOME}/worktrees/src-repo`,
+			"/src/repo/.dev3/worktrees",
+			`${HOME}/harness-worktrees/src-repo`,
+			"/src/repo/.dev3/harness-worktrees",
+		]);
+	});
+
+	it("gives harness task dirs a root of their own, which older doctors never scan", () => {
+		expect(projectHarnessWorktreesRoot(HOME, "/src/repo")).toBe(`${HOME}/harness-worktrees/src-repo`);
+		expect(projectHarnessWorktreesRoot(HOME, "/src/repo", "project")).toBe("/src/repo/.dev3/harness-worktrees");
+		expect(taskDirFor(HOME, HOME_PROJECT, { id: TASK_ID, agentHost: "harness" })).toBe(`${HOME}/harness-worktrees/src-repo/abcd1234`);
+		expect(taskDirFor(HOME, IN_PROJECT, { id: TASK_ID, agentHost: "harness", taskDirLocation: "project" })).toBe(
+			"/src/repo/.dev3/harness-worktrees/abcd1234",
+		);
+	});
+
+	it("keeps harness task records in a parallel file next to tasks.json", () => {
+		expect(projectTaskFiles(HOME, HOME_PROJECT)).toEqual({
+			board: `${HOME}/data/src-repo/tasks.json`,
+			harness: `${HOME}/data/src-repo/harness-tasks.json`,
+		});
+		expect(projectHarnessTasksFile(HOME, IN_PROJECT)).toBe("/src/repo/.dev3/data/harness-tasks.json");
+	});
+
+	it("recognises a path inside an in-project harness task dir", () => {
+		expect(parseInProjectTaskPath("/src/repo/.dev3/harness-worktrees/abcd1234/worktree/src")).toEqual({
+			projectPath: "/src/repo",
+			shortId: "abcd1234",
+			taskDir: "/src/repo/.dev3/harness-worktrees/abcd1234",
+			inWorktree: true,
+		});
 	});
 });
 

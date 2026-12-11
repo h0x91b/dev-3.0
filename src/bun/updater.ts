@@ -1,5 +1,5 @@
-import { accessSync, constants as fsConstants, readdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { findBundleReplaceObstacle } from "./bundle-replace-check";
 import { Updater } from "./electrobun-platform";
 import { createLogger } from "./logger";
 import { isNewerVersion } from "../shared/version";
@@ -323,10 +323,12 @@ async function doDownloadUpdateForChannel(
 	// THAT IS SAFE ON macOS AND NOT ELSEWHERE, and the asymmetry is not ours to wish away:
 	// `Updater.appDataFolder()` is `{appData}/{identifier}/{channel}`. On macOS that folder
 	// is only download scratch — the bundle swap targets `process.execPath`, i.e. the .app
-	// that is actually running, so a mutated channel cannot misdirect it. On Linux and
-	// Windows the running app IS `{appDataFolder}/app`, so a mutated channel would install
-	// the new bundle into a directory the launcher does not run from: the user restarts,
-	// sees no change, and nothing reports a failure. A silent no-op is worse than a refusal.
+	// that is actually running, so a mutated channel cannot misdirect it. On Windows the
+	// running app IS `{appDataFolder}/app`, so a mutated channel would install the new
+	// bundle into a directory the launcher does not run from: the user restarts, sees no
+	// change, and nothing reports a failure. A silent no-op is worse than a refusal. Linux
+	// now swaps the running bundle itself (linux-update/apply.ts), but a cross-channel
+	// tarball there has never been exercised, so it stays refused too.
 	if (process.platform !== "darwin") {
 		const msg =
 			"Switching channels in place is not supported on this platform yet — the update would install into a directory the launcher does not run from. Install the other channel's build once from the releases page; the channel setting is already saved.";
@@ -458,33 +460,10 @@ export function macBundleReplaceBlocker(bundlePath: string): string | null {
 	if (bundlePath.includes("/AppTranslocation/")) {
 		return "macOS is running dev3 from a temporary read-only copy (App Translocation), so it cannot update itself. Quit dev3, move dev-3.0.app into /Applications with Finder, open it from there and update again.";
 	}
-	const notWritable = (dir: string): boolean => {
-		try {
-			accessSync(dir, fsConstants.W_OK);
-			return false;
-		} catch {
-			return true;
-		}
-	};
-	const parent = dirname(bundlePath);
-	if (notWritable(parent)) {
-		return `dev3 cannot replace itself: ${parent} is not writable by this user. ${REINSTALL_HINT}`;
-	}
-	const pending = [bundlePath];
-	while (pending.length > 0) {
-		const dir = pending.pop() as string;
-		if (notWritable(dir)) {
-			return `dev3 cannot replace itself: ${dir} is not writable by this user. ${REINSTALL_HINT}`;
-		}
-		try {
-			for (const entry of readdirSync(dir, { withFileTypes: true })) {
-				if (entry.isDirectory()) pending.push(join(dir, entry.name));
-			}
-		} catch {
-			return `dev3 cannot replace itself: ${dir} cannot be read by this user.`;
-		}
-	}
-	return null;
+	const obstacle = findBundleReplaceObstacle(bundlePath);
+	if (!obstacle) return null;
+	if (obstacle.problem === "not-readable") return `dev3 cannot replace itself: ${obstacle.dir} cannot be read by this user.`;
+	return `dev3 cannot replace itself: ${obstacle.dir} is not writable by this user. ${REINSTALL_HINT}`;
 }
 
 /** Electrobun's applyUpdate returned instead of quitting — turn its status feed into an error. */
@@ -511,6 +490,14 @@ async function doApplyUpdate(): Promise<void> {
 		const blocker = macBundleReplaceBlocker(bundlePath);
 		if (blocker) {
 			log.error("applyUpdate: the running bundle cannot be replaced", { bundlePath, blocker });
+			throw new Error(blocker);
+		}
+	}
+	if (process.platform === "linux") {
+		const { linuxUpdatePreflight } = await import("./linux-update/apply");
+		const blocker = linuxUpdatePreflight();
+		if (blocker) {
+			log.error("applyUpdate: the running Linux bundle cannot be replaced", { blocker });
 			throw new Error(blocker);
 		}
 	}
@@ -550,6 +537,15 @@ async function doApplyUpdate(): Promise<void> {
 	if (process.platform === "win32") {
 		const { applyWindowsUpdate } = await import("./windows-update/apply");
 		await applyWindowsUpdate();
+		return;
+	}
+
+	// Electrobun's Linux swap always targets `{appDataFolder}/app`, wherever the app
+	// actually runs from, so a `dev3 gui` install updated into a second bundle the
+	// desktop entry never starts (#2553). Ours replaces the bundle that is running.
+	if (process.platform === "linux") {
+		const { applyLinuxUpdate } = await import("./linux-update/apply");
+		await applyLinuxUpdate();
 		return;
 	}
 

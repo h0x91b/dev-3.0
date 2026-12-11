@@ -552,6 +552,7 @@ const common = {
 	"commandPalette.title": "Выполнить команду",
 	"commandPalette.placeholder": "Введите команду…",
 	"commandPalette.noResults": "Нет подходящих команд",
+	"commandPalette.fromExtension": "Из {name}",
 	"commandPalette.hint": "↑↓ выбор · ⏎ выполнить · esc отмена",
 	"command.category.app": "Приложение",
 	"command.category.create": "Создать",

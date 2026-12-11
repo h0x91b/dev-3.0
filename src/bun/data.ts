@@ -1,5 +1,5 @@
 import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
-import { storesInProject } from "../shared/project-storage";
+import { HARNESS_TASKS_FILE_NAME, TASKS_FILE_NAME, storesInProject } from "../shared/project-storage";
 import { qualifyRefsFor, renumberSelfRefs } from "../shared/task-refs";
 import { qualifyPathsFor } from "../shared/path-refs";
 import { writerOnly } from "./path-ref-resolve";
@@ -22,6 +22,7 @@ import { persistTaskBlobs, splitTaskBlobs } from "./task-blobs";
 import { readNewTaskTerminalBackendPreference } from "./terminal-backend-preference";
 import { protectedStateFile, snapshotStateFile, writeHourlySnapshot } from "./state-backup";
 import { projectSlug } from "./git";
+import { isHarnessTask, isHiddenHarnessTask, isOwnHarnessEnabled, rememberHarnessTaskIds } from "./harness-visibility";
 
 const log = createLogger("data");
 
@@ -33,6 +34,7 @@ const VIRTUAL_PROJECTS_FILE = `${DEV3_HOME}/virtual-projects.json`;
 const PROJECTS_BACKUP_RETENTION_DAYS = 7;
 const PROJECTS_BACKUP_FILE_PATTERN = /^projects-\d{4}-\d{2}-\d{2}\.json\.bak$/;
 const TASK_BACKUPS_DIR = "tasks-backups";
+const HARNESS_TASK_BACKUPS_DIR = "harness-tasks-backups";
 const TASK_BACKUP_RETENTION_HOURS = 72;
 // `name` is display-only: `path` is deliberately absent, so a rename never moves
 // a data dir, worktree dir or slug (AGENTS.md on-disk invariants).
@@ -75,11 +77,11 @@ export class DataFileReadError extends Error {
 }
 
 function tasksFile(project: Project): string {
-	return `${liveProjectDataDir(project)}/tasks.json`;
+	return `${liveProjectDataDir(project)}/${TASKS_FILE_NAME}`;
 }
 
-function tasksBackupDir(project: Project): string {
-	return `${liveProjectDataDir(project)}/${TASK_BACKUPS_DIR}`;
+function harnessTasksFile(project: Project): string {
+	return `${liveProjectDataDir(project)}/${HARNESS_TASKS_FILE_NAME}`;
 }
 
 /**
@@ -161,6 +163,7 @@ export function _resetDataCaches(): void {
 	projectsCache.clear();
 	virtualProjectsCache.clear();
 	tasksCache.clear();
+	unreadableHarnessFiles.clear();
 }
 
 // ---- Projects (raw internal helpers — no locking) ----
@@ -657,24 +660,43 @@ function nextSeq(tasks: Task[]): number {
 	return max + 1;
 }
 
-async function rawLoadTasks(project: Project, options?: { strict?: boolean; persistMigrations?: boolean }): Promise<Task[]> {
-	const file = tasksFile(project);
+type TaskFileKind = "board" | "harness";
+
+/**
+ * Harness files that failed to parse on their last read. A broken harness file must not make
+ * the whole board read-only, so reads go on without it and saves leave it alone.
+ */
+const unreadableHarnessFiles = new Set<string>();
+
+/** One task file, parsed and backfilled in memory. `dirty` means a mutator read should persist it. */
+async function readTaskFile(
+	project: Project,
+	kind: TaskFileKind,
+	options?: { strict?: boolean; persistMigrations?: boolean },
+): Promise<{ tasks: Task[]; dirty: boolean }> {
+	const file = kind === "board" ? tasksFile(project) : harnessTasksFile(project);
 	// Mutators (strict/persistMigrations) always read fresh from disk.
 	const useCache = !options?.strict && !options?.persistMigrations;
 	let preReadStat: FileIdentity | null = null;
 	if (useCache) {
 		const { hit, stat: st } = await cacheLookup(tasksCache, file);
-		if (hit) return hit;
+		if (hit) return { tasks: hit, dirty: false };
+		// Most boards have no harness file: the failed stat already says so, skip the read.
+		if (!st && kind === "harness") return { tasks: [], dirty: false };
 		preReadStat = st;
 	}
 	log.debug("Loading tasks", { projectId: project.id, file });
 	try {
 		const tasks = JSON.parse(await readFile(file, "utf8")) as Task[];
+		let dirty = false;
 		// Backfill fields for tasks created before they existed
 		let backfilledPriority = false;
 		let backfilledRelations = false;
 		let healedHibernated = false;
 		for (const task of tasks) {
+			// The file decides the host: a record in harness-tasks.json is a harness
+			// task even if the field was lost, or every save would move it to tasks.json.
+			if (kind === "harness" && task.agentHost !== "harness") task.agentHost = "harness";
 			// Older builds left `hibernated` on completed/cancelled tasks, which froze
 			// them in that column: no drag, no reopen. The flag means nothing there.
 			if (task.hibernated === true && (task.status === "completed" || task.status === "cancelled")) {
@@ -732,8 +754,8 @@ async function rawLoadTasks(project: Project, options?: { strict?: boolean; pers
 			}
 
 			if (options?.persistMigrations) {
-				log.info("Backfilled seq for tasks", { projectId: project.id });
-				await rawSaveTasks(project, tasks);
+				log.info("Backfilled seq for tasks", { projectId: project.id, kind });
+				dirty = true;
 			}
 		}
 
@@ -743,51 +765,105 @@ async function rawLoadTasks(project: Project, options?: { strict?: boolean; pers
 			if (backfilledPriority) log.info("Backfilled priority for tasks", { projectId: project.id });
 			if (backfilledRelations) log.info("Backfilled relations for tasks", { projectId: project.id });
 			if (healedHibernated) log.info("Cleared stale hibernated flag on finished tasks", { projectId: project.id });
-			await rawSaveTasks(project, tasks);
+			dirty = true;
 		}
 
-		// Heal dangling customColumnId — the task references a custom column that
-		// no longer exists in this project. Reachable via the deleteCustomColumn
-		// snapshot race, or a multi-instance / CLI write that stamped a column id
-		// this instance never had. Clearing it to null (the documented "no custom
-		// column" value, already produced by the backfill above) is a content-only
-		// in-place rewrite — same shape as the legacy `say` cleanup migration — that
-		// keeps the file fully loadable by older app versions. We only persist on
-		// mutator reads (persistMigrations), which run under the file lock and skip
-		// the cache, so pure reads never transform cached values; the renderer falls
-		// back defensively regardless. Guarded on a real customColumns array so a
-		// partially-built project object can never wipe valid assignments.
-		if (options?.persistMigrations && Array.isArray(project.customColumns)) {
-			const validCustomColumnIds = new Set(project.customColumns.map((c) => c.id));
-			let danglingCount = 0;
-			for (const t of tasks) {
-				if (t.customColumnId != null && !validCustomColumnIds.has(t.customColumnId)) {
-					t.customColumnId = null;
-					danglingCount++;
-				}
-			}
-			if (danglingCount > 0) {
-				log.info("Cleared dangling customColumnId on tasks", { projectId: project.id, count: danglingCount });
-				await rawSaveTasks(project, tasks);
-			}
-		}
-
-		log.debug(`Loaded ${tasks.length} task(s)`, { projectId: project.id });
+		if (kind === "harness") unreadableHarnessFiles.delete(file);
+		log.debug(`Loaded ${tasks.length} task(s)`, { projectId: project.id, kind });
 		if (useCache && preReadStat) {
 			tasksCache.set(file, { ...preReadStat, value: tasks.map((t) => ({ ...t })) });
 		}
-		return tasks;
+		return { tasks, dirty };
 	} catch (err: any) {
 		if (err.code === "ENOENT") {
-			log.debug("No tasks file yet", { projectId: project.id });
-			return [];
+			if (kind === "harness") unreadableHarnessFiles.delete(file);
+			log.debug("No tasks file yet", { projectId: project.id, kind });
+			return { tasks: [], dirty: false };
 		}
-		log.error("Failed to load tasks", { projectId: project.id, error: String(err) });
+		log.error("Failed to load tasks", { projectId: project.id, kind, error: String(err) });
+		if (kind === "harness") {
+			unreadableHarnessFiles.add(file);
+			return { tasks: [], dirty: false };
+		}
 		if (options?.strict) {
 			throw toDataFileReadError(file, "tasks", err);
 		}
-		return [];
+		return { tasks: [], dirty: false };
 	}
+}
+
+/**
+ * Give a harness task whose seq a board task also holds a fresh seq, keeping the
+ * old one as an alias. Only an older build can cause it: it allocates from
+ * `tasks.json` alone. Variants share a seq by design, so a match on the same
+ * `groupId` is not a collision. Deterministic, so pure reads agree with the write.
+ */
+export function resolveHarnessSeqCollisions(board: Task[], harness: Task[]): boolean {
+	if (harness.length === 0) return false;
+	const boardSeqs = new Map<number, Set<string | null>>();
+	for (const t of board) {
+		const groups = boardSeqs.get(t.seq) ?? new Set<string | null>();
+		groups.add(t.groupId ?? null);
+		boardSeqs.set(t.seq, groups);
+	}
+	let next = nextSeq([...board, ...harness]);
+	const reseqByGroup = new Map<string, number>();
+	let changed = false;
+	for (const task of [...harness].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id))) {
+		const groups = boardSeqs.get(task.seq);
+		if (!groups || (task.groupId && groups.has(task.groupId) && groups.size === 1)) continue;
+		const fresh = task.groupId ? (reseqByGroup.get(task.groupId) ?? next) : next;
+		if (task.groupId) reseqByGroup.set(task.groupId, fresh);
+		if (fresh === next) next++;
+		log.warn("Harness task seq collided with a board task; re-seqed", { taskId: task.id.slice(0, 8), from: task.seq, to: fresh });
+		task.seqAliases = [...new Set([...(task.seqAliases ?? []), task.seq])];
+		task.seq = fresh;
+		changed = true;
+	}
+	return changed;
+}
+
+/**
+ * Every task record of a project: `tasks.json` plus `harness-tasks.json`, never
+ * filtered. The setting's filter sits in {@link loadTasks} and {@link getTask};
+ * mutators read through here, so a hidden task is always written back.
+ */
+async function rawLoadTasks(project: Project, options?: { strict?: boolean; persistMigrations?: boolean }): Promise<Task[]> {
+	const board = await readTaskFile(project, "board", options);
+	const harness = await readTaskFile(project, "harness", options);
+	const tasks = [...board.tasks, ...harness.tasks];
+	const reseqd = resolveHarnessSeqCollisions(board.tasks, harness.tasks);
+	rememberHarnessTaskIds(project.id, harness.tasks.map((t) => t.id));
+	let dirty = board.dirty || harness.dirty || (reseqd && !!options?.persistMigrations);
+
+	// Heal dangling customColumnId — the task references a custom column that
+	// no longer exists in this project. Reachable via the deleteCustomColumn
+	// snapshot race, or a multi-instance / CLI write that stamped a column id
+	// this instance never had. Clearing it to null (the documented "no custom
+	// column" value, already produced by the backfill above) is a content-only
+	// in-place rewrite — same shape as the legacy `say` cleanup migration — that
+	// keeps the file fully loadable by older app versions. We only persist on
+	// mutator reads (persistMigrations), which run under the file lock and skip
+	// the cache, so pure reads never transform cached values; the renderer falls
+	// back defensively regardless. Guarded on a real customColumns array so a
+	// partially-built project object can never wipe valid assignments.
+	if (options?.persistMigrations && Array.isArray(project.customColumns)) {
+		const validCustomColumnIds = new Set(project.customColumns.map((c) => c.id));
+		let danglingCount = 0;
+		for (const t of tasks) {
+			if (t.customColumnId != null && !validCustomColumnIds.has(t.customColumnId)) {
+				t.customColumnId = null;
+				danglingCount++;
+			}
+		}
+		if (danglingCount > 0) {
+			log.info("Cleared dangling customColumnId on tasks", { projectId: project.id, count: danglingCount });
+			dirty = true;
+		}
+	}
+
+	if (dirty && options?.persistMigrations) await rawSaveTasks(project, tasks);
+	return tasks;
 }
 
 async function rawSaveTasks(
@@ -795,41 +871,97 @@ async function rawSaveTasks(
 	tasks: Task[],
 ): Promise<void> {
 	const file = tasksFile(project);
+	const harnessFile = harnessTasksFile(project);
+	const boardTasks = tasks.filter((t) => !isHarnessTask(t));
+	const harnessTasks = tasks.filter(isHarnessTask);
 	log.debug("Saving tasks", { projectId: project.id, count: tasks.length });
 	await ensureDir(file);
-	await writeHourlyTasksBackup(project, file).catch((err) => {
+	await writeHourlyTasksBackup(project, file, TASK_BACKUPS_DIR).catch((err) => {
 		log.warn("Failed to write hourly tasks backup (non-fatal)", { projectId: project.id, err });
 	});
+	// Its records never made it into `tasks`, so writing it would wipe them; refuse a new one instead of dropping it.
+	const harnessUnreadable = unreadableHarnessFiles.has(harnessFile);
+	if (harnessUnreadable && harnessTasks.length > 0) {
+		throw new Error(`${harnessFile} cannot be read; repair or move it aside before saving harness tasks`);
+	}
+	// The harness file only ever comes into existence with a harness task in it.
+	const writeHarness = !harnessUnreadable && (harnessTasks.length > 0 || await fileExists(harnessFile));
+	if (writeHarness) {
+		await writeHourlyTasksBackup(project, harnessFile, HARNESS_TASK_BACKUPS_DIR).catch((err) => {
+			log.warn("Failed to write hourly harness tasks backup (non-fatal)", { projectId: project.id, err });
+		});
+	}
 
 	// Cold per-task payload goes to its sidecar BEFORE tasks.json loses it, so a
 	// crash between the two writes duplicates data rather than dropping it.
-	const split = splitTaskBlobs(tasks);
+	const split = splitTaskBlobs(boardTasks);
+	const harnessSplit = splitTaskBlobs(harnessTasks);
 	if (split.changed) await persistTaskBlobs(project, split.blobs);
+	if (harnessSplit.changed) await persistTaskBlobs(project, harnessSplit.blobs);
 
 	// Compact, not pretty-printed: indentation alone was 3.5 MB of the largest
 	// 13.9 MB file. JSON.parse is indifferent to it, so every older app version
 	// reads the file exactly as before.
 	await atomicWriteFile(file, JSON.stringify(split.tasks));
 	tasksCache.delete(file);
-	log.info(`Saved ${tasks.length} task(s)`, { projectId: project.id });
+	if (writeHarness) {
+		await atomicWriteFile(harnessFile, JSON.stringify(harnessSplit.tasks));
+		tasksCache.delete(harnessFile);
+	}
+	rememberHarnessTaskIds(project.id, harnessTasks.map((t) => t.id));
+	log.info(`Saved ${tasks.length} task(s)`, { projectId: project.id, harness: harnessTasks.length });
 	notifyBoardChanged(project.id);
 }
 
-async function writeHourlyTasksBackup(project: Project, filePath: string): Promise<void> {
-	await writeHourlySnapshot(filePath, tasksBackupDir(project), TASK_BACKUP_RETENTION_HOURS);
+async function fileExists(file: string): Promise<boolean> {
+	try {
+		await stat(file);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function writeHourlyTasksBackup(project: Project, filePath: string, dirName: string): Promise<void> {
+	await writeHourlySnapshot(filePath, `${liveProjectDataDir(project)}/${dirName}`, TASK_BACKUP_RETENTION_HOURS);
 }
 
 // ---- Tasks (public API — all mutators use file lock) ----
 
+/**
+ * The project's tasks as the user may see them: harness tasks are dropped while
+ * `experimentalOwnHarness` is off. Every RPC list, socket command, poller and
+ * scheduler reads here. A consumer that would lose data or mislead a decision by
+ * not seeing a hidden task reads {@link loadTasksUnfiltered} instead — the
+ * classification is pinned by `task-visibility-callers.test.ts`.
+ */
 export async function loadTasks(project: Project): Promise<Task[]> {
+	return (await rawLoadTasks(project)).filter((task) => !isHiddenHarnessTask(task));
+}
+
+/** Every task, hidden harness tasks included. Only for the consumers classified as unfiltered. */
+export async function loadTasksUnfiltered(project: Project): Promise<Task[]> {
 	return rawLoadTasks(project);
 }
 
+/** The project's harness tasks hidden right now — empty while the setting is on. */
+export async function loadHiddenHarnessTasks(project: Project): Promise<Task[]> {
+	return (await rawLoadTasks(project)).filter(isHiddenHarnessTask);
+}
+
+/**
+ * Replace the board with `tasks`. A caller can only have read the visible tasks,
+ * so the hidden harness tasks on disk are kept rather than erased.
+ */
 export async function saveTasks(
 	project: Project,
 	tasks: Task[],
 ): Promise<void> {
-	await withTasksLock(project, () => rawSaveTasks(project, tasks));
+	await withTasksLock(project, async () => {
+		const given = new Set(tasks.map((t) => t.id));
+		const hidden = (await rawLoadTasks(project, { strict: true })).filter((t) => isHiddenHarnessTask(t) && !given.has(t.id));
+		await rawSaveTasks(project, [...tasks, ...hidden]);
+	});
 }
 
 /**
@@ -931,8 +1063,13 @@ export async function addTask(
 		origin?: TaskOrigin;
 		/** See Task.epicId. */
 		epicId?: string;
+		/** See Task.agentHost. Routes the record to harness-tasks.json. */
+		agentHost?: Task["agentHost"];
 	},
 ): Promise<Task> {
+	if (extras?.agentHost === "harness" && !isOwnHarnessEnabled()) {
+		throw new Error("Harness tasks are off. Turn on Settings → Advanced Experience → Own harness first.");
+	}
 	return withTasksLock(project, async () => {
 		const title = extras?.title?.trim() || titleFromDescription(description);
 		log.info("Creating task", { projectId: project.id, title, status });
@@ -1005,8 +1142,9 @@ export async function addTask(
 			...(extras?.selfCompletion === true ? { selfCompletion: true } : {}),
 			...(extras?.origin && extras.origin.kind !== "user" ? { origin: extras.origin } : {}),
 			...(extras?.epicId ? { epicId: extras.epicId } : {}),
+			...(extras?.agentHost === "harness" ? { agentHost: "harness" as const } : {}),
 			...(hidden ? { hidden: true } : {}),
-			...(newBackend ? { [TERMINAL_BACKEND_FIELD]: newBackend } : {}),
+			...(newBackend && extras?.agentHost !== "harness" ? { [TERMINAL_BACKEND_FIELD]: newBackend } : {}),
 		};
 		task.history = [{ at: now, title: getTaskTitle(task), overview: getTaskOverview(task), changed: "created" }];
 		task.movements = [{
@@ -1212,7 +1350,7 @@ export async function getTask(
 	project: Project,
 	taskId: string,
 ): Promise<Task> {
-	const tasks = await rawLoadTasks(project);
+	const tasks = await loadTasks(project);
 	const task = tasks.find((t) => t.id === taskId);
 	if (!task) throw new Error(`Task not found: ${taskId}`);
 	return task;

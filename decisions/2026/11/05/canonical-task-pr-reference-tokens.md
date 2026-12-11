@@ -1,5 +1,7 @@
 # Canonical task and PR reference tokens: `<seq:N>` and `<pr:N>`
 
+> Superseded in part on 2026-12-10 by `decisions/2026/12/10/cross-repo-prs-use-github-mention-form.md`: `<pr:N>` is taught for the task's own repo only; a PR in any other repo is written `owner/repo#N`.
+
 > Superseded in part on 2026-11-21 by `decisions/2026/11/21/qualify-bare-refs-in-cross-project-text.md`: `qualifyRefsFor` now also qualifies a bare `seq:N` / `pr:N`, CLI arguments included, and the CLI resolves `seq:<project>/<N>`. `task create` and `task update` run from a task on another board use it too.
 
 ## 1. Context

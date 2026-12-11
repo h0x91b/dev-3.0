@@ -55,6 +55,7 @@ export {
 	launchTaskWithAgentChoice,
 	moveTask,
 	resetTaskToTodo,
+	setTaskStartBranch,
 } from "./rpc-handlers/task-lifecycle";
 export { activateTask, runCleanupScript, emitTaskSound } from "./lifecycle/executor";
 export { triggerColumnAgentIfNeeded } from "./lifecycle/service";

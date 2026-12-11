@@ -1,6 +1,9 @@
-import { useT } from "../i18n";
+import { useSyncExternalStore } from "react";
+import { useLocale, useT } from "../i18n";
 import { availableCommands, COMMAND_CATEGORY_KEY, useRegisteredCommands } from "../commands/available";
-import type { CommandContext, CommandItem } from "../commands/registry";
+import type { CommandContext, PaletteCommand } from "../commands/registry";
+import { resolveCommandTitle } from "../commands/public";
+import { getPluginsSnapshot, subscribePlugins } from "../plugins/runtime";
 import { PaletteShell } from "./PaletteShell";
 import { useRegisteredBoardViews } from "../board-views/react";
 import { useViewLabel } from "../board-views/BoardViewChrome";
@@ -15,7 +18,7 @@ interface CommandPaletteModalProps {
 	/** Which scopes are runnable in the current route. */
 	context: CommandContext;
 	/** Runs the picked command; the caller supplies the route it acts on. */
-	onRun: (command: CommandItem) => void;
+	onRun: (command: PaletteCommand) => void;
 	onClose: () => void;
 }
 
@@ -27,6 +30,8 @@ interface CommandPaletteModalProps {
  */
 function CommandPaletteModal({ context, onRun, onClose }: CommandPaletteModalProps) {
 	const t = useT();
+	const [locale] = useLocale();
+	const { overview } = useSyncExternalStore(subscribePlugins, getPluginsSnapshot);
 	const registeredViews = useRegisteredBoardViews();
 	const labelOf = useViewLabel();
 	const narrow = useNarrowViewport(CAROUSEL_MAX_WIDTH);
@@ -34,17 +39,25 @@ function CommandPaletteModal({ context, onRun, onClose }: CommandPaletteModalPro
 	const offered = registeredViews.filter((view) => !narrow || view.def.supportsNarrow);
 	const boardViews = offered.length > 1 ? offered.map((view) => ({ id: view.def.id, name: labelOf(view) })) : [];
 	const registered = useRegisteredCommands();
-	const commands = availableCommands(registered, { ...context, boardViews });
+	const commands = availableCommands(registered, { ...context, boardViews, locale });
+	const labelOfCommand = (c: PaletteCommand) => (c.origin === "extension" ? resolveCommandTitle(c.title, locale) : t(c.labelKey, c.labelVars));
+	/** An extension's display name from its manifest; its id when the overview has not arrived. */
+	const sourceOf = (c: PaletteCommand) => {
+		const extensionId = c.id.slice(0, c.id.indexOf(":"));
+		return overview?.extensions.find((ext) => ext.id === extensionId)?.manifest?.name ?? extensionId;
+	};
 	// Rows show the RESOLVED combo, so a rebind in Settings repaints them.
 	useKeymapVersion();
 	const mac = isMac();
 	const remote = isRemote();
 
 	return (
-		<PaletteShell<CommandItem>
+		<PaletteShell<PaletteCommand>
 			items={commands}
 			getKey={(c) => c.id}
-			getText={(c) => t(c.labelKey, c.labelVars)}
+			getText={labelOfCommand}
+			// Typing an extension's name finds its commands; the hint itself is not matched.
+			getSearchText={(c) => (c.origin === "extension" ? `${labelOfCommand(c)} ${sourceOf(c)}` : labelOfCommand(c))}
 			onSelect={onRun}
 			onClose={onClose}
 			placeholder={t("commandPalette.placeholder")}
@@ -53,6 +66,13 @@ function CommandPaletteModal({ context, onRun, onClose }: CommandPaletteModalPro
 			noResults={t("commandPalette.noResults")}
 			testId="command-palette"
 			renderItemRight={(c) => {
+				if (c.origin === "extension") {
+					return (
+						<span data-testid="command-source" className="text-fg-3 text-xs flex-shrink-0 truncate max-w-[12rem]">
+							{t("commandPalette.fromExtension", { name: sourceOf(c) })}
+						</span>
+					);
+				}
 				const keys = c.shortcutId ? paletteShortcutKeys(c.shortcutId, mac, remote) : "";
 				return (
 					<span className="flex items-center gap-2 flex-shrink-0">

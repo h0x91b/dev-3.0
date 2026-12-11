@@ -28,7 +28,7 @@ import {
 import "./registry";
 import type { CommandItem } from "./registry";
 
-type BuiltinCommand = Omit<CommandItem, "id" | "order"> & { name: string };
+type BuiltinCommandDef = Omit<CommandItem, "id" | "order"> & { name: string };
 
 /**
  * The palette's own commands, in palette order. Deliberately absent (UX canon:
@@ -36,7 +36,7 @@ type BuiltinCommand = Omit<CommandItem, "id" | "order"> & { name: string };
  * cancel / complete, and modal or inline flows (rename, set-overview, add-note,
  * spawn-variants, duplicate). Those live on their own surfaces.
  */
-const BUILTIN_COMMANDS: readonly BuiltinCommand[] = [
+const BUILTIN_COMMANDS: readonly BuiltinCommandDef[] = [
 	// ── Create ──
 	{ name: "open-new-task", shortcutId: "new-task", labelKey: "command.newTask", category: "create", scope: "always", run: () => emitAppEvent("menu:open-new-task") },
 	{ name: "open-add-project", shortcutId: "add-project", labelKey: "command.addProject", category: "create", scope: "always", run: () => emitAppEvent("menu:open-add-project") },

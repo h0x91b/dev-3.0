@@ -38,6 +38,14 @@ describe("CLI exit code registry", () => {
 		expect(exitCodes.CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA).toBe(52);
 	});
 
+	it("gives a command refused inside the Codex sandbox its own code", () => {
+		expect(exitCodes.CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED).toBe(53);
+	});
+
+	it("gives a command naming a hidden harness task its own code", () => {
+		expect(exitCodes.CLI_EXIT_CODE_HARNESS_TASK_HIDDEN).toBe(54);
+	});
+
 	it("documents every registered exit code in docs/cli-exit-codes.md", () => {
 		const doc = readFileSync(DOC_PATH, "utf-8");
 

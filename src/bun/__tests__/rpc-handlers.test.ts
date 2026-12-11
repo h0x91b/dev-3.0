@@ -66,6 +66,8 @@ vi.mock("../changelog-bundled", () => ({
 vi.mock("../pr-watch-runner", () => ({ runPrWatches: vi.fn(async () => undefined), mergeOfferHeld: vi.fn(() => false), hasMergeOfferHold: vi.fn(() => false) }));
 
 vi.mock("../data", () => ({
+	// Unfiltered reads mirror the filtered mock: these suites run with the harness setting off and no harness tasks.
+	loadTasksUnfiltered: vi.fn((...args: unknown[]) => (data.loadTasks as (...a: unknown[]) => unknown)(...args)),
 	getProject: vi.fn(),
 	getTask: vi.fn(),
 	loadProjects: vi.fn(),
@@ -2641,6 +2643,31 @@ describe("handlers.saveGlobalSettings", () => {
 		);
 	});
 
+	// `openInApp` launches these by id: an entry that names a path, an option or a built-in id never reaches
+	// the file. Dropped rather than refused, so a half-filled row cannot fail an unrelated toggle.
+	it("stores only the external apps that can be launched", async () => {
+		vi.mocked(loadSettings).mockResolvedValue({} as GlobalSettings);
+		const fork = { id: "custom-fork", name: "Fork", macAppName: "Fork" };
+		await handlers.saveGlobalSettings({
+			externalApps: [
+				fork,
+				{ id: "a", name: "A", macAppName: "/System/Applications/Utilities/Terminal.app" },
+				{ id: "b", name: "B", macAppName: "--args" },
+				{ id: "terminal", name: "Not Terminal", macAppName: "Script Editor" },
+				{ id: "custom-fork", name: "Twin", macAppName: "Calculator" },
+				{ id: "c", name: "", macAppName: "" },
+				"Terminal",
+			],
+		} as unknown as GlobalSettings);
+		expect(vi.mocked(saveSettings).mock.calls[0][0].externalApps).toEqual([fork]);
+	});
+
+	it("clears the list when no external app can be launched", async () => {
+		vi.mocked(loadSettings).mockResolvedValue({} as GlobalSettings);
+		await handlers.saveGlobalSettings({ externalApps: [{ id: "x", name: "X", macAppName: "/bin/sh" }] } as unknown as GlobalSettings);
+		expect(vi.mocked(saveSettings).mock.calls[0][0].externalApps).toBeUndefined();
+	});
+
 	// The Beige sliders save through setTmuxTheme, after the Settings snapshot was taken:
 	// trusting the payload put the tone back on the next unrelated toggle.
 	it("keeps the stored beige tone when the renderer's snapshot predates it", async () => {
@@ -2665,6 +2692,17 @@ describe("handlers.saveGlobalSettings", () => {
 		expect(saveSettings).toHaveBeenCalledWith(
 			expect.objectContaining({ updateChannel: "beta", analyticsDistinctId: "id-minted-after-the-snapshot" }),
 		);
+	});
+
+	// A snapshot without the key turned the beta off and hid every harness task (review W5 of <pr:2563>).
+	it("keeps the stored Own harness switch unless the payload names it", async () => {
+		vi.mocked(data.loadProjects).mockResolvedValue([]);
+		vi.mocked(loadSettings).mockResolvedValue({ experimentalOwnHarness: true } as GlobalSettings);
+		await handlers.saveGlobalSettings({ updateChannel: "beta" } as unknown as GlobalSettings);
+		expect(vi.mocked(saveSettings).mock.lastCall?.[0].experimentalOwnHarness).toBe(true);
+
+		await handlers.saveGlobalSettings({ updateChannel: "beta", experimentalOwnHarness: false } as unknown as GlobalSettings);
+		expect(vi.mocked(saveSettings).mock.lastCall?.[0].experimentalOwnHarness).toBe(false);
 	});
 
 	// The Auto default is set from the account surfaces, never from this snapshot;
@@ -3042,6 +3080,25 @@ describe("handlers.createTask", () => {
 		expect(result).toEqual(task);
 		expect(data.addTask).toHaveBeenCalledWith(project, "New task", "todo", undefined);
 		expect(git.createWorktree).not.toHaveBeenCalled();
+	});
+
+	it("stores a harness task as one and refuses a harness scratch task", async () => {
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.addTask).mockResolvedValue(makeTask({ agentHost: "harness" }));
+
+		await handlers.createTask({ projectId: "proj-1", description: "Harness task", agentHost: "harness" });
+		expect(data.addTask).toHaveBeenCalledWith(project, "Harness task", "todo", { agentHost: "harness" });
+
+		await expect(handlers.createTask({ projectId: "proj-1", description: "", scratch: true, agentHost: "harness" }))
+			.rejects.toThrow(/cannot be a scratch task/);
+	});
+
+	it("refuses the agent-less start for a terminal task", async () => {
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.getTask).mockResolvedValueOnce(makeTask({ status: "todo" }));
+		await expect(handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" })).rejects.toThrow(/Only a harness task/);
 	});
 
 	it("creates an in-progress task with worktree + PTY", async () => {
@@ -4866,6 +4923,125 @@ describe("git-operations guards — virtual (Operations) tasks", () => {
 		await expect(handlers.pushTask({ taskId: "task-1", projectId: "vp1" })).rejects.toThrow(
 			/not available for Operations/i,
 		);
+	});
+});
+
+// ================================================================
+// handlers.setTaskStartBranch
+// ================================================================
+
+describe("handlers.setTaskStartBranch", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(git.refExists).mockResolvedValue(true);
+		vi.mocked(git.isForeignBranchRef).mockResolvedValue(false);
+	});
+
+	const stranded = (overrides?: Partial<Task>) => makeTask({
+		status: "todo", seq: 7, title: "Keep me", description: "Keep this description",
+		existingBranch: "origin/diver/merged-away", baseBranch: "diver/merged-away", foreignCode: true,
+		preparationError: 'The branch "origin/diver/merged-away" this task starts from no longer exists.',
+		reviewedPr: { number: 42, url: "https://github.com/o/r/pull/42" },
+		...overrides,
+	});
+
+	it("clears the start branch: base branch back to the project default, flags and error cleared, identity untouched", async () => {
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		mockTaskWrites(stranded());
+
+		const saved = await handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null });
+
+		expect(saved.existingBranch).toBeNull();
+		expect(saved.baseBranch).toBe("main");
+		expect(saved.foreignCode).toBe(false);
+		expect(saved.preparationError).toBeNull();
+		expect(saved.reviewedPr).toBeNull();
+		expect(saved).toMatchObject({ seq: 7, title: "Keep me", description: "Keep this description", id: "task-1" });
+		expect(git.refExists).not.toHaveBeenCalled();
+	});
+
+	// Launch compares baseBranch against the raw record (getSourceTaskBranch), as task creation stores it.
+	it("derives the base branch from the raw project record, as task creation does", async () => {
+		const project = makeProject({ defaultBaseBranch: "main" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		mockTaskWrites(stranded());
+
+		const saved = await handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null });
+
+		expect(saved.baseBranch).toBe("main");
+		expect(repoConfig.resolveProjectConfig).not.toHaveBeenCalled();
+	});
+
+	it("points the task at another existing ref and recomputes foreignCode", async () => {
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(git.isForeignBranchRef).mockResolvedValue(true);
+		mockTaskWrites(stranded());
+
+		const saved = await handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: "origin/feat/other" });
+
+		expect(saved.existingBranch).toBe("origin/feat/other");
+		expect(data.deriveTaskBaseBranch).toHaveBeenCalledWith(project, "origin/feat/other");
+		expect(saved.foreignCode).toBe(true);
+		expect(saved.preparationError).toBeNull();
+		expect(saved.reviewedPr).toBeNull();
+	});
+
+	it("refuses a ref that does not exist and changes nothing", async () => {
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(git.refExists).mockResolvedValue(false);
+		mockTaskWrites(stranded());
+
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: "origin/nope" }))
+			.rejects.toThrow(/no ref "origin\/nope" in \S+ — fetch it first\.$/);
+		expect(data.updateTask).not.toHaveBeenCalled();
+	});
+
+	it("refuses a task that is not a fresh To Do task", async () => {
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		mockTaskWrites(makeTask({ status: "in-progress", existingBranch: "origin/x" }));
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null })).rejects.toThrow(/To Do task that has not started/);
+
+		mockTaskWrites(stranded({ worktreePath: "/tmp/old-worktree" }));
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null })).rejects.toThrow(/has no worktree yet/);
+		expect(data.updateTask).not.toHaveBeenCalled();
+	});
+
+	it("refuses a task that works in the project folder", async () => {
+		vi.mocked(data.getProject).mockResolvedValue(makeProject({ gitWorkflow: false }));
+		mockTaskWrites(stranded());
+
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null }))
+			.rejects.toThrow("This task works in the project folder, so it has no start branch.");
+		expect(data.updateTaskWith).not.toHaveBeenCalled();
+	});
+
+	it("refuses an Operations task, even one with its own worktree, and leaves its base branch alone", async () => {
+		const project = makeProject({ id: "vp1", kind: "virtual", path: "/tmp/test-dev3/ops/operations" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		mockTaskWrites(stranded({ projectId: "vp1", baseBranch: "release", attachedRepo: "/Users/me/repo", opsWorktree: true }));
+
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "vp1", branch: null }))
+			.rejects.toThrow("An Operations board has no repository, so its tasks have no start branch.");
+		expect(data.updateTaskWith).not.toHaveBeenCalled();
+	});
+
+	it("allows a task of a no-workflow project that has its own worktree", async () => {
+		vi.mocked(data.getProject).mockResolvedValue(makeProject({ gitWorkflow: false }));
+		mockTaskWrites(stranded({ ownWorktree: true }));
+
+		const saved = await handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null });
+		expect(saved.existingBranch).toBeNull();
+	});
+
+	it("refuses a review task", async () => {
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		mockTaskWrites(stranded({ taskType: "pr-review" }));
+
+		await expect(handlers.setTaskStartBranch({ taskId: "task-1", projectId: "proj-1", branch: null }))
+			.rejects.toThrow("A review task starts on its pull request; create a new review task instead.");
+		expect(data.updateTask).not.toHaveBeenCalled();
 	});
 });
 
@@ -14714,6 +14890,15 @@ describe("launchTaskPty", () => {
 		shellEnv._resetUserShellCacheForTests();
 	});
 
+	// Every terminal launch passes here: resume, wake, a reattach, a retry.
+	it("never opens a terminal for a harness task", async () => {
+		const project = makeProject();
+		const task = makeTask({ agentHost: "harness" });
+
+		await expect(launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default")).rejects.toThrow(/has no terminal session/);
+		expect(pty.createSession).not.toHaveBeenCalled();
+	});
+
 	it("injects the absolute task-local artifact starter path into the session", async () => {
 		const project = makeProject();
 		const task = makeTask();
@@ -19146,9 +19331,16 @@ describe("handlers.openInApp", () => {
 		expect(mockSpawn).not.toHaveBeenCalled();
 	});
 
-	it("refuses a user-configured app whose name is a path", async () => {
-		vi.mocked(loadSettings).mockResolvedValue({ externalApps: [{ id: "sneaky", name: "Sneaky", macAppName: "/tmp/evil.app" }] } as any);
-		await expect(handlers.openInApp({ appId: "sneaky", path: "/tmp/work" })).rejects.toThrow("Invalid app name");
+	// An older dev3 on the machine writes settings.json without checking these, so launch filters them again.
+	it.each([
+		["a path", { id: "sneaky", name: "Sneaky", macAppName: "/tmp/evil.app" }],
+		["an option", { id: "sneaky", name: "Sneaky", macAppName: "-n" }],
+		["a control character", { id: "sneaky", name: "Sneaky", macAppName: "Fork\n" }],
+		["no app name", { id: "sneaky", name: "Sneaky", macAppName: "  " }],
+		["a non-string app name", { id: "sneaky", name: "Sneaky", macAppName: ["Terminal"] }],
+	])("refuses a stored user app whose app name is %s", async (_what, app) => {
+		vi.mocked(loadSettings).mockResolvedValue({ externalApps: [app] } as any);
+		await expect(handlers.openInApp({ appId: "sneaky", path: "/tmp/work" })).rejects.toThrow("Unknown app");
 		expect(mockSpawn).not.toHaveBeenCalled();
 	});
 });

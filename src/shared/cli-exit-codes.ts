@@ -51,6 +51,8 @@ export const CLI_EXIT_CODE_PROJECT_SETTING_FORBIDDEN = 49;
 export const CLI_EXIT_CODE_PROJECT_SETTING_UNAVAILABLE = 50;
 export const CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT = 51;
 export const CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA = 52;
+export const CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED = 53;
+export const CLI_EXIT_CODE_HARNESS_TASK_HIDDEN = 54;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -160,7 +162,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_TASK_REF_UNRESOLVED",
 		code: CLI_EXIT_CODE_TASK_REF_UNRESOLVED,
 		description:
-			"`dev3 task create --pr <n>` or `--branch <ref>` could not resolve what the task is about, so NOTHING was created: no such pull request, no such ref, the pull request's fork could not be fetched, `gh` is missing or unauthenticated, or the project is not a GitHub repo. The task is not created half-right on the base branch — fix the argument and run it again. Distinct from exit 1, which means the task itself failed to be created.",
+			"`dev3 task create --pr <n>` or `--branch <ref>` (or `dev3 task update --branch <ref>`) could not resolve what the task is about, so NOTHING was created or changed: no such pull request, no such ref, the pull request's fork could not be fetched, `gh` is missing or unauthenticated, or the project is not a GitHub repo. The task is not created half-right on the base branch — fix the argument and run it again. Distinct from exit 1, which means the task itself failed to be created.",
 	},
 	{
 		constant: "CLI_EXIT_CODE_EVENT_CURSOR_INVALID",
@@ -365,5 +367,17 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA,
 		description:
 			"`dev3 agent exit` found no extra agent to close, so **nothing** was scheduled: the calling pane is not an agent pane (a plain shell, a `dev3 pane run` pane, a dev server), the shell has no pane environment, the `--agent` handle names no live agent, or the target is the AI Review column's agent. Only extra agents started with `dev3 agent spawn` or \"+ Agent\" can be closed.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED",
+		code: CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED,
+		description:
+			"`dev3` ran inside Codex's sandbox (`CODEX_SANDBOX` is set) with a command that can start a process outside the sandbox (`pane run`, `agent spawn`, `dev-server start` and the rest of the commands outside `DEV3_AUTO_APPROVED_SUBCOMMANDS`), so **nothing** was run. Re-run the same command with escalated permissions (`sandbox_permissions=\"require_escalated\"`) so Codex asks the user. Distinct from exit 1 so an agent escalates instead of retrying in the sandbox.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_HARNESS_TASK_HIDDEN",
+		code: CLI_EXIT_CODE_HARNESS_TASK_HIDDEN,
+		description:
+			"The command named a task run by dev3's own harness while Settings → Advanced Experience → Own harness is off, so **nothing** was sent, queued or changed: `dev3 message` (now or `--in`/`--at`), `--start-after`, `pr watch` and every other command treat such a task as hidden. Nothing is queued silently, because nobody could see the queue. Turning the setting on makes the task addressable again. Distinct from exit 1 so an agent stops instead of retrying.",
 	},
 ] as const;

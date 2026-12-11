@@ -8,7 +8,8 @@ import type { InstanceSelector } from "../shared/cli-instance";
 import { projectStorageKey, toPosixSeparators } from "../shared/project-storage-key";
 import { resolveUserHome } from "../shared/user-home";
 import { resolveDev3Home } from "../shared/dev3-home";
-import { inProjectDataDir, parseInProjectTaskPath, projectTasksFile } from "../shared/project-storage";
+import { HARNESS_TASKS_FILE_NAME, TASKS_FILE_NAME, inProjectDataDir, parseInProjectTaskPath } from "../shared/project-storage";
+import { readProjectTaskRecordsSync, recordsAnsweringToSeq } from "../shared/project-task-files";
 import { userInfo } from "node:os";
 import {
 	isCliEndpointHandle,
@@ -57,8 +58,9 @@ export interface CliContext {
 	worktreePath?: string;
 }
 
-/** Marker that appears in every dev3 worktree path. */
-const WORKTREE_MARKER = "/.dev3.0/worktrees/";
+/** Markers of every dev3 task-dir root under the home: terminal tasks, then harness tasks. */
+const WORKTREE_ROOT_NAMES = ["worktrees", "harness-worktrees"] as const;
+type WorktreeRootName = (typeof WORKTREE_ROOT_NAMES)[number];
 
 /** Marker that appears in every virtual ("Operations") task working dir. */
 const OPS_MARKER = "/.dev3.0/ops/";
@@ -75,6 +77,8 @@ export interface WorktreePathInfo {
 	projectSlug: string;
 	taskShortId: string;
 	realDev3Home: string;
+	/** The home root the task dir sits in; absent for an in-project task dir. */
+	rootName?: WorktreeRootName;
 	/** Set for `<project>/.dev3/worktrees/<id>/worktree`: the task dir is not under `realDev3Home`. */
 	inProjectTaskDir?: string;
 	/** The project folder that `inProjectTaskDir` sits in, as the cwd spells it. */
@@ -109,19 +113,17 @@ export function detectFromWorktreePath(rawCwd: string): WorktreePathInfo | null 
 	// Windows hands back `C:\Users\...\worktree` while every dev3 path is built
 	// with `/`, so the prefix match below would never fire without this.
 	const cwd = toPosixSeparators(rawCwd);
-	// Strategy 1: HOME-based prefix match
-	const prefix = `${WORKTREES_DIR}/`;
-	const result = matchWorktreePrefix(cwd, prefix);
-	if (result) return { ...result, realDev3Home: DEV3_HOME };
+	for (const rootName of WORKTREE_ROOT_NAMES) {
+		// Strategy 1: HOME-based prefix match
+		const result = matchWorktreePrefix(cwd, `${DEV3_HOME}/${rootName}/`);
+		if (result) return { ...result, realDev3Home: DEV3_HOME, rootName };
 
-	// Strategy 2: find /.dev3.0/worktrees/ marker in cwd (sandbox fallback)
-	const markerIdx = cwd.indexOf(WORKTREE_MARKER);
-	if (markerIdx !== -1) {
-		const fallbackPrefix = cwd.slice(0, markerIdx + WORKTREE_MARKER.length);
-		const fallbackResult = matchWorktreePrefix(cwd, fallbackPrefix);
-		if (fallbackResult) {
-			const realDev3Home = cwd.slice(0, markerIdx) + "/.dev3.0";
-			return { ...fallbackResult, realDev3Home };
+		// Strategy 2: find the /.dev3.0/<root>/ marker in cwd (sandbox fallback)
+		const marker = `/.dev3.0/${rootName}/`;
+		const markerIdx = cwd.indexOf(marker);
+		if (markerIdx !== -1) {
+			const fallbackResult = matchWorktreePrefix(cwd, cwd.slice(0, markerIdx + marker.length));
+			if (fallbackResult) return { ...fallbackResult, realDev3Home: cwd.slice(0, markerIdx) + "/.dev3.0", rootName };
 		}
 	}
 
@@ -184,10 +186,8 @@ function resolveFromWorktreePath(cwd: string): CliContext | null {
 		if (!project) return null;
 
 		// Find the task by short ID prefix
-		const tasksFile = projectTasksFile(effectiveHome, project);
-		if (!existsSync(tasksFile)) return null;
-
-		const tasks = JSON.parse(readFileSync(tasksFile, "utf-8")) as Array<{ id: string }>;
+		const tasks = readProjectTaskRecordsSync<{ id: string }>(effectiveHome, project, "visible");
+		if (!tasks) return null;
 		const task = tasks.find((t) => t.id.startsWith(pathInfo.taskShortId));
 		if (!task) return null;
 
@@ -195,7 +195,7 @@ function resolveFromWorktreePath(cwd: string): CliContext | null {
 		const socketPath = discoverSocketIn(socketsDir) || discoverSocket() || "";
 
 		// Derive worktree root path from the parsed info
-		const taskDir = pathInfo.inProjectTaskDir ?? `${effectiveHome}/worktrees/${pathInfo.projectSlug}/${pathInfo.taskShortId}`;
+		const taskDir = pathInfo.inProjectTaskDir ?? `${effectiveHome}/${pathInfo.rootName ?? "worktrees"}/${pathInfo.projectSlug}/${pathInfo.taskShortId}`;
 		const worktreeBase = `${taskDir}/worktree`;
 
 		return {
@@ -248,11 +248,9 @@ function resolveFromVirtualPath(cwd: string): CliContext | null {
 		const project = projects.find((p) => (p.path.split("/").pop() || "") === pathInfo.readableSlug);
 		if (!project) return null;
 
-		// Tasks live at data/<projectSlug(path)>/tasks.json — same formula as git.
-		const tasksFile = projectTasksFile(effectiveHome, project);
-		if (!existsSync(tasksFile)) return null;
-
-		const tasks = JSON.parse(readFileSync(tasksFile, "utf-8")) as Array<{ id: string }>;
+		// Tasks live in the same data dir as a git project's.
+		const tasks = readProjectTaskRecordsSync<{ id: string }>(effectiveHome, project, "visible");
+		if (!tasks) return null;
 		const task = tasks.find((t) => t.id.startsWith(pathInfo.taskShortId));
 		if (!task) return null;
 
@@ -284,9 +282,8 @@ function resolveFromEnv(): CliContext | null {
 	if (!taskId) return null;
 	try {
 		for (const project of readAllProjectsRaw()) {
-			const tasksFile = projectTasksFile(DEV3_HOME, project);
-			if (!existsSync(tasksFile)) continue;
-			const tasks = JSON.parse(readFileSync(tasksFile, "utf-8")) as Array<{ id: string }>;
+			const tasks = readProjectTaskRecordsSync<{ id: string }>(DEV3_HOME, project, "visible");
+			if (!tasks) continue;
 			if (tasks.some((t) => t.id === taskId)) {
 				return {
 					projectId: project.id,
@@ -336,11 +333,13 @@ export function detectContextDiagnostics(cwd: string = process.cwd()): string {
 				lines.push(`  projects.json read error: ${e}`);
 			}
 		}
-		const legacyTasksFile = `${pathInfo.realDev3Home}/data/${pathInfo.projectSlug}/tasks.json`;
-		lines.push(`  tasks.json (home, ${legacyTasksFile}): ${existsSync(legacyTasksFile) ? "exists" : "NOT FOUND"}`);
-		if (pathInfo.inProjectTaskDir) {
-			const projectTasks = `${inProjectDataDir(pathInfo.inProjectPath ?? "")}/tasks.json`;
-			lines.push(`  tasks.json (in-project, ${projectTasks}): ${existsSync(projectTasks) ? "exists" : "NOT FOUND"}`);
+		const dataDirs = [["home", `${pathInfo.realDev3Home}/data/${pathInfo.projectSlug}`]];
+		if (pathInfo.inProjectTaskDir) dataDirs.push(["in-project", inProjectDataDir(pathInfo.inProjectPath ?? "")]);
+		for (const [where, dir] of dataDirs) {
+			for (const name of [TASKS_FILE_NAME, HARNESS_TASKS_FILE_NAME]) {
+				const file = `${dir}/${name}`;
+				lines.push(`  ${name} (${where}, ${file}): ${existsSync(file) ? "exists" : "NOT FOUND"}`);
+			}
 		}
 	}
 	return lines.join("\n");
@@ -526,11 +525,9 @@ function isProbablyAlive(pid: number): boolean {
 function taskIdsWithSeq(seq: number): string[] {
 	const ids: string[] = [];
 	for (const project of readAllProjectsRaw()) {
-		const tasksFile = projectTasksFile(DEV3_HOME, project);
-		if (!existsSync(tasksFile)) continue;
 		try {
-			const tasks = JSON.parse(readFileSync(tasksFile, "utf-8")) as Array<{ id: string; seq?: number }>;
-			for (const task of tasks) if (task.seq === seq) ids.push(task.id);
+			const tasks = readProjectTaskRecordsSync<{ id: string; seq?: number; seqAliases?: number[] }>(DEV3_HOME, project, "visible") ?? [];
+			for (const task of recordsAnsweringToSeq(tasks, seq)) ids.push(task.id);
 		} catch {
 			// Unreadable data file contributes nothing.
 		}
@@ -739,9 +736,8 @@ export function expandShortId(rawId: string, context: CliContext | null): string
 	try {
 		const matches: string[] = [];
 		for (const project of readAllProjectsRaw()) {
-			const tasksFile = projectTasksFile(DEV3_HOME, project);
-			if (!existsSync(tasksFile)) continue;
-			const tasks = JSON.parse(readFileSync(tasksFile, "utf-8")) as Array<{ id: string }>;
+			const tasks = readProjectTaskRecordsSync<{ id: string }>(DEV3_HOME, project, "visible");
+			if (!tasks) continue;
 			for (const t of tasks) {
 				if (t.id === id) return t.id; // exact match wins immediately
 				if (t.id.startsWith(id)) matches.push(t.id);
@@ -892,14 +888,12 @@ export function readTaskDirect(projectId: string, taskId: string): Record<string
 		const project = readAllProjectsRaw().find((p) => p.id === projectId);
 		if (!project) return null;
 
-		const tasksFile = projectTasksFile(DEV3_HOME, project);
-		if (!existsSync(tasksFile)) return null;
-
-		const tasks = JSON.parse(readFileSync(tasksFile, "utf-8")) as Array<Record<string, unknown>>;
+		const tasks = readProjectTaskRecordsSync<Record<string, unknown>>(DEV3_HOME, project, "visible");
+		if (!tasks) return null;
 		// A seq shared by variants names no single task, so it reads as unknown.
 		const seqRef = /^seq:(\d+)$/.exec(taskId);
 		if (seqRef) {
-			const matches = tasks.filter((t) => t.seq === Number(seqRef[1]));
+			const matches = recordsAnsweringToSeq(tasks, Number(seqRef[1]));
 			return matches.length === 1 ? matches[0] : null;
 		}
 		return tasks.find((t) => t.id === taskId || (t.id as string).startsWith(taskId)) || null;

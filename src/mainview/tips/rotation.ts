@@ -1,5 +1,6 @@
 import type { TipState } from "../../shared/types";
 import { tipStateKey, type Tip, type TipContext } from "./registry";
+import { reportSlotItemFailure } from "../plugins/runtime";
 
 const COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000; // 3 days
 export const SNOOZE_MS = 4 * 60 * 60 * 1000; // 4 hours
@@ -16,6 +17,7 @@ const reportedFailures = new Set<string>();
 
 /** Once per tip and failure: every carrier re-selects on each render and rotation. */
 function reportOnce(id: string, failure: string, err?: unknown): void {
+	reportSlotItemFailure("tips", id, "callback", failure, err);
 	const key = `${id}\u0000${failure}`;
 	if (reportedFailures.has(key)) return;
 	reportedFailures.add(key);

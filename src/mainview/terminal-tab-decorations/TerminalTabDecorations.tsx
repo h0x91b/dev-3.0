@@ -1,7 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { CordisContext } from "../plugins/react";
-import type { SlotEntry } from "../plugins/slot-registry";
-import { isBuiltinItem } from "../plugins/SlotItems";
+import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
 import { markDecorationCrashed, type TerminalTabDecorationItem, type TerminalTabScope } from "./registry";
 
 /** Drops one crashing decoration; the registry then stops placing it on every tab and logs it once. */

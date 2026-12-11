@@ -49,6 +49,7 @@ import { configureClonefileWorker } from "./cow-clone";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { startBackgroundSchedulers, stopBackgroundSchedulers } from "./background-schedulers";
 import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
+import { setOwnHarnessEnabled } from "./harness-visibility";
 
 const log = createLogger("headless");
 
@@ -261,6 +262,12 @@ applyFullShellEnvToProcess(shellEnv, (await loadSettings()).importShellEnv !== f
 	} catch (err) {
 		console.error("[headless] dev3 skill install failed (non-fatal):", err);
 	}
+	try {
+		const { syncCodexAccountRules } = await import("./agent-accounts");
+		syncCodexAccountRules();
+	} catch (err) {
+		console.error("[headless] Codex account rules sync failed (non-fatal):", err);
+	}
 }
 
 // ── CLI socket server (required — CLI tool talks to the app over this) ──
@@ -307,6 +314,7 @@ setPushMessage((name, payload) => {
 // agent notifications for a browser session.
 const startupSettings = await loadSettings();
 setFocusMode(startupSettings.focusMode === true);
+setOwnHarnessEnabled(startupSettings.experimentalOwnHarness === true);
 applySavedTmuxPanePreferences(startupSettings);
 
 // Port-tunnels module needs the same broadcast hook for `exposedPortsChanged`

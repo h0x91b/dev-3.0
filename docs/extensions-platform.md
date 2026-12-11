@@ -19,8 +19,8 @@ developer experience is a first-class part of the goal, not an afterthought.
 | 1 | Board views on Cordis: the first real proof | Done; merged to `main` via #2143 (2026-11-07) |
 | 2 | Agent DX for writing extensions | Skill shipped (`dev3-extensions`, 2026-11-07); `dev3 extension` CLI not started |
 | 3 | Reliability bar: what "works well and reliably" means before migrating more | Partly covered by phase 1; versioning policy decided |
-| 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal migration track done (every surface on internal slots, built-ins only; shipped in v1.65.2); opening track next, gated by the opening-track preconditions below |
-| 5 | dev3's own agent harness: Pi backend, Cordis frontend | Not started; begins after the opening-track preconditions, behind a default-off setting |
+| 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal migration track done (every surface on internal slots, built-ins only; shipped in v1.65.2); opening track started: `commands` is the first slot opened (API 1.2.0), the template for the rest |
+| 5 | dev3's own agent harness: Pi backend, Cordis frontend | Design accepted (H0, 2026-12-11); S0 spike and H1 not started; ships behind a default-off setting |
 
 ### Phase 1: Board views on Cordis (umbrella PR #2143)
 
@@ -69,10 +69,12 @@ The gaps today (status after the skill):
    trust record itself. Never on the real `~/.dev3.0`.
 2. Edit → reload works only on a scoped instance (copy `index.js`, reload the page); a real install needs a
    reinstall per change.
-3. Load failures are visible only in the UI and the console. Every load failure now logs
-   `[extensions] <id> failed to load`, and a board whose picked view belongs to a failed extension says so with a
-   notice instead of silently showing Kanban. `agent-browser errors` misses the console lines; `agent-browser
-   console` has them.
+3. Failures reach bun but no CLI yet. Every extension failure (load, `apply()` after load, an item's render crash
+   or callback, a guard refusal) logs an `[extensions] <id> …` console line and is reported to bun, which keeps
+   the current failure and the last 20 events per extension in memory (`getExtensionFailures` RPC,
+   `decisions/2026/12/09/extension-failure-channel.md`). Settings → Extensions shows the reason on the row; a
+   `dev3 extension status` CLI reading that RPC is the next step. `agent-browser errors` misses the console
+   lines; `agent-browser console` has them.
 4. Outside a dev3 clone there are no types for `ctx.board`; the skill and `docs/extensions.md` carry the prose.
 5. Screenshot recipe: closed for the in-clone case (scoped QA, in the skill). The no-clone case has no way to run
    a throwaway instance yet, and no released build with extensions existed to try it against on 2026-11-07.
@@ -110,11 +112,17 @@ subscription per slot, and a change in a slot a row does not read re-renders no 
 
 Open:
 
-- No sandbox: consent, desktop-only install and the kill switch are the only defences.
-- `EXTENSION_API_VERSION` is `1.1.0`. Policy decided (`decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`):
+- No sandbox, by decision: extensions are the user's own code with full trust
+  (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`). Trust is bound to a content hash
+  (`~/.dev3.0/extensions-trust-hashes.json`; any code change asks again, with a reason on the Settings row and a
+  one-time notice), and bun validates the writes that have a checkable value
+  (`decisions/2026/12/09/bun-checks-value-checkable-writes.md`). Still to build: consent copy that says what full
+  trust means (the agent conversation and approvals included). An opaque-origin realm per extension is the
+  documented upgrade path in that record.
+- `EXTENSION_API_VERSION` is `1.2.0` (`commands` opened, 2026-12-09). Policy decided (`decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`):
   minor per additive slot, service or manifest kind; major on any incompatible change (removal, rename, signature,
   type or semantics), after which extensions whose `engines.dev3` no longer matches show as incompatible and stay
-  off, with a migration note in `docs/extensions.md`. It stays `1.1.0` through the internal migration track.
+  off, with a migration note in `docs/extensions.md`. It stayed `1.1.0` through the internal migration track.
 - Cordis is a release candidate; moving to 4.0 stable is a deliberate bump that must re-run the runtime tests.
 
 ### Phase 4: Migrating dev3 itself
@@ -169,16 +177,39 @@ come from the internal `taskMarkers` contribution slot (`src/mainview/task-marke
 `decisions/2026/11/22/task-marker-slot.md`). The public
 `contributes` generalisation (plan item 0.4) waits for the opening track.
 
+**Opening track.** Each slot opens in its own PR: a manifest kind (declared ids the guard allows), a public item type
+and a narrow `cmd`-style context instead of the internal one, origin chosen by id (`builtin:` keeps the internal
+path), host-drawn source attribution, failures through the failure channel, a minor version bump, `docs/extensions.md`,
+the example extension and the `dev3-extensions` skill. Three rules learned on `commands`:
+- **Snapshot validated public input; never keep a live reference.** Copy each field once at `register` (own properties,
+  checked type) into a frozen host object; a getter, an inherited key or a later mutation must not reach the host.
+- **A `builtin:` id is accepted only from a built-in plugin's context** (`isBuiltinContext`, `plugins/runtime.ts`),
+  never from `ctx.root` or another non-built-in caller (`refuseReservedId`).
+- **A new manifest kind requires an engines floor** (`MANIFEST_KIND_SINCE`, `src/shared/extensions.ts`): a manifest
+  using it must not admit an older API, or an older host unloads the whole extension.
+- Done (2026-12-09): `commands` (⇧⌘P), API 1.2.0. `contributes.commands` declares ids; an extension registers
+  `{ id, title, scope?, order?, when?, run }` and `when`/`run` receive only `projectId`, `taskId`, `locale`, navigation
+  to the dashboard or a project, and a toast (`src/mainview/commands/public.ts`). Rows list after every built-in with a
+  "From <extension name>" hint (`decisions/2026/12/09/public-command-contract.md`).
+
 **Opening-track preconditions.** Before any contribution slot opens to extensions:
-- A render crash of an extension's item must be reported into that extension's failure state, so its Extensions
-  row shows the reason (today the item only vanishes).
-- A plugin whose `apply()` throws after load (it injects `board`, so it starts only once a board opens) must be
-  reported the same way: today `loadExtension` (`plugins/runtime.ts`) checks for a failed start only while loading,
-  so the extension stays **Active** with no notice and no console line.
-- A page-shaped slot (settings sections) must place built-ins before extensions by origin, not by numeric `order` alone.
-- The extension guard rescans every item of every slot on each slot change (`enforceDeclaredItems` in
-  `plugins/runtime.ts`), so loading grows superlinearly (indicative, one dev laptop, 2026-11-22: 100 extensions ~25 ms, 400 ~300 ms). Before slots
-  open widely, check only the changed slot, or index items by owner.
+- Done (2026-12-09): a render crash of an extension's item is reported into that extension's failure state, and
+  its Extensions row shows the reason (`reportSlotItemFailure`, `plugins/runtime.ts`;
+  `decisions/2026/12/09/extension-failure-channel.md`).
+- Done (2026-12-09): a plugin whose `apply()` throws after load (it injects `board`, so it starts only once a board
+  opens) is reported the same way, from its fiber reaching `FAILED` (`internal/status`), and the extension is marked
+  **Failed to load** instead of staying **Active**.
+- Done (2026-12-09): a page-shaped slot places built-ins before extensions by origin, not by `order` alone. A slot
+  opts in with `builtinsFirst` (`SlotOptions`, `plugins/slot-registry.ts`), so `list()` and `listRegion()` already come
+  that way: `settingsSections`, `boardViews` (already open: an untyped `order` could put an extension view before
+  Kanban), `commands` and `goToSources`. Slots whose hosts already split by origin keep doing so (`SlotItems`, the menus,
+  `taskDetailSections`, `taskPanels`, `taskMarkers`, `terminalTabDecorations`, `projectActions`). `fileViewers`,
+  `terminalLinks` and `openInTargets` stay ordered by `order` on purpose: there it is precedence (which item claims a
+  file, a link or an app's row), a separate decision before each opens. `tips` has its own item below.
+- Done (2026-12-09): the extension guard checks only the item that was just registered (`SlotRegistry.onRegistered`,
+  `enforceDeclared` in `plugins/runtime.ts`), and finds its owner through a fiber index instead of a scan of every
+  extension. It used to rescan every item of every slot on each change, so loading grew as N²;
+  `extension-load-budget.test.ts` now counts the items it reads and fails on a rescan.
 - Before `taskMenu` opens, a crashed submenu should show the one-line slot notice instead of an empty flyout
   (today it falls back to nothing, logged; a crashed phone sheet just closes).
 - Before `terminalCompanion` opens, the terminal must survive a companion swap (load, unload or crash); for example the
@@ -194,35 +225,36 @@ come from the internal `taskMarkers` contribution slot (`src/mainview/task-marke
   hides a built-in. The `…` is a new row control, so it needs its own /ux-principal pass and manifest entry.
 - Before `openInTargets` opens, its seam stays as it is: a target is data only, with no callback, and the host opens it
   through `openInApp({ appId })`, which bun refuses for any id outside `DEFAULT_EXTERNAL_APPS` and the user's
-  `settings.externalApps`. A target can only restyle an app bun detected. The residual route is the settings write
-  path: `saveGlobalSettings` accepts `externalApps` unvalidated, so renderer code can add an app and then open it by
-  id. Before opening, either extensions must not reach `saveGlobalSettings` or raw `api.request` at all (today they
-  share the renderer's JS realm), or bun must validate `externalApps` writes.
+  `settings.externalApps`. A target can only restyle an app bun detected. The settings write path is validated:
+  `saveGlobalSettings` stores only launchable entries (a plain app name, no path or option, no built-in or duplicate
+  id), and `openInApp` filters the stored list again because older versions write it unchecked
+  (`src/shared/external-apps.ts`). Renderer code can still add any installed app by name and open it by id: no value
+  check tells an editor from any other app, and extensions keep full trust
+  (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`), so that residual is by design.
 - Before `fileViewers` opens, its anchoring contract (`data-preview-line` marks, `imageRef` on the picture) is public
   API and must be documented in `docs/extensions.md`, and an extension viewer that matches every file must not hide
   dev3's own viewers (rank built-ins first for kinds they own, or scope extension matchers by path).
   The host must also ignore a `data-preview-line` that is not an integer within `1..lineCount` of the loaded text (today
   a garbage mark anchors a comment to wrong lines or `NaN`), and the contract must say that a non-built-in viewer for a
   kind other than text or image is wrapped in the host's scrolling `overflow-auto p-4` box, which built-ins draw themselves.
-- Before `taskDetailSections` opens: an extension metadata row over the budget of 3 is only logged today, and its
-  reason must reach the extension's Extensions row; an extension section's heading is its own `title()`, and it must
+- Before `taskDetailSections` opens: an extension section's heading is its own `title()`, and it must
   become the host-drawn `From <extension name>` label, which needs the extension's identity on the item; and a
-  section must stay read-only (links and navigation only), which the host cannot enforce while extensions share the
-  renderer's JS realm. Its once-per-failure log (`reportedFailures` in `TaskDetailSections.tsx`) is module-global and
-  cleared only in tests, so it must reset when an extension unloads, or a reloaded one that fails the same way logs nothing.
+  section must stay read-only (links and navigation only), a contract rule the host cannot enforce under full trust.
+  Its once-per-failure log (`reportedFailures` in `TaskDetailSections.tsx`) is module-global and cleared only in
+  tests, so it must reset when an extension unloads, or a reloaded one that fails the same way logs nothing.
 
 ### Phase 5: dev3's own agent harness (Pi backend, Cordis frontend)
 
 The Cordis GUI move (phases 1–4) is the frontend half of dev3's own agent harness. The backend is Pi, already a
-supported dev3 harness; the frontend is the Cordis slot platform. An agent conversation renders as HTML (images,
-widgets, HTML the agent writes) rather than a terminal, and every part of that UI is a plugin. Goals recorded on
+supported dev3 harness; the frontend is the Cordis slot platform. The agent writes Markdown, which dev3 renders in a
+chat-style view rather than a terminal, and the renderer and the rest of that UI extend through plugins. Goals recorded on
 2026-11-21 and restated on 2026-12-09.
 
 Why:
 
 - **Memory.** Today every Claude Code or Codex task keeps a process alive even while idle, and hibernating is the only
-  lever. That is the main limit on how many agents run in parallel. The harness runs per message: it starts for one
-  turn and exits, while the UI keeps showing the conversation.
+  lever. That is the main limit on how many agents run in parallel. The harness runs per message: one turn, then
+  nothing task-specific stays resident, while the UI keeps showing the conversation.
 - **Large text.** Terminal UIs are hard to use with large volumes of text.
 - **Customisation.** Backend and frontend can both be changed through plugins.
 
@@ -237,6 +269,16 @@ What it changes:
   user decides otherwise.
 - Release isolation: the harness ships behind a default-off setting in Settings → Advanced Experience (a setting,
   not a feature flag) until it is complete. Phases 1–4 keep shipping normally.
+- Extension trust gets revisited before any third-party harness slot opens. Extensions run with full trust today, and
+  next to the agent conversation they could read it, steer the agent and press approvals. The opaque-origin realm
+  with capabilities is the ready upgrade path (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`,
+  "Upgrade path").
+
+Design (H0, accepted on 2026-12-11): `decisions/2026/12/09/own-harness-design.md`. The pi SDK runs inside dev3's bun
+process, in one worker per account, for one turn per message, and the session is disposed after it. The transcript is
+pi's JSONL under a new `harness/<taskId>/` folder in the project's data dir. Output is Markdown rendered by dev3, and harness
+tasks are hidden while the setting is off. The record also maps the lifecycle and the two plugin tiers, and slices
+H1–H6.
 
 ## Tech debt
 
@@ -251,3 +293,5 @@ What it changes:
   with Phase 4's opening track, when public host services exist.
 - The reliability criteria that gate Phase 4's opening track (the internal track is not gated by them).
 - The order in which Phase 4's opening track exposes slot kinds to extensions.
+- Whether extensions keep full trust once third-party harness slots open, or move to the opaque-origin realm
+  (Phase 5; `decisions/2026/12/09/extensions-run-with-honest-full-trust.md`, "Upgrade path").
