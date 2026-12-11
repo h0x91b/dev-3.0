@@ -394,6 +394,11 @@ default agent in that worktree, and nothing shipped later can fix that build. Op
     - **a separate root (rec)**;
     - a marker file in the task dir, which older doctors ignore anyway, so it does not help;
     - accept it as a residual risk.
+  - **Setup and cleanup scripts (H1 follow-up):** the project's `setupScript` runs inside the terminal launch, so a
+    harness task never runs it, and teardown skips its `cleanupScript` too (`runCleanupScript`, `executor.ts`).
+    A cleanup would undo a setup that never happened, and running it in a throwaway tmux session would start a tmux
+    server for a task that promises none. Running it headless was rejected for now: the two scripts are a pair, so
+    H2a decides them together when harness tasks gain a setup step.
   - **Every direct reader of `tasks.json` must also read `harness-tasks.json` (R2-W1).** These bypass `data.ts`
     (grep of `projectTasksFile` and `tasks.json`, 2026-12-10):
     - `src/cli/context.ts`, in seven places: `resolveFromWorktreePath`, `resolveFromVirtualPath`, `resolveFromEnv`

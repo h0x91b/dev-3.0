@@ -25,6 +25,11 @@ export const TASK_MENU_BUILTIN_ID = "builtin:task-menu";
 /** `TaskMenuItem` without what registration assigns; distributive, so run-or-submenu still holds. */
 type BuiltinItem = TaskMenuItem extends infer Item ? (Item extends TaskMenuItem ? Omit<Item, "id" | "order"> & { name: string } : never) : never;
 
+/** A harness task runs in dev3's own harness: nothing to hibernate, restart or schedule. */
+function runsInTerminal({ task }: TaskMenuScope): boolean {
+	return task.agentHost !== "harness";
+}
+
 function hasSession({ task }: TaskMenuScope): boolean {
 	return !!task.worktreePath && !task.hibernated && !task.preparing && !task.shuttingDown && !isTaskDisconnected(task);
 }
@@ -181,7 +186,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 		name: "startAfter",
 		region: "edit",
 		label: ({ t }) => t("taskMenu.startAfter"),
-		when: (s) => !s.task.launchAfter && canWaitToStart(s),
+		when: (s) => runsInTerminal(s) && !s.task.launchAfter && canWaitToStart(s),
 		run: ({ task, project }) => {
 			window.dispatchEvent(new CustomEvent<LaunchRequestedDetail>(LAUNCH_REQUESTED_EVENT, {
 				detail: { task, project, targetStatus: "in-progress", startAfter: true },
@@ -290,6 +295,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 		// The label names the action it will perform, so a checkmark would be redundant.
 		name: "keepAlive",
 		region: "session",
+		when: runsInTerminal,
 		label: ({ task, t }) => (task.keepAlive?.enabled ? t("task.keepAliveOff") : t("task.keepAliveOn")),
 		run: async ({ task, project, dispatch, t }) => {
 			try {
@@ -303,6 +309,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 	{
 		name: "restartSession",
 		region: "session",
+		when: runsInTerminal,
 		label: ({ t }) => t("task.restartSession"),
 		disabled: (s) => !(hasSession(s) && ACTIVE_STATUSES.includes(s.task.status) && !s.task.draft),
 		run: async ({ task, t }) => {
@@ -324,6 +331,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 	{
 		name: "hibernate",
 		region: "session",
+		when: runsInTerminal,
 		label: ({ t }) => t("task.hibernate"),
 		disabled: (s) => !hasSession(s),
 		run: async ({ task, project, dispatch, t }) => {
