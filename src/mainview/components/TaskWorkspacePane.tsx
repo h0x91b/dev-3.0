@@ -5,6 +5,7 @@ import type { AppAction, Route } from "../state";
 import type { NavigationGuard } from "../navigation-guard";
 import { api } from "../rpc";
 import TaskTerminal from "./TaskTerminal";
+import HarnessConversationView from "./HarnessConversationView";
 import TaskDiffViewer from "./TaskDiffViewer";
 import type { TaskInlineDiffRequest } from "./task-inline-diff";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
@@ -79,7 +80,9 @@ function TaskWorkspacePane({
 	// live pane — silently swallows keystrokes until cleared. Reset on ordinary
 	// terminal re-entry, but never as a side effect of the app-only fullscreen
 	// remount because that would mutate user-owned tmux state.
-	const terminalVisible = !inlineDiffRequest;
+	// A harness task has no terminal: its agent runs inside dev3 (Task.agentHost).
+	const harness = task?.agentHost === "harness";
+	const terminalVisible = !inlineDiffRequest && !harness;
 	useEffect(() => {
 		if (!terminalVisible || skipCopyModeReset) return;
 		api.request.exitCopyModeAllPanes({ taskId }).catch(() => {
@@ -112,29 +115,35 @@ function TaskWorkspacePane({
 				   leaving task's content in the freshly re-created canvas,
 				   then remounts again once the new url arrives — producing
 				   the "clean of screen of the task we leave" flicker. */}
-				<div className="flex min-w-0 min-h-0 flex-1 flex-col">
-					<TerminalCompanion
-						projectId={projectId}
-						taskId={taskId}
-						rootLabel={task?.branchName ?? task?.title ?? ""}
-						enabled={!immersive && !isNarrow && !!task?.worktreePath}
-						onOpenYazi={task ? yazi.launch : undefined}
-						rootSectionLabel={task?.branchName ?? undefined}
-						onEditFolders={() => navigate({ screen: "project-settings", projectId, tab: "project" })}
-					>
-						<TaskTerminal
-							key={taskId}
+				{harness ? (
+					<div className="flex min-w-0 min-h-0 flex-1 flex-col">
+						<HarnessConversationView />
+					</div>
+				) : (
+					<div className="flex min-w-0 min-h-0 flex-1 flex-col">
+						<TerminalCompanion
 							projectId={projectId}
 							taskId={taskId}
-							tasks={tasks}
-							projects={projects}
-							navigate={navigate}
-							dispatch={dispatch}
-							hideInfoPanel
-						/>
-					</TerminalCompanion>
-					{yazi.dialog}
-				</div>
+							rootLabel={task?.branchName ?? task?.title ?? ""}
+							enabled={!immersive && !isNarrow && !!task?.worktreePath}
+							onOpenYazi={task ? yazi.launch : undefined}
+							rootSectionLabel={task?.branchName ?? undefined}
+							onEditFolders={() => navigate({ screen: "project-settings", projectId, tab: "project" })}
+						>
+							<TaskTerminal
+								key={taskId}
+								projectId={projectId}
+								taskId={taskId}
+								tasks={tasks}
+								projects={projects}
+								navigate={navigate}
+								dispatch={dispatch}
+								hideInfoPanel
+							/>
+						</TerminalCompanion>
+						{yazi.dialog}
+					</div>
+				)}
 				<TaskDock taskId={taskId} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} />
 			</div>
 

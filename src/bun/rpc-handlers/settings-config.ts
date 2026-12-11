@@ -59,7 +59,7 @@ import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow
 
 import { writeShellInit } from "../shell-init";
 import { previewShellPrompt } from "../shell-prompt-preview";
-import { setOwnHarnessEnabled } from "../harness-visibility";
+import { applyOwnHarnessSetting, countHarnessTasks } from "../harness-visibility-switch";
 
 /** Reject malformed env maps at the RPC boundary — the UI validates too, but
  *  saves must not depend on the client being well-behaved. */
@@ -461,9 +461,14 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		// Written only by setTmuxTheme (the Beige sliders), after the snapshot was taken.
 		beigeDepth: stored.beigeDepth,
 		beigeWarmth: stored.beigeWarmth,
+		// A payload without the key (a partial patch, a snapshot older than the switch) must not
+		// turn the beta off and hide every harness task: only an explicit value changes it.
+		experimentalOwnHarness: Object.prototype.hasOwnProperty.call(params, "experimentalOwnHarness")
+			? params.experimentalOwnHarness
+			: stored.experimentalOwnHarness,
 	};
 	await saveSettings(next);
-	setOwnHarnessEnabled(next.experimentalOwnHarness === true);
+	await applyOwnHarnessSetting(next.experimentalOwnHarness === true, getPushMessage());
 	await noteInterfaceModeChange(stored.simplifiedMode === true, next.simplifiedMode === true, stored.simplifiedModeSource === "fresh");
 	// Turning the artifact popup off after a freeze recovery turned it on is the
 	// user overruling us; the recovery stands down for good rather than switching
@@ -1058,7 +1063,12 @@ async function resolveAnalyticsDistinctId(params: { seed?: string; authoritative
 	return { distinctId: await resolveDistinctId(params?.seed, { authoritative: params?.authoritative }) };
 }
 
+async function getHarnessTaskCount(): Promise<{ count: number }> {
+	return { count: await countHarnessTasks() };
+}
+
 export const settingsConfigHandlers = {
+	getHarnessTaskCount,
 	getResolvedProject,
 	setFeatureFlags,
 	getFeatureFlags,

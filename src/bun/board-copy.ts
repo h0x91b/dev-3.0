@@ -171,7 +171,8 @@ export async function exportBoardCopy(project: Project, options: { compareWithDi
 	const state = stateFor(project.id);
 	const firstWrite = !state.written;
 	const known = options.compareWithDisk || firstWrite ? null : state.written;
-	const tasks = await data.loadTasksUnfiltered(project);
+	// The copy can be committed to the repo, so a harness task hidden by the beta switch stays out of it.
+	const tasks = await data.loadTasks(project);
 	const previousManifest = known ? known.get(BOARD_COPY_MANIFEST) ?? null : await readIfExists(join(dir, BOARD_COPY_MANIFEST));
 	if (previousManifest !== null) assertSafeToReplace(previousManifest, tasks.length, firstWrite);
 	const { files, taskFiles } = desiredFiles(project, tasks);

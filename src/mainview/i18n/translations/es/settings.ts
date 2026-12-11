@@ -921,6 +921,13 @@ const settings = {
 		"Mira lo que tus agentes se escriben entre sí: tareas y mensajes reales de las últimas 24 horas, con acceso al historial anterior conservado. Se abre con ⇧⌘M y dentro eliges la presentación: Experimento 2, un grafo plano de tarjetas, o Experimento 1, una órbita 3D.",
 	"settings.agentTrafficCaveat":
 		"Mientras está desactivado la función no deja rastro: ni control en la cabecera, ni atajo, ni entrada de menú, ni comando de la paleta. Los mensajes se guardan en disco de todos modos, así que al activarla verás el historial que ya tienes. El estado de lectura es por navegador, así que leer en el escritorio deja el distintivo encendido en el móvil.",
+	"settings.ownHarness": "Harness propio (beta)",
+	"settings.ownHarnessDesc":
+		"Permite que una tarea ejecute su agente dentro de dev3 en lugar de un terminal. Al activarlo, Nueva tarea muestra la opción Se ejecuta en. En esta versión una tarea del harness recibe su carpeta y una vista de conversación vacía; el agente llegará en una beta posterior.",
+	"settings.ownHarnessCaveat":
+		"Mientras está desactivado, las tareas del harness siguen en disco pero se ocultan en todas partes: el tablero, la búsqueda, la CLI de dev3 y las notificaciones. Vuelve a activarlo para verlas.",
+	"settings.ownHarnessHiddenCount_one": "{count} tarea del harness se guarda en disco y está oculta.",
+	"settings.ownHarnessHiddenCount_other": "{count} tareas del harness se guardan en disco y están ocultas.",
 
 	"settings.freezeDiagnostics": "Registrar bloqueos de la app (macOS)",
 	"settings.freezeDiagnosticsDesc":

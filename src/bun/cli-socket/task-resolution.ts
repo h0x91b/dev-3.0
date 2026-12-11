@@ -98,14 +98,14 @@ export function findTaskByRef(tasks: Task[], ref: string, variantIndex?: number)
 		return findByIdPrefix(tasks, ref, "task");
 	}
 	const matches = tasks.filter((t) => taskMatchesSeqRef(t, parsed));
-	const aliased = tasks.filter((t) => t.seqAliases?.includes(parsed.seq) && !matches.includes(t));
-	if (aliased.length > 0) {
-		if (matches.length === 0 && aliased.length === 1) return aliased[0];
-		const shown = [...matches, ...aliased].map((t) => `${t.id.slice(0, 8)} (now seq:${t.seq})`).join(", ");
-		throw new Error(
-			`Task ref "${ref}" is ambiguous: a harness task held seq:${parsed.seq} before an older dev3 build reused it. ` +
-			`It matches ${shown}. Address one of them by id.`,
-		);
+	// The task holding the seq now wins for good; an alias answers only while nobody does.
+	if (matches.length === 0) {
+		const aliased = tasks.filter((t) => t.seqAliases?.includes(parsed.seq));
+		if (aliased.length === 1) return aliased[0];
+		if (aliased.length > 1) {
+			const shown = aliased.map((t) => `${t.id.slice(0, 8)} (now seq:${t.seq})`).join(", ");
+			throw new Error(`Task ref "${ref}" is ambiguous: ${aliased.length} renumbered harness tasks once held seq:${parsed.seq} (${shown}). Address one of them by id.`);
+		}
 	}
 	if (variantIndex !== undefined && matches.length > 0) {
 		const picked = matches.filter((t) => t.variantIndex === variantIndex);

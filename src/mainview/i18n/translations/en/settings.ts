@@ -918,6 +918,13 @@ const settings = {
 		"Watch what your agents write to each other: real tasks and messages from the last 24 hours, with older retained history available. Open with ⇧⌘M, then pick a presentation inside — Experiment 2, a flat graph of task cards, or Experiment 1, a 3D orbit.",
 	"settings.agentTrafficCaveat":
 		"While this is off the feature leaves no trace — no header control, no shortcut, no menu item, no palette command. Messages are still recorded on disk either way, so turning it on later shows the history you already have. Unread state is per browser, so reading on the desktop leaves a phone badge lit.",
+	"settings.ownHarness": "Own harness (beta)",
+	"settings.ownHarnessDesc":
+		"Lets a task run its agent inside dev3 instead of a terminal. Turning it on adds a Runs in choice to New Task. In this build a harness task gets its folder and an empty conversation view; the agent itself arrives in a later beta.",
+	"settings.ownHarnessCaveat":
+		"While this is off, harness tasks stay on disk but are hidden everywhere: the board, search, the dev3 CLI and notifications. Turn it back on to see them again.",
+	"settings.ownHarnessHiddenCount_one": "{count} harness task is kept on disk and hidden.",
+	"settings.ownHarnessHiddenCount_other": "{count} harness tasks are kept on disk and hidden.",
 
 	"settings.freezeDiagnostics": "Record app freezes (macOS)",
 	"settings.freezeDiagnosticsDesc":

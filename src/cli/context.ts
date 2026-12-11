@@ -9,7 +9,7 @@ import { projectStorageKey, toPosixSeparators } from "../shared/project-storage-
 import { resolveUserHome } from "../shared/user-home";
 import { resolveDev3Home } from "../shared/dev3-home";
 import { HARNESS_TASKS_FILE_NAME, TASKS_FILE_NAME, inProjectDataDir, parseInProjectTaskPath } from "../shared/project-storage";
-import { readProjectTaskRecordsSync } from "../shared/project-task-files";
+import { readProjectTaskRecordsSync, recordsAnsweringToSeq } from "../shared/project-task-files";
 import { userInfo } from "node:os";
 import {
 	isCliEndpointHandle,
@@ -526,8 +526,8 @@ function taskIdsWithSeq(seq: number): string[] {
 	const ids: string[] = [];
 	for (const project of readAllProjectsRaw()) {
 		try {
-			const tasks = readProjectTaskRecordsSync<{ id: string; seq?: number }>(DEV3_HOME, project, "visible") ?? [];
-			for (const task of tasks) if (task.seq === seq) ids.push(task.id);
+			const tasks = readProjectTaskRecordsSync<{ id: string; seq?: number; seqAliases?: number[] }>(DEV3_HOME, project, "visible") ?? [];
+			for (const task of recordsAnsweringToSeq(tasks, seq)) ids.push(task.id);
 		} catch {
 			// Unreadable data file contributes nothing.
 		}
@@ -893,7 +893,7 @@ export function readTaskDirect(projectId: string, taskId: string): Record<string
 		// A seq shared by variants names no single task, so it reads as unknown.
 		const seqRef = /^seq:(\d+)$/.exec(taskId);
 		if (seqRef) {
-			const matches = tasks.filter((t) => t.seq === Number(seqRef[1]));
+			const matches = recordsAnsweringToSeq(tasks, Number(seqRef[1]));
 			return matches.length === 1 ? matches[0] : null;
 		}
 		return tasks.find((t) => t.id === taskId || (t.id as string).startsWith(taskId)) || null;

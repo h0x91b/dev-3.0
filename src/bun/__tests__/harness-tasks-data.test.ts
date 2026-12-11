@@ -162,3 +162,25 @@ describe("seq collisions an older build can cause", () => {
 		expect(harness[0].seq).toBe(5);
 	});
 });
+
+describe("a broken harness-tasks.json", () => {
+	const BROKEN = "{ not json";
+
+	it("leaves every board write working and the broken file untouched", async () => {
+		const board = await data.addTask(project, "board task");
+		writeFileSync(HARNESS_FILE, BROKEN);
+		data._resetDataCaches();
+
+		const added = await data.addTask(project, "another board task");
+		await data.updateTask(project, board.id, { title: "renamed" });
+		expect(readFile(BOARD_FILE).map((t) => [t.id, t.title])).toEqual([[board.id, "renamed"], [added.id, "another board task"]]);
+		expect(readFileSync(HARNESS_FILE, "utf8")).toBe(BROKEN);
+	});
+
+	it("refuses a new harness task rather than writing over the records it cannot read", async () => {
+		setOwnHarnessEnabled(true);
+		writeFileSync(HARNESS_FILE, BROKEN);
+		await expect(data.addTask(project, "harness task", "todo", { agentHost: "harness" })).rejects.toThrow(/cannot be read/);
+		expect(readFileSync(HARNESS_FILE, "utf8")).toBe(BROKEN);
+	});
+});

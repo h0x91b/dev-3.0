@@ -413,7 +413,7 @@ export interface Task {
 	/**
 	 * Seqs this task answered to before a duplicate forced a new one: an older build
 	 * allocates seqs from `tasks.json` alone and can hand out a harness task's seq.
-	 * Only harness tasks carry it; `seq:N` hitting an alias warns instead of guessing.
+	 * Only harness tasks carry it; `seq:N` follows an alias only while no task holds N.
 	 */
 	seqAliases?: number[];
 	/** Last-launch timestamps (ISO) per package.json script — used to sort the Scripts dropdown. */

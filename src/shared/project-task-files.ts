@@ -43,8 +43,8 @@ export function readProjectTaskRecordsSync<T extends object = Record<string, unk
 ): T[] | null {
 	const files = projectTaskFiles(dev3Home, project);
 	const hasBoard = existsSync(files.board);
-	const includeHarness = visibility === "all" || ownHarnessEnabledSync(dev3Home);
-	const hasHarness = includeHarness && existsSync(files.harness);
+	// The file check first: most boards have no harness file, so settings.json is rarely parsed.
+	const hasHarness = existsSync(files.harness) && (visibility === "all" || ownHarnessEnabledSync(dev3Home));
 	if (!hasBoard && !hasHarness) return null;
 	const records: T[] = hasBoard ? parseRecords<T>(files.board) : [];
 	if (hasHarness) {
@@ -55,4 +55,14 @@ export function readProjectTaskRecordsSync<T extends object = Record<string, unk
 		}
 	}
 	return records;
+}
+
+/**
+ * The records `seq:N` names within one project: the tasks holding N now, or, only when
+ * none does, the renumbered harness tasks that once held it (`Task.seqAliases`).
+ */
+export function recordsAnsweringToSeq<T extends { seq?: unknown; seqAliases?: unknown }>(records: T[], seq: number): T[] {
+	const holders = records.filter((r) => r.seq === seq);
+	if (holders.length > 0) return holders;
+	return records.filter((r) => Array.isArray(r.seqAliases) && r.seqAliases.includes(seq));
 }

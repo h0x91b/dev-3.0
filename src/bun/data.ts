@@ -163,6 +163,7 @@ export function _resetDataCaches(): void {
 	projectsCache.clear();
 	virtualProjectsCache.clear();
 	tasksCache.clear();
+	unreadableHarnessFiles.clear();
 }
 
 // ---- Projects (raw internal helpers — no locking) ----
@@ -661,6 +662,12 @@ function nextSeq(tasks: Task[]): number {
 
 type TaskFileKind = "board" | "harness";
 
+/**
+ * Harness files that failed to parse on their last read. A broken harness file must not make
+ * the whole board read-only, so reads go on without it and saves leave it alone.
+ */
+const unreadableHarnessFiles = new Set<string>();
+
 /** One task file, parsed and backfilled in memory. `dirty` means a mutator read should persist it. */
 async function readTaskFile(
 	project: Project,
@@ -761,6 +768,7 @@ async function readTaskFile(
 			dirty = true;
 		}
 
+		if (kind === "harness") unreadableHarnessFiles.delete(file);
 		log.debug(`Loaded ${tasks.length} task(s)`, { projectId: project.id, kind });
 		if (useCache && preReadStat) {
 			tasksCache.set(file, { ...preReadStat, value: tasks.map((t) => ({ ...t })) });
@@ -768,10 +776,15 @@ async function readTaskFile(
 		return { tasks, dirty };
 	} catch (err: any) {
 		if (err.code === "ENOENT") {
+			if (kind === "harness") unreadableHarnessFiles.delete(file);
 			log.debug("No tasks file yet", { projectId: project.id, kind });
 			return { tasks: [], dirty: false };
 		}
 		log.error("Failed to load tasks", { projectId: project.id, kind, error: String(err) });
+		if (kind === "harness") {
+			unreadableHarnessFiles.add(file);
+			return { tasks: [], dirty: false };
+		}
 		if (options?.strict) {
 			throw toDataFileReadError(file, "tasks", err);
 		}
@@ -866,8 +879,13 @@ async function rawSaveTasks(
 	await writeHourlyTasksBackup(project, file, TASK_BACKUPS_DIR).catch((err) => {
 		log.warn("Failed to write hourly tasks backup (non-fatal)", { projectId: project.id, err });
 	});
+	// Its records never made it into `tasks`, so writing it would wipe them; refuse a new one instead of dropping it.
+	const harnessUnreadable = unreadableHarnessFiles.has(harnessFile);
+	if (harnessUnreadable && harnessTasks.length > 0) {
+		throw new Error(`${harnessFile} cannot be read; repair or move it aside before saving harness tasks`);
+	}
 	// The harness file only ever comes into existence with a harness task in it.
-	const writeHarness = harnessTasks.length > 0 || await fileExists(harnessFile);
+	const writeHarness = !harnessUnreadable && (harnessTasks.length > 0 || await fileExists(harnessFile));
 	if (writeHarness) {
 		await writeHourlyTasksBackup(project, harnessFile, HARNESS_TASK_BACKUPS_DIR).catch((err) => {
 			log.warn("Failed to write hourly harness tasks backup (non-fatal)", { projectId: project.id, err });

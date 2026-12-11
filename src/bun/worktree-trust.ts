@@ -30,7 +30,7 @@ export const GEMINI_TRUSTED_FOLDERS = `${USER_HOME}/.gemini/trustedFolders.json`
  * registered the same way at launch, so both need forgetting. The roots
  * themselves are never candidates — only paths strictly inside them.
  */
-const DEV3_MANAGED_ROOTS = [`${DEV3_HOME}/worktrees`, `${DEV3_HOME}/ops`];
+const DEV3_MANAGED_ROOTS = [`${DEV3_HOME}/worktrees`, `${DEV3_HOME}/harness-worktrees`, `${DEV3_HOME}/ops`];
 
 /** Case- and separator-insensitive: keys were written by other OS installs too. */
 function normalize(path: string): string {

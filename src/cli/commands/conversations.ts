@@ -65,7 +65,7 @@ export function resolveHomes(cwd: string = process.cwd()): { home: string; dev3H
 
 /** The task dir a detected worktree cwd belongs to, in either layout. */
 function taskContainerOf(info: NonNullable<ReturnType<typeof detectFromWorktreePath>>): string {
-	return info.inProjectTaskDir ?? taskContainerDir(info.realDev3Home, info.projectSlug, info.taskShortId);
+	return info.inProjectTaskDir ?? taskContainerDir(info.realDev3Home, info.projectSlug, info.taskShortId, info.rootName);
 }
 
 /** The project's tasks as the user may see them: harness tasks only while the beta is on. */

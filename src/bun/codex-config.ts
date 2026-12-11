@@ -671,7 +671,7 @@ export function pruneOrphanedMcpServers(
 }
 
 /**
- * Whether a trusted path lives inside a dev3-owned root (`worktrees` or `ops`).
+ * Whether a trusted path lives inside a dev3-owned root (`worktrees`, `harness-worktrees` or `ops`).
  * Separators are normalized because dev3 writes both dialects on Windows: trust
  * entries come from `realpath` (backslashes) while `DEV3_HOME` is built with
  * forward slashes. The roots themselves are NOT dev3 trust paths — dev3 trusts
@@ -681,7 +681,7 @@ export function isDev3TrustPath(projectPath: string, dev3Home: string): boolean 
 	const normalize = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "");
 	const root = normalize(dev3Home);
 	const target = normalize(projectPath);
-	return [`${root}/worktrees/`, `${root}/ops/`].some((prefix) => target.startsWith(prefix)) || isInProjectTaskPath(target);
+	return [`${root}/worktrees/`, `${root}/harness-worktrees/`, `${root}/ops/`].some((prefix) => target.startsWith(prefix)) || isInProjectTaskPath(target);
 }
 
 /**

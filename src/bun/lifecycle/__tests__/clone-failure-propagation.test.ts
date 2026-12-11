@@ -217,6 +217,19 @@ describe("missing harness at the launch boundary", () => {
 	});
 });
 
+describe("a harness task's preparation", () => {
+	it("creates its folder and launches no terminal agent", async () => {
+		clonePaths.mockResolvedValue([]);
+		const harnessTask = task({ agentHost: "harness" });
+
+		await executeLifecycleEffect(prepareEffect, context(project([]), harnessTask));
+
+		expect(git.createWorktree).toHaveBeenCalledWith(expect.anything(), harnessTask, undefined);
+		expect(assertLaunchAgentsInstalled).not.toHaveBeenCalled();
+		expect(launchTaskPty).not.toHaveBeenCalled();
+	});
+});
+
 // Boot recovery in another dev3 instance reads this stamp to tell a live peer's
 // run from a stale one (`boot-recovery-respects-live-run-owner` record).
 describe("preparation runtime ownership", () => {

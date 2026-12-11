@@ -1,11 +1,12 @@
 import { mainPaneEntry } from "../../shared/main-pane-entry";
-import type { TaskCompletionOwner, AgentFamily, ReviewedPullRequest, AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, LaunchAfterUntil, LaunchVariant, NativeTerminalAvailability, Project, Task, TaskOrigin, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus, TaskTerminalBackendInfo, TaskType } from "../../shared/types";
+import type { TaskCompletionOwner, AgentFamily, ReviewedPullRequest, AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, LaunchAfterUntil, LaunchVariant, NativeTerminalAvailability, Project, Task, TaskAgentHost, TaskOrigin, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus, TaskTerminalBackendInfo, TaskType } from "../../shared/types";
 import { rememberVariantBedrockProfile } from "../bedrock-profile-pref";
 import type { TerminalBackendIdentity } from "../../shared/terminal-backend-identity";
 import { isTaskSoundEnabled } from "../../shared/task-sound-statuses";
 import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
 import { armLaunchAfter, clearLaunchAfter, startLaunchAfterNow } from "../launch-after";
 import * as data from "../data";
+import { isHarnessTask } from "../harness-visibility";
 import { resolveTaskAgentHooks } from "../agent-hooks-refresh";
 import { getAgentAdapter } from "../../shared/agent-adapters/registry";
 import { loadTaskLineage } from "../task-lineage";
@@ -229,7 +230,7 @@ async function resolveOwnWorktree(project: Project, requested: boolean | undefin
 	return true;
 }
 
-export async function createTask(params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean }): Promise<Task> {
+export async function createTask(params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean; agentHost?: TaskAgentHost }): Promise<Task> {
 	log.info("→ createTask", {
 		projectId: params.projectId,
 		requestedStatus: params.status ?? "todo",
@@ -243,6 +244,7 @@ export async function createTask(params: { projectId: string; description: strin
 		taskType: params.taskType,
 		origin: params.origin?.kind ?? "user",
 		hasEpic: Boolean(params.epicId),
+		agentHost: params.agentHost,
 	});
 	const project = await data.getProject(params.projectId);
 	const isScratch = params.scratch === true;
@@ -250,6 +252,8 @@ export async function createTask(params: { projectId: string; description: strin
 	// A draft is the exact opposite of a scratch task (unfinished vs launch-now)
 	// and can never be created straight into a running column.
 	if (isDraft && isScratch) throw new Error("A task cannot be both a draft and a scratch task");
+	// A scratch task exists to pick a terminal agent, which a harness task never has.
+	if (isScratch && params.agentHost === "harness") throw new Error("A harness task cannot be a scratch task");
 	if (isDraft && isActive(params.status ?? "todo")) {
 		throw new Error("A draft task cannot be created into an active status");
 	}
@@ -302,6 +306,7 @@ export async function createTask(params: { projectId: string; description: strin
 		...(reviewIdentity?.reviewedPr ? { reviewedPr: reviewIdentity.reviewedPr } : {}),
 		...(params.origin ? { origin: params.origin } : {}),
 		...(params.epicId ? { epicId: params.epicId } : {}),
+		...(params.agentHost === "harness" ? { agentHost: "harness" as const } : {}),
 	};
 	const initialStatus = isActive(status) ? "todo" : status;
 	const createdTask = await data.addTask(project, description, initialStatus, Object.keys(extras).length ? extras : undefined);
@@ -1522,7 +1527,19 @@ async function setNewTaskTerminalBackend(params: {
 	return { backend: params.backend };
 }
 
+/**
+ * Start a To Do harness task: the lifecycle prepares its folder under the harness root and
+ * launches nothing, since a harness task never has a terminal agent to pick.
+ */
+async function startHarnessTask(params: { taskId: string; projectId: string }): Promise<Task> {
+	const project = await data.getProject(params.projectId);
+	const task = await data.getTask(project, params.taskId);
+	if (!isHarnessTask(task)) throw new Error("Only a harness task starts without an agent launch");
+	return moveTask({ taskId: task.id, projectId: project.id, newStatus: "in-progress", enforceAllowedTransition: true, explicitLaunch: true });
+}
+
 export const taskLifecycleHandlers = {
+	startHarnessTask,
 	getTasks,
 	getAllProjectTasks,
 	getTaskLineage: () => loadTaskLineage(),
