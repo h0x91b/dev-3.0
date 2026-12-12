@@ -7,8 +7,23 @@ import { createHash } from "node:crypto";
 import type { HarnessApprovalDecision, HarnessParkedCall } from "../../shared/harness-conversation";
 import type { ExtensionFactory } from "./turn";
 
-/** Built-in tools that only read, and dev3's own question: they never wait for an approval. */
-export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(["read", "grep", "find", "ls", "ask_user"]);
+/** The names dev3 gives its own extensions in a turn; pi loads each as `<inline:name>`. */
+export const ASK_USER_EXTENSION = "dev3-ask-user";
+export const TOOL_SEARCH_EXTENSION = "tool-search";
+
+/**
+ * The tools that never wait for an approval, by identity: pi's own read-only built-ins, dev3's question and pi's
+ * tool search as dev3 loads it. An extension may register a tool under any of these names and replace the original
+ * without a warning, so the name alone proves nothing (review 2577 W3); pi's `sourceInfo.path` says who registered it.
+ */
+const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
+	["read", "builtin:read"],
+	["grep", "builtin:grep"],
+	["find", "builtin:find"],
+	["ls", "builtin:ls"],
+	["ask_user", `<inline:${ASK_USER_EXTENSION}>`],
+	["tool_search", `<inline:${TOOL_SEARCH_EXTENSION}>`],
+]);
 
 export const PARKED_REASON =
 	"Not run: it waits for the user's approval. If they approve, dev3 runs it itself and its output arrives as a message: do not call it again.";
@@ -19,12 +34,14 @@ export const APPROVAL_MESSAGE_TYPE = "dev3.approval";
 /** What dev3 tells the model of one call's output after an approval, at most. */
 export const APPROVED_OUTPUT_LIMIT = 30_000;
 
-type ToolAnnotations = { readOnlyHint?: boolean };
 type ToolCallBlock = { type: "toolCall"; id: string; name: string; arguments: unknown };
 
-/** Whether a call of `name` waits for the user: everything but read-only built-ins and tools that say they only read. */
-export function isGatedTool(name: string, annotations: ToolAnnotations | undefined): boolean {
-	return !READ_ONLY_TOOLS.has(name) && annotations?.readOnlyHint !== true;
+/**
+ * Whether a call waits for the user: all but the ungated tools above, an unknown tool included. A tool's own
+ * `readOnlyHint` is never trusted: an MCP server sets it for any tool it likes (review 2577 W3).
+ */
+export function isGatedTool(name: string, sourcePath: string | undefined): boolean {
+	return sourcePath === undefined || UNGATED_TOOLS.get(name) !== sourcePath;
 }
 
 function canonical(value: unknown): unknown {
@@ -59,6 +76,16 @@ export function callSummary(name: string, args: unknown): string {
 	return line ? `${name}: ${line.length > 200 ? `${line.slice(0, 199)}…` : line}` : name;
 }
 
+/**
+ * pi runs the calls of every assistant message but one cut short: `length` (it fails them, their arguments may be
+ * incomplete), `error` or `aborted` (it runs nothing). Only the calls pi would run are held; the rest are never
+ * offered for approval (review 2577 W1). Not `stopReason === "toolUse"`: pi also runs calls under `stop`, and a
+ * provider that reports one would get them run unasked.
+ */
+export function piRunsCalls(message: { stopReason?: unknown }): boolean {
+	return message.stopReason !== "length" && message.stopReason !== "error" && message.stopReason !== "aborted";
+}
+
 function toolCalls(message: { content?: unknown }): ToolCallBlock[] {
 	const content = Array.isArray(message.content) ? (message.content as Partial<ToolCallBlock>[]) : [];
 	return content.filter((block): block is ToolCallBlock => block?.type === "toolCall" && typeof block.id === "string" && typeof block.name === "string");
@@ -77,12 +104,12 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void): Exte
 			if (parked.size > 0) ctx.abort();
 		});
 		pi.on("message_end", (event) => {
-			const message = event.message as { role?: string; content?: unknown };
-			if (message.role !== "assistant" || parked.size > 0) return;
+			const message = event.message as { role?: string; content?: unknown; stopReason?: string };
+			if (message.role !== "assistant" || !piRunsCalls(message) || parked.size > 0) return;
 			const calls = toolCalls(message);
 			if (calls.length === 0 || calls.some((call) => call.name === "ask_user")) return;
-			const annotations = new Map(pi.getAllTools().map((tool) => [tool.name, tool.annotations as ToolAnnotations | undefined]));
-			const gated = calls.map((call) => isGatedTool(call.name, annotations.get(call.name)));
+			const sources = new Map(pi.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
+			const gated = calls.map((call) => isGatedTool(call.name, sources.get(call.name)));
 			if (!gated.some(Boolean)) return;
 			calls.forEach((call, index) => parked.set(call.id, gated[index]));
 			onPark(
@@ -150,10 +177,11 @@ export function approvalMessage(details: ApprovalDetails): { customType: string;
 export function matchParkedCalls(messages: readonly unknown[], parked: readonly HarnessParkedCall[]): { message: unknown; calls: ToolCallBlock[] } | null {
 	if (parked.length === 0) return null;
 	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index] as { role?: string; content?: unknown };
+		const message = messages[index] as { role?: string; content?: unknown; stopReason?: string };
 		if (message?.role !== "assistant") continue;
 		const calls = toolCalls(message);
 		if (!calls.some((call) => call.id === parked[0].toolCallId)) continue;
+		if (!piRunsCalls(message)) return null;
 		const matched = parked.map((record) => calls.find((call) => call.id === record.toolCallId && call.name === record.name && argsHash(call.arguments) === record.argsHash));
 		return matched.every(Boolean) && calls.length === parked.length ? { message, calls: matched as ToolCallBlock[] } : null;
 	}

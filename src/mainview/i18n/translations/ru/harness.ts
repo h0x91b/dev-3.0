@@ -15,6 +15,8 @@ const harness = {
 	"harness.approvalDeny": "Не запускать",
 	"harness.approvalExpiredHead": "Истекло: коммит worktree изменился после вопроса агента. Напишите агенту, чтобы продолжить.",
 	"harness.approvalExpiredAge": "Истекло: ожидание длилось больше суток. Напишите агенту, чтобы продолжить.",
+	"harness.approvalExpiredOff": "Истекло: подтверждения выключены. Напишите агенту, чтобы продолжить.",
+	"harness.approvalTooLarge": "Слишком длинно, чтобы показать здесь целиком, поэтому запустить с этой карточки нельзя. Отклоните или напишите агенту.",
 	"harness.approvalPlaceholder": "Или напишите: сообщение отклонит эти вызовы",
 	"harness.approvalAnnounce": "Агент ждёт вашего разрешения: {call}",
 	"harness.approvalRan": "Запущено после вашего разрешения",

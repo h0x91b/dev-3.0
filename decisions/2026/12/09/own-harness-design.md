@@ -409,14 +409,26 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
   - Approvals are host-owned, never a slot (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`).
   - *H4b-2a (built), park only; the live in-turn confirm is H4b-2b (split approved by the coordinator, 2026-12-12):*
     one global setting, `harnessApprovals`, off by default and shown under Own harness only while it is on. Gated is
-    every call but `read`/`grep`/`find`/`ls`/`ask_user` and tools annotated `readOnlyHint: true` (built-ins carry no
-    annotations). `approvalGate` (`harness/approvals.ts`) parks every call of a message that has a gated one and, as
+    every call but pi's built-in `read`/`grep`/`find`/`ls` and dev3's own `ask_user`/`tool_search`, recognised by tool
+    identity (`sourceInfo.path`: `builtin:<name>`, `<inline:<factory>>`), never by name, and never trusting an
+    extension's `readOnlyHint` (review 2577 W3: a file extension can name a tool `read` or claim it only reads).
+    `approvalGate` (`harness/approvals.ts`) parks every call of a message that has a gated one and, as
     for `ask_user`, cuts the next `turn_start`: pi answers an unknown tool or invalid arguments before any hook, so the
     batch rule alone fails open (review 2576 B1). The worker returns the batch (`toolCallId`, name, canonical sha256
     of the arguments, `gated`, a one-line summary); `run-turn` records it with the worktree and `git rev-parse HEAD`.
-    The host checks expiry (24 h, a moved HEAD, another worktree) before every decision; only the approval's own
-    `decideHarnessApproval(firstToolCallId, run)` can send `run`, any other message sends `replaced`, an expired batch
-    sends `expired`. In the worker, `approvalDecision` answers `before_agent_start` with a `dev3.approval` custom
+    It parks only a message whose calls pi would run: pi runs tool calls on any stop reason but `length` (it fails
+    those as truncated), `error` and `aborted`, and openai-completions maps `finish_reason: "stop"` with tool calls to
+    `stop`, which pi still runs, so the review's "park only `toolUse`" would fail open; `piRunsCalls` is the rule, and
+    `matchParkedCalls` refuses a batch in any other message (review 2577 W1, scenarios `fake-park-length`/`-stop`).
+    The host decides under the task's lock (`run-turn`'s `decide`, review 2577 N1): the approval names its batch by
+    `parkedAt` and the ordered argument hashes, never the provider's call id (W4), and expiry (24 h, a moved HEAD,
+    another worktree, approvals turned off) is checked there; only the approval's own `decideHarnessApproval` with
+    `run === true` sends `run` (N6), any other message sends `replaced`, an expired batch sends `expired` and no longer
+    holds queued messages back (N5). The card shows every call in full as the session stored it (a bash command as
+    is, other arguments as JSON); a call longer than 20 000 chars, or one that cannot be read back, leaves the card
+    without Run (W5). The opt-in also lives in `harness-approvals.json` beside settings.json, which wins, so an older
+    build's whitelisted save cannot turn it off unseen (W2, the `auto-account-exclusions-sidecar` pattern). The HEAD
+    check misses uncommitted edits made since parking; the card shows the arguments, not the files they touch. In the worker, `approvalDecision` answers `before_agent_start` with a `dev3.approval` custom
     message (deviation: one type for every outcome, not `dev3.approvedCall`). For `run` it first matches every parked
     call against the session's stored calls by id, name and hash (any mismatch → `changed`, nothing runs), then runs
     them through pi's own `runToolCall` over the session's tools, ids `<id>:approved`, so the approved call is dev3's

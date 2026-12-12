@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import type { HarnessApproval, HarnessApprovalDecision, HarnessBlock } from "../../shared/harness-conversation";
+import type { HarnessApproval, HarnessApprovalBinding, HarnessApprovalDecision, HarnessBlock } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 import { ToolCard } from "./HarnessBlocks";
 
 interface ApprovalCardProps {
 	approval: HarnessApproval;
-	onDecide: (toolCallId: string, run: boolean) => Promise<void>;
+	onDecide: (binding: HarnessApprovalBinding, run: boolean) => Promise<void>;
 }
+
+const EXPIRED_KEY = { head: "harness.approvalExpiredHead", age: "harness.approvalExpiredAge", off: "harness.approvalExpiredOff" } as const;
 
 /**
  * The batch the agent parked (H4b-2a): the host decides, the card only asks. Run is secondary and Don't run a ghost:
- * neither is pre-focused, and there is no "always allow" (UX plan). An expired batch offers no Run at all.
+ * neither is pre-focused, and there is no "always allow" (UX plan). Every call shows in full, as it would run
+ * (review 2577 W5); a batch that cannot be shown, or that expired, offers no Run at all.
  */
 export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 	const t = useT();
@@ -26,7 +29,7 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 		setSending(true);
 		setError(null);
 		try {
-			await onDecide(first, run);
+			await onDecide({ parkedAt: approval.parkedAt, argsHashes: approval.calls.map((call) => call.argsHash) }, run);
 		} catch (err) {
 			setError(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
 		} finally {
@@ -40,27 +43,42 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 			<h4 id={headingId} className="text-xs font-semibold text-fg-3">
 				{t("harness.approvalHeading")}
 			</h4>
-			<ul className="mt-1.5 flex flex-col gap-1" data-testid="harness-approval-calls">
+			<ul className="mt-1.5 flex flex-col gap-2" data-testid="harness-approval-calls">
 				{approval.calls.map((call) => (
-					<li key={call.toolCallId} className="break-words font-mono text-xs text-fg-2">
-						{call.summary}
+					<li key={call.toolCallId} className="flex min-w-0 flex-col gap-1">
+						<span className="font-mono text-xs text-fg-3">{call.name}</span>
+						{call.detail !== null ? (
+							<pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-md bg-base px-2.5 py-2 font-mono text-xs leading-relaxed text-fg-2" data-testid="harness-approval-detail">
+								{call.detail}
+							</pre>
+						) : (
+							<p className="text-xs text-fg-muted text-pretty" data-testid="harness-approval-unshown">
+								{call.summary}
+							</p>
+						)}
 					</li>
 				))}
 			</ul>
 			{approval.expired ? (
 				<p className="mt-2 text-xs text-fg-muted text-pretty" data-testid="harness-approval-expired">
-					{t(approval.expired === "age" ? "harness.approvalExpiredAge" : "harness.approvalExpiredHead")}
+					{t(EXPIRED_KEY[approval.expired])}
 				</p>
 			) : (
-				<div className="mt-2.5 flex flex-wrap gap-2">
-					<button
-						type="button"
-						disabled={sending}
-						onClick={() => void decide(true)}
-						className={`${button} bg-elevated text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-elevated-hover`}
-					>
-						{t("harness.approvalRun")}
-					</button>
+				<div className="mt-2.5 flex flex-wrap items-center gap-2">
+					{approval.reviewable ? (
+						<button
+							type="button"
+							disabled={sending}
+							onClick={() => void decide(true)}
+							className={`${button} bg-elevated text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-elevated-hover`}
+						>
+							{t("harness.approvalRun")}
+						</button>
+					) : (
+						<p className="w-full text-xs text-fg-muted text-pretty" data-testid="harness-approval-too-large">
+							{t("harness.approvalTooLarge")}
+						</p>
+					)}
 					<button type="button" disabled={sending} onClick={() => void decide(false)} className={`${button} text-fg-2 hover:bg-raised-hover hover:text-fg`}>
 						{t("harness.approvalDeny")}
 					</button>

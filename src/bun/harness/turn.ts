@@ -8,7 +8,7 @@
 import { isAbsolute, join, relative, sep } from "node:path";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
-import { type ApprovalDetails, approvalGate, approvalMessage, matchParkedCalls } from "./approvals";
+import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, matchParkedCalls, TOOL_SEARCH_EXTENSION } from "./approvals";
 import type { HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 
@@ -371,11 +371,11 @@ export function startHarnessTurn(
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
-				{ name: "dev3-ask-user", factory: askUserExtension((asked) => (question = asked)) },
+				{ name: ASK_USER_EXTENSION, factory: askUserExtension((asked) => (question = asked)) },
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => (parked = calls)) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
-				{ name: "tool-search", factory: pi.createToolSearchExtension(), replaceable: true },
+				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
 				{ name: "mcp", factory: pi.createMcpExtension(), replaceable: true },
 			],
 		});

@@ -97,12 +97,27 @@ export interface HarnessParkedCall {
 	summary: string;
 }
 
+/** A parked call as the card shows it: in full, so the user sees exactly what Run would run (review 2577 W5). */
+export interface HarnessApprovalCall extends HarnessParkedCall {
+	/** A bash command as is, any other call's arguments as JSON; null when too large to review here, or no longer stored as parked. */
+	detail: string | null;
+}
+
 /** A batch the agent's last turn parked, waiting for the user. */
 export interface HarnessApproval {
-	calls: HarnessParkedCall[];
+	calls: HarnessApprovalCall[];
+	/** When the host parked it: with the calls' hashes, what a decision is bound to (review 2577 W4). */
 	parkedAt: string;
-	/** Why it can no longer run: the worktree's HEAD moved, or it waited past its age. Null while it can. */
-	expired: "head" | "age" | null;
+	/** Why it can no longer run: the worktree's HEAD moved, it waited past its age, or approvals were turned off. Null while it can. */
+	expired: "head" | "age" | "off" | null;
+	/** False when a call could not be shown in full: Run is not offered, the user can still decline or write. */
+	reviewable: boolean;
+}
+
+/** What a decision names: the batch parked at `parkedAt` with exactly these argument hashes, in order. */
+export interface HarnessApprovalBinding {
+	parkedAt: string;
+	argsHashes: string[];
 }
 
 /** A question the agent asked with `ask_user`: its turn ended on it, and the user's next message answers it. */

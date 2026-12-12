@@ -16,6 +16,9 @@ import type {
 	HarnessStreamBlock,
 	HarnessAgentMessagePart,
 	HarnessApproval,
+	HarnessApprovalBinding,
+	HarnessApprovalCall,
+	HarnessParkedCall,
 	HarnessUserPart,
 } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
@@ -24,14 +27,14 @@ import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import type { HarnessEvent, HarnessStopCause, HarnessTurnDecision, HarnessTurnOutcome } from "./protocol";
 import { type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
-import { approvalSummary } from "./approvals";
+import { approvalSummary, argsHash } from "./approvals";
 import { runLockLive } from "./lock";
 import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog } from "./inbox";
 import { batchParts, withUserParts } from "./user-parts";
 import { HarnessInboxTakenError, HarnessTaskBusyError, harnessSessionId, runHarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView } from "./tool-view";
-import { findHarnessSessionFile, readHarnessTranscript } from "./transcript";
+import { findHarnessSessionFile, readHarnessTranscript, readStoredToolCalls, type StoredToolCall } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
 
 export const COMPOSER_FILE = "composer.json";
@@ -53,6 +56,40 @@ export const APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
 /** The user's message of a decision taken with the approval's buttons. */
 export const APPROVED_PROMPT = "I approved those calls: go on.";
 export const DENIED_PROMPT = "I did not approve those calls: go on without them.";
+/** A parked call longer than this is not shown on its card, and the batch offers no Run (review 2577 W5). */
+export const APPROVAL_DETAIL_LIMIT = 20_000;
+
+/** The batch a decision names is no longer the one that waits: another window or dev3 decided it, or it never parked. */
+export class HarnessApprovalStaleError extends Error {
+	constructor() {
+		super("The approval this decision names no longer waits");
+		this.name = "HarnessApprovalStaleError";
+	}
+}
+
+/** Queued messages never decide a parked batch: they go out once the user has decided it, or it expired. */
+class HarnessApprovalHeldError extends Error {
+	constructor() {
+		super("A parked batch waits for the user");
+		this.name = "HarnessApprovalHeldError";
+	}
+}
+
+function sameBatch(parked: { parkedAt: string; calls: readonly HarnessParkedCall[] }, binding: HarnessApprovalBinding): boolean {
+	return (
+		parked.parkedAt === binding.parkedAt &&
+		parked.calls.length === binding.argsHashes.length &&
+		parked.calls.every((call, index) => call.argsHash === binding.argsHashes[index])
+	);
+}
+
+/** A bash command as is (it is what runs), any other call's arguments as JSON; null past the limit. */
+function approvalDetail(call: StoredToolCall): string | null {
+	const args = call.arguments as Record<string, unknown> | null;
+	const onlyCommand = call.name === "bash" && typeof args?.command === "string" && Object.keys(args).length === 1;
+	const text = onlyCommand ? (args.command as string) : JSON.stringify(call.arguments ?? {}, null, 2);
+	return text.length > APPROVAL_DETAIL_LIMIT ? null : text;
+}
 
 interface TaskTurn {
 	runId: string | null;
@@ -277,7 +314,7 @@ export class HarnessConversations {
 			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block, text: block.kind === "thinking" ? clipMiddle(block.text, THINKING_LIMIT) : block.text })) : null;
 			const ledger = readLedger(dir);
 			const messages = withUserParts(transcript.messages, ledger, readInboxLog(dir));
-			const approval = runningRunId ? null : await this.pendingApproval(ledger, task);
+			const approval = runningRunId ? null : await this.approvalView(project, task, ledger);
 			return { messages, question: pendingQuestion(ledger), approval, truncated, runningRunId, runningMessage, ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
 		}
 	}
@@ -369,7 +406,10 @@ export class HarnessConversations {
 			if (!isOwnHarnessEnabled() || this.turns.has(task.id)) return;
 			const ledger = readLedger(this.dir(project, task.id));
 			// The agent waits for the user's answer or approval: what others sent goes out after it, never instead of it.
-			if (pendingQuestion(ledger) || pendingApproval(ledger)) return;
+			// An expired batch no longer waits: the queue goes out, and its turn tells the agent (review 2577 N5).
+			if (pendingQuestion(ledger)) return;
+			const parked = pendingApproval(ledger);
+			if (parked && !(await this.approvalExpiry(parked, task))) return;
 			// Reopening the view, or restarting dev3, after a Stop must not start the queue the user stopped.
 			if ((options.quiet || options.respectHold) && lastRunHeld(ledger)) return;
 			// A task deleted meanwhile, or a board that cannot be read: nothing to send to.
@@ -386,7 +426,7 @@ export class HarnessConversations {
 				return;
 			} catch (error) {
 				if (error instanceof HarnessInboxTakenError) continue;
-				if (error instanceof HarnessTaskBusyError || options.quiet) return;
+				if (error instanceof HarnessTaskBusyError || error instanceof HarnessApprovalHeldError || options.quiet) return;
 				// The messages stay queued; the card says why nothing answers them.
 				const reason = String((error as Error)?.message ?? error);
 				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome: "error", error: reason }));
@@ -417,28 +457,41 @@ export class HarnessConversations {
 	}
 
 	/**
-	 * The user's decision on the parked batch (H4b-2a), bound to it by its first call's id. Only `run` can run it,
-	 * and only if it has not expired: the worker then checks the calls against their hashes before any runs.
+	 * The user's decision on the parked batch (H4b-2a), bound to when it parked and its hashes, never to an id the
+	 * model's provider chose (review 2577 W4). Run needs a batch that has not expired and that the card could show in
+	 * full (W5); the worker then checks the calls against their hashes before any runs.
 	 */
-	async decide(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string, run: boolean): Promise<{ decided: boolean }> {
+	async decide(project: StorageProject & { id: string }, task: ConversationTask, binding: HarnessApprovalBinding, run: boolean): Promise<{ decided: boolean }> {
 		this.assertEnabled();
-		if (pendingApproval(readLedger(this.dir(project, task.id)))?.calls[0]?.toolCallId !== toolCallId) return { decided: false };
+		if (this.turns.has(task.id)) return { decided: false };
+		const view = await this.approvalView(project, task, readLedger(this.dir(project, task.id)));
+		if (!view || !sameBatch(view, binding)) return { decided: false };
+		if (run && (view.expired || !view.reviewable)) return { decided: false };
 		try {
-			await this.send(project, task, run ? APPROVED_PROMPT : DENIED_PROMPT, undefined, undefined, run ? "run" : "deny");
+			await this.send(project, task, run ? APPROVED_PROMPT : DENIED_PROMPT, undefined, undefined, { run, binding });
 			return { decided: true };
 		} catch (error) {
-			if (error instanceof HarnessTaskBusyError) return { decided: false };
+			if (error instanceof HarnessTaskBusyError || error instanceof HarnessApprovalStaleError) return { decided: false };
 			throw error;
 		}
 	}
 
-	private async pendingApproval(ledger: LedgerRecord[], task: ConversationTask): Promise<HarnessApproval | null> {
+	/** The parked batch as its card shows it: every call in full, as the session stored it, or null where it cannot be. */
+	private async approvalView(project: StorageProject, task: ConversationTask, ledger: LedgerRecord[]): Promise<HarnessApproval | null> {
 		const parked = pendingApproval(ledger);
-		return parked && { calls: parked.calls, parkedAt: parked.parkedAt, expired: await this.approvalExpiry(parked, task) };
+		if (!parked) return null;
+		const first = parked.calls[0]?.toolCallId;
+		const stored = first ? await readStoredToolCalls(this.dir(project, task.id), harnessSessionId(task.id), first).catch(() => null) : null;
+		const calls: HarnessApprovalCall[] = parked.calls.map((call) => {
+			const found = stored?.find((each) => each.id === call.toolCallId && each.name === call.name && argsHash(each.arguments) === call.argsHash);
+			return { ...call, detail: found ? approvalDetail(found) : null };
+		});
+		return { calls, parkedAt: parked.parkedAt, expired: await this.approvalExpiry(parked, task), reviewable: calls.length > 0 && calls.every((call) => call.detail !== null) };
 	}
 
-	/** Why a parked batch can no longer run: a day passed, or the worktree or its commit is not the one it parked on. */
+	/** Why a parked batch can no longer run: approvals are off, a day passed, or the worktree or its commit is not the one it parked on. */
 	private async approvalExpiry(parked: HarnessParked & { parkedAt: string }, task: ConversationTask): Promise<HarnessApproval["expired"]> {
+		if (this.deps.approvalsEnabled?.() !== true) return "off";
 		const age = (this.deps.now?.() ?? Date.now()) - Date.parse(parked.parkedAt);
 		if (!(age >= 0 && age <= APPROVAL_TTL_MS)) return "age";
 		if (!parked.head || !task.worktreePath || task.worktreePath !== parked.worktree || !this.deps.headSha) return "head";
@@ -446,12 +499,23 @@ export class HarnessConversations {
 		return head === parked.head ? null : "head";
 	}
 
-	/** What the next turn tells the agent about the parked batch: any message but the approval's own buttons declines it. */
-	private async turnDecision(project: StorageProject & { id: string }, task: ConversationTask, approval?: "run" | "deny"): Promise<HarnessTurnDecision | undefined> {
-		const parked = pendingApproval(readLedger(this.dir(project, task.id)));
+	/**
+	 * What the next turn tells the agent about the parked batch, decided under the task's lock (review 2577 N1). The
+	 * approval's own buttons decide only the batch they name; queued messages never decide one that still waits; any
+	 * other message the user sends declines it.
+	 */
+	private async turnDecision(
+		task: ConversationTask,
+		records: LedgerRecord[],
+		inbox: boolean,
+		approval?: { run: boolean; binding: HarnessApprovalBinding },
+	): Promise<HarnessTurnDecision | undefined> {
+		const parked = pendingApproval(records);
+		if (approval && !(parked && sameBatch(parked, approval.binding))) throw new HarnessApprovalStaleError();
 		if (!parked) return undefined;
 		const expired = await this.approvalExpiry(parked, task);
-		return { decision: expired ? "expired" : (approval ?? "replaced"), calls: parked.calls };
+		if (inbox && !expired) throw new HarnessApprovalHeldError();
+		return { decision: expired ? "expired" : approval ? (approval.run ? "run" : "deny") : "replaced", calls: parked.calls };
 	}
 
 	/** Starts one turn and resolves once it holds the task's lock; the turn's events arrive as pushes. */
@@ -461,7 +525,7 @@ export class HarnessConversations {
 		text: string,
 		inboxIds?: readonly string[],
 		parts?: HarnessUserPart[],
-		approval?: "run" | "deny",
+		approval?: { run: boolean; binding: HarnessApprovalBinding },
 	): Promise<{ runId: string }> {
 		this.assertEnabled();
 		const prompt = text.trim();
@@ -482,8 +546,8 @@ export class HarnessConversations {
 			const { choice } = await this.composer(project, task.id);
 			if (!choice) throw new HarnessNoAccountError();
 			entry.worker = this.deps.worker(await this.deps.account(choice.accountId));
-			const decision = await this.turnDecision(project, task, approval);
-			return await this.start(project, task, prompt, choice, entry, release, inboxIds, parts, decision);
+			const decide = (records: LedgerRecord[]) => this.turnDecision(task, records, inboxIds !== undefined, approval);
+			return await this.start(project, task, prompt, choice, entry, release, inboxIds, parts, decide);
 		} catch (error) {
 			release();
 			throw error;
@@ -499,7 +563,7 @@ export class HarnessConversations {
 		release: () => void,
 		inboxIds?: readonly string[],
 		parts?: HarnessUserPart[],
-		decision?: HarnessTurnDecision,
+		decide?: (records: LedgerRecord[]) => Promise<HarnessTurnDecision | undefined>,
 	): Promise<{ runId: string }> {
 		const worker = entry.worker as HarnessAccountWorker;
 		const ids = { projectId: project.id, taskId: task.id };
@@ -553,7 +617,7 @@ export class HarnessConversations {
 			stoppedBy: () => entry.stoppedBy,
 			model: choice.model ?? undefined,
 			approvals: this.deps.approvalsEnabled?.() === true,
-			decision,
+			decide,
 			headSha: this.deps.headSha,
 			onStarted: (runId) => {
 				entry.runId = runId;

@@ -886,9 +886,9 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; toolCallId: string; option: number };
 				response: { answered: boolean };
 			};
-			/** Runs or declines the batch the agent parked (H4b-2a), named by its first call; false when it no longer waits. */
+			/** Runs or declines the batch the agent parked (H4b-2a), named by when it parked and its hashes; false when it no longer waits. */
 			decideHarnessApproval: {
-				params: { taskId: string; projectId: string; toolCallId: string; run: boolean };
+				params: { taskId: string; projectId: string; parkedAt: string; argsHashes: string[]; run: boolean };
 				response: { decided: boolean };
 			};
 			/** An image a harness reply names, read from the task's worktree only (symlinks resolved); null otherwise. */

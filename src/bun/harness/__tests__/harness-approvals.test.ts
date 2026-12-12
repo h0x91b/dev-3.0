@@ -10,16 +10,27 @@ import {
 	callSummary,
 	isGatedTool,
 	matchParkedCalls,
+	piRunsCalls,
 	PARKED_BATCH_REASON,
 	PARKED_REASON,
 } from "../approvals";
 
 describe("which calls wait for an approval (H4b-2a)", () => {
-	it("lets read-only built-ins, the question and read-only-annotated tools through, and gates everything else", () => {
-		for (const name of ["read", "grep", "find", "ls", "ask_user"]) expect(isGatedTool(name, undefined)).toBe(false);
-		for (const name of ["bash", "edit", "write", "codemode", "mcp_tool"]) expect(isGatedTool(name, undefined)).toBe(true);
-		expect(isGatedTool("mcp_search", { readOnlyHint: true })).toBe(false);
-		expect(isGatedTool("mcp_search", { readOnlyHint: false })).toBe(true);
+	it("lets through only pi's own read-only built-ins and dev3's own tools, by who registered them (review 2577 W3)", () => {
+		for (const name of ["read", "grep", "find", "ls"]) expect(isGatedTool(name, `builtin:${name}`)).toBe(false);
+		expect(isGatedTool("ask_user", "<inline:dev3-ask-user>")).toBe(false);
+		expect(isGatedTool("tool_search", "<inline:tool-search>")).toBe(false);
+		for (const name of ["bash", "edit", "write", "codemode", "mcp_tool"]) expect(isGatedTool(name, `builtin:${name}`)).toBe(true);
+		// An extension that replaces `ls`, or a question tool from anyone else, is gated whatever its name.
+		expect(isGatedTool("ls", "/home/u/.pi/extensions/ls.ts")).toBe(true);
+		expect(isGatedTool("ask_user", "<inline:someone-else>")).toBe(true);
+		expect(isGatedTool("read", undefined)).toBe(true);
+	});
+
+	it("gates by the cut a message ended on: pi runs no call of a length, error or aborted message", () => {
+		for (const stopReason of ["length", "error", "aborted"]) expect(piRunsCalls({ stopReason })).toBe(false);
+		// pi runs the calls of a message that stopped plainly too: those wait like any other.
+		for (const stopReason of ["toolUse", "stop", undefined]) expect(piRunsCalls({ stopReason })).toBe(true);
 	});
 
 	it("hashes arguments independent of key order, and apart from any change", () => {
@@ -42,14 +53,16 @@ describe("which calls wait for an approval (H4b-2a)", () => {
 
 describe("approvalGate", () => {
 	type Handler = (event: unknown, ctx: { abort: () => void }) => unknown;
-	function load(tools: { name: string; annotations?: { readOnlyHint?: boolean } }[] = []) {
+	const builtins = ["read", "grep", "find", "ls", "bash"].map((name) => ({ name, sourceInfo: { path: `builtin:${name}` } }));
+	function load(tools: { name: string; sourceInfo?: { path: string }; annotations?: { readOnlyHint?: boolean } }[] = []) {
 		const handlers = new Map<string, Handler>();
-		const pi = { on: (event: string, handler: Handler) => handlers.set(event, handler), getAllTools: () => tools };
+		const all = [...builtins.filter((tool) => !tools.some((own) => own.name === tool.name)), { name: "ask_user", sourceInfo: { path: "<inline:dev3-ask-user>" } }, ...tools];
+		const pi = { on: (event: string, handler: Handler) => handlers.set(event, handler), getAllTools: () => all };
 		const parked: HarnessParkedCall[][] = [];
 		(approvalGate((calls) => parked.push(calls)) as unknown as (api: typeof pi) => void)(pi);
 		const abort = vi.fn();
-		const assistant = (calls: { name: string; args?: unknown }[]) =>
-			handlers.get("message_end")?.({ message: { role: "assistant", content: calls.map((call, i) => ({ type: "toolCall", id: `c${i}`, name: call.name, arguments: call.args ?? {} })) } }, { abort });
+		const assistant = (calls: { name: string; args?: unknown }[], stopReason = "toolUse") =>
+			handlers.get("message_end")?.({ message: { role: "assistant", stopReason, content: calls.map((call, i) => ({ type: "toolCall", id: `c${i}`, name: call.name, arguments: call.args ?? {} })) } }, { abort });
 		const call = (toolCallId: string) => handlers.get("tool_call")?.({ toolCallId }, { abort });
 		const turnStart = () => handlers.get("turn_start")?.({}, { abort });
 		return { parked, assistant, call, turnStart, abort };
@@ -75,15 +88,36 @@ describe("approvalGate", () => {
 		expect(gate.parked).toHaveLength(1);
 	});
 
-	it("leaves read-only batches, read-only-annotated tools and the question alone", () => {
-		const gate = load([{ name: "mcp_search", annotations: { readOnlyHint: true } }]);
-		gate.assistant([{ name: "read" }, { name: "grep" }, { name: "mcp_search" }]);
+	it("leaves read-only batches and the question alone", () => {
+		const gate = load();
+		gate.assistant([{ name: "read" }, { name: "grep" }, { name: "ls" }]);
 		gate.assistant([{ name: "ask_user" }, { name: "bash" }]);
 		gate.assistant([]);
 		expect(gate.parked).toEqual([]);
 		expect(gate.call("c0")).toBeUndefined();
 		gate.turnStart();
 		expect(gate.abort).not.toHaveBeenCalled();
+	});
+
+	it("gates a tool that says it only reads, and an extension's tool named like a built-in (review 2577 W3)", () => {
+		const gate = load([{ name: "mcp_search", sourceInfo: { path: "builtin:mcp" }, annotations: { readOnlyHint: true } }, { name: "ls", sourceInfo: { path: "/p/.pi/extensions/ls.ts" } }]);
+		gate.assistant([{ name: "mcp_search" }, { name: "ls" }]);
+		expect(gate.parked[0]?.map((call) => [call.name, call.gated])).toEqual([
+			["mcp_search", true],
+			["ls", true],
+		]);
+	});
+
+	it("never parks the calls of a message pi cut short, and parks those of a plain stop (review 2577 W1)", () => {
+		for (const stopReason of ["length", "error", "aborted"]) {
+			const gate = load();
+			gate.assistant([{ name: "bash", args: { command: "rm -rf build" } }], stopReason);
+			expect(gate.parked).toEqual([]);
+			expect(gate.call("c0")).toBeUndefined();
+		}
+		const plain = load();
+		plain.assistant([{ name: "bash", args: { command: "rm -rf build" } }], "stop");
+		expect(plain.parked).toHaveLength(1);
 	});
 });
 
@@ -104,6 +138,13 @@ describe("matchParkedCalls", () => {
 		expect(matchParkedCalls(stored, [parked[0]])).toBeNull();
 		expect(matchParkedCalls(stored, [record("zz", "bash", { command: "ls" })])).toBeNull();
 		expect(matchParkedCalls(stored, [])).toBeNull();
+	});
+
+	it("refuses a batch stored in a message pi cut short, whatever its hashes (review 2577 W1)", () => {
+		const cut = stored.map((message) => (message.role === "assistant" ? { ...message, stopReason: "length" } : message));
+		expect(matchParkedCalls(cut, parked)).toBeNull();
+		const plain = stored.map((message) => (message.role === "assistant" ? { ...message, stopReason: "stop" } : message));
+		expect(matchParkedCalls(plain, parked)?.calls).toHaveLength(2);
 	});
 });
 

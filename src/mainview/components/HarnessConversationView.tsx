@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { HarnessAgentMessagePart, HarnessBlock, HarnessQuestion, HarnessToolResult, HarnessTranscriptMessage, HarnessUserPart } from "../../shared/harness-conversation";
+import type { HarnessAgentMessagePart, HarnessApprovalBinding, HarnessBlock, HarnessQuestion, HarnessToolResult, HarnessTranscriptMessage, HarnessUserPart } from "../../shared/harness-conversation";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, ToolCard, type ToolState } from "../harness/HarnessBlocks";
 import HarnessComposer from "../harness/HarnessComposer";
@@ -274,8 +274,8 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 	const t = useT();
 	const { state, live, tools, ended, reload, setChoice } = useHarnessConversation(projectId, taskId);
 	const decideApproval = useCallback(
-		async (toolCallId: string, run: boolean) => {
-			const { decided } = await api.request.decideHarnessApproval({ projectId, taskId, toolCallId, run });
+		async (binding: HarnessApprovalBinding, run: boolean) => {
+			const { decided } = await api.request.decideHarnessApproval({ projectId, taskId, ...binding, run });
 			// Decided already (another window, a turn running): this view was behind.
 			if (!decided) await reload();
 		},

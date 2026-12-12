@@ -15,6 +15,8 @@ const harness = {
 	"harness.approvalDeny": "Don't run",
 	"harness.approvalExpiredHead": "Expired: the worktree's commit changed since the agent asked. Write to the agent to go on.",
 	"harness.approvalExpiredAge": "Expired: it waited more than a day. Write to the agent to go on.",
+	"harness.approvalExpiredOff": "Expired: approvals were turned off. Write to the agent to go on.",
+	"harness.approvalTooLarge": "Too long to show here in full, so it cannot be run from this card. Don't run it, or write to the agent.",
 	"harness.approvalPlaceholder": "Or write instead: a message declines these calls",
 	"harness.approvalAnnounce": "The agent waits for your approval: {call}",
 	"harness.approvalRan": "Ran after your approval",

@@ -52,6 +52,8 @@ export const FAKE_MODELS = [
 	"fake-ask-invalid",
 	"fake-park",
 	"fake-park-unknown",
+	"fake-park-length",
+	"fake-park-stop",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -121,7 +123,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			});
 			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
 			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
-			const toolCalls = (calls: { name: string; args: unknown }[]) => [
+			const toolCalls = (calls: { name: string; args: unknown }[], finish = "tool_calls") => [
 				sse({
 					...base,
 					choices: [
@@ -140,7 +142,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 						},
 					],
 				}),
-				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
+				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
 			];
 			const text = (...chunks: string[]) => [
 				...chunks.map((content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] })),
@@ -160,7 +162,14 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const reasoning = (...chunks: string[]) =>
 				chunks.map((reasoning_content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content }, finish_reason: null }] }));
 			let parts: Uint8Array[];
-			if (body.model === "fake-park" || body.model === "fake-park-unknown") {
+			if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
+				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
+				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				parts =
+					rounds === 0
+						? toolCalls([{ name: "bash", args: { command: FAKE_PARK_COMMAND } }, { name: "read", args: { path: "README.md" } }], body.model === "fake-park-length" ? "length" : "stop")
+						: text("done");
+			} else if (body.model === "fake-park" || body.model === "fake-park-unknown") {
 				// Parks once (a gated bash with a read beside it); after that, echoes what the turn was told.
 				const parkedBefore = messages
 					.slice(0, promptIndex)

@@ -16,13 +16,14 @@ import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
 import { harnessSessionId, runHarnessTaskTurn } from "../../run-turn";
+import { argsHash } from "../../approvals";
 import { findHarnessSessionFile, readHarnessTranscript } from "../../transcript";
 import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
 import { HarnessConversations } from "../../conversation";
-import { FAKE_ASK_GHOST_FILE, FAKE_PARK_FILE, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { FAKE_ASK_GHOST_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
@@ -803,6 +804,43 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			};
 			reset();
 		}
+		// Review 2577 W1: a cut message's calls are never parked, and a forged Run of one still runs nothing.
+		const length = await observe(worker, request({ sessionId: "park-length", model: { provider: "fake", id: "fake-park-length" }, approvals: true }));
+		const lengthMessage = (await readHarnessTranscript(sessionDir, "park-length")).messages.find((message) => message.role === "assistant");
+		const lengthCalls = lengthMessage?.role === "assistant" ? lengthMessage.blocks.flatMap((block) => (block.kind === "tool" ? [block] : [])) : [];
+		const ranAfterLength = ran();
+		const forged = await observe(
+			worker,
+			request({
+				sessionId: "park-length",
+				model: { provider: "fake", id: "fake-park-length" },
+				approvals: true,
+				prompt: "go on",
+				decision: {
+					decision: "run",
+					calls: lengthCalls.map((call) => ({
+						toolCallId: call.id,
+						name: call.name,
+						argsHash: argsHash(call.name === "bash" ? { command: FAKE_PARK_COMMAND } : { path: "README.md" }),
+						gated: call.name === "bash",
+						summary: call.name,
+					})),
+				},
+			}),
+		);
+		const forgedRecord = (await readHarnessTranscript(sessionDir, "park-length")).messages.find((message) => message.role === "approval");
+		out.length = {
+			parked: length.result.parked ?? null,
+			ran: ranAfterLength,
+			calls: lengthCalls.length,
+			forgedOutcome: forged.result.outcome,
+			forgedRan: ran(),
+			forgedDecision: forgedRecord?.role === "approval" ? forgedRecord.decision : null,
+		};
+		reset();
+		const stop = await observe(worker, request({ sessionId: "park-stop", model: { provider: "fake", id: "fake-park-stop" }, approvals: true }));
+		out.stop = { parked: stop.result.parked?.map((call) => call.name) ?? null, ran: ran(), requests: stop.requests.length };
+		reset();
 		const unknown = await observe(worker, request({ sessionId: "park-unknown", model: { provider: "fake", id: "fake-park-unknown" }, approvals: true }));
 		const unknownTranscript = (await readHarnessTranscript(sessionDir, "park-unknown")).messages;
 		out.unknown = {

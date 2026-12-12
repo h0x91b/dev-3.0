@@ -28,6 +28,7 @@ import { resolveNeedsYouSoundToggles } from "../shared/task-sound-statuses";
 import { withFileLock } from "./file-lock";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
+import { readHarnessApprovalsSidecar, writeHarnessApprovalsSidecar } from "./harness-approvals-setting";
 import { clampBeigeTone } from "../shared/beige-palette";
 
 const log = createLogger("settings");
@@ -397,11 +398,12 @@ function readAutoExclusionsSidecar(): string[] | null {
 	}
 }
 
-/** The sidecar wins: settings.json may have lost its copy to an older build's save. */
+/** The sidecars win: settings.json may have lost its copies to an older build's save. */
 function withAutoExclusionsSidecar(settings: GlobalSettings): GlobalSettings {
 	const keys = readAutoExclusionsSidecar();
-	if (keys === null) return settings;
-	return { ...settings, autoAccountExclusions: keys.length ? keys : undefined };
+	const approvals = readHarnessApprovalsSidecar();
+	const withKeys = keys === null ? settings : { ...settings, autoAccountExclusions: keys.length ? keys : undefined };
+	return approvals === null ? withKeys : { ...withKeys, harnessApprovals: approvals ? true : undefined };
 }
 
 export async function loadSettings(): Promise<GlobalSettings> {
@@ -456,6 +458,7 @@ export async function saveSettings(
 		const exclusionsTemp = `${AUTO_EXCLUSIONS_FILE}.tmp`;
 		writeFileSync(exclusionsTemp, JSON.stringify({ version: AUTO_EXCLUSIONS_VERSION, keys: settings.autoAccountExclusions ?? [] }, null, 2));
 		renameSync(exclusionsTemp, AUTO_EXCLUSIONS_FILE);
+		writeHarnessApprovalsSidecar(settings.harnessApprovals === true);
 		// The settings.json copy stays for builds that read it but predate the sidecar.
 		const tempFile = `${SETTINGS_FILE}.tmp`;
 		// The legacy key keeps an older co-installed build's single toggle on only while both are on.

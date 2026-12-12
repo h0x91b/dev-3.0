@@ -9,7 +9,7 @@ import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worke
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessUnavailableError } from "./runner";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
-import { appendLedger, type HarnessStoppedBy, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
+import { appendLedger, type HarnessStoppedBy, type LedgerRecord, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 
@@ -65,8 +65,11 @@ export interface HarnessTaskTurn {
 	stoppedBy?: () => HarnessStoppedBy | null;
 	/** Park a batch with a call that can change things for the user's approval (H4b-2a). */
 	approvals?: boolean;
-	/** What becomes of the batch the last turn parked, decided and checked by the host. */
-	decision?: HarnessTurnDecision;
+	/**
+	 * What becomes of the batch the last turn parked, decided under the task's lock from the ledger as it is then
+	 * (review 2577 N1). A throw starts nothing: the lock is released and the caller hears it.
+	 */
+	decide?: (records: LedgerRecord[]) => Promise<HarnessTurnDecision | undefined>;
 	/** The worktree's commit: recorded with a parked batch, which expires once it moves. */
 	headSha?: (worktreePath: string) => Promise<string | null>;
 }
@@ -95,6 +98,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const inboxIds = turn.inboxIds ?? [];
 		const { taken } = inboxLedgerState(records);
 		if (inboxIds.some((id) => taken.has(id))) throw new HarnessInboxTakenError(turn.task.id);
+		const decision = await turn.decide?.(records);
 		if (acquired.tookOver) {
 			appendLedger(dir, { type: "lock-takeover", at: new Date().toISOString(), previous: acquired.tookOver, instance: DEV3_INSTANCE });
 		}
@@ -133,7 +137,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },
 				extensionPaths: turn.extensionPaths,
 				...(turn.approvals ? { approvals: true } : {}),
-				...(turn.decision ? { decision: turn.decision } : {}),
+				...(decision ? { decision } : {}),
 				appendSystemPrompt: turn.appendSystemPrompt,
 				defaultTools: turn.defaultTools,
 				newestLedgerPiVersion: newestLedgerPiVersion(records),

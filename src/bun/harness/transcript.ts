@@ -270,3 +270,36 @@ export async function readHarnessTranscript(
 	}
 	return page(false);
 }
+
+/** A tool call exactly as the session stored it: the arguments an approved call would run with. */
+export interface StoredToolCall {
+	id: string;
+	name: string;
+	arguments: unknown;
+}
+
+/**
+ * The calls of the newest assistant message on the active branch that holds `toolCallId`, unclipped, or null when
+ * there is none. The parked batch's card shows these in full (review 2577 W5).
+ */
+export async function readStoredToolCalls(dir: string, sessionId: string, toolCallId: string): Promise<StoredToolCall[] | null> {
+	const file = findHarnessSessionFile(dir, sessionId);
+	if (!file) return null;
+	let wanted: string | null | undefined;
+	for await (const line of linesFromEnd(file)) {
+		const { head, parsed } = headOf(line);
+		if (!head || head.type === "session") continue;
+		if (wanted !== undefined && head.id !== wanted) continue;
+		wanted = head.parentId;
+		if (head.type === "message" && (head.role === undefined || head.role === "assistant")) {
+			const message = (parsed ?? parseLine(line))?.message;
+			const content = message?.role === "assistant" && Array.isArray(message.content) ? (message.content as ContentBlock[]) : [];
+			const calls = content.flatMap((block) =>
+				block?.type === "toolCall" && typeof block.id === "string" && typeof block.name === "string" ? [{ id: block.id, name: block.name, arguments: block.arguments }] : [],
+			);
+			if (calls.some((call) => call.id === toolCallId)) return calls;
+		}
+		if (wanted === null) break;
+	}
+	return null;
+}

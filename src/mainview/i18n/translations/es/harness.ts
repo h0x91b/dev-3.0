@@ -15,6 +15,8 @@ const harness = {
 	"harness.approvalDeny": "No ejecutar",
 	"harness.approvalExpiredHead": "Caducó: el commit del worktree cambió desde que el agente preguntó. Escribe al agente para seguir.",
 	"harness.approvalExpiredAge": "Caducó: esperó más de un día. Escribe al agente para seguir.",
+	"harness.approvalExpiredOff": "Caducó: las aprobaciones se desactivaron. Escribe al agente para seguir.",
+	"harness.approvalTooLarge": "Es demasiado largo para mostrarlo aquí completo, así que no se puede ejecutar desde esta tarjeta. No lo ejecutes o escribe al agente.",
 	"harness.approvalPlaceholder": "O escribe: un mensaje rechaza estas llamadas",
 	"harness.approvalAnnounce": "El agente espera tu aprobación: {call}",
 	"harness.approvalRan": "Ejecutado tras tu aprobación",

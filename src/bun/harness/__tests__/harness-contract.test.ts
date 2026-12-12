@@ -653,6 +653,15 @@ describe("ask_user (H4b-1)", () => {
 		expect(out.lastText).toContain(decision === "deny" ? "did not approve" : "no longer match");
 	});
 
+	it("never offers a call pi cut at the token limit, and a forged Run of it runs nothing (review 2577 W1)", () => {
+		const out = output<{ length: Record<string, unknown> }>("approvals").length;
+		expect(out).toEqual({ parked: null, ran: 0, calls: 2, forgedOutcome: "settled", forgedRan: 0, forgedDecision: "changed" });
+	});
+
+	it("parks the calls of a message that stopped plainly, which pi would run (review 2577 W1)", () => {
+		expect(output<{ stop: unknown }>("approvals").stop).toEqual({ parked: ["bash", "read"], ran: 0, requests: 1 });
+	});
+
 	it("keeps a parked batch when pi fails a sibling before any hook (review 2576 B1, approvals)", () => {
 		expect(parkOut().unknown).toEqual({ parked: ["bash", "read", "read_file_that_does_not_exist"], requests: 1, ran: 0, ghost: false, stoppedShown: false });
 	});
