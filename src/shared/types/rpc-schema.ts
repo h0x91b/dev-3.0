@@ -921,6 +921,15 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
 				response: HarnessComposerState;
 			};
+			/** Wakes a hibernated dev3 task; what waited in its inbox is sent to its agent. */
+			wakeDev3Task: {
+				params: { taskId: string; projectId: string };
+				response: Task;
+			};
+			restartDev3Task: {
+				params: { taskId: string; projectId: string };
+				response: Task;
+			};
 			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
 			sendHarnessMessage: {
 				params: { taskId: string; projectId: string; text: string };

@@ -19,6 +19,9 @@ interface HarnessConversationViewProps {
 	projectId: string;
 	taskId: string;
 	navigate: (route: Route) => void;
+	/** The task is hibernated: nothing is sent until it is woken, which `onWake` does. */
+	hibernated?: boolean;
+	onWake?: () => Promise<void>;
 }
 
 const ROLE_LABEL_KEYS: Record<string, TranslationKey> = {
@@ -271,7 +274,7 @@ function messageKey(message: HarnessTranscriptMessage, index: number): string {
 }
 
 /** A harness task's conversation, where other tasks have a terminal (design D4, bible §5). */
-function HarnessConversationView({ projectId, taskId, navigate }: HarnessConversationViewProps) {
+function HarnessConversationView({ projectId, taskId, navigate, hibernated = false, onWake }: HarnessConversationViewProps) {
 	const t = useT();
 	const { state, live, tools, ended, reload, setModel } = useHarnessConversation(projectId, taskId);
 	const decideApproval = useCallback(
@@ -503,7 +506,7 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
-			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} onModel={setModel} navigate={navigate} />
+			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} hibernated={hibernated} onWake={onWake} onModel={setModel} navigate={navigate} />
 		</section>
 	);
 }

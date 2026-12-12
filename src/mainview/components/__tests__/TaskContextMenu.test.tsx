@@ -14,6 +14,7 @@ vi.mock("../../rpc", () => ({
 			toggleTaskWatch: vi.fn().mockResolvedValue({ id: "t1" }),
 			hibernateTask: vi.fn().mockResolvedValue({ task: { id: "t1" }, freedRssBytes: 0 }),
 			resumeTask: vi.fn().mockResolvedValue("ws://localhost:9999?session=t1"),
+			restartDev3Task: vi.fn().mockResolvedValue({ id: "t1" }),
 			deleteTask: vi.fn().mockResolvedValue(undefined),
 			moveTaskToProject: vi.fn().mockResolvedValue(undefined),
 			moveTaskToCustomColumn: vi.fn(),
@@ -308,12 +309,27 @@ describe("TaskContextMenu", () => {
 		await waitFor(() => expect(mockedApi.request.deleteTask).toHaveBeenCalled());
 	});
 
-	it("offers a harness task none of the terminal session actions", () => {
+	it("offers a dev3 task Restart and Hibernate, but no terminal to keep alive", () => {
 		renderMenu(makeTask({ agentId: "builtin-dev3" }));
 		expect(screen.getByTestId("task-menu-delete")).toBeInTheDocument();
-		for (const name of ["keepAlive", "restartSession", "hibernate"]) {
-			expect(screen.queryByTestId(`task-menu-${name}`)).not.toBeInTheDocument();
-		}
+		expect(screen.queryByTestId("task-menu-keepAlive")).not.toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "Restart conversation…" })).toBeEnabled();
+		expect(screen.getByTestId("task-menu-hibernate")).toBeEnabled();
+	});
+
+	it("restarts a dev3 task as a new conversation, never through the terminal resume", async () => {
+		renderMenu(makeTask({ agentId: "builtin-dev3" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Restart conversation…" }));
+		expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: "Start a new conversation?", confirmLabel: "Start new conversation" }));
+		await waitFor(() => expect(mockedApi.request.restartDev3Task).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1" }));
+		expect(mockedApi.request.resumeTask).not.toHaveBeenCalled();
+	});
+
+	it("tells a dev3 task's hibernate what it keeps: no terminal panes to lose", async () => {
+		renderMenu(makeTask({ agentId: "builtin-dev3" }));
+		await userEvent.click(screen.getByTestId("task-menu-hibernate"));
+		expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("messages sent meanwhile wait until you wake it") }));
+		await waitFor(() => expect(mockedApi.request.hibernateTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1" }));
 	});
 
 	it("offers Start after… for a To Do terminal task", () => {

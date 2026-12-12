@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Label, Project, ScheduledLaunch, Task } from "../../shared/types";
 
@@ -24,7 +24,8 @@ beforeEach(() => {
 	mkdirSync(TEST_HOME, { recursive: true });
 });
 
-import { moveTaskToProject, loadTasks } from "../data";
+import { deleteTask, moveTaskToProject, loadTasks } from "../data";
+import { setOwnHarnessEnabled } from "../harness-visibility";
 import { projectSlug } from "../git";
 
 const bugSrc: Label = { id: "s-bug", name: "Bug", color: "#ef4444" };
@@ -262,5 +263,43 @@ describe("moveTaskToProject", () => {
 		const persisted = await loadTasks(target);
 		expect(persisted.find((t) => t.id === "t1")!.columnOrder).toBe(0);
 		expect(persisted.find((t) => t.id === "t2")!.columnOrder).toBe(1);
+	});
+});
+
+describe("a dev3 task's conversation folder", () => {
+	const folder = (project: Project, id: string) => `${dirname(tasksFilePath(project))}/harness/${id}`;
+
+	it("moves with the task, and only a dev3 task's", async () => {
+		setOwnHarnessEnabled(true);
+		try {
+			seed(source, [makeTask({ id: "dev3-move", agentId: "builtin-dev3", configId: "dev3-never-ask" }), makeTask({ id: "plain", seq: 2 })]);
+			seed(target, []);
+			for (const id of ["dev3-move", "plain"]) {
+				mkdirSync(`${folder(source, id)}/inbox`, { recursive: true });
+				writeFileSync(`${folder(source, id)}/inbox/m1.json`, "{}");
+			}
+			await moveTaskToProject(source, target, "dev3-move");
+			expect(readFileSync(`${folder(target, "dev3-move")}/inbox/m1.json`, "utf8")).toBe("{}");
+			expect(existsSync(folder(source, "dev3-move"))).toBe(false);
+			await moveTaskToProject(source, target, "plain");
+			expect(existsSync(folder(source, "plain"))).toBe(true);
+			expect(existsSync(folder(target, "plain"))).toBe(false);
+		} finally {
+			setOwnHarnessEnabled(false);
+		}
+	});
+
+	it("goes with the deleted task, and only with a dev3 task", async () => {
+		setOwnHarnessEnabled(true);
+		try {
+			seed(source, [makeTask({ id: "dev3-del", agentId: "builtin-dev3", configId: "dev3-never-ask" }), makeTask({ id: "plain", seq: 2 })]);
+			for (const id of ["dev3-del", "plain"]) mkdirSync(folder(source, id), { recursive: true });
+			await deleteTask(source, "dev3-del");
+			await deleteTask(source, "plain");
+			expect(existsSync(folder(source, "dev3-del"))).toBe(false);
+			expect(existsSync(folder(source, "plain"))).toBe(true);
+		} finally {
+			setOwnHarnessEnabled(false);
+		}
 	});
 });

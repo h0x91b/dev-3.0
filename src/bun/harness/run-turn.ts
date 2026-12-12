@@ -9,14 +9,10 @@ import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worke
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessUnavailableError } from "./runner";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
-import { appendLedger, type HarnessStoppedBy, type LedgerRecord, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
+import { appendLedger, harnessSessionId, type HarnessStoppedBy, type LedgerRecord, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 
-/** pi's session id for a task; its file is `<timestamp>_dev3-<taskId>.jsonl` (D2). */
-export function harnessSessionId(taskId: string): string {
-	return `dev3-${taskId}`;
-}
 
 export class HarnessTaskBusyError extends Error {
 	constructor(
@@ -129,7 +125,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				taskId: turn.task.id,
 				cwd: turn.task.worktreePath,
 				sessionDir: dir,
-				sessionId: harnessSessionId(turn.task.id),
+				sessionId: harnessSessionId(turn.task.id, records),
 				prompt: turn.prompt,
 				model: turn.model,
 				foreignCode: turn.task.foreignCode === true,

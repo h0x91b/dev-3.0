@@ -26,7 +26,8 @@ import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
-import { HarnessInboxTakenError, harnessSessionId } from "../run-turn";
+import { HarnessInboxTakenError } from "../run-turn";
+import { harnessSessionId } from "../ledger";
 import { TOOL_TEXT_LIMIT } from "../tool-view";
 import { readHarnessTranscript } from "../transcript";
 
@@ -654,6 +655,74 @@ describe("harness conversations", () => {
 		expect(reconciled).toEqual([task.id]);
 		release();
 		await settledPushes();
+	});
+
+	describe("restart (S5)", () => {
+		it("stops the running turn and starts a fresh pi session from the task's brief, each restart its own", async () => {
+			const { conversations } = service({}, undefined, null, { abortEnds: true });
+			await conversations.send(project, task, "user's own");
+			expect(requests[0].sessionId).toBe(`dev3-${task.id}`);
+
+			await conversations.restart(project, task, "  the brief  ");
+			await vi.waitFor(() => expect(requests).toHaveLength(2));
+			expect(requests[1]).toMatchObject({ prompt: "the brief", sessionId: `dev3-${task.id}-1` });
+			expect(readLedger(taskDir()).filter((record) => record.type === "new-conversation")).toMatchObject([{ generation: 1 }]);
+
+			await conversations.restart(project, task, "the brief");
+			await vi.waitFor(() => expect(requests).toHaveLength(3));
+			expect(requests[2].sessionId).toBe(`dev3-${task.id}-2`);
+			release();
+			await settledPushes();
+		});
+
+		it("does not leave the old conversation's question in the way of the brief", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			appendLedger(taskDir(), { type: "run-start", runId: "old", at: "x", pid: 1, instance: "gone" });
+			appendLedger(taskDir(), { type: "run-end", runId: "old", at: "x", outcome: "settled", piVersion: "1.7.0", question: { toolCallId: "q", question: "Which?", options: ["A"] } });
+			const { conversations } = service();
+			await conversations.restart(project, task, "the brief");
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].prompt).toBe("the brief");
+			release();
+			await settledPushes();
+		});
+
+		it("starts nothing over while another dev3 runs the turn, and still takes messages afterwards", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "theirs", startedAt: "x" }));
+			const { conversations } = service();
+			await expect(conversations.restart(project, task, "the brief")).rejects.toThrow(/has not stopped yet/);
+			expect(readLedger(taskDir()).some((record) => record.type === "new-conversation")).toBe(false);
+			expect(() => conversations.enqueue(project, task, "later")).not.toThrow();
+		});
+
+		it("shows only the current conversation: the one before a restart stays on disk, out of the view", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			const session = (id: string, text: string) => {
+				const entries = [
+					{ type: "session", version: BUNDLED_PI_SESSION_VERSION, id },
+					{ type: "message", id: "m1", parentId: null, timestamp: "2026-12-12T00:00:00.000Z", message: { role: "assistant", content: [{ type: "text", text }] } },
+				];
+				writeFileSync(join(taskDir(), `2026-12-12T00-00-00-000Z_${id}.jsonl`), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+			};
+			session(`dev3-${task.id}`, "old conversation");
+			const { conversations } = service();
+			const said = async () => JSON.stringify((await conversations.conversation(project, task)).messages);
+			expect(await said()).toContain("old conversation");
+			await conversations.restart(project, task, "");
+			session(`dev3-${task.id}-1`, "fresh conversation");
+			expect(await said()).toContain("fresh conversation");
+			expect(await said()).not.toContain("old conversation");
+			expect(existsSync(join(taskDir(), `2026-12-12T00-00-00-000Z_dev3-${task.id}.jsonl`))).toBe(true);
+		});
+
+		it("with no brief, starts the fresh conversation empty and puts the card right", async () => {
+			const { conversations } = service();
+			await conversations.restart(project, task, "  ");
+			await vi.waitFor(() => expect(reconciled).toEqual([task.id]));
+			expect(requests).toEqual([]);
+			expect(readLedger(taskDir()).filter((record) => record.type === "new-conversation")).toHaveLength(1);
+		});
 	});
 
 	describe("inbox (H4a-2)", () => {

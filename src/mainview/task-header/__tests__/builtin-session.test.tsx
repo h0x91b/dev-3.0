@@ -93,9 +93,9 @@ describe("session items", () => {
 		expect(screen.getAllByRole("button")).toHaveLength(2);
 	});
 
-	it("draws nothing for a harness task: it has no terminal agent to drive", () => {
+	it("draws only what a dev3 task's inbox serves: messages later, scheduled ones, and hibernate", () => {
 		renderSession({ task: { ...baseTask, agentId: "builtin-dev3" } as Task });
-		expect(labels()).toEqual([]);
+		expect(labels()).toEqual(["Message agent", "Hibernate", "scheduled-chip"]);
 	});
 
 	it("shows only the pane controls once the task has no live session", () => {

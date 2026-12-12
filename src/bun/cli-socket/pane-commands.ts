@@ -3,7 +3,14 @@ import { closePaneRun, paneRunListing, readPaneRun, startPaneRun } from "../task
 import { buildTaskLifecycleEnv } from "../rpc-handlers/shared-pure";
 import type { Handler } from "./shared";
 import { requirePaneTask } from "./task-resolution";
+import { assertTaskHasTerminal, NO_PANE_REFUSAL } from "../dev3-task-terminal";
 import { withAgentPanes } from "../agent-message-target";
+
+async function requireTerminalPaneTask(params: Record<string, unknown>) {
+	const found = await requirePaneTask(params);
+	assertTaskHasTerminal(found.task, NO_PANE_REFUSAL);
+	return found;
+}
 
 export const paneHandlers: Record<string, Handler> = {
 
@@ -14,7 +21,7 @@ export const paneHandlers: Record<string, Handler> = {
 	 * native backend, where a screen read is `not-enabled` (decision 202).
 	 */
 	"pane.run": async (params) => {
-		const { task, project } = await requirePaneTask(params);
+		const { task, project } = await requireTerminalPaneTask(params);
 		const cwd = task.worktreePath;
 		if (!cwd) throw new Error(`task ${task.id.slice(0, 8)} has no worktree, so it has no pane to split`);
 		assertTaskWorkspacePresent(project, cwd, task);
@@ -31,17 +38,17 @@ export const paneHandlers: Record<string, Handler> = {
 	},
 
 	"pane.logs": async (params) => {
-		const { task } = await requirePaneTask(params);
+		const { task } = await requireTerminalPaneTask(params);
 		return await readPaneRun(task, String(params.runId ?? ""), params.lines === undefined ? undefined : Number(params.lines));
 	},
 
 	"pane.list": async (params) => {
-		const { task } = await requirePaneTask(params);
+		const { task } = await requireTerminalPaneTask(params);
 		return await withAgentPanes(task, await paneRunListing(task, params.selfPaneId === undefined ? null : String(params.selfPaneId)));
 	},
 
 	"pane.close": async (params) => {
-		const { task } = await requirePaneTask(params);
+		const { task } = await requireTerminalPaneTask(params);
 		return await closePaneRun(task, String(params.runId ?? ""));
 	},
 };

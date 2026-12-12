@@ -118,7 +118,13 @@ function TaskWorkspacePane({
 				   the "clean of screen of the task we leave" flicker. */}
 				{harness ? (
 					<div className="flex min-w-0 min-h-0 flex-1 flex-col">
-						<HarnessConversationView projectId={projectId} taskId={taskId} navigate={navigate} />
+						<HarnessConversationView
+							projectId={projectId}
+							taskId={taskId}
+							navigate={navigate}
+							hibernated={task?.hibernated === true}
+							onWake={async () => dispatch({ type: "updateTask", task: await api.request.wakeDev3Task({ projectId, taskId }) })}
+						/>
 					</div>
 				) : (
 					<div className="flex min-w-0 min-h-0 flex-1 flex-col">

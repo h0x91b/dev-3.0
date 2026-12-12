@@ -43,6 +43,13 @@ describe("managed CLI agent spawning", () => {
 		expect(push).not.toHaveBeenCalled();
 		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
 	});
+	it("refuses a dev3 task in plain words before asking anybody, never pointing at agent resume", async () => {
+		const error = await spawnCliAgent({ ...options(), task: { ...task, agentId: "builtin-dev3" } }).catch((e: Error) => e);
+		expect(String(error)).toContain("dev3's own harness and has no terminal");
+		expect(String(error)).not.toContain("agent resume");
+		expect(push).not.toHaveBeenCalled();
+		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
+	});
 	it("uses the global preset and default account rather than the target task's account", async () => {
 		const pending = spawnCliAgent({ ...options(), task: { ...task, accountId: "task-account" }, choice: { agentId: null, configId: null } });
 		await answer(true);

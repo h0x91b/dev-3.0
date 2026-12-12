@@ -13,6 +13,7 @@
  * CLI output can never drift apart.
  */
 import { formatTaskRef } from "./task-refs";
+import type { HarnessTranscriptMessage } from "./harness-conversation";
 
 /**
  * Precision of a pane's `lastOutputAt`. `native` gives per-pane times (each
@@ -23,7 +24,8 @@ import { formatTaskRef } from "./task-refs";
 export type PeekFreshnessGranularity = "pane" | "window";
 
 /** Which terminal backend answered. */
-export type PeekBackend = "tmux" | "native";
+/** `dev3`: a dev3 task has no terminal; its one "pane" is its conversation. */
+export type PeekBackend = "tmux" | "native" | "dev3";
 
 /**
  * Why there is nothing (or less than asked) to show. Kept a discriminated value
@@ -96,6 +98,37 @@ export interface TaskPeekSnapshot {
 	unavailable: PeekUnavailable | null;
 	panes: PeekPane[];
 	tail: PeekTail | null;
+}
+
+const ONE_LINE = 160;
+const oneLine = (text: string) => {
+	const flat = text.replace(/\s+/g, " ").trim();
+	return flat.length > ONE_LINE ? `${flat.slice(0, ONE_LINE - 1)}…` : flat;
+};
+
+/**
+ * A dev3 conversation as plain text, the way a terminal tail reads: who spoke, what the agent wrote, one line per
+ * tool call with how it ended. Thinking is left out, like an agent's hidden reasoning in a terminal.
+ */
+export function renderHarnessTranscriptText(messages: readonly HarnessTranscriptMessage[]): string {
+	const out: string[] = [];
+	for (const message of messages) {
+		if (message.role === "user") out.push(`› ${message.text}`);
+		else if (message.role === "approval") out.push(`[approval] ${message.decision}`);
+		else {
+			for (const block of message.blocks) {
+				if (block.kind === "text") out.push(block.text);
+				else if (block.kind === "tool") {
+					const outcome = !block.result ? "running" : block.result.isError ? "failed" : "done";
+					out.push(`[${block.name}] ${oneLine(JSON.stringify(block.args))} — ${outcome}`);
+				}
+			}
+			if (message.error) out.push(`[error] ${oneLine(message.error)}`);
+			if (message.stopped) out.push("[stopped by the user]");
+		}
+		out.push("");
+	}
+	return out.join("\n").trimEnd();
 }
 
 /** Default tail budget: the whole visible screen of any realistic pane, plus history. */
