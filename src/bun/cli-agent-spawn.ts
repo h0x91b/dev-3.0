@@ -16,6 +16,7 @@ import { settingsConfigHandlers } from "./rpc-handlers/settings-config";
 import { taskTerminalAlive, tmuxPtyHandlers } from "./rpc-handlers/tmux-pty";
 import { agentKey } from "../shared/agent-adapters/families";
 import type { ApprovalReason } from "../shared/approval-reason";
+import { assertTaskHasTerminal, NO_EXTRA_AGENT_REFUSAL } from "./dev3-task-terminal";
 
 interface SpawnOptions {
 	project: Project;
@@ -83,6 +84,7 @@ export async function validateLaunchSuggestion(choice: Pick<LaunchVariant, "agen
 }
 
 async function assertRunning(task: Task): Promise<void> {
+	assertTaskHasTerminal(task, NO_EXTRA_AGENT_REFUSAL);
 	if (!task.worktreePath || task.hibernated || task.draft || !ACTIVE_STATUSES.includes(task.status)) throw new Error("The target task must have a running terminal and worktree — start or wake it first.");
 	// An active card can outlive its terminal (a machine restart); asking first would approve a split that cannot happen.
 	if (!(await taskTerminalAlive(task))) throw new Error("The target task's terminal is not running — resume it first with `dev3 agent resume`.");
