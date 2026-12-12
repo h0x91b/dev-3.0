@@ -71,6 +71,44 @@ describe("agent spawn", () => {
 		vi.mocked(sendRequest).mockResolvedValue({ id: "1", ok: true, data: { approved: false } });
 		await expect(spawn()).rejects.toThrow("EXIT_10");
 	});
+	it("exits non-zero when the app rejects the spawn, and reports the failure under --json", async () => {
+		let stderr = "";
+		vi.mocked(process.stderr.write).mockImplementation((s) => { stderr += s; return true; });
+		vi.mocked(sendRequest).mockImplementation(async (_socket, method) => (
+			method === "approval.policy"
+				? { id: "1", ok: true, data: { autoApproveMs: 0 } }
+				: { id: "1", ok: false, error: 'Unknown codex account "b3cc59f4-d5b7-46c0-98d6-a3ea71ae1d53".' }
+		));
+		await expect(spawn()).rejects.toThrow("EXIT_1");
+		expect(stderr).toContain('Unknown codex account "b3cc59f4-d5b7-46c0-98d6-a3ea71ae1d53"');
+
+		output = "";
+		await expect(spawn({ json: "true" })).rejects.toThrow("EXIT_1");
+		expect(JSON.parse(output)).toEqual({
+			ok: false,
+			error: 'Unknown codex account "b3cc59f4-d5b7-46c0-98d6-a3ea71ae1d53".',
+		});
+
+		output = "";
+		vi.mocked(sendRequest).mockResolvedValue({ id: "1", ok: true, data: { approved: false } });
+		await expect(spawn({ json: "true" })).rejects.toThrow("EXIT_10");
+		expect(JSON.parse(output)).toEqual({
+			ok: false,
+			approved: false,
+			error: "User declined the launch request",
+		});
+
+		output = "";
+		vi.mocked(sendRequest).mockImplementation(async (_socket, method) => {
+			if (method === "approval.policy") return { id: "1", ok: true, data: { autoApproveMs: 0 } };
+			throw new Error("Empty response from server");
+		});
+		await expect(spawn({ json: "true" })).rejects.toThrow("Empty response from server");
+		expect(JSON.parse(output)).toEqual({
+			ok: false,
+			error: "Empty response from server",
+		});
+	});
 	it("waits beyond a configured long auto-approval deadline", async () => {
 		vi.mocked(sendRequest).mockResolvedValueOnce({ id: "1", ok: true, data: { autoApproveMs: 1200000 } });
 		await spawn();

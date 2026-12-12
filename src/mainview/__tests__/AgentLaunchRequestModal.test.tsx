@@ -51,8 +51,18 @@ vi.mock("../rpc", () => ({
 // The Provider→Model→Mode cascade is a shared launch-surface component with its
 // own coverage; stub it so these tests assert the dialog's contract (who asked,
 // which task, what the answer carries) instead of re-testing the picker.
+let pickerHooks: {
+	onChange?: (next: { agentId: string | null; configId: string | null }) => void;
+	onAccountChange?: (accountId: string | null | undefined) => void;
+} = {};
 vi.mock("../components/AgentConfigPicker", () => ({
-	default: () => <div data-testid="agent-config-picker" />,
+	default: (props: {
+		onChange?: (next: { agentId: string | null; configId: string | null }) => void;
+		onAccountChange?: (accountId: string | null | undefined) => void;
+	}) => {
+		pickerHooks = { onChange: props.onChange, onAccountChange: props.onAccountChange };
+		return <div data-testid="agent-config-picker" />;
+	},
 }));
 
 // The account pill has its own suite; this stub shows the value and offers one pick.
@@ -756,6 +766,47 @@ describe("AgentLaunchRequestModal — variants", () => {
 		} finally {
 			setStreamerMode(false);
 			setSensitiveProjectIds([], true);
+		}
+	});
+
+	it("clears the previous harness's account when switching harnesses in a single tick (Claude → Codex and Codex → Claude)", async () => {
+		const { act } = await import("@testing-library/react");
+		const user = userEvent.setup();
+		const cases = [
+			{
+				initial: { agentId: "builtin-claude", configId: "claude-auto" },
+				oldAccount: "b3cc59f4-d5b7-46c0-98d6-a3ea71ae1d53",
+				next: { agentId: "builtin-codex", configId: "codex-astra" },
+			},
+			{
+				initial: { agentId: "builtin-codex", configId: "codex-astra" },
+				oldAccount: "codex-acct-1",
+				next: { agentId: "builtin-claude", configId: "claude-auto" },
+			},
+		];
+		for (const { initial, oldAccount, next } of cases) {
+			const { onRespond, unmount } = renderModal(makeRequest({
+				canAddVariants: false,
+				spawn: { choice: initial, prompt: "Review", handoff: false },
+			}));
+			const launch = await screen.findByTestId("agent-launch-accept");
+			await waitFor(() => expect(launch).toBeEnabled());
+
+			// First pick an account for the initial harness, then switch harness the
+			// exact way AgentConfigPicker does: onAccountChange(undefined) followed
+			// synchronously by onChange(next) in the same render.
+			act(() => {
+				pickerHooks.onAccountChange?.(oldAccount);
+			});
+			act(() => {
+				pickerHooks.onAccountChange?.(undefined);
+				pickerHooks.onChange?.(next);
+			});
+
+			await user.click(launch);
+			expect(onRespond).toHaveBeenCalledWith(true, { variants: [next] });
+			expect(onRespond.mock.calls[0][1].variants[0]).not.toHaveProperty("accountId");
+			unmount();
 		}
 	});
 });
