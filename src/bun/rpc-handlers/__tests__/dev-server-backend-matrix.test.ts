@@ -120,6 +120,19 @@ vi.mock("../../native-task-panes", () => ({
 	nativeTaskPaneCommands: vi.fn(async () => []),
 }));
 
+const runs = vi.hoisted(() => ({ live: new Map<string, number>() }));
+const dev3Runs = vi.hoisted(() => ({
+	startDev3Run: vi.fn(async (start: { name: string }) => {
+		runs.live.set(start.name, 900);
+		return {};
+	}),
+	stopDev3Run: vi.fn(async (_root: string, _kind: string, name: string) => runs.live.delete(name)),
+	dev3RunRunning: vi.fn(async (_root: string, _kind: string, name: string) => runs.live.has(name)),
+	dev3RunPid: vi.fn(async (_root: string, _kind: string, name: string) => runs.live.get(name) ?? null),
+	listDev3Runs: vi.fn(async () => [...runs.live.keys()].map((name) => ({ kind: "dev-server", name, running: true }))),
+}));
+vi.mock("../../dev3-task-runs", () => dev3Runs);
+
 vi.mock("../shared-pure", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../shared-pure")>()),
 	writeLaunchScript: mocks.writeLaunchScript,
@@ -333,5 +346,44 @@ describe("stopDevServer", () => {
 		await stopDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
 
 		expect(mocks.terminatePidsVerified).toHaveBeenCalledWith([555, 556, 557], expect.anything());
+	});
+});
+
+describe("dev server of a dev3 task", () => {
+	const DEV3_TASK = { ...TASK, agentId: "builtin-dev3" };
+
+	beforeEach(() => {
+		runs.live.clear();
+		mocks.getTask.mockResolvedValue(DEV3_TASK);
+	});
+
+	it.each(["tmux", "native"] as const)("runs headless with no tmux and no pane, whichever backend it is stamped with (%s)", async (backend) => {
+		useBackend(backend);
+
+		const status = await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id, focus: true });
+
+		for (const call of ALL_TMUX_CALLS) expect(call).not.toHaveBeenCalled();
+		expect(mocks.openAuxPane).not.toHaveBeenCalled();
+		expect(dev3Runs.startDev3Run).toHaveBeenCalledWith(expect.objectContaining({
+			kind: "dev-server",
+			name: "dev",
+			cwd: "/repo/wt",
+			env: expect.objectContaining({ DEV3_TASK_ID: TASK_ID, DEV3_DEV_SERVER: "dev" }),
+			logPath: expect.stringMatching(/\/logs\/dev-server\.log$/),
+		}));
+		expect(status).toMatchObject({ backend: "headless", running: true, taskSessionName: "" });
+		expect(status.servers).toMatchObject([{ name: "dev", running: true, devSessionName: "", viewerPaneId: null, panePids: [900] }]);
+	});
+
+	it("stops through the run and reaps its tree, still without tmux", async () => {
+		useBackend("tmux");
+		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
+
+		const status = await stopDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
+
+		expect(dev3Runs.stopDev3Run).toHaveBeenCalledWith(expect.any(String), "dev-server", "dev");
+		expect(mocks.terminatePidsVerified).toHaveBeenCalledWith([900], expect.anything());
+		for (const call of ALL_TMUX_CALLS) expect(call).not.toHaveBeenCalled();
+		expect(status.running).toBe(false);
 	});
 });
