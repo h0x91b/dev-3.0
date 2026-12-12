@@ -10,8 +10,10 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { isolatesUserCredentials, PI_PRIVACY_ENV, withoutUserCredentials } from "./privacy";
+import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type {
 	HarnessEvent,
+	HarnessSignInEvent,
 	HarnessModelInfo,
 	HarnessStopCause,
 	HarnessTurnRequest,
@@ -122,6 +124,19 @@ function interruptedResult(runId: string, error: string, stopCause: HarnessStopC
 	};
 }
 
+/** What a running sign-in reports to whoever started it. */
+export interface HarnessSignInHandlers {
+	onPrompt(prompt: HarnessSignInPrompt): void;
+	onPromptClosed(promptId: string): void;
+	onEvent(event: HarnessSignInEvent): void;
+}
+
+export interface HarnessSignInResult {
+	ok: boolean;
+	cancelled?: boolean;
+	error?: string;
+}
+
 export class HarnessAccountWorker {
 	readonly accountId: string;
 	/** The embedded pi, from the chunk's package.json; known before the chunk is ever loaded. */
@@ -147,6 +162,9 @@ export class HarnessAccountWorker {
 	private statsWaiters: ((stats: HarnessWorkerStats) => void)[] = [];
 	private modelWaiters = new Map<string, { resolve: (models: HarnessModelInfo[]) => void; reject: (error: Error) => void }>();
 	private modelRequests = 0;
+	private readonly requestWaiters = new Map<string, { resolve: (message: WorkerToHost) => void; reject: (error: Error) => void }>();
+	private requests = 0;
+	private readonly signIns = new Map<string, { handlers: HarnessSignInHandlers; resolve: (result: HarnessSignInResult) => void }>();
 
 	constructor(options: HarnessAccountWorkerOptions) {
 		this.accountId = options.accountId;
@@ -169,6 +187,11 @@ export class HarnessAccountWorker {
 			else if (message.type === "models") this.settleModels(message.requestId, message.models, message.error);
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
 			else if (message.type === "loading-code") this.codeLoads = message.depth;
+			else if (message.type === "sign-in-providers" || message.type === "sign-out") this.settleRequest(message.requestId, message);
+			else if (message.type === "sign-in-prompt") this.signIns.get(message.loginId)?.handlers.onPrompt(message.prompt);
+			else if (message.type === "sign-in-prompt-closed") this.signIns.get(message.loginId)?.handlers.onPromptClosed(message.promptId);
+			else if (message.type === "sign-in-event") this.signIns.get(message.loginId)?.handlers.onEvent(message.event);
+			else if (message.type === "sign-in-done") this.settleSignIn(message.loginId, { ok: message.ok, cancelled: message.cancelled, error: message.error });
 		});
 		this.worker.on("error", (error) => {
 			this.exitReason = `the harness worker failed: ${String((error as Error)?.stack ?? error)}`;
@@ -178,6 +201,9 @@ export class HarnessAccountWorker {
 			this.stopTimers();
 			for (const waiter of this.statsWaiters.splice(0)) waiter(GONE_STATS);
 			for (const requestId of [...this.modelWaiters.keys()]) this.settleModels(requestId, undefined, this.exitReason);
+			for (const waiter of this.requestWaiters.values()) waiter.reject(new Error(this.exitReason));
+			this.requestWaiters.clear();
+			for (const loginId of [...this.signIns.keys()]) this.settleSignIn(loginId, { ok: false, error: this.exitReason });
 			for (const runId of [...this.live.keys()]) {
 				this.settle(runId, interruptedResult(runId, this.exitReason, this.live.get(runId)?.stopCause ?? this.exitCause));
 			}
@@ -239,6 +265,67 @@ export class HarnessAccountWorker {
 		else waiter.reject(new Error(error ?? "the harness worker listed no models"));
 	}
 
+	/** The providers this account's runtime can sign in to. */
+	async signInProviders(): Promise<HarnessSignInProvider[]> {
+		const reply = await this.request((requestId) => ({ op: "sign-in-providers", requestId }));
+		if (reply.type !== "sign-in-providers" || !reply.providers) throw new Error((reply as { error?: string }).error ?? "the harness worker listed no providers");
+		return reply.providers;
+	}
+
+	/** Removes one provider's credential from the account. */
+	async signOut(providerId: string): Promise<void> {
+		const reply = await this.request((requestId) => ({ op: "sign-out", requestId, providerId }));
+		if (reply.type === "sign-out" && reply.error) throw new Error(reply.error);
+	}
+
+	/** Runs one sign-in; resolves when it ends. A live sign-in keeps the worker from its idle stop. */
+	signIn(
+		loginId: string,
+		request: { providerId: string; method: HarnessSignInMethod; deviceId: string },
+		handlers: HarnessSignInHandlers,
+	): Promise<HarnessSignInResult> {
+		if (this.exited || this.stopping) return Promise.resolve({ ok: false, error: this.exitReason });
+		if (this.signIns.has(loginId)) return Promise.reject(new Error(`sign-in ${loginId} is already running`));
+		this.clearIdleTimer();
+		return new Promise((resolve) => {
+			this.signIns.set(loginId, { handlers, resolve });
+			this.send({ op: "sign-in", loginId, ...request });
+		});
+	}
+
+	answerSignIn(loginId: string, promptId: string, answer: { value: string } | { cancel: true }): void {
+		if (!this.signIns.has(loginId)) return;
+		this.send({ op: "sign-in-answer", loginId, promptId, ...("cancel" in answer ? { cancel: true } : { value: answer.value }) });
+	}
+
+	cancelSignIn(loginId: string): void {
+		if (this.signIns.has(loginId)) this.send({ op: "sign-in-cancel", loginId });
+	}
+
+	private request(build: (requestId: string) => HostToWorker): Promise<WorkerToHost> {
+		if (this.exited || this.stopping) return Promise.reject(new Error(this.exitReason));
+		const requestId = `req-${++this.requests}`;
+		return new Promise((resolve, reject) => {
+			this.requestWaiters.set(requestId, { resolve, reject });
+			this.send(build(requestId));
+		});
+	}
+
+	private settleRequest(requestId: string, message: WorkerToHost): void {
+		const waiter = this.requestWaiters.get(requestId);
+		if (!waiter) return;
+		this.requestWaiters.delete(requestId);
+		waiter.resolve(message);
+	}
+
+	private settleSignIn(loginId: string, result: HarnessSignInResult): void {
+		const entry = this.signIns.get(loginId);
+		if (!entry) return;
+		this.signIns.delete(loginId);
+		entry.resolve(result);
+		if (this.live.size === 0 && this.signIns.size === 0 && !this.exited) this.onIdle();
+	}
+
 	/** The worker's JS heap after a full GC, and the turns it has finished. */
 	stats(): Promise<HarnessWorkerStats> {
 		if (this.exited) return Promise.resolve(GONE_STATS);
@@ -251,7 +338,7 @@ export class HarnessAccountWorker {
 	/** Stops the worker once its live turns finish (at once if it has none); it takes no new turn meanwhile. */
 	retire(reason: string): void {
 		this.retireReason = reason;
-		if (this.live.size === 0) void this.terminate(reason);
+		if (this.live.size === 0 && this.signIns.size === 0) void this.terminate(reason);
 	}
 
 	/** Ends the worker: every live turn resolves `interrupted` with `reason`. */
@@ -322,7 +409,7 @@ export class HarnessAccountWorker {
 		turn.clearDeadlines();
 		if (result.outcome === "interrupted" && !this.exited) this.tainted = true;
 		turn.resolve(turn.stopCause && !result.stopCause ? { ...result, stopCause: turn.stopCause } : result);
-		if (this.live.size === 0 && !this.exited) this.onIdle();
+		if (this.live.size === 0 && this.signIns.size === 0 && !this.exited) this.onIdle();
 	}
 
 	private onIdle(): void {
@@ -340,7 +427,7 @@ export class HarnessAccountWorker {
 	private armIdleTimer(): void {
 		this.clearIdleTimer();
 		this.idleTimer = setTimeout(() => {
-			if (this.live.size === 0) void this.terminate("stopped after its idle timeout");
+			if (this.live.size === 0 && this.signIns.size === 0) void this.terminate("stopped after its idle timeout");
 		}, this.policy.idleTimeoutMs);
 	}
 

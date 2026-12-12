@@ -89,6 +89,46 @@ export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWor
 	return worker;
 }
 
+/**
+ * A worker of its own for one sign-in session, never shared with turns: the caller stops it when
+ * the session ends. Same gate, paths and env as a turn's worker.
+ */
+export function harnessSignInWorker(account: HarnessAccount): HarnessAccountWorker {
+	if (!isOwnHarnessEnabled()) {
+		throw new HarnessUnavailableError("disabled", "The own harness is off (Settings → Advanced Experience)");
+	}
+	if (!paths) throw new HarnessUnavailableError("not-configured", "The harness runtime paths were never configured");
+	if (!existsSync(paths.chunkPath) || !existsSync(paths.workerPath)) {
+		throw new HarnessUnavailableError("chunk-missing", `The harness runtime is not in this build (${paths.chunkPath})`);
+	}
+	const quickjs = join(dirname(paths.chunkPath), "quickjs.wasm");
+	return new HarnessAccountWorker({
+		accountId: `${account.id}:sign-in`,
+		agentDir: account.agentDir,
+		accountEnv: account.env,
+		workerPath: paths.workerPath,
+		chunkPath: paths.chunkPath,
+		quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
+		policy: workerPolicy,
+	});
+}
+
+/** The account's credentials changed on disk: live turns finish, the next turn starts a fresh worker that reads them. */
+export function retireHarnessAccountWorker(accountId: string, reason: string): void {
+	const entry = workers.get(accountId);
+	if (!entry) return;
+	workers.delete(accountId);
+	entry.worker.retire(reason);
+	if (entry.worker.isAlive) retired.add(entry.worker);
+}
+
+/** The account is gone (removed): its worker stops at once, live turns end `interrupted`. */
+export async function stopHarnessAccountWorker(accountId: string, reason: string): Promise<void> {
+	const entry = workers.get(accountId);
+	workers.delete(accountId);
+	await entry?.worker.terminate(reason);
+}
+
 export function liveHarnessWorkerCount(): number {
 	for (const worker of retired) if (!worker.isAlive) retired.delete(worker);
 	return [...workers.values()].filter(({ worker }) => worker.isAlive).length + retired.size;

@@ -763,6 +763,7 @@ const settings = {
 	// Agent Accounts (account switcher)
 	"settings.agentAccounts": "Cuentas de agentes",
 	"settings.agentAccountsDesc": "Guarda varios inicios de sesión por agente y cambia el activo sin volver a iniciar sesión.",
+	"settings.agentAccountsDescWithHarness": "Inicios de sesión del harness propio de dev3 y varios inicios de sesión por agente, que cambias sin volver a iniciar sesión.",
 	"settings.accountsDefaultLogin": "Sesión predeterminada ({dir})",
 	"settings.accountsProjectLogin": "Sesión del proyecto ({dir})",
 	"settings.accountsNotSignedIn": "Sin sesión iniciada",
@@ -923,7 +924,7 @@ const settings = {
 		"Mientras está desactivado la función no deja rastro: ni control en la cabecera, ni atajo, ni entrada de menú, ni comando de la paleta. Los mensajes se guardan en disco de todos modos, así que al activarla verás el historial que ya tienes. El estado de lectura es por navegador, así que leer en el escritorio deja el distintivo encendido en el móvil.",
 	"settings.ownHarness": "Harness propio (beta)",
 	"settings.ownHarnessDesc":
-		"Permite que una tarea ejecute su agente dentro de dev3 en lugar de un terminal. Al activarlo, Nueva tarea muestra la opción Se ejecuta en. Hablas con el agente de una tarea del harness en su vista de conversación, a través de una cuenta de pi con sesión iniciada. Beta: por ahora solo respuestas de texto.",
+		"Permite que una tarea ejecute su agente dentro de dev3 en lugar de un terminal. Al activarlo, Nueva tarea muestra la opción Se ejecuta en y Ajustes → Cuentas muestra la sección dev3 harness, donde inicias sesión. Hablas con el agente de una tarea del harness en su vista de conversación. Beta: por ahora solo respuestas de texto.",
 	"settings.ownHarnessCaveat":
 		"Mientras está desactivado, las tareas del harness siguen en disco pero se ocultan en todas partes: el tablero, la búsqueda, la CLI de dev3 y las notificaciones. Vuelve a activarlo para verlas.",
 	"settings.harnessApprovals": "Preguntar antes de llamadas que cambian cosas",

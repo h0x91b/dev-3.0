@@ -43,7 +43,7 @@ self.onmessage = async ({ data }) => {
 	const pushes: HarnessConversationEvent[] = [];
 	const conversations = new HarnessConversations({
 		dev3Home: data.dev3Home,
-		piAccounts: async () => ({ accounts: [{ id: "host", label: "Host", signedIn: true }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: "host", label: "Host", signedIn: true }], activeId: null }),
 		defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 		account: async (id) => ({ id, agentDir: data.agentDir }),
 		worker: () => worker,

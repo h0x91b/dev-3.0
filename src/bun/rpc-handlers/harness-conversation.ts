@@ -5,23 +5,22 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { harnessApprovalsOn } from "../harness-approvals-setting";
-import { ENV_UNSET } from "../../shared/agent-accounts";
 import type { HarnessAgentMessagePart, HarnessComposerChoice, HarnessModelRef } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
-import { agentDirAccountDir, defaultAccountPaths, getActiveAgentDirSessionEnv, listAgentAccounts } from "../agent-accounts";
 import * as data from "../data";
 import { isHarnessTask, isOwnHarnessEnabled } from "../harness-visibility";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
-import { harnessAccountWorker, harnessRuntimePaths, type HarnessAccount } from "../harness/runner";
+import { defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts } from "../harness/accounts";
+import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage } from "../harness/worktree-image";
 import { DEV3_HOME } from "../paths";
 import { liveStorage } from "../project-storage-live";
 import { getPushMessage } from "./shared";
 import { log } from "./shared-pure";
 
-/** pi's startup model in the account's settings.json (`defaultProvider` + `defaultModel`). */
-export function piAccountDefaultModel(agentDir: string): HarnessModelRef | null {
+/** The account's startup model in its settings.json (`defaultProvider` + `defaultModel`). */
+export function harnessAccountDefaultModel(agentDir: string): HarnessModelRef | null {
 	const file = join(agentDir, "settings.json");
 	try {
 		if (!existsSync(file)) return null;
@@ -31,15 +30,6 @@ export function piAccountDefaultModel(agentDir: string): HarnessModelRef | null 
 	} catch {
 		return null;
 	}
-}
-
-/** The env a terminal pi launch on this account gets, split into its agent dir and the rest. */
-export async function piHarnessAccount(accountId: string): Promise<HarnessAccount> {
-	const env = await getActiveAgentDirSessionEnv("pi", accountId);
-	const agentDir = env.PI_CODING_AGENT_DIR;
-	if (!agentDir || agentDir === ENV_UNSET) throw new Error(`Unknown pi account ${accountId}`);
-	const rest = Object.fromEntries(Object.entries(env).filter(([key, value]) => key !== "PI_CODING_AGENT_DIR" && value !== ENV_UNSET));
-	return { id: accountId, agentDir, env: rest };
 }
 
 /** A queued message goes out only to a task at work: not To Do or finished, not hibernated, not being torn down. */
@@ -61,19 +51,9 @@ export function bundledVersionOf(chunkPath: string): string | null {
 
 const defaultDeps: ConversationDeps = {
 	dev3Home: DEV3_HOME,
-	piAccounts: async () => {
-		const { pi } = await listAgentAccounts();
-		return {
-			accounts: pi.accounts.map((account) => ({
-				id: account.id,
-				label: account.label,
-				signedIn: (account.providerLogins?.length ?? 0) > 0,
-			})),
-			activeId: pi.activeId,
-		};
-	},
-	defaultModel: (accountId) => piAccountDefaultModel(agentDirAccountDir("pi", accountId, defaultAccountPaths())),
-	account: piHarnessAccount,
+	harnessAccounts: async () => harnessComposerAccounts(),
+	defaultModel: (accountId) => harnessAccountDefaultModel(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
+	account: (accountId) => harnessAccount(accountId),
 	worker: harnessAccountWorker,
 	push: (event) => getPushMessage()?.("harnessConversationEvent", event),
 	bundledPiVersion: () => {

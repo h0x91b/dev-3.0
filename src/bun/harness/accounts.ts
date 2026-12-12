@@ -1,0 +1,201 @@
+/**
+ * dev3 harness accounts on disk: `<root>/accounts.json` and one agent dir per account,
+ * `<root>/<id>/` (the harness worker's `PI_CODING_AGENT_DIR`: auth.json, models.json, settings.json).
+ * `<root>` is `~/.dev3.0/harness-accounts`, a path no terminal agent's account code reads or writes:
+ * a sign-in here never touches `agent-accounts/` or `~/.pi`, and theirs never land here.
+ * See decisions/2026/12/12/dev3-harness-account-kind.md.
+ */
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { type HarnessAccountInfo, type HarnessAccountsState, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
+import { DEV3_HOME } from "../paths";
+import type { HarnessAccount } from "./runner";
+
+export function defaultHarnessAccountsRoot(): string {
+	return join(DEV3_HOME, "harness-accounts");
+}
+
+interface RegistryEntry {
+	id: string;
+	label: string;
+	createdAt: number;
+}
+
+interface Registry {
+	version: 1;
+	defaultId: string | null;
+	accounts: RegistryEntry[];
+}
+
+/** Ids are minted here as UUIDs; anything else is refused before it becomes a path segment. */
+function isSafeId(id: string): boolean {
+	return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id);
+}
+
+export function harnessAccountDir(root: string, id: string): string {
+	if (!isSafeId(id)) throw new Error(`Invalid harness account id: ${id}`);
+	return join(root, id);
+}
+
+function registryFile(root: string): string {
+	return join(root, "accounts.json");
+}
+
+/**
+ * Only a missing file is an empty registry. One that exists but cannot be read or parsed, or that a
+ * newer dev3 wrote in another shape, throws: nothing may be swept or rewritten from a guess.
+ */
+function loadRegistry(root: string): Registry {
+	const file = registryFile(root);
+	let data: { version?: unknown; defaultId?: unknown; accounts?: unknown };
+	try {
+		data = JSON.parse(readFileSync(file, "utf8"));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { version: 1, defaultId: null, accounts: [] };
+		throw unreadableRegistry(file, error);
+	}
+	if (!data || typeof data !== "object" || data.version !== 1 || !Array.isArray(data.accounts)) throw unreadableRegistry(file, "unknown format");
+	const accounts = (data.accounts as { id?: unknown; label?: unknown; createdAt?: unknown }[]).flatMap((a) =>
+		typeof a?.id === "string" && isSafeId(a.id)
+			? [{ id: a.id, label: typeof a.label === "string" && a.label.trim() ? a.label : a.id, createdAt: typeof a.createdAt === "number" ? a.createdAt : 0 }]
+			: [],
+	);
+	const defaultId = typeof data.defaultId === "string" && accounts.some((a) => a.id === data.defaultId) ? data.defaultId : null;
+	return { version: 1, defaultId, accounts };
+}
+
+function unreadableRegistry(file: string, cause: unknown): Error {
+	const reason = typeof cause === "string" ? cause : String((cause as Error)?.message ?? cause);
+	return new Error(`Cannot read the dev3 harness accounts file ${file} (${reason}); nothing was changed`);
+}
+
+function saveRegistry(root: string, registry: Registry): void {
+	mkdirSync(root, { recursive: true, mode: 0o700 });
+	const target = registryFile(root);
+	const tmp = `${target}.${process.pid}.tmp`;
+	writeFileSync(tmp, JSON.stringify(registry, null, 2), { mode: 0o600 });
+	renameSync(tmp, target);
+}
+
+/** The account's sign-ins, from its own auth.json. */
+export function readHarnessSignIns(root: string, id: string): HarnessSignIn[] {
+	try {
+		return parseHarnessSignIns(JSON.parse(readFileSync(join(harnessAccountDir(root, id), "auth.json"), "utf8")));
+	} catch {
+		return [];
+	}
+}
+
+export function listHarnessAccounts(root: string = defaultHarnessAccountsRoot()): HarnessAccountsState {
+	const registry = loadRegistry(root);
+	const accounts: HarnessAccountInfo[] = registry.accounts.map((entry) => ({ ...entry, signIns: readHarnessSignIns(root, entry.id) }));
+	return { accounts, defaultId: registry.defaultId };
+}
+
+export function isRegisteredHarnessAccount(id: string, root: string = defaultHarnessAccountsRoot()): boolean {
+	return loadRegistry(root).accounts.some((a) => a.id === id);
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Far past the sign-in time cap, so another running dev3's sign-in in progress is never swept. */
+const ABANDONED_DIR_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** A sign-in the app quit or crashed in leaves an unregistered dir; clear the old ones. */
+function sweepAbandonedAccountDirs(root: string, registered: ReadonlySet<string>, now: number): void {
+	let entries: string[];
+	try {
+		entries = readdirSync(root);
+	} catch {
+		return;
+	}
+	for (const id of entries) {
+		if (!UUID.test(id) || registered.has(id)) continue;
+		const dir = join(root, id);
+		try {
+			if (statSync(dir).isDirectory() && now - statSync(dir).mtimeMs > ABANDONED_DIR_AGE_MS) rmSync(dir, { recursive: true, force: true });
+		} catch {
+			// Gone already, or not ours to read: leave it.
+		}
+	}
+}
+
+/**
+ * A fresh, unregistered agent dir: a new account exists only once a sign-in in it succeeds.
+ * Throws on an unreadable registry, before anything is swept or created.
+ */
+export function createHarnessAccountDir(root: string = defaultHarnessAccountsRoot(), now: number = Date.now()): string {
+	sweepAbandonedAccountDirs(root, new Set(loadRegistry(root).accounts.map((a) => a.id)), now);
+	const id = randomUUID();
+	mkdirSync(harnessAccountDir(root, id), { recursive: true, mode: 0o700 });
+	return id;
+}
+
+/** Drops an unregistered dir a sign-in left behind (cancelled, failed). A registered account is never touched. */
+export function discardHarnessAccountDir(id: string, root: string = defaultHarnessAccountsRoot()): void {
+	if (isRegisteredHarnessAccount(id, root)) return;
+	rmSync(harnessAccountDir(root, id), { recursive: true, force: true });
+}
+
+export function registerHarnessAccount(id: string, label: string, root: string = defaultHarnessAccountsRoot()): HarnessAccountInfo {
+	const dir = harnessAccountDir(root, id);
+	if (!existsSync(dir)) throw new Error(`No harness account dir for ${id}`);
+	const registry = loadRegistry(root);
+	let entry = registry.accounts.find((a) => a.id === id);
+	if (!entry) {
+		entry = { id, label: label.trim() || id, createdAt: Date.now() };
+		registry.accounts.push(entry);
+		registry.defaultId ??= id;
+		saveRegistry(root, registry);
+	}
+	return { ...entry, signIns: readHarnessSignIns(root, id) };
+}
+
+function update(root: string, mutate: (registry: Registry) => void): void {
+	const registry = loadRegistry(root);
+	mutate(registry);
+	saveRegistry(root, registry);
+}
+
+export function renameHarnessAccount(id: string, label: string, root: string = defaultHarnessAccountsRoot()): void {
+	const trimmed = label.trim();
+	if (!trimmed) throw new Error("An account needs a name");
+	update(root, (registry) => {
+		const entry = registry.accounts.find((a) => a.id === id);
+		if (!entry) throw new Error(`Unknown harness account ${id}`);
+		entry.label = trimmed;
+	});
+}
+
+export function setDefaultHarnessAccount(id: string, root: string = defaultHarnessAccountsRoot()): void {
+	update(root, (registry) => {
+		if (!registry.accounts.some((a) => a.id === id)) throw new Error(`Unknown harness account ${id}`);
+		registry.defaultId = id;
+	});
+}
+
+/** Unregisters the account and deletes its dir: its sign-ins go with it. */
+export function removeHarnessAccount(id: string, root: string = defaultHarnessAccountsRoot()): void {
+	const dir = harnessAccountDir(root, id);
+	update(root, (registry) => {
+		registry.accounts = registry.accounts.filter((a) => a.id !== id);
+		if (registry.defaultId === id) registry.defaultId = registry.accounts[0]?.id ?? null;
+	});
+	rmSync(dir, { recursive: true, force: true });
+}
+
+/** A dev3 harness account's agent dir; never a terminal agent's account, whose env it would inherit. */
+export async function harnessAccount(accountId: string, root: string = defaultHarnessAccountsRoot()): Promise<HarnessAccount> {
+	if (!isRegisteredHarnessAccount(accountId, root)) throw new Error(`Unknown dev3 harness account ${accountId}`);
+	return { id: accountId, agentDir: harnessAccountDir(root, accountId) };
+}
+
+/** The composer's accounts: dev3 harness accounts only. */
+export function harnessComposerAccounts(root: string = defaultHarnessAccountsRoot()) {
+	const { accounts, defaultId } = listHarnessAccounts(root);
+	return {
+		accounts: accounts.map((account) => ({ id: account.id, label: account.label, signedIn: account.signIns.length > 0 })),
+		activeId: defaultId,
+	};
+}

@@ -116,7 +116,7 @@ function service(
 	const { worker, abort } = fakeWorker(script);
 	const conversations = new HarnessConversations({
 		dev3Home,
-		piAccounts: async () => ({ accounts, activeId }),
+		harnessAccounts: async () => ({ accounts, activeId }),
 		defaultModel: (accountId) => ({ provider: "default", id: `model-of-${accountId}` }),
 		account: async (accountId) => ({ id: accountId, agentDir: `/accounts/${accountId}` }),
 		worker: () => worker,
@@ -219,7 +219,7 @@ describe("harness conversations", () => {
 		await settledPushes();
 		// Another task with no choice of its own starts from the last one used.
 		expect((await conversations.composer(project, "t2")).choice).toEqual(picked);
-		await expect(conversations.setChoice(project, task.id, { accountId: "nope", model: null })).rejects.toThrow("Unknown pi account");
+		await expect(conversations.setChoice(project, task.id, { accountId: "nope", model: null })).rejects.toThrow("Unknown dev3 harness account");
 	});
 
 	it("defaults to the registry's account, else the first usable one, and disables the composer without any", async () => {
@@ -637,7 +637,7 @@ describe("harness conversations", () => {
 			const { conversations } = service({}, []);
 			conversations.enqueue(project, task, "anyone there?");
 			await vi.waitFor(() => expect(boardChanges).toHaveLength(1));
-			expect(boardChanges[0].change).toMatchObject({ kind: "ended", outcome: "error", error: expect.stringMatching(/No signed-in pi account/) });
+			expect(boardChanges[0].change).toMatchObject({ kind: "ended", outcome: "error", error: expect.stringMatching(/No dev3 harness account is signed in/) });
 			expect(inboxFiles()).toHaveLength(1);
 			expect(requests).toEqual([]);
 		});

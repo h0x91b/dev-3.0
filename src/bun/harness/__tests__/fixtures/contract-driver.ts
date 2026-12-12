@@ -9,6 +9,7 @@
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
@@ -23,6 +24,9 @@ import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
 import { HarnessConversations } from "../../conversation";
+import { HarnessSignIns } from "../../sign-in";
+import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
+import type { HarnessSignInState } from "../../../../shared/harness-accounts";
 import { FAKE_ASK_GHOST_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 
@@ -608,7 +612,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const pushes: HarnessConversationEvent[] = [];
 		const conversations = new HarnessConversations({
 			dev3Home: join(workDir, "conversation-home"),
-			piAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -642,7 +646,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const pushes: HarnessConversationEvent[] = [];
 		const conversations = new HarnessConversations({
 			dev3Home: join(workDir, "tools-home"),
-			piAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-think" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -670,7 +674,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const dev3Home = join(workDir, "newer-home");
 		const conversations = new HarnessConversations({
 			dev3Home,
-			piAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -705,7 +709,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const task = { id: "t-ask", worktreePath: worktree };
 		const conversations = new HarnessConversations({
 			dev3Home,
-			piAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-ask" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -891,6 +895,110 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { samples };
 	},
 
+	/** dev3 harness sign-in through the real worker: an API key lands, an OAuth flow is relayed and declined, no network. */
+	async "sign-in"() {
+		const root = join(workDir, "harness-accounts");
+		const states = new Map<string, HarnessSignInState>();
+		let accountsChanged = 0;
+		const signIns = new HarnessSignIns({
+			root,
+			worker: (account) =>
+				new HarnessAccountWorker({
+					accountId: account.id,
+					agentDir: account.agentDir,
+					workerPath: WORKER_PATH,
+					chunkPath,
+					quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
+				}),
+			push: (state) => states.set(state.sessionId, state),
+			accountsChanged: () => {
+				accountsChanged += 1;
+			},
+		});
+		const state = (id: string) => states.get(id) ?? signIns.get(id)!;
+		const until = (id: string, ok: (s: HarnessSignInState) => boolean, what: string) => waitFor(() => ok(state(id)), what);
+
+		const first = await signIns.open(null);
+		await until(first.sessionId, (s) => s.phase !== "loading", "providers");
+		const providers = state(first.sessionId).providers.map((p) => ({ id: p.id, oauth: !!p.oauth, apiKey: !!p.apiKey, subscription: p.oauth?.subscription ?? false }));
+		signIns.start(first.sessionId, "anthropic", "api_key");
+		await until(first.sessionId, (s) => !!s.prompt, "the key prompt");
+		const keyPrompt = state(first.sessionId).prompt!;
+		signIns.answer(first.sessionId, keyPrompt.id, "sk-fake-contract-key");
+		await until(first.sessionId, (s) => s.phase === "succeeded" || s.phase === "failed", "the api key sign-in");
+		const apiKeyPhase = state(first.sessionId).phase;
+		const accountId = first.accountId;
+		const auth = JSON.parse(readFileSync(join(harnessAccountDir(root, accountId), "auth.json"), "utf8"));
+
+		// OAuth, copy-code: the URL and the paste prompt come through; declining ends it with no token exchange.
+		signIns.start(first.sessionId, "anthropic", "oauth");
+		await until(first.sessionId, (s) => s.prompt?.type === "select", "the method choice");
+		const methodPrompt = state(first.sessionId).prompt!;
+		const copyCode = methodPrompt.options!.find((o) => /copy/i.test(o.label))!;
+		signIns.answer(first.sessionId, methodPrompt.id, copyCode.id);
+		await until(first.sessionId, (s) => !!s.authUrl && s.prompt?.type === "manual_code", "the auth url and code prompt");
+		const oauthUrlHost = new URL(state(first.sessionId).authUrl!.url).host;
+		signIns.answer(first.sessionId, state(first.sessionId).prompt!.id, null);
+		await until(first.sessionId, (s) => s.phase !== "running", "the declined sign-in");
+		const declinedPhase = state(first.sessionId).phase;
+		await signIns.close(first.sessionId);
+
+		// A new account that never signs in leaves nothing behind.
+		const abandoned = await signIns.open(null);
+		await until(abandoned.sessionId, (s) => s.phase !== "loading", "providers again");
+		await signIns.close(abandoned.sessionId);
+
+		// Closing a session mid-sign-in frees the flow's local callback port: a terminated worker alone
+		// left it bound for the life of the app (for ChatGPT, the Codex CLI's 1455).
+		const portFree = (port: number) =>
+			new Promise<boolean>((done) => {
+				const server = createServer();
+				server.once("error", () => done(false));
+				server.listen(port, "127.0.0.1", () => server.close(() => done(true)));
+			});
+		const browser = await signIns.open(accountId);
+		await until(browser.sessionId, (s) => s.phase !== "loading", "providers for the browser login");
+		signIns.start(browser.sessionId, "anthropic", "oauth");
+		await until(browser.sessionId, (s) => s.prompt?.type === "select", "the method choice again");
+		const browserChoice = state(browser.sessionId).prompt!;
+		signIns.answer(browser.sessionId, browserChoice.id, browserChoice.options!.find((o) => /browser/i.test(o.label))!.id);
+		await until(browser.sessionId, (s) => !!s.authUrl, "the browser login's link");
+		const redirect = new URL(state(browser.sessionId).authUrl!.url).searchParams.get("redirect_uri");
+		const callbackPort = redirect ? Number(new URL(redirect).port) : 53692;
+		let callbackBoundWhileRunning = false;
+		for (let i = 0; i < 40 && !callbackBoundWhileRunning; i++) {
+			callbackBoundWhileRunning = !(await portFree(callbackPort));
+			if (!callbackBoundWhileRunning) await new Promise((r) => setTimeout(r, 50));
+		}
+		await signIns.close(browser.sessionId);
+		const callbackFreedOnClose = await portFree(callbackPort);
+
+		// Sign-out goes through the runtime's credential store.
+		const outWorker = new HarnessAccountWorker({ accountId, agentDir: harnessAccountDir(root, accountId), workerPath: WORKER_PATH, chunkPath });
+		await outWorker.signOut("anthropic");
+		await outWorker.terminate();
+		const afterSignOut = listHarnessAccounts(root);
+
+		return {
+			providers,
+			keyPromptType: keyPrompt.type,
+			apiKeyPhase,
+			storedKey: auth.anthropic?.type === "api_key" && auth.anthropic?.key === "sk-fake-contract-key",
+			authProviders: Object.keys(auth),
+			oauthUrlHost,
+			declinedPhase,
+			accountsChanged,
+			abandonedDirLeft: existsSync(join(root, abandoned.accountId)),
+			callbackPort,
+			callbackBoundWhileRunning,
+			callbackFreedOnClose,
+			registered: listHarnessAccounts(root).accounts.length,
+			signInsAfterSignOut: afterSignOut.accounts[0]?.signIns ?? null,
+			rootEntries: readdirSync(root).sort(),
+			homeEntries: readdirSync(process.env.HOME!),
+			agentDirEntries: readdirSync(agentDir).sort(),
+		};
+	},
 	async memory() {
 		const worker = spawnWorker({}, { maxTurns: 1_000 });
 		const turns = Number(process.env.CONTRACT_MEMORY_TURNS ?? 150);

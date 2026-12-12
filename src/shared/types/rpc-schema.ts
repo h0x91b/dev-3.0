@@ -28,6 +28,7 @@ import type { TaskSoundStatus } from "../task-sound-statuses";
 import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./changelog";
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
+import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessComposerChoice, HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task, TaskAgentHost } from "./task";
@@ -864,7 +865,58 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string };
 				response: HarnessConversation;
 			};
-			/** The models a pi account can run, listed by its own harness worker. */
+			/** dev3 harness accounts (Settings → Accounts), apart from every terminal agent's. Refused while the own harness is off. */
+			listHarnessAccounts: {
+				params: Record<string, never>;
+				response: HarnessAccountsState;
+			};
+			renameHarnessAccount: {
+				params: { accountId: string; label: string };
+				response: HarnessAccountsState;
+			};
+			setDefaultHarnessAccount: {
+				params: { accountId: string };
+				response: HarnessAccountsState;
+			};
+			removeHarnessAccount: {
+				params: { accountId: string };
+				response: HarnessAccountsState;
+			};
+			signOutHarnessProvider: {
+				params: { accountId: string; providerId: string };
+				response: HarnessAccountsState;
+			};
+			/** Opens a sign-in session on an account, or on a new one (`null`) registered only once a sign-in succeeds. */
+			openHarnessSignIn: {
+				params: { accountId: string | null };
+				response: HarnessSignInState;
+			};
+			getHarnessSignIn: {
+				params: { sessionId: string };
+				response: HarnessSignInState | null;
+			};
+			startHarnessSignIn: {
+				params: { sessionId: string; providerId: string; method: HarnessSignInMethod };
+				response: HarnessSignInState;
+			};
+			/** The answer goes to the sign-in as is and is never stored; `null` declines the prompt. */
+			answerHarnessSignIn: {
+				params: { sessionId: string; promptId: string; value: string | null };
+				response: void;
+			};
+			cancelHarnessSignIn: {
+				params: { sessionId: string };
+				response: void;
+			};
+			resetHarnessSignIn: {
+				params: { sessionId: string };
+				response: HarnessSignInState;
+			};
+			closeHarnessSignIn: {
+				params: { sessionId: string };
+				response: void;
+			};
+			/** The models a dev3 harness account can run, listed by its own harness worker. */
 			listHarnessModels: {
 				params: { accountId: string };
 				response: HarnessModelOption[];
@@ -2361,6 +2413,8 @@ export type AppRPCSchema = {
 		};
 		messages: {
 			harnessConversationEvent: HarnessConversationEvent;
+			harnessSignInChanged: HarnessSignInState;
+			harnessAccountsChanged: Record<string, never>;
 			taskUpdated: { projectId: string; task: Task };
 			/** A task left `projectId`: deleted, or moved to another project (which also sends `taskUpdated`). */
 			taskRemoved: { projectId: string; taskId: string };

@@ -13,6 +13,8 @@ const stopAllHarnessWorkers = vi.hoisted(() => vi.fn(async (_reason: string) => 
 vi.mock("../harness/runner", () => ({ stopAllHarnessWorkers }));
 const drainAllHarnessInboxes = vi.hoisted(() => vi.fn((_tasks: readonly Task[]) => {}));
 vi.mock("../rpc-handlers/harness-conversation", () => ({ drainAllHarnessInboxes }));
+const closeAllHarnessSignIns = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../rpc-handlers/harness-accounts", () => ({ closeAllHarnessSignIns }));
 
 import { applyOwnHarnessSetting, countHarnessTasks } from "../harness-visibility-switch";
 import { _resetHarnessVisibility, isOwnHarnessEnabled, pushNamesHiddenHarnessTask } from "../harness-visibility";
@@ -25,6 +27,7 @@ beforeEach(() => {
 	tasks.list = [board, harness];
 	stopAllHarnessWorkers.mockClear();
 	drainAllHarnessInboxes.mockClear();
+	closeAllHarnessSignIns.mockClear();
 });
 
 describe("the Own harness switch", () => {
@@ -55,11 +58,13 @@ describe("the Own harness switch", () => {
 		expect(pushed).toEqual([["taskRemoved", { projectId: "p1", taskId: "h1" }]]);
 	});
 
-	it("stops every harness worker when turned off, and none when turned on", async () => {
+	it("stops every harness worker and open sign-in when turned off, and none when turned on", async () => {
 		await applyOwnHarnessSetting(true, null);
 		expect(stopAllHarnessWorkers).not.toHaveBeenCalled();
+		expect(closeAllHarnessSignIns).not.toHaveBeenCalled();
 		await applyOwnHarnessSetting(false, null);
 		expect(stopAllHarnessWorkers).toHaveBeenCalledTimes(1);
+		expect(closeAllHarnessSignIns).toHaveBeenCalledTimes(1);
 	});
 
 	it("sends what waited in the harness inboxes when turned on, and nothing when turned off (review 2574 W1)", async () => {

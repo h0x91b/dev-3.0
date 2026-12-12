@@ -190,7 +190,7 @@ function BuiltinClaudeModsSection() {
 function BuiltinAccountsSection() {
 	const s = useSettingsController();
 	return (
-		<AgentAccountsSection t={s.t} />
+		<AgentAccountsSection t={s.t} ownHarness={s.globalSettings.experimentalOwnHarness === true} />
 	);
 }
 

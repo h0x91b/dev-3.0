@@ -760,6 +760,7 @@ const settings = {
 	// Agent Accounts (account switcher)
 	"settings.agentAccounts": "Agent accounts",
 	"settings.agentAccountsDesc": "Keep multiple logins per agent CLI and hot-swap the active one without re-login.",
+	"settings.agentAccountsDescWithHarness": "Sign-ins for dev3's own harness, and multiple logins per agent CLI that you hot-swap without re-login.",
 	"settings.accountsDefaultLogin": "Default login ({dir})",
 	"settings.accountsProjectLogin": "Project login ({dir})",
 	"settings.accountsNotSignedIn": "Not signed in",
@@ -920,7 +921,7 @@ const settings = {
 		"While this is off the feature leaves no trace — no header control, no shortcut, no menu item, no palette command. Messages are still recorded on disk either way, so turning it on later shows the history you already have. Unread state is per browser, so reading on the desktop leaves a phone badge lit.",
 	"settings.ownHarness": "Own harness (beta)",
 	"settings.ownHarnessDesc":
-		"Lets a task run its agent inside dev3 instead of a terminal. Turning it on adds a Runs in choice to New Task. You talk to a harness task's agent in its conversation view, through a signed-in pi account. Beta: text replies only for now.",
+		"Lets a task run its agent inside dev3 instead of a terminal. Turning it on adds a Runs in choice to New Task and a dev3 harness section to Settings → Accounts, where you sign in. You talk to a harness task's agent in its conversation view. Beta: text replies only for now.",
 	"settings.ownHarnessCaveat":
 		"While this is off, harness tasks stay on disk but are hidden everywhere: the board, search, the dev3 CLI and notifications. Turn it back on to see them again.",
 	"settings.harnessApprovals": "Ask before tool calls that change things",
