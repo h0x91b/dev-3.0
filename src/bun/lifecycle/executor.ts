@@ -79,7 +79,7 @@ import {
 	savedAgentVerdict,
 } from "../rpc-handlers/tmux-pty";
 import { resolveOperationalProjectConfig } from "../rpc-handlers/settings-config";
-import { stopHarnessTaskTurn } from "../rpc-handlers/harness-conversation";
+import { reopenHarnessTask, stopHarnessTaskTurn } from "../rpc-handlers/harness-conversation";
 import {
 	buildGeneratedScriptRunnerCommand,
 	buildScriptRunnerCommand,
@@ -519,6 +519,8 @@ async function prepareTask(
 		// before a worktree exists. A reopen keeps its retry pane (it may hold work).
 		// A harness task gets its folder but never a terminal agent: nothing to check or launch.
 		const harness = isHarnessTask(task);
+		// Started or reopened: messages queued for it may go out again (a teardown held them).
+		if (harness) reopenHarnessTask(task.id);
 		if (!effect.isReopen && !harness) {
 			await preparationStep(task, effect.runId, "resolving-config", "checkAgentInstalled", () => (
 				assertLaunchAgentsInstalled([{ agentId: launch.agentId, configId: launch.configId }])

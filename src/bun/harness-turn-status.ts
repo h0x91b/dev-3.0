@@ -54,3 +54,14 @@ export async function reconcileHarnessTask(ids: { projectId: string; taskId: str
 		log.warn("Could not put a harness task's card right", { taskId: ids.taskId.slice(0, 8), error: String(error) });
 	}
 }
+
+/**
+ * At boot: put the card right, then send what dev3 left queued in the task's inbox (H4a-2). The send is
+ * not awaited: boot must not wait on account listing, a worker hand-off and the lock for every task.
+ */
+export async function recoverHarnessTask(ids: { projectId: string; taskId: string }, dev3Home = DEV3_HOME): Promise<void> {
+	await reconcileHarnessTask(ids, dev3Home);
+	void import("./rpc-handlers/harness-conversation")
+		.then(({ drainHarnessInbox }) => drainHarnessInbox(ids))
+		.catch((error) => log.warn("Could not send a harness task's queued messages", { taskId: ids.taskId.slice(0, 8), error: String(error) }));
+}

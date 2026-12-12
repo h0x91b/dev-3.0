@@ -53,6 +53,10 @@ const harness = {
 	"harness.shortened": "Сокращено: старый вывод обрезан, чтобы разговор оставался лёгким.",
 	"harness.diffPartial": "Посчитано по показанной части",
 	"harness.copyShortened": "Скопировать (сокращено)",
+	"harness.queued_one": "{count} сообщение ждёт следующего хода агента",
+	"harness.queued_few": "{count} сообщения ждут следующего хода агента",
+	"harness.queued_many": "{count} сообщений ждут следующего хода агента",
+	"harness.queued_other": "{count} сообщения ждут следующего хода агента",
 } as const;
 
 export default harness;

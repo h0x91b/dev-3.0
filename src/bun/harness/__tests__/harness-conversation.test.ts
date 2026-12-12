@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,9 +18,10 @@ import {
 	TOOL_PROGRESS_MS,
 	type ConversationDeps,
 } from "../conversation";
-import { appendLedger } from "../ledger";
+import { enqueueInbox, INBOX_DIR, readInbox } from "../inbox";
+import { appendLedger, readLedger } from "../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
-import { harnessSessionId } from "../run-turn";
+import { HarnessInboxTakenError, harnessSessionId } from "../run-turn";
 import { TOOL_TEXT_LIMIT } from "../tool-view";
 import { readHarnessTranscript } from "../transcript";
 
@@ -39,6 +40,8 @@ let boardChanges: { projectId: string; taskId: string; change: HarnessTurnChange
 let reconciled: string[];
 let requests: HarnessTurnRequest[];
 let release: () => void;
+/** What the board says about the task now: null once it takes no messages (finished, torn down). */
+let liveTask: { id: string; worktreePath: string | null } | null;
 const project = { id: "p1", path: "/projects/app" };
 const task = { id: "t1", worktreePath: "/wt/t1" };
 const taskDir = () => harnessTaskDataDir(dev3Home, project, task.id);
@@ -114,6 +117,7 @@ function service(
 		bundledPiVersion: () => "1.7.0",
 		turnStatus: async (ids, change) => void boardChanges.push({ ...ids, change }),
 		reconcile: async (ids) => void reconciled.push(ids.taskId),
+		liveTask: async () => liveTask,
 		...over,
 	});
 	return { conversations, abort };
@@ -127,6 +131,7 @@ beforeEach(() => {
 	requests = [];
 	boardChanges = [];
 	reconciled = [];
+	liveTask = task;
 	setOwnHarnessEnabled(true);
 });
 
@@ -568,6 +573,208 @@ describe("harness conversations", () => {
 		expect(reconciled).toEqual([task.id]);
 		release();
 		await settledPushes();
+	});
+
+	describe("inbox (H4a-2)", () => {
+		const inboxFiles = () => (existsSync(join(taskDir(), INBOX_DIR)) ? readdirSync(join(taskDir(), INBOX_DIR)) : []);
+
+		it("starts a turn at once for a message queued while nothing runs, and records what it took", async () => {
+			const { conversations } = service();
+			const { id } = conversations.enqueue(project, task, "  from a peer  ");
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].prompt).toBe("from a peer");
+			expect(readLedger(taskDir()).find((record) => record.type === "run-start")).toMatchObject({ inbox: [id] });
+			// Its file stays until pi has had it: a turn that never gets there hands it back.
+			expect(inboxFiles()).toHaveLength(1);
+			release();
+			await settledPushes();
+			expect(inboxFiles()).toEqual([]);
+		});
+
+		it("sends everything queued during a turn as one next turn, right after it ends", async () => {
+			const { conversations } = service();
+			await conversations.send(project, task, "user's own");
+			conversations.enqueue(project, task, "first peer");
+			conversations.enqueue(project, task, "second peer");
+			expect(requests).toHaveLength(1);
+			release();
+			await vi.waitFor(() => expect(requests).toHaveLength(2));
+			expect(requests[1].prompt).toBe("first peer\n\nsecond peer");
+			release();
+			await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(2));
+			expect(boardChanges.map(({ change }) => change.kind)).toEqual(["started", "ended", "started", "ended"]);
+		});
+
+		it("never sends again a message a turn took before dev3 died with its file still there", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			const taken = enqueueInbox(taskDir(), "already answered");
+			appendLedger(taskDir(), { type: "run-start", runId: "dead", at: "x", pid: 1, instance: "gone", inbox: [taken.id] });
+			const { conversations } = service();
+			conversations.enqueue(project, task, "new one");
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].prompt).toBe("new one");
+			release();
+			await settledPushes();
+		});
+
+		it("refuses a turn whose messages another turn took meanwhile, and runs nothing", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			appendLedger(taskDir(), { type: "run-start", runId: "other", at: "x", pid: 1, instance: "gone", inbox: ["m1"] });
+			const { conversations } = service();
+			await expect(conversations.send(project, task, "stale batch", ["m1"])).rejects.toBeInstanceOf(HarnessInboxTakenError);
+			expect(requests).toEqual([]);
+			expect(existsSync(join(taskDir(), LOCK_FILE))).toBe(false);
+		});
+
+		it("keeps the message and says why on the card when no account can answer it", async () => {
+			const { conversations } = service({}, []);
+			conversations.enqueue(project, task, "anyone there?");
+			await vi.waitFor(() => expect(boardChanges).toHaveLength(1));
+			expect(boardChanges[0].change).toMatchObject({ kind: "ended", outcome: "error", error: expect.stringMatching(/No signed-in pi account/) });
+			expect(inboxFiles()).toHaveLength(1);
+			expect(requests).toEqual([]);
+		});
+
+		it("leaves the inbox to the dev3 that holds the task's lock", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "theirs", startedAt: "x" }));
+			const { conversations } = service();
+			conversations.enqueue(project, task, "for the holder");
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(requests).toEqual([]);
+			expect(boardChanges).toEqual([]);
+			expect(inboxFiles()).toHaveLength(1);
+		});
+
+		const quiet = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+		it("starts no turn from the queue after stopTask, and takes no message while the task closes (review 2574 B1)", async () => {
+			const { conversations } = service({}, undefined, null, { abortEnds: true });
+			await conversations.send(project, task, "running");
+			conversations.enqueue(project, task, "arrived mid-turn");
+			await conversations.stopTask(task.id);
+			await quiet();
+			expect(requests.map((request) => request.prompt)).toEqual(["running"]);
+			expect(() => conversations.enqueue(project, task, "during teardown")).toThrow("being stopped");
+			await conversations.drain(project, task);
+			expect(requests).toHaveLength(1);
+			// Started again: what waited goes out.
+			conversations.reopen(task.id);
+			await conversations.drain(project, task);
+			expect(requests.map((request) => request.prompt)).toEqual(["running", "arrived mid-turn"]);
+			release();
+			await settledPushes();
+		});
+
+		it("starts no turn from the queue after the user's Stop, not even when the view reopens (review 2574 B1)", async () => {
+			const { conversations } = service({}, undefined, null, { abortEnds: true });
+			await conversations.send(project, task, "running");
+			conversations.enqueue(project, task, "arrived mid-turn");
+			conversations.abort(task.id);
+			await settledPushes();
+			await conversations.conversation(project, task);
+			await quiet();
+			expect(requests).toHaveLength(1);
+			// A new message is a new reason to answer: it takes the earlier one with it.
+			conversations.enqueue(project, task, "and another");
+			await vi.waitFor(() => expect(requests).toHaveLength(2));
+			expect(requests[1].prompt).toBe("arrived mid-turn\n\nand another");
+			release();
+			await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(2));
+		});
+
+		it("sends nothing to a task that no longer takes messages (review 2574 W2)", async () => {
+			const { conversations } = service();
+			liveTask = null;
+			conversations.enqueue(project, task, "for a finished task");
+			await quiet();
+			expect(requests).toEqual([]);
+			expect(inboxFiles()).toHaveLength(1);
+		});
+
+		it("sends nothing to a task whose folder is not there yet, and survives a board it cannot read (review 2574 W2)", async () => {
+			const { conversations } = service();
+			liveTask = { ...task, worktreePath: null };
+			conversations.enqueue(project, task, "while it starts");
+			await quiet();
+			expect(requests).toEqual([]);
+			const failing = service({ liveTask: async () => Promise.reject(new Error("task deleted")) }).conversations;
+			await expect(failing.drain(project, task)).resolves.toBeUndefined();
+			expect(requests).toEqual([]);
+		});
+
+		it("lets go of a message pi had once its turn ends, even a stopped one nothing drains after", async () => {
+			const { conversations } = service({}, undefined, null, { abortEnds: true });
+			conversations.enqueue(project, task, "taken, then stopped");
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			conversations.abort(task.id);
+			await settledPushes();
+			await vi.waitFor(() => expect(inboxFiles()).toEqual([]));
+		});
+
+		it("hands a refused turn's messages back and does not retry them on its own (review 2574 B2)", async () => {
+			const { conversations } = service({}, undefined, null, { result: { outcome: "refused", promptSent: false, error: "newer pi" } });
+			const { id } = conversations.enqueue(project, task, "for a newer conversation");
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			release();
+			await settledPushes();
+			await quiet();
+			expect(requests).toHaveLength(1);
+			expect(readLedger(taskDir()).find((record) => record.type === "run-end")).toMatchObject({ outcome: "refused", promptSent: false });
+			expect(inboxFiles()).toHaveLength(1);
+			// Still queued, and opening the view does not replay the refusal.
+			const reopened = await conversations.conversation(project, task);
+			expect(reopened.queued).toBe(1);
+			await quiet();
+			expect(requests).toHaveLength(1);
+			expect(readInbox(taskDir(), readLedger(taskDir())).map((message) => message.id)).toEqual([id]);
+		});
+
+		it("takes nothing from the queue of a conversation a newer dev3 continued (review 2574 B2)", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			appendLedger(taskDir(), { type: "run-start", runId: "newer", at: "x", pid: 1, instance: "newer", piVersion: "9.0.0" });
+			appendLedger(taskDir(), { type: "run-end", runId: "newer", at: "x", outcome: "settled", piVersion: "9.0.0" });
+			const { conversations } = service();
+			conversations.enqueue(project, task, "waits for an update");
+			await quiet();
+			expect(requests).toEqual([]);
+			expect(readLedger(taskDir()).filter((record) => record.type === "run-start")).toHaveLength(1);
+		});
+
+		it("sends the queue once the conversation is opened after its blocker cleared (review 2574 W1)", async () => {
+			const accounts: HarnessComposerAccount[] = [];
+			const { conversations } = service({}, accounts);
+			conversations.enqueue(project, task, "anyone there?");
+			await vi.waitFor(() => expect(boardChanges).toHaveLength(1));
+			accounts.push({ id: "acc-1", label: "Work", signedIn: true });
+			await conversations.conversation(project, task);
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].prompt).toBe("anyone there?");
+			release();
+			await settledPushes();
+		});
+
+		it("says how many messages wait, and drops a file too long to send so the rest still go (review 2574 W3)", async () => {
+			const dropped: unknown[] = [];
+			const { conversations } = service({ dropped: (_ids, drop) => dropped.push(drop) }, []);
+			conversations.enqueue(project, task, "one");
+			conversations.enqueue(project, task, "two");
+			expect(pushes.filter((push) => push.kind === "queued").map((push) => (push as { count: number }).count)).toEqual([1, 2]);
+			expect((await conversations.conversation(project, task)).queued).toBe(2);
+			mkdirSync(join(taskDir(), INBOX_DIR), { recursive: true });
+			writeFileSync(join(taskDir(), INBOX_DIR, "000000000000000-big.json"), JSON.stringify({ id: "big", at: "x", text: "x".repeat(MAX_MESSAGE_CHARS + 1) }));
+			expect((await conversations.conversation(project, task)).queued).toBe(2);
+			expect(dropped).toEqual([expect.objectContaining({ id: "big", reason: "oversized" })]);
+		});
+
+		it("queues nothing empty, oversized, or while the setting is off", () => {
+			const { conversations } = service();
+			expect(() => conversations.enqueue(project, task, "   ")).toThrow("empty");
+			expect(() => conversations.enqueue(project, task, "x".repeat(MAX_MESSAGE_CHARS + 1))).toThrow("limited");
+			setOwnHarnessEnabled(false);
+			expect(() => conversations.enqueue(project, task, "hi")).toThrow();
+			expect(inboxFiles()).toEqual([]);
+		});
 	});
 
 	it("keeps the text of a worker that answers before the turn is handed back", async () => {

@@ -96,6 +96,11 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				void reload();
 				return;
 			}
+			if (event.kind === "queued") {
+				const queued = event.count;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, queued } } : current));
+				return;
+			}
 			// A tool the view first met in the transcript (opened while it ran) is updated through the overlay too.
 			if (event.kind === "tool-progress" || event.kind === "tool-ended") {
 				const update: HarnessToolLive = event.kind === "tool-progress" ? { tail: event.tail } : { result: event.result };

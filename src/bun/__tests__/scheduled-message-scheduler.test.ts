@@ -70,6 +70,7 @@ import {
 	sendsAfterPromptCount,
 } from "../scheduled-message-scheduler";
 import { agentPromptLedger } from "../agent-prompt-ledger";
+import { AGENT_PROMPT_QUEUED_FOR_HARNESS } from "../../shared/agent-prompt-delivery";
 
 const project = { id: "proj-1", name: "Proj" } as unknown as import("../../shared/types").Project;
 
@@ -212,6 +213,15 @@ describe("fireScheduledMessage — notification semantics", () => {
 		expect(pushFn).not.toHaveBeenCalledWith("cliToast", expect.anything());
 		await fireScheduledMessage(project, task as never, makeMessage() as never, { late: true });
 		expect(pushFn).toHaveBeenCalledWith("cliToast", expect.objectContaining({ level: "success" }));
+	});
+
+	it("says a late message to a harness task waits for its next turn, not for a quiet terminal (review 2574 N3)", async () => {
+		vi.mocked(holdMessageForPane).mockResolvedValueOnce({ status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, detail: "queued" });
+		const task = makeTask();
+		mockUpdateTaskWith(task);
+		await fireScheduledMessage(project, task as never, makeMessage() as never, { late: true });
+		expect(pushFn).toHaveBeenCalledWith("cliToast", expect.objectContaining({ message: expect.stringContaining("queued for the agent's next turn") }));
+		expect(pushFn).not.toHaveBeenCalledWith("cliToast", expect.objectContaining({ message: expect.stringContaining("terminal is quiet") }));
 	});
 
 	it("is NEVER silent on an unconfirmed delivery, even a non-late one", async () => {

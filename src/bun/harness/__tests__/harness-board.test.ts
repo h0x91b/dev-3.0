@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { harnessBoardMove, harnessIdleState, harnessTurnFailure } from "../board";
-import { appendLedger } from "../ledger";
+import { appendLedger, readLedger } from "../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
 
 markDev3HostThread();
@@ -52,6 +52,9 @@ describe("harness board moves (H4a)", () => {
 		expect(reason({ outcome: "refused" })).toMatch(/update dev3/);
 		// A turn that settled but lost its lock or its ledger write is not a clean end either.
 		expect(reason({ error: "another dev3 took over this task's run lock" })).toMatch(/took over/);
+		// A user's own Stop whose cancel threw is not a failure; the same Stop forced by a takeover is (review 2573 N1).
+		expect(reason({ outcome: "aborted", error: "prompt() rejected on cancel" })).toBeNull();
+		expect(reason({ outcome: "aborted", error: "another dev3 took over this task's run lock: aborted" })).toMatch(/took over/);
 		expect(reason({ outcome: "error", error: "x".repeat(1000) })?.length).toBeLessThan(400);
 	});
 
@@ -76,5 +79,18 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessIdleState(dir)).toEqual({ kind: "idle", interrupted: false, everRan: true });
 		writeFileSync(join(dir, LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "r2", startedAt: "t" }));
 		expect(harnessIdleState(dir)).toBeNull();
+	});
+
+	it("does not take a turn another dev3 starts during the read for a dead one (review 2573 W1)", () => {
+		const dir = mkdtempSync(join(tmpdir(), "harness-board-"));
+		appendLedger(dir, { type: "run-start", runId: "r1", at: "t", pid: 1, instance: "i" });
+		appendLedger(dir, { type: "run-end", runId: "r1", at: "t", outcome: "settled", piVersion: "1.7.0" });
+		// Another dev3 takes the lock, then writes its run-start, exactly as run-turn does, while this read runs.
+		const racing = (target: string) => {
+			writeFileSync(join(target, LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "r2", startedAt: "t" }));
+			appendLedger(target, { type: "run-start", runId: "r2", at: "t", pid: process.ppid, instance: "another-dev3" });
+			return readLedger(target);
+		};
+		expect(harnessIdleState(dir, racing)).toBeNull();
 	});
 });

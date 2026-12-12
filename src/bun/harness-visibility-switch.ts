@@ -41,4 +41,6 @@ export async function applyOwnHarnessSetting(enabled: boolean, push: Push): Prom
 	}
 	setOwnHarnessEnabled(true);
 	for (const task of tasks) push?.("taskUpdated", { projectId: task.projectId, task });
+	// Messages that arrived just before it went off waited on disk: they go out now. Lazy: the RPC layer is heavy.
+	(await import("./rpc-handlers/harness-conversation")).drainAllHarnessInboxes(tasks);
 }

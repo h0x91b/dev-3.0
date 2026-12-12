@@ -13,7 +13,7 @@ import {
 	MESSAGE_DRAFT_CHANGED_ERROR,
 } from "../shared/types";
 import * as data from "./data";
-import type { AgentPromptDelivery } from "../shared/agent-prompt-delivery";
+import { AGENT_PROMPT_QUEUED_FOR_HARNESS, type AgentPromptDelivery } from "../shared/agent-prompt-delivery";
 import type { AgentMessageOrigin } from "../shared/agent-message-log";
 import { announceHeldBehindPrompt, deliverAgentPrompt, handoffPaneBehindPrompt } from "./agent-prompt-delivery";
 import { agentPromptLedger } from "./agent-prompt-ledger";
@@ -363,7 +363,12 @@ export async function fireScheduledMessage(
 	} else if (opts.late) {
 		// A held message has not been typed yet, so "delivered" would be a lie about
 		// where it is — it is in dev3, waiting for the pane to go quiet.
-		const what = delivery.status === "held" ? "fired late, landing once the terminal is quiet" : "delivered late";
+		const what =
+			delivery.status !== "held"
+				? "delivered late"
+				: delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS
+					? "fired late, queued for the agent's next turn"
+					: "fired late, landing once the terminal is quiet";
 		notifyOutcome(project, task, {
 			toast: `Scheduled message ${what}: "${preview}"`,
 			level: "success",

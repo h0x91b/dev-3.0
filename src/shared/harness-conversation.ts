@@ -89,6 +89,8 @@ export interface HarnessConversation {
 	interrupted: boolean;
 	/** A newer dev3 continued this conversation: this one refuses its turns, so the composer is disabled. */
 	newerVersion: boolean;
+	/** Messages dev3 queued for the agent (`dev3 message`, the description) that no turn has taken yet. */
+	queued: number;
 	composer: HarnessComposerState;
 }
 
@@ -111,4 +113,6 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "tool-progress"; toolCallId: string; tail: string }
 		| { kind: "tool-ended"; toolCallId: string; result: HarnessToolResult }
 		| { kind: "turn-ended"; outcome: string; error?: string }
+		/** The inbox changed; `runId` is the running turn's, or empty. */
+		| { kind: "queued"; count: number }
 	);

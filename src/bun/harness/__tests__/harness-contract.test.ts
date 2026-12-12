@@ -404,6 +404,9 @@ describe("H2a storage (design D2): version refusal, ledger, lock", () => {
 		);
 		expect(out.byLedger.requests).toEqual([]);
 		expect(out.unchangedByLedger).toBe(true);
+		// What hands a queued message back to the inbox (review 2574 B2).
+		expect(out.first.result.promptSent).toBe(true);
+		expect(out.byLedger.result.promptSent).toBe(false);
 	});
 
 	it("refuses a session whose header is newer than this pi reads, and leaves the file as it was", () => {
@@ -465,7 +468,8 @@ describe("H2a storage (design D2): version refusal, ledger, lock", () => {
 		expect(out.refused.outcome).toBe("refused");
 		const ends = out.ledger.filter((r): r is Extract<LedgerRecord, { type: "run-end" }> => r.type === "run-end");
 		expect(ends.filter((r) => r.outcome === "settled" && r.runId !== "future").every((r) => r.piVersion === "1.7.0")).toBe(true);
-		expect(ends[ends.length - 1]).toMatchObject({ outcome: "refused", piVersion: "" });
+		expect(ends[ends.length - 1]).toMatchObject({ outcome: "refused", piVersion: "", promptSent: false });
+		expect(ends.filter((r) => r.outcome === "settled").every((r) => r.promptSent === undefined)).toBe(true);
 	});
 });
 

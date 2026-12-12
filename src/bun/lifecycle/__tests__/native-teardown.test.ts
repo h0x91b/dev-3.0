@@ -83,7 +83,7 @@ vi.mock("../../rpc-handlers/tmux-pty", () => ({
 	launchTaskPty: vi.fn(async () => undefined),
 }));
 
-vi.mock("../../rpc-handlers/harness-conversation", () => ({ stopHarnessTaskTurn: vi.fn(async () => undefined) }));
+vi.mock("../../rpc-handlers/harness-conversation", () => ({ stopHarnessTaskTurn: vi.fn(async () => undefined), reopenHarnessTask: vi.fn() }));
 
 vi.mock("../../rpc-handlers/settings-config", () => ({
 	resolveOperationalProjectConfig: vi.fn(async () => ({ devScript: "", portCount: 0 })),

@@ -388,7 +388,7 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
   2026-12-12):** a turn's end goes to `review-by-user` even with Automatic AI Review on, because no harness reviewer
   exists and a terminal column agent cannot run in a harness task (`launchLifecycleColumnAgent` refuses one, review
   2565 W1); revisit when a harness reviewer exists. **Decision B:** start parks the card in Has Questions without
-  attention until H4a-2 sends the task description as the first turn through the queue. The fullscreen shortcut
+  attention; since H4a-2 the description then goes out as the first turn through the inbox. The fullscreen shortcut
   ignores a harness task's route (`isTaskTerminalRoute`). Known gap: attention raised at boot reaches the OS
   notification but no badge, because badges are renderer state fed only by live pushes (as for terminal tasks).
 - **Approvals (policy decided by the user).** The default is **never ask**, as upstream pi does. Opt-in "ask for
@@ -411,6 +411,26 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
 - **Inbound text:** `deliverAgentPrompt` gets a `harness` arm. With no live turn it starts one. With a live turn it calls
   `session.followUp()` (rec; `steer()` for a "now" send). Messages are written to the on-disk queue first, and the lock
   holder drains them, so messages arriving together become one turn and a restart loses none.
+  *H4a-2 (built), with a deviation approved by the coordinator (2026-12-12):* there is no mid-turn `followUp()` or
+  `steer()` yet. `deliverAgentPrompt`'s harness arm writes the text, trailer included, to the task's `inbox/`
+  (`harness/inbox.ts`: one exclusive-create file per message, its name sorting by arrival) and answers `held`.
+  `HarnessConversations.drain` sends everything waiting as one turn: at once when no turn runs here, right after a
+  turn pi answered ends, at boot (`recoverHarnessTask`, not awaited), when the setting goes on, and when the view opens.
+  It drains only a task that takes messages (`harnessTaskTakesMessages`: an active status, not hibernated, not
+  tearing down), never one `stopTask` is tearing down (held until activation or the user's own send), never after a
+  Stop or a turn that did not reach pi, and never a conversation a newer dev3 continued. `run-start` records the ids it
+  took and `run-turn.ts` refuses a batch another turn already recorded (`HarnessInboxTakenError`). The files go only
+  after `run-end`: a turn that ended before pi had the prompt (refused, extensions or model failed) writes
+  `promptSent: false` and its messages wait for the next turn (review 2574 B2). A run with no `run-end` (dev3 or the
+  worker died) counts its batch as taken, so the window where a message can be lost is a crash between `run-start`
+  and pi appending the prompt: at most once, never twice. The inbox is bounded (50 messages, 2 MB: past that the
+  sender hears `not-delivered`); a file too long to send, or one unreadable for 5 minutes, is dropped and logged so
+  it cannot block the queue; the view shows how many wait. A drain that cannot start (no signed-in account, say) keeps
+  the messages and parks the card with the reason. Starting a task queues its description ahead of anything already
+  waiting (`first`), which replaces decision B's interim parking; a To Do task takes no messages. *Follow-up path:* a
+  worker `follow-up` message calls `session.followUp()` on the live run with the drained batch and records its ids
+  the same way (a `run-followup` ledger line), handing them back the same way when pi never took them. Review 2573 W1
+  also landed: `harnessIdleState` reads the ledger before the lock.
 - **CLI inside a turn:** the agent's bash runs `dev3 …` with `DEV3_TASK_ID` from the spawn hook and cwd = the worktree.
   Blocking commands keep the turn alive. An approved completion destroys the worktree and ends the turn; the transcript
   survives in D2.
