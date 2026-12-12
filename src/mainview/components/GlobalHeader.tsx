@@ -19,6 +19,7 @@ import { HighlightedText } from "./PaletteShell";
 import { lastProjectForSpace } from "../utils/spaceBoardMemory";
 import { useCompact } from "../utils/useCompact";
 import { useEscapeKey } from "../hooks/useEscapeKey";
+import { useUpdateDownloadProgress } from "../hooks/useUpdateDownloadProgress";
 import { api, isElectrobun } from "../rpc";
 import { digitKeyLabel, isMac, isRemote } from "../utils/platform";
 import { subscribeFullscreen, isFullscreenActive, isFullscreenSupported, toggleFullscreen } from "../fullscreen";
@@ -91,7 +92,6 @@ interface GlobalHeaderProps {
 	/** Counter bumped on every update announcement, including repeats of the same version. */
 	updateAnnouncement?: number;
 	updateChangelog?: UpdateChangelog | null;
-	updateDownloadStatus?: string | null;
 	remoteAccessActive: boolean;
 	/** False until help mode has been opened once — see `HELP_ATTRACTOR_SCREENS`. */
 	helpDiscovered?: boolean;
@@ -142,8 +142,18 @@ const COUNTS_CACHE_TTL = 30_000;
 /** How often the update toast re-reads remote/headless state while it is on screen. */
 const RESTART_CONTEXT_POLL_MS = 5_000;
 
-function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForward, canGoBack, canGoForward, updateVersion, updateAnnouncement, updateChangelog, updateDownloadStatus, remoteAccessActive, helpDiscovered, tourRunning, suppressHelpCallout, digitsFollowSpaces = false }: GlobalHeaderProps) {
+function UpdateSpinner() {
+	return (
+		<svg className="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+			<circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+			<path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+		</svg>
+	);
+}
+
+function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForward, canGoBack, canGoForward, updateVersion, updateAnnouncement, updateChangelog, remoteAccessActive, helpDiscovered, tourRunning, suppressHelpCallout, digitsFollowSpaces = false }: GlobalHeaderProps) {
 	const t = useT();
+	const { status: downloadStatus, progress: downloadProgress } = useUpdateDownloadProgress();
 	const highlightHelp = !helpDiscovered && !tourRunning && !suppressHelpCallout && HELP_ATTRACTOR_SCREENS.has(route.screen);
 	const privacy = useProjectPrivacy();
 	const { file: spacesFile } = useSpaces();
@@ -226,19 +236,21 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const remoteEngaged = restartContext?.remoteActive === true;
 
 	// Show the toast on every update announcement — the first one and each periodic
-	// reminder for a postponed, already-downloaded version. Keeping this separate from
-	// the timer below is what lets the timer stop and start on remote state without
-	// re-opening a toast the user postponed.
+	// reminder for a postponed, already-downloaded version. A silent build swap changes
+	// the version without an announcement, so the version is not a dependency here.
+	// Keeping this separate from the timer below lets the timer stop and start on remote
+	// state without re-opening a toast the user postponed.
 	useEffect(() => {
-		if (updateVersion) setShowToast(true);
-	}, [updateVersion, updateAnnouncement]);
+		if (updateVersion && !restarting) setShowToast(true);
+	}, [updateAnnouncement]);
 
 	// The 5-minute countdown itself. It exists only while the toast is up AND remote
 	// access is off; flipping remote on mid-countdown stops it, flipping remote off
 	// starts a fresh five minutes rather than resuming a stale one — the user only
 	// just handed the machine back.
+	const hasUpdate = !!updateVersion;
 	useEffect(() => {
-		if (!showToast || !updateVersion) return;
+		if (!showToast || !hasUpdate) return;
 		if (remoteEngaged) {
 			setCountdown(null);
 			return;
@@ -252,7 +264,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			clearInterval(id);
 			if (countdownRef.current === id) countdownRef.current = null;
 		};
-	}, [showToast, updateVersion, updateAnnouncement, remoteEngaged]);
+	}, [showToast, hasUpdate, updateAnnouncement, remoteEngaged]);
 
 	// Auto-restart when countdown reaches 0.
 	//
@@ -400,6 +412,13 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 		setSwitcherActivity(projectActivityRef.current);
 	}, [showProjectDropdown]);
 
+	// While the click-time download runs the button names the percent, afterwards the restart.
+	const downloadLabel =
+		typeof downloadProgress === "number" && downloadProgress > 0
+			? t("update.downloadingPercent", { percent: String(downloadProgress) })
+			: t("update.downloading");
+	const busyLabel = downloadStatus === "downloading" ? downloadLabel : t("update.restarting");
+
 	// Closing the prompt by any route — X, Postpone, "see all changes" — postpones:
 	// the timer is cancelled, and only the next announcement brings the prompt back.
 	function dismissToast() {
@@ -412,11 +431,10 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	}
 
 	async function handleRestart() {
+		if (restarting) return;
 		setRestarting(true);
-		if (countdownRef.current) {
-			clearInterval(countdownRef.current);
-			countdownRef.current = null;
-		}
+		dismissToast();
+		setShowUpdateDropdown(false);
 		try {
 			// Belt-and-suspenders: the route is already persisted (debounced) on
 			// every navigation, but flush the exact current route synchronously
@@ -428,7 +446,6 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			// server has nothing to relaunch it). Stop pretending a restart is coming.
 			if (outcome && !outcome.restarting) {
 				setRestarting(false);
-				dismissToast();
 				toast.info(outcome.message ?? t("update.installedNoRestart"), { source: "update" });
 			}
 		} catch (err) {
@@ -1192,14 +1209,11 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			{/* Actions — tmux sessions, changelog, project settings, global settings, external links */}
 			<div className="flex items-center gap-0.5 flex-shrink-0" data-help-id="header.utilities">
 				{/* Update download progress indicator */}
-				{updateDownloadStatus && updateDownloadStatus !== "error" && !updateVersion && (
+				{downloadStatus && downloadStatus !== "error" && !updateVersion && (
 					<div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent/10 text-accent">
-						<svg className="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
-							<circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-							<path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-						</svg>
-						<span className="text-micro font-semibold">
-							{updateDownloadStatus === "checking" ? t("update.checking") : t("update.downloading")}
+						<UpdateSpinner />
+						<span className="text-micro font-semibold tabular-nums whitespace-nowrap">
+							{downloadStatus === "checking" ? t("update.checking") : downloadLabel}
 						</span>
 					</div>
 				)}
@@ -1209,11 +1223,14 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 						<Tooltip content={t("update.readyTooltip", { version: updateVersion })} detail={t("ttip.header.updateReady")}>
 							<button
 								onClick={() => setShowUpdateDropdown((v) => !v)}
-								className="header-anim flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent/15 text-accent hover:bg-accent/25 transition-colors motion-safe:animate-pulse"
-								aria-label={t("update.readyTooltip", { version: updateVersion })}
+								data-testid="update-chip"
+								disabled={restarting}
+								aria-busy={restarting}
+								className={`header-anim flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-accent/15 text-accent transition-colors ${restarting ? "cursor-default" : "hover:bg-accent/25 motion-safe:animate-pulse"}`}
+								aria-label={restarting ? busyLabel : t("update.readyTooltip", { version: updateVersion })}
 							>
-								<UpdateReadyIcon className="w-4 h-4" />
-								<span className="text-micro font-semibold">{t("update.readyLabel")}</span>
+								{restarting ? <UpdateSpinner /> : <UpdateReadyIcon className="w-4 h-4" />}
+								<span className="text-micro font-semibold tabular-nums whitespace-nowrap">{restarting ? busyLabel : t("update.readyLabel")}</span>
 							</button>
 					</Tooltip>
 						{showUpdateDropdown && (
@@ -1682,7 +1699,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 						)}
 						<div className="flex items-center gap-2 mt-2.5">
 							<button
-								onClick={() => { dismissToast(); handleRestart(); }}
+								onClick={handleRestart}
 								className="px-3 py-1.5 text-xs font-medium rounded-lg bg-accent-fill text-white hover:bg-accent-fill-hover transition-colors"
 							>
 								{countdown !== null && countdown > 0 ? t("update.restartCountdown", { seconds: String(countdown) }) : t("update.restartBtn")}

@@ -18,6 +18,7 @@ const updates = {
 	"update.restarting": "Restarting...",
 	"update.checking": "Checking...",
 	"update.downloading": "Downloading...",
+	"update.downloadingPercent": "Downloading {percent}%",
 	"update.upToDateVersion": "You're up to date — v{version}",
 	"update.checkFailedDetail": "Update check failed: {error}",
 	"update.devBuildNotice": "This is a dev build — updates are disabled. Rebuild from source to update.",

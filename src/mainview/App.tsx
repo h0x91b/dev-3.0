@@ -19,12 +19,13 @@ import { columnAgentFailureCopy } from "./utils/columnAgentFailureToast";
 import { preparationFailureMessage } from "./utils/preparationFailureMessage";
 import { handleMenuAction } from "./menuRouter";
 import { trackPageView, trackEvent, registerAgents } from "./analytics";
-import type { AgentLaunchChoice, ApprovalRequester, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus, UpdateChangelog } from "../shared/types";
+import type { AgentLaunchChoice, ApprovalRequester, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus } from "../shared/types";
 import { isDev3Variant } from "../shared/dev3-agent";
 import { ACTIVE_STATUSES, DEFAULT_COMPLETION_OFFER_STYLE, hasGitWorkflow, orderProjectsForDisplay, getTaskTitle } from "../shared/types";
 import type { DeepLinkNav } from "../shared/deep-link";
 import { useGlobalShortcut } from "./hooks/useGlobalShortcut";
 import { useAgents } from "./hooks/useAgents";
+import { useUpdateAnnouncements } from "./hooks/useUpdateAnnouncements";
 import { isRemote } from "./utils/platform";
 import { isTypingContext } from "./utils/typing-context";
 import { installHorizontalWheelBridge } from "./utils/horizontal-wheel";
@@ -431,18 +432,7 @@ function App() {
 		() => localStorage.getItem(TERMINAL_PERF_KEY) === "1",
 	);
 
-	// Silent update indicator
-	const [updateVersion, setUpdateVersion] = useState<string | null>(null);
-	// "What's new" summary for the ready update (features-first), shown in the header popover
-	const [updateChangelog, setUpdateChangelog] = useState<UpdateChangelog | null>(null);
-	// Bumped on every update announcement so a repeat one (same version, user
-	// postponed earlier) re-opens the restart prompt instead of being swallowed
-	// by unchanged `updateVersion` state.
-	const [updateAnnouncement, setUpdateAnnouncement] = useState(0);
-	// Download progress: null = idle, "checking" | "downloading" | "error"
-	const [updateDownloadStatus, setUpdateDownloadStatus] = useState<string | null>(null);
-	const updateStatusShownAtRef = useRef<number>(0);
-	const updateClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const { updateVersion, updateChangelog, updateAnnouncement } = useUpdateAnnouncements();
 
 	// Remote access QR code modal
 	const [remoteQR, setRemoteQR] = useState<RemoteAccessQRData | null>(null);
@@ -2909,19 +2899,6 @@ function App() {
 		}).catch((err) => console.error("respondToAgentLaunchRequest failed:", err));
 	}, []);
 
-	// Listen for silent update ready notification
-	useEffect(() => {
-		function onUpdateAvailable(e: Event) {
-			const { version, changelog } = (e as CustomEvent).detail as { version: string; changelog?: UpdateChangelog };
-			setUpdateVersion(version);
-			setUpdateChangelog(changelog ?? null);
-			setUpdateDownloadStatus(null); // clear download indicator once ready
-			setUpdateAnnouncement((n) => n + 1);
-		}
-		window.addEventListener("rpc:updateAvailable", onUpdateAvailable);
-		return () => window.removeEventListener("rpc:updateAvailable", onUpdateAvailable);
-	}, []);
-
 	// Open the in-app About dialog when the native menu's "About" item is clicked.
 	useEffect(() => {
 		function onShowAbout(e: Event) {
@@ -3135,37 +3112,6 @@ function App() {
 		}
 		window.addEventListener("rpc:automationRunsMissed", onAutomationRunsMissed);
 		return () => window.removeEventListener("rpc:automationRunsMissed", onAutomationRunsMissed);
-	}, []);
-
-	// Listen for update download progress (minimum 5s display time)
-	useEffect(() => {
-		const MIN_DISPLAY_MS = 5_000;
-		function onDownloadProgress(e: Event) {
-			const { status } = (e as CustomEvent).detail;
-			if (status === "complete" || status === "idle") {
-				// Clear after minimum display time
-				const elapsed = Date.now() - updateStatusShownAtRef.current;
-				const remaining = Math.max(0, MIN_DISPLAY_MS - elapsed);
-				if (updateClearTimerRef.current) clearTimeout(updateClearTimerRef.current);
-				updateClearTimerRef.current = setTimeout(() => {
-					setUpdateDownloadStatus(null);
-					updateClearTimerRef.current = null;
-				}, remaining);
-			} else {
-				// Show immediately, record timestamp
-				if (updateClearTimerRef.current) {
-					clearTimeout(updateClearTimerRef.current);
-					updateClearTimerRef.current = null;
-				}
-				updateStatusShownAtRef.current = Date.now();
-				setUpdateDownloadStatus(status); // "checking", "downloading", "error"
-			}
-		}
-		window.addEventListener("rpc:updateDownloadProgress", onDownloadProgress);
-		return () => {
-			window.removeEventListener("rpc:updateDownloadProgress", onDownloadProgress);
-			if (updateClearTimerRef.current) clearTimeout(updateClearTimerRef.current);
-		};
 	}, []);
 
 	// Listen for Cmd+, (Settings menu item)
@@ -3539,7 +3485,6 @@ function App() {
 						updateVersion={updateVersion}
 						updateAnnouncement={updateAnnouncement}
 						updateChangelog={updateChangelog}
-						updateDownloadStatus={updateDownloadStatus}
 						remoteAccessActive={remoteAccessActive}
 						helpDiscovered={globalSettings.helpModeDiscovered}
 						suppressHelpCallout={invitationVisible}

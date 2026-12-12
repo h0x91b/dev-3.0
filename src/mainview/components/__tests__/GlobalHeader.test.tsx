@@ -63,6 +63,7 @@ vi.mock("../../toast", () => ({
 
 import { api } from "../../rpc";
 import { toast } from "../../toast";
+import { resetUpdateDownloadProgressForTests } from "../../hooks/useUpdateDownloadProgress";
 
 const mockedApi = vi.mocked(api, true);
 
@@ -99,7 +100,10 @@ function mockMatchMedia(compact: boolean) {
 
 // Default to the roomy layout (labels visible). happy-dom's default viewport is
 // 1024px, which would otherwise trip the compact breakpoint and hide labels.
-beforeEach(() => mockMatchMedia(false));
+beforeEach(() => {
+	mockMatchMedia(false);
+	resetUpdateDownloadProgressForTests();
+});
 
 const project1: Project = {
 	id: "p1",
@@ -157,6 +161,10 @@ function makeBreadcrumbTask(overrides?: Partial<Task>): Task {
 	};
 }
 
+function emitDownloadProgress(detail: { status: string; progress?: number }) {
+	act(() => { window.dispatchEvent(new CustomEvent("rpc:updateDownloadProgress", { detail })); });
+}
+
 function renderHeader(
 	route: Route,
 	projects: Project[] = [project1, project2],
@@ -166,7 +174,6 @@ function renderHeader(
 		updateVersion?: string | null;
 		updateAnnouncement?: number;
 		updateChangelog?: UpdateChangelog | null;
-		updateDownloadStatus?: string | null;
 		remoteAccessActive?: boolean;
 		suppressHelpCallout?: boolean;
 		helpDiscovered?: boolean;
@@ -203,7 +210,6 @@ function headerElement(
 				updateVersion={extra?.updateVersion}
 				updateAnnouncement={extra?.updateAnnouncement}
 				updateChangelog={extra?.updateChangelog}
-				updateDownloadStatus={extra?.updateDownloadStatus}
 				remoteAccessActive={extra?.remoteAccessActive ?? false}
 				suppressHelpCallout={extra?.suppressHelpCallout}
 				helpDiscovered={extra?.helpDiscovered}
@@ -726,11 +732,12 @@ describe("GlobalHeader — project switcher dropdown", () => {
 	});
 
 	it("shows the downloading / checking indicator and nothing on error", () => {
-		const view = renderHeader({ screen: "dashboard" }, [project1, project2], vi.fn(), [], { updateDownloadStatus: "downloading" });
+		renderHeader({ screen: "dashboard" }, [project1, project2]);
+		emitDownloadProgress({ status: "downloading" });
 		expect(screen.getByText("Downloading...")).toBeInTheDocument();
-		view.rerender(headerElement({ screen: "dashboard" }, [project1, project2], vi.fn(), [], { updateDownloadStatus: "checking" }));
+		emitDownloadProgress({ status: "checking" });
 		expect(screen.getByText("Checking...")).toBeInTheDocument();
-		view.rerender(headerElement({ screen: "dashboard" }, [project1, project2], vi.fn(), [], { updateDownloadStatus: "error" }));
+		emitDownloadProgress({ status: "error" });
 		expect(screen.queryByText("Downloading...")).not.toBeInTheDocument();
 		expect(screen.queryByText("Checking...")).not.toBeInTheDocument();
 	});
@@ -741,8 +748,9 @@ describe("GlobalHeader — project switcher dropdown", () => {
 			[project1, project2],
 			vi.fn(),
 			[],
-			{ updateVersion: "1.2.3", updateDownloadStatus: "downloading" },
+			{ updateVersion: "1.2.3" },
 		);
+		emitDownloadProgress({ status: "downloading" });
 		expect(screen.queryByText("Downloading...")).not.toBeInTheDocument();
 		// Should show the "Update" ready button instead
 		expect(screen.getByText("Update")).toBeInTheDocument();
@@ -1033,6 +1041,18 @@ describe("GlobalHeader — update countdown", () => {
 		expect(screen.getByText(/\(297s\)/)).toBeInTheDocument();
 	});
 
+	it("keeps counting down when a silent swap changes the version", () => {
+		const view = renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3", updateAnnouncement: 1 });
+		act(() => { vi.advanceTimersByTime(3000); });
+		expect(screen.getByText(/\(297s\)/)).toBeInTheDocument();
+
+		view.rerender(headerElement({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.4", updateAnnouncement: 1 }));
+
+		expect(screen.getByText(/\(297s\)/)).toBeInTheDocument();
+		act(() => { vi.advanceTimersByTime(1000); });
+		expect(screen.getByText(/\(296s\)/)).toBeInTheDocument();
+	});
+
 	it("shows Postpone button instead of Later", () => {
 		renderHeader(
 			{ screen: "dashboard" },
@@ -1124,6 +1144,105 @@ describe("GlobalHeader — update countdown", () => {
 		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
 		expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
+	});
+
+	describe("install state on the Update chip", () => {
+		const chip = () => screen.getByTestId("update-chip");
+
+		async function clickToastRestart(view: ReturnType<typeof renderHeader>) {
+			mockedApi.request.applyUpdate.mockReturnValue(new Promise(() => {}));
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			act(() => { fireEvent.click(screen.getByText(/Restart to Update \(\d+s\)/)); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			return view;
+		}
+
+		/** Restart from the chip's popover, so the pinned toast stays open underneath. */
+		async function restartFromPopover() {
+			mockedApi.request.applyUpdate.mockReturnValue(new Promise(() => {}));
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			act(() => { fireEvent.click(chip()); });
+			act(() => { fireEvent.click(screen.getByText("Restart to Update")); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		}
+
+		it("disables the chip and shows the restarting label after Restart is clicked", async () => {
+			await clickToastRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
+
+			expect(chip()).toBeDisabled();
+			expect(chip()).toHaveAttribute("aria-busy", "true");
+			expect(chip()).toHaveTextContent("Restarting...");
+			expect(chip()).toHaveAttribute("aria-label", "Restarting...");
+		});
+
+		it("shows the real download percent on the chip while the apply downloads", async () => {
+			await clickToastRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
+			emitDownloadProgress({ status: "downloading", progress: 42 });
+
+			expect(chip()).toHaveTextContent("Downloading 42%");
+		});
+
+		it("falls back to the plain label while the download has no percent yet", async () => {
+			await clickToastRestart(renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" }));
+			emitDownloadProgress({ status: "downloading", progress: 0 });
+
+			expect(chip()).toHaveTextContent("Downloading...");
+		});
+
+		it("closes the toast and the popover, keeps the busy state on the chip, and applies once", async () => {
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			await restartFromPopover();
+
+			expect(screen.queryByTestId("update-prompt-pinned")).not.toBeInTheDocument();
+			expect(screen.queryByText("Restart to Update")).not.toBeInTheDocument();
+			expect(chip()).toBeDisabled();
+
+			act(() => { fireEvent.click(chip()); });
+
+			expect(screen.queryByText("Restart to Update")).not.toBeInTheDocument();
+			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
+		});
+
+		it("does not re-open the toast on a new announcement while restarting", async () => {
+			const view = renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3", updateAnnouncement: 1 });
+			await restartFromPopover();
+
+			view.rerender(headerElement({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3", updateAnnouncement: 2 }));
+
+			expect(screen.queryByTestId("update-prompt-pinned")).not.toBeInTheDocument();
+		});
+
+		it("re-enables the chip with the ready label when the apply fails", async () => {
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			mockedApi.request.applyUpdate.mockRejectedValue(new Error("boom"));
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			act(() => { fireEvent.click(screen.getByText(/Restart to Update \(\d+s\)/)); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+			expect(chip()).toBeEnabled();
+			expect(chip()).toHaveAttribute("aria-label", "Version 1.2.3 is ready to install");
+			expect(chip()).toHaveTextContent("Update");
+		});
+
+		it("names the percent on the standalone progress pill", () => {
+			renderHeader({ screen: "dashboard" }, [project1]);
+			emitDownloadProgress({ status: "downloading", progress: 7 });
+
+			expect(screen.getByText("Downloading 7%")).toBeInTheDocument();
+		});
+
+		it("does not re-open a postponed toast when the version changes without an announcement", () => {
+			const view = render(
+				headerElement({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3", updateAnnouncement: 1 }),
+			);
+			act(() => { fireEvent.click(screen.getByText("Postpone")); });
+
+			view.rerender(
+				headerElement({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3+canary.bbbb111", updateAnnouncement: 1 }),
+			);
+
+			expect(screen.queryByTestId("update-prompt-pinned")).not.toBeInTheDocument();
+		});
 	});
 
 	it("does not restart the moment remote access goes away — it starts a fresh timer", async () => {

@@ -1,3 +1,5 @@
+Superseded on 2026-12-09 by `decisions/2026/12/09/ready-update-keyed-by-build-hash.md`: the guard is keyed by build hash instead of version, and a newer build that replaces a ready one is pre-downloaded silently. The 4-hour reminder stays; the unread `reminder` flag on `updateAvailable` is gone, and a plain push re-opens the prompt. A failed download no longer clears the guard; the previous ready metadata and reminder timing stay (possibly stale, which `applyUpdate()`'s re-download makes harmless).
+
 # 168 — Guard re-downloads of a ready update, but keep re-prompting for it
 
 ## Context

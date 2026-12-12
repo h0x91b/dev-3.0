@@ -9383,7 +9383,7 @@ describe("handlers.downloadUpdate", () => {
 
 	it("downloads update for configured channel", async () => {
 		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable" } as any);
-		vi.mocked(updater.downloadUpdateForChannel).mockResolvedValue({ ok: true });
+		vi.mocked(updater.downloadUpdateForChannel).mockResolvedValue({ ok: true, replacedReady: false });
 
 		const result = await handlers.downloadUpdate();
 		expect(result).toEqual({ ok: true });
@@ -9397,6 +9397,16 @@ describe("handlers.applyUpdate", () => {
 	it("delegates to updater.applyUpdate", async () => {
 		await handlers.applyUpdate();
 		expect(updater.applyUpdate).toHaveBeenCalledOnce();
+	});
+
+	it("clears the download indicator when the apply fails", async () => {
+		const push = vi.fn();
+		setPushMessage(push);
+		vi.mocked(updater.applyUpdate).mockRejectedValueOnce(new Error("swap failed"));
+
+		await expect(handlers.applyUpdate()).rejects.toThrow("swap failed");
+
+		expect(push).toHaveBeenCalledWith("updateDownloadProgress", { status: "idle" });
 	});
 });
 

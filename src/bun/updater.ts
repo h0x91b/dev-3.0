@@ -34,18 +34,20 @@ function withUpdaterLock<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * The version already downloaded and waiting for a restart. Electrobun's own
+ * The build already downloaded and waiting for a restart. Electrobun's own
  * `updateReady` flag cannot be trusted for this (any later checkForUpdate wipes
  * it — decision 106), so we remember it ourselves: it gates re-downloads and
- * paces the "still waiting for restart" reminder.
+ * paces the "still waiting for restart" reminder. Keyed by build hash, because
+ * canary builds share major.minor.patch (`1.66.0+canary.<sha>`).
  */
-let readyUpdate: { version: string; remindedAt: number } | null = null;
+let readyUpdate: { hash: string; version: string; remindedAt: number } | null = null;
 
-export function markUpdateReady(version: string, now: number = Date.now()): void {
-	readyUpdate = { version, remindedAt: now };
+/** A build that replaces a ready one inherits its reminder clock, so the 4-hour cadence holds. */
+export function markUpdateReady(hash: string, version: string, now: number = Date.now()): void {
+	readyUpdate = { hash, version, remindedAt: readyUpdate?.remindedAt ?? now };
 }
 
-export function clearReadyUpdate(): void {
+export function resetReadyUpdateForTests(): void {
 	readyUpdate = null;
 }
 
@@ -53,9 +55,9 @@ export function getReadyUpdateVersion(): string | null {
 	return readyUpdate?.version ?? null;
 }
 
-/** True when `version` is already downloaded — a re-download would be wasted work. */
-export function isUpdateAlreadyReady(version: string): boolean {
-	return !!readyUpdate && !isNewerVersion(readyUpdate.version, version);
+/** True when the build with this hash is already downloaded — a re-download would be wasted work. */
+export function isUpdateAlreadyReady(hash: string | undefined): boolean {
+	return !!readyUpdate && !!hash && readyUpdate.hash === hash;
 }
 
 /**
@@ -70,6 +72,11 @@ export function shouldRemindAboutReadyUpdate(now: number = Date.now()): boolean 
 	return true;
 }
 
+/** A replacement re-announces only on the reminder cadence; announcing a replacement consumes the reminder slot (resets remindedAt), so call it once per finished download. */
+export function shouldAnnounceDownload(replacedReady: boolean, now: number = Date.now()): boolean {
+	return !replacedReady || shouldRemindAboutReadyUpdate(now);
+}
+
 type UpdateJson = UpdateManifest & { changelog?: UpdateChangelog | null };
 
 interface UpdateCheckResult {
@@ -82,6 +89,8 @@ interface UpdateCheckResult {
 	 * thing that can locate the artifact to install.
 	 */
 	sha?: string;
+	/** The offered build's hash — the identity of a downloaded build (canary builds share major.minor.patch). */
+	hash?: string;
 	changelog?: UpdateChangelog;
 	error?: string;
 	/** True when running a from-source "dev" build, where updates are disabled. */
@@ -181,6 +190,7 @@ export async function checkForUpdateWithChannel(channel: UpdateChannel): Promise
 				switchTo: decision.to,
 				installsOlderBuild: decision.installsOlderBuild,
 				...sha,
+				hash: remote.hash,
 				...changelog,
 			};
 		}
@@ -188,6 +198,7 @@ export async function checkForUpdateWithChannel(channel: UpdateChannel): Promise
 			updateAvailable: decision.kind === "update",
 			version: remote.version || "unknown",
 			...sha,
+			hash: remote.hash,
 			...changelog,
 		};
 	} catch (err) {
@@ -200,19 +211,18 @@ export async function checkForUpdateWithChannel(channel: UpdateChannel): Promise
 export function downloadUpdateForChannel(
 	channel: UpdateChannel,
 	onProgress?: (status: string, progress?: number) => void,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; replacedReady: boolean }> {
 	return withUpdaterLock(async () => {
-		attachUpdaterStatusLog();
+		const replacedReady = readyUpdate !== null;
 		const result = await doDownloadUpdateForChannel(channel, onProgress);
-		// Remember (or forget) the waiting-for-restart version here, so every
-		// caller — auto-check, menu, Settings RPC — feeds the same guard.
+		// Remember the waiting-for-restart build here, so every caller feeds the
+		// same guard. A failed download keeps the previous ready state; it may be stale,
+		// which is harmless because applyUpdate re-downloads the current build.
 		if (result.ok) {
-			const version = Updater.updateInfo?.()?.version;
-			if (version) markUpdateReady(version);
-		} else {
-			clearReadyUpdate();
+			const info = Updater.updateInfo?.();
+			if (info?.hash && info.version) markUpdateReady(info.hash, info.version);
 		}
-		return result;
+		return { ...result, replacedReady };
 	});
 }
 
@@ -382,16 +392,48 @@ export function applyUpdate(): Promise<void> {
 
 type UpdaterStatusEntry = { status: string; message: string; details?: { errorMessage?: string; progress?: number } };
 
-let statusLogAttached = false;
+let statusFeedAttached = false;
+let progressListener: ((status: string, progress?: number) => void) | null = null;
+let lastForwardedPercent = -1;
+
+/**
+ * Receives the download lifecycle from Electrobun's status feed: ("downloading", percent)
+ * once per integer below 100, then ("complete", 100) or ("error"). Streaming progress
+ * reaches 100 before decompression ends, so only `download-complete` ends a download.
+ */
+export function onUpdaterDownloadProgress(cb: ((status: string, progress?: number) => void) | null): void {
+	progressListener = cb;
+	lastForwardedPercent = -1;
+}
+
+function forwardDownloadProgress(entry: UpdaterStatusEntry): void {
+	if (entry.status === "download-starting") {
+		lastForwardedPercent = -1;
+	} else if (entry.status === "download-complete") {
+		progressListener?.("complete", 100);
+	} else if (entry.status === "error") {
+		progressListener?.("error");
+	} else if (entry.status === "download-progress") {
+		// No percent (fetch start, or no Content-Length) still announces the download once, unmeasured.
+		const progress = entry.details?.progress;
+		if (typeof progress !== "number" && lastForwardedPercent >= 0) return;
+		const percent = typeof progress === "number" ? Math.round(progress) : 0;
+		if (percent >= 100 || percent === lastForwardedPercent) return;
+		lastForwardedPercent = percent;
+		progressListener?.("downloading", percent);
+	}
+}
 
 /**
  * Electrobun reports updater failures only through its status feed (and stdout), never by
  * throwing, so without this the dev3 log of a failed update ends at "Applying update...".
+ * The same feed drives the download progress UI. The GUI process attaches it once at startup.
  */
-export function attachUpdaterStatusLog(): void {
-	if (statusLogAttached || typeof Updater.onStatusChange !== "function") return;
-	statusLogAttached = true;
+export function attachUpdaterStatusFeed(): void {
+	if (statusFeedAttached || typeof Updater.onStatusChange !== "function") return;
+	statusFeedAttached = true;
 	Updater.onStatusChange((entry: UpdaterStatusEntry) => {
+		forwardDownloadProgress(entry);
 		// Progress fires every ~500 KB; keep only the line that names the URL and the final one.
 		if (entry.status === "download-progress" && entry.details?.progress !== undefined && entry.details.progress < 100)
 			return;
@@ -400,9 +442,9 @@ export function attachUpdaterStatusLog(): void {
 	});
 }
 
-/** Test seam: forget that the status log was attached. */
-export function resetUpdaterStatusLogForTests(): void {
-	statusLogAttached = false;
+/** Test seam: forget that the status feed was attached. */
+export function resetUpdaterStatusFeedForTests(): void {
+	statusFeedAttached = false;
 }
 
 /**
@@ -437,7 +479,6 @@ export function describeReturnedApply(history: UpdaterStatusEntry[]): string {
 }
 
 async function doApplyUpdate(): Promise<void> {
-	attachUpdaterStatusLog();
 	const info = Updater.updateInfo?.();
 	log.info("Applying update...", {
 		updateReady: info?.updateReady,
@@ -518,7 +559,6 @@ async function doApplyUpdate(): Promise<void> {
 export function startAutoCheck(
 	getChannel: () => Promise<UpdateChannel>,
 	onUpdate: (version: string, changelog?: UpdateChangelog) => void,
-	onProgress?: (status: string, progress?: number) => void,
 	onRemind?: (version: string, changelog?: UpdateChangelog) => void,
 ): void {
 	const doCheck = async () => {
@@ -530,20 +570,15 @@ export function startAutoCheck(
 				return;
 			}
 
-			onProgress?.("checking");
 			const channel = await getChannel();
 			const result = await checkForUpdateWithChannel(channel);
 
-			if (!result.updateAvailable) {
-				onProgress?.("idle");
-				return;
-			}
+			if (!result.updateAvailable) return;
 
 			// Already downloaded and waiting for a restart: never re-download it
 			// (issue #1072), but keep reminding the user on a slower cadence so
 			// nobody sits on an old version for days.
-			if (isUpdateAlreadyReady(result.version)) {
-				onProgress?.("idle");
+			if (isUpdateAlreadyReady(result.hash)) {
 				if (shouldRemindAboutReadyUpdate()) {
 					log.info("Reminding about downloaded update", { version: getReadyUpdateVersion() });
 					onRemind?.(result.version, result.changelog);
@@ -557,7 +592,6 @@ export function startAutoCheck(
 			onUpdate(result.version, result.changelog);
 		} catch (err) {
 			log.error("Auto-check failed", { error: String(err) });
-			onProgress?.("idle");
 		}
 	};
 
