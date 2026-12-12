@@ -879,17 +879,6 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
-	const handleHarnessApprovalsToggle = useCallback(
-		(enabled: boolean) => {
-			persistSettingChange(
-				// Default-off opt-in: the key only exists while approvals are wanted.
-				{ harnessApprovals: enabled ? true : undefined },
-				{ tracking: { setting: "harness_approvals", value: String(enabled) } },
-			);
-		},
-		[persistSettingChange],
-	);
-
 	const handleFreezeDiagnosticsToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange(
@@ -1095,7 +1084,6 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		freezeDiagnostics,
 		harnessTaskCount,
 		handleOwnHarnessToggle,
-		handleHarnessApprovalsToggle,
 		hostSettingsLoaded,
 		nativeTerminalAvailability,
 		newTaskTerminalBackend,

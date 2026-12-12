@@ -30,7 +30,13 @@ account and model nobody picked.
    folder; a taken seq gets the next free one, while variants of one group keep their shared seq. `tasks.json` is
    written first, then `importedAt` is stamped in the legacy file as a content rewrite that also wraps it as
    `{ importedInto, records }` (see Risks): never a move, rename or delete. A crash between the two only re-stamps. Pure reads show unimported records in memory without writing.
-   `composer.json` choices are not mapped yet (S3 owns account/model on the task).
+   Each imported task becomes a variant: `configId` = the retired global approvals toggle's mode plus its
+   `composer.json` model, `accountId` = its `composer.json` account; a terminal agent's stale config is dropped.
+   The account carries its label (`accountLabel`) only when the harness registry holds it: a pre-#2578 pi account id
+   keeps no label, and the composer then says it is not a dev3 harness account rather than "removed" (we keep the id
+   instead of dropping it, because a dropped id would be fixed on the registry default at the next turn: a silent
+   provider switch). dev3 rows already on the board with an unparseable `configId` (imported before S3, or made by
+   "Runs in") get the same mapping once, at boot or the next mutator read (`backfillDev3Choices`).
 5. **Setting off = hidden completely.** D5's seams stay, keyed on `isDev3Variant`: `loadTasks`/`getTask` drop dev3
    records, every save merges the hidden ones back (byte-for-byte, `harness-tasks-data.test.ts`), the push and
    notification seams drop them, the CLI filters `tasks.json` while `settings.json` says off (exit 54 stays).
@@ -38,6 +44,15 @@ account and model nobody picked.
    visible members; indexes may have a gap. Settings re-counts hidden tasks on every toggle.
 6. **Boot puts a cut-short dev3 run right.** A dev3 task left `preparing`/`tearing-down` by a restart goes through
    `bootObserved` (with no tmux probe) before its ledger recovery, so it is never stuck in `preparing`.
+7. **The choice lives on the task (S3).** `Task.accountId` + `Task.accountLabel` are the variant's account, fixed for
+   its life at launch (S2) or, failing that, by its first turn, which stores the registry default it ran on
+   (`HarnessConversations.fixAccount`, review 2582 B1); only an unfixed task follows the default. The composer shows
+   it read-only, and a removed (named by its stored label), signed-out or foreign account disables it rather than
+   falling back to another. `Task.configId` is `dev3ConfigId(mode, model)` (`src/shared/dev3-agent.ts`); the
+   composer's model pick rewrites only the model (`HarnessConversations.setModel`), like `/model`, and the transcript
+   marks the switch. Approvals follow the mode alone: the global "Ask before tool calls that change things" toggle and
+   its writer are gone, a variant without a mode never asks, and `harness-approvals-setting.ts` keeps only the reader
+   the import uses. Its stale sidecar and settings.json copy stay on disk for builds that still read them.
 
 7. **The Launch dialog offers dev3 as a virtual agent (slice S2).** `DEV3_AGENT` (`src/shared/dev3-agent.ts`) has no
    command and two model-free presets, the Mode column's approval policies. Only `getRendererAgents()` serves it, second

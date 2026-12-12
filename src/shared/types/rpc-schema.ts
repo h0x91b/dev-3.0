@@ -29,7 +29,7 @@ import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./ch
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
-import type { HarnessComposerChoice, HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption } from "../harness-conversation";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -916,8 +916,9 @@ export type AppRPCSchema = {
 				params: { accountId: string };
 				response: HarnessModelOption[];
 			};
-			setHarnessComposerChoice: {
-				params: { taskId: string; projectId: string; choice: HarnessComposerChoice };
+			/** The model for the variant's next turns (null: the account's default); stored in `Task.configId`. */
+			setHarnessModel: {
+				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
 				response: HarnessComposerState;
 			};
 			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */

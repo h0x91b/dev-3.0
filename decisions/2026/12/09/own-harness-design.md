@@ -410,7 +410,8 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
   - A new user message while an approval is parked denies the call with "the user sent a new message instead".
   - Approvals are host-owned, never a slot (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`).
   - *H4b-2a (built), park only; the live in-turn confirm is H4b-2b (split approved by the coordinator, 2026-12-12):*
-    one global setting, `harnessApprovals`, off by default and shown under Own harness only while it is on. Gated is
+    one global setting, `harnessApprovals`, off by default and shown under Own harness only while it is on (superseded
+    2026-12-12: the mode is per variant, `dev3-harness-is-a-launch-variant` point 7). Gated is
     every call but pi's built-in `read`/`grep`/`find`/`ls` and dev3's own `ask_user`/`tool_search`, recognised by tool
     identity (`sourceInfo.path`: `builtin:<name>`, `<inline:<factory>>`), never by name, and never trusting an
     extension's `readOnlyHint` (review 2577 W3: a file extension can name a tool `read` or claim it only reads).

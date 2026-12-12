@@ -4,8 +4,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { harnessApprovalsOn } from "../harness-approvals-setting";
-import type { HarnessAgentMessagePart, HarnessComposerChoice, HarnessModelRef } from "../../shared/harness-conversation";
+import type { HarnessAgentMessagePart, HarnessModelRef } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -71,7 +70,14 @@ const defaultDeps: ConversationDeps = {
 	},
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
 	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
-	approvalsEnabled: () => harnessApprovalsOn(),
+	saveConfigId: async (ids, configId) => {
+		const { project } = await loadHarnessTask(ids);
+		await data.updateTask(project, ids.taskId, { configId });
+	},
+	saveAccount: async (ids, account) => {
+		const { project } = await loadHarnessTask(ids);
+		await data.updateTask(project, ids.taskId, account);
+	},
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
 
@@ -193,9 +199,9 @@ export const harnessConversationHandlers = {
 	async listHarnessModels(params: { accountId: string }) {
 		return conversations.models(params.accountId);
 	},
-	async setHarnessComposerChoice(params: { projectId: string; taskId: string; choice: HarnessComposerChoice }) {
+	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
 		const { project, task } = await harnessTask(params);
-		return conversations.setChoice(project, task.id, params.choice);
+		return conversations.setModel(project, task, params.model ?? null);
 	},
 	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string }) {
 		const { project, task } = await harnessTask(params);

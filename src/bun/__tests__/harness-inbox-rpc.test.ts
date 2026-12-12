@@ -108,6 +108,7 @@ describe("waking a harness task (review 2575 W2)", () => {
 			turnStatus: async () => {},
 			reconcile: async () => {},
 			liveTask: async () => (awake ? harness() : null),
+			saveAccount: async () => {},
 		});
 		vi.mocked(data.getTask).mockResolvedValue(harness() as never);
 		await enqueueHarnessPrompt(harness(), "queued while it slept");

@@ -15,7 +15,7 @@ const request = vi.hoisted(() => ({
 	decideHarnessApproval: vi.fn(),
 	abortHarnessTurn: vi.fn(),
 	listHarnessModels: vi.fn(),
-	setHarnessComposerChoice: vi.fn(),
+	setHarnessModel: vi.fn(),
 	readFilePreview: vi.fn(),
 	readHarnessImage: vi.fn(async (_params: { projectId: string; taskId: string; src: string }): Promise<{ dataUrl: string | null }> => ({ dataUrl: null })),
 }));
@@ -51,7 +51,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		queued: 0,
 		question: null,
 		approval: null,
-		composer: { accounts: [{ id: "acc-1", label: "Work", signedIn: true }], choice },
+		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice },
 		...over,
 	};
 }
@@ -235,7 +235,10 @@ describe("HarnessConversationView", () => {
 		expect(screen.queryByRole("textbox")).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 		expect(await screen.findByRole("heading", { name: "Start the conversation" })).toBeInTheDocument();
-		expect(screen.getByText("Messages go to fake/fake-markdown on Work.")).toBeInTheDocument();
+		expect(screen.getByText("Messages go to fake/fake-markdown.")).toBeInTheDocument();
+		// The account is fixed per variant: a read-only label, masked in streamer mode, never a picker.
+		expect(screen.getByTestId("harness-account").querySelector(".streamer-private")).toHaveTextContent("Work");
+		expect(screen.queryByRole("combobox", { name: "Account" })).toBeNull();
 	});
 
 	it("renders the stored transcript, and says when older messages are left out", async () => {
@@ -410,10 +413,13 @@ describe("HarnessConversationView", () => {
 		expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
 	});
 
-	it("disables the composer without a signed-in dev3 harness account and points to Settings → Accounts", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { accounts: [], choice: null } }));
+	it.each([
+		["no account at all", null, "No dev3 harness account is signed in."],
+		["its account signed out", { id: "acc-1", label: "Work", signedIn: false, status: "signed-out" as const }, "Signed out. Sign this account in again to continue."],
+	])("disables the composer with %s and points to Settings → Accounts", async (_case, account, notice) => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account, choice: null } }));
 		const navigate = renderView();
-		expect(await screen.findByText("No dev3 harness account is signed in.")).toBeInTheDocument();
+		expect(await screen.findByText(notice)).toBeInTheDocument();
 		expect(input()).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 		fireEvent.keyDown(input(), { key: "Enter", metaKey: true });
@@ -421,6 +427,20 @@ describe("HarnessConversationView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Open Settings → Accounts" }));
 		expect(navigate).toHaveBeenCalledWith({ screen: "settings", section: "accounts" });
 	});
+
+	it.each([
+		["its account removed, still named", { id: "acc-1", label: "Work", signedIn: false, status: "removed" as const }, "This task's account was removed. Start a new variant on another account to continue.", "Work"],
+		["a terminal agent's account", { id: "pi-7", label: null, signedIn: false, status: "not-harness" as const }, "This task ran on a terminal agent's account, not a dev3 harness account. Start a new variant on a dev3 harness account to continue.", null],
+	])("disables the composer with %s, offering no Settings link that cannot bring it back", async (_case, account, notice, label) => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account, choice: null } }));
+		renderView();
+		expect(await screen.findByText(notice)).toBeInTheDocument();
+		expect(input()).toBeDisabled();
+		expect(screen.queryByRole("button", { name: "Open Settings → Accounts" })).toBeNull();
+		if (label) expect(screen.getByTestId("harness-account")).toHaveTextContent(label);
+		else expect(screen.queryByTestId("harness-account")).toBeNull();
+	});
+
 	it("does not re-render finished replies while the live one streams", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({
@@ -458,11 +478,11 @@ describe("HarnessConversationView", () => {
 
 	it("gives Send and the pickers a 44px target on touch and narrow screens", async () => {
 		request.getHarnessConversation.mockResolvedValue(
-			conversation({ composer: { accounts: [{ id: "acc-1", label: "Work", signedIn: true }, { id: "acc-2", label: "Home", signedIn: true }], choice } }),
+			conversation(),
 		);
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
-		for (const control of [screen.getByRole("button", { name: "Send" }), screen.getByRole("button", { name: "Model" }), screen.getByRole("combobox", { name: "Account" })]) {
+		for (const control of [screen.getByRole("button", { name: "Send" }), screen.getByRole("button", { name: "Model" })]) {
 			// In px: the app scales rem down on a phone, so a rem height would land well under 44px.
 			expect(control.className).toContain("max-sm:min-h-[44px]");
 			expect(control.className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
@@ -474,7 +494,7 @@ describe("HarnessConversationView", () => {
 			{ provider: "fake", id: "fake-text", name: "Fake text" },
 			{ provider: "fake", id: "fake-markdown", name: "Fake markdown" },
 		]);
-		request.setHarnessComposerChoice.mockRejectedValueOnce(new Error("Unknown dev3 harness account acc-1"));
+		request.setHarnessModel.mockRejectedValueOnce(new Error("Unknown dev3 harness account acc-1"));
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
 		const trigger = screen.getByRole("button", { name: "Model" });
@@ -486,9 +506,49 @@ describe("HarnessConversationView", () => {
 		expect(trigger).toHaveTextContent("fake/fake-markdown");
 		expect(trigger).not.toHaveTextContent("Fake markdown");
 		fireEvent.click(option);
-		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the choice: Unknown dev3 harness account acc-1");
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the model: Unknown dev3 harness account acc-1");
 		fireEvent.click(trigger);
 		await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalledTimes(2));
+	});
+});
+
+describe("HarnessConversationView model switching (choice on the task)", () => {
+	it("saves a picked model on the task and shows what the server answers", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		request.listHarnessModels.mockResolvedValue([
+			{ provider: "fake", id: "fake-text", name: "Fake text" },
+			{ provider: "fake", id: "fake-markdown", name: "Fake markdown" },
+		]);
+		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", signedIn: true }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-text" } } });
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		fireEvent.click(screen.getByRole("button", { name: "Model" }));
+		fireEvent.click(await screen.findByRole("option", { name: /Fake text/ }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("fake/fake-text"));
+		expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: { provider: "fake", id: "fake-text" } });
+	});
+
+	it("marks where the transcript moved to another model, like /model", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u1", role: "user", text: "one", at: "" },
+					{ id: "a1", role: "assistant", blocks: [{ kind: "text", text: "first" }], model: "fake/fake-markdown", at: "" },
+					{ id: "u2", role: "user", text: "two", at: "" },
+					{ id: "a2", role: "assistant", blocks: [{ kind: "text", text: "second" }], model: "fake/fake-markdown", at: "" },
+					{ id: "u3", role: "user", text: "three", at: "" },
+					{ id: "a3", role: "assistant", blocks: [{ kind: "text", text: "third" }], model: "fake/fake-text", at: "" },
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("third");
+		const dividers = screen.getAllByTestId("harness-model-divider");
+		expect(dividers).toHaveLength(1);
+		expect(dividers[0]).toHaveTextContent("Now on fake/fake-text");
+		// It sits right above the first reply on the new model.
+		expect(dividers[0].compareDocumentPosition(screen.getByText("third")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(dividers[0].compareDocumentPosition(screen.getByText("second")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
 	});
 });
 
@@ -939,11 +999,11 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		expect(within(asked).getByRole("heading")).toHaveTextContent("Run this call?");
 	});
 
-	it("says why a batch expired when approvals were turned off", async () => {
+	it("says why a batch expired once the task no longer asks first", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, expired: "off" } }));
 		renderView();
 		const asked = await screen.findByTestId("harness-approval");
-		expect(within(asked).getByTestId("harness-approval-expired")).toHaveTextContent("approvals were turned off");
+		expect(within(asked).getByTestId("harness-approval-expired")).toHaveTextContent("this task no longer asks before changes");
 	});
 
 	it("reads the conversation again when the batch was already decided", async () => {

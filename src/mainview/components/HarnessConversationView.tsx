@@ -10,6 +10,7 @@ import { AgentTrafficIcon } from "./HeaderIcons";
 import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
+import { modelDividers } from "../harness/model-dividers";
 
 /** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
 const STICK_PX = 48;
@@ -272,7 +273,7 @@ function messageKey(message: HarnessTranscriptMessage, index: number): string {
 /** A harness task's conversation, where other tasks have a terminal (design D4, bible §5). */
 function HarnessConversationView({ projectId, taskId, navigate }: HarnessConversationViewProps) {
 	const t = useT();
-	const { state, live, tools, ended, reload, setChoice } = useHarnessConversation(projectId, taskId);
+	const { state, live, tools, ended, reload, setModel } = useHarnessConversation(projectId, taskId);
 	const decideApproval = useCallback(
 		async (binding: HarnessApprovalBinding, run: boolean) => {
 			const { decided } = await api.request.decideHarnessApproval({ projectId, taskId, ...binding, run });
@@ -413,7 +414,7 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 	const lastMessage = messages[messages.length - 1];
 	const empty = messages.length === 0 && !live;
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
-	const account = composer.accounts.find((a) => a.id === composer.choice?.accountId)?.label;
+	const dividers = modelDividers(messages);
 
 	return (
 		<section data-testid="harness-conversation-view" aria-label={t("harness.conversationLabel")} className="relative flex h-full w-full min-h-0 flex-col bg-base">
@@ -423,7 +424,7 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 					{empty ? (
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
 							<h2 className="text-sm font-medium text-fg-2 text-balance">{t("harness.emptyTitle")}</h2>
-							{account && <p className="max-w-sm text-xs text-fg-muted text-pretty">{t("harness.emptyBody", { model, account })}</p>}
+							{composer.choice && <p className="max-w-sm text-xs text-fg-muted text-pretty">{t("harness.emptyBody", { model })}</p>}
 						</div>
 					) : (
 						<div ref={followContent} className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-5">
@@ -439,6 +440,13 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 									<ApprovalRecord key={messageKey(message, index)} decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
 								) : (
 									<Fragment key={messageKey(message, index)}>
+									{dividers.has(index) && (
+										<div className="flex items-center gap-3 text-xs text-fg-muted" data-testid="harness-model-divider">
+											<span aria-hidden className="h-px flex-1 bg-edge" />
+											<span>{t("harness.modelChanged", { model: dividers.get(index) as string })}</span>
+											<span aria-hidden className="h-px flex-1 bg-edge" />
+										</div>
+									)}
 									<AgentMessage
 										key={messageKey(message, index)}
 										blocks={message.blocks}
@@ -495,7 +503,7 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
-			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} onChoice={setChoice} navigate={navigate} />
+			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} onModel={setModel} navigate={navigate} />
 		</section>
 	);
 }

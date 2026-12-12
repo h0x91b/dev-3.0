@@ -30,7 +30,6 @@ function renderSection(
 	const onTerminalBidiToggle = vi.fn();
 	const onFreezeDiagnosticsToggle = vi.fn();
 	const onOwnHarnessToggle = vi.fn();
-	const onHarnessApprovalsToggle = vi.fn();
 	const onSimplifyModeToggle = vi.fn();
 	render(
 		<I18nProvider>
@@ -42,7 +41,6 @@ function renderSection(
 				onTerminalBidiToggle={onTerminalBidiToggle}
 				onAgentTrafficToggle={onAgentTrafficToggle}
 				onOwnHarnessToggle={onOwnHarnessToggle}
-				onHarnessApprovalsToggle={onHarnessApprovalsToggle}
 				onFreezeDiagnosticsToggle={onFreezeDiagnosticsToggle}
 			/>
 		</I18nProvider>,
@@ -52,7 +50,6 @@ function renderSection(
 		onTerminalBidiToggle,
 		onFreezeDiagnosticsToggle,
 		onOwnHarnessToggle,
-		onHarnessApprovalsToggle,
 		onSimplifyModeToggle,
 		ownHarnessToggle: screen.getByLabelText("settings.ownHarness"),
 		toggle: screen.getByLabelText("settings.agentTraffic"),
@@ -204,25 +201,10 @@ describe("AdvancedExperienceSection — own harness", () => {
 	});
 });
 
-describe("AdvancedExperienceSection — harness approvals (H4b-2a)", () => {
-	const approvals = () => screen.queryByLabelText("settings.harnessApprovals");
-
-	it("is hidden while the harness is off, even when stored on", () => {
-		renderSection({ harnessApprovals: true });
-		expect(approvals()).toBeNull();
-	});
-
-	it("is off by default and asks to turn it on", async () => {
-		const { onHarnessApprovalsToggle } = renderSection({ experimentalOwnHarness: true });
-		expect(approvals()?.getAttribute("aria-checked")).toBe("false");
-		await userEvent.click(approvals() as HTMLElement);
-		expect(onHarnessApprovalsToggle).toHaveBeenCalledWith(true);
-	});
-
-	it("shows a stored opt-in and asks to turn it off", async () => {
-		const { onHarnessApprovalsToggle } = renderSection({ experimentalOwnHarness: true, harnessApprovals: true });
-		expect(approvals()?.getAttribute("aria-checked")).toBe("true");
-		await userEvent.click(approvals() as HTMLElement);
-		expect(onHarnessApprovalsToggle).toHaveBeenCalledWith(false);
+describe("AdvancedExperienceSection — no global approvals toggle", () => {
+	it("leaves approvals to each dev3 variant's mode, chosen at launch", () => {
+		renderSection({ experimentalOwnHarness: true });
+		expect(screen.queryByLabelText("settings.harnessApprovals")).toBeNull();
 	});
 });
+

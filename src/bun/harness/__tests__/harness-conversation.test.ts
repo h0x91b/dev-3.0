@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,10 +9,8 @@ import type { HarnessAccountWorker } from "../account-worker";
 import type { HarnessTurnChange } from "../board";
 import {
 	visibleApprovalText,
-	COMPOSER_FILE,
 	DELTA_FLUSH_CHARS,
 	HarnessConversations,
-	lastChoicePath,
 	MAX_MESSAGE_CHARS,
 	MAX_PUSHED_ERROR_CHARS,
 	MAX_PUSHED_PROMPT_CHARS,
@@ -48,9 +46,9 @@ let reconciled: string[];
 let requests: HarnessTurnRequest[];
 let release: () => void;
 /** What the board says about the task now: null once it takes no messages (finished, torn down). */
-let liveTask: { id: string; worktreePath: string | null } | null;
+let liveTask: { id: string; worktreePath: string | null; accountId?: string | null; configId?: string | null } | null;
 const project = { id: "p1", path: "/projects/app" };
-const task = { id: "t1", worktreePath: "/wt/t1" };
+const task = { id: "t1", worktreePath: "/wt/t1", accountId: "acc-1" };
 const taskDir = () => harnessTaskDataDir(dev3Home, project, task.id);
 
 const textDelta = (delta: string): HarnessEvent => ({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta } });
@@ -107,6 +105,8 @@ function fakeWorker(script: FakeScript = {}) {
 	return { worker: worker as unknown as HarnessAccountWorker, abort };
 }
 
+let savedAccounts: Array<{ taskId: string; accountId: string; accountLabel: string }> = [];
+
 function service(
 	over: Partial<ConversationDeps> = {},
 	accounts: HarnessComposerAccount[] = [{ id: "acc-1", label: "Work", signedIn: true }],
@@ -125,6 +125,7 @@ function service(
 		turnStatus: async (ids, change) => void boardChanges.push({ ...ids, change }),
 		reconcile: async (ids) => void reconciled.push(ids.taskId),
 		liveTask: async () => liveTask,
+		saveAccount: async (ids, account) => void savedAccounts.push({ taskId: ids.taskId, ...account }),
 		...over,
 	});
 	return { conversations, abort };
@@ -134,6 +135,7 @@ const settledPushes = () => vi.waitFor(() => expect(pushes[pushes.length - 1]?.k
 
 beforeEach(() => {
 	dev3Home = mkdtempSync(join(tmpdir(), "harness-conversation-"));
+	savedAccounts = [];
 	pushes = [];
 	requests = [];
 	boardChanges = [];
@@ -151,10 +153,10 @@ describe("harness conversations", () => {
 		const disabled = { name: "HarnessUnavailableError", reason: "disabled" };
 		await expect(conversations.conversation(project, task)).rejects.toMatchObject(disabled);
 		await expect(conversations.models("acc-1")).rejects.toMatchObject(disabled);
-		await expect(conversations.setChoice(project, task.id, { accountId: "acc-1", model: null })).rejects.toMatchObject(disabled);
+		await expect(conversations.setModel(project, task, null)).rejects.toMatchObject(disabled);
 		await expect(conversations.send(project, task, "hi")).rejects.toMatchObject(disabled);
 		expect(existsSync(taskDir())).toBe(false);
-		expect(existsSync(lastChoicePath(dev3Home))).toBe(false);
+		expect(readdirSync(dev3Home)).toEqual([]);
 		expect(pushes).toEqual([]);
 	});
 
@@ -204,39 +206,120 @@ describe("harness conversations", () => {
 		await settledPushes();
 	});
 
-	it("keeps the choice a message went out with, for this task and as the last one used", async () => {
+	it("runs the variant's own account and model, and keeps a model change on the task with its mode", async () => {
 		const accounts = [
 			{ id: "acc-1", label: "One", signedIn: true },
 			{ id: "acc-2", label: "Two", signedIn: true },
 		];
-		const { conversations } = service({}, accounts);
-		const picked = { accountId: "acc-2", model: { provider: "fake", id: "fake-text" } };
-		expect((await conversations.setChoice(project, task.id, picked)).choice).toEqual(picked);
-		expect(JSON.parse(readFileSync(join(taskDir(), COMPOSER_FILE), "utf8"))).toEqual(picked);
-		await conversations.send(project, task, "hi");
-		expect(requests[0].model).toEqual(picked.model);
+		const saved: string[] = [];
+		const { conversations } = service({ saveConfigId: async (_ids, configId) => void saved.push(configId) }, accounts, "acc-1");
+		const variant = { ...task, accountId: "acc-2", configId: "dev3-ask-changes" };
+		expect(await conversations.composer(variant)).toEqual({
+			account: { id: "acc-2", label: "Two", signedIn: true, status: "ready" },
+			choice: { accountId: "acc-2", model: { provider: "default", id: "model-of-acc-2" } },
+		});
+		const picked = { provider: "openrouter", id: "vendor/model-x" };
+		expect((await conversations.setModel(project, variant, picked)).choice).toEqual({ accountId: "acc-2", model: picked });
+		expect(saved).toEqual(["dev3-ask-changes|model=openrouter/vendor/model-x"]);
+		await conversations.send(project, { ...variant, configId: saved[0] }, "hi");
+		expect(requests[0]).toMatchObject({ model: picked, approvals: true });
 		release();
 		await settledPushes();
-		// Another task with no choice of its own starts from the last one used.
-		expect((await conversations.composer(project, "t2")).choice).toEqual(picked);
-		await expect(conversations.setChoice(project, task.id, { accountId: "nope", model: null })).rejects.toThrow("Unknown dev3 harness account");
+		await expect(conversations.setModel(project, variant, { provider: "a/b", id: "c" })).rejects.toThrow("provider and an id");
+		// No memory of its own: nothing but the task records the pick.
+		expect(readdirSync(taskDir()).filter((name) => name.endsWith(".json"))).toEqual([]);
+		expect(readdirSync(join(dev3Home, "data")).filter((name) => name.endsWith(".json"))).toEqual([]);
 	});
 
-	it("defaults to the registry's account, else the first usable one, and disables the composer without any", async () => {
+	it("gives a variant launched without an account the one a launch picks: the default, else the first signed in; a fixed one never falls back", async () => {
 		const accounts = [
 			{ id: "signed-out", label: "Out", signedIn: false },
 			{ id: "acc-1", label: "One", signedIn: true },
 			{ id: "acc-2", label: "Two", signedIn: true },
 		];
-		expect((await service({}, accounts, "acc-2").conversations.composer(project, task.id)).choice).toEqual({
+		const launchedOnDefault = { ...task, accountId: null };
+		expect((await service({}, accounts, "acc-2").conversations.composer(launchedOnDefault)).choice).toEqual({
 			accountId: "acc-2",
 			model: { provider: "default", id: "model-of-acc-2" },
 		});
-		expect((await service({}, accounts, "signed-out").conversations.composer(project, task.id)).choice?.accountId).toBe("acc-1");
-		const none = service({}, [{ id: "signed-out", label: "Out", signedIn: false }]).conversations;
-		expect((await none.composer(project, task.id)).choice).toBeNull();
-		await expect(none.send(project, task, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
-		expect(existsSync(lastChoicePath(dev3Home))).toBe(false);
+		const signedOut = service({}, accounts, "acc-1").conversations;
+		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toEqual({ account: { id: "signed-out", label: "Out", signedIn: false, status: "signed-out" }, choice: null });
+		await expect(signedOut.send(project, { ...task, accountId: "signed-out" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
+		// No default: the first signed-in account, as `dev3FallbackAccount` picks at launch (review 2582 N5).
+		expect((await service({}, accounts, null).conversations.composer(launchedOnDefault)).account).toMatchObject({ id: "acc-1", status: "ready" });
+		expect(await service({}, [accounts[0]], null).conversations.composer(launchedOnDefault)).toEqual({ account: null, choice: null });
+		expect(await service({}, [], null).conversations.composer(launchedOnDefault)).toEqual({ account: null, choice: null });
+		expect(requests).toEqual([]);
+		expect(savedAccounts).toEqual([]);
+	});
+
+	it("names a removed account by the label stored with it, and calls an id dev3 never fixed a terminal agent's", async () => {
+		const { conversations } = service({}, [{ id: "acc-1", label: "One", signedIn: true }], "acc-1");
+		expect(await conversations.composer({ ...task, accountId: "gone", accountLabel: "Old work" })).toEqual({
+			account: { id: "gone", label: "Old work", signedIn: false, status: "removed" },
+			choice: null,
+		});
+		expect(await conversations.composer({ ...task, accountId: "pi-account" })).toEqual({
+			account: { id: "pi-account", label: null, signedIn: false, status: "not-harness" },
+			choice: null,
+		});
+		await expect(conversations.send(project, { ...task, accountId: "pi-account" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
+		expect(requests).toEqual([]);
+	});
+
+	it("fixes an unfixed variant on its first turn's account: a later default change or removal never moves it (review 2582 B1)", async () => {
+		const accounts = [
+			{ id: "acc-1", label: "One", signedIn: true },
+			{ id: "acc-2", label: "Two", signedIn: true },
+		];
+		let activeId = "acc-1";
+		const variant: { id: string; worktreePath: string | null; accountId?: string | null; accountLabel?: string | null } = { ...task, accountId: null };
+		const ranOn: string[] = [];
+		const { conversations } = service({
+			harnessAccounts: async () => ({ accounts, activeId }),
+			account: async (accountId) => (ranOn.push(accountId), { id: accountId, agentDir: `/accounts/${accountId}` }),
+		});
+		await conversations.send(project, variant, "first");
+		expect(savedAccounts).toEqual([{ taskId: task.id, accountId: "acc-1", accountLabel: "One" }]);
+		expect(ranOn).toEqual(["acc-1"]);
+		release();
+		await settledPushes();
+		// What the board now holds for it: the default moves, the variant does not.
+		const fixed = { ...task, accountId: "acc-1", accountLabel: "One" };
+		activeId = "acc-2";
+		expect((await conversations.composer(fixed)).account).toMatchObject({ id: "acc-1", status: "ready" });
+		await conversations.send(project, fixed, "second");
+		expect(ranOn).toEqual(["acc-1", "acc-1"]);
+		release();
+		await settledPushes();
+		expect(savedAccounts).toHaveLength(1);
+		accounts.splice(0, 1);
+		expect(await conversations.composer(fixed)).toEqual({ account: { id: "acc-1", label: "One", signedIn: false, status: "removed" }, choice: null });
+		await expect(conversations.send(project, fixed, "third")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
+		expect(requests).toHaveLength(2);
+	});
+
+	it("refuses the first turn when the account cannot be fixed, rather than run it unfixed", async () => {
+		const { conversations } = service({ saveAccount: async () => { throw new Error("board unwritable"); } }, undefined, "acc-1");
+		await expect(conversations.send(project, { ...task, accountId: null }, "hi")).rejects.toThrow("board unwritable");
+		expect(requests).toEqual([]);
+	});
+
+	it("asks before changing calls only in the variant's ask-changes mode; a variant without a mode never asks", async () => {
+		for (const [configId, expected] of [
+			["dev3-ask-changes", true],
+			["dev3-ask-changes|model=fake/fake-text", true],
+			["dev3-never-ask|model=fake/fake-text", false],
+			[null, false],
+		] as const) {
+			requests = [];
+			const { conversations } = service();
+			await conversations.send(project, { ...task, configId }, "go");
+			expect(requests[0].approvals === true, String(configId)).toBe(expected);
+			release();
+			await settledPushes();
+			pushes = [];
+		}
 	});
 
 	it("lists the account's models from its worker", async () => {
@@ -325,15 +408,6 @@ describe("harness conversations", () => {
 		expect(started?.kind === "turn-started" && started.prompt.length).toBe(MAX_PUSHED_PROMPT_CHARS);
 		expect(ended?.kind === "turn-ended" && ended.error?.length).toBe(MAX_PUSHED_ERROR_CHARS);
 		expect(JSON.stringify(pushes).length).toBeLessThan(MAX_PUSHED_PROMPT_CHARS + MAX_PUSHED_ERROR_CHARS + 2_000);
-	});
-
-	it("moves the remembered choice only when a message actually went out", async () => {
-		const { conversations } = service();
-		mkdirSync(taskDir(), { recursive: true });
-		writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "theirs", startedAt: "x" }));
-		await expect(conversations.send(project, task, "hi")).rejects.toMatchObject({ name: "HarnessTaskBusyError" });
-		expect(existsSync(lastChoicePath(dev3Home))).toBe(false);
-		expect(existsSync(join(taskDir(), COMPOSER_FILE))).toBe(false);
 	});
 
 	it("hands a view opening mid-reply the text pushed so far, and forgets it once the message is stored", async () => {
@@ -876,6 +950,8 @@ describe("harness conversations", () => {
 		});
 
 		describe("approvals (H4b-2a)", () => {
+			const task = { id: "t1", worktreePath: "/wt/t1", accountId: "acc-1", configId: "dev3-ask-changes" };
+			const neverAsk = { ...task, configId: "dev3-never-ask" };
 			const stored = [
 				{ id: "c0", name: "read", arguments: { path: "a.ts" } },
 				{ id: "c1", name: "bash", arguments: { command: "rm -rf build" } },
@@ -891,7 +967,6 @@ describe("harness conversations", () => {
 			const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
 			let head: string | null;
 			let clock: number;
-			let enabled: boolean;
 			/** What pi stored for the parked turn: the card reads the calls back from it. */
 			function writeSession(args = stored) {
 				const entries = [
@@ -903,8 +978,7 @@ describe("harness conversations", () => {
 			async function parked(args = stored, parkedCalls = calls) {
 				head = "abc";
 				clock = Number.NaN;
-				enabled = true;
-				const deps = { approvalsEnabled: () => enabled, headSha: async () => head, now: () => clock };
+				const deps = { headSha: async () => head, now: () => clock };
 				const { conversations } = service(deps, undefined, null, { result: (request) => (request.prompt === "clean up" ? { parked: parkedCalls } : {}) });
 				await conversations.send(project, task, "clean up");
 				release();
@@ -1013,8 +1087,7 @@ describe("harness conversations", () => {
 				clock -= APPROVAL_TTL_MS + 1;
 				expect((await other.conversation(project, task)).approval?.expired).toBeNull();
 				expect((await other.conversation(project, { ...task, worktreePath: "/wt/elsewhere" })).approval?.expired).toBe("head");
-				enabled = false;
-				expect((await other.conversation(project, task)).approval?.expired).toBe("off");
+				expect((await other.conversation(project, neverAsk)).approval?.expired).toBe("off");
 			});
 
 			it("lets the queue go once the batch expired, telling the agent so (review 2577 N5)", async () => {
@@ -1022,8 +1095,7 @@ describe("harness conversations", () => {
 				conversations.enqueue(project, task, "from a peer");
 				await conversations.drain(project, task);
 				expect(requests).toHaveLength(1);
-				enabled = false;
-				await conversations.drain(project, task);
+				await conversations.drain(project, neverAsk);
 				await vi.waitFor(() => expect(requests).toHaveLength(2));
 				expect(requests[1].prompt).toContain("from a peer");
 				expect(requests[1].decision).toEqual({ decision: "expired", calls });
@@ -1031,9 +1103,9 @@ describe("harness conversations", () => {
 				await ended(2);
 			});
 
-			it("asks nothing while the setting is off", async () => {
+			it("asks nothing in the never-ask mode", async () => {
 				const { conversations } = service();
-				await conversations.send(project, task, "hi");
+				await conversations.send(project, neverAsk, "hi");
 				expect(requests[0].approvals).toBeUndefined();
 				release();
 				await ended(1);
