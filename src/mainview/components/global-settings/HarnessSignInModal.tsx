@@ -12,6 +12,7 @@ import type { TFunction } from "../../i18n";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
 import { useFocusTrap } from "../../utils/useFocusTrap";
+import { registerOverlayLayer } from "../../utils/overlay-layers";
 
 const PRESS = "transition-[opacity,color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
 const PRIMARY = `px-3.5 py-2 rounded-xl bg-accent-fill text-white text-sm font-medium hover:bg-accent-fill-hover disabled:opacity-50 ${PRESS}`;
@@ -228,6 +229,13 @@ export default function HarnessSignInModal({
 		endSession();
 		onClosed();
 	}
+	// A layer, so Escape closes this before the Launch dialog it may sit on (both listen in the capture phase).
+	const closeRef = useRef(close);
+	closeRef.current = close;
+	useEffect(() => {
+		const el = trapRef.current;
+		return el ? registerOverlayLayer(el, () => closeRef.current()) : undefined;
+	}, [trapRef]);
 
 	const provider = state.providers.find((p) => p.id === state.providerId) ?? null;
 	const providerName = provider ? (state.method === "oauth" ? harnessSignInLabel(provider) : provider.apiKey?.name ?? provider.name) : "";
@@ -242,12 +250,6 @@ export default function HarnessSignInModal({
 				aria-modal="true"
 				aria-labelledby="harness-sign-in-title"
 				tabIndex={-1}
-				onKeyDown={(event) => {
-					if (event.key === "Escape") {
-						event.stopPropagation();
-						close();
-					}
-				}}
 				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[36rem] max-w-full max-h-full flex flex-col outline-none"
 			>
 				<div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
