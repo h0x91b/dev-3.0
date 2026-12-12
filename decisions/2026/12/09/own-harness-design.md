@@ -351,7 +351,9 @@ anything is created on disk.
   - Release survives another dev3 moving the lock aside mid-release: it removes its lock, then any moved-aside copy
     of it (so a pending put-back fails, which the evictor tolerates), then looks once more for a put-back that
     already landed. A finished turn neither throws nor leaves the task busy for a stale window.
-  - Taken only on dev3's main thread: a worker importing the module would be another instance with the same pid.
+  - Taken only by the module instance the host marked at boot (`markDev3HostThread`, from `configureHarnessRuntime`):
+    a harness worker importing the module would be another instance with the same pid. Not `isMainThread`, because
+    Electrobun runs the whole desktop app inside a Worker (that check refused every desktop send).
   - A second turn on a busy task throws `HarnessTaskBusyError`.
 
 **Versions (W8).** The writer is the pi that dev3 embeds, so an older dev3 means an older pi.

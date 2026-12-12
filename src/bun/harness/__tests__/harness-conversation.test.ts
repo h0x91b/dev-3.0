@@ -16,7 +16,9 @@ import {
 	MAX_PUSHED_PROMPT_CHARS,
 	type ConversationDeps,
 } from "../conversation";
-import { LOCK_FILE } from "../lock";
+import { LOCK_FILE, markDev3HostThread } from "../lock";
+
+markDev3HostThread();
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
 
 let dev3Home: string;

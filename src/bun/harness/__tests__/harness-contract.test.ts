@@ -53,6 +53,7 @@ const SCENARIOS = [
 	"refusal",
 	"task-turn",
 	"conversation",
+	"host-in-worker",
 	"memory",
 	"memory-leak",
 ] as const;
@@ -498,6 +499,28 @@ describe("conversation (H2b)", () => {
 			const streamed = own.filter((p) => p.kind === "assistant-delta").map((p) => p.delta).join("");
 			expect(streamed).toBe(out.after.messages[i * 2 + 1].text);
 		}
+	});
+});
+
+describe("the host inside a Worker, as the Electrobun desktop app runs it", () => {
+	type Host = { isMainThread: boolean; error?: string; messages: { role: string; text: string }[]; pushes: string[] };
+
+	it("sends a message once configureHarnessRuntime marked the host at boot", () => {
+		const { booted } = output<{ booted: Host }>("host-in-worker");
+		expect(booted.isMainThread).toBe(false);
+		expect(booted.error).toBeUndefined();
+		expect(booted.pushes).toContain("turn-ended:settled");
+		expect(booted.messages).toEqual([
+			{ role: "user", text: "from the host worker" },
+			{ role: "assistant", text: expect.stringMatching(/^done after \d+ messages$/) },
+		]);
+	});
+
+	it("refuses the run lock to a module instance nothing marked, such as a harness worker's", () => {
+		const { unbooted } = output<{ unbooted: Host }>("host-in-worker");
+		expect(unbooted.error).toMatch(/run\.lock is taken only by the dev3 host/);
+		expect(unbooted.messages).toEqual([]);
+		expect(unbooted.pushes).toEqual([]);
 	});
 });
 
