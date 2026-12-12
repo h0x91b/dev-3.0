@@ -429,6 +429,8 @@ vi.mock("../native-agent-attribution", () => ({
 
 const mockSpawn = vi.fn();
 const mockSpawnSync = vi.fn();
+// Real signals would hit whatever live process owns the fake pids these tests register.
+vi.mock("../process-tree-kill", () => ({ killProcessTree: vi.fn(async (pid: number) => [pid]) }));
 vi.mock("../spawn", () => ({
 	spawn: (...args: any[]) => mockSpawn(...args),
 	spawnSync: (...args: any[]) => mockSpawnSync(...args),
@@ -522,6 +524,7 @@ import {
 	finishTaskPreparation,
 	registerPreparationSpawn,
 } from "../preparation-runtime";
+import { killProcessTree } from "../process-tree-kill";
 
 // Import handlers and pure helper functions after all mocks are set up
 const {
@@ -7114,8 +7117,8 @@ describe("handlers.cancelTaskPreparation", () => {
 		});
 
 		await vi.waitFor(() => {
-			expect(mockSpawn).toHaveBeenCalledWith(["kill", "-9", "111"], expect.anything());
-			expect(mockSpawn).toHaveBeenCalledWith(["kill", "-9", "222"], expect.anything());
+			expect(killProcessTree).toHaveBeenCalledWith(111);
+			expect(killProcessTree).toHaveBeenCalledWith(222);
 		});
 		finishTaskPreparation(task.id, runId);
 		await Promise.resolve();
@@ -7191,7 +7194,7 @@ describe("handlers.cancelTaskPreparation", () => {
 			});
 
 			await vi.waitFor(() => {
-				expect(mockSpawn).toHaveBeenCalledWith(["kill", "-9", "333"], expect.anything());
+				expect(killProcessTree).toHaveBeenCalledWith(333);
 			});
 			finishTaskPreparation(task.id, runId);
 			await Promise.resolve();
