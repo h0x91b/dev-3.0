@@ -152,7 +152,7 @@ export default function AppearanceSettingsSection({
 						{t("settings.language")}
 					</p>
 					<p className="text-fg-3 text-sm mb-3">{t("settings.languageDesc")}</p>
-				<div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+				<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
 					{ALL_LOCALES.map((loc) => (
 						<LanguageCard
 							key={loc}
@@ -330,6 +330,7 @@ function LanguageCard({
 		en: "EN",
 		ru: "RU",
 		es: "ES",
+		"pt-BR": "PT",
 	};
 
 	return (

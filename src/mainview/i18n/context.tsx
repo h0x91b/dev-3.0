@@ -11,12 +11,13 @@ import type { TranslationKey } from "./translations/en";
 import en from "./translations/en";
 import ru from "./translations/ru";
 import es from "./translations/es";
+import ptBR from "./translations/pt-BR";
 import { interpolate, getPluralForm } from "./interpolate";
 import { markMissingKey, warnMissingKey } from "./missing-key";
 
 const STORAGE_KEY = "dev3-locale";
 
-const translationSets: Record<Locale, Record<string, string>> = { en, ru, es };
+const translationSets: Record<Locale, Record<string, string>> = { en, ru, es, "pt-BR": ptBR };
 
 export type TFunction = {
 	(key: TranslationKey, vars?: Record<string, string | number>): string;
@@ -63,12 +64,16 @@ export function translate(
  * ordered by the user's own preference, so the first hit wins — a machine set to
  * Spanish-then-English gets Spanish, and the reverse gets English.
  */
+function primarySubtag(tag: string): string {
+	return tag.toLowerCase().split("-")[0];
+}
+
 function detectLocale(): Locale | null {
 	const nav = typeof navigator === "undefined" ? undefined : navigator;
 	const requested = nav?.languages?.length ? nav.languages : nav?.language ? [nav.language] : [];
 	for (const tag of requested) {
-		const primary = String(tag).toLowerCase().split("-")[0];
-		const match = ALL_LOCALES.find((locale) => locale === primary);
+		const primary = primarySubtag(String(tag));
+		const match = ALL_LOCALES.find((locale) => primarySubtag(locale) === primary);
 		if (match) return match;
 	}
 	return null;
@@ -84,7 +89,7 @@ function detectLocale(): Locale | null {
  */
 export function resolveInitialLocale(): Locale {
 	const saved = localStorage.getItem(STORAGE_KEY);
-	if (saved === "en" || saved === "ru" || saved === "es") return saved;
+	if (saved && (ALL_LOCALES as string[]).includes(saved)) return saved as Locale;
 	return detectLocale() ?? "en";
 }
 

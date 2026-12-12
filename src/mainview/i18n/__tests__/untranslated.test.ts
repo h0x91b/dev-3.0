@@ -10,6 +10,7 @@
 import en from "../translations/en";
 import ru from "../translations/ru";
 import es from "../translations/es";
+import ptBR from "../translations/pt-BR";
 
 /**
  * Values that are DELIBERATELY the same in every locale. Each entry needs a
@@ -23,6 +24,7 @@ const SAME_IN_EVERY_LOCALE = new Set<string>([
 	// Command-palette rows that name a language; the label is the language itself.
 	"command.localeRu",
 	"command.localeEs",
+	"command.localePtBR",
 	// Placeholders that are literal examples of code, a URL or a config line —
 	// AGENTS.md forbids translating those.
 	"addProject.gitUrlPlaceholder",
@@ -50,6 +52,7 @@ function looksLikeUntranslatedProse(value: string): boolean {
 describe.each([
 	["ru", ru],
 	["es", es],
+	["pt-BR", ptBR],
 ])("%s translations", (name, locale) => {
 	it("has no user-facing string left as its English original", () => {
 		const untranslated = Object.keys(en).filter((key) => {
