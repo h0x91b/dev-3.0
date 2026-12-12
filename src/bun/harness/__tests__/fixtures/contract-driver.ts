@@ -611,7 +611,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const models = await conversations.models("contract");
 		const before = await conversations.conversation(project, task);
 		const runs: string[] = [];
-		for (const text of ["hello", "and **again**"]) {
+		for (const text of ["hello", "and **again**", "now in Markdown"]) {
+			// The last message goes out on another model, picked the way the composer does.
+			if (text === "now in Markdown") await conversations.setChoice(project, task.id, { accountId: "contract", model: { provider: "fake", id: "fake-markdown" } });
 			const { runId } = await conversations.send(project, task, text);
 			runs.push(runId);
 			await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), `the end of "${text}"`);

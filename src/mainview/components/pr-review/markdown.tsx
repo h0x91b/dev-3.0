@@ -141,6 +141,8 @@ interface MarkdownContentProps {
 	tableRows?: readonly string[];
 	/** Agent-written plain text (a task description): literal HTML, bare `seq:N` refs linked. */
 	taskText?: boolean;
+	/** Text still arriving: an unclosed fence or emphasis renders as it will once complete. */
+	streaming?: boolean;
 }
 
 /** Lines the header and delimiter rows take before the first body row. */
@@ -155,6 +157,7 @@ export function MarkdownContent({
 	sourceLines,
 	tableRows,
 	taskText = false,
+	streaming = false,
 }: MarkdownContentProps) {
 	const lineOffset = sourceLines?.lineOffset ?? null;
 	const commentedLines = sourceLines?.commentedLines ?? null;
@@ -211,7 +214,8 @@ export function MarkdownContent({
 	return (
 		<Streamdown
 			key={`${rendererConfig.theme}:${isDocument}:${taskText}:${imageBaseDir ?? ""}:${imageRootDir ?? ""}:${lineOffset ?? ""}:${commentedSignature}:${rowSignature}`}
-			mode="static"
+			mode={streaming ? "streaming" : "static"}
+			isAnimating={streaming}
 			dir="auto"
 			// `space-y-0` zeroes `margin-top` on every block but the first, and it
 			// outranks the stylesheet — a document needs its own top margins to put
@@ -282,6 +286,19 @@ export function CommentMarkdown({ body }: { body: string }) {
  * raw HTML shown literally, and every `seq:N` / `pr:N` a reference chip scoped
  * to the task's own project.
  */
+/** A harness agent's reply (design D4): task-text rules, so its HTML stays literal text. */
+export function HarnessReplyMarkdown({ body, projectId, taskId, streaming = false }: { body: string; projectId: string; taskId: string; streaming?: boolean }) {
+	const rendererConfig = useMarkdownRendererConfig();
+	const scope = useMemo(() => ({ projectId, taskId }), [projectId, taskId]);
+	return (
+		<TaskRefScopeContext.Provider value={scope}>
+			<div className="dev3-pr-md dev3-task-desc-md min-w-0 text-sm leading-relaxed text-fg" data-testid="harness-reply-markdown">
+				<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} />
+			</div>
+		</TaskRefScopeContext.Provider>
+	);
+}
+
 export function TaskDescriptionMarkdown({ body, projectId, taskId }: { body: string; projectId: string; taskId: string }) {
 	const rendererConfig = useMarkdownRendererConfig();
 	const scope = useMemo(() => ({ projectId, taskId }), [projectId, taskId]);

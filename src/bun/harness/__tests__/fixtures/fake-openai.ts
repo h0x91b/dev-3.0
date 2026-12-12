@@ -30,11 +30,14 @@ export interface FakeOpenAIOptions {
 	imagePath?: string;
 	/** How long `fake-slow` waits before streaming. */
 	slowMs?: number;
+	/** The pause between `fake-markdown`'s chunks, so a viewer sees the reply stream in. */
+	markdownChunkMs?: number;
 }
 
 export const FAKE_MODELS = [
 	"fake-bash",
 	"fake-text",
+	"fake-markdown",
 	"fake-ext",
 	"fake-codemode",
 	"fake-image",
@@ -51,6 +54,16 @@ export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
 	);
 	return JSON.stringify({ providers: { fake: { baseUrl, api: "openai-completions", apiKey, models } } }, null, 2);
 }
+
+/** A reply exercising the Markdown view, including what it must neutralise; streamed one chunk at a time. */
+export const FAKE_MARKDOWN_REPLY = [
+	"## Plan\n\nHere is **what I would do**",
+	", step by step:\n\n1. Read `README.md`\n2. Run the tests\n",
+	"3. Report back\n\n```ts\nconst answer = 6 * 7;\n```\n\n",
+	"| Step | State |\n| --- | --- |\n| read | done |\n\n",
+	"See [the docs](https://example.com/docs). ",
+	"Not a link: [click me](javascript:alert(1)). <script>alert(2)</script>",
+];
 
 type ChatMessage = { role: string; content: unknown };
 
@@ -102,8 +115,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				}),
 				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
 			];
-			const text = (content: string) => [
-				sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] }),
+			const text = (...chunks: string[]) => [
+				...chunks.map((content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] })),
 				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 } }),
 			];
 			// A read tool's image arrives as a user message after the tool result: still "after a tool".
@@ -117,7 +130,9 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const afterTool = messages.slice(promptIndex + 1).some((m) => m.role === "tool");
 
 			let parts: Uint8Array[];
-			if (afterTool || body.model === "fake-text" || body.model === "fake-slow") {
+			if (body.model === "fake-markdown") {
+				parts = text(...FAKE_MARKDOWN_REPLY);
+			} else if (afterTool || body.model === "fake-text" || body.model === "fake-slow") {
 				parts = text(`done after ${messages.length} messages`);
 			} else if (body.model === "fake-ext") {
 				parts = toolCalls([{ name: "contract_echo", args: { text: "hi" } }]);
@@ -139,11 +154,15 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);
 			}
 			const delay = body.model === "fake-slow" ? (options.slowMs ?? 5_000) : 0;
+			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
 			const stream = new ReadableStream({
 				async start(controller) {
 					if (delay) await Bun.sleep(delay);
 					try {
-						for (const part of parts) controller.enqueue(part);
+						for (const part of parts) {
+							controller.enqueue(part);
+							if (gap) await Bun.sleep(gap);
+						}
 						controller.enqueue(encoder.encode("data: [DONE]\n\n"));
 						controller.close();
 					} catch {

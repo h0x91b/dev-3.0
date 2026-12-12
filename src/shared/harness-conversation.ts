@@ -13,8 +13,10 @@ export interface HarnessTranscriptMessage {
 	at: string;
 	/** `provider/model` that wrote an assistant message. */
 	model?: string;
-	/** Set when an assistant message ended in an error or was aborted. */
+	/** Set when an assistant message ended in an error. */
 	error?: string;
+	/** Set when the user stopped it: whatever text it has is all it wrote. */
+	stopped?: true;
 }
 
 export interface HarnessModelRef {

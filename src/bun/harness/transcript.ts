@@ -141,9 +141,10 @@ function toMessage(entry: SessionEntry): HarnessTranscriptMessage | null {
 	const { message } = entry;
 	if (entry.type !== "message" || (message?.role !== "user" && message?.role !== "assistant")) return null;
 	const text = textOf(message.content);
-	const failed = message.stopReason === "error" || message.stopReason === "aborted";
+	const failed = message.stopReason === "error";
+	const stopped = message.stopReason === "aborted";
 	// Tool-call-only assistant messages carry no text; H3 renders them as cards.
-	if (!text && !failed) return null;
+	if (!text && !failed && !stopped) return null;
 	return {
 		id: entry.id as string,
 		role: message.role,
@@ -151,6 +152,7 @@ function toMessage(entry: SessionEntry): HarnessTranscriptMessage | null {
 		at: entry.timestamp ?? "",
 		...(message.role === "assistant" && message.provider && message.model ? { model: `${message.provider}/${message.model}` } : {}),
 		...(failed ? { error: message.errorMessage || message.stopReason } : {}),
+		...(stopped ? { stopped: true as const } : {}),
 	};
 }
 

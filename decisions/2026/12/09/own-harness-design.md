@@ -469,8 +469,16 @@ refuses while the setting is off.
   joined once, only if it is parsed: joining each chunk onto the rest of its line was quadratic (review 2569 D-W1). The newest 200 messages come back, with
   `truncated` set when there are older ones. The leaf is the last entry that has a `parentId` key; the session
   header is skipped, as in pi's own index.
-- **QA isolation:** a managed pi account links the non-private entries of `~/.pi/agent` into its dir, `models.json`
-  included, which may hold API keys. A QA instance therefore needs its own `HOME`, not only its own `DEV3_HOME`.
+- **QA isolation:** a managed pi account links the non-private entries of `~/.pi/agent` into its dir on every
+  resolution, `models.json` and extensions included. dev3 refuses a `HOME` override for a dev server, and the QA scope
+  keeps `HOME` real on purpose, so `qaScopeEnv` sets `DEV3_PI_AGENT_HOME` to an empty dir instead;
+  `defaultAccountPaths` reads it. Not isolated: the worker inherits dev3's env (n1), so pi also sees provider
+  `*_API_KEY` variables from the user's shell and lists their models. In QA, pick `fake/*` models only.
+
+*H2b-2 (built):* `HarnessConversationView` replaces the terminal for a harness task (`TaskWorkspacePane`), with the
+`HarnessComposer` under it. Replies render through `HarnessReplyMarkdown` (Streamdown in `taskText` mode: agent HTML
+stays literal text, unsafe link schemes are blocked) and stream while the turn runs. A stopped reply is marked
+`stopped`, not failed. The QA endpoint's `fake-markdown` model streams a Markdown reply in chunks.
 
 ### D5. Release isolation: one setting; off means hidden (decided by the user)
 

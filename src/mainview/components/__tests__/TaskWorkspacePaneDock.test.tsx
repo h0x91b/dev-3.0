@@ -19,6 +19,10 @@ vi.mock("../TaskTerminal", () => ({
 	default: ({ taskId }: { taskId: string }) => <div data-testid="terminal-view">terminal:{taskId}</div>,
 }));
 
+vi.mock("../HarnessConversationView", () => ({
+	default: ({ taskId }: { taskId: string }) => <div data-testid="harness-conversation-view">harness:{taskId}</div>,
+}));
+
 vi.mock("../TaskDiffViewer", () => ({
 	default: () => <div data-testid="diff-viewer" />,
 }));
@@ -158,13 +162,13 @@ describe("TaskWorkspacePane artifact dock", () => {
 });
 
 describe("TaskWorkspacePane — harness task", () => {
-	it("shows the empty conversation view instead of a terminal and leaves tmux alone", async () => {
+	it("shows the conversation view instead of a terminal and leaves tmux alone", async () => {
 		const { api } = await import("../../rpc");
 		vi.mocked(api.request.exitCopyModeAllPanes).mockClear();
 		const harnessTask = { ...task, agentHost: "harness" as const };
 		renderPane({ tasks: [harnessTask] });
 		expect(screen.getByTestId("harness-conversation-view")).toBeInTheDocument();
-		expect(screen.getByRole("heading", { name: "No conversation yet" })).toBeInTheDocument();
+		expect(screen.getByTestId("harness-conversation-view")).toHaveTextContent("harness:t1");
 		expect(screen.queryByTestId("terminal-view")).toBeNull();
 		expect(api.request.exitCopyModeAllPanes).not.toHaveBeenCalled();
 	});

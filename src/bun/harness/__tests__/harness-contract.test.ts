@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
+import { FAKE_MARKDOWN_REPLY } from "./fixtures/fake-openai";
 
 const REPO = resolve(__dirname, "../../../..");
 const DRIVER = resolve(__dirname, "fixtures/contract-driver.ts");
@@ -472,7 +473,7 @@ describe("conversation (H2b)", () => {
 		expect(models).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "fake", id: "fake-text" })]));
 	});
 
-	it("sends two messages and reads them back from pi's session as text-only user and assistant turns", () => {
+	it("sends three messages and reads them back from pi's session as text-only user and assistant turns", () => {
 		const out = output<Conversation>("conversation");
 		expect(out.before.messages).toEqual([]);
 		expect(out.before.composer.choice).toEqual({ accountId: "contract", model: { provider: "fake", id: "fake-text" } });
@@ -482,6 +483,8 @@ describe("conversation (H2b)", () => {
 			{ role: "assistant", text: expect.stringMatching(/^done after \d+ messages$/), model: "fake/fake-text" },
 			{ role: "user", text: "and **again**", model: undefined },
 			{ role: "assistant", text: expect.stringMatching(/^done after \d+ messages$/), model: "fake/fake-text" },
+			{ role: "user", text: "now in Markdown", model: undefined },
+			{ role: "assistant", text: FAKE_MARKDOWN_REPLY.join(""), model: "fake/fake-markdown" },
 		]);
 	});
 
