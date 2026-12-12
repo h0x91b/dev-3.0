@@ -116,7 +116,7 @@ Keyboard-only, one `PaletteShell`; modes, hotkeys and rules: the palette note un
 
 | Surface | Purpose | Allowed | Forbidden | Evidence |
 |---|---|---|---|---|
-| Global header | Location + switching + app utilities | breadcrumb, destination, project switcher, settings/changelog entry, tmux manager, prevent-sleep (awake) toggle, **≤3 resource pills** (memory, CPU, disk; each only at warn/critical), **≤1 conditional agent-traffic pill** (§5.9), **the stale-tmux pill** (§12.6), agent rate-limit readout (dwell-armed account switch; Sessions link) | task-scoped action, dense filters, destructive primary | `GlobalHeader.tsx` |
+| Global header | Location + switching + app utilities | breadcrumb, destination, project switcher, settings/changelog entry, tmux manager, prevent-sleep (awake) toggle, **≤3 resource pills** (memory, CPU, disk; each only at warn/critical), **≤1 conditional agent-traffic pill** (§5.9), stale-tmux pill (§12.6), agent rate-limit readout (dwell-armed account switch; Sessions link) | task-scoped action, dense filters, destructive primary | `GlobalHeader.tsx` |
 | Application menu (native) | Canonical home for the full action taxonomy | every action type | — | `application-menu.ts`, `menu-actions.ts` |
 | Board (`BoardHost`, §5.11) | Primary work surface, one board view at a time | shared filter row (token DSL + funnel; label chips are a view of it), view + Active|All switches + options; Kanban: cards, create-in-column, drag-move, column config | durable global config, route state | `BoardHost.tsx`, `KanbanView.tsx`, `LabelFilterBar.tsx`, `FilterFunnel.tsx` |
 | Task card | Compact task summary | status dot, labels, variant dots (≤3 → sibling popover), open, context menu, git badge, native-backend marker (§5.6), held-messages chip, **one dev-server split control (open \| stop, §9)** | full settings, global destination, unbounded dot rows, dev-server start/restart/logs | `TaskCard.tsx` (large: watch density) |
@@ -757,7 +757,7 @@ Evidence: `BottomSheet.tsx` — used by `GlobalHeader` narrow kebab, `ActivityOv
 
 | Surface | Narrow budget | Overflow rule |
 |---|---|---|
-| Global header utilities | logo + breadcrumb + **1** overflow kebab + the stale-tmux pill (icon-only, never folds) | everything else into the kebab/sheet; agent traffic is desktop-only (§5.9) |
+| Global header utilities | logo + breadcrumb + **1** overflow kebab + stale-tmux pill (icon-only, never folds) | everything else into the kebab/sheet; agent traffic is desktop-only (§5.9) |
 | Page primary action | 1 (a FAB or header button) | rest into a bottom sheet |
 | Inspector | 1 summary bar (+ conditional output readouts) | all *actions* into the actions sheet |
 | Any toolbar/action row | **shed, never stack** — one row that drops its lowest-priority items in a declared order; wrapping to a second row is not an option | shed item moves to the bottom sheet |

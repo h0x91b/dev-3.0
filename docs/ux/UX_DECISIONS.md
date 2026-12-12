@@ -10,7 +10,7 @@ reasoning (48 of 50 dates), so the record wins and this file stays an index. Wri
 in full only while no record exists — the case for 84 below, whose reasoning lives nowhere
 else, so never compact them by deleting it.
 
-2026-12-11 - A stale tmux server is a header pill at every width, not a launch toast (yaml `global_header`). Why: decisions/2026/12/11/stale-tmux-server-pill.md.
+2026-12-11 - Stale tmux server = header pill at every width, not a launch toast (yaml `global_header`). Why: decisions/2026/12/11/stale-tmux-server-pill.md.
 
 2026-11-21 - Named saved views are presets atop the board view `Select` (bible §5.11, yaml `board_view_host`). Why: decisions/2026/11/21/named-saved-views-are-presets.md.
 

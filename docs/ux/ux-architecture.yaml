@@ -215,7 +215,7 @@ ux_architecture:
     global_header:
       purpose: "Breadcrumb location, project switcher, and app-level destinations/utilities."
       allowed: ["history_nav", "breadcrumb", "destination", "project_switcher", "variant_switcher", "changelog", "settings_entry", "tmux_session_manager", "prevent_sleep_toggle", "agent_rate_limit_indicator", "ambient_resource_readout", "agent_traffic_readout", "stale_tmux_pill"]
-      stale_tmux_pill: { budget: 1, spec: "Only while the tmux server is stale; click = the restart confirm; icon-only on narrow, never folded. Why: decisions/2026/12/11/stale-tmux-server-pill.md", status: "observed" }
+      stale_tmux_pill: { budget: 1, spec: "Only while the tmux server is stale; click = restart confirm; never folded on narrow. Why: decisions/2026/12/11/stale-tmux-server-pill.md", status: "observed" }
       agent_rate_limit_indicator:
         budget: 1
         spec: "Readout of the account-wide Claude/Codex limit windows, hidden until data exists. Hover drops a panel; its rows ARM only after a 300ms dwell in the panel, gating its single mutation: picking the default account for new launches (preselect only; running sessions keep their login), success toast as receipt. No confirm; no gate outside the panel (as a pill click, the rows read as dead). NO configuration here; Settings owns it. Below accounts: ONE read-only Sessions strip (summary, <=3 attention rows, ungated link to sessions_screen). Why: decisions/2026/08/29/arm-the-usage-rows-on-dwell-not-on-a-pin.md, decisions/2026/10/01/per-task-claude-session-stats.md."
