@@ -12,7 +12,8 @@ import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 
 export type HarnessTurnChange =
 	| { kind: "started" }
-	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string }
+	/** `question`: the turn settled on an `ask_user` question, which waits for the user. */
+	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; question?: string }
 	/** No turn runs: what the ledger says about the last one. */
 	| { kind: "idle"; interrupted: boolean; everRan: boolean };
 
@@ -31,6 +32,11 @@ const STOP_CAUSE_REASONS: Record<HarnessStopCause, string> = {
 	"unresponsive-worker": "The harness worker stopped responding during the turn",
 	"worker-stopped": "The harness worker stopped during the turn",
 };
+
+function clipReason(text: string): string {
+	const flat = text.replace(/\s+/g, " ").trim();
+	return flat.length > MAX_REASON_ERROR_CHARS ? `${flat.slice(0, MAX_REASON_ERROR_CHARS - 1)}…` : flat;
+}
 
 /** Why an ended turn needs the user, or null when it ended as asked. */
 export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "ended" }>): string | null {
@@ -57,6 +63,7 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 	if (change.kind === "ended") {
 		const failure = harnessTurnFailure(change);
 		if (failure) return { status: "user-questions", attention: failure };
+		if (change.question) return { status: "user-questions", attention: `The agent asks: ${clipReason(change.question)}` };
 		const target = getAgentHookTargetStatus("Stop", status, HARNESS_STOP_TARGET);
 		return target ? { status: target } : null;
 	}

@@ -71,6 +71,14 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 		  }
 	);
 
+/** A question the agent asked with `ask_user`: its turn ended on it, and the user's next message answers it. */
+export interface HarnessQuestion {
+	toolCallId: string;
+	question: string;
+	/** Short answers to pick from; empty when the answer is free text. */
+	options: string[];
+}
+
 export interface HarnessModelRef {
 	provider: string;
 	id: string;
@@ -114,6 +122,8 @@ export interface HarnessConversation {
 	newerVersion: boolean;
 	/** Messages dev3 queued for the agent (`dev3 message`, the description) that no turn has taken yet. */
 	queued: number;
+	/** The question the last turn ended on, while no turn has answered it; null while a turn runs. */
+	question: HarnessQuestion | null;
 	composer: HarnessComposerState;
 }
 

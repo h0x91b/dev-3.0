@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessBlock, HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
 import HarnessConversationView, { type AgentMessageProps, sameOwnTools } from "../../components/HarnessConversationView";
@@ -47,6 +47,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,
+		question: null,
 		composer: { accounts: [{ id: "acc-1", label: "Work", signedIn: true }], choice },
 		...over,
 	};
@@ -690,6 +691,73 @@ describe("HarnessConversationView run states", () => {
 		expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		expect(screen.queryByRole("alert")).toBeNull();
+	});
+});
+
+describe("HarnessConversationView ask_user (H4b-1)", () => {
+	const question = { toolCallId: "ask-2", question: "Which database?", options: ["Postgres", "SQLite"] };
+	const asking = (id: string, text: string, options: unknown, result: { text: string; isError?: boolean } = { text: "shown" }) => ({
+		id: `a-${id}`,
+		role: "assistant" as const,
+		at: "",
+		blocks: [{ kind: "tool" as const, id, name: "ask_user", args: { question: text, options }, result: { isError: false, ...result } }],
+	});
+	const stored = [
+		{ id: "u1", role: "user" as const, text: "set it up", at: "" },
+		asking("ask-1", "Which port?", ["3000", "8080"]),
+		{ id: "u2", role: "user" as const, text: "3000", at: "" },
+		// The transcript clips a long list of options to text; the host's own record of the question keeps them.
+		asking("ask-2", "Which database?", '["Postgres", "SQ…'),
+	];
+	const group = () => screen.queryByRole("group", { name: "The agent asks" });
+
+	it("answers the question the conversation waits on with one click, and shows earlier ones as a record", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		const options = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement).getAllByRole("button");
+		expect(options.map((option) => option.textContent)).toEqual(["Postgres", "SQLite"]);
+		const [older, pending] = screen.getAllByTestId("harness-question");
+		expect(older).toHaveTextContent("Which port?");
+		expect(within(older).queryByRole("button")).toBeNull();
+		expect(within(older).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["3000", "8080"]);
+		expect(pending).toHaveTextContent("Which database?");
+		expect(screen.queryByTestId("harness-tool-card")).toBeNull();
+		expect(input().placeholder).toBe("Answer the agent's question");
+
+		fireEvent.click(options[1]);
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "SQLite" }));
+		push({ runId: "run-1", kind: "turn-started", prompt: "SQLite", at: "" });
+		expect(group()).toBeNull();
+		expect(input().placeholder).toBe("Message the agent");
+	});
+
+	it("takes no answer for a question the host does not say is waiting, or while a turn runs", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+		renderView();
+		await screen.findAllByTestId("harness-question");
+		expect(group()).toBeNull();
+		expect(input().placeholder).toBe("Message the agent");
+		cleanup();
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, runningRunId: "run-9" }));
+		renderView();
+		await screen.findAllByTestId("harness-question");
+		expect(group()).toBeNull();
+	});
+
+	it("keeps the options and says why when the answer is not sent", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		request.sendHarnessMessage.mockRejectedValueOnce(new Error("busy"));
+		renderView();
+		fireEvent.click(within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement).getByRole("button", { name: "Postgres" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Not sent: busy");
+		expect(within(group() as HTMLElement).getByRole("button", { name: "Postgres" })).toBeEnabled();
+	});
+
+	it("shows an ask_user call pi refused as a failed tool, not a question", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [asking("ask-x", "Which?", ["a"], { text: "invalid arguments", isError: true })] }));
+		renderView();
+		expect(await screen.findByTestId("harness-tool-card")).toHaveAttribute("data-tool", "ask_user");
+		expect(screen.queryByTestId("harness-question")).toBeNull();
 	});
 });
 

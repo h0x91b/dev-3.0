@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CANCELLED_TOOL_REASON, cancelGuard, contextFilesFor, isInsideDir, projectSessionEvent, projectTrustFor } from "../turn";
+import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, CANCELLED_TOOL_REASON, askUserExtension, cancelGuard, contextFilesFor, isInsideDir, projectSessionEvent, projectTrustFor } from "../turn";
 
 describe("projectTrustFor", () => {
 	it("is false by default: nobody is there to answer a trust prompt", () => {
@@ -91,5 +91,54 @@ describe("cancelGuard", () => {
 		expect(handlers.get("tool_call")?.({}, { abort })).toEqual({ block: true, reason: CANCELLED_TOOL_REASON, terminate: true });
 		handlers.get("agent_start")?.({}, { abort });
 		expect(abort).toHaveBeenCalledOnce();
+	});
+});
+
+describe("askUserExtension (H4b-1)", () => {
+	type Tool = { name: string; exposure: string; execute: (id: string, params: { question: string; options?: string[] }) => Promise<{ content: unknown[]; details: unknown; terminate?: boolean }> };
+	function load() {
+		const handlers = new Map<string, (event: unknown) => unknown>();
+		const tools: Tool[] = [];
+		const asked: unknown[] = [];
+		const pi = { on: (event: string, handler: (event: unknown) => unknown) => handlers.set(event, handler), registerTool: (tool: Tool) => tools.push(tool) };
+		(askUserExtension((question) => asked.push(question)) as unknown as (api: typeof pi) => void)(pi);
+		const assistant = (...calls: string[]) =>
+			handlers.get("message_end")?.({ message: { role: "assistant", content: calls.map((name, i) => ({ type: "toolCall", id: `${name}-${i}`, name })) } });
+		return { handlers, tool: tools[0], asked, assistant, call: (toolCallId: string) => handlers.get("tool_call")?.({ toolCallId }) };
+	}
+
+	it("registers ask_user for the model only, ending the turn on a trimmed, bounded question", async () => {
+		const { tool, asked } = load();
+		expect(tool).toMatchObject({ name: "ask_user", exposure: "model-only" });
+		const result = await tool.execute("call-1", { question: "  Which one?  ", options: [" A ", "", "  ", ...Array.from({ length: 8 }, (_, i) => `o${i}`), "x".repeat(500)] });
+		const question = { toolCallId: "call-1", question: "Which one?", options: ["A", "o0", "o1", "o2", "o3", "o4"] };
+		expect(result).toEqual({ content: [{ type: "text", text: ASK_USER_SHOWN }], details: question, terminate: true });
+		expect(asked).toEqual([question]);
+		expect((await tool.execute("call-2", { question: "x".repeat(5_000), options: ["y".repeat(500)] })).details).toEqual({
+			toolCallId: "call-2",
+			question: "x".repeat(2_000),
+			options: ["y".repeat(200)],
+		});
+	});
+
+	it("blocks, and terminates, every other call of the message that asks, and only of that message", () => {
+		const { assistant, call } = load();
+		assistant("bash", "read");
+		expect(call("bash-0")).toBeUndefined();
+		assistant("ask_user", "bash");
+		expect(call("ask_user-0")).toBeUndefined();
+		expect(call("bash-1")).toEqual({ block: true, reason: ASK_USER_BATCH_REASON, terminate: true });
+		assistant("bash");
+		expect(call("bash-0")).toBeUndefined();
+	});
+
+	it("withdraws a question once a later assistant message follows it", async () => {
+		const { tool, asked, assistant, handlers } = load();
+		assistant("ask_user");
+		await tool.execute("ask_user-0", { question: "Which?" });
+		handlers.get("message_end")?.({ message: { role: "toolResult" } });
+		expect(asked[asked.length - 1]).toMatchObject({ question: "Which?" });
+		assistant();
+		expect(asked[asked.length - 1]).toBeNull();
 	});
 });

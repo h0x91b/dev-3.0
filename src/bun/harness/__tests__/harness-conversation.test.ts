@@ -50,7 +50,7 @@ const textDelta = (delta: string): HarnessEvent => ({ type: "message_update", as
 
 interface FakeScript {
 	deltas?: string[];
-	result?: Partial<HarnessTurnResult>;
+	result?: Partial<HarnessTurnResult> | ((request: HarnessTurnRequest) => Partial<HarnessTurnResult>);
 	/** An abort ends the turn, as pi's cancel guard does. */
 	abortEnds?: boolean;
 	/** Emits before `runTurn` returns, which the real worker cannot do. */
@@ -94,7 +94,7 @@ function fakeWorker(script: FakeScript = {}) {
 				onEvent?.({ type: "message_end", message: { role: "assistant" } });
 			}
 			live.delete(request.runId);
-			return { runId: request.runId, outcome: "settled", piVersion: "1.7.0", ...script.result } as HarnessTurnResult;
+			return { runId: request.runId, outcome: "settled", piVersion: "1.7.0", ...(typeof script.result === "function" ? script.result(request) : script.result) } as HarnessTurnResult;
 		},
 	};
 	return { worker: worker as unknown as HarnessAccountWorker, abort };
@@ -823,6 +823,28 @@ describe("harness conversations", () => {
 			});
 			const view = await conversations.conversation(project, task);
 			expect(view.messages[0]).toMatchObject({ parts: [peer, { kind: "text", text: "a hand-off" }] });
+		});
+
+		it("holds every queue drain while the agent's question waits; the user's answer goes first, the queue after it (H4b-1)", async () => {
+			const question = { toolCallId: "call-ask", question: "Which database?", options: ["Postgres", "SQLite"] };
+			const { conversations } = service({}, undefined, null, { result: (request) => (request.prompt === "set it up" ? { question } : {}) });
+			await conversations.send(project, task, "set it up");
+			release();
+			await settledPushes();
+			expect(boardChanges[boardChanges.length - 1].change).toMatchObject({ kind: "ended", outcome: "settled", question: "Which database?" });
+			expect(readLedger(taskDir()).find((record) => record.type === "run-end")).toMatchObject({ question });
+			expect((await conversations.conversation(project, task)).question).toEqual(question);
+
+			conversations.enqueue(project, task, "from a peer");
+			await conversations.drain(project, task);
+			expect(requests.map((request) => request.prompt)).toEqual(["set it up"]);
+
+			await conversations.send(project, task, "Postgres");
+			expect((await conversations.conversation(project, task)).question).toBeNull();
+			release();
+			await vi.waitFor(() => expect(requests.map((request) => request.prompt)).toEqual(["set it up", "Postgres", "from a peer"]));
+			release();
+			await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(3));
 		});
 
 		it("does not count answered leftovers against the inbox's bound (review 2574 D-N2)", () => {

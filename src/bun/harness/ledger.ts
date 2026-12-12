@@ -5,6 +5,7 @@
  */
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { HarnessQuestion } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 import { compareVersions } from "./versions";
 
@@ -45,6 +46,8 @@ export type LedgerRecord =
 			promptSent?: boolean;
 			/** Who stopped it: the user's Stop, or the task's teardown (finished, hibernated). A deadline is `stopCause`. */
 			stoppedBy?: HarnessStoppedBy;
+			/** The `ask_user` question it ended on: waiting until a later turn starts (H4b-1). */
+			question?: HarnessQuestion;
 	  }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string };
 
@@ -109,6 +112,15 @@ export function lastRunHeld(records: LedgerRecord[]): boolean {
 	if (!last) return false;
 	const end = records.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last);
 	return Boolean(end && (end.stoppedBy === "user" || end.promptSent === false || end.outcome === "refused"));
+}
+
+/** The question the newest run ended on, or null: any later turn, the user's answer included, replaces it. */
+export function pendingQuestion(records: LedgerRecord[]): HarnessQuestion | null {
+	let last: string | null = null;
+	for (const record of records) if (record.type === "run-start") last = record.runId;
+	if (!last) return null;
+	const end = records.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last);
+	return end?.question ?? null;
 }
 
 /** Turns that started and never ended: they died with the dev3 that ran them. */

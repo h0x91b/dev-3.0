@@ -41,6 +41,16 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessBoardMove({ kind: "ended", outcome: "error" }, "completed")).toBeNull();
 	});
 
+	it("a turn that ended on the agent's question parks the card in Has Questions, naming it (H4b-1)", () => {
+		expect(harnessBoardMove({ ...settled, question: "Which\ndatabase?" }, "in-progress")).toEqual({
+			status: "user-questions",
+			attention: "The agent asks: Which database?",
+		});
+		const long = harnessBoardMove({ ...settled, question: "x".repeat(1_000) }, "in-progress");
+		expect(long?.attention).toHaveLength("The agent asks: ".length + 300);
+		expect(harnessBoardMove({ ...settled, question: "Which?" }, "completed")).toBeNull();
+	});
+
 	it("names every way a turn can end without the user asking", () => {
 		const reason = (over: object) => harnessTurnFailure({ ...settled, ...over } as Parameters<typeof harnessTurnFailure>[0]);
 		expect(reason({})).toBeNull();

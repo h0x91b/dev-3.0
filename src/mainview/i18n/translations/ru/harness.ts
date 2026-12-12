@@ -7,6 +7,8 @@ const harness = {
 	"harness.emptyBody": "Сообщения уходят в {model} на аккаунте {account}.",
 	"harness.you": "Вы",
 	"harness.trafficFrom": "От",
+	"harness.questionHeading": "Агент спрашивает",
+	"harness.answerPlaceholder": "Ответьте на вопрос агента",
 	"harness.agent": "Агент",
 	"harness.working": "Работает…",
 	"harness.replyFailed": "Ответ не удался: {error}",

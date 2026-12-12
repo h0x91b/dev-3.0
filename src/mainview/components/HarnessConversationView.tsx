@@ -1,9 +1,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { HarnessAgentMessagePart, HarnessBlock, HarnessToolResult, HarnessTranscriptMessage, HarnessUserPart } from "../../shared/harness-conversation";
+import type { HarnessAgentMessagePart, HarnessBlock, HarnessQuestion, HarnessToolResult, HarnessTranscriptMessage, HarnessUserPart } from "../../shared/harness-conversation";
 import { type OpenTools, OpenToolsContext, ThinkingCard, ToolCard, type ToolState } from "../harness/HarnessBlocks";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useT } from "../i18n";
+import { api } from "../rpc";
 import { AgentTrafficIcon } from "./HeaderIcons";
 import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
@@ -90,6 +91,83 @@ const TextBlock = memo(function TextBlock({ text, projectId, taskId, streaming }
 	return <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} />;
 });
 
+const ASK_USER_TOOL = "ask_user";
+
+/** What an `ask_user` call asked, read from its arguments; null when they are not a question. */
+export function askedQuestion(block: { id: string; name: string; args: Record<string, unknown> }): HarnessQuestion | null {
+	if (block.name !== ASK_USER_TOOL || typeof block.args.question !== "string" || !block.args.question.trim()) return null;
+	const options = Array.isArray(block.args.options) ? block.args.options.filter((option): option is string => typeof option === "string" && option.trim() !== "") : [];
+	return { toolCallId: block.id, question: block.args.question.trim(), options: options.map((option) => option.trim()) };
+}
+
+interface QuestionCardProps {
+	question: HarnessQuestion;
+	/** Only the question the conversation waits on takes an answer; an earlier one is a record of what was asked. */
+	onAnswer?: (answer: string) => Promise<void>;
+	projectId: string;
+	taskId: string;
+}
+
+/** An `ask_user` question (H4b-1): an option sends its text as the user's next message, as typing it would. */
+function QuestionCard({ question, onAnswer, projectId, taskId }: QuestionCardProps) {
+	const t = useT();
+	const [sending, setSending] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const headingId = `harness-question-${question.toolCallId}`;
+	const answer = async (option: string) => {
+		if (!onAnswer || sending) return;
+		setSending(true);
+		setError(null);
+		try {
+			await onAnswer(option);
+		} catch (err) {
+			setError(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
+		} finally {
+			setSending(false);
+		}
+	};
+	return (
+		<section className="rounded-xl bg-raised px-3.5 py-3 shadow-[0_0_0_1px_rgb(var(--border-default))]" aria-labelledby={headingId} data-testid="harness-question">
+			<h4 id={headingId} className="text-xs font-semibold text-fg-3">
+				{t("harness.questionHeading")}
+			</h4>
+			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg text-pretty">
+				<TaskRefText text={question.question} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
+			</p>
+			{question.options.length > 0 &&
+				(onAnswer ? (
+					<div role="group" aria-labelledby={headingId} className="mt-2.5 flex flex-wrap gap-2">
+						{question.options.map((option, index) => (
+							<button
+								key={index}
+								type="button"
+								disabled={sending}
+								onClick={() => void answer(option)}
+								className="min-h-9 max-w-full rounded-lg bg-elevated px-3 py-1.5 text-left text-sm text-fg break-words shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-elevated-hover active:scale-[0.96] transition-transform disabled:cursor-not-allowed disabled:opacity-60 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
+								data-testid="harness-question-option"
+							>
+								{option}
+							</button>
+						))}
+					</div>
+				) : (
+					<ul className="mt-1.5 list-disc pl-5 text-sm text-fg-3" data-testid="harness-question-options">
+						{question.options.map((option, index) => (
+							<li key={index} className="break-words">
+								{option}
+							</li>
+						))}
+					</ul>
+				))}
+			{error && (
+				<p role="alert" className="mt-2 text-xs text-danger">
+					{error}
+				</p>
+			)}
+		</section>
+	);
+}
+
 function toolState(result: HarnessToolResult | undefined, running: boolean): ToolState {
 	if (result) return result.isError ? "failed" : "done";
 	return running ? "running" : "unfinished";
@@ -106,6 +184,9 @@ export interface AgentMessageProps {
 	streaming?: boolean;
 	error?: string;
 	stopped?: boolean;
+	/** The `ask_user` question the conversation waits on, as the host recorded it: it alone takes an answer. */
+	pendingQuestion?: HarnessQuestion | null;
+	onAnswer?: (answer: string) => Promise<void>;
 }
 
 /** A progress push renews the whole overlay; a message re-renders only when one of its own tools changed (review 2571 n6). */
@@ -115,7 +196,7 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, streaming = false, error, stopped = false }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, streaming = false, error, stopped = false, pendingQuestion = null, onAnswer }: AgentMessageProps) {
 	const t = useT();
 	return (
 		<article className="flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
@@ -126,6 +207,11 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 				if (block.kind === "thinking") return <ThinkingCard key={index} text={block.text} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} />;
 				const live = tools[block.id];
 				const result = ("result" in block ? block.result : undefined) ?? live?.result;
+				const question = result?.isError ? null : askedQuestion(block);
+				if (question) {
+					const pending = pendingQuestion?.toolCallId === block.id ? pendingQuestion : null;
+					return <QuestionCard key={block.id} question={pending ?? question} onAnswer={pending ? onAnswer : undefined} projectId={projectId} taskId={taskId} />;
+				}
 				return (
 					<ToolCard
 						key={block.id}
@@ -178,6 +264,12 @@ function messageKey(message: HarnessTranscriptMessage, index: number): string {
 function HarnessConversationView({ projectId, taskId, navigate }: HarnessConversationViewProps) {
 	const t = useT();
 	const { state, live, tools, ended, reload, setChoice } = useHarnessConversation(projectId, taskId);
+	const answerQuestion = useCallback(
+		async (answer: string) => {
+			await api.request.sendHarnessMessage({ projectId, taskId, text: answer });
+		},
+		[projectId, taskId],
+	);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [stuck, setStuck] = useState(true);
 	const stuckRef = useRef(true);
@@ -269,6 +361,8 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 
 	const { composer, runningRunId, interrupted, newerVersion, queued } = state.conversation;
 	const running = runningRunId ?? live?.runId ?? null;
+	// The host's own record of the question, not one read from the transcript; gone once any turn starts.
+	const pendingQuestion = running === null && !newerVersion ? state.conversation.question : null;
 	// Opened onto a running turn: its earlier messages are stored, and a tool after its prompt may still run.
 	const lastPrompt = messages.map((message) => message.role).lastIndexOf("user");
 	const storedToolsRun = running !== null && live !== null && !live.prompt;
@@ -314,6 +408,8 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 										toolsRun={storedToolsRun && index > lastPrompt}
 										error={message.error}
 										stopped={message.stopped}
+										pendingQuestion={pendingQuestion}
+										onAnswer={answerQuestion}
 										projectId={projectId}
 										taskId={taskId}
 									/>
@@ -357,7 +453,7 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
-			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} onChoice={setChoice} navigate={navigate} />
+			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} onChoice={setChoice} navigate={navigate} />
 		</section>
 	);
 }

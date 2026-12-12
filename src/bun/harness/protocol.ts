@@ -3,6 +3,7 @@
  * worker (`src/bun/workers/harness-worker.ts`). Plain data only: they cross `postMessage`.
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
+import type { HarnessQuestion } from "../../shared/harness-conversation";
 
 /** One harness turn: one user message, run to settle, then everything task-specific is dropped. */
 export interface HarnessTurnRequest {
@@ -67,6 +68,8 @@ export interface HarnessTurnResult {
 	stopCause?: HarnessStopCause;
 	/** False when the turn ended before pi had the prompt; absent when nobody knows (the worker died). */
 	promptSent?: boolean;
+	/** The `ask_user` question the turn ended on, if it settled on one. */
+	question?: HarnessQuestion;
 }
 
 /** A pi session event, projected to plain data (`projectSessionEvent`). */
