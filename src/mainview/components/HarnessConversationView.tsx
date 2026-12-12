@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { ThinkingCard, ToolCard, type ToolState } from "../harness/HarnessBlocks";
 import HarnessComposer from "../harness/HarnessComposer";
@@ -111,6 +111,9 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 	const { state, live, tools, ended, reload, setChoice } = useHarnessConversation(projectId, taskId);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [stuck, setStuck] = useState(true);
+	const stuckRef = useRef(true);
+	stuckRef.current = stuck;
+	const lastScrollTop = useRef(0);
 	const [announcement, setAnnouncement] = useState("");
 
 	const messages = state.status === "ready" ? state.conversation.messages : [];
@@ -124,10 +127,27 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 		setAnnouncement(ended.outcome === "settled" ? t("harness.replyFinished") : ended.outcome === "aborted" ? t("harness.turnStopped") : t("harness.turnFailed", { error: ended.error ?? ended.outcome }));
 	}, [ended, t]);
 
+	// Content that grows after a render (Markdown finishing a block, an image loading) never scrolls up: only
+	// the reader moving up lets go of the bottom, and reaching it again holds on.
 	const onScroll = () => {
 		const el = scrollRef.current;
-		if (el) setStuck(el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX);
+		if (!el) return;
+		if (el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX) setStuck(true);
+		else if (el.scrollTop < lastScrollTop.current) setStuck(false);
+		lastScrollTop.current = el.scrollTop;
 	};
+
+	const observer = useRef<ResizeObserver | null>(null);
+	const followContent = useCallback((content: HTMLDivElement | null) => {
+		observer.current?.disconnect();
+		observer.current = null;
+		if (!content) return;
+		observer.current = new ResizeObserver(() => {
+			const el = scrollRef.current;
+			if (el && stuckRef.current) el.scrollTop = el.scrollHeight;
+		});
+		observer.current.observe(content);
+	}, []);
 
 	const jumpToLatest = () => {
 		const el = scrollRef.current;
@@ -184,7 +204,7 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 							{account && <p className="max-w-sm text-xs text-fg-muted text-pretty">{t("harness.emptyBody", { model, account })}</p>}
 						</div>
 					) : (
-						<div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-5">
+						<div ref={followContent} className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-5">
 							{state.conversation.truncated && (
 								<p className="text-center text-xs text-fg-muted" data-testid="harness-older-hidden">
 									{t("harness.olderHidden")}

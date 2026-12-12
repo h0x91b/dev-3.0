@@ -539,3 +539,54 @@ describe("HarnessConversationView run states", () => {
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 });
+
+describe("HarnessConversationView following the latest message", () => {
+	const stored = [
+		{ id: "u1", role: "user" as const, text: "q", at: "" },
+		{ id: "a1", role: "assistant" as const, blocks: [{ kind: "text" as const, text: "a" }], at: "" },
+	];
+	function geometry(el: HTMLElement, box: { scrollHeight: number; clientHeight: number }) {
+		Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => box.scrollHeight });
+		Object.defineProperty(el, "clientHeight", { configurable: true, get: () => box.clientHeight });
+	}
+
+	it("keeps following when the content grows under it, and lets go only when the reader scrolls up", async () => {
+		const observed = new Map<Element, () => void>();
+		const original = globalThis.ResizeObserver;
+		globalThis.ResizeObserver = class {
+			constructor(private callback: () => void) {}
+			observe(target: Element) {
+				observed.set(target, this.callback);
+			}
+			disconnect() {}
+			unobserve() {}
+		} as unknown as typeof ResizeObserver;
+		// The transcript's content column, which grows as messages render.
+		const resized = () => observed.get(screen.getByTestId("harness-user-message").parentElement!)!();
+		try {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+			renderView();
+			await screen.findByText("q");
+			const el = screen.getByTestId("harness-transcript");
+			const box = { scrollHeight: 1000, clientHeight: 400 };
+			geometry(el, box);
+			el.scrollTop = 600;
+			fireEvent.scroll(el);
+			// A block finished rendering after the scroll: the bottom moved away, but nobody scrolled up.
+			box.scrollHeight = 1200;
+			fireEvent.scroll(el);
+			expect(screen.queryByTestId("harness-jump-latest")).toBeNull();
+			act(() => resized());
+			expect(el.scrollTop).toBe(1200);
+			// The reader scrolls up: the view stays where they put it, even as more arrives.
+			el.scrollTop = 300;
+			fireEvent.scroll(el);
+			expect(screen.getByTestId("harness-jump-latest")).toBeInTheDocument();
+			box.scrollHeight = 1500;
+			act(() => resized());
+			expect(el.scrollTop).toBe(300);
+		} finally {
+			globalThis.ResizeObserver = original;
+		}
+	});
+});
