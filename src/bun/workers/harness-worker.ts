@@ -5,10 +5,18 @@
  * thread never loads pi. Its env (PI_CODING_AGENT_DIR, privacy flags) is set by the host at
  * spawn. Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
+import { heapStats } from "bun:jsc";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
-import type { HarnessTurnResult, HarnessWorkerData, HostToWorker, WorkerToHost } from "../harness/protocol";
+import {
+	HEARTBEAT_INTERVAL_MS,
+	type HarnessTurnResult,
+	type HarnessWorkerData,
+	type HarnessWorkerStats,
+	type HostToWorker,
+	type WorkerToHost,
+} from "../harness/protocol";
 import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
 
@@ -18,6 +26,12 @@ const live = new Map<string, HarnessTurnHandle>();
 const loading = new Set<string>();
 const abortedWhileLoading = new Set<string>();
 let piModule: Promise<PiModule> | null = null;
+let turnsServed = 0;
+let sessionsCreated = 0;
+let sessionsCollected = 0;
+const sessionGone = new FinalizationRegistry<undefined>(() => {
+	sessionsCollected += 1;
+});
 
 // Before pi loads: every spawn pi makes without an env must see this account's env.
 inheritWorkerEnvInSpawns({
@@ -27,6 +41,19 @@ inheritWorkerEnvInSpawns({
 
 function post(message: WorkerToHost): void {
 	parentPort?.postMessage(message);
+}
+
+let codeLoads = 0;
+/** Tells the host before the thread may block on loading code, so silence then is judged by the load window. */
+async function whileLoadingCode<T>(load: () => Promise<T>): Promise<T> {
+	codeLoads += 1;
+	post({ type: "loading-code", depth: codeLoads });
+	try {
+		return await load();
+	} finally {
+		codeLoads -= 1;
+		post({ type: "loading-code", depth: codeLoads });
+	}
 }
 
 function loadPi(): Promise<PiModule> {
@@ -53,11 +80,28 @@ function unstartedResult(runId: string, outcome: HarnessTurnResult["outcome"], p
 	} satisfies HarnessTurnResult;
 }
 
+async function collectStats(): Promise<HarnessWorkerStats> {
+	// Finalizers run after a collection, on a later tick: collect, let them run, collect again.
+	Bun.gc(true);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	Bun.gc(true);
+	const counts = heapStats().objectTypeCounts;
+	return {
+		heapUsedMb: Math.round(process.memoryUsage().heapUsed / 1_048_576),
+		turnsServed,
+		liveSessions: sessionsCreated - sessionsCollected,
+		liveObjects: (counts.Object ?? 0) + (counts.Array ?? 0) + (counts.Function ?? 0),
+	};
+}
+
 // An extension's stray timer or rejected promise must not end the worker, nor every turn in it.
 process.on("uncaughtException", (error) => post({ type: "stray-error", error: String(error?.stack ?? error) }));
 process.on("unhandledRejection", (reason) =>
 	post({ type: "stray-error", error: String((reason as Error)?.stack ?? reason) }),
 );
+
+// The host judges liveness by these stamps (design n4): a frozen worker stops sending them.
+setInterval(() => post({ type: "heartbeat", at: Date.now() }), HEARTBEAT_INTERVAL_MS);
 
 parentPort?.on("message", async (request: HostToWorker) => {
 	if (request.op === "abort") {
@@ -66,11 +110,15 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		else if (loading.has(request.runId)) abortedWhileLoading.add(request.runId);
 		return;
 	}
+	if (request.op === "stats") {
+		post({ type: "stats", stats: await collectStats() });
+		return;
+	}
 	const { runId } = request.request;
 	let pi: PiModule;
 	loading.add(runId);
 	try {
-		pi = await loadPi();
+		pi = await whileLoadingCode(loadPi);
 	} catch (error) {
 		piModule = null;
 		abortedWhileLoading.delete(runId);
@@ -87,9 +135,22 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		post({ type: "result", runId, result: unstartedResult(runId, "aborted", pi.VERSION) });
 		return;
 	}
-	const handle = startHarnessTurn(pi, config.agentDir, request.request, (event) => post({ type: "event", runId, event }));
+	const handle = startHarnessTurn(
+		pi,
+		config.agentDir,
+		request.request,
+		(event) => post({ type: "event", runId, event }),
+		{
+			onSession: (session) => {
+				sessionsCreated += 1;
+				sessionGone.register(session, undefined);
+			},
+			whileLoadingCode,
+		},
+	);
 	live.set(runId, handle);
 	const result = await handle.done;
 	live.delete(runId);
+	turnsServed += 1;
 	post({ type: "result", runId, result });
 });

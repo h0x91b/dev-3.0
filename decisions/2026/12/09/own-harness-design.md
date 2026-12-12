@@ -72,6 +72,11 @@ dev3-style gate extension. Nothing was installed and no global config was touche
   The turn also stops before `prompt()` if the cancel landed during `session_start`. Contract scenario
   `abort-setup` holds `session_start`, `input` and `before_agent_start` open and cancels inside each: 0 model
   requests and no tool.
+- A handler there that never settles would hold the turn forever, because `session.abort()` returns at once before a
+  run exists. So a cancel, and a wall or idle deadline (which cancels), now waits for the turn itself to stop, not
+  for `abort()`. Past the grace period the turn is `interrupted` and its worker is recycled. Contract scenario
+  `abort-hung-setup` covers a cancel, the idle deadline and the wall deadline against a `session_start` or `input`
+  handler that never settles. Before this fix, all four were still unresolved after 30 s.
 
 ### 2. Transcript on disk
 
@@ -107,6 +112,15 @@ Compaction keeps every original entry. **Pi rewrites the file in place** when it
   - 298 MB with 24 tasks running concurrently.
 - The **JS heap stays flat** (27–30 MB over 1 400 turns), so `dispose()` releases each session. The RSS growth is
   native high water that bun keeps. Recycling a Worker releases it (239 → 74 MB).
+  *H2a re-measured this on 1.7.0, through the worker, with a new session every turn:*
+  - after a full GC that also lets finalizers run, every turn's session is collected;
+  - the live object count stays within 0.3 % over 200 turns, while the heap goes from 28 to 36 MB;
+  - a single GC without that pause shows 29 → 78 MB, which is JIT code and garbage not yet collected, not retention.
+
+  The memory regression check therefore asserts two things: that sessions are collected, and that the object count
+  stays flat. It never asserts heap MB. A deliberate leak trips the check: 150 live sessions and 5× the objects.
+  The object threshold is 10 %: without a leak a loaded CI box drifts up to ~4 %, and the leak control in the
+  contract suite (`memory-leak`) grows ~50 % in 20 turns.
 - An in-process turn costs 32–37 ms of overhead, against 230–320 ms of startup for an RPC child.
 - A 39 MB session peaked at about 470 MB during its run. In-process, that peak lands in dev3's process.
 
@@ -201,7 +215,10 @@ code stays: pi itself, and extension factories, which pi caches per cwd and clea
     awaiting, marks the turn `interrupted`, and recycles the worker once it has no other live turn.
 - **Heartbeat (n4):** the worker stamps its own clock every second and reports it. The host judges silence by those
   stamps after it has drained its queue, and acts only after two consecutive misses (≥ 10 s). That way a freeze of
-  dev3's own main thread cannot convict a healthy worker. A confirmed hang terminates the worker, and every live turn
+  dev3's own main thread cannot convict a healthy worker. *H2a:* the host counts the messages that arrive between two
+  checks (any message counts) rather than reading the stamps. A frozen host drains its queue before the next check,
+  which comes to the same thing. While the worker loads code (the chunk, a turn's extensions), silence ends it only
+  after `loadWindowMs` (Risks, "Loading code blocks the worker"). A confirmed hang terminates the worker, and every live turn
   in it becomes `interrupted` with a "Continue" action.
 - **Errors:** per-turn `try/finally`, the worker's `onerror`, and dev3's existing process handlers keep the app alive.
 - **Memory (n2):**
@@ -209,7 +226,22 @@ code stays: pi itself, and extension factories, which pi caches per cwd and clea
     returns to the floor. Measured: 74 MB footprint for the process after a recycle, against 239 MB.
   - **Busy worker:** it is recycled after M turns, at its next idle moment.
   - **Thresholds:** footprint is per process and cannot be attributed to one worker. Any threshold therefore reads the
-    whole process and triggers recycling of idle workers first. H2a picks the numbers.
+    whole process and triggers recycling of idle workers first.
+  - *H2a's numbers* (`DEFAULT_WORKER_POLICY`, `DEFAULT_TURN_DEADLINES`):
+
+    | Setting | Value |
+    |---|---|
+    | idle timeout | 5 min |
+    | turns before recycling | 200 |
+    | heartbeat check | every 5 s; two silent checks in a row convict the worker |
+    | load window | 120 s of silence while the worker loads code |
+    | wall deadline | 4 h |
+    | idle deadline | 10 min |
+    | abort grace | 10 s |
+
+    H2a sets no footprint threshold. Footprint cannot be attributed to one worker, and RSS never drops in place, so
+    H2a recycles only by turn count and idleness. H6 measures whether a threshold is needed. An account whose agent
+    dir or env changes gets a new worker; the old one finishes its live turns first.
 
 **Trust (W3, DW1).** The SDK defaults to *trusted* (Investigation §5), so the safe default is explicit in two places.
 - **The settings manager** is constructed with `projectTrusted: false`, so the project's `.pi/settings.json` is not
@@ -290,14 +322,45 @@ or question. It is a **new parallel path** resolved through `projectDataDir()` (
 default that is `~/.dev3.0/data/<slug>/` under the frozen `projectSlug()`. Under in-project storage it is
 `<project>/.dev3/data/`, and the storage switch's tree copy carries it along. Nothing existing is moved or renamed.
 
+*H2a (built).* `harnessTaskDataDir()` names the folder, and `runHarnessTaskTurn` (`run-turn.ts`) is the single entry
+point: take the lock, write the ledger, run the turn, release the lock. It refuses while the setting is off, before
+anything is created on disk.
+- **The ledger, `runs.jsonl`:**
+  - a `run-start` record (run id, pid, dev3 instance, pi version) is written before the turn, so a newer pi that dies
+    mid-turn still makes an older one refuse the session;
+  - a `run-end` record (outcome, stop cause, error, pi version, session header version) is written after it;
+  - a `lock-takeover` record notes a stale lock that was taken over.
+
+  Each line is one `appendFileSync`. Readers skip a torn line, and a writer that finds one starts a new line, so the
+  torn line never swallows the next record. A `run-start` with no end is a turn that died with dev3, and the next
+  run closes it as `interrupted`. A `run-end` that cannot be written (a full disk) leaves the turn's result intact:
+  the next run closes it the same way. The pending approval or question joins the record in H4b.
+- **The lock, `run.lock`:** one turn per task across every dev3 on the machine.
+  - It is created by `link()` from a complete temp file.
+  - It is live while its pid lives and its mtime is fresh: the holder touches it every 10 s, and it is stale after
+    60 s.
+  - A random instance id per dev3 process stops a reused pid from passing as the holder.
+  - A stale lock is renamed aside and checked before it is replaced, so two dev3s taking it over at once cannot both
+    win. That rename touches only this lock, in this new folder, which no older dev3 reads, so it is not the kind of
+    rename AGENTS.md's on-disk rules forbid.
+  - A lock that vanished or that another dev3 just took over is looked at again, never removed: an unreadable stale
+    lock whose moved-aside copy is readable belonged to a newcomer and is put back.
+  - A moved-aside lock keeps its old mtime, so another dev3's sweep of crash leftovers may delete it before it is
+    read. The taker then starts over instead of guessing what it moved (a contender crashed on this under load).
+  - A holder whose touch finds someone else's lock aborts its turn: it no longer owns the task.
+  - Taken only on dev3's main thread: a worker importing the module would be another instance with the same pid.
+  - A second turn on a busy task throws `HarnessTaskBusyError`.
+
 **Versions (W8).** The writer is the pi that dev3 embeds, so an older dev3 means an older pi.
 - **The runner** refuses to open a session whose header version is newer than its pi's, or whose ledger names a newer
   pi. An old pi can therefore never migrate a newer file.
+  *H2a:* both checks run in the worker before `SessionManager.open()` (`versions.ts`). A refused turn has outcome
+  `refused`, records no pi version and leaves the file byte-identical.
 - **The reader** renders known entries and shows unknown ones as generic blocks. A newer header version is read-only,
   with "Update dev3 to continue".
 
 **Retention (N9).** The folder is deleted with the task, kept on complete and cancel, and indexed by the conversation
-archive (H4c).
+archive (H4c). *Not in H2a: nothing deletes the folder yet.*
 
 ### D3. The lifecycle without a pane
 
@@ -474,7 +537,7 @@ builds, but it would make it the only setting that does.
 |---|---|
 | **S0** | Spike, not merged as product code: pi built as a chunk inside Electrobun's build, a worker started from the packaged `.app`, the fake-endpoint turn with an extension, an image and codemode; the size delta measured on the real artifact. A failure reopens D1 |
 | **H1** | The setting, `Task.agentHost`, `harness-tasks.json` with its seq and alias rule, the harness worktree root, the shared tasks-file helper for every direct reader (D5), the glossary entry, the D5 choke-point filter, the `loadTasks` caller classification and its test, the exit code; the create flow and an empty view in place of the terminal; boot recovery skips harness tasks in this build |
-| **H2a** | `src/bun/harness/` headless: account worker, turn, D2 storage and ledger, lock, deadlines, heartbeat, recycle. Contract tests against the fake endpoint, which becomes a fixture: everything in Investigation §1, §5 and the Appendix, plus the `foreignCode` trust test (D1). Also a memory regression check. *Split in two PRs (2026-12-12): the chunk, account worker, turn and contract tests first; D2 storage, ledger, lock, deadlines, heartbeat, recycling and the memory check second* |
+| **H2a** | `src/bun/harness/` headless: account worker, turn, D2 storage and ledger, lock, deadlines, heartbeat, recycle. Contract tests against the fake endpoint, which becomes a fixture: everything in Investigation §1, §5 and the Appendix, plus the `foreignCode` trust test (D1). Also a memory regression check. *Split in two PRs (2026-12-12): the chunk, account worker, turn and contract tests first (#2566); D2 storage, ledger, lock, deadlines, heartbeat, recycling and the memory check second. Folder retention moves to H4c* |
 | **H2b** | Host-owned composer; transcript RPC and push events; the Markdown conversation view, text only |
 | **H3** | Tool cards, thinking, streaming polish, images and links per D4, the interrupted and version states |
 | **H4a** | Statuses from events, the `harness` arm of `deliverAgentPrompt`, the on-disk queue |
@@ -505,6 +568,12 @@ builds, but it would make it the only setting that does.
   `Bun.$` or a native addon's own spawn, still gets the app's OS env, so without the account's variables or the privacy
   flags. The five patched calls cover what pi 1.7.0 uses; the `account-env-spawn` contract scenario guards the
   `!command` path. The full fix is account workers as child processes, which D1 rejected for memory.
+- **Loading code blocks the worker:** jiti compiles a TypeScript extension on the worker's thread, so a large
+  extension on a slow machine is silent for seconds. A heartbeat that only counted silence would convict a healthy
+  turn there, and CI did exactly that. So the worker announces each code load: the pi chunk and a turn's
+  `resourceLoader.reload()`. During one, silence convicts only after `loadWindowMs` (120 s); outside, it still convicts
+  after two checks. An extension frozen in its own load is still caught, only later. Contract scenario `slow-load`
+  covers both cases. Not covered: an extension's `ctx.reload()` in the middle of a turn, which gets no load window.
 - **Bun is not pi's declared host:** pi targets Node. A silent incompatibility in an untested path (MCP, codemode,
   OAuth) shows up as a turn failure, not a crash. H2a's contract tests are the guard.
 - **pi drift:** events, session format and SDK signatures belong to pi. A version upgrade is a dev3 change with the

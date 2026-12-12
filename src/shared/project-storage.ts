@@ -65,6 +65,15 @@ export const TASKS_FILE_NAME = "tasks.json";
  */
 export const HARNESS_TASKS_FILE_NAME = "harness-tasks.json";
 
+/**
+ * One harness task's transcript folder (design D2): pi's session JSONL, dev3's `runs.jsonl`
+ * ledger and `run.lock`. A new path beside the board data, so it survives the worktree and
+ * moves with the storage switch's tree copy; nothing existing is renamed.
+ */
+export function harnessTaskDataDir(dev3Home: string, project: StorageProject, taskId: string): string {
+	return `${projectDataDir(dev3Home, project)}/harness/${taskId}`;
+}
+
 export function projectTasksFile(dev3Home: string, project: StorageProject): string {
 	return `${projectDataDir(dev3Home, project)}/${TASKS_FILE_NAME}`;
 }

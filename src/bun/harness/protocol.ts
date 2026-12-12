@@ -29,6 +29,8 @@ export interface HarnessTurnRequest {
 	appendSystemPrompt?: string[];
 	/** pi's `defaultTools` setting, e.g. `["+codemode"]`. */
 	defaultTools?: string[];
+	/** The newest pi version the task's ledger names (D2): a newer one than ours refuses the turn. */
+	newestLedgerPiVersion?: string;
 }
 
 export type HarnessTurnOutcome =
@@ -39,7 +41,12 @@ export type HarnessTurnOutcome =
 	/** `abort()` never returned (a hung extension); the session was dropped without waiting. */
 	| "interrupted"
 	/** Setup or the run failed; `error` says why. */
-	| "error";
+	| "error"
+	/** Never started: the session or its ledger was written by a newer pi (D2 version refusal). */
+	| "refused";
+
+/** Why a turn ended early, when the host or a deadline ended it. */
+export type HarnessStopCause = "wall-deadline" | "idle-deadline" | "unresponsive-worker" | "worker-stopped";
 
 export interface HarnessTurnResult {
 	runId: string;
@@ -57,6 +64,7 @@ export interface HarnessTurnResult {
 	lastText: string;
 	activeTools: string[];
 	durationMs: number;
+	stopCause?: HarnessStopCause;
 }
 
 /** A pi session event, projected to plain data (`projectSessionEvent`). */
@@ -64,13 +72,32 @@ export type HarnessEvent = { type: string } & Record<string, unknown>;
 
 export type HostToWorker =
 	| { op: "turn"; request: HarnessTurnRequest }
-	| { op: "abort"; runId: string; graceMs: number };
+	| { op: "abort"; runId: string; graceMs: number }
+	/** Memory and turn counters, for the recycle policy and the memory regression check. */
+	| { op: "stats" };
+
+/** Taken after a full GC. `heapUsedMb` is informational: JIT code makes it swing by tens of MB. */
+export interface HarnessWorkerStats {
+	heapUsedMb: number;
+	turnsServed: number;
+	/** Sessions created and not yet collected: one that outlives its turn is a leak. */
+	liveSessions: number;
+	/** Live JS objects, arrays and functions: flat across turns when nothing is retained. */
+	liveObjects: number;
+}
 
 export type WorkerToHost =
 	| { type: "event"; runId: string; event: HarnessEvent }
 	| { type: "result"; runId: string; result: HarnessTurnResult }
 	/** An error outside any turn (an extension's stray timer). The worker keeps running. */
-	| { type: "stray-error"; error: string };
+	| { type: "stray-error"; error: string }
+	/** How many code loads (the pi chunk, a turn's extensions) are running; they block the thread. */
+	| { type: "loading-code"; depth: number }
+	/** Sent every `HEARTBEAT_INTERVAL_MS` with the worker's own clock (design n4). */
+	| { type: "heartbeat"; at: number }
+	| { type: "stats"; stats: HarnessWorkerStats };
+
+export const HEARTBEAT_INTERVAL_MS = 1_000;
 
 /** The worker's static configuration, passed once as `workerData`. */
 export interface HarnessWorkerData {

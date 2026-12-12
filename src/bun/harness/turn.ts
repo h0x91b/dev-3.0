@@ -8,6 +8,7 @@
 import { isAbsolute, join, relative, sep } from "node:path";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+import { readSessionHeaderVersion, versionRefusal } from "./versions";
 
 export type PiModule = typeof import("./pi-entry");
 type AgentSession = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
@@ -15,7 +16,7 @@ type SettingsManager = ReturnType<PiModule["SettingsManager"]["create"]>;
 
 export interface HarnessTurnHandle {
 	readonly done: Promise<HarnessTurnResult>;
-	/** Aborts the run. `interrupted` when `abort()` did not return within `graceMs` (measured: it can hang forever). */
+	/** Cancels the turn. `interrupted` when it has not stopped within `graceMs`: an extension handler can hang forever. */
 	abort(graceMs: number): Promise<"aborted" | "interrupted" | "not-running">;
 }
 
@@ -137,12 +138,21 @@ async function closeSession(session: AgentSession, graceMs: number): Promise<str
 	return problem;
 }
 
+export interface HarnessTurnHooks {
+	/** Sees every session the turn creates, so the worker can tell whether it was collected. */
+	onSession?: (session: object) => void;
+	/** Wraps work that loads code and may block the thread for seconds (the heartbeat's load window). */
+	whileLoadingCode?: <T>(load: () => Promise<T>) => Promise<T>;
+}
+
 export function startHarnessTurn(
 	pi: PiModule,
 	agentDir: string,
 	request: HarnessTurnRequest,
 	onEvent: (event: HarnessEvent) => void,
+	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
+	const { onSession, whileLoadingCode = (load) => load() } = hooks;
 	const startedAt = performance.now();
 	let session: AgentSession | null = null;
 	let sessionFile: string | undefined;
@@ -156,10 +166,16 @@ export function startHarnessTurn(
 	const done = new Promise<HarnessTurnResult>((resolve) => {
 		resolveDone = resolve;
 	});
+	// Settles the moment the turn decides its outcome; `done` also waits for the session to close.
+	let markStopped!: () => void;
+	const stopped = new Promise<void>((resolve) => {
+		markStopped = resolve;
+	});
 
 	const finish = (outcome: HarnessTurnResult["outcome"], error?: string): void => {
 		if (finished) return;
 		finished = true;
+		markStopped();
 		unsubscribe?.();
 		const last = session ? lastAssistantText(session) : { text: "" };
 		const result: HarnessTurnResult = {
@@ -194,6 +210,19 @@ export function startHarnessTurn(
 			modelsPath: join(agentDir, "models.json"),
 		});
 		const existing = pi.SessionManager.findById(request.cwd, request.sessionId, request.sessionDir);
+		// Before open(): opening migrates an older header in place, and must never touch a newer one.
+		sessionHeaderVersion = existing ? readSessionHeaderVersion(existing) : undefined;
+		const refusal = versionRefusal({
+			piVersion: pi.VERSION,
+			sessionVersion: pi.CURRENT_SESSION_VERSION,
+			newestLedgerPiVersion: request.newestLedgerPiVersion,
+			sessionHeaderVersion,
+		});
+		if (refusal) {
+			sessionFile = existing;
+			finish("refused", refusal);
+			return;
+		}
 		const sessionManager = existing
 			? pi.SessionManager.open(existing, request.sessionDir)
 			: pi.SessionManager.create(request.cwd, request.sessionDir, { id: request.sessionId });
@@ -225,7 +254,8 @@ export function startHarnessTurn(
 		const trusted = projectTrustFor(request);
 		// Every later reload, an extension's ctx.reload() included, keeps this decision: pi preserves
 		// SettingsManager.projectTrusted when no resolver is passed.
-		await resourceLoader.reload({ resolveProjectTrust: async () => trusted });
+		// Loading extensions compiles them on this thread (jiti): a long block that is not a hang.
+		await whileLoadingCode(() => resourceLoader.reload({ resolveProjectTrust: async () => trusted }));
 		extensionErrors = resourceLoader.getExtensions().errors.map((e) => `${e.path}: ${e.error}`);
 		if (extensionErrors.length > 0) {
 			finish("error", "extensions failed to load");
@@ -250,6 +280,7 @@ export function startHarnessTurn(
 			settingsManager,
 			customTools: [bash],
 		});
+		onSession?.(created.session);
 		if (finished) {
 			// Aborted while the services were being built.
 			created.session.dispose();
@@ -283,19 +314,18 @@ export function startHarnessTurn(
 				finish("aborted");
 				return "aborted";
 			}
-			const live = session;
+			// session.abort() only stops a run that exists; a handler that never settles before
+			// that (session_start, input) would hold the turn forever. Wait for the turn itself.
+			session.abort().catch(() => {});
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			const outcome = await Promise.race([
-				live.abort().then(
-					() => "aborted" as const,
-					() => "aborted" as const,
-				),
+				stopped.then(() => "aborted" as const),
 				new Promise<"interrupted">((resolve) => {
 					timer = setTimeout(() => resolve("interrupted"), graceMs);
 				}),
 			]);
 			clearTimeout(timer);
-			if (outcome === "interrupted") finish("interrupted", `abort() did not return within ${graceMs} ms`);
+			if (outcome === "interrupted") finish("interrupted", `the turn did not stop within ${graceMs} ms of its cancel`);
 			return outcome;
 		},
 	};

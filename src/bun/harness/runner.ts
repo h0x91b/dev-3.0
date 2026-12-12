@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isOwnHarnessEnabled } from "../harness-visibility";
-import { HarnessAccountWorker } from "./account-worker";
+import { HarnessAccountWorker, type HarnessWorkerPolicy } from "./account-worker";
 
 export interface HarnessRuntimePaths {
 	workerPath: string;
@@ -31,10 +31,20 @@ export class HarnessUnavailableError extends Error {
 }
 
 let paths: HarnessRuntimePaths | null = null;
-const workers = new Map<string, HarnessAccountWorker>();
+let workerPolicy: Partial<HarnessWorkerPolicy> = {};
+const workers = new Map<string, { worker: HarnessAccountWorker; config: string }>();
+/** Replaced after an account change, still finishing their turns. */
+const retired = new Set<HarnessAccountWorker>();
+
+/** What a worker was spawned with: a rotated key or a moved agent dir needs a new worker. */
+function accountConfig(account: HarnessAccount): string {
+	const env = Object.entries(account.env ?? {}).sort(([a], [b]) => a.localeCompare(b));
+	return JSON.stringify([account.agentDir, env]);
+}
 
 /** `appRoot` holds `workers/` and `harness/`: the packaged `Resources/app`, or `dist/` beside the headless binary. */
-export function configureHarnessRuntime(appRoot: string): void {
+export function configureHarnessRuntime(appRoot: string, policy: Partial<HarnessWorkerPolicy> = {}): void {
+	workerPolicy = policy;
 	paths = {
 		workerPath: join(appRoot, "workers", "harness-worker.js"),
 		chunkPath: join(appRoot, "harness", "pi-sdk.js"),
@@ -51,8 +61,13 @@ export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWor
 		throw new HarnessUnavailableError("disabled", "The own harness is off (Settings → Advanced Experience)");
 	}
 	if (!paths) throw new HarnessUnavailableError("not-configured", "The harness runtime paths were never configured");
+	const config = accountConfig(account);
 	const existing = workers.get(account.id);
-	if (existing?.isAlive) return existing;
+	if (existing?.worker.isAlive) {
+		if (existing.config === config) return existing.worker;
+		existing.worker.retire("the account's settings changed");
+		if (existing.worker.isAlive) retired.add(existing.worker);
+	}
 	// An install without pi (the optional chunk did not build) ships an empty harness/ dir.
 	if (!existsSync(paths.chunkPath) || !existsSync(paths.workerPath)) {
 		throw new HarnessUnavailableError("chunk-missing", `The pi chunk is not in this build (${paths.chunkPath})`);
@@ -65,23 +80,27 @@ export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWor
 		workerPath: paths.workerPath,
 		chunkPath: paths.chunkPath,
 		quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
+		policy: workerPolicy,
 	});
-	workers.set(account.id, worker);
+	workers.set(account.id, { worker, config });
 	return worker;
 }
 
 export function liveHarnessWorkerCount(): number {
-	return [...workers.values()].filter((worker) => worker.isAlive).length;
+	for (const worker of retired) if (!worker.isAlive) retired.delete(worker);
+	return [...workers.values()].filter(({ worker }) => worker.isAlive).length + retired.size;
 }
 
 /** Ends every account worker; their live turns resolve `interrupted` with `reason`. */
 export async function stopAllHarnessWorkers(reason: string): Promise<void> {
-	const all = [...workers.values()];
+	const all = [...[...workers.values()].map(({ worker }) => worker), ...retired];
 	workers.clear();
+	retired.clear();
 	await Promise.all(all.map((worker) => worker.terminate(reason)));
 }
 
 export function _resetHarnessRuntime(): void {
 	paths = null;
 	workers.clear();
+	retired.clear();
 }
