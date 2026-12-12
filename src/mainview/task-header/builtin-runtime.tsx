@@ -1,3 +1,4 @@
+import { isDev3Variant } from "../../shared/dev3-agent";
 import type { ComponentType } from "react";
 import { isSharedClip, taskSharedMedia, type Project } from "../../shared/types";
 import { resolveDevServers } from "../../shared/dev-servers";
@@ -138,7 +139,7 @@ function ArtifactsItem() {
 
 const notVirtual = (scope: TaskHeaderScope) => scope.project.kind !== "virtual";
 // Scripts, the dev server and the file explorer open beside a terminal a harness task does not have.
-const hasTerminal = (scope: TaskHeaderScope) => scope.task.agentHost !== "harness";
+const hasTerminal = (scope: TaskHeaderScope) => !isDev3Variant(scope.task);
 const terminalNotVirtual = (scope: TaskHeaderScope) => notVirtual(scope) && hasTerminal(scope);
 
 function item(id: string, component: ComponentType<SlotItemProps>, when?: TaskHeaderItem["when"]): TaskHeaderItem {

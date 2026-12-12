@@ -23,7 +23,8 @@ import {
 	TASKS_FILE_NAME,
 	legacyProjectDataDir,
 	projectHarnessWorktreesRoot,
-	projectTaskFiles,
+	projectHarnessTasksFile,
+	projectTasksFile,
 	projectWorktreesRoot,
 } from "../../shared/project-storage";
 import { DEV3_HOME } from "../../bun/paths";
@@ -303,14 +304,13 @@ function readTasksFile(deps: Pick<WorktreeScanDeps, "readFile">, file: string): 
  * The live file comes last so its records win over the copy a switch left behind.
  */
 export function readTasks(deps: Pick<WorktreeScanDeps, "dev3Home" | "readFile">, project: RawProject): RawTask[] {
-	// Unfiltered on purpose: a harness task hidden by its setting still owns its dir.
-	const live = projectTaskFiles(deps.dev3Home, project);
+	// Unfiltered on purpose: a dev3 task hidden by its setting still owns its dir. The harness file only until imported.
 	const legacy = legacyProjectDataDir(deps.dev3Home, project.path);
 	const files = new Set([
 		`${legacy}/${TASKS_FILE_NAME}`,
 		`${legacy}/${HARNESS_TASKS_FILE_NAME}`,
-		live.board,
-		live.harness,
+		projectTasksFile(deps.dev3Home, project),
+		projectHarnessTasksFile(deps.dev3Home, project),
 	]);
 	return [...files].flatMap((file) => readTasksFile(deps, file));
 }
@@ -406,7 +406,7 @@ function recommend(entry: Omit<WorktreeEntry, "recommendation">): string {
 /** Scan every project's worktree root and classify every task directory. */
 export function collectWorktreeReport(deps: WorktreeScanDeps): WorktreeReport {
 	const homeRoot = `${deps.dev3Home}/worktrees`;
-	// Harness task dirs have their own root, so builds before it never call them orphans.
+	// Where unreleased builds put harness task dirs; imported tasks still live there.
 	const harnessHomeRoot = `${deps.dev3Home}/harness-worktrees`;
 	const projects = readProjects(deps);
 	const inProjectRoots = projects

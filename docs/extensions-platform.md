@@ -286,6 +286,8 @@ empty view. H2a is split in two: the first slice ships pi 1.7.0 as a lazily impo
 adds D2's storage and `runs.jsonl` ledger, the version refusal, the `run.lock`, the deadlines, the heartbeat, worker
 recycling and a memory regression check, with `runHarnessTaskTurn` (`src/bun/harness/run-turn.ts`) as the entry point
 H4a's `harness` delivery arm will call.
+S1+S4 of the 2026-12-12 redesign (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`) replaced
+`Task.agentHost` and the parallel file with `agentId: "builtin-dev3"` in `tasks.json`, importing legacy records once.
 
 ## Tech debt
 

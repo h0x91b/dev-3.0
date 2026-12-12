@@ -27,7 +27,7 @@ let task: Task;
 let dev3Home: string;
 
 function withStatus(status: TaskStatus, over: Partial<Task> = {}): void {
-	task = { id: "t1", projectId: "p1", agentHost: "harness", status, ...over } as Task;
+	task = { id: "t1", projectId: "p1", agentId: "builtin-dev3", status, ...over } as Task;
 }
 
 beforeEach(() => {
@@ -81,7 +81,7 @@ describe("applyHarnessTurnChange", () => {
 	});
 
 	it("leaves a terminal task and a closed card alone", async () => {
-		withStatus("in-progress", { agentHost: undefined });
+		withStatus("in-progress", { agentId: null });
 		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "error" });
 		withStatus("completed");
 		await applyHarnessTurnChange(ids, { kind: "started" });

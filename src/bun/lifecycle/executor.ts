@@ -38,7 +38,7 @@ import { resolveLaunchProject, rootProjectFor } from "../ops-worktree";
 import { chooseTaskCodexConversations } from "../codex-task-selection";
 import { dumpTerminalTaskConversations } from "../conversation-archive";
 import * as data from "../data";
-import { isHarnessTask } from "../harness-visibility";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { recordPullRequestSighting } from "../../shared/task-pull-requests";
 import { PR_STATUS_CACHE_REFRESH_MS, samePrStatus } from "./pr-status-cache";
 import * as git from "../git";
@@ -518,7 +518,7 @@ async function prepareTask(
 		// The board/CLI move path reaches here without an RPC-side check; refuse
 		// before a worktree exists. A reopen keeps its retry pane (it may hold work).
 		// A harness task gets its folder but never a terminal agent: nothing to check or launch.
-		const harness = isHarnessTask(task);
+		const harness = isDev3Variant(task);
 		// Started or reopened: messages queued for it may go out again (a teardown held them).
 		if (harness) reopenHarnessTask(task.id);
 		if (!effect.isReopen && !harness) {
@@ -771,7 +771,7 @@ export async function runCleanupScript(
 	if (!task.worktreePath || !existsSync(task.worktreePath)) return;
 	// A harness task never ran the setup script (it lives in the terminal launch), so there is
 	// nothing for the cleanup to undo, and it must not start a tmux server (own-harness D5).
-	if (isHarnessTask(task)) {
+	if (isDev3Variant(task)) {
 		log.info("Skipping the cleanup script: a harness task never ran the setup script", { taskId: task.id.slice(0, 8) });
 		return;
 	}
@@ -918,7 +918,7 @@ export async function launchLifecycleColumnAgent(
 	customColumn?: CustomColumn,
 ): Promise<Extract<LifecycleEvent, { type: "columnAgentFailed" }> | null> {
 	// A harness task has no terminal to run a column agent in (review 2565 W1); its own turns move its card.
-	if (isHarnessTask(task)) return null;
+	if (isDev3Variant(task)) return null;
 	const identity = columnAgentIdentity(project, column, customColumn);
 	try {
 		const configured = await columnAgentConfig(project, task, column, customColumn);
@@ -1124,7 +1124,7 @@ function prStatusUnchanged(task: Task, payload: { prNumber?: number; prUrl?: str
 
 /** A harness task woken from hibernation takes messages again, and sends what its teardown left queued. */
 function liftHarnessHoldOnWake(task: Task, patch: Partial<Task> | undefined): void {
-	if (patch?.hibernated === false && isHarnessTask(task)) wakeHarnessTask({ projectId: task.projectId, taskId: task.id });
+	if (patch?.hibernated === false && isDev3Variant(task)) wakeHarnessTask({ projectId: task.projectId, taskId: task.id });
 }
 
 export async function executeLifecycleEffect(
@@ -1288,7 +1288,7 @@ export async function executeLifecycleEffect(
 			return {};
 		case "destroyTaskPty":
 			// A harness turn writes into the worktree from its worker: it ends before anything below removes it.
-			if (isHarnessTask(ctx.sourceTask)) await stopHarnessTaskTurn(ctx.sourceTask.id);
+			if (isDev3Variant(ctx.sourceTask)) await stopHarnessTaskTurn(ctx.sourceTask.id);
 			// Routed by the task's own backend identity, not by whatever happens to be
 			// in memory: teardown must stop the tree this task actually owns and touch
 			// no session — of either backend — belonging to anything else.

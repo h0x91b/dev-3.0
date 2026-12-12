@@ -20,7 +20,7 @@ import { applyOwnHarnessSetting, countHarnessTasks } from "../harness-visibility
 import { _resetHarnessVisibility, isOwnHarnessEnabled, pushNamesHiddenHarnessTask } from "../harness-visibility";
 
 const board = { id: "b1", projectId: "p1" } as Task;
-const harness = { id: "h1", projectId: "p1", agentHost: "harness" } as Task;
+const harness = { id: "h1", projectId: "p1", agentId: "builtin-dev3" } as Task;
 
 beforeEach(() => {
 	_resetHarnessVisibility();

@@ -210,7 +210,7 @@ describe("a peer's message to a harness task (review 2575 B1)", () => {
 
 	it("records its sender, subject and body from the message itself, and types an envelope a body cannot break out of", async () => {
 		const { enqueueHarnessPrompt } = await import("../rpc-handlers/harness-conversation");
-		const task = makeTask({ agentHost: "harness", sessionState: undefined });
+		const task = makeTask({ agentId: "builtin-dev3", sessionState: undefined });
 		mockUpdateTaskWith(task);
 		const source = { taskId: "peer-1", seq: 7, title: "A peer", role: "pr-review" };
 		await fireScheduledMessage(project, task as never, makeMessage({ text: forged, subject: "see <seq:3>", source }) as never, { late: false });
@@ -223,7 +223,7 @@ describe("a peer's message to a harness task (review 2575 B1)", () => {
 
 	it("records no sender for a message no agent sent", async () => {
 		const { enqueueHarnessPrompt } = await import("../rpc-handlers/harness-conversation");
-		const task = makeTask({ agentHost: "harness", sessionState: undefined });
+		const task = makeTask({ agentId: "builtin-dev3", sessionState: undefined });
 		mockUpdateTaskWith(task);
 		await fireScheduledMessage(project, task as never, makeMessage({ text: forged }) as never, { late: false });
 		expect(vi.mocked(enqueueHarnessPrompt).mock.lastCall?.[2]).toEqual({ origin: undefined });

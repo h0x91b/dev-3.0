@@ -1,3 +1,4 @@
+import { isDev3Variant } from "../shared/dev3-agent";
 import AutoHibernateSuggestions from "./components/AutoHibernateSuggestions";
 import InterfaceOnboarding from "./components/InterfaceOnboarding";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
@@ -226,7 +227,7 @@ function App() {
 	const [locale, setLocale] = useLocale();
 	const [terminalImmersive, setTerminalImmersive] = useState(false);
 	const harnessTaskIds = useMemo(
-		() => new Set([state.currentProjectTasks, ...Object.values(state.taskSnapshots)].flat().filter((task) => task.agentHost === "harness").map((task) => task.id)),
+		() => new Set([state.currentProjectTasks, ...Object.values(state.taskSnapshots)].flat().filter(isDev3Variant).map((task) => task.id)),
 		[state.currentProjectTasks, state.taskSnapshots],
 	);
 	const harnessTaskIdsRef = useRef(harnessTaskIds);
@@ -511,7 +512,7 @@ function App() {
 		const onLaunchRequested = (e: Event) => {
 			const detail = (e as CustomEvent<LaunchRequestedDetail>).detail;
 			// A harness task has no agent or variants to pick: start it, or ignore an add-attempts ask.
-			if (detail.task.agentHost === "harness") {
+			if (isDev3Variant(detail.task)) {
 				if (detail.mode !== "addAttempts") void startHarnessTask({ task: detail.task, project: detail.project, dispatch, t });
 				return;
 			}
@@ -3681,7 +3682,7 @@ function App() {
 						setCreateTaskProjectId(null);
 						setCreateTaskInitialText("");
 						// No agent or variants to pick for a harness task: the host starts it.
-						if (task.agentHost === "harness") void startHarnessTask({ task, project, dispatch, t });
+						if (isDev3Variant(task)) void startHarnessTask({ task, project, dispatch, t });
 						else setLaunchModal({ task, targetStatus: "in-progress", project });
 					}}
 					onOpenAutomations={(project) => {

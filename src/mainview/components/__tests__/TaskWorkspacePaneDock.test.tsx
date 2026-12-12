@@ -165,7 +165,7 @@ describe("TaskWorkspacePane — harness task", () => {
 	it("shows the conversation view instead of a terminal and leaves tmux alone", async () => {
 		const { api } = await import("../../rpc");
 		vi.mocked(api.request.exitCopyModeAllPanes).mockClear();
-		const harnessTask = { ...task, agentHost: "harness" as const };
+		const harnessTask = { ...task, agentId: "builtin-dev3" };
 		renderPane({ tasks: [harnessTask] });
 		expect(screen.getByTestId("harness-conversation-view")).toBeInTheDocument();
 		expect(screen.getByTestId("harness-conversation-view")).toHaveTextContent("harness:t1");

@@ -21,8 +21,6 @@ import { projectStorageKey } from "../shared/project-storage-key";
 import { startBranchMissingMessage } from "../shared/preparation-failure";
 import { allProjectWorktreesRoots, taskDirFor } from "../shared/project-storage";
 import { ensureInProjectStorageDirs } from "./in-project-storage";
-import { excludeFromBackups, HARNESS_WORKTREES_ROOT } from "./backup-exclusion";
-import { isHarnessTask } from "./harness-visibility";
 import { isHalfRemovedWorktree, WorktreeHalfRemovedError } from "./worktree-leftover";
 import * as github from "./github";
 
@@ -1380,9 +1378,7 @@ export async function createWorktree(
 	const wtPath = worktreePath(project, task);
 	const tDir = taskDir(project, task);
 
-	const harness = isHarnessTask(task);
-	if (task.taskDirLocation === "project") await ensureInProjectStorageDirs(project.path, { harness });
-	else if (harness) void excludeFromBackups(HARNESS_WORKTREES_ROOT);
+	if (task.taskDirLocation === "project") await ensureInProjectStorageDirs(project.path);
 	// Create the task container directory (with logs/ subfolder). `mkdir -p` is
 	// not a Windows binary, and this runs before any worktree exists.
 	mkdirSync(`${tDir}/logs`, { recursive: true });

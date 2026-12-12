@@ -94,7 +94,7 @@ describe("session items", () => {
 	});
 
 	it("draws nothing for a harness task: it has no terminal agent to drive", () => {
-		renderSession({ task: { ...baseTask, agentHost: "harness" } as Task });
+		renderSession({ task: { ...baseTask, agentId: "builtin-dev3" } as Task });
 		expect(labels()).toEqual([]);
 	});
 

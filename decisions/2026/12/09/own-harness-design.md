@@ -1,5 +1,7 @@
 # dev3's own agent harness: Pi backend, Cordis frontend (H0 design)
 
+> Partly superseded on 2026-12-12 by `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`: a dev3 task is now `agentId: "builtin-dev3"` in `tasks.json` (no `Task.agentHost`, no parallel `harness-tasks.json`, no seq aliases, no `harness-worktrees/` root for new tasks); D5's "off means hidden" stays, keyed on the agent id. D4's composer-owned account/model pick, H4b-0's Save & Start and the New Task "Runs in" control are superseded too.
+
 Status: **Accepted (decided by the user on 2026-12-11).**
 - **The user's own choices (2026-12-10):**
   - D1: the runner is the pi SDK inside dev3's bun process, against H0's recommendation;

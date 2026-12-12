@@ -1,3 +1,4 @@
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import { useState, useEffect, useRef, useCallback, useMemo, type Dispatch } from "react";
 import { toast } from "../toast";
 import { useEscapeKey } from "../hooks/useEscapeKey";
@@ -540,7 +541,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 				// Persist the role alongside its standing brief.
 				...(mode !== "scratch" && taskType !== "standard" ? { taskType } : {}),
 				...(epicId ? { epicId } : {}),
-				...(harnessHost && mode !== "scratch" ? { agentHost: "harness" as const } : {}),
+				...(harnessHost && mode !== "scratch" ? { agentId: DEV3_AGENT_ID } : {}),
 			});
 			// The task is now persisted on disk. Make it visible on the board
 			// IMMEDIATELY — a task created into "todo" pushes no taskUpdated, so

@@ -29,7 +29,7 @@ markDev3HostThread();
 
 const project = { id: "p1", path: "/projects/app" };
 const harness = (over: Partial<Task> = {}) =>
-	({ id: "t1", projectId: "p1", agentHost: "harness", status: "in-progress", worktreePath: "/wt/t1", ...over }) as Task;
+	({ id: "t1", projectId: "p1", agentId: "builtin-dev3", status: "in-progress", worktreePath: "/wt/t1", ...over }) as Task;
 let dev3Home: string;
 
 beforeEach(() => {
@@ -49,7 +49,7 @@ describe("which harness tasks take a queued message (review 2574 W2)", () => {
 		for (const status of ["todo", "completed", "cancelled"] as TaskStatus[]) expect(harnessTaskTakesMessages(harness({ status }))).toBe(false);
 		expect(harnessTaskTakesMessages(harness({ hibernated: true }))).toBe(false);
 		expect(harnessTaskTakesMessages(harness({ runtimeState: { runtime: "tearing-down", updatedAt: 1 } } as Partial<Task>))).toBe(false);
-		expect(harnessTaskTakesMessages(harness({ agentHost: undefined }))).toBe(false);
+		expect(harnessTaskTakesMessages(harness({ agentId: null }))).toBe(false);
 	});
 
 	it("refuses to queue for a task that takes none, and queues for one at work", async () => {

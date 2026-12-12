@@ -1,3 +1,4 @@
+import { isDev3Variant } from "../../shared/dev3-agent";
 import type { ComponentType } from "react";
 import { ACTIVE_STATUSES, taskUsesWorktree } from "../../shared/types";
 import { useT } from "../i18n";
@@ -201,9 +202,9 @@ function PaneControlsItem() {
 	);
 }
 
-/** Every session control drives a terminal agent; a harness task has none (Task.agentHost). */
+/** Every session control drives a terminal agent; a dev3 task has none. */
 function item(id: string, component: ComponentType<SlotItemProps>, when?: TaskHeaderItem["when"]): TaskHeaderItem {
-	const terminalWhen: TaskHeaderItem["when"] = (scope) => scope.task.agentHost !== "harness" && (when ? when(scope) : true);
+	const terminalWhen: TaskHeaderItem["when"] = (scope) => !isDev3Variant(scope.task) && (when ? when(scope) : true);
 	return { id: `builtin:session.${id}`, region: "session", label: `taskHeaderItem.session.${id}` as TranslationKey, component, when: terminalWhen };
 }
 

@@ -1,6 +1,7 @@
 import type { Project, Task } from "../shared/types";
 import * as data from "./data";
-import { isHarnessTask, isOwnHarnessEnabled, setOwnHarnessEnabled } from "./harness-visibility";
+import { isOwnHarnessEnabled, setOwnHarnessEnabled } from "./harness-visibility";
+import { isDev3Variant } from "../shared/dev3-agent";
 import { stopAllHarnessWorkers } from "./harness/runner";
 
 type Push = ((name: string, payload: unknown) => void) | null | undefined;
@@ -13,7 +14,7 @@ async function harnessTasks(): Promise<Task[]> {
 	const found: Task[] = [];
 	for (const project of await allProjects()) {
 		for (const task of await data.loadTasksUnfiltered(project)) {
-			if (isHarnessTask(task)) found.push(task);
+			if (isDev3Variant(task)) found.push(task);
 		}
 	}
 	return found;

@@ -71,7 +71,7 @@ describe("scheduled-launch scheduler", () => {
 
 	it("hands hidden harness tasks to the start-after pass as prerequisites, but never launches one", async () => {
 		const visible = makeTask();
-		const hidden = makeTask({ id: "harness-1", agentHost: "harness" });
+		const hidden = makeTask({ id: "harness-1", agentId: "builtin-dev3" });
 		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([visible, hidden] as never);
 		startScheduledLaunchScheduler();
 		await flush();

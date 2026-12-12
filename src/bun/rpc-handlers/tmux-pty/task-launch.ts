@@ -5,7 +5,7 @@ import { ACTIVE_STATUSES, getPrimaryStopTarget, isCoordinatorTask, taskProtocolM
 import { rootProjectFor } from "../../ops-worktree";
 import { coordinatorLaunchDefault } from "../../../shared/coordinator-launch";
 import * as data from "../../data";
-import { isHarnessTask } from "../../harness-visibility";
+import { isDev3Variant } from "../../../shared/dev3-agent";
 import * as git from "../../git";
 import * as pty from "../../pty-server";
 import * as agents from "../../agents";
@@ -420,7 +420,7 @@ type LaunchTaskPtyArgs = Parameters<typeof launchTaskPtyOnce> extends [unknown, 
 export async function launchTaskPty(...args: LaunchTaskPtyArgs): ReturnType<typeof launchTaskPtyOnce> {
 	const [project, task, worktreePath, , , , , opts] = args;
 	// The one door every terminal launch passes: a harness task's agent runs in dev3, never in a pane.
-	if (isHarnessTask(task)) throw new Error(HARNESS_TASK_HAS_NO_TERMINAL_ERROR);
+	if (isDev3Variant(task)) throw new Error(HARNESS_TASK_HAS_NO_TERMINAL_ERROR);
 	assertTaskWorkspacePresent(project, worktreePath, task);
 	// A launch that replaces the session ends a pending reopen's wait to add its extra agents; a reconnect does not.
 	if (!opts?.skipSessionPersist) cancelSetupRestore(task.id);

@@ -1,3 +1,4 @@
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { useState, useRef, useCallback, useEffect, type Dispatch, type MouseEvent as ReactMouseEvent } from "react";
 import { TaskRefText } from "./TaskRefText";
 import { toast } from "../toast";
@@ -138,7 +139,7 @@ function TaskHeaderFrame({
 	const tight = panelWidth > 0 && panelWidth < TIGHT_PANEL_WIDTH;
 	const dragging = useRef(false);
 	// A harness task has no terminal: no tmux shortcuts, nothing to show full screen.
-	const hasTerminal = task.agentHost !== "harness";
+	const hasTerminal = !isDev3Variant(task);
 	const terminalFullscreenActive = onToggleTerminalFullscreen
 		? Boolean(isTerminalFullscreen)
 		: Boolean(isFullPage);

@@ -1,3 +1,4 @@
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { Fragment, memo, useState, useRef, useEffect, useLayoutEffect, type Dispatch } from "react";
 import { toast } from "../toast";
 import { createPortal } from "react-dom";
@@ -1372,7 +1373,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 							{devServerControl}
 							{watchButton}
 							<div className="flex-1" />
-							{isActive && !spawnVariantHidden && task.agentHost !== "harness" && (
+							{isActive && !spawnVariantHidden && !isDev3Variant(task) && (
 								<Tooltip content={t("task.addVariant")} detail={t("ttip.task.addVariant")}>
 									<button
 										onClick={(e) => {

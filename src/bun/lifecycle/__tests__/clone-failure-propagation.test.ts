@@ -9,6 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../../shared/types";
 import type { LifecycleEffect } from "../effects";
+import type { LifecycleEvent, LifecycleState } from "../events";
 import type { LifecycleExecutionContext } from "../executor";
 
 vi.mock("../../logger", () => ({
@@ -86,6 +87,7 @@ import * as data from "../../data";
 import * as git from "../../git";
 import { launchTaskPty } from "../../rpc-handlers/tmux-pty";
 import { executeLifecycleEffect } from "../executor";
+import { transition } from "../machine";
 
 const TASK_ID = "aabbccdd-1111-2222-3333-444444444444";
 
@@ -217,13 +219,24 @@ describe("missing harness at the launch boundary", () => {
 	});
 });
 
+function preparingState(): LifecycleState {
+	return {
+		column: { status: "in-progress", customColumnId: null },
+		runtime: { phase: "preparing", stage: "creating-worktree", runId: "run-1", origin: { status: "todo", customColumnId: null } },
+		facts: { hasWorktree: false, usesWorktrees: true, hasPrIdentity: false, peerReviewEnabled: true },
+	} as LifecycleState;
+}
+
 describe("a harness task's preparation", () => {
 	it("creates its folder and launches no terminal agent", async () => {
 		clonePaths.mockResolvedValue([]);
-		const harnessTask = task({ agentHost: "harness" });
+		const harnessTask = task({ agentId: "builtin-dev3" });
 
-		await executeLifecycleEffect(prepareEffect, context(project([]), harnessTask));
+		const result = await executeLifecycleEffect(prepareEffect, context(project([]), harnessTask));
 
+		// The run hands back the same success as a terminal task's, so it leaves `preparing` for `running`.
+		expect(result).toMatchObject({ followUp: { type: "preparationSucceeded", runId: "run-1" } });
+		expect(transition(preparingState(), (result as { followUp: LifecycleEvent }).followUp).next.runtime).toEqual({ phase: "running" });
 		expect(git.createWorktree).toHaveBeenCalledWith(expect.anything(), harnessTask, undefined);
 		expect(assertLaunchAgentsInstalled).not.toHaveBeenCalled();
 		expect(launchTaskPty).not.toHaveBeenCalled();

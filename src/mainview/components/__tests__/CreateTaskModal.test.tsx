@@ -2142,7 +2142,7 @@ describe("CreateTaskModal — Runs in", () => {
 		await fillText(screen.getByPlaceholderText("Describe what needs to be done..."), "Try the harness");
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
 		await waitFor(() => expect(mockedApi.request.createTask).toHaveBeenCalledWith(
-			expect.objectContaining({ description: "Try the harness", agentHost: "harness" }),
+			expect.objectContaining({ description: "Try the harness", agentId: "builtin-dev3" }),
 		));
 	});
 
@@ -2154,6 +2154,6 @@ describe("CreateTaskModal — Runs in", () => {
 		await fillText(screen.getByPlaceholderText("Describe what needs to be done..."), "Start the harness");
 		await userEvent.click(screen.getByText("Save & Start"));
 		await waitFor(() => expect(onCreateAndRun).toHaveBeenCalled());
-		expect(mockedApi.request.createTask).toHaveBeenCalledWith(expect.objectContaining({ description: "Start the harness", agentHost: "harness" }));
+		expect(mockedApi.request.createTask).toHaveBeenCalledWith(expect.objectContaining({ description: "Start the harness", agentId: "builtin-dev3" }));
 	});
 });
