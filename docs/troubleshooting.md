@@ -62,8 +62,9 @@ only once it is 60 days old, and keeps the branch ref so committed work stays re
 `--force-unmerged` only when you are sure you want it gone sooner — it deletes the branch too.
 
 dev3 tasks' conversations (`<project data>/harness/<task id>/`) are listed too, with their total size. Each one is
-the only copy of that conversation, so it stays until its task is deleted. `--prune-orphans` removes only those whose
-task no longer exists, and neither `--prune-older-than` nor the daily cleanup ever touches them.
+the only copy of that conversation, so it stays until its task is deleted. `--prune-orphans` removes only those no task
+record names and that have not changed for a day, and none at all while any project or task file cannot be read (the
+report says which). Neither `--prune-older-than` nor the daily cleanup ever touches them.
 
 Large media is reported too: images and videos of 5 MB or more in a project's `shared-images/`,
 `shared-artifacts/` and `uploads/`, plus stored artifact download ZIPs (downloads now build the ZIP
