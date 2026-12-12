@@ -207,6 +207,8 @@ const kanban = {
 	"task.preparingStage.applyingSparseCheckout": "Применяю sparse checkout",
 	"task.preparingStage.cloningSharedPaths": "Копирую shared paths",
 	"task.preparingStage.runningSetup": "Запуск setup-скрипта",
+	"task.setupOutputLabel": "Вывод setup-скрипта",
+	"task.setupOutputEmpty": "Вывода пока нет",
 	"task.preparingStage.launchingPty": "Поднимаю терминал",
 	"task.cancel": "Отменить",
 	"task.age.created": "Создана {ago} · {date}",

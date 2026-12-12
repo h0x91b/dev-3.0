@@ -58,6 +58,8 @@ import * as repoConfig from "../repo-config";
 import { isTaskSoundEnabled, type TaskSoundStatus } from "../../shared/task-sound-statuses";
 import { loadSettingsSync } from "../settings";
 import { getUserShell } from "../shell-env";
+import { forgetDev3TaskEnv } from "../harness-task-env";
+import { killProcessTree } from "../process-reaper";
 import { spawn } from "../spawn";
 import { stopOpenCodeServers } from "../opencode-server";
 import { reapWorktreeProcesses } from "../worktree-reaper";
@@ -108,7 +110,7 @@ import {
 	type CleanupOutcome,
 	type CleanupScriptFiles,
 } from "./cleanup-script-run";
-import { runHeadlessScript } from "./headless-script-run";
+import { headlessScriptFiles, runHeadlessScript, type HeadlessScriptFiles } from "./headless-script-run";
 import { runDev3Setup } from "./dev3-setup";
 import { getMergeCompletionFingerprint } from "./merge-fingerprint";
 import type {
@@ -556,7 +558,7 @@ async function prepareTask(
 				));
 			}
 			if (harness) await preparationStep(task, effect.runId, "running-setup", "runDev3Setup", () => (
-				runDev3Setup(project, launchProject, task, workDir, opsWorktree?.branchName)
+				runDev3Setup(project, launchProject, task, workDir, effect.runId, opsWorktree?.branchName)
 			));
 			if (!harness) await preparationStep(task, effect.runId, "launching-pty", "launchTaskPty", async () => {
 				const extraOpts = opsWorktree ? { branchName: opsWorktree.branchName } : {};
@@ -610,7 +612,7 @@ async function prepareTask(
 			() => runCowClones(resolved, task, worktree.worktreePath),
 		);
 		if (harness) await preparationStep(task, effect.runId, "running-setup", "runDev3Setup", () => (
-			runDev3Setup(project, resolved, task, worktree.worktreePath, worktree.branchName)
+			runDev3Setup(project, resolved, task, worktree.worktreePath, effect.runId, worktree.branchName)
 		));
 		if (!harness) await preparationStep(
 			task,
@@ -741,6 +743,7 @@ async function surfaceCleanupFailure(
 	transition: CleanupTransition,
 	outcome: Exclude<CleanupOutcome, { kind: "ok" }>,
 	logTail: string,
+	logPath?: string,
 ): Promise<void> {
 	const fields = { taskId: task.id.slice(0, 8) };
 	try {
@@ -766,7 +769,7 @@ async function surfaceCleanupFailure(
 			import("../board-operations/runtime"),
 			import("../board-operations/types"),
 		]);
-		await addNote({ ...boardPorts, push: () => {} }, project, task.id, cleanupNoteContent(outcome, logTail), AGENT_ACTOR);
+		await addNote({ ...boardPorts, push: () => {} }, project, task.id, cleanupNoteContent(outcome, logTail, logPath), AGENT_ACTOR);
 	} catch (error) {
 		log.warn("Could not record the cleanup-script failure note", { ...fields, error: String(error) });
 	}
@@ -790,23 +793,25 @@ export async function runCleanupScript(
 	const configuredScript = resolved.cleanupScript?.trim();
 	const script = configuredScript || 'echo "Task finished"';
 	const dialect = launchDialect();
-	const files = cleanupScriptFiles(task.id);
 	const cleanupEnv = {
 		...(resolved.env ?? {}),
 		...buildCleanupScriptEnv(task, rootProject, transition),
 	};
 	const taskId = task.id.slice(0, 8);
-	// A dev3 task has no pane and must never start a tmux server (own-harness D5): its cleanup runs headless.
-	const outcome = isDev3Variant(task)
-		? await runHeadlessCleanup(task, task.worktreePath, script, files, cleanupEnv)
+	// A dev3 task has no pane and must never start a tmux server (own-harness D5): its cleanup runs headless,
+	// into a log in the task's folder that outlives the worktree. The tmux run's files are temporary.
+	const headless = isDev3Variant(task) ? headlessScriptFiles(task.id, git.taskDir(project, task), "cleanup") : null;
+	const files = cleanupScriptFiles(task.id);
+	const outcome = headless
+		? await runHeadlessCleanup(task, task.worktreePath, script, headless, cleanupEnv)
 		: await runCleanupInTmux(task, task.worktreePath, script, files, cleanupEnv, dialect);
 	// With no script configured the user asked for nothing, so a hiccup is only logged.
 	if (outcome.kind !== "ok" && !configuredScript) log.warn("Default cleanup run did not succeed", { taskId, outcome: outcome.kind });
-	else if (outcome.kind !== "ok") await surfaceCleanupFailure(task, project, transition, outcome, await readCleanupLogTail(files));
-	removeCleanupRunFiles(files);
+	else if (outcome.kind !== "ok") await surfaceCleanupFailure(task, project, transition, outcome, await readCleanupLogTail(headless ?? files), headless?.log);
+	if (!headless) removeCleanupRunFiles(files);
 }
 
-async function runHeadlessCleanup(task: Task, cwd: string, script: string, files: CleanupScriptFiles, env: Record<string, string>): Promise<CleanupOutcome> {
+async function runHeadlessCleanup(task: Task, cwd: string, script: string, files: HeadlessScriptFiles, env: Record<string, string>): Promise<CleanupOutcome> {
 	log.info("Running cleanup script headless", { taskId: task.id.slice(0, 8) });
 	const outcome = await runHeadlessScript({ files, script, cwd, env, timeoutMs: CLEANUP_SCRIPT_HARD_TIMEOUT_MS });
 	log.info("Headless cleanup script finished", { taskId: task.id.slice(0, 8), outcome: outcome.kind });
@@ -1031,11 +1036,16 @@ export async function activateTask(
 async function killPreparationProcesses(taskId: string): Promise<void> {
 	const {
 		pids,
+		treePids,
 		settled,
 		trackedProcessesExited,
 		reentrant,
 	} = markTaskPreparationCancelled(taskId);
 	for (const pid of pids) {
+		if (treePids.includes(pid)) {
+			await killProcessTree(pid);
+			continue;
+		}
 		try {
 			const proc = spawn(["kill", "-9", String(pid)], { stdout: "pipe", stderr: "pipe" });
 			await proc.exited;
@@ -1181,6 +1191,8 @@ export async function executeLifecycleEffect(
 			return {};
 		case "releasePorts":
 			await portPool.releasePorts(ctx.task.id);
+			// A dev3 task's turns reuse the ports they were given: started again, it must ask anew.
+			forgetDev3TaskEnv(ctx.task.id);
 			return {};
 		case "sendEvent":
 			return { followUp: effect.event };

@@ -9,11 +9,17 @@ import { taskProtocolMode } from "../shared/types";
 import * as data from "./data";
 import { dev3TaskEnv } from "./harness-task-env";
 import type { HarnessTurnContext } from "./harness/conversation";
+import { createLogger } from "./logger";
+
+const log = createLogger("harness-turn-context");
 
 export async function harnessTurnContext(ids: { projectId: string; taskId: string }): Promise<HarnessTurnContext> {
 	const project = await data.getProject(ids.projectId);
 	const task = await data.getTask(project, ids.taskId);
-	if (!task?.worktreePath) return {};
+	if (!task?.worktreePath) {
+		log.warn("Harness turn runs without the task's env or protocol: the task has no folder", { taskId: ids.taskId.slice(0, 8), found: !!task });
+		return {};
+	}
 	const notes = renderRecentNotesContext(task.notes ?? []);
 	return {
 		taskEnv: await dev3TaskEnv(project, task, task.worktreePath, task.branchName),

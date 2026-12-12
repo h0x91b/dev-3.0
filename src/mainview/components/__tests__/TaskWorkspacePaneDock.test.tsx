@@ -29,6 +29,10 @@ vi.mock("../HarnessConversationView", () => ({
 	),
 }));
 
+vi.mock("../TaskPreparingView", () => ({
+	default: ({ task }: { task: Task }) => <div data-testid="preparing-view">preparing:{task.id}</div>,
+}));
+
 vi.mock("../TaskDiffViewer", () => ({
 	default: () => <div data-testid="diff-viewer" />,
 }));
@@ -186,5 +190,11 @@ describe("TaskWorkspacePane — harness task", () => {
 		fireEvent.click(screen.getByRole("button", { name: "wake" }));
 		await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: { id: "t1", hibernated: false } }));
 		expect(api.request.wakeDev3Task).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1" });
+	});
+
+	it("shows the preparing view, not an empty conversation, while the task is being prepared", () => {
+		renderPane({ tasks: [{ ...task, agentId: "builtin-dev3", preparing: true }] });
+		expect(screen.getByTestId("preparing-view")).toHaveTextContent("preparing:t1");
+		expect(screen.queryByTestId("harness-conversation-view")).toBeNull();
 	});
 });

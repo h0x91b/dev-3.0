@@ -65,7 +65,7 @@ vi.mock("../../repo-config", () => ({}));
 vi.mock("../../settings", () => ({ loadSettings: vi.fn(async () => ({})), loadSettingsSync: vi.fn(() => ({})) }));
 vi.mock("../../shell-env", () => ({ getUserShell: vi.fn(() => "/bin/zsh") }));
 vi.mock("../../spawn", () => ({ spawn: vi.fn(() => ({ exited: Promise.resolve(0) })) }));
-vi.mock("../headless-script-run", () => ({ runHeadlessScript: vi.fn(async () => ({ kind: "ok" })), headlessSetupFiles: vi.fn() }));
+vi.mock("../headless-script-run", () => ({ runHeadlessScript: vi.fn(async () => ({ kind: "ok" })), headlessScriptFiles: (taskId: string, taskRoot: string, kind: string) => ({ body: `/tmp/${taskId}/${kind}.sh`, log: `${taskRoot}/logs/${kind}.log` }) }));
 vi.mock("../../temp-paths", () => ({ DEV3_TEMP_ROOT: "/tmp", dev3TaskTempPath: vi.fn(() => "/tmp/dev3/task"), dev3TempPath: vi.fn((name: string) => `/tmp/${name}`) }));
 
 vi.mock("../../tmux", () => ({

@@ -992,6 +992,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string };
 				response: Task;
 			};
+			/** A dev3 task's headless setup script output, redacted: its last lines, while preparation shows it running. */
+			getSetupScriptOutput: {
+				params: { taskId: string; projectId: string };
+				response: { tail: string };
+			};
 			deleteTask: {
 				params: { taskId: string; projectId: string };
 				response: void;

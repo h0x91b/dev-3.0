@@ -50,6 +50,12 @@ describe("the harness protocol body", () => {
 		expect(body).toContain("ask_user");
 		expect(body).not.toContain("dev3 pane run");
 		expect(body).not.toContain("dev3 peek");
+		// Each of these would start a tmux session or point at a pane a dev3 task does not have.
+		expect(body).not.toContain("dev3 dev-server");
+		expect(body).not.toContain("dev3 agent spawn");
+		expect(body).not.toContain("dev3 pane");
+		expect(body).not.toContain("your CLI quits");
+		expect(harnessSkillBodyFor("shared-folder")).not.toContain("terminal session");
 	});
 
 	it("keeps the lifecycle duties every dev3 agent has", () => {

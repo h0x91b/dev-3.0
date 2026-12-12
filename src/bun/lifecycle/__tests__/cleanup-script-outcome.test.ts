@@ -53,7 +53,7 @@ vi.mock("../../rpc-handlers/shared", async () => ({
 	pushCliToast: vi.fn(),
 	dropQueuedQuestionsAttention: vi.fn(),
 }));
-vi.mock("../headless-script-run", () => ({ runHeadlessScript: vi.fn(), headlessSetupFiles: vi.fn() }));
+vi.mock("../headless-script-run", () => ({ runHeadlessScript: vi.fn(), headlessScriptFiles: (taskId: string, taskRoot: string, kind: string) => ({ body: `/tmp/${taskId}/${kind}.sh`, log: `${taskRoot}/logs/${kind}.log` }) }));
 vi.mock("../../board-operations/task-notes", () => ({ addNote: vi.fn(async () => ({})) }));
 vi.mock("../../board-operations/runtime", () => ({ boardPorts: {} }));
 vi.mock("../../board-operations/types", () => ({ AGENT_ACTOR: { kind: "agent" } }));
@@ -134,7 +134,10 @@ describe("cleanup script outcome", () => {
 			env: expect.objectContaining({ DEV3_TASK_TO_STATUS: "completed" }),
 		}));
 		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ taskId: TASK_ID, level: "error" }));
-		expect(addNote).toHaveBeenCalled();
+		// Its log stays in the task's folder, which outlives the worktree, and the note names it.
+		const { log } = vi.mocked(runHeadlessScript).mock.calls[0][0].files;
+		expect(log).toMatch(/\/logs\/cleanup\.log$/);
+		expect(JSON.stringify(vi.mocked(addNote).mock.calls[0])).toContain(`Full output: ${log}`);
 	});
 
 	it("stays quiet when the script exits 0", async () => {

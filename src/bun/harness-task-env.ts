@@ -7,28 +7,63 @@ import { ensureArtifactTemplateEnv } from "./artifact-template";
 import { createLogger } from "./logger";
 import { rootProjectFor } from "./ops-worktree";
 import { allocatePorts, buildPortEnv } from "./port-pool";
-import { resolveProjectEnv } from "./repo-config";
+import { envOfResolvedProject, resolveOperationalProjectConfig } from "./repo-config";
 import { AGENT_ENV_DEFAULTS, buildAgentEnv, buildTaskLifecycleEnv } from "./rpc-handlers/shared-pure";
 
 const log = createLogger("harness-task-env");
 
-export async function dev3TaskEnv(project: Project, task: Task, worktreePath: string, branchName?: string | null): Promise<Record<string, string>> {
+/** The starter and the ports, per task: provisioning them copies files and takes the port lock, and a turn must not pay that each time. */
+const provisioned = new Map<string, Promise<Record<string, string>>>();
+
+/**
+ * The project's env and config are re-read on every call, so an edit applies on the next turn like on a terminal's
+ * next launch. `fresh` re-provisions the starter and the ports: preparation passes it, turns reuse what it made.
+ */
+export async function dev3TaskEnv(
+	project: Project,
+	task: Task,
+	worktreePath: string,
+	branchName?: string | null,
+	opts?: { fresh?: boolean },
+): Promise<Record<string, string>> {
 	const rootProject = rootProjectFor(project, task);
-	const env: Record<string, string> = {
+	// Foreign code (a PR review) never supplies its own env or port count: the resolver reads only the root's config then.
+	const resolved = await resolveOperationalProjectConfig(rootProject, worktreePath, { foreignCode: task.foreignCode });
+	const portCount = resolved.portCount ?? 0;
+	const key = `${task.id}\0${worktreePath}\0${portCount}`;
+	let stable = opts?.fresh ? undefined : provisioned.get(key);
+	if (!stable) {
+		stable = provisionStable(project, task, worktreePath, portCount, () => provisioned.delete(key));
+		provisioned.set(key, stable);
+	}
+	return {
 		...AGENT_ENV_DEFAULTS,
-		// Foreign code (a PR review) never supplies its own env: the resolver reads only the root's config then.
-		...(await resolveProjectEnv(rootProject, worktreePath, { foreignCode: task.foreignCode })),
+		...(await envOfResolvedProject(resolved, rootProject)),
 		...buildTaskLifecycleEnv(rootProject, task, worktreePath, branchName),
 		...buildAgentEnv({}, task.id),
-		...ensureArtifactTemplateEnv(project, task, worktreePath),
+		...(await stable),
 	};
-	const portCount = project.portCount ?? 0;
-	if (portCount > 0) {
-		try {
-			Object.assign(env, buildPortEnv(await allocatePorts(task.id, portCount)));
-		} catch (error) {
-			log.error("Port allocation failed (non-fatal)", { taskId: task.id.slice(0, 8), portCount, error: String(error) });
-		}
+}
+
+/** Drops what {@link dev3TaskEnv} provisioned for a task, so a task torn down and prepared again gets its ports anew. */
+export function forgetDev3TaskEnv(taskId: string): void {
+	for (const key of provisioned.keys()) if (key.startsWith(`${taskId}\0`)) provisioned.delete(key);
+}
+
+async function provisionStable(
+	project: Project,
+	task: Task,
+	worktreePath: string,
+	portCount: number,
+	retryNextTime: () => void,
+): Promise<Record<string, string>> {
+	const env = ensureArtifactTemplateEnv(project, task, worktreePath);
+	if (portCount <= 0) return env;
+	try {
+		return { ...env, ...buildPortEnv(await allocatePorts(task.id, portCount)) };
+	} catch (error) {
+		log.error("Port allocation failed (non-fatal)", { taskId: task.id.slice(0, 8), portCount, error: String(error) });
+		retryNextTime();
+		return env;
 	}
-	return env;
 }

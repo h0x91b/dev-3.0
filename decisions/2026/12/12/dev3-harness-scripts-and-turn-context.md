@@ -10,15 +10,23 @@ neither the project env nor the dev3 protocol a terminal agent gets at launch.
 
 1. **Setup runs headless during preparation** (`lifecycle/dev3-setup.ts`, step `running-setup` in `executor.ts`), after
    the worktree and clone paths exist and before the description goes out as the first turn. A failure never stops the
-   start: it adds a task note with the log tail (which the agent reads, see 3) and raises the card's attention badge.
+   start: it adds a task note with the log tail first (the notes block keeps only a note's start) and the log's path, and
+   raises the card's attention badge. A failure caused by the user's own Cancel reports nothing.
+   The output stays in `<taskDir>/logs/setup.log` (beside the dev server's log, outliving the worktree); while it runs, a
+   dev3 task shows the preparing view, which tails it through `getSetupScriptOutput` (redacted like a note).
 2. **Cleanup runs headless before teardown** (`runHeadlessCleanup` in `executor.ts`) and reports through the same
    `CleanupOutcome` surfacing as the tmux run. Order: stop the turn, clean up, remove the worktree.
+   Its log is `<taskDir>/logs/cleanup.log`, named in the failure note.
    `runHeadlessScript` (`lifecycle/headless-script-run.ts`) spawns the user's shell with stdin closed, both streams on
-   one fd, and kills it at its time limit.
+   one fd, as the leader of its own process group (`ownProcessGroup`, POSIX `setsid`). Its time limit and a cancelled
+   preparation (`markCurrentPreparationTree` → `killPreparationProcesses`) both `killProcessTree` it: the group on POSIX,
+   `taskkill /T` on Windows, so an `npm install` it started does not outlive it.
 3. **Every turn carries the task's context** through `ConversationDeps.turnContext` (`harness-turn-context.ts`), read
-   fresh per turn: `taskEnv` = `dev3TaskEnv` (`harness-task-env.ts`: dev3 defaults, the project env (foreign-code aware),
-   task identity, artifact starter, ports), applied to the agent's bash; `appendSystemPrompt` = the harness protocol
-   (`harnessSkillBodyFor`, no panes/peek, turns own the status, `ask_user` for questions) plus the recent-notes block.
+   fresh per turn: `taskEnv` = `dev3TaskEnv` (`harness-task-env.ts`: dev3 defaults, the project env and `portCount` from
+   the resolved, foreign-code-aware config, task identity, artifact starter, ports), applied to the agent's bash. The
+   starter and ports are provisioned once per task (anew at preparation); the env is re-read every turn.
+   `appendSystemPrompt` = the harness protocol (`harnessSkillBodyFor`: no panes, peek, dev server or extra agents
+   until S5 gives them a tmux-free path; turns own the status, `ask_user` for questions) plus the recent-notes block.
 4. **pi's terminal skills are filtered out** (`withoutTerminalSkills` in `harness/turn.ts`): a `dev3`/`dev3-tmux` skill
    found in the worktree or home would contradict the harness protocol.
 
