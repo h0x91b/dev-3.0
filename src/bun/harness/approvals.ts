@@ -34,6 +34,8 @@ export const DENIED_REASON =
 	"Not run: the user declined it. Go on without it, or use ask_user if you cannot.";
 export const DENIED_BATCH_REASON =
 	"Not run: the user declined another call in this message, so none of it ran. Go on without them, or use ask_user if you cannot.";
+export const CHANGED_AFTER_APPROVAL_REASON =
+	"Not run: its arguments changed after the user approved them. Go on without it, or use ask_user if you cannot.";
 /** The approval's custom message (`pi.sendMessage` shape), read back by the transcript. */
 export const APPROVAL_MESSAGE_TYPE = "dev3.approval";
 /** What dev3 tells the model of one call's output after an approval, at most. */
@@ -66,18 +68,43 @@ export function argsHash(args: unknown): string {
 	return createHash("sha256").update(JSON.stringify(canonical(args ?? {}))).digest("hex");
 }
 
+/** Controls, bidi overrides, zero-width and other invisible code points: shown as `⟨U+XXXX⟩`, never rendered. */
+const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2028\u2029\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}]/gu;
+const WIDE_GAP = /[ \t\u00A0\u2000-\u200A\u202F\u205F\u3000]{40,}/g;
+const BLANK_RUN = /\n(?:[ \t]*\n){2,}/g;
+
+/**
+ * The arguments as the card may show them: nothing that runs is hidden from the reader (review 2577 D1). Invisible
+ * code points become visible escapes (a bidi override would reorder what is read), and blank lines or wide gaps
+ * that could push a tail out of view become one marker naming their size.
+ */
+export function visibleApprovalText(text: string): string {
+	return text
+		.replace(INVISIBLE, (char) => `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`)
+		.replace(BLANK_RUN, (run) => `\n⟨${run.split("\n").length - 2} blank lines⟩\n`)
+		.replace(WIDE_GAP, (gap) => `⟨${gap.length} spaces⟩`);
+}
+
+/**
+ * A call's summary as one visible line, wherever it leaves the host: the board's reason, a toast, an aria-live
+ * announcement (review 2590 W3). Escaping is idempotent, so a summary escaped by the worker passes unchanged.
+ */
+export function visibleSummary(summary: string): string {
+	return visibleApprovalText(summary.replace(/\s+/g, " ").trim());
+}
+
 /** The parked batch in one line for the board: its first call that asked, and how many more wait with it. */
 export function approvalSummary(parked: readonly HarnessParkedCall[] | undefined): string | undefined {
 	if (!parked?.length) return undefined;
-	const first = parked.find((call) => call.gated) ?? parked[0];
-	return parked.length > 1 ? `${first.summary} (+${parked.length - 1} more)` : first.summary;
+	const first = visibleSummary((parked.find((call) => call.gated) ?? parked[0]).summary);
+	return parked.length > 1 ? `${first} (+${parked.length - 1} more)` : first;
 }
 
 /** One line for a parked call's card and the board's reason. */
 export function callSummary(name: string, args: unknown): string {
 	const record = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
 	const detail = [record.command, record.path, record.file_path].find((value): value is string => typeof value === "string" && value.trim() !== "");
-	const line = (detail ?? "").replace(/\s+/g, " ").trim();
+	const line = visibleSummary(detail ?? "");
 	return line ? `${name}: ${line.length > 200 ? `${line.slice(0, 199)}…` : line}` : name;
 }
 
@@ -99,20 +126,29 @@ function toolCalls(message: { content?: unknown }): ToolCallBlock[] {
 /** The user's answer to a live confirm; any failure to get one (a timeout, an abort, an error) is `park`. */
 export type LiveConfirmAnswer = "run" | "deny" | "park";
 export type LiveConfirm = (calls: HarnessLiveCall[]) => Promise<LiveConfirmAnswer>;
+/** A call's arguments as pi will hand them to `tool_call` (prepared, coerced, validated); throws where pi would fail the call. */
+export type ValidateArgs = (name: string, args: unknown) => unknown;
+/** The hash nothing matches: a call whose arguments dev3 could not validate never runs as approved. */
+const UNMATCHABLE = "";
 
 /**
  * Holds every call of an assistant message that has a gated one until the user decides. pi awaits `message_end`
  * before it runs any call, so with `confirm` (H4b-2b) the batch first waits for the user inside the turn: Run lets it
- * through untouched, Don't run blocks every call and the model goes on. Anything else parks it: each call is blocked
+ * through, Don't run blocks every call and the model goes on. Anything else parks it: each call is blocked
  * and terminating, and pi answers an unknown tool or bad arguments before `tool_call`, so such a sibling keeps the
  * batch from ending: the next model request is cut at its start instead, as for `ask_user` (review 2576 B1). A
  * message that calls `ask_user` is left to the question. Nested calls are never held: only an approved or read-only
  * call makes them.
+ *
+ * A Run approves the arguments the card showed. pi runs extensions loaded from a path before this gate, and their
+ * `tool_call` handlers may rewrite `event.input` in place; a call whose validated arguments no longer hash to what
+ * was approved is blocked (review 2590 W1).
  */
-export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm): ExtensionFactory {
+export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm, validate: ValidateArgs = (_name, args) => args): ExtensionFactory {
 	return (pi) => {
 		const parked = new Map<string, boolean>();
 		const denied = new Map<string, boolean>();
+		const approved = new Map<string, string>();
 		pi.on("turn_start", (_event, ctx) => {
 			if (parked.size > 0) ctx.abort();
 		});
@@ -127,18 +163,50 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confi
 			const batch = calls.map((call, index) => ({ toolCallId: call.id, name: call.name, argsHash: argsHash(call.arguments), gated: gated[index], summary: callSummary(call.name, call.arguments) }));
 			// Fail closed: a confirm that throws parks, it never runs.
 			const answer = confirm ? await confirm(batch.map((call, index) => ({ ...call, arguments: calls[index].arguments }))).catch(() => "park" as const) : "park";
-			if (answer === "run") return;
+			if (answer === "run") {
+				for (const call of calls) approved.set(call.id, validatedHash(validate, call));
+				return;
+			}
 			const held = answer === "deny" ? denied : parked;
 			calls.forEach((call, index) => held.set(call.id, gated[index]));
 			if (answer === "park") onPark(batch);
 		});
 		pi.on("tool_call", (event) => {
+			const approvedHash = approved.get(event.toolCallId);
+			if (approvedHash !== undefined) {
+				approved.delete(event.toolCallId);
+				return argsHash(event.input) === approvedHash ? undefined : { block: true, reason: CHANGED_AFTER_APPROVAL_REASON };
+			}
 			const deniedGated = denied.get(event.toolCallId);
 			if (deniedGated !== undefined) return { block: true, reason: deniedGated ? DENIED_REASON : DENIED_BATCH_REASON };
 			const gated = parked.get(event.toolCallId);
 			if (gated === undefined) return undefined;
 			return { block: true, reason: gated ? PARKED_REASON : PARKED_BATCH_REASON, terminate: true };
 		});
+	};
+}
+
+function validatedHash(validate: ValidateArgs, call: ToolCallBlock): string {
+	try {
+		return argsHash(validate(call.name, call.arguments));
+	} catch {
+		return UNMATCHABLE;
+	}
+}
+
+type BeforeToolCall = (context: { args: unknown }, signal?: AbortSignal) => Promise<{ block?: boolean; reason?: string } | undefined>;
+
+/**
+ * The session's own `tool_call` hook for a parked call dev3 runs after the user approved it, so that both paths
+ * mean the same Run (review 2590 W1): pi hands the hook freshly validated arguments, and a call some handler
+ * rewrote is blocked instead of run.
+ */
+export function unchangedArgsHook(before: BeforeToolCall | undefined): BeforeToolCall {
+	return async (context, signal) => {
+		const approvedHash = argsHash(context.args);
+		const result = await before?.(context, signal);
+		if (result?.block) return result;
+		return argsHash(context.args) === approvedHash ? result : { block: true, reason: CHANGED_AFTER_APPROVAL_REASON };
 	};
 }
 

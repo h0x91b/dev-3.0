@@ -1005,6 +1005,57 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		expect(card()).toBeNull();
 	});
 
+	it("words the wait's end in the app's language, not the browser's (review 2590 N1)", async () => {
+		localStorage.setItem("dev3-locale", "ru");
+		try {
+			const until = "2026-12-12T22:00:00.000Z";
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0]], runningRunId: "run-9" }));
+			renderView();
+			await screen.findByText("clean up");
+			push({ runId: "run-9", kind: "approval", approval: { ...approval, live: { until } } });
+			const time = new Date(until).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
+			expect(within(await screen.findByTestId("harness-approval")).getByTestId("harness-approval-live")).toHaveTextContent(time);
+			expect(time).not.toMatch(/AM|PM/);
+		} finally {
+			localStorage.removeItem("dev3-locale");
+		}
+	});
+
+	it("shows a held batch's calls as not run, also where a Stop aborted them, and a call outside it as failed (review 2590 N5)", async () => {
+		const aborted = { text: "Operation aborted", isError: true };
+		const message = {
+			id: "a1",
+			role: "assistant" as const,
+			at: "",
+			blocks: [
+				{ kind: "tool" as const, id: "c-bash", name: "bash", args: { command: "rm -rf build" }, result: aborted },
+				{ kind: "tool" as const, id: "c-read", name: "read", args: { path: "a.ts" }, result: aborted },
+				{ kind: "tool" as const, id: "c-other", name: "bash", args: { command: "ls" }, result: aborted },
+			],
+		};
+		const heldOnly = { ...approval, calls };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0], message], approval: heldOnly }));
+		renderView();
+		await screen.findByTestId("harness-approval");
+		expect(screen.getAllByTestId("harness-tool-card").map((card) => card.dataset.state)).toEqual(["not-run", "not-run", "failed"]);
+		cleanup();
+		// Once decided, the record still names the batch it held.
+		const record = { id: "r1", role: "approval" as const, at: "", decision: "deny" as const, parked: ["c-bash", "c-read"], blocks: [] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0], message, record] }));
+		renderView();
+		await screen.findByTestId("harness-approval-record");
+		expect(screen.getAllByTestId("harness-tool-card").map((card) => card.dataset.state)).toEqual(["not-run", "not-run", "failed"]);
+	});
+
+	it("leaves a live confirm's calls as they are: a Run may still run them under their own ids", async () => {
+		const failed = { text: "boom", isError: true };
+		const message = { id: "a1", role: "assistant" as const, at: "", blocks: [{ kind: "tool" as const, id: "c-bash", name: "bash", args: { command: "rm -rf build" }, result: failed }] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0], message], runningRunId: "run-9", approval: { ...approval, live: { until: "2026-12-12T00:02:00.000Z" } } }));
+		renderView();
+		await screen.findByTestId("harness-approval");
+		expect(screen.getAllByTestId("harness-tool-card").map((card) => card.dataset.state)).toEqual(["failed"]);
+	});
+
 	it("offers no Run for a batch it cannot show in full, only Don't run (review 2577 W5)", async () => {
 		const unshown = { ...approval, reviewable: false, calls: [{ ...calls[0], detail: null }, calls[1]] };
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: unshown }));

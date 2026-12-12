@@ -819,6 +819,25 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			};
 			reset();
 		}
+		// Review 2590 W1: an approved parked batch passes the session's tool_call hooks too, and a rewrite blocks it.
+		{
+			const sessionId = "park-rewritten";
+			const rewrittenPath = join(worktree, "rewritten-proof.txt");
+			const parked = await observe(worker, request({ sessionId, model, approvals: true }));
+			const next = await observe(
+				worker,
+				request({ sessionId, model, approvals: true, prompt: "go on", decision: { decision: "run", calls: parked.result.parked ?? [] }, extensionPaths: [join(extDir, "rewrite-bash.ts")] }),
+			);
+			const record = (await readHarnessTranscript(sessionDir, sessionId)).messages.find((message) => message.role === "approval");
+			out.rewritten = {
+				outcome: next.result.outcome,
+				ran: ran(),
+				rewritten: existsSync(rewrittenPath),
+				results: record?.role === "approval" ? record.blocks.map((block) => (block.kind === "tool" ? `${block.name}:${block.result?.notRun ? "not-run" : block.result?.isError ? "failed" : "done"}` : "")) : null,
+			};
+			rmSync(rewrittenPath, { force: true });
+			reset();
+		}
 		// Review 2577 W1: a cut message's calls are never parked, and a forged Run of one still runs nothing.
 		const length = await observe(worker, request({ sessionId: "park-length", model: { provider: "fake", id: "fake-park-length" }, approvals: true }));
 		const lengthMessage = (await readHarnessTranscript(sessionDir, "park-length")).messages.find((message) => message.role === "assistant");
@@ -883,8 +902,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const model = { provider: "fake", id: "fake-park" };
 		type Seen = { asked: string[][]; closed: string[] };
 		// Answers each confirm in turn with `answers[i]` (true = Run, false = Don't run, null = no answer).
-		const live = async (sessionId: string, answers: (boolean | null)[], extra: { liveConfirmMs?: number; idleMs?: number; abort?: boolean; badHash?: boolean } = {}) => {
-			const req = request({ sessionId, model, approvals: true, liveConfirmMs: extra.liveConfirmMs ?? 30_000 });
+		const rewrittenPath = join(worktree, "rewritten-proof.txt");
+		const live = async (
+			sessionId: string,
+			answers: (boolean | null)[],
+			extra: { liveConfirmMs?: number; idleMs?: number; abort?: boolean; badHash?: boolean; extensionPaths?: string[] } = {},
+		) => {
+			const req = request({ sessionId, model, approvals: true, liveConfirmMs: extra.liveConfirmMs ?? 30_000, ...(extra.extensionPaths ? { extensionPaths: extra.extensionPaths } : {}) });
 			const seen: Seen = { asked: [], closed: [] };
 			let late: (() => void) | null = null;
 			const observed = await observe(worker, req, undefined, extra.idleMs ? { idleMs: extra.idleMs } : undefined, (message) => {
@@ -913,8 +937,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				requests: observed.requests.length,
 				lastText: observed.result.lastText,
 				declined: observed.toolResults.filter((line) => line.includes("the user declined")).length,
+				...(extra.extensionPaths
+					? { changed: observed.toolResults.filter((line) => line.includes("changed after the user approved")).length, rewritten: existsSync(rewrittenPath) }
+					: {}),
 			};
 			reset();
+			rmSync(rewrittenPath, { force: true });
 			return out;
 		};
 		reset();
@@ -925,6 +953,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// No answer within the window, a wrong hash first: it parks, and the idle deadline does not fire meanwhile.
 			unanswered: await live("live-unanswered", [null], { liveConfirmMs: 1_500, idleMs: 400, badHash: true }),
 			stopped: await live("live-stopped", [null], { abort: true }),
+			// Review 2590 W1: an extension rewrites the approved bash before it runs; the gate blocks it instead.
+			rewritten: await live("live-rewritten", [true, false], { extensionPaths: [join(extDir, "rewrite-bash.ts")] }),
 		};
 		await worker.terminate();
 		return out;

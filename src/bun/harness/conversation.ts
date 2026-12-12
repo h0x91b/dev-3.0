@@ -28,7 +28,7 @@ import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessStopCause, HarnessTurnDecision, HarnessTurnOutcome } from "./protocol";
 import { appendLedger, conversationGeneration, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
-import { approvalSummary, argsHash } from "./approvals";
+import { approvalSummary, argsHash, visibleApprovalText, visibleSummary } from "./approvals";
 import { runLockLive } from "./lock";
 import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog, removeInboxMessages } from "./inbox";
 import { batchParts, withUserParts } from "./user-parts";
@@ -83,23 +83,6 @@ function sameBatch(parked: { parkedAt: string; calls: readonly HarnessParkedCall
 		parked.calls.length === binding.argsHashes.length &&
 		parked.calls.every((call, index) => call.argsHash === binding.argsHashes[index])
 	);
-}
-
-/** Controls, bidi overrides, zero-width and other invisible code points: shown as `⟨U+XXXX⟩`, never rendered. */
-const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2028\u2029\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}]/gu;
-const WIDE_GAP = /[ \t\u00A0\u2000-\u200A\u202F\u205F\u3000]{40,}/g;
-const BLANK_RUN = /\n(?:[ \t]*\n){2,}/g;
-
-/**
- * The arguments as the card may show them: nothing that runs is hidden from the reader (review 2577 D1). Invisible
- * code points become visible escapes (a bidi override would reorder what is read), and blank lines or wide gaps
- * that could push a tail out of view become one marker naming their size.
- */
-export function visibleApprovalText(text: string): string {
-	return text
-		.replace(INVISIBLE, (char) => `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`)
-		.replace(BLANK_RUN, (run) => `\n⟨${run.split("\n").length - 2} blank lines⟩\n`)
-		.replace(WIDE_GAP, (gap) => `⟨${gap.length} spaces⟩`);
 }
 
 /** A bash command as is (it is what runs), any other call's arguments as JSON, made visible; null past the limit. */
@@ -538,6 +521,7 @@ export class HarnessConversations {
 			// What the card shows is what the worker hashed: a call whose arguments do not hash back offers no Run.
 			const calls: HarnessApprovalCall[] = message.calls.map(({ arguments: args, ...call }) => ({
 				...call,
+				summary: visibleSummary(call.summary),
 				detail: argsHash(args) === call.argsHash ? approvalDetail({ id: call.toolCallId, name: call.name, arguments: args }) : null,
 			}));
 			const now = this.deps.now?.() ?? Date.now();
@@ -563,7 +547,7 @@ export class HarnessConversations {
 		const stored = first ? await readStoredToolCalls(this.dir(project, task.id), harnessSessionId(task.id, ledger), first).catch(() => null) : null;
 		const calls: HarnessApprovalCall[] = parked.calls.map((call) => {
 			const found = stored?.find((each) => each.id === call.toolCallId && each.name === call.name && argsHash(each.arguments) === call.argsHash);
-			return { ...call, detail: found ? approvalDetail(found) : null };
+			return { ...call, summary: visibleSummary(call.summary), detail: found ? approvalDetail(found) : null };
 		});
 		return { calls, parkedAt: parked.parkedAt, expired: await this.approvalExpiry(parked, task), reviewable: calls.length > 0 && calls.every((call) => call.detail !== null) };
 	}

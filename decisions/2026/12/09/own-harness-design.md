@@ -454,6 +454,16 @@ archive (H4c). *Built: see `decisions/2026/12/12/dev3-conversation-retention.md`
     deadline pauses while a confirm is open (`armDeadlines`); the wall deadline does not. The card moves to Has
     Questions (`{ kind: "confirm" }`, the PermissionRequest mapping) and back once answered. Writing while it waits
     queues the message; it does not decline. Contract scenario `live-approvals`. No "always allow".
+    *Review 2590 W1, a Run runs what the card showed:* pi orders extensions loaded from a path before dev3's inline
+    ones and lets a `tool_call` handler rewrite `event.input` in place, which is what executes. On Run the gate
+    records each call's hash in the form pi hands `tool_call` (prepared and validated, `validateArgs` in
+    `turn.ts`), and its own `tool_call` blocks a call whose input no longer hashes to it (`CHANGED_AFTER_APPROVAL_REASON`,
+    not terminating; a call dev3 cannot validate is blocked too). An approved parked batch now goes through the
+    session's own `tool_call`/`tool_result` hooks as well (`runToolCall` with the agent's `beforeToolCall`,
+    wrapped by `unchangedArgsHook`, which compares the hash before and after), so both paths mean the same Run:
+    every extension sees the call, none may change it. Contract cases with `rewrite-bash.ts`, live and parked.
+    Blocked, declined and held calls render as "Not run", never as a failure (W2, N5); a call summary is escaped
+    (`visibleSummary`) before it reaches the board, a toast or an aria-live announcement (W3).
 - **Questions:** dev3's built-in extension registers `ask_user` (`model-only`, `terminate`), with the same
   batch rule. Its options render as host UI, and the answer becomes the next message.
   *H4b-1 (built):* `askUserExtension` (`harness/turn.ts`) registers the tool. At an assistant message's end, a

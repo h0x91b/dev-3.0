@@ -8,7 +8,6 @@ import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
 import type { HarnessTurnChange } from "../board";
 import {
-	visibleApprovalText,
 	DELTA_FLUSH_CHARS,
 	HarnessConversations,
 	MAX_MESSAGE_CHARS,
@@ -21,7 +20,7 @@ import {
 	DENIED_PROMPT,
 	type ConversationDeps,
 } from "../conversation";
-import { argsHash } from "../approvals";
+import { argsHash, visibleApprovalText } from "../approvals";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
@@ -1151,6 +1150,21 @@ describe("harness conversations", () => {
 					await expect(conversations.decide(project, task, binding, true)).resolves.toEqual({ decided: false });
 					await expect(conversations.decide(project, task, binding, false)).resolves.toEqual({ decided: true });
 					expect(answerConfirm).toHaveBeenCalledWith(requests[0].runId, { confirmId: "k1", argsHashes: binding.argsHashes, run: false });
+					release();
+					await ended(1);
+				});
+
+				it("escapes what a worker's summary hides before it reaches the card, the board or a toast (review 2590 W3)", async () => {
+					const hidden: HarnessConfirmMessage = {
+						type: "confirm",
+						confirmId: "k1",
+						calls: calls.map((call, index) => ({ ...call, ...(call.gated ? { summary: "bash: echo ok \u202E; txt.foorp" } : {}), arguments: stored[index].arguments })),
+					};
+					const { conversations } = service({}, undefined, null, { confirm: hidden });
+					await conversations.send(project, task, "clean up");
+					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
+					expect(approvalPushes()[0]?.calls.find((call) => call.gated)?.summary).toBe("bash: echo ok ⟨U+202E⟩; txt.foorp");
+					await vi.waitFor(() => expect(boardChanges[boardChanges.length - 1].change).toEqual({ kind: "confirm", approval: "bash: echo ok ⟨U+202E⟩; txt.foorp (+1 more)" }));
 					release();
 					await ended(1);
 				});

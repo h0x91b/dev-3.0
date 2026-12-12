@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
-import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION } from "./approvals";
+import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
 import type { HarnessConfirmAnswer, HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 
@@ -331,6 +331,14 @@ export function startHarnessTurn(
 					})
 			: undefined;
 
+	// As pi prepares a call before its `tool_call` hooks: what a live Run approved is hashed in this form.
+	const validateArgs: ValidateArgs = (name, args) => {
+		const tool = (session as AgentSession).agent.state.tools.find((each) => each.name === name);
+		if (!tool) throw new Error(`no tool ${name}`);
+		const prepared = tool.prepareArguments ? tool.prepareArguments(args) : args;
+		return pi.validateToolArguments(tool, { type: "toolCall", id: "", name, arguments: prepared } as never);
+	};
+
 	const emit = (event: { type: string } & Record<string, unknown>) => {
 		const projected = projectSessionEvent(event);
 		if (projected) onEvent(projected);
@@ -352,6 +360,9 @@ export function startHarnessTurn(
 				tools,
 				assistantMessage: matched.message as never,
 				context: { systemPrompt: "", messages: live.agent.state.messages, tools },
+				// The session's own hooks, as for a call the model makes: extensions see it, and none may change it.
+				beforeToolCall: unchangedArgsHook(live.agent.beforeToolCall as never),
+				afterToolCall: live.agent.afterToolCall,
 				signal: cancel.signal,
 				onUpdate: (partialResult: unknown) => emit({ type: "tool_execution_update", toolCallId: id, toolName: call.name, partialResult }),
 			} as never);
@@ -413,7 +424,7 @@ export function startHarnessTurn(
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				{ name: ASK_USER_EXTENSION, factory: askUserExtension((asked) => (question = asked)) },
-				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => (parked = calls), confirm) }] : []),
+				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => (parked = calls), confirm, validateArgs) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
