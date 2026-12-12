@@ -1,5 +1,5 @@
 import { ACTIVE_STATUSES, type Task } from "../../shared/types";
-import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, isDev3Variant, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, isDev3Variant, launchDefault } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { createLogger } from "../logger";
 import { loadSettingsSync } from "../settings";
@@ -32,14 +32,15 @@ function withPatch({ task, event }: Adopted, patch: LifecycleTaskPatch): Adopted
 /**
  * A start from To Do that names no agent runs the Settings default. When that default is dev3, the task becomes a dev3
  * variant in the very write that starts it (the only moment it may: `applyTaskUpdate`), so no terminal path ever
- * resolves an agent with no command. While Own harness is off nothing is adopted and the preparation refuses.
+ * resolves an agent with no command. While Own harness is off the dev3 default counts as unset: the terminal default runs.
  */
 export function adoptDefaultDev3Launch(task: Task, event: LifecycleEvent): Adopted {
-	if (!startsFromTodo(task, event) || task.agentId || event.taskPatch?.agentId || !isOwnHarnessEnabled()) return { task, event };
-	const settings = loadSettingsSync();
-	if (settings.defaultAgentId !== DEV3_AGENT_ID) return { task, event };
-	const configId = parseDev3ConfigId(settings.defaultConfigId) ? settings.defaultConfigId : DEV3_MODE_NEVER_ASK;
-	return withPatch({ task, event }, { agentId: DEV3_AGENT_ID, configId });
+	if (!startsFromTodo(task, event) || task.agentId || event.taskPatch?.agentId) return { task, event };
+	// An automation's "default" is the terminal default: it predates dev3 and runs unattended.
+	if (event.preparation?.launch.label === "automation") return { task, event };
+	const launch = launchDefault(loadSettingsSync(), isOwnHarnessEnabled());
+	if (launch.agentId !== DEV3_AGENT_ID) return { task, event };
+	return withPatch({ task, event }, launch);
 }
 
 /**

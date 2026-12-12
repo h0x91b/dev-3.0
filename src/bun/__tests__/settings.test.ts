@@ -306,6 +306,15 @@ describe("saveSettings", () => {
 		}
 	});
 
+	it("keeps defaultAgentId a terminal agent: a stored dev3 default moves to the launch default, garbage there is dropped", async () => {
+		writeFileSync(settingsPath, JSON.stringify(makeSettings({ defaultAgentId: "builtin-dev3", defaultConfigId: "dev3-ask-changes" }), null, 2), "utf-8");
+		expect(await loadSettings()).toMatchObject({ defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes" });
+		writeFileSync(settingsPath, JSON.stringify(makeSettings({ defaultLaunchAgentId: "builtin-codex", defaultLaunchConfigId: "codex-default" }), null, 2), "utf-8");
+		const loaded = await loadSettings();
+		expect(loaded.defaultLaunchAgentId).toBeUndefined();
+		expect(loaded.defaultLaunchConfigId).toBeUndefined();
+	});
+
 	it("keeps only string-or-null shortcut slots and drops garbage from untrusted input", async () => {
 		// The renderer (or a hand-edited file) can put anything here; a slot is a
 		// serialized combo or an explicit null, everything else is discarded.
@@ -355,6 +364,8 @@ describe("saveSettings", () => {
 			return 0;
 		});
 		const full: Required<GlobalSettings> = {
+			defaultLaunchAgentId: "builtin-dev3",
+			defaultLaunchConfigId: "dev3-ask-changes|model=anthropic/fable-5",
 			coordinatorPrompt: "Coordinate, do not code.",
 			coordinatorAgentId: "builtin-codex",
 			coordinatorConfigId: "codex-default",

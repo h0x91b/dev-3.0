@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, Project, TaskStatus } from "../../../shared/types";
 
 vi.mock("../../rpc", () => ({
-	api: { request: { moveTask: vi.fn(), startHarnessTask: vi.fn() } },
+	api: { request: { moveTask: vi.fn() } },
 }));
 vi.mock("../../toast", () => ({
 	toast: { error: vi.fn() },

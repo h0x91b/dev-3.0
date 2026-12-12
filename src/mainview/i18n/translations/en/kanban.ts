@@ -434,6 +434,8 @@ const kanban = {
 	"launch.accountForLaunchSubtitle": "Applies to this launch only — your default account stays unchanged.",
 	"launch.accountForLaunchHint": "Usage figures come from each account's own limits, refreshed when the agent last reported.",
 	"launch.dev3NoAccount": "No dev3 harness account",
+	"launch.dev3NeedsAccount": "dev3 needs a signed-in account to launch.",
+	"launch.dev3SignIn": "Sign in",
 	"launch.dev3AccountTooltip": "The dev3 harness account this variant runs on. Click to change.",
 	"launch.dev3AccountForLaunchSubtitle": "This variant keeps the account for its whole life. Another account means another variant.",
 	"launch.dev3AccountHint": "These are dev3's own sign-ins, apart from every terminal agent's. Manage them in Settings → Accounts.",

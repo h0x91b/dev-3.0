@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import BugHuntersLightbox from "../BugHuntersLightbox";
 import { I18nProvider } from "../../i18n";
 import type { Project, Task } from "../../../shared/types";
+import { DEV3_AGENT } from "../../../shared/dev3-agent";
 
 vi.mock("../../rpc", () => ({
 	api: {
@@ -103,6 +104,24 @@ describe("BugHuntersLightbox", () => {
 			accountId: undefined,
 		});
 		expect(onClose).toHaveBeenCalled();
+	});
+
+	it("launches on a terminal agent even when dev3 is served first and the default is gone (review-2583 W1)", async () => {
+		vi.mocked(api.request.getAgents).mockResolvedValue([
+			DEV3_AGENT,
+			{ id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [], defaultConfigId: "claude-default" },
+		]);
+		vi.mocked(api.request.getGlobalSettings).mockResolvedValue({ defaultAgentId: "deleted-agent", defaultConfigId: "x", taskSortOrder: "oldest-first", updateChannel: "stable" });
+		vi.mocked(api.request.spawnBugHuntersInTask).mockResolvedValue({ spawned: 3 });
+		render(
+			<I18nProvider>
+				<BugHuntersLightbox task={task} project={project} onClose={vi.fn()} />
+			</I18nProvider>,
+		);
+
+		await userEvent.click(await screen.findByRole("button", { name: /Launch 3 hunters/ }));
+
+		expect(api.request.spawnBugHuntersInTask).toHaveBeenCalledWith(expect.objectContaining({ agentId: "builtin-claude" }));
 	});
 
 	it("shows the backend's failure and stays open instead of pretending hunters started", async () => {

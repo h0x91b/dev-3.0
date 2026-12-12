@@ -10,6 +10,7 @@ import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { isDev3Variant } from "../../shared/dev3-agent";
+import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
 import { defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts } from "../harness/accounts";
@@ -86,8 +87,7 @@ export function _setHarnessConversationDeps(overrides: Partial<ConversationDeps>
 /** The account a dev3 launch with no account picked runs on: the registry default, else the first one signed in. */
 export async function defaultDev3LaunchAccountId(): Promise<string | null> {
 	const { accounts, activeId } = await deps.harnessAccounts();
-	if (activeId && accounts.some((account) => account.id === activeId)) return activeId;
-	return accounts.find((account) => account.signedIn)?.id ?? null;
+	return dev3FallbackAccount(accounts, activeId, (account) => account.signedIn)?.id ?? null;
 }
 
 /**

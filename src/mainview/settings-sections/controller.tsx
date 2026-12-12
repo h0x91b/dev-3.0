@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { DEV3_AGENT_ID, withDev3Agent, withoutDev3Agent } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, launchDefault, withDev3Agent, withoutDev3Agent } from "../../shared/dev3-agent";
 import { useLocale, useT } from "../i18n";
 import { randomUUID } from "../uuid";
 import type {
@@ -991,14 +991,21 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		}
 	}, [persistSettingChange]);
 
+	// dev3 is stored apart (`defaultLaunchAgentId`): `defaultAgentId` stays a terminal agent for every terminal path.
 	const handleDefaultAgentChange = useCallback(
 		(agentId: string) => {
+			if (agentId === DEV3_AGENT_ID) {
+				persistSettingChange({ defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: DEV3_MODE_NEVER_ASK });
+				return;
+			}
 			const agent = agents.find((item) => item.id === agentId);
 			const configId =
 				agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? "";
 			persistSettingChange({
 				defaultAgentId: agentId,
 				defaultConfigId: configId,
+				defaultLaunchAgentId: undefined,
+				defaultLaunchConfigId: undefined,
 			});
 		},
 		[agents, persistSettingChange],
@@ -1013,7 +1020,9 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 
 	const handleDefaultConfigChange = useCallback(
 		(configId: string) => {
-			persistSettingChange({ defaultConfigId: configId });
+			const current = globalSettingsRef.current;
+			const dev3Shown = launchDefault(current, current.experimentalOwnHarness === true).agentId === DEV3_AGENT_ID;
+			persistSettingChange(dev3Shown ? { defaultLaunchConfigId: configId } : { defaultConfigId: configId });
 		},
 		[persistSettingChange],
 	);

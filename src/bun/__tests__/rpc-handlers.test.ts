@@ -3586,7 +3586,7 @@ describe("handlers.moveTask", () => {
 	it("makes a task with no agent a dev3 variant when dev3 is the Settings default, and never opens a terminal", async () => {
 		setOwnHarnessEnabled(true);
 		try {
-			vi.mocked(loadSettingsSync).mockReturnValue({ defaultAgentId: "builtin-dev3", defaultConfigId: "dev3-ask-changes" } as any);
+			vi.mocked(loadSettingsSync).mockReturnValue({ defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes" } as any);
 			vi.mocked(dev3LaunchAccount).mockResolvedValueOnce({ id: "acct-work", label: "Work" });
 			const task = makeTask({ status: "todo", worktreePath: null, agentId: undefined, configId: undefined });
 			vi.mocked(data.getProject).mockResolvedValue(makeProject());
@@ -3599,21 +3599,6 @@ describe("handlers.moveTask", () => {
 			expect(pty.createSession).not.toHaveBeenCalled();
 		} finally {
 			setOwnHarnessEnabled(false);
-			vi.mocked(loadSettingsSync).mockReturnValue({ playSoundOnTaskComplete: false } as any);
-		}
-	});
-
-	it("refuses a launch on the dev3 default while Own harness is off, before any folder exists", async () => {
-		vi.mocked(loadSettingsSync).mockReturnValue({ defaultAgentId: "builtin-dev3" } as any);
-		try {
-			const task = makeTask({ status: "todo", worktreePath: null, agentId: undefined });
-			vi.mocked(data.getProject).mockResolvedValue(makeProject());
-			mockTaskWrites(task);
-			await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" }).catch(() => {});
-			await vi.waitFor(() => expect(vi.mocked(data.updateTask).mock.calls.some(([, , patch]) => String(patch.preparationError ?? "").includes("Own harness"))).toBe(true));
-			expect(git.createWorktree).not.toHaveBeenCalled();
-			expect(pty.createSession).not.toHaveBeenCalled();
-		} finally {
 			vi.mocked(loadSettingsSync).mockReturnValue({ playSoundOnTaskComplete: false } as any);
 		}
 	});

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { withoutDev3Agent } from "../../../shared/dev3-agent";
+import { DEV3_AGENT_ID, launchDefault, withoutDev3Agent } from "../../../shared/dev3-agent";
 import type {
 	AgentCheckResult,
 	AgentConfiguration,
@@ -126,10 +126,12 @@ export default function AgentSettingsSection({
 	const [agentSavingId, setAgentSavingId] = useState<string | null>(null);
 	const [agentCopied, setAgentCopied] = useState<{ agentId: string; command: string } | null>(null);
 
-	const selectedDefaultAgent = launchAgents.find(
-		(agent) => agent.id === globalSettings.defaultAgentId,
-	);
-	const defaultAgentConfigs = selectedDefaultAgent?.configurations || [];
+	const shownDefault = launchDefault(globalSettings, globalSettings.experimentalOwnHarness === true);
+	const selectedDefaultAgent = launchAgents.find((agent) => agent.id === shownDefault.agentId);
+	// dev3 has no command line to preview.
+	const defaultAgentConfigs = selectedDefaultAgent?.id === DEV3_AGENT_ID ? [] : selectedDefaultAgent?.configurations || [];
+	// While Own harness is off a dev3 default counts as unset: say which agent launches instead.
+	const dev3DefaultParked = globalSettings.defaultLaunchAgentId === DEV3_AGENT_ID && shownDefault.agentId !== DEV3_AGENT_ID;
 	const coordinatorDefault = coordinatorLaunchDefault(agents, globalSettings);
 
 	const activeAgent = agents.find((agent) => agent.id === activeAgentId) ?? agents[0];
@@ -332,12 +334,12 @@ export default function AgentSettingsSection({
 				<AgentConfigPicker
 					idPrefix="default-agent"
 					agents={launchAgents}
-					agentId={globalSettings.defaultAgentId}
-					configId={globalSettings.defaultConfigId}
+					agentId={shownDefault.agentId}
+					configId={shownDefault.configId}
 					agentAvailability={agentAvailability}
 					pxpipeProxyEnabled={globalSettings.pxpipeProxyEnabled ?? false}
 					onChange={(next) => {
-						if (next.agentId && next.agentId !== globalSettings.defaultAgentId) {
+						if (next.agentId && next.agentId !== shownDefault.agentId) {
 							// Switching provider also resets the config to that agent's
 							// default — the same value the picker just computed, so a
 							// single persist keeps agent + config consistent.
@@ -347,11 +349,16 @@ export default function AgentSettingsSection({
 						}
 					}}
 				/>
+				{dev3DefaultParked && (
+					<p className="text-fg-3 text-xs mt-2" data-testid="default-agent-dev3-off">
+						{t("settings.defaultAgentDev3Off", { agent: selectedDefaultAgent?.name ?? shownDefault.agentId })}
+					</p>
+				)}
 
 {defaultAgentConfigs.length > 0 ? (() => {
 				const selectedConfig =
 					defaultAgentConfigs.find(
-						(config) => config.id === globalSettings.defaultConfigId,
+						(config) => config.id === shownDefault.configId,
 					) ?? defaultAgentConfigs[0];
 				if (!selectedConfig) return null;
 				return (

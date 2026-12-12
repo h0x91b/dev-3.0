@@ -48,9 +48,15 @@ account and model nobody picked.
    scratch, add attempts, scheduled launch and start-after all go through `moveTask` → lifecycle. `preparationSucceeded`
    from To Do emits `queueLaunchPrompt`, which sends a dev3 task's description as its first turn
    (`src/bun/harness-launch-prompt.ts`; a failure ends that turn with an error instead of failing the start).
-9. **A Settings default of dev3 is adopted at dispatch** (`lifecycle/default-dev3-launch.ts`, from `service.ts` before
-   `transition`), in the same write that leaves To Do, because item 1's guard refuses dev3 once the task has started.
-   While the setting is off the executor refuses that start (`DEV3_LAUNCH_OFF_ERROR`).
+9. **A dev3 Settings default lives apart, in `defaultLaunchAgentId`/`defaultLaunchConfigId`**; `defaultAgentId` stays a
+   terminal agent (`normalizeDefaultAgents` in `settings.ts` moves a dev3 value out). Only `launchDefault()` reads the
+   pair: the Launch dialog's first row, the CLI launch-approval dialog and `adoptDefaultDev3Launch`, which adopts it at
+   dispatch (`service.ts`, before `transition`) in the same write that leaves To Do, because item 1's guard refuses dev3
+   once the task has started. Automations' "default", CLI agent spawn and the approval list keep the terminal default.
+   While the setting is off the dev3 default counts as unset: the terminal default launches, and Settings says so.
+   The launch also stamps `accountId` + `accountLabel` (the pick, else the default of that moment), so a later change
+   of default never moves a running variant (`stampDev3LaunchAccount`). A dev3 row with no signed-in account blocks
+   Launch; its account line says why and signs in on the spot (`useDev3LaunchBlocked`).
 10. **Terminal-only pickers never list dev3**: Spawn agent, Bug Hunters, automations, column agents, the AI reviewer,
    the coordinator default, the model catalog and the Settings preset library (`withoutDev3Agent`);
    `assertTerminalAgent` refuses it in `spawnAgentInTask`/bug hunters, and `saveAgents` strips it again on the host.
@@ -74,6 +80,8 @@ account and model nobody picked.
 - **Hidden records lost on save**: the largest risk of one shared file; every mutator is covered by a while-off test.
 - **An older build's boot sends a `preparing` + dead task to To Do**: a prepared dev3 variant leaves `preparing` through
   the same `preparationSucceeded` as any task (pinned in `clone-failure-propagation.test.ts`).
+- **An older build keeps `defaultAgentId` and ignores the launch pair**, so it launches the terminal default, never a
+  commandless dev3. Its renderer's whole-snapshot save drops the pair: the dev3 default is lost, not misapplied.
 - **Until S3 lands, the variant's mode, account and model are stored but not used** (S3 reads them in `composer()`):
   the conversation still follows the global approvals toggle and its own composer pick.
 - The import and the `harness-worktrees/` knowledge in `taskDirFor` and doctor are removed one release after the
@@ -91,4 +99,7 @@ account and model nobody picked.
   memory).
 - **A "Runs in" switch on New Task, or a Launch dialog section of its own for dev3**: two launch paths, and dev3
   variants could not mix with terminal ones in one group.
+- **dev3 in `defaultAgentId` itself** (the first S2 cut): every terminal reader (CLI agent spawn, the approval list,
+  automations on "default", older builds) would have needed a dev3 guard, and an older build would run a missing command.
+- **Launch a dev3 row with no account and fail at its first turn**: rejected in review-2583 W5; blocking says why up front.
 - **dev3 shown disabled while the setting is off**: contradicts the "hidden completely" ruling and teaches a dead option.

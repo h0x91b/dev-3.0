@@ -69,8 +69,10 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 		Promise.all([
 			api.request.getAgents(),
 			api.request.getGlobalSettings(),
-		]).then(([a, gs]) => {
-			setAgents(withoutDev3Agent(a));
+		]).then(([served, gs]) => {
+			// Spawned agents are terminal panes: dev3 is neither offered nor a fallback default.
+			const a = withoutDev3Agent(served);
+			setAgents(a);
 			setGlobalSettings(gs);
 
 			// Set defaults

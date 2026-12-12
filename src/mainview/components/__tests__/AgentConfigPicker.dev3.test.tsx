@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
@@ -104,5 +104,30 @@ describe("AgentConfigPicker — dev3", () => {
 		await user.click(await screen.findByText("Gemini"));
 
 		expect(onAccountChange).toHaveBeenCalledWith(undefined);
+	});
+
+	it("says a dev3 row cannot launch without a signed-in account, and adds one in place (review-2583 W5)", async () => {
+		const user = userEvent.setup();
+		listHarnessAccounts.mockResolvedValue({ accounts: [], defaultId: null });
+		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} />);
+
+		const reason = await screen.findByTestId("dev3-account-needed");
+		await user.click(within(reason).getByRole("button", { name: "Add account" }));
+
+		await waitFor(() => expect(openHarnessSignIn).toHaveBeenCalledWith({ accountId: null }));
+		expect((await screen.findByTestId("harness-sign-in")).textContent).toBe("new");
+	});
+
+	it("signs in the picked account when it has no provider yet, and says nothing once it has one", async () => {
+		const user = userEvent.setup();
+		listHarnessAccounts.mockResolvedValue({ accounts: [...accounts.accounts, { id: "acct-new", label: "New", signIns: [], createdAt: 3 }], defaultId: "acct-home" });
+		const { unmount } = render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-new" />);
+		await user.click(within(await screen.findByTestId("dev3-account-needed")).getByRole("button", { name: "Sign in" }));
+		await waitFor(() => expect(openHarnessSignIn).toHaveBeenCalledWith({ accountId: "acct-new" }));
+		unmount();
+
+		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-work" />);
+		await screen.findByText("Work");
+		expect(screen.queryByTestId("dev3-account-needed")).toBeNull();
 	});
 });

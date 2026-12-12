@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, type Dispatch } from "react";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task, TaskStatus } from "../../shared/types";
 import { getTaskTitle, hasGitWorkflow, isCoordinatorTask } from "../../shared/types";
 import { coordinatorLaunchDefault } from "../../shared/coordinator-launch";
+import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId } from "../../shared/dev3-agent";
 import type { ScheduleMode } from "../../shared/schedule";
 import { launchFailureHintKey } from "../../shared/launch-failure";
 import { isAgentNotInstalledError } from "../../shared/agent-install";
@@ -17,7 +18,7 @@ import { useFocusTrap } from "../utils/useFocusTrap";
 import { useReducedMotion } from "../utils/useReducedMotion";
 import HelpSpot from "./HelpSpot";
 import Tooltip from "./Tooltip";
-import { leaveLaunchForAccountSettings } from "./AgentAccountIndicator";
+import { leaveLaunchForAccountSettings, useDev3LaunchBlocked } from "./AgentAccountIndicator";
 import AgentConfigPicker, {
 	PICKER_HEADER_CONTAINER_CLASS,
 	pickerLabelsHeaderClass,
@@ -79,7 +80,8 @@ function LaunchVariantsModal({
 	function makeDefaultVariant(): VariantRow {
 		// Coordinators start on their own preset; everything else on the global default, then the first agent.
 		const coordinator = isCoordinatorTask(task) ? coordinatorLaunchDefault(agents, globalSettings) : null;
-		let agentId: string | null = coordinator?.agentId ?? globalSettings.defaultAgentId ?? null;
+		const fallback = launchDefault(globalSettings, globalSettings.experimentalOwnHarness === true);
+		let agentId: string | null = coordinator?.agentId ?? fallback.agentId ?? null;
 		let agent = agentId ? agents.find((a) => a.id === agentId) : null;
 
 		// If agent not found (null, undefined, or removed), use first available
@@ -92,11 +94,13 @@ function LaunchVariantsModal({
 		// *different* harness (stale builtin id reset to the Claude default); using
 		// it verbatim renders an empty Mode. Guard it like Spawn/Bug Hunters.
 		const globalConfigMatchesAgent =
-			!!globalSettings.defaultConfigId &&
-			!!agent?.configurations.some((c) => c.id === globalSettings.defaultConfigId);
+			!!fallback.configId &&
+			(agent?.id === DEV3_AGENT_ID
+				? parseDev3ConfigId(fallback.configId) != null
+				: !!agent?.configurations.some((c) => c.id === fallback.configId));
 		const normalConfigId =
 			coordinator?.configId ??
-			(globalConfigMatchesAgent ? globalSettings.defaultConfigId : null) ??
+			(globalConfigMatchesAgent ? fallback.configId : null) ??
 			agent?.defaultConfigId ??
 			agent?.configurations[0]?.id ??
 			null;
@@ -167,6 +171,8 @@ function LaunchVariantsModal({
 	}, []);
 
 	const missingAgent = findMissingVariantAgent(variants, agents, agentAvailability);
+	// A dev3 row with no signed-in account cannot run; its account line says why and signs in right there.
+	const dev3Blocked = useDev3LaunchBlocked(variants);
 
 	// Starting a To Do task that still depends on open tasks warns, and never refuses.
 	const [openDependencies, setOpenDependencies] = useState<number[]>([]);
@@ -259,7 +265,7 @@ function LaunchVariantsModal({
 	}
 
 	async function handleLaunch() {
-		if (missingAgent) return;
+		if (missingAgent || dev3Blocked) return;
 		setLaunching(true);
 		setError(null);
 		try {
@@ -306,7 +312,7 @@ function LaunchVariantsModal({
 	// variants captured here when the moment arrives. The in/at picker + its pure
 	// time resolution live in the shared SchedulePicker (also used by "Send later").
 	async function handleSchedule() {
-		if (!scheduleTarget || missingAgent) return;
+		if (!scheduleTarget || missingAgent || dev3Blocked) return;
 		const delayMs = scheduleTarget.getTime() - Date.now();
 		setLaunching(true);
 		setError(null);
@@ -345,7 +351,7 @@ function LaunchVariantsModal({
 	// "Starts after #N" chip; the scheduler starts it with this one variant once the
 	// prerequisite completes or its PR merges.
 	async function handleScheduleAfter() {
-		if (!afterChoice.prerequisiteId || variants.length !== 1 || missingAgent) return;
+		if (!afterChoice.prerequisiteId || variants.length !== 1 || missingAgent || dev3Blocked) return;
 		setLaunching(true);
 		setError(null);
 		try {
@@ -382,7 +388,7 @@ function LaunchVariantsModal({
 	const pressClass = reducedMotion ? "transition-colors" : "transition active:scale-[0.96]";
 	// The two disabled meanings must not look the same: "nothing to launch yet"
 	// greys the button out, while an in-flight launch keeps full colour + spinner.
-	const notReady = !!missingAgent || (scheduleAfter
+	const notReady = !!missingAgent || dev3Blocked || (scheduleAfter
 		? !afterChoice.prerequisiteId || variants.length !== 1
 		: scheduleOpen ? !scheduleTarget || variants.length === 0 : variants.length === 0);
 	// Missing harness keeps the button focusable (aria-disabled) so the reason is announced.

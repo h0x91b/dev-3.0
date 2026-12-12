@@ -18,7 +18,6 @@ vi.mock("../rpc", () => ({
 	api: {
 		request: {
 			getSystemMemory: vi.fn().mockResolvedValue(null),
-			startHarnessTask: vi.fn(),
 			getAllProjectTasks: vi.fn().mockResolvedValue([]),
 			getSystemLoad: vi.fn().mockResolvedValue(null),
 			checkSystemRequirements: vi.fn().mockResolvedValue([]),

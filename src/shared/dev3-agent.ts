@@ -74,3 +74,14 @@ export const DEV3_LAUNCH_OFF_ERROR = "dev3's own harness is off. Turn it on in S
 export function assertTerminalAgent(agentId: string | null | undefined): void {
 	if (agentId === DEV3_AGENT_ID) throw new Error("dev3 runs as a task of its own, never in a terminal pane. Pick another agent.");
 }
+
+type LaunchDefaultSettings = { defaultAgentId: string; defaultConfigId: string; defaultLaunchAgentId?: string; defaultLaunchConfigId?: string };
+
+/** The agent and preset a launch starts on when nothing is picked: dev3 only while Own harness is on, else the terminal default. */
+export function launchDefault(settings: LaunchDefaultSettings, ownHarnessOn: boolean): { agentId: string; configId: string } {
+	if (ownHarnessOn && settings.defaultLaunchAgentId === DEV3_AGENT_ID) {
+		const configId = settings.defaultLaunchConfigId && parseDev3ConfigId(settings.defaultLaunchConfigId) ? settings.defaultLaunchConfigId : DEV3_MODE_NEVER_ASK;
+		return { agentId: DEV3_AGENT_ID, configId };
+	}
+	return { agentId: settings.defaultAgentId, configId: settings.defaultConfigId };
+}

@@ -165,6 +165,7 @@ const settings = {
 	"settings.cantDeleteDefault": "Los agentes predeterminados no se pueden eliminar",
 	"settings.defaultAgent": "Agente predeterminado",
 	"settings.defaultAgentDesc": "Agente utilizado para nuevas tareas",
+	"settings.defaultAgentDev3Off": "dev3 es tu agente predeterminado, pero Harness propio está desactivado, así que las tareas se inician con {agent}. Actívalo en Experiencia avanzada para volver a usar dev3.",
 	"settings.defaultConfig": "Configuración predeterminada",
 	"settings.defaultConfigDesc": "Configuración aplicada al lanzar tareas",
 	"settings.coordinatorAgent": "Agente coordinador",

@@ -16,7 +16,7 @@ import { exclusionKey } from "../../shared/account-routing";
 import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./auto-account-ui";
 import type { CodingAgent } from "../../shared/types";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
-import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, harnessProviderName } from "../../shared/harness-accounts";
+import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessProviderName } from "../../shared/harness-accounts";
 import HarnessSignInModal from "./global-settings/HarnessSignInModal";
 import type {
 	AgentRateLimitSnapshot,
@@ -608,7 +608,22 @@ export function useHarnessAccounts(enabled: boolean): HarnessAccountsState | nul
 export function dev3LaunchAccount(state: HarnessAccountsState | null, value: string | null | undefined): HarnessAccountInfo | null {
 	if (!state) return null;
 	if (value) return state.accounts.find((account) => account.id === value) ?? null;
-	return state.accounts.find((account) => account.id === state.defaultId) ?? state.accounts.find((account) => account.signIns.length > 0) ?? null;
+	return dev3FallbackAccount(state.accounts, state.defaultId, (account) => account.signIns.length > 0);
+}
+
+/** An account a dev3 launch can run on: resolved as the host does, and signed in to at least one provider. */
+export function dev3AccountUsable(state: HarnessAccountsState | null, value: string | null | undefined): boolean {
+	return (dev3LaunchAccount(state, value)?.signIns.length ?? 0) > 0;
+}
+
+/**
+ * True once the accounts are read and some dev3 row has none it could run on: launching it would only fail at its
+ * first turn, so the dialog blocks it and the row's account line says why (review-2583 W5).
+ */
+export function useDev3LaunchBlocked(rows: ReadonlyArray<{ agentId: string | null; accountId?: string | null }>): boolean {
+	const dev3Rows = rows.filter((row) => row.agentId === DEV3_AGENT_ID);
+	const state = useHarnessAccounts(dev3Rows.length > 0);
+	return state !== null && dev3Rows.some((row) => !dev3AccountUsable(state, row.accountId));
 }
 
 /** Opens the dev3 harness sign-in in place: no trip to Settings, so nothing in the dialog is lost. */
@@ -696,6 +711,14 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 					{"\u{F0140}"}
 				</span>
 			</button>
+			{isLocal && state && !dev3AccountUsable(state, value) ? (
+				<p className="mt-0.5 text-micro text-danger" data-testid="dev3-account-needed">
+					{t("launch.dev3NeedsAccount")}{" "}
+					<button type="button" onClick={() => signIn.open(active)} className="underline underline-offset-2 hover:text-fg transition-colors">
+						{active ? t("launch.dev3SignIn") : t("settings.accountsAdd")}
+					</button>
+				</p>
+			) : null}
 			{anchor ? (
 				<SwitcherPopover
 					anchor={anchor}

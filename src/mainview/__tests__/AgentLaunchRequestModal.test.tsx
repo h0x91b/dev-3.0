@@ -56,7 +56,12 @@ vi.mock("../components/AgentConfigPicker", () => ({
 }));
 
 // The account pill has its own suite; this stub shows the value and offers one pick.
+const dev3Blocked = vi.hoisted(() => ({ value: false, rows: [] as unknown[] }));
 vi.mock("../components/AgentAccountIndicator", () => ({
+	useDev3LaunchBlocked: (rows: unknown[]) => {
+		dev3Blocked.rows = rows;
+		return dev3Blocked.value;
+	},
 	default: ({ value, onSelect, allowAuto }: { value?: string | null; onSelect?: (id: string | null) => void; allowAuto?: boolean }) => (
 		<button type="button" data-testid="account-pill" data-allow-auto={String(allowAuto)} onClick={() => onSelect?.("acct-2")}>
 			{value === undefined ? "default" : value === null ? "system" : value}
@@ -759,3 +764,32 @@ describe("AgentLaunchRequestModal — variants", () => {
 		}
 	});
 });
+
+describe("AgentLaunchRequestModal — dev3", () => {
+	const DEV3 = { id: "builtin-dev3", name: "dev3", baseCommand: "", configurations: [{ id: "dev3-never-ask", name: "Never ask" }], defaultConfigId: "dev3-never-ask" };
+	beforeEach(() => {
+		vi.clearAllMocks();
+		dev3Blocked.value = false;
+		vi.mocked(api.request.getAgents).mockResolvedValueOnce([...AGENTS, DEV3] as never);
+		vi.mocked(api.request.getGlobalSettings).mockResolvedValueOnce({
+			...SETTINGS, experimentalOwnHarness: true, defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes",
+		} as never);
+	});
+
+	it("starts a task launch on the dev3 launch default", async () => {
+		const user = userEvent.setup();
+		const { onRespond } = renderModal();
+		const accept = screen.getByTestId("agent-launch-accept");
+		await waitFor(() => expect(accept).toBeEnabled());
+		await user.click(accept);
+		expect(onRespond).toHaveBeenCalledWith(true, expect.objectContaining({ variants: [{ agentId: "builtin-dev3", configId: "dev3-ask-changes" }] }));
+	});
+
+	it("blocks approval and holds the countdown while a dev3 row has no signed-in account (review-2583 W5)", async () => {
+		dev3Blocked.value = true;
+		renderModal(makeRequest({ autoApproveAt: Date.now() + 60_000 }));
+		await waitFor(() => expect(api.request.holdAgentLaunchAutoApprove).toHaveBeenCalledWith({ requestId: "req-1" }));
+		expect(screen.getByTestId("agent-launch-accept")).toBeDisabled();
+	});
+});
+
