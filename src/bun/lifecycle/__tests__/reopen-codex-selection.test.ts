@@ -84,6 +84,7 @@ import * as data from "../../data";
 import { launchTaskPty } from "../../rpc-handlers/tmux-pty";
 import { pushCliAttention } from "../../rpc-handlers/shared";
 import { executeLifecycleEffect } from "../executor";
+import { NoEligibleAccountError } from "../../account-router";
 
 const TASK_ID = "aabbccdd-1111-2222-3333-444444444444";
 const SESSION = "00000000-0000-4000-8000-0000c0de2704";
@@ -179,5 +180,51 @@ describe("reopen of a Codex task", () => {
 		await executeLifecycleEffect(reopen(false), context(task({ status: "todo" })));
 		expect(chooseTaskCodexConversations).not.toHaveBeenCalled();
 		expect(launchArgs()[6]).toBe(false);
+	});
+});
+
+describe("reopen of a Claude task when Auto finds no account", () => {
+	const noAccount = () => new NoEligibleAccountError("claude", null);
+	const notice = "No claude subscription account is available for Auto. Use Resume Session once an account has room.";
+
+	async function reopenWith(sourceTask: Task) {
+		chooseTaskCodexConversations.mockResolvedValue(new Map());
+		vi.mocked(launchTaskPty).mockRejectedValueOnce(noAccount());
+		return executeLifecycleEffect(reopen(), context(sourceTask));
+	}
+
+	it("opens a plain shell with the reason and a badge instead of failing the preparation", async () => {
+		const saved = task({ agentId: "builtin-claude", configId: null, sessionState: { panes: [{ main: true, agentCmd: "claude", agentId: "builtin-claude", configId: null, sessionId: SESSION }] } });
+
+		const outcome = await reopenWith(saved);
+
+		expect(launchTaskPty).toHaveBeenCalledTimes(2);
+		expect(launchArgs()[6]).toBe(false);
+		expect(launchArgs()[7]).toMatchObject({ shellNotice: notice });
+		expect(pushCliAttention).toHaveBeenCalledWith({ taskId: TASK_ID, projectId: "proj-1", reason: notice });
+		expect(outcome).toMatchObject({ followUp: { type: "preparationSucceeded", worktreePath: "/tmp/wt" } });
+		expect(data.updateTask).not.toHaveBeenCalledWith(expect.anything(), TASK_ID, expect.objectContaining({ status: "todo" }));
+	});
+
+	it("does the same for a task with no saved panes", async () => {
+		const outcome = await reopenWith(task({ agentId: "builtin-claude", configId: null }));
+
+		expect(launchTaskPty).toHaveBeenCalledTimes(2);
+		expect(launchArgs()[7]).toMatchObject({ shellNotice: notice });
+		expect(outcome).toMatchObject({ followUp: { type: "preparationSucceeded" } });
+	});
+
+	it("tells the user to pick an account when none can see the conversation", async () => {
+		chooseTaskCodexConversations.mockResolvedValue(new Map());
+		vi.mocked(launchTaskPty).mockRejectedValueOnce(new NoEligibleAccountError("claude", null, "conversation"));
+		await executeLifecycleEffect(reopen(), context(task({ agentId: "builtin-claude", configId: null })));
+		expect(launchArgs()[7]).toMatchObject({ shellNotice: "Auto has no claude account that can see this conversation. Pick an account in Resume Session, or use Start Fresh." });
+	});
+
+	it("still fails the preparation for any other launch error", async () => {
+		chooseTaskCodexConversations.mockResolvedValue(new Map());
+		vi.mocked(launchTaskPty).mockRejectedValueOnce(new Error("boom"));
+		await expect(executeLifecycleEffect(reopen(), context(task({ agentId: "builtin-claude", configId: null })))).rejects.toThrow("boom");
+		expect(launchTaskPty).toHaveBeenCalledTimes(1);
 	});
 });

@@ -142,7 +142,7 @@ export const agentHandlers: Record<string, Handler> = {
 			forgetPaneTurn(task.id, promptPane);
 		}
 		// Its approval waits died with it; left behind, they would pin the next session in Has Questions.
-		// A resumed Claude reports a fresh launch id, so the pane's own conversation id is ended too.
+		// A resume reports a launch id of its own, so the pane's own conversation id is ended too.
 		const paneConversation = answersForTask && promptPane
 			? task.sessionState?.panes.find((pane) => pane.paneId === promptPane)?.sessionId ?? null
 			: null;

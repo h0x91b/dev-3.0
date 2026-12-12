@@ -36,6 +36,7 @@ import { requestGracefulAgentExit } from "../agent-graceful-exit";
 import { clonePaths } from "../cow-clone";
 import { resolveLaunchProject, rootProjectFor } from "../ops-worktree";
 import { chooseTaskCodexConversations } from "../codex-task-selection";
+import { NoEligibleAccountError } from "../account-router";
 import { dumpTerminalTaskConversations } from "../conversation-archive";
 import * as data from "../data";
 import { isHarnessTask } from "../harness-visibility";
@@ -367,6 +368,31 @@ async function reopenCodexLaunch(project: Project, task: Task, worktreePath: str
 }
 
 /**
+ * A reopen runs inside preparation, where a throw removes the worktree. A Claude pane that finds no
+ * Auto account opens as a plain shell with the reason and a badge instead.
+ */
+async function launchReopenedMain(
+	project: Project,
+	task: Task,
+	worktreePath: string,
+	agentId: string | null | undefined,
+	configId: string | null | undefined,
+	resume: boolean,
+	extraOpts: { branchName?: string },
+	opts: Parameters<typeof launchTaskPty>[7],
+): Promise<void> {
+	try {
+		await launchTaskPty(project, task, worktreePath, agentId, configId, true, resume, opts);
+	} catch (error) {
+		if (!(error instanceof NoEligibleAccountError)) throw error;
+		const reason = `${error.message}. ${error.reason === "conversation" ? "Pick an account in Resume Session, or use Start Fresh." : "Use Resume Session once an account has room."}`;
+		log.warn("Reopen found no account for Auto — opening a plain shell", { taskId: task.id.slice(0, 8), reason: error.message });
+		pushCliAttention({ taskId: task.id, projectId: task.projectId, reason });
+		await launchTaskPty(project, task, worktreePath, agentId, configId, true, false, { ...extraOpts, shellNotice: reason });
+	}
+}
+
+/**
  * Reopen brings back every agent saved at completion, each on its own agent, preset, account and
  * conversation. `task.agentId` is the card's agent — the last extra spawned — so it names no main:
  * the first saved slot (the main pane, else whichever pane is first) launches on its own agent.
@@ -380,7 +406,7 @@ async function launchReopenedPty(rootProject: Project, project: Project, task: T
 		if (saved.length) await data.updateTask(project, task.id, { sessionState: null });
 		const bare = saved.length ? { ...task, sessionState: undefined } : task;
 		const codex = await reopenCodexLaunch(project, bare, worktreePath, launch, undefined);
-		await launchTaskPty(project, taskWithLaunchDescription(bare, true), worktreePath, launch.agentId, launch.configId, true, !codex.shellNotice, { ...extraOpts, ...codex });
+		await launchReopenedMain(project, taskWithLaunchDescription(bare, true), worktreePath, launch.agentId, launch.configId, !codex.shellNotice, extraOpts, { ...extraOpts, ...codex });
 		return;
 	}
 	const first = mainPaneEntry(panes) ?? panes[0];
@@ -420,7 +446,7 @@ async function launchReopenedPty(rootProject: Project, project: Project, task: T
 			projectLogin: first.projectLogin,
 			...(targets[0].mode === "fresh-session" && !codex.codexHome ? { freshSessionId: crypto.randomUUID() } : {}),
 		} : { freshSessionId: crypto.randomUUID() };
-		await launchTaskPty(project, blank, worktreePath, mainLaunch.agentId, mainLaunch.configId, true, true, { ...extraOpts, ...conversation, ...codex, parkExtras: true });
+		await launchReopenedMain(project, blank, worktreePath, mainLaunch.agentId, mainLaunch.configId, true, extraOpts, { ...extraOpts, ...conversation, ...codex, parkExtras: true });
 	}
 	if (ordered.length > 1) await restoreReopenedExtraPanes(project, reopened, worktreePath, ordered, targets, { waitForSetup: !!project.setupScript.trim() });
 }

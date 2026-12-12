@@ -121,6 +121,53 @@ describe("pickAutoAccount", () => {
 		await expect(pickAutoAccount({ kind: "claude", reservationKey: "z" })).rejects.toBeInstanceOf(NoEligibleAccountError);
 	});
 
+	it("ranks only the logins the launch can use, and reserves only the pick", async () => {
+		setup([account("a"), account("b")], [snapshot("a", 10), snapshot("b", 40)]);
+		const canUse = vi.fn(async (id: string | null) => id === "b");
+		expect((await pickAutoAccount({ kind: "claude", reservationKey: "f1", canUse })).accountId).toBe("b");
+		const preview = await previewAutoAccount({ kind: "claude" });
+		expect(preview.assessed.find((a) => a.id === "a")?.reservedShort).toBe(0);
+	});
+
+	it("judges a login another one duplicates on its own, so a usable twin is not deduped away", async () => {
+		const twin = { identity: { email: "a@x", organization: "org", plan: "default_claude_max_5x", planLabel: "Max 5x", accountId: "uuid-a" } };
+		setup([account("a"), account("a-twin", twin)], [snapshot("a", 10), snapshot("a-twin", 30)]);
+		expect((await pickAutoAccount({ kind: "claude", reservationKey: "f2", canUse: (id) => id === "a-twin" })).accountId).toBe("a-twin");
+	});
+
+	it("fails like an exhausted pool when no login passes the filter", async () => {
+		setup([account("a"), account("b")], [snapshot("a", 10), snapshot("b", 40)]);
+		await expect(pickAutoAccount({ kind: "claude", reservationKey: "f3", canUse: () => false })).rejects.toMatchObject({ reason: "conversation", message: "Auto has no claude account that can see this conversation" });
+	});
+
+	it("never asks the filter about a metered or excluded login", async () => {
+		setup([account("a"), account("api", { auth: "api", identity: null }), account("x")], [snapshot("a", 10), snapshot("x", 10)]);
+		const canUse = vi.fn(async (_id: string | null) => true);
+		await pickAutoAccount({ kind: "claude", exclusions: ["x"], reservationKey: "f5", canUse });
+		expect(canUse.mock.calls.map(([id]) => id)).toEqual(["a"]);
+	});
+
+	it("blames the limits when a login that can see the conversation is merely hot", async () => {
+		setup([account("a"), account("b")], [snapshot("a", 10), snapshot("b", 95)]);
+		await expect(pickAutoAccount({ kind: "claude", reservationKey: "f4", canUse: (id) => id === "b" })).rejects.toMatchObject({ reason: "limits" });
+	});
+
+	it("blames the conversation when no login can see it, even if every one is hot", async () => {
+		setup([account("a"), account("b")], [snapshot("a", 95), snapshot("b", 96)]);
+		await expect(pickAutoAccount({ kind: "claude", reservationKey: "f6", canUse: () => false })).rejects.toMatchObject({ reason: "conversation" });
+	});
+
+	it("leaves the cooling of logins a filtered pick skipped as it was", async () => {
+		setup([account("a"), account("b")], [snapshot("a", 95), snapshot("b", 60)]);
+		expect((await pickAutoAccount({ kind: "claude", reservationKey: "c1" })).accountId).toBe("b");
+		releaseAccountReservation("c1");
+		// Between the readmit and the hot line: `a` stays out only while it is still cooling.
+		setup([account("a"), account("b")], [snapshot("a", 87), snapshot("b", 89)]);
+		expect((await pickAutoAccount({ kind: "claude", reservationKey: "c2", canUse: (id) => id === "b" })).accountId).toBe("b");
+		releaseAccountReservation("c2");
+		expect((await pickAutoAccount({ kind: "claude", reservationKey: "c3" })).accountId).toBe("b");
+	});
+
 	it("honours the project's exclusions", async () => {
 		setup([account("a"), account("b")], [snapshot("a", 10), snapshot("b", 40)]);
 		expect((await pickAutoAccount({ kind: "claude", exclusions: ["a"], reservationKey: "e" })).accountId).toBe("b");

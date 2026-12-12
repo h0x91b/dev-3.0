@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
@@ -38,7 +38,7 @@ import { getCodexProfileForCurrentUiTheme, getCodexThemeForCurrentUiTheme } from
 import { ensureClaudeStatusLineSettings } from "./rate-limit-monitor";
 import { ensureAgentSystemPromptFile } from "./agent-system-prompt-file";
 import { leanProtocolReference, leanSkillBodyFor, skillBodyFor, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
-import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
+import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, claudeTranscriptConfigDir, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
 import { ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
 import { isAutoAccountDefault, pickAutoAccount, type AutoAccountPick, type AutoRoutingContext } from "./account-router";
 import { hasOmpFlag } from "../shared/agent-adapters/omp-flags";
@@ -1028,9 +1028,34 @@ interface LaunchAccount {
 	namesLogin?: true;
 }
 
+/** Whether a resume on this account finds its conversation: the saved id, or with none (`--continue`) any
+ *  transcript of this worktree. An account that cannot be resolved sees nothing. Accounts sharing one projects
+ *  store give one answer, so `scanned` (keyed by the store's real path) holds it for the rest of the routing call. */
+function claudeAccountSeesConversation(accountId: string | null, sessionId: string | undefined, worktreePath: string, scanned: Map<string, boolean>): boolean {
+	try {
+		const configDir = claudeTranscriptConfigDir(accountId);
+		const store = join(configDir, "projects");
+		let storeKey = store;
+		try {
+			storeKey = realpathSync(store);
+		} catch {
+			// A missing store has nothing to share: the unresolved path keys it.
+		}
+		const known = scanned.get(storeKey);
+		if (known !== undefined) return known;
+		const sees = sessionId ? claudeConfigDirHasSession(configDir, sessionId) : newestWorktreeTranscript(configDir, worktreePath) !== null;
+		scanned.set(storeKey, sees);
+		return sees;
+	} catch {
+		return false;
+	}
+}
+
 /** Which account a launch uses, before any env is built. `"auto"` (or a
- *  default set to Auto, on a fresh launch) goes to the usage-balanced router;
- *  everything explicit passes through untouched. A preset that pins its own
+ *  default set to Auto, with no account named) goes to the usage-balanced router;
+ *  a resume of a conversation routes only Claude, onto an account that sees the
+ *  conversation (`--continue`: one holding a transcript of this worktree).
+ *  Everything explicit passes through untouched. A preset that pins its own
  *  config dir/home bypasses accounts entirely, so it is never routed. Auto with
  *  a project-pinned Claude folder, or no pick at all, keeps that folder: only an
  *  explicit account (or the system login) overrides a project pin, and a fresh
@@ -1085,10 +1110,18 @@ async function resolveLaunchAccount(
 		};
 	};
 	const routing = options?.autoRouting;
-	if (!routing || !isRoutableAccountKind(kind)) return settle(explicit);
+	if (!routing || !isRoutableAccountKind(kind) || (options?.resume && kind !== "claude")) return settle(explicit);
 	const wantsAuto = isAutoAccountId(requested) || ((requested === undefined || staleAccountDropped) && (await isAutoAccountDefault(kind)));
 	if (!wantsAuto) return settle(explicit);
-	const pick = await pickAutoAccount({ kind, exclusions: routing.exclusions, reservationKey: routing.reservationKey });
+	// A Claude resume routes only onto an account whose folder holds its conversation (`--continue`: this worktree's).
+	const resumes = kind === "claude" && !!options?.resume;
+	const scanned = new Map<string, boolean>();
+	const pick = await pickAutoAccount({
+		kind,
+		exclusions: routing.exclusions,
+		reservationKey: routing.reservationKey,
+		...(resumes ? { canUse: (accountId: string | null) => claudeAccountSeesConversation(accountId, options?.sessionId, worktreePath, scanned) } : {}),
+	});
 	return { accountId: pick.accountId, resolvedAccountId: pick.accountId, pick, namesLogin: true, ...(staleAccountDropped ? { staleAccountDropped } : {}) };
 }
 
