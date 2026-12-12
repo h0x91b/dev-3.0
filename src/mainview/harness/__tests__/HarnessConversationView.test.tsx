@@ -405,6 +405,23 @@ describe("HarnessConversationView", () => {
 		expect(input().value).toBe("keep me");
 	});
 
+	it("offers Wake instead of Send on a hibernated task, and says why when waking fails", async () => {
+		const onWake = vi.fn().mockRejectedValueOnce(new Error("worktree is gone")).mockResolvedValueOnce(undefined);
+		render(
+			<I18nProvider>
+				<HarnessConversationView projectId={ids.projectId} taskId={ids.taskId} navigate={vi.fn()} hibernated onWake={onWake} />
+			</I18nProvider>,
+		);
+		expect(await screen.findByTestId("harness-hibernated")).toHaveTextContent("This task is hibernated. Messages sent to it wait until you wake it.");
+		expect(input()).toBeDisabled();
+		expect(screen.queryByTestId("harness-no-account")).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Wake task" }));
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not wake the task: worktree is gone");
+		fireEvent.click(screen.getByRole("button", { name: "Wake task" }));
+		await waitFor(() => expect(onWake).toHaveBeenCalledTimes(2));
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
 	it("shows Stop for a turn already running when the view opens", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9" }));
 		renderView();
