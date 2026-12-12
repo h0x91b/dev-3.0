@@ -39,6 +39,22 @@ account and model nobody picked.
 6. **Boot puts a cut-short dev3 run right.** A dev3 task left `preparing`/`tearing-down` by a restart goes through
    `bootObserved` (with no tmux probe) before its ledger recovery, so it is never stuck in `preparing`.
 
+7. **The Launch dialog offers dev3 as a virtual agent (slice S2).** `DEV3_AGENT` (`src/shared/dev3-agent.ts`) has no
+   command and two model-free presets, the Mode column's approval policies. Only `getRendererAgents()` serves it, second
+   in the list and only while the setting is on, re-pushed by `harness-visibility-switch.ts` on every toggle; every host
+   launch path keeps `getAllAgents()`. Its Model column is the variant's harness account's models (`dev3LaunchModels`),
+   its account row `AgentAccountIndicator`'s `dev3` kind over `listHarnessAccounts()`. Hidden, not disabled, while off.
+8. **One launch pipeline.** `startHarnessTask`, Save & Start's bypass and "Runs in" are gone: Save & Start, "+ Variant",
+   scratch, add attempts, scheduled launch and start-after all go through `moveTask` → lifecycle. `preparationSucceeded`
+   from To Do emits `queueLaunchPrompt`, which sends a dev3 task's description as its first turn
+   (`src/bun/harness-launch-prompt.ts`; a failure ends that turn with an error instead of failing the start).
+9. **A Settings default of dev3 is adopted at dispatch** (`lifecycle/default-dev3-launch.ts`, from `service.ts` before
+   `transition`), in the same write that leaves To Do, because item 1's guard refuses dev3 once the task has started.
+   While the setting is off the executor refuses that start (`DEV3_LAUNCH_OFF_ERROR`).
+10. **Terminal-only pickers never list dev3**: Spawn agent, Bug Hunters, automations, column agents, the AI reviewer,
+   the coordinator default, the model catalog and the Settings preset library (`withoutDev3Agent`);
+   `assertTerminalAgent` refuses it in `spawnAgentInTask`/bug hunters, and `saveAgents` strips it again on the host.
+
 ## Risks
 
 - **Older builds (v1.66.x and earlier) see dev3 tasks** as ordinary cards: opening one fails with "Agent not found:
@@ -58,6 +74,8 @@ account and model nobody picked.
 - **Hidden records lost on save**: the largest risk of one shared file; every mutator is covered by a while-off test.
 - **An older build's boot sends a `preparing` + dead task to To Do**: a prepared dev3 variant leaves `preparing` through
   the same `preparationSucceeded` as any task (pinned in `clone-failure-propagation.test.ts`).
+- **Until S3 lands, the variant's mode, account and model are stored but not used** (S3 reads them in `composer()`):
+  the conversation still follows the global approvals toggle and its own composer pick.
 - The import and the `harness-worktrees/` knowledge in `taskDirFor` and doctor are removed one release after the
   first release that contains the harness, once no imported task is still active.
 
@@ -71,3 +89,6 @@ account and model nobody picked.
 - **Visible and inert while off**: rejected by the user in favour of hiding.
 - **A composer account switch, or a last-pick memory for dev3**: rejected (account fixed per variant; no preset has a
   memory).
+- **A "Runs in" switch on New Task, or a Launch dialog section of its own for dev3**: two launch paths, and dev3
+  variants could not mix with terminal ones in one group.
+- **dev3 shown disabled while the setting is off**: contradicts the "hidden completely" ruling and teaches a dead option.

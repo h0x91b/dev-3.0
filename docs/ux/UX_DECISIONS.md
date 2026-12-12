@@ -758,9 +758,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 - **Rule:** Full screen (first) and Hibernate (last) are narrow sheet rows; narrow offers no hiding and ignores personal hiding (Simplified Mode still trims). Card long-press stays the drag; move = status-rail tap. Bible §12.3, §5.10.
 - **Why:** no touch path existed and hidden rows had no restore on a phone. Rejected a restore row and a per-user mobile button setting. `decisions/2026/11/16/phone-task-actions-sheet-is-the-complete-inventory.md`.
 
-## 2026-11-21 — Surfaces become plugin slots, internal first
-- **Rule:** two slot kinds, replace (chooser + built-in fallback) and contribution (host owns order and budget); extensions are add-only and get slots only after every surface has moved internally. Bible §5.12, yaml `plugin_slots`.
-- **Why:** no sandbox, so replacing Push or Accounts is a phishing surface; rejected opening each slot as soon as it landed. `decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`.
+2026-11-21 — Surfaces become plugin slots, internal first: now bible §5.12, yaml `plugin_slots`. Why: `decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`.
 
 ## 2026-11-22 — Finished-task detail is a contribution slot; the draft editor is not
 - **Rule:** `taskDetailSections` covers the archived view's body (`main`, `meta`), built-ins first; extensions read-only, 2 sections then `More from extensions (N)`, 3 meta rows. Bible §5.12, §9.
@@ -778,3 +776,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 
 2026-12-12 — A harness task's conversation takes the terminal's slot: one docked composer owns send, Stop and the account+model pick (bible §5, yaml `harness_conversation`). Why: D4 keeps pickers host-owned; rejected a header picker (task-wide config next to object actions) and a modal composer. H3: tool calls and thinking are collapsed cards in reading order (rejected a side drawer); remote images load on click. `decisions/2026/12/09/own-harness-design.md`.
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
+2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, account row = its own harness accounts, no "Runs in" on New Task. Why: one launch pipeline; `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`.
