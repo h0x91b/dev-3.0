@@ -188,6 +188,19 @@ function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>)
 }
 
 /**
+ * Drops the empty, aborted message pi stores when dev3 cuts a run after an `ask_user` question (review 2576 B1):
+ * the turn ended on the question, nobody stopped it.
+ */
+export function withoutQuestionCuts(messages: HarnessTranscriptMessage[]): HarnessTranscriptMessage[] {
+	return messages.filter((message, index) => {
+		if (message.role !== "assistant" || !message.stopped || message.error || message.blocks.length > 0) return true;
+		const previous = messages[index - 1];
+		const asked = previous?.role === "assistant" && previous.blocks.some((block) => block.kind === "tool" && block.name === "ask_user" && block.result && !block.result.isError);
+		return !asked;
+	});
+}
+
+/**
  * The newest user and assistant messages on the active branch, oldest first, each assistant tool call with its
  * result. Reads the file backwards, off the event loop's critical path, and parses only the entries it returns.
  */
@@ -199,7 +212,7 @@ export async function readHarnessTranscript(
 	const file = findHarnessSessionFile(dir, sessionId);
 	if (!file) return { messages: [], truncated: false };
 	const newestFirst: HarnessTranscriptMessage[] = [];
-	const page = (truncated: boolean) => ({ messages: fitTranscriptBudget(newestFirst.reverse()), truncated });
+	const page = (truncated: boolean) => ({ messages: fitTranscriptBudget(withoutQuestionCuts(newestFirst.reverse())), truncated });
 	// A tool's result is written after the call it answers, so the backward walk meets it first.
 	const results = new Map<string, HarnessToolResult>();
 	// Parents are always written before their children, so one backward pass walks the active branch.

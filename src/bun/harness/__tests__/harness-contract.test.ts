@@ -64,6 +64,7 @@ const SCENARIOS = [
 	"conversation-tools",
 	"conversation-newer",
 	"ask-user",
+	"ask-user-siblings",
 	"memory",
 	"memory-leak",
 ] as const;
@@ -586,6 +587,15 @@ describe("ask_user (H4b-1)", () => {
 			],
 		});
 		expect(out.changes[1]).toEqual({ kind: "ended", outcome: "settled", question: FAKE_ASK_QUESTION.question });
+	});
+
+	it.each(["fake-ask-unknown", "fake-ask-invalid"])("stops after the question even when pi fails a sibling before any hook: %s (review 2576 B1)", (model) => {
+		const out = output<Record<string, Turn & { ghost: boolean; answer: { outcome: string; lastText: string; requests: number } }>>("ask-user-siblings")[model];
+		expect(out.requests).toHaveLength(1);
+		expect(out.ghost).toBe(false);
+		expect(out.result.outcome).toBe("settled");
+		expect(out.result.question).toEqual({ toolCallId: expect.any(String), ...FAKE_ASK_QUESTION });
+		expect(out.answer).toEqual({ outcome: "settled", lastText: "You answered: Postgres", requests: 1 });
 	});
 
 	it("holds what others send until the user answers, then sends it after the answer", () => {

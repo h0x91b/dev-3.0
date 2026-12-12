@@ -103,26 +103,33 @@ export function askedQuestion(block: { id: string; name: string; args: Record<st
 interface QuestionCardProps {
 	question: HarnessQuestion;
 	/** Only the question the conversation waits on takes an answer; an earlier one is a record of what was asked. */
-	onAnswer?: (answer: string) => Promise<void>;
+	onAnswer?: (toolCallId: string, option: number) => Promise<void>;
 	projectId: string;
 	taskId: string;
 }
 
-/** An `ask_user` question (H4b-1): an option sends its text as the user's next message, as typing it would. */
+/** An `ask_user` question (H4b-1): an option is the user's next message, its text taken from the host's record. */
 function QuestionCard({ question, onAnswer, projectId, taskId }: QuestionCardProps) {
 	const t = useT();
 	const [sending, setSending] = useState(false);
+	// A ref, not state: two clicks in one render both read the same state (review 2576 W1).
+	const inFlight = useRef(false);
 	const [error, setError] = useState<string | null>(null);
 	const headingId = `harness-question-${question.toolCallId}`;
-	const answer = async (option: string) => {
-		if (!onAnswer || sending) return;
+	useEffect(() => {
+		if (!onAnswer) setError(null);
+	}, [onAnswer]);
+	const answer = async (option: number) => {
+		if (!onAnswer || inFlight.current) return;
+		inFlight.current = true;
 		setSending(true);
 		setError(null);
 		try {
-			await onAnswer(option);
+			await onAnswer(question.toolCallId, option);
 		} catch (err) {
 			setError(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
 		} finally {
+			inFlight.current = false;
 			setSending(false);
 		}
 	};
@@ -142,7 +149,7 @@ function QuestionCard({ question, onAnswer, projectId, taskId }: QuestionCardPro
 								key={index}
 								type="button"
 								disabled={sending}
-								onClick={() => void answer(option)}
+								onClick={() => void answer(index)}
 								className="min-h-9 max-w-full rounded-lg bg-elevated px-3 py-1.5 text-left text-sm text-fg break-words shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-elevated-hover active:scale-[0.96] transition-transform disabled:cursor-not-allowed disabled:opacity-60 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
 								data-testid="harness-question-option"
 							>
@@ -169,6 +176,7 @@ function QuestionCard({ question, onAnswer, projectId, taskId }: QuestionCardPro
 }
 
 function toolState(result: HarnessToolResult | undefined, running: boolean): ToolState {
+	if (result?.notRun) return "not-run";
 	if (result) return result.isError ? "failed" : "done";
 	return running ? "running" : "unfinished";
 }
@@ -186,7 +194,7 @@ export interface AgentMessageProps {
 	stopped?: boolean;
 	/** The `ask_user` question the conversation waits on, as the host recorded it: it alone takes an answer. */
 	pendingQuestion?: HarnessQuestion | null;
-	onAnswer?: (answer: string) => Promise<void>;
+	onAnswer?: (toolCallId: string, option: number) => Promise<void>;
 }
 
 /** A progress push renews the whole overlay; a message re-renders only when one of its own tools changed (review 2571 n6). */
@@ -265,10 +273,12 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 	const t = useT();
 	const { state, live, tools, ended, reload, setChoice } = useHarnessConversation(projectId, taskId);
 	const answerQuestion = useCallback(
-		async (answer: string) => {
-			await api.request.sendHarnessMessage({ projectId, taskId, text: answer });
+		async (toolCallId: string, option: number) => {
+			const { answered } = await api.request.answerHarnessQuestion({ projectId, taskId, toolCallId, option });
+			// Answered already (another window, a turn running): this view was behind, so it reads the conversation again.
+			if (!answered) await reload();
 		},
-		[projectId, taskId],
+		[projectId, taskId, reload],
 	);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [stuck, setStuck] = useState(true);
@@ -310,6 +320,14 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 		if (!ended) return;
 		setAnnouncement(ended.outcome === "settled" ? t("harness.replyFinished") : ended.outcome === "aborted" ? t("harness.turnStopped") : t("harness.turnFailed", { error: ended.error ?? ended.outcome }));
 	}, [ended, t]);
+
+	// A question the agent waits on is announced once, so a screen-reader user hears why the turn stopped (review 2576 N5).
+	const waitingQuestion = state.status === "ready" && state.conversation.runningRunId === null && !live ? state.conversation.question : null;
+	const waitingQuestionId = waitingQuestion?.toolCallId ?? null;
+	const waitingQuestionText = waitingQuestion?.question ?? "";
+	useEffect(() => {
+		if (waitingQuestionId) setAnnouncement(t("harness.questionAnnounce", { question: waitingQuestionText }));
+	}, [waitingQuestionId, waitingQuestionText, t]);
 
 	// Content that grows after a render (Markdown finishing a block, an image loading) never scrolls up: only
 	// the reader moving up lets go of the bottom, and reaching it again holds on.

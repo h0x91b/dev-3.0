@@ -97,10 +97,13 @@ describe("cancelGuard", () => {
 describe("askUserExtension (H4b-1)", () => {
 	type Tool = { name: string; exposure: string; execute: (id: string, params: { question: string; options?: string[] }) => Promise<{ content: unknown[]; details: unknown; terminate?: boolean }> };
 	function load() {
-		const handlers = new Map<string, (event: unknown) => unknown>();
+		const handlers = new Map<string, (event: unknown, ctx?: { abort: () => void }) => unknown>();
 		const tools: Tool[] = [];
 		const asked: unknown[] = [];
-		const pi = { on: (event: string, handler: (event: unknown) => unknown) => handlers.set(event, handler), registerTool: (tool: Tool) => tools.push(tool) };
+		const pi = {
+			on: (event: string, handler: (event: unknown, ctx?: { abort: () => void }) => unknown) => handlers.set(event, handler),
+			registerTool: (tool: Tool) => tools.push(tool),
+		};
 		(askUserExtension((question) => asked.push(question)) as unknown as (api: typeof pi) => void)(pi);
 		const assistant = (...calls: string[]) =>
 			handlers.get("message_end")?.({ message: { role: "assistant", content: calls.map((name, i) => ({ type: "toolCall", id: `${name}-${i}`, name })) } });
@@ -132,13 +135,22 @@ describe("askUserExtension (H4b-1)", () => {
 		expect(call("bash-0")).toBeUndefined();
 	});
 
-	it("withdraws a question once a later assistant message follows it", async () => {
+	it("keeps an asked question and cuts the next model turn at its start, whatever its batch did (review 2576 B1)", async () => {
 		const { tool, asked, assistant, handlers } = load();
-		assistant("ask_user");
+		const abort = vi.fn();
+		handlers.get("turn_start")?.({}, { abort });
+		expect(abort).not.toHaveBeenCalled();
+		assistant("ask_user", "bash");
 		await tool.execute("ask_user-0", { question: "Which?" });
-		handlers.get("message_end")?.({ message: { role: "toolResult" } });
-		expect(asked[asked.length - 1]).toMatchObject({ question: "Which?" });
 		assistant();
-		expect(asked[asked.length - 1]).toBeNull();
+		expect(asked).toEqual([expect.objectContaining({ question: "Which?" })]);
+		handlers.get("turn_start")?.({}, { abort });
+		expect(abort).toHaveBeenCalledTimes(1);
+	});
+
+	it("refuses a blank question, so the model retries instead of the task waiting on nothing (review 2576 W3)", async () => {
+		const { tool, asked } = load();
+		await expect(tool.execute("call-1", { question: "  \n " })).rejects.toThrow(/needs a question/);
+		expect(asked).toEqual([]);
 	});
 });

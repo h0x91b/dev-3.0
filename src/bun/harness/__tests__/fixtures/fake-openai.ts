@@ -48,6 +48,8 @@ export const FAKE_MODELS = [
 	"fake-sleep",
 	"fake-stream",
 	"fake-ask",
+	"fake-ask-unknown",
+	"fake-ask-invalid",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -76,6 +78,8 @@ export const FAKE_THINK_COMMAND = "echo think-line-1; echo think-line-2";
 /** `fake-ask`: the question it asks with `ask_user`, alongside a `bash` call the batch rule must block. */
 export const FAKE_ASK_QUESTION = { question: "Which database should I set up?", options: ["Postgres", "SQLite"] };
 export const FAKE_ASK_BLOCKED_COMMAND = "echo ran-before-the-answer";
+/** What a run that went on past its question would do: write this file into the worktree. */
+export const FAKE_ASK_GHOST_FILE = "ghost-proof.txt";
 
 type ChatMessage = { role: string; content: unknown };
 
@@ -151,7 +155,21 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const reasoning = (...chunks: string[]) =>
 				chunks.map((reasoning_content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content }, finish_reason: null }] }));
 			let parts: Uint8Array[];
-			if (body.model === "fake-ask") {
+			if (body.model === "fake-ask-unknown" || body.model === "fake-ask-invalid") {
+				// A sibling pi fails before any hook (an unknown tool, arguments that do not validate): the batch rule must still hold.
+				const sibling = body.model === "fake-ask-unknown" ? { name: "read_file_that_does_not_exist", args: { path: "x" } } : { name: "bash", args: {} };
+				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				const answered = messages
+					.slice(0, promptIndex)
+					.some((m) => ((m as { tool_calls?: { function?: { name?: string } }[] }).tool_calls ?? []).some((call) => call.function?.name === "ask_user"));
+				parts = answered
+					? text(`You answered: ${messageText(messages[promptIndex])}`)
+					: rounds === 0
+						? toolCalls([{ name: "ask_user", args: FAKE_ASK_QUESTION }, sibling])
+						: rounds === 1
+							? toolCalls([{ name: "bash", args: { command: `echo acted-before-the-answer > ${FAKE_ASK_GHOST_FILE}` } }])
+							: text("done");
+			} else if (body.model === "fake-ask") {
 				// Asks once; the prompt after an answered question is the answer, which it echoes.
 				const answered = messages
 					.slice(0, promptIndex)

@@ -22,7 +22,7 @@ import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
 import { HarnessConversations } from "../../conversation";
-import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { FAKE_ASK_GHOST_FILE, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
@@ -744,6 +744,21 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			queuedWhileAsked,
 			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : { role: m.role, blocks: m.blocks })) },
 		};
+	},
+
+	async "ask-user-siblings"() {
+		// Review 2576 B1: siblings pi fails before dev3's hook still must not let the run go on past the question.
+		const worker = spawnWorker();
+		const out: Record<string, unknown> = {};
+		for (const model of ["fake-ask-unknown", "fake-ask-invalid"]) {
+			const observed = await observe(worker, request({ sessionId: `siblings-${model}`, model: { provider: "fake", id: model } }));
+			const ghost = existsSync(join(worktree, FAKE_ASK_GHOST_FILE));
+			// The answer resumes the same session: the cut turn must not stand between it and the model.
+			const answer = await observe(worker, request({ sessionId: `siblings-${model}`, prompt: "Postgres", model: { provider: "fake", id: model } }));
+			out[model] = { ...observed, ghost, answer: { outcome: answer.result.outcome, lastText: answer.result.lastText, requests: answer.requests.length } };
+		}
+		await worker.terminate();
+		return out;
 	},
 
 	async "host-in-worker"() {

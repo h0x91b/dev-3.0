@@ -51,6 +51,9 @@ describe("runs.jsonl ledger", () => {
 		expect(pendingQuestion([...asked, start("b")])).toBeNull();
 		expect(pendingQuestion([...asked, start("b"), end("b", "1.7.0")])).toBeNull();
 		expect(pendingQuestion([start("a"), end("a", "1.7.0")])).toBeNull();
+		// A turn that never reached pi answered nothing (review 2576 N2).
+		expect(pendingQuestion([...asked, start("b"), { ...end("b", ""), promptSent: false }])).toEqual(question);
+		expect(pendingQuestion([...asked, start("b"), { ...end("b", ""), outcome: "refused" as const }])).toEqual(question);
 		expect(pendingQuestion([])).toBeNull();
 	});
 });

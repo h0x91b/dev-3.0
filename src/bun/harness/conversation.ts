@@ -382,6 +382,27 @@ export class HarnessConversations {
 		}
 	}
 
+	/**
+	 * Answers the pending `ask_user` question with one of its options, as the host recorded them (review 2576 W2).
+	 * Checked and claimed in one synchronous step, so a stale window or a second click never sends a second answer.
+	 */
+	async answer(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string, option: number): Promise<{ answered: boolean }> {
+		this.assertEnabled();
+		// A running turn, the answer's own included, has no run-end yet, so nothing waits while it runs.
+		const question = pendingQuestion(readLedger(this.dir(project, task.id)));
+		if (question?.toolCallId !== toolCallId) return { answered: false };
+		const text = question.options[option];
+		if (text === undefined) throw new Error(`The question has no option ${option}`);
+		try {
+			await this.send(project, task, text);
+			return { answered: true };
+		} catch (error) {
+			// Another dev3 runs a turn of this task: the question is being answered there.
+			if (error instanceof HarnessTaskBusyError) return { answered: false };
+			throw error;
+		}
+	}
+
 	/** Starts one turn and resolves once it holds the task's lock; the turn's events arrive as pushes. */
 	async send(
 		project: StorageProject & { id: string },

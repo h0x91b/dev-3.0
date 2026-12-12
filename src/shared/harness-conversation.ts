@@ -10,6 +10,8 @@ export interface HarnessToolResult {
 	isError: boolean;
 	/** The unified patch an edit made (pi's `details.patch`). */
 	patch?: string;
+	/** dev3 held the call back (the `ask_user` batch rule, a cancel): it never ran, and nothing failed. */
+	notRun?: true;
 }
 
 export type HarnessBlock =

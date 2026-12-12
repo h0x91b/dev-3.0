@@ -847,6 +847,27 @@ describe("harness conversations", () => {
 			await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(3));
 		});
 
+		it("answers only the question that waits, with the option's text from the host's record (review 2576 W2)", async () => {
+			const question = { toolCallId: "call-ask", question: "Which database?", options: ["Postgres", "SQLite"] };
+			const { conversations } = service({}, undefined, null, { result: (request) => (request.prompt === "set it up" ? { question } : {}) });
+			await conversations.send(project, task, "set it up");
+			release();
+			await settledPushes();
+
+			await expect(conversations.answer(project, task, "call-older", 0)).resolves.toEqual({ answered: false });
+			await expect(conversations.answer(project, task, "call-ask", 2)).rejects.toThrow(/no option 2/);
+			expect(requests).toHaveLength(1);
+
+			await expect(conversations.answer(project, task, "call-ask", 1)).resolves.toEqual({ answered: true });
+			expect(requests.map((request) => request.prompt)).toEqual(["set it up", "SQLite"]);
+			// A second click, while the answer runs and after it: the question was answered already.
+			await expect(conversations.answer(project, task, "call-ask", 0)).resolves.toEqual({ answered: false });
+			release();
+			await settledPushes();
+			await expect(conversations.answer(project, task, "call-ask", 0)).resolves.toEqual({ answered: false });
+			expect(requests).toHaveLength(2);
+		});
+
 		it("does not count answered leftovers against the inbox's bound (review 2574 D-N2)", () => {
 			mkdirSync(taskDir(), { recursive: true });
 			const ids = Array.from({ length: MAX_INBOX_MESSAGES }, (_, i) => enqueueInbox(taskDir(), `answered ${i}`).id);

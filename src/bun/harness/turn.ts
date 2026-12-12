@@ -75,16 +75,20 @@ export const ASK_USER_BATCH_REASON =
 /**
  * dev3's `ask_user` (design D3, H4b-1): the turn ends on the question, the host shows it, and the user's
  * answer is the next message. Every other call in the asking message is blocked and terminating (the batch
- * rule), so the run stops after it instead of acting before the user has answered. `onAsk(null)` withdraws a
- * question an assistant message after it made stale.
+ * rule). pi fails some siblings before any hook (an unknown tool, arguments that do not validate), and then
+ * the batch does not end the run, so once a question was asked the next model turn is cut at its start: the
+ * question stays, and nothing acts before the answer (review 2576 B1).
  */
-export function askUserExtension(onAsk: (question: HarnessQuestion | null) => void): ExtensionFactory {
+export function askUserExtension(onAsk: (question: HarnessQuestion) => void): ExtensionFactory {
 	return (pi) => {
 		let asking: string | null = null;
+		let asked = false;
+		pi.on("turn_start", (_event, ctx) => {
+			if (asked) ctx.abort();
+		});
 		pi.on("message_end", (event) => {
 			const message = event.message as { role?: string; content?: unknown };
 			if (message.role !== "assistant") return;
-			onAsk(null);
 			const content = Array.isArray(message.content) ? (message.content as { type?: string; id?: string; name?: string }[]) : [];
 			asking = content.find((block) => block?.type === "toolCall" && block.name === ASK_USER_TOOL)?.id ?? null;
 		});
@@ -102,21 +106,25 @@ export function askUserExtension(onAsk: (question: HarnessQuestion | null) => vo
 			parameters: {
 				type: "object",
 				properties: {
-					question: { type: "string", description: "The question, complete on its own" },
+					question: { type: "string", minLength: 1, description: "The question, complete on its own" },
 					options: { type: "array", items: { type: "string" }, maxItems: MAX_ASK_USER_OPTIONS, description: "Short answers the user can pick; omit for a free answer" },
 				},
 				required: ["question"],
 				additionalProperties: false,
 			} as never,
 			async execute(toolCallId: string, params: { question: string; options?: string[] }) {
+				const text = params.question.trim();
+				// A blank question would leave the task waiting on nothing it can show (review 2576 W3): the model retries.
+				if (!text) throw new Error("ask_user needs a question: it was empty");
 				const question = {
 					toolCallId,
-					question: params.question.trim().slice(0, MAX_QUESTION_CHARS),
+					question: text.slice(0, MAX_QUESTION_CHARS),
 					options: (params.options ?? [])
 						.map((option) => option.trim().slice(0, MAX_OPTION_CHARS))
 						.filter(Boolean)
 						.slice(0, MAX_ASK_USER_OPTIONS),
 				};
+				asked = true;
 				onAsk(question);
 				return { content: [{ type: "text" as const, text: ASK_USER_SHOWN }], details: question, terminate: true };
 			},

@@ -419,6 +419,16 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
   is pending gets one-click option buttons (secondary role), each sending the option's text through the ordinary
   send path, and the composer's placeholder asks for the answer. Earlier questions keep their options as a
   read-only list.
+  *Review 2576 fixes:* the batch rule alone failed open. pi answers an unknown tool or invalid arguments before
+  `tool_call`, so such a sibling never reached dev3's block, the batch did not terminate, and the next model request
+  could act before the answer. So once `ask_user` has executed, the next `turn_start` aborts, and the question is kept.
+  pi then stores an empty aborted assistant message; `withoutQuestionCuts` (`harness/transcript.ts`) leaves exactly that
+  message out of the view. The contract scenario `ask-user-siblings` pins both sibling kinds. A blank question is
+  refused. An option button calls `answerHarnessQuestion` with the question's `toolCallId` and the option's index;
+  the host answers only the question `pendingQuestion` names and takes the text from its own record, never from the
+  view. `pendingQuestion` skips runs that never reached pi, and idle reconcile moves the card for a recorded question.
+  A held peer message stays held until the user answers: a coordinator does not answer for the user, and the
+  `dev3 message` reply says so. Not done: reserving the `ask_user` name against another extension's tool (review N7).
 - **Inbound text:** `deliverAgentPrompt` gets a `harness` arm. With no live turn it starts one. With a live turn it calls
   `session.followUp()` (rec; `steer()` for a "now" send). Messages are written to the on-disk queue first, and the lock
   holder drains them, so messages arriving together become one turn and a restart loses none.
