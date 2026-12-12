@@ -31,6 +31,7 @@ import {
 } from "./updater";
 import { loadSettings, loadSettingsSync } from "./settings";
 import { setOwnHarnessEnabled } from "./harness-visibility";
+import { configureHarnessRuntime } from "./harness/runner";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
@@ -460,6 +461,7 @@ configureHandoffWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "conversatio
 configureClonefileWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clonefile-worker.js"));
 configureClipboardImageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clipboard-image-worker.js"));
 configureWorktreeCleanupWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "worktree-cleanup-worker.js"));
+configureHarnessRuntime(resolve(PATHS.VIEWS_FOLDER, ".."));
 configureFreezeDiagnostics({
 	workerPath: resolve(PATHS.VIEWS_FOLDER, "..", "freeze-diagnostics", "worker.ts"),
 	version: APP_VERSION, build: lastBuildTime,

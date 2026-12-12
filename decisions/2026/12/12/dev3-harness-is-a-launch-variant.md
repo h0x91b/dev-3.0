@@ -1,0 +1,73 @@
+# The dev3 harness is a launch-time choice, not a kind of task
+
+Status: **Accepted (the user's rulings, 2026-12-12).** Setting off = dev3 tasks hidden completely; the account is fixed
+per variant, the model may change mid-task like `/model`; no last-pick memory (parity); legacy tasks are imported once.
+
+Supersedes these parts of `decisions/2026/12/09/own-harness-design.md`: D5's storage (the parallel `harness-tasks.json`,
+the `harness-worktrees/` root for new tasks, seq aliases; D5's "off means hidden" stays, re-keyed), `Task.agentHost`,
+D4's composer-owned account/model pick (`composer.json`, `harness-composer.json`), H4b-0's Save & Start, and the New
+Task "Runs in" control. D1–D3, D4's rendering, the ledger, lock, inbox and turn mechanics are unchanged.
+
+## Context
+
+The user tried the harness and ruled: "Our harness is just one entry in the list of harnesses. It changes the UI (no
+terminal inside, our chat instead) but must NOT change the logic of dev3." Until now the choice was made at creation
+("Runs in"); the task then lived in a separate file, could have no variants, skipped the Launch dialog and ran on an
+account and model nobody picked.
+
+## Decision
+
+1. **A dev3 task is `Task.agentId === "builtin-dev3"`** (`DEV3_AGENT_ID`, `isDev3Variant` in
+   `src/shared/dev3-agent.ts`). `Task.agentHost` and `Task.seqAliases` are deleted. `applyTaskUpdate` keeps a dev3
+   task dev3: a patch naming another agent drops the agent, config, account and Bedrock fields.
+2. **`builtin-dev3` is never written to `agents.json`** and is not in `DEFAULT_AGENTS`/`mergeWithDefaults`;
+   `saveAgents` strips it (`agents-persistence.test.ts`). The renderer's agent list gets it from the host (slice S2).
+3. **Dev3 tasks are ordinary records in `tasks.json`**, prepared under the ordinary `worktrees/` root and launched by
+   the ordinary paths, one row per variant (S2 wires the Launch dialog; S3 moves account/model onto the task).
+4. **Legacy `harness-tasks.json` records are imported once, non-destructively** (`importLegacyHarnessRecords`,
+   `importLegacyHarnessTasks` in `src/bun/data.ts`, run at boot from `rehydrateTaskLifecycles` whatever the setting).
+   Each record without `importedAt` is copied into `tasks.json` as a dev3 task, keeping its id, worktree path and D2
+   folder; a taken seq gets the next free one, while variants of one group keep their shared seq. `tasks.json` is
+   written first, then `importedAt` is stamped in the legacy file as a content rewrite that also wraps it as
+   `{ importedInto, records }` (see Risks): never a move, rename or delete. A crash between the two only re-stamps. Pure reads show unimported records in memory without writing.
+   `composer.json` choices are not mapped yet (S3 owns account/model on the task).
+5. **Setting off = hidden completely.** D5's seams stay, keyed on `isDev3Variant`: `loadTasks`/`getTask` drop dev3
+   records, every save merges the hidden ones back (byte-for-byte, `harness-tasks-data.test.ts`), the push and
+   notification seams drop them, the CLI filters `tasks.json` while `settings.json` says off (exit 54 stays).
+   Allocation reads unfiltered, so a hidden seq or variant index is never reused. Mixed groups show only their
+   visible members; indexes may have a gap. Settings re-counts hidden tasks on every toggle.
+6. **Boot puts a cut-short dev3 run right.** A dev3 task left `preparing`/`tearing-down` by a restart goes through
+   `bootObserved` (with no tmux probe) before its ledger recovery, so it is never stuck in `preparing`.
+
+## Risks
+
+- **Older builds (v1.66.x and earlier) see dev3 tasks** as ordinary cards: opening one fails with "Agent not found:
+  builtin-dev3" before any tmux session exists, so no agent runs. That holds only while `builtin-dev3` stays out of
+  `agents.json`, which is pinned. Reopening a completed one there starts the default agent: an explicit user action.
+  So does launching a To Do dev3 task there: the Launch dialog makes it a terminal task for good once an agent is picked.
+- **An older build's boot marks an active dev3 task idle** (no tmux session to find). Nothing here writes it back, so
+  `isTaskDisconnected` is false for every dev3 task: it has no terminal to lose.
+- **Builds from before the import (main between the harness file and this change, e.g. v1.66.1 ebceeac0)** load
+  `tasks.json` and `harness-tasks.json` together. After the import the legacy file is rewritten in place as
+  `{ importedInto, records }`: those builds cannot iterate it, treat it as unreadable and leave it out of their saves,
+  instead of showing every imported task twice and writing `seqAliases` into it. The importer reads both shapes.
+- **A terminal task never becomes a dev3 task once it has a workspace** (worktree, or any status but To Do): its tmux
+  session would be orphaned, so `applyTaskUpdate` refuses. A To Do task without one may launch on dev3 while the setting
+  is on. The other direction is dropped silently, because legacy start paths stamp a terminal agent.
+- **"Hidden" holds only in builds that know dev3**; the parallel file used to hide them from older builds too.
+- **Hidden records lost on save**: the largest risk of one shared file; every mutator is covered by a while-off test.
+- **An older build's boot sends a `preparing` + dead task to To Do**: a prepared dev3 variant leaves `preparing` through
+  the same `preparationSucceeded` as any task (pinned in `clone-failure-propagation.test.ts`).
+- The import and the `harness-worktrees/` knowledge in `taskDirFor` and doctor are removed one release after the
+  first release that contains the harness, once no imported task is still active.
+
+## Alternatives considered
+
+- **Keep harness-ness a creation-time task kind**: rejected by the user's ruling.
+- **Register `builtin-dev3` in `DEFAULT_AGENTS`/`agents.json`**: older builds would keep it as a user agent and run its
+  `baseCommand` in a terminal in the task's worktree (D5's DW3 risk).
+- **Keep dev3 tasks in `harness-tasks.json` with variants**: a group split across two files; every reader still needs
+  both.
+- **Visible and inert while off**: rejected by the user in favour of hiding.
+- **A composer account switch, or a last-pick memory for dev3**: rejected (account fixed per variant; no preset has a
+  memory).

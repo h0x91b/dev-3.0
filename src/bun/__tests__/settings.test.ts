@@ -13,6 +13,7 @@ vi.mock("../paths", () => ({
 }));
 
 import { saveSettings, loadSettings, loadSettingsSync, LogRetentionChangedError, readLogRetentionForPrune, readSettingsFileStrict, type GlobalSettings } from "../settings";
+import { harnessApprovalsOn } from "../harness-approvals-setting";
 
 function makeSettings(overrides: Partial<GlobalSettings> = {}): GlobalSettings {
 	return {
@@ -405,6 +406,7 @@ describe("saveSettings", () => {
 			experimentalAgentTraffic: true,
 			freezeDiagnosticsEnabled: true,
 			experimentalOwnHarness: true,
+			harnessApprovals: true,
 			autoCleanupTaskHistory: false,
 			logRetentionDays: 730,
 			leanAgentProtocol: true,
@@ -642,5 +644,60 @@ describe("app-wide Auto exclusions survive an older build's save", () => {
 	it("keeps the settings.json copy for builds that read it but predate the sidecar", async () => {
 		await saveSettings(makeSettings({ autoAccountExclusions: ["cl-1"] }));
 		expect(JSON.parse(readFileSync(settingsPath, "utf-8")).autoAccountExclusions).toEqual(["cl-1"]);
+	});
+});
+
+describe("the harness approvals opt-in survives an older build's save (review 2577 W2)", () => {
+	const settingsPath = join(TEST_HOME, "settings.json");
+	const sidecarPath = join(TEST_HOME, "harness-approvals.json");
+
+	beforeEach(() => {
+		rmSync(TEST_HOME, { recursive: true, force: true });
+		mkdirSync(TEST_HOME, { recursive: true });
+		vi.spyOn(Bun, "write").mockImplementation(async (target, data) => {
+			writeFileSync(String(target), String(data), "utf-8");
+			return 0;
+		});
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+		rmSync(TEST_HOME, { recursive: true, force: true });
+	});
+
+	it("stays on when an older build rewrites settings.json without the key", async () => {
+		await saveSettings(makeSettings({ harnessApprovals: true }));
+		expect(JSON.parse(readFileSync(sidecarPath, "utf-8"))).toEqual({ version: 1, enabled: true });
+		const onDisk = JSON.parse(readFileSync(settingsPath, "utf-8"));
+		delete onDisk.harnessApprovals;
+		writeFileSync(settingsPath, JSON.stringify(onDisk));
+		expect((await loadSettings()).harnessApprovals).toBe(true);
+		expect(loadSettingsSync().harnessApprovals).toBe(true);
+		expect(harnessApprovalsOn(TEST_HOME)).toBe(true);
+	});
+
+	it("stays on when settings.json is corrupt, so the next save cannot write it off (review 2577 D3)", async () => {
+		await saveSettings(makeSettings({ harnessApprovals: true }));
+		writeFileSync(settingsPath, "{ not json");
+		expect((await loadSettings()).harnessApprovals).toBe(true);
+		expect(loadSettingsSync().harnessApprovals).toBe(true);
+		await saveSettings(await loadSettings());
+		expect(JSON.parse(readFileSync(sidecarPath, "utf-8"))).toEqual({ version: 1, enabled: true });
+	});
+
+	it("stays off once turned off, whatever stale copy settings.json still carries", async () => {
+		await saveSettings(makeSettings({ harnessApprovals: true }));
+		await saveSettings(makeSettings({ harnessApprovals: undefined }));
+		writeFileSync(settingsPath, JSON.stringify({ ...JSON.parse(readFileSync(settingsPath, "utf-8")), harnessApprovals: true }));
+		expect((await loadSettings()).harnessApprovals).toBeUndefined();
+		expect(harnessApprovalsOn(TEST_HOME)).toBe(false);
+	});
+
+	it("reads the settings.json copy when there is no readable sidecar of this version", async () => {
+		writeFileSync(settingsPath, JSON.stringify(makeSettings({ harnessApprovals: true })));
+		expect(harnessApprovalsOn(TEST_HOME)).toBe(true);
+		writeFileSync(sidecarPath, JSON.stringify({ version: 2, enabled: false }));
+		expect(harnessApprovalsOn(TEST_HOME)).toBe(true);
+		expect((await loadSettings()).harnessApprovals).toBe(true);
 	});
 });

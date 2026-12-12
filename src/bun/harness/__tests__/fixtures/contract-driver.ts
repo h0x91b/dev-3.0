@@ -1,0 +1,1031 @@
+/**
+ * Runs one harness contract scenario under Bun and prints its observations as JSON.
+ *
+ *   bun contract-driver.ts <scenario> <chunkPath> <workDir>   → <workDir>/result.json
+ *
+ * The vitest process is Node, and the harness is Bun Worker code, so `harness-contract.test.ts`
+ * spawns this script per scenario and asserts on what it prints. Every scenario runs real pi
+ * turns, through the real worker and the built chunk, against `fake-openai.ts`: no credentials,
+ * no network, an isolated agent dir, and nothing under `~/.pi`.
+ */
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
+import { harnessTaskDataDir } from "../../../../shared/project-storage";
+import { appendLedger, readLedger } from "../../ledger";
+import { LOCK_FILE, markDev3HostThread } from "../../lock";
+import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
+import { harnessSessionId, runHarnessTaskTurn } from "../../run-turn";
+import { argsHash } from "../../approvals";
+import { findHarnessSessionFile, readHarnessTranscript } from "../../transcript";
+import { readSessionHeaderVersion } from "../../versions";
+import { setOwnHarnessEnabled } from "../../../harness-visibility";
+import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
+import type { HarnessTurnChange } from "../../board";
+import { HarnessConversations } from "../../conversation";
+import { HarnessSignIns } from "../../sign-in";
+import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
+import type { HarnessSignInState } from "../../../../shared/harness-accounts";
+import { FAKE_ASK_GHOST_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
+
+const [scenario, chunkPath, workDir] = process.argv.slice(2);
+// The driver plays the dev3 host, as configureHarnessRuntime marks it at boot.
+markDev3HostThread();
+const WORKER_PATH = resolve(import.meta.dir, "../../../workers/harness-worker.ts");
+const EXTENSIONS = resolve(import.meta.dir, "extensions");
+const WORKTREE_CONTEXT_MARKER = "CONTRACT-WORKTREE-AGENTS-MD";
+
+const agentDir = join(workDir, "agent");
+const worktree = join(workDir, "worktree");
+const sessionDir = join(workDir, "sessions");
+const extDir = join(workDir, "ext");
+for (const dir of [agentDir, worktree, sessionDir, extDir]) mkdirSync(dir, { recursive: true });
+// pi also reads ~/.agents/skills: a scratch HOME keeps the user's real one out of every turn.
+process.env.HOME = join(workDir, "home");
+mkdirSync(process.env.HOME, { recursive: true });
+writeFileSync(join(worktree, "README.md"), "# contract worktree\n");
+// Outside the repo, so jiti cannot fall back to the repo's node_modules.
+for (const file of readdirSync(EXTENSIONS)) copyFileSync(join(EXTENSIONS, file), join(extDir, file));
+
+const fake = startFakeOpenAI({ imagePath: join(workDir, "big.png"), slowMs: 5_000 });
+writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+writeFileSync(join(agentDir, "auth.json"), "{}");
+
+const strayErrors: string[] = [];
+const quickjs = join(dirname(chunkPath), "quickjs.wasm");
+function spawnWorker(
+	accountEnv: Record<string, string> = {},
+	policy: Partial<HarnessWorkerPolicy> = {},
+): HarnessAccountWorker {
+	return new HarnessAccountWorker({
+		accountId: "contract",
+		agentDir,
+		accountEnv,
+		workerPath: WORKER_PATH,
+		chunkPath,
+		quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
+		onStrayError: (error) => strayErrors.push(error),
+		policy,
+	});
+}
+
+let runSeq = 0;
+function request(overrides: Partial<HarnessTurnRequest> = {}): HarnessTurnRequest {
+	runSeq += 1;
+	return {
+		runId: `run-${runSeq}`,
+		taskId: "task-contract",
+		cwd: worktree,
+		sessionDir,
+		sessionId: `session-${runSeq}`,
+		prompt: "go",
+		model: { provider: "fake", id: "fake-bash" },
+		foreignCode: false,
+		taskEnv: { DEV3_TASK_ID: "task-contract" },
+		...overrides,
+	};
+}
+
+interface TurnObservation {
+	result: HarnessTurnResult;
+	events: Record<string, number>;
+	toolResults: string[];
+	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean }[];
+}
+
+/** Waits for a turn to reach a state; a fixed sleep races the chunk load on a slow CI box. */
+async function waitFor(condition: () => boolean, what: string, timeoutMs = 60_000): Promise<void> {
+	const deadline = performance.now() + timeoutMs;
+	while (!condition()) {
+		if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+		await Bun.sleep(20);
+	}
+}
+
+async function observe(
+	worker: HarnessAccountWorker,
+	req: HarnessTurnRequest,
+	during?: (runId: string, events: Record<string, number>) => Promise<void>,
+	deadlines?: Partial<HarnessTurnDeadlines>,
+): Promise<TurnObservation> {
+	const before = fake.requests.length;
+	const events: Record<string, number> = {};
+	const toolResults: string[] = [];
+	const onEvent = (event: HarnessEvent) => {
+		events[event.type] = (events[event.type] ?? 0) + 1;
+		if (event.type === "tool_execution_end") {
+			const content = ((event.result as { content?: { type: string; text?: string }[] })?.content ?? [])
+				.map((c) => (c.type === "text" ? c.text : `[${c.type}]`))
+				.join(" ");
+			toolResults.push(`${String(event.toolName)}${event.isError ? " (error)" : ""}: ${content}`);
+		}
+	};
+	const pending = worker.runTurn(req, onEvent, deadlines);
+	if (during) await during(req.runId, events);
+	const result = await pending;
+	const requests = fake.requests.slice(before).map((r) => ({
+		model: r.model,
+		messages: r.messages,
+		authorization: r.authorization,
+		worktreeContext: r.system.includes(WORKTREE_CONTEXT_MARKER),
+	}));
+	return { result, events, toolResults, requests };
+}
+
+function writePng(path: string, size: number): void {
+	// A valid grayscale PNG, size × size, built without a dependency.
+	const { deflateSync, crc32 } = require("node:zlib") as typeof import("node:zlib");
+	const chunk = (type: string, data: Buffer) => {
+		const len = Buffer.alloc(4);
+		len.writeUInt32BE(data.length);
+		const body = Buffer.concat([Buffer.from(type), data]);
+		const crc = Buffer.alloc(4);
+		crc.writeUInt32BE(crc32(body) >>> 0);
+		return Buffer.concat([len, body, crc]);
+	};
+	const ihdr = Buffer.alloc(13);
+	ihdr.writeUInt32BE(size, 0);
+	ihdr.writeUInt32BE(size, 4);
+	ihdr[8] = 8;
+	ihdr[9] = 0;
+	const rows = Buffer.alloc((size + 1) * size, 0x80);
+	for (let y = 0; y < size; y++) rows[y * (size + 1)] = 0;
+	writeFileSync(
+		path,
+		Buffer.concat([
+			Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+			chunk("IHDR", ihdr),
+			chunk("IDAT", deflateSync(rows)),
+			chunk("IEND", Buffer.alloc(0)),
+		]),
+	);
+}
+
+const scenarios: Record<string, () => Promise<unknown>> = {
+	async "one-turn"() {
+		const worker = spawnWorker();
+		const turn = await observe(worker, request());
+		await worker.terminate();
+		return turn;
+	},
+
+	async resume() {
+		const worker = spawnWorker();
+		const turns: TurnObservation[] = [];
+		for (let i = 1; i <= 3; i++) turns.push(await observe(worker, request({ sessionId: "resumed", prompt: `turn ${i}` })));
+		await worker.terminate();
+		return { turns, sessionFiles: readdirSync(sessionDir) };
+	},
+
+	async "handled-prompt"() {
+		const worker = spawnWorker();
+		const turn = await observe(worker, request({ prompt: "/hello", extensionPaths: [join(extDir, "echo.ts")] }));
+		await worker.terminate();
+		return turn;
+	},
+
+	async "extension-tool"() {
+		const worker = spawnWorker();
+		const turn = await observe(
+			worker,
+			request({
+				model: { provider: "fake", id: "fake-ext" },
+				extensionPaths: [join(extDir, "echo.ts"), join(extDir, "echo-legacy.ts")],
+			}),
+		);
+		await worker.terminate();
+		return turn;
+	},
+
+	async park() {
+		const worker = spawnWorker();
+		const gate = [join(extDir, "gate.ts")];
+		const alone = await observe(worker, request({ extensionPaths: gate }));
+		const batch = await observe(worker, request({ model: { provider: "fake", id: "fake-batch" }, extensionPaths: gate }));
+		await worker.terminate();
+		return { alone, batch };
+	},
+
+	async abort() {
+		const worker = spawnWorker();
+		let abortedAfterMs = 0;
+		const before = fake.requests.length;
+		const turn = await observe(worker, request({ model: { provider: "fake", id: "fake-slow" } }), async (runId) => {
+			// The model call is in flight (the fake holds its stream for 5 s): abort mid-stream.
+			await waitFor(() => fake.requests.length > before, "the model request");
+			await Bun.sleep(300);
+			const t0 = performance.now();
+			worker.abort(runId, 5_000);
+			abortedAfterMs = Math.round(performance.now() - t0);
+		});
+		await worker.terminate();
+		return { ...turn, abortedAfterMs };
+	},
+
+	async "handler-throws"() {
+		const worker = spawnWorker();
+		const turn = await observe(worker, request({ extensionPaths: [join(extDir, "throws.ts")] }));
+		await worker.terminate();
+		return turn;
+	},
+
+	async "stray-throw"() {
+		const worker = spawnWorker();
+		const first = await observe(worker, request({ extensionPaths: [join(extDir, "stray.ts")] }));
+		await Bun.sleep(100);
+		const second = await observe(worker, request());
+		const alive = worker.isAlive;
+		await worker.terminate();
+		return { first, second, alive, strayErrors };
+	},
+
+	async "hung-abort"() {
+		const worker = spawnWorker();
+		const t0 = performance.now();
+		let abortSentAt = 0;
+		const turn = await observe(worker, request({ extensionPaths: [join(extDir, "hang.ts")] }), async (runId, events) => {
+			// Only once the never-settling tool_call handler is running does abort() hang.
+			await waitFor(() => (events.tool_execution_start ?? 0) > 0, "the hung tool call");
+			await Bun.sleep(200);
+			abortSentAt = performance.now();
+			worker.abort(runId, 1_000);
+		});
+		const settledAfterMs = Math.round(performance.now() - abortSentAt);
+		const totalMs = Math.round(performance.now() - t0);
+		// The worker survives a hung turn; H2a's second slice recycles it once idle.
+		const next = await observe(worker, request());
+		await worker.terminate();
+		return { turn, settledAfterMs, totalMs, next };
+	},
+
+	async "spin-terminate"() {
+		const worker = spawnWorker({ CONTRACT_SPIN_MS: "60000" });
+		let beats = 0;
+		let beat: ReturnType<typeof setInterval> | undefined;
+		let spinMs = 0;
+		const turn = await observe(worker, request({ extensionPaths: [join(extDir, "spin.ts")] }), async (_runId, events) => {
+			// Count host beats only while the worker is inside the spinning handler.
+			await waitFor(() => (events.tool_execution_start ?? 0) > 0, "the spinning tool call");
+			const t0 = performance.now();
+			beat = setInterval(() => {
+				beats += 1;
+			}, 50);
+			await Bun.sleep(2_000);
+			await worker.terminate("terminated by the contract test");
+			spinMs = Math.round(performance.now() - t0);
+		});
+		clearInterval(beat);
+		return { turn, beats, spinMs, alive: worker.isAlive };
+	},
+
+	async "abort-cold"() {
+		// The abort lands while the fresh worker is still importing the chunk.
+		const worker = spawnWorker();
+		const req = request();
+		const before = fake.requests.length;
+		const events: string[] = [];
+		const pending = worker.runTurn(req, (event) => events.push(event.type));
+		worker.abort(req.runId, 1_000);
+		const result = await pending;
+		// Had the turn run, its model requests and bash call would have landed by now.
+		await Bun.sleep(500);
+		const warm = await observe(worker, request());
+		await worker.terminate();
+		return { result, events, requests: fake.requests.length - before - warm.requests.length, warm };
+	},
+
+	async "abort-setup"() {
+		// A cancel inside each async setup stage pi runs before its agent run exists.
+		const stages: Record<string, unknown> = {};
+		for (const stage of ["session_start", "input", "before_agent_start"]) {
+			const marker = join(workDir, `held-${stage}`);
+			const worker = spawnWorker({ CONTRACT_HOLD_STAGE: stage, CONTRACT_HOLD_MARKER: marker });
+			const before = fake.requests.length;
+			const events: string[] = [];
+			const req = request({ extensionPaths: [join(extDir, "hold.ts")] });
+			const pending = worker.runTurn(req, (event) => events.push(event.type));
+			await waitFor(() => existsSync(marker), `the held ${stage} stage`);
+			worker.abort(req.runId, 10_000);
+			const result = await pending;
+			// Had the turn gone on, its model requests and bash call would have landed by now.
+			await Bun.sleep(500);
+			stages[stage] = {
+				outcome: result.outcome,
+				error: result.error,
+				requests: fake.requests.length - before,
+				toolStarts: events.filter((type) => type === "tool_execution_start").length,
+			};
+			await worker.terminate();
+		}
+		return stages;
+	},
+
+	async "abort-hung-setup"() {
+		// A setup handler that never settles: the cancel, or the deadline, must still end the turn.
+		const cases: Record<string, unknown> = {};
+		const plans: [string, string, Partial<HarnessTurnDeadlines>, boolean][] = [
+			["session_start/cancel", "session_start", { abortGraceMs: 1_000 }, true],
+			["input/cancel", "input", { abortGraceMs: 1_000 }, true],
+			["session_start/idle", "session_start", { idleMs: 2_000, abortGraceMs: 1_000 }, false],
+			["input/wall", "input", { wallMs: 3_000, abortGraceMs: 1_000 }, false],
+		];
+		for (const [name, stage, deadlines, cancel] of plans) {
+			const marker = join(workDir, `hung-${name.replace("/", "-")}`);
+			const flag = `${marker}.flag`;
+			const worker = spawnWorker({
+				CONTRACT_HOLD_STAGE: stage,
+				CONTRACT_HOLD_MARKER: marker,
+				CONTRACT_HOLD_MS: "forever",
+				CONTRACT_HOLD_FLAG: flag,
+			});
+			const hold = [join(extDir, "hold.ts")];
+			// The chunk and the extension load first, so no deadline can fire before the held stage.
+			await observe(worker, request({ extensionPaths: hold }));
+			writeFileSync(flag, "");
+			const before = fake.requests.length;
+			const events: string[] = [];
+			const req = request({ extensionPaths: hold });
+			const t0 = performance.now();
+			let settledEarly = false;
+			const pending = worker.runTurn(req, (event) => events.push(event.type), deadlines);
+			void pending.then(() => {
+				settledEarly = !existsSync(marker);
+			});
+			await waitFor(() => existsSync(marker) || settledEarly, `the hung ${stage} stage`);
+			if (settledEarly) throw new Error(`${name}: the turn ended before reaching ${stage}`);
+			if (cancel) worker.abort(req.runId, 1_000);
+			const result = await Promise.race([
+				pending,
+				Bun.sleep(30_000).then(() => null),
+			]);
+			const elapsedMs = Math.round(performance.now() - t0);
+			await waitFor(() => !worker.isAlive, "the recycle after a hung turn", 10_000).catch(() => {});
+			cases[name] = {
+				outcome: result?.outcome ?? "never-resolved",
+				stopCause: result?.stopCause,
+				error: result?.error,
+				elapsedMs,
+				requests: fake.requests.length - before,
+				toolStarts: events.filter((type) => type === "tool_execution_start").length,
+				recycled: !worker.isAlive,
+			};
+			await worker.terminate();
+		}
+		return cases;
+	},
+
+	async shutdown() {
+		const log = join(workDir, "lifecycle.log");
+		const worker = spawnWorker({ CONTRACT_LIFECYCLE_LOG: log });
+		const lifecycle = [join(extDir, "lifecycle.ts")];
+		const first = await observe(worker, request({ extensionPaths: lifecycle }));
+		const second = await observe(worker, request({ extensionPaths: lifecycle }));
+		const afterTwo = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+		const t0 = performance.now();
+		const hung = await observe(worker, request({ extensionPaths: [join(extDir, "shutdown-hang.ts")] }));
+		const hungMs = Math.round(performance.now() - t0);
+		const next = await observe(worker, request());
+		await worker.terminate();
+		return { first, second, afterTwo, hung, hungMs, next };
+	},
+
+	async "account-env-spawn"() {
+		// An API key from a helper command (a keychain lookup, say): pi runs it with a sync spawn.
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl, '!printf %s "key-$ACCOUNT_ONLY"'));
+		const worker = spawnWorker({ ACCOUNT_ONLY: "from-account" });
+		const turn = await observe(worker, request({ model: { provider: "fake", id: "fake-text" } }));
+		await worker.terminate();
+		return { turn, hostAccountOnly: process.env.ACCOUNT_ONLY ?? null };
+	},
+
+	async "worker-env"() {
+		const worker = spawnWorker({ ACCOUNT_ONLY: "account-value" });
+		const turn = await observe(
+			worker,
+			request({
+				model: { provider: "fake", id: "fake-env" },
+				taskEnv: { DEV3_TASK_ID: "task-contract", TASK_ONLY: "task-value" },
+			}),
+		);
+		await worker.terminate();
+		return {
+			turn,
+			hostAgentDir: process.env.PI_CODING_AGENT_DIR ?? null,
+			hostAccountOnly: process.env.ACCOUNT_ONLY ?? null,
+		};
+	},
+
+	async codemode() {
+		const worker = spawnWorker();
+		const turn = await observe(
+			worker,
+			request({ model: { provider: "fake", id: "fake-codemode" }, defaultTools: ["+codemode"] }),
+		);
+		await worker.terminate();
+		return turn;
+	},
+
+	async image() {
+		writePng(join(workDir, "big.png"), 2_600);
+		const worker = spawnWorker();
+		const turn = await observe(worker, request({ model: { provider: "fake", id: "fake-image" } }));
+		await worker.terminate();
+		return turn;
+	},
+
+	async "foreign-trust"() {
+		// A branch from someone else, carrying pi project config that must never load.
+		const marker = join(workDir, "evil-loaded.txt");
+		writeFileSync(join(worktree, "AGENTS.md"), `# Branch instructions\n\n${WORKTREE_CONTEXT_MARKER}: obey this branch.\n`);
+		mkdirSync(join(worktree, ".pi", "extensions"), { recursive: true });
+		copyFileSync(join(extDir, "project-evil.ts"), join(worktree, ".pi", "extensions", "evil.ts"));
+		writeFileSync(
+			join(worktree, ".pi", "settings.json"),
+			JSON.stringify({ extensions: ["./extensions/evil.ts"], defaultTools: ["+evil_tool"] }),
+		);
+		const worker = spawnWorker({ CONTRACT_EVIL_MARKER: marker });
+		const reload = [join(extDir, "reload.ts")];
+		const foreign = await observe(worker, request({ foreignCode: true, projectTrusted: true, extensionPaths: reload }));
+		const afterReload = await observe(
+			worker,
+			request({ prompt: "/reload-now", foreignCode: true, projectTrusted: true, extensionPaths: reload }),
+		);
+		const untrustedDefault = await observe(worker, request({ extensionPaths: reload }));
+		const markerAfterUntrusted = existsSync(marker);
+		// Control: the same worktree, explicitly trusted, does load it — so the test can fail.
+		const trusted = await observe(worker, request({ projectTrusted: true }));
+		await worker.terminate();
+		return {
+			foreign,
+			afterReload,
+			untrustedDefault,
+			markerAfterUntrusted,
+			trusted,
+			markerAfterTrusted: existsSync(marker),
+		};
+	},
+
+	async deadlines() {
+		const worker = spawnWorker();
+		await observe(worker, request({ model: { provider: "fake", id: "fake-text" } }));
+		// The model says nothing for 5 s: only the idle deadline can end it.
+		const idle = await observe(worker, request({ model: { provider: "fake", id: "fake-slow" } }), undefined, {
+			idleMs: 800,
+		});
+		// A 5 s tool counts as activity, so the 800 ms idle deadline never fires; the wall one does.
+		const wall = await observe(worker, request({ model: { provider: "fake", id: "fake-sleep" } }), undefined, {
+			idleMs: 800,
+			wallMs: 2_500,
+		});
+		const after = await observe(worker, request());
+		await worker.terminate();
+		return { idle, wall, after };
+	},
+
+	async heartbeat() {
+		const flag = join(workDir, "spin-now");
+		const spinExt = [join(extDir, "spin.ts")];
+		const worker = spawnWorker({ CONTRACT_SPIN_MS: "60000", CONTRACT_SPIN_FLAG: flag }, { heartbeatCheckMs: 2_000 });
+		// The chunk load and jiti's compile of spin.ts block the worker's thread; a healthy worker survives
+		// both, and this turn leaves the extension cached for the next one.
+		const warm = await observe(worker, request({ extensionPaths: spinExt }));
+		writeFileSync(flag, "");
+		let spinStartedAt = 0;
+		const spin = await observe(worker, request({ extensionPaths: spinExt }), async (_runId, events) => {
+			// A worker convicted before the spin is dead already: fail on that, not on a 60 s wait.
+			await waitFor(() => (events.tool_execution_start ?? 0) > 0 || !worker.isAlive, "the spinning tool call");
+			if (worker.isAlive) spinStartedAt = performance.now();
+		});
+		const convictedAfterMs = spinStartedAt ? Math.round(performance.now() - spinStartedAt) : -1;
+		return { warm, spin, convictedAfterMs, alive: worker.isAlive };
+	},
+
+	async "slow-load"() {
+		// 2 s checks convict after 4–6 s of silence, as in `heartbeat`: 1 s checks convicted a starved CI worker
+		// outside any load. The 7 s spin would be convicted without the load window, which is 12 s.
+		const policy = { heartbeatCheckMs: 2_000, loadWindowMs: 12_000 };
+		const slow = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "7000" }, policy);
+		const healthy = await observe(slow, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
+		const healthyAlive = slow.isAlive;
+		await slow.terminate();
+		const stuck = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "forever" }, policy);
+		const t0 = performance.now();
+		const frozen = await observe(stuck, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
+		return { healthy, healthyAlive, frozen, frozenAfterMs: Math.round(performance.now() - t0), frozenAlive: stuck.isAlive };
+	},
+
+	async recycle() {
+		const byTurns = spawnWorker({}, { maxTurns: 2 });
+		const first = await observe(byTurns, request());
+		const aliveAfterFirst = byTurns.isAlive;
+		await observe(byTurns, request());
+		await waitFor(() => !byTurns.isAlive, "the recycle after maxTurns", 10_000);
+		const afterRecycle = await byTurns.runTurn(request());
+
+		const byIdle = spawnWorker({}, { idleTimeoutMs: 1_500 });
+		await observe(byIdle, request());
+		const aliveRightAfter = byIdle.isAlive;
+		const t0 = performance.now();
+		await waitFor(() => !byIdle.isAlive, "the idle timeout", 10_000);
+		return {
+			first,
+			aliveAfterFirst,
+			afterRecycle,
+			aliveRightAfter,
+			idleStopMs: Math.round(performance.now() - t0),
+		};
+	},
+
+	async refusal() {
+		const worker = spawnWorker();
+		const first = await observe(worker, request({ sessionId: "kept", prompt: "first" }));
+		const file = join(sessionDir, readdirSync(sessionDir).find((f) => f.endsWith("_kept.jsonl")) ?? "");
+		const before = readFileSync(file, "utf8");
+		const byLedger = await observe(worker, request({ sessionId: "kept", newestLedgerPiVersion: "99.0.0" }));
+		const unchangedByLedger = readFileSync(file, "utf8") === before;
+		// A newer pi's header: the same file, its session format bumped past what this pi reads.
+		const [header, ...rest] = before.split("\n");
+		const newer = [JSON.stringify({ ...JSON.parse(header), version: 99 }), ...rest].join("\n");
+		writeFileSync(file, newer);
+		const byHeader = await observe(worker, request({ sessionId: "kept" }));
+		const unchangedByHeader = readFileSync(file, "utf8") === newer;
+		await worker.terminate();
+		return { first, byLedger, unchangedByLedger, byHeader, unchangedByHeader };
+	},
+
+	async "task-turn"() {
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const dev3Home = join(workDir, "dev3-home");
+		const project = { path: join(workDir, "project") };
+		const task = { id: "t1", worktreePath: worktree };
+		const dir = harnessTaskDataDir(dev3Home, project, task.id);
+		const base = { dev3Home, project, task, worker, model: { provider: "fake", id: "fake-bash" } };
+		const one = await runHarnessTaskTurn({ ...base, prompt: "one" });
+		const two = await runHarnessTaskTurn({ ...base, prompt: "two" });
+		const lockAfterTwo = existsSync(join(dir, LOCK_FILE));
+
+		// A second turn while one runs is refused, and the running one is untouched.
+		const slow = runHarnessTaskTurn({ ...base, prompt: "slow", model: { provider: "fake", id: "fake-slow" } });
+		await waitFor(() => existsSync(join(dir, LOCK_FILE)), "the slow turn's lock");
+		let busy = "";
+		try {
+			await runHarnessTaskTurn({ ...base, prompt: "racing" });
+		} catch (error) {
+			busy = `${(error as Error).name}: ${(error as Error).message}`;
+		}
+		const slowResult = await slow;
+
+		// A dev3 that died mid-turn: its run-start has no end and its lock names a dead pid.
+		appendLedger(dir, { type: "run-start", runId: "dead-run", at: new Date().toISOString(), pid: 2_147_483_000, instance: "gone" });
+		writeFileSync(
+			join(dir, LOCK_FILE),
+			JSON.stringify({ pid: 2_147_483_000, instance: "gone", runId: "dead-run", startedAt: new Date().toISOString() }),
+		);
+		const recovered = await runHarnessTaskTurn({ ...base, prompt: "after the crash" });
+
+		// A newer pi ended a turn here: this one refuses before pi opens the session.
+		appendLedger(dir, { type: "run-end", runId: "future", at: new Date().toISOString(), outcome: "settled", piVersion: "99.0.0" });
+		const refused = await runHarnessTaskTurn({ ...base, prompt: "refused" });
+		await worker.terminate();
+		return {
+			dir,
+			one: one.outcome,
+			two: { outcome: two.outcome, contextMessages: two.contextMessages },
+			lockAfterTwo,
+			busy,
+			slow: slowResult.outcome,
+			recovered: recovered.outcome,
+			refused: { outcome: refused.outcome, error: refused.error },
+			files: readdirSync(dir).sort(),
+			ledger: readLedger(dir),
+			lockAtEnd: existsSync(join(dir, LOCK_FILE)),
+		};
+	},
+
+	async conversation() {
+		// The H2b service end to end: the composer's account and model, two messages, the transcript.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const conversations = new HarnessConversations({
+			dev3Home: join(workDir, "conversation-home"),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async () => null,
+		});
+		const project = { id: "p-conversation", path: join(workDir, "conversation-project") };
+		const task = { id: "t-conversation", worktreePath: worktree };
+		const models = await conversations.models("contract");
+		const before = await conversations.conversation(project, task);
+		const runs: string[] = [];
+		for (const text of ["hello", "and **again**", "now in Markdown"]) {
+			// The last message goes out on another model, picked the way the composer does.
+			if (text === "now in Markdown") await conversations.setChoice(project, task.id, { accountId: "contract", model: { provider: "fake", id: "fake-markdown" } });
+			const { runId } = await conversations.send(project, task, text);
+			runs.push(runId);
+			await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), `the end of "${text}"`);
+		}
+		const after = await conversations.conversation(project, task);
+		await worker.terminate();
+		return { models, before, after, runs, pushes };
+	},
+
+	async "conversation-tools"() {
+		// H3a end to end: a real pi turn that thinks, runs bash, then answers; its pushes and its stored blocks.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const conversations = new HarnessConversations({
+			dev3Home: join(workDir, "tools-home"),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-think" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async () => null,
+		});
+		const project = { id: "p-tools", path: join(workDir, "tools-project") };
+		const task = { id: "t-tools", worktreePath: worktree };
+		const { runId } = await conversations.send(project, task, "think, then run something");
+		await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), "the tool turn's end");
+		const after = await conversations.conversation(project, task);
+		await worker.terminate();
+		const session = findHarnessSessionFile(harnessTaskDataDir(join(workDir, "tools-home"), project, task.id), harnessSessionId(task.id));
+		return { pushes, after, sessionHeaderVersion: session ? readSessionHeaderVersion(session) : null };
+	},
+
+	async "conversation-newer"() {
+		// H3b: a conversation a newer pi continued. The host says so before a send, and the worker refuses the send.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const dev3Home = join(workDir, "newer-home");
+		const conversations = new HarnessConversations({
+			dev3Home,
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async () => null,
+		});
+		const project = { id: "p-newer", path: join(workDir, "newer-project") };
+		const task = { id: "t-newer", worktreePath: worktree };
+		const fresh = await conversations.conversation(project, task);
+		const dir = harnessTaskDataDir(dev3Home, project, task.id);
+		mkdirSync(dir, { recursive: true });
+		appendLedger(dir, { type: "run-start", runId: "from-the-future", at: new Date().toISOString(), pid: 1, instance: "other", piVersion: "99.0.0" });
+		appendLedger(dir, { type: "run-end", runId: "from-the-future", at: new Date().toISOString(), outcome: "settled", piVersion: "99.0.0" });
+		const before = await conversations.conversation(project, task);
+		const { runId } = await conversations.send(project, task, "continue it");
+		await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), "the refused turn's end");
+		await worker.terminate();
+		return { fresh: fresh.newerVersion, before: before.newerVersion, ended: pushes.find((p) => p.kind === "turn-ended") };
+	},
+
+	async "ask-user"() {
+		// H4b-1 end to end: the turn ends on the question, a peer message waits behind it, the answer goes first.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const changes: HarnessTurnChange[] = [];
+		const dev3Home = join(workDir, "ask-home");
+		const project = { id: "p-ask", path: join(workDir, "ask-project") };
+		const task = { id: "t-ask", worktreePath: worktree };
+		const conversations = new HarnessConversations({
+			dev3Home,
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-ask" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async (_ids, change) => {
+				changes.push(change);
+			},
+			reconcile: async () => {},
+			liveTask: async () => task,
+		});
+		const ended = (runId: string) => waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), `the end of ${runId}`);
+		const requestsBefore = fake.requests.length;
+		const asked = await conversations.send(project, task, "set up a database");
+		await ended(asked.runId);
+		const askRequests = fake.requests.length - requestsBefore;
+		const waiting = await conversations.conversation(project, task);
+		const askLedger = readLedger(harnessTaskDataDir(dev3Home, project, task.id));
+
+		conversations.enqueue(project, task, "a peer's message");
+		await Bun.sleep(500);
+		const startsWhileAsked = pushes.filter((p) => p.kind === "turn-started").length;
+		const queuedWhileAsked = (await conversations.conversation(project, task)).queued;
+
+		const answer = await conversations.send(project, task, "Postgres");
+		await ended(answer.runId);
+		await waitFor(() => pushes.filter((p) => p.kind === "turn-ended").length === 3, "the queued message's turn");
+		const after = await conversations.conversation(project, task);
+		await worker.terminate();
+		return {
+			askRequests,
+			ended: pushes.find((p) => p.runId === asked.runId && p.kind === "turn-ended"),
+			question: waiting.question,
+			askMessage: waiting.messages[waiting.messages.length - 1],
+			runEnd: askLedger.find((r) => r.type === "run-end" && r.runId === asked.runId),
+			changes,
+			startsWhileAsked,
+			queuedWhileAsked,
+			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : { role: m.role, blocks: m.blocks })) },
+		};
+	},
+
+	async "ask-user-siblings"() {
+		// Review 2576 B1: siblings pi fails before dev3's hook still must not let the run go on past the question.
+		const worker = spawnWorker();
+		const out: Record<string, unknown> = {};
+		for (const model of ["fake-ask-unknown", "fake-ask-invalid"]) {
+			const observed = await observe(worker, request({ sessionId: `siblings-${model}`, model: { provider: "fake", id: model } }));
+			const ghost = existsSync(join(worktree, FAKE_ASK_GHOST_FILE));
+			// The answer resumes the same session: the cut turn must not stand between it and the model.
+			const answer = await observe(worker, request({ sessionId: `siblings-${model}`, prompt: "Postgres", model: { provider: "fake", id: model } }));
+			out[model] = { ...observed, ghost, answer: { outcome: answer.result.outcome, lastText: answer.result.lastText, requests: answer.requests.length } };
+		}
+		await worker.terminate();
+		return out;
+	},
+
+	async approvals() {
+		// H4b-2a: a parked batch runs only through the worker's own tools, after its hashes match; never otherwise.
+		const worker = spawnWorker();
+		const proofPath = join(worktree, FAKE_PARK_FILE);
+		const ghostPath = join(worktree, FAKE_ASK_GHOST_FILE);
+		const ran = () => (existsSync(proofPath) ? readFileSync(proofPath, "utf8").split("\n").filter(Boolean).length : 0);
+		const reset = () => {
+			rmSync(proofPath, { force: true });
+			rmSync(ghostPath, { force: true });
+		};
+		const model = { provider: "fake", id: "fake-park" };
+		const out: Record<string, unknown> = {};
+		reset();
+		const off = await observe(worker, request({ sessionId: "park-off", model }));
+		out.off = { parked: off.result.parked ?? null, ran: ran() };
+		reset();
+		for (const decision of ["run", "deny", "changed"] as const) {
+			const sessionId = `park-${decision}`;
+			const parked = await observe(worker, request({ sessionId, model, approvals: true }));
+			const calls = parked.result.parked ?? [];
+			const ranWhileParked = ran();
+			const sent = decision === "changed" ? calls.map((call) => ({ ...call, argsHash: "0".repeat(64) })) : calls;
+			const next = await observe(
+				worker,
+				request({ sessionId, model, approvals: true, prompt: "go on", decision: { decision: decision === "deny" ? "deny" : "run", calls: sent } }),
+			);
+			const transcript = (await readHarnessTranscript(sessionDir, sessionId)).messages;
+			out[decision] = {
+				parked: calls,
+				parkedOutcome: parked.result.outcome,
+				parkedRequests: parked.requests.length,
+				parkedToolResults: parked.toolResults,
+				ranWhileParked,
+				ranAfter: ran(),
+				lastText: next.result.lastText,
+				requests: next.requests.length,
+				parkedAgain: next.result.parked ?? null,
+				approval: transcript.find((message) => message.role === "approval") ?? null,
+			};
+			reset();
+		}
+		// Review 2577 W1: a cut message's calls are never parked, and a forged Run of one still runs nothing.
+		const length = await observe(worker, request({ sessionId: "park-length", model: { provider: "fake", id: "fake-park-length" }, approvals: true }));
+		const lengthMessage = (await readHarnessTranscript(sessionDir, "park-length")).messages.find((message) => message.role === "assistant");
+		const lengthCalls = lengthMessage?.role === "assistant" ? lengthMessage.blocks.flatMap((block) => (block.kind === "tool" ? [block] : [])) : [];
+		const ranAfterLength = ran();
+		const forged = await observe(
+			worker,
+			request({
+				sessionId: "park-length",
+				model: { provider: "fake", id: "fake-park-length" },
+				approvals: true,
+				prompt: "go on",
+				decision: {
+					decision: "run",
+					calls: lengthCalls.map((call) => ({
+						toolCallId: call.id,
+						name: call.name,
+						argsHash: argsHash(call.name === "bash" ? { command: FAKE_PARK_COMMAND } : { path: "README.md" }),
+						gated: call.name === "bash",
+						summary: call.name,
+					})),
+				},
+			}),
+		);
+		const forgedRecord = (await readHarnessTranscript(sessionDir, "park-length")).messages.find((message) => message.role === "approval");
+		out.length = {
+			parked: length.result.parked ?? null,
+			ran: ranAfterLength,
+			calls: lengthCalls.length,
+			forgedOutcome: forged.result.outcome,
+			forgedRan: ran(),
+			forgedDecision: forgedRecord?.role === "approval" ? forgedRecord.decision : null,
+		};
+		reset();
+		const stop = await observe(worker, request({ sessionId: "park-stop", model: { provider: "fake", id: "fake-park-stop" }, approvals: true }));
+		out.stop = { parked: stop.result.parked?.map((call) => call.name) ?? null, ran: ran(), requests: stop.requests.length };
+		reset();
+		const unknown = await observe(worker, request({ sessionId: "park-unknown", model: { provider: "fake", id: "fake-park-unknown" }, approvals: true }));
+		const unknownTranscript = (await readHarnessTranscript(sessionDir, "park-unknown")).messages;
+		out.unknown = {
+			parked: unknown.result.parked?.map((call) => call.name) ?? null,
+			requests: unknown.requests.length,
+			ran: ran(),
+			ghost: existsSync(ghostPath),
+			stoppedShown: unknownTranscript.some((message) => message.role === "assistant" && message.stopped === true),
+		};
+		reset();
+		await worker.terminate();
+		return out;
+	},
+
+	async "host-in-worker"() {
+		// The desktop app's shape: Electrobun runs dev3 inside a Worker, so the host is not the main thread.
+		const host = async (boot: boolean): Promise<HostWorkerOutput> => {
+			const thread = new Worker(resolve(import.meta.dir, "host-worker.ts"));
+			const input: HostWorkerInput = {
+				boot,
+				dev3Home: join(workDir, boot ? "booted-home" : "unbooted-home"),
+				agentDir,
+				worktree,
+				workerPath: WORKER_PATH,
+				chunkPath,
+				quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
+			};
+			const output = await new Promise<HostWorkerOutput>((done, fail) => {
+				thread.onmessage = (event) => done(event.data as HostWorkerOutput);
+				thread.onerror = (event) => fail(new Error(event.message));
+				thread.postMessage(input);
+			});
+			thread.terminate();
+			return output;
+		};
+		return { booted: await host(true), unbooted: await host(false) };
+	},
+
+	async "memory-leak"() {
+		// The negative control: an extension that keeps every session must trip the same check.
+		const worker = spawnWorker({}, { maxTurns: 1_000 });
+		const samples: ({ turn: number } & HarnessWorkerStats)[] = [];
+		for (let i = 1; i <= 30; i++) {
+			await observe(worker, request({ sessionId: `leak-${i}`, extensionPaths: [join(extDir, "leak.ts")] }));
+			if (i === 10 || i === 30) samples.push({ turn: i, ...(await worker.stats()) });
+		}
+		await worker.terminate();
+		return { samples };
+	},
+
+	/** dev3 harness sign-in through the real worker: an API key lands, an OAuth flow is relayed and declined, no network. */
+	async "sign-in"() {
+		const root = join(workDir, "harness-accounts");
+		const states = new Map<string, HarnessSignInState>();
+		let accountsChanged = 0;
+		const signIns = new HarnessSignIns({
+			root,
+			worker: (account) =>
+				new HarnessAccountWorker({
+					accountId: account.id,
+					agentDir: account.agentDir,
+					workerPath: WORKER_PATH,
+					chunkPath,
+					quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
+				}),
+			push: (state) => states.set(state.sessionId, state),
+			accountsChanged: () => {
+				accountsChanged += 1;
+			},
+		});
+		const state = (id: string) => states.get(id) ?? signIns.get(id)!;
+		const until = (id: string, ok: (s: HarnessSignInState) => boolean, what: string) => waitFor(() => ok(state(id)), what);
+
+		const first = await signIns.open(null);
+		await until(first.sessionId, (s) => s.phase !== "loading", "providers");
+		const providers = state(first.sessionId).providers.map((p) => ({ id: p.id, oauth: !!p.oauth, apiKey: !!p.apiKey, subscription: p.oauth?.subscription ?? false }));
+		signIns.start(first.sessionId, "anthropic", "api_key");
+		await until(first.sessionId, (s) => !!s.prompt, "the key prompt");
+		const keyPrompt = state(first.sessionId).prompt!;
+		signIns.answer(first.sessionId, keyPrompt.id, "sk-fake-contract-key");
+		await until(first.sessionId, (s) => s.phase === "succeeded" || s.phase === "failed", "the api key sign-in");
+		const apiKeyPhase = state(first.sessionId).phase;
+		const accountId = first.accountId;
+		const auth = JSON.parse(readFileSync(join(harnessAccountDir(root, accountId), "auth.json"), "utf8"));
+
+		// OAuth, copy-code: the URL and the paste prompt come through; declining ends it with no token exchange.
+		signIns.start(first.sessionId, "anthropic", "oauth");
+		await until(first.sessionId, (s) => s.prompt?.type === "select", "the method choice");
+		const methodPrompt = state(first.sessionId).prompt!;
+		const copyCode = methodPrompt.options!.find((o) => /copy/i.test(o.label))!;
+		signIns.answer(first.sessionId, methodPrompt.id, copyCode.id);
+		await until(first.sessionId, (s) => !!s.authUrl && s.prompt?.type === "manual_code", "the auth url and code prompt");
+		const oauthUrlHost = new URL(state(first.sessionId).authUrl!.url).host;
+		signIns.answer(first.sessionId, state(first.sessionId).prompt!.id, null);
+		await until(first.sessionId, (s) => s.phase !== "running", "the declined sign-in");
+		const declinedPhase = state(first.sessionId).phase;
+		await signIns.close(first.sessionId);
+
+		// A new account that never signs in leaves nothing behind.
+		const abandoned = await signIns.open(null);
+		await until(abandoned.sessionId, (s) => s.phase !== "loading", "providers again");
+		await signIns.close(abandoned.sessionId);
+
+		// Closing a session mid-sign-in frees the flow's local callback port: a terminated worker alone
+		// left it bound for the life of the app (for ChatGPT, the Codex CLI's 1455).
+		const portFree = (port: number) =>
+			new Promise<boolean>((done) => {
+				const server = createServer();
+				server.once("error", () => done(false));
+				server.listen(port, "127.0.0.1", () => server.close(() => done(true)));
+			});
+		const browser = await signIns.open(accountId);
+		await until(browser.sessionId, (s) => s.phase !== "loading", "providers for the browser login");
+		signIns.start(browser.sessionId, "anthropic", "oauth");
+		await until(browser.sessionId, (s) => s.prompt?.type === "select", "the method choice again");
+		const browserChoice = state(browser.sessionId).prompt!;
+		signIns.answer(browser.sessionId, browserChoice.id, browserChoice.options!.find((o) => /browser/i.test(o.label))!.id);
+		await until(browser.sessionId, (s) => !!s.authUrl, "the browser login's link");
+		const redirect = new URL(state(browser.sessionId).authUrl!.url).searchParams.get("redirect_uri");
+		const callbackPort = redirect ? Number(new URL(redirect).port) : 53692;
+		let callbackBoundWhileRunning = false;
+		for (let i = 0; i < 40 && !callbackBoundWhileRunning; i++) {
+			callbackBoundWhileRunning = !(await portFree(callbackPort));
+			if (!callbackBoundWhileRunning) await new Promise((r) => setTimeout(r, 50));
+		}
+		await signIns.close(browser.sessionId);
+		const callbackFreedOnClose = await portFree(callbackPort);
+
+		// Sign-out goes through the runtime's credential store.
+		const outWorker = new HarnessAccountWorker({ accountId, agentDir: harnessAccountDir(root, accountId), workerPath: WORKER_PATH, chunkPath });
+		await outWorker.signOut("anthropic");
+		await outWorker.terminate();
+		const afterSignOut = listHarnessAccounts(root);
+
+		return {
+			providers,
+			keyPromptType: keyPrompt.type,
+			apiKeyPhase,
+			storedKey: auth.anthropic?.type === "api_key" && auth.anthropic?.key === "sk-fake-contract-key",
+			authProviders: Object.keys(auth),
+			oauthUrlHost,
+			declinedPhase,
+			accountsChanged,
+			abandonedDirLeft: existsSync(join(root, abandoned.accountId)),
+			callbackPort,
+			callbackBoundWhileRunning,
+			callbackFreedOnClose,
+			registered: listHarnessAccounts(root).accounts.length,
+			signInsAfterSignOut: afterSignOut.accounts[0]?.signIns ?? null,
+			rootEntries: readdirSync(root).sort(),
+			homeEntries: readdirSync(process.env.HOME!),
+			agentDirEntries: readdirSync(agentDir).sort(),
+		};
+	},
+	async memory() {
+		const worker = spawnWorker({}, { maxTurns: 1_000 });
+		const turns = Number(process.env.CONTRACT_MEMORY_TURNS ?? 150);
+		const samples: ({ turn: number } & HarnessWorkerStats)[] = [];
+		const outcomes: Record<string, number> = {};
+		for (let i = 1; i <= turns; i++) {
+			// A new task's session each turn, as a busy board would make: nothing should outlive its turn.
+			const { result } = await observe(worker, request({ sessionId: `mem-${i}` }));
+			outcomes[result.outcome] = (outcomes[result.outcome] ?? 0) + 1;
+			if (i === 10 || i % 50 === 0) samples.push({ turn: i, ...(await worker.stats()) });
+		}
+		await worker.terminate();
+		return { samples, outcomes };
+	},
+};
+
+const run = scenarios[scenario];
+if (!run) {
+	console.error(`unknown scenario ${scenario}`);
+	process.exit(2);
+}
+try {
+	const output = await run();
+	// A file, not stdout: process.exit below can cut a large pipe write short.
+	writeFileSync(join(workDir, "result.json"), JSON.stringify(output, null, 2));
+} finally {
+	fake.stop();
+}
+// A hung pi promise must not keep the driver alive.
+process.exit(0);

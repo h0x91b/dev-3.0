@@ -119,6 +119,15 @@ afterEach(() => {
 });
 
 describe("cleanup script outcome", () => {
+	it("never runs for a harness task, whose setup script never ran", async () => {
+		fakeSession({ status: "0", log: "done\n" });
+
+		await runCleanupScript({ ...task(), agentId: "builtin-dev3" }, project(), transitionTo("completed"));
+
+		expect(tmux.spawnAttachedSession).not.toHaveBeenCalled();
+		expect(resolveOperationalProjectConfig).not.toHaveBeenCalled();
+	});
+
 	it("stays quiet when the script exits 0", async () => {
 		fakeSession({ status: "0", log: "done\n" });
 

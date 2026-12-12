@@ -83,6 +83,8 @@ vi.mock("../../rpc-handlers/tmux-pty", () => ({
 	launchTaskPty: vi.fn(async () => undefined),
 }));
 
+vi.mock("../../rpc-handlers/harness-conversation", () => ({ stopHarnessTaskTurn: vi.fn(async () => undefined), reopenHarnessTask: vi.fn(), wakeHarnessTask: vi.fn() }));
+
 vi.mock("../../rpc-handlers/settings-config", () => ({
 	resolveOperationalProjectConfig: vi.fn(async () => ({ devScript: "", portCount: 0 })),
 }));
@@ -105,6 +107,7 @@ import * as data from "../../data";
 import * as git from "../../git";
 import * as pty from "../../pty-server";
 import { stopOpenCodeServers } from "../../opencode-server";
+import { stopHarnessTaskTurn, wakeHarnessTask } from "../../rpc-handlers/harness-conversation";
 import { killDevServerSession } from "../../rpc-handlers/tmux-pty";
 import { tmux } from "../../tmux";
 import { executeLifecycleEffect } from "../executor";
@@ -197,6 +200,9 @@ function recordSideEffects(): void {
 	});
 	vi.mocked(stopOpenCodeServers).mockImplementation(async () => {
 		calls.push("stopOpenCode");
+	});
+	vi.mocked(stopHarnessTaskTurn).mockImplementation(async () => {
+		calls.push("stopHarnessTurn");
 	});
 	vi.mocked(pty.destroySession).mockImplementation(() => {
 		calls.push("destroyTmux");
@@ -305,6 +311,26 @@ describe("native teardown ordering", () => {
 			expect(run.error, terminalStatus).toBeNull();
 			expect(run.order, terminalStatus).toEqual(["askAgentToExit", "stopNative", "stopOpenCode", "cleanupScript", "diffStats", "removeWorktree"]);
 		}
+	});
+
+	it("ends a harness task's running turn before its worktree is removed, on every way out", async () => {
+		const harnessTask = nativeTask({ agentId: "builtin-dev3" });
+		for (const event of [
+			{ type: "moveRequested", target: { status: "cancelled" }, runId: "run-1" },
+			{ type: "deleteRequested" },
+		] as LifecycleEvent[]) {
+			recordSideEffects();
+			const run = await runTeardown(activeState("in-progress"), event, harnessTask);
+			expect(run.error, event.type).toBeNull();
+			// A harness task runs no cleanup script; its worktree is what the turn writes into.
+			const stop = run.order.indexOf("stopHarnessTurn");
+			expect(stop, event.type).toBeGreaterThanOrEqual(0);
+			expect(run.order.slice(stop), event.type).toContain("removeWorktree");
+		}
+		expect(stopHarnessTaskTurn).toHaveBeenCalledWith(TASK_ID);
+		recordSideEffects();
+		await runTeardown(activeState("in-progress"), { type: "deleteRequested" }, nativeTask());
+		expect(calls).not.toContain("stopHarnessTurn");
 	});
 
 	it("stops the native tree before cleanup when a preparation is cancelled", async () => {
@@ -446,6 +472,25 @@ describe("persistTerminalTask", () => {
 			TASK_ID,
 			expect.objectContaining({ status: "completed", hibernated: false }),
 		);
+	});
+});
+
+describe("waking a harness task (review 2574 D-W1)", () => {
+	it.each(["in-progress", "user-questions"] as const)("takes messages again and sends what waited (from %s; review 2575 W2)", async (status) => {
+		recordSideEffects();
+		vi.mocked(data.updateTask).mockImplementation(async (_project, id, updates) => ({ id, agentId: "builtin-dev3", ...updates }) as Task);
+		const frozen = task({ status, hibernated: true, agentId: "builtin-dev3" });
+		const run = await runTeardown(activeState(status, { facts: { ...activeState(status).facts, hibernated: true } }), { type: "wakeRequested" }, frozen);
+		expect(run.error).toBeNull();
+		expect(wakeHarnessTask).toHaveBeenCalledWith({ projectId: frozen.projectId, taskId: TASK_ID });
+	});
+
+	it("leaves the hold alone while hibernating, and for a terminal task", async () => {
+		recordSideEffects();
+		vi.mocked(data.updateTask).mockImplementation(async (_project, id, updates) => ({ id, ...updates }) as Task);
+		await runTeardown(activeState("in-progress"), { type: "hibernateRequested" }, task({ status: "in-progress", agentId: "builtin-dev3" }));
+		await runTeardown(activeState("user-questions", { facts: { ...activeState("user-questions").facts, hibernated: true } }), { type: "wakeRequested" }, task({ status: "user-questions", hibernated: true }));
+		expect(wakeHarnessTask).not.toHaveBeenCalled();
 	});
 });
 

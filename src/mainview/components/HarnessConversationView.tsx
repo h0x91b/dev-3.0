@@ -1,21 +1,501 @@
-import { useT } from "../i18n";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { HarnessAgentMessagePart, HarnessApprovalBinding, HarnessBlock, HarnessQuestion, HarnessToolResult, HarnessTranscriptMessage, HarnessUserPart } from "../../shared/harness-conversation";
+import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
+import { type OpenTools, OpenToolsContext, ThinkingCard, ToolCard, type ToolState } from "../harness/HarnessBlocks";
+import HarnessComposer from "../harness/HarnessComposer";
+import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, useHarnessConversation } from "../harness/useHarnessConversation";
+import { type TranslationKey, useT } from "../i18n";
+import { api } from "../rpc";
+import { AgentTrafficIcon } from "./HeaderIcons";
+import { TaskRefText } from "./TaskRefText";
+import type { Route } from "../state";
+import { HarnessReplyMarkdown } from "./pr-review/markdown";
+
+/** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
+const STICK_PX = 48;
+
+interface HarnessConversationViewProps {
+	projectId: string;
+	taskId: string;
+	navigate: (route: Route) => void;
+}
+
+const ROLE_LABEL_KEYS: Record<string, TranslationKey> = {
+	coordinator: "createTask.taskTypeCoordinator",
+	"pr-review": "createTask.taskTypeReview",
+	"board-cleanup": "createTask.taskTypeCleanup",
+};
 
 /**
- * What a harness task shows where other tasks have a terminal. Empty in this build:
- * the harness cannot run an agent yet, so there is no conversation and no action.
+ * Another agent's message, shown from what dev3 recorded when it delivered it (review 2575 B1): the view never
+ * reads a sender out of text, so a body imitating an envelope is only ever this card's body.
  */
-function HarnessConversationView() {
+function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePart; projectId: string; taskId: string }) {
+	const t = useT();
+	const { from } = part;
+	const role = from.kind === "task" ? from.role : undefined;
+	const roleKey = role ? ROLE_LABEL_KEYS[role] : undefined;
+	return (
+		<article className="w-full max-w-[85%] self-end rounded-xl bg-agent/5 px-3.5 py-2.5 ring-1 ring-inset ring-agent/30" data-testid="harness-traffic-message">
+			<h3 className="flex min-w-0 items-center gap-1.5 text-xs text-agent">
+				<AgentTrafficIcon className="h-3.5 w-3.5 shrink-0" />
+				<span className="shrink-0 font-semibold">
+					{t("harness.trafficFrom")}{" "}
+					{from.kind === "task" ? <TaskRefText text={from.ref} contextProjectId={projectId} taskId={taskId} pathLinks={false} /> : from.label}
+				</span>
+				{from.kind === "task" && from.title && <span className="min-w-0 truncate text-fg-3">{from.title}</span>}
+				{role && <span className="shrink-0 rounded-full bg-agent/15 px-1.5 text-micro font-medium">{roleKey ? t(roleKey) : role}</span>}
+			</h3>
+			{part.subject && <p className="mt-1 text-sm font-medium text-fg text-pretty">{part.subject}</p>}
+			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2">
+				<TaskRefText text={part.body} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
+			</p>
+		</article>
+	);
+}
+
+interface UserBubbleProps {
+	text: string;
+	/** The host's split of a turn it delivered; without it the whole text is the user's. */
+	parts?: HarnessUserPart[];
+	projectId: string;
+	taskId: string;
+}
+
+// Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
+const UserBubble = memo(function UserBubble({ text, parts, projectId, taskId }: UserBubbleProps) {
 	const t = useT();
 	return (
-		<section
-			aria-labelledby="harness-conversation-empty-title"
-			data-testid="harness-conversation-view"
-			className="h-full w-full flex flex-col items-center justify-center gap-1 bg-base px-6 text-center"
-		>
-			<h2 id="harness-conversation-empty-title" className="text-fg-2 text-sm font-medium text-balance">
-				{t("task.harnessEmptyTitle")}
-			</h2>
-			<p className="text-fg-muted text-xs max-w-sm text-pretty">{t("task.harnessEmptyBody")}</p>
+		<div className="flex flex-col items-end gap-2">
+			{(parts ?? [{ kind: "text", text }]).map((part, index) =>
+				part.kind === "agent-message" ? (
+					<TrafficCard key={index} part={part} projectId={projectId} taskId={taskId} />
+				) : (
+					<article key={index} className="flex w-full justify-end" data-testid="harness-user-message">
+						<h3 className="sr-only">{t("harness.you")}</h3>
+						<p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-raised px-3.5 py-2 text-sm text-fg">{part.text}</p>
+					</article>
+				),
+			)}
+		</div>
+	);
+});
+
+interface TextBlockProps {
+	text: string;
+	projectId: string;
+	taskId: string;
+	streaming: boolean;
+}
+
+const TextBlock = memo(function TextBlock({ text, projectId, taskId, streaming }: TextBlockProps) {
+	return <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} />;
+});
+
+const ASK_USER_TOOL = "ask_user";
+
+/** What an `ask_user` call asked, read from its arguments; null when they are not a question. */
+export function askedQuestion(block: { id: string; name: string; args: Record<string, unknown> }): HarnessQuestion | null {
+	if (block.name !== ASK_USER_TOOL || typeof block.args.question !== "string" || !block.args.question.trim()) return null;
+	const options = Array.isArray(block.args.options) ? block.args.options.filter((option): option is string => typeof option === "string" && option.trim() !== "") : [];
+	return { toolCallId: block.id, question: block.args.question.trim(), options: options.map((option) => option.trim()) };
+}
+
+interface QuestionCardProps {
+	question: HarnessQuestion;
+	/** Only the question the conversation waits on takes an answer; an earlier one is a record of what was asked. */
+	onAnswer?: (toolCallId: string, option: number) => Promise<void>;
+	projectId: string;
+	taskId: string;
+}
+
+/** An `ask_user` question (H4b-1): an option is the user's next message, its text taken from the host's record. */
+function QuestionCard({ question, onAnswer, projectId, taskId }: QuestionCardProps) {
+	const t = useT();
+	const [sending, setSending] = useState(false);
+	// A ref, not state: two clicks in one render both read the same state (review 2576 W1).
+	const inFlight = useRef(false);
+	const [error, setError] = useState<string | null>(null);
+	const headingId = `harness-question-${question.toolCallId}`;
+	useEffect(() => {
+		if (!onAnswer) setError(null);
+	}, [onAnswer]);
+	const answer = async (option: number) => {
+		if (!onAnswer || inFlight.current) return;
+		inFlight.current = true;
+		setSending(true);
+		setError(null);
+		try {
+			await onAnswer(question.toolCallId, option);
+		} catch (err) {
+			setError(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
+		} finally {
+			inFlight.current = false;
+			setSending(false);
+		}
+	};
+	return (
+		<section className="rounded-xl bg-raised px-3.5 py-3 shadow-[0_0_0_1px_rgb(var(--border-default))]" aria-labelledby={headingId} data-testid="harness-question">
+			<h4 id={headingId} className="text-xs font-semibold text-fg-3">
+				{t("harness.questionHeading")}
+			</h4>
+			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg text-pretty">
+				<TaskRefText text={question.question} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
+			</p>
+			{question.options.length > 0 &&
+				(onAnswer ? (
+					<div role="group" aria-labelledby={headingId} className="mt-2.5 flex flex-wrap gap-2">
+						{question.options.map((option, index) => (
+							<button
+								key={index}
+								type="button"
+								disabled={sending}
+								onClick={() => void answer(index)}
+								className="min-h-9 max-w-full rounded-lg bg-elevated px-3 py-1.5 text-left text-sm text-fg break-words shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-elevated-hover active:scale-[0.96] transition-transform disabled:cursor-not-allowed disabled:opacity-60 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
+								data-testid="harness-question-option"
+							>
+								{option}
+							</button>
+						))}
+					</div>
+				) : (
+					<ul className="mt-1.5 list-disc pl-5 text-sm text-fg-3" data-testid="harness-question-options">
+						{question.options.map((option, index) => (
+							<li key={index} className="break-words">
+								{option}
+							</li>
+						))}
+					</ul>
+				))}
+			{error && (
+				<p role="alert" className="mt-2 text-xs text-danger">
+					{error}
+				</p>
+			)}
+		</section>
+	);
+}
+
+function toolState(result: HarnessToolResult | undefined, running: boolean): ToolState {
+	if (result?.notRun) return "not-run";
+	if (result) return result.isError ? "failed" : "done";
+	return running ? "running" : "unfinished";
+}
+
+export interface AgentMessageProps {
+	blocks: readonly (HarnessBlock | HarnessLiveBlock)[];
+	tools: Record<string, HarnessToolLive>;
+	projectId: string;
+	taskId: string;
+	/** A tool with no result yet is still running (part of the running turn), not cut short. */
+	toolsRun: boolean;
+	/** The last block is still arriving. */
+	streaming?: boolean;
+	error?: string;
+	stopped?: boolean;
+	/** The `ask_user` question the conversation waits on, as the host recorded it: it alone takes an answer. */
+	pendingQuestion?: HarnessQuestion | null;
+	onAnswer?: (toolCallId: string, option: number) => Promise<void>;
+}
+
+/** A progress push renews the whole overlay; a message re-renders only when one of its own tools changed (review 2571 n6). */
+export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): boolean {
+	const keys = new Set([...Object.keys(prev), ...Object.keys(next)] as (keyof AgentMessageProps)[]);
+	for (const key of keys) if (key !== "tools" && prev[key] !== next[key]) return false;
+	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
+}
+
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, streaming = false, error, stopped = false, pendingQuestion = null, onAnswer }: AgentMessageProps) {
+	const t = useT();
+	return (
+		<article className="flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
+			<h3 className="sr-only">{t("harness.agent")}</h3>
+			{blocks.map((block, index) => {
+				const open = streaming && index === blocks.length - 1;
+				if (block.kind === "text") return block.text ? <TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} /> : null;
+				if (block.kind === "thinking") return <ThinkingCard key={index} text={block.text} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} />;
+				const live = tools[block.id];
+				const result = ("result" in block ? block.result : undefined) ?? live?.result;
+				const question = result?.isError ? null : askedQuestion(block);
+				if (question) {
+					const pending = pendingQuestion?.toolCallId === block.id ? pendingQuestion : null;
+					return <QuestionCard key={block.id} question={pending ?? question} onAnswer={pending ? onAnswer : undefined} projectId={projectId} taskId={taskId} />;
+				}
+				return (
+					<ToolCard
+						key={block.id}
+						id={block.id}
+						name={block.name}
+						args={block.args}
+						result={result}
+						tail={live?.tail}
+						state={toolState(result, toolsRun)}
+						shortened={"shortened" in block && block.shortened}
+						projectId={projectId}
+						taskId={taskId}
+					/>
+				);
+			})}
+			{error && <p className="text-xs text-danger">{t("harness.replyFailed", { error })}</p>}
+			{stopped && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
+		</article>
+	);
+}, sameOwnTools);
+
+
+/** What the running turn is doing now, when its own text does not show it. */
+function activityOf(live: HarnessLiveTurn, tools: Record<string, HarnessToolLive>, runningStoredTool: string | null): "working" | "thinking" | { tool: string } | null {
+	const last = live.blocks[live.blocks.length - 1];
+	if (!last) return runningStoredTool ? { tool: runningStoredTool } : "working";
+	if (last.kind === "tool") return tools[last.id]?.result ? "working" : { tool: last.name };
+	if (!live.open) return "working";
+	return last.kind === "thinking" ? "thinking" : null;
+}
+
+function TurnEndLine({ end }: { end: HarnessTurnEnd }) {
+	const t = useT();
+	if (end.outcome === "settled") return null;
+	const error = end.error ?? end.outcome;
+	const text =
+		end.outcome === "aborted" ? t("harness.turnStopped") : end.outcome === "refused" ? t("harness.turnRefused", { error }) : t("harness.turnFailed", { error });
+	return (
+		<p className={`text-xs ${end.outcome === "aborted" ? "text-fg-muted" : "text-danger"}`} data-testid="harness-turn-end">
+			{text}
+		</p>
+	);
+}
+
+function messageKey(message: HarnessTranscriptMessage, index: number): string {
+	return `${message.id}:${index}`;
+}
+
+/** A harness task's conversation, where other tasks have a terminal (design D4, bible §5). */
+function HarnessConversationView({ projectId, taskId, navigate }: HarnessConversationViewProps) {
+	const t = useT();
+	const { state, live, tools, ended, reload, setChoice } = useHarnessConversation(projectId, taskId);
+	const decideApproval = useCallback(
+		async (binding: HarnessApprovalBinding, run: boolean) => {
+			const { decided } = await api.request.decideHarnessApproval({ projectId, taskId, ...binding, run });
+			// Decided already (another window, a turn running): this view was behind.
+			if (!decided) await reload();
+		},
+		[projectId, taskId, reload],
+	);
+	const answerQuestion = useCallback(
+		async (toolCallId: string, option: number) => {
+			const { answered } = await api.request.answerHarnessQuestion({ projectId, taskId, toolCallId, option });
+			// Answered already (another window, a turn running): this view was behind, so it reads the conversation again.
+			if (!answered) await reload();
+		},
+		[projectId, taskId, reload],
+	);
+	const scrollRef = useRef<HTMLDivElement>(null);
+	const [stuck, setStuck] = useState(true);
+	const stuckRef = useRef(true);
+	stuckRef.current = stuck;
+	const lastScrollTop = useRef(0);
+	const [announcement, setAnnouncement] = useState("");
+
+	const messages = useMemo(() => (state.status === "ready" ? state.conversation.messages : []), [state]);
+	// pi stores a message with its tool calls at its end, before the first starts: a view that opened in between
+	// already shows those calls from the transcript, so their live starts add nothing (review 2571 W1).
+	const storedToolIds = useMemo(
+		() => new Set(messages.flatMap((message) => (message.role === "assistant" ? message.blocks.flatMap((block) => (block.kind === "tool" ? [block.id] : [])) : []))),
+		[messages],
+	);
+	const liveTurn = useMemo(
+		() => live && { ...live, blocks: live.blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
+		[live, storedToolIds],
+	);
+	const [openTools, setOpenTools] = useState<ReadonlySet<string>>(() => new Set());
+	const openToolsValue = useMemo<OpenTools>(
+		() => ({
+			open: openTools,
+			toggle: (id) =>
+				setOpenTools((current) => {
+					const next = new Set(current);
+					if (!next.delete(id)) next.add(id);
+					return next;
+				}),
+		}),
+		[openTools],
+	);
+	useLayoutEffect(() => {
+		const el = scrollRef.current;
+		if (el && stuck) el.scrollTop = el.scrollHeight;
+	}, [messages.length, live, tools, ended, stuck]);
+
+	useEffect(() => {
+		if (!ended) return;
+		setAnnouncement(ended.outcome === "settled" ? t("harness.replyFinished") : ended.outcome === "aborted" ? t("harness.turnStopped") : t("harness.turnFailed", { error: ended.error ?? ended.outcome }));
+	}, [ended, t]);
+
+	// A question the agent waits on is announced once, so a screen-reader user hears why the turn stopped (review 2576 N5).
+	const waitingQuestion = state.status === "ready" && state.conversation.runningRunId === null && !live ? state.conversation.question : null;
+	const waitingQuestionId = waitingQuestion?.toolCallId ?? null;
+	const waitingQuestionText = waitingQuestion?.question ?? "";
+	useEffect(() => {
+		if (waitingQuestionId) setAnnouncement(t("harness.questionAnnounce", { question: waitingQuestionText }));
+	}, [waitingQuestionId, waitingQuestionText, t]);
+	const waitingApproval = state.status === "ready" && state.conversation.runningRunId === null && !live ? state.conversation.approval : null;
+	const waitingApprovalId = waitingApproval && !waitingApproval.expired ? (waitingApproval.calls[0]?.toolCallId ?? null) : null;
+	const waitingApprovalCall = waitingApproval?.calls.find((call) => call.gated)?.summary ?? waitingApproval?.calls[0]?.summary ?? "";
+	useEffect(() => {
+		if (waitingApprovalId) setAnnouncement(t("harness.approvalAnnounce", { call: waitingApprovalCall }));
+	}, [waitingApprovalId, waitingApprovalCall, t]);
+
+	// Content that grows after a render (Markdown finishing a block, an image loading) never scrolls up: only
+	// the reader moving up lets go of the bottom, and reaching it again holds on.
+	const onScroll = () => {
+		const el = scrollRef.current;
+		if (!el) return;
+		if (el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX) setStuck(true);
+		else if (el.scrollTop < lastScrollTop.current) setStuck(false);
+		lastScrollTop.current = el.scrollTop;
+	};
+
+	const observer = useRef<ResizeObserver | null>(null);
+	const followContent = useCallback((content: HTMLDivElement | null) => {
+		observer.current?.disconnect();
+		observer.current = null;
+		if (!content) return;
+		observer.current = new ResizeObserver(() => {
+			const el = scrollRef.current;
+			if (el && stuckRef.current) el.scrollTop = el.scrollHeight;
+		});
+		observer.current.observe(content);
+	}, []);
+
+	const jumpToLatest = () => {
+		const el = scrollRef.current;
+		if (el) el.scrollTop = el.scrollHeight;
+		setStuck(true);
+	};
+
+	if (state.status === "loading") {
+		return (
+			<section data-testid="harness-conversation-view" className="flex h-full w-full items-center justify-center bg-base text-xs text-fg-muted" aria-busy="true">
+				{t("harness.loading")}
+			</section>
+		);
+	}
+	if (state.status === "failed") {
+		return (
+			<section data-testid="harness-conversation-view" className="flex h-full w-full flex-col items-center justify-center gap-2 bg-base px-6 text-center">
+				<p role="alert" className="max-w-sm text-sm text-danger text-pretty">
+					{t("harness.loadFailed", { error: state.error })}
+				</p>
+				<button type="button" onClick={() => void reload()} className="rounded-lg bg-raised px-3 py-1.5 text-sm text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-raised-hover">
+					{t("harness.retry")}
+				</button>
+			</section>
+		);
+	}
+
+	const { composer, runningRunId, interrupted, newerVersion, queued } = state.conversation;
+	const running = runningRunId ?? live?.runId ?? null;
+	// The host's own record of the question, not one read from the transcript; gone once any turn starts.
+	const pendingQuestion = running === null && !newerVersion ? state.conversation.question : null;
+	// The host's record of the parked batch (H4b-2a), with its expiry checked on the host.
+	const pendingApproval = running === null && !newerVersion ? state.conversation.approval : null;
+	// Opened onto a running turn: its earlier messages are stored, and a tool after its prompt may still run.
+	const lastPrompt = messages.map((message) => message.role).lastIndexOf("user");
+	const storedToolsRun = running !== null && live !== null && !live.prompt;
+	const openStoredTools = storedToolsRun
+		? messages
+				.slice(lastPrompt + 1)
+				.flatMap((message) => (message.role === "assistant" ? message.blocks : []))
+				.filter((block) => block.kind === "tool" && !block.result && !tools[block.id]?.result)
+		: [];
+	const lastOpen = openStoredTools[openStoredTools.length - 1];
+	const runningStoredTool = lastOpen?.kind === "tool" ? lastOpen.name : null;
+	const activity = liveTurn ? activityOf(liveTurn, tools, runningStoredTool) : null;
+	const lastMessage = messages[messages.length - 1];
+	const empty = messages.length === 0 && !live;
+	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
+	const account = composer.accounts.find((a) => a.id === composer.choice?.accountId)?.label;
+
+	return (
+		<section data-testid="harness-conversation-view" aria-label={t("harness.conversationLabel")} className="relative flex h-full w-full min-h-0 flex-col bg-base">
+			<div className="relative min-h-0 flex-1">
+				<div ref={scrollRef} onScroll={onScroll} className="absolute inset-0 overflow-y-auto" data-testid="harness-transcript">
+					<OpenToolsContext.Provider value={openToolsValue}>
+					{empty ? (
+						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
+							<h2 className="text-sm font-medium text-fg-2 text-balance">{t("harness.emptyTitle")}</h2>
+							{account && <p className="max-w-sm text-xs text-fg-muted text-pretty">{t("harness.emptyBody", { model, account })}</p>}
+						</div>
+					) : (
+						<div ref={followContent} className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-5">
+							{state.conversation.truncated && (
+								<p className="text-center text-xs text-fg-muted" data-testid="harness-older-hidden">
+									{t("harness.olderHidden")}
+								</p>
+							)}
+							{messages.map((message, index) =>
+								message.role === "user" ? (
+									<UserBubble key={messageKey(message, index)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} />
+								) : message.role === "approval" ? (
+									<ApprovalRecord key={messageKey(message, index)} decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
+								) : (
+									<Fragment key={messageKey(message, index)}>
+									<AgentMessage
+										key={messageKey(message, index)}
+										blocks={message.blocks}
+										tools={tools}
+										toolsRun={storedToolsRun && index > lastPrompt}
+										error={message.error}
+										stopped={message.stopped}
+										pendingQuestion={pendingQuestion}
+										onAnswer={answerQuestion}
+										projectId={projectId}
+										taskId={taskId}
+									/>
+									{pendingApproval && message.blocks.some((block) => block.kind === "tool" && block.id === pendingApproval.calls[0]?.toolCallId) && (
+										<ApprovalCard approval={pendingApproval} onDecide={decideApproval} />
+									)}
+									</Fragment>
+								),
+							)}
+							{live?.prompt && <UserBubble text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
+							{liveTurn && liveTurn.blocks.length > 0 && (
+								<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
+							)}
+							{activity && (
+								<p className="text-xs text-fg-muted motion-safe:animate-pulse" data-testid="harness-working">
+									{activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
+								</p>
+							)}
+							{interrupted && !live && !ended && (
+								<p className="text-xs text-fg-muted text-pretty" data-testid="harness-interrupted">
+									{t("harness.interrupted")}
+								</p>
+							)}
+							{!live && ended && !(ended.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && <TurnEndLine end={ended} />}
+						</div>
+					)}
+					</OpenToolsContext.Provider>
+				</div>
+				{!stuck && !empty && (
+					<button
+						type="button"
+						onClick={jumpToLatest}
+						className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-elevated px-3 py-1 text-xs text-fg-2 shadow-[0_0_0_1px_rgb(var(--border-default)),0_4px_12px_rgb(0_0_0/0.25)] hover:bg-elevated-hover"
+						data-testid="harness-jump-latest"
+					>
+						{t("harness.jumpToLatest")}
+					</button>
+				)}
+			</div>
+			{queued > 0 && (
+				<p className="mx-auto w-full max-w-3xl px-4 pt-2 text-xs text-fg-muted tabular-nums" data-testid="harness-queued">
+					{t.plural("harness.queued", queued)}
+				</p>
+			)}
+			<p className="sr-only" aria-live="polite">
+				{announcement}
+			</p>
+			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} onChoice={setChoice} navigate={navigate} />
 		</section>
 	);
 }

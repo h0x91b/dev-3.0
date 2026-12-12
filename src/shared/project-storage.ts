@@ -23,7 +23,6 @@ export type StorageTask = {
 	id: string;
 	taskDirLocation?: "project";
 	worktreePath?: string | null;
-	agentHost?: "harness";
 };
 
 function shortId(taskId: string): string {
@@ -59,11 +58,20 @@ export function projectDataDir(dev3Home: string, project: StorageProject): strin
 
 export const TASKS_FILE_NAME = "tasks.json";
 /**
- * Harness tasks (`Task.agentHost: "harness"`) live in a parallel file next to
- * `tasks.json`, so builds that predate the harness never read them
- * (`decisions/2026/12/09/own-harness-design.md`, D5).
+ * Where unreleased main builds kept dev3 harness tasks (D5 of `decisions/2026/12/09/own-harness-design.md`). Read
+ * once, to import them into `tasks.json` (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`); never written
+ * again except to stamp `importedAt`.
  */
 export const HARNESS_TASKS_FILE_NAME = "harness-tasks.json";
+
+/**
+ * One harness task's transcript folder (design D2): pi's session JSONL, dev3's `runs.jsonl`
+ * ledger and `run.lock`. A new path beside the board data, so it survives the worktree and
+ * moves with the storage switch's tree copy; nothing existing is renamed.
+ */
+export function harnessTaskDataDir(dev3Home: string, project: StorageProject, taskId: string): string {
+	return `${projectDataDir(dev3Home, project)}/harness/${taskId}`;
+}
 
 export function projectTasksFile(dev3Home: string, project: StorageProject): string {
 	return `${projectDataDir(dev3Home, project)}/${TASKS_FILE_NAME}`;
@@ -73,11 +81,6 @@ export function projectHarnessTasksFile(dev3Home: string, project: StorageProjec
 	return `${projectDataDir(dev3Home, project)}/${HARNESS_TASKS_FILE_NAME}`;
 }
 
-/** Every file holding a project's task records, `tasks.json` first. */
-export function projectTaskFiles(dev3Home: string, project: StorageProject): { board: string; harness: string } {
-	return { board: projectTasksFile(dev3Home, project), harness: projectHarnessTasksFile(dev3Home, project) };
-}
-
 /** Parent of a project's task dirs, for task dirs created in `location`. */
 export function projectWorktreesRoot(dev3Home: string, projectPath: string, location?: "project"): string {
 	return location === "project"
@@ -85,10 +88,7 @@ export function projectWorktreesRoot(dev3Home: string, projectPath: string, loca
 		: `${dev3Home}/worktrees/${projectStorageKey(projectPath)}`;
 }
 
-/**
- * Parent of a project's harness task dirs. A root of its own, so an older build's
- * `doctor --worktrees`, which scans only `worktrees/`, never reports them as orphans.
- */
+/** Where unreleased builds put harness task dirs. Imported tasks keep theirs; no new task is created there. */
 export function projectHarnessWorktreesRoot(dev3Home: string, projectPath: string, location?: "project"): string {
 	return location === "project"
 		? `${inProjectRoot(projectPath)}/harness-worktrees`
@@ -120,8 +120,7 @@ export function taskDirFor(dev3Home: string, project: StorageProject, task: Stor
 			if (stored === `${root}/${id}/worktree`) return `${root}/${id}`;
 		}
 	}
-	const root = task.agentHost === "harness" ? projectHarnessWorktreesRoot : projectWorktreesRoot;
-	return `${root(dev3Home, project.path, task.taskDirLocation)}/${id}`;
+	return `${projectWorktreesRoot(dev3Home, project.path, task.taskDirLocation)}/${id}`;
 }
 
 const IN_PROJECT_TASK_PATH_RE = /^(.+)\/\.dev3\/(worktrees|harness-worktrees)\/([0-9a-f]{8})(?:\/(.*))?$/i;

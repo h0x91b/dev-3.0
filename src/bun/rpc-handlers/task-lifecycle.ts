@@ -1,12 +1,12 @@
 import { mainPaneEntry } from "../../shared/main-pane-entry";
-import type { TaskCompletionOwner, AgentFamily, ReviewedPullRequest, AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, LaunchAfterUntil, LaunchVariant, NativeTerminalAvailability, Project, Task, TaskAgentHost, TaskOrigin, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus, TaskTerminalBackendInfo, TaskType } from "../../shared/types";
+import type { TaskCompletionOwner, AgentFamily, ReviewedPullRequest, AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, LaunchAfterUntil, LaunchVariant, NativeTerminalAvailability, Project, Task, TaskOrigin, TaskPriority, TaskResetConsent, TaskResetResult, TaskStatus, TaskTerminalBackendInfo, TaskType } from "../../shared/types";
 import { rememberVariantBedrockProfile } from "../bedrock-profile-pref";
 import type { TerminalBackendIdentity } from "../../shared/terminal-backend-identity";
 import { isTaskSoundEnabled } from "../../shared/task-sound-statuses";
 import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
 import { armLaunchAfter, clearLaunchAfter, startLaunchAfterNow } from "../launch-after";
 import * as data from "../data";
-import { isHarnessTask } from "../harness-visibility";
+import { DEV3_AGENT_ID, isDev3Variant } from "../../shared/dev3-agent";
 import { resolveTaskAgentHooks } from "../agent-hooks-refresh";
 import { getAgentAdapter } from "../../shared/agent-adapters/registry";
 import { loadTaskLineage } from "../task-lineage";
@@ -230,7 +230,7 @@ async function resolveOwnWorktree(project: Project, requested: boolean | undefin
 	return true;
 }
 
-export async function createTask(params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean; agentHost?: TaskAgentHost }): Promise<Task> {
+export async function createTask(params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; origin?: TaskOrigin; epicId?: string; ownWorktree?: boolean; agentId?: typeof DEV3_AGENT_ID }): Promise<Task> {
 	log.info("→ createTask", {
 		projectId: params.projectId,
 		requestedStatus: params.status ?? "todo",
@@ -244,7 +244,7 @@ export async function createTask(params: { projectId: string; description: strin
 		taskType: params.taskType,
 		origin: params.origin?.kind ?? "user",
 		hasEpic: Boolean(params.epicId),
-		agentHost: params.agentHost,
+		dev3: params.agentId === DEV3_AGENT_ID,
 	});
 	const project = await data.getProject(params.projectId);
 	const isScratch = params.scratch === true;
@@ -253,7 +253,7 @@ export async function createTask(params: { projectId: string; description: strin
 	// and can never be created straight into a running column.
 	if (isDraft && isScratch) throw new Error("A task cannot be both a draft and a scratch task");
 	// A scratch task exists to pick a terminal agent, which a harness task never has.
-	if (isScratch && params.agentHost === "harness") throw new Error("A harness task cannot be a scratch task");
+	if (isScratch && params.agentId === DEV3_AGENT_ID) throw new Error("A harness task cannot be a scratch task");
 	if (isDraft && isActive(params.status ?? "todo")) {
 		throw new Error("A draft task cannot be created into an active status");
 	}
@@ -306,7 +306,7 @@ export async function createTask(params: { projectId: string; description: strin
 		...(reviewIdentity?.reviewedPr ? { reviewedPr: reviewIdentity.reviewedPr } : {}),
 		...(params.origin ? { origin: params.origin } : {}),
 		...(params.epicId ? { epicId: params.epicId } : {}),
-		...(params.agentHost === "harness" ? { agentHost: "harness" as const } : {}),
+		...(params.agentId === DEV3_AGENT_ID ? { agentId: DEV3_AGENT_ID } : {}),
 	};
 	const initialStatus = isActive(status) ? "todo" : status;
 	const createdTask = await data.addTask(project, description, initialStatus, Object.keys(extras).length ? extras : undefined);
@@ -1529,13 +1529,31 @@ async function setNewTaskTerminalBackend(params: {
 
 /**
  * Start a To Do harness task: the lifecycle prepares its folder under the harness root and
- * launches nothing, since a harness task never has a terminal agent to pick.
+ * launches nothing, since a harness task never has a terminal agent to pick. The card waits in
+ * Has Questions, quietly, until the description's turn starts (H4a-2); with no description, until
+ * the user writes.
  */
 async function startHarnessTask(params: { taskId: string; projectId: string }): Promise<Task> {
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
-	if (!isHarnessTask(task)) throw new Error("Only a harness task starts without an agent launch");
-	return moveTask({ taskId: task.id, projectId: project.id, newStatus: "in-progress", enforceAllowedTransition: true, explicitLaunch: true });
+	if (!isDev3Variant(task)) throw new Error("Only a harness task starts without an agent launch");
+	if (task.status !== "todo") throw new Error(`Only a To Do harness task can be started (got ${task.status})`);
+	const started = await moveTask({ taskId: task.id, projectId: project.id, newStatus: "user-questions", explicitLaunch: true });
+	// The description is the first message, as a terminal agent's launch prompt is (decision B): ahead of
+	// anything a peer queued while the task started.
+	if (started.description.trim()) {
+		try {
+			const { enqueueHarnessPrompt } = await import("./harness-conversation");
+			await enqueueHarnessPrompt(started, started.description, { first: true });
+		} catch (error) {
+			// The task did start: say on its card that its description never went out, rather than failing the start.
+			const reason = `The task's description could not be sent to its agent: ${String((error as Error)?.message ?? error)}`;
+			log.warn("Could not queue a harness task's description", { taskId: task.id.slice(0, 8), error: String(error) });
+			const { applyHarnessTurnChange } = await import("../harness-turn-status");
+			await applyHarnessTurnChange({ projectId: project.id, taskId: task.id }, { kind: "ended", outcome: "error", error: reason });
+		}
+	}
+	return started;
 }
 
 export const taskLifecycleHandlers = {

@@ -1,0 +1,111 @@
+/**
+ * A harness task's board column, from its own turns (design D3, H4a): no hook round trip. The
+ * moves follow the terminal hooks' table (`getAgentHookTargetStatus`); a turn that ends is
+ * `review-by-user` even with Automatic AI Review on, as no harness reviewer exists yet.
+ */
+import { getAgentHookTargetStatus } from "../../shared/agent-hooks";
+import { ACTIVE_STATUSES, type TaskStatus } from "../../shared/types";
+import { approvalSummary } from "./approvals";
+import { type LedgerRecord, pendingApproval, pendingQuestion, readLedger, unfinishedRuns } from "./ledger";
+import { runLockLive } from "./lock";
+import { HARNESS_LOCK_TAKEN_OVER } from "./run-turn";
+import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
+
+export type HarnessTurnChange =
+	| { kind: "started" }
+	/** `question`: the turn settled on an `ask_user` question, which waits for the user. */
+	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; question?: string; approval?: string }
+	/** No turn runs: what the ledger says about the last one. */
+	| { kind: "idle"; interrupted: boolean; everRan: boolean; question?: string; approval?: string };
+
+export interface HarnessBoardMove {
+	status: TaskStatus;
+	/** Badge the card and tell the OS: the turn stopped on the user. */
+	attention?: string;
+}
+
+const HARNESS_STOP_TARGET: TaskStatus = "review-by-user";
+const MAX_REASON_ERROR_CHARS = 300;
+
+const STOP_CAUSE_REASONS: Record<HarnessStopCause, string> = {
+	"wall-deadline": "The harness turn ran past its time limit and was stopped",
+	"idle-deadline": "The harness turn made no progress for too long and was stopped",
+	"unresponsive-worker": "The harness worker stopped responding during the turn",
+	"worker-stopped": "The harness worker stopped during the turn",
+};
+
+function clipReason(text: string): string {
+	const flat = text.replace(/\s+/g, " ").trim();
+	return flat.length > MAX_REASON_ERROR_CHARS ? `${flat.slice(0, MAX_REASON_ERROR_CHARS - 1)}…` : flat;
+}
+
+function questionReason(question: string): string {
+	return `The agent asks: ${clipReason(question)}`;
+}
+
+function approvalReason(summary: string): string {
+	return `Approval needed: ${clipReason(summary)}`;
+}
+
+/** What a turn left waiting for the user, as the card's reason: its question, or its parked batch. */
+function waitingReason(change: { question?: string; approval?: string }): string | null {
+	if (change.question) return questionReason(change.question);
+	return change.approval ? approvalReason(change.approval) : null;
+}
+
+/** Why an ended turn needs the user, or null when it ended as asked. */
+export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "ended" }>): string | null {
+	if (change.stopCause) return STOP_CAUSE_REASONS[change.stopCause];
+	if (change.outcome === "interrupted") return "The harness turn could not be stopped cleanly";
+	if (change.outcome === "refused") return "A newer dev3 continued this conversation: update dev3 to go on";
+	// A Stop the user pressed may carry an error from the cancel itself; only a lock takeover makes it a failure (review 2573 N1).
+	const takenOver = change.error?.startsWith(HARNESS_LOCK_TAKEN_OVER) === true;
+	if (change.outcome === "error" || (change.error && (change.outcome !== "aborted" || takenOver))) {
+		const clipped = clipReason(change.error ?? "");
+		return clipped ? `The harness turn failed: ${clipped}` : "The harness turn failed";
+	}
+	return null;
+}
+
+/** Where a card in `status` goes after `change`, or null to leave it. */
+export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus): HarnessBoardMove | null {
+	if (!ACTIVE_STATUSES.includes(status)) return null;
+	if (change.kind === "started") {
+		const target = getAgentHookTargetStatus("UserPromptSubmit", status, HARNESS_STOP_TARGET);
+		return target ? { status: target } : null;
+	}
+	if (change.kind === "ended") {
+		const failure = harnessTurnFailure(change);
+		if (failure) return { status: "user-questions", attention: failure };
+		const waiting = waitingReason(change);
+		if (waiting) return { status: "user-questions", attention: waiting };
+		const target = getAgentHookTargetStatus("Stop", status, HARNESS_STOP_TARGET);
+		return target ? { status: target } : null;
+	}
+	// Only a card that claims a turn is running can be wrong about it.
+	if (status !== "in-progress") return null;
+	if (change.interrupted) return { status: "user-questions", attention: "dev3 stopped during the harness turn: send a message to go on" };
+	// dev3 died after the turn recorded its question and before the card moved (review 2576 N3).
+	const waiting = waitingReason(change);
+	if (waiting) return { status: "user-questions", attention: waiting };
+	return { status: change.everRan ? HARNESS_STOP_TARGET : "user-questions" };
+}
+
+/**
+ * The ledger's view of a task with no turn running here, or null while a live dev3 holds its run lock.
+ * Ledger first, lock second (review 2573 W1): a turn takes the lock before its `run-start`, so any
+ * start read here has its lock in place by the check, even one another dev3 is beginning right now.
+ */
+export function harnessIdleState(dir: string, read: (dir: string) => LedgerRecord[] = readLedger): Extract<HarnessTurnChange, { kind: "idle" }> | null {
+	const records = read(dir);
+	if (runLockLive(dir)) return null;
+	const question = pendingQuestion(records)?.question;
+	const approval = approvalSummary(pendingApproval(records)?.calls);
+	return {
+		kind: "idle",
+		interrupted: unfinishedRuns(records).length > 0,
+		everRan: records.some((record) => record.type === "run-start"),
+		...(question ? { question } : {}),
+		...(approval ? { approval } : {}),
+	};
+}

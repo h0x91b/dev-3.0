@@ -1,6 +1,8 @@
 import type { Project, Task } from "../shared/types";
 import * as data from "./data";
-import { isHarnessTask, isOwnHarnessEnabled, setOwnHarnessEnabled } from "./harness-visibility";
+import { isOwnHarnessEnabled, setOwnHarnessEnabled } from "./harness-visibility";
+import { isDev3Variant } from "../shared/dev3-agent";
+import { stopAllHarnessWorkers } from "./harness/runner";
 
 type Push = ((name: string, payload: unknown) => void) | null | undefined;
 
@@ -12,7 +14,7 @@ async function harnessTasks(): Promise<Task[]> {
 	const found: Task[] = [];
 	for (const project of await allProjects()) {
 		for (const task of await data.loadTasksUnfiltered(project)) {
-			if (isHarnessTask(task)) found.push(task);
+			if (isDev3Variant(task)) found.push(task);
 		}
 	}
 	return found;
@@ -34,8 +36,13 @@ export async function applyOwnHarnessSetting(enabled: boolean, push: Push): Prom
 	if (!enabled) {
 		for (const task of tasks) push?.("taskRemoved", { projectId: task.projectId, taskId: task.id });
 		setOwnHarnessEnabled(false);
+		// Off means nothing runs: the workers go, and with them every live turn.
+		await (await import("./rpc-handlers/harness-accounts")).closeAllHarnessSignIns();
+		await stopAllHarnessWorkers("the own harness was turned off");
 		return;
 	}
 	setOwnHarnessEnabled(true);
 	for (const task of tasks) push?.("taskUpdated", { projectId: task.projectId, task });
+	// Messages that arrived just before it went off waited on disk: they go out now. Lazy: the RPC layer is heavy.
+	(await import("./rpc-handlers/harness-conversation")).drainAllHarnessInboxes(tasks);
 }

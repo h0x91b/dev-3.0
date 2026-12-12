@@ -38,7 +38,7 @@ import { resolveLaunchProject, rootProjectFor } from "../ops-worktree";
 import { chooseTaskCodexConversations } from "../codex-task-selection";
 import { dumpTerminalTaskConversations } from "../conversation-archive";
 import * as data from "../data";
-import { isHarnessTask } from "../harness-visibility";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { recordPullRequestSighting } from "../../shared/task-pull-requests";
 import { PR_STATUS_CACHE_REFRESH_MS, samePrStatus } from "./pr-status-cache";
 import * as git from "../git";
@@ -79,6 +79,7 @@ import {
 	savedAgentVerdict,
 } from "../rpc-handlers/tmux-pty";
 import { resolveOperationalProjectConfig } from "../rpc-handlers/settings-config";
+import { reopenHarnessTask, stopHarnessTaskTurn, wakeHarnessTask } from "../rpc-handlers/harness-conversation";
 import {
 	buildGeneratedScriptRunnerCommand,
 	buildScriptRunnerCommand,
@@ -517,7 +518,9 @@ async function prepareTask(
 		// The board/CLI move path reaches here without an RPC-side check; refuse
 		// before a worktree exists. A reopen keeps its retry pane (it may hold work).
 		// A harness task gets its folder but never a terminal agent: nothing to check or launch.
-		const harness = isHarnessTask(task);
+		const harness = isDev3Variant(task);
+		// Started or reopened: messages queued for it may go out again (a teardown held them).
+		if (harness) reopenHarnessTask(task.id);
 		if (!effect.isReopen && !harness) {
 			await preparationStep(task, effect.runId, "resolving-config", "checkAgentInstalled", () => (
 				assertLaunchAgentsInstalled([{ agentId: launch.agentId, configId: launch.configId }])
@@ -766,6 +769,12 @@ export async function runCleanupScript(
 	transition: CleanupTransition,
 ): Promise<void> {
 	if (!task.worktreePath || !existsSync(task.worktreePath)) return;
+	// A harness task never ran the setup script (it lives in the terminal launch), so there is
+	// nothing for the cleanup to undo, and it must not start a tmux server (own-harness D5).
+	if (isDev3Variant(task)) {
+		log.info("Skipping the cleanup script: a harness task never ran the setup script", { taskId: task.id.slice(0, 8) });
+		return;
+	}
 	// With the git workflow off the task ran in the user's own folder, which a
 	// cleanup script written for a throwaway worktree must never touch.
 	if (project.kind !== "virtual" && !taskUsesWorktree(project, task)) return;
@@ -908,6 +917,8 @@ export async function launchLifecycleColumnAgent(
 	column: LifecycleColumn,
 	customColumn?: CustomColumn,
 ): Promise<Extract<LifecycleEvent, { type: "columnAgentFailed" }> | null> {
+	// A harness task has no terminal to run a column agent in (review 2565 W1); its own turns move its card.
+	if (isDev3Variant(task)) return null;
 	const identity = columnAgentIdentity(project, column, customColumn);
 	try {
 		const configured = await columnAgentConfig(project, task, column, customColumn);
@@ -1111,6 +1122,11 @@ function prStatusUnchanged(task: Task, payload: { prNumber?: number; prUrl?: str
 	return samePrStatus(fresh, saved);
 }
 
+/** A harness task woken from hibernation takes messages again, and sends what its teardown left queued. */
+function liftHarnessHoldOnWake(task: Task, patch: Partial<Task> | undefined): void {
+	if (patch?.hibernated === false && isDev3Variant(task)) wakeHarnessTask({ projectId: task.projectId, taskId: task.id });
+}
+
 export async function executeLifecycleEffect(
 	effect: LifecycleEffect,
 	ctx: LifecycleExecutionContext,
@@ -1171,6 +1187,7 @@ export async function executeLifecycleEffect(
 					return { stop: true };
 				}
 				ctx.task = taskAfterPersistedUpdate(previous, persisted, updates);
+				liftHarnessHoldOnWake(ctx.task, effect.taskPatch);
 			} else {
 				const updates = preparationRuntimeUpdates(effect.runtime);
 				const persisted = await data.updateTask(
@@ -1186,6 +1203,7 @@ export async function executeLifecycleEffect(
 			{
 				const persisted = await data.updateTask(ctx.project, ctx.task.id, effect.taskPatch);
 				ctx.task = taskAfterPersistedUpdate(ctx.task, persisted, effect.taskPatch);
+				liftHarnessHoldOnWake(ctx.task, effect.taskPatch);
 			}
 			ctx.stateTask = ctx.task;
 			return {};
@@ -1269,6 +1287,8 @@ export async function executeLifecycleEffect(
 			await requestGracefulAgentExit(ctx.sourceTask);
 			return {};
 		case "destroyTaskPty":
+			// A harness turn writes into the worktree from its worker: it ends before anything below removes it.
+			if (isDev3Variant(ctx.sourceTask)) await stopHarnessTaskTurn(ctx.sourceTask.id);
 			// Routed by the task's own backend identity, not by whatever happens to be
 			// in memory: teardown must stop the tree this task actually owns and touch
 			// no session — of either backend — belonging to anything else.

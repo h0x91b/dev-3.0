@@ -28,8 +28,11 @@ import type { TaskSoundStatus } from "../task-sound-statuses";
 import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./changelog";
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
+import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
+import type { HarnessComposerChoice, HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
-import type { Task, TaskAgentHost } from "./task";
+import type { Task } from "./task";
+import type { DEV3_AGENT_ID } from "../dev3-agent";
 import type { TaskLineageIndex } from "./task-origin";
 import type { ColumnAgentConfig, ColumnAgentFailureReason, ColumnAgentIdentity } from "./column-agents";
 import type { AgentModelAvailability, CodingAgent } from "./coding-agents";
@@ -795,7 +798,7 @@ export type AppRPCSchema = {
 				 * `renameTask`'s customTitle: this does NOT mark the title user-edited,
 				 * so an agent may still rename it.
 				 */
-				params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean; agentHost?: TaskAgentHost };
+				params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean; agentId?: typeof DEV3_AGENT_ID };
 				response: Task;
 			};
 			/** Stored PR a review task reviews; looks it up once for tasks created before it was stored. */
@@ -853,10 +856,103 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; hidden: boolean };
 				response: Task[];
 			};
-			/** Starts a To Do harness task without the agent launch modal: folder only, no terminal. */
+			/** Starts a To Do harness task without the agent launch modal: folder only, no terminal, parked in Has Questions. */
 			startHarnessTask: {
 				params: { taskId: string; projectId: string };
 				response: Task;
+			};
+			/** A harness task's text-only transcript, its running turn and the composer's account and model. */
+			getHarnessConversation: {
+				params: { taskId: string; projectId: string };
+				response: HarnessConversation;
+			};
+			/** dev3 harness accounts (Settings → Accounts), apart from every terminal agent's. Refused while the own harness is off. */
+			listHarnessAccounts: {
+				params: Record<string, never>;
+				response: HarnessAccountsState;
+			};
+			renameHarnessAccount: {
+				params: { accountId: string; label: string };
+				response: HarnessAccountsState;
+			};
+			setDefaultHarnessAccount: {
+				params: { accountId: string };
+				response: HarnessAccountsState;
+			};
+			removeHarnessAccount: {
+				params: { accountId: string };
+				response: HarnessAccountsState;
+			};
+			signOutHarnessProvider: {
+				params: { accountId: string; providerId: string };
+				response: HarnessAccountsState;
+			};
+			/** Opens a sign-in session on an account, or on a new one (`null`) registered only once a sign-in succeeds. */
+			openHarnessSignIn: {
+				params: { accountId: string | null };
+				response: HarnessSignInState;
+			};
+			getHarnessSignIn: {
+				params: { sessionId: string };
+				response: HarnessSignInState | null;
+			};
+			startHarnessSignIn: {
+				params: { sessionId: string; providerId: string; method: HarnessSignInMethod };
+				response: HarnessSignInState;
+			};
+			/** The answer goes to the sign-in as is and is never stored; `null` declines the prompt. */
+			answerHarnessSignIn: {
+				params: { sessionId: string; promptId: string; value: string | null };
+				response: void;
+			};
+			cancelHarnessSignIn: {
+				params: { sessionId: string };
+				response: void;
+			};
+			resetHarnessSignIn: {
+				params: { sessionId: string };
+				response: HarnessSignInState;
+			};
+			closeHarnessSignIn: {
+				params: { sessionId: string };
+				response: void;
+			};
+			/** The models a dev3 harness account can run, listed by its own harness worker. */
+			listHarnessModels: {
+				params: { accountId: string };
+				response: HarnessModelOption[];
+			};
+			setHarnessComposerChoice: {
+				params: { taskId: string; projectId: string; choice: HarnessComposerChoice };
+				response: HarnessComposerState;
+			};
+			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
+			sendHarnessMessage: {
+				params: { taskId: string; projectId: string; text: string };
+				response: { runId: string };
+			};
+			/**
+			 * Answers the `ask_user` question `toolCallId` with its option `option`, taken from the host's record. False
+			 * when that question no longer waits (answered, or a turn runs): never a second answer.
+			 */
+			answerHarnessQuestion: {
+				params: { taskId: string; projectId: string; toolCallId: string; option: number };
+				response: { answered: boolean };
+			};
+			/** Runs or declines the batch the agent parked (H4b-2a), named by when it parked and its hashes; false when it no longer waits. */
+			decideHarnessApproval: {
+				params: { taskId: string; projectId: string; parkedAt: string; argsHashes: string[]; run: boolean };
+				response: { decided: boolean };
+			};
+			/** An image a harness reply names, read from the task's worktree only (symlinks resolved); null otherwise. */
+			readHarnessImage: {
+				params: { taskId: string; projectId: string; src: string };
+				response: { dataUrl: string | null };
+			};
+			/** False when no turn of this task runs in this dev3. */
+			abortHarnessTurn: {
+				params: { taskId: string; projectId: string };
+				response: { aborted: boolean };
 			};
 			moveTask: {
 				// `clientPlayedSound`: the initiating renderer owns this move's sound — it
@@ -2317,6 +2413,9 @@ export type AppRPCSchema = {
 			};
 		};
 		messages: {
+			harnessConversationEvent: HarnessConversationEvent;
+			harnessSignInChanged: HarnessSignInState;
+			harnessAccountsChanged: Record<string, never>;
 			taskUpdated: { projectId: string; task: Task };
 			/** A task left `projectId`: deleted, or moved to another project (which also sends `taskUpdated`). */
 			taskRemoved: { projectId: string; taskId: string };

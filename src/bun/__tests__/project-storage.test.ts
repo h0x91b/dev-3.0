@@ -9,7 +9,6 @@ import {
 	projectDataDir,
 	projectHarnessTasksFile,
 	projectHarnessWorktreesRoot,
-	projectTaskFiles,
 	projectTasksFile,
 	projectWorktreesRoot,
 	storesInProject,
@@ -58,20 +57,16 @@ describe("worktrees roots", () => {
 		]);
 	});
 
-	it("gives harness task dirs a root of their own, which older doctors never scan", () => {
+	it("puts a new dev3 task's dir under the ordinary root; an imported one keeps its legacy harness dir", () => {
 		expect(projectHarnessWorktreesRoot(HOME, "/src/repo")).toBe(`${HOME}/harness-worktrees/src-repo`);
-		expect(projectHarnessWorktreesRoot(HOME, "/src/repo", "project")).toBe("/src/repo/.dev3/harness-worktrees");
-		expect(taskDirFor(HOME, HOME_PROJECT, { id: TASK_ID, agentHost: "harness" })).toBe(`${HOME}/harness-worktrees/src-repo/abcd1234`);
-		expect(taskDirFor(HOME, IN_PROJECT, { id: TASK_ID, agentHost: "harness", taskDirLocation: "project" })).toBe(
-			"/src/repo/.dev3/harness-worktrees/abcd1234",
-		);
+		expect(taskDirFor(HOME, HOME_PROJECT, { id: TASK_ID })).toBe(`${HOME}/worktrees/src-repo/abcd1234`);
+		expect(taskDirFor(HOME, IN_PROJECT, { id: TASK_ID, taskDirLocation: "project" })).toBe("/src/repo/.dev3/worktrees/abcd1234");
+		const legacy = `${HOME}/harness-worktrees/src-repo/abcd1234`;
+		expect(taskDirFor(HOME, HOME_PROJECT, { id: TASK_ID, worktreePath: `${legacy}/worktree` })).toBe(legacy);
 	});
 
-	it("keeps harness task records in a parallel file next to tasks.json", () => {
-		expect(projectTaskFiles(HOME, HOME_PROJECT)).toEqual({
-			board: `${HOME}/data/src-repo/tasks.json`,
-			harness: `${HOME}/data/src-repo/harness-tasks.json`,
-		});
+	it("still names the legacy harness tasks file, read only for the import", () => {
+		expect(projectTasksFile(HOME, HOME_PROJECT)).toBe(`${HOME}/data/src-repo/tasks.json`);
 		expect(projectHarnessTasksFile(HOME, IN_PROJECT)).toBe("/src/repo/.dev3/data/harness-tasks.json");
 	});
 

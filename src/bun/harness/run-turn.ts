@@ -1,0 +1,188 @@
+/**
+ * One harness turn for one task, end to end on the host: the task's D2 folder, the run lock, the
+ * ledger, the version refusal's input, and the deadlines. H4a's `harness` delivery arm calls this.
+ */
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
+import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worker";
+import { isOwnHarnessEnabled } from "../harness-visibility";
+import { HarnessUnavailableError } from "./runner";
+import { inboxLedgerState, removeInboxMessages } from "./inbox";
+import { appendLedger, type HarnessStoppedBy, type LedgerRecord, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
+import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
+import type { HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+
+/** pi's session id for a task; its file is `<timestamp>_dev3-<taskId>.jsonl` (D2). */
+export function harnessSessionId(taskId: string): string {
+	return `dev3-${taskId}`;
+}
+
+export class HarnessTaskBusyError extends Error {
+	constructor(
+		readonly taskId: string,
+		readonly holder: { pid: number; runId: string } | null,
+	) {
+		super(
+			holder
+				? `Harness task ${taskId} is already running a turn (pid ${holder.pid}, run ${holder.runId})`
+				: `Harness task ${taskId} is locked by another dev3`,
+		);
+		this.name = "HarnessTaskBusyError";
+	}
+}
+
+/** The error of a turn stopped because another dev3 took its run lock over. */
+export const HARNESS_LOCK_TAKEN_OVER = "another dev3 took over this task's run lock";
+
+/** Another turn took these inbox messages between the read and the lock: nothing ran. */
+export class HarnessInboxTakenError extends Error {
+	constructor(readonly taskId: string) {
+		super(`Harness task ${taskId}'s queued messages were already taken by another turn`);
+		this.name = "HarnessInboxTakenError";
+	}
+}
+
+export interface HarnessTaskTurn {
+	dev3Home: string;
+	project: StorageProject;
+	task: { id: string; worktreePath: string; foreignCode?: boolean };
+	worker: HarnessAccountWorker;
+	prompt: string;
+	/** The inbox messages `prompt` was built from: named in `run-start`; their files go once pi had the prompt. */
+	inboxIds?: readonly string[];
+	model?: HarnessTurnRequest["model"];
+	projectTrusted?: boolean;
+	taskEnv?: Record<string, string>;
+	extensionPaths?: string[];
+	appendSystemPrompt?: string[];
+	defaultTools?: string[];
+	deadlines?: Partial<HarnessTurnDeadlines>;
+	onEvent?: (event: HarnessEvent) => void;
+	/** Called once the worker has the turn (so `worker.abort(runId)` reaches it); a throw here never breaks the turn. */
+	onStarted?: (runId: string) => void;
+	/** Who asked the turn to stop, if anyone: recorded in its `run-end`, the one source of a held queue. */
+	stoppedBy?: () => HarnessStoppedBy | null;
+	/** Park a batch with a call that can change things for the user's approval (H4b-2a). */
+	approvals?: boolean;
+	/**
+	 * What becomes of the batch the last turn parked, decided under the task's lock from the ledger as it is then
+	 * (review 2577 N1). A throw starts nothing: the lock is released and the caller hears it.
+	 */
+	decide?: (records: LedgerRecord[]) => Promise<HarnessTurnDecision | undefined>;
+	/** The worktree's commit: recorded with a parked batch, which expires once it moves. */
+	headSha?: (worktreePath: string) => Promise<string | null>;
+}
+
+/** Runs one turn under the task's lock. Throws `HarnessTaskBusyError` when another turn holds it. */
+export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<HarnessTurnResult> {
+	// Off means nothing on disk either, whoever handed us a worker.
+	if (!isOwnHarnessEnabled()) {
+		throw new HarnessUnavailableError("disabled", "The own harness is off (Settings → Advanced Experience)");
+	}
+	const dir = harnessTaskDataDir(turn.dev3Home, turn.project, turn.task.id);
+	mkdirSync(dir, { recursive: true });
+	const runId = randomUUID();
+	const acquired = acquireRunLock(dir, runId);
+	if (!acquired.ok) throw new HarnessTaskBusyError(turn.task.id, acquired.holder);
+	const { lock } = acquired;
+	let lockLost = false;
+	// Another dev3 took the lock over (ours went untouched past the stale window): stop writing.
+	const toucher = setInterval(() => {
+		if (lockLost || lock.touch()) return;
+		lockLost = true;
+		turn.worker.abort(runId);
+	}, LOCK_TOUCH_MS);
+	try {
+		const records = readLedger(dir);
+		const inboxIds = turn.inboxIds ?? [];
+		const { taken } = inboxLedgerState(records);
+		if (inboxIds.some((id) => taken.has(id))) throw new HarnessInboxTakenError(turn.task.id);
+		const decision = await turn.decide?.(records);
+		if (acquired.tookOver) {
+			appendLedger(dir, { type: "lock-takeover", at: new Date().toISOString(), previous: acquired.tookOver, instance: DEV3_INSTANCE });
+		}
+		// We hold the lock, so every unfinished run died with the dev3 that ran it.
+		for (const deadRun of unfinishedRuns(records)) {
+			appendLedger(dir, {
+				type: "run-end",
+				runId: deadRun,
+				at: new Date().toISOString(),
+				outcome: "interrupted",
+				stopCause: "worker-stopped",
+				error: "dev3 exited during this turn",
+				piVersion: "",
+			});
+		}
+		appendLedger(dir, {
+			type: "run-start",
+			runId,
+			at: new Date().toISOString(),
+			pid: process.pid,
+			instance: DEV3_INSTANCE,
+			piVersion: turn.worker.piVersion || undefined,
+			...(inboxIds.length ? { inbox: [...inboxIds] } : {}),
+		});
+		const running = turn.worker.runTurn(
+			{
+				runId,
+				taskId: turn.task.id,
+				cwd: turn.task.worktreePath,
+				sessionDir: dir,
+				sessionId: harnessSessionId(turn.task.id),
+				prompt: turn.prompt,
+				model: turn.model,
+				foreignCode: turn.task.foreignCode === true,
+				projectTrusted: turn.projectTrusted,
+				taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },
+				extensionPaths: turn.extensionPaths,
+				...(turn.approvals ? { approvals: true } : {}),
+				...(decision ? { decision } : {}),
+				appendSystemPrompt: turn.appendSystemPrompt,
+				defaultTools: turn.defaultTools,
+				newestLedgerPiVersion: newestLedgerPiVersion(records),
+			},
+			turn.onEvent,
+			turn.deadlines,
+		);
+		try {
+			turn.onStarted?.(runId);
+		} catch {
+			// The turn is the worker's now: a caller's bookkeeping failing must not strand it without its lock.
+		}
+		const result = await running;
+		const stoppedBy = turn.stoppedBy?.() ?? null;
+		const head = result.parked ? await (turn.headSha?.(turn.task.worktreePath) ?? Promise.resolve(null)).catch(() => null) : null;
+		if (lockLost) result.error = result.error ? `${HARNESS_LOCK_TAKEN_OVER}: ${result.error}` : HARNESS_LOCK_TAKEN_OVER;
+		try {
+			appendLedger(dir, {
+				type: "run-end",
+				runId,
+				at: new Date().toISOString(),
+				outcome: result.outcome,
+				stopCause: result.stopCause,
+				error: result.error?.slice(0, 2_000),
+				// A refused turn ran no pi of ours on this session: recording our version would lower nothing, but say so.
+				piVersion: result.outcome === "refused" ? "" : result.piVersion,
+				sessionHeaderVersion: result.sessionHeaderVersion,
+				...(result.promptSent === false ? { promptSent: false } : {}),
+				...(stoppedBy ? { stoppedBy } : {}),
+				...(result.question ? { question: result.question } : {}),
+				...(result.parked ? { parked: { calls: result.parked, head, worktree: turn.task.worktreePath } } : {}),
+			});
+		} catch (error) {
+			// The turn happened (a full disk, say); its run-end is missing, so the next turn closes it as interrupted.
+			result.error ??= `the run ledger could not be written: ${String((error as Error)?.message ?? error)}`;
+		}
+		try {
+			// A turn that never reached the prompt hands its messages back: they wait for the next one.
+			if (result.promptSent !== false) removeInboxMessages(dir, inboxIds);
+		} catch {
+			// The ledger names them as taken: the next read drops what is left.
+		}
+		return result;
+	} finally {
+		clearInterval(toucher);
+		lock.release();
+	}
+}

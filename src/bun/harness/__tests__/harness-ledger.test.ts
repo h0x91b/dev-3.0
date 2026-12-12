@@ -1,0 +1,105 @@
+import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { appendLedger, LEDGER_FILE, newestLedgerPiVersion, pendingApproval, pendingQuestion, readLedger, unfinishedRuns } from "../ledger";
+import { compareVersions, readSessionHeaderVersion, versionRefusal } from "../versions";
+
+const at = "2026-12-12T00:00:00.000Z";
+const start = (runId: string) => ({ type: "run-start" as const, runId, at, pid: 1, instance: "i" });
+const end = (runId: string, piVersion: string) => ({ type: "run-end" as const, runId, at, outcome: "settled" as const, piVersion });
+
+describe("runs.jsonl ledger", () => {
+	it("round-trips records and skips a torn last line and unknown junk", () => {
+		const dir = mkdtempSync(join(tmpdir(), "harness-ledger-"));
+		appendLedger(dir, start("a"));
+		appendLedger(dir, end("a", "1.7.0"));
+		appendFileSync(join(dir, LEDGER_FILE), '42\n{"type":"run-start","runId":"b"');
+		expect(readLedger(dir)).toEqual([start("a"), end("a", "1.7.0")]);
+	});
+
+	it("starts a fresh line after a torn one, so the next record is not lost with it", () => {
+		const dir = mkdtempSync(join(tmpdir(), "harness-ledger-"));
+		appendFileSync(join(dir, LEDGER_FILE), '{"type":"run-start","runId":"torn"');
+		appendLedger(dir, end("a", "1.7.0"));
+		appendLedger(dir, end("b", "1.7.0"));
+		expect(readLedger(dir)).toEqual([end("a", "1.7.0"), end("b", "1.7.0")]);
+	});
+
+	it("reads an absent ledger as empty", () => {
+		expect(readLedger(mkdtempSync(join(tmpdir(), "harness-ledger-")))).toEqual([]);
+	});
+
+	it("finds turns that started and never ended", () => {
+		expect(unfinishedRuns([start("a"), end("a", "1.7.0"), start("b"), start("c"), end("c", "1.7.0")])).toEqual(["b"]);
+	});
+
+	it("counts a pi that started a turn and died in it: its run-start names it", () => {
+		expect(newestLedgerPiVersion([end("a", "1.7.0"), { ...start("b"), piVersion: "1.9.0" }])).toBe("1.9.0");
+	});
+
+	it("names the newest pi that ended a turn, ignoring empty versions", () => {
+		expect(newestLedgerPiVersion([end("a", "1.7.0"), end("b", "1.10.0"), end("c", "1.9.9"), end("d", "")])).toBe("1.10.0");
+		expect(newestLedgerPiVersion([start("a")])).toBeUndefined();
+	});
+
+	it("keeps the newest run's ask_user question waiting until a later turn starts (H4b-1)", () => {
+		const question = { toolCallId: "call-1", question: "Which one?", options: ["A", "B"] };
+		const asked = [start("a"), { ...end("a", "1.7.0"), question }];
+		expect(pendingQuestion(asked)).toEqual(question);
+		// The answer's turn replaces it from its start, before it ends.
+		expect(pendingQuestion([...asked, start("b")])).toBeNull();
+		expect(pendingQuestion([...asked, start("b"), end("b", "1.7.0")])).toBeNull();
+		expect(pendingQuestion([start("a"), end("a", "1.7.0")])).toBeNull();
+		// A turn that never reached pi answered nothing (review 2576 N2).
+		expect(pendingQuestion([...asked, start("b"), { ...end("b", ""), promptSent: false }])).toEqual(question);
+		expect(pendingQuestion([...asked, start("b"), { ...end("b", ""), outcome: "refused" as const }])).toEqual(question);
+		expect(pendingQuestion([])).toBeNull();
+	});
+
+	it("keeps a parked batch waiting until a turn that reached pi starts after it (H4b-2a)", () => {
+		const parked = { calls: [{ toolCallId: "c0", name: "bash", argsHash: "h", gated: true, summary: "bash: ls" }], head: "abc", worktree: "/wt" };
+		const waiting = [start("a"), { ...end("a", "1.7.0"), at: "2026-12-12T01:00:00.000Z", parked }];
+		expect(pendingApproval(waiting)).toEqual({ ...parked, parkedAt: "2026-12-12T01:00:00.000Z" });
+		expect(pendingApproval([...waiting, start("b")])).toBeNull();
+		expect(pendingApproval([...waiting, start("b"), { ...end("b", ""), promptSent: false }])).toEqual({ ...parked, parkedAt: "2026-12-12T01:00:00.000Z" });
+		expect(pendingApproval([start("a"), end("a", "1.7.0")])).toBeNull();
+	});
+});
+
+describe("version refusal", () => {
+	it("compares versions numerically, not as strings", () => {
+		expect(compareVersions("1.10.0", "1.9.0")).toBe(1);
+		expect(compareVersions("1.7.0", "1.7")).toBe(0);
+		expect(compareVersions("1.7.0-beta.1", "1.7.0")).toBe(0);
+		expect(compareVersions("0.9.9", "1.0.0")).toBe(-1);
+	});
+
+	it("refuses when a newer pi ended a turn here", () => {
+		expect(versionRefusal({ piVersion: "1.7.0", sessionVersion: 3, newestLedgerPiVersion: "1.8.0" })).toMatch(
+			/pi 1\.8\.0, newer than this dev3's pi 1\.7\.0\. Update dev3 to continue\.$/,
+		);
+	});
+
+	it("refuses a session header newer than this pi reads", () => {
+		expect(versionRefusal({ piVersion: "1.7.0", sessionVersion: 3, sessionHeaderVersion: 4 })).toMatch(/session format 4/);
+	});
+
+	it("lets the same or an older pi's conversation continue", () => {
+		expect(versionRefusal({ piVersion: "1.7.0", sessionVersion: 3, newestLedgerPiVersion: "1.7.0", sessionHeaderVersion: 3 })).toBeNull();
+		expect(versionRefusal({ piVersion: "1.7.0", sessionVersion: 3, newestLedgerPiVersion: "1.5.0", sessionHeaderVersion: 1 })).toBeNull();
+		expect(versionRefusal({ piVersion: "1.7.0", sessionVersion: 3 })).toBeNull();
+	});
+
+	it("reads the header version from the first line only", () => {
+		const dir = mkdtempSync(join(tmpdir(), "harness-header-"));
+		const file = join(dir, "s.jsonl");
+		writeFileSync(file, `${JSON.stringify({ type: "session", version: 3, id: "x" })}\n{"type":"message"}\n`);
+		expect(readSessionHeaderVersion(file)).toBe(3);
+		writeFileSync(file, '{"type":"message"}\n');
+		expect(readSessionHeaderVersion(file)).toBeUndefined();
+		writeFileSync(file, "not json");
+		expect(readSessionHeaderVersion(file)).toBeUndefined();
+		expect(readSessionHeaderVersion(join(dir, "vanished.jsonl"))).toBeUndefined();
+	});
+});

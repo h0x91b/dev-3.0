@@ -308,6 +308,24 @@ describe("TaskContextMenu", () => {
 		await waitFor(() => expect(mockedApi.request.deleteTask).toHaveBeenCalled());
 	});
 
+	it("offers a harness task none of the terminal session actions", () => {
+		renderMenu(makeTask({ agentId: "builtin-dev3" }));
+		expect(screen.getByTestId("task-menu-delete")).toBeInTheDocument();
+		for (const name of ["keepAlive", "restartSession", "hibernate"]) {
+			expect(screen.queryByTestId(`task-menu-${name}`)).not.toBeInTheDocument();
+		}
+	});
+
+	it("offers Start after… for a To Do terminal task", () => {
+		renderMenu(makeTask({ status: "todo", worktreePath: null, branchName: null }));
+		expect(screen.getByTestId("task-menu-startAfter")).toBeInTheDocument();
+	});
+
+	it("hides Start after… on a To Do harness task", () => {
+		renderMenu(makeTask({ status: "todo", worktreePath: null, branchName: null, agentId: "builtin-dev3" }));
+		expect(screen.queryByTestId("task-menu-startAfter")).not.toBeInTheDocument();
+	});
+
 	it("keeps session-only actions disabled on a hibernated task", () => {
 		renderMenu(makeTask({ hibernated: true }));
 		expect(screen.getByTestId("task-menu-hibernate")).toBeDisabled();

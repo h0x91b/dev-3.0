@@ -730,6 +730,11 @@ describe("TaskCard", () => {
 			expect(onAddAttempts).toHaveBeenCalledWith(task);
 		});
 
+		it("offers no + Variant on a harness task, which has no agents to add", () => {
+			renderCard(makeTask({ status: "in-progress", worktreePath: "/tmp/wt", branchName: "feat/test", agentId: "builtin-dev3" }));
+			expect(screen.queryByRole("button", { name: "+ Variant" })).not.toBeInTheDocument();
+		});
+
 		it("X button asks for confirmation before cancelling", async () => {
 			const user = userEvent.setup();
 			const task = makeTask({ status: "todo" });

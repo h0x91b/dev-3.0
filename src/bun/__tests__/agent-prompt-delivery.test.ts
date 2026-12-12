@@ -19,6 +19,7 @@ vi.mock("../agent-prompt-native", () => ({
 	resolveNativeAgentPane: vi.fn(async () => "pane-1"),
 }));
 vi.mock("../rpc-handlers/shared", () => ({ pushCliToast: vi.fn() }));
+vi.mock("../rpc-handlers/harness-conversation", () => ({ enqueueHarnessPrompt: vi.fn(async () => ({ id: "m1" })) }));
 vi.mock("../tmux", () => ({
 	DEFAULT_TMUX_SOCKET: "dev3",
 	taskSessionName: (taskId: string) => `dev3-task-${taskId}`,
@@ -37,6 +38,7 @@ import { addressedAgentRefusal, resolveMainAgentTarget } from "../agent-message-
 import { sendPromptToNativeAgentPane, sendPromptToNativePane } from "../agent-prompt-native";
 import { refreshClaudeHooksForTask } from "../agent-hooks-refresh";
 import { deliverAgentPrompt } from "../agent-prompt-delivery";
+import { enqueueHarnessPrompt } from "../rpc-handlers/harness-conversation";
 import { resetTypedPromptClaims, typedPromptClaimCount } from "../agent-typed-prompt-claims";
 import type { PaneSessionEntry, ScheduledMessageAuthor, Task } from "../../shared/types";
 
@@ -347,5 +349,33 @@ describe("deliverAgentPrompt — a hand-off into a pane showing a prompt (#2342)
 		await deliverAgentPrompt(task(), "peer report", { kind: "agent" }, { hold: true });
 		expect(resolveHandoffPane).not.toHaveBeenCalled();
 		expect(pushCliToast).not.toHaveBeenCalled();
+	});
+});
+
+describe("deliverAgentPrompt — harness tasks (H4a-2)", () => {
+	const harness = () => task({ agentId: "builtin-dev3", sessionState: undefined } as Partial<Task>);
+
+	it("queues the text with its trailer for the next turn and answers held, touching no pane or hook", async () => {
+		resetTypedPromptClaims();
+		const delivery = await deliverAgentPrompt(harness(), "peer report", { kind: "agent" }, { hold: true, epilogue: async () => "board snapshot" });
+		expect(delivery).toMatchObject({ status: "held" });
+		expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ id: TASK_ID }), "peer report\n\nboard snapshot", { origin: undefined });
+		expect(holdMessageForPane).not.toHaveBeenCalled();
+		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
+		expect(refreshClaudeHooksForTask).not.toHaveBeenCalled();
+		expect(typedPromptClaimCount(TASK_ID)).toBe(0);
+	});
+
+	it("hands the inbox the sender dev3 recorded for a peer's message (review 2575 B1)", async () => {
+		const origin = { kind: "agent-message" as const, from: { kind: "task" as const, ref: "<seq:2>" }, body: "report" };
+		await deliverAgentPrompt(harness(), "<dev3-ai-message>…", { kind: "agent" }, { harnessOrigin: origin });
+		expect(enqueueHarnessPrompt).toHaveBeenLastCalledWith(expect.objectContaining({ id: TASK_ID }), "<dev3-ai-message>…", { origin });
+	});
+
+	it("says not-delivered, safe to send again, when the inbox refuses, and for a pane it does not have", async () => {
+		vi.mocked(enqueueHarnessPrompt).mockRejectedValueOnce(new Error("The own harness is off"));
+		await expect(deliverAgentPrompt(harness(), "hi")).resolves.toMatchObject({ status: "not-delivered", detail: "The own harness is off" });
+		await expect(deliverAgentPrompt(harness(), "hi", { kind: "pane", paneId: "%9" })).resolves.toMatchObject({ status: "not-delivered" });
+		expect(enqueueHarnessPrompt).toHaveBeenCalledTimes(1);
 	});
 });

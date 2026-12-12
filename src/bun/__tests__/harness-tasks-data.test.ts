@@ -2,18 +2,27 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Project, Task } from "../../shared/types";
 
-const { testHome } = vi.hoisted(() => ({ testHome: `${process.env.DEV3_TEST_ROOT}/harness-tasks-data` }));
+const { testHome, failBoardWrite } = vi.hoisted(() => ({ testHome: `${process.env.DEV3_TEST_ROOT}/harness-tasks-data`, failBoardWrite: { on: false } }));
 
 vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 vi.mock("../paths", () => ({ DEV3_HOME: testHome }));
 vi.mock("../cow-clone", () => ({ detectClonePaths: vi.fn(() => Promise.resolve([])) }));
+vi.mock("../atomic-write", async (importOriginal) => {
+	const real = await importOriginal<typeof import("../atomic-write")>();
+	return {
+		...real,
+		atomicWriteFile: (file: string, content: string | Uint8Array) =>
+			failBoardWrite.on && file.endsWith("/tasks.json") ? Promise.reject(new Error("disk full")) : real.atomicWriteFile(file, content),
+	};
+});
 vi.mock("../file-lock", () => ({
 	withFileLock: async <T>(_filePath: string, fn: () => Promise<T>): Promise<T> => fn(),
 }));
 
 import * as data from "../data";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import {
 	_resetHarnessVisibility,
 	isHiddenHarnessTaskId,
@@ -64,123 +73,226 @@ beforeEach(() => {
 	mkdirSync(DATA_DIR, { recursive: true });
 	data._resetDataCaches();
 	_resetHarnessVisibility();
+	failBoardWrite.on = false;
 });
 
-describe("harness-tasks.json", () => {
-	it("refuses to create a harness task while the setting is off", async () => {
-		await expect(data.addTask(project, "run it", "todo", { agentHost: "harness" })).rejects.toThrow(/Own harness/);
+/** The dev3 records exactly as `tasks.json` holds them: what a hidden save must leave untouched, byte for byte. */
+function dev3Bytes(): string[] {
+	return (JSON.parse(readFileSync(BOARD_FILE, "utf8")) as Task[]).filter((t) => t.agentId === DEV3_AGENT_ID).map((t) => JSON.stringify(t));
+}
+
+describe("dev3 tasks in tasks.json (dev3-harness-is-a-launch-variant)", () => {
+	it("refuses to create a dev3 task while the setting is off", async () => {
+		await expect(data.addTask(project, "run it", "todo", { agentId: DEV3_AGENT_ID })).rejects.toThrow(/Own harness/);
+		expect(existsSync(BOARD_FILE)).toBe(false);
+	});
+
+	it("keeps a dev3 task in tasks.json beside every other task and never writes the legacy file", async () => {
+		setOwnHarnessEnabled(true);
+		const board = await data.addTask(project, "board task");
+		const dev3 = await data.addTask(project, "dev3 task", "todo", { agentId: DEV3_AGENT_ID });
+		expect(readFile(BOARD_FILE).map((t) => [t.id, t.agentId])).toEqual([[board.id, null], [dev3.id, DEV3_AGENT_ID]]);
 		expect(existsSync(HARNESS_FILE)).toBe(false);
 	});
 
-	it("keeps harness tasks out of tasks.json and allocates seqs across both files", async () => {
+	it("never turns a dev3 task into a terminal task, whatever a launch path stamps", async () => {
 		setOwnHarnessEnabled(true);
-		const board = await data.addTask(project, "board task");
-		const harness = await data.addTask(project, "harness task", "todo", { agentHost: "harness" });
-		const next = await data.addTask(project, "another board task");
-
-		expect([board.seq, harness.seq, next.seq]).toEqual([1, 2, 3]);
-		expect(readFile(BOARD_FILE).map((t) => t.id)).toEqual([board.id, next.id]);
-		expect(readFile(HARNESS_FILE).map((t) => t.id)).toEqual([harness.id]);
-		expect(harness.agentHost).toBe("harness");
+		const dev3 = await data.addTask(project, "dev3 task", "todo", { agentId: DEV3_AGENT_ID });
+		const updated = await data.updateTask(project, dev3.id, { agentId: "builtin-claude", configId: "claude-default", accountId: "acc", status: "in-progress" });
+		expect(updated).toMatchObject({ agentId: DEV3_AGENT_ID, configId: null, status: "in-progress" });
+		expect(updated.accountId).toBeUndefined();
 	});
 
-	it("never creates the harness file for a board without harness tasks", async () => {
-		await data.addTask(project, "board task");
-		expect(existsSync(HARNESS_FILE)).toBe(false);
+	it("never turns a terminal task that already ran into a dev3 task", async () => {
+		setOwnHarnessEnabled(true);
+		const started = await data.addTask(project, "terminal task", "todo", { agentId: "builtin-claude" });
+		await data.updateTask(project, started.id, { status: "in-progress", worktreePath: "/wt/terminal" });
+		await expect(data.updateTask(project, started.id, { agentId: DEV3_AGENT_ID })).rejects.toThrow(/already ran in a terminal/);
+		const done = await data.addTask(project, "finished", "todo", { agentId: "builtin-claude" });
+		await data.updateTask(project, done.id, { status: "completed" });
+		await expect(data.updateTask(project, done.id, { agentId: DEV3_AGENT_ID, status: "in-progress" })).rejects.toThrow(/already ran in a terminal/);
+		const parked = await data.addTask(project, "back in To Do", "todo", { agentId: "builtin-claude" });
+		await data.updateTask(project, parked.id, { worktreePath: "/wt/parked" });
+		await expect(data.updateTask(project, parked.id, { agentId: DEV3_AGENT_ID })).rejects.toThrow(/already ran in a terminal/);
+		expect(readFile(BOARD_FILE).map((t) => t.agentId)).toEqual(["builtin-claude", "builtin-claude", "builtin-claude"]);
+	});
+
+	it("lets a To Do task without a worktree launch on dev3, but only while the setting is on", async () => {
+		const todo = await data.addTask(project, "not started", "todo", { agentId: "builtin-claude" });
+		await expect(data.updateTask(project, todo.id, { agentId: DEV3_AGENT_ID })).rejects.toThrow(/Own harness/);
+		setOwnHarnessEnabled(true);
+		expect(await data.updateTask(project, todo.id, { agentId: DEV3_AGENT_ID, status: "in-progress" })).toMatchObject({ agentId: DEV3_AGENT_ID, status: "in-progress" });
 	});
 });
 
-describe("the read seam while the setting is off", () => {
-	async function seed(): Promise<{ board: Task; harness: Task }> {
+describe("hidden while the setting is off (S4)", () => {
+	async function seed(): Promise<{ board: Task; dev3: Task }> {
 		setOwnHarnessEnabled(true);
 		const board = await data.addTask(project, "board task");
-		const harness = await data.addTask(project, "harness task", "todo", { agentHost: "harness" });
+		const dev3 = await data.addTask(project, "dev3 task", "todo", { agentId: DEV3_AGENT_ID, groupId: "g1", variantIndex: 1 });
 		setOwnHarnessEnabled(false);
-		return { board, harness };
+		return { board, dev3 };
 	}
 
-	it("hides harness tasks from loadTasks and getTask but not from loadTasksUnfiltered", async () => {
-		const { board, harness } = await seed();
+	it("hides dev3 tasks from loadTasks and getTask but not from loadTasksUnfiltered", async () => {
+		const { board, dev3 } = await seed();
 		expect((await data.loadTasks(project)).map((t) => t.id)).toEqual([board.id]);
-		await expect(data.getTask(project, harness.id)).rejects.toThrow(/Task not found/);
-		expect((await data.loadTasksUnfiltered(project)).map((t) => t.id)).toEqual([board.id, harness.id]);
-		expect((await data.loadHiddenHarnessTasks(project)).map((t) => t.id)).toEqual([harness.id]);
+		await expect(data.getTask(project, dev3.id)).rejects.toThrow(/Task not found/);
+		expect((await data.loadTasksUnfiltered(project)).map((t) => t.id)).toEqual([board.id, dev3.id]);
+		expect((await data.loadHiddenHarnessTasks(project)).map((t) => t.id)).toEqual([dev3.id]);
 
 		setOwnHarnessEnabled(true);
-		expect((await data.loadTasks(project)).map((t) => t.id)).toEqual([board.id, harness.id]);
+		expect((await data.loadTasks(project)).map((t) => t.id)).toEqual([board.id, dev3.id]);
 		expect(await data.loadHiddenHarnessTasks(project)).toEqual([]);
 	});
 
-	it("never erases a hidden harness task when a board task is written", async () => {
-		const { board, harness } = await seed();
+	it("leaves the hidden records byte for byte through every save path", async () => {
+		const { board, dev3 } = await seed();
 		await data.updateTask(project, board.id, { title: "renamed" });
+		expect((await data.loadTasksUnfiltered(project)).find((t) => t.id === dev3.id)).toMatchObject({ title: "dev3 task", agentId: DEV3_AGENT_ID });
+		// The first write moved cold payload (history) to its sidecar; from here on the record must not change at all.
+		const before = dev3Bytes();
+		await data.updateTaskWith(project, board.id, () => ({ updates: { overview: "note" }, result: null }));
+		await data.saveTasks(project, (await data.loadTasks(project)).map((t) => ({ ...t, title: "x" })));
+		await data.addTask(project, "added while off");
 		await data.deleteTask(project, board.id);
-		expect(readFile(HARNESS_FILE).map((t) => t.id)).toEqual([harness.id]);
+		expect(dev3Bytes()).toEqual(before);
+		expect(before).toHaveLength(1);
 	});
 
-	it("keeps hidden harness tasks when a caller replaces the board it could see", async () => {
-		const { board, harness } = await seed();
-		await data.saveTasks(project, (await data.loadTasks(project)).map((t) => ({ ...t, title: "x" })));
-		expect(readFile(BOARD_FILE).map((t) => t.id)).toEqual([board.id]);
-		expect(readFile(HARNESS_FILE).map((t) => t.id)).toEqual([harness.id]);
+	it("allocates around hidden records: no new task takes a hidden seq, no new variant a hidden index", async () => {
+		const { dev3 } = await seed();
+		const next = await data.addTask(project, "after");
+		expect(next.seq).toBe(dev3.seq + 1);
+		const sibling = await data.addTask(project, "sibling", "todo", { groupId: "g1", autoVariantIndex: true, seq: dev3.seq });
+		expect(sibling.variantIndex).toBe(2);
 	});
 
 	it("remembers hidden ids so the push seam drops their events", async () => {
-		const { board, harness } = await seed();
+		const { board, dev3 } = await seed();
 		await data.loadTasks(project);
-		expect(isHiddenHarnessTaskId(harness.id)).toBe(true);
+		expect(isHiddenHarnessTaskId(dev3.id)).toBe(true);
 		expect(isHiddenHarnessTaskId(board.id)).toBe(false);
-		expect(pushNamesHiddenHarnessTask({ taskId: harness.id })).toBe(true);
-		expect(pushNamesHiddenHarnessTask({ projectId: "p1", task: { ...board, agentHost: "harness" } })).toBe(true);
+		expect(pushNamesHiddenHarnessTask({ taskId: dev3.id })).toBe(true);
+		expect(pushNamesHiddenHarnessTask({ projectId: "p1", task: { ...board, agentId: DEV3_AGENT_ID } })).toBe(true);
 		expect(pushNamesHiddenHarnessTask({ projectId: "p1", task: board })).toBe(false);
 		setOwnHarnessEnabled(true);
-		expect(pushNamesHiddenHarnessTask({ taskId: harness.id })).toBe(false);
+		expect(pushNamesHiddenHarnessTask({ taskId: dev3.id })).toBe(false);
 	});
 });
 
-describe("seq collisions an older build can cause", () => {
-	it("re-seqs the harness task, keeps its id and records the old seq as an alias", async () => {
+describe("the one-time import of harness-tasks.json", () => {
+	const legacy = (overrides: Record<string, unknown>) => ({ ...boardRecord({}), agentHost: "harness", agentId: null, ...overrides });
+
+	function seedLegacy(): void {
+		writeFileSync(BOARD_FILE, JSON.stringify([boardRecord({ id: "board000-0000-0000-0000-000000000000", seq: 1 })]));
+		writeFileSync(HARNESS_FILE, JSON.stringify([
+			legacy({ id: "h1000000-0000-0000-0000-000000000000", seq: 1, title: "collides", seqAliases: [3], worktreePath: "/x/harness-worktrees/p/h1000000/worktree" }),
+			legacy({ id: "h2000000-0000-0000-0000-000000000000", seq: 2, title: "free" }),
+			legacy({ id: "h3000000-0000-0000-0000-000000000000", seq: 4, title: "done before", importedAt: "2026-12-01T00:00:00.000Z" }),
+		]));
+	}
+
+	it("shows not-yet-imported records on a pure read without writing anything", async () => {
+		seedLegacy();
+		const legacyBytes = readFileSync(HARNESS_FILE, "utf8");
 		setOwnHarnessEnabled(true);
-		const harness = await data.addTask(project, "harness task", "todo", { agentHost: "harness" });
-		// An older build allocates from tasks.json alone, so it hands out seq 1 again.
-		writeFileSync(BOARD_FILE, JSON.stringify([boardRecord({ id: "old00000-0000-0000-0000-000000000000", seq: harness.seq })]));
+		const tasks = await data.loadTasks(project);
+		expect(tasks.map((t) => [t.title, t.seq, t.agentId])).toEqual([["board", 1, null], ["collides", 3, DEV3_AGENT_ID], ["free", 2, DEV3_AGENT_ID]]);
+		expect(readFileSync(HARNESS_FILE, "utf8")).toBe(legacyBytes);
+		expect(readFile(BOARD_FILE)).toHaveLength(1);
+	});
+
+	it("copies them into tasks.json, stamps importedAt in place, and is a no-op the second time", async () => {
+		seedLegacy();
+		await data.importLegacyHarnessTasks(project);
+		const board = readFile(BOARD_FILE);
+		expect(board.map((t) => [t.id.slice(0, 2), t.seq, t.agentId])).toEqual([["bo", 1, null], ["h1", 3, DEV3_AGENT_ID], ["h2", 2, DEV3_AGENT_ID]]);
+		const imported = board.find((t) => t.id.startsWith("h1")) as Task & Record<string, unknown>;
+		expect(imported.worktreePath).toBe("/x/harness-worktrees/p/h1000000/worktree");
+		expect(["agentHost", "seqAliases", "importedAt"].filter((key) => key in imported)).toEqual([]);
+		const envelope = JSON.parse(readFileSync(HARNESS_FILE, "utf8")) as { importedInto: string; records: Array<{ id: string; importedAt?: string }> };
+		expect(envelope.importedInto).toBe("tasks.json");
+		const stamped = envelope.records;
+		expect(stamped.map((r) => [r.id.slice(0, 2), typeof r.importedAt])).toEqual([["h1", "string"], ["h2", "string"], ["h3", "string"]]);
+		expect(stamped[2].importedAt).toBe("2026-12-01T00:00:00.000Z");
+
+		const boardBytes = readFileSync(BOARD_FILE, "utf8");
+		const legacyBytes = readFileSync(HARNESS_FILE, "utf8");
 		data._resetDataCaches();
-
-		const read = (await data.loadTasks(project)).find((t) => t.id === harness.id)!;
-		expect(read.seq).toBe(2);
-		expect(read.seqAliases).toEqual([1]);
-		// A pure read does not write; the next mutator read persists the repair.
-		expect(readFile(HARNESS_FILE)[0].seq).toBe(1);
-		await data.updateTask(project, "old00000-0000-0000-0000-000000000000", { title: "touched" });
-		expect(readFile(HARNESS_FILE)[0]).toMatchObject({ id: harness.id, seq: 2, seqAliases: [1] });
+		await data.importLegacyHarnessTasks(project);
+		expect(readFileSync(BOARD_FILE, "utf8")).toBe(boardBytes);
+		expect(readFileSync(HARNESS_FILE, "utf8")).toBe(legacyBytes);
 	});
 
-	it("does not treat variants sharing one group as a collision", () => {
-		const board = [boardRecord({ id: "a", seq: 5, groupId: "g1", variantIndex: 1 })];
-		const harness = [boardRecord({ id: "b", seq: 5, groupId: "g1", variantIndex: 2, agentHost: "harness" })];
-		expect(data.resolveHarnessSeqCollisions(board, harness)).toBe(false);
-		expect(harness[0].seq).toBe(5);
+	it("imports whatever the setting says, and the imported tasks are then simply hidden", async () => {
+		seedLegacy();
+		await data.importLegacyHarnessTasks(project);
+		expect((await data.loadTasks(project)).map((t) => t.title)).toEqual(["board"]);
+		expect(readFile(BOARD_FILE)).toHaveLength(3);
 	});
-});
 
-describe("a broken harness-tasks.json", () => {
-	const BROKEN = "{ not json";
+	it("only stamps a record a crash left already copied", async () => {
+		seedLegacy();
+		const copied = { ...boardRecord({ id: "h2000000-0000-0000-0000-000000000000", seq: 2, title: "free" }), agentId: DEV3_AGENT_ID };
+		writeFileSync(BOARD_FILE, JSON.stringify([boardRecord({ id: "board000-0000-0000-0000-000000000000", seq: 1 }), copied]));
+		await data.importLegacyHarnessTasks(project);
+		expect(readFile(BOARD_FILE).filter((t) => t.id.startsWith("h2"))).toHaveLength(1);
+	});
 
-	it("leaves every board write working and the broken file untouched", async () => {
+	it("imports nothing from a broken file, leaves it alone, and keeps the board working", async () => {
 		const board = await data.addTask(project, "board task");
-		writeFileSync(HARNESS_FILE, BROKEN);
+		writeFileSync(HARNESS_FILE, "{ not json");
 		data._resetDataCaches();
-
-		const added = await data.addTask(project, "another board task");
+		await data.importLegacyHarnessTasks(project);
 		await data.updateTask(project, board.id, { title: "renamed" });
-		expect(readFile(BOARD_FILE).map((t) => [t.id, t.title])).toEqual([[board.id, "renamed"], [added.id, "another board task"]]);
-		expect(readFileSync(HARNESS_FILE, "utf8")).toBe(BROKEN);
+		expect(readFile(BOARD_FILE).map((t) => t.title)).toEqual(["renamed"]);
+		expect(readFileSync(HARNESS_FILE, "utf8")).toBe("{ not json");
 	});
 
-	it("refuses a new harness task rather than writing over the records it cannot read", async () => {
-		setOwnHarnessEnabled(true);
-		writeFileSync(HARNESS_FILE, BROKEN);
-		await expect(data.addTask(project, "harness task", "todo", { agentHost: "harness" })).rejects.toThrow(/cannot be read/);
-		expect(readFileSync(HARNESS_FILE, "utf8")).toBe(BROKEN);
+	it("leaves the legacy file an envelope a build from before the import cannot iterate, so it never shows the tasks twice", async () => {
+		seedLegacy();
+		await data.importLegacyHarnessTasks(project);
+		const parsed = JSON.parse(readFileSync(HARNESS_FILE, "utf8")) as unknown;
+		expect(Array.isArray(parsed)).toBe(false);
+		// Exactly how pre-import builds read it: `for (const task of tasks)` over the parsed file.
+		expect(() => {
+			for (const _ of parsed as Task[]) void _;
+		}).toThrow(TypeError);
+	});
+
+	it("wraps an array file whose records were all imported already", async () => {
+		writeFileSync(BOARD_FILE, JSON.stringify([boardRecord({ id: "board000-0000-0000-0000-000000000000", seq: 1 })]));
+		writeFileSync(HARNESS_FILE, JSON.stringify([legacy({ id: "h3000000-0000-0000-0000-000000000000", seq: 4, importedAt: "2026-12-01T00:00:00.000Z" })]));
+		await data.importLegacyHarnessTasks(project);
+		expect(JSON.parse(readFileSync(HARNESS_FILE, "utf8"))).toMatchObject({ importedInto: "tasks.json", records: [{ importedAt: "2026-12-01T00:00:00.000Z" }] });
+		expect(readFile(BOARD_FILE).map((t) => t.title)).toEqual(["board"]);
+	});
+
+	it("reads the envelope too, importing a record in it that was never stamped", async () => {
+		writeFileSync(BOARD_FILE, JSON.stringify([boardRecord({ id: "board000-0000-0000-0000-000000000000", seq: 1 })]));
+		writeFileSync(HARNESS_FILE, JSON.stringify({ importedInto: "tasks.json", records: [legacy({ id: "h2000000-0000-0000-0000-000000000000", seq: 2, title: "free" })] }));
+		await data.importLegacyHarnessTasks(project);
+		expect(readFile(BOARD_FILE).map((t) => [t.title, t.agentId])).toEqual([["board", null], ["free", DEV3_AGENT_ID]]);
+	});
+
+	it("writes tasks.json before it stamps: a failed board write leaves the legacy file untouched", async () => {
+		seedLegacy();
+		const boardBytes = readFileSync(BOARD_FILE, "utf8");
+		const legacyBytes = readFileSync(HARNESS_FILE, "utf8");
+		failBoardWrite.on = true;
+		await expect(data.importLegacyHarnessTasks(project)).rejects.toThrow(/disk full/);
+		expect(readFileSync(HARNESS_FILE, "utf8")).toBe(legacyBytes);
+		expect(readFileSync(BOARD_FILE, "utf8")).toBe(boardBytes);
+
+		failBoardWrite.on = false;
+		await data.importLegacyHarnessTasks(project);
+		expect(readFile(BOARD_FILE).filter((t) => t.agentId === DEV3_AGENT_ID)).toHaveLength(2);
+	});
+
+	it("keeps variants of one group on their shared seq", () => {
+		const board = [boardRecord({ id: "a", seq: 5, groupId: "g1", variantIndex: 1 })];
+		const { imported } = data.importLegacyHarnessRecords(board, [legacy({ id: "b", seq: 5, groupId: "g1", variantIndex: 2 }) as data.LegacyHarnessRecord]);
+		expect(imported.map((t) => t.seq)).toEqual([5]);
 	});
 });

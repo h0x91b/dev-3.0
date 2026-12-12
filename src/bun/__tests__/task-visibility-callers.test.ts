@@ -73,14 +73,22 @@ const CALLERS: Record<string, Classification> = {
 /** Generated text, not code: the bundled changelog quotes identifiers. */
 const NOT_CODE = new Set(["src/bun/changelog-bundled.ts"]);
 
-/** The only files allowed to name a task file: they read or rewrite BOTH of them. */
-const TASK_FILE_READERS = new Set([
+/** The only files allowed to name `tasks.json`, each with its reason. */
+const TASK_FILE_READERS: Record<string, string> = {
+	"src/bun/data.ts": "the data layer: owns the file and filters dev3 tasks while the setting is off",
+	"src/shared/project-storage.ts": "defines the path",
+	"src/shared/project-task-files.ts": "the sync reader for the CLI and doctor; its \"visible\" mode filters dev3 tasks",
+	"src/cli/commands/doctor-worktrees.ts": "decides which worktrees are orphaned, so it must see every task, hidden ones included",
+	"src/cli/context.ts": "diagnostics name the file; no task is read from it",
+	"src/bun/project-storage-switch.ts": "restamps unstarted tasks in place; a hidden one moves with the board",
+	"src/bun/rpc-handlers/settings-config.ts": "locks the file across a storage switch; reads nothing",
+};
+
+/** The legacy file is read once by the importer; doctor still counts its worktrees as owned. */
+const LEGACY_HARNESS_FILE_READERS = new Set([
 	"src/bun/data.ts",
 	"src/shared/project-storage.ts",
-	"src/shared/project-task-files.ts",
 	"src/cli/commands/doctor-worktrees.ts",
-	"src/cli/context.ts",
-	"src/bun/project-storage-switch.ts",
 ]);
 
 const ROOT = join(__dirname, "../../..");
@@ -129,16 +137,19 @@ describe("loadTasks callers under the own-harness filter", () => {
 });
 
 describe("direct reads of a task file", () => {
-	const TASK_FILE = /tasks\.json["'`]|\bprojectTasksFile\(|\bprojectHarnessTasksFile\(|\bTASKS_FILE_NAME\b/;
+	const TASK_FILE = /tasks\.json["'`]|\bprojectTasksFile\(|\bTASKS_FILE_NAME\b/;
+	const LEGACY_FILE = /\bHARNESS_TASKS_FILE_NAME\b|\bprojectHarnessTasksFile\(/;
 
-	it("happen only in the files that read both tasks.json and harness-tasks.json", () => {
-		const offenders = FILES.filter((f) => !TASK_FILE_READERS.has(f) && TASK_FILE.test(code(f)));
+	it("happen only in the files that know dev3 tasks live in tasks.json", () => {
+		const offenders = FILES.filter((f) => !TASK_FILE_READERS[f] && TASK_FILE.test(code(f)));
 		expect(offenders, "read task records through src/shared/project-task-files.ts or the data layer").toEqual([]);
 	});
 
-	it("never name tasks.json without harness-tasks.json", () => {
-		const oneSided = [...TASK_FILE_READERS].filter((f) => /\bTASKS_FILE_NAME\b|\bprojectTasksFile\(/.test(code(f))
-			&& !/\bHARNESS_TASKS_FILE_NAME\b|\bprojectHarnessTasksFile\(|\bprojectTaskFiles\(/.test(code(f)));
-		expect(oneSided).toEqual([]);
+	it("keep no stale reader", () => {
+		expect(Object.keys(TASK_FILE_READERS).filter((f) => !TASK_FILE.test(code(f)))).toEqual([]);
+	});
+
+	it("leave harness-tasks.json to the one-time import and doctor", () => {
+		expect(FILES.filter((f) => LEGACY_FILE.test(code(f))).sort()).toEqual([...LEGACY_HARNESS_FILE_READERS].sort());
 	});
 });

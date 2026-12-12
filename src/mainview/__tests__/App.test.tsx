@@ -18,6 +18,7 @@ vi.mock("../rpc", () => ({
 	api: {
 		request: {
 			getSystemMemory: vi.fn().mockResolvedValue(null),
+			startHarnessTask: vi.fn(),
 			getAllProjectTasks: vi.fn().mockResolvedValue([]),
 			getSystemLoad: vi.fn().mockResolvedValue(null),
 			checkSystemRequirements: vi.fn().mockResolvedValue([]),
@@ -289,6 +290,7 @@ import { setAgentTrafficEnabledForTests, syncAgentTrafficFromGlobalSettings } fr
 import { OPEN_AGENT_TRAFFIC_LOG_EVENT, openAgentTrafficLog } from "../agent-traffic-events";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { installTaskPanelBuiltins } from "../task-panels/__tests__/install-builtins";
+import { LAUNCH_REQUESTED_EVENT, type LaunchRequestedDetail } from "../utils/moveTaskToStatus";
 
 const mockedAdjustZoom = vi.mocked(adjustZoom);
 
@@ -1314,6 +1316,27 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			fakePlatform("linux");
 			await userEvent.keyboard("{Control>}{Shift>}f{/Shift}{/Control}");
 			expect(screen.queryByTestId("terminal-immersive-chrome")).not.toBeInTheDocument();
+		});
+
+		it("is a no-op on a harness task, which has no terminal (review 2565)", async () => {
+			vi.mocked(api.request.getProjects).mockResolvedValue([
+				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+			]);
+			vi.mocked(api.request.getAllProjectTasks).mockResolvedValue([
+				{ id: "t1", seq: 1, projectId: "p1", title: "H", status: "in-progress", agentId: "builtin-dev3" } as never,
+			]);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "task", projectId: "p1", taskId: "t1" }),
+			});
+
+			await renderApp();
+			await waitFor(() => expect(api.request.getAllProjectTasks).toHaveBeenCalled());
+			await act(async () => {});
+			await userEvent.keyboard("{F11}");
+			await userEvent.keyboard("{Meta>}{Shift>}f{/Shift}{/Meta}");
+			expect(screen.queryByTestId("terminal-immersive-chrome")).not.toBeInTheDocument();
+			// `mockResolvedValue` outlives `clearAllMocks`: later tests reuse task t1 as a terminal task.
+			vi.mocked(api.request.getAllProjectTasks).mockResolvedValue([]);
 		});
 
 		it("is a no-op on Kanban routes", async () => {
@@ -3449,6 +3472,26 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			// Scratch + Save & Start are the markers that onCreateAndRun was passed
 			expect(await screen.findByText("Scratch Task")).toBeInTheDocument();
 			expect(await screen.findByText("Save & Start")).toBeInTheDocument();
+		});
+
+		it("Save & Start on a harness task starts it on the host, with no launch dialog", async () => {
+			vi.mocked(api.request.getProjects).mockResolvedValue([
+				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+			]);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "task", projectId: "p1", taskId: "t1" }),
+			});
+			const created = { id: "t-h", seq: 8, projectId: "p1", title: "Review the docs", description: "Review the docs", status: "todo", agentId: "builtin-dev3" };
+			vi.mocked(api.request.createTask).mockResolvedValue(created as never);
+			vi.mocked(api.request.startHarnessTask).mockResolvedValue({ ...created, status: "user-questions" } as never);
+
+			await renderApp();
+			await userEvent.keyboard("{Meta>}n{/Meta}");
+			await userEvent.type(await screen.findByRole("textbox", { name: /description/i }), "Review the docs");
+			await userEvent.click(await screen.findByText("Save & Start"));
+
+			await waitFor(() => expect(api.request.startHarnessTask).toHaveBeenCalledWith({ taskId: "t-h", projectId: "p1" }));
+			expect(document.getElementById("launch-variants-title")).toBeNull();
 		});
 
 		it("opens from the full task screen when rpc:openCreateTaskModal fires", async () => {
@@ -5742,5 +5785,44 @@ describe("Browser-mode Safari top band", () => {
 		const header = screen.getByRole("banner", { name: "Application header" });
 		expect(header).not.toHaveClass("sticky", "pt-[env(safe-area-inset-top,0px)]");
 		expect(header.querySelector(".glass-header")).not.toBeNull();
+	});
+});
+
+describe("App launch requests for a harness task", () => {
+	const project = { id: "proj-h", name: "P", path: "/p" } as never;
+	const harnessTask = { id: "h-1", seq: 4, projectId: "proj-h", title: "H", status: "todo", agentId: "builtin-dev3" } as never;
+
+	beforeEach(() => {
+		(window as Window & { __electrobunWebviewId?: number }).__electrobunWebviewId = 1;
+		rpcTransport.isElectrobun = true;
+		vi.clearAllMocks();
+		vi.mocked(api.request.checkSystemRequirements).mockResolvedValue([]);
+		vi.mocked(api.request.getProjects).mockResolvedValue([]);
+		vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: null });
+		vi.mocked(api.request.listTmuxSessions).mockResolvedValue([]);
+		vi.mocked(api.request.startHarnessTask).mockResolvedValue({ ...(harnessTask as object), status: "user-questions" } as never);
+	});
+
+	function requestLaunch(detail: Partial<LaunchRequestedDetail>) {
+		act(() => {
+			window.dispatchEvent(new CustomEvent(LAUNCH_REQUESTED_EVENT, {
+				detail: { task: harnessTask, project, targetStatus: "in-progress", ...detail },
+			}));
+		});
+	}
+
+	it("starts it on the host instead of opening the launch modal", async () => {
+		await renderApp();
+		requestLaunch({ targetStatus: "review-by-user" });
+		await waitFor(() => expect(api.request.startHarnessTask).toHaveBeenCalledWith({ taskId: "h-1", projectId: "proj-h" }));
+		expect(document.getElementById("launch-variants-title")).toBeNull();
+	});
+
+	it("ignores an add-attempts ask, since a harness task has no variants", async () => {
+		await renderApp();
+		requestLaunch({ mode: "addAttempts" });
+		await act(async () => { await Promise.resolve(); });
+		expect(api.request.startHarnessTask).not.toHaveBeenCalled();
+		expect(document.getElementById("launch-variants-title")).toBeNull();
 	});
 });

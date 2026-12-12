@@ -1,11 +1,10 @@
 import { getPrimaryStopTarget } from "../../shared/types";
 import { AGENT_STATUS_HOOK_EVENTS, SELF_PARKING_HARNESSES, getAgentHookTargetStatus, type AgentStatusHookEvent } from "../../shared/agent-hooks";
 import { CLAUDE_STOP_FAILURE_ERRORS, describeClaudeStopFailure, describeCodexTurnError, type ClaudeStopFailureError } from "../../shared/agent-stop-failure";
-import type { Project, Task } from "../../shared/types";
-import { getPushMessage, moveTask, notifyFromCliDesktop, isNotificationSuppressed, pushCliAttention, setFocusMode } from "../rpc-handlers";
+import type { Task } from "../../shared/types";
+import { getPushMessage, moveTask, pushCliAttention } from "../rpc-handlers";
 import { recordTerminalPromptSubmission } from "../agent-terminal-prompt-log";
 import type { PromptSubmitHarness } from "../../shared/agent-terminal-prompt";
-import { loadSettings } from "../settings";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import { capturePaneSession, taskCodexHomes } from "./pane-sessions";
 import { isInteractiveCodexConversation } from "../codex-resume-home";
@@ -28,6 +27,7 @@ import { normalizeWindowName } from "../../shared/window-name";
 import { applyClaudeHookStatus, scheduleClaudeBackgroundExpiry } from "./claude-hook-status";
 import { claudeApprovals } from "../claude-approval-state";
 import { recordTaskActivity } from "../task-activity";
+import { parkFailedTurn, raiseTurnAttention } from "../turn-attention";
 
 async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
 	await agentPromptLedger.run(event.taskId, async () => {
@@ -53,26 +53,6 @@ function mainAgentBusyBeside(task: Task, stoppingPaneId: string | null): boolean
 	const main = mainPaneEntry(task.sessionState?.panes ?? []);
 	if (!main?.paneId || main.paneId === stoppingPaneId) return false;
 	return paneTurnOpen(task.id, main.paneId) && !claudeSessionWatches.isIdle(task.id, main.paneId, main.sessionId);
-}
-
-/** A turn that stopped on the user: badge it and tell the OS, since they have likely walked away. */
-async function raiseTurnAttention(project: Project, task: Task, reason: string): Promise<void> {
-	if ((await loadSettings()).focusMode) setFocusMode(true);
-	if (isNotificationSuppressed()) {
-		pushCliAttention({ taskId: task.id, projectId: task.projectId, reason });
-	} else {
-		getPushMessage()?.("cliAttention", { taskId: task.id, reason });
-	}
-	notifyFromCliDesktop({ task, body: reason, projectName: project.name });
-}
-
-async function parkFailedTurn(project: Project, task: Task, reason: string): Promise<Task> {
-	let updated = task;
-	if (task.status !== "user-questions" || task.customColumnId != null) {
-		updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true });
-	}
-	await raiseTurnAttention(project, updated, reason);
-	return updated;
 }
 
 async function codexTurnFailed(failure: CodexTurnFailure): Promise<void> {

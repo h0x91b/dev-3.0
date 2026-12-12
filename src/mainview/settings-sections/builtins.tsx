@@ -190,7 +190,7 @@ function BuiltinClaudeModsSection() {
 function BuiltinAccountsSection() {
 	const s = useSettingsController();
 	return (
-		<AgentAccountsSection t={s.t} />
+		<AgentAccountsSection t={s.t} ownHarness={s.globalSettings.experimentalOwnHarness === true} />
 	);
 }
 
@@ -280,6 +280,7 @@ function BuiltinAdvancedExperienceSection() {
 			onTerminalBidiToggle={s.handleTerminalBidiToggle}
 			onAgentTrafficToggle={s.handleAgentTrafficToggle}
 			onOwnHarnessToggle={s.handleOwnHarnessToggle}
+			onHarnessApprovalsToggle={s.handleHarnessApprovalsToggle}
 			onFreezeDiagnosticsToggle={s.handleFreezeDiagnosticsToggle}
 		/>
 	);

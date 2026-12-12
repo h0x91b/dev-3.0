@@ -12,6 +12,7 @@ export default function AdvancedExperienceSection({
 	onTerminalBidiToggle,
 	onAgentTrafficToggle,
 	onOwnHarnessToggle,
+	onHarnessApprovalsToggle,
 	onFreezeDiagnosticsToggle,
 }: {
 	t: TFunction;
@@ -24,6 +25,7 @@ export default function AdvancedExperienceSection({
 	onTerminalBidiToggle: (enabled: boolean) => void;
 	onAgentTrafficToggle: (enabled: boolean) => void;
 	onOwnHarnessToggle: (enabled: boolean) => void;
+	onHarnessApprovalsToggle: (enabled: boolean) => void;
 	onFreezeDiagnosticsToggle: (enabled: boolean) => void;
 }) {
 	// Default-on: absent is "never chose", not "off".
@@ -32,6 +34,7 @@ export default function AdvancedExperienceSection({
 	// Default-off: only an explicit true opts in.
 	const freezeEnabled = globalSettings.freezeDiagnosticsEnabled === true;
 	const ownHarnessEnabled = globalSettings.experimentalOwnHarness === true;
+	const approvalsEnabled = globalSettings.harnessApprovals === true;
 	const hiddenHarnessCount = !ownHarnessEnabled && harnessTaskCount ? harnessTaskCount : 0;
 	const freezeSupported = freezeDiagnostics?.supported === true;
 
@@ -104,6 +107,25 @@ export default function AdvancedExperienceSection({
 					</p>
 				</div>
 			</SettingsEntry>
+
+			{/* Only meaningful while the harness runs: hidden with it, its stored value kept. */}
+			{ownHarnessEnabled ? (
+				<SettingsEntry anchor="harness-approvals">
+					<div>
+						<p className="block text-fg text-sm font-semibold mb-2">
+							{t("settings.harnessApprovals")}
+						</p>
+						<p className="text-fg-3 text-sm mb-3">{t("settings.harnessApprovalsDesc")}</p>
+						<SettingsToggle
+							checked={approvalsEnabled}
+							ariaLabel={t("settings.harnessApprovals")}
+							onLabel={t("settings.on")}
+							offLabel={t("settings.off")}
+							onToggle={() => onHarnessApprovalsToggle(!approvalsEnabled)}
+						/>
+					</div>
+				</SettingsEntry>
+			) : null}
 
 			<SettingsEntry anchor="freeze-diagnostics">
 				<div>

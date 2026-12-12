@@ -2127,7 +2127,7 @@ describe("CreateTaskModal — Runs in", () => {
 		expect(screen.queryByTestId("agent-host-harness")).not.toBeInTheDocument();
 	});
 
-	it("creates a harness task with no Save & Start or Scratch once the harness is picked", async () => {
+	it("creates a harness task with Save and no Scratch once the harness is picked", async () => {
 		mockedApi.request.getGlobalSettings.mockResolvedValue({ experimentalOwnHarness: true } as GlobalSettings);
 		renderModal({ onCreateAndRun: vi.fn() });
 		const harness = await screen.findByTestId("agent-host-harness");
@@ -2136,13 +2136,24 @@ describe("CreateTaskModal — Runs in", () => {
 
 		await userEvent.click(harness);
 		expect(harness).toHaveAttribute("aria-checked", "true");
-		expect(screen.queryByText("Save & Start")).not.toBeInTheDocument();
+		expect(screen.getByText("Save & Start")).toBeInTheDocument();
 		expect(screen.queryByText("Scratch Task")).not.toBeInTheDocument();
 
 		await fillText(screen.getByPlaceholderText("Describe what needs to be done..."), "Try the harness");
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
 		await waitFor(() => expect(mockedApi.request.createTask).toHaveBeenCalledWith(
-			expect.objectContaining({ description: "Try the harness", agentHost: "harness" }),
+			expect.objectContaining({ description: "Try the harness", agentId: "builtin-dev3" }),
 		));
+	});
+
+	it("Save & Start creates a harness task and hands it to the start callback", async () => {
+		mockedApi.request.getGlobalSettings.mockResolvedValue({ experimentalOwnHarness: true } as GlobalSettings);
+		const onCreateAndRun = vi.fn();
+		renderModal({ onCreateAndRun });
+		await userEvent.click(await screen.findByTestId("agent-host-harness"));
+		await fillText(screen.getByPlaceholderText("Describe what needs to be done..."), "Start the harness");
+		await userEvent.click(screen.getByText("Save & Start"));
+		await waitFor(() => expect(onCreateAndRun).toHaveBeenCalled());
+		expect(mockedApi.request.createTask).toHaveBeenCalledWith(expect.objectContaining({ description: "Start the harness", agentId: "builtin-dev3" }));
 	});
 });

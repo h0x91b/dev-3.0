@@ -64,7 +64,7 @@ describe("runtime items", () => {
 	});
 
 	it("leaves the terminal-side controls out of a harness task", () => {
-		renderRuntime({ task: { ...baseTask, agentHost: "harness" } as Task });
+		renderRuntime({ task: { ...baseTask, agentId: "builtin-dev3" } as Task });
 		expect(order()).toEqual(["open-in", "ports", "images", "artifacts"]);
 	});
 

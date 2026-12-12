@@ -157,6 +157,7 @@ describe("package-scripts", () => {
 			const flat = devPlan("dev", "bun", "headless").map((s) => s.command.join(" "));
 			expect(flat).toContain("bun node_modules/vite/bin/vite.js build");
 			expect(flat.filter((c) => c.includes("--outdir dist/workers"))).toHaveLength(WORKER_ENTRIES.length);
+			expect(flat).toContain("bun scripts/build-harness-chunk.ts");
 			expect(flat.some((c) => c.includes("electrobun") || c.includes("scripts/build-cli.ts"))).toBe(false);
 		});
 

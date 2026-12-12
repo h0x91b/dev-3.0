@@ -1,7 +1,7 @@
 import { copyFile, mkdir, readdir, readFile, rename, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { atomicWriteFile } from "./atomic-write";
-import { HARNESS_TASKS_FILE_NAME, TASKS_FILE_NAME, inProjectDataDir, legacyProjectDataDir } from "../shared/project-storage";
+import { TASKS_FILE_NAME, inProjectDataDir, legacyProjectDataDir } from "../shared/project-storage";
 
 async function copyFileAtomic(source: string, target: string): Promise<void> {
 	const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
@@ -83,9 +83,8 @@ export async function restampUnstartedTasks(tasksFile: string, location: "projec
 	return changed;
 }
 
-/** Both task files of a data dir: unstarted harness tasks follow the setting too. */
 async function restampAllTaskFiles(dataDir: string, location: "project" | undefined): Promise<void> {
-	for (const name of [TASKS_FILE_NAME, HARNESS_TASKS_FILE_NAME]) await restampUnstartedTasks(`${dataDir}/${name}`, location);
+	await restampUnstartedTasks(`${dataDir}/${TASKS_FILE_NAME}`, location);
 }
 
 /** Copy the home board data into `<project>/.dev3/data` (the dirs and ignore files come from `ensureInProjectStorageDirs`). */

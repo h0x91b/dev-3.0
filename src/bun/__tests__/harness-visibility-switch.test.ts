@@ -9,15 +9,25 @@ vi.mock("../data", () => ({
 	loadTasksUnfiltered: vi.fn(async () => tasks.list),
 }));
 
+const stopAllHarnessWorkers = vi.hoisted(() => vi.fn(async (_reason: string) => {}));
+vi.mock("../harness/runner", () => ({ stopAllHarnessWorkers }));
+const drainAllHarnessInboxes = vi.hoisted(() => vi.fn((_tasks: readonly Task[]) => {}));
+vi.mock("../rpc-handlers/harness-conversation", () => ({ drainAllHarnessInboxes }));
+const closeAllHarnessSignIns = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../rpc-handlers/harness-accounts", () => ({ closeAllHarnessSignIns }));
+
 import { applyOwnHarnessSetting, countHarnessTasks } from "../harness-visibility-switch";
 import { _resetHarnessVisibility, isOwnHarnessEnabled, pushNamesHiddenHarnessTask } from "../harness-visibility";
 
 const board = { id: "b1", projectId: "p1" } as Task;
-const harness = { id: "h1", projectId: "p1", agentHost: "harness" } as Task;
+const harness = { id: "h1", projectId: "p1", agentId: "builtin-dev3" } as Task;
 
 beforeEach(() => {
 	_resetHarnessVisibility();
 	tasks.list = [board, harness];
+	stopAllHarnessWorkers.mockClear();
+	drainAllHarnessInboxes.mockClear();
+	closeAllHarnessSignIns.mockClear();
 });
 
 describe("the Own harness switch", () => {
@@ -46,6 +56,23 @@ describe("the Own harness switch", () => {
 		});
 		expect(isOwnHarnessEnabled()).toBe(false);
 		expect(pushed).toEqual([["taskRemoved", { projectId: "p1", taskId: "h1" }]]);
+	});
+
+	it("stops every harness worker and open sign-in when turned off, and none when turned on", async () => {
+		await applyOwnHarnessSetting(true, null);
+		expect(stopAllHarnessWorkers).not.toHaveBeenCalled();
+		expect(closeAllHarnessSignIns).not.toHaveBeenCalled();
+		await applyOwnHarnessSetting(false, null);
+		expect(stopAllHarnessWorkers).toHaveBeenCalledTimes(1);
+		expect(closeAllHarnessSignIns).toHaveBeenCalledTimes(1);
+	});
+
+	it("sends what waited in the harness inboxes when turned on, and nothing when turned off (review 2574 W1)", async () => {
+		await applyOwnHarnessSetting(true, null);
+		expect(drainAllHarnessInboxes).toHaveBeenCalledWith([harness]);
+		drainAllHarnessInboxes.mockClear();
+		await applyOwnHarnessSetting(false, null);
+		expect(drainAllHarnessInboxes).not.toHaveBeenCalled();
 	});
 
 	it("announces nothing when the value did not change", async () => {

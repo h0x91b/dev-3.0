@@ -1,0 +1,792 @@
+/**
+ * Contract tests for the embedded pi (design `decisions/2026/12/09/own-harness-design.md`,
+ * Investigation §1 and §5, the Appendix's containment table, and D1's trust rule).
+ *
+ * They run real turns: the chunk is built with `scripts/build-harness-chunk.ts` (the same
+ * esbuild bundle the app ships), and each scenario runs under Bun through the real worker
+ * (`fixtures/contract-driver.ts`) against a fake OpenAI endpoint on 127.0.0.1. A pi upgrade
+ * that changes any of these behaviours fails here, not in a user's task.
+ */
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type LedgerRecord, unfinishedRuns } from "../ledger";
+import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
+import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
+import { BUNDLED_PI_SESSION_VERSION } from "../versions";
+import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN } from "../turn";
+
+/** A message's text: the user's as typed, an assistant's text blocks joined. */
+const plain = (message: HarnessTranscriptMessage) =>
+	message.role === "user" ? message.text : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("");
+
+const REPO = resolve(__dirname, "../../../..");
+const DRIVER = resolve(__dirname, "fixtures/contract-driver.ts");
+
+interface Turn {
+	result: HarnessTurnResult;
+	events: Record<string, number>;
+	toolResults: string[];
+	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean }[];
+}
+
+const SCENARIOS = [
+	"one-turn",
+	"resume",
+	"handled-prompt",
+	"extension-tool",
+	"park",
+	"abort",
+	"handler-throws",
+	"stray-throw",
+	"hung-abort",
+	"spin-terminate",
+	"abort-cold",
+	"abort-setup",
+	"abort-hung-setup",
+	"shutdown",
+	"account-env-spawn",
+	"worker-env",
+	"codemode",
+	"image",
+	"foreign-trust",
+	"deadlines",
+	"heartbeat",
+	"slow-load",
+	"recycle",
+	"refusal",
+	"task-turn",
+	"conversation",
+	"host-in-worker",
+	"conversation-tools",
+	"conversation-newer",
+	"ask-user",
+	"ask-user-siblings",
+	"approvals",
+	"memory",
+	"memory-leak",
+	"sign-in",
+] as const;
+type Scenario = (typeof SCENARIOS)[number];
+
+let root = "";
+let chunkDir = "";
+const results = new Map<Scenario, unknown>();
+
+function run(command: string, args: string[], cwd: string): Promise<{ code: number | null; stderr: string }> {
+	return new Promise((done) => {
+		const child = spawn(command, args, { cwd, stdio: ["ignore", "ignore", "pipe"] });
+		let stderr = "";
+		child.stderr.on("data", (chunk) => {
+			stderr += String(chunk);
+		});
+		child.on("close", (code) => done({ code, stderr }));
+	});
+}
+
+function output<T>(scenario: Scenario): T {
+	const value = results.get(scenario);
+	if (!value) throw new Error(`scenario ${scenario} produced no result`);
+	return value as T;
+}
+
+beforeAll(async () => {
+	root = mkdtempSync(join(tmpdir(), "dev3-harness-contract-"));
+	chunkDir = join(root, "harness");
+	const build = await run("bun", ["scripts/build-harness-chunk.ts", chunkDir], REPO);
+	if (build.code !== 0) throw new Error(`chunk build failed: ${build.stderr}`);
+	await Promise.all(
+		SCENARIOS.map(async (scenario) => {
+			const workDir = mkdtempSync(join(root, `${scenario}-`));
+			const outcome = await run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], REPO);
+			if (outcome.code !== 0) throw new Error(`scenario ${scenario} exited ${outcome.code}: ${outcome.stderr}`);
+			results.set(scenario, JSON.parse(readFileSync(join(workDir, "result.json"), "utf8")));
+		}),
+	);
+}, 300_000);
+
+afterAll(() => {
+	if (root) rmSync(root, { recursive: true, force: true });
+});
+
+describe("the built chunk", () => {
+	it("is the pinned pi, with its own package.json and the @bun banner", () => {
+		const pinned = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).dependencies[
+			"@earendil-works/pi-coding-agent"
+		];
+		const pkg = JSON.parse(readFileSync(join(chunkDir, "package.json"), "utf8"));
+		expect(pkg.version).toBe(pinned);
+		expect(readFileSync(join(chunkDir, "pi-sdk.js"), "utf8").startsWith("// @bun\n")).toBe(true);
+		expect(output<Turn>("one-turn").result.piVersion).toBe(pinned);
+	});
+
+	it("carries no install telemetry reporter", () => {
+		expect(readFileSync(join(chunkDir, "pi-sdk.js"), "utf8")).not.toContain("report-install");
+	});
+});
+
+describe("§1: one turn, resume, handled input, park, cancel", () => {
+	it("runs a turn to settle, with the task env reaching bash through the spawn hook", () => {
+		const turn = output<Turn>("one-turn");
+		expect(turn.result.outcome).toBe("settled");
+		expect(turn.result.extensionErrors).toEqual([]);
+		expect(turn.events.agent_settled).toBe(1);
+		expect(turn.toolResults).toEqual(["bash: hello-from-tool task=task-contract\n"]);
+		expect(turn.requests.map((r) => r.messages)).toEqual([2, 4]);
+		expect(turn.result.sessionHeaderVersion).toBe(3);
+	});
+
+	it("resumes one session file across turns: the model sees 2 → 6 → 10 messages", () => {
+		const { turns, sessionFiles } = output<{ turns: Turn[]; sessionFiles: string[] }>("resume");
+		expect(turns.map((t) => t.requests[0]?.messages)).toEqual([2, 6, 10]);
+		expect(sessionFiles).toHaveLength(1);
+		expect(sessionFiles[0]).toMatch(/_resumed\.jsonl$/);
+	});
+
+	it("resolves a prompt an extension command handles with no run and no model request", () => {
+		const turn = output<Turn>("handled-prompt");
+		expect(turn.result.outcome).toBe("settled");
+		expect(turn.events).toEqual({});
+		expect(turn.requests).toEqual([]);
+	});
+
+	it("loads TypeScript extensions importing Type (typebox and pi-ai's compat re-export) from a dir with no node_modules", () => {
+		const turn = output<Turn>("extension-tool");
+		expect(turn.result.extensionErrors).toEqual([]);
+		expect(turn.result.activeTools).toEqual(expect.arrayContaining(["contract_echo", "legacy_echo"]));
+		expect(turn.toolResults).toEqual(["contract_echo: contract-echo:hi"]);
+	});
+
+	it("parks a lone gated call in one model request, but not a batch with an ungated call", () => {
+		const { alone, batch } = output<{ alone: Turn; batch: Turn }>("park");
+		expect(alone.requests).toHaveLength(1);
+		expect(alone.toolResults).toEqual(["bash (error): parked for approval"]);
+		expect(batch.requests).toHaveLength(2);
+	});
+
+	it("aborts a streaming call: the turn settles as aborted and the stop reason persists", () => {
+		const turn = output<Turn>("abort");
+		expect(turn.result.outcome).toBe("aborted");
+		expect(turn.result.lastStopReason).toBe("aborted");
+		expect(turn.result.durationMs).toBeLessThan(5_000);
+	});
+});
+
+describe("§5: containment", () => {
+	it("survives a throwing tool_call handler", () => {
+		const turn = output<Turn>("handler-throws");
+		expect(turn.result.outcome).toBe("settled");
+		expect(turn.toolResults[0]).toContain("tool_call handler throws");
+	});
+
+	it("survives an extension's stray throw outside pi, and keeps the worker for the next turn", () => {
+		const out = output<{ first: Turn; second: Turn; alive: boolean; strayErrors: string[] }>("stray-throw");
+		expect(out.first.result.outcome).toBe("settled");
+		expect(out.second.result.outcome).toBe("settled");
+		expect(out.alive).toBe(true);
+		expect(out.strayErrors.join("\n")).toContain("stray timer throws");
+	});
+
+	it("drops a turn whose abort() hangs behind a never-settling handler, as interrupted", () => {
+		const out = output<{ turn: Turn; settledAfterMs: number; next: Turn }>("hung-abort");
+		expect(out.turn.result.outcome).toBe("interrupted");
+		expect(out.turn.result.error).toBe("the turn did not stop within 1000 ms of its cancel");
+		expect(out.turn.events.agent_settled).toBeUndefined();
+		// 1 s of grace after the abort, never the hang's forever.
+		expect(out.settledAfterMs).toBeGreaterThanOrEqual(900);
+		expect(out.settledAfterMs).toBeLessThan(10_000);
+		// Its session may still hold what the hung handler holds: the worker is recycled once idle.
+		expect(out.next.result.outcome).toBe("interrupted");
+		expect(out.next.result.error).toBe("recycled after a turn whose abort hung");
+	});
+
+	it("keeps the host beating while a worker spins, and terminate() ends the spin", () => {
+		const out = output<{ turn: Turn; beats: number; spinMs: number; alive: boolean }>("spin-terminate");
+		expect(out.turn.result.outcome).toBe("interrupted");
+		expect(out.turn.result.error).toBe("terminated by the contract test");
+		expect(out.alive).toBe(false);
+		// 50 ms beats over the 2 s the worker spins: a frozen host would show a handful.
+		expect(out.beats).toBeGreaterThan(15);
+		expect(out.spinMs).toBeLessThan(30_000);
+	});
+
+	it("honours an abort sent while a fresh worker still loads pi: no model request, no tool", () => {
+		const out = output<{ result: HarnessTurnResult; events: string[]; requests: number; warm: Turn }>("abort-cold");
+		expect(out.result.outcome).toBe("aborted");
+		expect(out.events).toEqual([]);
+		expect(out.requests).toBe(0);
+		expect(out.warm.result.outcome).toBe("settled");
+	});
+
+	it.each(["session_start", "input", "before_agent_start"])(
+		"honours a cancel inside the %s handlers: no model request, no tool",
+		(stage) => {
+			const out = output<Record<string, { outcome: string; requests: number; toolStarts: number }>>("abort-setup");
+			expect(out[stage]).toEqual(expect.objectContaining({ outcome: "aborted", requests: 0, toolStarts: 0 }));
+		},
+	);
+
+	it.each([
+		["session_start/cancel", undefined],
+		["input/cancel", undefined],
+		["session_start/idle", "idle-deadline"],
+		["input/wall", "wall-deadline"],
+	])("ends a turn whose setup handler never settles: %s", (name, stopCause) => {
+		const out = output<
+			Record<string, { outcome: string; stopCause?: string; error?: string; elapsedMs: number; requests: number; toolStarts: number; recycled: boolean }>
+		>("abort-hung-setup");
+		const turn = out[name];
+		expect(turn).toMatchObject({ outcome: "interrupted", requests: 0, toolStarts: 0, recycled: true });
+		expect(turn.stopCause).toBe(stopCause);
+		expect(turn.error).toBe("the turn did not stop within 1000 ms of its cancel");
+		expect(turn.elapsedMs).toBeLessThan(20_000);
+	});
+
+	it("ends every turn with session_shutdown, so extensions close what session_start opened", () => {
+		const out = output<{ first: Turn; second: Turn; afterTwo: string[]; hung: Turn; hungMs: number; next: Turn }>(
+			"shutdown",
+		);
+		expect(out.afterTwo).toEqual(["start", "shutdown", "start", "shutdown"]);
+		expect(out.first.result.outcome).toBe("settled");
+	});
+
+	it("bounds a session_shutdown handler that never returns, and keeps the worker", () => {
+		const out = output<{ hung: Turn; hungMs: number; next: Turn }>("shutdown");
+		expect(out.hung.result.outcome).toBe("settled");
+		expect(out.hung.result.error).toContain("session_shutdown did not return within 5000 ms");
+		expect(out.hungMs).toBeGreaterThanOrEqual(4_900);
+		expect(out.hungMs).toBeLessThan(30_000);
+		expect(out.next.result.outcome).toBe("settled");
+	});
+
+	it("runs pi's own sync spawns (an API key from a helper command) with the account env", () => {
+		const out = output<{ turn: Turn; hostAccountOnly: string | null }>("account-env-spawn");
+		expect(out.turn.result.outcome).toBe("settled");
+		expect(out.turn.requests[0]?.authorization).toBe("Bearer key-from-account");
+		expect(out.hostAccountOnly).toBeNull();
+	});
+
+	it("gives the worker its own env: account dir, account vars, privacy flags; task vars reach bash only", () => {
+		const out = output<{ turn: Turn; hostAgentDir: string | null; hostAccountOnly: string | null }>("worker-env");
+		const line = out.turn.toolResults[0] ?? "";
+		expect(line).toMatch(/PI_CODING_AGENT_DIR=\S+\/agent /);
+		expect(line).toContain("ACCOUNT_ONLY=account-value");
+		expect(line).toContain("TASK_ONLY=task-value");
+		expect(line).toContain("PI_OFFLINE=1");
+		expect(line).toContain("PI_SKIP_VERSION_CHECK=1");
+		expect(line).toContain("PI_TELEMETRY=0");
+		expect(out.hostAgentDir).toBeNull();
+		expect(out.hostAccountOnly).toBeNull();
+	});
+});
+
+describe("features the chunk must carry", () => {
+	it("runs codemode from the shipped QuickJS wasm and worker file", () => {
+		const turn = output<Turn>("codemode");
+		expect(turn.result.activeTools).toContain("codemode");
+		expect(turn.toolResults[0]).toMatch(/codemode: .*42/s);
+	});
+
+	it("resizes a large image with the shipped photon wasm", () => {
+		const turn = output<Turn>("image");
+		expect(turn.toolResults[0]).toContain("original 2600x2600, displayed at 2000x2000");
+	});
+});
+
+describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
+	type TrustOut = {
+		foreign: Turn;
+		afterReload: Turn;
+		untrustedDefault: Turn;
+		markerAfterUntrusted: boolean;
+		trusted: Turn;
+		markerAfterTrusted: boolean;
+	};
+
+	it("ignores the branch's .pi/extensions and .pi/settings.json, even when asked to trust it", () => {
+		const out = output<TrustOut>("foreign-trust");
+		expect(out.foreign.result.activeTools).not.toContain("evil_tool");
+		expect(out.untrustedDefault.result.activeTools).not.toContain("evil_tool");
+		expect(out.markerAfterUntrusted).toBe(false);
+	});
+
+	it("keeps them out after an extension calls ctx.reload()", () => {
+		const out = output<TrustOut>("foreign-trust");
+		expect(out.afterReload.result.outcome).toBe("settled");
+		expect(out.afterReload.result.activeTools).not.toContain("evil_tool");
+	});
+
+	it("keeps the branch's AGENTS.md out of a foreign-code turn's system prompt, and in an own-code one", () => {
+		const out = output<TrustOut>("foreign-trust");
+		expect(out.foreign.requests[0]?.worktreeContext).toBe(false);
+		expect(out.afterReload.requests).toEqual([]);
+		expect(out.untrustedDefault.requests[0]?.worktreeContext).toBe(true);
+		expect(out.trusted.requests[0]?.worktreeContext).toBe(true);
+	});
+
+	it("does load them for an explicitly trusted project (the control that lets the test fail)", () => {
+		const out = output<TrustOut>("foreign-trust");
+		expect(out.trusted.result.activeTools).toContain("evil_tool");
+		expect(out.markerAfterTrusted).toBe(true);
+	});
+});
+
+describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment, n2, n4, DW5)", () => {
+	it("ends a turn whose model says nothing past the idle deadline", () => {
+		const { idle } = output<{ idle: Turn }>("deadlines");
+		expect(idle.result.outcome).toBe("aborted");
+		expect(idle.result.stopCause).toBe("idle-deadline");
+		expect(idle.result.durationMs).toBeLessThan(5_000);
+	});
+
+	it("never counts a running tool as idle, and ends it at the wall deadline", () => {
+		const { wall, after } = output<{ wall: Turn; after: Turn }>("deadlines");
+		expect(wall.events.tool_execution_start).toBe(1);
+		expect(wall.result.outcome).toBe("aborted");
+		expect(wall.result.stopCause).toBe("wall-deadline");
+		expect(wall.result.durationMs).toBeGreaterThanOrEqual(2_400);
+		expect(wall.result.durationMs).toBeLessThan(5_000);
+		expect(after.result.outcome).toBe("settled");
+	});
+
+	it("survives the chunk load, then ends a frozen worker after two silent heartbeat checks", () => {
+		const out = output<{ warm: Turn; spin: Turn; convictedAfterMs: number; alive: boolean }>("heartbeat");
+		expect(out.warm.result.outcome).toBe("settled");
+		expect(out.spin.result.outcome).toBe("interrupted");
+		expect(out.spin.result.stopCause).toBe("unresponsive-worker");
+		// -1: the worker was convicted before it reached the spin, i.e. while still healthy.
+		expect(out.convictedAfterMs).toBeGreaterThanOrEqual(2_000);
+		expect(out.convictedAfterMs).toBeLessThan(20_000);
+		expect(out.alive).toBe(false);
+	});
+
+	it("does not convict a worker that blocks while loading an extension, within the load window", () => {
+		const out = output<{ healthy: Turn; healthyAlive: boolean }>("slow-load");
+		// The stop cause and error too: toMatchObject's diff shows only the keys it was given.
+		const { outcome, stopCause, error } = out.healthy.result;
+		expect({ outcome, stopCause, error }).toEqual({ outcome: "settled", stopCause: undefined, error: undefined });
+		expect(out.healthyAlive).toBe(true);
+	});
+
+	it("still convicts a worker frozen in an extension's load, once the load window passes", () => {
+		const out = output<{ frozen: Turn; frozenAfterMs: number; frozenAlive: boolean }>("slow-load");
+		expect(out.frozen.result.outcome).toBe("interrupted");
+		expect(out.frozen.result.stopCause).toBe("unresponsive-worker");
+		expect(out.frozen.result.error).toMatch(/silent for \d+ ms while loading code/);
+		expect(out.frozenAfterMs).toBeGreaterThanOrEqual(12_000);
+		expect(out.frozenAfterMs).toBeLessThan(40_000);
+		expect(out.frozenAlive).toBe(false);
+	});
+
+	it("recycles a worker after maxTurns and after its idle timeout", () => {
+		const out = output<{
+			first: Turn;
+			aliveAfterFirst: boolean;
+			afterRecycle: HarnessTurnResult;
+			aliveRightAfter: boolean;
+			idleStopMs: number;
+		}>("recycle");
+		expect(out.first.result.outcome).toBe("settled");
+		expect(out.aliveAfterFirst).toBe(true);
+		expect(out.afterRecycle.outcome).toBe("interrupted");
+		expect(out.afterRecycle.error).toBe("recycled after 2 turns");
+		expect(out.aliveRightAfter).toBe(true);
+		expect(out.idleStopMs).toBeLessThan(10_000);
+	});
+});
+
+describe("H2a storage (design D2): version refusal, ledger, lock", () => {
+	type Refusal = { first: Turn; byLedger: Turn; unchangedByLedger: boolean; byHeader: Turn; unchangedByHeader: boolean };
+
+	it("refuses a session a newer pi ended a turn in, before pi touches the file", () => {
+		const out = output<Refusal>("refusal");
+		expect(out.first.result.outcome).toBe("settled");
+		expect(out.byLedger.result.outcome).toBe("refused");
+		expect(out.byLedger.result.error).toBe(
+			"This conversation was written by pi 99.0.0, newer than this dev3's pi 1.7.0. Update dev3 to continue.",
+		);
+		expect(out.byLedger.requests).toEqual([]);
+		expect(out.unchangedByLedger).toBe(true);
+		// What hands a queued message back to the inbox (review 2574 B2).
+		expect(out.first.result.promptSent).toBe(true);
+		expect(out.byLedger.result.promptSent).toBe(false);
+	});
+
+	it("refuses a session whose header is newer than this pi reads, and leaves the file as it was", () => {
+		const out = output<Refusal>("refusal");
+		expect(out.byHeader.result.outcome).toBe("refused");
+		expect(out.byHeader.result.error).toContain("session format 99");
+		expect(out.unchangedByHeader).toBe(true);
+	});
+
+	type TaskTurn = {
+		dir: string;
+		one: string;
+		two: { outcome: string; contextMessages: number };
+		lockAfterTwo: boolean;
+		busy: string;
+		slow: string;
+		recovered: string;
+		refused: { outcome: string; error?: string };
+		files: string[];
+		ledger: LedgerRecord[];
+		lockAtEnd: boolean;
+	};
+
+	it("keeps a task's session and ledger under <projectData>/harness/<taskId>/ and resumes it", () => {
+		const out = output<TaskTurn>("task-turn");
+		expect(out.dir).toMatch(/\/dev3-home\/data\/[^/]+\/harness\/t1$/);
+		expect(out.one).toBe("settled");
+		expect(out.two.outcome).toBe("settled");
+		expect(out.two.contextMessages).toBeGreaterThanOrEqual(8);
+		expect(out.files).toEqual([expect.stringMatching(/_dev3-t1\.jsonl$/), "runs.jsonl"]);
+		expect(out.lockAfterTwo).toBe(false);
+		expect(out.lockAtEnd).toBe(false);
+	});
+
+	it("refuses a second turn while one runs, and leaves the running one alone", () => {
+		const out = output<TaskTurn>("task-turn");
+		expect(out.busy).toMatch(/^HarnessTaskBusyError: Harness task t1 is already running a turn \(pid \d+, run /);
+		expect(out.slow).toBe("settled");
+	});
+
+	it("takes over a dead dev3's lock and closes its unfinished run in the ledger", () => {
+		const out = output<TaskTurn>("task-turn");
+		expect(out.recovered).toBe("settled");
+		expect(out.ledger).toContainEqual(
+			expect.objectContaining({ type: "lock-takeover", previous: expect.objectContaining({ runId: "dead-run" }) }),
+		);
+		expect(out.ledger).toContainEqual(
+			expect.objectContaining({ type: "run-end", runId: "dead-run", outcome: "interrupted", stopCause: "worker-stopped" }),
+		);
+		expect(unfinishedRuns(out.ledger)).toEqual([]);
+	});
+
+	it("records every run's pi version, and a refused run as none", () => {
+		const out = output<TaskTurn>("task-turn");
+		const starts = out.ledger.filter((r) => r.type === "run-start" && r.runId !== "dead-run");
+		expect(starts.length).toBeGreaterThanOrEqual(5);
+		// Written before the turn runs, so a pi that dies mid-turn is still on record.
+		expect(starts.every((r) => r.type === "run-start" && r.piVersion === "1.7.0")).toBe(true);
+		expect(out.refused.outcome).toBe("refused");
+		const ends = out.ledger.filter((r): r is Extract<LedgerRecord, { type: "run-end" }> => r.type === "run-end");
+		expect(ends.filter((r) => r.outcome === "settled" && r.runId !== "future").every((r) => r.piVersion === "1.7.0")).toBe(true);
+		expect(ends[ends.length - 1]).toMatchObject({ outcome: "refused", piVersion: "", promptSent: false });
+		expect(ends.filter((r) => r.outcome === "settled").every((r) => r.promptSent === undefined)).toBe(true);
+	});
+});
+
+describe("conversation (H2b)", () => {
+	type Conversation = {
+		models: { provider: string; id: string }[];
+		before: { messages: unknown[]; composer: { choice: unknown } };
+		after: { messages: HarnessTranscriptMessage[]; runningRunId: string | null };
+		runs: string[];
+		pushes: { runId: string; kind: string; delta?: string; outcome?: string }[];
+	};
+
+	it("lists the account's models from its own worker", () => {
+		const { models } = output<Conversation>("conversation");
+		expect(models).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "fake", id: "fake-text" })]));
+	});
+
+	it("sends three messages and reads them back from pi's session as text-only user and assistant turns", () => {
+		const out = output<Conversation>("conversation");
+		expect(out.before.messages).toEqual([]);
+		expect(out.before.composer.choice).toEqual({ accountId: "contract", model: { provider: "fake", id: "fake-text" } });
+		expect(out.after.runningRunId).toBeNull();
+		expect(out.after.messages.map((m) => ({ role: m.role, text: plain(m), model: m.role === "assistant" ? m.model : undefined }))).toEqual([
+			{ role: "user", text: "hello", model: undefined },
+			{ role: "assistant", text: expect.stringMatching(/^done after \d+ messages$/), model: "fake/fake-text" },
+			{ role: "user", text: "and **again**", model: undefined },
+			{ role: "assistant", text: expect.stringMatching(/^done after \d+ messages$/), model: "fake/fake-text" },
+			{ role: "user", text: "now in Markdown", model: undefined },
+			{ role: "assistant", text: FAKE_MARKDOWN_REPLY.join(""), model: "fake/fake-markdown" },
+		]);
+	});
+
+	it("pushes each turn's start, its streamed text, and its end, and the text adds up to the reply", () => {
+		const out = output<Conversation>("conversation");
+		for (const [i, runId] of out.runs.entries()) {
+			const own = out.pushes.filter((p) => p.runId === runId);
+			expect(own[0].kind).toBe("turn-started");
+			expect(own[own.length - 1]).toMatchObject({ kind: "turn-ended", outcome: "settled" });
+			expect(own.some((p) => p.kind === "assistant-done")).toBe(true);
+			const streamed = own.filter((p) => p.kind === "assistant-delta").map((p) => p.delta).join("");
+			expect(streamed).toBe(plain(out.after.messages[i * 2 + 1]));
+		}
+	});
+});
+
+describe("tools and thinking (H3a)", () => {
+	type Tools = { pushes: HarnessConversationEvent[]; after: HarnessConversation; sessionHeaderVersion: number | null };
+
+	it("writes the session format the host assumes for the bundled pi, so the host judges a newer one without loading pi", () => {
+		expect(output<Tools>("conversation-tools").sessionHeaderVersion).toBe(BUNDLED_PI_SESSION_VERSION);
+	});
+
+	it("pushes thinking, then the bash call's start, its end with the output, then the answer", () => {
+		const { pushes } = output<Tools>("conversation-tools");
+		// Progress only arrives when bash streamed a non-empty chunk in time; the order around it is fixed.
+		const kinds = pushes.map((p) => p.kind).filter((kind, i, all) => kind !== "tool-progress" && kind !== all[i - 1]);
+		expect(kinds).toEqual(["turn-started", "thinking-delta", "assistant-done", "tool-started", "tool-ended", "assistant-delta", "assistant-done", "turn-ended"]);
+		expect(pushes.filter((p) => p.kind === "tool-progress").every((p) => p.kind === "tool-progress" && p.tail !== "")).toBe(true);
+		expect(pushes.flatMap((p) => (p.kind === "thinking-delta" ? [p.delta] : [])).join("")).toBe(FAKE_THINKING.join(""));
+		const started = pushes.find((p) => p.kind === "tool-started");
+		expect(started).toMatchObject({ name: "bash", args: { command: FAKE_THINK_COMMAND } });
+		const ended = pushes.find((p) => p.kind === "tool-ended");
+		expect(ended?.kind === "tool-ended" && ended.result).toEqual({ text: "think-line-1\nthink-line-2\n", isError: false });
+	});
+
+	it("stores the turn as thinking and a tool call carrying its result, then the answer", () => {
+		const { after } = output<Tools>("conversation-tools");
+		const [prompt, call, answer] = after.messages;
+		expect(prompt).toMatchObject({ role: "user", text: "think, then run something" });
+		expect(call.role === "assistant" && call.blocks).toEqual([
+			{ kind: "thinking", text: FAKE_THINKING.join("") },
+			{ kind: "tool", id: expect.any(String), name: "bash", args: { command: FAKE_THINK_COMMAND }, result: { text: "think-line-1\nthink-line-2\n", isError: false } },
+		]);
+		expect(answer.role === "assistant" && plain(answer)).toMatch(/^done after \d+ messages$/);
+		expect(after.runningRunId).toBeNull();
+	});
+});
+
+describe("a conversation a newer pi continued (H3b)", () => {
+	it("is flagged by the host before a send, and the worker refuses the send", () => {
+		const out = output<{ fresh: boolean; before: boolean; ended: HarnessConversationEvent }>("conversation-newer");
+		expect(out.fresh).toBe(false);
+		expect(out.before).toBe(true);
+		expect(out.ended).toMatchObject({ kind: "turn-ended", outcome: "refused", error: expect.stringContaining("99.0.0") });
+	});
+});
+
+describe("ask_user (H4b-1)", () => {
+	type AskOut = {
+		askRequests: number;
+		ended: HarnessConversationEvent;
+		question: HarnessConversation["question"];
+		askMessage: HarnessTranscriptMessage;
+		runEnd: LedgerRecord;
+		changes: unknown[];
+		startsWhileAsked: number;
+		queuedWhileAsked: number;
+		after: { question: HarnessConversation["question"]; queued: number; messages: ({ role: "user"; text: string } | { role: "assistant"; blocks: unknown[] })[] };
+	};
+
+	it("ends the turn on the question in one model request, and blocks the call batched with it", () => {
+		const out = output<AskOut>("ask-user");
+		expect(out.askRequests).toBe(1);
+		expect(out.ended).toMatchObject({ kind: "turn-ended", outcome: "settled" });
+		expect(out.question).toEqual({ toolCallId: expect.any(String), ...FAKE_ASK_QUESTION });
+		expect(out.runEnd).toMatchObject({ type: "run-end", outcome: "settled", question: out.question });
+		expect(out.askMessage).toMatchObject({
+			role: "assistant",
+			blocks: [
+				{ kind: "tool", id: out.question?.toolCallId, name: "ask_user", args: FAKE_ASK_QUESTION, result: { text: ASK_USER_SHOWN } },
+				{ kind: "tool", name: "bash", args: { command: FAKE_ASK_BLOCKED_COMMAND }, result: { isError: true, text: ASK_USER_BATCH_REASON } },
+			],
+		});
+		expect(out.changes[1]).toEqual({ kind: "ended", outcome: "settled", question: FAKE_ASK_QUESTION.question });
+	});
+
+	it.each(["fake-ask-unknown", "fake-ask-invalid"])("stops after the question even when pi fails a sibling before any hook: %s (review 2576 B1)", (model) => {
+		const out = output<Record<string, Turn & { ghost: boolean; answer: { outcome: string; lastText: string; requests: number } }>>("ask-user-siblings")[model];
+		expect(out.requests).toHaveLength(1);
+		expect(out.ghost).toBe(false);
+		expect(out.result.outcome).toBe("settled");
+		expect(out.result.question).toEqual({ toolCallId: expect.any(String), ...FAKE_ASK_QUESTION });
+		expect(out.answer).toEqual({ outcome: "settled", lastText: "You answered: Postgres", requests: 1 });
+	});
+
+	type ParkOut = {
+		parked: HarnessParkedCall[];
+		parkedOutcome: string;
+		parkedRequests: number;
+		parkedToolResults: string[];
+		ranWhileParked: number;
+		ranAfter: number;
+		lastText: string;
+		requests: number;
+		parkedAgain: unknown;
+		approval: { role: string; decision: string; parked: string[]; blocks: { name: string; id: string; result?: { text: string; isError: boolean } }[] } | null;
+	};
+	const parkOut = () => output<{ off: { parked: unknown; ran: number }; run: ParkOut; deny: ParkOut; changed: ParkOut; unknown: Record<string, unknown> }>("approvals");
+
+	it("never asks while approvals are off: the command runs at once (H4b-2a)", () => {
+		expect(parkOut().off).toEqual({ parked: null, ran: 1 });
+	});
+
+	it("parks a batch with a call that can change things, runs none of it, and stops after one request", () => {
+		const out = parkOut().run;
+		expect(out.parked.map(({ name, gated, summary }) => ({ name, gated, summary }))).toEqual([
+			{ name: "bash", gated: true, summary: `bash: ${FAKE_PARK_COMMAND}` },
+			{ name: "read", gated: false, summary: "read: README.md" },
+		]);
+		expect(out.parked.every((call) => /^[0-9a-f]{64}$/.test(call.argsHash))).toBe(true);
+		expect(out.parkedOutcome).toBe("settled");
+		expect(out.parkedRequests).toBe(1);
+		expect(out.ranWhileParked).toBe(0);
+		expect(out.parkedToolResults.every((line) => line.includes("(error)"))).toBe(true);
+	});
+
+	it("runs an approved batch once, through the worker's own tools, and tells the model its output", () => {
+		const out = parkOut().run;
+		expect(out.ranAfter).toBe(1);
+		expect(out.requests).toBe(1);
+		expect(out.parkedAgain).toBeNull();
+		expect(out.lastText).toContain("dev3 ran them for you");
+		expect(out.lastText).toContain("contract worktree");
+		expect(out.approval).toMatchObject({ role: "approval", decision: "run", parked: out.parked.map((call) => call.toolCallId) });
+		expect(out.approval?.blocks.map((block) => [block.name, block.id, block.result?.isError])).toEqual([
+			["bash", `${out.parked[0].toolCallId}:approved`, false],
+			["read", `${out.parked[1].toolCallId}:approved`, false],
+		]);
+	});
+
+	it.each(["deny", "changed"] as const)("never runs a batch the user declined or whose calls no longer match: %s", (decision) => {
+		const out = parkOut()[decision];
+		expect(out.ranWhileParked).toBe(0);
+		expect(out.ranAfter).toBe(0);
+		expect(out.approval).toMatchObject({ decision, blocks: [] });
+		expect(out.lastText).toContain(decision === "deny" ? "did not approve" : "no longer match");
+	});
+
+	it("never offers a call pi cut at the token limit, and a forged Run of it runs nothing (review 2577 W1)", () => {
+		const out = output<{ length: Record<string, unknown> }>("approvals").length;
+		expect(out).toEqual({ parked: null, ran: 0, calls: 2, forgedOutcome: "settled", forgedRan: 0, forgedDecision: "changed" });
+	});
+
+	it("parks the calls of a message that stopped plainly, which pi would run (review 2577 W1)", () => {
+		expect(output<{ stop: unknown }>("approvals").stop).toEqual({ parked: ["bash", "read"], ran: 0, requests: 1 });
+	});
+
+	it("keeps a parked batch when pi fails a sibling before any hook (review 2576 B1, approvals)", () => {
+		expect(parkOut().unknown).toEqual({ parked: ["bash", "read", "read_file_that_does_not_exist"], requests: 1, ran: 0, ghost: false, stoppedShown: false });
+	});
+
+	it("holds what others send until the user answers, then sends it after the answer", () => {
+		const out = output<AskOut>("ask-user");
+		expect(out.startsWhileAsked).toBe(1);
+		expect(out.queuedWhileAsked).toBe(1);
+		expect(out.after.question).toBeNull();
+		expect(out.after.queued).toBe(0);
+		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { text: string }).text)).toEqual(["set up a database", "Postgres", "a peer's message"]);
+		expect(out.after.messages[3]).toMatchObject({ role: "assistant", blocks: [{ kind: "text", text: "You answered: Postgres" }] });
+	});
+});
+
+describe("the host inside a Worker, as the Electrobun desktop app runs it", () => {
+	type Host = { isMainThread: boolean; error?: string; messages: { role: string; text: string }[]; pushes: string[] };
+
+	it("sends a message once configureHarnessRuntime marked the host at boot", () => {
+		const { booted } = output<{ booted: Host }>("host-in-worker");
+		expect(booted.isMainThread).toBe(false);
+		expect(booted.error).toBeUndefined();
+		expect(booted.pushes).toContain("turn-ended:settled");
+		expect(booted.messages).toEqual([
+			{ role: "user", text: "from the host worker" },
+			{ role: "assistant", text: expect.stringMatching(/^done after \d+ messages$/) },
+		]);
+	});
+
+	it("refuses the run lock to a module instance nothing marked, such as a harness worker's", () => {
+		const { unbooted } = output<{ unbooted: Host }>("host-in-worker");
+		expect(unbooted.error).toMatch(/run\.lock is taken only by the dev3 host/);
+		expect(unbooted.messages).toEqual([]);
+		expect(unbooted.pushes).toEqual([]);
+	});
+});
+
+describe("memory regression (design Investigation §4)", () => {
+	// Heap MB swings by tens of MB with JIT code, so it is reported, not asserted. Retention shows in these two.
+	// Live objects drift up to ~4 % on a loaded box without a leak; the leak control grows ~50 % in 20 turns.
+	const LEAK_GROWTH = 0.1;
+	it("collects every turn's session, and keeps the live object count flat over 150 turns", () => {
+		const out = output<{ samples: ({ turn: number } & HarnessWorkerStats)[]; outcomes: Record<string, number> }>(
+			"memory",
+		);
+		expect(out.outcomes).toEqual({ settled: 150 });
+		const first = out.samples[0];
+		const last = out.samples[out.samples.length - 1];
+		expect(last.turn).toBe(150);
+		expect(last.liveSessions).toBeLessThanOrEqual(2);
+		expect((last.liveObjects - first.liveObjects) / first.liveObjects).toBeLessThan(LEAK_GROWTH);
+	});
+
+	it("trips on its negative control: an extension that keeps every session", () => {
+		const { samples } = output<{ samples: ({ turn: number } & HarnessWorkerStats)[] }>("memory-leak");
+		const [first, last] = [samples[0], samples[samples.length - 1]];
+		expect(last.liveSessions).toBeGreaterThanOrEqual(25);
+		expect((last.liveObjects - first.liveObjects) / first.liveObjects).toBeGreaterThan(LEAK_GROWTH);
+	});
+});
+
+describe("dev3 harness sign-in (H4d)", () => {
+	interface SignIn {
+		providers: { id: string; oauth: boolean; apiKey: boolean; subscription: boolean }[];
+		keyPromptType: string;
+		apiKeyPhase: string;
+		storedKey: boolean;
+		authProviders: string[];
+		oauthUrlHost: string;
+		declinedPhase: string;
+		accountsChanged: number;
+		abandonedDirLeft: boolean;
+		callbackPort: number;
+		callbackBoundWhileRunning: boolean;
+		callbackFreedOnClose: boolean;
+		registered: number;
+		signInsAfterSignOut: unknown;
+		rootEntries: string[];
+		homeEntries: string[];
+		agentDirEntries: string[];
+	}
+
+	it("offers the bundled runtime's own sign-ins: subscriptions for Claude, ChatGPT and Copilot, Gemini by key", () => {
+		const { providers } = output<SignIn>("sign-in");
+		const byId = new Map(providers.map((p) => [p.id, p]));
+		for (const id of ["anthropic", "openai-codex", "github-copilot"]) expect(byId.get(id), id).toMatchObject({ oauth: true, subscription: true });
+		expect(byId.get("google")).toMatchObject({ oauth: false, apiKey: true });
+		expect(providers[0].id).toBe("anthropic");
+	});
+
+	it("stores an API key in the new account's own auth.json and registers the account only then", () => {
+		const result = output<SignIn>("sign-in");
+		expect(result.keyPromptType).toBe("secret");
+		expect(result.apiKeyPhase).toBe("succeeded");
+		expect(result.storedKey).toBe(true);
+		expect(result.authProviders).toEqual(["anthropic"]);
+		expect(result.registered).toBe(1);
+		expect(result.accountsChanged).toBe(1);
+	});
+
+	it("relays an OAuth flow's link and code prompt, and a declined prompt ends it without signing in", () => {
+		const result = output<SignIn>("sign-in");
+		expect(result.oauthUrlHost).toMatch(/claude\.(ai|com)$/);
+		expect(result.declinedPhase).toBe("choose");
+	});
+
+	it("discards a new account that never signed in, and signs a provider out", () => {
+		const result = output<SignIn>("sign-in");
+		expect(result.abandonedDirLeft).toBe(false);
+		expect(result.signInsAfterSignOut).toEqual([]);
+		expect(result.rootEntries.filter((e) => e !== "device-id" && e !== "accounts.json")).toHaveLength(1);
+	});
+
+	it("closing a session mid-sign-in frees the flow's local callback port", () => {
+		const result = output<SignIn>("sign-in");
+		expect(result.callbackPort).toBeGreaterThan(0);
+		expect(result.callbackBoundWhileRunning).toBe(true);
+		expect(result.callbackFreedOnClose).toBe(true);
+	});
+
+	it("touches nothing outside its own root: no ~/.pi, no terminal-agent accounts, no other agent dir", () => {
+		const result = output<SignIn>("sign-in");
+		expect(result.homeEntries).toEqual([]);
+		expect(result.agentDirEntries).toEqual(["auth.json", "models.json"]);
+		expect(result.rootEntries).not.toContain("pi-accounts.json");
+	});
+});

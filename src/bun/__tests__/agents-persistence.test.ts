@@ -14,7 +14,8 @@ vi.mock("../settings", () => ({
 	saveSettings: vi.fn(async () => undefined),
 }));
 
-import { getAllAgents, saveAllAgents } from "../agents";
+import { getAllAgents, mergeWithDefaults, saveAllAgents } from "../agents";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 
 beforeEach(() => {
 	rmSync(TEST_HOME, { recursive: true, force: true });
@@ -100,5 +101,21 @@ describe("getAllAgents persistence", () => {
 			.find((agent) => agent.id === "builtin-codex")!
 			.configurations.find((config) => config.id === "codex-default")!;
 		expect(persistedDefault.groupLabel).toBe("GPT-6 Astra");
+	});
+});
+
+describe("dev3's own harness is not a stored agent", () => {
+	it("is neither a default agent nor merged in", () => {
+		expect(DEFAULT_AGENTS.map((agent) => agent.id)).not.toContain(DEV3_AGENT_ID);
+		expect(mergeWithDefaults([]).map((agent) => agent.id)).not.toContain(DEV3_AGENT_ID);
+	});
+
+	it("never reaches agents.json, even when a caller saves it", async () => {
+		const dev3 = { ...DEFAULT_AGENTS[0], id: DEV3_AGENT_ID, name: "dev3" } as CodingAgent;
+		await saveAllAgents([...DEFAULT_AGENTS, dev3]);
+		await getAllAgents();
+		const persisted = JSON.parse(readFileSync(AGENTS_FILE, "utf8")) as CodingAgent[];
+		expect(persisted.map((agent) => agent.id)).not.toContain(DEV3_AGENT_ID);
+		expect(persisted.length).toBe(DEFAULT_AGENTS.length);
 	});
 });

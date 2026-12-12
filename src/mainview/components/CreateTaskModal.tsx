@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, type Dispatch } from
 import { toast } from "../toast";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { DEFAULT_PRIORITY, hasGitWorkflow, orderProjectsForDisplay, projectDisplayName, presetPromptForTaskType, titleFromDescription, withPresetPrompt, withoutPresetPrompt, type GlobalSettings, type Project, type Task, type TaskPriority, type TaskType } from "../../shared/types";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import type { AppAction } from "../state";
 import { api, isElectrobun } from "../rpc";
 import { useT } from "../i18n";
@@ -249,8 +250,10 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	const ownHarnessOn = presetSettings?.experimentalOwnHarness === true && !isDraftEdit;
 	const [agentHost, setAgentHost] = useState<AgentHostChoice>("terminal");
 	const harnessHost = ownHarnessOn && agentHost === "harness";
-	// A harness task has no terminal agent to pick or start, so Create & Run and Scratch step aside.
-	const runAction = harnessHost ? undefined : onCreateAndRun;
+	// Save & Start starts a harness task on the host (its description is the first turn); a
+	// scratch task needs a terminal agent to talk to, so it steps aside.
+	const runAction = onCreateAndRun;
+	const scratchAction = harnessHost ? undefined : onCreateAndRun;
 
 	function presetPrompt(type: PresetTaskType, settings: GlobalSettings | null): string {
 		return presetPromptForTaskType(type, project, settings);
@@ -538,7 +541,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 				// Persist the role alongside its standing brief.
 				...(mode !== "scratch" && taskType !== "standard" ? { taskType } : {}),
 				...(epicId ? { epicId } : {}),
-				...(harnessHost && mode !== "scratch" ? { agentHost: "harness" as const } : {}),
+				...(harnessHost && mode !== "scratch" ? { agentId: DEV3_AGENT_ID } : {}),
 			});
 			// The task is now persisted on disk. Make it visible on the board
 			// IMMEDIATELY — a task created into "todo" pushes no taskUpdated, so
@@ -611,7 +614,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 		if (mode !== "scratch" && mode !== "draft" && !trimmed) return;
 		if (mode === "draft" && !(isDraftEdit ? true : hasAnyInput)) return;
 		if (mode === "run" && !runAction) return;
-		if (mode === "scratch" && !runAction) return;
+		if (mode === "scratch" && !scratchAction) return;
 		if (reviewNeedsPr && mode !== "draft" && mode !== "scratch") {
 			setPrLinkNudge((n) => n + 1);
 			prLinkInputRef.current?.focus();
@@ -1144,7 +1147,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 							<div className="flex flex-wrap items-center justify-end gap-2">
 								{/* Scratch is the opposite of a draft (launch now, no prompt) and
 								    makes no sense on a task that already exists. */}
-								{runAction && !isDraftEdit && (
+								{scratchAction && !isDraftEdit && (
 									<div className="mr-auto flex flex-col items-start gap-0.5">
 										<button
 											onClick={handleCreateScratch}

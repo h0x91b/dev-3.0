@@ -1,0 +1,246 @@
+/**
+ * One account's harness worker: runs that account's turns with the bundled pi SDK.
+ *
+ * The pi chunk is imported by path on the first turn, so this bundle stays small and the main
+ * thread never loads pi. Its env (PI_CODING_AGENT_DIR, privacy flags) is set by the host at
+ * spawn. Design: `decisions/2026/12/09/own-harness-design.md`, D1.
+ */
+import { heapStats } from "bun:jsc";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { parentPort, workerData } from "node:worker_threads";
+import {
+	HEARTBEAT_INTERVAL_MS,
+	type HarnessModelInfo,
+	type HarnessTurnResult,
+	type HarnessWorkerData,
+	type HarnessWorkerStats,
+	type HostToWorker,
+	type WorkerToHost,
+} from "../harness/protocol";
+import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } from "../harness/sign-in-runner";
+import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
+import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
+
+const config = workerData as HarnessWorkerData;
+const live = new Map<string, HarnessTurnHandle>();
+/** Turns waiting for pi to load. An abort that arrives meanwhile is kept, not dropped. */
+const loading = new Set<string>();
+const abortedWhileLoading = new Set<string>();
+let piModule: Promise<PiModule> | null = null;
+let turnsServed = 0;
+let sessionsCreated = 0;
+let sessionsCollected = 0;
+const sessionGone = new FinalizationRegistry<undefined>(() => {
+	sessionsCollected += 1;
+});
+
+// Before pi loads: every spawn pi makes without an env must see this account's env.
+inheritWorkerEnvInSpawns({
+	childProcess: createRequire(import.meta.url)("node:child_process"),
+	bun: typeof Bun === "undefined" ? undefined : Bun,
+});
+
+function post(message: WorkerToHost): void {
+	parentPort?.postMessage(message);
+}
+
+let codeLoads = 0;
+/** Tells the host before the thread may block on loading code, so silence then is judged by the load window. */
+async function whileLoadingCode<T>(load: () => Promise<T>): Promise<T> {
+	codeLoads += 1;
+	post({ type: "loading-code", depth: codeLoads });
+	try {
+		return await load();
+	} finally {
+		codeLoads -= 1;
+		post({ type: "loading-code", depth: codeLoads });
+	}
+}
+
+function loadPi(): Promise<PiModule> {
+	// A file URL, not a raw path: a Windows drive path is not a valid import specifier.
+	piModule ??= import(pathToFileURL(config.chunkPath).href).then((pi: PiModule) => {
+		// Without node_modules, `quickjs-wasi/quickjs.wasm` cannot be resolved; the chunk ships a copy.
+		if (config.quickjsWasmPath) pi.setEmbeddedQuickJSWasmPath(config.quickjsWasmPath);
+		pi.registerBunOAuthFlows();
+		return pi;
+	});
+	return piModule;
+}
+
+function unstartedResult(runId: string, outcome: HarnessTurnResult["outcome"], piVersion: string, error?: string) {
+	return {
+		runId,
+		outcome,
+		error,
+		extensionErrors: [],
+		piVersion,
+		contextMessages: 0,
+		lastText: "",
+		activeTools: [],
+		durationMs: 0,
+	} satisfies HarnessTurnResult;
+}
+
+async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: string }> {
+	let pi: PiModule;
+	try {
+		pi = await whileLoadingCode(loadPi);
+	} catch (error) {
+		// Only a failed load is retried from scratch; a bad models.json leaves the loaded pi alone.
+		piModule = null;
+		return { error: String((error as Error)?.message ?? error) };
+	}
+	try {
+		const runtime = await pi.ModelRuntime.create({
+			authPath: join(config.agentDir, "auth.json"),
+			modelsPath: join(config.agentDir, "models.json"),
+		});
+		const available = await runtime.getAvailable();
+		return { models: available.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id })) };
+	} catch (error) {
+		return { error: String((error as Error)?.message ?? error) };
+	}
+}
+
+/** A runtime over the account's own auth.json, for a sign-in: no catalog refresh, no network until a flow asks. */
+async function signInRuntime(): Promise<SignInRuntime> {
+	const pi = await whileLoadingCode(loadPi);
+	return (await pi.ModelRuntime.create({
+		authPath: join(config.agentDir, "auth.json"),
+		modelsPath: join(config.agentDir, "models.json"),
+		refreshOnCreate: false,
+	})) as unknown as SignInRuntime;
+}
+
+const signIns = new Map<string, SignInHandle>();
+/** Cancels that arrived while their sign-in was still loading the runtime. */
+const cancelledEarly = new Set<string>();
+
+async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}` }>): Promise<void> {
+	if (request.op === "sign-in-answer") {
+		signIns.get(request.loginId)?.answer(request.promptId, request.value, request.cancel === true);
+		return;
+	}
+	if (request.op === "sign-in-cancel") {
+		const handle = signIns.get(request.loginId);
+		if (handle) handle.cancel();
+		else cancelledEarly.add(request.loginId);
+		return;
+	}
+	let runtime: SignInRuntime;
+	try {
+		runtime = await signInRuntime();
+	} catch (error) {
+		piModule = null;
+		const message = String((error as Error)?.message ?? error);
+		if (request.op === "sign-in-providers") post({ type: "sign-in-providers", requestId: request.requestId, error: message });
+		else if (request.op === "sign-out") post({ type: "sign-out", requestId: request.requestId, error: message });
+		else {
+			cancelledEarly.delete(request.loginId);
+			post({ type: "sign-in-done", loginId: request.loginId, ok: false, error: message });
+		}
+		return;
+	}
+	if (request.op === "sign-in-providers") {
+		post({ type: "sign-in-providers", requestId: request.requestId, providers: signInProviders(runtime) });
+	} else if (request.op === "sign-out") {
+		const error = await runtime.logout(request.providerId).then(
+			() => undefined,
+			(e: unknown) => String((e as Error)?.message ?? e),
+		);
+		post({ type: "sign-out", requestId: request.requestId, ...(error ? { error } : {}) });
+	} else if (cancelledEarly.delete(request.loginId)) {
+		post({ type: "sign-in-done", loginId: request.loginId, ok: false, cancelled: true });
+	} else {
+		const handle = runSignIn(runtime, request, post);
+		signIns.set(request.loginId, handle);
+		await handle.done;
+		signIns.delete(request.loginId);
+	}
+}
+
+async function collectStats(): Promise<HarnessWorkerStats> {
+	// Finalizers run after a collection, on a later tick: collect, let them run, collect again.
+	Bun.gc(true);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	Bun.gc(true);
+	const counts = heapStats().objectTypeCounts;
+	return {
+		heapUsedMb: Math.round(process.memoryUsage().heapUsed / 1_048_576),
+		turnsServed,
+		liveSessions: sessionsCreated - sessionsCollected,
+		liveObjects: (counts.Object ?? 0) + (counts.Array ?? 0) + (counts.Function ?? 0),
+	};
+}
+
+// An extension's stray timer or rejected promise must not end the worker, nor every turn in it.
+process.on("uncaughtException", (error) => post({ type: "stray-error", error: String(error?.stack ?? error) }));
+process.on("unhandledRejection", (reason) =>
+	post({ type: "stray-error", error: String((reason as Error)?.stack ?? reason) }),
+);
+
+// The host judges liveness by these stamps (design n4): a frozen worker stops sending them.
+setInterval(() => post({ type: "heartbeat", at: Date.now() }), HEARTBEAT_INTERVAL_MS);
+
+parentPort?.on("message", async (request: HostToWorker) => {
+	if (request.op === "abort") {
+		const handle = live.get(request.runId);
+		if (handle) await handle.abort(request.graceMs);
+		else if (loading.has(request.runId)) abortedWhileLoading.add(request.runId);
+		return;
+	}
+	if (request.op === "stats") {
+		post({ type: "stats", stats: await collectStats() });
+		return;
+	}
+	if (request.op === "models") {
+		post({ type: "models", requestId: request.requestId, ...(await listModels()) });
+		return;
+	}
+	if (request.op !== "turn") {
+		await handleSignIn(request);
+		return;
+	}
+	const { runId } = request.request;
+	let pi: PiModule;
+	loading.add(runId);
+	try {
+		pi = await whileLoadingCode(loadPi);
+	} catch (error) {
+		piModule = null;
+		abortedWhileLoading.delete(runId);
+		post({
+			type: "result",
+			runId,
+			result: unstartedResult(runId, "error", "", `pi did not load: ${String((error as Error)?.stack ?? error)}`),
+		});
+		return;
+	} finally {
+		loading.delete(runId);
+	}
+	if (abortedWhileLoading.delete(runId)) {
+		post({ type: "result", runId, result: unstartedResult(runId, "aborted", pi.VERSION) });
+		return;
+	}
+	const handle = startHarnessTurn(
+		pi,
+		config.agentDir,
+		request.request,
+		(event) => post({ type: "event", runId, event }),
+		{
+			onSession: (session) => {
+				sessionsCreated += 1;
+				sessionGone.register(session, undefined);
+			},
+			whileLoadingCode,
+		},
+	);
+	live.set(runId, handle);
+	const result = await handle.done;
+	live.delete(runId);
+	turnsServed += 1;
+	post({ type: "result", runId, result });
+});

@@ -45,7 +45,7 @@ import { collectTelemetryProfile } from "../telemetry-profile";
 import { runBoardCopy } from "../board-copy";
 import { ensureInProjectStorageDirs } from "../in-project-storage";
 import { copyHomeDataIntoProject, copyProjectDataToHome } from "../project-storage-switch";
-import { projectTaskFiles, storesInProject } from "../../shared/project-storage";
+import { projectTasksFile, storesInProject } from "../../shared/project-storage";
 import { withFileLock } from "../file-lock";
 import { recordStorageSwitch } from "../project-storage-live";
 import { projectClaudeFolderSupported } from "../../shared/agent-env-defaults";
@@ -170,8 +170,8 @@ async function assertStorageSwitchAllowed(project: Project, next: "project" | "h
 async function switchProjectStorage(project: Project, next: "project" | "home"): Promise<"project" | undefined> {
 	await assertStorageSwitchAllowed(project, next);
 	const storageRoot = next === "project" ? "project" as const : undefined;
-	// The board file's lock is the one every task write takes, harness-tasks.json included.
-	const [from, to] = [projectTaskFiles(DEV3_HOME, project).board, projectTaskFiles(DEV3_HOME, { ...project, storageRoot }).board];
+	// The board file's lock is the one every task write takes.
+	const [from, to] = [projectTasksFile(DEV3_HOME, project), projectTasksFile(DEV3_HOME, { ...project, storageRoot })];
 	await Promise.all([from, to].map((file) => mkdir(dirname(file), { recursive: true })));
 	// Sorted like moveTaskToProject's locks, so the two can never deadlock.
 	const [first, second] = [from, to].sort();
