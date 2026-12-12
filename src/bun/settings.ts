@@ -28,6 +28,7 @@ import { resolveNeedsYouSoundToggles } from "../shared/task-sound-statuses";
 import { withFileLock } from "./file-lock";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
+import { readHarnessApprovalsSidecar, writeHarnessApprovalsSidecar } from "./harness-approvals-setting";
 import { clampBeigeTone } from "../shared/beige-palette";
 
 const log = createLogger("settings");
@@ -334,6 +335,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		freezeDiagnosticsEnabled: d.freezeDiagnosticsEnabled === true ? true : undefined,
 		// Default-off beta: only an explicit true shows harness tasks.
 		experimentalOwnHarness: d.experimentalOwnHarness === true ? true : undefined,
+		// Default-off: only an explicit true makes a harness agent wait for approvals.
+		harnessApprovals: d.harnessApprovals === true ? true : undefined,
 		// Only a recorded pick survives; anything else falls back to the default view.
 		agentTrafficExperiment: d.agentTrafficExperiment === "1" || d.agentTrafficExperiment === "2"
 			? d.agentTrafficExperiment
@@ -395,11 +398,12 @@ function readAutoExclusionsSidecar(): string[] | null {
 	}
 }
 
-/** The sidecar wins: settings.json may have lost its copy to an older build's save. */
+/** The sidecars win: settings.json may have lost its copies to an older build's save. */
 function withAutoExclusionsSidecar(settings: GlobalSettings): GlobalSettings {
 	const keys = readAutoExclusionsSidecar();
-	if (keys === null) return settings;
-	return { ...settings, autoAccountExclusions: keys.length ? keys : undefined };
+	const approvals = readHarnessApprovalsSidecar();
+	const withKeys = keys === null ? settings : { ...settings, autoAccountExclusions: keys.length ? keys : undefined };
+	return approvals === null ? withKeys : { ...withKeys, harnessApprovals: approvals ? true : undefined };
 }
 
 export async function loadSettings(): Promise<GlobalSettings> {
@@ -409,7 +413,8 @@ export async function loadSettings(): Promise<GlobalSettings> {
 		return withAutoExclusionsSidecar(normalizeSettings(await file.json()));
 	} catch (err) {
 		log.error("Failed to load settings", { error: String(err) });
-		return { ...DEFAULT_SETTINGS };
+		// The sidecars still stand: defaults alone would make the next save write them off (review 2577 D3).
+		return withAutoExclusionsSidecar({ ...DEFAULT_SETTINGS });
 	}
 }
 
@@ -454,6 +459,7 @@ export async function saveSettings(
 		const exclusionsTemp = `${AUTO_EXCLUSIONS_FILE}.tmp`;
 		writeFileSync(exclusionsTemp, JSON.stringify({ version: AUTO_EXCLUSIONS_VERSION, keys: settings.autoAccountExclusions ?? [] }, null, 2));
 		renameSync(exclusionsTemp, AUTO_EXCLUSIONS_FILE);
+		writeHarnessApprovalsSidecar(settings.harnessApprovals === true);
 		// The settings.json copy stays for builds that read it but predate the sidecar.
 		const tempFile = `${SETTINGS_FILE}.tmp`;
 		// The legacy key keeps an older co-installed build's single toggle on only while both are on.
@@ -504,7 +510,7 @@ export function loadSettingsSync(): GlobalSettings {
 		return withAutoExclusionsSidecar(normalizeSettings(JSON.parse(readFileSync(SETTINGS_FILE, "utf-8"))));
 	} catch (err) {
 		log.error("Failed to load settings (sync)", { error: String(err) });
-		return { ...DEFAULT_SETTINGS };
+		return withAutoExclusionsSidecar({ ...DEFAULT_SETTINGS });
 	}
 }
 

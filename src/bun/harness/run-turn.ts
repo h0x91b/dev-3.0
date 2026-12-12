@@ -9,9 +9,9 @@ import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worke
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessUnavailableError } from "./runner";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
-import { appendLedger, type HarnessStoppedBy, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
+import { appendLedger, type HarnessStoppedBy, type LedgerRecord, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
-import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+import type { HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 
 /** pi's session id for a task; its file is `<timestamp>_dev3-<taskId>.jsonl` (D2). */
 export function harnessSessionId(taskId: string): string {
@@ -63,6 +63,15 @@ export interface HarnessTaskTurn {
 	onStarted?: (runId: string) => void;
 	/** Who asked the turn to stop, if anyone: recorded in its `run-end`, the one source of a held queue. */
 	stoppedBy?: () => HarnessStoppedBy | null;
+	/** Park a batch with a call that can change things for the user's approval (H4b-2a). */
+	approvals?: boolean;
+	/**
+	 * What becomes of the batch the last turn parked, decided under the task's lock from the ledger as it is then
+	 * (review 2577 N1). A throw starts nothing: the lock is released and the caller hears it.
+	 */
+	decide?: (records: LedgerRecord[]) => Promise<HarnessTurnDecision | undefined>;
+	/** The worktree's commit: recorded with a parked batch, which expires once it moves. */
+	headSha?: (worktreePath: string) => Promise<string | null>;
 }
 
 /** Runs one turn under the task's lock. Throws `HarnessTaskBusyError` when another turn holds it. */
@@ -89,6 +98,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const inboxIds = turn.inboxIds ?? [];
 		const { taken } = inboxLedgerState(records);
 		if (inboxIds.some((id) => taken.has(id))) throw new HarnessInboxTakenError(turn.task.id);
+		const decision = await turn.decide?.(records);
 		if (acquired.tookOver) {
 			appendLedger(dir, { type: "lock-takeover", at: new Date().toISOString(), previous: acquired.tookOver, instance: DEV3_INSTANCE });
 		}
@@ -126,6 +136,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				projectTrusted: turn.projectTrusted,
 				taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },
 				extensionPaths: turn.extensionPaths,
+				...(turn.approvals ? { approvals: true } : {}),
+				...(decision ? { decision } : {}),
 				appendSystemPrompt: turn.appendSystemPrompt,
 				defaultTools: turn.defaultTools,
 				newestLedgerPiVersion: newestLedgerPiVersion(records),
@@ -140,6 +152,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		}
 		const result = await running;
 		const stoppedBy = turn.stoppedBy?.() ?? null;
+		const head = result.parked ? await (turn.headSha?.(turn.task.worktreePath) ?? Promise.resolve(null)).catch(() => null) : null;
 		if (lockLost) result.error = result.error ? `${HARNESS_LOCK_TAKEN_OVER}: ${result.error}` : HARNESS_LOCK_TAKEN_OVER;
 		try {
 			appendLedger(dir, {
@@ -155,6 +168,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(result.promptSent === false ? { promptSent: false } : {}),
 				...(stoppedBy ? { stoppedBy } : {}),
 				...(result.question ? { question: result.question } : {}),
+				...(result.parked ? { parked: { calls: result.parked, head, worktree: turn.task.worktreePath } } : {}),
 			});
 		} catch (error) {
 			// The turn happened (a full disk, say); its run-end is missing, so the next turn closes it as interrupted.

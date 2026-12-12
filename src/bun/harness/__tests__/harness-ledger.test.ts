@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appendLedger, LEDGER_FILE, newestLedgerPiVersion, pendingQuestion, readLedger, unfinishedRuns } from "../ledger";
+import { appendLedger, LEDGER_FILE, newestLedgerPiVersion, pendingApproval, pendingQuestion, readLedger, unfinishedRuns } from "../ledger";
 import { compareVersions, readSessionHeaderVersion, versionRefusal } from "../versions";
 
 const at = "2026-12-12T00:00:00.000Z";
@@ -55,6 +55,15 @@ describe("runs.jsonl ledger", () => {
 		expect(pendingQuestion([...asked, start("b"), { ...end("b", ""), promptSent: false }])).toEqual(question);
 		expect(pendingQuestion([...asked, start("b"), { ...end("b", ""), outcome: "refused" as const }])).toEqual(question);
 		expect(pendingQuestion([])).toBeNull();
+	});
+
+	it("keeps a parked batch waiting until a turn that reached pi starts after it (H4b-2a)", () => {
+		const parked = { calls: [{ toolCallId: "c0", name: "bash", argsHash: "h", gated: true, summary: "bash: ls" }], head: "abc", worktree: "/wt" };
+		const waiting = [start("a"), { ...end("a", "1.7.0"), at: "2026-12-12T01:00:00.000Z", parked }];
+		expect(pendingApproval(waiting)).toEqual({ ...parked, parkedAt: "2026-12-12T01:00:00.000Z" });
+		expect(pendingApproval([...waiting, start("b")])).toBeNull();
+		expect(pendingApproval([...waiting, start("b"), { ...end("b", ""), promptSent: false }])).toEqual({ ...parked, parkedAt: "2026-12-12T01:00:00.000Z" });
+		expect(pendingApproval([start("a"), end("a", "1.7.0")])).toBeNull();
 	});
 });
 

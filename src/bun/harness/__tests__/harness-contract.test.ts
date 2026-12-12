@@ -13,10 +13,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type LedgerRecord, unfinishedRuns } from "../ledger";
-import type { HarnessConversation, HarnessConversationEvent, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
+import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_MARKDOWN_REPLY, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
 import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN } from "../turn";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
@@ -65,6 +65,7 @@ const SCENARIOS = [
 	"conversation-newer",
 	"ask-user",
 	"ask-user-siblings",
+	"approvals",
 	"memory",
 	"memory-leak",
 ] as const;
@@ -363,9 +364,9 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 
 	it("does not convict a worker that blocks while loading an extension, within the load window", () => {
 		const out = output<{ healthy: Turn; healthyAlive: boolean }>("slow-load");
-		// The whole result, so a CI failure shows the stop cause and error, not only the outcome.
-		expect(out.healthy.result).toMatchObject({ outcome: "settled" });
-		expect(out.healthy.result.stopCause).toBeUndefined();
+		// The stop cause and error too: toMatchObject's diff shows only the keys it was given.
+		const { outcome, stopCause, error } = out.healthy.result;
+		expect({ outcome, stopCause, error }).toEqual({ outcome: "settled", stopCause: undefined, error: undefined });
 		expect(out.healthyAlive).toBe(true);
 	});
 
@@ -373,8 +374,9 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 		const out = output<{ frozen: Turn; frozenAfterMs: number; frozenAlive: boolean }>("slow-load");
 		expect(out.frozen.result.outcome).toBe("interrupted");
 		expect(out.frozen.result.stopCause).toBe("unresponsive-worker");
-		expect(out.frozenAfterMs).toBeGreaterThanOrEqual(6_000);
-		expect(out.frozenAfterMs).toBeLessThan(30_000);
+		expect(out.frozen.result.error).toMatch(/silent for \d+ ms while loading code/);
+		expect(out.frozenAfterMs).toBeGreaterThanOrEqual(12_000);
+		expect(out.frozenAfterMs).toBeLessThan(40_000);
 		expect(out.frozenAlive).toBe(false);
 	});
 
@@ -596,6 +598,72 @@ describe("ask_user (H4b-1)", () => {
 		expect(out.result.outcome).toBe("settled");
 		expect(out.result.question).toEqual({ toolCallId: expect.any(String), ...FAKE_ASK_QUESTION });
 		expect(out.answer).toEqual({ outcome: "settled", lastText: "You answered: Postgres", requests: 1 });
+	});
+
+	type ParkOut = {
+		parked: HarnessParkedCall[];
+		parkedOutcome: string;
+		parkedRequests: number;
+		parkedToolResults: string[];
+		ranWhileParked: number;
+		ranAfter: number;
+		lastText: string;
+		requests: number;
+		parkedAgain: unknown;
+		approval: { role: string; decision: string; parked: string[]; blocks: { name: string; id: string; result?: { text: string; isError: boolean } }[] } | null;
+	};
+	const parkOut = () => output<{ off: { parked: unknown; ran: number }; run: ParkOut; deny: ParkOut; changed: ParkOut; unknown: Record<string, unknown> }>("approvals");
+
+	it("never asks while approvals are off: the command runs at once (H4b-2a)", () => {
+		expect(parkOut().off).toEqual({ parked: null, ran: 1 });
+	});
+
+	it("parks a batch with a call that can change things, runs none of it, and stops after one request", () => {
+		const out = parkOut().run;
+		expect(out.parked.map(({ name, gated, summary }) => ({ name, gated, summary }))).toEqual([
+			{ name: "bash", gated: true, summary: `bash: ${FAKE_PARK_COMMAND}` },
+			{ name: "read", gated: false, summary: "read: README.md" },
+		]);
+		expect(out.parked.every((call) => /^[0-9a-f]{64}$/.test(call.argsHash))).toBe(true);
+		expect(out.parkedOutcome).toBe("settled");
+		expect(out.parkedRequests).toBe(1);
+		expect(out.ranWhileParked).toBe(0);
+		expect(out.parkedToolResults.every((line) => line.includes("(error)"))).toBe(true);
+	});
+
+	it("runs an approved batch once, through the worker's own tools, and tells the model its output", () => {
+		const out = parkOut().run;
+		expect(out.ranAfter).toBe(1);
+		expect(out.requests).toBe(1);
+		expect(out.parkedAgain).toBeNull();
+		expect(out.lastText).toContain("dev3 ran them for you");
+		expect(out.lastText).toContain("contract worktree");
+		expect(out.approval).toMatchObject({ role: "approval", decision: "run", parked: out.parked.map((call) => call.toolCallId) });
+		expect(out.approval?.blocks.map((block) => [block.name, block.id, block.result?.isError])).toEqual([
+			["bash", `${out.parked[0].toolCallId}:approved`, false],
+			["read", `${out.parked[1].toolCallId}:approved`, false],
+		]);
+	});
+
+	it.each(["deny", "changed"] as const)("never runs a batch the user declined or whose calls no longer match: %s", (decision) => {
+		const out = parkOut()[decision];
+		expect(out.ranWhileParked).toBe(0);
+		expect(out.ranAfter).toBe(0);
+		expect(out.approval).toMatchObject({ decision, blocks: [] });
+		expect(out.lastText).toContain(decision === "deny" ? "did not approve" : "no longer match");
+	});
+
+	it("never offers a call pi cut at the token limit, and a forged Run of it runs nothing (review 2577 W1)", () => {
+		const out = output<{ length: Record<string, unknown> }>("approvals").length;
+		expect(out).toEqual({ parked: null, ran: 0, calls: 2, forgedOutcome: "settled", forgedRan: 0, forgedDecision: "changed" });
+	});
+
+	it("parks the calls of a message that stopped plainly, which pi would run (review 2577 W1)", () => {
+		expect(output<{ stop: unknown }>("approvals").stop).toEqual({ parked: ["bash", "read"], ran: 0, requests: 1 });
+	});
+
+	it("keeps a parked batch when pi fails a sibling before any hook (review 2576 B1, approvals)", () => {
+		expect(parkOut().unknown).toEqual({ parked: ["bash", "read", "read_file_that_does_not_exist"], requests: 1, ran: 0, ghost: false, stoppedShown: false });
 	});
 
 	it("holds what others send until the user answers, then sends it after the answer", () => {

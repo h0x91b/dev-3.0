@@ -71,7 +71,54 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				/** Set when the user stopped it: whatever it has is all it wrote. */
 				stopped?: true;
 		  }
+		| {
+				/** What came of a parked batch (H4b-2a), as dev3's extension recorded it in the session. */
+				role: "approval";
+				decision: HarnessApprovalDecision;
+				/** The parked calls' ids. */
+				parked: string[];
+				/** The calls dev3 ran after the user approved them, with their results; empty otherwise. */
+				blocks: HarnessBlock[];
+		  }
 	);
+
+/** What the user decided about a parked batch, or why it could not run. */
+export type HarnessApprovalDecision = "run" | "deny" | "replaced" | "expired" | "changed";
+
+/** One call of a batch parked for the user's approval (H4b-2a). */
+export interface HarnessParkedCall {
+	toolCallId: string;
+	name: string;
+	/** sha256 of the arguments as stored in the session: checked again before the call runs. */
+	argsHash: string;
+	/** Whether this call is what asked for the approval; the rest of its batch only waits with it. */
+	gated: boolean;
+	/** One line for the card: a bash command, a path, or the tool's name. */
+	summary: string;
+}
+
+/** A parked call as the card shows it: in full, so the user sees exactly what Run would run (review 2577 W5). */
+export interface HarnessApprovalCall extends HarnessParkedCall {
+	/** A bash command as is, any other call's arguments as JSON; null when too large to review here, or no longer stored as parked. */
+	detail: string | null;
+}
+
+/** A batch the agent's last turn parked, waiting for the user. */
+export interface HarnessApproval {
+	calls: HarnessApprovalCall[];
+	/** When the host parked it: with the calls' hashes, what a decision is bound to (review 2577 W4). */
+	parkedAt: string;
+	/** Why it can no longer run: the worktree's HEAD moved, it waited past its age, or approvals were turned off. Null while it can. */
+	expired: "head" | "age" | "off" | null;
+	/** False when a call could not be shown in full: Run is not offered, the user can still decline or write. */
+	reviewable: boolean;
+}
+
+/** What a decision names: the batch parked at `parkedAt` with exactly these argument hashes, in order. */
+export interface HarnessApprovalBinding {
+	parkedAt: string;
+	argsHashes: string[];
+}
 
 /** A question the agent asked with `ask_user`: its turn ended on it, and the user's next message answers it. */
 export interface HarnessQuestion {
@@ -126,6 +173,8 @@ export interface HarnessConversation {
 	queued: number;
 	/** The question the last turn ended on, while no turn has answered it; null while a turn runs. */
 	question: HarnessQuestion | null;
+	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
+	approval: HarnessApproval | null;
 	composer: HarnessComposerState;
 }
 

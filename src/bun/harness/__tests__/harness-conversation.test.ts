@@ -8,6 +8,7 @@ import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
 import type { HarnessTurnChange } from "../board";
 import {
+	visibleApprovalText,
 	COMPOSER_FILE,
 	DELTA_FLUSH_CHARS,
 	HarnessConversations,
@@ -16,8 +17,14 @@ import {
 	MAX_PUSHED_ERROR_CHARS,
 	MAX_PUSHED_PROMPT_CHARS,
 	TOOL_PROGRESS_MS,
+	APPROVAL_TTL_MS,
+	APPROVED_PROMPT,
+	APPROVAL_DETAIL_LIMIT,
+	DENIED_PROMPT,
 	type ConversationDeps,
 } from "../conversation";
+import { argsHash } from "../approvals";
+import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
@@ -868,6 +875,171 @@ describe("harness conversations", () => {
 			expect(requests).toHaveLength(2);
 		});
 
+		describe("approvals (H4b-2a)", () => {
+			const stored = [
+				{ id: "c0", name: "read", arguments: { path: "a.ts" } },
+				{ id: "c1", name: "bash", arguments: { command: "rm -rf build" } },
+			];
+			const calls = [
+				{ toolCallId: "c0", name: "read", argsHash: argsHash(stored[0].arguments), gated: false, summary: "read: a.ts" },
+				{ toolCallId: "c1", name: "bash", argsHash: argsHash(stored[1].arguments), gated: true, summary: "bash: rm -rf build" },
+			];
+			const shown = [
+				{ ...calls[0], detail: JSON.stringify({ path: "a.ts" }, null, 2) },
+				{ ...calls[1], detail: "rm -rf build" },
+			];
+			const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
+			let head: string | null;
+			let clock: number;
+			let enabled: boolean;
+			/** What pi stored for the parked turn: the card reads the calls back from it. */
+			function writeSession(args = stored) {
+				const entries = [
+					{ type: "session", version: BUNDLED_PI_SESSION_VERSION, id: "s" },
+					{ type: "message", id: "m1", parentId: null, timestamp: "t", message: { role: "assistant", stopReason: "toolUse", content: args.map((call) => ({ type: "toolCall", ...call })) } },
+				];
+				writeFileSync(join(taskDir(), `2026-12-12T00-00-00-000Z_${harnessSessionId(task.id)}.jsonl`), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+			}
+			async function parked(args = stored, parkedCalls = calls) {
+				head = "abc";
+				clock = Number.NaN;
+				enabled = true;
+				const deps = { approvalsEnabled: () => enabled, headSha: async () => head, now: () => clock };
+				const { conversations } = service(deps, undefined, null, { result: (request) => (request.prompt === "clean up" ? { parked: parkedCalls } : {}) });
+				await conversations.send(project, task, "clean up");
+				release();
+				await ended(1);
+				writeSession(args);
+				clock = Date.now();
+				const approval = (await conversations.conversation(project, task)).approval;
+				const binding = { parkedAt: approval?.parkedAt ?? "", argsHashes: parkedCalls.map((call) => call.argsHash) };
+				return { conversations, binding };
+			}
+
+			it("parks a batch: the card shows it in full, the queue waits, and only Run on that batch runs it", async () => {
+				const { conversations, binding } = await parked();
+				expect(requests[0].approvals).toBe(true);
+				expect(requests[0].decision).toBeUndefined();
+				expect(boardChanges[boardChanges.length - 1].change).toMatchObject({ kind: "ended", outcome: "settled", approval: "bash: rm -rf build (+1 more)" });
+				expect(readLedger(taskDir()).find((record) => record.type === "run-end")).toMatchObject({ parked: { calls, head: "abc", worktree: task.worktreePath } });
+				expect((await conversations.conversation(project, task)).approval).toEqual({ calls: shown, parkedAt: binding.parkedAt, expired: null, reviewable: true });
+
+				conversations.enqueue(project, task, "from a peer");
+				await conversations.drain(project, task);
+				expect(requests).toHaveLength(1);
+
+				// Bound to when it parked and its hashes (review 2577 W4): a stale window's batch, or the hashes in another order, decide nothing.
+				await expect(conversations.decide(project, task, { ...binding, parkedAt: "2026-01-01T00:00:00.000Z" }, true)).resolves.toEqual({ decided: false });
+				await expect(conversations.decide(project, task, { ...binding, argsHashes: [...binding.argsHashes].reverse() }, true)).resolves.toEqual({ decided: false });
+				await expect(conversations.decide(project, task, binding, true)).resolves.toEqual({ decided: true });
+				expect(requests[1]).toMatchObject({ prompt: APPROVED_PROMPT, decision: { decision: "run", calls } });
+				await expect(conversations.decide(project, task, binding, true)).resolves.toEqual({ decided: false });
+				release();
+				// The queue goes once the decision's turn is through, with no decision of its own.
+				await vi.waitFor(() => expect(requests).toHaveLength(3));
+				expect(requests[2].prompt).toContain("from a peer");
+				expect(requests[2].decision).toBeUndefined();
+				release();
+				await ended(3);
+			});
+
+			it("shows what Run would run: invisible characters escaped, a run of blank lines as one marker (review 2577 D1)", async () => {
+				const command = `echo ok \u202E; txt.foorp hcuot${"\n".repeat(40)}touch hidden-proof.txt`;
+				const hostile = [stored[0], { id: "c1", name: "bash", arguments: { command } }];
+				const hostileCalls = [calls[0], { ...calls[1], argsHash: argsHash(hostile[1].arguments) }];
+				const { conversations } = await parked(hostile, hostileCalls);
+				const approval = (await conversations.conversation(project, task)).approval;
+				expect(approval?.calls[1].detail).toBe("echo ok ⟨U+202E⟩; txt.foorp hcuot\n⟨39 blank lines⟩\ntouch hidden-proof.txt");
+				expect(approval?.reviewable).toBe(true);
+			});
+
+			it("offers no Run for a batch it cannot show in full, nor for one whose stored calls changed (review 2577 W5)", async () => {
+				const big = [stored[0], { id: "c1", name: "bash", arguments: { command: "x".repeat(APPROVAL_DETAIL_LIMIT + 1) } }];
+				const { conversations, binding } = await parked(big);
+				const approval = (await conversations.conversation(project, task)).approval;
+				expect(approval?.reviewable).toBe(false);
+				expect(approval?.calls.map((call) => call.detail === null)).toEqual([false, true]);
+				await expect(conversations.decide(project, task, binding, true)).resolves.toEqual({ decided: false });
+				expect(requests).toHaveLength(1);
+				// Don't run still works: the user is never stuck with a batch they cannot read.
+				await expect(conversations.decide(project, task, binding, false)).resolves.toEqual({ decided: true });
+				expect(requests[1].decision).toEqual({ decision: "deny", calls });
+				release();
+				await ended(2);
+			});
+
+			it("re-checks the batch under the task's lock: a decision another dev3 already took runs nothing (review 2577 N1)", async () => {
+				const { conversations, binding } = await parked();
+				// Between the card's check and the lock, another dev3 ran a turn that decided the batch.
+				const decided = conversations.decide(project, task, binding, true);
+				appendLedger(taskDir(), { type: "run-start", runId: "elsewhere", at: new Date().toISOString(), pid: 1, instance: "other" });
+				appendLedger(taskDir(), { type: "run-end", runId: "elsewhere", at: new Date().toISOString(), outcome: "settled", piVersion: "1.7.0" });
+				await expect(decided).resolves.toEqual({ decided: false });
+				expect(requests).toHaveLength(1);
+			});
+
+			it("declines the batch with Don't run, or with any message the user types instead", async () => {
+				let { conversations, binding } = await parked();
+				await conversations.decide(project, task, binding, false);
+				expect(requests[1]).toMatchObject({ prompt: DENIED_PROMPT, decision: { decision: "deny", calls } });
+				release();
+				await ended(2);
+				rmSync(dev3Home, { recursive: true, force: true });
+				pushes = [];
+				requests = [];
+				({ conversations, binding } = await parked());
+				await conversations.send(project, task, "actually, keep the build");
+				expect(requests[1].decision).toEqual({ decision: "replaced", calls });
+				release();
+				await ended(2);
+			});
+
+			it("expires a batch once a day passed, the worktree's commit moved or approvals went off: it never runs then", async () => {
+				const { conversations, binding } = await parked();
+				head = "moved";
+				expect((await conversations.conversation(project, task)).approval?.expired).toBe("head");
+				await expect(conversations.decide(project, task, binding, true)).resolves.toEqual({ decided: false });
+				await conversations.decide(project, task, binding, false);
+				expect(requests[1].decision).toEqual({ decision: "expired", calls });
+				release();
+				await ended(2);
+
+				rmSync(dev3Home, { recursive: true, force: true });
+				pushes = [];
+				requests = [];
+				const other = (await parked()).conversations;
+				clock += APPROVAL_TTL_MS + 1;
+				expect((await other.conversation(project, task)).approval?.expired).toBe("age");
+				clock -= APPROVAL_TTL_MS + 1;
+				expect((await other.conversation(project, task)).approval?.expired).toBeNull();
+				expect((await other.conversation(project, { ...task, worktreePath: "/wt/elsewhere" })).approval?.expired).toBe("head");
+				enabled = false;
+				expect((await other.conversation(project, task)).approval?.expired).toBe("off");
+			});
+
+			it("lets the queue go once the batch expired, telling the agent so (review 2577 N5)", async () => {
+				const { conversations } = await parked();
+				conversations.enqueue(project, task, "from a peer");
+				await conversations.drain(project, task);
+				expect(requests).toHaveLength(1);
+				enabled = false;
+				await conversations.drain(project, task);
+				await vi.waitFor(() => expect(requests).toHaveLength(2));
+				expect(requests[1].prompt).toContain("from a peer");
+				expect(requests[1].decision).toEqual({ decision: "expired", calls });
+				release();
+				await ended(2);
+			});
+
+			it("asks nothing while the setting is off", async () => {
+				const { conversations } = service();
+				await conversations.send(project, task, "hi");
+				expect(requests[0].approvals).toBeUndefined();
+				release();
+				await ended(1);
+			});
+		});
+
 		it("does not count answered leftovers against the inbox's bound (review 2574 D-N2)", () => {
 			mkdirSync(taskDir(), { recursive: true });
 			const ids = Array.from({ length: MAX_INBOX_MESSAGES }, (_, i) => enqueueInbox(taskDir(), `answered ${i}`).id);
@@ -895,5 +1067,20 @@ describe("harness conversations", () => {
 		await settledPushes();
 		expect(pushes.map((push) => push.kind)).toEqual(["turn-started", "assistant-delta", "assistant-done", "turn-ended"]);
 		expect(pushes[1]).toMatchObject({ runId, delta: "Hello" });
+	});
+});
+
+describe("visibleApprovalText (review 2577 D1)", () => {
+	it("escapes what would render invisibly or reorder the line, and leaves ordinary text alone", () => {
+		expect(visibleApprovalText("a\u200Bb\u2066c\rd\u{E0041}e\u00ADf")).toBe("a⟨U+200B⟩b⟨U+2066⟩c⟨U+000D⟩d⟨U+E0041⟩e⟨U+00AD⟩f");
+		expect(visibleApprovalText('{\n  "path": "a.ts",\n\t"x": 1\n}')).toBe('{\n  "path": "a.ts",\n\t"x": 1\n}');
+		expect(visibleApprovalText("echo 'héllo — 世界'")).toBe("echo 'héllo — 世界'");
+	});
+
+	it("keeps one blank line and indentation, and names longer blank runs and wide gaps", () => {
+		expect(visibleApprovalText("a\n\nb")).toBe("a\n\nb");
+		expect(visibleApprovalText("a\n  \n\n    b")).toBe("a\n⟨2 blank lines⟩\n    b");
+		expect(visibleApprovalText(`x${" ".repeat(39)}y`)).toBe(`x${" ".repeat(39)}y`);
+		expect(visibleApprovalText(`x${" \u3000".repeat(30)}y`)).toBe("x⟨60 spaces⟩y");
 	});
 });

@@ -1,5 +1,6 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { HarnessAgentMessagePart, HarnessBlock, HarnessQuestion, HarnessToolResult, HarnessTranscriptMessage, HarnessUserPart } from "../../shared/harness-conversation";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { HarnessAgentMessagePart, HarnessApprovalBinding, HarnessBlock, HarnessQuestion, HarnessToolResult, HarnessTranscriptMessage, HarnessUserPart } from "../../shared/harness-conversation";
+import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, ToolCard, type ToolState } from "../harness/HarnessBlocks";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, useHarnessConversation } from "../harness/useHarnessConversation";
@@ -272,6 +273,14 @@ function messageKey(message: HarnessTranscriptMessage, index: number): string {
 function HarnessConversationView({ projectId, taskId, navigate }: HarnessConversationViewProps) {
 	const t = useT();
 	const { state, live, tools, ended, reload, setChoice } = useHarnessConversation(projectId, taskId);
+	const decideApproval = useCallback(
+		async (binding: HarnessApprovalBinding, run: boolean) => {
+			const { decided } = await api.request.decideHarnessApproval({ projectId, taskId, ...binding, run });
+			// Decided already (another window, a turn running): this view was behind.
+			if (!decided) await reload();
+		},
+		[projectId, taskId, reload],
+	);
 	const answerQuestion = useCallback(
 		async (toolCallId: string, option: number) => {
 			const { answered } = await api.request.answerHarnessQuestion({ projectId, taskId, toolCallId, option });
@@ -328,6 +337,12 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 	useEffect(() => {
 		if (waitingQuestionId) setAnnouncement(t("harness.questionAnnounce", { question: waitingQuestionText }));
 	}, [waitingQuestionId, waitingQuestionText, t]);
+	const waitingApproval = state.status === "ready" && state.conversation.runningRunId === null && !live ? state.conversation.approval : null;
+	const waitingApprovalId = waitingApproval && !waitingApproval.expired ? (waitingApproval.calls[0]?.toolCallId ?? null) : null;
+	const waitingApprovalCall = waitingApproval?.calls.find((call) => call.gated)?.summary ?? waitingApproval?.calls[0]?.summary ?? "";
+	useEffect(() => {
+		if (waitingApprovalId) setAnnouncement(t("harness.approvalAnnounce", { call: waitingApprovalCall }));
+	}, [waitingApprovalId, waitingApprovalCall, t]);
 
 	// Content that grows after a render (Markdown finishing a block, an image loading) never scrolls up: only
 	// the reader moving up lets go of the bottom, and reaching it again holds on.
@@ -381,6 +396,8 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 	const running = runningRunId ?? live?.runId ?? null;
 	// The host's own record of the question, not one read from the transcript; gone once any turn starts.
 	const pendingQuestion = running === null && !newerVersion ? state.conversation.question : null;
+	// The host's record of the parked batch (H4b-2a), with its expiry checked on the host.
+	const pendingApproval = running === null && !newerVersion ? state.conversation.approval : null;
 	// Opened onto a running turn: its earlier messages are stored, and a tool after its prompt may still run.
 	const lastPrompt = messages.map((message) => message.role).lastIndexOf("user");
 	const storedToolsRun = running !== null && live !== null && !live.prompt;
@@ -418,7 +435,10 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 							{messages.map((message, index) =>
 								message.role === "user" ? (
 									<UserBubble key={messageKey(message, index)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} />
+								) : message.role === "approval" ? (
+									<ApprovalRecord key={messageKey(message, index)} decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
 								) : (
+									<Fragment key={messageKey(message, index)}>
 									<AgentMessage
 										key={messageKey(message, index)}
 										blocks={message.blocks}
@@ -431,6 +451,10 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 										projectId={projectId}
 										taskId={taskId}
 									/>
+									{pendingApproval && message.blocks.some((block) => block.kind === "tool" && block.id === pendingApproval.calls[0]?.toolCallId) && (
+										<ApprovalCard approval={pendingApproval} onDecide={decideApproval} />
+									)}
+									</Fragment>
 								),
 							)}
 							{live?.prompt && <UserBubble text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
@@ -471,7 +495,7 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
-			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} onChoice={setChoice} navigate={navigate} />
+			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} onChoice={setChoice} navigate={navigate} />
 		</section>
 	);
 }

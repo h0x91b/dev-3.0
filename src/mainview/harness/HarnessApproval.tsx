@@ -1,0 +1,184 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { HarnessApproval, HarnessApprovalBinding, HarnessApprovalDecision, HarnessBlock } from "../../shared/harness-conversation";
+import { useT } from "../i18n";
+import { ToolCard } from "./HarnessBlocks";
+
+interface ApprovalCardProps {
+	approval: HarnessApproval;
+	onDecide: (binding: HarnessApprovalBinding, run: boolean) => Promise<void>;
+}
+
+const EXPIRED_KEY = { head: "harness.approvalExpiredHead", age: "harness.approvalExpiredAge", off: "harness.approvalExpiredOff" } as const;
+
+/**
+ * The batch the agent parked (H4b-2a): the host decides, the card only asks. Run is secondary and Don't run a ghost:
+ * neither is pre-focused, and there is no "always allow" (UX plan). Every call shows in full, as it would run
+ * (review 2577 W5); a batch that cannot be shown, or that expired, offers no Run at all.
+ */
+export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
+	const t = useT();
+	const [sending, setSending] = useState(false);
+	const inFlight = useRef(false);
+	const [error, setError] = useState<string | null>(null);
+	const first = approval.calls[0]?.toolCallId ?? "";
+	const headingId = `harness-approval-${first}`;
+	useEffect(() => setError(null), [first]);
+	const decide = async (run: boolean) => {
+		if (inFlight.current) return;
+		inFlight.current = true;
+		setSending(true);
+		setError(null);
+		try {
+			await onDecide({ parkedAt: approval.parkedAt, argsHashes: approval.calls.map((call) => call.argsHash) }, run);
+		} catch (err) {
+			setError(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
+		} finally {
+			inFlight.current = false;
+			setSending(false);
+		}
+	};
+	const secondary = "bg-elevated text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-elevated-hover";
+	const button = "min-h-9 rounded-lg px-3 py-1.5 text-sm active:scale-[0.96] transition-transform disabled:cursor-not-allowed disabled:opacity-60 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
+	return (
+		<section className="rounded-xl bg-raised px-3.5 py-3 shadow-[0_0_0_1px_rgb(var(--border-default))]" aria-labelledby={headingId} data-testid="harness-approval">
+			<h4 id={headingId} className="text-xs font-semibold text-fg-3">
+				{/* "this" or "these" follows exactly one call, not a CLDR category (Russian "one" also covers 21). */}
+				{t(approval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading")}
+			</h4>
+			<ul className="mt-1.5 flex flex-col gap-2" data-testid="harness-approval-calls">
+				{approval.calls.map((call) => (
+					<li key={call.toolCallId} className="flex min-w-0 flex-col gap-1">
+						{call.detail !== null ? (
+							<ApprovalDetail name={call.name} detail={call.detail} />
+						) : (
+							<>
+							<span className="font-mono text-xs text-fg-3">{call.name}</span>
+							<p className="text-xs text-fg-3 text-pretty" data-testid="harness-approval-unshown">
+								{call.summary}
+							</p>
+						</>
+						)}
+					</li>
+				))}
+			</ul>
+			{approval.expired ? (
+				<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid="harness-approval-expired">
+					{t(EXPIRED_KEY[approval.expired])}
+				</p>
+			) : (
+				<>
+					<div className="mt-2.5 flex flex-wrap items-center gap-2">
+						{approval.reviewable ? (
+							<button
+								type="button"
+								disabled={sending}
+								onClick={() => void decide(true)}
+								className={`${button} ${secondary}`}
+							>
+								{t("harness.approvalRun")}
+							</button>
+						) : (
+							<p className="w-full text-xs text-fg-3 text-pretty" data-testid="harness-approval-too-large">
+								{t("harness.approvalTooLarge")}
+							</p>
+						)}
+						{/* Alone, a ghost button reads as text: it takes Run's shape when Run is gone. */}
+						<button
+							type="button"
+							disabled={sending}
+							onClick={() => void decide(false)}
+							className={`${button} ${approval.reviewable ? "text-fg-2 hover:bg-raised-hover hover:text-fg" : secondary}`}
+							data-testid="harness-approval-deny"
+						>
+							{t("harness.approvalDeny")}
+						</button>
+					</div>
+					<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid="harness-approval-write">
+						{t("harness.approvalWriteDeclines")}
+					</p>
+				</>
+			)}
+			{error && (
+				<p role="alert" className="mt-2 text-xs text-danger">
+					{error}
+				</p>
+			)}
+		</section>
+	);
+}
+
+/**
+ * One call's arguments in full. The line count is always in view and a box that scrolls says so, so nothing that runs
+ * sits unseen below the fold (review 2577 D1); the host already made invisible characters and long gaps visible.
+ */
+function ApprovalDetail({ name, detail }: { name: string; detail: string }) {
+	const t = useT();
+	const box = useRef<HTMLPreElement>(null);
+	const [overflows, setOverflows] = useState(false);
+	const lines = detail.split("\n").length;
+	useLayoutEffect(() => {
+		const element = box.current;
+		if (!element) return;
+		const measure = () => setOverflows(element.scrollHeight > element.clientHeight + 1);
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [detail]);
+	return (
+		<>
+			<span className="font-mono text-xs text-fg-3">
+				{name}
+				{lines > 1 && <span className="font-sans" data-testid="harness-approval-lines"> · {t.plural("harness.approvalLines", lines)}</span>}
+			</span>
+			<pre
+				ref={box}
+				tabIndex={0}
+				role="region"
+				aria-label={t("harness.approvalArgsLabel", { tool: name })}
+				className="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-base px-2.5 py-2 font-mono text-xs leading-relaxed text-fg-2"
+				data-testid="harness-approval-detail"
+			>
+				{detail}
+			</pre>
+			{overflows && (
+				<p className="text-xs text-fg-3 text-pretty" data-testid="harness-approval-more">
+					{t("harness.approvalScrollMore")}
+				</p>
+			)}
+		</>
+	);
+}
+
+const DECISION_KEY = {
+	run: "harness.approvalRan",
+	deny: "harness.approvalDenied",
+	replaced: "harness.approvalReplaced",
+	expired: "harness.approvalExpired",
+	changed: "harness.approvalChanged",
+} as const satisfies Record<HarnessApprovalDecision, string>;
+
+/** What came of a parked batch: the calls dev3 ran after the user's Run, or one line saying none ran. */
+export function ApprovalRecord({ decision, blocks, projectId, taskId }: { decision: HarnessApprovalDecision; blocks: HarnessBlock[]; projectId: string; taskId: string }) {
+	const t = useT();
+	return (
+		<article className="flex min-w-0 flex-col gap-2" data-testid="harness-approval-record" data-decision={decision}>
+			<p className="text-xs text-fg-3">{t(DECISION_KEY[decision] ?? "harness.approvalChanged")}</p>
+			{blocks.map((block) =>
+				block.kind === "tool" ? (
+					<ToolCard
+						key={block.id}
+						id={block.id}
+						name={block.name}
+						args={block.args}
+						result={block.result}
+						state={block.result ? (block.result.isError ? "failed" : "done") : "unfinished"}
+						projectId={projectId}
+						taskId={taskId}
+					/>
+				) : null,
+			)}
+		</article>
+	);
+}

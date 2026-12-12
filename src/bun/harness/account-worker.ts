@@ -305,7 +305,9 @@ export class HarnessAccountWorker {
 		const limit =
 			this.codeLoads > 0 ? Math.max(2, Math.ceil(this.policy.loadWindowMs / this.policy.heartbeatCheckMs)) : 2;
 		if (this.silentChecks >= limit) {
-			void this.terminate("the harness worker stopped responding", "unresponsive-worker");
+			const silentMs = this.silentChecks * this.policy.heartbeatCheckMs;
+			const during = this.codeLoads > 0 ? " while loading code" : "";
+			void this.terminate(`the harness worker stopped responding: silent for ${silentMs} ms${during}`, "unresponsive-worker");
 		}
 	}
 

@@ -3,3 +3,5 @@
 // `quickjs-wasi/quickjs.wasm` cannot be resolved, so the worker points codemode at the shipped copy.
 export * from "@earendil-works/pi-coding-agent";
 export { setEmbeddedQuickJSWasmPath } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/config.js";
+// Runs a call the user approved through the session's own tools, outside a model turn (H4b-2a).
+export { runToolCall } from "@earendil-works/pi-agent-core";

@@ -335,7 +335,7 @@ anything is created on disk.
   torn line never swallows the next record. A `run-start` with no end is a turn that died with dev3, and the next
   run closes it as `interrupted`. A `run-end` that cannot be written (a full disk) leaves the turn's result intact:
   the next run closes it the same way. An `ask_user` question the turn ended on is in its `run-end` (H4b-1); the
-  pending approval joins the record in H4b-2.
+  parked batch is its `parked` (H4b-2a), with the worktree and its commit at parking time.
 - **The lock, `run.lock`:** one turn per task across every dev3 on the machine.
   - It is created by `link()` from a complete temp file.
   - It is live while its pid lives and its mtime is fresh: the holder touches it every 10 s, and it is stale after
@@ -407,6 +407,38 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
       "approval expired; ask again" and nothing runs.
   - A new user message while an approval is parked denies the call with "the user sent a new message instead".
   - Approvals are host-owned, never a slot (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`).
+  - *H4b-2a (built), park only; the live in-turn confirm is H4b-2b (split approved by the coordinator, 2026-12-12):*
+    one global setting, `harnessApprovals`, off by default and shown under Own harness only while it is on. Gated is
+    every call but pi's built-in `read`/`grep`/`find`/`ls` and dev3's own `ask_user`/`tool_search`, recognised by tool
+    identity (`sourceInfo.path`: `builtin:<name>`, `<inline:<factory>>`), never by name, and never trusting an
+    extension's `readOnlyHint` (review 2577 W3: a file extension can name a tool `read` or claim it only reads).
+    `approvalGate` (`harness/approvals.ts`) parks every call of a message that has a gated one and, as
+    for `ask_user`, cuts the next `turn_start`: pi answers an unknown tool or invalid arguments before any hook, so the
+    batch rule alone fails open (review 2576 B1). The worker returns the batch (`toolCallId`, name, canonical sha256
+    of the arguments, `gated`, a one-line summary); `run-turn` records it with the worktree and `git rev-parse HEAD`.
+    It parks only a message whose calls pi would run: pi runs tool calls on any stop reason but `length` (it fails
+    those as truncated), `error` and `aborted`, and openai-completions maps `finish_reason: "stop"` with tool calls to
+    `stop`, which pi still runs, so the review's "park only `toolUse`" would fail open; `piRunsCalls` is the rule, and
+    `matchParkedCalls` refuses a batch in any other message (review 2577 W1, scenarios `fake-park-length`/`-stop`).
+    The host decides under the task's lock (`run-turn`'s `decide`, review 2577 N1): the approval names its batch by
+    `parkedAt` and the ordered argument hashes, never the provider's call id (W4), and expiry (24 h, a moved HEAD,
+    another worktree, approvals turned off) is checked there; only the approval's own `decideHarnessApproval` with
+    `run === true` sends `run` (N6), any other message sends `replaced`, an expired batch sends `expired` and no longer
+    holds queued messages back (N5). The card shows every call in full as the session stored it (a bash command as
+    is, other arguments as JSON); a call longer than 20 000 chars, or one that cannot be read back, leaves the card
+    without Run (W5). What the card shows is what runs (review 2577 D1): `visibleApprovalText` turns control, bidi,
+    zero-width and tag code points into `⟨U+XXXX⟩` and a run of blank lines or a wide gap into one marker naming its
+    size, and the card names each call's line count and says when its box scrolls. The opt-in also lives in `harness-approvals.json` beside settings.json, which wins, so an older
+    build's whitelisted save cannot turn it off unseen (W2, the `auto-account-exclusions-sidecar` pattern). The HEAD
+    check misses uncommitted edits made since parking; the card shows the arguments, not the files they touch. In the worker, `approvalDecision` answers `before_agent_start` with a `dev3.approval` custom
+    message (deviation: one type for every outcome, not `dev3.approvedCall`). For `run` it first matches every parked
+    call against the session's stored calls by id, name and hash (any mismatch → `changed`, nothing runs), then runs
+    them through pi's own `runToolCall` over the session's tools, ids `<id>:approved`, so the approved call is dev3's
+    extension running the same tool implementation, never a host reimplementation. Its output (cut at 30 000 chars)
+    reaches the model in that message; the transcript shows it as an `approval` record with the calls that ran. The
+    contract scenario `approvals` proves off/park/run/deny/changed and the unknown-sibling cut against the real worker.
+    Not built: who approved and when in the record (one user per install today), a batch that mixes `ask_user` and a
+    gated call (the question wins and blocks the rest).
 - **Questions:** dev3's built-in extension registers `ask_user` (`model-only`, `terminate`), with the same
   batch rule. Its options render as host UI, and the answer becomes the next message.
   *H4b-1 (built):* `askUserExtension` (`harness/turn.ts`) registers the tool. At an assistant message's end, a
@@ -713,6 +745,10 @@ builds, but it would make it the only setting that does.
   `resourceLoader.reload()`. During one, silence convicts only after `loadWindowMs` (120 s); outside, it still convicts
   after two checks. An extension frozen in its own load is still caught, only later. Contract scenario `slow-load`
   covers both cases. Not covered: an extension's `ctx.reload()` in the middle of a turn, which gets no load window.
+  *De-flake (2026-12-12):* the scenario's healthy turn came back `interrupted` on CI twice (PRs 2572 and 2577) and
+  never locally, not even at 10× CPU oversubscription; its 1 s checks convicted after 2 s of silence anywhere outside
+  a load. It now uses 2 s checks like `heartbeat`, a 7 s spin and a 12 s window, and a conviction's error names the
+  silence and whether code was loading, so the next one says where it happened.
 - **Bun is not pi's declared host:** pi targets Node. A silent incompatibility in an untested path (MCP, codemode,
   OAuth) shows up as a turn failure, not a crash. H2a's contract tests are the guard.
 - **pi drift:** events, session format and SDK signatures belong to pi. A version upgrade is a dev3 change with the

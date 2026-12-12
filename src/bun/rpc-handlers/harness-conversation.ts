@@ -4,6 +4,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { harnessApprovalsOn } from "../harness-approvals-setting";
 import { ENV_UNSET } from "../../shared/agent-accounts";
 import type { HarnessAgentMessagePart, HarnessComposerChoice, HarnessModelRef } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
@@ -86,6 +87,9 @@ const defaultDeps: ConversationDeps = {
 		return harnessTaskTakesMessages(task) ? task : null;
 	},
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
+	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
+	approvalsEnabled: () => harnessApprovalsOn(),
+	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
 
 let conversations = new HarnessConversations(defaultDeps);
@@ -175,6 +179,14 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		conversations.reopen(task.id);
 		return conversations.answer(project, task, params.toolCallId, params.option);
+	},
+	async decideHarnessApproval(params: { projectId: string; taskId: string; parkedAt: string; argsHashes: string[]; run: boolean }) {
+		const { project, task } = await harnessTask(params);
+		const argsHashes = Array.isArray(params.argsHashes) ? params.argsHashes.filter((hash): hash is string => typeof hash === "string") : [];
+		if (typeof params.parkedAt !== "string" || argsHashes.length === 0) return { decided: false };
+		conversations.reopen(task.id);
+		// Only a literal true runs anything: a malformed remote call can never mean Run (review 2577 N6).
+		return conversations.decide(project, task, { parkedAt: params.parkedAt, argsHashes }, params.run === true);
 	},
 	async readHarnessImage(params: { projectId: string; taskId: string; src: string }) {
 		if (!isOwnHarnessEnabled()) return { dataUrl: null };

@@ -32,11 +32,13 @@ interface HarnessComposerProps {
 	newerVersion?: boolean;
 	/** The agent's last turn ended on a question: what the user writes next answers it. */
 	questionPending?: boolean;
+	/** The agent's parked calls wait: a message sent now declines them (H4b-2a). */
+	approvalPending?: boolean;
 	onChoice: (choice: HarnessComposerChoice) => Promise<void>;
 	navigate: (route: Route) => void;
 }
 
-function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, onChoice, navigate }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, onChoice, navigate }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => drafts.get(taskId) ?? "");
 	const [sending, setSending] = useState(false);
@@ -172,7 +174,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						onKeyDown={onKeyDown}
 						aria-label={t("harness.composerLabel")}
 						aria-describedby={error ? "harness-send-error" : undefined}
-						placeholder={t(questionPending ? "harness.answerPlaceholder" : "harness.composerPlaceholder")}
+						placeholder={t(questionPending ? "harness.answerPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : "harness.composerPlaceholder")}
 						className="min-h-[1.5rem] flex-1 resize-none bg-transparent text-base text-fg placeholder:text-fg-muted outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
 						data-testid="harness-composer-input"
 					/>

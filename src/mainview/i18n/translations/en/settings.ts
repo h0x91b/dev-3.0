@@ -923,6 +923,9 @@ const settings = {
 		"Lets a task run its agent inside dev3 instead of a terminal. Turning it on adds a Runs in choice to New Task. You talk to a harness task's agent in its conversation view, through a signed-in pi account. Beta: text replies only for now.",
 	"settings.ownHarnessCaveat":
 		"While this is off, harness tasks stay on disk but are hidden everywhere: the board, search, the dev3 CLI and notifications. Turn it back on to see them again.",
+	"settings.harnessApprovals": "Ask before tool calls that change things",
+	"settings.harnessApprovalsDesc":
+		"A harness agent's commands, edits and MCP calls wait for your Run before they run. Reading and searching never wait. Off: the agent runs them right away.",
 	"settings.ownHarnessHiddenCount_one": "{count} harness task is kept on disk and hidden.",
 	"settings.ownHarnessHiddenCount_other": "{count} harness tasks are kept on disk and hidden.",
 

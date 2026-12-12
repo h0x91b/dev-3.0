@@ -50,6 +50,10 @@ export const FAKE_MODELS = [
 	"fake-ask",
 	"fake-ask-unknown",
 	"fake-ask-invalid",
+	"fake-park",
+	"fake-park-unknown",
+	"fake-park-length",
+	"fake-park-stop",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -80,6 +84,9 @@ export const FAKE_ASK_QUESTION = { question: "Which database should I set up?", 
 export const FAKE_ASK_BLOCKED_COMMAND = "echo ran-before-the-answer";
 /** What a run that went on past its question would do: write this file into the worktree. */
 export const FAKE_ASK_GHOST_FILE = "ghost-proof.txt";
+/** What `fake-park` asks to run (H4b-2a): every run appends a line, so a count is a proof of how often it ran. */
+export const FAKE_PARK_FILE = "park-proof.txt";
+export const FAKE_PARK_COMMAND = `echo parked-ran >> ${FAKE_PARK_FILE}`;
 
 type ChatMessage = { role: string; content: unknown };
 
@@ -116,7 +123,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			});
 			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
 			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
-			const toolCalls = (calls: { name: string; args: unknown }[]) => [
+			const toolCalls = (calls: { name: string; args: unknown }[], finish = "tool_calls") => [
 				sse({
 					...base,
 					choices: [
@@ -135,7 +142,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 						},
 					],
 				}),
-				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
+				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
 			];
 			const text = (...chunks: string[]) => [
 				...chunks.map((content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] })),
@@ -155,7 +162,34 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const reasoning = (...chunks: string[]) =>
 				chunks.map((reasoning_content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content }, finish_reason: null }] }));
 			let parts: Uint8Array[];
-			if (body.model === "fake-ask-unknown" || body.model === "fake-ask-invalid") {
+			if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
+				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
+				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				parts =
+					rounds === 0
+						? toolCalls([{ name: "bash", args: { command: FAKE_PARK_COMMAND } }, { name: "read", args: { path: "README.md" } }], body.model === "fake-park-length" ? "length" : "stop")
+						: text("done");
+			} else if (body.model === "fake-park" || body.model === "fake-park-unknown") {
+				// Parks once (a gated bash with a read beside it); after that, echoes what the turn was told.
+				const parkedBefore = messages
+					.slice(0, promptIndex)
+					.some((m) => ((m as { tool_calls?: { function?: { arguments?: string } }[] }).tool_calls ?? []).some((call) => call.function?.arguments?.includes(FAKE_PARK_FILE)));
+				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				const lastAssistant = messages.map((m) => m.role).lastIndexOf("assistant");
+				const told = messages
+					.slice(lastAssistant + 1)
+					.filter((m) => m.role === "user")
+					.map(messageText)
+					.join(" | ");
+				const siblings = body.model === "fake-park-unknown" ? [{ name: "read_file_that_does_not_exist", args: { path: "x" } }] : [];
+				parts = parkedBefore
+					? text(`told: ${told}`)
+					: rounds === 0
+						? toolCalls([{ name: "bash", args: { command: FAKE_PARK_COMMAND } }, { name: "read", args: { path: "README.md" } }, ...siblings])
+						: rounds === 1
+							? toolCalls([{ name: "bash", args: { command: `echo acted-before-the-approval > ${FAKE_ASK_GHOST_FILE}` } }])
+							: text("done");
+			} else if (body.model === "fake-ask-unknown" || body.model === "fake-ask-invalid") {
 				// A sibling pi fails before any hook (an unknown tool, arguments that do not validate): the batch rule must still hold.
 				const sibling = body.model === "fake-ask-unknown" ? { name: "read_file_that_does_not_exist", args: { path: "x" } } : { name: "bash", args: {} };
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;

@@ -51,6 +51,17 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessBoardMove({ ...settled, question: "Which?" }, "completed")).toBeNull();
 	});
 
+	it("a turn that parked a batch asks for the approval in Has Questions, naming the call (H4b-2a)", () => {
+		expect(harnessBoardMove({ ...settled, approval: "bash: rm -rf\nbuild (+1 more)" }, "in-progress")).toEqual({
+			status: "user-questions",
+			attention: "Approval needed: bash: rm -rf build (+1 more)",
+		});
+		expect(harnessBoardMove({ kind: "idle", interrupted: false, everRan: true, approval: "bash: ls" }, "in-progress")).toEqual({
+			status: "user-questions",
+			attention: "Approval needed: bash: ls",
+		});
+	});
+
 	it("names every way a turn can end without the user asking", () => {
 		const reason = (over: object) => harnessTurnFailure({ ...settled, ...over } as Parameters<typeof harnessTurnFailure>[0]);
 		expect(reason({})).toBeNull();
@@ -95,6 +106,13 @@ describe("harness board moves (H4a)", () => {
 		appendLedger(dir, { type: "run-start", runId: "r2", at: "t", pid: 1, instance: "i" });
 		appendLedger(dir, { type: "run-end", runId: "r2", at: "t", outcome: "settled", piVersion: "1.7.0", question: { toolCallId: "q", question: "Which?", options: [] } });
 		expect(harnessIdleState(dir)).toEqual({ kind: "idle", interrupted: false, everRan: true, question: "Which?" });
+		const calls = [
+			{ toolCallId: "c0", name: "read", argsHash: "h", gated: false, summary: "read: a" },
+			{ toolCallId: "c1", name: "bash", argsHash: "h", gated: true, summary: "bash: ls" },
+		];
+		appendLedger(dir, { type: "run-start", runId: "r3", at: "t", pid: 1, instance: "i" });
+		appendLedger(dir, { type: "run-end", runId: "r3", at: "t", outcome: "settled", piVersion: "1.7.0", parked: { calls, head: "abc", worktree: "/wt" } });
+		expect(harnessIdleState(dir)).toEqual({ kind: "idle", interrupted: false, everRan: true, approval: "bash: ls (+1 more)" });
 		writeFileSync(join(dir, LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "r2", startedAt: "t" }));
 		expect(harnessIdleState(dir)).toBeNull();
 	});

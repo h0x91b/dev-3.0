@@ -7,8 +7,9 @@
  */
 import { isAbsolute, join, relative, sep } from "node:path";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
-import type { HarnessQuestion } from "../../shared/harness-conversation";
-import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
+import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, matchParkedCalls, TOOL_SEARCH_EXTENSION } from "./approvals";
+import type { HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 
 export type PiModule = typeof import("./pi-entry");
@@ -39,7 +40,7 @@ export function projectTrustFor(request: Pick<HarnessTurnRequest, "foreignCode" 
 	return !request.foreignCode && request.projectTrusted === true;
 }
 
-type ExtensionFactory = ConstructorParameters<PiModule["DefaultResourceLoader"]>[0]["extensionFactories"] extends
+export type ExtensionFactory = ConstructorParameters<PiModule["DefaultResourceLoader"]>[0]["extensionFactories"] extends
 	| (infer F)[]
 	| undefined
 	? F extends { factory: infer G }
@@ -128,6 +129,18 @@ export function askUserExtension(onAsk: (question: HarnessQuestion) => void): Ex
 				onAsk(question);
 				return { content: [{ type: "text" as const, text: ASK_USER_SHOWN }], details: question, terminate: true };
 			},
+		});
+	};
+}
+
+/** Tells the agent, ahead of the user's text, what became of the batch its last turn parked (H4b-2a). */
+export function approvalDecision(decision: HarnessTurnDecision, decide: (decision: HarnessTurnDecision) => Promise<ApprovalDetails>): ExtensionFactory {
+	return (pi) => {
+		let told = false;
+		pi.on("before_agent_start", async () => {
+			if (told) return undefined;
+			told = true;
+			return { message: approvalMessage(await decide(decision)) };
 		});
 	};
 }
@@ -232,6 +245,7 @@ export function startHarnessTurn(
 	let aborted = false;
 	let promptSent = false;
 	let question: HarnessQuestion | null = null;
+	let parked: HarnessParkedCall[] | null = null;
 	const cancel = new AbortController();
 	let resolveDone!: (result: HarnessTurnResult) => void;
 	const done = new Promise<HarnessTurnResult>((resolve) => {
@@ -264,6 +278,7 @@ export function startHarnessTurn(
 			durationMs: Math.round(performance.now() - startedAt),
 			promptSent,
 			...(question ? { question } : {}),
+			...(parked ? { parked } : {}),
 		};
 		if (!session) {
 			resolveDone(result);
@@ -275,6 +290,43 @@ export function startHarnessTurn(
 		// A hung turn is dropped, not awaited: its session closes in the background.
 		if (outcome === "interrupted") resolveDone(result);
 		else void closing.then(() => resolveDone(result));
+	};
+
+	const emit = (event: { type: string } & Record<string, unknown>) => {
+		const projected = projectSessionEvent(event);
+		if (projected) onEvent(projected);
+	};
+	// The user approved a parked batch: dev3 runs it through the session's own tools, never the model re-issuing it.
+	const runApproved = async (decision: HarnessTurnDecision): Promise<ApprovalDetails> => {
+		const parkedIds = decision.calls.map((call) => call.toolCallId);
+		if (decision.decision !== "run") return { decision: decision.decision, parked: parkedIds, ran: [] };
+		const live = session as AgentSession;
+		const matched = matchParkedCalls(live.agent.state.messages, decision.calls);
+		if (!matched) return { decision: "changed", parked: parkedIds, ran: [] };
+		const ran: ApprovalDetails["ran"] = [];
+		for (const call of matched.calls) {
+			if (cancel.signal.aborted) break;
+			const id = `${call.id}:approved`;
+			const tools = live.agent.state.tools;
+			emit({ type: "tool_execution_start", toolCallId: id, toolName: call.name, args: call.arguments });
+			const outcome = await pi.runToolCall({ ...call, id } as never, {
+				tools,
+				assistantMessage: matched.message as never,
+				context: { systemPrompt: "", messages: live.agent.state.messages, tools },
+				signal: cancel.signal,
+				onUpdate: (partialResult: unknown) => emit({ type: "tool_execution_update", toolCallId: id, toolName: call.name, partialResult }),
+			} as never);
+			emit({ type: "tool_execution_end", toolCallId: id, toolName: call.name, result: outcome.result, isError: outcome.isError });
+			const details = outcome.result.details as { patch?: unknown } | undefined;
+			ran.push({
+				id,
+				name: call.name,
+				args: call.arguments,
+				result: { content: outcome.result.content, ...(typeof details?.patch === "string" ? { details: { patch: details.patch } } : {}) },
+				isError: outcome.isError,
+			});
+		}
+		return { decision: "run", parked: parkedIds, ran };
 	};
 
 	const run = async (): Promise<void> => {
@@ -319,9 +371,11 @@ export function startHarnessTurn(
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
-				{ name: "dev3-ask-user", factory: askUserExtension((asked) => (question = asked)) },
+				{ name: ASK_USER_EXTENSION, factory: askUserExtension((asked) => (question = asked)) },
+				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => (parked = calls)) }] : []),
+				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
-				{ name: "tool-search", factory: pi.createToolSearchExtension(), replaceable: true },
+				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
 				{ name: "mcp", factory: pi.createMcpExtension(), replaceable: true },
 			],
 		});

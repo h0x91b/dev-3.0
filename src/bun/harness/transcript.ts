@@ -6,10 +6,13 @@ import { readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, toolResultView } from "./tool-view";
 
 interface SessionEntry {
 	type: string;
+	customType?: string;
+	details?: unknown;
 	id?: string;
 	parentId?: string | null;
 	timestamp?: string;
@@ -187,16 +190,41 @@ function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>)
 	};
 }
 
+/** What came of a parked batch (H4b-2a), from the message dev3's extension stored ahead of the next prompt. */
+function toApproval(entry: SessionEntry): HarnessTranscriptMessage | null {
+	if (entry.type !== "custom_message" || entry.customType !== APPROVAL_MESSAGE_TYPE || typeof entry.id !== "string") return null;
+	const details = entry.details as Partial<ApprovalDetails> | undefined;
+	if (typeof details?.decision !== "string") return null;
+	const ran = Array.isArray(details.ran) ? details.ran : [];
+	return {
+		id: entry.id,
+		at: entry.timestamp ?? "",
+		role: "approval",
+		decision: details.decision,
+		parked: Array.isArray(details.parked) ? details.parked.filter((id): id is string => typeof id === "string") : [],
+		blocks: ran.map((run) => ({ kind: "tool" as const, id: String(run.id), name: String(run.name), args: clipToolArgs(String(run.name), run.args), result: toolResultView(run.result, run.isError === true) })),
+	};
+}
+
+const HELD_FOR_THE_USER: ReadonlySet<string> = new Set([PARKED_REASON, PARKED_BATCH_REASON]);
+
 /**
- * Drops the empty, aborted message pi stores when dev3 cuts a run after an `ask_user` question (review 2576 B1):
- * the turn ended on the question, nobody stopped it.
+ * Drops the empty, aborted message pi stores when dev3 cuts a run after an `ask_user` question or a parked batch
+ * (review 2576 B1): the turn ended waiting for the user, nobody stopped it.
  */
 export function withoutQuestionCuts(messages: HarnessTranscriptMessage[]): HarnessTranscriptMessage[] {
 	return messages.filter((message, index) => {
 		if (message.role !== "assistant" || !message.stopped || message.error || message.blocks.length > 0) return true;
 		const previous = messages[index - 1];
-		const asked = previous?.role === "assistant" && previous.blocks.some((block) => block.kind === "tool" && block.name === "ask_user" && block.result && !block.result.isError);
-		return !asked;
+		const waited =
+			previous?.role === "assistant" &&
+			previous.blocks.some(
+				(block) =>
+					block.kind === "tool" &&
+					block.result &&
+					((block.name === "ask_user" && !block.result.isError) || (block.result.isError && HELD_FOR_THE_USER.has(block.result.text))),
+			);
+		return !waited;
 	});
 }
 
@@ -232,8 +260,46 @@ export async function readHarnessTranscript(
 			const message = entry ? toMessage(entry, results) : null;
 			if (message) newestFirst.push(message);
 			if (newestFirst.length >= limit) return page(wanted !== null);
+		} else if (head.type === "custom_message") {
+			const entry = parsed ?? parseLine(line, true);
+			const approval = entry ? toApproval(entry) : null;
+			if (approval) newestFirst.push(approval);
+			if (newestFirst.length >= limit) return page(wanted !== null);
 		}
 		if (wanted === null) break;
 	}
 	return page(false);
+}
+
+/** A tool call exactly as the session stored it: the arguments an approved call would run with. */
+export interface StoredToolCall {
+	id: string;
+	name: string;
+	arguments: unknown;
+}
+
+/**
+ * The calls of the newest assistant message on the active branch that holds `toolCallId`, unclipped, or null when
+ * there is none. The parked batch's card shows these in full (review 2577 W5).
+ */
+export async function readStoredToolCalls(dir: string, sessionId: string, toolCallId: string): Promise<StoredToolCall[] | null> {
+	const file = findHarnessSessionFile(dir, sessionId);
+	if (!file) return null;
+	let wanted: string | null | undefined;
+	for await (const line of linesFromEnd(file)) {
+		const { head, parsed } = headOf(line);
+		if (!head || head.type === "session") continue;
+		if (wanted !== undefined && head.id !== wanted) continue;
+		wanted = head.parentId;
+		if (head.type === "message" && (head.role === undefined || head.role === "assistant")) {
+			const message = (parsed ?? parseLine(line))?.message;
+			const content = message?.role === "assistant" && Array.isArray(message.content) ? (message.content as ContentBlock[]) : [];
+			const calls = content.flatMap((block) =>
+				block?.type === "toolCall" && typeof block.id === "string" && typeof block.name === "string" ? [{ id: block.id, name: block.name, arguments: block.arguments }] : [],
+			);
+			if (calls.some((call) => call.id === toolCallId)) return calls;
+		}
+		if (wanted === null) break;
+	}
+	return null;
 }

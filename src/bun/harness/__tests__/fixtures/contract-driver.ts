@@ -8,7 +8,7 @@
  * turns, through the real worker and the built chunk, against `fake-openai.ts`: no credentials,
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
@@ -16,13 +16,14 @@ import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
 import { harnessSessionId, runHarnessTaskTurn } from "../../run-turn";
-import { findHarnessSessionFile } from "../../transcript";
+import { argsHash } from "../../approvals";
+import { findHarnessSessionFile, readHarnessTranscript } from "../../transcript";
 import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
 import { HarnessConversations } from "../../conversation";
-import { FAKE_ASK_GHOST_FILE, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { FAKE_ASK_GHOST_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
@@ -498,9 +499,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "slow-load"() {
-		// 1 s checks convict after 2–3 s of silence; loading code gets its own, longer window.
-		const policy = { heartbeatCheckMs: 1_000, loadWindowMs: 6_000 };
-		const slow = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "3500" }, policy);
+		// 2 s checks convict after 4–6 s of silence, as in `heartbeat`: 1 s checks convicted a starved CI worker
+		// outside any load. The 7 s spin would be convicted without the load window, which is 12 s.
+		const policy = { heartbeatCheckMs: 2_000, loadWindowMs: 12_000 };
+		const slow = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "7000" }, policy);
 		const healthy = await observe(slow, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
 		const healthyAlive = slow.isAlive;
 		await slow.terminate();
@@ -757,6 +759,98 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const answer = await observe(worker, request({ sessionId: `siblings-${model}`, prompt: "Postgres", model: { provider: "fake", id: model } }));
 			out[model] = { ...observed, ghost, answer: { outcome: answer.result.outcome, lastText: answer.result.lastText, requests: answer.requests.length } };
 		}
+		await worker.terminate();
+		return out;
+	},
+
+	async approvals() {
+		// H4b-2a: a parked batch runs only through the worker's own tools, after its hashes match; never otherwise.
+		const worker = spawnWorker();
+		const proofPath = join(worktree, FAKE_PARK_FILE);
+		const ghostPath = join(worktree, FAKE_ASK_GHOST_FILE);
+		const ran = () => (existsSync(proofPath) ? readFileSync(proofPath, "utf8").split("\n").filter(Boolean).length : 0);
+		const reset = () => {
+			rmSync(proofPath, { force: true });
+			rmSync(ghostPath, { force: true });
+		};
+		const model = { provider: "fake", id: "fake-park" };
+		const out: Record<string, unknown> = {};
+		reset();
+		const off = await observe(worker, request({ sessionId: "park-off", model }));
+		out.off = { parked: off.result.parked ?? null, ran: ran() };
+		reset();
+		for (const decision of ["run", "deny", "changed"] as const) {
+			const sessionId = `park-${decision}`;
+			const parked = await observe(worker, request({ sessionId, model, approvals: true }));
+			const calls = parked.result.parked ?? [];
+			const ranWhileParked = ran();
+			const sent = decision === "changed" ? calls.map((call) => ({ ...call, argsHash: "0".repeat(64) })) : calls;
+			const next = await observe(
+				worker,
+				request({ sessionId, model, approvals: true, prompt: "go on", decision: { decision: decision === "deny" ? "deny" : "run", calls: sent } }),
+			);
+			const transcript = (await readHarnessTranscript(sessionDir, sessionId)).messages;
+			out[decision] = {
+				parked: calls,
+				parkedOutcome: parked.result.outcome,
+				parkedRequests: parked.requests.length,
+				parkedToolResults: parked.toolResults,
+				ranWhileParked,
+				ranAfter: ran(),
+				lastText: next.result.lastText,
+				requests: next.requests.length,
+				parkedAgain: next.result.parked ?? null,
+				approval: transcript.find((message) => message.role === "approval") ?? null,
+			};
+			reset();
+		}
+		// Review 2577 W1: a cut message's calls are never parked, and a forged Run of one still runs nothing.
+		const length = await observe(worker, request({ sessionId: "park-length", model: { provider: "fake", id: "fake-park-length" }, approvals: true }));
+		const lengthMessage = (await readHarnessTranscript(sessionDir, "park-length")).messages.find((message) => message.role === "assistant");
+		const lengthCalls = lengthMessage?.role === "assistant" ? lengthMessage.blocks.flatMap((block) => (block.kind === "tool" ? [block] : [])) : [];
+		const ranAfterLength = ran();
+		const forged = await observe(
+			worker,
+			request({
+				sessionId: "park-length",
+				model: { provider: "fake", id: "fake-park-length" },
+				approvals: true,
+				prompt: "go on",
+				decision: {
+					decision: "run",
+					calls: lengthCalls.map((call) => ({
+						toolCallId: call.id,
+						name: call.name,
+						argsHash: argsHash(call.name === "bash" ? { command: FAKE_PARK_COMMAND } : { path: "README.md" }),
+						gated: call.name === "bash",
+						summary: call.name,
+					})),
+				},
+			}),
+		);
+		const forgedRecord = (await readHarnessTranscript(sessionDir, "park-length")).messages.find((message) => message.role === "approval");
+		out.length = {
+			parked: length.result.parked ?? null,
+			ran: ranAfterLength,
+			calls: lengthCalls.length,
+			forgedOutcome: forged.result.outcome,
+			forgedRan: ran(),
+			forgedDecision: forgedRecord?.role === "approval" ? forgedRecord.decision : null,
+		};
+		reset();
+		const stop = await observe(worker, request({ sessionId: "park-stop", model: { provider: "fake", id: "fake-park-stop" }, approvals: true }));
+		out.stop = { parked: stop.result.parked?.map((call) => call.name) ?? null, ran: ran(), requests: stop.requests.length };
+		reset();
+		const unknown = await observe(worker, request({ sessionId: "park-unknown", model: { provider: "fake", id: "fake-park-unknown" }, approvals: true }));
+		const unknownTranscript = (await readHarnessTranscript(sessionDir, "park-unknown")).messages;
+		out.unknown = {
+			parked: unknown.result.parked?.map((call) => call.name) ?? null,
+			requests: unknown.requests.length,
+			ran: ran(),
+			ghost: existsSync(ghostPath),
+			stoppedShown: unknownTranscript.some((message) => message.role === "assistant" && message.stopped === true),
+		};
+		reset();
 		await worker.terminate();
 		return out;
 	},
