@@ -1,6 +1,6 @@
-import { isDev3Variant } from "../../shared/dev3-agent";
 import type { ComponentType } from "react";
 import { ACTIVE_STATUSES, taskUsesWorktree } from "../../shared/types";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { useT } from "../i18n";
 import { useIsSimplifyViewApplied } from "../hooks/useIsControlHidden";
 import type { TranslationKey } from "../i18n";

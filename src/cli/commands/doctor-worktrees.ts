@@ -292,8 +292,10 @@ export function readProjects(deps: Pick<WorktreeScanDeps, "dev3Home" | "readFile
 
 function readTasksFile(deps: Pick<WorktreeScanDeps, "readFile">, file: string): RawTask[] {
 	try {
-		const parsed = JSON.parse(deps.readFile(file)) as RawTask[];
-		return Array.isArray(parsed) ? parsed : [];
+		// An imported harness file is an envelope, `{ importedInto, records }`.
+		const parsed = JSON.parse(deps.readFile(file)) as RawTask[] | { records?: unknown };
+		const records = Array.isArray(parsed) ? parsed : parsed?.records;
+		return Array.isArray(records) ? (records as RawTask[]) : [];
 	} catch {
 		return [];
 	}

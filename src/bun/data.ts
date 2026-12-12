@@ -810,17 +810,34 @@ export function importLegacyHarnessRecords(board: readonly Task[], legacy: reado
 	return { imported, toStamp: pending.map((record) => record.id) };
 }
 
-/** The legacy harness file's records, or null without one. Cached by stat like the board, so most reads cost a stat. */
-async function readLegacyHarnessFile(project: Project): Promise<LegacyHarnessRecord[] | null> {
+/**
+ * What the legacy harness file holds. Once imported it is rewritten in place as `{ importedInto, records }`: builds
+ * from before the import iterate the file as an array, so they read it as unreadable and leave it alone instead of
+ * showing every imported task twice (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`, Risks).
+ */
+type LegacyHarnessFile = { records: LegacyHarnessRecord[]; needsEnvelope: boolean };
+const LEGACY_HARNESS_IMPORTED_INTO = "tasks.json";
+
+function parseLegacyHarnessFile(text: string): LegacyHarnessFile {
+	const parsed = JSON.parse(text) as unknown;
+	if (Array.isArray(parsed)) return { records: parsed as LegacyHarnessRecord[], needsEnvelope: true };
+	const records = (parsed as { records?: unknown } | null)?.records;
+	return { records: Array.isArray(records) ? (records as LegacyHarnessRecord[]) : [], needsEnvelope: false };
+}
+
+/**
+ * The legacy harness file, or null without one. A pure read goes through the stat cache and never learns the shape
+ * (it never writes); a mutator's read is fresh, so `needsEnvelope` is only meaningful there.
+ */
+async function readLegacyHarnessFile(project: Project, fresh: boolean): Promise<LegacyHarnessFile | null> {
 	const file = harnessTasksFile(project);
 	const { hit, stat: st } = await cacheLookup(tasksCache, file);
-	if (hit) return hit as LegacyHarnessRecord[];
+	if (hit && !fresh) return { records: hit as LegacyHarnessRecord[], needsEnvelope: false };
 	if (!st) return null;
 	try {
-		const parsed = JSON.parse(await readFile(file, "utf8")) as unknown;
-		const records = Array.isArray(parsed) ? (parsed as LegacyHarnessRecord[]) : [];
-		tasksCache.set(file, { ...st, value: records.map((record) => ({ ...record })) });
-		return records;
+		const legacy = parseLegacyHarnessFile(await readFile(file, "utf8"));
+		tasksCache.set(file, { ...st, value: legacy.records.map((record) => ({ ...record })) });
+		return legacy;
 	} catch (err) {
 		// Never imported, never rewritten: the file stays as it is for the user to repair.
 		log.warn("The legacy harness tasks file cannot be read; nothing is imported from it", { projectId: project.id, error: String(err) });
@@ -828,13 +845,14 @@ async function readLegacyHarnessFile(project: Project): Promise<LegacyHarnessRec
 	}
 }
 
-/** Stamps `importedAt` on `ids` in the legacy file: a content rewrite, never a move or a delete. */
+/** Stamps `importedAt` on `ids` and writes the envelope: a content rewrite at the same path, never a move or a delete. */
 async function stampLegacyHarnessRecords(project: Project, ids: readonly string[]): Promise<void> {
 	const file = harnessTasksFile(project);
-	const records = JSON.parse(await readFile(file, "utf8")) as LegacyHarnessRecord[];
+	const { records } = parseLegacyHarnessFile(await readFile(file, "utf8"));
 	const stamp = new Set(ids);
 	const at = new Date().toISOString();
-	await atomicWriteFile(file, JSON.stringify(records.map((record) => (stamp.has(record.id) && !record.importedAt ? { ...record, importedAt: at } : record))));
+	const stamped = records.map((record) => (stamp.has(record.id) && !record.importedAt ? { ...record, importedAt: at } : record));
+	await atomicWriteFile(file, JSON.stringify({ importedInto: LEGACY_HARNESS_IMPORTED_INTO, records: stamped }));
 	tasksCache.delete(file);
 	log.info("Imported harness tasks into tasks.json", { projectId: project.id, count: ids.length });
 }
@@ -846,8 +864,8 @@ async function stampLegacyHarnessRecords(project: Project, ids: readonly string[
  */
 async function rawLoadTasks(project: Project, options?: { strict?: boolean; persistMigrations?: boolean }): Promise<Task[]> {
 	const board = await readTaskFile(project, options);
-	const legacy = await readLegacyHarnessFile(project);
-	const { imported, toStamp } = legacy ? importLegacyHarnessRecords(board.tasks, legacy) : { imported: [], toStamp: [] };
+	const legacy = await readLegacyHarnessFile(project, !!options?.persistMigrations);
+	const { imported, toStamp } = legacy ? importLegacyHarnessRecords(board.tasks, legacy.records) : { imported: [], toStamp: [] };
 	backfillTaskFields(imported);
 	const tasks = [...board.tasks, ...imported];
 	let dirty = board.dirty || (imported.length > 0 && !!options?.persistMigrations);
@@ -880,7 +898,7 @@ async function rawLoadTasks(project: Project, options?: { strict?: boolean; pers
 
 	if (dirty && options?.persistMigrations) await rawSaveTasks(project, tasks);
 	// tasks.json first: a crash in between finds the records already on the board and only stamps them.
-	if (toStamp.length > 0 && options?.persistMigrations) await stampLegacyHarnessRecords(project, toStamp);
+	if ((toStamp.length > 0 || legacy?.needsEnvelope) && options?.persistMigrations) await stampLegacyHarnessRecords(project, toStamp);
 	rememberHarnessTaskIds(project.id, tasks.filter(isDev3Variant).map((task) => task.id));
 	return tasks;
 }
@@ -1069,9 +1087,7 @@ export async function addTask(
 		epicId?: string;
 	},
 ): Promise<Task> {
-	if (extras?.agentId === DEV3_AGENT_ID && !isOwnHarnessEnabled()) {
-		throw new Error("Harness tasks are off. Turn on Settings → Advanced Experience → Own harness first.");
-	}
+	if (extras?.agentId === DEV3_AGENT_ID && !isOwnHarnessEnabled()) throw new Error(OWN_HARNESS_OFF_ERROR);
 	return withTasksLock(project, async () => {
 		const title = extras?.title?.trim() || titleFromDescription(description);
 		log.info("Creating task", { projectId: project.id, title, status });
@@ -1493,6 +1509,13 @@ export async function moveTaskToProject(
 	);
 }
 
+const OWN_HARNESS_OFF_ERROR = "Harness tasks are off. Turn on Settings → Advanced Experience → Own harness first.";
+
+/** A To Do task that never had a worktree: the only kind a terminal agent may still hand to dev3's own harness. */
+function isUnstartedTask(task: Task): boolean {
+	return task.status === "todo" && !task.worktreePath;
+}
+
 /**
  * Apply `updates` to `tasks[idx]` in place. `changed` tells the caller whether the
  * array was touched at all, so a no-op never rewrites the file: on a big board
@@ -1521,6 +1544,12 @@ function applyTaskUpdate(
 	if (isDev3Variant(currentTask) && "agentId" in updates && updates.agentId !== DEV3_AGENT_ID) {
 		const { agentId: _agent, configId: _config, accountId: _account, bedrockProfile: _profile, ...rest } = updates;
 		updates = rest;
+	}
+	// The other way is refused once the task has a workspace (its tmux session would be orphaned) or while the
+	// setting is off (the card would vanish).
+	if (!isDev3Variant(currentTask) && updates.agentId === DEV3_AGENT_ID) {
+		if (!isUnstartedTask(currentTask)) throw new Error(`Task ${currentTask.seq} already ran in a terminal; it cannot move to dev3's own harness`);
+		if (!isOwnHarnessEnabled()) throw new Error(OWN_HARNESS_OFF_ERROR);
 	}
 	// Authoritative guard check (runs inside the file lock).
 	if (isStatusGuardBlocked(currentTask.status, options)) {

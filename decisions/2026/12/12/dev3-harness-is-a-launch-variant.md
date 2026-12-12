@@ -28,8 +28,8 @@ account and model nobody picked.
    `importLegacyHarnessTasks` in `src/bun/data.ts`, run at boot from `rehydrateTaskLifecycles` whatever the setting).
    Each record without `importedAt` is copied into `tasks.json` as a dev3 task, keeping its id, worktree path and D2
    folder; a taken seq gets the next free one, while variants of one group keep their shared seq. `tasks.json` is
-   written first, then `importedAt` is stamped in the legacy file as a content rewrite: never a move, rename or
-   delete. A crash between the two only re-stamps. Pure reads show unimported records in memory without writing.
+   written first, then `importedAt` is stamped in the legacy file as a content rewrite that also wraps it as
+   `{ importedInto, records }` (see Risks): never a move, rename or delete. A crash between the two only re-stamps. Pure reads show unimported records in memory without writing.
    `composer.json` choices are not mapped yet (S3 owns account/model on the task).
 5. **Setting off = hidden completely.** D5's seams stay, keyed on `isDev3Variant`: `loadTasks`/`getTask` drop dev3
    records, every save merges the hidden ones back (byte-for-byte, `harness-tasks-data.test.ts`), the push and
@@ -44,6 +44,16 @@ account and model nobody picked.
 - **Older builds (v1.66.x and earlier) see dev3 tasks** as ordinary cards: opening one fails with "Agent not found:
   builtin-dev3" before any tmux session exists, so no agent runs. That holds only while `builtin-dev3` stays out of
   `agents.json`, which is pinned. Reopening a completed one there starts the default agent: an explicit user action.
+  So does launching a To Do dev3 task there: the Launch dialog makes it a terminal task for good once an agent is picked.
+- **An older build's boot marks an active dev3 task idle** (no tmux session to find). Nothing here writes it back, so
+  `isTaskDisconnected` is false for every dev3 task: it has no terminal to lose.
+- **Builds from before the import (main between the harness file and this change, e.g. v1.66.1 ebceeac0)** load
+  `tasks.json` and `harness-tasks.json` together. After the import the legacy file is rewritten in place as
+  `{ importedInto, records }`: those builds cannot iterate it, treat it as unreadable and leave it out of their saves,
+  instead of showing every imported task twice and writing `seqAliases` into it. The importer reads both shapes.
+- **A terminal task never becomes a dev3 task once it has a workspace** (worktree, or any status but To Do): its tmux
+  session would be orphaned, so `applyTaskUpdate` refuses. A To Do task without one may launch on dev3 while the setting
+  is on. The other direction is dropped silently, because legacy start paths stamp a terminal agent.
 - **"Hidden" holds only in builds that know dev3**; the parallel file used to hide them from older builds too.
 - **Hidden records lost on save**: the largest risk of one shared file; every mutator is covered by a while-off test.
 - **An older build's boot sends a `preparing` + dead task to To Do**: a prepared dev3 variant leaves `preparing` through

@@ -1,6 +1,6 @@
-import { isDev3Variant } from "../../shared/dev3-agent";
 import type { Context, Fiber } from "cordis";
 import type { Project, TaskPriority, TaskStatus } from "../../shared/types";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { ACTIVE_STATUSES, getTaskTitle, isTaskDisconnected } from "../../shared/types";
 import { buildTaskDeepLink } from "../../shared/deep-link";
 import type { BuiltinPlugin } from "../plugins/runtime";

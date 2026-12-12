@@ -1,7 +1,7 @@
-import { isDev3Variant } from "../../shared/dev3-agent";
 import { useEffect, useRef } from "react";
 import type { Dispatch, MutableRefObject } from "react";
 import type { Project, Task } from "../../shared/types";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import type { AppAction, Route } from "../state";
 import type { NavigationGuard } from "../navigation-guard";
 import { api } from "../rpc";

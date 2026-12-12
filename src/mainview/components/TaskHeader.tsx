@@ -1,10 +1,10 @@
-import { isDev3Variant } from "../../shared/dev3-agent";
 import { useState, useRef, useCallback, useEffect, type Dispatch, type MouseEvent as ReactMouseEvent } from "react";
 import { TaskRefText } from "./TaskRefText";
 import { toast } from "../toast";
 import { toastClearanceRef } from "../toast-clearance";
 import { confirm } from "../confirm";
 import type { Task, Project, PortInfo, ResourceUsage, TaskPRBadgeInfo } from "../../shared/types";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import LabelChip from "./LabelChip";
 import { formatDate } from "./NoteItem";
 import { ACTIVE_STATUSES, getTaskTitle, resolveTaskCompareBaseBranch } from "../../shared/types";
