@@ -58,9 +58,9 @@ import * as repoConfig from "../repo-config";
 import { isTaskSoundEnabled, type TaskSoundStatus } from "../../shared/task-sound-statuses";
 import { loadSettingsSync } from "../settings";
 import { getUserShell } from "../shell-env";
-import { spawn } from "../spawn";
 import { stopOpenCodeServers } from "../opencode-server";
 import { reapWorktreeProcesses } from "../worktree-reaper";
+import { killProcessTree } from "../process-tree-kill";
 import { forgetWorktreeTrust } from "../worktree-trust";
 import {
 	activeTmuxConfigPath,
@@ -1011,8 +1011,8 @@ async function killPreparationProcesses(taskId: string): Promise<void> {
 	} = markTaskPreparationCancelled(taskId);
 	for (const pid of pids) {
 		try {
-			const proc = spawn(["kill", "-9", String(pid)], { stdout: "pipe", stderr: "pipe" });
-			await proc.exited;
+			// The whole tree: an orphaned child keeps writing into the task folder the cleanup below judges and removes.
+			await killProcessTree(pid);
 		} catch (error) {
 			log.warn("Failed to kill preparation process", { taskId: taskId.slice(0, 8), pid, error: String(error) });
 		}
