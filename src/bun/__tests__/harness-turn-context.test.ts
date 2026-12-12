@@ -1,0 +1,60 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Project, Task } from "../../shared/types";
+
+vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
+vi.mock("../harness-task-env", () => ({ dev3TaskEnv: vi.fn(async () => ({ DEV3_TASK_ID: "t1", DEV3_PORT0: "4100" })) }));
+
+import * as data from "../data";
+import { dev3TaskEnv } from "../harness-task-env";
+import { harnessTurnContext } from "../harness-turn-context";
+import { harnessSkillBodyFor } from "../../shared/agent-skill-content";
+
+const project = { id: "p1", path: "/repo", kind: undefined } as unknown as Project;
+const task = { id: "t1", worktreePath: "/wt", branchName: "feat/x", notes: [] } as unknown as Task;
+const ids = { projectId: "p1", taskId: "t1" };
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	vi.mocked(data.getProject).mockResolvedValue(project);
+	vi.mocked(data.getTask).mockResolvedValue(task);
+});
+
+describe("a dev3 harness turn's context", () => {
+	it("carries the task's env and the harness protocol, with no notes block when there are none", async () => {
+		const context = await harnessTurnContext(ids);
+		expect(dev3TaskEnv).toHaveBeenCalledWith(project, task, "/wt", "feat/x");
+		expect(context.taskEnv).toEqual({ DEV3_TASK_ID: "t1", DEV3_PORT0: "4100" });
+		expect(context.appendSystemPrompt).toEqual([harnessSkillBodyFor("worktree")]);
+	});
+
+	it("adds the task's recent notes as their own block", async () => {
+		const note = { id: "n1", content: "Root cause: the lock is taken twice", createdAt: "2026-12-12T10:00:00.000Z", source: "agent" };
+		vi.mocked(data.getTask).mockResolvedValue({ ...task, notes: [note] } as unknown as Task);
+		const context = await harnessTurnContext(ids);
+		expect(context.appendSystemPrompt).toHaveLength(2);
+		expect(context.appendSystemPrompt?.[1]).toContain("## Recent dev3 notes on this task");
+		expect(context.appendSystemPrompt?.[1]).toContain("the lock is taken twice");
+	});
+
+	it("gives a task with no folder yet nothing", async () => {
+		vi.mocked(data.getTask).mockResolvedValue({ ...task, worktreePath: null } as unknown as Task);
+		expect(await harnessTurnContext(ids)).toEqual({});
+		expect(dev3TaskEnv).not.toHaveBeenCalled();
+	});
+});
+
+describe("the harness protocol body", () => {
+	const body = harnessSkillBodyFor("worktree");
+	it("leaves out what a terminal-less agent cannot do and says its turns own the status", () => {
+		expect(body).toContain("dev3's own harness");
+		expect(body).toContain("ask_user");
+		expect(body).not.toContain("dev3 pane run");
+		expect(body).not.toContain("dev3 peek");
+	});
+
+	it("keeps the lifecycle duties every dev3 agent has", () => {
+		for (const section of ["## Overview (MANDATORY)", "## Notes", "## Getting the user's attention", "### Completing a task"]) {
+			expect(body).toContain(section);
+		}
+	});
+});

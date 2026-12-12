@@ -238,7 +238,14 @@ export interface ConversationDeps {
 	approvalsEnabled?: () => boolean;
 	/** The worktree's commit, checked again before an approved batch runs. */
 	headSha?: (worktreePath: string) => Promise<string | null>;
+	/** What each turn carries beside its message: the task's env and the harness protocol (H4c). Read per turn. */
+	turnContext?: (ids: TaskIds) => Promise<HarnessTurnContext>;
 	now?: () => number;
+}
+
+export interface HarnessTurnContext {
+	taskEnv?: Record<string, string>;
+	appendSystemPrompt?: string[];
 }
 
 type TaskIds = { projectId: string; taskId: string };
@@ -624,7 +631,9 @@ export class HarnessConversations {
 		};
 		let started: (runId: string) => void = () => {};
 		const startedRun = new Promise<string>((resolve) => (started = resolve));
-		const turn = runHarnessTaskTurn({
+		const context = this.deps.turnContext?.(ids) ?? Promise.resolve({});
+		const turn = context.then((extra) => runHarnessTaskTurn({
+			...extra,
 			dev3Home: this.deps.dev3Home,
 			project,
 			task: { id: task.id, worktreePath: task.worktreePath as string, foreignCode: task.foreignCode },
@@ -660,7 +669,7 @@ export class HarnessConversations {
 				if (entry.runId) forward(entry.runId, event);
 				else early.push(event);
 			},
-		});
+		}));
 		// What arrived during a turn pi answered goes out as the next one. A stopped turn, or one that never
 		// reached pi (refused, failed), drains nothing: the next would end the same way, again and again.
 		const after = (answered: boolean): boolean => answered && entry.runId !== null && !entry.stoppedBy;
