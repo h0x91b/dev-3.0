@@ -7,10 +7,12 @@
  */
 import { heapStats } from "bun:jsc";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import {
 	HEARTBEAT_INTERVAL_MS,
+	type HarnessModelInfo,
 	type HarnessTurnResult,
 	type HarnessWorkerData,
 	type HarnessWorkerStats,
@@ -80,6 +82,21 @@ function unstartedResult(runId: string, outcome: HarnessTurnResult["outcome"], p
 	} satisfies HarnessTurnResult;
 }
 
+async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: string }> {
+	try {
+		const pi = await whileLoadingCode(loadPi);
+		const runtime = await pi.ModelRuntime.create({
+			authPath: join(config.agentDir, "auth.json"),
+			modelsPath: join(config.agentDir, "models.json"),
+		});
+		const available = await runtime.getAvailable();
+		return { models: available.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id })) };
+	} catch (error) {
+		piModule = null;
+		return { error: String((error as Error)?.message ?? error) };
+	}
+}
+
 async function collectStats(): Promise<HarnessWorkerStats> {
 	// Finalizers run after a collection, on a later tick: collect, let them run, collect again.
 	Bun.gc(true);
@@ -112,6 +129,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	}
 	if (request.op === "stats") {
 		post({ type: "stats", stats: await collectStats() });
+		return;
+	}
+	if (request.op === "models") {
+		post({ type: "models", requestId: request.requestId, ...(await listModels()) });
 		return;
 	}
 	const { runId } = request.request;

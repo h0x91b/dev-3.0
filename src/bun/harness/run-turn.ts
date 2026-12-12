@@ -45,6 +45,8 @@ export interface HarnessTaskTurn {
 	defaultTools?: string[];
 	deadlines?: Partial<HarnessTurnDeadlines>;
 	onEvent?: (event: HarnessEvent) => void;
+	/** Called once the lock is held and the run is in the ledger, before the worker gets the turn. */
+	onStarted?: (runId: string) => void;
 }
 
 /** Runs one turn under the task's lock. Throws `HarnessTaskBusyError` when another turn holds it. */
@@ -91,6 +93,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			instance: DEV3_INSTANCE,
 			piVersion: turn.worker.piVersion || undefined,
 		});
+		turn.onStarted?.(runId);
 		const result = await turn.worker.runTurn(
 			{
 				runId,

@@ -74,7 +74,15 @@ export type HostToWorker =
 	| { op: "turn"; request: HarnessTurnRequest }
 	| { op: "abort"; runId: string; graceMs: number }
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */
-	| { op: "stats" };
+	| { op: "stats" }
+	/** The models this account can run: pi's built-in list and its `models.json`, narrowed to signed-in providers. */
+	| { op: "models"; requestId: string };
+
+export interface HarnessModelInfo {
+	provider: string;
+	id: string;
+	name: string;
+}
 
 /** Taken after a full GC. `heapUsedMb` is informational: JIT code makes it swing by tens of MB. */
 export interface HarnessWorkerStats {
@@ -95,7 +103,8 @@ export type WorkerToHost =
 	| { type: "loading-code"; depth: number }
 	/** Sent every `HEARTBEAT_INTERVAL_MS` with the worker's own clock (design n4). */
 	| { type: "heartbeat"; at: number }
-	| { type: "stats"; stats: HarnessWorkerStats };
+	| { type: "stats"; stats: HarnessWorkerStats }
+	| { type: "models"; requestId: string; models?: HarnessModelInfo[]; error?: string };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

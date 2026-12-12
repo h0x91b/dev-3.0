@@ -1,0 +1,94 @@
+/**
+ * The conversation view's RPC (H2b): a harness task's transcript, composer and turns. Every
+ * handler refuses while `experimentalOwnHarness` is off. The work is in `harness/conversation.ts`.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ENV_UNSET } from "../../shared/agent-accounts";
+import type { HarnessComposerChoice, HarnessModelRef } from "../../shared/harness-conversation";
+import type { Project, Task } from "../../shared/types";
+import { agentDirAccountDir, defaultAccountPaths, getActiveAgentDirSessionEnv, listAgentAccounts } from "../agent-accounts";
+import * as data from "../data";
+import { isHarnessTask } from "../harness-visibility";
+import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
+import { harnessAccountWorker, type HarnessAccount } from "../harness/runner";
+import { DEV3_HOME } from "../paths";
+import { liveStorage } from "../project-storage-live";
+import { getPushMessage } from "./shared";
+
+/** pi's startup model in the account's settings.json (`defaultProvider` + `defaultModel`). */
+export function piAccountDefaultModel(agentDir: string): HarnessModelRef | null {
+	const file = join(agentDir, "settings.json");
+	try {
+		if (!existsSync(file)) return null;
+		const settings = JSON.parse(readFileSync(file, "utf8")) as { defaultProvider?: unknown; defaultModel?: unknown };
+		const { defaultProvider: provider, defaultModel: id } = settings;
+		return typeof provider === "string" && provider && typeof id === "string" && id ? { provider, id } : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The env a terminal pi launch on this account gets, split into its agent dir and the rest. */
+export async function piHarnessAccount(accountId: string): Promise<HarnessAccount> {
+	const env = await getActiveAgentDirSessionEnv("pi", accountId);
+	const agentDir = env.PI_CODING_AGENT_DIR;
+	if (!agentDir || agentDir === ENV_UNSET) throw new Error(`Unknown pi account ${accountId}`);
+	const rest = Object.fromEntries(Object.entries(env).filter(([key, value]) => key !== "PI_CODING_AGENT_DIR" && value !== ENV_UNSET));
+	return { id: accountId, agentDir, env: rest };
+}
+
+const defaultDeps: ConversationDeps = {
+	dev3Home: DEV3_HOME,
+	piAccounts: async () => {
+		const { pi } = await listAgentAccounts();
+		return {
+			accounts: pi.accounts.map((account) => ({
+				id: account.id,
+				label: account.label,
+				signedIn: account.providerLogins ? account.providerLogins.length > 0 : null,
+			})),
+			activeId: pi.activeId,
+		};
+	},
+	defaultModel: (accountId) => piAccountDefaultModel(agentDirAccountDir("pi", accountId, defaultAccountPaths())),
+	account: piHarnessAccount,
+	worker: harnessAccountWorker,
+	push: (event) => getPushMessage()?.("harnessConversationEvent", event),
+};
+
+let conversations = new HarnessConversations(defaultDeps);
+
+/** Test-only. */
+export function _setHarnessConversationDeps(deps: Partial<ConversationDeps>): void {
+	conversations = new HarnessConversations({ ...defaultDeps, ...deps });
+}
+
+async function harnessTask(params: { projectId: string; taskId: string }): Promise<{ project: Project; task: Task }> {
+	const project = liveStorage(await data.getProject(params.projectId));
+	const task = await data.getTask(project, params.taskId);
+	if (!isHarnessTask(task)) throw new Error("Only a harness task has a conversation");
+	return { project, task };
+}
+
+export const harnessConversationHandlers = {
+	async getHarnessConversation(params: { projectId: string; taskId: string }) {
+		const { project, task } = await harnessTask(params);
+		return conversations.conversation(project, task);
+	},
+	async listHarnessModels(params: { accountId: string }) {
+		return conversations.models(params.accountId);
+	},
+	async setHarnessComposerChoice(params: { projectId: string; taskId: string; choice: HarnessComposerChoice }) {
+		const { project, task } = await harnessTask(params);
+		return conversations.setChoice(project, task.id, params.choice);
+	},
+	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string }) {
+		const { project, task } = await harnessTask(params);
+		return conversations.send(project, task, params.text);
+	},
+	async abortHarnessTurn(params: { projectId: string; taskId: string }) {
+		const { task } = await harnessTask(params);
+		return { aborted: conversations.abort(task.id) };
+	},
+};

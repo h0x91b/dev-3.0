@@ -17,6 +17,8 @@ import { LOCK_FILE } from "../../lock";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
+import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
+import { HarnessConversations } from "../../conversation";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
@@ -589,6 +591,34 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			ledger: readLedger(dir),
 			lockAtEnd: existsSync(join(dir, LOCK_FILE)),
 		};
+	},
+
+	async conversation() {
+		// The H2b service end to end: the composer's account and model, two messages, the transcript.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const conversations = new HarnessConversations({
+			dev3Home: join(workDir, "conversation-home"),
+			piAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+		});
+		const project = { id: "p-conversation", path: join(workDir, "conversation-project") };
+		const task = { id: "t-conversation", worktreePath: worktree };
+		const models = await conversations.models("contract");
+		const before = await conversations.conversation(project, task);
+		const runs: string[] = [];
+		for (const text of ["hello", "and **again**"]) {
+			const { runId } = await conversations.send(project, task, text);
+			runs.push(runId);
+			await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), `the end of "${text}"`);
+		}
+		const after = await conversations.conversation(project, task);
+		await worker.terminate();
+		return { models, before, after, runs, pushes };
 	},
 
 	async "memory-leak"() {

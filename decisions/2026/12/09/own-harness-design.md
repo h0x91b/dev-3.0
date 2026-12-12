@@ -442,6 +442,25 @@ Plugin tiers:
 - **Trusted tier:** pi extensions in the account's worker (D1).
 - **Never slots:** the composer's send path, approvals, `ask_user` answers, secret prompts, account and model pickers.
 
+**Account and model (decided 2026-12-12, option B).** The composer owns an account and model picker. The choice is
+kept per task in its D2 folder (`composer.json`) and, as the default for other tasks, in
+`<dev3Home>/data/harness-composer.json`. The default order is the task's own choice, the last one used, the pi
+registry's default account, then any account not known to be signed out; the model defaults to that account's
+`defaultProvider`/`defaultModel` in its `settings.json`. Only dev3's managed pi accounts are offered, never `~/.pi/agent`
+itself. With none usable the composer is disabled and points to Settings → Accounts. Rejected: one global harness
+account (no per-task choice), and a pick at task creation stored on `Task` (a schema change, fixed for the whole
+conversation).
+
+*H2b-1 (built):* `src/bun/harness/conversation.ts` (`HarnessConversations`) with the RPC domain
+`rpc-handlers/harness-conversation.ts`: `getHarnessConversation`, `listHarnessModels` (the account's own worker
+lists them: `ModelRuntime.getAvailable()`), `setHarnessComposerChoice`, `sendHarnessMessage` (resolves once the turn
+holds the lock) and `abortHarnessTurn`; turn progress goes out as the `harnessConversationEvent` push (`turn-started`,
+`assistant-delta`, `assistant-done`, `turn-ended`). The transcript is read on the main thread without pi
+(`transcript.ts`): the path from pi's newest session entry to the root, user and assistant text only. Every handler
+refuses while the setting is off.
+- **QA isolation:** a managed pi account links the non-private entries of `~/.pi/agent` into its dir, `models.json`
+  included, which may hold API keys. A QA instance therefore needs its own `HOME`, not only its own `DEV3_HOME`.
+
 ### D5. Release isolation: one setting; off means hidden (decided by the user)
 
 `experimentalOwnHarness`, default off, in Settings → Advanced Experience. A task is a harness task when it has the new
@@ -541,7 +560,7 @@ builds, but it would make it the only setting that does.
 | **S0** | Spike, not merged as product code: pi built as a chunk inside Electrobun's build, a worker started from the packaged `.app`, the fake-endpoint turn with an extension, an image and codemode; the size delta measured on the real artifact. A failure reopens D1 |
 | **H1** | The setting, `Task.agentHost`, `harness-tasks.json` with its seq and alias rule, the harness worktree root, the shared tasks-file helper for every direct reader (D5), the glossary entry, the D5 choke-point filter, the `loadTasks` caller classification and its test, the exit code; the create flow and an empty view in place of the terminal; boot recovery skips harness tasks in this build |
 | **H2a** | `src/bun/harness/` headless: account worker, turn, D2 storage and ledger, lock, deadlines, heartbeat, recycle. Contract tests against the fake endpoint, which becomes a fixture: everything in Investigation §1, §5 and the Appendix, plus the `foreignCode` trust test (D1). Also a memory regression check. *Split in two PRs (2026-12-12): the chunk, account worker, turn and contract tests first (#2566); D2 storage, ledger, lock, deadlines, heartbeat, recycling and the memory check second. Folder retention moves to H4c* |
-| **H2b** | Host-owned composer; transcript RPC and push events; the Markdown conversation view, text only |
+| **H2b** | Host-owned composer; transcript RPC and push events; the Markdown conversation view, text only. *Split in two PRs (2026-12-12): H2b-1 the backend (transcript, composer choice, send/abort, push events), H2b-2 the view and composer UI* |
 | **H3** | Tool cards, thinking, streaming polish, images and links per D4, the interrupted and version states |
 | **H4a** | Statuses from events, the `harness` arm of `deliverAgentPrompt`, the on-disk queue |
 | **H4b** | Hybrid approvals, injected approved calls, `ask_user` |

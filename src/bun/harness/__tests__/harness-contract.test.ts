@@ -51,6 +51,7 @@ const SCENARIOS = [
 	"recycle",
 	"refusal",
 	"task-turn",
+	"conversation",
 	"memory",
 	"memory-leak",
 ] as const;
@@ -454,6 +455,46 @@ describe("H2a storage (design D2): version refusal, ledger, lock", () => {
 		const ends = out.ledger.filter((r): r is Extract<LedgerRecord, { type: "run-end" }> => r.type === "run-end");
 		expect(ends.filter((r) => r.outcome === "settled" && r.runId !== "future").every((r) => r.piVersion === "1.7.0")).toBe(true);
 		expect(ends[ends.length - 1]).toMatchObject({ outcome: "refused", piVersion: "" });
+	});
+});
+
+describe("conversation (H2b)", () => {
+	type Conversation = {
+		models: { provider: string; id: string }[];
+		before: { messages: unknown[]; composer: { choice: unknown } };
+		after: { messages: { role: string; text: string; model?: string }[]; runningRunId: string | null };
+		runs: string[];
+		pushes: { runId: string; kind: string; delta?: string; outcome?: string }[];
+	};
+
+	it("lists the account's models from its own worker", () => {
+		const { models } = output<Conversation>("conversation");
+		expect(models).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "fake", id: "fake-text" })]));
+	});
+
+	it("sends two messages and reads them back from pi's session as text-only user and assistant turns", () => {
+		const out = output<Conversation>("conversation");
+		expect(out.before.messages).toEqual([]);
+		expect(out.before.composer.choice).toEqual({ accountId: "contract", model: { provider: "fake", id: "fake-text" } });
+		expect(out.after.runningRunId).toBeNull();
+		expect(out.after.messages.map(({ role, text, model }) => ({ role, text, model }))).toEqual([
+			{ role: "user", text: "hello", model: undefined },
+			{ role: "assistant", text: expect.stringMatching(/^done after \d+ messages$/), model: "fake/fake-text" },
+			{ role: "user", text: "and **again**", model: undefined },
+			{ role: "assistant", text: expect.stringMatching(/^done after \d+ messages$/), model: "fake/fake-text" },
+		]);
+	});
+
+	it("pushes each turn's start, its streamed text, and its end, and the text adds up to the reply", () => {
+		const out = output<Conversation>("conversation");
+		for (const [i, runId] of out.runs.entries()) {
+			const own = out.pushes.filter((p) => p.runId === runId);
+			expect(own[0].kind).toBe("turn-started");
+			expect(own[own.length - 1]).toMatchObject({ kind: "turn-ended", outcome: "settled" });
+			expect(own.some((p) => p.kind === "assistant-done")).toBe(true);
+			const streamed = own.filter((p) => p.kind === "assistant-delta").map((p) => p.delta).join("");
+			expect(streamed).toBe(out.after.messages[i * 2 + 1].text);
+		}
 	});
 });
 
