@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // Holds one setup stage open (CONTRACT_HOLD_STAGE) so a test can cancel inside it.
@@ -6,6 +6,9 @@ export default function (pi: ExtensionAPI) {
 	const stage = process.env.CONTRACT_HOLD_STAGE;
 	const hold = async (name: string) => {
 		if (name !== stage) return;
+		// With CONTRACT_HOLD_FLAG set, hold only once that file exists: a warm turn loads the extension first.
+		const flag = process.env.CONTRACT_HOLD_FLAG;
+		if (flag && !existsSync(flag)) return;
 		appendFileSync(process.env.CONTRACT_HOLD_MARKER ?? "/dev/null", `${name}\n`);
 		// "forever": a handler that never settles.
 		if (process.env.CONTRACT_HOLD_MS === "forever") await new Promise(() => {});

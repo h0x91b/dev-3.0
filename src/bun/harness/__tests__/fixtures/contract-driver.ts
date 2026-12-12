@@ -314,18 +314,33 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const plans: [string, string, Partial<HarnessTurnDeadlines>, boolean][] = [
 			["session_start/cancel", "session_start", { abortGraceMs: 1_000 }, true],
 			["input/cancel", "input", { abortGraceMs: 1_000 }, true],
-			["session_start/idle", "session_start", { idleMs: 800, abortGraceMs: 1_000 }, false],
-			["input/wall", "input", { wallMs: 1_500, abortGraceMs: 1_000 }, false],
+			["session_start/idle", "session_start", { idleMs: 2_000, abortGraceMs: 1_000 }, false],
+			["input/wall", "input", { wallMs: 3_000, abortGraceMs: 1_000 }, false],
 		];
 		for (const [name, stage, deadlines, cancel] of plans) {
 			const marker = join(workDir, `hung-${name.replace("/", "-")}`);
-			const worker = spawnWorker({ CONTRACT_HOLD_STAGE: stage, CONTRACT_HOLD_MARKER: marker, CONTRACT_HOLD_MS: "forever" });
+			const flag = `${marker}.flag`;
+			const worker = spawnWorker({
+				CONTRACT_HOLD_STAGE: stage,
+				CONTRACT_HOLD_MARKER: marker,
+				CONTRACT_HOLD_MS: "forever",
+				CONTRACT_HOLD_FLAG: flag,
+			});
+			const hold = [join(extDir, "hold.ts")];
+			// The chunk and the extension load first, so no deadline can fire before the held stage.
+			await observe(worker, request({ extensionPaths: hold }));
+			writeFileSync(flag, "");
 			const before = fake.requests.length;
 			const events: string[] = [];
-			const req = request({ extensionPaths: [join(extDir, "hold.ts")] });
+			const req = request({ extensionPaths: hold });
 			const t0 = performance.now();
+			let settledEarly = false;
 			const pending = worker.runTurn(req, (event) => events.push(event.type), deadlines);
-			await waitFor(() => existsSync(marker), `the hung ${stage} stage`);
+			void pending.then(() => {
+				settledEarly = !existsSync(marker);
+			});
+			await waitFor(() => existsSync(marker) || settledEarly, `the hung ${stage} stage`);
+			if (settledEarly) throw new Error(`${name}: the turn ended before reaching ${stage}`);
 			if (cancel) worker.abort(req.runId, 1_000);
 			const result = await Promise.race([
 				pending,
