@@ -458,6 +458,16 @@ holds the lock) and `abortHarnessTurn`; turn progress goes out as the `harnessCo
 `assistant-delta`, `assistant-done`, `turn-ended`). The transcript is read on the main thread without pi
 (`transcript.ts`): the path from pi's newest session entry to the root, user and assistant text only. Every handler
 refuses while the setting is off.
+- **Review fixes (2569):** a send claims the task before its first await, so a concurrent second send is refused
+  and never ends the first one's turn. `onStarted` fires once the worker holds the turn, so a Stop pressed while the
+  turn starts is passed on and reaches pi's cancel guard. Lifecycle teardown (`destroyTaskPty`) ends a harness
+  task's turn, waiting at most 15 s, before its worktree goes. Text deltas are coalesced (60 ms or 4 KB). A
+  message is capped at 100 000 chars, and the prompt and error a push carries are clipped.
+- **Transcript reading:** the session file is read backwards, asynchronously, in 64 KB chunks. Each line's id,
+  parent and role come from its first 512 bytes, which relies on pi's key order, with a full parse as the
+  fallback. Only the user and assistant entries on the path are parsed. The newest 200 messages come back, with
+  `truncated` set when there are older ones. The leaf is the last entry that has a `parentId` key; the session
+  header is skipped, as in pi's own index.
 - **QA isolation:** a managed pi account links the non-private entries of `~/.pi/agent` into its dir, `models.json`
   included, which may hold API keys. A QA instance therefore needs its own `HOME`, not only its own `DEV3_HOME`.
 

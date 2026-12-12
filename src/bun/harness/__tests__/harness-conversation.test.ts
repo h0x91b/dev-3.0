@@ -6,7 +6,16 @@ import type { HarnessComposerAccount, HarnessConversationEvent } from "../../../
 import { harnessTaskDataDir } from "../../../shared/project-storage";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
-import { COMPOSER_FILE, HarnessConversations, lastChoicePath, type ConversationDeps } from "../conversation";
+import {
+	COMPOSER_FILE,
+	DELTA_FLUSH_CHARS,
+	HarnessConversations,
+	lastChoicePath,
+	MAX_MESSAGE_CHARS,
+	MAX_PUSHED_ERROR_CHARS,
+	MAX_PUSHED_PROMPT_CHARS,
+	type ConversationDeps,
+} from "../conversation";
 import { LOCK_FILE } from "../lock";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
 
@@ -20,30 +29,50 @@ const taskDir = () => harnessTaskDataDir(dev3Home, project, task.id);
 
 const textDelta = (delta: string): HarnessEvent => ({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta } });
 
-/** Streams two deltas, then waits for `release()` before ending the assistant message and the turn. */
-function fakeWorker() {
-	const abort = vi.fn();
+interface FakeScript {
+	deltas?: string[];
+	result?: Partial<HarnessTurnResult>;
+	/** An abort ends the turn, as pi's cancel guard does. */
+	abortEnds?: boolean;
+}
+
+/** Like the real worker: holds the turn from `runTurn`, answers through events that arrive later. */
+function fakeWorker(script: FakeScript = {}) {
+	const live = new Set<string>();
+	// Records whether the worker already had the turn when asked to stop it: the real one drops the abort otherwise.
+	const abort = vi.fn((runId: string) => {
+		if (live.has(runId) && script.abortEnds) release();
+		return live.has(runId);
+	});
 	const worker = {
 		piVersion: "1.7.0",
 		abort,
 		models: async () => [{ provider: "fake", id: "fake-text", name: "Fake text" }],
 		runTurn: async (request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void) => {
 			requests.push(request);
-			onEvent?.({ type: "agent_start" });
-			onEvent?.(textDelta("Hel"));
-			onEvent?.(textDelta("lo"));
-			await new Promise<void>((resolve) => {
+			live.add(request.runId);
+			const released = new Promise<void>((resolve) => {
 				release = resolve;
 			});
+			await Promise.resolve();
+			onEvent?.({ type: "agent_start" });
+			for (const delta of script.deltas ?? ["Hel", "lo"]) onEvent?.(textDelta(delta));
+			await released;
 			onEvent?.({ type: "message_end", message: { role: "assistant" } });
-			return { runId: request.runId, outcome: "settled", piVersion: "1.7.0" } as HarnessTurnResult;
+			live.delete(request.runId);
+			return { runId: request.runId, outcome: "settled", piVersion: "1.7.0", ...script.result } as HarnessTurnResult;
 		},
 	};
 	return { worker: worker as unknown as HarnessAccountWorker, abort };
 }
 
-function service(over: Partial<ConversationDeps> = {}, accounts: HarnessComposerAccount[] = [{ id: "acc-1", label: "Work", signedIn: true }], activeId: string | null = null) {
-	const { worker, abort } = fakeWorker();
+function service(
+	over: Partial<ConversationDeps> = {},
+	accounts: HarnessComposerAccount[] = [{ id: "acc-1", label: "Work", signedIn: true }],
+	activeId: string | null = null,
+	script: FakeScript = {},
+) {
+	const { worker, abort } = fakeWorker(script);
 	const conversations = new HarnessConversations({
 		dev3Home,
 		piAccounts: async () => ({ accounts, activeId }),
@@ -91,8 +120,7 @@ describe("harness conversations", () => {
 		const ids = { projectId: project.id, taskId: task.id, runId };
 		expect(pushes).toEqual([
 			{ ...ids, kind: "turn-started", prompt: "say hello", at: expect.any(String) },
-			{ ...ids, kind: "assistant-delta", delta: "Hel" },
-			{ ...ids, kind: "assistant-delta", delta: "lo" },
+			{ ...ids, kind: "assistant-delta", delta: "Hello" },
 			{ ...ids, kind: "assistant-done" },
 			{ ...ids, kind: "turn-ended", outcome: "settled" },
 		]);
@@ -131,7 +159,7 @@ describe("harness conversations", () => {
 	it("keeps the choice a message went out with, for this task and as the last one used", async () => {
 		const accounts = [
 			{ id: "acc-1", label: "One", signedIn: true },
-			{ id: "acc-2", label: "Two", signedIn: null },
+			{ id: "acc-2", label: "Two", signedIn: true },
 		];
 		const { conversations } = service({}, accounts);
 		const picked = { accountId: "acc-2", model: { provider: "fake", id: "fake-text" } };
@@ -165,5 +193,98 @@ describe("harness conversations", () => {
 
 	it("lists the account's models from its worker", async () => {
 		expect(await service().conversations.models("acc-1")).toEqual([{ provider: "fake", id: "fake-text", name: "Fake text" }]);
+	});
+
+	it("refuses the loser of two concurrent sends without touching the winner's turn", async () => {
+		const { conversations } = service();
+		const [first, second] = await Promise.allSettled([conversations.send(project, task, "one"), conversations.send(project, task, "two")]);
+		expect(first.status).toBe("fulfilled");
+		expect(second).toMatchObject({ status: "rejected", reason: { name: "HarnessTaskBusyError" } });
+		const { runId } = (first as PromiseFulfilledResult<{ runId: string }>).value;
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		// The winner still runs: nothing ended it, and its text kept streaming.
+		expect(pushes.map((push) => push.kind)).toEqual(["turn-started", "assistant-delta"]);
+		expect((await conversations.conversation(project, task)).runningRunId).toBe(runId);
+		release();
+		await settledPushes();
+		expect(requests.map((request) => request.prompt)).toEqual(["one"]);
+		expect(pushes.filter((push) => push.kind === "turn-ended")).toEqual([expect.objectContaining({ runId, outcome: "settled" })]);
+		expect(pushes.every((push) => push.runId === runId)).toBe(true);
+	});
+
+	it("stops a turn whose Stop came while it was still starting", async () => {
+		let accountReady: () => void = () => {};
+		const slowAccount = new Promise<void>((resolve) => (accountReady = resolve));
+		const { conversations, abort } = service(
+			{ account: async (accountId) => (await slowAccount, { id: accountId, agentDir: `/accounts/${accountId}` }) },
+			undefined,
+			null,
+			{ abortEnds: true },
+		);
+		const sending = conversations.send(project, task, "go");
+		expect(conversations.abort(task.id)).toBe(true);
+		accountReady();
+		const { runId } = await sending;
+		// Asked of the worker once it holds the turn, so the stop reaches the turn instead of being dropped.
+		expect(abort).toHaveBeenCalledWith(runId);
+		expect(abort.mock.results.map((result) => result.value)).toEqual([true]);
+		await settledPushes();
+	});
+
+	it("stops a task's turn and waits for it to end, and never waits past its bound", async () => {
+		const { conversations, abort } = service({}, undefined, null, { abortEnds: true });
+		await conversations.stopTask(task.id);
+		const { runId } = await conversations.send(project, task, "go");
+		await conversations.stopTask(task.id);
+		expect(abort).toHaveBeenCalledWith(runId);
+		expect(pushes[pushes.length - 1]).toMatchObject({ kind: "turn-ended", runId });
+		expect(existsSync(join(taskDir(), LOCK_FILE))).toBe(false);
+
+		const stuck = service().conversations;
+		await stuck.send(project, task, "hang");
+		const started = Date.now();
+		await stuck.stopTask(task.id, 50);
+		expect(Date.now() - started).toBeLessThan(1_000);
+		release();
+		await settledPushes();
+	});
+
+	it("coalesces a token stream into a few pushes that add up to the same text", async () => {
+		const deltas = Array.from({ length: 3_000 }, (_, index) => `t${index} `);
+		const { conversations } = service({}, undefined, null, { deltas });
+		await conversations.send(project, task, "stream");
+		// Text still reaches the view while the message is open, not only at its end.
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "assistant-delta")).toBe(true));
+		release();
+		await settledPushes();
+		const sent = pushes.flatMap((push) => (push.kind === "assistant-delta" ? [push.delta] : []));
+		expect(sent.join("")).toBe(deltas.join(""));
+		expect(sent.length).toBeLessThanOrEqual(Math.ceil(deltas.join("").length / DELTA_FLUSH_CHARS) + 1);
+		expect(Math.max(...sent.map((delta) => delta.length))).toBeLessThan(DELTA_FLUSH_CHARS + 16);
+	});
+
+	it("bounds what a message and its pushes may carry", async () => {
+		const { conversations } = service({}, undefined, null, { result: { outcome: "error", error: "e".repeat(50_000) } });
+		await expect(conversations.send(project, task, "x".repeat(MAX_MESSAGE_CHARS + 1))).rejects.toThrow("limited");
+		expect(requests).toEqual([]);
+		const long = "p".repeat(MAX_MESSAGE_CHARS);
+		await conversations.send(project, task, long);
+		expect(requests[0].prompt).toBe(long);
+		release();
+		await settledPushes();
+		const started = pushes.find((push) => push.kind === "turn-started");
+		const ended = pushes.find((push) => push.kind === "turn-ended");
+		expect(started?.kind === "turn-started" && started.prompt.length).toBe(MAX_PUSHED_PROMPT_CHARS);
+		expect(ended?.kind === "turn-ended" && ended.error?.length).toBe(MAX_PUSHED_ERROR_CHARS);
+		expect(JSON.stringify(pushes).length).toBeLessThan(MAX_PUSHED_PROMPT_CHARS + MAX_PUSHED_ERROR_CHARS + 2_000);
+	});
+
+	it("moves the remembered choice only when a message actually went out", async () => {
+		const { conversations } = service();
+		mkdirSync(taskDir(), { recursive: true });
+		writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "theirs", startedAt: "x" }));
+		await expect(conversations.send(project, task, "hi")).rejects.toMatchObject({ name: "HarnessTaskBusyError" });
+		expect(existsSync(lastChoicePath(dev3Home))).toBe(false);
+		expect(existsSync(join(taskDir(), COMPOSER_FILE))).toBe(false);
 	});
 });

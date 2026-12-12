@@ -46,7 +46,7 @@ const defaultDeps: ConversationDeps = {
 			accounts: pi.accounts.map((account) => ({
 				id: account.id,
 				label: account.label,
-				signedIn: account.providerLogins ? account.providerLogins.length > 0 : null,
+				signedIn: (account.providerLogins?.length ?? 0) > 0,
 			})),
 			activeId: pi.activeId,
 		};
@@ -69,6 +69,11 @@ async function harnessTask(params: { projectId: string; taskId: string }): Promi
 	const task = await data.getTask(project, params.taskId);
 	if (!isHarnessTask(task)) throw new Error("Only a harness task has a conversation");
 	return { project, task };
+}
+
+/** Stops a harness task's running turn before its worktree goes; bounded, and a no-op when none runs. */
+export function stopHarnessTaskTurn(taskId: string): Promise<void> {
+	return conversations.stopTask(taskId);
 }
 
 export const harnessConversationHandlers = {

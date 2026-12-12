@@ -216,7 +216,6 @@ export class HarnessAccountWorker {
 		if (this.live.has(runId)) this.send({ op: "abort", runId, graceMs });
 	}
 
-	/** The worker's JS heap after a full GC, and the turns it has finished. */
 	/** The models this account can run, as the worker's own pi sees them. */
 	models(): Promise<HarnessModelInfo[]> {
 		if (this.exited || this.stopping) return Promise.reject(new Error(this.exitReason));
@@ -235,6 +234,7 @@ export class HarnessAccountWorker {
 		else waiter.reject(new Error(error ?? "the harness worker listed no models"));
 	}
 
+	/** The worker's JS heap after a full GC, and the turns it has finished. */
 	stats(): Promise<HarnessWorkerStats> {
 		if (this.exited) return Promise.resolve(GONE_STATS);
 		return new Promise((resolve) => {

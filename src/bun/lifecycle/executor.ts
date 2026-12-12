@@ -79,6 +79,7 @@ import {
 	savedAgentVerdict,
 } from "../rpc-handlers/tmux-pty";
 import { resolveOperationalProjectConfig } from "../rpc-handlers/settings-config";
+import { stopHarnessTaskTurn } from "../rpc-handlers/harness-conversation";
 import {
 	buildGeneratedScriptRunnerCommand,
 	buildScriptRunnerCommand,
@@ -1275,6 +1276,8 @@ export async function executeLifecycleEffect(
 			await requestGracefulAgentExit(ctx.sourceTask);
 			return {};
 		case "destroyTaskPty":
+			// A harness turn writes into the worktree from its worker: it ends before anything below removes it.
+			if (isHarnessTask(ctx.sourceTask)) await stopHarnessTaskTurn(ctx.sourceTask.id);
 			// Routed by the task's own backend identity, not by whatever happens to be
 			// in memory: teardown must stop the tree this task actually owns and touch
 			// no session — of either backend — belonging to anything else.

@@ -83,8 +83,15 @@ function unstartedResult(runId: string, outcome: HarnessTurnResult["outcome"], p
 }
 
 async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: string }> {
+	let pi: PiModule;
 	try {
-		const pi = await whileLoadingCode(loadPi);
+		pi = await whileLoadingCode(loadPi);
+	} catch (error) {
+		// Only a failed load is retried from scratch; a bad models.json leaves the loaded pi alone.
+		piModule = null;
+		return { error: String((error as Error)?.message ?? error) };
+	}
+	try {
 		const runtime = await pi.ModelRuntime.create({
 			authPath: join(config.agentDir, "auth.json"),
 			modelsPath: join(config.agentDir, "models.json"),
@@ -92,7 +99,6 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 		const available = await runtime.getAvailable();
 		return { models: available.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id })) };
 	} catch (error) {
-		piModule = null;
 		return { error: String((error as Error)?.message ?? error) };
 	}
 }

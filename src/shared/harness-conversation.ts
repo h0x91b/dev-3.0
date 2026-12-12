@@ -29,8 +29,8 @@ export interface HarnessModelOption extends HarnessModelRef {
 export interface HarnessComposerAccount {
 	id: string;
 	label: string;
-	/** False when its last verification found no provider sign-in; null when never verified. */
-	signedIn: boolean | null;
+	/** False when its last verification found no provider sign-in: it cannot run a turn. */
+	signedIn: boolean;
 }
 
 export interface HarnessComposerChoice {
@@ -46,7 +46,10 @@ export interface HarnessComposerState {
 }
 
 export interface HarnessConversation {
+	/** The newest messages only, oldest first. */
 	messages: HarnessTranscriptMessage[];
+	/** Older messages exist that `messages` leaves out. */
+	truncated: boolean;
 	/** The turn running in this dev3, if any. */
 	runningRunId: string | null;
 	composer: HarnessComposerState;
