@@ -1,0 +1,1 @@
+Generic dev3 skills now defer to hook-owned lifecycle protocols and preserve Claude Code's hook-aware PROTOCOL.md fallback when shared skill directories overwrite SKILL.md. Agents without hook-owned transitions retain the manual start/end protocol, and session start no longer duplicates hook-owned moves.

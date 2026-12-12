@@ -181,7 +181,7 @@ Run these two commands to learn about available CLI commands and your current ta
 - \`${dialect.cli} --help\` — learn all available CLI commands
 - \`${dialect.cli} current\` — see your current project, task, and status
 
-Then set \`in-progress\` and begin working.
+Then begin working. Set \`in-progress\` only under the manual status protocol; never duplicate a hook-owned transition.
 `;
 }
 

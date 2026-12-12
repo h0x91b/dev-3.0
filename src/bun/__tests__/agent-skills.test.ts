@@ -362,6 +362,43 @@ describe("Claude SKILL.md (short variant — protocol lives in the system prompt
 		expect(getGenericSkillContent()).toContain("task move --status in-progress");
 	});
 
+	describe("generic dual-mode lifecycle", () => {
+		it("defers to hook-owned injected protocols and Claude's non-injected fallback", () => {
+			const skill = getGenericSkillContent();
+
+			expect(skill).toContain("Follow an injected protocol whose hooks own normal transitions");
+			expect(skill).toContain("never repeat them with `dev3 task move`");
+			expect(skill).toContain("Claude Code without one: read `PROTOCOL.md` beside this `SKILL.md`");
+			expect(skill).toContain("for hook-aware rules, not manual ones");
+		});
+
+		it("retains manual start/end rules only when transitions are not hook-owned", () => {
+			const skill = getGenericSkillContent();
+
+			expect(skill).toContain("No hook-owned transitions? Use manual rules");
+			expect(skill).toContain("even with safety-net hooks");
+			expect(skill).toContain("**Start of every turn**");
+			expect(skill).toContain("**End of every turn**");
+			expect(skill).toContain("**`user-questions`**");
+			expect(skill).toContain("**`review-by-user`**");
+		});
+
+		it("begins work without duplicating a hook-owned startup transition", () => {
+			const skill = getGenericSkillContent();
+
+			expect(skill).toContain("Then begin working. Set `in-progress` only under the manual status protocol; never duplicate a hook-owned transition.");
+			expect(skill).not.toContain("Then set `in-progress` and begin working.");
+		});
+
+		it("keeps Codex's native-hook lifecycle and session-start wording unchanged", () => {
+			const skill = getCodexSkillContent();
+
+			expect(skill).toContain("dev3 injects trusted native hooks into every Codex pane");
+			expect(skill).toContain("Then begin working. Do not move the task status on session start; the injected `SessionStart` hook already owns that transition.");
+			expect(skill).not.toContain("No hook-owned transitions? Use manual rules");
+		});
+	});
+
 });
 
 describe("dev3-tmux skill content", () => {
