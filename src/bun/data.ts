@@ -795,11 +795,21 @@ export interface LegacyHarnessChoice {
  * the account registry are read once per reader. A composer.json account the harness registry does not hold (a pi
  * account from before #2578) keeps its id but no label: the composer then says it is not a dev3 harness account.
  */
+/** Labels of the registered harness accounts; an unreadable registry names none, and never stops the board loading. */
+function harnessAccountLabels(): Map<string, string> {
+	try {
+		return new Map(listHarnessAccounts().accounts.map((account) => [account.id, account.label]));
+	} catch (error) {
+		log.warn("Could not read the harness accounts to label imported dev3 tasks", { error: String(error) });
+		return new Map();
+	}
+}
+
 function legacyHarnessChoiceReader(project: Project): (taskId: string) => LegacyHarnessChoice {
 	let shared: { mode: Dev3Mode; labels: Map<string, string> } | null = null;
 	const read = () => (shared ??= {
 		mode: legacyHarnessApprovalsOn() ? DEV3_MODE_ASK_CHANGES : DEV3_MODE_NEVER_ASK,
-		labels: new Map(listHarnessAccounts().accounts.map((account) => [account.id, account.label])),
+		labels: harnessAccountLabels(),
 	});
 	return (taskId) => {
 		const { mode, labels } = read();

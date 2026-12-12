@@ -3,6 +3,7 @@
  * model (design option B: host-owned, kept per task in its D2 folder), and sending a message as
  * one turn whose events are pushed to the renderer. Never imports pi.
  */
+import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import type {
 	HarnessComposerAccount,
 	HarnessComposerChoice,
@@ -277,12 +278,14 @@ export class HarnessConversations {
 	}
 
 	/**
-	 * The variant's own account and model. An account not fixed yet is the registry default, fixed by the first turn
+	 * The variant's own account and model. An account not fixed yet is the registry default, else the first signed-in
+	 * one (`dev3FallbackAccount`), fixed by the first turn
 	 * (`send`). Never another account: a removed, signed-out or foreign one disables the composer and is named there.
 	 */
 	async composer(task: ConversationTask): Promise<HarnessComposerState> {
 		const { accounts, activeId } = await this.deps.harnessAccounts();
-		const accountId = task.accountId ?? activeId ?? null;
+		// Not fixed yet: the account a dev3 launch would pick, so launch, composer and first turn agree (review 2582 N5).
+		const accountId = task.accountId ?? dev3FallbackAccount(accounts, activeId, (account) => account.signedIn)?.id ?? null;
 		if (!accountId) return { account: null, choice: null };
 		const found = accounts.find((account) => account.id === accountId);
 		const label = found?.label ?? task.accountLabel ?? null;

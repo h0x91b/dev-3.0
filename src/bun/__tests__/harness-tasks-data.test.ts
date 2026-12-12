@@ -348,6 +348,22 @@ describe("the one-time import of harness-tasks.json", () => {
 		expect("accountLabel" in (byId.get("h2") as Task)).toBe(false);
 	});
 
+	it("still loads the board when the harness accounts file is unreadable: the carried account just has no label (review 2582 D1)", async () => {
+		seedLegacy();
+		mkdirSync(`${testHome}/harness-accounts`, { recursive: true });
+		writeFileSync(`${testHome}/harness-accounts/accounts.json`, "{ not json");
+		const id = "h1000000-0000-0000-0000-000000000000";
+		mkdirSync(`${DATA_DIR}/harness/${id}`, { recursive: true });
+		writeFileSync(`${DATA_DIR}/harness/${id}/composer.json`, JSON.stringify({ accountId: "acc-h" }));
+		writeFileSync(BOARD_FILE, JSON.stringify([boardRecord({ id: "d1", seq: 90, agentId: DEV3_AGENT_ID, configId: null })]));
+		await data.importLegacyHarnessTasks(project);
+		await expect(data.loadTasks(project)).resolves.toBeInstanceOf(Array);
+		const tasks = readFile(BOARD_FILE);
+		expect(tasks.find((t) => t.id === id)).toMatchObject({ accountId: "acc-h" });
+		expect("accountLabel" in (tasks.find((t) => t.id === id) as Task)).toBe(false);
+		expect(tasks.find((t) => t.id === "d1")).toMatchObject({ configId: "dev3-never-ask" });
+	});
+
 	it("gives dev3 rows already on the board without a mode their legacy variant at boot, once (review 2582 W1)", async () => {
 		writeFileSync(`${testHome}/settings.json`, JSON.stringify({ harnessApprovals: true }));
 		mkdirSync(`${testHome}/harness-accounts`, { recursive: true });

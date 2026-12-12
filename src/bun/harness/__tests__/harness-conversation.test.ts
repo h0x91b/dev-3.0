@@ -231,7 +231,7 @@ describe("harness conversations", () => {
 		expect(readdirSync(join(dev3Home, "data")).filter((name) => name.endsWith(".json"))).toEqual([]);
 	});
 
-	it("takes the registry default only for a variant launched without an account, and never falls back to another", async () => {
+	it("gives a variant launched without an account the one a launch picks: the default, else the first signed in; a fixed one never falls back", async () => {
 		const accounts = [
 			{ id: "signed-out", label: "Out", signedIn: false },
 			{ id: "acc-1", label: "One", signedIn: true },
@@ -245,7 +245,10 @@ describe("harness conversations", () => {
 		const signedOut = service({}, accounts, "acc-1").conversations;
 		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toEqual({ account: { id: "signed-out", label: "Out", signedIn: false, status: "signed-out" }, choice: null });
 		await expect(signedOut.send(project, { ...task, accountId: "signed-out" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
-		expect(await service({}, accounts, null).conversations.composer(launchedOnDefault)).toEqual({ account: null, choice: null });
+		// No default: the first signed-in account, as `dev3FallbackAccount` picks at launch (review 2582 N5).
+		expect((await service({}, accounts, null).conversations.composer(launchedOnDefault)).account).toMatchObject({ id: "acc-1", status: "ready" });
+		expect(await service({}, [accounts[0]], null).conversations.composer(launchedOnDefault)).toEqual({ account: null, choice: null });
+		expect(await service({}, [], null).conversations.composer(launchedOnDefault)).toEqual({ account: null, choice: null });
 		expect(requests).toEqual([]);
 		expect(savedAccounts).toEqual([]);
 	});
