@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const spawned = vi.hoisted(() => ({ workers: [] as { path: string; options: { env: Record<string, string> } }[] }));
+const spawned = vi.hoisted(() => ({ workers: [] as { path: string; options: { env: Record<string, string> } }[], exits: 0 }));
 
 vi.mock("node:worker_threads", () => ({
 	// Like Bun's: a turn answers on a later tick, and `exit` follows terminate() asynchronously.
@@ -37,6 +37,7 @@ vi.mock("node:worker_threads", () => ({
 		async terminate() {
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			this.emit("exit");
+			spawned.exits += 1;
 			return 0;
 		}
 	},
@@ -131,6 +132,17 @@ describe("harnessAccountWorker", () => {
 		expect(first.isAlive).toBe(false);
 		expect(liveHarnessWorkerCount()).toBe(0);
 		expect(harnessAccountWorker(account)).not.toBe(first);
+	});
+
+	it("makes a second stop wait for the worker's exit, so stopping all of them means they exited", async () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		const worker = harnessAccountWorker(account);
+		const exitsBefore = spawned.exits;
+		void worker.terminate("a recycle");
+		await stopAllHarnessWorkers("dev3 is quitting");
+		expect(spawned.exits).toBe(exitsBefore + 1);
 	});
 
 	it("replaces an account's worker when its agent dir or env changes, and keeps it otherwise", () => {
