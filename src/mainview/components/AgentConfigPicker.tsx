@@ -1,11 +1,11 @@
-import { isAutoAccountId, isRoutableAccountKind } from "../../shared/agent-accounts";
+import { agentAccountKind, isAutoAccountId, isRoutableAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentCheckResult, AgentConfiguration, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
 import { isFavorite } from "../../shared/favorites";
 import { useT } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
-import AgentAccountIndicator, { agentAccountKindForCommand } from "./AgentAccountIndicator";
+import AgentAccountIndicator from "./AgentAccountIndicator";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
 import {
@@ -127,9 +127,6 @@ interface AgentConfigPickerProps {
 	onChange: (next: AgentConfigSelection) => void;
 	/** Availability results so the Provider dropdown can flag uninstalled agents. */
 	agentAvailability?: AgentCheckResult[];
-	/** List installed agents above the ones that are not (launch surfaces). The
-	 *  Settings pickers keep the configured order. */
-	installedFirst?: boolean;
 	/** Unique prefix for the three control ids (label htmlFor targets):
 	 *  `${idPrefix}-harness` / `-model` / `-mode`. */
 	idPrefix: string;
@@ -198,7 +195,6 @@ function AgentConfigPicker({
 	configId,
 	onChange,
 	agentAvailability = [],
-	installedFirst = false,
 	idPrefix,
 	className = "",
 	showLabels = true,
@@ -400,8 +396,8 @@ function AgentConfigPicker({
 		const nextConfigId = agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null;
 		// An account belongs to one registry, so a Claude account cannot travel to a
 		// Codex launch: crossing registries drops back to the new harness's default.
-		const prevKind = selectedAgent ? agentAccountKindForCommand(selectedAgent.baseCommand) : null;
-		const nextKind = agent ? agentAccountKindForCommand(agent.baseCommand) : null;
+		const prevKind = selectedAgent ? agentAccountKind(selectedAgent.baseCommand, selectedAgent.agentFamily) : null;
+		const nextKind = agent ? agentAccountKind(agent.baseCommand, agent.agentFamily) : null;
 		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
 		const autoTravels = isAutoAccountId(accountId) && isRoutableAccountKind(nextKind);
 		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);
@@ -497,7 +493,7 @@ function AgentConfigPicker({
 					<Select
 						id={`${idPrefix}-harness`}
 						value={agentId ?? ""}
-						options={(installedFirst ? installedAgentsFirst(agents, agentAvailability) : agents).map((a) => ({ value: a.id, label: a.name }))}
+						options={installedAgentsFirst(agents, agentAvailability).map((a) => ({ value: a.id, label: a.name }))}
 						onChange={(val) => handleProviderChange(val || null)}
 						renderOption={renderAgentOption}
 					/>
@@ -639,6 +635,7 @@ function AgentConfigPicker({
 						onSelect={onAccountChange}
 						onAddAccount={onAddAccount}
 						projectId={projectId}
+						model={selectedAgent && configId ? findAgentConfig(selectedAgent, configId)?.model : undefined}
 					/>
 				</div>
 

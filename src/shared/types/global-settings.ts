@@ -358,7 +358,7 @@ export interface GlobalSettings {
 	 * router — instead of the registry's specific default account. The registry
 	 * `activeId` stays untouched so older builds keep a valid default.
 	 */
-	autoAccountDefault?: { claude?: true; codex?: true };
+	autoAccountDefault?: { claude?: true; codex?: true; agy?: true };
 	/**
 	 * Logins Auto never picks, in any project — e.g. a personal account kept out
 	 * of a work pool. Same keys as `Project.autoAccountExclusions`.

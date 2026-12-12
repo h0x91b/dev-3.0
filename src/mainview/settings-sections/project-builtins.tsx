@@ -16,6 +16,7 @@ import type { ComponentType } from "react";
 import type { BuiltinPlugin } from "../plugins/runtime";
 import { handleTabListKeyDown } from "../components/project-settings/tab-list-keys";
 import { useProjectSettingsContext, type WorktreeSubTab } from "./project-controller";
+import { installedAgentsFirst } from "../utils/agentPicker";
 import type { ProjectSettingsTab } from "./registry";
 import { useSectionDirty } from "./section-dirty";
 // Defines the `settingsSections` slot on the app root before the built-ins install.
@@ -24,7 +25,7 @@ import "./registry";
 // Each tab body is the page's old markup over the page controller (internal state behind a
 // public placement — recorded tech debt, `decisions/2026/11/21/settings-sections-slot.md`).
 function BuiltinBoardTab() {
-	const { project, t, projectId, labelTaskCounts, setImportingConversations, labelCreationHidden, labelSaving, columnSaving, draggedLabelId, setDraggedLabelId, labelDropTarget, setLabelDropTarget, availableAgents, globalArtifactTemplate, handleRenameProject, handleArtifactTemplateChange, handleAutoAccountExclusions, handleBoardCopyChange, handleToggleGitWorkflow, handleToggleStorage, handleToggleSensitive, handleAddLabel, handleUpdateLabel, handleDeleteLabel, moveLabelByStep, handleLabelDragOver, handleLabelDrop, handleAddColumn, handleUpdateColumn, handleDeleteColumn } = useProjectSettingsContext();
+	const { project, t, projectId, labelTaskCounts, setImportingConversations, labelCreationHidden, labelSaving, columnSaving, draggedLabelId, setDraggedLabelId, labelDropTarget, setLabelDropTarget, availableAgents, agentAvailability, globalArtifactTemplate, handleRenameProject, handleArtifactTemplateChange, handleAutoAccountExclusions, handleBoardCopyChange, handleToggleGitWorkflow, handleToggleStorage, handleToggleSensitive, handleAddLabel, handleUpdateLabel, handleDeleteLabel, moveLabelByStep, handleLabelDragOver, handleLabelDrop, handleAddColumn, handleUpdateColumn, handleDeleteColumn } = useProjectSettingsContext();
 	return (
 			<div data-help-id="project-settings.board">
 				<SettingsSection
@@ -48,6 +49,7 @@ function BuiltinBoardTab() {
 								onUpdate={(name, color, llmInstruction, agentConfig) => handleUpdateColumn(col.id, name, color, llmInstruction, agentConfig)}
 								onDelete={() => handleDeleteColumn(col.id)}
 								availableAgents={availableAgents}
+								agentAvailability={agentAvailability}
 								projectId={projectId}
 							/>
 						))}
@@ -266,7 +268,7 @@ function BuiltinBoardTab() {
 }
 
 function BuiltinProjectConfigTab() {
-	const { project, t, projectId, projectConfig, setProjectConfig, savingProject, githubStatus, envTextError, setEnvTextError, configFileOverride, aiReviewAgentId, setAiReviewAgentId, aiReviewConfigId, setAiReviewConfigId, aiReviewPrompt, setAiReviewPrompt, availableAgents, reviewModePrompt, setReviewModePrompt, coordinatorPrompt, setCoordinatorPrompt, inheritedReviewModePrompt, inheritedCoordinatorPrompt, handleToggleUseRepoConfig, handleSaveProjectConfig, githubAccounts, activeGitHubAccount, selectedGitHubValue, selectedGitHubMissing, projectDirty, discardProjectConfig } = useProjectSettingsContext();
+	const { project, t, projectId, projectConfig, setProjectConfig, savingProject, githubStatus, envTextError, setEnvTextError, configFileOverride, aiReviewAgentId, setAiReviewAgentId, aiReviewConfigId, setAiReviewConfigId, aiReviewPrompt, setAiReviewPrompt, availableAgents, agentAvailability, reviewModePrompt, setReviewModePrompt, coordinatorPrompt, setCoordinatorPrompt, inheritedReviewModePrompt, inheritedCoordinatorPrompt, handleToggleUseRepoConfig, handleSaveProjectConfig, githubAccounts, activeGitHubAccount, selectedGitHubValue, selectedGitHubMissing, projectDirty, discardProjectConfig } = useProjectSettingsContext();
 	useSectionDirty({ dirty: projectDirty, saving: savingProject, blocked: envTextError, save: handleSaveProjectConfig, discard: discardProjectConfig });
 	return (
 		<>
@@ -403,7 +405,7 @@ function BuiltinProjectConfigTab() {
 									}}
 									className="flex-1 px-3 py-2 bg-raised border border-edge rounded-lg text-fg text-sm outline-none focus:border-accent/40 transition-colors"
 								>
-									{availableAgents.map((a) => (
+									{installedAgentsFirst(availableAgents, agentAvailability).map((a) => (
 										<option key={a.id} value={a.id}>{a.name}</option>
 									))}
 								</select>

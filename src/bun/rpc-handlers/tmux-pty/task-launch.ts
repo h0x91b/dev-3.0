@@ -10,6 +10,7 @@ import * as git from "../../git";
 import * as pty from "../../pty-server";
 import * as agents from "../../agents";
 import { codexAccountIdForHome } from "../../agent-accounts";
+import { taskSessionEnv } from "../../task-session-env";
 import { autoRoutingContext, releaseAccountReservation } from "../../account-router";
 import { getAgentAdapter } from "../../../shared/agent-adapters/registry";
 import { agentKey } from "../../../shared/agent-adapters/families";
@@ -203,9 +204,11 @@ export async function ensureAgentTrust(
 	// (decision 124). Every adapter includes "claude" first — dev3 has always
 	// registered the worktree in ~/.claude.json (harmless superset + MCP
 	// pre-approval) for every agent — then any agent-native trust (codex/gemini).
+	// A non-Claude launch carries a Codex/agy/... account id; the Claude lookup would throw on it.
+	const claudeAccountId = typeof accountId === "string" && !agents.isClaudeCommand(resolvedBaseCmd, family) ? null : accountId;
 	for (const kind of getAgentAdapter(resolvedBaseCmd, family).trustKinds) {
 		try {
-			if (kind === "claude") await agents.ensureClaudeTrust(worktreePath, projectPath, accountId, launchEnv);
+			if (kind === "claude") await agents.ensureClaudeTrust(worktreePath, projectPath, claudeAccountId, launchEnv);
 			else if (kind === "codex") await agents.ensureCodexTrust(worktreePath);
 			else if (kind === "gemini") await agents.ensureGeminiTrust(worktreePath);
 			else if (kind === "copilot") await agents.ensureCopilotTrust(worktreePath, projectPath);
@@ -963,7 +966,8 @@ async function launchTaskPtyOnce(
 	}
 
 	const runScriptPath = launchRunScriptPath(task.id);
-	const runScript = buildCmdScript(tmuxCmd, env, { keepShell: !isSetupWrapper, shellPath: userShell, exitReport });
+	// A setup script and its fallback shell are not the agent: they keep the user's HOME, while the agent script above keeps the account's.
+	const runScript = buildCmdScript(tmuxCmd, isSetupWrapper ? taskSessionEnv(env) : env, { keepShell: !isSetupWrapper, shellPath: userShell, exitReport });
 	if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, runScriptPath, runScript);
 	else await writeLaunchScript(runScriptPath, runScript, { private: true });
 	if (nativeBackend && openCodeSessionId) {
@@ -990,7 +994,7 @@ async function launchTaskPtyOnce(
 	// command, hooks, trust, account, env, ports, and wrapper script feed both
 	// backends. Only the session itself differs.
 	if (nativeBackend) {
-		await launchNativeTaskSession(project, task, worktreePath, runScriptPath, env, userShell);
+		await launchNativeTaskSession(project, task, worktreePath, runScriptPath, taskSessionEnv(env), userShell);
 		progress.sessionCreated = true;
 		// Behind a setup wrapper the brief waits for its verdict instead (onSuccess above).
 		if (openCodeSessionId && openCodeLaunch?.prompt && !isSetupWrapper) await startOpenCodePrompt(task.id, openCodeSessionId, openCodeLaunch.prompt);
@@ -1007,7 +1011,7 @@ async function launchTaskPtyOnce(
 		if (project.kind === "virtual") {
 			sessionPreexisted = await tmux.hasSession(taskSessionName(task.id), { socket: sessionSocket });
 		}
-		pty.createSession(task.id, project.id, worktreePath, wrapperCmd, env, sessionSocket);
+		pty.createSession(task.id, project.id, worktreePath, wrapperCmd, taskSessionEnv(env), sessionSocket);
 		// Bun.spawn returning only proves that the client process started. A broken
 		// binary or dynamic-loader failure can still make it exit immediately without
 		// creating a tmux session. Gate preparation on the session itself so those

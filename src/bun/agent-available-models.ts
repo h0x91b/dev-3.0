@@ -15,14 +15,16 @@
  * The probe MUST ask the same binary, in the same account, the launch would:
  *  - binary: the user's custom path (`applyBinaryPathOverride`) and a preset's
  *    `baseCommandOverride`, exactly as resolveCommandForAgent resolves it;
- *  - account: the selected managed account's `CODEX_HOME` (getActiveCodexSessionEnv).
+ *  - account: the selected managed account's `CODEX_HOME` (getActiveCodexSessionEnv), or an agy
+ *    account's HOME and markers (getActiveAgySessionEnv).
  * And it only trusts a Codex dump when that home is actually logged in — a
  * logged-out `codex debug models` exits 0 with its bundled catalog, which is not
  * the account's answer.
  */
 
 import { join } from "path";
-import { getActiveCodexSessionEnv } from "./agent-accounts";
+import { getActiveAgySessionEnv, getActiveCodexSessionEnv } from "./agent-accounts";
+import { ENV_UNSET } from "../shared/agent-accounts";
 import { applyBinaryPathOverride, getCodexVersionCached } from "./agents";
 import { launchBinaryFor } from "./agent-launch-availability";
 import { codexHomeSignedIn } from "./harness-readiness";
@@ -57,6 +59,23 @@ async function resolveCodexEnv(
 	const explicitHome = defaultConfig?.envVars?.CODEX_HOME;
 	if (explicitHome) return { CODEX_HOME: explicitHome };
 	const accountEnv = await getActiveCodexSessionEnv(accountId);
+	for (const key of Object.keys(accountEnv)) {
+		const presetValue = defaultConfig?.envVars?.[key];
+		if (presetValue !== undefined) accountEnv[key] = presetValue;
+	}
+	return Object.keys(accountEnv).length > 0 ? accountEnv : undefined;
+}
+
+/** The agy account env the probe must run with: the launch's own (HOME, the file token store, the
+ *  markers, the account's env vars). A preset that sets HOME pins it, as for a launch. Empty for the
+ *  system login: unset markers are not an env value. */
+async function resolveAgyEnv(
+	defaultConfig: AgentConfiguration | undefined,
+	accountId: string | null | undefined,
+): Promise<Record<string, string> | undefined> {
+	const explicitHome = defaultConfig?.envVars?.HOME;
+	if (explicitHome) return { HOME: explicitHome };
+	const accountEnv = Object.fromEntries(Object.entries(await getActiveAgySessionEnv(accountId)).filter(([, value]) => value !== ENV_UNSET));
 	for (const key of Object.keys(accountEnv)) {
 		const presetValue = defaultConfig?.envVars?.[key];
 		if (presetValue !== undefined) accountEnv[key] = presetValue;
@@ -115,9 +134,9 @@ async function availableSlugs(
 	env: Record<string, string> | undefined,
 	refresh: boolean,
 ): Promise<string[] | null> {
-	// Key on the resolved binary + CODEX_HOME: two accounts have two catalogs, and
+	// Key on the resolved binary + account home: two accounts have two catalogs, and
 	// a custom binary has its own — a shared cache would cross the wires.
-	const key = `${baseCommand}\u0000${family ?? ""}\u0000${env?.CODEX_HOME ?? ""}`;
+	const key = `${baseCommand}\u0000${family ?? ""}\u0000${env?.CODEX_HOME ?? env?.HOME ?? ""}`;
 	const hit = cache.get(key);
 	if (!refresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.slugs;
 	const slugs = await runProbe(baseCommand, spec, env);
@@ -183,7 +202,9 @@ export async function resolveModelAvailability(
 	if (!spec) return { status: "unknown" };
 
 	const isCodex = agentKey(baseCommand, family) === "codex";
-	const env = isCodex ? await resolveCodexEnv(defaultConfig, opts.accountId) : undefined;
+	const env = isCodex
+		? await resolveCodexEnv(defaultConfig, opts.accountId)
+		: agentKey(baseCommand, family) === "agy" ? await resolveAgyEnv(defaultConfig, opts.accountId) : undefined;
 	if (isCodex && !codexHomeIsAuthenticated(defaultConfig, env)) return { status: "unknown" };
 
 	const slugs = await availableSlugs(baseCommand, family, spec, env, opts.refresh ?? false);

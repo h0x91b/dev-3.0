@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Automation, AutomationCatchUpPolicy, CodingAgent, Project } from "../../shared/types";
+import type { AgentCheckResult, Automation, AutomationCatchUpPolicy, CodingAgent, Project } from "../../shared/types";
 import { AUTOMATION_TEMPLATES } from "../../shared/automation-templates";
 import { formatRRule, parseRRule, type RRuleSpec } from "../../shared/rrule";
 import { api } from "../rpc";
@@ -8,6 +8,7 @@ import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useLocale, useT } from "../i18n";
 import HelpSpot from "./HelpSpot";
 import Select from "./Select";
+import { installedAgentsFirst } from "../utils/agentPicker";
 import { useFocusTrap } from "../utils/useFocusTrap";
 
 interface AutomationEditModalProps {
@@ -112,6 +113,7 @@ function AutomationEditModal({ project, automation, onClose, onSaved }: Automati
 	const [catchUp, setCatchUp] = useState<AutomationCatchUpPolicy>(automation?.catchUp ?? "skip");
 	const [selfCompletion, setSelfCompletion] = useState(automation?.selfCompletion === true);
 	const [agents, setAgents] = useState<CodingAgent[]>([]);
+	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
@@ -119,6 +121,7 @@ function AutomationEditModal({ project, automation, onClose, onSaved }: Automati
 
 	useEffect(() => {
 		api.request.getAgents().then(setAgents).catch(() => {});
+		api.request.checkAgentAvailability().then(setAgentAvailability).catch(() => {});
 	}, []);
 
 	const workWeek = useMemo(() => workWeekFor(timezone.trim()), [timezone]);
@@ -401,7 +404,7 @@ function AutomationEditModal({ project, automation, onClose, onSaved }: Automati
 							<Select
 								id="automation-agent"
 								value={agentId ?? ""}
-								options={[{ value: "", label: t("automations.agentDefault") }, ...agents.map((a) => ({ value: a.id, label: a.name }))]}
+								options={[{ value: "", label: t("automations.agentDefault") }, ...installedAgentsFirst(agents, agentAvailability).map((a) => ({ value: a.id, label: a.name }))]}
 								onChange={(val) => {
 									const newId = val || null;
 									setAgentId(newId);

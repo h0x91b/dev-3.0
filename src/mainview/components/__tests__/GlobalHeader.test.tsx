@@ -861,6 +861,7 @@ describe("GlobalHeader — breadcrumb inline rename", () => {
 			claude: { accounts: [{ id: "a1", kind: "claude", label: "Work", identity: null, auth: "oauth", api: null, createdAt: 0 }], activeId: null, systemConfigDir: "/home/me/.claude", systemIdentity: null },
 			codex: { accounts: [], activeId: null, currentIdentity: null },
 			omp: { accounts: [], activeId: null },
+			agy: { accounts: [], activeId: null },
 			pi: { accounts: [], activeId: null },
 		};
 		const defaultImpl = mockedApi.request.listAgentAccounts.getMockImplementation()!;

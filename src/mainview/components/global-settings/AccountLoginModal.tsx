@@ -7,13 +7,14 @@ import TerminalView, { type TerminalHandle } from "../../TerminalView";
 import { DARK_TERMINAL_THEME, LIGHT_TERMINAL_THEME } from "../../terminal-themes";
 import { useFocusTrap } from "../../utils/useFocusTrap";
 
-export const AGENT_NAMES = { claude: "Claude Code", codex: "Codex", omp: "Oh My Pi", pi: "Pi" } as const;
+export const AGENT_NAMES = { claude: "Claude Code", codex: "Codex", omp: "Oh My Pi", pi: "Pi", agy: "Antigravity" } as const;
 
 const RUNNING_HINTS = {
 	claude: "settings.accountLoginRunningClaude",
 	codex: "settings.accountLoginRunningCodex",
 	omp: "settings.accountLoginRunningOmp",
 	pi: "settings.accountLoginRunningPi",
+	agy: "settings.accountLoginRunningAgy",
 } as const;
 
 const PRESS = "transition-[opacity,color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
@@ -162,8 +163,8 @@ export default function AccountLoginModal({ login, busy, onHide, onCancel, onRet
 		case "running":
 			body = login.deviceAuth
 				? t("settings.accountLoginRunningDevice")
-				: isAgentDirAccountKind(login.kind)
-					// The in-harness provider picker is the hard part, so it is explained in remote mode too.
+				: isAgentDirAccountKind(login.kind) || login.kind === "agy"
+					// The in-harness provider picker (agy: its own first-run sign-in) is the hard part, so it is explained in remote mode too.
 					? [t(RUNNING_HINTS[login.kind]), remote ? t("settings.accountLoginRunningRemote") : null].filter(Boolean).join(" ")
 					: remote
 						? t("settings.accountLoginRunningRemote")

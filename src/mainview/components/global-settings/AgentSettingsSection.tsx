@@ -24,7 +24,7 @@ import { toast } from "../../toast";
 import { api } from "../../rpc";
 import { openFilePicker } from "../../folder-picker";
 import type { TFunction, TranslationKey } from "../../i18n";
-import { buildPickerGroups, getModeLeafLabel, getModelGroupLabel, type PickerGroup } from "../../utils/agentPicker";
+import { buildPickerGroups, getModeLeafLabel, getModelGroupLabel, installedAgentsFirst, type PickerGroup } from "../../utils/agentPicker";
 import { useToggleFavorite } from "../../hooks/useToggleFavorite";
 import PresetModelRoles from "./PresetModelRoles";
 import AwsProfilesEditor from "./AwsProfilesEditor";
@@ -397,7 +397,7 @@ export default function AgentSettingsSection({
 						<Select
 							id="agent-library-agent"
 							value={activeAgent?.id ?? ""}
-							options={agents.map((agent): SelectOption => ({ value: agent.id, label: agent.name }))}
+							options={installedAgentsFirst(agents, agentAvailability).map((agent): SelectOption => ({ value: agent.id, label: agent.name }))}
 							searchable={agents.length > 6}
 							searchPlaceholder={t("settings.filterAgents")}
 							emptyLabel={t("settings.presetSearchEmpty")}

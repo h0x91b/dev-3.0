@@ -755,3 +755,22 @@ describe("AgentSettingsSection - lean protocol toggle", () => {
 		expect(toggle.tabIndex).toBe(-1);
 	});
 });
+
+describe("AgentSettingsSection agent library order", () => {
+	it("lists installed agents first even when an uninstalled one comes earlier in the configured order", async () => {
+		const [first, second] = DEFAULT_AGENTS;
+		vi.mocked(api.request.checkAgentAvailability).mockResolvedValueOnce([{ agentId: first.id, installed: false }] as never);
+		renderSection();
+		const user = userEvent.setup();
+		const trigger = document.getElementById("agent-library-agent") as HTMLElement;
+		await user.click(trigger);
+		const listbox = document.getElementById(trigger.getAttribute("aria-controls")!) as HTMLElement;
+		// The availability check answers after mount, so the order settles a tick after opening.
+		await waitFor(() => {
+			const names = Array.from(listbox.querySelectorAll('[role="option"]')).map((o) => o.textContent ?? "");
+			expect(names[0]).toContain(second.name);
+			expect(names[names.length - 1]).toContain(first.name);
+			expect(names[names.length - 1]).toContain("settings.agentNotInstalled");
+		});
+	});
+});

@@ -13,9 +13,15 @@
  *   identityKey, orgName?}]}` — omp's own token-free listing of its OAuth rows.
  * - Pi: the provider ids and credential types in the account's `auth.json`
  *   (pi's documented credential file); values are never read.
+ * - Antigravity (agy): `id_token_email` of `antigravity-oauth-token` under the
+ *   account's own HOME; no other key of that file is read.
  */
 
-export type AgentAccountKind = "claude" | "codex" | "omp" | "pi";
+import { agentKey } from "./agent-adapters/families";
+import type { AgentFamily } from "./types";
+
+export type AgentAccountKind = "claude" | "codex" | "omp" | "pi" | "agy";
+export const AGENT_ACCOUNT_KINDS: readonly AgentAccountKind[] = ["claude", "codex", "omp", "pi", "agy"];
 
 /** Harnesses whose managed account is an agent dir passed as PI_CODING_AGENT_DIR. */
 export type AgentDirAccountKind = "omp" | "pi";
@@ -35,11 +41,31 @@ export function isAutoAccountId(accountId: string | null | undefined): accountId
 }
 
 /** Harnesses whose limits dev3 reads, so Auto can balance them. */
-export type RoutableAccountKind = "claude" | "codex";
+export type RoutableAccountKind = "claude" | "codex" | "agy";
+export const ROUTABLE_ACCOUNT_KINDS: readonly RoutableAccountKind[] = ["claude", "codex", "agy"];
 
-export function isRoutableAccountKind(kind: AgentAccountKind | null | undefined): kind is RoutableAccountKind {
-	return kind === "claude" || kind === "codex";
+export function isRoutableAccountKind(kind: string | null | undefined): kind is RoutableAccountKind {
+	return kind === "claude" || kind === "codex" || kind === "agy";
 }
+
+/** The account registry an agent draws from, keyed like the backend: a declared family wins over the
+ *  command. Path prefixes and wrapper args ("/opt/bin/claude --foo") are tolerated. */
+export function agentAccountKind(baseCommand: string, agentFamily?: AgentFamily): AgentAccountKind | null {
+	const key = agentKey(baseCommand.trim().split(/\s+/)[0] ?? "", agentFamily);
+	return AGENT_ACCOUNT_KINDS.find((kind) => kind === key) ?? null;
+}
+
+/** Set on an agy launch that runs on a managed account (HOME itself is set beside them). Every other
+ *  agy launch unsets them: the long-lived tmux server keeps the env of earlier launches. */
+export const AGY_FILE_TOKEN_ENV = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
+export const AGY_ACCOUNT_DIR_ENV = "DEV3_AGY_ACCOUNT_DIR";
+export const AGY_ACCOUNT_ID_ENV = "DEV3_AGY_ACCOUNT_ID";
+/** Set only by the sign-in of an account, never by a task launch or a resume. */
+export const AGY_ACCOUNT_LOGIN_ENV = "DEV3_AGY_ACCOUNT_LOGIN";
+export const AGY_ACCOUNT_ENV_KEYS: readonly string[] = [AGY_FILE_TOKEN_ENV, AGY_ACCOUNT_DIR_ENV, AGY_ACCOUNT_ID_ENV, AGY_ACCOUNT_LOGIN_ENV];
+
+/** agy keeps `<home>/.gemini/antigravity-cli`; an account's HOME is `<account dir>/home`. */
+export const AGY_ACCOUNT_HOME_DIR = "home";
 
 /** One provider sign-in held inside a managed agent-dir account. A single agent
  *  dir can hold several (`/login` to ChatGPT and to Copilot, say). */
@@ -188,6 +214,17 @@ export interface AgentAccountsState {
 		/** Default account for new pi launches; null = pi's own ~/.pi/agent. */
 		activeId: string | null;
 	};
+	agy: {
+		accounts: AgentAccount[];
+		/** Default account for new agy launches; null = the system login (the real HOME). */
+		activeId: string | null;
+		/** The host can run managed agy accounts; false on Windows. */
+		supported: boolean;
+		/** New launches left on the default go to Auto (the usage-balanced router). */
+		autoDefault?: boolean;
+		/** Exclusion keys of the accounts Auto never picks in any project. */
+		autoExcluded?: string[];
+	};
 }
 
 /**
@@ -205,6 +242,9 @@ export type AccountLoginPhase =
 	| "missing-executable"
 	| "failed"
 	| "expired";
+
+/** Phases in which a sign-in still holds its CLI's single slot. */
+export const ACTIVE_LOGIN_PHASES: ReadonlySet<AccountLoginPhase> = new Set(["ready", "running", "verifying", "exited", "missing-executable"]);
 
 /** Why the host refuses "start" or "add without signing in" for a sign-in someone else already moved on. */
 export const ACCOUNT_LOGIN_ENDED_MESSAGE = "This sign-in has already ended.";
@@ -230,6 +270,8 @@ export interface AccountLoginState {
 	sessionKey: string | null;
 	/** The provider's device-code flow (URL + code) instead of a host-side browser callback. */
 	deviceAuth: boolean;
+	/** The account this sign-in renews; absent for an Add. */
+	reloginOf?: string;
 	/** Fallback for a host where the embedded process cannot start. */
 	manualCommand: string;
 	executable: string;
@@ -409,6 +451,13 @@ export function managedCodexTwin(state: AgentAccountsState | null): AgentAccount
 	const key = codexLoginKey(state?.codex.currentIdentity);
 	if (!key) return null;
 	return state?.codex.accounts.find((a) => a.auth !== "api" && codexLoginKey(a.identity) === key) ?? null;
+}
+
+/** Parse the agy login file (`antigravity-oauth-token`) into an identity. Only `id_token_email` is read:
+ *  the token itself never leaves this function. Null when the email is missing. */
+export function parseAgyIdentity(tokenFile: unknown): AgentAccountIdentity | null {
+	const email = asString(asRecord(tokenFile)?.id_token_email);
+	return email ? { email, organization: null, plan: null, planLabel: null, accountId: null } : null;
 }
 
 /** Parse `omp usage accounts --json` output. Throws on a payload that is not

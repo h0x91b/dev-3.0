@@ -55,7 +55,7 @@ async function validateChoice(choice: LaunchVariant): Promise<LaunchVariant> {
 		const config = findAgentConfig(agent, configId);
 		const agentWithPath = applyBinaryPathOverride(agent, settings.agentBinaryPaths, enforcedCustomBinaryPaths(settings));
 		const family = agentKey(config?.baseCommandOverride || agentWithPath.baseCommand, agentWithPath.agentFamily);
-		if (family !== "claude" && family !== "codex" && family !== "omp" && family !== "pi") throw new Error(`Agent "${id}" does not support managed accounts.`);
+		if (family !== "claude" && family !== "codex" && family !== "omp" && family !== "pi" && family !== "agy") throw new Error(`Agent "${id}" does not support managed accounts.`);
 		if (isAutoAccountId(choice.accountId)) {
 			if (!isRoutableAccountKind(family)) throw new Error(`Auto account balancing is not available for "${id}".`);
 		} else if (choice.accountId !== null && !(await listAgentAccounts())[family].accounts.some((a) => a.id === choice.accountId)) {

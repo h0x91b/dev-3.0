@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
@@ -35,6 +35,7 @@ function accounts(): AgentAccountsState {
 		codex: { accounts: [], activeId: null, currentIdentity: null },
 		omp: { accounts: [], activeId: null },
 		pi: { accounts: [], activeId: null },
+		agy: { supported: true, accounts: [], activeId: null },
 	};
 }
 
@@ -60,6 +61,7 @@ function sameEmailAccounts(): AgentAccountsState {
 		codex: { accounts: [], activeId: null, currentIdentity: null },
 		omp: { accounts: [], activeId: null },
 		pi: { accounts: [], activeId: null },
+		agy: { supported: true, accounts: [], activeId: null },
 	};
 }
 
@@ -189,12 +191,19 @@ describe("AgentUsagePanel", () => {
 		}
 	});
 
-	it("offers Auto as a default once two logins exist, and shows it chosen", async () => {
-		renderPanel();
+	it("offers Auto as a default once two distinct logins exist, and shows it chosen", async () => {
+		const signedIn = () => {
+			const state = accounts();
+			state.claude.accounts.forEach((a, i) => {
+				a.identity = { email: null, organization: null, plan: null, planLabel: null, accountId: `uuid-${i}` };
+			});
+			return state;
+		};
+		renderPanel(signedIn());
 		await userEvent.click(screen.getByRole("radio", { name: "Make Auto (balanced) the default account" }));
 		expect(setActive).toHaveBeenCalledWith({ kind: "claude", accountId: "auto" });
 
-		const state = accounts();
+		const state = signedIn();
 		state.claude.autoDefault = true;
 		renderPanel(state);
 		const checked = screen.getAllByRole("radio").filter((r) => r.getAttribute("aria-checked") === "true");
@@ -533,6 +542,7 @@ describe("AgentUsagePanel — ~/.codex beside a managed Codex account (#1964)", 
 			},
 			omp: { accounts: [], activeId: null },
 			pi: { accounts: [], activeId: null },
+			agy: { supported: true, accounts: [], activeId: null },
 		};
 	}
 
@@ -706,23 +716,105 @@ describe("AgentUsagePanel Antigravity group", () => {
 		monthlyCredits: null,
 		planType: "Pro",
 	});
-	const renderAgy = (snapshots: AgentRateLimitsReport["snapshots"]) =>
+	const agyAccount = (id: string, email: string | null) => ({
+		id,
+		kind: "agy" as const,
+		label: email ?? "unsigned",
+		identity: email ? { email, organization: null, plan: null, planLabel: null, accountId: null } : null,
+		auth: "oauth" as const,
+		api: null,
+		createdAt: 0,
+	});
+	const agyState = (agyAccounts: ReturnType<typeof agyAccount>[], activeId: string | null = null, autoDefault = false): AgentAccountsState => ({
+		...accounts(),
+		agy: { supported: true, accounts: agyAccounts, activeId, ...(autoDefault ? { autoDefault } : {}) },
+	});
+	const renderAgy = (snapshots: AgentRateLimitsReport["snapshots"], state: AgentAccountsState = accounts()) =>
 		render(
 			<I18nProvider>
-				<AgentUsagePanel report={{ ...report(), snapshots: [...report().snapshots, ...snapshots] }} accounts={accounts()} interactive onOpenSettings={() => {}} />
+				<AgentUsagePanel report={{ ...report(), snapshots: [...report().snapshots, ...snapshots] }} accounts={state} interactive onOpenSettings={() => {}} />
 			</I18nProvider>,
 		);
+	const agyGroup = () => screen.getByRole("radiogroup", { name: "Antigravity" });
 
-	it("shows one read-only row per account: its email, plan, and a weekly bar", () => {
-		renderAgy([agySnap("k1", "me@example.com", 25), agySnap("k2", "other@example.com", 90)]);
-		const group = screen.getByRole("group", { name: "Antigravity" });
-		const rows = group.querySelectorAll(".rounded-md");
-		expect(rows).toHaveLength(2);
-		const mine = screen.getByText("me@example.com").closest(".rounded-md")!;
-		expect(mine.textContent).toContain("Pro");
-		expect(mine.textContent).toContain("7d");
+	it("shows one row per managed account with bars read by email, the system login without bars", () => {
+		renderAgy(
+			[agySnap("hash-1", "ME@example.com", 25), agySnap("hash-2", "other@example.com", 90)],
+			agyState([agyAccount("g1", "me@example.com"), agyAccount("g2", "other@example.com")], "g1"),
+		);
+		const group = agyGroup();
+		expect(group.querySelectorAll('[role="radio"]')).toHaveLength(4); // Auto, system, two accounts
+		const mine = within(group).getByText("me@example.com").closest("button")!;
 		expect(mine.textContent).toContain("25% used");
+		expect(mine.textContent).toContain("7d");
+		expect(mine.textContent).toContain("Default");
+		const other = within(group).getByText("other@example.com").closest("button")!;
+		expect(other.textContent).toContain("90% used");
+		const system = within(group).getByText("agy default (system login)").closest("button")!;
+		expect(system.textContent).toContain("no recent data");
+		expect(system.textContent).not.toContain("% used");
+		expect(within(group).getByText("Auto (balanced)")).toBeTruthy();
+	});
+
+	it("keeps the plan badge of a managed account from its matched dump", () => {
+		renderAgy([agySnap("hash-1", "me@example.com", 25)], agyState([agyAccount("g1", "me@example.com")], "g1"));
+		expect(within(agyGroup()).getByText("me@example.com").closest("button")!.textContent).toContain("Pro");
+	});
+
+	it("shows agy readings as plain information while no managed agy account exists", () => {
+		renderAgy([agySnap("hash-1", "me@example.com", 25)], agyState([]));
+		const group = screen.getByRole("group", { name: "Antigravity" });
 		expect(group.querySelector('[role="radio"], button')).toBeNull();
+		expect(group.textContent).toContain("me@example.com");
+		expect(group.textContent).toContain("Pro");
+		expect(group.textContent).not.toContain("Unmanaged login");
+		expect(screen.queryByRole("radiogroup", { name: "Antigravity" })).toBeNull();
+		expect(setActive).not.toHaveBeenCalled();
+	});
+
+	it("shows the system login as the default when no account is", () => {
+		renderAgy([], agyState([agyAccount("g1", "me@example.com")], null));
+		const system = within(agyGroup()).getByText("agy default (system login)").closest("button")!;
+		expect(system.textContent).toContain("Default");
+		expect(system.getAttribute("aria-checked")).toBe("true");
+	});
+
+	it("picks the default on click: a managed account, the system login and Auto", async () => {
+		renderAgy([], agyState([agyAccount("g1", "me@example.com"), agyAccount("g2", "other@example.com")], "g1"));
+		const group = agyGroup();
+		await userEvent.click(within(group).getByText("other@example.com"));
+		expect(setActive).toHaveBeenLastCalledWith({ kind: "agy", accountId: "g2" });
+		await userEvent.click(within(group).getByText("agy default (system login)"));
+		expect(setActive).toHaveBeenLastCalledWith({ kind: "agy", accountId: null });
+		await userEvent.click(within(group).getByText("Auto (balanced)"));
+		expect(setActive).toHaveBeenLastCalledWith({ kind: "agy", accountId: "auto" });
+	});
+
+	it("draws no Auto row for a single signed-in account, and none for an unsigned one", () => {
+		renderAgy([], agyState([agyAccount("g1", "me@example.com"), agyAccount("g2", null)], "g1"));
+		expect(within(agyGroup()).queryByText("Auto (balanced)")).toBeNull();
+	});
+
+	it("draws no Auto row for two accounts on one email", () => {
+		renderAgy([], agyState([agyAccount("g1", "me@example.com"), agyAccount("g2", "ME@example.com")], "g1"));
+		expect(within(agyGroup()).queryByText("Auto (balanced)")).toBeNull();
+	});
+
+	it("names an unmatched dump without an email once, not as both name and chip", () => {
+		renderAgy([{ ...agySnap("hash-y", "x@example.com", 10), accountLabel: undefined }], agyState([agyAccount("g1", "me@example.com")], "g1"));
+		const row = within(agyGroup()).getByText("Unmanaged login").closest("button")!;
+		expect(row.textContent?.match(/Unmanaged login/g)).toHaveLength(1);
+	});
+
+	it("keeps a dump that matches no managed account, as an unmanaged login", () => {
+		renderAgy(
+			[agySnap("hash-x", "stranger@example.com", 60)],
+			agyState([agyAccount("g1", "me@example.com")], "g1"),
+		);
+		const stranger = within(agyGroup()).getByText("stranger@example.com").closest("button")!;
+		expect(stranger.textContent).toContain("60% used");
+		expect(stranger.textContent).toContain("Unmanaged login");
+		expect(stranger.getAttribute("aria-label")).toBeNull();
 	});
 
 	it("spells all four buckets in order, the other models' ones included", () => {
@@ -732,21 +824,15 @@ describe("AgentUsagePanel Antigravity group", () => {
 			resetsAt: Date.now() + 3_600_000,
 			windowMinutes: id.endsWith("5h") ? 300 : 10080,
 		}));
-		renderAgy([{ ...agySnap("k1", "me@example.com", 0), windows }]);
-		const text = screen.getByText("me@example.com").closest(".rounded-md")!.textContent!;
+		renderAgy([{ ...agySnap("k1", "me@example.com", 0), windows }], agyState([agyAccount("g1", "me@example.com")], "g1"));
+		const text = screen.getByText("me@example.com").closest("button")!.textContent!;
 		const at = ["5h", "7d", "other 5h", "other 7d"].map((label) => text.indexOf(label));
 		expect(at.every((i) => i >= 0)).toBe(true);
 		expect([...at].sort((a, b) => a - b)).toEqual(at);
 	});
 
-	it("never offers to make an Antigravity row the default", async () => {
-		renderAgy([agySnap("k1", "me@example.com", 25)]);
-		await userEvent.click(screen.getByText("me@example.com"));
-		expect(setActive).not.toHaveBeenCalled();
-	});
-
-	it("draws no group before the first reading", () => {
+	it("draws no group before there is an account or a reading", () => {
 		renderAgy([]);
-		expect(screen.queryByRole("group", { name: "Antigravity" })).toBeNull();
+		expect(screen.queryByRole("radiogroup", { name: "Antigravity" })).toBeNull();
 	});
 });

@@ -123,6 +123,23 @@ describe("managed CLI agent spawning", () => {
 		await pending;
 		expect(tmuxPtyHandlers.spawnAgentInTask).toHaveBeenCalledWith(expect.objectContaining({ accountId: "slot-1" }));
 	});
+	it("takes an agy account, none, and Auto for an agy preset", async () => {
+		vi.mocked(getAllAgents).mockResolvedValue([{ id: "agent-1", baseCommand: "agy", configurations: [{ id: "config-1" }] }] as any);
+		vi.mocked(listAgentAccounts).mockResolvedValue({ agy: { accounts: [{ id: "agy-slot" }] } } as any);
+		for (const accountId of ["agy-slot", null, "auto"]) {
+			vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mockClear();
+			push.mockClear();
+			const pending = spawnCliAgent(options());
+			await answer(true, { variants: [{ agentId: "agent-1", configId: "config-1", accountId }] });
+			await pending;
+			expect(tmuxPtyHandlers.spawnAgentInTask, String(accountId)).toHaveBeenCalledWith(expect.objectContaining({ accountId }));
+		}
+		push.mockClear();
+		const unknown = spawnCliAgent(options());
+		const assertion = expect(unknown).rejects.toThrow("Unknown agy account");
+		await answer(true, { variants: [{ agentId: "agent-1", configId: "config-1", accountId: "someone-else" }] });
+		await assertion;
+	});
 	it("refuses Auto for omp, whose limits dev3 cannot read", async () => {
 		vi.mocked(getAllAgents).mockResolvedValue([{ id: "agent-1", baseCommand: "omp", configurations: [{ id: "config-1" }] }] as any);
 		const pending = spawnCliAgent(options());

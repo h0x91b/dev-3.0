@@ -79,6 +79,7 @@ function makeState(overrides?: Partial<AgentAccountsState>): AgentAccountsState 
 		codex: { accounts: [], activeId: null, currentIdentity: null },
 		omp: { accounts: [], activeId: null },
 		pi: { accounts: [], activeId: null },
+		agy: { supported: true, accounts: [], activeId: null },
 		...overrides,
 	};
 }
@@ -116,8 +117,8 @@ describe("AgentAccountsSection", () => {
 		expect(screen.getByText("work@example.com")).toBeTruthy();
 		expect(screen.getByText("main@example.com")).toBeTruthy();
 		expect(screen.getByText("Max 5x")).toBeTruthy();
-		// Claude's, omp's and pi's system logins are each their block's default (activeId=null).
-		expect(screen.getAllByText("Default")).toHaveLength(3);
+		// Claude's, omp's, pi's and agy's system logins are each their block's default (activeId=null).
+		expect(screen.getAllByText("Default")).toHaveLength(4);
 	});
 
 	it("activates an account on row click", async () => {
@@ -215,12 +216,128 @@ describe("AgentAccountsSection", () => {
 		expect(screen.getAllByText("Import current login")).toHaveLength(2);
 
 		const addButtons = screen.getAllByText("Add account");
-		expect(addButtons).toHaveLength(4);
+		expect(addButtons).toHaveLength(5);
 		await user.click(addButtons[3]);
 		expect(mockedApi.request.startAccountLogin).toHaveBeenCalledWith({ kind: "pi", remoteViewer: true });
 		expect(await screen.findByText("Sign in to Pi")).toBeTruthy();
 		expect(await screen.findByTestId("terminal-view")).toBeTruthy();
 		expect(screen.getByText(/Press Enter to run the \/login already typed in/)).toBeTruthy();
+	});
+
+	describe("agy", () => {
+		const agyAccount = (id: string, email: string | null) => ({
+			id,
+			kind: "agy" as const,
+			label: email ?? "Unsigned",
+			identity: email ? { email, organization: null, plan: null, planLabel: null, accountId: null } : null,
+			auth: "oauth" as const,
+			api: null,
+			createdAt: 1,
+		});
+		const agyLogin = (overrides?: Partial<AccountLoginState>): AccountLoginState & { created: boolean } => ({
+			created: true,
+			loginId: "g1",
+			kind: "agy",
+			phase: "running",
+			sessionKey: "account-login-g1",
+			deviceAuth: false,
+			manualCommand: "HOME='/x/home' agy",
+			executable: "agy",
+			installUrl: null,
+			exitCode: null,
+			error: null,
+			pending: null,
+			account: null,
+			startedAt: 0,
+			expiresAt: 1,
+			...overrides,
+		});
+
+		it("has its own block with no import, listing its accounts and the system login", async () => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { supported: true, accounts: [agyAccount("g-1", "me@example.com")], activeId: null } }));
+			renderSection();
+			expect(await screen.findByText("Antigravity (agy)")).toBeTruthy();
+			expect(screen.getByText("me@example.com")).toBeTruthy();
+			expect(screen.getByText("agy default (system login)")).toBeTruthy();
+			expect(screen.getAllByText("Import current login")).toHaveLength(2);
+		});
+
+		it("Add account opens agy's sign-in", async () => {
+			mockedApi.request.startAccountLogin.mockResolvedValue(agyLogin());
+			const user = userEvent.setup();
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			await user.click(screen.getAllByText("Add account")[4]);
+			expect(mockedApi.request.startAccountLogin).toHaveBeenCalledWith({ kind: "agy", remoteViewer: true });
+			expect(await screen.findByText("Sign in to Antigravity")).toBeTruthy();
+			expect(screen.getByText(/Sign in when agy asks/)).toBeTruthy();
+		});
+
+		it("signs an existing account in again by naming it, and marks an unsigned one", async () => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { supported: true, accounts: [agyAccount("g-1", null)], activeId: null } }));
+			mockedApi.request.startAccountLogin.mockResolvedValue(agyLogin());
+			const user = userEvent.setup();
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			expect(screen.getByText("Not signed in")).toBeTruthy();
+			await user.click(screen.getByRole("button", { name: "Sign Unsigned in again" }));
+			expect(mockedApi.request.startAccountLogin).toHaveBeenCalledWith({ kind: "agy", remoteViewer: true, accountId: "g-1" });
+			expect(mockedConfirm).not.toHaveBeenCalled();
+		});
+
+		it("while a sign-in runs, names the renewed account, blocks every other agy sign-in button and reopens its own", async () => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(
+				makeState({ agy: { supported: true, accounts: [agyAccount("g-1", "me@example.com"), agyAccount("g-2", "you@example.com")], activeId: null } }),
+			);
+			mockedApi.request.startAccountLogin.mockResolvedValueOnce(agyLogin({ reloginOf: "g-1" }));
+			const user = userEvent.setup();
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			await user.click(screen.getByRole("button", { name: "Sign me@example.com in again" }));
+			await user.click(await screen.findByRole("button", { name: "Hide; sign-in keeps running" }));
+			expect(mockedApi.request.startAccountLogin).toHaveBeenCalledTimes(1);
+
+			expect(screen.getByTestId("account-login-row-agy").textContent).toContain("Signing in again: me@example.com");
+			expect((screen.getAllByText("Add account")[4] as HTMLButtonElement).closest("button")!.disabled).toBe(true);
+			expect((screen.getByRole("button", { name: "Sign you@example.com in again" }) as HTMLButtonElement).disabled).toBe(true);
+
+			await user.click(screen.getByRole("button", { name: "Sign me@example.com in again" }));
+			expect(mockedApi.request.startAccountLogin).toHaveBeenCalledTimes(1);
+			expect(await screen.findByText("Sign in to Antigravity")).toBeTruthy();
+		});
+
+		it("offers no Add account and no Sign in again when the host does not support managed agy accounts", async () => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { accounts: [agyAccount("g-1", "me@example.com")], activeId: null, supported: false } }));
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			expect(screen.getAllByText("Add account")).toHaveLength(4);
+			expect(screen.queryByRole("button", { name: /Sign .* in again/ })).toBeNull();
+		});
+
+		it("offers Auto once two accounts are signed in, with a switch per account and none for an unsigned one", async () => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(
+				makeState({ agy: { supported: true, accounts: [agyAccount("g-1", "a@example.com"), agyAccount("g-2", "b@example.com"), agyAccount("g-3", null)], activeId: null } }),
+			);
+			const user = userEvent.setup();
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			const block = within(screen.getByText("Antigravity (agy)").parentElement!.parentElement!);
+			expect(block.getByText("Auto (balanced)")).toBeTruthy();
+			expect(block.getByRole("switch", { name: "Let Auto use a@example.com" })).toBeTruthy();
+			expect(block.queryByRole("switch", { name: "Let Auto use Unsigned" })).toBeNull();
+			await user.click(block.getByRole("switch", { name: "Let Auto use a@example.com" }));
+			expect(mockedApi.request.setAutoAccountExcluded).toHaveBeenCalledWith({ kind: "agy", accountId: "g-1", excluded: true });
+			await user.click(block.getByText("Auto (balanced)"));
+			expect(mockedApi.request.setActiveAgentAccount).toHaveBeenCalledWith({ kind: "agy", accountId: "auto" });
+		});
+
+		it("offers no Auto for one account", async () => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { supported: true, accounts: [agyAccount("g-1", "a@example.com")], activeId: null } }));
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			const block = within(screen.getByText("Antigravity (agy)").parentElement!.parentElement!);
+			expect(block.queryByText("Auto (balanced)")).toBeNull();
+		});
 	});
 
 	it("imports the current login", async () => {

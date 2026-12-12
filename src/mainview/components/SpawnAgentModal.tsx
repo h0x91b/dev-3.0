@@ -206,7 +206,6 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 							agentId={agentId}
 							configId={configId}
 							agentAvailability={agentAvailability}
-							installedFirst
 							onChange={(next) => {
 								setAgentId(next.agentId);
 								setConfigId(next.configId);

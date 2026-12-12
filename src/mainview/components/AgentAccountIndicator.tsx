@@ -11,8 +11,8 @@ import type {
 	PinnedClaudeLogin,
 	ProjectClaudeLogin,
 } from "../../shared/agent-accounts";
-import { AUTO_ACCOUNT_ID, type ProjectClaudeBackend, codexWorkspaceIdNeeded, isAgentDirAccountKind, isAutoAccountId, isRoutableAccountKind, shortClaudeConfigDir, shortCodexWorkspaceId } from "../../shared/agent-accounts";
-import { exclusionKey } from "../../shared/account-routing";
+import { AUTO_ACCOUNT_ID, type ProjectClaudeBackend, agentAccountKind, codexWorkspaceIdNeeded, isAgentDirAccountKind, isAutoAccountId, isRoutableAccountKind, shortClaudeConfigDir, shortCodexWorkspaceId } from "../../shared/agent-accounts";
+import { agyQuotaFamily, exclusionKey, narrowAgySnapshot, type AgyQuotaFamily } from "../../shared/account-routing";
 import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./auto-account-ui";
 import type { CodingAgent } from "../../shared/types";
 import type {
@@ -24,6 +24,7 @@ import type {
 } from "../../shared/rate-limits";
 import {
 	RATE_LIMIT_DANGER_PERCENT,
+	findAgySnapshotByEmail,
 	findRateLimitSnapshot,
 	formatResetDelta,
 	hasReportedLimits,
@@ -60,19 +61,6 @@ export function leaveLaunchForAccountSettings(close: () => void, notice: string)
 	close();
 	openAgentAccountSettings();
 	toast.info(notice, { source: "settings" });
-}
-
-/** Which account registry an agent's base command draws from. Handles path
- *  prefixes ("/opt/bin/claude") and wrapper args ("claude --foo"); anything
- *  that isn't claude/codex/omp/pi has no account switcher — the indicator hides. */
-export function agentAccountKindForCommand(baseCommand: string): AgentAccountKind | null {
-	const first = baseCommand.trim().split(/\s+/)[0] ?? "";
-	const name = first.split("/").pop() ?? "";
-	if (name === "claude") return "claude";
-	if (name === "codex") return "codex";
-	if (name === "omp") return "omp";
-	if (name === "pi") return "pi";
-	return null;
 }
 
 export function useAgentAccountsState(enabled: boolean): AgentAccountsState | null {
@@ -229,6 +217,8 @@ interface RowUsage {
 	snap: AgentRateLimitSnapshot | null;
 	/** "unreported": a live reading from a plan that reports no limits. */
 	state: "used" | "unlimited" | "unreported" | "none";
+	/** agy only: the launch model's quota family; the "will fail" warning reads just its windows. */
+	agyFamily?: AgyQuotaFamily;
 }
 
 interface QuotaLine {
@@ -289,7 +279,8 @@ function RowQuota({ usage, now }: { usage: RowUsage; now: number }) {
 	if (!usage.snap || usage.state !== "used") return null;
 	const lines = quotaLines(usage.snap, labelOf, spendDetail);
 	if (lines.length === 0) return null;
-	const exhausted = lines.some((line) => line.usedPercent >= RATE_LIMIT_DANGER_PERCENT);
+	const launchLines = usage.agyFamily ? quotaLines(narrowAgySnapshot(usage.snap, usage.agyFamily), labelOf, spendDetail) : lines;
+	const exhausted = launchLines.some((line) => line.usedPercent >= RATE_LIMIT_DANGER_PERCENT);
 	const lastKey = lines[lines.length - 1]?.key;
 	return (
 		<span className="mt-1 block">
@@ -605,6 +596,7 @@ export default function AgentAccountIndicator({
 	allowAuto = true,
 	subtitle,
 	resume,
+	model,
 }: {
 	agent: CodingAgent | undefined | null;
 	/** Per-launch selection: `undefined` → the registry default (the preselect);
@@ -628,9 +620,11 @@ export default function AgentAccountIndicator({
 	/** Set on a resume: the task and its conversation decide where each pick runs. The account the
 	 *  project folder is signed in to keeps its own row, because the project row keeps the saved account. */
 	resume?: PickerResume;
+	/** The preset's model: Auto reads agy limits per model family. */
+	model?: string | null;
 }) {
 	const t = useT();
-	const kind = agent ? agentAccountKindForCommand(agent.baseCommand) : null;
+	const kind = agent ? agentAccountKind(agent.baseCommand, agent.agentFamily) : null;
 	const state = useAgentAccountsState(kind !== null);
 	const projectLogin = useProjectClaudeLogin(projectId, kind === "claude");
 	const isLocal = !!onSelect;
@@ -650,7 +644,7 @@ export default function AgentAccountIndicator({
 	const autoSelected = routable && !keepsProjectLogin && (isLocal ? isAutoAccountId(value) || (value === undefined && autoDefault) : autoDefault);
 	// Fetched while the popover is open (to decide whether Auto is worth a row)
 	// and whenever Auto is the choice (the pill names the account it would use).
-	const preview = useAutoAccountPreview(kind, projectId, routable && (anchor !== null || autoSelected));
+	const preview = useAutoAccountPreview(kind, projectId, routable && (anchor !== null || autoSelected), model);
 
 	// Closing the popover hands focus back to the pill that opened it — the panel
 	// unmounts, and without this a keyboard user lands on <body>, outside the
@@ -732,7 +726,9 @@ export default function AgentAccountIndicator({
 				? t("settings.accountsOmpDefaultLogin")
 				: kind === "pi"
 					? t("settings.accountsPiDefaultLogin")
-					: t("settings.accountsUnmanaged");
+					: kind === "agy"
+						? t("settings.accountsAgyDefaultLogin")
+						: t("settings.accountsUnmanaged");
 	const accountLabel = keepsProjectLogin
 		? (projectLogin?.identity?.email ?? projectPinLabel ?? fallbackLabel)
 		: selectedAccount ? selectedAccount.label : (fallbackIdentity?.email ?? fallbackLabel);
@@ -755,13 +751,16 @@ export default function AgentAccountIndicator({
 
 	// Join the rate-limit report to a row's account: null accountId = the
 	// provider's system login. API profiles have no OAuth limit windows.
-	const usageFor = (accountId: string | null, isApi = false, configDir: string | null = null): RowUsage | null => {
+	// agy readings are matched by the login's email, not by account id; the system login has no email here.
+	const usageFor = (accountId: string | null, isApi = false, configDir: string | null = null, email: string | null = null): RowUsage | null => {
 		if (!report || isApi || isAgentDirAccountKind(kind)) return null;
-		const snap = findRateLimitSnapshot(report, kind, accountId, configDir);
+		if (kind === "agy" && !email) return null;
+		const snap = kind === "agy" ? findAgySnapshotByEmail(report, email) : findRateLimitSnapshot(report, kind, accountId, configDir);
 		if (!snap) return { snap: null, state: "none" };
 		if (isUnlimitedRateLimitSnapshot(snap)) return { snap, state: "unlimited" };
 		if (!hasReportedLimits(snap)) return { snap, state: "unreported" };
-		return { snap, state: snap.windows.length > 0 || snap.monthlyCredits ? "used" : "none" };
+		const agyFamily = kind === "agy" ? agyQuotaFamily(model) : undefined;
+		return { snap, state: snap.windows.length > 0 || snap.monthlyCredits ? "used" : "none", agyFamily };
 	};
 
 	const rows: PopoverRow[] = [];
@@ -853,7 +852,7 @@ export default function AgentAccountIndicator({
 			workspaceLabel: workspaceLabel(account.identity),
 			isApi: account.auth === "api",
 			isActive: isRowActive(account.id),
-			usage: usageFor(account.id, account.auth === "api"),
+			usage: usageFor(account.id, account.auth === "api", null, account.identity?.email ?? null),
 			note: [folderNote(account), excludedNote(account.id)].filter(Boolean).join(" · ") || null,
 			onSelect: isLocal
 				? () => handleSelectLocal(account.id)

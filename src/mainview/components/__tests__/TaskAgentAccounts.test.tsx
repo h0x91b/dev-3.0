@@ -22,6 +22,7 @@ vi.mock("../../rpc", () => ({
 				},
 				codex: { accounts: [], activeId: null, currentIdentity: null },
 				omp: { accounts: [], activeId: null },
+				agy: { accounts: [], activeId: null },
 				pi: { accounts: [], activeId: null },
 			}),
 		},

@@ -10,6 +10,7 @@ vi.mock("../../rpc", () => ({
 				claude: { accounts: [], activeId: null, systemConfigDir: "/home/me/.claude", systemIdentity: null },
 				codex: { accounts: [], activeId: null, currentIdentity: null },
 				omp: { accounts: [], activeId: null },
+				agy: { accounts: [], activeId: null },
 			}),
 			setActiveAgentAccount: vi.fn(),
 			modelCatalogGet: vi.fn().mockResolvedValue({ providers: [], models: [] }),

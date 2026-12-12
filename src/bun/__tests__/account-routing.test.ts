@@ -276,6 +276,7 @@ describe("buildRoutableAccounts", () => {
 		codex: { accounts, activeId: null, currentIdentity: { email: "a@x", organization: null, plan: "plus", planLabel: "Plus", accountId: "ws-a" } },
 		omp: { accounts: [], activeId: null },
 			pi: { accounts: [], activeId: null },
+			agy: { supported: true, accounts: [], activeId: null },
 	});
 
 	it("marks usage-based plans metered, applies exclusions, and appends the system login", () => {
@@ -343,6 +344,7 @@ describe("Codex login identity (#1964)", () => {
 		codex: { accounts, activeId: accounts[0]?.id ?? null, currentIdentity: current },
 		omp: { accounts: [], activeId: null },
 		pi: { accounts: [], activeId: null },
+		agy: { supported: true, accounts: [], activeId: null },
 	});
 
 	it("keys a login by workspace and person, preferring chatgpt_user_id over email", () => {

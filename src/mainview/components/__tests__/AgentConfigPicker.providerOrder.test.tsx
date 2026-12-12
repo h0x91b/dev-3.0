@@ -35,7 +35,7 @@ const availability = [
 	{ agentId: "a-pi", installed: false },
 ] as never;
 
-async function providerOrder(installedFirst: boolean): Promise<string[]> {
+async function providerOrder(): Promise<string[]> {
 	const user = userEvent.setup();
 	render(
 		<I18nProvider>
@@ -46,7 +46,6 @@ async function providerOrder(installedFirst: boolean): Promise<string[]> {
 				configId="a-claude-c"
 				onChange={() => {}}
 				agentAvailability={availability}
-				installedFirst={installedFirst}
 			/>
 		</I18nProvider>,
 	);
@@ -57,11 +56,7 @@ async function providerOrder(installedFirst: boolean): Promise<string[]> {
 }
 
 describe("AgentConfigPicker provider order", () => {
-	it("lists installed agents above the missing ones, each group in its own order, on a launch surface", async () => {
-		expect(await providerOrder(true)).toEqual(["Claude", "Antigravity", "Codex", "Pi"]);
-	});
-
-	it("keeps the configured order when it is not a launch surface", async () => {
-		expect(await providerOrder(false)).toEqual(["Claude", "Codex", "Antigravity", "Pi"]);
+	it("always lists installed agents above the missing ones, each group in its own order", async () => {
+		expect(await providerOrder()).toEqual(["Claude", "Antigravity", "Codex", "Pi"]);
 	});
 });
