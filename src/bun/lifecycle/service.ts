@@ -14,6 +14,7 @@ import type { LifecycleEffect } from "./effects";
 import type { LifecycleEvent } from "./events";
 import { activitiesFor, transition, type LifecycleActivity } from "./machine";
 import { lifecycleStateFromTask } from "./state";
+import { adoptDefaultDev3Launch } from "./default-dev3-launch";
 import { claudeSessionWatches } from "../claude-session-watch";
 import { claudeApprovals } from "../claude-approval-state";
 import { codexTurnWatches } from "../codex-turn-watch";
@@ -196,6 +197,7 @@ class LifecycleService {
 			task = snapshot.task;
 		}
 		if (guard && !(await guard(task))) return task;
+		({ task, event } = adoptDefaultDev3Launch(task, event));
 		const currentState = lifecycleStateFromTask(project, task);
 		const actorRuntime = this.actors.runtime(taskId);
 		const mergePromptReservation = actorRuntime.mergePromptReservation;

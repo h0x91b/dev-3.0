@@ -1539,9 +1539,9 @@ function applyTaskUpdate(
 		const { origin: _origin, ...rest } = updates;
 		updates = rest;
 	}
-	// A dev3 task stays one: a launch path that stamps a terminal agent's pick would turn its conversation into a
-	// terminal task with no session. Its own model/account choice comes in S3 (dev3-harness-is-a-launch-variant).
-	if (isDev3Variant(currentTask) && "agentId" in updates && updates.agentId !== DEV3_AGENT_ID) {
+	// A started dev3 task stays one: a launch path that stamps a terminal agent's pick would turn its conversation into a
+	// terminal task with no session. Unstarted, nothing runs yet, so the Launch dialog may pick any agent for it.
+	if (isDev3Variant(currentTask) && !isUnstartedTask(currentTask) && "agentId" in updates && updates.agentId !== DEV3_AGENT_ID) {
 		const { agentId: _agent, configId: _config, accountId: _account, bedrockProfile: _profile, ...rest } = updates;
 		updates = rest;
 	}

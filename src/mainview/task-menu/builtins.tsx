@@ -187,7 +187,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 		name: "startAfter",
 		region: "edit",
 		label: ({ t }) => t("taskMenu.startAfter"),
-		when: (s) => runsInTerminal(s) && !s.task.launchAfter && canWaitToStart(s),
+		when: (s) => !s.task.launchAfter && canWaitToStart(s),
 		run: ({ task, project }) => {
 			window.dispatchEvent(new CustomEvent<LaunchRequestedDetail>(LAUNCH_REQUESTED_EVENT, {
 				detail: { task, project, targetStatus: "in-progress", startAfter: true },

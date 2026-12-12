@@ -131,6 +131,8 @@ export type LifecycleEffect =
 	| ({ type: "dismissMergePromptForCurrentHead" } & EffectPolicy)
 	| ({ type: "persistPrStatus"; payload: unknown } & EffectPolicy)
 	| ({ type: "launchColumnAgent"; column: LifecycleColumn } & EffectPolicy)
+	/** A fresh start from To Do: a dev3 variant takes its description as its first message; a terminal agent already has it. */
+	| ({ type: "queueLaunchPrompt" } & EffectPolicy)
 	| ({ type: "notifyStatusChange"; from: TaskStatus; to: TaskStatus } & EffectPolicy)
 	| ({ type: "raisePrAttention"; reason: string } & EffectPolicy)
 	| ({ type: "emitTaskSound"; status: TaskSoundStatus } & EffectPolicy)

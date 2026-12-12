@@ -38,7 +38,8 @@ import { resolveLaunchProject, rootProjectFor } from "../ops-worktree";
 import { chooseTaskCodexConversations } from "../codex-task-selection";
 import { dumpTerminalTaskConversations } from "../conversation-archive";
 import * as data from "../data";
-import { isDev3Variant } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_LAUNCH_OFF_ERROR, isDev3Variant } from "../../shared/dev3-agent";
+import { isOwnHarnessEnabled } from "../harness-visibility";
 import { recordPullRequestSighting } from "../../shared/task-pull-requests";
 import { PR_STATUS_CACHE_REFRESH_MS, samePrStatus } from "./pr-status-cache";
 import * as git from "../git";
@@ -502,6 +503,12 @@ async function preparationStep<T>(
 	}
 }
 
+/** A launch on the Settings default reaches here still agent-less only when that default is dev3 and the switch is off. */
+function refuseDefaultDev3WhileOff(task: Task, launch: PreparationLaunch): void {
+	if (task.agentId || launch.agentId || isOwnHarnessEnabled()) return;
+	if (loadSettingsSync().defaultAgentId === DEV3_AGENT_ID) throw new Error(DEV3_LAUNCH_OFF_ERROR);
+}
+
 async function prepareTask(
 	project: Project,
 	task: Task,
@@ -515,6 +522,7 @@ async function prepareTask(
 		existingBranch: task.existingBranch ?? undefined,
 	};
 	return withTaskPreparationRunId(task.id, launch.label, effect.runId, async () => {
+		if (!effect.isReopen) refuseDefaultDev3WhileOff(task, launch);
 		// The board/CLI move path reaches here without an RPC-side check; refuse
 		// before a worktree exists. A reopen keeps its retry pane (it may hold work).
 		// A harness task gets its folder but never a terminal agent: nothing to check or launch.
@@ -1702,6 +1710,12 @@ export async function executeLifecycleEffect(
 			}
 			return {};
 		}
+		case "queueLaunchPrompt":
+			{
+				const fresh = await data.getTask(ctx.project, ctx.task.id);
+				if (isDev3Variant(fresh)) await (await import("../harness-launch-prompt")).queueHarnessLaunchPrompt(fresh);
+			}
+			return {};
 		case "launchColumnAgent":
 			return launchColumnAgentEffect(ctx, effect.column);
 		case "notifyStatusChange":

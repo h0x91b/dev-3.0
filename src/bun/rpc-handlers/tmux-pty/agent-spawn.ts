@@ -12,6 +12,7 @@ import * as portPool from "../../port-pool";
 import * as repoConfig from "../../repo-config";
 import { recordFavoriteUsages } from "../../settings";
 import { assertLaunchAgentsInstalled } from "../../agent-launch-availability";
+import { assertTerminalAgent } from "../../../shared/dev3-agent";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import { markAgentPane } from "../../agent-prompt";
 import { dev3TaskTempPath } from "../../temp-paths";
@@ -56,6 +57,7 @@ export async function spawnAgentInTask(params: {
 		throw new Error("Task has no worktree — cannot spawn agent");
 	}
 	assertTaskWorkspacePresent(project, task.worktreePath, task);
+	assertTerminalAgent(params.agentId);
 	await assertLaunchAgentsInstalled([{ agentId: params.agentId, configId: params.configId }]);
 
 	// Written BEFORE the split on purpose: a conversation that cannot be retold

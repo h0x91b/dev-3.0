@@ -3474,26 +3474,6 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(await screen.findByText("Save & Start")).toBeInTheDocument();
 		});
 
-		it("Save & Start on a harness task starts it on the host, with no launch dialog", async () => {
-			vi.mocked(api.request.getProjects).mockResolvedValue([
-				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
-			]);
-			vi.mocked(api.request.getLastRoute).mockResolvedValue({
-				route: JSON.stringify({ screen: "task", projectId: "p1", taskId: "t1" }),
-			});
-			const created = { id: "t-h", seq: 8, projectId: "p1", title: "Review the docs", description: "Review the docs", status: "todo", agentId: "builtin-dev3" };
-			vi.mocked(api.request.createTask).mockResolvedValue(created as never);
-			vi.mocked(api.request.startHarnessTask).mockResolvedValue({ ...created, status: "user-questions" } as never);
-
-			await renderApp();
-			await userEvent.keyboard("{Meta>}n{/Meta}");
-			await userEvent.type(await screen.findByRole("textbox", { name: /description/i }), "Review the docs");
-			await userEvent.click(await screen.findByText("Save & Start"));
-
-			await waitFor(() => expect(api.request.startHarnessTask).toHaveBeenCalledWith({ taskId: "t-h", projectId: "p1" }));
-			expect(document.getElementById("launch-variants-title")).toBeNull();
-		});
-
 		it("opens from the full task screen when rpc:openCreateTaskModal fires", async () => {
 			vi.mocked(api.request.getProjects).mockResolvedValue([
 				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
@@ -5788,7 +5768,7 @@ describe("Browser-mode Safari top band", () => {
 	});
 });
 
-describe("App launch requests for a harness task", () => {
+describe("App launch requests for a dev3 variant", () => {
 	const project = { id: "proj-h", name: "P", path: "/p" } as never;
 	const harnessTask = { id: "h-1", seq: 4, projectId: "proj-h", title: "H", status: "todo", agentId: "builtin-dev3" } as never;
 
@@ -5800,29 +5780,16 @@ describe("App launch requests for a harness task", () => {
 		vi.mocked(api.request.getProjects).mockResolvedValue([]);
 		vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: null });
 		vi.mocked(api.request.listTmuxSessions).mockResolvedValue([]);
-		vi.mocked(api.request.startHarnessTask).mockResolvedValue({ ...(harnessTask as object), status: "user-questions" } as never);
 	});
 
-	function requestLaunch(detail: Partial<LaunchRequestedDetail>) {
+	it("opens the launch dialog like any task: dev3 is one more harness in it", async () => {
+		await renderApp();
 		act(() => {
 			window.dispatchEvent(new CustomEvent(LAUNCH_REQUESTED_EVENT, {
-				detail: { task: harnessTask, project, targetStatus: "in-progress", ...detail },
+				detail: { task: harnessTask, project, targetStatus: "in-progress" } satisfies Partial<LaunchRequestedDetail>,
 			}));
 		});
-	}
-
-	it("starts it on the host instead of opening the launch modal", async () => {
-		await renderApp();
-		requestLaunch({ targetStatus: "review-by-user" });
-		await waitFor(() => expect(api.request.startHarnessTask).toHaveBeenCalledWith({ taskId: "h-1", projectId: "proj-h" }));
-		expect(document.getElementById("launch-variants-title")).toBeNull();
-	});
-
-	it("ignores an add-attempts ask, since a harness task has no variants", async () => {
-		await renderApp();
-		requestLaunch({ mode: "addAttempts" });
-		await act(async () => { await Promise.resolve(); });
-		expect(api.request.startHarnessTask).not.toHaveBeenCalled();
-		expect(document.getElementById("launch-variants-title")).toBeNull();
+		await waitFor(() => expect(document.getElementById("launch-variants-title")).not.toBeNull());
 	});
 });
+

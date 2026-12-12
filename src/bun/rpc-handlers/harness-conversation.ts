@@ -13,6 +13,7 @@ import { isDev3Variant } from "../../shared/dev3-agent";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
 import { defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts } from "../harness/accounts";
+import { sortLiveModelsNewestFirst, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage } from "../harness/worktree-image";
 import { DEV3_HOME } from "../paths";
@@ -73,11 +74,45 @@ const defaultDeps: ConversationDeps = {
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
 
-let conversations = new HarnessConversations(defaultDeps);
+let deps: ConversationDeps = defaultDeps;
+let conversations = new HarnessConversations(deps);
 
 /** Test-only. */
-export function _setHarnessConversationDeps(deps: Partial<ConversationDeps>): void {
-	conversations = new HarnessConversations({ ...defaultDeps, ...deps });
+export function _setHarnessConversationDeps(overrides: Partial<ConversationDeps>): void {
+	deps = { ...defaultDeps, ...overrides };
+	conversations = new HarnessConversations(deps);
+}
+
+/** The account a dev3 launch with no account picked runs on: the registry default, else the first one signed in. */
+export async function defaultDev3LaunchAccountId(): Promise<string | null> {
+	const { accounts, activeId } = await deps.harnessAccounts();
+	if (activeId && accounts.some((account) => account.id === activeId)) return activeId;
+	return accounts.find((account) => account.signedIn)?.id ?? null;
+}
+
+/**
+ * The Launch dialog's Model column for dev3: the account's models as its worker lists them, the account's own startup
+ * model first, as the pi and omp rows lead with theirs. Anything that goes wrong is `unknown`, never "no models".
+ */
+export async function dev3LaunchModels(accountId: string | null | undefined): Promise<AgentLiveModels> {
+	if (!isOwnHarnessEnabled()) return { status: "unknown" };
+	try {
+		const id = accountId ?? await defaultDev3LaunchAccountId();
+		if (!id) return { status: "resolved", models: [] };
+		const listed: LiveModel[] = (await conversations.models(id)).map((model) => ({
+			selector: `${model.provider}/${model.id}`,
+			provider: model.provider,
+			id: model.id,
+			name: model.name,
+		}));
+		const startup = deps.defaultModel(id);
+		const lead = startup ? listed.find((model) => model.provider === startup.provider && model.id === startup.id) : undefined;
+		const rest = sortLiveModelsNewestFirst(listed.filter((model) => model !== lead));
+		return { status: "resolved", models: lead ? [lead, ...rest] : rest };
+	} catch (error) {
+		log.warn("Could not list a dev3 harness account's models", { error: String(error) });
+		return { status: "unknown" };
+	}
 }
 
 async function harnessTask(params: { projectId: string; taskId: string }): Promise<{ project: Project; task: Task }> {

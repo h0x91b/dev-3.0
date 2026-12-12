@@ -60,6 +60,7 @@ import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow
 import { writeShellInit } from "../shell-init";
 import { previewShellPrompt } from "../shell-prompt-preview";
 import { applyOwnHarnessSetting, countHarnessTasks } from "../harness-visibility-switch";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 
 /** Reject malformed env maps at the RPC boundary — the UI validates too, but
  *  saves must not depend on the client being well-behaved. */
@@ -619,7 +620,7 @@ async function installDev3Cli(): Promise<{ installedFrom: string; selfShimPath: 
 
 async function getAgents(): Promise<CodingAgent[]> {
 	log.info("→ getAgents");
-	const all = await agents.getAllAgents();
+	const all = await agents.getRendererAgents();
 	log.info(`← getAgents: ${all.length} agent(s)`);
 	return all;
 }
@@ -633,7 +634,7 @@ async function saveAgents(params: { agents: CodingAgent[] }): Promise<void> {
 	await agents.saveAllAgents(params.agents);
 	// The merged list, not what the caller sent: built-in presets and user
 	// overrides only exist merged, and every listener renders that view.
-	getPushMessage()?.("agentsUpdated", await agents.getAllAgents());
+	getPushMessage()?.("agentsUpdated", await agents.getRendererAgents());
 	log.info("← saveAgents done");
 }
 
@@ -653,6 +654,7 @@ async function getAgentLiveModels(params: {
 	accountId?: string | null;
 	refresh?: boolean;
 }): Promise<AgentLiveModels> {
+	if (params.agentId === DEV3_AGENT_ID) return (await import("./harness-conversation")).dev3LaunchModels(params.accountId);
 	const all = await agents.getAllAgents();
 	const agent = all.find((a) => a.id === params.agentId);
 	const kind = agent ? agentKey(agent.baseCommand, agent.agentFamily) : null;

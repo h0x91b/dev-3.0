@@ -1,3 +1,4 @@
+import type { CodingAgent } from "./types";
 import type { HarnessModelRef } from "./harness-conversation";
 /**
  * dev3's own harness is one more agent a task can run on (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`).
@@ -38,4 +39,38 @@ export function parseDev3ConfigId(configId: string | null | undefined): { mode: 
 	const slash = selector.indexOf("/");
 	if (slash <= 0 || slash === selector.length - 1) return null;
 	return { mode, model: { provider: selector.slice(0, slash), id: selector.slice(slash + 1) } };
+}
+
+/**
+ * The agent the Launch dialog offers for dev3's own harness, served by the host only while Own harness is on. Its base
+ * command is empty on purpose: nothing may ever run it in a terminal, and every launch path branches on the id first.
+ */
+export const DEV3_AGENT: CodingAgent = {
+	id: DEV3_AGENT_ID,
+	name: "dev3",
+	baseCommand: "",
+	agentFamily: "none",
+	configurations: [
+		{ id: DEV3_MODE_NEVER_ASK, name: "Never ask" },
+		{ id: DEV3_MODE_ASK_CHANGES, name: "Ask before changing tools" },
+	],
+	defaultConfigId: DEV3_MODE_NEVER_ASK,
+};
+
+/** The list with dev3 second: near the top (user ruling) without becoming `agents[0]`, every picker's fallback. */
+export function withDev3Agent(agents: readonly CodingAgent[]): CodingAgent[] {
+	const rest = agents.filter((agent) => agent.id !== DEV3_AGENT_ID);
+	return [...rest.slice(0, 1), DEV3_AGENT, ...rest.slice(1)];
+}
+
+/** The list without dev3, for surfaces that run a terminal agent (an extra pane, Bug Hunters, the Agents editor). */
+export function withoutDev3Agent<T extends { id: string }>(agents: readonly T[]): T[] {
+	return agents.filter((agent) => agent.id !== DEV3_AGENT_ID);
+}
+
+export const DEV3_LAUNCH_OFF_ERROR = "dev3's own harness is off. Turn it on in Settings → Advanced Experience → Own harness, or pick another agent.";
+
+/** An extra pane or a Bug Hunter runs a terminal agent, which dev3 never is. */
+export function assertTerminalAgent(agentId: string | null | undefined): void {
+	if (agentId === DEV3_AGENT_ID) throw new Error("dev3 runs as a task of its own, never in a terminal pane. Pick another agent.");
 }

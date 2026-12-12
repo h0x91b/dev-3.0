@@ -8,7 +8,8 @@ import { LAUNCH_ANNOTATION_MAX_ADDED_CHARS } from "../shared/path-refs";
 import { claudeConfigDirHasSession } from "./agent-transcripts";
 import type { AgentConfiguration, AgentFamily, CodingAgent, LlmProvider, Project, ProtocolMode } from "../shared/types";
 import { DEFAULT_AGENTS, DEPRECATED_DEFAULT_CONFIG_REMAP } from "../shared/types";
-import { DEV3_AGENT_ID } from "../shared/dev3-agent";
+import { DEV3_AGENT_ID, withDev3Agent } from "../shared/dev3-agent";
+import { isOwnHarnessEnabled } from "./harness-visibility";
 export { skillInvocationPrefix } from "../shared/types";
 import { bedrockProfileEnv, bedrockProfilesFor, buildProviderEnv, getProviderDefinition, presetModelSlotEnv, providerOmitsModelFlag, providerPinnedModel, resolveBedrockProfile } from "../shared/llm-provider";
 import { createLogger } from "./logger";
@@ -496,6 +497,15 @@ async function resolveAgents() {
 
 export async function getAllAgents(): Promise<CodingAgent[]> {
 	return (await getAllAgentsWithStoreState()).agents;
+}
+
+/**
+ * The list the renderer is served: the stored agents, plus dev3's own harness while Own harness is on. Launch paths on
+ * this side keep `getAllAgents`, which never holds dev3: they branch on `isDev3Variant` before resolving a command.
+ */
+export async function getRendererAgents(): Promise<CodingAgent[]> {
+	const all = await getAllAgents();
+	return isOwnHarnessEnabled() ? withDev3Agent(all) : all;
 }
 
 /** The agent list and whether agents.json was unreadable for that very read, so it holds only the builtins. */

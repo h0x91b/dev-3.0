@@ -18,7 +18,7 @@ vi.mock("../../task-sounds", () => ({
 	playTaskCompletionSound: vi.fn(() => true),
 }));
 
-import { moveTaskToStatus, startHarnessTask } from "../moveTaskToStatus";
+import { moveTaskToStatus } from "../moveTaskToStatus";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
 import { confirmTaskCompletion } from "../confirmTaskCompletion";
@@ -209,24 +209,3 @@ describe("moveTaskToStatus", () => {
 	});
 });
 
-describe("startHarnessTask", () => {
-	afterEach(() => vi.clearAllMocks());
-	const todo = { ...task, status: "todo", agentId: "builtin-dev3" } as Task;
-
-	it("starts the task on the host and shows the started card", async () => {
-		const started = { ...todo, status: "in-progress" } as Task;
-		vi.mocked(api.request.startHarnessTask).mockResolvedValue(started);
-		const dispatch = vi.fn();
-		await startHarnessTask({ task: todo, project, dispatch, t });
-		expect(api.request.startHarnessTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1" });
-		expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: started });
-	});
-
-	it("says why when the host refuses, and leaves the card alone", async () => {
-		vi.mocked(api.request.startHarnessTask).mockRejectedValue(new Error("nope"));
-		const dispatch = vi.fn();
-		await startHarnessTask({ task: todo, project, dispatch, t });
-		expect(dispatch).not.toHaveBeenCalled();
-		expect(mockedToastError).toHaveBeenCalledWith("task.harnessStartFailed", expect.objectContaining({ taskId: "t1" }));
-	});
-});
