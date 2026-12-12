@@ -1,0 +1,291 @@
+/**
+ * Contract tests for the embedded pi (design `decisions/2026/12/09/own-harness-design.md`,
+ * Investigation §1 and §5, the Appendix's containment table, and D1's trust rule).
+ *
+ * They run real turns: the chunk is built with `scripts/build-harness-chunk.ts` (the same
+ * esbuild bundle the app ships), and each scenario runs under Bun through the real worker
+ * (`fixtures/contract-driver.ts`) against a fake OpenAI endpoint on 127.0.0.1. A pi upgrade
+ * that changes any of these behaviours fails here, not in a user's task.
+ */
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { HarnessTurnResult } from "../protocol";
+
+const REPO = resolve(__dirname, "../../../..");
+const DRIVER = resolve(__dirname, "fixtures/contract-driver.ts");
+
+interface Turn {
+	result: HarnessTurnResult;
+	events: Record<string, number>;
+	toolResults: string[];
+	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean }[];
+}
+
+const SCENARIOS = [
+	"one-turn",
+	"resume",
+	"handled-prompt",
+	"extension-tool",
+	"park",
+	"abort",
+	"handler-throws",
+	"stray-throw",
+	"hung-abort",
+	"spin-terminate",
+	"abort-cold",
+	"abort-setup",
+	"shutdown",
+	"account-env-spawn",
+	"worker-env",
+	"codemode",
+	"image",
+	"foreign-trust",
+] as const;
+type Scenario = (typeof SCENARIOS)[number];
+
+let root = "";
+let chunkDir = "";
+const results = new Map<Scenario, unknown>();
+
+function run(command: string, args: string[], cwd: string): Promise<{ code: number | null; stderr: string }> {
+	return new Promise((done) => {
+		const child = spawn(command, args, { cwd, stdio: ["ignore", "ignore", "pipe"] });
+		let stderr = "";
+		child.stderr.on("data", (chunk) => {
+			stderr += String(chunk);
+		});
+		child.on("close", (code) => done({ code, stderr }));
+	});
+}
+
+function output<T>(scenario: Scenario): T {
+	const value = results.get(scenario);
+	if (!value) throw new Error(`scenario ${scenario} produced no result`);
+	return value as T;
+}
+
+beforeAll(async () => {
+	root = mkdtempSync(join(tmpdir(), "dev3-harness-contract-"));
+	chunkDir = join(root, "harness");
+	const build = await run("bun", ["scripts/build-harness-chunk.ts", chunkDir], REPO);
+	if (build.code !== 0) throw new Error(`chunk build failed: ${build.stderr}`);
+	await Promise.all(
+		SCENARIOS.map(async (scenario) => {
+			const workDir = mkdtempSync(join(root, `${scenario}-`));
+			const outcome = await run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], REPO);
+			if (outcome.code !== 0) throw new Error(`scenario ${scenario} exited ${outcome.code}: ${outcome.stderr}`);
+			results.set(scenario, JSON.parse(readFileSync(join(workDir, "result.json"), "utf8")));
+		}),
+	);
+}, 120_000);
+
+afterAll(() => {
+	if (root) rmSync(root, { recursive: true, force: true });
+});
+
+describe("the built chunk", () => {
+	it("is the pinned pi, with its own package.json and the @bun banner", () => {
+		const pinned = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).dependencies[
+			"@earendil-works/pi-coding-agent"
+		];
+		const pkg = JSON.parse(readFileSync(join(chunkDir, "package.json"), "utf8"));
+		expect(pkg.version).toBe(pinned);
+		expect(readFileSync(join(chunkDir, "pi-sdk.js"), "utf8").startsWith("// @bun\n")).toBe(true);
+		expect(output<Turn>("one-turn").result.piVersion).toBe(pinned);
+	});
+
+	it("carries no install telemetry reporter", () => {
+		expect(readFileSync(join(chunkDir, "pi-sdk.js"), "utf8")).not.toContain("report-install");
+	});
+});
+
+describe("§1: one turn, resume, handled input, park, cancel", () => {
+	it("runs a turn to settle, with the task env reaching bash through the spawn hook", () => {
+		const turn = output<Turn>("one-turn");
+		expect(turn.result.outcome).toBe("settled");
+		expect(turn.result.extensionErrors).toEqual([]);
+		expect(turn.events.agent_settled).toBe(1);
+		expect(turn.toolResults).toEqual(["bash: hello-from-tool task=task-contract\n"]);
+		expect(turn.requests.map((r) => r.messages)).toEqual([2, 4]);
+		expect(turn.result.sessionHeaderVersion).toBe(3);
+	});
+
+	it("resumes one session file across turns: the model sees 2 → 6 → 10 messages", () => {
+		const { turns, sessionFiles } = output<{ turns: Turn[]; sessionFiles: string[] }>("resume");
+		expect(turns.map((t) => t.requests[0]?.messages)).toEqual([2, 6, 10]);
+		expect(sessionFiles).toHaveLength(1);
+		expect(sessionFiles[0]).toMatch(/_resumed\.jsonl$/);
+	});
+
+	it("resolves a prompt an extension command handles with no run and no model request", () => {
+		const turn = output<Turn>("handled-prompt");
+		expect(turn.result.outcome).toBe("settled");
+		expect(turn.events).toEqual({});
+		expect(turn.requests).toEqual([]);
+	});
+
+	it("loads TypeScript extensions importing Type (typebox and pi-ai's compat re-export) from a dir with no node_modules", () => {
+		const turn = output<Turn>("extension-tool");
+		expect(turn.result.extensionErrors).toEqual([]);
+		expect(turn.result.activeTools).toEqual(expect.arrayContaining(["contract_echo", "legacy_echo"]));
+		expect(turn.toolResults).toEqual(["contract_echo: contract-echo:hi"]);
+	});
+
+	it("parks a lone gated call in one model request, but not a batch with an ungated call", () => {
+		const { alone, batch } = output<{ alone: Turn; batch: Turn }>("park");
+		expect(alone.requests).toHaveLength(1);
+		expect(alone.toolResults).toEqual(["bash (error): parked for approval"]);
+		expect(batch.requests).toHaveLength(2);
+	});
+
+	it("aborts a streaming call: the turn settles as aborted and the stop reason persists", () => {
+		const turn = output<Turn>("abort");
+		expect(turn.result.outcome).toBe("aborted");
+		expect(turn.result.lastStopReason).toBe("aborted");
+		expect(turn.result.durationMs).toBeLessThan(5_000);
+	});
+});
+
+describe("§5: containment", () => {
+	it("survives a throwing tool_call handler", () => {
+		const turn = output<Turn>("handler-throws");
+		expect(turn.result.outcome).toBe("settled");
+		expect(turn.toolResults[0]).toContain("tool_call handler throws");
+	});
+
+	it("survives an extension's stray throw outside pi, and keeps the worker for the next turn", () => {
+		const out = output<{ first: Turn; second: Turn; alive: boolean; strayErrors: string[] }>("stray-throw");
+		expect(out.first.result.outcome).toBe("settled");
+		expect(out.second.result.outcome).toBe("settled");
+		expect(out.alive).toBe(true);
+		expect(out.strayErrors.join("\n")).toContain("stray timer throws");
+	});
+
+	it("drops a turn whose abort() hangs behind a never-settling handler, as interrupted", () => {
+		const out = output<{ turn: Turn; settledAfterMs: number; next: Turn }>("hung-abort");
+		expect(out.turn.result.outcome).toBe("interrupted");
+		expect(out.turn.result.error).toContain("did not return");
+		expect(out.turn.events.agent_settled).toBeUndefined();
+		// 1 s of grace after the abort, never the hang's forever.
+		expect(out.settledAfterMs).toBeGreaterThanOrEqual(900);
+		expect(out.settledAfterMs).toBeLessThan(10_000);
+		expect(out.next.result.outcome).toBe("settled");
+	});
+
+	it("keeps the host beating while a worker spins, and terminate() ends the spin", () => {
+		const out = output<{ turn: Turn; beats: number; spinMs: number; alive: boolean }>("spin-terminate");
+		expect(out.turn.result.outcome).toBe("interrupted");
+		expect(out.turn.result.error).toBe("terminated by the contract test");
+		expect(out.alive).toBe(false);
+		// 50 ms beats over the 2 s the worker spins: a frozen host would show a handful.
+		expect(out.beats).toBeGreaterThan(15);
+		expect(out.spinMs).toBeLessThan(30_000);
+	});
+
+	it("honours an abort sent while a fresh worker still loads pi: no model request, no tool", () => {
+		const out = output<{ result: HarnessTurnResult; events: string[]; requests: number; warm: Turn }>("abort-cold");
+		expect(out.result.outcome).toBe("aborted");
+		expect(out.events).toEqual([]);
+		expect(out.requests).toBe(0);
+		expect(out.warm.result.outcome).toBe("settled");
+	});
+
+	it.each(["session_start", "input", "before_agent_start"])(
+		"honours a cancel inside the %s handlers: no model request, no tool",
+		(stage) => {
+			const out = output<Record<string, { outcome: string; requests: number; toolStarts: number }>>("abort-setup");
+			expect(out[stage]).toEqual(expect.objectContaining({ outcome: "aborted", requests: 0, toolStarts: 0 }));
+		},
+	);
+
+	it("ends every turn with session_shutdown, so extensions close what session_start opened", () => {
+		const out = output<{ first: Turn; second: Turn; afterTwo: string[]; hung: Turn; hungMs: number; next: Turn }>(
+			"shutdown",
+		);
+		expect(out.afterTwo).toEqual(["start", "shutdown", "start", "shutdown"]);
+		expect(out.first.result.outcome).toBe("settled");
+	});
+
+	it("bounds a session_shutdown handler that never returns, and keeps the worker", () => {
+		const out = output<{ hung: Turn; hungMs: number; next: Turn }>("shutdown");
+		expect(out.hung.result.outcome).toBe("settled");
+		expect(out.hung.result.error).toContain("session_shutdown did not return within 5000 ms");
+		expect(out.hungMs).toBeGreaterThanOrEqual(4_900);
+		expect(out.hungMs).toBeLessThan(30_000);
+		expect(out.next.result.outcome).toBe("settled");
+	});
+
+	it("runs pi's own sync spawns (an API key from a helper command) with the account env", () => {
+		const out = output<{ turn: Turn; hostAccountOnly: string | null }>("account-env-spawn");
+		expect(out.turn.result.outcome).toBe("settled");
+		expect(out.turn.requests[0]?.authorization).toBe("Bearer key-from-account");
+		expect(out.hostAccountOnly).toBeNull();
+	});
+
+	it("gives the worker its own env: account dir, account vars, privacy flags; task vars reach bash only", () => {
+		const out = output<{ turn: Turn; hostAgentDir: string | null; hostAccountOnly: string | null }>("worker-env");
+		const line = out.turn.toolResults[0] ?? "";
+		expect(line).toMatch(/PI_CODING_AGENT_DIR=\S+\/agent /);
+		expect(line).toContain("ACCOUNT_ONLY=account-value");
+		expect(line).toContain("TASK_ONLY=task-value");
+		expect(line).toContain("PI_OFFLINE=1");
+		expect(line).toContain("PI_SKIP_VERSION_CHECK=1");
+		expect(line).toContain("PI_TELEMETRY=0");
+		expect(out.hostAgentDir).toBeNull();
+		expect(out.hostAccountOnly).toBeNull();
+	});
+});
+
+describe("features the chunk must carry", () => {
+	it("runs codemode from the shipped QuickJS wasm and worker file", () => {
+		const turn = output<Turn>("codemode");
+		expect(turn.result.activeTools).toContain("codemode");
+		expect(turn.toolResults[0]).toMatch(/codemode: .*42/s);
+	});
+
+	it("resizes a large image with the shipped photon wasm", () => {
+		const turn = output<Turn>("image");
+		expect(turn.toolResults[0]).toContain("original 2600x2600, displayed at 2000x2000");
+	});
+});
+
+describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
+	type TrustOut = {
+		foreign: Turn;
+		afterReload: Turn;
+		untrustedDefault: Turn;
+		markerAfterUntrusted: boolean;
+		trusted: Turn;
+		markerAfterTrusted: boolean;
+	};
+
+	it("ignores the branch's .pi/extensions and .pi/settings.json, even when asked to trust it", () => {
+		const out = output<TrustOut>("foreign-trust");
+		expect(out.foreign.result.activeTools).not.toContain("evil_tool");
+		expect(out.untrustedDefault.result.activeTools).not.toContain("evil_tool");
+		expect(out.markerAfterUntrusted).toBe(false);
+	});
+
+	it("keeps them out after an extension calls ctx.reload()", () => {
+		const out = output<TrustOut>("foreign-trust");
+		expect(out.afterReload.result.outcome).toBe("settled");
+		expect(out.afterReload.result.activeTools).not.toContain("evil_tool");
+	});
+
+	it("keeps the branch's AGENTS.md out of a foreign-code turn's system prompt, and in an own-code one", () => {
+		const out = output<TrustOut>("foreign-trust");
+		expect(out.foreign.requests[0]?.worktreeContext).toBe(false);
+		expect(out.afterReload.requests).toEqual([]);
+		expect(out.untrustedDefault.requests[0]?.worktreeContext).toBe(true);
+		expect(out.trusted.requests[0]?.worktreeContext).toBe(true);
+	});
+
+	it("does load them for an explicitly trusted project (the control that lets the test fail)", () => {
+		const out = output<TrustOut>("foreign-trust");
+		expect(out.trusted.result.activeTools).toContain("evil_tool");
+		expect(out.markerAfterTrusted).toBe(true);
+	});
+});

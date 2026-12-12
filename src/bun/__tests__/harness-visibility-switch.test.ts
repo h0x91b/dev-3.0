@@ -9,6 +9,9 @@ vi.mock("../data", () => ({
 	loadTasksUnfiltered: vi.fn(async () => tasks.list),
 }));
 
+const stopAllHarnessWorkers = vi.hoisted(() => vi.fn(async (_reason: string) => {}));
+vi.mock("../harness/runner", () => ({ stopAllHarnessWorkers }));
+
 import { applyOwnHarnessSetting, countHarnessTasks } from "../harness-visibility-switch";
 import { _resetHarnessVisibility, isOwnHarnessEnabled, pushNamesHiddenHarnessTask } from "../harness-visibility";
 
@@ -18,6 +21,7 @@ const harness = { id: "h1", projectId: "p1", agentHost: "harness" } as Task;
 beforeEach(() => {
 	_resetHarnessVisibility();
 	tasks.list = [board, harness];
+	stopAllHarnessWorkers.mockClear();
 });
 
 describe("the Own harness switch", () => {
@@ -46,6 +50,13 @@ describe("the Own harness switch", () => {
 		});
 		expect(isOwnHarnessEnabled()).toBe(false);
 		expect(pushed).toEqual([["taskRemoved", { projectId: "p1", taskId: "h1" }]]);
+	});
+
+	it("stops every harness worker when turned off, and none when turned on", async () => {
+		await applyOwnHarnessSetting(true, null);
+		expect(stopAllHarnessWorkers).not.toHaveBeenCalled();
+		await applyOwnHarnessSetting(false, null);
+		expect(stopAllHarnessWorkers).toHaveBeenCalledTimes(1);
 	});
 
 	it("announces nothing when the value did not change", async () => {

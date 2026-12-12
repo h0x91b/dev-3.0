@@ -1,0 +1,159 @@
+/**
+ * A fake OpenAI-compatible streaming endpoint on 127.0.0.1, one behaviour per model id, so
+ * harness contract tests run real pi turns with no credentials and no network. Started from
+ * S0's fixture (decisions/2026/12/09/own-harness-design.md, S0 report).
+ *
+ * Per model, the first request of a run answers with tool call(s), and any request after a
+ * tool result answers with text, so a run is: request → tool → request → text.
+ */
+
+export interface FakeRequestLog {
+	model: string;
+	/** Messages the model received, system prompt included. */
+	messages: number;
+	lastRole?: string;
+	tools: string[];
+	/** The bearer token pi sent: proves where the account's API key came from. */
+	authorization: string;
+	/** The system prompt, which carries the context files pi loaded. */
+	system: string;
+}
+
+export interface FakeOpenAI {
+	baseUrl: string;
+	requests: FakeRequestLog[];
+	stop(): void;
+}
+
+export interface FakeOpenAIOptions {
+	/** What the `fake-image` model asks `read` to open. */
+	imagePath?: string;
+	/** How long `fake-slow` waits before streaming. */
+	slowMs?: number;
+}
+
+export const FAKE_MODELS = [
+	"fake-bash",
+	"fake-text",
+	"fake-ext",
+	"fake-codemode",
+	"fake-image",
+	"fake-slow",
+	"fake-batch",
+	"fake-env",
+] as const;
+
+/** The account's `models.json` for this endpoint. */
+export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
+	const models = FAKE_MODELS.map((id) =>
+		id === "fake-image" ? { id, contextWindow: 128_000, input: ["text", "image"] } : { id, contextWindow: 128_000 },
+	);
+	return JSON.stringify({ providers: { fake: { baseUrl, api: "openai-completions", apiKey, models } } }, null, 2);
+}
+
+type ChatMessage = { role: string; content: unknown };
+
+export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
+	const requests: FakeRequestLog[] = [];
+	const encoder = new TextEncoder();
+	const server = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		async fetch(req) {
+			const body = (await req.json()) as {
+				model: string;
+				messages?: ChatMessage[];
+				tools?: { function?: { name?: string } }[];
+			};
+			const messages = body.messages ?? [];
+			const last = messages[messages.length - 1];
+			requests.push({
+				model: body.model,
+				messages: messages.length,
+				lastRole: last?.role,
+				tools: (body.tools ?? []).map((t) => t.function?.name ?? ""),
+				authorization: req.headers.get("authorization") ?? "",
+				system: messages
+					.filter((m) => m.role === "system" || m.role === "developer")
+					.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
+					.join("\n"),
+			});
+			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
+			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+			const toolCalls = (calls: { name: string; args: unknown }[]) => [
+				sse({
+					...base,
+					choices: [
+						{
+							index: 0,
+							delta: {
+								role: "assistant",
+								tool_calls: calls.map((c, index) => ({
+									index,
+									id: `call_${c.name}_${messages.length}_${index}`,
+									type: "function",
+									function: { name: c.name, arguments: JSON.stringify(c.args) },
+								})),
+							},
+							finish_reason: null,
+						},
+					],
+				}),
+				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
+			];
+			const text = (content: string) => [
+				sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] }),
+				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 } }),
+			];
+			// A read tool's image arrives as a user message after the tool result: still "after a tool".
+			const isPrompt = (m: ChatMessage) =>
+				m.role === "user" &&
+				(typeof m.content === "string" || !(m.content as { type: string }[]).some((c) => c.type === "image_url"));
+			let promptIndex = -1;
+			messages.forEach((m, i) => {
+				if (isPrompt(m)) promptIndex = i;
+			});
+			const afterTool = messages.slice(promptIndex + 1).some((m) => m.role === "tool");
+
+			let parts: Uint8Array[];
+			if (afterTool || body.model === "fake-text" || body.model === "fake-slow") {
+				parts = text(`done after ${messages.length} messages`);
+			} else if (body.model === "fake-ext") {
+				parts = toolCalls([{ name: "contract_echo", args: { text: "hi" } }]);
+			} else if (body.model === "fake-codemode") {
+				parts = toolCalls([{ name: "codemode", args: { code: "return 6 * 7;" } }]);
+			} else if (body.model === "fake-image") {
+				parts = toolCalls([{ name: "read", args: { path: options.imagePath ?? "missing.png" } }]);
+			} else if (body.model === "fake-batch") {
+				parts = toolCalls([
+					{ name: "read", args: { path: "README.md" } },
+					{ name: "bash", args: { command: "echo batch" } },
+				]);
+			} else if (body.model === "fake-env") {
+				const vars = ["PI_CODING_AGENT_DIR", "ACCOUNT_ONLY", "TASK_ONLY", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY"];
+				parts = toolCalls([{ name: "bash", args: { command: `echo ${vars.map((v) => `${v}=$${v}`).join(" ")}` } }]);
+			} else {
+				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);
+			}
+			const delay = body.model === "fake-slow" ? (options.slowMs ?? 5_000) : 0;
+			const stream = new ReadableStream({
+				async start(controller) {
+					if (delay) await Bun.sleep(delay);
+					try {
+						for (const part of parts) controller.enqueue(part);
+						controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+						controller.close();
+					} catch {
+						// The client aborted mid-stream.
+					}
+				},
+			});
+			return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+		},
+	});
+	return {
+		baseUrl: `http://127.0.0.1:${server.port}/v1`,
+		requests,
+		stop: () => server.stop(true),
+	};
+}

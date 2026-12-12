@@ -1,0 +1,302 @@
+/**
+ * One harness turn, run inside an account's worker (`src/bun/workers/harness-worker.ts`).
+ *
+ * Every service is built explicitly from the account dir and dropped at the end: nothing
+ * task-specific outlives the turn (design D1, "A turn"). The pi module is passed in, so this
+ * file never imports pi itself — only types, which the bundler erases.
+ */
+import { isAbsolute, join, relative, sep } from "node:path";
+import { PI_PRIVACY_SETTINGS } from "./privacy";
+import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+
+export type PiModule = typeof import("./pi-entry");
+type AgentSession = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
+type SettingsManager = ReturnType<PiModule["SettingsManager"]["create"]>;
+
+export interface HarnessTurnHandle {
+	readonly done: Promise<HarnessTurnResult>;
+	/** Aborts the run. `interrupted` when `abort()` did not return within `graceMs` (measured: it can hang forever). */
+	abort(graceMs: number): Promise<"aborted" | "interrupted" | "not-running">;
+}
+
+/**
+ * `SettingsManager.reload()` (run by every resource reload, an extension's `ctx.reload()` too)
+ * rebuilds settings from disk and drops `applyOverrides`. Re-apply them after each reload.
+ */
+export function pinSettingsOverrides(settings: SettingsManager, overrides: Record<string, unknown>): void {
+	const reload = settings.reload.bind(settings);
+	settings.applyOverrides(overrides);
+	settings.reload = async () => {
+		await reload();
+		settings.applyOverrides(overrides);
+	};
+}
+
+/** Whether the project's own `.pi/` (settings, extensions, MCP) may load for this turn. */
+export function projectTrustFor(request: Pick<HarnessTurnRequest, "foreignCode" | "projectTrusted">): boolean {
+	return !request.foreignCode && request.projectTrusted === true;
+}
+
+type ExtensionFactory = ConstructorParameters<PiModule["DefaultResourceLoader"]>[0]["extensionFactories"] extends
+	| (infer F)[]
+	| undefined
+	? F extends { factory: infer G }
+		? G
+		: never
+	: never;
+
+export const CANCELLED_TOOL_REASON = "The turn was cancelled.";
+
+/**
+ * dev3's cancel guard, loaded first in every turn. pi stops a run only once it exists, and
+ * clears a request made before that; extensions' `session_start` and `input` handlers run
+ * earlier. Whatever window a cancel lands in, after it no tool executes and the run that
+ * follows stops at `agent_start`, before its first model request.
+ */
+export function cancelGuard(signal: AbortSignal): ExtensionFactory {
+	return (pi) => {
+		pi.on("tool_call", () => (signal.aborted ? { block: true, reason: CANCELLED_TOOL_REASON, terminate: true } : undefined));
+		pi.on("agent_start", (_event, ctx) => {
+			if (signal.aborted) ctx.abort();
+		});
+	};
+}
+
+/** Whether `path` is `root` or inside it. */
+export function isInsideDir(path: string, root: string): boolean {
+	const rel = relative(root, path);
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/**
+ * pi loads `AGENTS.md`/`CLAUDE.md` whatever the project trust. Someone else's branch must not
+ * write this agent's instructions, so a foreign-code turn drops the ones inside the worktree;
+ * the account's own (its agent dir) and those above the worktree stay.
+ */
+export function contextFilesFor<T extends { path: string }>(files: T[], cwd: string, foreignCode: boolean): T[] {
+	return foreignCode ? files.filter((file) => !isInsideDir(file.path, cwd)) : files;
+}
+
+/**
+ * Session events as plain data for `postMessage`. A `message_update` carries the whole partial
+ * message on every delta; only the delta crosses the thread, or a long reply costs O(n²).
+ */
+export function projectSessionEvent(event: { type: string } & Record<string, unknown>): HarnessEvent | null {
+	try {
+		if (event.type === "message_update") {
+			const { partial: _partial, ...delta } = (event.assistantMessageEvent ?? {}) as Record<string, unknown>;
+			return { type: event.type, assistantMessageEvent: delta };
+		}
+		return JSON.parse(JSON.stringify(event)) as HarnessEvent;
+	} catch {
+		return { type: event.type, unserializable: true };
+	}
+}
+
+function lastAssistantText(session: AgentSession): { text: string; stopReason?: string } {
+	const last = session.messages[session.messages.length - 1] as { content?: unknown; stopReason?: string } | undefined;
+	const content = Array.isArray(last?.content) ? (last.content as { type: string; text?: string }[]) : [];
+	return {
+		text: content.filter((c) => c.type === "text").map((c) => c.text ?? "").join(""),
+		stopReason: last?.stopReason,
+	};
+}
+
+function describe(error: unknown): string {
+	return String((error as Error)?.stack ?? error);
+}
+
+/** How long extensions get to clean up (MCP servers, their own state) when a turn ends. */
+export const SHUTDOWN_GRACE_MS = 5_000;
+
+/**
+ * pi's own teardown: `session_shutdown` first, so extensions close what `session_start` opened
+ * (the MCP extension's connections and stdio servers), then `dispose()`. A hung handler gets
+ * `graceMs`, never the worker. Resolves with what went wrong, if anything.
+ */
+async function closeSession(session: AgentSession, graceMs: number): Promise<string | undefined> {
+	let problem: string | undefined;
+	const runner = session.extensionRunner;
+	if (runner?.hasHandlers("session_shutdown")) {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const shutdown = runner.emit({ type: "session_shutdown", reason: "quit" }).then(
+			() => undefined,
+			(error: unknown) => `session_shutdown failed: ${describe(error)}`,
+		);
+		const timeout = new Promise<string>((resolve) => {
+			timer = setTimeout(() => resolve(`session_shutdown did not return within ${graceMs} ms`), graceMs);
+		});
+		problem = await Promise.race([shutdown, timeout]);
+		clearTimeout(timer);
+	}
+	try {
+		session.dispose();
+	} catch (error) {
+		problem ??= `dispose failed: ${describe(error)}`;
+	}
+	return problem;
+}
+
+export function startHarnessTurn(
+	pi: PiModule,
+	agentDir: string,
+	request: HarnessTurnRequest,
+	onEvent: (event: HarnessEvent) => void,
+): HarnessTurnHandle {
+	const startedAt = performance.now();
+	let session: AgentSession | null = null;
+	let sessionFile: string | undefined;
+	let sessionHeaderVersion: number | undefined;
+	let extensionErrors: string[] = [];
+	let unsubscribe: (() => void) | null = null;
+	let finished = false;
+	let aborted = false;
+	const cancel = new AbortController();
+	let resolveDone!: (result: HarnessTurnResult) => void;
+	const done = new Promise<HarnessTurnResult>((resolve) => {
+		resolveDone = resolve;
+	});
+
+	const finish = (outcome: HarnessTurnResult["outcome"], error?: string): void => {
+		if (finished) return;
+		finished = true;
+		unsubscribe?.();
+		const last = session ? lastAssistantText(session) : { text: "" };
+		const result: HarnessTurnResult = {
+			runId: request.runId,
+			outcome,
+			error,
+			extensionErrors,
+			piVersion: pi.VERSION,
+			sessionHeaderVersion,
+			sessionFile,
+			contextMessages: session?.messages.length ?? 0,
+			lastStopReason: last.stopReason,
+			lastText: last.text,
+			activeTools: session?.getActiveToolNames() ?? [],
+			durationMs: Math.round(performance.now() - startedAt),
+		};
+		if (!session) {
+			resolveDone(result);
+			return;
+		}
+		const closing = closeSession(session, SHUTDOWN_GRACE_MS).then((closeError) => {
+			if (closeError) result.error ??= closeError;
+		});
+		// A hung turn is dropped, not awaited: its session closes in the background.
+		if (outcome === "interrupted") resolveDone(result);
+		else void closing.then(() => resolveDone(result));
+	};
+
+	const run = async (): Promise<void> => {
+		const modelRuntime = await pi.ModelRuntime.create({
+			authPath: join(agentDir, "auth.json"),
+			modelsPath: join(agentDir, "models.json"),
+		});
+		const existing = pi.SessionManager.findById(request.cwd, request.sessionId, request.sessionDir);
+		const sessionManager = existing
+			? pi.SessionManager.open(existing, request.sessionDir)
+			: pi.SessionManager.create(request.cwd, request.sessionDir, { id: request.sessionId });
+		sessionFile = sessionManager.getSessionFile();
+		sessionHeaderVersion = sessionManager.getHeader()?.version;
+
+		// projectTrusted: false at construction, so the project's .pi/settings.json is not even read
+		// before trust is resolved (the SDK default is `?? true`).
+		const settingsManager = pi.SettingsManager.create(request.cwd, agentDir, { projectTrusted: false });
+		pinSettingsOverrides(settingsManager, {
+			...PI_PRIVACY_SETTINGS,
+			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
+		});
+		const resourceLoader = new pi.DefaultResourceLoader({
+			cwd: request.cwd,
+			agentDir,
+			settingsManager,
+			appendSystemPrompt: request.appendSystemPrompt,
+			additionalExtensionPaths: request.extensionPaths ?? [],
+			agentsFilesOverride: (base) => ({ agentsFiles: contextFilesFor(base.agentsFiles, request.cwd, request.foreignCode) }),
+			// The CLI adds these itself; the SDK does not (docs/sdk.md).
+			extensionFactories: [
+				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
+				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
+				{ name: "tool-search", factory: pi.createToolSearchExtension(), replaceable: true },
+				{ name: "mcp", factory: pi.createMcpExtension(), replaceable: true },
+			],
+		});
+		const trusted = projectTrustFor(request);
+		// Every later reload, an extension's ctx.reload() included, keeps this decision: pi preserves
+		// SettingsManager.projectTrusted when no resolver is passed.
+		await resourceLoader.reload({ resolveProjectTrust: async () => trusted });
+		extensionErrors = resourceLoader.getExtensions().errors.map((e) => `${e.path}: ${e.error}`);
+		if (extensionErrors.length > 0) {
+			finish("error", "extensions failed to load");
+			return;
+		}
+
+		const model = request.model ? modelRuntime.getModel(request.model.provider, request.model.id) : undefined;
+		if (request.model && !model) {
+			finish("error", `model ${request.model.provider}/${request.model.id} is not configured for this account`);
+			return;
+		}
+		const bash = pi.createBashTool(request.cwd, {
+			spawnHook: (context) => ({ ...context, env: { ...context.env, ...request.taskEnv } }),
+		});
+		const created = await pi.createAgentSession({
+			cwd: request.cwd,
+			agentDir,
+			modelRuntime,
+			model,
+			resourceLoader,
+			sessionManager,
+			settingsManager,
+			customTools: [bash],
+		});
+		if (finished) {
+			// Aborted while the services were being built.
+			created.session.dispose();
+			return;
+		}
+		session = created.session;
+		unsubscribe = session.subscribe((event) => {
+			const projected = projectSessionEvent(event as unknown as { type: string } & Record<string, unknown>);
+			if (projected) onEvent(projected);
+		});
+		// Headless until H4b brings host UI: extensions see no UI, so confirm/select get pi's defaults.
+		await session.bindExtensions({});
+		// A cancel during the session_start handlers: never prompt.
+		if (cancel.signal.aborted) {
+			finish("aborted");
+			return;
+		}
+		await session.prompt(request.prompt);
+		finish(aborted ? "aborted" : "settled");
+	};
+
+	run().catch((error) => finish(aborted ? "aborted" : "error", describe(error)));
+
+	return {
+		done,
+		async abort(graceMs) {
+			if (finished) return "not-running";
+			aborted = true;
+			cancel.abort();
+			if (!session) {
+				finish("aborted");
+				return "aborted";
+			}
+			const live = session;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const outcome = await Promise.race([
+				live.abort().then(
+					() => "aborted" as const,
+					() => "aborted" as const,
+				),
+				new Promise<"interrupted">((resolve) => {
+					timer = setTimeout(() => resolve("interrupted"), graceMs);
+				}),
+			]);
+			clearTimeout(timer);
+			if (outcome === "interrupted") finish("interrupted", `abort() did not return within ${graceMs} ms`);
+			return outcome;
+		},
+	};
+}
