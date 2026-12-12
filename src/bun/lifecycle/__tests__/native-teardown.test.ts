@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task, TaskStatus } from "../../../shared/types";
 import type { LifecycleEffect } from "../effects";
 import type { LifecycleEvent, LifecycleState } from "../events";
+import { runHeadlessScript } from "../headless-script-run";
 import type { LifecycleExecutionContext } from "../executor";
 
 const mocks = vi.hoisted(() => ({ stopOpenCodeServers: vi.fn(async () => undefined) }));
@@ -64,6 +65,7 @@ vi.mock("../../repo-config", () => ({}));
 vi.mock("../../settings", () => ({ loadSettings: vi.fn(async () => ({})), loadSettingsSync: vi.fn(() => ({})) }));
 vi.mock("../../shell-env", () => ({ getUserShell: vi.fn(() => "/bin/zsh") }));
 vi.mock("../../spawn", () => ({ spawn: vi.fn(() => ({ exited: Promise.resolve(0) })) }));
+vi.mock("../headless-script-run", () => ({ runHeadlessScript: vi.fn(async () => ({ kind: "ok" })), headlessSetupFiles: vi.fn() }));
 vi.mock("../../temp-paths", () => ({ DEV3_TEMP_ROOT: "/tmp", dev3TaskTempPath: vi.fn(() => "/tmp/dev3/task"), dev3TempPath: vi.fn((name: string) => `/tmp/${name}`) }));
 
 vi.mock("../../tmux", () => ({
@@ -211,6 +213,10 @@ function recordSideEffects(): void {
 		calls.push("cleanupScript");
 		return { exited: Promise.resolve(0) } as unknown as ReturnType<typeof tmux.spawnAttachedSession>;
 	});
+	vi.mocked(runHeadlessScript).mockImplementation(async () => {
+		calls.push("headlessCleanup");
+		return { kind: "ok" };
+	});
 	vi.mocked(git.getBranchDiffStats).mockImplementation(async () => {
 		calls.push("diffStats");
 		return { files: 1, insertions: 2, deletions: 3, fileStats: [] };
@@ -322,10 +328,12 @@ describe("native teardown ordering", () => {
 			recordSideEffects();
 			const run = await runTeardown(activeState("in-progress"), event, harnessTask);
 			expect(run.error, event.type).toBeNull();
-			// A harness task runs no cleanup script; its worktree is what the turn writes into.
+			// The turn stops first, then the cleanup runs headless (never in tmux), then the worktree goes.
 			const stop = run.order.indexOf("stopHarnessTurn");
 			expect(stop, event.type).toBeGreaterThanOrEqual(0);
-			expect(run.order.slice(stop), event.type).toContain("removeWorktree");
+			expect(run.order.slice(stop), event.type).toEqual(expect.arrayContaining(["headlessCleanup", "removeWorktree"]));
+			expect(run.order.indexOf("headlessCleanup"), event.type).toBeLessThan(run.order.indexOf("removeWorktree"));
+			expect(run.order, event.type).not.toContain("cleanupScript");
 		}
 		expect(stopHarnessTaskTurn).toHaveBeenCalledWith(TASK_ID);
 		recordSideEffects();
