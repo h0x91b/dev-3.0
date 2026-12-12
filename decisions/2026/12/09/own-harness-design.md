@@ -368,7 +368,7 @@ anything is created on disk.
   with "Update dev3 to continue".
 
 **Retention (N9).** The folder is deleted with the task, kept on complete and cancel, and indexed by the conversation
-archive (H4c). *Not in H2a: nothing deletes the folder yet.*
+archive (H4c). *Built: see `decisions/2026/12/12/dev3-conversation-retention.md`, which adds doctor's view and orphan prune.*
 
 ### D3. The lifecycle without a pane
 
