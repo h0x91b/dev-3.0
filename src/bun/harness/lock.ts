@@ -6,7 +6,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isMainThread } from "node:worker_threads";
 import type { LockOwner } from "./ledger";
 
 export const LOCK_FILE = "run.lock";
@@ -14,8 +13,18 @@ export const LOCK_FILE = "run.lock";
 export const LOCK_TOUCH_MS = 10_000;
 export const LOCK_STALE_MS = 60_000;
 
-/** This dev3 process, as lock holders know it. Per module instance, hence main-thread only (see acquireRunLock). */
+/** This dev3 process, as lock holders know it. Per module instance, hence host-only (see acquireRunLock). */
 export const DEV3_INSTANCE = randomUUID();
+
+let hostThread = false;
+
+/**
+ * Marks this module instance as the dev3 host's, at boot. Thread identity cannot say it: Electrobun runs the whole
+ * desktop app inside a Worker, while a harness worker thread importing this module must still be refused.
+ */
+export function markDev3HostThread(): void {
+	hostThread = true;
+}
 
 export interface RunLock {
 	owner: LockOwner;
@@ -151,9 +160,9 @@ function sweepLeftovers(dir: string, env: LockEnv): void {
 }
 
 export function acquireRunLock(dir: string, runId: string, overrides: Partial<LockEnv> = {}): AcquireResult {
-	// The instance id is per module instance: a worker thread importing this would look like
+	// The instance id is per module instance: a harness worker importing this would look like
 	// another dev3 with our pid, and take the host's live lock over at once.
-	if (!isMainThread) throw new Error("run.lock is taken only on dev3's main thread");
+	if (!hostThread) throw new Error("run.lock is taken only by the dev3 host (markDev3HostThread at boot)");
 	const env = { ...defaultEnv(), ...overrides };
 	sweepLeftovers(dir, env);
 	const lockPath = join(dir, LOCK_FILE);

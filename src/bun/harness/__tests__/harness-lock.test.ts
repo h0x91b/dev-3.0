@@ -3,7 +3,10 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { acquireRunLock, LOCK_FILE, type LockEnv } from "../lock";
+import { acquireRunLock, LOCK_FILE, type LockEnv, markDev3HostThread } from "../lock";
+
+// This test process stands in for the dev3 host, as `configureHarnessRuntime` makes the app at boot.
+markDev3HostThread();
 
 /** One-shot hooks, each run right after the lock module's next call of that kind on the lock file. */
 let afterRename: (() => void) | null = null;
@@ -65,6 +68,17 @@ beforeEach(() => {
 });
 
 describe("acquireRunLock", () => {
+	it("is refused to a module instance its host never marked, such as a harness worker's own import", async () => {
+		vi.resetModules();
+		const fresh = await import("../lock");
+		expect(() => fresh.acquireRunLock(dir, "run-unmarked")).toThrow("run.lock is taken only by the dev3 host");
+		expect(existsSync(join(dir, LOCK_FILE))).toBe(false);
+		fresh.markDev3HostThread();
+		const acquired = fresh.acquireRunLock(dir, "run-marked");
+		expect(acquired.ok).toBe(true);
+		if (acquired.ok) acquired.lock.release();
+	});
+
 	it("takes a free lock, names its owner, and leaves no temp files", () => {
 		const result = acquireRunLock(dir, "r1", env());
 		expect(result.ok).toBe(true);

@@ -920,7 +920,7 @@ const settings = {
 		"While this is off the feature leaves no trace — no header control, no shortcut, no menu item, no palette command. Messages are still recorded on disk either way, so turning it on later shows the history you already have. Unread state is per browser, so reading on the desktop leaves a phone badge lit.",
 	"settings.ownHarness": "Own harness (beta)",
 	"settings.ownHarnessDesc":
-		"Lets a task run its agent inside dev3 instead of a terminal. Turning it on adds a Runs in choice to New Task. In this build a harness task gets its folder and an empty conversation view; the agent itself arrives in a later beta.",
+		"Lets a task run its agent inside dev3 instead of a terminal. Turning it on adds a Runs in choice to New Task. You talk to a harness task's agent in its conversation view, through a signed-in pi account. Beta: text replies only for now.",
 	"settings.ownHarnessCaveat":
 		"While this is off, harness tasks stay on disk but are hidden everywhere: the board, search, the dev3 CLI and notifications. Turn it back on to see them again.",
 	"settings.ownHarnessHiddenCount_one": "{count} harness task is kept on disk and hidden.",

@@ -59,9 +59,33 @@ interface EntryHead {
 	role?: string;
 }
 
+/** One line of the file as the chunks it was read in: joined only if it is parsed. */
+class Line {
+	private joined: Buffer | null = null;
+
+	constructor(private readonly pieces: Buffer[]) {}
+
+	prefix(bytes: number): Buffer {
+		if (this.pieces[0].length >= bytes) return this.pieces[0].subarray(0, bytes);
+		const head: Buffer[] = [];
+		let length = 0;
+		for (const piece of this.pieces) {
+			head.push(piece);
+			length += piece.length;
+			if (length >= bytes) break;
+		}
+		return Buffer.concat(head).subarray(0, bytes);
+	}
+
+	whole(): Buffer {
+		this.joined ??= this.pieces.length === 1 ? this.pieces[0] : Buffer.concat(this.pieces);
+		return this.joined;
+	}
+}
+
 /** The id fields from the line's first bytes, so a tool result megabytes long is never parsed to be skipped. */
-function headOf(line: Buffer): { head: EntryHead | null; parsed?: SessionEntry } {
-	const prefix = line.subarray(0, PREFIX_BYTES).toString("utf8");
+function headOf(line: Line): { head: EntryHead | null; parsed?: SessionEntry } {
+	const prefix = line.prefix(PREFIX_BYTES).toString("utf8");
 	const match = ENTRY_PREFIX.exec(prefix);
 	if (match) {
 		const role = ROLE_PREFIX.exec(prefix)?.[1];
@@ -74,9 +98,9 @@ function headOf(line: Buffer): { head: EntryHead | null; parsed?: SessionEntry }
 	return { head: { type: parsed.type, id: parsed.id, parentId, role: parsed.message?.role }, parsed };
 }
 
-function parseLine(line: Buffer): SessionEntry | null {
+function parseLine(line: Line): SessionEntry | null {
 	try {
-		const entry = JSON.parse(line.toString("utf8")) as SessionEntry;
+		const entry = JSON.parse(line.whole().toString("utf8")) as SessionEntry;
 		return entry && typeof entry.type === "string" ? entry : null;
 	} catch {
 		// A torn last line: the write in progress, or a crash mid-write.
@@ -84,27 +108,30 @@ function parseLine(line: Buffer): SessionEntry | null {
 	}
 }
 
-/** The file's lines, last first, read in chunks from the end. */
-async function* linesFromEnd(path: string): AsyncGenerator<Buffer> {
+/** The file's lines, last first, read in chunks from the end; each byte is copied at most once more. */
+async function* linesFromEnd(path: string): AsyncGenerator<Line> {
 	const file = await open(path, "r");
 	try {
 		let position = (await file.stat()).size;
-		let carry = Buffer.alloc(0);
+		// The chunks of the line still being read, newest-read first.
+		let unfinished: Buffer[] = [];
 		while (position > 0) {
 			const size = Math.min(CHUNK_BYTES, position);
 			position -= size;
 			const chunk = Buffer.alloc(size);
 			await file.read(chunk, 0, size, position);
-			const buffer = Buffer.concat([chunk, carry]);
-			let end = buffer.length;
-			for (let index = buffer.lastIndexOf(0x0a, end - 1); index >= 0; index = buffer.lastIndexOf(0x0a, end - 1)) {
-				if (end > index + 1) yield buffer.subarray(index + 1, end);
-				end = index;
-				if (end === 0) break;
+			let end = size;
+			while (end > 0) {
+				const newline = chunk.lastIndexOf(0x0a, end - 1);
+				if (newline < 0) break;
+				const pieces = [chunk.subarray(newline + 1, end), ...unfinished.reverse()].filter((piece) => piece.length > 0);
+				unfinished = [];
+				if (pieces.length > 0) yield new Line(pieces);
+				end = newline;
 			}
-			carry = buffer.subarray(0, end);
+			if (end > 0) unfinished.push(chunk.subarray(0, end));
 		}
-		if (carry.length > 0) yield carry;
+		if (unfinished.length > 0) yield new Line(unfinished.reverse());
 	} finally {
 		await file.close();
 	}
@@ -114,9 +141,10 @@ function toMessage(entry: SessionEntry): HarnessTranscriptMessage | null {
 	const { message } = entry;
 	if (entry.type !== "message" || (message?.role !== "user" && message?.role !== "assistant")) return null;
 	const text = textOf(message.content);
-	const failed = message.stopReason === "error" || message.stopReason === "aborted";
+	const failed = message.stopReason === "error";
+	const stopped = message.stopReason === "aborted";
 	// Tool-call-only assistant messages carry no text; H3 renders them as cards.
-	if (!text && !failed) return null;
+	if (!text && !failed && !stopped) return null;
 	return {
 		id: entry.id as string,
 		role: message.role,
@@ -124,6 +152,7 @@ function toMessage(entry: SessionEntry): HarnessTranscriptMessage | null {
 		at: entry.timestamp ?? "",
 		...(message.role === "assistant" && message.provider && message.model ? { model: `${message.provider}/${message.model}` } : {}),
 		...(failed ? { error: message.errorMessage || message.stopReason } : {}),
+		...(stopped ? { stopped: true as const } : {}),
 	};
 }
 

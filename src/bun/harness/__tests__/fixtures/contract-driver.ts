@@ -13,15 +13,18 @@ import { dirname, join, resolve } from "node:path";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy } from "../../account-worker";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { appendLedger, readLedger } from "../../ledger";
-import { LOCK_FILE } from "../../lock";
+import { LOCK_FILE, markDev3HostThread } from "../../lock";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import { HarnessConversations } from "../../conversation";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
+// The driver plays the dev3 host, as configureHarnessRuntime marks it at boot.
+markDev3HostThread();
 const WORKER_PATH = resolve(import.meta.dir, "../../../workers/harness-worker.ts");
 const EXTENSIONS = resolve(import.meta.dir, "extensions");
 const WORKTREE_CONTEXT_MARKER = "CONTRACT-WORKTREE-AGENTS-MD";
@@ -611,7 +614,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const models = await conversations.models("contract");
 		const before = await conversations.conversation(project, task);
 		const runs: string[] = [];
-		for (const text of ["hello", "and **again**"]) {
+		for (const text of ["hello", "and **again**", "now in Markdown"]) {
+			// The last message goes out on another model, picked the way the composer does.
+			if (text === "now in Markdown") await conversations.setChoice(project, task.id, { accountId: "contract", model: { provider: "fake", id: "fake-markdown" } });
 			const { runId } = await conversations.send(project, task, text);
 			runs.push(runId);
 			await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), `the end of "${text}"`);
@@ -619,6 +624,30 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const after = await conversations.conversation(project, task);
 		await worker.terminate();
 		return { models, before, after, runs, pushes };
+	},
+
+	async "host-in-worker"() {
+		// The desktop app's shape: Electrobun runs dev3 inside a Worker, so the host is not the main thread.
+		const host = async (boot: boolean): Promise<HostWorkerOutput> => {
+			const thread = new Worker(resolve(import.meta.dir, "host-worker.ts"));
+			const input: HostWorkerInput = {
+				boot,
+				dev3Home: join(workDir, boot ? "booted-home" : "unbooted-home"),
+				agentDir,
+				worktree,
+				workerPath: WORKER_PATH,
+				chunkPath,
+				quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
+			};
+			const output = await new Promise<HostWorkerOutput>((done, fail) => {
+				thread.onmessage = (event) => done(event.data as HostWorkerOutput);
+				thread.onerror = (event) => fail(new Error(event.message));
+				thread.postMessage(input);
+			});
+			thread.terminate();
+			return output;
+		};
+		return { booted: await host(true), unbooted: await host(false) };
 	},
 
 	async "memory-leak"() {

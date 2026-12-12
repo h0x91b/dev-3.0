@@ -7,7 +7,10 @@
  */
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { acquireRunLock, LOCK_FILE } from "../../lock";
+import { acquireRunLock, LOCK_FILE, markDev3HostThread } from "../../lock";
+
+// Each contender is a dev3 host of its own.
+markDev3HostThread();
 
 const [dir, id, durationMs] = process.argv.slice(2);
 const log = (line: string) => appendFileSync(join(dir, "contenders.log"), `${line} ${id}\n`);

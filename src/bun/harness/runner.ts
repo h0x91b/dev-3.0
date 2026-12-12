@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessAccountWorker, type HarnessWorkerPolicy } from "./account-worker";
+import { markDev3HostThread } from "./lock";
 
 export interface HarnessRuntimePaths {
 	workerPath: string;
@@ -44,6 +45,8 @@ function accountConfig(account: HarnessAccount): string {
 
 /** `appRoot` holds `workers/` and `harness/`: the packaged `Resources/app`, or `dist/` beside the headless binary. */
 export function configureHarnessRuntime(appRoot: string, policy: Partial<HarnessWorkerPolicy> = {}): void {
+	// Every dev3 entry (desktop, headless) configures the harness at boot; no harness worker ever does.
+	markDev3HostThread();
 	workerPolicy = policy;
 	paths = {
 		workerPath: join(appRoot, "workers", "harness-worker.js"),

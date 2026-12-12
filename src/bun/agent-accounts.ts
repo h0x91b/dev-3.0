@@ -117,7 +117,8 @@ export function defaultAccountPaths(): AccountPaths {
 		claudeJson: join(home, ".claude.json"),
 		codexHome: join(home, ".codex"),
 		ompAgentHome: join(home, ".omp", "agent"),
-		piAgentHome: join(home, ".pi", "agent"),
+		// A scoped QA instance points this at an empty dir: its accounts must not link the user's real pi config.
+		piAgentHome: process.env.DEV3_PI_AGENT_HOME || join(home, ".pi", "agent"),
 	};
 }
 

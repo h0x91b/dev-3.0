@@ -402,6 +402,14 @@ ux_architecture:
       responsive: "The terminal keeps its existing tmux window/pane controls and touch behavior; the only app chrome is the thin top strip."
       status: "agreed"
       evidence: ["src/mainview/App.tsx", "src/mainview/components/TaskHeader.tsx"]
+    harness_conversation:
+      purpose: "A harness task's agent (experimentalOwnHarness), in the slot a terminal task's terminal takes: the transcript and one host-owned composer."
+      allowed: ["markdown_reply_streamed", "user_bubble", "composer_text", "account_model_select", "send_primary", "stop_secondary", "inline_turn_status", "jump_to_latest"]
+      forbidden: ["tmux_controls", "agent_html_iframe", "second_composer", "status_move", "native_dialog", "slot_in_send_path"]
+      states: "loading; load failed + Retry; empty (names account, model); running (Send -> Stop); turn failed/stopped: inline under the reply, not a toast; send refused: draft kept, inline error; no pi account: composer disabled, link to Settings -> Accounts."
+      responsive: "Narrow: full width; touch: Enter = newline, only Send sends; the account Select shows only with 2+ accounts."
+      status: "proposed"
+      evidence: ["src/mainview/components/HarnessConversationView.tsx", "decisions/2026/12/09/own-harness-design.md"]
     diff_review_viewer:
       purpose: "Full-screen read + inline-review of a task's diff; export comments as an XML review prompt for the agent."
       reached_from: ["inspector:diff_summary_badge", "inspector:changes_summary"]

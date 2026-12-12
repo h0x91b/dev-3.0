@@ -6,7 +6,9 @@ import { harnessTaskDataDir } from "../../../shared/project-storage";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
 import { LEDGER_FILE } from "../ledger";
-import { LOCK_FILE, LOCK_TOUCH_MS } from "../lock";
+import { LOCK_FILE, LOCK_TOUCH_MS, markDev3HostThread } from "../lock";
+
+markDev3HostThread();
 import type { HarnessTurnRequest, HarnessTurnResult } from "../protocol";
 import { runHarnessTaskTurn } from "../run-turn";
 

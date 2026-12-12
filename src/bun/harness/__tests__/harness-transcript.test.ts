@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -48,19 +48,24 @@ describe("harness transcript", () => {
 		]);
 	});
 
-	it("keeps a failed or aborted assistant message, with its error", async () => {
+	it("keeps a failed assistant message with its error, and a stopped one marked as stopped", async () => {
 		const dir = session([
 			header,
 			user("u1", null, "go"),
 			assistant("a1", "u1", [], { stopReason: "error", errorMessage: "401 from the provider" }),
 			user("u2", "a1", "again"),
-			assistant("a2", "u2", [{ type: "text", text: "partial" }], { stopReason: "aborted" }),
+			assistant("a2", "u2", [{ type: "text", text: "partial" }], { stopReason: "aborted", errorMessage: "Request was aborted" }),
+			user("u3", "a2", "and stop at once"),
+			assistant("a3", "u3", [], { stopReason: "aborted" }),
 		]);
-		expect((await readHarnessTranscript(dir, SESSION)).map(({ id, text, error }) => ({ id, text, error }))).toEqual([
-			{ id: "u1", text: "go", error: undefined },
-			{ id: "a1", text: "", error: "401 from the provider" },
-			{ id: "u2", text: "again", error: undefined },
-			{ id: "a2", text: "partial", error: "aborted" },
+		expect((await readHarnessTranscript(dir, SESSION)).map(({ id, text, error, stopped }) => ({ id, text, error, stopped }))).toEqual([
+			{ id: "u1", text: "go", error: undefined, stopped: undefined },
+			{ id: "a1", text: "", error: "401 from the provider", stopped: undefined },
+			{ id: "u2", text: "again", error: undefined, stopped: undefined },
+			// Stopping is the user's own act, not a failure: no error, whatever pi's message says.
+			{ id: "a2", text: "partial", error: undefined, stopped: true },
+			{ id: "u3", text: "and stop at once", error: undefined, stopped: undefined },
+			{ id: "a3", text: "", error: undefined, stopped: true },
 		]);
 	});
 
@@ -118,5 +123,30 @@ describe("harness transcript", () => {
 		const whole = await readPage(dir, SESSION, 10_000);
 		expect(whole.truncated).toBe(false);
 		expect(whole.messages).toHaveLength(400);
+	}, 30_000);
+
+	it("copies a line megabytes long about once, not once per chunk read before its start", async () => {
+		const big = "з".repeat(6_000_000);
+		const dir = session([
+			header,
+			user("u1", null, big),
+			assistant("c1", "u1", [{ type: "toolCall", id: "k", name: "bash", arguments: {} }]),
+			JSON.stringify({ type: "message", id: "r1", parentId: "c1", timestamp: at(3), message: { role: "toolResult", toolCallId: "k", content: [{ type: "text", text: big }] } }),
+			assistant("a1", "r1", [{ type: "text", text: "done" }]),
+		]);
+		const fileBytes = statSync(findHarnessSessionFile(dir, SESSION) as string).size;
+		const concat = vi.spyOn(Buffer, "concat");
+		try {
+			const messages = await readHarnessTranscript(dir, SESSION);
+			expect(messages.map((m) => [m.id, m.text.length])).toEqual([
+				["u1", big.length],
+				["a1", 4],
+			]);
+			// Joining each chunk onto the growing rest of its line copied 2.2 GB here; once per line is ~12 MB.
+			const copied = concat.mock.results.reduce((sum, result) => sum + (result.value as Buffer).length, 0);
+			expect(copied).toBeLessThan(fileBytes);
+		} finally {
+			concat.mockRestore();
+		}
 	}, 30_000);
 });

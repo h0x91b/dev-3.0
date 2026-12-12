@@ -117,7 +117,7 @@ function TaskWorkspacePane({
 				   the "clean of screen of the task we leave" flicker. */}
 				{harness ? (
 					<div className="flex min-w-0 min-h-0 flex-1 flex-col">
-						<HarnessConversationView />
+						<HarnessConversationView projectId={projectId} taskId={taskId} navigate={navigate} />
 					</div>
 				) : (
 					<div className="flex min-w-0 min-h-0 flex-1 flex-col">

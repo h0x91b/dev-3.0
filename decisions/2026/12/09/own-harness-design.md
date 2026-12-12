@@ -351,7 +351,9 @@ anything is created on disk.
   - Release survives another dev3 moving the lock aside mid-release: it removes its lock, then any moved-aside copy
     of it (so a pending put-back fails, which the evictor tolerates), then looks once more for a put-back that
     already landed. A finished turn neither throws nor leaves the task busy for a stale window.
-  - Taken only on dev3's main thread: a worker importing the module would be another instance with the same pid.
+  - Taken only by the module instance the host marked at boot (`markDev3HostThread`, from `configureHarnessRuntime`):
+    a harness worker importing the module would be another instance with the same pid. Not `isMainThread`, because
+    Electrobun runs the whole desktop app inside a Worker (that check refused every desktop send).
   - A second turn on a busy task throws `HarnessTaskBusyError`.
 
 **Versions (W8).** The writer is the pi that dev3 embeds, so an older dev3 means an older pi.
@@ -465,11 +467,28 @@ refuses while the setting is off.
   message is capped at 100 000 chars, and the prompt and error a push carries are clipped.
 - **Transcript reading:** the session file is read backwards, asynchronously, in 64 KB chunks. Each line's id,
   parent and role come from its first 512 bytes, which relies on pi's key order, with a full parse as the
-  fallback. Only the user and assistant entries on the path are parsed. The newest 200 messages come back, with
+  fallback. Only the user and assistant entries on the path are parsed. A line stays as the chunks it was read in and is
+  joined once, only if it is parsed: joining each chunk onto the rest of its line was quadratic (review 2569 D-W1). The newest 200 messages come back, with
   `truncated` set when there are older ones. The leaf is the last entry that has a `parentId` key; the session
   header is skipped, as in pi's own index.
-- **QA isolation:** a managed pi account links the non-private entries of `~/.pi/agent` into its dir, `models.json`
-  included, which may hold API keys. A QA instance therefore needs its own `HOME`, not only its own `DEV3_HOME`.
+- **QA isolation:** a managed pi account links the non-private entries of `~/.pi/agent` into its dir on every
+  resolution, `models.json` and extensions included. dev3 refuses a `HOME` override for a dev server, and the QA scope
+  keeps `HOME` real on purpose, so `qaScopeEnv` sets `DEV3_PI_AGENT_HOME` to an empty dir instead;
+  `defaultAccountPaths` reads it.
+- **Provider keys from the shell (decided 2026-12-12):** parity with terminal pi. A turn sees the user's own
+  `*_API_KEY`/`*_TOKEN` variables, because they are the user's credentials on their own machine. With `DEV3_QA_SCOPE`
+  set or under vitest, `harnessWorkerEnv` drops them and the user's `PI_*` config (`withoutUserCredentials`), so only
+  the scoped account's own env and dir can authenticate.
+
+*H2b-2 (built):* `HarnessConversationView` replaces the terminal for a harness task (`TaskWorkspacePane`), with the
+`HarnessComposer` under it. Replies render through `HarnessReplyMarkdown` (Streamdown in `taskText` mode: agent HTML
+stays literal text, unsafe link schemes are blocked) and stream while the turn runs. A stopped reply is marked
+`stopped`, not failed. The QA endpoint's `fake-markdown` model streams a Markdown reply in chunks.
+- **Review fixes (2570):** no image in a reply is fetched: each renders as `Image: <alt>`, linked only when it is a
+  web address (`imagesAsLinks`); H3 brings click-to-load. A view opening mid-reply starts from the running message's
+  text as already pushed (`runningReply`, read after the handler's last await so the pushes that follow continue it),
+  and pi appends the message to its session as it emits `message_end`, when the buffer resets. Finished messages are
+  memoized, so a delta re-renders only the live reply.
 
 ### D5. Release isolation: one setting; off means hidden (decided by the user)
 

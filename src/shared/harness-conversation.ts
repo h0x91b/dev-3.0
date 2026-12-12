@@ -13,8 +13,10 @@ export interface HarnessTranscriptMessage {
 	at: string;
 	/** `provider/model` that wrote an assistant message. */
 	model?: string;
-	/** Set when an assistant message ended in an error or was aborted. */
+	/** Set when an assistant message ended in an error. */
 	error?: string;
+	/** Set when the user stopped it: whatever text it has is all it wrote. */
+	stopped?: true;
 }
 
 export interface HarnessModelRef {
@@ -52,6 +54,8 @@ export interface HarnessConversation {
 	truncated: boolean;
 	/** The turn running in this dev3, if any. */
 	runningRunId: string | null;
+	/** The running turn's assistant message as streamed so far; later pushes continue it. Null with no turn. */
+	runningReply: string | null;
 	composer: HarnessComposerState;
 }
 
