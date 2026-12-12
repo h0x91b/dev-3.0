@@ -11,7 +11,8 @@ import { agentDirAccountDir, defaultAccountPaths, getActiveAgentDirSessionEnv, l
 import * as data from "../data";
 import { isHarnessTask } from "../harness-visibility";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
-import { harnessAccountWorker, type HarnessAccount } from "../harness/runner";
+import { chunkPiVersion } from "../harness/account-worker";
+import { harnessAccountWorker, harnessRuntimePaths, type HarnessAccount } from "../harness/runner";
 import { DEV3_HOME } from "../paths";
 import { liveStorage } from "../project-storage-live";
 import { getPushMessage } from "./shared";
@@ -55,6 +56,10 @@ const defaultDeps: ConversationDeps = {
 	account: piHarnessAccount,
 	worker: harnessAccountWorker,
 	push: (event) => getPushMessage()?.("harnessConversationEvent", event),
+	bundledPiVersion: () => {
+		const paths = harnessRuntimePaths();
+		return (paths && chunkPiVersion(paths.chunkPath)) || null;
+	},
 };
 
 let conversations = new HarnessConversations(defaultDeps);

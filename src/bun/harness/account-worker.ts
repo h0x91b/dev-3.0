@@ -75,7 +75,8 @@ export interface HarnessAccountWorkerOptions {
 	onStrayError?: (error: string) => void;
 }
 
-function chunkPiVersion(chunkPath: string): string {
+/** The bundled pi's version, from the package.json the chunk build writes beside it; empty when unreadable. */
+export function chunkPiVersion(chunkPath: string): string {
 	try {
 		const pkg = JSON.parse(readFileSync(join(dirname(chunkPath), "package.json"), "utf8")) as { version?: unknown };
 		return typeof pkg.version === "string" ? pkg.version : "";

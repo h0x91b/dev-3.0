@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,7 +17,9 @@ import {
 	TOOL_PROGRESS_MS,
 	type ConversationDeps,
 } from "../conversation";
+import { appendLedger } from "../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
+import { harnessSessionId } from "../run-turn";
 import { TOOL_TEXT_LIMIT } from "../tool-view";
 import { readHarnessTranscript } from "../transcript";
 
@@ -106,6 +108,7 @@ function service(
 		account: async (accountId) => ({ id: accountId, agentDir: `/accounts/${accountId}` }),
 		worker: () => worker,
 		push: (event) => pushes.push(event),
+		bundledPiVersion: () => "1.7.0",
 		...over,
 	});
 	return { conversations, abort };
@@ -436,6 +439,46 @@ describe("harness conversations", () => {
 		expect(tool).toEqual(["tool-started", "progress 1", "tool-ended"]);
 		release();
 		await settledPushes();
+	});
+
+	it("says a turn was cut short only when the ledger has an unended run that no live dev3 holds", async () => {
+		const { conversations } = service();
+		expect(await conversations.conversation(project, task)).toMatchObject({ interrupted: false, newerVersion: false, worktreePath: "/wt/t1" });
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-start", runId: "dead", at: "x", pid: 1, instance: "gone", piVersion: "1.7.0" });
+		expect((await conversations.conversation(project, task)).interrupted).toBe(true);
+		// Another dev3 that is alive is still running it.
+		const lock = join(taskDir(), LOCK_FILE);
+		writeFileSync(lock, JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "dead", startedAt: "x" }));
+		expect((await conversations.conversation(project, task)).interrupted).toBe(false);
+		rmSync(lock);
+		appendLedger(taskDir(), { type: "run-end", runId: "dead", at: "x", outcome: "interrupted", piVersion: "" });
+		expect((await conversations.conversation(project, task)).interrupted).toBe(false);
+	});
+
+	it("does not call the turn running here cut short", async () => {
+		const { conversations } = service({}, undefined, null, { deltas: ["a"] });
+		await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "assistant-delta")).toBe(true));
+		expect(await conversations.conversation(project, task)).toMatchObject({ runningRunId: expect.any(String), interrupted: false });
+		release();
+		await settledPushes();
+	});
+
+	it("says a newer dev3 continued the conversation, from the ledger's pi or the session's format", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-end", runId: "r", at: "x", outcome: "settled", piVersion: "1.7.0" });
+		expect((await service().conversations.conversation(project, task)).newerVersion).toBe(false);
+		appendLedger(taskDir(), { type: "run-end", runId: "r2", at: "x", outcome: "settled", piVersion: "1.8.0" });
+		expect((await service().conversations.conversation(project, task)).newerVersion).toBe(true);
+		// A build without the chunk refuses nothing up front: its turns fail on their own.
+		expect((await service({ bundledPiVersion: () => null }).conversations.conversation(project, task)).newerVersion).toBe(false);
+
+		const other = { ...task, id: "t-format" };
+		const dir = harnessTaskDataDir(dev3Home, project, other.id);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, `2026-12-12T00-00-00-000Z_${harnessSessionId(other.id)}.jsonl`), `${JSON.stringify({ type: "session", version: 99, id: "s" })}\n`);
+		expect((await service().conversations.conversation(project, other)).newerVersion).toBe(true);
 	});
 
 	it("keeps the text of a worker that answers before the turn is handed back", async () => {

@@ -1,4 +1,4 @@
-import { useMemo, type ComponentProps } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 import { createMermaidPlugin } from "@streamdown/mermaid";
 import type { MermaidConfig } from "mermaid";
 import remarkBreaks from "remark-breaks";
@@ -10,7 +10,7 @@ import {
 } from "streamdown";
 import { useResolvedTheme } from "../../hooks/useResolvedTheme";
 import { useT } from "../../i18n";
-import { MarkdownImage, MarkdownImageProvider } from "./markdown-images";
+import { MarkdownImage, MarkdownImageProvider, resolveDiskImagePath } from "./markdown-images";
 import { createSourceLineComponents } from "./markdown-source-lines";
 import { isDrivePath, isRelativeUrl, remarkProtectRelativeUrls, safeLinkHref, unprotect } from "./markdown-urls";
 import { escapePathEmphasis, parsePathLinkUrl, remarkBarePathLinks, remarkBareTaskRefs, remarkHtmlAsText } from "./markdown-task-text";
@@ -123,12 +123,59 @@ function ExternalMarkdownLink({ children, ...props }: ComponentProps<"a">) {
 	);
 }
 
-/** An image shown as its label, never fetched: a web address becomes a link the reader may follow. */
-function ImageAsLink({ src, alt }: { src: string | undefined; alt: string | undefined }) {
+/** A web address for an `<img>`: http(s) only, never a same-origin path that would carry the session's cookie. Streamdown's hardening drops other schemes first; this holds if it changes. */
+export function remoteImageUrl(src: string | undefined): URL | null {
+	if (!src || isRelativeUrl(src)) return null;
+	try {
+		const url = new URL(src);
+		return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+	} catch {
+		return null;
+	}
+}
+
+/** A remote image stays a placeholder until the reader asks for it: loading it on view would tell its host. */
+function ClickToLoadImage({ url, alt }: { url: URL; alt: string | undefined }) {
 	const t = useT();
-	const label = t("harness.image", { label: alt || src || "" });
-	const href = src && !isRelativeUrl(src) ? safeLinkHref(src) : undefined;
-	return href ? <ExternalMarkdownLink href={href}>{label}</ExternalMarkdownLink> : <span>{label}</span>;
+	const [load, setLoad] = useState(false);
+	const label = alt || t("harness.imageUntitled");
+	if (load) return <img src={url.href} alt={alt ?? ""} referrerPolicy="no-referrer" className="max-h-96 max-w-full rounded-md" data-testid="harness-remote-image-loaded" />;
+	return (
+		<span className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-raised px-2 py-1 align-middle text-xs not-italic" data-testid="harness-remote-image">
+			<span className="min-w-0 truncate text-fg-2">{label}</span>
+			<span className="min-w-0 truncate font-mono text-fg-muted">{url.host}</span>
+			<button
+				type="button"
+				onClick={() => setLoad(true)}
+				aria-label={t("harness.loadImageNamed", { label })}
+				className="rounded px-1.5 py-0.5 text-accent shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-raised-hover hover:text-accent-emphasis max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
+			>
+				{t("harness.loadImage")}
+			</button>
+		</span>
+	);
+}
+
+/** An image path inside the worktree, or null: `..` that climbs out of it is not followed. */
+function worktreeImagePath(src: string | undefined, worktreePath: string | null | undefined): string | null {
+	if (!src || !worktreePath || !isRelativeUrl(src)) return null;
+	const root = worktreePath.replace(/\/+$/, "");
+	const abs = resolveDiskImagePath(src, root, root);
+	return abs?.startsWith(`${root}/`) ? abs : null;
+}
+
+/**
+ * An image in text an agent wrote: a worktree file is read from disk, a web address loads on a click, and
+ * anything else (a path outside the worktree, `data:`) stays its label. Nothing is fetched on view.
+ */
+function GatedImage({ src, alt, worktreePath }: { src: string | undefined; alt: string | undefined; worktreePath: string | null | undefined }) {
+	const t = useT();
+	if (worktreeImagePath(src, worktreePath)) {
+		return <MarkdownImage src={src} alt={alt ?? ""} imageBaseDir={worktreePath} imageRootDir={worktreePath} className="max-h-96 max-w-full rounded-md" />;
+	}
+	const url = remoteImageUrl(src);
+	if (url) return <ClickToLoadImage url={url} alt={alt} />;
+	return <span>{t("harness.image", { label: alt || src || "" })}</span>;
 }
 
 export interface MarkdownSourceLines {
@@ -152,8 +199,8 @@ interface MarkdownContentProps {
 	taskText?: boolean;
 	/** Text still arriving: an unclosed fence or emphasis renders as it will once complete. */
 	streaming?: boolean;
-	/** Shows each image as a link to it instead of loading it, for text an attacker may have shaped. */
-	imagesAsLinks?: boolean;
+	/** Text an agent wrote: images load from the worktree (`imageBaseDir`) or on a click, never on view. */
+	gatedImages?: boolean;
 }
 
 /** Lines the header and delimiter rows take before the first body row. */
@@ -169,7 +216,7 @@ export function MarkdownContent({
 	tableRows,
 	taskText = false,
 	streaming = false,
-	imagesAsLinks = false,
+	gatedImages = false,
 }: MarkdownContentProps) {
 	const lineOffset = sourceLines?.lineOffset ?? null;
 	const commentedLines = sourceLines?.commentedLines ?? null;
@@ -205,7 +252,7 @@ export function MarkdownContent({
 			}
 			return <ExternalMarkdownLink {...props} href={safeLinkHref(target)}>{children}</ExternalMarkdownLink>;
 		},
-		img: ({ node: _node, src, ...props }) => imagesAsLinks ? <ImageAsLink src={unprotect(src)} alt={props.alt} /> : (
+		img: ({ node: _node, src, ...props }) => gatedImages ? <GatedImage src={unprotect(src)} alt={props.alt} worktreePath={imageBaseDir} /> : (
 			<MarkdownImage
 				{...props}
 				src={unprotect(src)}
@@ -215,7 +262,7 @@ export function MarkdownContent({
 		),
 		input: ({ node: _node, ...props }) => <input {...props} disabled />,
 		strong: ({ node: _node, ...props }) => <strong {...props} />,
-	}), [imageBaseDir, imageRootDir, lineOffset, commentedLines, rowSignature, taskText, imagesAsLinks]);
+	}), [imageBaseDir, imageRootDir, lineOffset, commentedLines, rowSignature, taskText, gatedImages]);
 
 	// Streamdown's memo comparator ignores `components`, so a changed set of
 	// commented lines or table row kinds only repaints through the key.
@@ -225,7 +272,7 @@ export function MarkdownContent({
 
 	return (
 		<Streamdown
-			key={`${rendererConfig.theme}:${isDocument}:${taskText}:${imagesAsLinks}:${imageBaseDir ?? ""}:${imageRootDir ?? ""}:${lineOffset ?? ""}:${commentedSignature}:${rowSignature}`}
+			key={`${rendererConfig.theme}:${isDocument}:${taskText}:${gatedImages}:${imageBaseDir ?? ""}:${imageRootDir ?? ""}:${lineOffset ?? ""}:${commentedSignature}:${rowSignature}`}
 			mode={streaming ? "streaming" : "static"}
 			isAnimating={streaming}
 			dir="auto"
@@ -297,13 +344,25 @@ export function CommentMarkdown({ body }: { body: string }) {
  * A harness agent's reply (design D4): task-text rules, so its HTML stays literal text. The text is partly
  * attacker-influenced (the agent reads web pages), so no image is fetched on view.
  */
-export function HarnessReplyMarkdown({ body, projectId, taskId, streaming = false }: { body: string; projectId: string; taskId: string; streaming?: boolean }) {
+export function HarnessReplyMarkdown({
+	body,
+	projectId,
+	taskId,
+	worktreePath = null,
+	streaming = false,
+}: {
+	body: string;
+	projectId: string;
+	taskId: string;
+	worktreePath?: string | null;
+	streaming?: boolean;
+}) {
 	const rendererConfig = useMarkdownRendererConfig();
 	const scope = useMemo(() => ({ projectId, taskId }), [projectId, taskId]);
 	return (
 		<TaskRefScopeContext.Provider value={scope}>
 			<div className="dev3-pr-md dev3-task-desc-md min-w-0 text-sm leading-relaxed text-fg" data-testid="harness-reply-markdown">
-				<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} imagesAsLinks />
+				<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} gatedImages imageBaseDir={worktreePath} />
 			</div>
 		</TaskRefScopeContext.Provider>
 	);

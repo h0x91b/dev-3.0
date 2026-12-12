@@ -45,6 +45,11 @@ const harness = {
 	"harness.copyDiff": "Copy diff",
 	"harness.copied": "Copied",
 	"harness.copyFailed": "Could not copy",
+	"harness.imageUntitled": "Image",
+	"harness.loadImage": "Load image",
+	"harness.loadImageNamed": "Load image: {label}",
+	"harness.interrupted": "The last turn was cut short when dev3 stopped; its last reply may be missing.",
+	"harness.newerVersion": "This conversation was continued by a newer dev3. Update dev3 to continue it.",
 } as const;
 
 export default harness;

@@ -85,6 +85,12 @@ export interface HarnessConversation {
 	runningRunId: string | null;
 	/** The running turn's unstored assistant message as streamed so far; later pushes continue it. Null with no turn. */
 	runningMessage: HarnessStreamBlock[] | null;
+	/** The last turn started and never ended, and no dev3 runs it now: it died with the dev3 that ran it. */
+	interrupted: boolean;
+	/** A newer dev3 continued this conversation: this one refuses its turns, so the composer is disabled. */
+	newerVersion: boolean;
+	/** Where the task's relative paths and images resolve; null before its worktree exists. */
+	worktreePath: string | null;
 	composer: HarnessComposerState;
 }
 

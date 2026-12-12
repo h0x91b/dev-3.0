@@ -37,6 +37,9 @@ export function readSessionHeaderVersion(path: string): number | undefined {
 	}
 }
 
+/** pi's `CURRENT_SESSION_VERSION` in the bundled pi, so the host can judge a session without loading pi. */
+export const BUNDLED_PI_SESSION_VERSION = 3;
+
 export interface VersionFacts {
 	piVersion: string;
 	/** pi's `CURRENT_SESSION_VERSION`. */

@@ -159,6 +159,12 @@ function sweepLeftovers(dir: string, env: LockEnv): void {
 	}
 }
 
+/** Whether a live dev3 holds the task's run lock: a turn is running there, not cut short. */
+export function runLockLive(dir: string, overrides: Partial<LockEnv> = {}): boolean {
+	const lockPath = join(dir, LOCK_FILE);
+	return judgeLock(lockPath, readOwner(lockPath), { ...defaultEnv(), ...overrides }) === "live";
+}
+
 export function acquireRunLock(dir: string, runId: string, overrides: Partial<LockEnv> = {}): AcquireResult {
 	// The instance id is per module instance: a harness worker importing this would look like
 	// another dev3 with our pid, and take the host's live lock over at once.

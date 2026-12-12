@@ -19,10 +19,13 @@ import { harnessTaskDataDir, type StorageProject } from "../../shared/project-st
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessEvent } from "./protocol";
+import { readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
+import { runLockLive } from "./lock";
 import { HarnessTaskBusyError, harnessSessionId, runHarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { clipToolArgs, toolProgressTail, toolResultView } from "./tool-view";
-import { readHarnessTranscript } from "./transcript";
+import { findHarnessSessionFile, readHarnessTranscript } from "./transcript";
+import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
 
 export const COMPOSER_FILE = "composer.json";
 /** A message longer than this is refused rather than sent. */
@@ -150,6 +153,8 @@ export interface ConversationDeps {
 	account: (accountId: string) => Promise<HarnessAccount>;
 	worker: (account: HarnessAccount) => HarnessAccountWorker;
 	push: (event: HarnessConversationEvent) => void;
+	/** The bundled pi's version, or null when this build has no chunk (then nothing is refused up front). */
+	bundledPiVersion: () => string | null;
 }
 
 export class HarnessNoAccountError extends Error {
@@ -226,8 +231,28 @@ export class HarnessConversations {
 			if (attempt < MAX_TRANSCRIPT_READS && now && (now !== turn || now.messagesEnded !== ended)) continue;
 			// Same tick as the check: pushes already sent are in `reply`, and every later one continues it.
 			const runningRunId = now?.runId ?? null;
-			return { messages, truncated, runningRunId, runningMessage: runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block })) : null, composer };
+			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block })) : null;
+			return { messages, truncated, runningRunId, runningMessage, ...this.runState(project, task), worktreePath: task.worktreePath, composer };
 		}
+	}
+
+	/** What the ledger says about turns this view did not see: one cut short, or one a newer dev3 ran. */
+	private runState(project: StorageProject, task: ConversationTask): { interrupted: boolean; newerVersion: boolean } {
+		const dir = this.dir(project, task.id);
+		const records = readLedger(dir);
+		// A turn holds the lock from its run-start to its run-end, so a live lock means it still runs, here or in another dev3.
+		const interrupted = unfinishedRuns(records).length > 0 && !runLockLive(dir);
+		const piVersion = this.deps.bundledPiVersion();
+		const session = findHarnessSessionFile(dir, harnessSessionId(task.id));
+		const refusal =
+			piVersion &&
+			versionRefusal({
+				piVersion,
+				sessionVersion: BUNDLED_PI_SESSION_VERSION,
+				newestLedgerPiVersion: newestLedgerPiVersion(records),
+				sessionHeaderVersion: session ? readSessionHeaderVersion(session) : undefined,
+			});
+		return { interrupted, newerVersion: Boolean(refusal) };
 	}
 
 	async models(accountId: string): Promise<HarnessModelOption[]> {
