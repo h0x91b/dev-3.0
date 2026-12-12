@@ -600,7 +600,7 @@ function handleWorktrees(args: ParsedArgs, scanDeps: WorktreeScanDeps): never {
 		process.stdout.write(`\n${renderMedia(media, mediaPruned)}`);
 	}
 	// Conversation folders nobody could classify were not even considered: the prune asked for did not finish.
-	const unclassified = options.orphans && report.conversations.length > 0 && report.conversationRecordsUnreadable.length > 0;
+	const unclassified = options.orphans && report.conversationRecordsUnreadable.length > 0;
 	const incomplete =
 		unclassified ||
 		outcomes.some((o) => o.action === "skipped" || o.action === "failed") ||

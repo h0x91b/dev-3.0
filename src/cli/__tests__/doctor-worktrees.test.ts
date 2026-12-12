@@ -898,6 +898,25 @@ describe("dev3 conversation folders", () => {
 		expect(outcomes.find((o) => o.category === "orphaned-conversation")).toMatchObject({ action: "skipped" });
 	});
 
+	it("warns and exits incomplete when an unreadable projects.json hides every folder (review 2589 N-D1)", async () => {
+		const w = world();
+		w.files.set(`${HOME}/projects.json`, "[");
+		const report = scan(depsOf(w));
+		expect(report.conversations).toEqual([]);
+		expect(renderWorktreeReport(report)).toContain(`Not checked for orphans: ${HOME}/projects.json could not be read`);
+		const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
+			throw new Error("exit");
+		}) as never);
+		const outSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+		try {
+			await expect(handleDoctor({ flags: { worktrees: "true", "prune-orphans": "true" }, positional: [] }, {} as DoctorDeps, depsOf(w))).rejects.toThrow("exit");
+			expect(exitSpy).toHaveBeenLastCalledWith(CLI_EXIT_CODE_PRUNE_INCOMPLETE);
+		} finally {
+			exitSpy.mockRestore();
+			outSpy.mockRestore();
+		}
+	});
+
 	it("exits with the prune-incomplete code when --prune-orphans could not classify the folders", async () => {
 		const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
 			throw new Error("exit");

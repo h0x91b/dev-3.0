@@ -767,7 +767,8 @@ function projectLabel(project: ProjectWorktreeTotals): string {
 
 /** One line for what dev3 conversations cost, then why none is an orphan, or the orphans when there are any. */
 function renderConversations(conversations: ConversationFolderEntry[], unreadable: string[]): string[] {
-	if (conversations.length === 0) return [];
+	// An unreadable projects file can hide every folder: say so even when none was found.
+	if (conversations.length === 0 && unreadable.length === 0) return [];
 	const total = conversations.reduce((sum, c) => sum + c.bytes, 0);
 	const finished = conversations.filter((c) => c.taskStatus !== null && TERMINAL_STATUSES.has(c.taskStatus));
 	const finishedBytes = finished.reduce((sum, c) => sum + c.bytes, 0);
