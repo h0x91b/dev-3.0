@@ -49,13 +49,20 @@ describe("providerBilling", () => {
 		expect(providerBilling("Cerebras")).toBe("api");
 	});
 
-	it("resolves an ambiguous provider only from the auth file, otherwise unknown", () => {
+	it("resolves an ambiguous provider from the auth file, and only when that file was read", () => {
 		const auth = parseProviderAuthTypes({ anthropic: { type: "api", key: "sk-secret" }, openai: { type: "oauth", refresh: "x" } });
 		expect(providerBilling("anthropic", auth)).toBe("api");
 		expect(providerBilling("openai", auth)).toBe("subscription");
 		expect(providerBilling("anthropic")).toBeUndefined();
-		expect(providerBilling("google", auth)).toBeUndefined();
+		expect(providerBilling("anthropic", null)).toBeUndefined();
 		expect(providerBilling(undefined, auth)).toBeUndefined();
+	});
+
+	it("reads a dual-login provider with no plan login on file as a key from the environment", () => {
+		const auth = parseProviderAuthTypes({ openai: { type: "oauth", refresh: "x" } });
+		expect(providerBilling("google", auth)).toBe("api");
+		expect(providerBilling("Anthropic", new Map())).toBe("api");
+		expect(providerBilling("my-gateway", new Map())).toBeUndefined();
 	});
 
 	it("keeps only the login kind of each provider, never a credential", () => {
@@ -69,11 +76,12 @@ describe("readProviderAuthTypes", () => {
 	beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "provider-auth-")); });
 	afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-	it("reads pi's api_key type and treats a missing or broken file as no evidence", () => {
+	it("reads pi's api_key type, a missing file as no stored login, and a broken one as no evidence", () => {
 		writeFileSync(join(dir, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: "k" } }));
 		expect(providerBilling("anthropic", readProviderAuthTypes(join(dir, "auth.json")))).toBe("api");
-		expect(readProviderAuthTypes(join(dir, "missing.json")).size).toBe(0);
+		expect(readProviderAuthTypes(join(dir, "missing.json"))).toEqual(new Map());
 		writeFileSync(join(dir, "broken.json"), "{");
-		expect(readProviderAuthTypes(join(dir, "broken.json")).size).toBe(0);
+		expect(readProviderAuthTypes(join(dir, "broken.json"))).toBeNull();
+		expect(providerBilling("google", readProviderAuthTypes(join(dir, "broken.json")))).toBeUndefined();
 	});
 });

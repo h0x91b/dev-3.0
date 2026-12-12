@@ -84,7 +84,7 @@ const stats = {
 	"stats.counters.subscriptionValue": "~Покрыто подписками",
 	"stats.counters.subscriptionValueHint": "Сколько стоило бы использование под входом по подписке (Claude Pro/Max/Team, ChatGPT, Cursor, Copilot) по публичным API-тарифам. Потокенно не списывается; перерасход сверх плана не выделяется.",
 	"stats.counters.unclassifiedCost": "~Оплата неизвестна",
-	"stats.counters.unclassifiedCostHint": "Использование, по логам которого не видно, как оно оплачено: старые сессии Claude Code, Claude Code на API-ключе, Gemini CLI или провайдер с неизвестным входом. Оценено по API-тарифам и не входит ни в одну из двух сумм.",
+	"stats.counters.unclassifiedCostHint": "Использование, по логам которого не видно, как оно оплачено: сессии Claude Code, запущенные на CLI старше 2.1.318 (перезапустите их), API-ключ, заданный вне профилей dev3, Gemini CLI или провайдер с неизвестным входом. Оценено по API-тарифам и не входит ни в одну из двух сумм.",
 	"stats.counters.costHintRates": "Публичные API-тарифы обновляются ежедневно при подключении к сети.",
 	"stats.counters.costHintPartial": "У части моделей цена неизвестна, поэтому реальная сумма выше.",
 	"stats.perProject.title": "По проектам",
