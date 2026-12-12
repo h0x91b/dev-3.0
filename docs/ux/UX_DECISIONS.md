@@ -774,6 +774,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 
 2026-12-02 - `owner/repo#N` in task text is the same chip, opening on GitHub; hover reads it through gh as the board's account. Bare `#N` stays text (bible §10). Why: decisions/2026/12/02/github-issue-refs-in-task-text.md.
 
-2026-12-12 — A harness task's conversation takes the terminal's slot: one docked composer owns send, Stop and the account+model pick (bible §5, yaml `harness_conversation`). Why: D4 keeps pickers host-owned; rejected a header picker (task-wide config next to object actions) and a modal composer. H3: tool calls and thinking are collapsed cards in reading order (rejected a side drawer); remote images load on click. `decisions/2026/12/09/own-harness-design.md`.
+2026-12-12 — Harness conversation replaces the terminal slot; one docked composer (bible §5).
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
 2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, account row = its own harness accounts, no "Runs in" on New Task. Why: one launch pipeline; `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`.
+2026-12-12 — dev3 variant: account fixed (read-only label); the model is picked like `/model`, saved on the task, divider in the transcript. Rejected: per-message account.

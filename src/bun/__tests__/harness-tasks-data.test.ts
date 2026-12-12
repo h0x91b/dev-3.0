@@ -298,6 +298,40 @@ describe("the one-time import of harness-tasks.json", () => {
 		expect(readFile(BOARD_FILE).filter((t) => t.agentId === DEV3_AGENT_ID)).toHaveLength(2);
 	});
 
+	it("carries a task's composer.json pick over as its own account and model, and drops a terminal agent's config", async () => {
+		seedLegacy();
+		const composer = (id: string, body: unknown) => {
+			mkdirSync(`${DATA_DIR}/harness/${id}`, { recursive: true });
+			writeFileSync(`${DATA_DIR}/harness/${id}/composer.json`, JSON.stringify(body));
+		};
+		composer("h2000000-0000-0000-0000-000000000000", { accountId: "acc-9", model: { provider: "fake", id: "fake-text" } });
+		const legacyFile = JSON.parse(readFileSync(HARNESS_FILE, "utf8")) as Array<Record<string, unknown>>;
+		legacyFile[0] = { ...legacyFile[0], configId: "claude-default", accountId: "claude-acc", bedrockProfile: "prof" };
+		writeFileSync(HARNESS_FILE, JSON.stringify(legacyFile));
+		await data.importLegacyHarnessTasks(project);
+		const byId = new Map(readFile(BOARD_FILE).map((t) => [t.id.slice(0, 2), t]));
+		expect(byId.get("h2")).toMatchObject({ accountId: "acc-9", configId: "dev3-never-ask|model=fake/fake-text" });
+		const h1 = byId.get("h1") as Task;
+		expect(h1.configId).toBe("dev3-never-ask");
+		expect(["accountId", "bedrockProfile"].filter((key) => key in h1)).toEqual([]);
+	});
+
+	it("keeps the retired global approvals toggle as each imported variant's mode, with or without a pick", async () => {
+		seedLegacy();
+		writeFileSync(`${testHome}/settings.json`, JSON.stringify({ harnessApprovals: true }));
+		for (const [id, body] of [
+			["h2000000-0000-0000-0000-000000000000", { accountId: "acc-2", model: { provider: "fake", id: "fake-text" } }],
+		] as const) {
+			mkdirSync(`${DATA_DIR}/harness/${id}`, { recursive: true });
+			writeFileSync(`${DATA_DIR}/harness/${id}/composer.json`, JSON.stringify(body));
+		}
+		await data.importLegacyHarnessTasks(project);
+		const byId = new Map(readFile(BOARD_FILE).map((t) => [t.id.slice(0, 2), t]));
+		expect(byId.get("h1")).toMatchObject({ configId: "dev3-ask-changes" });
+		expect("accountId" in (byId.get("h1") as Task)).toBe(false);
+		expect(byId.get("h2")).toMatchObject({ accountId: "acc-2", configId: "dev3-ask-changes|model=fake/fake-text" });
+	});
+
 	it("keeps variants of one group on their shared seq", () => {
 		const board = [boardRecord({ id: "a", seq: 5, groupId: "g1", variantIndex: 1 })];
 		const { imported } = data.importLegacyHarnessRecords(board, [legacy({ id: "b", seq: 5, groupId: "g1", variantIndex: 2 }) as data.LegacyHarnessRecord]);

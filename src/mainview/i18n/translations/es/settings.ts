@@ -928,9 +928,6 @@ const settings = {
 		"Permite que una tarea ejecute su agente dentro de dev3 en lugar de un terminal. Al activarlo, Nueva tarea muestra la opción Se ejecuta en y Ajustes → Cuentas muestra la sección dev3 harness, donde inicias sesión. Hablas con el agente de una tarea del harness en su vista de conversación. Beta: por ahora solo respuestas de texto.",
 	"settings.ownHarnessCaveat":
 		"Mientras está desactivado, las tareas del harness siguen en disco pero se ocultan en todas partes: el tablero, la búsqueda, la CLI de dev3 y las notificaciones. Vuelve a activarlo para verlas.",
-	"settings.harnessApprovals": "Preguntar antes de llamadas que cambian cosas",
-	"settings.harnessApprovalsDesc":
-		"Los comandos, ediciones y llamadas MCP de un agente del harness esperan tu Ejecutar. Leer y buscar nunca esperan. Desactivado: el agente los ejecuta enseguida.",
 	"settings.ownHarnessHiddenCount_one": "{count} tarea del harness se guarda en disco y está oculta.",
 	"settings.ownHarnessHiddenCount_other": "{count} tareas del harness se guardan en disco y están ocultas.",
 

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { HarnessComposerChoice, HarnessComposerState, HarnessModelOption } from "../../shared/harness-conversation";
+import type { HarnessComposerState, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import Select, { type SelectOption } from "../components/Select";
 import { useT } from "../i18n";
 import { api } from "../rpc";
@@ -16,9 +16,9 @@ const MAX_INPUT_HEIGHT_PX = 200;
 const TOUCH_TARGET = "max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
 const DEFAULT_MODEL = "";
 
-const modelValue = (model: HarnessComposerChoice["model"]) => (model ? `${model.provider}/${model.id}` : DEFAULT_MODEL);
+const modelValue = (model: HarnessModelRef | null) => (model ? `${model.provider}/${model.id}` : DEFAULT_MODEL);
 
-function parseModel(value: string): HarnessComposerChoice["model"] {
+function parseModel(value: string): HarnessModelRef | null {
 	const slash = value.indexOf("/");
 	return slash > 0 ? { provider: value.slice(0, slash), id: value.slice(slash + 1) } : null;
 }
@@ -34,11 +34,12 @@ interface HarnessComposerProps {
 	questionPending?: boolean;
 	/** The agent's parked calls wait: a message sent now declines them (H4b-2a). */
 	approvalPending?: boolean;
-	onChoice: (choice: HarnessComposerChoice) => Promise<void>;
+	/** A model for the next turns (null: the account's default); the account is fixed per variant. */
+	onModel: (model: HarnessModelRef | null) => Promise<void>;
 	navigate: (route: Route) => void;
 }
 
-function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, onChoice, navigate }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, onModel, navigate }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => drafts.get(taskId) ?? "");
 	const [sending, setSending] = useState(false);
@@ -46,7 +47,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 	const [models, setModels] = useState<HarnessModelOption[] | null>(null);
 	const [modelsFailed, setModelsFailed] = useState(false);
 	const inputRef = useRef<HTMLTextAreaElement>(null);
-	const { choice, accounts } = composer;
+	const { choice, account } = composer;
 	const running = runningRunId !== null;
 
 	useEffect(() => {
@@ -85,8 +86,8 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		);
 	};
 
-	const choose = (next: HarnessComposerChoice) => {
-		onChoice(next).catch((err) => setError(t("harness.choiceFailed", { error: String((err as Error)?.message ?? err) })));
+	const chooseModel = (model: HarnessModelRef | null) => {
+		onModel(model).catch((err) => setError(t("harness.modelChangeFailed", { error: String((err as Error)?.message ?? err) })));
 	};
 
 	const writable = !!choice && !newerVersion;
@@ -138,11 +139,6 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 			</span>
 		);
 	};
-	const accountOptions: SelectOption[] = accounts.map((account) => ({
-		value: account.id,
-		label: account.signedIn === false ? t("harness.accountSignedOut", { account: account.label }) : account.label,
-		disabled: account.signedIn === false,
-	}));
 
 	return (
 		<div className="border-t border-edge bg-base px-3 pb-3 pt-2" data-testid="harness-composer">
@@ -154,7 +150,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 				)}
 				{!choice && (
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-no-account">
-						<span>{t("harness.noAccount")}</span>
+						<span>{t(!account ? "harness.noAccount" : account.label === null ? "harness.accountGone" : "harness.accountSignedOut")}</span>
 						<button
 							type="button"
 							className="text-accent hover:text-accent-emphasis underline-offset-2 hover:underline"
@@ -200,34 +196,31 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						</button>
 					)}
 				</div>
-				{choice && (
+				{account && (
 					<div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-						{accounts.length > 1 && (
-							<div className="min-w-0 max-w-[14rem]">
+						{account.label !== null && (
+							<span className="flex min-w-0 items-center gap-1.5 text-fg-muted" data-testid="harness-account">
+								{t("harness.account")}
+								<span className="streamer-private truncate text-fg-2">{account.label}</span>
+							</span>
+						)}
+						{choice && (
+							<div className="min-w-0 max-w-[18rem]">
 								<Select
-									value={choice.accountId}
-									options={accountOptions}
-									ariaLabel={t("harness.account")}
+									value={modelValue(choice.model)}
+									options={modelOptions}
+									ariaLabel={t("harness.model")}
 									triggerClassName={TOUCH_TARGET}
-									onChange={(accountId) => choose({ accountId, model: null })}
+									renderOption={renderModel}
+									onOpen={loadModels}
+									allowCustom
+									searchPlaceholder={t("harness.searchModels")}
+									searchLabel={t("harness.searchModels")}
+									emptyLabel={modelsFailed ? t("harness.modelsFailed") : models ? t("harness.noModels") : t("harness.modelsLoading")}
+									onChange={(value) => chooseModel(parseModel(value))}
 								/>
 							</div>
 						)}
-						<div className="min-w-0 max-w-[18rem]">
-							<Select
-								value={modelValue(choice.model)}
-								options={modelOptions}
-								ariaLabel={t("harness.model")}
-								triggerClassName={TOUCH_TARGET}
-								renderOption={renderModel}
-								onOpen={loadModels}
-								allowCustom
-								searchPlaceholder={t("harness.searchModels")}
-								searchLabel={t("harness.searchModels")}
-								emptyLabel={modelsFailed ? t("harness.modelsFailed") : models ? t("harness.noModels") : t("harness.modelsLoading")}
-								onChange={(value) => choose({ accountId: choice.accountId, model: parseModel(value) })}
-							/>
-						</div>
 					</div>
 				)}
 				{error && (

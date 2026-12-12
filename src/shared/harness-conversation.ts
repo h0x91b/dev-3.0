@@ -108,7 +108,7 @@ export interface HarnessApproval {
 	calls: HarnessApprovalCall[];
 	/** When the host parked it: with the calls' hashes, what a decision is bound to (review 2577 W4). */
 	parkedAt: string;
-	/** Why it can no longer run: the worktree's HEAD moved, it waited past its age, or approvals were turned off. Null while it can. */
+	/** Why it can no longer run: the worktree's HEAD moved, it waited past its age, or the task no longer asks first. Null while it can. */
 	expired: "head" | "age" | "off" | null;
 	/** False when a call could not be shown in full: Run is not offered, the user can still decline or write. */
 	reviewable: boolean;
@@ -151,8 +151,12 @@ export interface HarnessComposerChoice {
 }
 
 export interface HarnessComposerState {
-	accounts: HarnessComposerAccount[];
-	/** Null when no pi account can run a turn: the composer is disabled. */
+	/**
+	 * The variant's account, fixed at launch (the registry default when launched without one). `label` is null when
+	 * the account is gone from the registry; null when there is no account at all.
+	 */
+	account: { id: string; label: string | null; signedIn: boolean } | null;
+	/** Null when that account cannot run a turn: the composer is disabled and names it. */
 	choice: HarnessComposerChoice | null;
 }
 

@@ -54,7 +54,7 @@ self.onmessage = async ({ data }) => {
 		liveTask: async () => null,
 	});
 	const project = { id: "p-host", path: `${data.dev3Home}/project` };
-	const task = { id: "t-host", worktreePath: data.worktree };
+	const task = { id: "t-host", worktreePath: data.worktree, accountId: "host" };
 	const output: HostWorkerOutput = { isMainThread, messages: [], pushes: [] };
 	try {
 		await conversations.send(project, task, "from the host worker");

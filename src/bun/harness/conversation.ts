@@ -3,8 +3,6 @@
  * model (design option B: host-owned, kept per task in its D2 folder), and sending a message as
  * one turn whose events are pushed to the renderer. Never imports pi.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
 import type {
 	HarnessComposerAccount,
 	HarnessComposerChoice,
@@ -22,6 +20,7 @@ import type {
 	HarnessUserPart,
 } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
+import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
@@ -37,7 +36,6 @@ import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultV
 import { findHarnessSessionFile, readHarnessTranscript, readStoredToolCalls, type StoredToolCall } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
 
-export const COMPOSER_FILE = "composer.json";
 /** A message longer than this is refused rather than sent. */
 export const MAX_MESSAGE_CHARS = 100_000;
 /** Pushes carry at most this much of a prompt or an error; the transcript has the whole text. */
@@ -212,6 +210,10 @@ export interface ConversationTask {
 	id: string;
 	worktreePath: string | null;
 	foreignCode?: boolean;
+	/** The dev3 harness account the variant was launched on; absent: the registry default. */
+	accountId?: string | null;
+	/** `dev3ConfigId`: the approval mode and the model picked over the account's default. */
+	configId?: string | null;
 }
 
 export interface ConversationDeps {
@@ -234,8 +236,8 @@ export interface ConversationDeps {
 	liveTask: (ids: TaskIds) => Promise<ConversationTask | null>;
 	/** A queued file that could not be sent was dropped (never its text). */
 	dropped?: (ids: TaskIds, drop: InboxDrop) => void;
-	/** The user asks to approve calls that can change things (H4b-2a); off when absent. */
-	approvalsEnabled?: () => boolean;
+	/** Stores the variant's new `configId` (a model picked in the composer). */
+	saveConfigId?: (ids: TaskIds, configId: string) => Promise<void>;
 	/** The worktree's commit, checked again before an approved batch runs. */
 	headSha?: (worktreePath: string) => Promise<string | null>;
 	now?: () => number;
@@ -248,29 +250,6 @@ export class HarnessNoAccountError extends Error {
 		super("No dev3 harness account is signed in: add one in Settings → Accounts");
 		this.name = "HarnessNoAccountError";
 	}
-}
-
-function readJson<T>(path: string): T | null {
-	try {
-		return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as T) : null;
-	} catch {
-		return null;
-	}
-}
-
-function writeJson(path: string, value: unknown): void {
-	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
-}
-
-function isChoice(value: unknown): value is HarnessComposerChoice {
-	const choice = value as HarnessComposerChoice | null;
-	return typeof choice?.accountId === "string" && (choice.model === null || (typeof choice.model?.provider === "string" && typeof choice.model.id === "string"));
-}
-
-/** The account and model the last message in any harness task went out with. */
-export function lastChoicePath(dev3Home: string): string {
-	return join(dev3Home, "data", "harness-composer.json");
 }
 
 export class HarnessConversations {
@@ -293,20 +272,24 @@ export class HarnessConversations {
 		}
 	}
 
-	/** The task's own choice, else the last one used anywhere, else the registry default, else any usable account. */
-	async composer(project: StorageProject, taskId: string): Promise<HarnessComposerState> {
+	/**
+	 * The variant's own account (the registry default when it was launched without one) and model. Never another
+	 * account: one that is gone or signed out disables the composer and is named there.
+	 */
+	async composer(task: ConversationTask): Promise<HarnessComposerState> {
 		const { accounts, activeId } = await this.deps.harnessAccounts();
-		const usable = accounts.filter((account) => account.signedIn);
-		const known = (choice: HarnessComposerChoice | null) => (choice && usable.some((a) => a.id === choice.accountId) ? choice : null);
-		const stored = readJson<unknown>(join(this.dir(project, taskId), COMPOSER_FILE));
-		const last = readJson<unknown>(lastChoicePath(this.deps.dev3Home));
-		const picked =
-			known(isChoice(stored) ? stored : null) ??
-			known(isChoice(last) ? last : null) ??
-			known(activeId ? { accountId: activeId, model: null } : null) ??
-			(usable[0] ? { accountId: usable[0].id, model: null } : null);
-		const choice = picked && { accountId: picked.accountId, model: picked.model ?? this.deps.defaultModel(picked.accountId) };
-		return { accounts, choice };
+		const accountId = task.accountId ?? activeId ?? null;
+		if (!accountId) return { account: null, choice: null };
+		const found = accounts.find((account) => account.id === accountId);
+		const account = { id: accountId, label: found?.label ?? null, signedIn: found?.signedIn === true };
+		if (!account.signedIn) return { account, choice: null };
+		const model = parseDev3ConfigId(task.configId)?.model ?? this.deps.defaultModel(accountId);
+		return { account, choice: { accountId, model } };
+	}
+
+	/** Approvals follow the variant's mode; a variant without one never asks, the default mode. */
+	private approvalsOn(task: ConversationTask): boolean {
+		return parseDev3ConfigId(task.configId)?.mode === DEV3_MODE_ASK_CHANGES;
 	}
 
 	async conversation(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessConversation> {
@@ -316,7 +299,7 @@ export class HarnessConversations {
 			// Whatever kept the queue waiting (no account, the setting off, another dev3's lock) may be gone now.
 			void this.drain(project, task, { quiet: true });
 		}
-		const composer = await this.composer(project, task.id);
+		const composer = await this.composer(task);
 		// The transcript and `reply` must describe one moment: a message that ended during the read is in neither.
 		for (let attempt = 1; ; attempt++) {
 			const turn = this.turns.get(task.id);
@@ -368,13 +351,17 @@ export class HarnessConversations {
 		return this.deps.worker(await this.deps.account(accountId)).models();
 	}
 
-	async setChoice(project: StorageProject, taskId: string, choice: HarnessComposerChoice): Promise<HarnessComposerState> {
+	/** The model for the variant's next turns, like `/model`: the account stays, and the mode is kept. */
+	async setModel(project: StorageProject & { id: string }, task: ConversationTask, model: HarnessModelRef | null): Promise<HarnessComposerState> {
 		this.assertEnabled();
-		if (!isChoice(choice)) throw new Error("A composer choice needs an account id and a model or null");
-		const { accounts } = await this.deps.harnessAccounts();
-		if (!accounts.some((account) => account.id === choice.accountId)) throw new Error(`Unknown dev3 harness account ${choice.accountId}`);
-		writeJson(join(this.dir(project, taskId), COMPOSER_FILE), choice);
-		return this.composer(project, taskId);
+		if (model !== null && !(typeof model?.provider === "string" && model.provider && typeof model.id === "string" && model.id && !model.provider.includes("/"))) {
+			throw new Error("A model needs a provider and an id, or null for the account's default");
+		}
+		if (!this.deps.saveConfigId) throw new Error("This dev3 cannot store a harness task's model");
+		const mode = parseDev3ConfigId(task.configId)?.mode ?? DEV3_MODE_NEVER_ASK;
+		const configId = dev3ConfigId(mode, model);
+		await this.deps.saveConfigId({ projectId: project.id, taskId: task.id }, configId);
+		return this.composer({ ...task, configId });
 	}
 
 	/** The messages waiting in the task's inbox, oldest first; a file that can never be sent is dropped on the way. */
@@ -508,7 +495,7 @@ export class HarnessConversations {
 
 	/** Why a parked batch can no longer run: approvals are off, a day passed, or the worktree or its commit is not the one it parked on. */
 	private async approvalExpiry(parked: HarnessParked & { parkedAt: string }, task: ConversationTask): Promise<HarnessApproval["expired"]> {
-		if (this.deps.approvalsEnabled?.() !== true) return "off";
+		if (!this.approvalsOn(task)) return "off";
 		const age = (this.deps.now?.() ?? Date.now()) - Date.parse(parked.parkedAt);
 		if (!(age >= 0 && age <= APPROVAL_TTL_MS)) return "age";
 		if (!parked.head || !task.worktreePath || task.worktreePath !== parked.worktree || !this.deps.headSha) return "head";
@@ -560,7 +547,7 @@ export class HarnessConversations {
 			settle();
 		};
 		try {
-			const { choice } = await this.composer(project, task.id);
+			const { choice } = await this.composer(task);
 			if (!choice) throw new HarnessNoAccountError();
 			entry.worker = this.deps.worker(await this.deps.account(choice.accountId));
 			const decide = (records: LedgerRecord[]) => this.turnDecision(task, records, inboxIds !== undefined, approval);
@@ -633,7 +620,7 @@ export class HarnessConversations {
 			inboxIds,
 			stoppedBy: () => entry.stoppedBy,
 			model: choice.model ?? undefined,
-			approvals: this.deps.approvalsEnabled?.() === true,
+			approvals: this.approvalsOn(task),
 			decide,
 			headSha: this.deps.headSha,
 			onStarted: (runId) => {
@@ -652,9 +639,6 @@ export class HarnessConversations {
 				// A worker that answered before the turn was handed back to us: its first events are not lost.
 				for (const event of early.splice(0)) forward(runId, event);
 				started(runId);
-				// Only a message that actually went out moves the defaults.
-				writeJson(join(this.dir(project, task.id), COMPOSER_FILE), choice);
-				writeJson(lastChoicePath(this.deps.dev3Home), choice);
 			},
 			onEvent: (event) => {
 				if (entry.runId) forward(entry.runId, event);

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { HARNESS_TASKS_FILE_NAME, TASKS_FILE_NAME, storesInProject } from "../shared/project-storage";
 import { qualifyRefsFor, renumberSelfRefs } from "../shared/task-refs";
@@ -23,7 +24,8 @@ import { readNewTaskTerminalBackendPreference } from "./terminal-backend-prefere
 import { protectedStateFile, snapshotStateFile, writeHourlySnapshot } from "./state-backup";
 import { projectSlug } from "./git";
 import { isHiddenHarnessTask, isOwnHarnessEnabled, rememberHarnessTaskIds } from "./harness-visibility";
-import { DEV3_AGENT_ID, isDev3Variant } from "../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant } from "../shared/dev3-agent";
+import { legacyHarnessApprovalsOn } from "./harness-approvals-setting";
 
 const log = createLogger("data");
 
@@ -776,6 +778,31 @@ async function readTaskFile(
 	}
 }
 
+/** A legacy task's variant: the account its `composer.json` named (null: none) and its `configId`. */
+export interface LegacyHarnessChoice {
+	accountId: string | null;
+	configId: string;
+}
+
+/**
+ * The variant a legacy harness task becomes: the mode from the retired global approvals toggle, plus the account and
+ * model of its `composer.json` (`<projectDataDir>/harness/<taskId>/composer.json`), which stays where it is.
+ */
+function readLegacyHarnessChoice(project: Project, taskId: string): LegacyHarnessChoice {
+	const mode = legacyHarnessApprovalsOn() ? DEV3_MODE_ASK_CHANGES : DEV3_MODE_NEVER_ASK;
+	try {
+		const raw = JSON.parse(readFileSync(`${liveProjectDataDir(project)}/harness/${taskId}/composer.json`, "utf8")) as {
+			accountId?: unknown;
+			model?: { provider?: unknown; id?: unknown } | null;
+		};
+		const { provider, id } = raw?.model ?? {};
+		const model = typeof provider === "string" && provider && !provider.includes("/") && typeof id === "string" && id ? { provider, id } : null;
+		return { accountId: typeof raw?.accountId === "string" && raw.accountId ? raw.accountId : null, configId: dev3ConfigId(mode, model) };
+	} catch {
+		return { accountId: null, configId: dev3ConfigId(mode, null) };
+	}
+}
+
 /** A record of the legacy `harness-tasks.json`; `importedAt` marks one already copied into `tasks.json`. */
 export type LegacyHarnessRecord = Task & { agentHost?: unknown; seqAliases?: unknown; importedAt?: string };
 
@@ -785,7 +812,11 @@ export type LegacyHarnessRecord = Task & { agentHost?: unknown; seqAliases?: unk
  * holds gives way to the next free one (variants keep sharing theirs). Pure and deterministic, so a cached read and
  * the import that persists it agree (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`, point 7).
  */
-export function importLegacyHarnessRecords(board: readonly Task[], legacy: readonly LegacyHarnessRecord[]): { imported: Task[]; toStamp: string[] } {
+export function importLegacyHarnessRecords(
+	board: readonly Task[],
+	legacy: readonly LegacyHarnessRecord[],
+	choiceOf: (taskId: string) => LegacyHarnessChoice | null = () => null,
+): { imported: Task[]; toStamp: string[] } {
 	const pending = legacy.filter((record) => record && typeof record.id === "string" && !record.importedAt);
 	const onBoard = new Set(board.map((task) => task.id));
 	const groupsBySeq = new Map<number, Set<string | null>>();
@@ -794,8 +825,15 @@ export function importLegacyHarnessRecords(board: readonly Task[], legacy: reado
 	let next = nextSeq([...board, ...fresh]);
 	const reseqByGroup = new Map<string, number>();
 	const imported = fresh.map((record) => {
-		const { agentHost: _host, seqAliases: _aliases, importedAt: _at, ...rest } = record;
-		const task: Task = { ...rest, agentId: DEV3_AGENT_ID };
+		// A terminal agent's config or account stamped on it by an older start path means nothing to dev3.
+		const { agentHost: _host, seqAliases: _aliases, importedAt: _at, accountId: _account, configId: _config, bedrockProfile: _bedrock, ...rest } = record;
+		const choice = choiceOf(record.id);
+		const task: Task = {
+			...rest,
+			agentId: DEV3_AGENT_ID,
+			configId: choice?.configId ?? null,
+			...(choice?.accountId ? { accountId: choice.accountId } : {}),
+		};
 		const groups = groupsBySeq.get(task.seq);
 		const clash = groups && !(task.groupId && groups.size === 1 && groups.has(task.groupId));
 		if (clash) {
@@ -865,7 +903,9 @@ async function stampLegacyHarnessRecords(project: Project, ids: readonly string[
 async function rawLoadTasks(project: Project, options?: { strict?: boolean; persistMigrations?: boolean }): Promise<Task[]> {
 	const board = await readTaskFile(project, options);
 	const legacy = await readLegacyHarnessFile(project, !!options?.persistMigrations);
-	const { imported, toStamp } = legacy ? importLegacyHarnessRecords(board.tasks, legacy.records) : { imported: [], toStamp: [] };
+	const { imported, toStamp } = legacy
+		? importLegacyHarnessRecords(board.tasks, legacy.records, (taskId) => readLegacyHarnessChoice(project, taskId))
+		: { imported: [], toStamp: [] };
 	backfillTaskFields(imported);
 	const tasks = [...board.tasks, ...imported];
 	let dirty = board.dirty || (imported.length > 0 && !!options?.persistMigrations);

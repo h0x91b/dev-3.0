@@ -621,15 +621,16 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			turnStatus: async () => {},
 			reconcile: async () => {},
 			liveTask: async () => null,
+			saveConfigId: async (_ids, configId) => void (task.configId = configId),
 		});
 		const project = { id: "p-conversation", path: join(workDir, "conversation-project") };
-		const task = { id: "t-conversation", worktreePath: worktree };
+		const task: { id: string; worktreePath: string; accountId: string; configId: string | null } = { id: "t-conversation", worktreePath: worktree, accountId: "contract", configId: null };
 		const models = await conversations.models("contract");
 		const before = await conversations.conversation(project, task);
 		const runs: string[] = [];
 		for (const text of ["hello", "and **again**", "now in Markdown"]) {
 			// The last message goes out on another model, picked the way the composer does.
-			if (text === "now in Markdown") await conversations.setChoice(project, task.id, { accountId: "contract", model: { provider: "fake", id: "fake-markdown" } });
+			if (text === "now in Markdown") await conversations.setModel(project, task, { provider: "fake", id: "fake-markdown" });
 			const { runId } = await conversations.send(project, task, text);
 			runs.push(runId);
 			await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), `the end of "${text}"`);
@@ -657,7 +658,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			liveTask: async () => null,
 		});
 		const project = { id: "p-tools", path: join(workDir, "tools-project") };
-		const task = { id: "t-tools", worktreePath: worktree };
+		const task = { id: "t-tools", worktreePath: worktree, accountId: "contract" };
 		const { runId } = await conversations.send(project, task, "think, then run something");
 		await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), "the tool turn's end");
 		const after = await conversations.conversation(project, task);
@@ -685,7 +686,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			liveTask: async () => null,
 		});
 		const project = { id: "p-newer", path: join(workDir, "newer-project") };
-		const task = { id: "t-newer", worktreePath: worktree };
+		const task = { id: "t-newer", worktreePath: worktree, accountId: "contract" };
 		const fresh = await conversations.conversation(project, task);
 		const dir = harnessTaskDataDir(dev3Home, project, task.id);
 		mkdirSync(dir, { recursive: true });
@@ -706,7 +707,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const changes: HarnessTurnChange[] = [];
 		const dev3Home = join(workDir, "ask-home");
 		const project = { id: "p-ask", path: join(workDir, "ask-project") };
-		const task = { id: "t-ask", worktreePath: worktree };
+		const task = { id: "t-ask", worktreePath: worktree, accountId: "contract" };
 		const conversations = new HarnessConversations({
 			dev3Home,
 			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),

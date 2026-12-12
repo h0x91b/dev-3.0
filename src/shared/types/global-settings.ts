@@ -175,11 +175,6 @@ export interface GlobalSettings {
 	 * notifications — and nothing runs for them; their data stays on disk.
 	 */
 	experimentalOwnHarness?: boolean;
-	/**
-	 * Own harness: park an agent message whose tool calls can change things (bash, edit, write, MCP) until the
-	 * user approves it. Off unless the key is an explicit `true`: the default never asks.
-	 */
-	harnessApprovals?: boolean;
 	/** Effective hidden ids, retained for older installed versions. */
 	hiddenControls?: string[];
 	/** Personal choices survive applying and removing the Simplified Mode preset. */

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
 	HarnessBlock,
-	HarnessComposerChoice,
+	HarnessModelRef,
 	HarnessConversation,
 	HarnessConversationEvent,
 	HarnessToolResult,
@@ -123,13 +123,13 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
 	}, [projectId, taskId, reload]);
 
-	const setChoice = useCallback(
-		async (choice: HarnessComposerChoice) => {
-			const composer = await api.request.setHarnessComposerChoice({ projectId, taskId, choice });
+	const setModel = useCallback(
+		async (model: HarnessModelRef | null) => {
+			const composer = await api.request.setHarnessModel({ projectId, taskId, model });
 			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer } } : current));
 		},
 		[projectId, taskId],
 	);
 
-	return { state, live, tools, ended, reload, setChoice };
+	return { state, live, tools, ended, reload, setModel };
 }
