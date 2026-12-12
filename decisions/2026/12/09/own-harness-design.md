@@ -486,9 +486,19 @@ stays literal text, unsafe link schemes are blocked) and stream while the turn r
 `stopped`, not failed. The QA endpoint's `fake-markdown` model streams a Markdown reply in chunks.
 - **Review fixes (2570):** no image in a reply is fetched: each renders as `Image: <alt>`, linked only when it is a
   web address (`imagesAsLinks`); H3 brings click-to-load. A view opening mid-reply starts from the running message's
-  text as already pushed (`runningReply`, read after the handler's last await so the pushes that follow continue it),
+  text as already pushed (`runningReply`, since H3a `runningMessage`; read after the handler's last await so the pushes that follow continue it),
   and pi appends the message to its session as it emits `message_end`, when the buffer resets. Finished messages are
   memoized, so a delta re-renders only the live reply.
+
+*H3a (built):* the transcript carries each assistant message as ordered blocks (`text`, `thinking` with `redacted`,
+`tool` with its result attached from the `toolResult` entry on the path), and the push adds `thinking-delta`,
+`tool-started`, `tool-progress` and `tool-ended`. `tool-view.ts` clips what reaches the renderer: result text and
+string args to 8 000 chars (head and tail), an edit's `details.patch` to 32 000, a running tail to the last 4 000;
+images are named, never shipped. Progress is throttled per tool (250 ms, empty tails dropped, nothing after the end).
+The view renders a tool as a collapsed card (status in words, one-line summary, diff for edit/write, Copy) and
+thinking as a disclosure; a tool with no result is "running" only inside the running turn, otherwise "No result".
+`conversation()` reads the transcript again when a message ended during the read (review 2570 Delta nit), so the
+message is never missing from both the transcript and `runningMessage`.
 
 ### D5. Release isolation: one setting; off means hidden (decided by the user)
 
@@ -590,7 +600,7 @@ builds, but it would make it the only setting that does.
 | **H1** | The setting, `Task.agentHost`, `harness-tasks.json` with its seq and alias rule, the harness worktree root, the shared tasks-file helper for every direct reader (D5), the glossary entry, the D5 choke-point filter, the `loadTasks` caller classification and its test, the exit code; the create flow and an empty view in place of the terminal; boot recovery skips harness tasks in this build |
 | **H2a** | `src/bun/harness/` headless: account worker, turn, D2 storage and ledger, lock, deadlines, heartbeat, recycle. Contract tests against the fake endpoint, which becomes a fixture: everything in Investigation §1, §5 and the Appendix, plus the `foreignCode` trust test (D1). Also a memory regression check. *Split in two PRs (2026-12-12): the chunk, account worker, turn and contract tests first (#2566); D2 storage, ledger, lock, deadlines, heartbeat, recycling and the memory check second. Folder retention moves to H4c* |
 | **H2b** | Host-owned composer; transcript RPC and push events; the Markdown conversation view, text only. *Split in two PRs (2026-12-12): H2b-1 the backend (transcript, composer choice, send/abort, push events), H2b-2 the view and composer UI* |
-| **H3** | Tool cards, thinking, streaming polish, images and links per D4, the interrupted and version states |
+| **H3** | Tool cards, thinking, streaming polish, images and links per D4, the interrupted and version states. *Split in two PRs (2026-12-12): H3a the structured transcript, tool and thinking events, tool cards, thinking and the activity line; H3b images, worktree links, the interrupted and newer-session states* |
 | **H4a** | Statuses from events, the `harness` arm of `deliverAgentPrompt`, the on-disk queue |
 | **H4b** | Hybrid approvals, injected approved calls, `ask_user` |
 | **H4c** | The harness protocol body and skill filter, notes, hidden pane-only surfaces, peek, the conversation archive |

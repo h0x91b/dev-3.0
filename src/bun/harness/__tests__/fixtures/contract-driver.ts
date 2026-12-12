@@ -626,6 +626,28 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { models, before, after, runs, pushes };
 	},
 
+	async "conversation-tools"() {
+		// H3a end to end: a real pi turn that thinks, runs bash, then answers; its pushes and its stored blocks.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const conversations = new HarnessConversations({
+			dev3Home: join(workDir, "tools-home"),
+			piAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-think" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+		});
+		const project = { id: "p-tools", path: join(workDir, "tools-project") };
+		const task = { id: "t-tools", worktreePath: worktree };
+		const { runId } = await conversations.send(project, task, "think, then run something");
+		await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), "the tool turn's end");
+		const after = await conversations.conversation(project, task);
+		await worker.terminate();
+		return { pushes, after };
+	},
+
 	async "host-in-worker"() {
 		// The desktop app's shape: Electrobun runs dev3 inside a Worker, so the host is not the main thread.
 		const host = async (boot: boolean): Promise<HostWorkerOutput> => {

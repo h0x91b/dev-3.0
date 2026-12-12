@@ -1,23 +1,52 @@
 /**
- * What the renderer sees of a harness task's conversation (design D4, H2b): text-only user and
- * assistant messages, the composer's account and model, and the live turn's push events.
+ * What the renderer sees of a harness task's conversation (design D4, H2b, H3a): user messages,
+ * assistant messages as text, thinking and tool blocks, the composer's account and model, and the
+ * live turn's push events.
  */
 
-export interface HarnessTranscriptMessage {
+/** A tool's result, clipped for the wire: what a card shows, not what the model saw. */
+export interface HarnessToolResult {
+	text: string;
+	isError: boolean;
+	/** The unified patch an edit made (pi's `details.patch`). */
+	patch?: string;
+}
+
+export type HarnessBlock =
+	/** Markdown from the agent. */
+	| { kind: "text"; text: string }
+	| { kind: "thinking"; text: string; redacted?: true }
+	/** A tool call; `result` is absent until the tool has ended. */
+	| { kind: "tool"; id: string; name: string; args: Record<string, unknown>; result?: HarnessToolResult };
+
+/** The blocks a message streams before pi stores it: text and thinking (tools arrive as their own events). */
+export type HarnessStreamBlock = Extract<HarnessBlock, { kind: "text" | "thinking" }>;
+
+interface HarnessMessageBase {
 	/** pi's session entry id. */
 	id: string;
-	role: "user" | "assistant";
-	/** Markdown from the agent; the user's text as typed. */
-	text: string;
 	/** ISO time of the session entry. */
 	at: string;
-	/** `provider/model` that wrote an assistant message. */
-	model?: string;
-	/** Set when an assistant message ended in an error. */
-	error?: string;
-	/** Set when the user stopped it: whatever text it has is all it wrote. */
-	stopped?: true;
 }
+
+export type HarnessTranscriptMessage = HarnessMessageBase &
+	(
+		| {
+				role: "user";
+				/** As typed. */
+				text: string;
+		  }
+		| {
+				role: "assistant";
+				blocks: HarnessBlock[];
+				/** `provider/model` that wrote it. */
+				model?: string;
+				/** Set when it ended in an error. */
+				error?: string;
+				/** Set when the user stopped it: whatever it has is all it wrote. */
+				stopped?: true;
+		  }
+	);
 
 export interface HarnessModelRef {
 	provider: string;
@@ -54,8 +83,8 @@ export interface HarnessConversation {
 	truncated: boolean;
 	/** The turn running in this dev3, if any. */
 	runningRunId: string | null;
-	/** The running turn's assistant message as streamed so far; later pushes continue it. Null with no turn. */
-	runningReply: string | null;
+	/** The running turn's unstored assistant message as streamed so far; later pushes continue it. Null with no turn. */
+	runningMessage: HarnessStreamBlock[] | null;
 	composer: HarnessComposerState;
 }
 
@@ -69,7 +98,13 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 	(
 		| { kind: "turn-started"; prompt: string; at: string }
 		| { kind: "assistant-delta"; delta: string }
+		| { kind: "thinking-delta"; delta: string }
 		/** One assistant message finished; the next delta starts a new one. */
 		| { kind: "assistant-done" }
+		/** `args` are clipped like a stored tool block's. */
+		| { kind: "tool-started"; toolCallId: string; name: string; args: Record<string, unknown> }
+		/** The end of the tool's output so far; each one replaces the last. */
+		| { kind: "tool-progress"; toolCallId: string; tail: string }
+		| { kind: "tool-ended"; toolCallId: string; result: HarnessToolResult }
 		| { kind: "turn-ended"; outcome: string; error?: string }
 	);

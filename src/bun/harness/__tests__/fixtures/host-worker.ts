@@ -59,7 +59,10 @@ self.onmessage = async ({ data }) => {
 			if (Date.now() > deadline) throw new Error("the turn never ended");
 			await new Promise((resolve) => setTimeout(resolve, 50));
 		}
-		output.messages = (await conversations.conversation(project, task)).messages.map(({ role, text }) => ({ role, text }));
+		output.messages = (await conversations.conversation(project, task)).messages.map((message) => ({
+			role: message.role,
+			text: message.role === "user" ? message.text : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
+		}));
 	} catch (error) {
 		output.error = String((error as Error)?.message ?? error);
 	}

@@ -1,14 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HarnessComposerChoice, HarnessConversation, HarnessConversationEvent } from "../../shared/harness-conversation";
+import type {
+	HarnessBlock,
+	HarnessComposerChoice,
+	HarnessConversation,
+	HarnessConversationEvent,
+	HarnessToolResult,
+} from "../../shared/harness-conversation";
 import { api } from "../rpc";
 
-/** The turn this view is watching: the prompt it sent and the replies streamed so far. */
+/** A streamed block: a tool's output and result live in the tools overlay, keyed by its call id. */
+export type HarnessLiveBlock = Exclude<HarnessBlock, { kind: "tool" }> | Omit<Extract<HarnessBlock, { kind: "tool" }>, "result">;
+
+/** The turn this view is watching: the prompt it sent and the blocks streamed so far, in pi's order. */
 export interface HarnessLiveTurn {
 	runId: string;
 	/** Empty when the view opened onto a turn already running: its prompt is in the transcript. */
 	prompt: string;
-	/** One entry per assistant message; the last one is still arriving. */
-	replies: string[];
+	blocks: HarnessLiveBlock[];
+	/** The last text or thinking block is still arriving; a delta of its kind continues it. */
+	open: boolean;
+}
+
+/** What the pushes said about one tool call: its running output, then its result. */
+export interface HarnessToolLive {
+	tail?: string;
+	result?: HarnessToolResult;
+}
+
+/** One delta into the live blocks: it continues the open block of its kind, or starts the next one. */
+export function appendDelta(turn: HarnessLiveTurn, kind: "text" | "thinking", delta: string): HarnessLiveTurn {
+	const last = turn.blocks[turn.blocks.length - 1];
+	if (turn.open && last?.kind === kind) return { ...turn, blocks: [...turn.blocks.slice(0, -1), { kind, text: last.text + delta }] };
+	return { ...turn, blocks: [...turn.blocks, { kind, text: delta }], open: true };
 }
 
 export interface HarnessTurnEnd {
@@ -28,6 +51,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 	const [state, setState] = useState<HarnessConversationState>({ status: "loading" });
 	const [live, setLive] = useState<HarnessLiveTurn | null>(null);
 	const [ended, setEnded] = useState<HarnessTurnEnd | null>(null);
+	const [tools, setTools] = useState<Record<string, HarnessToolLive>>({});
 	const generation = useRef(0);
 
 	const reload = useCallback(async () => {
@@ -37,11 +61,13 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (mine !== generation.current) return;
 			setState({ status: "ready", conversation });
 			setLive((current) => {
-				const { runningRunId, runningReply } = conversation;
-				// Opened mid-reply: start from what was streamed so far; the pushes that follow continue it.
-				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", replies: [runningReply ?? ""] };
+				const { runningRunId, runningMessage } = conversation;
+				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it.
+				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true };
 				return null;
 			});
+			// Results are in the transcript now; only a running turn's tools still need the overlay.
+			if (!conversation.runningRunId) setTools({});
 		} catch (error) {
 			if (mine === generation.current) setState({ status: "failed", error: String((error as Error)?.message ?? error) });
 		}
@@ -51,6 +77,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		setState({ status: "loading" });
 		setLive(null);
 		setEnded(null);
+		setTools({});
 		void reload();
 	}, [reload]);
 
@@ -60,7 +87,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
 			if (event.kind === "turn-started") {
 				setEnded(null);
-				setLive({ runId: event.runId, prompt: event.prompt, replies: [""] });
+				setLive({ runId: event.runId, prompt: event.prompt, blocks: [], open: false });
 				return;
 			}
 			if (event.kind === "turn-ended") {
@@ -69,12 +96,19 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				void reload();
 				return;
 			}
+			// A tool the view first met in the transcript (opened while it ran) is updated through the overlay too.
+			if (event.kind === "tool-progress" || event.kind === "tool-ended") {
+				const update: HarnessToolLive = event.kind === "tool-progress" ? { tail: event.tail } : { result: event.result };
+				setTools((current) => ({ ...current, [event.toolCallId]: { ...current[event.toolCallId], ...update } }));
+				return;
+			}
 			setLive((current) => {
 				if (!current || current.runId !== event.runId) return current;
-				const replies = [...current.replies];
-				if (event.kind === "assistant-delta") replies[replies.length - 1] += event.delta;
-				else if (replies[replies.length - 1]) replies.push("");
-				return { ...current, replies };
+				if (event.kind === "assistant-delta") return appendDelta(current, "text", event.delta);
+				if (event.kind === "thinking-delta") return appendDelta(current, "thinking", event.delta);
+				if (event.kind === "assistant-done") return { ...current, open: false };
+				if (current.blocks.some((block) => block.kind === "tool" && block.id === event.toolCallId)) return current;
+				return { ...current, blocks: [...current.blocks, { kind: "tool", id: event.toolCallId, name: event.name, args: event.args }], open: false };
 			});
 		};
 		window.addEventListener(HARNESS_EVENT, onEvent);
@@ -89,5 +123,5 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		[projectId, taskId],
 	);
 
-	return { state, live, ended, reload, setChoice };
+	return { state, live, tools, ended, reload, setChoice };
 }

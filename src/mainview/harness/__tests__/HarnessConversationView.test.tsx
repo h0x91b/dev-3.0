@@ -5,7 +5,7 @@ import HarnessConversationView from "../../components/HarnessConversationView";
 import { HarnessReplyMarkdown } from "../../components/pr-review/markdown";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
-import { HARNESS_EVENT } from "../useHarnessConversation";
+import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -33,7 +33,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		messages: [],
 		truncated: false,
 		runningRunId: null,
-		runningReply: null,
+		runningMessage: null,
 		composer: { accounts: [{ id: "acc-1", label: "Work", signedIn: true }], choice },
 		...over,
 	};
@@ -138,8 +138,8 @@ describe("HarnessConversationView", () => {
 				truncated: true,
 				messages: [
 					{ id: "u1", role: "user", text: "Explain *this*", at: "" },
-					{ id: "a1", role: "assistant", text: "It is **fine**", at: "" },
-					{ id: "a2", role: "assistant", text: "", at: "", error: "401 from the provider" },
+					{ id: "a1", role: "assistant", blocks: [{ kind: "text", text: "It is **fine**" }], at: "" },
+					{ id: "a2", role: "assistant", blocks: [], at: "", error: "401 from the provider" },
 				],
 			}),
 		);
@@ -178,7 +178,7 @@ describe("HarnessConversationView", () => {
 			conversation({
 				messages: [
 					{ id: "u1", role: "user", text: "hello", at: "" },
-					{ id: "a1", role: "assistant", text: "Hi **there**", at: "", stopped: true },
+					{ id: "a1", role: "assistant", blocks: [{ kind: "text", text: "Hi **there**" }], at: "", stopped: true },
 				],
 			}),
 		);
@@ -225,7 +225,7 @@ describe("HarnessConversationView", () => {
 			conversation({
 				messages: [
 					{ id: "u1", role: "user", text: "first", at: "" },
-					{ id: "a1", role: "assistant", text: "Stored reply", at: "" },
+					{ id: "a1", role: "assistant", blocks: [{ kind: "text", text: "Stored reply" }], at: "" },
 				],
 			}),
 		);
@@ -244,7 +244,7 @@ describe("HarnessConversationView", () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({
 				runningRunId: "run-9",
-				runningReply: "The beginning, ",
+				runningMessage: [{ kind: "text", text: "The beginning, " }],
 				messages: [{ id: "u1", role: "user", text: "long one", at: "" }],
 			}),
 		);
@@ -288,5 +288,169 @@ describe("HarnessConversationView", () => {
 		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the choice: Unknown pi account acc-1");
 		fireEvent.click(trigger);
 		await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalledTimes(2));
+	});
+});
+
+describe("appendDelta", () => {
+	it("continues the open block of the same kind and starts a new one when the kind changes or the message ended", () => {
+		let turn: HarnessLiveTurn = { runId: "r", prompt: "", blocks: [], open: false };
+		turn = appendDelta(turn, "thinking", "a");
+		turn = appendDelta(turn, "thinking", "b");
+		turn = appendDelta(turn, "text", "c");
+		turn = appendDelta(turn, "text", "d");
+		expect(turn.blocks).toEqual([{ kind: "thinking", text: "ab" }, { kind: "text", text: "cd" }]);
+		expect(appendDelta({ ...turn, open: false }, "text", "e").blocks).toHaveLength(3);
+	});
+});
+
+describe("HarnessConversationView tools and thinking", () => {
+	const writeText = vi.fn();
+	beforeEach(() => {
+		writeText.mockReset().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+	});
+
+	const card = (name: string) => screen.getAllByTestId("harness-tool-card").find((el) => el.dataset.tool === name)!;
+	const header = (name: string) => within(card(name)).getAllByRole("button")[0];
+	const patch = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old line\n+new line";
+
+	it("shows stored tool calls collapsed to one line each, and opens one to its output, diff and Copy", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u1", role: "user", text: "do it", at: "" },
+					{
+						id: "a1",
+						role: "assistant",
+						at: "",
+						blocks: [
+							{ kind: "thinking", text: "First the tests." },
+							{ kind: "thinking", text: "", redacted: true },
+							{ kind: "tool", id: "c1", name: "bash", args: { command: "bun test\necho more" }, result: { text: "3 pass\n", isError: false } },
+							{ kind: "tool", id: "c2", name: "edit", args: { path: "src/a.ts" }, result: { text: "Edited", isError: false, patch } },
+							{ kind: "tool", id: "c3", name: "read", args: { path: "missing.ts" }, result: { text: "\nENOENT: no such file\nat read", isError: true } },
+							{ kind: "tool", id: "c4", name: "grep", args: { pattern: "todo" } },
+						],
+					},
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("do it");
+		expect(header("bash")).toHaveAttribute("aria-expanded", "false");
+		const closedBody = within(card("bash")).getByTestId("harness-tool-body");
+		expect(closedBody.hidden).toBe(true);
+		expect(closedBody.className).not.toMatch(/\b(flex|block|grid|p[xyb]?-)/);
+		expect(header("bash")).toHaveTextContent("bun test");
+		expect(header("bash")).not.toHaveTextContent("echo more");
+		expect(within(card("bash")).queryByText("3 pass")).toBeNull();
+		expect(header("edit")).toHaveTextContent("+1 −1");
+		// A failure says so in words and shows its first error line without opening.
+		expect(card("read").dataset.state).toBe("failed");
+		expect(header("read")).toHaveTextContent("Failed");
+		expect(within(card("read")).getByText("ENOENT: no such file")).toBeInTheDocument();
+		// A call that never got a result, with no turn running, is not shown as running.
+		expect(card("grep").dataset.state).toBe("unfinished");
+		expect(header("grep")).toHaveTextContent("No result");
+		expect(screen.getByText("Thinking hidden by the provider")).toBeInTheDocument();
+
+		fireEvent.click(header("bash"));
+		expect(header("bash")).toHaveAttribute("aria-expanded", "true");
+		expect(within(card("bash")).getByText("$ bun test echo more", { normalizer: (text) => text.replace(/\s+/g, " ").trim() })).toBeInTheDocument();
+		expect(within(card("bash")).getByTestId("harness-tool-output")).toHaveTextContent("3 pass");
+		fireEvent.click(within(card("bash")).getByRole("button", { name: "Copy output" }));
+		expect(writeText).toHaveBeenCalledWith("3 pass\n");
+		expect(await within(card("bash")).findByRole("button", { name: "Copied" })).toBeInTheDocument();
+
+		fireEvent.click(header("edit"));
+		const diff = within(card("edit")).getByTestId("harness-tool-diff");
+		expect([...diff.children].map((line) => [line.textContent, line.className.includes("text-success") ? "+" : line.className.includes("text-danger") ? "-" : " "])).toEqual([
+			["--- a/src/a.ts", " "],
+			["+++ b/src/a.ts", " "],
+			["@@ -1 +1 @@", " "],
+			["-old line", "-"],
+			["+new line", "+"],
+		]);
+		fireEvent.click(within(card("edit")).getByRole("button", { name: "Copy diff" }));
+		expect(writeText).toHaveBeenLastCalledWith(patch);
+
+		const thought = screen.getByRole("button", { name: "Thought" });
+		expect(screen.queryByText("First the tests.")).toBeNull();
+		fireEvent.click(thought);
+		expect(thought).toHaveAttribute("aria-expanded", "true");
+		expect(screen.getByText("First the tests.")).toBeInTheDocument();
+	});
+
+	it("streams thinking, then a running tool with its last lines, then the answer, and names each step", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u0", role: "user", text: "earlier", at: "" },
+					{ id: "a0", role: "assistant", at: "", blocks: [{ kind: "tool", id: "old", name: "grep", args: { pattern: "x" } }] },
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("earlier");
+		push({ runId: "run-1", kind: "turn-started", prompt: "build it", at: "" });
+		expect(screen.getByTestId("harness-working")).toHaveTextContent("Working…");
+		push({ runId: "run-1", kind: "thinking-delta", delta: "Plan: " });
+		push({ runId: "run-1", kind: "thinking-delta", delta: "make." });
+		expect(screen.getByTestId("harness-working")).toHaveTextContent("Thinking…");
+		expect(screen.getByRole("button", { name: "Thinking…" })).toHaveAttribute("aria-expanded", "false");
+		push({ runId: "run-1", kind: "assistant-done" });
+		expect(screen.getByRole("button", { name: "Thought" })).toBeInTheDocument();
+
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b1", name: "bash", args: { command: "make" } });
+		expect(screen.getByTestId("harness-working")).toHaveTextContent("Running bash…");
+		expect(card("bash").dataset.state).toBe("running");
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b1", name: "bash", args: { command: "make" } });
+		expect(screen.getAllByTestId("harness-tool-card")).toHaveLength(2);
+		// A new turn does not make an older turn's unfinished call look like it runs again.
+		expect(card("grep").dataset.state).toBe("unfinished");
+		const output = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n");
+		push({ runId: "run-1", kind: "tool-progress", toolCallId: "b1", tail: output });
+		const tail = within(card("bash")).getByTestId("harness-tool-tail");
+		expect(tail.textContent?.split("\n")).toEqual(["line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10"]);
+		expect(tail.closest("[aria-live]")).toBeNull();
+
+		push({ runId: "run-1", kind: "tool-ended", toolCallId: "b1", result: { text: `${output}\n`, isError: false } });
+		expect(card("bash").dataset.state).toBe("done");
+		expect(within(card("bash")).queryByTestId("harness-tool-tail")).toBeNull();
+		expect(screen.getByTestId("harness-working")).toHaveTextContent("Working…");
+		push({ runId: "run-1", kind: "assistant-delta", delta: "Built." });
+		expect(screen.getByText("Built.")).toBeInTheDocument();
+		expect(screen.queryByTestId("harness-working")).toBeNull();
+		// Order on screen is pi's order: thinking, the call, then the answer.
+		const messages = screen.getAllByTestId("harness-agent-message");
+		const live = messages[messages.length - 1];
+		expect([...live.querySelectorAll("[data-testid=harness-thinking], [data-testid=harness-tool-card], [data-testid=harness-reply-markdown]")].map((el) => el.getAttribute("data-testid"))).toEqual([
+			"harness-thinking",
+			"harness-tool-card",
+			"harness-reply-markdown",
+		]);
+	});
+
+	it("opens onto a tool that is still running, follows its output, and shows its result when it ends", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				runningRunId: "run-9",
+				runningMessage: [],
+				messages: [
+					{ id: "u1", role: "user", text: "long build", at: "" },
+					{ id: "a1", role: "assistant", at: "", blocks: [{ kind: "tool", id: "b9", name: "bash", args: { command: "make all" } }] },
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("long build");
+		expect(card("bash").dataset.state).toBe("running");
+		expect(screen.getByTestId("harness-working")).toHaveTextContent("Running bash…");
+		push({ runId: "run-9", kind: "tool-progress", toolCallId: "b9", tail: "compiling" });
+		expect(within(card("bash")).getByTestId("harness-tool-tail")).toHaveTextContent("compiling");
+		push({ runId: "run-9", kind: "tool-ended", toolCallId: "b9", result: { text: "boom", isError: true } });
+		expect(card("bash").dataset.state).toBe("failed");
+		expect(within(card("bash")).getByText("boom")).toBeInTheDocument();
+		expect(screen.getByTestId("harness-working")).toHaveTextContent("Working…");
 	});
 });

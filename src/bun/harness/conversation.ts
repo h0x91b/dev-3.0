@@ -13,6 +13,7 @@ import type {
 	HarnessConversationEvent,
 	HarnessModelOption,
 	HarnessModelRef,
+	HarnessStreamBlock,
 } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -20,6 +21,7 @@ import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessEvent } from "./protocol";
 import { HarnessTaskBusyError, harnessSessionId, runHarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
+import { clipToolArgs, toolProgressTail, toolResultView } from "./tool-view";
 import { readHarnessTranscript } from "./transcript";
 
 export const COMPOSER_FILE = "composer.json";
@@ -33,6 +35,8 @@ export const DELTA_FLUSH_MS = 60;
 /** A transcript read that raced a message's end is retried this many times in all, then served as is. */
 export const MAX_TRANSCRIPT_READS = 3;
 export const DELTA_FLUSH_CHARS = 4_096;
+/** A running tool's output tail is pushed at most this often. */
+export const TOOL_PROGRESS_MS = 250;
 const STOP_WAIT_MS = 15_000;
 
 interface TaskTurn {
@@ -40,7 +44,7 @@ interface TaskTurn {
 	worker: HarnessAccountWorker | null;
 	abortRequested: boolean;
 	/** The assistant message being streamed, as already pushed: a view opening mid-reply starts from it. */
-	reply: string;
+	message: HarnessStreamBlock[];
 	/** Assistant messages this turn has ended, each one stored by pi as it ended. */
 	messagesEnded: number;
 	/** Resolves once the turn has ended or the send failed. */
@@ -51,16 +55,26 @@ function clip(text: string, max: number): string {
 	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-/** Coalesces pi's per-token deltas into a few pushes: each push is a message to every connected renderer. */
+type StreamKind = HarnessStreamBlock["kind"];
+
+/**
+ * Coalesces pi's per-token text and thinking deltas into a few pushes (each push is a message to every connected
+ * renderer). A change of kind flushes first, so the pushes keep pi's order.
+ */
 class DeltaStream {
 	private pending = "";
+	private kind: StreamKind = "text";
 	private timer: ReturnType<typeof setTimeout> | null = null;
 	private closed = false;
 
-	constructor(private send: (delta: string) => void) {}
+	constructor(private send: (kind: StreamKind, delta: string) => void) {}
 
-	add(delta: string): void {
+	add(kind: StreamKind, delta: string): void {
 		if (this.closed) return;
+		if (kind !== this.kind) {
+			this.flush();
+			this.kind = kind;
+		}
 		this.pending += delta;
 		if (this.pending.length >= DELTA_FLUSH_CHARS) this.flush();
 		else this.timer ??= setTimeout(() => this.flush(), DELTA_FLUSH_MS);
@@ -72,11 +86,51 @@ class DeltaStream {
 		if (!this.pending) return;
 		const delta = this.pending;
 		this.pending = "";
-		this.send(delta);
+		this.send(this.kind, delta);
 	}
 
 	close(): void {
 		this.closed = true;
+	}
+}
+
+/** Pushes each running tool's output tail at most every `TOOL_PROGRESS_MS`, the newest one last. */
+class ToolProgress {
+	private tools = new Map<string, { sentAt: number; tail: string | null; timer: ReturnType<typeof setTimeout> | null }>();
+
+	constructor(private send: (toolCallId: string, tail: string) => void) {}
+
+	update(toolCallId: string, tail: string): void {
+		if (!tail) return;
+		const tool = this.tools.get(toolCallId) ?? { sentAt: 0, tail: null, timer: null };
+		this.tools.set(toolCallId, tool);
+		tool.tail = tail;
+		const wait = tool.sentAt + TOOL_PROGRESS_MS - Date.now();
+		if (wait <= 0) this.flush(toolCallId);
+		else tool.timer ??= setTimeout(() => this.flush(toolCallId), wait);
+	}
+
+	private flush(toolCallId: string): void {
+		const tool = this.tools.get(toolCallId);
+		if (!tool) return;
+		if (tool.timer) clearTimeout(tool.timer);
+		tool.timer = null;
+		if (tool.tail === null) return;
+		const tail = tool.tail;
+		tool.tail = null;
+		tool.sentAt = Date.now();
+		this.send(toolCallId, tail);
+	}
+
+	/** The tool ended: its result replaces whatever tail was still waiting. */
+	end(toolCallId: string): void {
+		const tool = this.tools.get(toolCallId);
+		if (tool?.timer) clearTimeout(tool.timer);
+		this.tools.delete(toolCallId);
+	}
+
+	close(): void {
+		for (const id of [...this.tools.keys()]) this.end(id);
 	}
 }
 
@@ -172,7 +226,7 @@ export class HarnessConversations {
 			if (attempt < MAX_TRANSCRIPT_READS && now && (now !== turn || now.messagesEnded !== ended)) continue;
 			// Same tick as the check: pushes already sent are in `reply`, and every later one continues it.
 			const runningRunId = now?.runId ?? null;
-			return { messages, truncated, runningRunId, runningReply: runningRunId ? (now as TaskTurn).reply : null, composer };
+			return { messages, truncated, runningRunId, runningMessage: runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block })) : null, composer };
 		}
 	}
 
@@ -201,7 +255,7 @@ export class HarnessConversations {
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { runId: null, worker: null, abortRequested: false, reply: "", messagesEnded: 0, settled: new Promise((resolve) => (settle = resolve)) };
+		const entry: TaskTurn = { runId: null, worker: null, abortRequested: false, message: [], messagesEnded: 0, settled: new Promise((resolve) => (settle = resolve)) };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -228,22 +282,40 @@ export class HarnessConversations {
 	): Promise<{ runId: string }> {
 		const worker = entry.worker as HarnessAccountWorker;
 		const ids = { projectId: project.id, taskId: task.id };
-		const stream = new DeltaStream((delta) => {
+		const stream = new DeltaStream((kind, delta) => {
 			if (!entry.runId) return;
-			entry.reply += delta;
-			this.deps.push({ ...ids, runId: entry.runId, kind: "assistant-delta", delta });
+			const last = entry.message[entry.message.length - 1];
+			if (last?.kind === kind) last.text += delta;
+			else entry.message.push({ kind, text: delta });
+			this.deps.push({ ...ids, runId: entry.runId, kind: kind === "text" ? "assistant-delta" : "thinking-delta", delta });
+		});
+		const progress = new ToolProgress((toolCallId, tail) => {
+			if (entry.runId) this.deps.push({ ...ids, runId: entry.runId, kind: "tool-progress", toolCallId, tail });
 		});
 		const early: HarnessEvent[] = [];
 		const forward = (runId: string, event: HarnessEvent) => {
+			const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : null;
 			if (event.type === "message_update") {
 				const update = event.assistantMessageEvent as { type?: string; delta?: unknown } | undefined;
-				if (update?.type === "text_delta" && typeof update.delta === "string") stream.add(update.delta);
+				if (typeof update?.delta !== "string") return;
+				if (update.type === "text_delta") stream.add("text", update.delta);
+				else if (update.type === "thinking_delta") stream.add("thinking", update.delta);
 			} else if (event.type === "message_end" && (event.message as { role?: string } | undefined)?.role === "assistant") {
 				stream.flush();
 				// pi appends the message to its session in the same tick it emits this: the transcript carries it from here.
-				entry.reply = "";
+				entry.message = [];
 				entry.messagesEnded++;
 				this.deps.push({ ...ids, runId, kind: "assistant-done" });
+			} else if (event.type === "tool_execution_start" && toolCallId) {
+				stream.flush();
+				const name = typeof event.toolName === "string" ? event.toolName : "tool";
+				this.deps.push({ ...ids, runId, kind: "tool-started", toolCallId, name, args: clipToolArgs(event.args) });
+			} else if (event.type === "tool_execution_update" && toolCallId) {
+				progress.update(toolCallId, toolProgressTail(event.partialResult));
+			} else if (event.type === "tool_execution_end" && toolCallId) {
+				stream.flush();
+				progress.end(toolCallId);
+				this.deps.push({ ...ids, runId, kind: "tool-ended", toolCallId, result: toolResultView(event.result, event.isError === true) });
 			}
 		};
 		let started: (runId: string) => void = () => {};
@@ -273,8 +345,8 @@ export class HarnessConversations {
 			},
 		});
 		void turn.then(
-			(result) => this.ended(ids, entry, stream, result.outcome, result.error, release),
-			(error) => this.ended(ids, entry, stream, "error", String((error as Error)?.message ?? error), release),
+			(result) => this.ended(ids, entry, stream, progress, result.outcome, result.error, release),
+			(error) => this.ended(ids, entry, stream, progress, "error", String((error as Error)?.message ?? error), release),
 		);
 		// Busy, off or a failed ledger write rejects before the turn starts: the caller hears it.
 		return Promise.race([startedRun, turn.then(() => startedRun)]).then((runId) => ({ runId }));
@@ -302,12 +374,14 @@ export class HarnessConversations {
 		ids: { projectId: string; taskId: string },
 		entry: TaskTurn,
 		stream: DeltaStream,
+		progress: ToolProgress,
 		outcome: string,
 		error: string | undefined,
 		release: () => void,
 	): void {
 		stream.flush();
 		stream.close();
+		progress.close();
 		release();
 		// A send refused before its run started has nothing to end: the caller got the error.
 		if (!entry.runId) return;

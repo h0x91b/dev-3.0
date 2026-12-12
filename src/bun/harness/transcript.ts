@@ -5,7 +5,8 @@
 import { readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
-import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { clipToolArgs, toolResultView } from "./tool-view";
 
 interface SessionEntry {
 	type: string;
@@ -15,6 +16,9 @@ interface SessionEntry {
 	message?: {
 		role?: string;
 		content?: unknown;
+		toolCallId?: string;
+		details?: unknown;
+		isError?: boolean;
 		provider?: string;
 		model?: string;
 		stopReason?: string;
@@ -41,6 +45,25 @@ function textOf(content: unknown): string {
 		.filter((block): block is { type: "text"; text: string } => block?.type === "text" && typeof block.text === "string")
 		.map((block) => block.text)
 		.join("\n\n");
+}
+
+type ContentBlock = { type?: string; text?: unknown; thinking?: unknown; redacted?: unknown; id?: unknown; name?: unknown; arguments?: unknown };
+
+/** An assistant message's text, thinking and tool calls in order, each tool with its result once it has one. */
+function blocksOf(content: unknown, results: Map<string, HarnessToolResult>): HarnessBlock[] {
+	if (typeof content === "string") return content ? [{ kind: "text", text: content }] : [];
+	if (!Array.isArray(content)) return [];
+	const blocks: HarnessBlock[] = [];
+	for (const block of content as ContentBlock[]) {
+		if (block?.type === "text" && typeof block.text === "string" && block.text) blocks.push({ kind: "text", text: block.text });
+		else if (block?.type === "thinking" && typeof block.thinking === "string" && (block.thinking || block.redacted)) {
+			blocks.push({ kind: "thinking", text: block.redacted ? "" : block.thinking, ...(block.redacted ? { redacted: true as const } : {}) });
+		} else if (block?.type === "toolCall" && typeof block.id === "string" && typeof block.name === "string") {
+			const result = results.get(block.id);
+			blocks.push({ kind: "tool", id: block.id, name: block.name, args: clipToolArgs(block.arguments), ...(result ? { result } : {}) });
+		}
+	}
+	return blocks;
 }
 
 /** The newest messages a transcript returns; older ones stay in the file. */
@@ -137,28 +160,32 @@ async function* linesFromEnd(path: string): AsyncGenerator<Line> {
 	}
 }
 
-function toMessage(entry: SessionEntry): HarnessTranscriptMessage | null {
+function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>): HarnessTranscriptMessage | null {
 	const { message } = entry;
-	if (entry.type !== "message" || (message?.role !== "user" && message?.role !== "assistant")) return null;
-	const text = textOf(message.content);
+	if (entry.type !== "message" || !message) return null;
+	const base = { id: entry.id as string, at: entry.timestamp ?? "" };
+	if (message.role === "user") {
+		const text = textOf(message.content);
+		return text ? { ...base, role: "user", text } : null;
+	}
+	if (message.role !== "assistant") return null;
+	const blocks = blocksOf(message.content, results);
 	const failed = message.stopReason === "error";
 	const stopped = message.stopReason === "aborted";
-	// Tool-call-only assistant messages carry no text; H3 renders them as cards.
-	if (!text && !failed && !stopped) return null;
+	if (blocks.length === 0 && !failed && !stopped) return null;
 	return {
-		id: entry.id as string,
-		role: message.role,
-		text,
-		at: entry.timestamp ?? "",
-		...(message.role === "assistant" && message.provider && message.model ? { model: `${message.provider}/${message.model}` } : {}),
+		...base,
+		role: "assistant",
+		blocks,
+		...(message.provider && message.model ? { model: `${message.provider}/${message.model}` } : {}),
 		...(failed ? { error: message.errorMessage || message.stopReason } : {}),
 		...(stopped ? { stopped: true as const } : {}),
 	};
 }
 
 /**
- * The newest text-only user and assistant messages on the active branch, oldest first. Reads the file
- * backwards, off the event loop's critical path, and parses only the messages it returns.
+ * The newest user and assistant messages on the active branch, oldest first, each assistant tool call with its
+ * result. Reads the file backwards, off the event loop's critical path, and parses only the entries it returns.
  */
 export async function readHarnessTranscript(
 	dir: string,
@@ -168,6 +195,8 @@ export async function readHarnessTranscript(
 	const file = findHarnessSessionFile(dir, sessionId);
 	if (!file) return { messages: [], truncated: false };
 	const newestFirst: HarnessTranscriptMessage[] = [];
+	// A tool's result is written after the call it answers, so the backward walk meets it first.
+	const results = new Map<string, HarnessToolResult>();
 	// Parents are always written before their children, so one backward pass walks the active branch.
 	let wanted: string | null | undefined;
 	for await (const line of linesFromEnd(file)) {
@@ -176,9 +205,13 @@ export async function readHarnessTranscript(
 		if (!head || head.type === "session") continue;
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
-		if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
+		if (head.type === "message" && head.role === "toolResult") {
 			const entry = parsed ?? parseLine(line);
-			const message = entry ? toMessage(entry) : null;
+			const result = entry?.message;
+			if (typeof result?.toolCallId === "string") results.set(result.toolCallId, toolResultView(result, result.isError === true));
+		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
+			const entry = parsed ?? parseLine(line);
+			const message = entry ? toMessage(entry, results) : null;
 			if (message) newestFirst.push(message);
 			if (newestFirst.length >= limit) return { messages: newestFirst.reverse(), truncated: wanted !== null };
 		}

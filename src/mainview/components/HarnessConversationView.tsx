@@ -1,7 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { ThinkingCard, ToolCard, type ToolState } from "../harness/HarnessBlocks";
 import HarnessComposer from "../harness/HarnessComposer";
-import { type HarnessTurnEnd, useHarnessConversation } from "../harness/useHarnessConversation";
+import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, useHarnessConversation } from "../harness/useHarnessConversation";
 import { useT } from "../i18n";
 import type { Route } from "../state";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
@@ -15,7 +16,7 @@ interface HarnessConversationViewProps {
 	navigate: (route: Route) => void;
 }
 
-// Memoized, as is AgentReply: a streamed delta re-renders the view, and only the live reply has changed.
+// Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
 const UserBubble = memo(function UserBubble({ text }: { text: string }) {
 	const t = useT();
 	return (
@@ -26,26 +27,57 @@ const UserBubble = memo(function UserBubble({ text }: { text: string }) {
 	);
 });
 
-interface AgentReplyProps {
-	text: string;
+const TextBlock = memo(function TextBlock({ text, projectId, taskId, streaming }: { text: string; projectId: string; taskId: string; streaming: boolean }) {
+	return <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} />;
+});
+
+function toolState(result: HarnessToolResult | undefined, running: boolean): ToolState {
+	if (result) return result.isError ? "failed" : "done";
+	return running ? "running" : "unfinished";
+}
+
+interface AgentMessageProps {
+	blocks: readonly (HarnessBlock | HarnessLiveBlock)[];
+	tools: Record<string, HarnessToolLive>;
 	projectId: string;
 	taskId: string;
+	/** A tool with no result yet is still running (part of the running turn), not cut short. */
+	toolsRun: boolean;
+	/** The last block is still arriving. */
 	streaming?: boolean;
 	error?: string;
 	stopped?: boolean;
 }
 
-const AgentReply = memo(function AgentReply({ text, projectId, taskId, streaming = false, error, stopped = false }: AgentReplyProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, streaming = false, error, stopped = false }: AgentMessageProps) {
 	const t = useT();
 	return (
-		<article className="min-w-0" data-testid="harness-agent-message">
+		<article className="flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
 			<h3 className="sr-only">{t("harness.agent")}</h3>
-			{text && <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} />}
-			{error && <p className="mt-1 text-xs text-danger">{t("harness.replyFailed", { error })}</p>}
-			{stopped && <p className="mt-1 text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
+			{blocks.map((block, index) => {
+				const open = streaming && index === blocks.length - 1;
+				if (block.kind === "text") return block.text ? <TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} /> : null;
+				if (block.kind === "thinking") return <ThinkingCard key={index} text={block.text} redacted={block.redacted} streaming={open} />;
+				const live = tools[block.id];
+				const result = ("result" in block ? block.result : undefined) ?? live?.result;
+				return (
+					<ToolCard key={block.id} name={block.name} args={block.args} result={result} tail={live?.tail} state={toolState(result, toolsRun)} projectId={projectId} taskId={taskId} />
+				);
+			})}
+			{error && <p className="text-xs text-danger">{t("harness.replyFailed", { error })}</p>}
+			{stopped && <p className="text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
 		</article>
 	);
 });
+
+/** What the running turn is doing now, when its own text does not show it. */
+function activityOf(live: HarnessLiveTurn, tools: Record<string, HarnessToolLive>, runningStoredTool: string | null): "working" | "thinking" | { tool: string } | null {
+	const last = live.blocks[live.blocks.length - 1];
+	if (!last) return runningStoredTool ? { tool: runningStoredTool } : "working";
+	if (last.kind === "tool") return tools[last.id]?.result ? "working" : { tool: last.name };
+	if (!live.open) return "working";
+	return last.kind === "thinking" ? "thinking" : null;
+}
 
 function TurnEndLine({ end }: { end: HarnessTurnEnd }) {
 	const t = useT();
@@ -67,18 +99,16 @@ function messageKey(message: HarnessTranscriptMessage, index: number): string {
 /** A harness task's conversation, where other tasks have a terminal (design D4, bible §5). */
 function HarnessConversationView({ projectId, taskId, navigate }: HarnessConversationViewProps) {
 	const t = useT();
-	const { state, live, ended, reload, setChoice } = useHarnessConversation(projectId, taskId);
+	const { state, live, tools, ended, reload, setChoice } = useHarnessConversation(projectId, taskId);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [stuck, setStuck] = useState(true);
 	const [announcement, setAnnouncement] = useState("");
 
 	const messages = state.status === "ready" ? state.conversation.messages : [];
-	const liveText = live?.replies.join("") ?? "";
-
 	useLayoutEffect(() => {
 		const el = scrollRef.current;
 		if (el && stuck) el.scrollTop = el.scrollHeight;
-	}, [messages.length, liveText, live?.prompt, ended, stuck]);
+	}, [messages.length, live, tools, ended, stuck]);
 
 	useEffect(() => {
 		if (!ended) return;
@@ -118,7 +148,19 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 
 	const { composer, runningRunId } = state.conversation;
 	const running = runningRunId ?? live?.runId ?? null;
-	const waiting = live !== null && live.replies.every((reply) => !reply);
+	// Opened onto a running turn: its earlier messages are stored, and a tool after its prompt may still run.
+	const lastPrompt = messages.map((message) => message.role).lastIndexOf("user");
+	const storedToolsRun = running !== null && live !== null && !live.prompt;
+	const openStoredTools = storedToolsRun
+		? messages
+				.slice(lastPrompt + 1)
+				.flatMap((message) => (message.role === "assistant" ? message.blocks : []))
+				.filter((block) => block.kind === "tool" && !block.result && !tools[block.id]?.result)
+		: [];
+	const lastOpen = openStoredTools[openStoredTools.length - 1];
+	const runningStoredTool = lastOpen?.kind === "tool" ? lastOpen.name : null;
+	const activity = live ? activityOf(live, tools, runningStoredTool) : null;
+	const lastMessage = messages[messages.length - 1];
 	const empty = messages.length === 0 && !live;
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
 	const account = composer.accounts.find((a) => a.id === composer.choice?.accountId)?.label;
@@ -143,9 +185,11 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 								message.role === "user" ? (
 									<UserBubble key={messageKey(message, index)} text={message.text} />
 								) : (
-									<AgentReply
+									<AgentMessage
 										key={messageKey(message, index)}
-										text={message.text}
+										blocks={message.blocks}
+										tools={tools}
+										toolsRun={storedToolsRun && index > lastPrompt}
 										error={message.error}
 										stopped={message.stopped}
 										projectId={projectId}
@@ -154,17 +198,15 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 								),
 							)}
 							{live?.prompt && <UserBubble text={live.prompt} />}
-							{live?.replies
-								.filter((reply) => reply)
-								.map((reply, index, all) => (
-									<AgentReply key={`live-${index}`} text={reply} projectId={projectId} taskId={taskId} streaming={index === all.length - 1} />
-								))}
-							{waiting && (
+							{live && live.blocks.length > 0 && (
+								<AgentMessage blocks={live.blocks} tools={tools} toolsRun projectId={projectId} taskId={taskId} streaming={live.open} />
+							)}
+							{activity && (
 								<p className="text-xs text-fg-muted motion-safe:animate-pulse" data-testid="harness-working">
-									{t("harness.working")}
+									{activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
 								</p>
 							)}
-							{!live && ended && !(ended.outcome === "aborted" && messages[messages.length - 1]?.stopped) && <TurnEndLine end={ended} />}
+							{!live && ended && !(ended.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && <TurnEndLine end={ended} />}
 						</div>
 					)}
 				</div>
