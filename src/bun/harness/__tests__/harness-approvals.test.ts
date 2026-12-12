@@ -1,0 +1,164 @@
+import { describe, expect, it, vi } from "vitest";
+import type { HarnessParkedCall } from "../../../shared/harness-conversation";
+import {
+	APPROVAL_MESSAGE_TYPE,
+	APPROVED_OUTPUT_LIMIT,
+	approvalGate,
+	approvalMessage,
+	approvalSummary,
+	argsHash,
+	callSummary,
+	isGatedTool,
+	matchParkedCalls,
+	piRunsCalls,
+	PARKED_BATCH_REASON,
+	PARKED_REASON,
+} from "../approvals";
+
+describe("which calls wait for an approval (H4b-2a)", () => {
+	it("lets through only pi's own read-only built-ins and dev3's own tools, by who registered them (review 2577 W3)", () => {
+		for (const name of ["read", "grep", "find", "ls"]) expect(isGatedTool(name, `builtin:${name}`)).toBe(false);
+		expect(isGatedTool("ask_user", "<inline:dev3-ask-user>")).toBe(false);
+		expect(isGatedTool("tool_search", "<inline:tool-search>")).toBe(false);
+		for (const name of ["bash", "edit", "write", "codemode", "mcp_tool"]) expect(isGatedTool(name, `builtin:${name}`)).toBe(true);
+		// An extension that replaces `ls`, or a question tool from anyone else, is gated whatever its name.
+		expect(isGatedTool("ls", "/home/u/.pi/extensions/ls.ts")).toBe(true);
+		expect(isGatedTool("ask_user", "<inline:someone-else>")).toBe(true);
+		expect(isGatedTool("read", undefined)).toBe(true);
+	});
+
+	it("gates by the cut a message ended on: pi runs no call of a length, error or aborted message", () => {
+		for (const stopReason of ["length", "error", "aborted"]) expect(piRunsCalls({ stopReason })).toBe(false);
+		// pi runs the calls of a message that stopped plainly too: those wait like any other.
+		for (const stopReason of ["toolUse", "stop", undefined]) expect(piRunsCalls({ stopReason })).toBe(true);
+	});
+
+	it("hashes arguments independent of key order, and apart from any change", () => {
+		expect(argsHash({ b: 1, a: { d: 2, c: [3, { f: 4, e: 5 }] } })).toBe(argsHash({ a: { c: [3, { e: 5, f: 4 }], d: 2 }, b: 1 }));
+		expect(argsHash({ command: "ls" })).not.toBe(argsHash({ command: "ls -a" }));
+		expect(argsHash({ command: "ls" })).toMatch(/^[0-9a-f]{64}$/);
+	});
+
+	it("summarises a call on one line, and a batch by its first call that asked", () => {
+		expect(callSummary("bash", { command: "npm   test\n  --watch" })).toBe("bash: npm test --watch");
+		expect(callSummary("edit", { path: "src/a.ts" })).toBe("edit: src/a.ts");
+		expect(callSummary("mcp", { query: 1 })).toBe("mcp");
+		expect(callSummary("bash", { command: "x".repeat(300) })).toHaveLength("bash: ".length + 200);
+		const call = (summary: string, gated: boolean): HarnessParkedCall => ({ toolCallId: summary, name: "t", argsHash: "h", gated, summary });
+		expect(approvalSummary([call("read: a", false), call("bash: rm", true)])).toBe("bash: rm (+1 more)");
+		expect(approvalSummary([call("bash: rm", true)])).toBe("bash: rm");
+		expect(approvalSummary([])).toBeUndefined();
+	});
+});
+
+describe("approvalGate", () => {
+	type Handler = (event: unknown, ctx: { abort: () => void }) => unknown;
+	const builtins = ["read", "grep", "find", "ls", "bash"].map((name) => ({ name, sourceInfo: { path: `builtin:${name}` } }));
+	function load(tools: { name: string; sourceInfo?: { path: string }; annotations?: { readOnlyHint?: boolean } }[] = []) {
+		const handlers = new Map<string, Handler>();
+		const all = [...builtins.filter((tool) => !tools.some((own) => own.name === tool.name)), { name: "ask_user", sourceInfo: { path: "<inline:dev3-ask-user>" } }, ...tools];
+		const pi = { on: (event: string, handler: Handler) => handlers.set(event, handler), getAllTools: () => all };
+		const parked: HarnessParkedCall[][] = [];
+		(approvalGate((calls) => parked.push(calls)) as unknown as (api: typeof pi) => void)(pi);
+		const abort = vi.fn();
+		const assistant = (calls: { name: string; args?: unknown }[], stopReason = "toolUse") =>
+			handlers.get("message_end")?.({ message: { role: "assistant", stopReason, content: calls.map((call, i) => ({ type: "toolCall", id: `c${i}`, name: call.name, arguments: call.args ?? {} })) } }, { abort });
+		const call = (toolCallId: string) => handlers.get("tool_call")?.({ toolCallId }, { abort });
+		const turnStart = () => handlers.get("turn_start")?.({}, { abort });
+		return { parked, assistant, call, turnStart, abort };
+	}
+
+	it("parks the whole batch when one call can change things, and cuts the next model request", () => {
+		const gate = load();
+		gate.turnStart();
+		gate.assistant([{ name: "bash", args: { command: "rm -rf build" } }, { name: "read", args: { path: "a.ts" } }]);
+		expect(gate.parked).toEqual([
+			[
+				{ toolCallId: "c0", name: "bash", argsHash: argsHash({ command: "rm -rf build" }), gated: true, summary: "bash: rm -rf build" },
+				{ toolCallId: "c1", name: "read", argsHash: argsHash({ path: "a.ts" }), gated: false, summary: "read: a.ts" },
+			],
+		]);
+		expect(gate.call("c0")).toEqual({ block: true, reason: PARKED_REASON, terminate: true });
+		expect(gate.call("c1")).toEqual({ block: true, reason: PARKED_BATCH_REASON, terminate: true });
+		expect(gate.abort).not.toHaveBeenCalled();
+		// A sibling pi failed before any hook keeps the batch from ending: the next request is cut instead (review 2576 B1).
+		gate.turnStart();
+		expect(gate.abort).toHaveBeenCalledOnce();
+		gate.assistant([{ name: "bash", args: { command: "echo again" } }]);
+		expect(gate.parked).toHaveLength(1);
+	});
+
+	it("leaves read-only batches and the question alone", () => {
+		const gate = load();
+		gate.assistant([{ name: "read" }, { name: "grep" }, { name: "ls" }]);
+		gate.assistant([{ name: "ask_user" }, { name: "bash" }]);
+		gate.assistant([]);
+		expect(gate.parked).toEqual([]);
+		expect(gate.call("c0")).toBeUndefined();
+		gate.turnStart();
+		expect(gate.abort).not.toHaveBeenCalled();
+	});
+
+	it("gates a tool that says it only reads, and an extension's tool named like a built-in (review 2577 W3)", () => {
+		const gate = load([{ name: "mcp_search", sourceInfo: { path: "builtin:mcp" }, annotations: { readOnlyHint: true } }, { name: "ls", sourceInfo: { path: "/p/.pi/extensions/ls.ts" } }]);
+		gate.assistant([{ name: "mcp_search" }, { name: "ls" }]);
+		expect(gate.parked[0]?.map((call) => [call.name, call.gated])).toEqual([
+			["mcp_search", true],
+			["ls", true],
+		]);
+	});
+
+	it("never parks the calls of a message pi cut short, and parks those of a plain stop (review 2577 W1)", () => {
+		for (const stopReason of ["length", "error", "aborted"]) {
+			const gate = load();
+			gate.assistant([{ name: "bash", args: { command: "rm -rf build" } }], stopReason);
+			expect(gate.parked).toEqual([]);
+			expect(gate.call("c0")).toBeUndefined();
+		}
+		const plain = load();
+		plain.assistant([{ name: "bash", args: { command: "rm -rf build" } }], "stop");
+		expect(plain.parked).toHaveLength(1);
+	});
+});
+
+describe("matchParkedCalls", () => {
+	const stored = [
+		{ role: "user", content: "go" },
+		{ role: "assistant", content: [{ type: "toolCall", id: "c0", name: "bash", arguments: { command: "ls" } }, { type: "toolCall", id: "c1", name: "read", arguments: { path: "a" } }] },
+		{ role: "toolResult", content: [] },
+	];
+	const record = (id: string, name: string, args: unknown): HarnessParkedCall => ({ toolCallId: id, name, argsHash: argsHash(args), gated: true, summary: name });
+	const parked = [record("c0", "bash", { command: "ls" }), record("c1", "read", { path: "a" })];
+
+	it("returns the stored calls only when every one still matches its record", () => {
+		expect(matchParkedCalls(stored, parked)?.calls.map((call) => call.id)).toEqual(["c0", "c1"]);
+		expect(matchParkedCalls(stored, [parked[0], record("c1", "read", { path: "b" })])).toBeNull();
+		expect(matchParkedCalls(stored, [parked[0], { ...parked[1], name: "write" }])).toBeNull();
+		// A record missing a call of the batch, or naming none of the session's: nothing runs.
+		expect(matchParkedCalls(stored, [parked[0]])).toBeNull();
+		expect(matchParkedCalls(stored, [record("zz", "bash", { command: "ls" })])).toBeNull();
+		expect(matchParkedCalls(stored, [])).toBeNull();
+	});
+
+	it("refuses a batch stored in a message pi cut short, whatever its hashes (review 2577 W1)", () => {
+		const cut = stored.map((message) => (message.role === "assistant" ? { ...message, stopReason: "length" } : message));
+		expect(matchParkedCalls(cut, parked)).toBeNull();
+		const plain = stored.map((message) => (message.role === "assistant" ? { ...message, stopReason: "stop" } : message));
+		expect(matchParkedCalls(plain, parked)?.calls).toHaveLength(2);
+	});
+});
+
+describe("approvalMessage", () => {
+	it("tells the model what came of its batch, the output of what ran cut to a bound", () => {
+		const ran = approvalMessage({ decision: "run", parked: ["c0"], ran: [{ id: "c0:approved", name: "bash", args: {}, result: { content: [{ type: "text", text: "x".repeat(APPROVED_OUTPUT_LIMIT + 10) }] }, isError: false }] });
+		expect(ran.customType).toBe(APPROVAL_MESSAGE_TYPE);
+		expect(ran.content).toContain("dev3 ran them for you");
+		expect(ran.content).toContain(`output cut at ${APPROVED_OUTPUT_LIMIT} characters`);
+		expect(ran.content.length).toBeLessThan(APPROVED_OUTPUT_LIMIT + 400);
+		for (const decision of ["deny", "replaced", "expired", "changed"] as const) {
+			const message = approvalMessage({ decision, parked: ["c0"], ran: [] });
+			expect(message.content).toMatch(/none of them ran|ran none of them/);
+			expect(message.details).toEqual({ decision, parked: ["c0"], ran: [] });
+		}
+	});
+});

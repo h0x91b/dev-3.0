@@ -165,6 +165,7 @@ const settings = {
 	"settings.cantDeleteDefault": "Los agentes predeterminados no se pueden eliminar",
 	"settings.defaultAgent": "Agente predeterminado",
 	"settings.defaultAgentDesc": "Agente utilizado para nuevas tareas",
+	"settings.defaultAgentDev3Off": "dev3 es tu agente predeterminado, pero Harness propio está desactivado, así que las tareas se inician con {agent}. Actívalo en Experiencia avanzada para volver a usar dev3.",
 	"settings.defaultConfig": "Configuración predeterminada",
 	"settings.defaultConfigDesc": "Configuración aplicada al lanzar tareas",
 	"settings.coordinatorAgent": "Agente coordinador",
@@ -763,6 +764,7 @@ const settings = {
 	// Agent Accounts (account switcher)
 	"settings.agentAccounts": "Cuentas de agentes",
 	"settings.agentAccountsDesc": "Guarda varios inicios de sesión por agente y cambia el activo sin volver a iniciar sesión.",
+	"settings.agentAccountsDescWithHarness": "Inicios de sesión del harness propio de dev3 y varios inicios de sesión por agente, que cambias sin volver a iniciar sesión.",
 	"settings.accountsDefaultLogin": "Sesión predeterminada ({dir})",
 	"settings.accountsProjectLogin": "Sesión del proyecto ({dir})",
 	"settings.accountsNotSignedIn": "Sin sesión iniciada",
@@ -928,7 +930,7 @@ const settings = {
 		"Mientras está desactivado la función no deja rastro: ni control en la cabecera, ni atajo, ni entrada de menú, ni comando de la paleta. Los mensajes se guardan en disco de todos modos, así que al activarla verás el historial que ya tienes. El estado de lectura es por navegador, así que leer en el escritorio deja el distintivo encendido en el móvil.",
 	"settings.ownHarness": "Harness propio (beta)",
 	"settings.ownHarnessDesc":
-		"Permite que una tarea ejecute su agente dentro de dev3 en lugar de un terminal. Al activarlo, Nueva tarea muestra la opción Se ejecuta en. En esta versión una tarea del harness recibe su carpeta y una vista de conversación vacía; el agente llegará en una beta posterior.",
+		"Permite que una tarea ejecute su agente dentro de dev3 en lugar de un terminal. Al activarlo, Nueva tarea muestra la opción Se ejecuta en y Ajustes → Cuentas muestra la sección dev3 harness, donde inicias sesión. Hablas con el agente de una tarea del harness en su vista de conversación. Beta: por ahora solo respuestas de texto.",
 	"settings.ownHarnessCaveat":
 		"Mientras está desactivado, las tareas del harness siguen en disco pero se ocultan en todas partes: el tablero, la búsqueda, la CLI de dev3 y las notificaciones. Vuelve a activarlo para verlas.",
 	"settings.ownHarnessHiddenCount_one": "{count} tarea del harness se guarda en disco y está oculta.",
@@ -1235,7 +1237,7 @@ const settings = {
 	"boardCopy.failed.other": "Copia del tablero de {name} no escrita. dev3 lo reintenta en 30 segundos.",
 	// Settings → Extensions (board-view extensions)
 	"settings.categoryExtensions": "Extensiones",
-	"settings.categoryExtensionsDesc": "Vistas del tablero integradas, y extensiones que añaden vistas y comandos a la paleta.",
+	"settings.categoryExtensionsDesc": "Vistas del tablero integradas, y extensiones que añaden vistas, comandos a la paleta y renderizadores de conversaciones.",
 	"extensions.killSwitch": "Extensiones de terceros",
 	"extensions.killSwitchDesc": "Desactiva todas las extensiones a la vez. Las vistas integradas siguen funcionando.",
 	"extensions.killSwitchLockedEnv": "Desactivadas en este arranque por DEV3_EXTENSIONS=off.",
@@ -1244,7 +1246,7 @@ const settings = {
 	"extensions.builtinsDesc": "Elige qué vistas ofrece el selector del tablero.",
 	"extensions.alwaysOn": "Siempre activa: la vista de respaldo",
 	"extensions.installedTitle": "Extensiones instaladas",
-	"extensions.installedDesc": "Vistas del tablero y comandos de la paleta tuyos y de terceros. Se ejecutan con los mismos permisos que dev3.",
+	"extensions.installedDesc": "Vistas del tablero, comandos de la paleta y renderizadores de conversaciones tuyos y de terceros. Se ejecutan con los mismos permisos que dev3.",
 	"extensions.empty": "No hay extensiones instaladas.",
 	"extensions.emptyHint": "Para crear una, consulta docs/extensions.md en el repositorio de dev3.",
 	"extensions.install": "Instalar desde carpeta…",
@@ -1280,6 +1282,7 @@ const settings = {
 	"extensions.views": "Vistas: {views}",
 	"extensions.commands_one": "{count} comando de la paleta",
 	"extensions.commands_other": "{count} comandos de la paleta",
+	"extensions.harness": "Dibuja en las conversaciones de dev3",
 	"extensions.inspectFailed": "Esta carpeta no es una extensión de dev3: {error}",
 	"extensions.actionFailed": "No se pudieron cambiar las extensiones: {error}",
 	"extensions.installed": "{name} instalada",
@@ -1293,6 +1296,7 @@ const settings = {
 	"extensions.consent.views": "Añade vistas del tablero: {views}",
 	"extensions.consent.commands_one": "Añade {count} comando a la paleta de comandos",
 	"extensions.consent.commands_other": "Añade {count} comandos a la paleta de comandos",
+	"extensions.consent.harness": "Lee las conversaciones de los agentes de dev3 y dibuja partes de ellas: respuestas, llamadas a herramientas, paneles laterales",
 	"extensions.consent.folder": "Carpeta",
 	"extensions.consent.incompatible": "Necesita la API de extensiones de dev3 {range} y esta app ofrece {version}, así que seguirá desactivada hasta que se actualice.",
 	"extensions.consent.cancel": "Cancelar",

@@ -1,0 +1,272 @@
+/**
+ * A fake OpenAI-compatible streaming endpoint on 127.0.0.1, one behaviour per model id, so
+ * harness contract tests run real pi turns with no credentials and no network. Started from
+ * S0's fixture (decisions/2026/12/09/own-harness-design.md, S0 report).
+ *
+ * Per model, the first request of a run answers with tool call(s), and any request after a
+ * tool result answers with text, so a run is: request → tool → request → text.
+ */
+
+export interface FakeRequestLog {
+	model: string;
+	/** Messages the model received, system prompt included. */
+	messages: number;
+	lastRole?: string;
+	tools: string[];
+	/** The bearer token pi sent: proves where the account's API key came from. */
+	authorization: string;
+	/** The system prompt, which carries the context files pi loaded. */
+	system: string;
+}
+
+export interface FakeOpenAI {
+	baseUrl: string;
+	requests: FakeRequestLog[];
+	stop(): void;
+}
+
+export interface FakeOpenAIOptions {
+	/** What the `fake-image` model asks `read` to open. */
+	imagePath?: string;
+	/** How long `fake-slow` waits before streaming. */
+	slowMs?: number;
+	/** The pause between `fake-markdown`'s chunks, so a viewer sees the reply stream in. */
+	markdownChunkMs?: number;
+}
+
+export const FAKE_MODELS = [
+	"fake-bash",
+	"fake-text",
+	"fake-markdown",
+	"fake-think",
+	"fake-ext",
+	"fake-codemode",
+	"fake-image",
+	"fake-slow",
+	"fake-batch",
+	"fake-env",
+	"fake-sleep",
+	"fake-stream",
+	"fake-ask",
+	"fake-ask-unknown",
+	"fake-ask-invalid",
+	"fake-park",
+	"fake-park-unknown",
+	"fake-park-length",
+	"fake-park-stop",
+] as const;
+
+/** The account's `models.json` for this endpoint. */
+export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
+	const models = FAKE_MODELS.map((id) =>
+		id === "fake-image" ? { id, contextWindow: 128_000, input: ["text", "image"] } : { id, contextWindow: 128_000 },
+	);
+	return JSON.stringify({ providers: { fake: { baseUrl, api: "openai-completions", apiKey, models } } }, null, 2);
+}
+
+/** A reply exercising the Markdown view, including what it must neutralise; streamed one chunk at a time. */
+export const FAKE_MARKDOWN_REPLY = [
+	"## Plan\n\nHere is **what I would do**",
+	", step by step:\n\n1. Read `README.md`\n2. Run the tests\n",
+	"3. Report back\n\n```ts\nconst answer = 6 * 7;\n```\n\n",
+	"| Step | State |\n| --- | --- |\n| read | done |\n\n",
+	"See [the docs](https://example.com/docs) and ![a remote pixel](http://127.0.0.1:9/pixel.png?leak=1). ",
+	"Not a link: [click me](javascript:alert(1)). <script>alert(2)</script>",
+	"\n\nFrom the worktree: ![a worktree shot](qa-shot.png), and one outside it: ![a climbing path](../../secret.png)",
+];
+
+/** `fake-think`: what it thinks before its one bash call, and that call. */
+export const FAKE_THINKING = ["Let me check ", "the folder first."];
+export const FAKE_THINK_COMMAND = "echo think-line-1; echo think-line-2";
+
+/** `fake-ask`: the question it asks with `ask_user`, alongside a `bash` call the batch rule must block. */
+export const FAKE_ASK_QUESTION = { question: "Which database should I set up?", options: ["Postgres", "SQLite"] };
+export const FAKE_ASK_BLOCKED_COMMAND = "echo ran-before-the-answer";
+/** What a run that went on past its question would do: write this file into the worktree. */
+export const FAKE_ASK_GHOST_FILE = "ghost-proof.txt";
+/** What `fake-park` asks to run (H4b-2a): every run appends a line, so a count is a proof of how often it ran. */
+export const FAKE_PARK_FILE = "park-proof.txt";
+export const FAKE_PARK_COMMAND = `echo parked-ran >> ${FAKE_PARK_FILE}`;
+
+type ChatMessage = { role: string; content: unknown };
+
+function messageText(message: ChatMessage | undefined): string {
+	if (!message) return "";
+	if (typeof message.content === "string") return message.content;
+	return (message.content as { type: string; text?: string }[]).map((c) => c.text ?? "").join("");
+}
+
+export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
+	const requests: FakeRequestLog[] = [];
+	const encoder = new TextEncoder();
+	const server = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		async fetch(req) {
+			const body = (await req.json()) as {
+				model: string;
+				messages?: ChatMessage[];
+				tools?: { function?: { name?: string } }[];
+			};
+			const messages = body.messages ?? [];
+			const last = messages[messages.length - 1];
+			requests.push({
+				model: body.model,
+				messages: messages.length,
+				lastRole: last?.role,
+				tools: (body.tools ?? []).map((t) => t.function?.name ?? ""),
+				authorization: req.headers.get("authorization") ?? "",
+				system: messages
+					.filter((m) => m.role === "system" || m.role === "developer")
+					.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
+					.join("\n"),
+			});
+			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
+			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+			const toolCalls = (calls: { name: string; args: unknown }[], finish = "tool_calls") => [
+				sse({
+					...base,
+					choices: [
+						{
+							index: 0,
+							delta: {
+								role: "assistant",
+								tool_calls: calls.map((c, index) => ({
+									index,
+									id: `call_${c.name}_${messages.length}_${index}`,
+									type: "function",
+									function: { name: c.name, arguments: JSON.stringify(c.args) },
+								})),
+							},
+							finish_reason: null,
+						},
+					],
+				}),
+				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
+			];
+			const text = (...chunks: string[]) => [
+				...chunks.map((content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] })),
+				sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 } }),
+			];
+			// A read tool's image arrives as a user message after the tool result: still "after a tool".
+			const isPrompt = (m: ChatMessage) =>
+				m.role === "user" &&
+				(typeof m.content === "string" || !(m.content as { type: string }[]).some((c) => c.type === "image_url"));
+			let promptIndex = -1;
+			messages.forEach((m, i) => {
+				if (isPrompt(m)) promptIndex = i;
+			});
+			const afterTool = messages.slice(promptIndex + 1).some((m) => m.role === "tool");
+
+			// Thinking first, as reasoning-capable endpoints stream it, then the answer's own parts.
+			const reasoning = (...chunks: string[]) =>
+				chunks.map((reasoning_content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content }, finish_reason: null }] }));
+			let parts: Uint8Array[];
+			if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
+				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
+				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				parts =
+					rounds === 0
+						? toolCalls([{ name: "bash", args: { command: FAKE_PARK_COMMAND } }, { name: "read", args: { path: "README.md" } }], body.model === "fake-park-length" ? "length" : "stop")
+						: text("done");
+			} else if (body.model === "fake-park" || body.model === "fake-park-unknown") {
+				// Parks once (a gated bash with a read beside it); after that, echoes what the turn was told.
+				const parkedBefore = messages
+					.slice(0, promptIndex)
+					.some((m) => ((m as { tool_calls?: { function?: { arguments?: string } }[] }).tool_calls ?? []).some((call) => call.function?.arguments?.includes(FAKE_PARK_FILE)));
+				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				const lastAssistant = messages.map((m) => m.role).lastIndexOf("assistant");
+				const told = messages
+					.slice(lastAssistant + 1)
+					.filter((m) => m.role === "user")
+					.map(messageText)
+					.join(" | ");
+				const siblings = body.model === "fake-park-unknown" ? [{ name: "read_file_that_does_not_exist", args: { path: "x" } }] : [];
+				parts = parkedBefore
+					? text(`told: ${told}`)
+					: rounds === 0
+						? toolCalls([{ name: "bash", args: { command: FAKE_PARK_COMMAND } }, { name: "read", args: { path: "README.md" } }, ...siblings])
+						: rounds === 1
+							? toolCalls([{ name: "bash", args: { command: `echo acted-before-the-approval > ${FAKE_ASK_GHOST_FILE}` } }])
+							: text("done");
+			} else if (body.model === "fake-ask-unknown" || body.model === "fake-ask-invalid") {
+				// A sibling pi fails before any hook (an unknown tool, arguments that do not validate): the batch rule must still hold.
+				const sibling = body.model === "fake-ask-unknown" ? { name: "read_file_that_does_not_exist", args: { path: "x" } } : { name: "bash", args: {} };
+				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+				const answered = messages
+					.slice(0, promptIndex)
+					.some((m) => ((m as { tool_calls?: { function?: { name?: string } }[] }).tool_calls ?? []).some((call) => call.function?.name === "ask_user"));
+				parts = answered
+					? text(`You answered: ${messageText(messages[promptIndex])}`)
+					: rounds === 0
+						? toolCalls([{ name: "ask_user", args: FAKE_ASK_QUESTION }, sibling])
+						: rounds === 1
+							? toolCalls([{ name: "bash", args: { command: `echo acted-before-the-answer > ${FAKE_ASK_GHOST_FILE}` } }])
+							: text("done");
+			} else if (body.model === "fake-ask") {
+				// Asks once; the prompt after an answered question is the answer, which it echoes.
+				const answered = messages
+					.slice(0, promptIndex)
+					.some((m) => ((m as { tool_calls?: { function?: { name?: string } }[] }).tool_calls ?? []).some((call) => call.function?.name === "ask_user"));
+				parts = afterTool
+					? text("still going after the question")
+					: answered
+						? text(`You answered: ${messageText(messages[promptIndex])}`)
+						: toolCalls([
+								{ name: "ask_user", args: FAKE_ASK_QUESTION },
+								{ name: "bash", args: { command: FAKE_ASK_BLOCKED_COMMAND } },
+							]);
+			} else if (body.model === "fake-think" && !afterTool) {
+				parts = [...reasoning(...FAKE_THINKING), ...toolCalls([{ name: "bash", args: { command: FAKE_THINK_COMMAND } }])];
+			} else if (body.model === "fake-markdown") {
+				parts = text(...FAKE_MARKDOWN_REPLY);
+			} else if (afterTool || body.model === "fake-text" || body.model === "fake-slow") {
+				parts = text(`done after ${messages.length} messages`);
+			} else if (body.model === "fake-ext") {
+				parts = toolCalls([{ name: "contract_echo", args: { text: "hi" } }]);
+			} else if (body.model === "fake-codemode") {
+				parts = toolCalls([{ name: "codemode", args: { code: "return 6 * 7;" } }]);
+			} else if (body.model === "fake-image") {
+				parts = toolCalls([{ name: "read", args: { path: options.imagePath ?? "missing.png" } }]);
+			} else if (body.model === "fake-batch") {
+				parts = toolCalls([
+					{ name: "read", args: { path: "README.md" } },
+					{ name: "bash", args: { command: "echo batch" } },
+				]);
+			} else if (body.model === "fake-stream") {
+				// For a viewer: a command whose output arrives line by line, as a build's does.
+				parts = toolCalls([{ name: "bash", args: { command: "for i in $(seq 1 12); do echo build step $i; sleep 0.5; done" } }]);
+			} else if (body.model === "fake-sleep") {
+				parts = toolCalls([{ name: "bash", args: { command: "sleep 5; echo slept" } }]);
+			} else if (body.model === "fake-env") {
+				const vars = ["PI_CODING_AGENT_DIR", "ACCOUNT_ONLY", "TASK_ONLY", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY"];
+				parts = toolCalls([{ name: "bash", args: { command: `echo ${vars.map((v) => `${v}=$${v}`).join(" ")}` } }]);
+			} else {
+				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);
+			}
+			const delay = body.model === "fake-slow" ? (options.slowMs ?? 5_000) : 0;
+			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
+			const stream = new ReadableStream({
+				async start(controller) {
+					if (delay) await Bun.sleep(delay);
+					try {
+						for (const part of parts) {
+							controller.enqueue(part);
+							if (gap) await Bun.sleep(gap);
+						}
+						controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+						controller.close();
+					} catch {
+						// The client aborted mid-stream.
+					}
+				},
+			});
+			return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+		},
+	});
+	return {
+		baseUrl: `http://127.0.0.1:${server.port}/v1`,
+		requests,
+		stop: () => server.stop(true),
+	};
+}

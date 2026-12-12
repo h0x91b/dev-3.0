@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { KANBAN_VIEW_ID } from "../../../shared/board-view-state";
-import { EXTENSION_AUTHOR_GUIDE_URL, type ExtensionTrustReason, type ExtensionsOverview, type InstalledExtension } from "../../../shared/extensions";
+import { contributesToHarness, EXTENSION_AUTHOR_GUIDE_URL, type ExtensionTrustReason, type ExtensionsOverview, type InstalledExtension } from "../../../shared/extensions";
 import type { ExtensionFailureEvent } from "../../../shared/extension-failures";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
@@ -315,6 +315,7 @@ function ExtensionRow({ t, ext, load, failure, extensionsOn, readOnly, onToggle,
 								t("extensions.byPublisher", { publisher: manifest.publisher, version: manifest.version }),
 								manifest.contributes.boardViews.length > 0 && t("extensions.views", { views: manifest.contributes.boardViews.map((v) => v.label).join(", ") }),
 								(manifest.contributes.commands?.length ?? 0) > 0 && t.plural("extensions.commands", manifest.contributes.commands!.length),
+								contributesToHarness(manifest) && t("extensions.harness"),
 							].filter(Boolean).join(" · ")}
 						</p>
 					)}

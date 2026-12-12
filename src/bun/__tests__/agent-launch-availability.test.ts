@@ -46,6 +46,7 @@ vi.mock("../rpc-handlers/shared-pure", () => ({
 
 import { loadSettings } from "../settings";
 import { AgentNotInstalledError, assertLaunchAgentsInstalled, findMissingLaunchAgent, routableLaunch } from "../agent-launch-availability";
+import { setOwnHarnessEnabled } from "../harness-visibility";
 import { isAgentNotInstalledError } from "../../shared/agent-install";
 
 beforeEach(() => {
@@ -185,6 +186,18 @@ describe("assertLaunchAgentsInstalled", () => {
 		expect(error).toBeInstanceOf(AgentNotInstalledError);
 		expect(isAgentNotInstalledError(String(error))).toBe(true);
 		expect(String(error)).toContain("Oh My Pi is not installed on the machine running dev3");
+	});
+
+	it("passes a dev3 variant while Own harness is on and refuses it while off, whatever else the launch holds", async () => {
+		installedBinaries.add("claude");
+		const launches = [{ agentId: "builtin-claude" }, { agentId: "builtin-dev3", configId: "dev3-never-ask" }];
+		setOwnHarnessEnabled(true);
+		try {
+			await expect(assertLaunchAgentsInstalled(launches)).resolves.toBeUndefined();
+		} finally {
+			setOwnHarnessEnabled(false);
+		}
+		await expect(assertLaunchAgentsInstalled(launches)).rejects.toThrow(/Own harness/);
 	});
 });
 

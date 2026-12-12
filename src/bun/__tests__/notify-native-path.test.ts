@@ -261,7 +261,7 @@ describe("harness tasks hidden by the own-harness setting", () => {
 		const push = vi.fn();
 		setPushMessage(push);
 		const { getPushMessage } = await import("../rpc-handlers/shared");
-		const hidden = makeTask({ agentHost: "harness" });
+		const hidden = makeTask({ agentId: "builtin-dev3" });
 
 		notifyFromCliDesktop({ task: hidden, body: "done" });
 		getPushMessage()?.("taskUpdated", { projectId: hidden.projectId, task: hidden });

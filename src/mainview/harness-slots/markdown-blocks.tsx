@@ -1,0 +1,74 @@
+import { useMemo, useSyncExternalStore, type ComponentType } from "react";
+import { CodeBlock, type CustomRenderer, type CustomRendererProps } from "streamdown";
+import { useLocale } from "../i18n";
+import { CordisContext } from "../plugins/react";
+import { SlotErrorBoundary } from "../plugins/SlotHost";
+import type { SlotEntry } from "../plugins/slot-registry";
+import type { HarnessCodeBlock, HarnessMarkdownBlockDef, HarnessScope } from "./public";
+import { getHarnessMarkdownBlocksRegistry, reportItemThrow } from "./registry";
+
+const SLOT = "harnessMarkdownBlocks";
+
+type Chain = readonly SlotEntry<HarnessMarkdownBlockDef>[];
+
+/** What Streamdown draws for a fence nobody renders, with the reply's settings (no controls, no line numbers). */
+function PlainCodeBlock({ code, language, isIncomplete }: CustomRendererProps) {
+	return <CodeBlock code={code} language={language} isIncomplete={isIncomplete} lineNumbers={false} />;
+}
+
+/**
+ * Each renderer for this language in turn: a throw or a null passes the block on, a render crash falls to the
+ * rest of the chain, and the end of the chain is the plain code block.
+ */
+function CodeBlockChain({ chain, from, block, fence }: { chain: Chain; from: number; block: HarnessCodeBlock; fence: CustomRendererProps }) {
+	for (let index = from; index < chain.length; index++) {
+		const entry = chain[index];
+		let drawn: unknown;
+		try {
+			drawn = entry.def.render(block);
+		} catch (err) {
+			reportItemThrow(SLOT, entry.def, "render() threw", err);
+			continue;
+		}
+		if (drawn === null || drawn === undefined || drawn === false) continue;
+		return (
+			<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={`${entry.def.id}#${block.complete}`} fallback={() => <CodeBlockChain chain={chain} from={index + 1} block={block} fence={fence} />}>
+				<CordisContext.Provider value={entry.ctx}>
+					<div data-harness-block={entry.def.id} className="my-2 min-w-0">{drawn as never}</div>
+				</CordisContext.Provider>
+			</SlotErrorBoundary>
+		);
+	}
+	return <PlainCodeBlock {...fence} />;
+}
+
+let generation = 0;
+const generations = new WeakMap<readonly unknown[], number>();
+
+/**
+ * Streamdown renderers for the fence languages extensions registered, or none. `key` changes whenever the set
+ * does: Streamdown holds on to the renderers it was mounted with.
+ */
+export function useHarnessCodeRenderers(projectId: string, taskId: string, Markdown: ComponentType<{ body: string }>, enabled = true): { renderers: CustomRenderer[] | undefined; key: string } {
+	const registry = getHarnessMarkdownBlocksRegistry();
+	const entries = useSyncExternalStore(registry.subscribe, registry.list);
+	const [locale] = useLocale();
+	return useMemo(() => {
+		if (!enabled || entries.length === 0) return { renderers: undefined, key: "" };
+		let version = generations.get(entries);
+		if (version === undefined) generations.set(entries, (version = ++generation));
+		const scope: HarnessScope = Object.freeze({ projectId, taskId, locale });
+		const byLanguage = new Map<string, SlotEntry<HarnessMarkdownBlockDef>[]>();
+		for (const entry of entries) {
+			for (const language of entry.def.languages) byLanguage.set(language, [...(byLanguage.get(language) ?? []), entry]);
+		}
+		const renderers = [...byLanguage].map(([language, chain]): CustomRenderer => ({
+			language,
+			component: (fence: CustomRendererProps) => {
+				const block: HarnessCodeBlock = Object.freeze({ code: fence.code, language, meta: fence.meta ?? null, complete: !fence.isIncomplete, scope, Markdown });
+				return <CodeBlockChain chain={chain} from={0} block={block} fence={fence} />;
+			},
+		}));
+		return { renderers, key: `${version}:${locale}` };
+	}, [enabled, entries, projectId, taskId, locale, Markdown]);
+}

@@ -44,6 +44,8 @@ export interface CommandContext {
 	projectId?: string | null;
 	taskId?: string | null;
 	locale?: Locale;
+	/** The route's task is a dev3 task. */
+	harnessTask?: boolean;
 }
 
 /** One built-in ⇧⌘P palette command. It runs itself; nothing routes it by id. */

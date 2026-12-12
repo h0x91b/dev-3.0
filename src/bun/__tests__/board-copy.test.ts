@@ -340,7 +340,7 @@ describe("board copy and harness tasks", () => {
 		await setHarness(true);
 		await data.saveTasks(project, [
 			makeTask(project, { seq: 1, title: "Board" }),
-			makeTask(project, { seq: 2, title: "Secret harness", agentHost: "harness" }),
+			makeTask(project, { seq: 2, title: "Secret harness", agentId: "builtin-dev3" }),
 		]);
 		await setHarness(false);
 		await copy.runBoardCopy(project.id);
@@ -348,11 +348,11 @@ describe("board copy and harness tasks", () => {
 		expect(readJson("board.json").taskCount).toBe(1);
 	});
 
-	it("restores a harness task into harness-tasks.json, not as a terminal task", async () => {
+	it("restores a dev3 task as a dev3 task", async () => {
 		const { data, copy } = await load();
 		const project = await enabledProject(data);
 		await setHarness(true);
-		const harness = makeTask(project, { seq: 2, title: "Harness", agentHost: "harness", seqAliases: [1] });
+		const harness = makeTask(project, { seq: 2, title: "Harness", agentId: "builtin-dev3" });
 		await data.saveTasks(project, [makeTask(project, { seq: 1, title: "Board" }), harness]);
 		await copy.runBoardCopy(project.id);
 
@@ -362,12 +362,9 @@ describe("board copy and harness tasks", () => {
 		const readded = await fresh.data.addProject(projectDir, "Board Copy Project");
 		expect(await fresh.copy.restoreBoardCopy(readded.id)).toEqual({ ok: true, restored: 2, missing: 0 });
 
-		const { projectTaskFiles } = await import("../../shared/project-storage");
-		const files = projectTaskFiles(home.current, readded);
-		const board = JSON.parse(readFileSync(files.board, "utf8")) as Task[];
-		const harnessFile = JSON.parse(readFileSync(files.harness, "utf8")) as Task[];
-		expect(board.map((t) => t.title)).toEqual(["Board"]);
-		expect(harnessFile.map((t) => [t.id, t.seqAliases])).toEqual([[harness.id, [1]]]);
+		const { projectTasksFile } = await import("../../shared/project-storage");
+		const board = JSON.parse(readFileSync(projectTasksFile(home.current, readded), "utf8")) as Task[];
+		expect(board.map((t) => [t.title, t.agentId])).toEqual([["Board", null], ["Harness", "builtin-dev3"]]);
 	});
 });
 

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef } from "react";
-import type { ExtensionManifest } from "../../../shared/extensions";
+import { contributesToHarness, type ExtensionManifest } from "../../../shared/extensions";
 import { useT } from "../../i18n";
 import { useFocusTrap } from "../../utils/useFocusTrap";
 import { useEscapeClaim } from "../../hooks/useEscapeClaim";
@@ -88,6 +88,11 @@ export default function ExtensionConsentModal({
 					{(manifest.contributes.commands?.length ?? 0) > 0 && (
 						<p className="text-fg-3 text-xs break-words">
 							{t.plural("extensions.consent.commands", manifest.contributes.commands!.length)}
+						</p>
+					)}
+					{contributesToHarness(manifest) && (
+						<p className="text-fg-3 text-xs break-words" data-testid="extension-consent-harness">
+							{t("extensions.consent.harness")}
 						</p>
 					)}
 					{request.sourcePath && (

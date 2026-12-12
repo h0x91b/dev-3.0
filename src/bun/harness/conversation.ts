@@ -1,0 +1,764 @@
+/**
+ * A harness task's conversation on the host (H2b): its transcript, the composer's account and
+ * model (design option B: host-owned, kept per task in its D2 folder), and sending a message as
+ * one turn whose events are pushed to the renderer. Never imports pi.
+ */
+import { mkdirSync } from "node:fs";
+import { dev3FallbackAccount } from "../../shared/harness-accounts";
+import type {
+	HarnessComposerAccount,
+	HarnessComposerChoice,
+	HarnessComposerState,
+	HarnessConversation,
+	HarnessConversationEvent,
+	HarnessModelOption,
+	HarnessModelRef,
+	HarnessStreamBlock,
+	HarnessAgentMessagePart,
+	HarnessApproval,
+	HarnessApprovalBinding,
+	HarnessApprovalCall,
+	HarnessParkedCall,
+	HarnessUserPart,
+} from "../../shared/harness-conversation";
+import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
+import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { isOwnHarnessEnabled } from "../harness-visibility";
+import type { HarnessAccountWorker } from "./account-worker";
+import type { HarnessTurnChange } from "./board";
+import type { HarnessEvent, HarnessStopCause, HarnessTurnDecision, HarnessTurnOutcome } from "./protocol";
+import { appendLedger, conversationGeneration, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
+import { approvalSummary, argsHash } from "./approvals";
+import { runLockLive } from "./lock";
+import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog, removeInboxMessages } from "./inbox";
+import { batchParts, withUserParts } from "./user-parts";
+import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn } from "./run-turn";
+import { type HarnessAccount, HarnessUnavailableError } from "./runner";
+import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView } from "./tool-view";
+import { findHarnessSessionFile, readHarnessTranscript, readStoredToolCalls, type StoredToolCall } from "./transcript";
+import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
+
+/** A message longer than this is refused rather than sent. */
+export const MAX_MESSAGE_CHARS = 100_000;
+/** Pushes carry at most this much of a prompt or an error; the transcript has the whole text. */
+export const MAX_PUSHED_PROMPT_CHARS = 8_000;
+export const MAX_PUSHED_ERROR_CHARS = 2_000;
+/** Text deltas are sent at most this often, or once this many characters wait. */
+export const DELTA_FLUSH_MS = 60;
+/** A transcript read that raced a message's end is retried this many times in all, then served as is. */
+export const MAX_TRANSCRIPT_READS = 3;
+export const DELTA_FLUSH_CHARS = 4_096;
+/** A running tool's output tail is pushed at most this often. */
+export const TOOL_PROGRESS_MS = 250;
+const STOP_WAIT_MS = 15_000;
+/** A parked batch runs only within a day of parking (H4b-2a): past it, the agent asks again. */
+export const APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
+/** The user's message of a decision taken with the approval's buttons. */
+export const APPROVED_PROMPT = "I approved those calls: go on.";
+export const DENIED_PROMPT = "I did not approve those calls: go on without them.";
+/** A parked call longer than this is not shown on its card, and the batch offers no Run (review 2577 W5). */
+export const APPROVAL_DETAIL_LIMIT = 20_000;
+
+/** The batch a decision names is no longer the one that waits: another window or dev3 decided it, or it never parked. */
+export class HarnessApprovalStaleError extends Error {
+	constructor() {
+		super("The approval this decision names no longer waits");
+		this.name = "HarnessApprovalStaleError";
+	}
+}
+
+/** Queued messages never decide a parked batch: they go out once the user has decided it, or it expired. */
+class HarnessApprovalHeldError extends Error {
+	constructor() {
+		super("A parked batch waits for the user");
+		this.name = "HarnessApprovalHeldError";
+	}
+}
+
+function sameBatch(parked: { parkedAt: string; calls: readonly HarnessParkedCall[] }, binding: HarnessApprovalBinding): boolean {
+	return (
+		parked.parkedAt === binding.parkedAt &&
+		parked.calls.length === binding.argsHashes.length &&
+		parked.calls.every((call, index) => call.argsHash === binding.argsHashes[index])
+	);
+}
+
+/** Controls, bidi overrides, zero-width and other invisible code points: shown as `⟨U+XXXX⟩`, never rendered. */
+const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2028\u2029\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}]/gu;
+const WIDE_GAP = /[ \t\u00A0\u2000-\u200A\u202F\u205F\u3000]{40,}/g;
+const BLANK_RUN = /\n(?:[ \t]*\n){2,}/g;
+
+/**
+ * The arguments as the card may show them: nothing that runs is hidden from the reader (review 2577 D1). Invisible
+ * code points become visible escapes (a bidi override would reorder what is read), and blank lines or wide gaps
+ * that could push a tail out of view become one marker naming their size.
+ */
+export function visibleApprovalText(text: string): string {
+	return text
+		.replace(INVISIBLE, (char) => `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`)
+		.replace(BLANK_RUN, (run) => `\n⟨${run.split("\n").length - 2} blank lines⟩\n`)
+		.replace(WIDE_GAP, (gap) => `⟨${gap.length} spaces⟩`);
+}
+
+/** A bash command as is (it is what runs), any other call's arguments as JSON, made visible; null past the limit. */
+function approvalDetail(call: StoredToolCall): string | null {
+	const args = call.arguments as Record<string, unknown> | null;
+	const onlyCommand = call.name === "bash" && typeof args?.command === "string" && Object.keys(args).length === 1;
+	const text = visibleApprovalText(onlyCommand ? (args.command as string) : JSON.stringify(call.arguments ?? {}, null, 2));
+	return text.length > APPROVAL_DETAIL_LIMIT ? null : text;
+}
+
+interface TaskTurn {
+	runId: string | null;
+	worker: HarnessAccountWorker | null;
+	/** Set once someone asked the turn to stop; its run-end records who. */
+	stoppedBy: HarnessStoppedBy | null;
+	/** The assistant message being streamed, as already pushed: a view opening mid-reply starts from it. */
+	message: HarnessStreamBlock[];
+	/** Assistant messages this turn has ended, each one stored by pi as it ended. */
+	messagesEnded: number;
+	/** Resolves once the turn has ended or the send failed. */
+	settled: Promise<void>;
+}
+
+function clip(text: string, max: number): string {
+	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function clipPart(part: HarnessUserPart): HarnessUserPart {
+	return part.kind === "text" ? { ...part, text: clip(part.text, MAX_PUSHED_PROMPT_CHARS) } : { ...part, body: clip(part.body, MAX_PUSHED_PROMPT_CHARS) };
+}
+
+type StreamKind = HarnessStreamBlock["kind"];
+
+/**
+ * Coalesces pi's per-token text and thinking deltas into a few pushes (each push is a message to every connected
+ * renderer). A change of kind flushes first, so the pushes keep pi's order.
+ */
+class DeltaStream {
+	private pending = "";
+	private kind: StreamKind = "text";
+	private timer: ReturnType<typeof setTimeout> | null = null;
+	private closed = false;
+
+	constructor(private send: (kind: StreamKind, delta: string) => void) {}
+
+	add(kind: StreamKind, delta: string): void {
+		if (this.closed) return;
+		if (kind !== this.kind) {
+			this.flush();
+			this.kind = kind;
+		}
+		this.pending += delta;
+		if (this.pending.length >= DELTA_FLUSH_CHARS) this.flush();
+		else this.timer ??= setTimeout(() => this.flush(), DELTA_FLUSH_MS);
+	}
+
+	flush(): void {
+		if (this.timer) clearTimeout(this.timer);
+		this.timer = null;
+		if (!this.pending) return;
+		const delta = this.pending;
+		this.pending = "";
+		this.send(this.kind, delta);
+	}
+
+	close(): void {
+		this.closed = true;
+	}
+}
+
+/** Pushes each running tool's output tail at most every `TOOL_PROGRESS_MS`, the newest one last. */
+class ToolProgress {
+	private tools = new Map<string, { sentAt: number; tail: string | null; timer: ReturnType<typeof setTimeout> | null }>();
+
+	constructor(private send: (toolCallId: string, tail: string) => void) {}
+
+	update(toolCallId: string, tail: string): void {
+		if (!tail) return;
+		const tool = this.tools.get(toolCallId) ?? { sentAt: 0, tail: null, timer: null };
+		this.tools.set(toolCallId, tool);
+		tool.tail = tail;
+		const wait = tool.sentAt + TOOL_PROGRESS_MS - Date.now();
+		if (wait <= 0) this.flush(toolCallId);
+		else tool.timer ??= setTimeout(() => this.flush(toolCallId), wait);
+	}
+
+	private flush(toolCallId: string): void {
+		const tool = this.tools.get(toolCallId);
+		if (!tool) return;
+		if (tool.timer) clearTimeout(tool.timer);
+		tool.timer = null;
+		if (tool.tail === null) return;
+		const tail = tool.tail;
+		tool.tail = null;
+		tool.sentAt = Date.now();
+		this.send(toolCallId, tail);
+	}
+
+	/** The tool ended: its result replaces whatever tail was still waiting. */
+	end(toolCallId: string): void {
+		const tool = this.tools.get(toolCallId);
+		if (tool?.timer) clearTimeout(tool.timer);
+		this.tools.delete(toolCallId);
+	}
+
+	close(): void {
+		for (const id of [...this.tools.keys()]) this.end(id);
+	}
+}
+
+export interface ConversationTask {
+	id: string;
+	worktreePath: string | null;
+	foreignCode?: boolean;
+	/** The dev3 harness account the variant runs on; absent until it is fixed at launch or its first turn. */
+	accountId?: string | null;
+	/** That account's label when it was fixed: names it once removed. */
+	accountLabel?: string | null;
+	/** `dev3ConfigId`: the approval mode and the model picked over the account's default. */
+	configId?: string | null;
+}
+
+export interface ConversationDeps {
+	dev3Home: string;
+	/** dev3 harness accounts (not any terminal agent's) and the default one. */
+	harnessAccounts: () => Promise<{ accounts: HarnessComposerAccount[]; activeId: string | null }>;
+	/** The account's startup model (its settings.json), when set. */
+	defaultModel: (accountId: string) => HarnessModelRef | null;
+	/** The account's agent dir and env. */
+	account: (accountId: string) => Promise<HarnessAccount>;
+	worker: (account: HarnessAccount) => HarnessAccountWorker;
+	push: (event: HarnessConversationEvent) => void;
+	/** The bundled pi's version, or null when this build has no chunk (then nothing is refused up front). */
+	bundledPiVersion: () => string | null;
+	/** Moves the task's card for a turn that started or ended (H4a). */
+	turnStatus: (ids: TaskIds, change: HarnessTurnChange) => Promise<void>;
+	/** Puts right a card that says a turn runs when none does here or elsewhere. */
+	reconcile: (ids: TaskIds) => Promise<void>;
+	/** The task as it is now when it takes queued messages; null when it does not (To Do, finished, hibernated, torn down). */
+	liveTask: (ids: TaskIds) => Promise<ConversationTask | null>;
+	/** A queued file that could not be sent was dropped (never its text). */
+	dropped?: (ids: TaskIds, drop: InboxDrop) => void;
+	/** Stores the variant's new `configId` (a model picked in the composer). */
+	saveConfigId?: (ids: TaskIds, configId: string) => Promise<void>;
+	/** Fixes the variant's account for its life, with the label that names it once removed. */
+	saveAccount?: (ids: TaskIds, account: { accountId: string; accountLabel: string }) => Promise<void>;
+	/** The worktree's commit, checked again before an approved batch runs. */
+	headSha?: (worktreePath: string) => Promise<string | null>;
+	/** What each turn carries beside its message: the task's env and the harness protocol (H4c). Read per turn. */
+	turnContext?: (ids: TaskIds) => Promise<HarnessTurnContext>;
+	now?: () => number;
+}
+
+export interface HarnessTurnContext {
+	taskEnv?: Record<string, string>;
+	appendSystemPrompt?: string[];
+}
+
+type TaskIds = { projectId: string; taskId: string };
+
+export class HarnessNoAccountError extends Error {
+	constructor() {
+		super("No dev3 harness account is signed in: add one in Settings → Accounts");
+		this.name = "HarnessNoAccountError";
+	}
+}
+
+export class HarnessConversations {
+	/** The turn running or starting in this dev3, by task id. */
+	private turns = new Map<string, TaskTurn>();
+	/** Each task's board moves, chained so they land in the order the turn produced them. */
+	private boardMoves = new Map<string, Promise<void>>();
+	/** Tasks `stopTask` is tearing down: nothing new is queued or sent until `reopen`. */
+	private closing = new Set<string>();
+
+	constructor(private deps: ConversationDeps) {}
+
+	private dir(project: StorageProject, taskId: string): string {
+		return harnessTaskDataDir(this.deps.dev3Home, project, taskId);
+	}
+
+	private assertEnabled(): void {
+		if (!isOwnHarnessEnabled()) {
+			throw new HarnessUnavailableError("disabled", "The own harness is off (Settings → Advanced Experience)");
+		}
+	}
+
+	/**
+	 * The variant's own account and model. An account not fixed yet is the registry default, else the first signed-in
+	 * one (`dev3FallbackAccount`), fixed by the first turn
+	 * (`send`). Never another account: a removed, signed-out or foreign one disables the composer and is named there.
+	 */
+	async composer(task: ConversationTask): Promise<HarnessComposerState> {
+		const { accounts, activeId } = await this.deps.harnessAccounts();
+		// Not fixed yet: the account a dev3 launch would pick, so launch, composer and first turn agree (review 2582 N5).
+		const accountId = task.accountId ?? dev3FallbackAccount(accounts, activeId, (account) => account.signedIn)?.id ?? null;
+		if (!accountId) return { account: null, choice: null };
+		const found = accounts.find((account) => account.id === accountId);
+		const label = found?.label ?? task.accountLabel ?? null;
+		// dev3 stamps a label with every account it fixes; an id it never fixed came from a pre-#2578 composer.json.
+		const status = found ? (found.signedIn ? "ready" : "signed-out") : task.accountLabel ? "removed" : "not-harness";
+		const account = { id: accountId, label, signedIn: found?.signedIn === true, status } as const;
+		if (status !== "ready") return { account, choice: null };
+		const model = parseDev3ConfigId(task.configId)?.model ?? this.deps.defaultModel(accountId);
+		return { account, choice: { accountId, model } };
+	}
+
+	/** The first turn fixes an unfixed variant on the account it runs on: a later default change never moves it. */
+	private async fixAccount(project: { id: string }, task: ConversationTask, account: HarnessComposerState["account"]): Promise<void> {
+		if (!account?.label || (task.accountId === account.id && task.accountLabel === account.label)) return;
+		if (!this.deps.saveAccount) throw new Error("This dev3 cannot store a harness task's account");
+		await this.deps.saveAccount({ projectId: project.id, taskId: task.id }, { accountId: account.id, accountLabel: account.label });
+	}
+
+	/** Approvals follow the variant's mode; a variant without one never asks, the default mode. */
+	private approvalsOn(task: ConversationTask): boolean {
+		return parseDev3ConfigId(task.configId)?.mode === DEV3_MODE_ASK_CHANGES;
+	}
+
+	async conversation(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessConversation> {
+		this.assertEnabled();
+		if (!this.turns.has(task.id)) {
+			this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.reconcile(ids));
+			// Whatever kept the queue waiting (no account, the setting off, another dev3's lock) may be gone now.
+			void this.drain(project, task, { quiet: true });
+		}
+		const composer = await this.composer(task);
+		// The transcript and `reply` must describe one moment: a message that ended during the read is in neither.
+		for (let attempt = 1; ; attempt++) {
+			const turn = this.turns.get(task.id);
+			const ended = turn?.messagesEnded;
+			const dir = this.dir(project, task.id);
+			const transcript = await readHarnessTranscript(dir, harnessSessionId(task.id, readLedger(dir)));
+			const { truncated } = transcript;
+			const now = this.turns.get(task.id);
+			if (attempt < MAX_TRANSCRIPT_READS && now && (now !== turn || now.messagesEnded !== ended)) continue;
+			// Same tick as the check: pushes already sent are in `reply`, and every later one continues it.
+			const runningRunId = now?.runId ?? null;
+			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block, text: block.kind === "thinking" ? clipMiddle(block.text, THINKING_LIMIT) : block.text })) : null;
+			const ledger = readLedger(dir);
+			const messages = withUserParts(transcript.messages, ledger, readInboxLog(dir));
+			const approval = runningRunId ? null : await this.approvalView(project, task, ledger);
+			return { messages, question: pendingQuestion(ledger), approval, truncated, runningRunId, runningMessage, ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
+		}
+	}
+
+	private board(ids: TaskIds, move: (ids: TaskIds) => Promise<void>): void {
+		const next = (this.boardMoves.get(ids.taskId) ?? Promise.resolve()).then(() => move(ids)).catch(() => {});
+		this.boardMoves.set(ids.taskId, next);
+		void next.then(() => {
+			if (this.boardMoves.get(ids.taskId) === next) this.boardMoves.delete(ids.taskId);
+		});
+	}
+
+	/** What the ledger says about turns this view did not see: one cut short, or one a newer dev3 ran. */
+	private runState(project: StorageProject, task: ConversationTask): { interrupted: boolean; newerVersion: boolean } {
+		const dir = this.dir(project, task.id);
+		const records = readLedger(dir);
+		// A turn holds the lock from its run-start to its run-end, so a live lock means it still runs, here or in another dev3.
+		const interrupted = unfinishedRuns(records).length > 0 && !runLockLive(dir);
+		const piVersion = this.deps.bundledPiVersion();
+		const session = findHarnessSessionFile(dir, harnessSessionId(task.id, records));
+		const refusal =
+			piVersion &&
+			versionRefusal({
+				piVersion,
+				sessionVersion: BUNDLED_PI_SESSION_VERSION,
+				newestLedgerPiVersion: newestLedgerPiVersion(records),
+				sessionHeaderVersion: session ? readSessionHeaderVersion(session) : undefined,
+			});
+		return { interrupted, newerVersion: Boolean(refusal) };
+	}
+
+	async models(accountId: string): Promise<HarnessModelOption[]> {
+		this.assertEnabled();
+		return this.deps.worker(await this.deps.account(accountId)).models();
+	}
+
+	/** The model for the variant's next turns, like `/model`: the account stays, and the mode is kept. */
+	async setModel(project: StorageProject & { id: string }, task: ConversationTask, model: HarnessModelRef | null): Promise<HarnessComposerState> {
+		this.assertEnabled();
+		if (model !== null && !(typeof model?.provider === "string" && model.provider && typeof model.id === "string" && model.id && !model.provider.includes("/"))) {
+			throw new Error("A model needs a provider and an id, or null for the account's default");
+		}
+		if (!this.deps.saveConfigId) throw new Error("This dev3 cannot store a harness task's model");
+		const mode = parseDev3ConfigId(task.configId)?.mode ?? DEV3_MODE_NEVER_ASK;
+		const configId = dev3ConfigId(mode, model);
+		await this.deps.saveConfigId({ projectId: project.id, taskId: task.id }, configId);
+		return this.composer({ ...task, configId });
+	}
+
+	/** The messages waiting in the task's inbox, oldest first; a file that can never be sent is dropped on the way. */
+	private waiting(project: StorageProject & { id: string }, task: ConversationTask) {
+		const dir = this.dir(project, task.id);
+		const onDrop = (drop: InboxDrop) => this.deps.dropped?.({ projectId: project.id, taskId: task.id }, drop);
+		return readInbox(dir, readLedger(dir), { maxChars: MAX_MESSAGE_CHARS, onDrop });
+	}
+
+	private pushQueued(project: StorageProject & { id: string }, task: ConversationTask): void {
+		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "queued", count: this.waiting(project, task).length });
+	}
+
+	/**
+	 * Queues a message dev3 delivers to the agent (`dev3 message`, a hand-off, the task's description)
+	 * and drains the inbox now if no turn runs here; a running turn drains it as it ends (H4a-2).
+	 * `first` puts it ahead of what already waits: a task's description is its first message.
+	 * `hold` only files it: a hibernated task answers it when it wakes.
+	 */
+	enqueue(
+		project: StorageProject & { id: string },
+		task: ConversationTask,
+		text: string,
+		options: { first?: boolean; origin?: HarnessAgentMessagePart; hold?: boolean } = {},
+	): { id: string } {
+		this.assertEnabled();
+		if (!options.hold && this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
+		const message = text.trim();
+		if (!message) throw new Error("An empty message is not sent");
+		if (message.length > MAX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_MESSAGE_CHARS} characters`);
+		// Sweeps the files of answered messages first, so they do not count against the inbox's bound.
+		this.waiting(project, task);
+		const { id } = enqueueInbox(this.dir(project, task.id), message, { first: options.first, origin: options.origin });
+		this.pushQueued(project, task);
+		if (!options.hold) void this.drain(project, task);
+		return { id };
+	}
+
+	/**
+	 * Sends every queued message as one turn, when the task takes messages and this dev3 can take its
+	 * lock; otherwise its holder will. `respectHold` leaves a queue whose last turn was stopped or never
+	 * reached pi; `quiet` does too, and keeps a failure off the card (a retry nobody asked for).
+	 */
+	async drain(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean } = {}): Promise<void> {
+		const ids = { projectId: project.id, taskId: task.id };
+		for (let attempt = 1; attempt <= 3; attempt++) {
+			if (!isOwnHarnessEnabled() || this.turns.has(task.id)) return;
+			const ledger = readLedger(this.dir(project, task.id));
+			// The agent waits for the user's answer or approval: what others sent goes out after it, never instead of it.
+			// An expired batch no longer waits: the queue goes out, and its turn tells the agent (review 2577 N5).
+			if (pendingQuestion(ledger)) return;
+			const parked = pendingApproval(ledger);
+			if (parked && !(await this.approvalExpiry(parked, task))) return;
+			// Reopening the view, or restarting dev3, after a Stop must not start the queue the user stopped.
+			if ((options.quiet || options.respectHold) && lastRunHeld(ledger)) return;
+			// A task deleted meanwhile, or a board that cannot be read: nothing to send to.
+			const live = await this.deps.liveTask(ids).catch(() => null);
+			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;
+			// A newer dev3 continued this conversation: every turn would be refused, so nothing is taken.
+			if (this.runState(project, live).newerVersion) return;
+			const batch = inboxBatch(this.waiting(project, live), MAX_MESSAGE_CHARS);
+			if (batch.length === 0) return;
+			try {
+				const parts = batchParts(batch, readInboxLog(this.dir(project, live.id)));
+				await this.send(project, live, inboxPrompt(batch), batch.map((message) => message.id), parts);
+				this.pushQueued(project, live);
+				return;
+			} catch (error) {
+				if (error instanceof HarnessInboxTakenError) continue;
+				if (error instanceof HarnessTaskBusyError || error instanceof HarnessApprovalHeldError || options.quiet) return;
+				// The messages stay queued; the card says why nothing answers them.
+				const reason = String((error as Error)?.message ?? error);
+				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome: "error", error: reason }));
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Answers the pending `ask_user` question with one of its options, as the host recorded them (review 2576 W2).
+	 * Checked and claimed in one synchronous step, so a stale window or a second click never sends a second answer.
+	 */
+	async answer(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string, option: number): Promise<{ answered: boolean }> {
+		this.assertEnabled();
+		// A running turn, the answer's own included, has no run-end yet, so nothing waits while it runs.
+		const question = pendingQuestion(readLedger(this.dir(project, task.id)));
+		if (question?.toolCallId !== toolCallId) return { answered: false };
+		const text = question.options[option];
+		if (text === undefined) throw new Error(`The question has no option ${option}`);
+		try {
+			await this.send(project, task, text);
+			return { answered: true };
+		} catch (error) {
+			// Another dev3 runs a turn of this task: the question is being answered there.
+			if (error instanceof HarnessTaskBusyError) return { answered: false };
+			throw error;
+		}
+	}
+
+	/**
+	 * The user's decision on the parked batch (H4b-2a), bound to when it parked and its hashes, never to an id the
+	 * model's provider chose (review 2577 W4). Run needs a batch that has not expired and that the card could show in
+	 * full (W5); the worker then checks the calls against their hashes before any runs.
+	 */
+	async decide(project: StorageProject & { id: string }, task: ConversationTask, binding: HarnessApprovalBinding, run: boolean): Promise<{ decided: boolean }> {
+		this.assertEnabled();
+		if (this.turns.has(task.id)) return { decided: false };
+		const view = await this.approvalView(project, task, readLedger(this.dir(project, task.id)));
+		if (!view || !sameBatch(view, binding)) return { decided: false };
+		if (run && (view.expired || !view.reviewable)) return { decided: false };
+		try {
+			await this.send(project, task, run ? APPROVED_PROMPT : DENIED_PROMPT, undefined, undefined, { run, binding });
+			return { decided: true };
+		} catch (error) {
+			if (error instanceof HarnessTaskBusyError || error instanceof HarnessApprovalStaleError) return { decided: false };
+			throw error;
+		}
+	}
+
+	/** The parked batch as its card shows it: every call in full, as the session stored it, or null where it cannot be. */
+	private async approvalView(project: StorageProject, task: ConversationTask, ledger: LedgerRecord[]): Promise<HarnessApproval | null> {
+		const parked = pendingApproval(ledger);
+		if (!parked) return null;
+		const first = parked.calls[0]?.toolCallId;
+		const stored = first ? await readStoredToolCalls(this.dir(project, task.id), harnessSessionId(task.id, ledger), first).catch(() => null) : null;
+		const calls: HarnessApprovalCall[] = parked.calls.map((call) => {
+			const found = stored?.find((each) => each.id === call.toolCallId && each.name === call.name && argsHash(each.arguments) === call.argsHash);
+			return { ...call, detail: found ? approvalDetail(found) : null };
+		});
+		return { calls, parkedAt: parked.parkedAt, expired: await this.approvalExpiry(parked, task), reviewable: calls.length > 0 && calls.every((call) => call.detail !== null) };
+	}
+
+	/** Why a parked batch can no longer run: approvals are off, a day passed, or the worktree or its commit is not the one it parked on. */
+	private async approvalExpiry(parked: HarnessParked & { parkedAt: string }, task: ConversationTask): Promise<HarnessApproval["expired"]> {
+		if (!this.approvalsOn(task)) return "off";
+		const age = (this.deps.now?.() ?? Date.now()) - Date.parse(parked.parkedAt);
+		if (!(age >= 0 && age <= APPROVAL_TTL_MS)) return "age";
+		if (!parked.head || !task.worktreePath || task.worktreePath !== parked.worktree || !this.deps.headSha) return "head";
+		const head = await this.deps.headSha(task.worktreePath).catch(() => null);
+		return head === parked.head ? null : "head";
+	}
+
+	/**
+	 * What the next turn tells the agent about the parked batch, decided under the task's lock (review 2577 N1). The
+	 * approval's own buttons decide only the batch they name; queued messages never decide one that still waits; any
+	 * other message the user sends declines it.
+	 */
+	private async turnDecision(
+		task: ConversationTask,
+		records: LedgerRecord[],
+		inbox: boolean,
+		approval?: { run: boolean; binding: HarnessApprovalBinding },
+	): Promise<HarnessTurnDecision | undefined> {
+		const parked = pendingApproval(records);
+		if (approval && !(parked && sameBatch(parked, approval.binding))) throw new HarnessApprovalStaleError();
+		if (!parked) return undefined;
+		const expired = await this.approvalExpiry(parked, task);
+		if (inbox && !expired) throw new HarnessApprovalHeldError();
+		return { decision: expired ? "expired" : approval ? (approval.run ? "run" : "deny") : "replaced", calls: parked.calls };
+	}
+
+	/** Starts one turn and resolves once it holds the task's lock; the turn's events arrive as pushes. */
+	async send(
+		project: StorageProject & { id: string },
+		task: ConversationTask,
+		text: string,
+		inboxIds?: readonly string[],
+		parts?: HarnessUserPart[],
+		approval?: { run: boolean; binding: HarnessApprovalBinding },
+	): Promise<{ runId: string }> {
+		this.assertEnabled();
+		const prompt = text.trim();
+		if (!prompt) throw new Error("An empty message is not sent");
+		if (prompt.length > MAX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_MESSAGE_CHARS} characters`);
+		if (!task.worktreePath) throw new Error("This harness task has no worktree yet: start it first");
+		const busy = this.turns.get(task.id);
+		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
+		// Claimed before the first await: a second send while this one starts is refused, never raced.
+		let settle: () => void = () => {};
+		const entry: TaskTurn = { runId: null, worker: null, stoppedBy: null, message: [], messagesEnded: 0, settled: new Promise((resolve) => (settle = resolve)) };
+		this.turns.set(task.id, entry);
+		const release = () => {
+			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
+			settle();
+		};
+		try {
+			const { choice, account } = await this.composer(task);
+			if (!choice) throw new HarnessNoAccountError();
+			await this.fixAccount(project, task, account);
+			entry.worker = this.deps.worker(await this.deps.account(choice.accountId));
+			const decide = (records: LedgerRecord[]) => this.turnDecision(task, records, inboxIds !== undefined, approval);
+			return await this.start(project, task, prompt, choice, entry, release, inboxIds, parts, decide);
+		} catch (error) {
+			release();
+			throw error;
+		}
+	}
+
+	private start(
+		project: StorageProject & { id: string },
+		task: ConversationTask,
+		prompt: string,
+		choice: HarnessComposerChoice,
+		entry: TaskTurn,
+		release: () => void,
+		inboxIds?: readonly string[],
+		parts?: HarnessUserPart[],
+		decide?: (records: LedgerRecord[]) => Promise<HarnessTurnDecision | undefined>,
+	): Promise<{ runId: string }> {
+		const worker = entry.worker as HarnessAccountWorker;
+		const ids = { projectId: project.id, taskId: task.id };
+		const stream = new DeltaStream((kind, delta) => {
+			if (!entry.runId) return;
+			const last = entry.message[entry.message.length - 1];
+			if (last?.kind === kind) last.text += delta;
+			else entry.message.push({ kind, text: delta });
+			this.deps.push({ ...ids, runId: entry.runId, kind: kind === "text" ? "assistant-delta" : "thinking-delta", delta });
+		});
+		const progress = new ToolProgress((toolCallId, tail) => {
+			if (entry.runId) this.deps.push({ ...ids, runId: entry.runId, kind: "tool-progress", toolCallId, tail });
+		});
+		const early: HarnessEvent[] = [];
+		const forward = (runId: string, event: HarnessEvent) => {
+			// A call codemode makes inside its own is not stored with the turn: a card for it would vanish at the reload (review 2571 W3).
+			const nested = typeof event.parentToolCallId === "string";
+			const toolCallId = typeof event.toolCallId === "string" && !nested ? event.toolCallId : null;
+			if (event.type === "message_update") {
+				const update = event.assistantMessageEvent as { type?: string; delta?: unknown } | undefined;
+				if (typeof update?.delta !== "string") return;
+				if (update.type === "text_delta") stream.add("text", update.delta);
+				else if (update.type === "thinking_delta") stream.add("thinking", update.delta);
+			} else if (event.type === "message_end" && (event.message as { role?: string } | undefined)?.role === "assistant") {
+				stream.flush();
+				// pi appends the message to its session in the same tick it emits this: the transcript carries it from here.
+				entry.message = [];
+				entry.messagesEnded++;
+				this.deps.push({ ...ids, runId, kind: "assistant-done" });
+			} else if (event.type === "tool_execution_start" && toolCallId) {
+				stream.flush();
+				const name = typeof event.toolName === "string" ? event.toolName : "tool";
+				this.deps.push({ ...ids, runId, kind: "tool-started", toolCallId, name, args: clipToolArgs(name, event.args) });
+			} else if (event.type === "tool_execution_update" && toolCallId) {
+				progress.update(toolCallId, toolProgressTail(event.partialResult));
+			} else if (event.type === "tool_execution_end" && toolCallId) {
+				stream.flush();
+				progress.end(toolCallId);
+				this.deps.push({ ...ids, runId, kind: "tool-ended", toolCallId, result: toolResultView(event.result, event.isError === true) });
+			}
+		};
+		let started: (runId: string) => void = () => {};
+		const startedRun = new Promise<string>((resolve) => (started = resolve));
+		const context = this.deps.turnContext?.(ids) ?? Promise.resolve({});
+		const turn = context.then((extra) => runHarnessTaskTurn({
+			...extra,
+			dev3Home: this.deps.dev3Home,
+			project,
+			task: { id: task.id, worktreePath: task.worktreePath as string, foreignCode: task.foreignCode },
+			worker,
+			prompt,
+			inboxIds,
+			stoppedBy: () => entry.stoppedBy,
+			model: choice.model ?? undefined,
+			approvals: this.approvalsOn(task),
+			decide,
+			headSha: this.deps.headSha,
+			onStarted: (runId) => {
+				entry.runId = runId;
+				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started" }));
+				this.deps.push({
+					...ids,
+					runId,
+					kind: "turn-started",
+					prompt: clip(prompt, MAX_PUSHED_PROMPT_CHARS),
+					at: new Date().toISOString(),
+					...(parts ? { parts: parts.map(clipPart) } : {}),
+				});
+				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
+				if (entry.stoppedBy) worker.abort(runId);
+				// A worker that answered before the turn was handed back to us: its first events are not lost.
+				for (const event of early.splice(0)) forward(runId, event);
+				started(runId);
+			},
+			onEvent: (event) => {
+				if (entry.runId) forward(entry.runId, event);
+				else early.push(event);
+			},
+		}));
+		// What arrived during a turn pi answered goes out as the next one. A stopped turn, or one that never
+		// reached pi (refused, failed), drains nothing: the next would end the same way, again and again.
+		const after = (answered: boolean): boolean => answered && entry.runId !== null && !entry.stoppedBy;
+		void turn
+			.then(
+				(result) => {
+					const drainNext = after(result.outcome !== "refused" && result.promptSent !== false);
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: result.error, stopCause: result.stopCause, question: result.question?.question, approval: approvalSummary(result.parked) }, release);
+					return drainNext;
+				},
+				(error) => {
+					after(false);
+					this.ended(ids, entry, stream, progress, { outcome: "error", error: String((error as Error)?.message ?? error) }, release);
+					return false;
+				},
+			)
+			.then((drainNext) => (drainNext ? this.drain(project, task) : undefined));
+		// Busy, off or a failed ledger write rejects before the turn starts: the caller hears it.
+		return Promise.race([startedRun, turn.then(() => startedRun)]).then((runId) => ({ runId }));
+	}
+
+	/** True when a turn of this task was running or starting here; one still starting stops as it starts. */
+	abort(taskId: string, by: HarnessStoppedBy = "user"): boolean {
+		const entry = this.turns.get(taskId);
+		if (!entry) return false;
+		entry.stoppedBy ??= by;
+		if (entry.runId && entry.worker) entry.worker.abort(entry.runId);
+		return true;
+	}
+
+	/** Stops the task's turn and waits for it to end: its worktree is about to go, so nothing is sent until `reopen`. */
+	async stopTask(taskId: string, waitMs = STOP_WAIT_MS): Promise<void> {
+		this.closing.add(taskId);
+		const entry = this.turns.get(taskId);
+		if (!entry || !this.abort(taskId, "teardown")) return;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		await Promise.race([entry.settled, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
+		clearTimeout(timer);
+	}
+
+	/** The task runs again (started, reopened, or the user sends to it): its queue drains again. */
+	reopen(taskId: string): void {
+		this.closing.delete(taskId);
+	}
+
+	/**
+	 * The user's Restart: the running turn stops, later turns go to a fresh pi session, and the task's description
+	 * is its first message again, as a terminal agent's launch prompt is. What waited for the old conversation,
+	 * a queue the user stopped included, is dropped with it (review 2585 W1). The old conversation stays on disk.
+	 */
+	async restart(project: StorageProject & { id: string }, task: ConversationTask, brief: string): Promise<void> {
+		this.assertEnabled();
+		await this.stopTask(task.id);
+		try {
+			const dir = this.dir(project, task.id);
+			if (this.turns.has(task.id) || runLockLive(dir)) throw new Error("The task's turn has not stopped yet: try again in a moment");
+			mkdirSync(dir, { recursive: true });
+			removeInboxMessages(dir, this.waiting(project, task).map((message) => message.id));
+			appendLedger(dir, { type: "new-conversation", at: new Date().toISOString(), generation: conversationGeneration(readLedger(dir)) + 1 });
+		} finally {
+			this.reopen(task.id);
+		}
+		// An open view drops the old transcript and reads the new one (review 2585 W3).
+		this.deps.push({ projectId: project.id, taskId: task.id, runId: "", kind: "restarted" });
+		this.pushQueued(project, task);
+		if (brief.trim()) this.enqueue(project, task, brief, { first: true });
+		else this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.reconcile(ids));
+	}
+
+	private ended(
+		ids: { projectId: string; taskId: string },
+		entry: TaskTurn,
+		stream: DeltaStream,
+		progress: ToolProgress,
+		end: { outcome: HarnessTurnOutcome; error?: string; stopCause?: HarnessStopCause; question?: string; approval?: string },
+		release: () => void,
+	): void {
+		const { outcome, error } = end;
+		stream.flush();
+		stream.close();
+		progress.close();
+		release();
+		// A send refused before its run started has nothing to end: the caller got the error.
+		if (!entry.runId) return;
+		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", ...end }));
+		this.deps.push({ ...ids, runId: entry.runId, kind: "turn-ended", outcome, ...(error ? { error: clip(error, MAX_PUSHED_ERROR_CHARS) } : {}) });
+	}
+}

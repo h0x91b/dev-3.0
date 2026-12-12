@@ -22,6 +22,7 @@ import nativePaneLab from "./ru/nativePaneLab";
 import panes from "./ru/panes";
 import tour from "./ru/tour";
 import fileExplorer from "./ru/fileExplorer";
+import harness from "./ru/harness";
 
 const ru: TranslationRecord & Record<string, string> = {
 	...common,
@@ -47,6 +48,7 @@ const ru: TranslationRecord & Record<string, string> = {
 	...panes,
 	...tour,
 	...fileExplorer,
+	...harness,
 };
 
 export default ru;

@@ -165,6 +165,7 @@ const settings = {
 	"settings.cantDeleteDefault": "Default agents cannot be deleted",
 	"settings.defaultAgent": "Default agent",
 	"settings.defaultAgentDesc": "Agent used for new tasks",
+	"settings.defaultAgentDev3Off": "dev3 is your default, but Own harness is off, so tasks launch on {agent}. Turn Own harness on in Advanced Experience to use dev3 again.",
 	"settings.defaultConfig": "Default configuration",
 	"settings.defaultConfigDesc": "Configuration applied when launching tasks",
 	"settings.coordinatorAgent": "Coordinator agent",
@@ -760,6 +761,7 @@ const settings = {
 	// Agent Accounts (account switcher)
 	"settings.agentAccounts": "Agent accounts",
 	"settings.agentAccountsDesc": "Keep multiple logins per agent CLI and hot-swap the active one without re-login.",
+	"settings.agentAccountsDescWithHarness": "Sign-ins for dev3's own harness, and multiple logins per agent CLI that you hot-swap without re-login.",
 	"settings.accountsDefaultLogin": "Default login ({dir})",
 	"settings.accountsProjectLogin": "Project login ({dir})",
 	"settings.accountsNotSignedIn": "Not signed in",
@@ -925,7 +927,7 @@ const settings = {
 		"While this is off the feature leaves no trace — no header control, no shortcut, no menu item, no palette command. Messages are still recorded on disk either way, so turning it on later shows the history you already have. Unread state is per browser, so reading on the desktop leaves a phone badge lit.",
 	"settings.ownHarness": "Own harness (beta)",
 	"settings.ownHarnessDesc":
-		"Lets a task run its agent inside dev3 instead of a terminal. Turning it on adds a Runs in choice to New Task. In this build a harness task gets its folder and an empty conversation view; the agent itself arrives in a later beta.",
+		"Lets a task run its agent inside dev3 instead of a terminal. Turning it on adds a Runs in choice to New Task and a dev3 harness section to Settings → Accounts, where you sign in. You talk to a harness task's agent in its conversation view. Beta: text replies only for now.",
 	"settings.ownHarnessCaveat":
 		"While this is off, harness tasks stay on disk but are hidden everywhere: the board, search, the dev3 CLI and notifications. Turn it back on to see them again.",
 	"settings.ownHarnessHiddenCount_one": "{count} harness task is kept on disk and hidden.",
@@ -1231,7 +1233,7 @@ const settings = {
 	"boardCopy.failed.other": "Board copy for {name} not written. dev3 tries again in 30 seconds.",
 	// Settings → Extensions (board-view extensions)
 	"settings.categoryExtensions": "Extensions",
-	"settings.categoryExtensionsDesc": "Built-in board views, and extensions that add views and palette commands.",
+	"settings.categoryExtensionsDesc": "Built-in board views, and extensions that add views, palette commands and conversation renderers.",
 	"extensions.killSwitch": "Third-party extensions",
 	"extensions.killSwitchDesc": "Turns every extension off at once. Built-in board views keep working.",
 	"extensions.killSwitchLockedEnv": "Turned off for this launch by DEV3_EXTENSIONS=off.",
@@ -1240,7 +1242,7 @@ const settings = {
 	"extensions.builtinsDesc": "Choose which views the board switcher offers.",
 	"extensions.alwaysOn": "Always on: the fallback view",
 	"extensions.installedTitle": "Installed extensions",
-	"extensions.installedDesc": "Board views and palette commands from you and third parties. They run with the same rights as dev3.",
+	"extensions.installedDesc": "Board views, palette commands and conversation renderers from you and third parties. They run with the same rights as dev3.",
 	"extensions.empty": "No extensions installed.",
 	"extensions.emptyHint": "To build one, see docs/extensions.md in the dev3 repository.",
 	"extensions.install": "Install from folder…",
@@ -1276,6 +1278,7 @@ const settings = {
 	"extensions.views": "Views: {views}",
 	"extensions.commands_one": "{count} palette command",
 	"extensions.commands_other": "{count} palette commands",
+	"extensions.harness": "Draws in dev3 conversations",
 	"extensions.inspectFailed": "This folder is not a dev3 extension: {error}",
 	"extensions.actionFailed": "Could not change extensions: {error}",
 	"extensions.installed": "{name} installed",
@@ -1289,6 +1292,7 @@ const settings = {
 	"extensions.consent.views": "Adds board views: {views}",
 	"extensions.consent.commands_one": "Adds {count} command to the command palette",
 	"extensions.consent.commands_other": "Adds {count} commands to the command palette",
+	"extensions.consent.harness": "Reads dev3 agent conversations and draws parts of them: replies, tool calls, side panels",
 	"extensions.consent.folder": "Folder",
 	"extensions.consent.incompatible": "It needs dev3 extension API {range} and this app provides {version}, so it stays off until it is updated.",
 	"extensions.consent.cancel": "Cancel",

@@ -1,9 +1,13 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import type { PreparingStage, Project, Task } from "../../shared/types";
 import { getPreparingStageProgress } from "../../shared/types";
 import { api } from "../rpc";
 import { toast } from "../toast";
 import { useT } from "../i18n";
+
+/** How often the running setup script's output is read again. */
+export const SETUP_OUTPUT_POLL_MS = 2000;
 
 export const PREPARING_STAGE_LABELS = {
 	"resolving-config": "task.preparingStage.resolvingConfig",
@@ -11,6 +15,7 @@ export const PREPARING_STAGE_LABELS = {
 	"creating-worktree": "task.preparingStage.creatingWorktree",
 	"applying-sparse-checkout": "task.preparingStage.applyingSparseCheckout",
 	"cloning-shared-paths": "task.preparingStage.cloningSharedPaths",
+	"running-setup": "task.preparingStage.runningSetup",
 	"launching-pty": "task.preparingStage.launchingPty",
 } as const satisfies Record<PreparingStage, string>;
 
@@ -40,6 +45,8 @@ function TaskPreparingView({ task, project, onCancelled }: TaskPreparingViewProp
 		),
 	);
 	const stageLabel = t(PREPARING_STAGE_LABELS[stage]);
+	// A terminal task streams its setup in its pane; a dev3 task runs it headless, so its output is shown here.
+	const showsSetupOutput = stage === "running-setup" && isDev3Variant(task);
 
 	async function handleCancel() {
 		if (cancelling) return;
@@ -75,6 +82,7 @@ function TaskPreparingView({ task, project, onCancelled }: TaskPreparingViewProp
 						style={{ width: `${progress}%` }}
 					/>
 				</div>
+				{showsSetupOutput && <SetupScriptOutput taskId={task.id} projectId={project.id} />}
 				<div className="flex justify-end pt-2">
 					<button
 						onClick={handleCancel}
@@ -86,6 +94,50 @@ function TaskPreparingView({ task, project, onCancelled }: TaskPreparingViewProp
 				</div>
 			</div>
 		</div>
+	);
+}
+
+/** The headless setup script's last lines (redacted host-side), read again while it runs. */
+function SetupScriptOutput({ taskId, projectId }: { taskId: string; projectId: string }) {
+	const t = useT();
+	const [tail, setTail] = useState("");
+	const outputRef = useRef<HTMLPreElement>(null);
+	// Follows the newest line, like a terminal, until the user scrolls up to read.
+	const following = useRef(true);
+	useLayoutEffect(() => {
+		const el = outputRef.current;
+		if (el && following.current) el.scrollTop = el.scrollHeight;
+	}, [tail]);
+	useEffect(() => {
+		let cancelled = false;
+		const read = () => {
+			api.request.getSetupScriptOutput({ taskId, projectId }).then(
+				(output) => {
+					if (!cancelled) setTail(output.tail);
+				},
+				() => {},
+			);
+		};
+		read();
+		const timer = setInterval(read, SETUP_OUTPUT_POLL_MS);
+		return () => {
+			cancelled = true;
+			clearInterval(timer);
+		};
+	}, [taskId, projectId]);
+	return (
+		<pre
+			ref={outputRef}
+			onScroll={(event) => {
+				const el = event.currentTarget;
+				following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+			}}
+			data-testid="setup-script-output"
+			aria-label={t("task.setupOutputLabel")}
+			className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-base px-3 py-2 font-mono text-xs text-fg-2"
+		>
+			{tail || t("task.setupOutputEmpty")}
+		</pre>
 	);
 }
 

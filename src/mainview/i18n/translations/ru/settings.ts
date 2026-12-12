@@ -171,6 +171,7 @@ const settings = {
 	"settings.cantDeleteDefault": "Встроенные агенты нельзя удалить",
 	"settings.defaultAgent": "Агент по умолчанию",
 	"settings.defaultAgentDesc": "Агент для запуска новых задач",
+	"settings.defaultAgentDev3Off": "По умолчанию выбран dev3, но «Собственный харнесс» выключен, поэтому задачи запускаются на {agent}. Включите его в разделе «Продвинутые возможности», чтобы снова запускать dev3.",
 	"settings.defaultConfig": "Конфигурация по умолчанию",
 	"settings.defaultConfigDesc": "Конфигурация при запуске задач",
 	"settings.coordinatorAgent": "Агент координатора",
@@ -794,6 +795,7 @@ const settings = {
 	// Agent Accounts (account switcher)
 	"settings.agentAccounts": "Аккаунты агентов",
 	"settings.agentAccountsDesc": "Храните несколько логинов на агента и переключайте активный без повторного входа.",
+	"settings.agentAccountsDescWithHarness": "Входы для собственного harness dev3 и несколько логинов на агента с переключением без повторного входа.",
 	"settings.accountsDefaultLogin": "Вход по умолчанию ({dir})",
 	"settings.accountsProjectLogin": "Вход проекта ({dir})",
 	"settings.accountsNotSignedIn": "Вход не выполнен",
@@ -959,7 +961,7 @@ const settings = {
 		"Пока выключено, от функции не остаётся следа — ни кнопки в шапке, ни горячей клавиши, ни пункта меню, ни команды палитры. Сообщения пишутся на диск в любом случае, поэтому при включении вы увидите уже накопленную историю. Отметка о прочтении хранится в браузере, так что прочитанное на десктопе оставит значок на телефоне зажжённым.",
 	"settings.ownHarness": "Собственный харнесс (бета)",
 	"settings.ownHarnessDesc":
-		"Задача запускает агента внутри dev3, а не в терминале. После включения в окне новой задачи появится выбор «Где работает». В этой сборке harness-задача получает свою папку и пустой экран разговора; сам агент появится в следующей бете.",
+		"Задача запускает агента внутри dev3, а не в терминале. После включения в окне новой задачи появится выбор «Где работает», а в Настройки → Аккаунты — раздел dev3 harness, где выполняется вход. С агентом harness-задачи вы общаетесь в её экране разговора. Бета: пока только текстовые ответы.",
 	"settings.ownHarnessCaveat":
 		"Пока выключено, harness-задачи остаются на диске, но скрыты везде: на доске, в поиске, в dev3 CLI и в уведомлениях. Включите снова, чтобы их увидеть.",
 	"settings.ownHarnessHiddenCount_one": "{count} harness-задача хранится на диске и скрыта.",
@@ -1285,7 +1287,7 @@ const settings = {
 	"boardCopy.failed.other": "Копия доски для {name} не записана. dev3 повторит через 30 секунд.",
 	// Settings → Extensions (board-view extensions)
 	"settings.categoryExtensions": "Расширения",
-	"settings.categoryExtensionsDesc": "Встроенные виды доски и расширения, которые добавляют виды и команды палитры.",
+	"settings.categoryExtensionsDesc": "Встроенные виды доски и расширения, которые добавляют виды, команды палитры и отрисовку разговоров.",
 	"extensions.killSwitch": "Сторонние расширения",
 	"extensions.killSwitchDesc": "Выключает все расширения разом. Встроенные виды доски продолжают работать.",
 	"extensions.killSwitchLockedEnv": "Выключены на этот запуск переменной DEV3_EXTENSIONS=off.",
@@ -1294,7 +1296,7 @@ const settings = {
 	"extensions.builtinsDesc": "Какие виды предлагает переключатель доски.",
 	"extensions.alwaysOn": "Всегда включён: запасной вид",
 	"extensions.installedTitle": "Установленные расширения",
-	"extensions.installedDesc": "Виды доски и команды палитры от вас и сторонних авторов. Они работают с теми же правами, что и dev3.",
+	"extensions.installedDesc": "Виды доски, команды палитры и отрисовка разговоров от вас и сторонних авторов. Они работают с теми же правами, что и dev3.",
 	"extensions.empty": "Расширения не установлены.",
 	"extensions.emptyHint": "Как написать своё — см. docs/extensions.md в репозитории dev3.",
 	"extensions.install": "Установить из папки…",
@@ -1334,6 +1336,7 @@ const settings = {
 	"extensions.commands_few": "{count} команды палитры",
 	"extensions.commands_many": "{count} команд палитры",
 	"extensions.commands_other": "{count} команды палитры",
+	"extensions.harness": "Рисует в разговорах dev3",
 	"extensions.inspectFailed": "Эта папка не расширение dev3: {error}",
 	"extensions.actionFailed": "Не удалось изменить расширения: {error}",
 	"extensions.installed": "{name} установлено",
@@ -1349,6 +1352,7 @@ const settings = {
 	"extensions.consent.commands_few": "Добавляет {count} команды в палитру команд",
 	"extensions.consent.commands_many": "Добавляет {count} команд в палитру команд",
 	"extensions.consent.commands_other": "Добавляет {count} команды в палитру команд",
+	"extensions.consent.harness": "Читает разговоры агентов dev3 и рисует их части: ответы, вызовы инструментов, боковые панели",
 	"extensions.consent.folder": "Папка",
 	"extensions.consent.incompatible": "Ему нужен API расширений dev3 {range}, а это приложение даёт {version}, поэтому оно останется выключенным до обновления.",
 	"extensions.consent.cancel": "Отмена",

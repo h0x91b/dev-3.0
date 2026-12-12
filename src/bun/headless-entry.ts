@@ -50,6 +50,7 @@ import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { startBackgroundSchedulers, stopBackgroundSchedulers } from "./background-schedulers";
 import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
 import { setOwnHarnessEnabled } from "./harness-visibility";
+import { configureHarnessRuntime } from "./harness/runner";
 
 const log = createLogger("headless");
 
@@ -191,6 +192,7 @@ if (headlessViews) {
 	configureHandoffWorker(resolve(workersDir, "conversation-handoff-worker.js"));
 	configureClonefileWorker(resolve(workersDir, "clonefile-worker.js"));
 	configureWorktreeCleanupWorker(resolve(workersDir, "worktree-cleanup-worker.js"));
+	configureHarnessRuntime(resolve(workersDir, ".."));
 }
 
 // ── Ensure ~/.dev3.0/bin/dev3 resolves to this binary ──

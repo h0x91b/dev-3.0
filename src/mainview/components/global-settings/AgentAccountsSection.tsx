@@ -15,6 +15,7 @@ import { api, isElectrobun } from "../../rpc";
 import AccountLoginModal, { AGENT_NAMES, loginPhaseTitle } from "./AccountLoginModal";
 import { confirm } from "../../confirm";
 import { toast } from "../../toast";
+import HarnessAccountsBlock from "./HarnessAccountsBlock";
 import type { TFunction } from "../../i18n";
 import { AGENT_ACCOUNTS_CHANGED_EVENT, notifyAgentAccountsChanged, usePinnedClaudeLogins } from "../AgentAccountIndicator";
 import Tooltip from "../Tooltip";
@@ -825,7 +826,7 @@ function LoginInProgressRow({ login, reloginLabel, onOpen, onCancel, t }: { logi
 	);
 }
 
-export default function AgentAccountsSection({ t }: { t: TFunction }) {
+export default function AgentAccountsSection({ t, ownHarness = false }: { t: TFunction; ownHarness?: boolean }) {
 	const [state, setState] = useState<AgentAccountsState | null>(null);
 	const pinnedLogins = usePinnedClaudeLogins();
 	const [logins, setLogins] = useState<Record<AgentAccountKind, AccountLoginState | null>>({ claude: null, codex: null, omp: null, pi: null, agy: null });
@@ -1269,7 +1270,7 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 			<SettingsEntry anchor="agent-accounts">
 				<SettingsSection
 					title={t("settings.agentAccounts")}
-					description={t("settings.agentAccountsDesc")}
+					description={t(ownHarness ? "settings.agentAccountsDescWithHarness" : "settings.agentAccountsDesc")}
 					helpTopicId="settings.accounts"
 				>
 					<p className="text-fg-muted text-xs">…</p>
@@ -1349,9 +1350,11 @@ export default function AgentAccountsSection({ t }: { t: TFunction }) {
 		<SettingsEntry anchor="agent-accounts">
 			<SettingsSection
 				title={t("settings.agentAccounts")}
-				description={t("settings.agentAccountsDesc")}
+				description={t(ownHarness ? "settings.agentAccountsDescWithHarness" : "settings.agentAccountsDesc")}
 				helpTopicId="settings.accounts"
 			>
+			{/* Own harness off = hidden, like harness tasks: its accounts stay on disk. */}
+			{ownHarness ? <HarnessAccountsBlock t={t} /> : null}
 			{renderAgentBlock(
 				"claude",
 				"Claude Code",

@@ -1194,6 +1194,20 @@ describe("GlobalSettings", () => {
 		});
 	});
 
+	describe("own harness", () => {
+		it("re-counts the dev3 tasks it will hide when the switch turns off", async () => {
+			setupMocks(mockAgents, { ...mockGlobalSettings, experimentalOwnHarness: true });
+			mockedApi.request.getHarnessTaskCount.mockResolvedValueOnce({ count: 0 }).mockResolvedValue({ count: 2 });
+			const user = userEvent.setup();
+			renderGlobalSettings("system");
+			await waitForLoad();
+
+			await user.click(await screen.findByLabelText("Own harness (beta)"));
+
+			expect(await screen.findByText("2 harness tasks are kept on disk and hidden.")).toBeInTheDocument();
+		});
+	});
+
 	describe("system settings", () => {
 		it("defaults the daily task-file cleanup to on and stores only an explicit opt-out", async () => {
 			setupMocks(mockAgents, { ...mockGlobalSettings });

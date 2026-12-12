@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Project, Task } from "../../../shared/types";
 import { I18nProvider } from "../../i18n";
 import TaskWorkspacePane from "../TaskWorkspacePane";
@@ -11,12 +11,26 @@ vi.mock("../../rpc", () => ({
 		exitCopyModeAllPanes: vi.fn(() => Promise.resolve()),
 		readArtifactContent: vi.fn(() => Promise.resolve({ html: "<p>hi</p>", assets: [], downloadKind: "html" })),
 		getTaskReview: vi.fn(() => Promise.resolve(null)),
+		wakeDev3Task: vi.fn(() => Promise.resolve({ id: "t1", hibernated: false })),
 	} },
 	isElectrobun: false,
 }));
 
 vi.mock("../TaskTerminal", () => ({
 	default: ({ taskId }: { taskId: string }) => <div data-testid="terminal-view">terminal:{taskId}</div>,
+}));
+
+vi.mock("../HarnessConversationView", () => ({
+	default: ({ taskId, hibernated, onWake }: { taskId: string; hibernated?: boolean; onWake?: () => Promise<void> }) => (
+		<div data-testid="harness-conversation-view">
+			harness:{taskId}
+			{hibernated && <button type="button" onClick={() => void onWake?.()}>wake</button>}
+		</div>
+	),
+}));
+
+vi.mock("../TaskPreparingView", () => ({
+	default: ({ task }: { task: Task }) => <div data-testid="preparing-view">preparing:{task.id}</div>,
 }));
 
 vi.mock("../TaskDiffViewer", () => ({
@@ -158,14 +172,29 @@ describe("TaskWorkspacePane artifact dock", () => {
 });
 
 describe("TaskWorkspacePane — harness task", () => {
-	it("shows the empty conversation view instead of a terminal and leaves tmux alone", async () => {
+	it("shows the conversation view instead of a terminal and leaves tmux alone", async () => {
 		const { api } = await import("../../rpc");
 		vi.mocked(api.request.exitCopyModeAllPanes).mockClear();
-		const harnessTask = { ...task, agentHost: "harness" as const };
+		const harnessTask = { ...task, agentId: "builtin-dev3" };
 		renderPane({ tasks: [harnessTask] });
 		expect(screen.getByTestId("harness-conversation-view")).toBeInTheDocument();
-		expect(screen.getByRole("heading", { name: "No conversation yet" })).toBeInTheDocument();
+		expect(screen.getByTestId("harness-conversation-view")).toHaveTextContent("harness:t1");
 		expect(screen.queryByTestId("terminal-view")).toBeNull();
 		expect(api.request.exitCopyModeAllPanes).not.toHaveBeenCalled();
+	});
+
+	it("tells a hibernated dev3 task's conversation so, and its Wake wakes the task and updates the board", async () => {
+		const { api } = await import("../../rpc");
+		const dispatch = vi.fn();
+		renderPane({ tasks: [{ ...task, agentId: "builtin-dev3", hibernated: true }], dispatch });
+		fireEvent.click(screen.getByRole("button", { name: "wake" }));
+		await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: { id: "t1", hibernated: false } }));
+		expect(api.request.wakeDev3Task).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1" });
+	});
+
+	it("shows the preparing view, not an empty conversation, while the task is being prepared", () => {
+		renderPane({ tasks: [{ ...task, agentId: "builtin-dev3", preparing: true }] });
+		expect(screen.getByTestId("preparing-view")).toHaveTextContent("preparing:t1");
+		expect(screen.queryByTestId("harness-conversation-view")).toBeNull();
 	});
 });
