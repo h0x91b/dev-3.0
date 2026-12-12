@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { HarnessApproval, HarnessApprovalBinding, HarnessApprovalDecision, HarnessBlock } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
-import { ToolCard } from "./HarnessBlocks";
+import { ToolCardChain } from "../harness-slots/tool-renderers";
 
 interface ApprovalCardProps {
 	approval: HarnessApproval;
@@ -167,7 +167,7 @@ export function ApprovalRecord({ decision, blocks, projectId, taskId }: { decisi
 			<p className="text-xs text-fg-3">{t(DECISION_KEY[decision] ?? "harness.approvalChanged")}</p>
 			{blocks.map((block) =>
 				block.kind === "tool" ? (
-					<ToolCard
+					<ToolCardChain
 						key={block.id}
 						id={block.id}
 						name={block.name}

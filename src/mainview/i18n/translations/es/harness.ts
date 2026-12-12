@@ -129,6 +129,7 @@ const harness = {
 	"harnessSignIn.succeeded": "Sesión iniciada: {name}",
 	"harnessSignIn.succeededBody": "Las tareas del harness ya pueden usar esta cuenta.",
 	"harnessSignIn.failed": "El inicio de sesión no terminó",
+	"harnessPanels.open": "Abrir {title}",
 } as const;
 
 export default harness;

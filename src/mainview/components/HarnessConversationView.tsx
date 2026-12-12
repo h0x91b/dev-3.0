@@ -1,9 +1,10 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { HarnessAgentMessagePart, HarnessApprovalBinding, HarnessBlock, HarnessQuestion, HarnessToolResult, HarnessTranscriptMessage, HarnessUserPart } from "../../shared/harness-conversation";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
-import { type OpenTools, OpenToolsContext, ThinkingCard, ToolCard, type ToolState } from "../harness/HarnessBlocks";
+import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
+import { ToolCardChain } from "../harness-slots/tool-renderers";
 import HarnessComposer from "../harness/HarnessComposer";
-import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, useHarnessConversation } from "../harness/useHarnessConversation";
+import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useT } from "../i18n";
 import { api } from "../rpc";
 import { AgentTrafficIcon } from "./HeaderIcons";
@@ -226,7 +227,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 					return <QuestionCard key={block.id} question={pending ?? question} onAnswer={pending ? onAnswer : undefined} projectId={projectId} taskId={taskId} />;
 				}
 				return (
-					<ToolCard
+					<ToolCardChain
 						key={block.id}
 						id={block.id}
 						name={block.name}
@@ -396,8 +397,8 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 		);
 	}
 
-	const { composer, runningRunId, interrupted, newerVersion, queued } = state.conversation;
-	const running = runningRunId ?? live?.runId ?? null;
+	const { composer, interrupted, newerVersion, queued } = state.conversation;
+	const running = runningRunIdOf(state.conversation, live);
 	// The host's own record of the question, not one read from the transcript; gone once any turn starts.
 	const pendingQuestion = running === null && !newerVersion ? state.conversation.question : null;
 	// The host's record of the parked batch (H4b-2a), with its expiry checked on the host.

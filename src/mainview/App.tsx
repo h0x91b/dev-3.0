@@ -112,6 +112,7 @@ import TaskSwitcherOverlay from "./components/TaskSwitcherOverlay";
 import GoToPalette, { type GoToMode } from "./components/GoToPalette";
 import CommandPaletteModal from "./components/CommandPaletteModal";
 import { runCommandSafely, type PaletteCommand } from "./commands/registry";
+import { isHarnessTaskIn } from "./commands/public";
 import { isBoardMounted, runBoardViewCommand } from "./board-views/view-commands";
 import CoordinatorFinderModal from "./components/CoordinatorFinderModal";
 import OpenInPickerModal from "./components/OpenInPickerModal";
@@ -3617,6 +3618,7 @@ function App() {
 						hasTask: Boolean(routeTaskId(state.route)),
 						projectId: getProjectIdForRoute(state.route) ?? null,
 						taskId: routeTaskId(state.route),
+						harnessTask: isHarnessTaskIn(state, routeTaskId(state.route)),
 						isVirtual: state.projects.find((p) => p.id === getProjectIdForRoute(state.route))?.kind === "virtual",
 						gitless: (() => {
 							const project = state.projects.find((p) => p.id === getProjectIdForRoute(state.route));
