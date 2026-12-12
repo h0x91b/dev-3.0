@@ -35,7 +35,7 @@ let dev3Home: string;
 beforeEach(() => {
 	dev3Home = mkdtempSync(join(tmpdir(), "harness-inbox-rpc-"));
 	// Nothing drains here: only what gets queued is under test.
-	_setHarnessConversationDeps({ dev3Home, liveTask: async () => null, push: () => {}, piAccounts: async () => ({ accounts: [], activeId: null }) });
+	_setHarnessConversationDeps({ dev3Home, liveTask: async () => null, push: () => {}, harnessAccounts: async () => ({ accounts: [], activeId: null }) });
 	vi.mocked(data.getProject).mockResolvedValue(project as never);
 	setOwnHarnessEnabled(true);
 });
@@ -100,7 +100,7 @@ describe("waking a harness task (review 2575 W2)", () => {
 		_setHarnessConversationDeps({
 			dev3Home,
 			push: () => {},
-			piAccounts: async () => ({ accounts: [{ id: "a1", label: "A", signedIn: true }], activeId: "a1" }),
+			harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", signedIn: true }], activeId: "a1" }),
 			account: async (id) => ({ id, agentDir: "/accounts/a1" }),
 			worker: () => worker,
 			bundledPiVersion: () => null,

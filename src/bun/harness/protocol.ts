@@ -4,6 +4,7 @@
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
+import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 
 /** One harness turn: one user message, run to settle, then everything task-specific is dropped. */
 export interface HarnessTurnRequest {
@@ -93,7 +94,23 @@ export type HostToWorker =
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */
 	| { op: "stats" }
 	/** The models this account can run: pi's built-in list and its `models.json`, narrowed to signed-in providers. */
-	| { op: "models"; requestId: string };
+	| { op: "models"; requestId: string }
+	/** The providers this runtime can sign in to, and how. */
+	| { op: "sign-in-providers"; requestId: string }
+	/** Runs one provider sign-in into the account's auth.json; its prompts and events come back with `loginId`. */
+	| { op: "sign-in"; loginId: string; providerId: string; method: HarnessSignInMethod; deviceId: string }
+	/** The user's answer to a prompt; `cancel` rejects it, which ends the sign-in. */
+	| { op: "sign-in-answer"; loginId: string; promptId: string; value?: string; cancel?: boolean }
+	| { op: "sign-in-cancel"; loginId: string }
+	/** Removes one provider's credential from the account. */
+	| { op: "sign-out"; requestId: string; providerId: string };
+
+/** What a running sign-in shows the user; the provider's own words, relayed as they come. */
+export type HarnessSignInEvent =
+	| { type: "info"; message: string; links: { url: string; label?: string }[] }
+	| { type: "auth_url"; url: string; instructions?: string }
+	| { type: "device_code"; userCode: string; verificationUri: string }
+	| { type: "progress"; message: string };
 
 export interface HarnessModelInfo {
 	provider: string;
@@ -121,7 +138,14 @@ export type WorkerToHost =
 	/** Sent every `HEARTBEAT_INTERVAL_MS` with the worker's own clock (design n4). */
 	| { type: "heartbeat"; at: number }
 	| { type: "stats"; stats: HarnessWorkerStats }
-	| { type: "models"; requestId: string; models?: HarnessModelInfo[]; error?: string };
+	| { type: "models"; requestId: string; models?: HarnessModelInfo[]; error?: string }
+	| { type: "sign-in-providers"; requestId: string; providers?: HarnessSignInProvider[]; error?: string }
+	| { type: "sign-in-prompt"; loginId: string; prompt: HarnessSignInPrompt }
+	/** The prompt is no longer wanted: the browser callback finished that step first. */
+	| { type: "sign-in-prompt-closed"; loginId: string; promptId: string }
+	| { type: "sign-in-event"; loginId: string; event: HarnessSignInEvent }
+	| { type: "sign-in-done"; loginId: string; ok: boolean; cancelled?: boolean; error?: string }
+	| { type: "sign-out"; requestId: string; error?: string };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

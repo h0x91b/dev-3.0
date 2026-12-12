@@ -1,0 +1,138 @@
+/**
+ * dev3 harness accounts: the own harness's own sign-ins, kept apart from every terminal agent's
+ * accounts (pi's included). Registry and dirs live under `~/.dev3.0/harness-accounts/`.
+ * See decisions/2026/12/12/dev3-harness-account-kind.md.
+ */
+
+/** One provider the account is signed in to. Only the provider id and type are read: never a key or token. */
+export interface HarnessSignIn {
+	provider: string;
+	type: "oauth" | "api_key";
+}
+
+export interface HarnessAccountInfo {
+	id: string;
+	label: string;
+	signIns: HarnessSignIn[];
+	createdAt: number;
+}
+
+export interface HarnessAccountsState {
+	accounts: HarnessAccountInfo[];
+	/** The account new harness tasks start on; null picks the first signed-in one. */
+	defaultId: string | null;
+}
+
+/** A way into one provider, from the bundled runtime's own capabilities. */
+export interface HarnessSignInProvider {
+	id: string;
+	name: string;
+	/** Present when the provider offers an account sign-in (a subscription, usually). */
+	oauth?: { name: string; label: string | null; subscription: boolean };
+	/** Present when the provider takes an API key. */
+	apiKey?: { name: string };
+}
+
+export type HarnessSignInMethod = "oauth" | "api_key";
+
+/** What the running sign-in asks the user for; the answer goes back with `id`. */
+export interface HarnessSignInPrompt {
+	id: string;
+	type: "text" | "secret" | "select" | "manual_code";
+	message: string;
+	placeholder?: string;
+	options?: { id: string; label: string; description?: string }[];
+}
+
+export type HarnessSignInPhase = "loading" | "choose" | "running" | "succeeded" | "failed" | "cancelled";
+
+/**
+ * One sign-in session (the modal): it lists providers, runs a sign-in, and on success the account
+ * exists. Holds no secret: answers go straight to the worker and are never kept.
+ */
+export interface HarnessSignInState {
+	sessionId: string;
+	/** The account the sign-in lands in; for a new account it is registered only on success. */
+	accountId: string;
+	isNew: boolean;
+	phase: HarnessSignInPhase;
+	providers: HarnessSignInProvider[];
+	providerId: string | null;
+	method: HarnessSignInMethod | null;
+	authUrl: { url: string; instructions?: string } | null;
+	deviceCode: { userCode: string; verificationUri: string } | null;
+	progress: string | null;
+	info: { message: string; links: { url: string; label?: string }[] } | null;
+	prompt: HarnessSignInPrompt | null;
+	error: string | null;
+}
+
+/** Providers with a name a user recognises before the runtime's own `name`. */
+const SIGN_IN_NAMES: Record<string, string> = {
+	anthropic: "Claude",
+	"openai-codex": "ChatGPT (Codex)",
+	"github-copilot": "GitHub Copilot",
+};
+
+/** The button text for a provider's account sign-in. */
+export function harnessSignInLabel(provider: HarnessSignInProvider): string {
+	const known = SIGN_IN_NAMES[provider.id];
+	if (known) return known;
+	const label = provider.oauth?.label?.replace(/^Sign in with\s+/i, "");
+	return label || provider.oauth?.name || provider.name;
+}
+
+/** The line under a sign-in button, or null when it would only repeat the button. */
+export function harnessSignInDetail(provider: HarnessSignInProvider): string | null {
+	const detail = provider.oauth?.name;
+	if (!detail) return null;
+	return detail.toLowerCase() === harnessSignInLabel(provider).toLowerCase() ? null : detail;
+}
+
+/** API-key providers by name; two that share a key name get their provider name added. */
+export function harnessApiKeyOptions(providers: readonly HarnessSignInProvider[]): { id: string; label: string }[] {
+	const withKey = providers.filter((p) => p.apiKey);
+	const count = new Map<string, number>();
+	for (const p of withKey) count.set(p.apiKey!.name, (count.get(p.apiKey!.name) ?? 0) + 1);
+	return withKey
+		.map((p) => ({ id: p.id, label: count.get(p.apiKey!.name)! > 1 ? `${p.apiKey!.name} (${p.name})` : p.apiKey!.name }))
+		.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** Subscription sign-ins first, in a stable order a user expects; the rest by name. */
+const SIGN_IN_ORDER = ["anthropic", "openai-codex", "openai", "github-copilot"];
+
+export function sortSignInProviders(providers: readonly HarnessSignInProvider[]): HarnessSignInProvider[] {
+	const rank = (p: HarnessSignInProvider) => {
+		const i = SIGN_IN_ORDER.indexOf(p.id);
+		return i === -1 ? SIGN_IN_ORDER.length : i;
+	};
+	return [...providers].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
+/** `auth.json` → its sign-ins: top-level provider ids with a credential type. Values never leave this function. */
+export function parseHarnessSignIns(json: unknown): HarnessSignIn[] {
+	if (!json || typeof json !== "object" || Array.isArray(json)) return [];
+	const signIns: HarnessSignIn[] = [];
+	for (const [provider, credential] of Object.entries(json as Record<string, unknown>)) {
+		const type = credential && typeof credential === "object" ? (credential as { type?: unknown }).type : undefined;
+		if (type === "oauth" || type === "api_key") signIns.push({ provider, type });
+	}
+	return signIns;
+}
+
+/** A signed-in provider's name on an account row; the runtime's provider list is not at hand there. */
+const PROVIDER_NAMES: Record<string, string> = {
+	anthropic: "Claude",
+	"openai-codex": "ChatGPT (Codex)",
+	openai: "OpenAI",
+	"github-copilot": "GitHub Copilot",
+	google: "Gemini",
+	"google-vertex": "Vertex AI",
+	openrouter: "OpenRouter",
+	xai: "xAI",
+};
+
+export function harnessProviderName(providerId: string): string {
+	return PROVIDER_NAMES[providerId] ?? providerId;
+}

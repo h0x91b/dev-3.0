@@ -216,11 +216,11 @@ export interface ConversationTask {
 
 export interface ConversationDeps {
 	dev3Home: string;
-	/** dev3's managed pi accounts and the registry's default one. */
-	piAccounts: () => Promise<{ accounts: HarnessComposerAccount[]; activeId: string | null }>;
-	/** pi's own startup model for an account (its settings.json), when set. */
+	/** dev3 harness accounts (not any terminal agent's) and the default one. */
+	harnessAccounts: () => Promise<{ accounts: HarnessComposerAccount[]; activeId: string | null }>;
+	/** The account's startup model (its settings.json), when set. */
 	defaultModel: (accountId: string) => HarnessModelRef | null;
-	/** The account's agent dir and env, as a terminal pi launch on it would get. */
+	/** The account's agent dir and env. */
 	account: (accountId: string) => Promise<HarnessAccount>;
 	worker: (account: HarnessAccount) => HarnessAccountWorker;
 	push: (event: HarnessConversationEvent) => void;
@@ -245,7 +245,7 @@ type TaskIds = { projectId: string; taskId: string };
 
 export class HarnessNoAccountError extends Error {
 	constructor() {
-		super("No signed-in pi account: add one in Settings → Accounts");
+		super("No dev3 harness account is signed in: add one in Settings → Accounts");
 		this.name = "HarnessNoAccountError";
 	}
 }
@@ -295,7 +295,7 @@ export class HarnessConversations {
 
 	/** The task's own choice, else the last one used anywhere, else the registry default, else any usable account. */
 	async composer(project: StorageProject, taskId: string): Promise<HarnessComposerState> {
-		const { accounts, activeId } = await this.deps.piAccounts();
+		const { accounts, activeId } = await this.deps.harnessAccounts();
 		const usable = accounts.filter((account) => account.signedIn);
 		const known = (choice: HarnessComposerChoice | null) => (choice && usable.some((a) => a.id === choice.accountId) ? choice : null);
 		const stored = readJson<unknown>(join(this.dir(project, taskId), COMPOSER_FILE));
@@ -371,8 +371,8 @@ export class HarnessConversations {
 	async setChoice(project: StorageProject, taskId: string, choice: HarnessComposerChoice): Promise<HarnessComposerState> {
 		this.assertEnabled();
 		if (!isChoice(choice)) throw new Error("A composer choice needs an account id and a model or null");
-		const { accounts } = await this.deps.piAccounts();
-		if (!accounts.some((account) => account.id === choice.accountId)) throw new Error(`Unknown pi account ${choice.accountId}`);
+		const { accounts } = await this.deps.harnessAccounts();
+		if (!accounts.some((account) => account.id === choice.accountId)) throw new Error(`Unknown dev3 harness account ${choice.accountId}`);
 		writeJson(join(this.dir(project, taskId), COMPOSER_FILE), choice);
 		return this.composer(project, taskId);
 	}

@@ -36,6 +36,7 @@ export async function applyOwnHarnessSetting(enabled: boolean, push: Push): Prom
 		for (const task of tasks) push?.("taskRemoved", { projectId: task.projectId, taskId: task.id });
 		setOwnHarnessEnabled(false);
 		// Off means nothing runs: the workers go, and with them every live turn.
+		await (await import("./rpc-handlers/harness-accounts")).closeAllHarnessSignIns();
 		await stopAllHarnessWorkers("the own harness was turned off");
 		return;
 	}

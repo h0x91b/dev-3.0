@@ -534,6 +534,10 @@ Plugin tiers:
 - **Trusted tier:** pi extensions in the account's worker (D1).
 - **Never slots:** the composer's send path, approvals, `ask_user` answers, secret prompts, account and model pickers.
 
+> Superseded in part on 2026-12-12 by `decisions/2026/12/12/dev3-harness-account-kind.md`: the harness no longer
+> offers pi accounts. It has its own account kind (Settings → Accounts → dev3 harness) with an in-app sign-in, and
+> reads only that; "pi registry" and "managed pi accounts" below now mean those accounts.
+
 **Account and model (decided 2026-12-12, option B).** The composer owns an account and model picker. The choice is
 kept per task in its D2 folder (`composer.json`) and, as the default for other tasks, in
 `<dev3Home>/data/harness-composer.json`. The default order is the task's own choice, the last one used, the pi

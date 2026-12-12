@@ -410,10 +410,10 @@ describe("HarnessConversationView", () => {
 		expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
 	});
 
-	it("disables the composer without a signed-in pi account and points to Settings → Accounts", async () => {
+	it("disables the composer without a signed-in dev3 harness account and points to Settings → Accounts", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { accounts: [], choice: null } }));
 		const navigate = renderView();
-		expect(await screen.findByText("No pi account is signed in.")).toBeInTheDocument();
+		expect(await screen.findByText("No dev3 harness account is signed in.")).toBeInTheDocument();
 		expect(input()).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 		fireEvent.keyDown(input(), { key: "Enter", metaKey: true });
@@ -474,7 +474,7 @@ describe("HarnessConversationView", () => {
 			{ provider: "fake", id: "fake-text", name: "Fake text" },
 			{ provider: "fake", id: "fake-markdown", name: "Fake markdown" },
 		]);
-		request.setHarnessComposerChoice.mockRejectedValueOnce(new Error("Unknown pi account acc-1"));
+		request.setHarnessComposerChoice.mockRejectedValueOnce(new Error("Unknown dev3 harness account acc-1"));
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
 		const trigger = screen.getByRole("button", { name: "Model" });
@@ -486,7 +486,7 @@ describe("HarnessConversationView", () => {
 		expect(trigger).toHaveTextContent("fake/fake-markdown");
 		expect(trigger).not.toHaveTextContent("Fake markdown");
 		fireEvent.click(option);
-		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the choice: Unknown pi account acc-1");
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the choice: Unknown dev3 harness account acc-1");
 		fireEvent.click(trigger);
 		await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalledTimes(2));
 	});

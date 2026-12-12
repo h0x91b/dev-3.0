@@ -28,6 +28,7 @@ vi.mock("../../../rpc", () => ({
 			getAgentAccountEnv: vi.fn(),
 			setAgentAccountEnv: vi.fn(),
 			listPinnedClaudeLogins: vi.fn().mockResolvedValue([]),
+			listHarnessAccounts: vi.fn().mockResolvedValue({ accounts: [], defaultId: null }),
 		},
 	},
 }));
@@ -83,15 +84,15 @@ function makeState(overrides?: Partial<AgentAccountsState>): AgentAccountsState 
 	};
 }
 
-function Harness() {
+function Harness({ ownHarness }: { ownHarness?: boolean }) {
 	const t = useT();
-	return <AgentAccountsSection t={t} />;
+	return <AgentAccountsSection t={t} ownHarness={ownHarness} />;
 }
 
-function renderSection() {
+function renderSection(ownHarness?: boolean) {
 	return render(
 		<I18nProvider>
-			<Harness />
+			<Harness ownHarness={ownHarness} />
 		</I18nProvider>,
 	);
 }
@@ -107,6 +108,24 @@ beforeEach(() => {
 	mockedApi.request.closeAccountLogin.mockResolvedValue(undefined);
 	mockedApi.request.getAccountLoginPtyUrl.mockResolvedValue("ws://localhost:1/?session=account-login-l1");
 	mockedConfirm.mockResolvedValue(true);
+});
+
+describe("AgentAccountsSection: the dev3 harness block", () => {
+	it("is hidden, and never asked for, while the own harness is off", async () => {
+		renderSection(false);
+		await screen.findByText("Default login (/home/me/.claude)");
+		expect(screen.queryByTestId("harness-accounts-block")).toBeNull();
+		expect(mockedApi.request.listHarnessAccounts).not.toHaveBeenCalled();
+	});
+
+	it("shows above the terminal agents' blocks while it is on, and names no other harness", async () => {
+		mockedApi.request.listHarnessAccounts.mockResolvedValue({ accounts: [], defaultId: null });
+		renderSection(true);
+		const block = await screen.findByTestId("harness-accounts-block");
+		expect(within(block).getByText("dev3 harness")).toBeTruthy();
+		expect(await within(block).findByText(/No account yet/)).toBeTruthy();
+		expect(block.textContent).not.toMatch(/\bpi\b/i);
+	});
 });
 
 describe("AgentAccountsSection", () => {

@@ -25,6 +25,7 @@ resume, a TypeScript extension, codemode, a 2600 px image, abort, 200 turns, ter
 | `image-resize-worker.js` shipped next to the chunk | pi resizes in-process and photon's ~300 MB stays in the harness worker |
 | `quickjs.wasm` copied, set through `setEmbeddedQuickJSWasmPath` (deep import in `pi-entry.ts`) | No `node_modules` to resolve `quickjs-wasi/quickjs.wasm` from |
 | `harness/package.json` with pi's name, version and `piConfig` | pi walks up for a package.json: it found dev3's own (wrong `VERSION`), or none (`0.0.0`, which breaks D2's version ledger) |
+| `registerBunOAuthFlows` re-exported from `pi-entry.ts` and called by the worker after the import (H4d, 2026-12-12) | pi-ai loads each OAuth flow by a variable `import()` of a file next to it, which the chunk does not have: every account sign-in, and every OAuth token refresh in a turn, failed with `Cannot find module …/anthropic.js`. API keys were unaffected, which is why turns on key-based accounts passed |
 
 ## Decision
 

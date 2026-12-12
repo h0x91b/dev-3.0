@@ -19,6 +19,7 @@ import {
 	type HostToWorker,
 	type WorkerToHost,
 } from "../harness/protocol";
+import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } from "../harness/sign-in-runner";
 import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
 
@@ -63,6 +64,7 @@ function loadPi(): Promise<PiModule> {
 	piModule ??= import(pathToFileURL(config.chunkPath).href).then((pi: PiModule) => {
 		// Without node_modules, `quickjs-wasi/quickjs.wasm` cannot be resolved; the chunk ships a copy.
 		if (config.quickjsWasmPath) pi.setEmbeddedQuickJSWasmPath(config.quickjsWasmPath);
+		pi.registerBunOAuthFlows();
 		return pi;
 	});
 	return piModule;
@@ -103,6 +105,54 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 	}
 }
 
+/** A runtime over the account's own auth.json, for a sign-in: no catalog refresh, no network until a flow asks. */
+async function signInRuntime(): Promise<SignInRuntime> {
+	const pi = await whileLoadingCode(loadPi);
+	return (await pi.ModelRuntime.create({
+		authPath: join(config.agentDir, "auth.json"),
+		modelsPath: join(config.agentDir, "models.json"),
+		refreshOnCreate: false,
+	})) as unknown as SignInRuntime;
+}
+
+const signIns = new Map<string, SignInHandle>();
+
+async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}` }>): Promise<void> {
+	if (request.op === "sign-in-answer") {
+		signIns.get(request.loginId)?.answer(request.promptId, request.value, request.cancel === true);
+		return;
+	}
+	if (request.op === "sign-in-cancel") {
+		signIns.get(request.loginId)?.cancel();
+		return;
+	}
+	let runtime: SignInRuntime;
+	try {
+		runtime = await signInRuntime();
+	} catch (error) {
+		piModule = null;
+		const message = String((error as Error)?.message ?? error);
+		if (request.op === "sign-in-providers") post({ type: "sign-in-providers", requestId: request.requestId, error: message });
+		else if (request.op === "sign-out") post({ type: "sign-out", requestId: request.requestId, error: message });
+		else post({ type: "sign-in-done", loginId: request.loginId, ok: false, error: message });
+		return;
+	}
+	if (request.op === "sign-in-providers") {
+		post({ type: "sign-in-providers", requestId: request.requestId, providers: signInProviders(runtime) });
+	} else if (request.op === "sign-out") {
+		const error = await runtime.logout(request.providerId).then(
+			() => undefined,
+			(e: unknown) => String((e as Error)?.message ?? e),
+		);
+		post({ type: "sign-out", requestId: request.requestId, ...(error ? { error } : {}) });
+	} else {
+		const handle = runSignIn(runtime, request, post);
+		signIns.set(request.loginId, handle);
+		await handle.done;
+		signIns.delete(request.loginId);
+	}
+}
+
 async function collectStats(): Promise<HarnessWorkerStats> {
 	// Finalizers run after a collection, on a later tick: collect, let them run, collect again.
 	Bun.gc(true);
@@ -139,6 +189,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	}
 	if (request.op === "models") {
 		post({ type: "models", requestId: request.requestId, ...(await listModels()) });
+		return;
+	}
+	if (request.op !== "turn") {
+		await handleSignIn(request);
 		return;
 	}
 	const { runId } = request.request;
