@@ -26,7 +26,7 @@ export const TASK_MENU_BUILTIN_ID = "builtin:task-menu";
 /** `TaskMenuItem` without what registration assigns; distributive, so run-or-submenu still holds. */
 type BuiltinItem = TaskMenuItem extends infer Item ? (Item extends TaskMenuItem ? Omit<Item, "id" | "order"> & { name: string } : never) : never;
 
-/** A harness task runs in dev3's own harness: nothing to hibernate, restart or schedule. */
+/** A harness task runs in dev3's own harness: no terminal to keep alive, no launch to wait for. */
 function runsInTerminal({ task }: TaskMenuScope): boolean {
 	return !isDev3Variant(task);
 }
@@ -310,10 +310,25 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 	{
 		name: "restartSession",
 		region: "session",
-		when: runsInTerminal,
-		label: ({ t }) => t("task.restartSession"),
+		label: ({ task, t }) => (isDev3Variant(task) ? t("task.restartConversation") : t("task.restartSession")),
 		disabled: (s) => !(hasSession(s) && ACTIVE_STATUSES.includes(s.task.status) && !s.task.draft),
-		run: async ({ task, t }) => {
+		run: async ({ task, project, dispatch, t }) => {
+			if (isDev3Variant(task)) {
+				if (!await confirm({
+					title: t("task.restartConversationTitle"),
+					message: t("task.restartConversationConfirm"),
+					confirmLabel: t("task.restartConversationCta"),
+					danger: true,
+					info: { title: getTaskTitle(task), projectId: task.projectId },
+				})) return;
+				try {
+					dispatch({ type: "updateTask", task: await api.request.restartDev3Task({ taskId: task.id, projectId: project.id }) });
+					toast.success(t("task.restartedConversation"), { taskId: task.id });
+				} catch (err) {
+					toast.error(err instanceof Error ? err.message : String(err), { taskId: task.id });
+				}
+				return;
+			}
 			if (!await confirm({
 				title: t("task.restartSessionTitle"),
 				message: t("task.restartSessionConfirm"),
@@ -332,15 +347,15 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 	{
 		name: "hibernate",
 		region: "session",
-		when: runsInTerminal,
 		label: ({ t }) => t("task.hibernate"),
 		disabled: (s) => !hasSession(s),
 		run: async ({ task, project, dispatch, t }) => {
 			const paneCount = task.sessionState?.panes?.length ?? 0;
 			const confirmed = await confirm({
 				title: t("task.hibernateConfirmTitle"),
-				message:
-					paneCount > 1
+				message: isDev3Variant(task)
+					? t("task.hibernateConfirmBodyDev3")
+					: paneCount > 1
 						? `${t("task.hibernateConfirmBody")}\n\n${t("task.hibernateConfirmMulti", { count: String(paneCount) })}`
 						: t("task.hibernateConfirmBody"),
 				confirmLabel: t("task.hibernateConfirmCta"),
