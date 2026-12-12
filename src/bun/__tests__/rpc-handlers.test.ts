@@ -315,6 +315,7 @@ vi.mock("../rpc-handlers/harness-conversation", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../rpc-handlers/harness-conversation")>()),
 	enqueueHarnessPrompt: vi.fn(async () => ({ id: "m1" })),
 	reopenHarnessTask: vi.fn(),
+	dev3LaunchAccount: vi.fn(async () => null),
 }));
 vi.mock("../harness-turn-status", () => ({
 	applyHarnessTurnChange: vi.fn(async () => {}),
@@ -512,7 +513,7 @@ import { setupAgentHooks } from "../agent-hooks";
 import { CLAUDE_STATUSLINE_SETTINGS_PATH } from "../rate-limit-monitor";
 import { loadSettings, loadSettingsSync, readSettingsFileStrict, saveSettings } from "../settings";
 import * as repoConfig from "../repo-config";
-import { enqueueHarnessPrompt, reopenHarnessTask } from "../rpc-handlers/harness-conversation";
+import { dev3LaunchAccount, enqueueHarnessPrompt, reopenHarnessTask } from "../rpc-handlers/harness-conversation";
 import { applyHarnessTurnChange } from "../harness-turn-status";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import * as cowClone from "../cow-clone";
@@ -3586,13 +3587,14 @@ describe("handlers.moveTask", () => {
 		setOwnHarnessEnabled(true);
 		try {
 			vi.mocked(loadSettingsSync).mockReturnValue({ defaultAgentId: "builtin-dev3", defaultConfigId: "dev3-ask-changes" } as any);
+			vi.mocked(dev3LaunchAccount).mockResolvedValueOnce({ id: "acct-work", label: "Work" });
 			const task = makeTask({ status: "todo", worktreePath: null, agentId: undefined, configId: undefined });
 			vi.mocked(data.getProject).mockResolvedValue(makeProject());
 			vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
 			mockTaskWrites(task);
 			await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
 			// In the write that starts it: the only moment a task may become a dev3 variant.
-			expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), "task-1", expect.objectContaining({ agentId: "builtin-dev3", configId: "dev3-ask-changes", status: "in-progress" }), { ifStatus: "todo" });
+			expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), "task-1", expect.objectContaining({ agentId: "builtin-dev3", configId: "dev3-ask-changes", accountId: "acct-work", accountLabel: "Work", status: "in-progress" }), { ifStatus: "todo" });
 			await vi.waitFor(() => expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ agentId: "builtin-dev3" }), task.description, { first: true }));
 			expect(pty.createSession).not.toHaveBeenCalled();
 		} finally {

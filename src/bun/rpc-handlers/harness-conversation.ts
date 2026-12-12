@@ -91,6 +91,18 @@ export async function defaultDev3LaunchAccountId(): Promise<string | null> {
 }
 
 /**
+ * The account a dev3 variant is stamped with when it starts: the one picked, else the default at that moment, so a later
+ * change of default never moves a running variant. Null when nothing is signed in; a picked id dev3 no longer knows keeps
+ * its id but gets no label.
+ */
+export async function dev3LaunchAccount(pickedId: string | null | undefined): Promise<{ id: string; label: string | null } | null> {
+	const { accounts } = await deps.harnessAccounts();
+	const id = pickedId ?? await defaultDev3LaunchAccountId();
+	if (!id) return null;
+	return { id, label: accounts.find((account) => account.id === id)?.label ?? null };
+}
+
+/**
  * The Launch dialog's Model column for dev3: the account's models as its worker lists them, the account's own startup
  * model first, as the pi and omp rows lead with theirs. Anything that goes wrong is `unknown`, never "no models".
  */

@@ -1,28 +1,76 @@
 import { ACTIVE_STATUSES, type Task } from "../../shared/types";
-import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, isDev3Variant, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
+import { createLogger } from "../logger";
 import { loadSettingsSync } from "../settings";
-import type { LifecycleEvent } from "./events";
+import type { LifecycleEvent, LifecycleTaskPatch } from "./events";
+
+const log = createLogger("dev3-launch");
+
+type Adopted = { task: Task; event: LifecycleEvent };
+
+/** A start from To Do: the one write in which a task may still become, or be fixed as, a dev3 variant. */
+function startsFromTodo(task: Task, event: LifecycleEvent): event is Extract<LifecycleEvent, { type: "moveRequested" }> {
+	if (event.type !== "moveRequested" || task.status !== "todo" || task.worktreePath) return false;
+	const target = event.target.status;
+	return !!target && ACTIVE_STATUSES.includes(target);
+}
+
+function withPatch({ task, event }: Adopted, patch: LifecycleTaskPatch): Adopted {
+	if (event.type !== "moveRequested") return { task, event };
+	const launchPatch = { ...(patch.agentId !== undefined ? { agentId: patch.agentId } : {}), ...(patch.configId !== undefined ? { configId: patch.configId } : {}) };
+	return {
+		task: { ...task, ...patch },
+		event: {
+			...event,
+			taskPatch: { ...event.taskPatch, ...patch },
+			...(event.preparation ? { preparation: { ...event.preparation, launch: { ...event.preparation.launch, ...launchPatch } } } : {}),
+		},
+	};
+}
 
 /**
  * A start from To Do that names no agent runs the Settings default. When that default is dev3, the task becomes a dev3
  * variant in the very write that starts it (the only moment it may: `applyTaskUpdate`), so no terminal path ever
  * resolves an agent with no command. While Own harness is off nothing is adopted and the preparation refuses.
  */
-export function adoptDefaultDev3Launch(task: Task, event: LifecycleEvent): { task: Task; event: LifecycleEvent } {
-	if (event.type !== "moveRequested" || task.status !== "todo" || task.worktreePath || task.agentId || event.taskPatch?.agentId) return { task, event };
-	const target = event.target.status;
-	if (!target || !ACTIVE_STATUSES.includes(target) || !isOwnHarnessEnabled()) return { task, event };
+export function adoptDefaultDev3Launch(task: Task, event: LifecycleEvent): Adopted {
+	if (!startsFromTodo(task, event) || task.agentId || event.taskPatch?.agentId || !isOwnHarnessEnabled()) return { task, event };
 	const settings = loadSettingsSync();
 	if (settings.defaultAgentId !== DEV3_AGENT_ID) return { task, event };
 	const configId = parseDev3ConfigId(settings.defaultConfigId) ? settings.defaultConfigId : DEV3_MODE_NEVER_ASK;
-	const patch = { agentId: DEV3_AGENT_ID, configId };
-	return {
-		task: { ...task, ...patch },
-		event: {
-			...event,
-			taskPatch: { ...event.taskPatch, ...patch },
-			...(event.preparation ? { preparation: { ...event.preparation, launch: { ...event.preparation.launch, ...patch } } } : {}),
-		},
-	};
+	return withPatch({ task, event }, { agentId: DEV3_AGENT_ID, configId });
+}
+
+/**
+ * Fixes a starting dev3 variant's account in the same write: the one picked, else the default right now. Unstamped, it
+ * would follow every later change of the default, a silent account switch mid-task (review-2582 B1).
+ */
+export async function stampDev3LaunchAccount(
+	adopted: Adopted,
+	resolve: (pickedId: string | null | undefined) => Promise<{ id: string; label: string | null } | null>,
+): Promise<Adopted> {
+	const { task, event } = adopted;
+	if (!startsFromTodo(task, event)) return adopted;
+	// The launch names its agent and account in the patch; the record still holds the To Do values.
+	const starting = { ...task, ...event.taskPatch };
+	if (!isDev3Variant(starting)) return adopted;
+	const picked = typeof starting.accountId === "string" ? starting.accountId : null;
+	const account = await resolve(picked);
+	if (!account) return adopted;
+	return withPatch(adopted, { accountId: account.id, accountLabel: account.label });
+}
+
+export async function adoptDev3Launch(task: Task, event: LifecycleEvent): Promise<Adopted> {
+	const adopted = adoptDefaultDev3Launch(task, event);
+	const patchAgent = adopted.event.type === "moveRequested" ? adopted.event.taskPatch?.agentId : undefined;
+	if (!isDev3Variant({ agentId: patchAgent ?? adopted.task.agentId })) return adopted;
+	const { dev3LaunchAccount } = await import("../rpc-handlers/harness-conversation");
+	try {
+		return await stampDev3LaunchAccount(adopted, dev3LaunchAccount);
+	} catch (error) {
+		// The registry fails closed when unreadable. The start still goes ahead; the first turn stamps it or says why not.
+		log.warn("Could not fix a starting dev3 variant's account", { taskId: task.id.slice(0, 8), error: String(error) });
+		return adopted;
+	}
 }

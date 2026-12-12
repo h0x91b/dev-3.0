@@ -4,7 +4,7 @@ import type { Task } from "../../../shared/types";
 const settings = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../../settings", () => ({ loadSettingsSync: () => settings.value }));
 
-import { adoptDefaultDev3Launch } from "../default-dev3-launch";
+import { adoptDefaultDev3Launch, stampDev3LaunchAccount } from "../default-dev3-launch";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { LifecycleEvent } from "../events";
 
@@ -38,5 +38,41 @@ describe("a start on the Settings default when it is dev3", () => {
 		setOwnHarnessEnabled(false);
 		settings.value = { defaultAgentId: "builtin-dev3" };
 		unchanged(todo, start);
+	});
+});
+
+describe("a starting dev3 variant's account", () => {
+	const work = { id: "acct-work", label: "Work" };
+	const resolver = (registry: Record<string, string>, defaultId: string | null) => vi.fn(async (picked: string | null | undefined) => {
+		const id = picked ?? defaultId;
+		return id ? { id, label: registry[id] ?? null } : null;
+	});
+	const dialogStart = (patch: Record<string, unknown>) => ({ ...start, taskPatch: { agentId: "builtin-dev3", configId: "dev3-never-ask", ...patch } }) as LifecycleEvent;
+
+	it("is fixed at launch to the default of that moment, id and label, when none was picked", async () => {
+		const resolve = resolver({ [work.id]: work.label }, work.id);
+		const stamped = await stampDev3LaunchAccount({ task: todo, event: dialogStart({}) }, resolve);
+		expect(resolve).toHaveBeenCalledWith(null);
+		expect(stamped.event).toMatchObject({ taskPatch: { agentId: "builtin-dev3", accountId: "acct-work", accountLabel: "Work" } });
+		expect(stamped.task).toMatchObject({ accountId: "acct-work", accountLabel: "Work" });
+	});
+
+	it("keeps a picked account and stamps its label", async () => {
+		const resolve = resolver({ "acct-home": "Home", [work.id]: work.label }, work.id);
+		const stamped = await stampDev3LaunchAccount({ task: todo, event: dialogStart({ accountId: "acct-home" }) }, resolve);
+		expect(stamped.event).toMatchObject({ taskPatch: { accountId: "acct-home", accountLabel: "Home" } });
+	});
+
+	it("stamps nothing with no account signed in, for a terminal launch, or outside a start from To Do", async () => {
+		const none = resolver({}, null);
+		const noAccount = { task: todo, event: dialogStart({}) };
+		expect(await stampDev3LaunchAccount(noAccount, none)).toBe(noAccount);
+
+		const resolve = resolver({ [work.id]: work.label }, work.id);
+		const terminal = { task: todo, event: { ...start, taskPatch: { agentId: "builtin-claude" } } as LifecycleEvent };
+		expect(await stampDev3LaunchAccount(terminal, resolve)).toBe(terminal);
+		const reopen = { task: { ...todo, status: "completed", agentId: "builtin-dev3" } as Task, event: start };
+		expect(await stampDev3LaunchAccount(reopen, resolve)).toBe(reopen);
+		expect(resolve).not.toHaveBeenCalled();
 	});
 });
