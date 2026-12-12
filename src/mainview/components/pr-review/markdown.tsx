@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentProps } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ComponentProps } from "react";
 import { createMermaidPlugin } from "@streamdown/mermaid";
 import type { MermaidConfig } from "mermaid";
 import remarkBreaks from "remark-breaks";
@@ -10,7 +10,8 @@ import {
 } from "streamdown";
 import { useResolvedTheme } from "../../hooks/useResolvedTheme";
 import { useT } from "../../i18n";
-import { MarkdownImage, MarkdownImageProvider, resolveDiskImagePath } from "./markdown-images";
+import { MarkdownImage, MarkdownImageProvider } from "./markdown-images";
+import { api } from "../../rpc";
 import { createSourceLineComponents } from "./markdown-source-lines";
 import { isDrivePath, isRelativeUrl, remarkProtectRelativeUrls, safeLinkHref, unprotect } from "./markdown-urls";
 import { escapePathEmphasis, parsePathLinkUrl, remarkBarePathLinks, remarkBareTaskRefs, remarkHtmlAsText } from "./markdown-task-text";
@@ -156,23 +157,62 @@ function ClickToLoadImage({ url, alt }: { url: URL; alt: string | undefined }) {
 	);
 }
 
-/** An image path inside the worktree, or null: `..` that climbs out of it is not followed. */
-function worktreeImagePath(src: string | undefined, worktreePath: string | null | undefined): string | null {
-	if (!src || !worktreePath || !isRelativeUrl(src)) return null;
-	const root = worktreePath.replace(/\/+$/, "");
-	const abs = resolveDiskImagePath(src, root, root);
-	return abs?.startsWith(`${root}/`) ? abs : null;
+/** At most this many distinct worktree images are read for one reply (review 2572 W4). */
+export const MAX_IMAGES_PER_REPLY = 40;
+
+/** One reply's worktree images: read by the host, at most `MAX_IMAGES_PER_REPLY`, and only for as long as the reply is shown. */
+interface ReplyImages {
+	read(src: string): Promise<string | null>;
+}
+
+const ReplyImagesContext = createContext<ReplyImages | null>(null);
+
+/** A fresh reader per reply, so a later reply naming the same file shows the file as it is now (review 2572 W3). */
+function useReplyImages(projectId: string, taskId: string): ReplyImages {
+	return useMemo(() => {
+		const reads = new Map<string, Promise<string | null>>();
+		return {
+			read(src) {
+				let read = reads.get(src);
+				if (read) return read;
+				if (reads.size >= MAX_IMAGES_PER_REPLY) return Promise.resolve(null);
+				read = api.request
+					.readHarnessImage({ projectId, taskId, src })
+					.then((result) => result.dataUrl)
+					.catch(() => null);
+				reads.set(src, read);
+				return read;
+			},
+		};
+	}, [projectId, taskId]);
+}
+
+/** A file the reply names: the host reads it only from inside the task's worktree, symlinks resolved (review 2572 B1). */
+function WorktreeImage({ src, alt }: { src: string; alt: string | undefined }) {
+	const t = useT();
+	const images = useContext(ReplyImagesContext);
+	const [dataUrl, setDataUrl] = useState<string | null | undefined>(undefined);
+	useEffect(() => {
+		if (!images) return setDataUrl(null);
+		let current = true;
+		void images.read(src).then((url) => current && setDataUrl(url));
+		return () => {
+			current = false;
+		};
+	}, [images, src]);
+	const label = <span>{t("harness.image", { label: alt || src })}</span>;
+	if (dataUrl === undefined) return <span className="text-fg-muted" data-testid="harness-worktree-image-loading">{label}</span>;
+	if (dataUrl === null) return label;
+	return <img src={dataUrl} alt={alt ?? ""} title={src} className="max-h-96 max-w-full rounded-md" data-testid="harness-worktree-image" />;
 }
 
 /**
  * An image in text an agent wrote: a worktree file is read from disk, a web address loads on a click, and
- * anything else (a path outside the worktree, `data:`) stays its label. Nothing is fetched on view.
+ * anything else (a file outside the worktree, `data:`) stays its label. Nothing is fetched on view.
  */
-function GatedImage({ src, alt, worktreePath }: { src: string | undefined; alt: string | undefined; worktreePath: string | null | undefined }) {
+function GatedImage({ src, alt }: { src: string | undefined; alt: string | undefined }) {
 	const t = useT();
-	if (worktreeImagePath(src, worktreePath)) {
-		return <MarkdownImage src={src} alt={alt ?? ""} imageBaseDir={worktreePath} imageRootDir={worktreePath} className="max-h-96 max-w-full rounded-md" />;
-	}
+	if (src && isRelativeUrl(src)) return <WorktreeImage src={src} alt={alt} />;
 	const url = remoteImageUrl(src);
 	if (url) return <ClickToLoadImage url={url} alt={alt} />;
 	return <span>{t("harness.image", { label: alt || src || "" })}</span>;
@@ -252,7 +292,7 @@ export function MarkdownContent({
 			}
 			return <ExternalMarkdownLink {...props} href={safeLinkHref(target)}>{children}</ExternalMarkdownLink>;
 		},
-		img: ({ node: _node, src, ...props }) => gatedImages ? <GatedImage src={unprotect(src)} alt={props.alt} worktreePath={imageBaseDir} /> : (
+		img: ({ node: _node, src, ...props }) => gatedImages ? <GatedImage src={unprotect(src)} alt={props.alt} /> : (
 			<MarkdownImage
 				{...props}
 				src={unprotect(src)}
@@ -289,8 +329,9 @@ export function MarkdownContent({
 			// and `safeLinkHref` in `markdown-urls.ts` decide what may reach `href`.
 			linkSafety={{ enabled: false }}
 			allowedTags={allowedTags}
-			plugins={plugins}
-			mermaid={{ config: rendererConfig.mermaid, errorComponent: MermaidSourceFallback }}
+			// Mermaid in an agent's reply stays code: its labels and shapes can load images on view (review 2572 B2).
+			plugins={gatedImages ? undefined : plugins}
+			mermaid={gatedImages ? undefined : { config: rendererConfig.mermaid, errorComponent: MermaidSourceFallback }}
 			remarkPlugins={taskText ? taskTextRemarkPlugins : isDocument ? documentRemarkPlugins : commentRemarkPlugins}
 		>
 			{body}
@@ -348,22 +389,23 @@ export function HarnessReplyMarkdown({
 	body,
 	projectId,
 	taskId,
-	worktreePath = null,
 	streaming = false,
 }: {
 	body: string;
 	projectId: string;
 	taskId: string;
-	worktreePath?: string | null;
 	streaming?: boolean;
 }) {
 	const rendererConfig = useMarkdownRendererConfig();
 	const scope = useMemo(() => ({ projectId, taskId }), [projectId, taskId]);
+	const images = useReplyImages(projectId, taskId);
 	return (
 		<TaskRefScopeContext.Provider value={scope}>
-			<div className="dev3-pr-md dev3-task-desc-md min-w-0 text-sm leading-relaxed text-fg" data-testid="harness-reply-markdown">
-				<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} gatedImages imageBaseDir={worktreePath} />
-			</div>
+			<ReplyImagesContext.Provider value={images}>
+				<div className="dev3-pr-md dev3-task-desc-md min-w-0 text-sm leading-relaxed text-fg" data-testid="harness-reply-markdown">
+					<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} gatedImages />
+				</div>
+			</ReplyImagesContext.Provider>
 		</TaskRefScopeContext.Provider>
 	);
 }

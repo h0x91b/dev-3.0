@@ -15,6 +15,7 @@ const request = vi.hoisted(() => ({
 	listHarnessModels: vi.fn(),
 	setHarnessComposerChoice: vi.fn(),
 	readFilePreview: vi.fn(),
+	readHarnessImage: vi.fn(async (_params: { projectId: string; taskId: string; src: string }): Promise<{ dataUrl: string | null }> => ({ dataUrl: null })),
 }));
 
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
@@ -45,7 +46,6 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		runningMessage: null,
 		interrupted: false,
 		newerVersion: false,
-		worktreePath: "/wt/t1",
 		composer: { accounts: [{ id: "acc-1", label: "Work", signedIn: true }], choice },
 		...over,
 	};
@@ -122,7 +122,7 @@ describe("HarnessReplyMarkdown images", () => {
 		const placeholders = screen.getAllByTestId("harness-remote-image");
 		// A reference-style image resolves only once its definition is parsed with it, which streaming does block by block.
 		expect(placeholders.map((el) => el.textContent)).toEqual(["chart127.0.0.1:9Load image", ...(streaming ? [] : ["reftracker.exampleLoad image"])]);
-		// With no worktree a relative path is not read, and a same-origin fetch would carry the session's cookie.
+		// A relative path is the host's to read from the worktree, never a same-origin fetch carrying the session's cookie.
 		expect(screen.getByText("Image: ../../../api/x.png").closest("a")).toBeNull();
 		expect(screen.getByText("[Image blocked: inline]")).toBeInTheDocument();
 		expect(request.readFilePreview).not.toHaveBeenCalled();
@@ -162,22 +162,61 @@ describe("HarnessReplyMarkdown images", () => {
 		expect(screen.getByRole("button", { name: "Load image: ref" })).toBeInTheDocument();
 	});
 
-	it("shows a worktree image read from disk, and never follows a path that climbs out of the worktree", async () => {
-		request.readFilePreview.mockImplementation(async ({ path }: { path: string }) => ({ kind: "image", dataUrl: `data:image/png;base64,${btoa(path)}`, size: 4 }));
+	it("asks the host for each worktree image by the path the reply names, and shows a label for one it refuses", async () => {
+		const shown = new Set(["docs/shot.png", "/img/top.png"]);
+		request.readHarnessImage.mockImplementation(async ({ src }: { src: string }) => ({ dataUrl: shown.has(src) ? `data:image/png;base64,${btoa(src)}` : null }));
 		render(
 			<I18nProvider>
-				<HarnessReplyMarkdown
-					{...ids}
-					worktreePath="/wt/gated"
-					body={"![shot](docs/shot.png) ![root](/img/top.png) ![out](../../home/me/secret.png) ![sibling](../gated-other/x.png)"}
-				/>
+				<HarnessReplyMarkdown {...ids} body={"![shot](docs/shot.png) ![root](/img/top.png) ![out](../../home/me/secret.png) ![link](leak.png) ![again](docs/shot.png)"} />
 			</I18nProvider>,
 		);
-		await waitFor(() => expect(screen.getByAltText("shot")).toHaveAttribute("src", `data:image/png;base64,${btoa("/wt/gated/docs/shot.png")}`));
-		expect(screen.getByAltText("root")).toHaveAttribute("src", `data:image/png;base64,${btoa("/wt/gated/img/top.png")}`);
+		await waitFor(() => expect(screen.getByAltText("shot")).toHaveAttribute("src", `data:image/png;base64,${btoa("docs/shot.png")}`));
+		expect(screen.getByAltText("root")).toHaveAttribute("src", `data:image/png;base64,${btoa("/img/top.png")}`);
+		// The host resolves symlinks and refuses anything outside the worktree: the reply only ever shows its label (review 2572 B1).
+		await waitFor(() => expect(screen.getByText("Image: link")).toBeInTheDocument());
 		expect(screen.getByText("Image: out")).toBeInTheDocument();
-		expect(screen.getByText("Image: sibling")).toBeInTheDocument();
-		expect(request.readFilePreview.mock.calls.map(([params]) => params.path).sort()).toEqual(["/wt/gated/docs/shot.png", "/wt/gated/img/top.png"]);
+		expect(screen.getAllByRole("img").every((img) => img.getAttribute("src")?.startsWith("data:image/png"))).toBe(true);
+		expect(request.readHarnessImage.mock.calls.map(([params]) => params.src).sort()).toEqual(["../../home/me/secret.png", "/img/top.png", "docs/shot.png", "leak.png"]);
+		expect(request.readHarnessImage).toHaveBeenCalledWith({ ...ids, src: "docs/shot.png" });
+	});
+
+	it("reads at most 40 distinct images for one reply (review 2572 W4)", async () => {
+		request.readHarnessImage.mockResolvedValue({ dataUrl: null });
+		const body = Array.from({ length: 45 }, (_, index) => `![i${index}](shot-${index}.png)`).join(" ");
+		render(
+			<I18nProvider>
+				<HarnessReplyMarkdown {...ids} body={body} />
+			</I18nProvider>,
+		);
+		await waitFor(() => expect(screen.getByText("Image: i44")).toBeInTheDocument());
+		expect(request.readHarnessImage).toHaveBeenCalledTimes(40);
+	});
+
+	it("shows a later reply's image as the file is now, not as an earlier reply saw it (review 2572 W3)", async () => {
+		request.readHarnessImage.mockResolvedValueOnce({ dataUrl: "data:image/png;base64,T0xE" }).mockResolvedValueOnce({ dataUrl: "data:image/png;base64,TkVX" });
+		render(
+			<I18nProvider>
+				<HarnessReplyMarkdown {...ids} body="Before: ![before](shot.png)" />
+				<HarnessReplyMarkdown {...ids} body="After the fix: ![after](shot.png)" />
+			</I18nProvider>,
+		);
+		await waitFor(() => expect(screen.getByAltText("after")).toHaveAttribute("src", "data:image/png;base64,TkVX"));
+		expect(screen.getByAltText("before")).toHaveAttribute("src", "data:image/png;base64,T0xE");
+	});
+
+	it("keeps a mermaid block as code, so nothing in it loads on view (review 2572 B2)", async () => {
+		const chart = "flowchart TD\n  A@{ img: \"http://127.0.0.1:9/mermaid-shape.png\" }\n  B[\"<img src='http://127.0.0.1:9/mermaid-label.png'/> label\"]";
+		const { container } = render(
+			<I18nProvider>
+				<HarnessReplyMarkdown {...ids} body={`Chart:\n\n\`\`\`mermaid\n${chart}\n\`\`\`\n`} />
+			</I18nProvider>,
+		);
+		await waitFor(() => expect(container.querySelector("code")?.textContent).toContain("mermaid-label.png"));
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		});
+		expect(container.querySelector("img, svg image, foreignObject")).toBeNull();
+		expect(container.querySelector("[data-mermaid-state], .mermaid")).toBeNull();
 	});
 });
 
@@ -696,7 +735,6 @@ describe("HarnessConversationView review 2571 fixes", () => {
 			tools: { mine: own, other: { tail: "a" } },
 			projectId: "p1",
 			taskId: "t1",
-			worktreePath: null,
 			toolsRun: false,
 		};
 		expect(sameOwnTools(base, { ...base, tools: { mine: own, other: { tail: "a b" } } })).toBe(true);

@@ -89,8 +89,6 @@ export interface HarnessConversation {
 	interrupted: boolean;
 	/** A newer dev3 continued this conversation: this one refuses its turns, so the composer is disabled. */
 	newerVersion: boolean;
-	/** Where the task's relative paths and images resolve; null before its worktree exists. */
-	worktreePath: string | null;
 	composer: HarnessComposerState;
 }
 

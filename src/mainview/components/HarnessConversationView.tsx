@@ -31,12 +31,11 @@ interface TextBlockProps {
 	text: string;
 	projectId: string;
 	taskId: string;
-	worktreePath: string | null;
 	streaming: boolean;
 }
 
-const TextBlock = memo(function TextBlock({ text, projectId, taskId, worktreePath, streaming }: TextBlockProps) {
-	return <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} worktreePath={worktreePath} streaming={streaming} />;
+const TextBlock = memo(function TextBlock({ text, projectId, taskId, streaming }: TextBlockProps) {
+	return <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} />;
 });
 
 function toolState(result: HarnessToolResult | undefined, running: boolean): ToolState {
@@ -49,7 +48,6 @@ export interface AgentMessageProps {
 	tools: Record<string, HarnessToolLive>;
 	projectId: string;
 	taskId: string;
-	worktreePath: string | null;
 	/** A tool with no result yet is still running (part of the running turn), not cut short. */
 	toolsRun: boolean;
 	/** The last block is still arriving. */
@@ -65,14 +63,14 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, worktreePath, toolsRun, streaming = false, error, stopped = false }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, streaming = false, error, stopped = false }: AgentMessageProps) {
 	const t = useT();
 	return (
 		<article className="flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
 			<h3 className="sr-only">{t("harness.agent")}</h3>
 			{blocks.map((block, index) => {
 				const open = streaming && index === blocks.length - 1;
-				if (block.kind === "text") return block.text ? <TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} worktreePath={worktreePath} streaming={open} /> : null;
+				if (block.kind === "text") return block.text ? <TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} /> : null;
 				if (block.kind === "thinking") return <ThinkingCard key={index} text={block.text} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} />;
 				const live = tools[block.id];
 				const result = ("result" in block ? block.result : undefined) ?? live?.result;
@@ -217,7 +215,7 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 		);
 	}
 
-	const { composer, runningRunId, worktreePath, interrupted, newerVersion } = state.conversation;
+	const { composer, runningRunId, interrupted, newerVersion } = state.conversation;
 	const running = runningRunId ?? live?.runId ?? null;
 	// Opened onto a running turn: its earlier messages are stored, and a tool after its prompt may still run.
 	const lastPrompt = messages.map((message) => message.role).lastIndexOf("user");
@@ -266,13 +264,12 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 										stopped={message.stopped}
 										projectId={projectId}
 										taskId={taskId}
-										worktreePath={worktreePath}
 									/>
 								),
 							)}
 							{live?.prompt && <UserBubble text={live.prompt} />}
 							{liveTurn && liveTurn.blocks.length > 0 && (
-								<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun projectId={projectId} taskId={taskId} worktreePath={worktreePath} streaming={liveTurn.open} />
+								<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
 							)}
 							{activity && (
 								<p className="text-xs text-fg-muted motion-safe:animate-pulse" data-testid="harness-working">

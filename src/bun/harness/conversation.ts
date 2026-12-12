@@ -232,7 +232,7 @@ export class HarnessConversations {
 			// Same tick as the check: pushes already sent are in `reply`, and every later one continues it.
 			const runningRunId = now?.runId ?? null;
 			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block, text: block.kind === "thinking" ? clipMiddle(block.text, THINKING_LIMIT) : block.text })) : null;
-			return { messages, truncated, runningRunId, runningMessage, ...this.runState(project, task), worktreePath: task.worktreePath, composer };
+			return { messages, truncated, runningRunId, runningMessage, ...this.runState(project, task), composer };
 		}
 	}
 

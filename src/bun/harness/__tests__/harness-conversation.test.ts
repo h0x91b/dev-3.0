@@ -461,7 +461,7 @@ describe("harness conversations", () => {
 
 	it("says a turn was cut short only when the ledger has an unended run that no live dev3 holds", async () => {
 		const { conversations } = service();
-		expect(await conversations.conversation(project, task)).toMatchObject({ interrupted: false, newerVersion: false, worktreePath: "/wt/t1" });
+		expect(await conversations.conversation(project, task)).toMatchObject({ interrupted: false, newerVersion: false });
 		mkdirSync(taskDir(), { recursive: true });
 		appendLedger(taskDir(), { type: "run-start", runId: "dead", at: "x", pid: 1, instance: "gone", piVersion: "1.7.0" });
 		expect((await conversations.conversation(project, task)).interrupted).toBe(true);

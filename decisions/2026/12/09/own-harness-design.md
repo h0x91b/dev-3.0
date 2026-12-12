@@ -500,10 +500,14 @@ thinking as a disclosure; a tool with no result is "running" only inside the run
 `conversation()` reads the transcript again when a message ended during the read (review 2570 Delta nit), so the
 message is never missing from both the transcript and `runningMessage`.
 
-*H3b (built):* an image in an agent's reply (`GatedImage` in `pr-review/markdown.tsx`) is read from disk through
-`readFilePreview` only when its path resolves inside the task's worktree (a `..` that climbs out stays its label;
-the handler's own home/temp/project gate still applies to a symlink). An http(s) image is a placeholder until its
-"Load image" click, then loads with `referrerPolicy="no-referrer"`; any other scheme stays text. `conversation()`
+*H3b (built):* an image in an agent's reply (`GatedImage` in `pr-review/markdown.tsx`) is read by the host
+(`readHarnessImage` → `harness/worktree-image.ts`), never through `readFilePreview`, whose gate compares path strings:
+the file's `realpath` must lie inside the worktree's `realpath`, so a symlink out of it (a foreign-code branch can
+commit one) stays a label, and its bytes must be an image by their magic, at most 4 MB. Each reply reads at most 40
+distinct images and keeps no cache past itself, so a later reply naming the same file shows it as it is now. Mermaid
+in a reply stays code: its labels and `img` shapes would load remote images on view (review 2572). An http(s) image
+is a placeholder until its "Load image" click, then loads with `referrerPolicy="no-referrer"`; any other scheme stays
+text. `conversation()`
 adds `interrupted` (an unended `run-start` while no live dev3 holds `run.lock`; the lock spans run-start to
 run-end, so the turn running here never counts) and `newerVersion` (the worker's own `versionRefusal`, judged on
 the host from the chunk's `package.json` version and `BUNDLED_PI_SESSION_VERSION`, which a contract test pins to
