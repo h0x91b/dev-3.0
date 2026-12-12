@@ -131,3 +131,9 @@ export function GeminiIcon(props: AgentIconProps) {
 export const CursorIcon = avatar(CURSOR_PATH, 0.6);
 export const OpenCodeIcon = avatar(OPENCODE_PATH, 0.75);
 export const CopilotIcon = avatar(COPILOT_PATH, 0.75);
+
+/** dev3's own harness: the eye of the app icon, as a ring and a pupil (evenodd). */
+const DEV3_EYE_PATH =
+	"M12 4.5C6.8 4.5 2.9 8.2 1 12c1.9 3.8 5.8 7.5 11 7.5s9.1-3.7 11-7.5C21.1 8.2 17.2 4.5 12 4.5zM12 6.5c-3.9 0-7 2.6-8.7 5.5 1.7 2.9 4.8 5.5 8.7 5.5s7-2.6 8.7-5.5C19 9.1 15.9 6.5 12 6.5zM12 8.5a3.5 3.5 0 110 7 3.5 3.5 0 110-7z";
+
+export const Dev3Icon = avatar(DEV3_EYE_PATH, 0.75);

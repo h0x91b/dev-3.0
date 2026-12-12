@@ -42,6 +42,7 @@ import { isDev3Variant } from "../../shared/dev3-agent";
 import { recordPullRequestSighting } from "../../shared/task-pull-requests";
 import { PR_STATUS_CACHE_REFRESH_MS, samePrStatus } from "./pr-status-cache";
 import * as git from "../git";
+import { stopAllDev3Runs } from "../dev3-task-runs";
 import { folderWorkDir, taskOwnedFolder } from "../task-folder";
 import { DEV3_HOME, OPS_DIR } from "../paths";
 import * as portPool from "../port-pool";
@@ -1359,6 +1360,8 @@ export async function executeLifecycleEffect(
 				ctx.sourceTask.tmuxSocket ?? DEFAULT_TMUX_SOCKET,
 				ctx.sourceTask.worktreePath,
 			);
+			// A dev3 task's scripts run headless beside its dev servers, in the worktree about to go.
+			if (isDev3Variant(ctx.sourceTask)) await stopAllDev3Runs(git.taskDir(ctx.project, ctx.sourceTask));
 			return {};
 		case "judgeFailureWorkspace": {
 			const worktreePath = ctx.sourceTask.worktreePath ?? derivedPreparationPath(ctx.project, ctx.sourceTask);
