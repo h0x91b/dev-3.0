@@ -250,6 +250,32 @@ describe("HarnessConversationView", () => {
 		expect(screen.getByText("Older messages are not shown")).toBeInTheDocument();
 	});
 
+	it("shows a message from another agent as an agent-traffic card, never as the user's words with its raw envelope", async () => {
+		const envelope = [
+			"<dev3-ai-message>",
+			"<from-task><seq:2526></from-task>",
+			"<from-title>Coordinate the GUI move</from-title>",
+			"<from-role>coordinator</from-role>",
+			"<subject>go H4b</subject>",
+			'<reply-with>dev3 message --task seq:2526 --subject "x" "y"</reply-with>',
+			"<message>",
+			"Start the next slice.",
+			"</message>",
+			"</dev3-ai-message>",
+		].join("\n");
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ messages: [{ id: "u1", role: "user", text: `${envelope}\n\nBoard: 3 tasks`, at: "" }] }),
+		);
+		renderView();
+		const card = await screen.findByTestId("harness-traffic-message");
+		expect(within(card).getByRole("heading")).toHaveTextContent("From #2526Coordinate the GUI moveCoordinator");
+		expect(within(card).getByText("go H4b")).toBeInTheDocument();
+		expect(within(card).getByText("Start the next slice.")).toBeInTheDocument();
+		expect(screen.getByTestId("harness-user-message")).toHaveTextContent("Board: 3 tasks");
+		expect(screen.getByTestId("harness-transcript").textContent).not.toContain("dev3-ai-message");
+		expect(screen.getByTestId("harness-transcript").textContent).not.toContain("reply-with");
+	});
+
 	it("sends on Enter, keeps Shift+Enter for a newline, and streams the reply", async () => {
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
@@ -620,7 +646,7 @@ describe("HarnessConversationView following the latest message", () => {
 			unobserve() {}
 		} as unknown as typeof ResizeObserver;
 		// The transcript's content column, which grows as messages render.
-		const resized = () => observed.get(screen.getByTestId("harness-user-message").parentElement!)!();
+		const resized = () => observed.get(screen.getByTestId("harness-transcript").firstElementChild!)!();
 		try {
 			request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
 			renderView();

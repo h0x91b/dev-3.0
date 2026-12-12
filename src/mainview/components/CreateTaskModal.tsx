@@ -249,8 +249,10 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	const ownHarnessOn = presetSettings?.experimentalOwnHarness === true && !isDraftEdit;
 	const [agentHost, setAgentHost] = useState<AgentHostChoice>("terminal");
 	const harnessHost = ownHarnessOn && agentHost === "harness";
-	// A harness task has no terminal agent to pick or start, so Create & Run and Scratch step aside.
-	const runAction = harnessHost ? undefined : onCreateAndRun;
+	// Save & Start starts a harness task on the host (its description is the first turn); a
+	// scratch task needs a terminal agent to talk to, so it steps aside.
+	const runAction = onCreateAndRun;
+	const scratchAction = harnessHost ? undefined : onCreateAndRun;
 
 	function presetPrompt(type: PresetTaskType, settings: GlobalSettings | null): string {
 		return presetPromptForTaskType(type, project, settings);
@@ -611,7 +613,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 		if (mode !== "scratch" && mode !== "draft" && !trimmed) return;
 		if (mode === "draft" && !(isDraftEdit ? true : hasAnyInput)) return;
 		if (mode === "run" && !runAction) return;
-		if (mode === "scratch" && !runAction) return;
+		if (mode === "scratch" && !scratchAction) return;
 		if (reviewNeedsPr && mode !== "draft" && mode !== "scratch") {
 			setPrLinkNudge((n) => n + 1);
 			prLinkInputRef.current?.focus();
@@ -1144,7 +1146,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 							<div className="flex flex-wrap items-center justify-end gap-2">
 								{/* Scratch is the opposite of a draft (launch now, no prompt) and
 								    makes no sense on a task that already exists. */}
-								{runAction && !isDraftEdit && (
+								{scratchAction && !isDraftEdit && (
 									<div className="mr-auto flex flex-col items-start gap-0.5">
 										<button
 											onClick={handleCreateScratch}

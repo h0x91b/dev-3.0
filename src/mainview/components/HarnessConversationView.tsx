@@ -3,7 +3,9 @@ import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "
 import { type OpenTools, OpenToolsContext, ThinkingCard, ToolCard, type ToolState } from "../harness/HarnessBlocks";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, useHarnessConversation } from "../harness/useHarnessConversation";
-import { useT } from "../i18n";
+import { type TranslationKey, useT } from "../i18n";
+import { type PromptSegment, promptSegments } from "../../shared/agent-envelope-segments";
+import { AgentTrafficIcon } from "./HeaderIcons";
 import type { Route } from "../state";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
 
@@ -16,14 +18,69 @@ interface HarnessConversationViewProps {
 	navigate: (route: Route) => void;
 }
 
+const ROLE_LABEL_KEYS: Record<string, TranslationKey> = {
+	coordinator: "createTask.taskTypeCoordinator",
+	"pr-review": "createTask.taskTypeReview",
+	"board-cleanup": "createTask.taskTypeCleanup",
+};
+
+/** `<seq:12>` reads as `#12`; a raw task id as its short form. */
+function senderName(segment: Extract<PromptSegment, { kind: "agent-message" }>): string {
+	if (segment.fromSender) return segment.fromSender;
+	const seq = /^<seq:(.+)>$/.exec(segment.fromTask ?? "");
+	if (seq) return `#${seq[1]}`;
+	return (segment.fromTask ?? "").slice(0, 8);
+}
+
+function TrafficCard({ segment }: { segment: Extract<PromptSegment, { kind: "agent-message" }> }) {
+	const t = useT();
+	const roleKey = segment.fromRole ? ROLE_LABEL_KEYS[segment.fromRole] : undefined;
+	return (
+		<article className="w-full max-w-[85%] self-end rounded-xl bg-agent/5 px-3.5 py-2.5 ring-1 ring-inset ring-agent/30" data-testid="harness-traffic-message">
+			<h3 className="flex min-w-0 items-center gap-1.5 text-xs text-agent">
+				<AgentTrafficIcon className="h-3.5 w-3.5 shrink-0" />
+				<span className="shrink-0 font-semibold">{t("harness.trafficFrom", { sender: senderName(segment) })}</span>
+				{segment.fromTitle && <span className="min-w-0 truncate text-fg-3">{segment.fromTitle}</span>}
+				{segment.fromRole && (
+					<span className="shrink-0 rounded-full bg-agent/15 px-1.5 text-micro font-medium">{roleKey ? t(roleKey) : segment.fromRole}</span>
+				)}
+			</h3>
+			{segment.subject && <p className="mt-1 text-sm font-medium text-fg text-pretty">{segment.subject}</p>}
+			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2">{segment.body}</p>
+		</article>
+	);
+}
+
+function PrStatusCard({ body }: { body: string }) {
+	const t = useT();
+	return (
+		<article className="w-full max-w-[85%] self-end rounded-xl bg-raised px-3.5 py-2.5" data-testid="harness-pr-status-message">
+			<h3 className="text-xs font-semibold text-fg-3">{t("harness.prStatus")}</h3>
+			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2">{body}</p>
+		</article>
+	);
+}
+
 // Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
 const UserBubble = memo(function UserBubble({ text }: { text: string }) {
 	const t = useT();
+	// A message another agent sent (or a PR note) is shown as what it is, not as the user's words.
+	const segments = useMemo(() => promptSegments(text), [text]);
 	return (
-		<article className="flex justify-end" data-testid="harness-user-message">
-			<h3 className="sr-only">{t("harness.you")}</h3>
-			<p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-raised px-3.5 py-2 text-sm text-fg">{text}</p>
-		</article>
+		<div className="flex flex-col items-end gap-2">
+			{segments.map((segment, index) =>
+				segment.kind === "agent-message" ? (
+					<TrafficCard key={index} segment={segment} />
+				) : segment.kind === "pr-status" ? (
+					<PrStatusCard key={index} body={segment.body} />
+				) : (
+					<article key={index} className="flex w-full justify-end" data-testid="harness-user-message">
+						<h3 className="sr-only">{t("harness.you")}</h3>
+						<p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-raised px-3.5 py-2 text-sm text-fg">{segment.text}</p>
+					</article>
+				),
+			)}
+		</div>
 	);
 });
 

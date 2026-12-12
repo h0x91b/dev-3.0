@@ -3680,7 +3680,9 @@ function App() {
 					onCreateAndRun={(task, project) => {
 						setCreateTaskProjectId(null);
 						setCreateTaskInitialText("");
-						setLaunchModal({ task, targetStatus: "in-progress", project });
+						// No agent or variants to pick for a harness task: the host starts it.
+						if (task.agentHost === "harness") void startHarnessTask({ task, project, dispatch, t });
+						else setLaunchModal({ task, targetStatus: "in-progress", project });
 					}}
 					onOpenAutomations={(project) => {
 						setCreateTaskProjectId(null);
