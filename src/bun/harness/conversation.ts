@@ -3,6 +3,7 @@
  * model (design option B: host-owned, kept per task in its D2 folder), and sending a message as
  * one turn whose events are pushed to the renderer. Never imports pi.
  */
+import { mkdirSync } from "node:fs";
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import type {
 	HarnessComposerAccount,
@@ -26,12 +27,12 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import type { HarnessEvent, HarnessStopCause, HarnessTurnDecision, HarnessTurnOutcome } from "./protocol";
-import { type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
+import { appendLedger, conversationGeneration, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
 import { approvalSummary, argsHash } from "./approvals";
 import { runLockLive } from "./lock";
 import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog } from "./inbox";
 import { batchParts, withUserParts } from "./user-parts";
-import { HarnessInboxTakenError, HarnessTaskBusyError, harnessSessionId, runHarnessTaskTurn } from "./run-turn";
+import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView } from "./tool-view";
 import { findHarnessSessionFile, readHarnessTranscript, readStoredToolCalls, type StoredToolCall } from "./transcript";
@@ -322,7 +323,7 @@ export class HarnessConversations {
 			const turn = this.turns.get(task.id);
 			const ended = turn?.messagesEnded;
 			const dir = this.dir(project, task.id);
-			const transcript = await readHarnessTranscript(dir, harnessSessionId(task.id));
+			const transcript = await readHarnessTranscript(dir, harnessSessionId(task.id, readLedger(dir)));
 			const { truncated } = transcript;
 			const now = this.turns.get(task.id);
 			if (attempt < MAX_TRANSCRIPT_READS && now && (now !== turn || now.messagesEnded !== ended)) continue;
@@ -351,7 +352,7 @@ export class HarnessConversations {
 		// A turn holds the lock from its run-start to its run-end, so a live lock means it still runs, here or in another dev3.
 		const interrupted = unfinishedRuns(records).length > 0 && !runLockLive(dir);
 		const piVersion = this.deps.bundledPiVersion();
-		const session = findHarnessSessionFile(dir, harnessSessionId(task.id));
+		const session = findHarnessSessionFile(dir, harnessSessionId(task.id, records));
 		const refusal =
 			piVersion &&
 			versionRefusal({
@@ -503,7 +504,7 @@ export class HarnessConversations {
 		const parked = pendingApproval(ledger);
 		if (!parked) return null;
 		const first = parked.calls[0]?.toolCallId;
-		const stored = first ? await readStoredToolCalls(this.dir(project, task.id), harnessSessionId(task.id), first).catch(() => null) : null;
+		const stored = first ? await readStoredToolCalls(this.dir(project, task.id), harnessSessionId(task.id, ledger), first).catch(() => null) : null;
 		const calls: HarnessApprovalCall[] = parked.calls.map((call) => {
 			const found = stored?.find((each) => each.id === call.toolCallId && each.name === call.name && argsHash(each.arguments) === call.argsHash);
 			return { ...call, detail: found ? approvalDetail(found) : null };
@@ -707,6 +708,25 @@ export class HarnessConversations {
 	/** The task runs again (started, reopened, or the user sends to it): its queue drains again. */
 	reopen(taskId: string): void {
 		this.closing.delete(taskId);
+	}
+
+	/**
+	 * The user's Restart: the running turn stops, later turns go to a fresh pi session, and the task's description
+	 * is its first message again, as a terminal agent's launch prompt is. The old conversation stays on disk.
+	 */
+	async restart(project: StorageProject & { id: string }, task: ConversationTask, brief: string): Promise<void> {
+		this.assertEnabled();
+		await this.stopTask(task.id);
+		try {
+			const dir = this.dir(project, task.id);
+			if (this.turns.has(task.id) || runLockLive(dir)) throw new Error("The task's turn has not stopped yet: try again in a moment");
+			mkdirSync(dir, { recursive: true });
+			appendLedger(dir, { type: "new-conversation", at: new Date().toISOString(), generation: conversationGeneration(readLedger(dir)) + 1 });
+		} finally {
+			this.reopen(task.id);
+		}
+		if (brief.trim()) this.enqueue(project, task, brief, { first: true });
+		else this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.reconcile(ids));
 	}
 
 	private ended(

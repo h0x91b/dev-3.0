@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import type { TaskStatus } from "../shared/types";
 import { harnessTaskDataDir, type StorageProject } from "../shared/project-storage";
 import { DEV3_AGENT_ID } from "../shared/dev3-agent";
-import { harnessSessionId } from "./harness/run-turn";
+import { isHarnessSessionFile } from "./harness/ledger";
 import { claudeConfigDirs, codexSessionRoots } from "./agent-store-roots";
 import {
 	bm25Score,
@@ -420,7 +420,7 @@ const dev3Locator: TranscriptLocator = {
 	kind: "dev3",
 	filesForWorktree(_worktreePath, _home, _index, task) {
 		if (!task || task.agentId !== DEV3_AGENT_ID) return [];
-		return jsonlFilesIn(harnessTaskDataDir(task.dev3Home, task.project, task.taskId)).filter((file) => file.endsWith(`_${harnessSessionId(task.taskId)}.jsonl`));
+		return jsonlFilesIn(harnessTaskDataDir(task.dev3Home, task.project, task.taskId)).filter((file) => isHarnessSessionFile(file, task.taskId));
 	},
 	extractUnits(filePath) {
 		const content = readFileSafe(filePath);

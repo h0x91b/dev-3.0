@@ -252,6 +252,15 @@ export const harnessConversationHandlers = {
 		await wakeIfHibernated(project, task);
 		return data.getTask(project, task.id);
 	},
+	/** The menu's Restart: a fresh conversation that starts from the task's description; the old one stays on disk. */
+	async restartDev3Task(params: { projectId: string; taskId: string }): Promise<Task> {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		if (!harnessTaskTakesMessages(task) || task.draft) throw new Error(`A dev3 task in ${task.status} cannot be restarted`);
+		assertTaskWorkspacePresent(project, task.worktreePath, task);
+		await conversations.restart(project, task, task.description);
+		return data.getTask(project, task.id);
+	},
 	async abortHarnessTurn(params: { projectId: string; taskId: string }) {
 		const { task } = await harnessTask(params);
 		return { aborted: conversations.abort(task.id) };

@@ -88,9 +88,11 @@ vi.mock("../native-terminal-registry/registry", () => ({
 
 vi.mock("../data", () => ({ getProject: vi.fn(async () => ({ id: "p1", path: "/projects/app" })) }));
 vi.mock("../harness/transcript", () => ({ readHarnessTranscript: vi.fn() }));
+vi.mock("../harness/ledger", async (importOriginal) => ({ ...(await importOriginal<typeof import("../harness/ledger")>()), readLedger: vi.fn(() => []) }));
 
 import { _resetBackendForTests } from "../native-task-panes";
 import { readHarnessTranscript } from "../harness/transcript";
+import { readLedger } from "../harness/ledger";
 import { taskPeek } from "../task-peek";
 import { isCaptureUnsupported, PEEK_MAX_LINES } from "../../shared/task-peek";
 
@@ -463,6 +465,13 @@ describe("a dev3 task: its conversation is the tail", () => {
 		expect(snapshot.panes).toEqual([expect.objectContaining({ paneId: "conversation", alive: true, lastOutputAt: ACTIVITY_ISO, granularity: "pane" })]);
 		expect(snapshot.tail?.text).toBe("› fix the login race\n\nRunning the tests.\n[bash] {\"command\":\"bun test\"} — done\n[bash] {\"command\":\"bun run lint\"} — running");
 		expect(snapshot.tail?.text).not.toContain("hidden reasoning");
+	});
+
+	it("reads the conversation a restart started, not the one before it", async () => {
+		vi.mocked(readLedger).mockReturnValueOnce([{ type: "new-conversation", at: ACTIVITY_ISO, generation: 2 }]);
+		const restarted = task({ agentId: "builtin-dev3", worktreePath: "/wt", projectId: "p1" });
+		await taskPeek({ task: restarted });
+		expect(vi.mocked(readHarnessTranscript).mock.lastCall?.[1]).toBe(`dev3-${restarted.id}-2`);
 	});
 
 	it("says so for a hibernated one, and has no conversation before it ever ran", async () => {

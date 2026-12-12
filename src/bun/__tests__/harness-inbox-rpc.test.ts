@@ -14,6 +14,7 @@ import { dispatchLifecycleEvent } from "../lifecycle/service";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { INBOX_DIR } from "../harness/inbox";
+import { readLedger } from "../harness/ledger";
 import {
 	_setHarnessConversationDeps,
 	dev3LaunchModels,
@@ -106,6 +107,26 @@ describe("a hibernated dev3 task is parked, not gone", () => {
 		vi.mocked(data.getTask).mockResolvedValue(harness({ worktreePath: join(worktree, "gone") }) as never);
 		await harnessConversationHandlers.wakeDev3Task({ projectId: "p1", taskId: "t1" });
 		expect(dispatchLifecycleEvent).not.toHaveBeenCalled();
+	});
+});
+
+describe("restarting a dev3 task from the menu", () => {
+	it("starts a fresh conversation from the brief only for an awake task at work with its worktree", async () => {
+		const worktree = mkdtempSync(join(tmpdir(), "harness-restart-wt-"));
+		writeFileSync(join(worktree, ".git"), "gitdir: elsewhere\n");
+		const restart = () => harnessConversationHandlers.restartDev3Task({ projectId: "p1", taskId: "t1" });
+		const ledger = () => readLedger(harnessTaskDataDir(dev3Home, project, "t1"));
+		vi.mocked(data.getTask).mockResolvedValue(harness({ hibernated: true, worktreePath: worktree }) as never);
+		await expect(restart()).rejects.toThrow(HARNESS_TASK_HIBERNATED_ERROR);
+		vi.mocked(data.getTask).mockResolvedValue(harness({ status: "todo", worktreePath: worktree }) as never);
+		await expect(restart()).rejects.toThrow(/todo cannot be restarted/);
+		vi.mocked(data.getTask).mockResolvedValue(harness({ worktreePath: join(worktree, "gone") }) as never);
+		await expect(restart()).rejects.toThrow();
+		expect(ledger()).toEqual([]);
+		vi.mocked(data.getTask).mockResolvedValue(harness({ worktreePath: worktree, description: "the brief" }) as never);
+		await restart();
+		expect(ledger()).toMatchObject([{ type: "new-conversation", generation: 1 }]);
+		expect(readdirSync(join(harnessTaskDataDir(dev3Home, project, "t1"), INBOX_DIR))).toHaveLength(1);
 	});
 });
 

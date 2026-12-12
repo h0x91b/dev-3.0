@@ -23,7 +23,7 @@ import { isDev3Variant } from "../shared/dev3-agent";
 import { harnessTaskDataDir } from "../shared/project-storage";
 import { getProject } from "./data";
 import { readHarnessTranscript } from "./harness/transcript";
-import { harnessSessionId } from "./harness/run-turn";
+import { harnessSessionId, readLedger } from "./harness/ledger";
 import { DEV3_HOME } from "./paths";
 import { liveStorage } from "./project-storage-live";
 import {
@@ -255,7 +255,7 @@ async function dev3Peek(task: Task, params: TaskPeekParams, observedAt: string):
 	const project = await getProject(task.projectId);
 	const dir = harnessTaskDataDir(DEV3_HOME, liveStorage(project), task.id);
 	const lines = clampPeekLines(params.lines);
-	const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id), lines);
+	const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id, readLedger(dir)), lines);
 	const lastOutputAt = messages[messages.length - 1]?.at ?? null;
 	const pane: PeekPane = {
 		index: 1,

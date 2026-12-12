@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appendLedger, LEDGER_FILE, newestLedgerPiVersion, pendingApproval, pendingQuestion, readLedger, unfinishedRuns } from "../ledger";
+import { appendLedger, harnessSessionId, isHarnessSessionFile, LEDGER_FILE, lastRunHeld, newestLedgerPiVersion, pendingApproval, pendingQuestion, readLedger, unfinishedRuns } from "../ledger";
 import { compareVersions, readSessionHeaderVersion, versionRefusal } from "../versions";
 
 const at = "2026-12-12T00:00:00.000Z";
@@ -64,6 +64,32 @@ describe("runs.jsonl ledger", () => {
 		expect(pendingApproval([...waiting, start("b")])).toBeNull();
 		expect(pendingApproval([...waiting, start("b"), { ...end("b", ""), promptSent: false }])).toEqual({ ...parked, parkedAt: "2026-12-12T01:00:00.000Z" });
 		expect(pendingApproval([start("a"), end("a", "1.7.0")])).toBeNull();
+	});
+	it("starts each restarted conversation in its own pi session, and leaves nothing of the old one waiting or held", () => {
+		const question = { toolCallId: "call-1", question: "Which one?", options: ["A", "B"] };
+		const parked = { calls: [], head: "abc", worktree: "/wt" };
+		const restart = (generation: number) => ({ type: "new-conversation" as const, at, generation });
+		const asked = [start("a"), { ...end("a", "1.7.0"), question }];
+		const stopped = [start("a"), { ...end("a", "1.7.0"), stoppedBy: "user" as const }];
+		const waiting = [start("a"), { ...end("a", "1.7.0"), parked }];
+
+		expect(harnessSessionId("t1")).toBe("dev3-t1");
+		expect(harnessSessionId("t1", [...asked, restart(1)])).toBe("dev3-t1-1");
+		expect(harnessSessionId("t1", [restart(1), start("b"), restart(2), start("c")])).toBe("dev3-t1-2");
+		expect(pendingQuestion([...asked, restart(1)])).toBeNull();
+		expect(pendingApproval([...waiting, restart(1)])).toBeNull();
+		expect(lastRunHeld(stopped)).toBe(true);
+		expect(lastRunHeld([...stopped, restart(1)])).toBe(false);
+		// What the new conversation itself waits on still counts.
+		expect(pendingQuestion([...stopped, restart(1), ...asked])).toEqual(question);
+	});
+
+	it("knows every session file of the task, from any conversation, and no other task's", () => {
+		expect(isHarnessSessionFile("/d/2026-12-12T00-00-00-000Z_dev3-t1.jsonl", "t1")).toBe(true);
+		expect(isHarnessSessionFile("/d/2026-12-12T00-00-00-000Z_dev3-t1-3.jsonl", "t1")).toBe(true);
+		expect(isHarnessSessionFile("/d/2026-12-12T00-00-00-000Z_dev3-t1-x.jsonl", "t1")).toBe(false);
+		expect(isHarnessSessionFile("/d/2026-12-12T00-00-00-000Z_dev3-t12.jsonl", "t1")).toBe(false);
+		expect(isHarnessSessionFile("/d/2026-12-12T00-00-00-000Z_other.jsonl", "t1")).toBe(false);
 	});
 });
 
