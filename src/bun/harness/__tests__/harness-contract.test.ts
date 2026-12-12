@@ -266,11 +266,16 @@ describe("§5: containment", () => {
 		expect(out.next.result.outcome).toBe("settled");
 	});
 
-	it("runs pi's own sync spawns (an API key from a helper command) with the account env", () => {
-		const out = output<{ turn: Turn; hostAccountOnly: string | null }>("account-env-spawn");
+	it("runs an extension's sync spawns with the account env", () => {
+		const out = output<{ turn: Turn; spawned: unknown; hostAccountOnly: string | null }>("account-env-spawn");
 		expect(out.turn.result.outcome).toBe("settled");
-		expect(out.turn.requests[0]?.authorization).toBe("Bearer key-from-account");
+		expect(out.spawned).toEqual({ execSync: "from-account", spawnSync: "from-account" });
 		expect(out.hostAccountOnly).toBeNull();
+	});
+
+	it("refuses an API key the account's models.json resolves by a helper command (review 2591 W1)", () => {
+		const out = output<{ helper: { outcome: string; error: string | null; requests: number } }>("account-env-spawn");
+		expect(out.helper).toEqual({ outcome: "refused", error: expect.stringMatching(/models\.json runs a shell command to resolve "providers\.fake\.apiKey"/), requests: 0 });
 	});
 
 	it("gives the worker its own env: account dir, account vars, privacy flags; task vars reach bash only", () => {
@@ -343,21 +348,23 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 	});
 });
 
-describe("the account's agent dir adds nothing to a turn: dev3's explicit list is the only source", () => {
+describe("the account's agent dir runs nothing in a turn: dev3's explicit list is the only code source", () => {
 	type AccountOut = {
 		first: string[];
 		afterReload: { outcome: string; tools: string[] };
-		markers: Record<"accountDir" | "settings" | "pkg", boolean>;
+		markers: Record<"accountDir" | "settings" | "pkg" | "npmCommand" | "mcp" | "authCommand", boolean>;
 		skills: Record<"account-dir-skill" | "settings-skill" | "shared-skill", boolean>;
 		templateExpanded: boolean;
 		templateSentAsTyped: boolean;
+		systemFromAccount: boolean;
+		authCommand: { outcome: string; error: string | null; requests: number };
 	};
 	const ACCOUNT_TOOLS = ["account_dir_tool", "settings_ext_tool", "package_tool"];
 
 	it("loads no extension from <agentDir>/extensions, settings.json extensions or settings.json packages", () => {
 		const out = output<AccountOut>("account-dir-resources");
 		for (const tool of ACCOUNT_TOOLS) expect(out.first).not.toContain(tool);
-		expect(out.markers).toEqual({ accountDir: false, settings: false, pkg: false });
+		expect(out.markers).toMatchObject({ accountDir: false, settings: false, pkg: false });
 		// Control: the explicit list still loads.
 		expect(out.first).toContain("contract_echo");
 	});
@@ -378,6 +385,21 @@ describe("the account's agent dir adds nothing to a turn: dev3's explicit list i
 		const out = output<AccountOut>("account-dir-resources");
 		expect(out.templateExpanded).toBe(false);
 		expect(out.templateSentAsTyped).toBe(true);
+	});
+
+	it("runs no command named in the account dir: settings.json npmCommand for an npm: package, mcp.json servers (review 2591 B1, W1)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.markers).toMatchObject({ npmCommand: false, mcp: false });
+	});
+
+	it("refuses a turn whose auth.json resolves a key by a shell command, before running it (review 2591 W1)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.authCommand).toEqual({ outcome: "refused", error: expect.stringMatching(/auth\.json runs a shell command to resolve "fake\.key"/), requests: 0 });
+		expect(out.markers.authCommand).toBe(false);
+	});
+
+	it("keeps pi's own base prompt: <agentDir>/SYSTEM.md replaces nothing (review 2591 W3)", () => {
+		expect(output<AccountOut>("account-dir-resources").systemFromAccount).toBe(false);
 	});
 });
 

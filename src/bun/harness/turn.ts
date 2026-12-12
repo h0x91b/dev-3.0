@@ -8,6 +8,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { configCommandRefusal, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, matchParkedCalls, TOOL_SEARCH_EXTENSION } from "./approvals";
@@ -75,9 +76,9 @@ export function withoutTerminalSkills<T extends { skills: { name: string }[] }>(
 }
 
 /**
- * What a turn's loader reads besides dev3's own list. pi auto-loads extensions, packages, skills and
- * prompt templates from the agent dir and its settings.json, with no consent; the harness turns all of
- * that off. Skills keep `~/.agents/skills` (HOME as pi reads it), where dev3 installs its own.
+ * What a turn's loader reads besides dev3's own list. pi auto-loads extensions, packages, skills, prompt
+ * templates, themes and a `SYSTEM.md` from the agent dir, with no consent; the harness turns all of that off.
+ * Skills keep `~/.agents/skills` (HOME as pi reads it), where dev3 installs its own.
  */
 export function harnessLoaderSources(extensionPaths: string[] = [], home = process.env.HOME || homedir()) {
 	const sharedSkills = join(home, ".agents", "skills");
@@ -87,8 +88,15 @@ export function harnessLoaderSources(extensionPaths: string[] = [], home = proce
 		noSkills: true,
 		additionalSkillPaths: existsSync(sharedSkills) ? [sharedSkills] : [],
 		noPromptTemplates: true,
+		noThemes: true,
+		// A set source is never discovered: `<agentDir>/SYSTEM.md` would replace pi's base prompt. Empty means pi's own.
+		systemPrompt: "",
+		systemPromptOverride: () => undefined,
 	};
 }
+
+/** No `mcp.json` from the account dir or the project: MCP comes back as a list dev3 asks consent for (H5). */
+export const NO_MCP_CONFIG = () => ({ servers: [], errors: [] });
 
 export const ASK_USER_TOOL = "ask_user";
 export const MAX_ASK_USER_OPTIONS = 6;
@@ -355,6 +363,11 @@ export function startHarnessTurn(
 	};
 
 	const run = async (): Promise<void> => {
+		const commandRefusal = configCommandRefusal(agentDir);
+		if (commandRefusal) {
+			finish("refused", commandRefusal);
+			return;
+		}
 		const modelRuntime = await pi.ModelRuntime.create({
 			authPath: join(agentDir, "auth.json"),
 			modelsPath: join(agentDir, "models.json"),
@@ -381,7 +394,8 @@ export function startHarnessTurn(
 
 		// projectTrusted: false at construction, so the project's .pi/settings.json is not even read
 		// before trust is resolved (the SDK default is `?? true`).
-		const settingsManager = pi.SettingsManager.create(request.cwd, agentDir, { projectTrusted: false });
+		// Built over pi's own file storage, without the settings that load or run code (`withoutCodeSettings`).
+		const settingsManager = pi.SettingsManager.fromStorage(withoutCodeSettings(new pi.FileSettingsStorage(request.cwd, agentDir)), { projectTrusted: false });
 		pinSettingsOverrides(settingsManager, {
 			...PI_PRIVACY_SETTINGS,
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
@@ -403,7 +417,7 @@ export function startHarnessTurn(
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
-				{ name: "mcp", factory: pi.createMcpExtension(), replaceable: true },
+				{ name: "mcp", factory: pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
 			],
 		});
 		const trusted = projectTrustFor(request);

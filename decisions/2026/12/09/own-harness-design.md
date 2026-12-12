@@ -254,13 +254,28 @@ code stays: pi itself, and extension factories, which pi caches per cwd and clea
   - otherwise the account's saved pi decision, defaulting to `false`, because nobody can answer a prompt.
 - **No other path builds a session.** The runner never calls `createAgentSession` without its own loader and settings
   manager.
-- **The account dir adds nothing (fixed 2026-12-12).** Project trust gates only `<cwd>/.pi`. pi still auto-loads
-  user-scope resources from the agent dir: `extensions/`, `skills/`, `prompts/`, and `settings.json`'s `extensions`,
-  `packages` and `skills`. A file an agent drops into `~/.dev3.0/harness-accounts/<id>/` would therefore run in every
-  later turn of that account, `foreignCode` included. `harnessLoaderSources` (`turn.ts`) sets `noExtensions`,
-  `noSkills` and `noPromptTemplates`. So dev3's explicit `extensionPaths` is the only extension source, even for a
-  trusted project. Skills come only from `~/.agents/skills`, where dev3 installs its own. Contract scenario
-  `account-dir-resources`.
+- **What a turn takes from the account dir (fixed 2026-12-12, review 2591).** Project trust gates only `<cwd>/.pi`;
+  pi also reads the agent dir, `~/.dev3.0/harness-accounts/<id>/`, which any agent of that account can write, with no
+  consent. Code from there would run in every later turn of that account, `foreignCode` included. A turn now reads:
+  - *Nothing that loads or runs code.* `harnessLoaderSources` (`turn.ts`) sets `noExtensions`, `noSkills`,
+    `noPromptTemplates` and `noThemes`, so dev3's explicit `extensionPaths` is the only extension source, a trusted
+    project's included. The settings manager is built over pi's `FileSettingsStorage` wrapped by `withoutCodeSettings`
+    (`account-dir.ts`), which hides `packages`, `extensions`, `skills`, `prompts`, `themes` and `npmCommand` in both
+    scopes before pi parses them: pi resolves packages from the raw scopes, and an `npm:` package not installed makes
+    it run `npmCommand` (`npm root -g`) on every reload, `PI_OFFLINE` or not, before `noExtensions` filters anything.
+    A write pi makes keeps those keys in the file. The MCP extension gets `loadConfig: NO_MCP_CONFIG`, so neither the
+    account's nor the project's `mcp.json` spawns a server; MCP comes back as a list dev3 asks consent for, in the
+    trusted tier (H5). A `"!command"` value in `auth.json` or `models.json` (pi runs it to resolve a key or header)
+    refuses the turn with an error naming the file and key (`configCommandRefusal`): dev3's own sign-in never writes
+    one.
+  - *No `SYSTEM.md`.* `systemPrompt: ""` stops pi discovering `<agentDir>/SYSTEM.md` (or a trusted project's), which
+    would replace pi's base prompt; dev3's own text goes in through `appendSystemPrompt`, as before.
+  - *Prompt text it keeps, on purpose.* The account's `AGENTS.md`/`CLAUDE.md` (see below) is where a user gives this
+    account standing instructions, the twin of `~/.claude/CLAUDE.md` for a terminal agent. `~/.agents/skills` is
+    where dev3 installs its own skills, shared with the terminal agents. Both are writable by any same-user agent,
+    review tasks included, and so are an accepted prompt-injection persistence surface: prompt text runs nothing by
+    itself, and the terminal agents read the same places.
+  Contract scenario `account-dir-resources` (each of the above fails it when removed) and `account-env-spawn`.
 - **The contract test:** H2a runs a `foreignCode` worktree carrying `.pi/extensions` and `.pi/settings.json`, and
   proves neither loads, also after an extension calls `ctx.reload()`.
 
@@ -273,8 +288,9 @@ worktree still load; the agent can still read the branch's files as data with it
 on) plus the account's variables. MCP stdio servers and extensions' own spawns inherit it. Bash additionally gets the
 task's variables through its `spawnHook`. *H2a:* under Bun 1.3.14 a Worker's `env` reaches only its JS `process.env`:
 the sync `child_process` calls and `Bun.spawn`/`spawnSync` without an `env` hand children the app's OS env. The
-worker patches those five to default to its own env before pi loads (`worker-spawn-env.ts`); pi's `!command` config
-values (an API key from a keychain helper) go through them. The async `child_process` calls already inherit.
+worker patches those five to default to its own env before pi loads (`worker-spawn-env.ts`), for what an extension
+spawns. pi's own `!command` config values went through them too until review 2591; a turn now refuses an account
+that has one. The async `child_process` calls already inherit.
 
 **Packaging and version (I3).**
 - `@earendil-works/pi-coding-agent` is an exact-version dependency (no `^`). It installs through the Artifactory
@@ -751,8 +767,8 @@ builds, but it would make it the only setting that does.
   H6 checks it with a real provider.
 - **Worker env is JS-only under Bun (recorded and contained in H2a):** a spawn path the worker does not patch, such as
   `Bun.$` or a native addon's own spawn, still gets the app's OS env, so without the account's variables or the privacy
-  flags. The five patched calls cover what pi 1.7.0 uses; the `account-env-spawn` contract scenario guards the
-  `!command` path. The full fix is account workers as child processes, which D1 rejected for memory.
+  flags. The five patched calls cover what pi 1.7.0 uses; the `account-env-spawn` contract scenario guards them
+  with an extension's sync spawns. The full fix is account workers as child processes, which D1 rejected for memory.
   `HOME` is the exception the other way: a Bun 1.3.14 Worker takes it from the OS env and ignores the `env` option's
   value (measured), so pi's `~/.agents` lookups always see the app's real home. The contract test therefore starts its
   driver with a scratch `HOME`.

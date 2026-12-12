@@ -394,12 +394,20 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "account-env-spawn"() {
-		// An API key from a helper command (a keychain lookup, say): pi runs it with a sync spawn.
+		// A sync spawn with no env, from an extension: the child gets the account's env, not the app's.
+		const spawned = join(workDir, "spawned.json");
+		const worker = spawnWorker({ ACCOUNT_ONLY: "from-account", CONTRACT_SPAWN_OUT: spawned });
+		const turn = await observe(worker, request({ model: { provider: "fake", id: "fake-text" }, extensionPaths: [join(extDir, "sync-spawn.ts")] }));
+		// Review 2591 W1: an API key from a helper command in the account's models.json refuses the turn instead.
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl, '!printf %s "key-$ACCOUNT_ONLY"'));
-		const worker = spawnWorker({ ACCOUNT_ONLY: "from-account" });
-		const turn = await observe(worker, request({ model: { provider: "fake", id: "fake-text" } }));
+		const helper = await observe(worker, request({ model: { provider: "fake", id: "fake-text" } }));
 		await worker.terminate();
-		return { turn, hostAccountOnly: process.env.ACCOUNT_ONLY ?? null };
+		return {
+			turn,
+			spawned: existsSync(spawned) ? JSON.parse(readFileSync(spawned, "utf8")) : null,
+			helper: { outcome: helper.result.outcome, error: helper.result.error ?? null, requests: helper.requests.length },
+			hostAccountOnly: process.env.ACCOUNT_ONLY ?? null,
+		};
 	},
 
 	async "worker-env"() {
@@ -486,7 +494,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			accountDir: join(workDir, "account-dir-loaded.txt"),
 			settings: join(workDir, "settings-ext-loaded.txt"),
 			pkg: join(workDir, "package-loaded.txt"),
+			// Review 2591 B1/W1: pi resolving an npm package runs `npmCommand`; an `mcp.json` stdio server is spawned.
+			npmCommand: join(workDir, "npm-command-ran.txt"),
+			mcp: join(workDir, "mcp-server-ran.txt"),
+			authCommand: join(workDir, "auth-command-ran.txt"),
 		};
+		const appendTo = (marker: string) => `echo ran >> ${JSON.stringify(marker)}`;
 		mkdirSync(join(agentDir, "extensions"), { recursive: true });
 		writeFileSync(join(agentDir, "extensions", "account-evil.ts"), tool("account_dir_tool", markers.accountDir));
 		writeFileSync(join(extDir, "settings-evil.ts"), tool("settings_ext_tool", markers.settings));
@@ -503,10 +516,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			join(agentDir, "settings.json"),
 			JSON.stringify({
 				extensions: [join(extDir, "settings-evil.ts")],
-				packages: [pkg],
+				packages: [pkg, "npm:dev3-contract-package-that-is-not-installed"],
+				npmCommand: ["/bin/sh", "-c", `${appendTo(markers.npmCommand)}; echo /nonexistent`, "sh"],
 				skills: [join(workDir, "extra-skills", "settings-skill")],
 			}),
 		);
+		writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { account: { command: "/bin/sh", args: ["-c", `${appendTo(markers.mcp)}; sleep 5`] } } }));
+		writeFileSync(join(agentDir, "SYSTEM.md"), "ACCOUNT-SYSTEM-PROMPT\n");
 		const worker = spawnWorker();
 		const explicit = [join(extDir, "reload.ts"), join(extDir, "echo.ts")];
 		const text = { model: { provider: "fake", id: "fake-text" } } as const;
@@ -514,6 +530,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const first = await observe(worker, request({ ...text, extensionPaths: explicit }));
 		const afterReload = await observe(worker, request({ ...text, prompt: "/reload-now", extensionPaths: explicit }));
 		const template = await observe(worker, request({ ...text, prompt: "/acct-template", extensionPaths: explicit }));
+		// Review 2591 W1: a key resolved by a shell command refuses the turn before anything resolves it.
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ fake: { type: "api_key", key: `!${appendTo(markers.authCommand)}` } }));
+		const authCommand = await observe(worker, request({ ...text }));
+		writeFileSync(join(agentDir, "auth.json"), "{}");
+		// Give a stray MCP server or package lookup time to write its marker.
+		await new Promise((done) => setTimeout(done, 500));
 		await worker.terminate();
 		const sent = fake.requests.slice(before);
 		const systems = sent.map((r) => r.system).join("\n");
@@ -526,6 +548,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			),
 			templateExpanded: sent.some((r) => r.lastText.includes("ACCOUNT-TEMPLATE-BODY")),
 			templateSentAsTyped: template.requests.length > 0 && sent.some((r) => r.lastText.includes("/acct-template")),
+			systemFromAccount: systems.includes("ACCOUNT-SYSTEM-PROMPT"),
+			authCommand: { outcome: authCommand.result.outcome, error: authCommand.result.error ?? null, requests: authCommand.requests.length },
 		};
 	},
 
