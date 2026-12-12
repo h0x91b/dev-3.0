@@ -122,7 +122,9 @@ function evict(lockPath: string, stale: LockOwner | null, env: LockEnv): "evicte
 	// What we moved is not what we judged: a fresh lock someone linked meanwhile. With an unreadable
 	// stale lock (`stale` null), any readable owner in its place is such a newcomer.
 	if (stale ? !sameOwner(moved, stale) : moved !== null) {
-		// We moved someone's fresh lock: put it back if nobody took the slot meanwhile.
+		// We moved someone's fresh lock: put it back if nobody took the slot meanwhile. Its holder
+		// went without a lock in between, and a third dev3 may have taken the slot: then the
+		// displaced holder keeps writing until its next touch (LOCK_TOUCH_MS) sees it lost the lock.
 		try {
 			linkSync(aside, lockPath);
 		} catch {
@@ -168,9 +170,10 @@ export function acquireRunLock(dir: string, runId: string, overrides: Partial<Lo
 				return false;
 			}
 		},
-		// Read-then-unlink: only a takeover inside that gap, of a lock touched seconds ago, could race it.
+		// Another dev3 may move our lock aside between the read and the remove, then put it back.
+		// The remove tolerates that, and one more look takes a put-back copy of ours out again.
 		release: () => {
-			if (sameOwner(readOwner(lockPath), owner)) unlinkSync(lockPath);
+			for (let look = 0; look < 2 && sameOwner(readOwner(lockPath), owner); look++) rmSync(lockPath, { force: true });
 		},
 	};
 	// A few rounds: a holder may release between our EEXIST and our look at its lock.

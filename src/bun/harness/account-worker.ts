@@ -125,6 +125,7 @@ export class HarnessAccountWorker {
 	private readonly live = new Map<string, LiveTurn>();
 	private exited = false;
 	private stopping = false;
+	private stopped: Promise<void> | null = null;
 	private exitReason = "the harness worker exited";
 	private exitCause: HarnessStopCause = "worker-stopped";
 	private turnsStarted = 0;
@@ -226,13 +227,16 @@ export class HarnessAccountWorker {
 	}
 
 	/** Ends the worker: every live turn resolves `interrupted` with `reason`. */
-	async terminate(reason = "the harness worker was stopped", cause: HarnessStopCause = "worker-stopped"): Promise<void> {
-		if (this.exited || this.stopping) return;
+	terminate(reason = "the harness worker was stopped", cause: HarnessStopCause = "worker-stopped"): Promise<void> {
+		// A second call waits for the same exit, so "all stopped" means exited, not just asked to.
+		if (this.stopped) return this.stopped;
+		if (this.exited) return Promise.resolve();
 		this.stopping = true;
 		this.exitReason = reason;
 		this.exitCause = cause;
 		this.stopTimers();
-		await this.worker.terminate();
+		this.stopped = this.worker.terminate().then(() => undefined);
+		return this.stopped;
 	}
 
 	private armDeadlines(runId: string, turn: LiveTurn, limits: HarnessTurnDeadlines): void {

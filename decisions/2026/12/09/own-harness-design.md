@@ -348,6 +348,8 @@ anything is created on disk.
   - A moved-aside lock keeps its old mtime, so another dev3's sweep of crash leftovers may delete it before it is
     read. The taker then starts over instead of guessing what it moved (a contender crashed on this under load).
   - A holder whose touch finds someone else's lock aborts its turn: it no longer owns the task.
+  - Release survives another dev3 moving the lock aside mid-release, and removes a put-back copy of its own lock
+    once more, so a finished turn neither throws nor leaves the task busy for a stale window.
   - Taken only on dev3's main thread: a worker importing the module would be another instance with the same pid.
   - A second turn on a busy task throws `HarnessTaskBusyError`.
 

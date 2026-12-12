@@ -1,12 +1,14 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdtempSync, readFileSync, readdirSync, renameSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { acquireRunLock, LOCK_FILE, type LockEnv } from "../lock";
 
-/** Runs once, right after the lock module's next rename: the gap between moving a lock aside and reading it. */
+/** One-shot hooks, each run right after the lock module's next call of that kind on the lock file. */
 let afterRename: (() => void) | null = null;
+let afterLockRead: (() => void) | null = null;
+let afterLockRemove: (() => void) | null = null;
 vi.mock("node:fs", async (importOriginal) => {
 	const fs = await importOriginal<typeof import("node:fs")>();
 	return {
@@ -16,6 +18,23 @@ vi.mock("node:fs", async (importOriginal) => {
 			const hook = afterRename;
 			afterRename = null;
 			hook?.();
+		},
+		readFileSync: ((path: string, ...rest: unknown[]) => {
+			const text = (fs.readFileSync as (...args: unknown[]) => unknown)(path, ...rest);
+			const hook = String(path).endsWith("/run.lock") ? afterLockRead : null;
+			if (hook) {
+				afterLockRead = null;
+				hook();
+			}
+			return text;
+		}) as typeof fs.readFileSync,
+		rmSync: (path: string, options?: Parameters<typeof fs.rmSync>[1]) => {
+			fs.rmSync(path, options);
+			const hook = String(path).endsWith("/run.lock") ? afterLockRemove : null;
+			if (hook) {
+				afterLockRemove = null;
+				hook();
+			}
 		},
 	};
 });
@@ -192,6 +211,21 @@ describe("run.lock across processes", () => {
 		const mine = acquireRunLock(dir, "r-me", env({ isPidAlive: (pid) => pid !== other.pid }));
 		expect(mine.ok).toBe(true);
 		expect(readdirSync(dir)).toEqual([LOCK_FILE]);
+	});
+
+	it("releases cleanly when another dev3 moves its lock aside mid-release, and removes the copy it puts back", () => {
+		const acquired = acquireRunLock(dir, "r-me", env());
+		if (!acquired.ok) throw new Error("expected the lock");
+		const lockPath = join(dir, LOCK_FILE);
+		const aside = `${lockPath}.stale-them`;
+		// The other dev3 judged our lock stale, moves it aside right after our read, finds it is ours, puts it back.
+		afterLockRead = () => renameSync(lockPath, aside);
+		afterLockRemove = () => {
+			linkSync(aside, lockPath);
+			unlinkSync(aside);
+		};
+		expect(() => acquired.lock.release()).not.toThrow();
+		expect(readdirSync(dir)).toEqual([]);
 	});
 
 	it("never lets two live contenders hold it at once", async () => {
