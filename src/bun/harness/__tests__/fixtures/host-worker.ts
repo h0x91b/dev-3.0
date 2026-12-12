@@ -42,6 +42,8 @@ self.onmessage = async ({ data }) => {
 	});
 	const pushes: HarnessConversationEvent[] = [];
 	const conversations = new HarnessConversations({
+		// The fixtures run on a fixed account; nothing is stored.
+		saveAccount: async () => {},
 		dev3Home: data.dev3Home,
 		harnessAccounts: async () => ({ accounts: [{ id: "host", label: "Host", signedIn: true }], activeId: null }),
 		defaultModel: () => ({ provider: "fake", id: "fake-text" }),

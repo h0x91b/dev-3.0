@@ -56,6 +56,7 @@ const harness = {
 	"harness.noModels": "Модели не найдены",
 	"harness.noAccount": "Нет аккаунта dev3 harness с выполненным входом.",
 	"harness.accountGone": "Аккаунт этой задачи удалён. Чтобы продолжить, запустите новый вариант на другом аккаунте.",
+	"harness.accountNotHarness": "Эта задача работала на аккаунте терминального агента, а не на аккаунте харнесса dev3. Чтобы продолжить, запустите новый вариант на аккаунте харнесса dev3.",
 	"harness.modelChangeFailed": "Не удалось сменить модель: {error}",
 	"harness.modelChanged": "Теперь {model}",
 	"harness.openAccounts": "Открыть Настройки → Аккаунты",

@@ -74,6 +74,10 @@ const defaultDeps: ConversationDeps = {
 		const { project } = await loadHarnessTask(ids);
 		await data.updateTask(project, ids.taskId, { configId });
 	},
+	saveAccount: async (ids, account) => {
+		const { project } = await loadHarnessTask(ids);
+		await data.updateTask(project, ids.taskId, account);
+	},
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
 

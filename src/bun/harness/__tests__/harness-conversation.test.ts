@@ -105,6 +105,8 @@ function fakeWorker(script: FakeScript = {}) {
 	return { worker: worker as unknown as HarnessAccountWorker, abort };
 }
 
+let savedAccounts: Array<{ taskId: string; accountId: string; accountLabel: string }> = [];
+
 function service(
 	over: Partial<ConversationDeps> = {},
 	accounts: HarnessComposerAccount[] = [{ id: "acc-1", label: "Work", signedIn: true }],
@@ -123,6 +125,7 @@ function service(
 		turnStatus: async (ids, change) => void boardChanges.push({ ...ids, change }),
 		reconcile: async (ids) => void reconciled.push(ids.taskId),
 		liveTask: async () => liveTask,
+		saveAccount: async (ids, account) => void savedAccounts.push({ taskId: ids.taskId, ...account }),
 		...over,
 	});
 	return { conversations, abort };
@@ -132,6 +135,7 @@ const settledPushes = () => vi.waitFor(() => expect(pushes[pushes.length - 1]?.k
 
 beforeEach(() => {
 	dev3Home = mkdtempSync(join(tmpdir(), "harness-conversation-"));
+	savedAccounts = [];
 	pushes = [];
 	requests = [];
 	boardChanges = [];
@@ -211,7 +215,7 @@ describe("harness conversations", () => {
 		const { conversations } = service({ saveConfigId: async (_ids, configId) => void saved.push(configId) }, accounts, "acc-1");
 		const variant = { ...task, accountId: "acc-2", configId: "dev3-ask-changes" };
 		expect(await conversations.composer(variant)).toEqual({
-			account: { id: "acc-2", label: "Two", signedIn: true },
+			account: { id: "acc-2", label: "Two", signedIn: true, status: "ready" },
 			choice: { accountId: "acc-2", model: { provider: "default", id: "model-of-acc-2" } },
 		});
 		const picked = { provider: "openrouter", id: "vendor/model-x" };
@@ -239,10 +243,62 @@ describe("harness conversations", () => {
 			model: { provider: "default", id: "model-of-acc-2" },
 		});
 		const signedOut = service({}, accounts, "acc-1").conversations;
-		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toEqual({ account: { id: "signed-out", label: "Out", signedIn: false }, choice: null });
+		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toEqual({ account: { id: "signed-out", label: "Out", signedIn: false, status: "signed-out" }, choice: null });
 		await expect(signedOut.send(project, { ...task, accountId: "signed-out" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
-		expect(await signedOut.composer({ ...task, accountId: "removed" })).toEqual({ account: { id: "removed", label: null, signedIn: false }, choice: null });
 		expect(await service({}, accounts, null).conversations.composer(launchedOnDefault)).toEqual({ account: null, choice: null });
+		expect(requests).toEqual([]);
+		expect(savedAccounts).toEqual([]);
+	});
+
+	it("names a removed account by the label stored with it, and calls an id dev3 never fixed a terminal agent's", async () => {
+		const { conversations } = service({}, [{ id: "acc-1", label: "One", signedIn: true }], "acc-1");
+		expect(await conversations.composer({ ...task, accountId: "gone", accountLabel: "Old work" })).toEqual({
+			account: { id: "gone", label: "Old work", signedIn: false, status: "removed" },
+			choice: null,
+		});
+		expect(await conversations.composer({ ...task, accountId: "pi-account" })).toEqual({
+			account: { id: "pi-account", label: null, signedIn: false, status: "not-harness" },
+			choice: null,
+		});
+		await expect(conversations.send(project, { ...task, accountId: "pi-account" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
+		expect(requests).toEqual([]);
+	});
+
+	it("fixes an unfixed variant on its first turn's account: a later default change or removal never moves it (review 2582 B1)", async () => {
+		const accounts = [
+			{ id: "acc-1", label: "One", signedIn: true },
+			{ id: "acc-2", label: "Two", signedIn: true },
+		];
+		let activeId = "acc-1";
+		const variant: { id: string; worktreePath: string | null; accountId?: string | null; accountLabel?: string | null } = { ...task, accountId: null };
+		const ranOn: string[] = [];
+		const { conversations } = service({
+			harnessAccounts: async () => ({ accounts, activeId }),
+			account: async (accountId) => (ranOn.push(accountId), { id: accountId, agentDir: `/accounts/${accountId}` }),
+		});
+		await conversations.send(project, variant, "first");
+		expect(savedAccounts).toEqual([{ taskId: task.id, accountId: "acc-1", accountLabel: "One" }]);
+		expect(ranOn).toEqual(["acc-1"]);
+		release();
+		await settledPushes();
+		// What the board now holds for it: the default moves, the variant does not.
+		const fixed = { ...task, accountId: "acc-1", accountLabel: "One" };
+		activeId = "acc-2";
+		expect((await conversations.composer(fixed)).account).toMatchObject({ id: "acc-1", status: "ready" });
+		await conversations.send(project, fixed, "second");
+		expect(ranOn).toEqual(["acc-1", "acc-1"]);
+		release();
+		await settledPushes();
+		expect(savedAccounts).toHaveLength(1);
+		accounts.splice(0, 1);
+		expect(await conversations.composer(fixed)).toEqual({ account: { id: "acc-1", label: "One", signedIn: false, status: "removed" }, choice: null });
+		await expect(conversations.send(project, fixed, "third")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
+		expect(requests).toHaveLength(2);
+	});
+
+	it("refuses the first turn when the account cannot be fixed, rather than run it unfixed", async () => {
+		const { conversations } = service({ saveAccount: async () => { throw new Error("board unwritable"); } }, undefined, "acc-1");
+		await expect(conversations.send(project, { ...task, accountId: null }, "hi")).rejects.toThrow("board unwritable");
 		expect(requests).toEqual([]);
 	});
 

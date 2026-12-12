@@ -1,10 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { HarnessComposerState, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
+import type { HarnessAccountStatus, HarnessComposerState, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import Select, { type SelectOption } from "../components/Select";
-import { useT } from "../i18n";
+import { useT, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
 import type { Route } from "../state";
 import { isTouchPrimary } from "../utils/platform";
+
+const NO_ACCOUNT_MESSAGE = {
+	none: "harness.noAccount",
+	"signed-out": "harness.accountSignedOut",
+	removed: "harness.accountGone",
+	"not-harness": "harness.accountNotHarness",
+	ready: "harness.accountSignedOut",
+} as const satisfies Record<HarnessAccountStatus | "none", TranslationKey>;
 
 /** Drafts outlive switching tasks, never the app. */
 const drafts = new Map<string, string>();
@@ -150,14 +158,17 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 				)}
 				{!choice && (
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-no-account">
-						<span>{t(!account ? "harness.noAccount" : account.label === null ? "harness.accountGone" : "harness.accountSignedOut")}</span>
-						<button
-							type="button"
-							className="text-accent hover:text-accent-emphasis underline-offset-2 hover:underline"
-							onClick={() => navigate({ screen: "settings", section: "accounts" })}
-						>
-							{t("harness.openAccounts")}
-						</button>
+						<span>{t(NO_ACCOUNT_MESSAGE[account?.status ?? "none"])}</span>
+						{/* Settings can sign an account in, never bring a removed or foreign one back to this task. */}
+						{(!account || account.status === "signed-out") && (
+							<button
+								type="button"
+								className="text-accent hover:text-accent-emphasis underline-offset-2 hover:underline"
+								onClick={() => navigate({ screen: "settings", section: "accounts" })}
+							>
+								{t("harness.openAccounts")}
+							</button>
+						)}
 					</div>
 				)}
 				<div className="flex items-end gap-2 rounded-xl bg-raised px-3 py-2 shadow-[0_0_0_1px_rgb(var(--border-default))] focus-within:shadow-[0_0_0_2px_rgb(var(--accent))]">

@@ -611,6 +611,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const worker = spawnWorker();
 		const pushes: HarnessConversationEvent[] = [];
 		const conversations = new HarnessConversations({
+			// The fixtures run on a fixed account; nothing is stored.
+			saveAccount: async () => {},
 			dev3Home: join(workDir, "conversation-home"),
 			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
@@ -646,6 +648,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const worker = spawnWorker();
 		const pushes: HarnessConversationEvent[] = [];
 		const conversations = new HarnessConversations({
+			// The fixtures run on a fixed account; nothing is stored.
+			saveAccount: async () => {},
 			dev3Home: join(workDir, "tools-home"),
 			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-think" }),
@@ -674,6 +678,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const pushes: HarnessConversationEvent[] = [];
 		const dev3Home = join(workDir, "newer-home");
 		const conversations = new HarnessConversations({
+			// The fixtures run on a fixed account; nothing is stored.
+			saveAccount: async () => {},
 			dev3Home,
 			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
@@ -709,6 +715,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const project = { id: "p-ask", path: join(workDir, "ask-project") };
 		const task = { id: "t-ask", worktreePath: worktree, accountId: "contract" };
 		const conversations = new HarnessConversations({
+			// The fixtures run on a fixed account; nothing is stored.
+			saveAccount: async () => {},
 			dev3Home,
 			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-ask" }),

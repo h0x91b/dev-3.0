@@ -54,6 +54,7 @@ const harness = {
 	"harness.noModels": "No models found",
 	"harness.noAccount": "No dev3 harness account is signed in.",
 	"harness.accountGone": "This task's account was removed. Start a new variant on another account to continue.",
+	"harness.accountNotHarness": "This task ran on a terminal agent's account, not a dev3 harness account. Start a new variant on a dev3 harness account to continue.",
 	"harness.modelChangeFailed": "Could not change the model: {error}",
 	"harness.modelChanged": "Now on {model}",
 	"harness.openAccounts": "Open Settings → Accounts",

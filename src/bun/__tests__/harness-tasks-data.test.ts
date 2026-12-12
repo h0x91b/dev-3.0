@@ -100,7 +100,8 @@ describe("dev3 tasks in tasks.json (dev3-harness-is-a-launch-variant)", () => {
 		const dev3 = await data.addTask(project, "dev3 task", "todo", { agentId: DEV3_AGENT_ID });
 		await data.updateTask(project, dev3.id, { status: "in-progress" });
 		const updated = await data.updateTask(project, dev3.id, { agentId: "builtin-claude", configId: "claude-default", accountId: "acc", status: "review-by-user" });
-		expect(updated).toMatchObject({ agentId: DEV3_AGENT_ID, configId: null, status: "review-by-user" });
+		// Its own mode (the W1 backfill's default), never the terminal agent's config.
+		expect(updated).toMatchObject({ agentId: DEV3_AGENT_ID, configId: "dev3-never-ask", status: "review-by-user" });
 		expect(updated.accountId).toBeUndefined();
 	});
 
@@ -330,6 +331,54 @@ describe("the one-time import of harness-tasks.json", () => {
 		expect(byId.get("h1")).toMatchObject({ configId: "dev3-ask-changes" });
 		expect("accountId" in (byId.get("h1") as Task)).toBe(false);
 		expect(byId.get("h2")).toMatchObject({ accountId: "acc-2", configId: "dev3-ask-changes|model=fake/fake-text" });
+	});
+
+	it("labels a carried account only when the harness registry holds it: a pre-#2578 pi id keeps no label (review 2582 W3)", async () => {
+		seedLegacy();
+		mkdirSync(`${testHome}/harness-accounts`, { recursive: true });
+		writeFileSync(`${testHome}/harness-accounts/accounts.json`, JSON.stringify({ version: 1, defaultId: "acc-h", accounts: [{ id: "acc-h", label: "Harness work", createdAt: 1 }] }));
+		for (const [id, accountId] of [["h1000000-0000-0000-0000-000000000000", "acc-h"], ["h2000000-0000-0000-0000-000000000000", "pi-acc"]] as const) {
+			mkdirSync(`${DATA_DIR}/harness/${id}`, { recursive: true });
+			writeFileSync(`${DATA_DIR}/harness/${id}/composer.json`, JSON.stringify({ accountId }));
+		}
+		await data.importLegacyHarnessTasks(project);
+		const byId = new Map(readFile(BOARD_FILE).map((t) => [t.id.slice(0, 2), t]));
+		expect(byId.get("h1")).toMatchObject({ accountId: "acc-h", accountLabel: "Harness work" });
+		expect(byId.get("h2")).toMatchObject({ accountId: "pi-acc" });
+		expect("accountLabel" in (byId.get("h2") as Task)).toBe(false);
+	});
+
+	it("gives dev3 rows already on the board without a mode their legacy variant at boot, once (review 2582 W1)", async () => {
+		writeFileSync(`${testHome}/settings.json`, JSON.stringify({ harnessApprovals: true }));
+		mkdirSync(`${testHome}/harness-accounts`, { recursive: true });
+		writeFileSync(`${testHome}/harness-accounts/accounts.json`, JSON.stringify({ version: 1, defaultId: null, accounts: [{ id: "acc-h", label: "Harness work", createdAt: 1 }] }));
+		const rows = [
+			boardRecord({ id: "d1", seq: 1, agentId: DEV3_AGENT_ID, configId: null }),
+			boardRecord({ id: "d2", seq: 2, agentId: DEV3_AGENT_ID, configId: "claude-default" }),
+			boardRecord({ id: "d3", seq: 3, agentId: DEV3_AGENT_ID, configId: "dev3-never-ask", accountId: "kept" }),
+			boardRecord({ id: "t1", seq: 4, agentId: "builtin-claude", configId: "claude-default" }),
+			boardRecord({ id: "d4", seq: 5, agentId: DEV3_AGENT_ID, configId: null, accountId: "own" }),
+		];
+		writeFileSync(BOARD_FILE, JSON.stringify(rows));
+		mkdirSync(`${DATA_DIR}/harness/d1`, { recursive: true });
+		writeFileSync(`${DATA_DIR}/harness/d1/composer.json`, JSON.stringify({ accountId: "acc-h", model: { provider: "fake", id: "fake-text" } }));
+		mkdirSync(`${DATA_DIR}/harness/d4`, { recursive: true });
+		writeFileSync(`${DATA_DIR}/harness/d4/composer.json`, JSON.stringify({ accountId: "acc-h" }));
+		await data.importLegacyHarnessTasks(project);
+		const byId = new Map(readFile(BOARD_FILE).map((t) => [t.id, t]));
+		expect(byId.get("d1")).toMatchObject({ configId: "dev3-ask-changes|model=fake/fake-text", accountId: "acc-h", accountLabel: "Harness work" });
+		expect(byId.get("d2")).toMatchObject({ configId: "dev3-ask-changes" });
+		expect("accountId" in (byId.get("d2") as Task)).toBe(false);
+		// An account already on the task stays: the backfill only gives a mode.
+		expect(byId.get("d4")).toMatchObject({ configId: "dev3-ask-changes", accountId: "own" });
+		// A row with its own mode, and a terminal task, are left exactly as they were.
+		expect(byId.get("d3")).toMatchObject({ configId: "dev3-never-ask", accountId: "kept" });
+		expect(byId.get("t1")).toMatchObject({ configId: "claude-default" });
+		// Once every row parses there is nothing left to do: the boot does not write again.
+		const before = readFileSync(BOARD_FILE, "utf8");
+		writeFileSync(`${testHome}/settings.json`, JSON.stringify({ harnessApprovals: false }));
+		await data.importLegacyHarnessTasks(project);
+		expect(readFileSync(BOARD_FILE, "utf8")).toBe(before);
 	});
 
 	it("keeps variants of one group on their shared seq", () => {

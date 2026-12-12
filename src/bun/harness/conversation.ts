@@ -210,8 +210,10 @@ export interface ConversationTask {
 	id: string;
 	worktreePath: string | null;
 	foreignCode?: boolean;
-	/** The dev3 harness account the variant was launched on; absent: the registry default. */
+	/** The dev3 harness account the variant runs on; absent until it is fixed at launch or its first turn. */
 	accountId?: string | null;
+	/** That account's label when it was fixed: names it once removed. */
+	accountLabel?: string | null;
 	/** `dev3ConfigId`: the approval mode and the model picked over the account's default. */
 	configId?: string | null;
 }
@@ -238,6 +240,8 @@ export interface ConversationDeps {
 	dropped?: (ids: TaskIds, drop: InboxDrop) => void;
 	/** Stores the variant's new `configId` (a model picked in the composer). */
 	saveConfigId?: (ids: TaskIds, configId: string) => Promise<void>;
+	/** Fixes the variant's account for its life, with the label that names it once removed. */
+	saveAccount?: (ids: TaskIds, account: { accountId: string; accountLabel: string }) => Promise<void>;
 	/** The worktree's commit, checked again before an approved batch runs. */
 	headSha?: (worktreePath: string) => Promise<string | null>;
 	now?: () => number;
@@ -273,18 +277,28 @@ export class HarnessConversations {
 	}
 
 	/**
-	 * The variant's own account (the registry default when it was launched without one) and model. Never another
-	 * account: one that is gone or signed out disables the composer and is named there.
+	 * The variant's own account and model. An account not fixed yet is the registry default, fixed by the first turn
+	 * (`send`). Never another account: a removed, signed-out or foreign one disables the composer and is named there.
 	 */
 	async composer(task: ConversationTask): Promise<HarnessComposerState> {
 		const { accounts, activeId } = await this.deps.harnessAccounts();
 		const accountId = task.accountId ?? activeId ?? null;
 		if (!accountId) return { account: null, choice: null };
 		const found = accounts.find((account) => account.id === accountId);
-		const account = { id: accountId, label: found?.label ?? null, signedIn: found?.signedIn === true };
-		if (!account.signedIn) return { account, choice: null };
+		const label = found?.label ?? task.accountLabel ?? null;
+		// dev3 stamps a label with every account it fixes; an id it never fixed came from a pre-#2578 composer.json.
+		const status = found ? (found.signedIn ? "ready" : "signed-out") : task.accountLabel ? "removed" : "not-harness";
+		const account = { id: accountId, label, signedIn: found?.signedIn === true, status } as const;
+		if (status !== "ready") return { account, choice: null };
 		const model = parseDev3ConfigId(task.configId)?.model ?? this.deps.defaultModel(accountId);
 		return { account, choice: { accountId, model } };
+	}
+
+	/** The first turn fixes an unfixed variant on the account it runs on: a later default change never moves it. */
+	private async fixAccount(project: { id: string }, task: ConversationTask, account: HarnessComposerState["account"]): Promise<void> {
+		if (!account?.label || (task.accountId === account.id && task.accountLabel === account.label)) return;
+		if (!this.deps.saveAccount) throw new Error("This dev3 cannot store a harness task's account");
+		await this.deps.saveAccount({ projectId: project.id, taskId: task.id }, { accountId: account.id, accountLabel: account.label });
 	}
 
 	/** Approvals follow the variant's mode; a variant without one never asks, the default mode. */
@@ -547,8 +561,9 @@ export class HarnessConversations {
 			settle();
 		};
 		try {
-			const { choice } = await this.composer(task);
+			const { choice, account } = await this.composer(task);
 			if (!choice) throw new HarnessNoAccountError();
+			await this.fixAccount(project, task, account);
 			entry.worker = this.deps.worker(await this.deps.account(choice.accountId));
 			const decide = (records: LedgerRecord[]) => this.turnDecision(task, records, inboxIds !== undefined, approval);
 			return await this.start(project, task, prompt, choice, entry, release, inboxIds, parts, decide);

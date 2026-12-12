@@ -51,7 +51,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		queued: 0,
 		question: null,
 		approval: null,
-		composer: { account: { id: "acc-1", label: "Work", signedIn: true }, choice },
+		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice },
 		...over,
 	};
 }
@@ -415,8 +415,7 @@ describe("HarnessConversationView", () => {
 
 	it.each([
 		["no account at all", null, "No dev3 harness account is signed in."],
-		["its account signed out", { id: "acc-1", label: "Work", signedIn: false }, "Signed out. Sign this account in again to continue."],
-		["its account removed", { id: "acc-1", label: null, signedIn: false }, "This task's account was removed. Start a new variant on another account to continue."],
+		["its account signed out", { id: "acc-1", label: "Work", signedIn: false, status: "signed-out" as const }, "Signed out. Sign this account in again to continue."],
 	])("disables the composer with %s and points to Settings → Accounts", async (_case, account, notice) => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account, choice: null } }));
 		const navigate = renderView();
@@ -428,6 +427,20 @@ describe("HarnessConversationView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Open Settings → Accounts" }));
 		expect(navigate).toHaveBeenCalledWith({ screen: "settings", section: "accounts" });
 	});
+
+	it.each([
+		["its account removed, still named", { id: "acc-1", label: "Work", signedIn: false, status: "removed" as const }, "This task's account was removed. Start a new variant on another account to continue.", "Work"],
+		["a terminal agent's account", { id: "pi-7", label: null, signedIn: false, status: "not-harness" as const }, "This task ran on a terminal agent's account, not a dev3 harness account. Start a new variant on a dev3 harness account to continue.", null],
+	])("disables the composer with %s, offering no Settings link that cannot bring it back", async (_case, account, notice, label) => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account, choice: null } }));
+		renderView();
+		expect(await screen.findByText(notice)).toBeInTheDocument();
+		expect(input()).toBeDisabled();
+		expect(screen.queryByRole("button", { name: "Open Settings → Accounts" })).toBeNull();
+		if (label) expect(screen.getByTestId("harness-account")).toHaveTextContent(label);
+		else expect(screen.queryByTestId("harness-account")).toBeNull();
+	});
+
 	it("does not re-render finished replies while the live one streams", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({

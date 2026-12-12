@@ -150,12 +150,14 @@ export interface HarnessComposerChoice {
 	model: HarnessModelRef | null;
 }
 
+export type HarnessAccountStatus = "ready" | "signed-out" | "removed" | "not-harness";
+
 export interface HarnessComposerState {
 	/**
-	 * The variant's account, fixed at launch (the registry default when launched without one). `label` is null when
-	 * the account is gone from the registry; null when there is no account at all.
+	 * The variant's account: fixed at launch or by its first turn, the registry default until then; null when there is
+	 * none. `label` is the stored one once removed. `not-harness`: an id dev3 never fixed (a pre-#2578 pi account).
 	 */
-	account: { id: string; label: string | null; signedIn: boolean } | null;
+	account: { id: string; label: string | null; signedIn: boolean; status: HarnessAccountStatus } | null;
 	/** Null when that account cannot run a turn: the composer is disabled and names it. */
 	choice: HarnessComposerChoice | null;
 }
