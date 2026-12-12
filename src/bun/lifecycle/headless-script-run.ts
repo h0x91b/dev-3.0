@@ -1,7 +1,7 @@
 /**
  * A project script run with no terminal: for dev3 tasks, which have no pane to run it in and must never start a tmux
  * server (own-harness D5). Same files, outcome and log tail as the cleanup script's tmux run, so its failures surface
- * the same way. See decisions/2026/12/12/dev3-harness-is-a-launch-variant.md.
+ * the same way. See decisions/2026/12/12/dev3-harness-scripts-and-turn-context.md.
  */
 import { closeSync, openSync } from "node:fs";
 import { launchDialect } from "../../shared/platform-launch";
