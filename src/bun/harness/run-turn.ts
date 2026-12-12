@@ -8,6 +8,7 @@ import { harnessTaskDataDir, type StorageProject } from "../../shared/project-st
 import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worker";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessUnavailableError } from "./runner";
+import { drainedInboxIds, removeInboxMessages } from "./inbox";
 import { appendLedger, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
@@ -31,12 +32,25 @@ export class HarnessTaskBusyError extends Error {
 	}
 }
 
+/** The error of a turn stopped because another dev3 took its run lock over. */
+export const HARNESS_LOCK_TAKEN_OVER = "another dev3 took over this task's run lock";
+
+/** Another turn took these inbox messages between the read and the lock: nothing ran. */
+export class HarnessInboxTakenError extends Error {
+	constructor(readonly taskId: string) {
+		super(`Harness task ${taskId}'s queued messages were already taken by another turn`);
+		this.name = "HarnessInboxTakenError";
+	}
+}
+
 export interface HarnessTaskTurn {
 	dev3Home: string;
 	project: StorageProject;
 	task: { id: string; worktreePath: string; foreignCode?: boolean };
 	worker: HarnessAccountWorker;
 	prompt: string;
+	/** The inbox messages `prompt` was built from: recorded in `run-start`, then their files removed. */
+	inboxIds?: readonly string[];
 	model?: HarnessTurnRequest["model"];
 	projectTrusted?: boolean;
 	taskEnv?: Record<string, string>;
@@ -70,6 +84,9 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 	}, LOCK_TOUCH_MS);
 	try {
 		const records = readLedger(dir);
+		const inboxIds = turn.inboxIds ?? [];
+		const taken = drainedInboxIds(records);
+		if (inboxIds.some((id) => taken.has(id))) throw new HarnessInboxTakenError(turn.task.id);
 		if (acquired.tookOver) {
 			appendLedger(dir, { type: "lock-takeover", at: new Date().toISOString(), previous: acquired.tookOver, instance: DEV3_INSTANCE });
 		}
@@ -92,7 +109,13 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			pid: process.pid,
 			instance: DEV3_INSTANCE,
 			piVersion: turn.worker.piVersion || undefined,
+			...(inboxIds.length ? { inbox: [...inboxIds] } : {}),
 		});
+		try {
+			removeInboxMessages(dir, inboxIds);
+		} catch {
+			// `run-start` names them: the next read drops whatever is left.
+		}
 		const running = turn.worker.runTurn(
 			{
 				runId,
@@ -119,7 +142,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			// The turn is the worker's now: a caller's bookkeeping failing must not strand it without its lock.
 		}
 		const result = await running;
-		if (lockLost) result.error ??= "another dev3 took over this task's run lock";
+		if (lockLost) result.error = result.error ? `${HARNESS_LOCK_TAKEN_OVER}: ${result.error}` : HARNESS_LOCK_TAKEN_OVER;
 		try {
 			appendLedger(dir, {
 				type: "run-end",

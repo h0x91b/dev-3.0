@@ -5,8 +5,9 @@
  */
 import { getAgentHookTargetStatus } from "../../shared/agent-hooks";
 import { ACTIVE_STATUSES, type TaskStatus } from "../../shared/types";
-import { readLedger, unfinishedRuns } from "./ledger";
+import { type LedgerRecord, readLedger, unfinishedRuns } from "./ledger";
 import { runLockLive } from "./lock";
+import { HARNESS_LOCK_TAKEN_OVER } from "./run-turn";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 
 export type HarnessTurnChange =
@@ -36,7 +37,9 @@ export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "e
 	if (change.stopCause) return STOP_CAUSE_REASONS[change.stopCause];
 	if (change.outcome === "interrupted") return "The harness turn could not be stopped cleanly";
 	if (change.outcome === "refused") return "A newer dev3 continued this conversation: update dev3 to go on";
-	if (change.outcome === "error" || change.error) {
+	// A Stop the user pressed may carry an error from the cancel itself; only a lock takeover makes it a failure (review 2573 N1).
+	const takenOver = change.error?.startsWith(HARNESS_LOCK_TAKEN_OVER) === true;
+	if (change.outcome === "error" || (change.error && (change.outcome !== "aborted" || takenOver))) {
 		const detail = (change.error ?? "").trim();
 		const clipped = detail.length > MAX_REASON_ERROR_CHARS ? `${detail.slice(0, MAX_REASON_ERROR_CHARS - 1)}…` : detail;
 		return clipped ? `The harness turn failed: ${clipped}` : "The harness turn failed";
@@ -63,9 +66,13 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 	return { status: change.everRan ? HARNESS_STOP_TARGET : "user-questions" };
 }
 
-/** The ledger's view of a task with no turn running here, or null while a live dev3 holds its run lock. */
-export function harnessIdleState(dir: string): Extract<HarnessTurnChange, { kind: "idle" }> | null {
+/**
+ * The ledger's view of a task with no turn running here, or null while a live dev3 holds its run lock.
+ * Ledger first, lock second (review 2573 W1): a turn takes the lock before its `run-start`, so any
+ * start read here has its lock in place by the check, even one another dev3 is beginning right now.
+ */
+export function harnessIdleState(dir: string, read: (dir: string) => LedgerRecord[] = readLedger): Extract<HarnessTurnChange, { kind: "idle" }> | null {
+	const records = read(dir);
 	if (runLockLive(dir)) return null;
-	const records = readLedger(dir);
 	return { kind: "idle", interrupted: unfinishedRuns(records).length > 0, everRan: records.some((record) => record.type === "run-start") };
 }

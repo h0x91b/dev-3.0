@@ -1,4 +1,4 @@
-import { AGENT_PROMPT_HELD_BEHIND_PROMPT } from "../../shared/agent-prompt-delivery";
+import { AGENT_PROMPT_HELD_BEHIND_PROMPT, AGENT_PROMPT_QUEUED_FOR_HARNESS } from "../../shared/agent-prompt-delivery";
 import { requireMessageSubject } from "../../shared/agent-message-subject";
 import { cancelScheduledMessageByRef, scheduleMessage as scheduleMessageCore, sendMessageImmediately } from "../scheduled-message-scheduler";
 import {
@@ -67,6 +67,7 @@ export const messageHandlers: Record<string, Handler> = {
 			messageId: delivery.messageId,
 			...(delivery.detail === undefined ? {} : { detail: delivery.detail }),
 			...(delivery.reason === AGENT_PROMPT_HELD_BEHIND_PROMPT ? { heldBehindPrompt: true } : {}),
+			...(delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS ? { queuedForHarness: true } : {}),
 			...(delivery.paneId ? { paneId: delivery.paneId } : {}),
 			...(delivery.agentRole ? { agentRole: delivery.agentRole } : {}),
 			...replyNotice(source),

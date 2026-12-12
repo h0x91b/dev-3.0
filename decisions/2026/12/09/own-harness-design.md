@@ -388,7 +388,7 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
   2026-12-12):** a turn's end goes to `review-by-user` even with Automatic AI Review on, because no harness reviewer
   exists and a terminal column agent cannot run in a harness task (`launchLifecycleColumnAgent` refuses one, review
   2565 W1); revisit when a harness reviewer exists. **Decision B:** start parks the card in Has Questions without
-  attention until H4a-2 sends the task description as the first turn through the queue. The fullscreen shortcut
+  attention; since H4a-2 the description then goes out as the first turn through the inbox. The fullscreen shortcut
   ignores a harness task's route (`isTaskTerminalRoute`). Known gap: attention raised at boot reaches the OS
   notification but no badge, because badges are renderer state fed only by live pushes (as for terminal tasks).
 - **Approvals (policy decided by the user).** The default is **never ask**, as upstream pi does. Opt-in "ask for
@@ -411,6 +411,17 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
 - **Inbound text:** `deliverAgentPrompt` gets a `harness` arm. With no live turn it starts one. With a live turn it calls
   `session.followUp()` (rec; `steer()` for a "now" send). Messages are written to the on-disk queue first, and the lock
   holder drains them, so messages arriving together become one turn and a restart loses none.
+  *H4a-2 (built), with a deviation approved by the coordinator (2026-12-12):* there is no mid-turn `followUp()` or
+  `steer()` yet. `deliverAgentPrompt`'s harness arm writes the text, trailer included, to the task's `inbox/`
+  (`harness/inbox.ts`: one exclusive-create file per message, its name sorting by arrival) and answers `held`.
+  `HarnessConversations.drain` sends everything waiting as one turn: at once when no turn runs here, right after the
+  running turn ends, and at boot (`recoverHarnessTask`). `run-start` records the ids it took, and `run-turn.ts`
+  refuses a batch that another turn already recorded (`HarnessInboxTakenError`), so a dev3 that dies before removing
+  the files never sends them twice. A drain that cannot start (no signed-in account, say) keeps the messages and
+  parks the card with the reason. Starting a task queues its description as the first message, which replaces
+  decision B's interim parking. *Follow-up path:* a worker `follow-up` message calls `session.followUp()` on the live
+  run with the drained batch, and records its ids the same way (a `run-followup` ledger line), so crash semantics stay
+  "taken means never sent again". Review 2573 W1 also landed: `harnessIdleState` reads the ledger before the lock.
 - **CLI inside a turn:** the agent's bash runs `dev3 …` with `DEV3_TASK_ID` from the spawn hook and cwd = the worktree.
   Blocking commands keep the turn alive. An approved completion destroys the worktree and ends the turn; the transcript
   survives in D2.

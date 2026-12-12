@@ -22,7 +22,8 @@ import type { HarnessTurnChange } from "./board";
 import type { HarnessEvent, HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 import { readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
 import { runLockLive } from "./lock";
-import { HarnessTaskBusyError, harnessSessionId, runHarnessTaskTurn } from "./run-turn";
+import { enqueueInbox, inboxBatch, inboxPrompt, readInbox } from "./inbox";
+import { HarnessInboxTakenError, HarnessTaskBusyError, harnessSessionId, runHarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView } from "./tool-view";
 import { findHarnessSessionFile, readHarnessTranscript } from "./transcript";
@@ -287,8 +288,43 @@ export class HarnessConversations {
 		return this.composer(project, taskId);
 	}
 
+	/**
+	 * Queues a message dev3 delivers to the agent (`dev3 message`, a hand-off, the task's description)
+	 * and drains the inbox now if no turn runs here; a running turn drains it as it ends (H4a-2).
+	 */
+	enqueue(project: StorageProject & { id: string }, task: ConversationTask, text: string): { id: string } {
+		this.assertEnabled();
+		const message = text.trim();
+		if (!message) throw new Error("An empty message is not sent");
+		if (message.length > MAX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_MESSAGE_CHARS} characters`);
+		const { id } = enqueueInbox(this.dir(project, task.id), message);
+		void this.drain(project, task);
+		return { id };
+	}
+
+	/** Sends every queued message as one turn, when this dev3 can take the task's lock; otherwise its holder will. */
+	async drain(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
+		for (let attempt = 1; attempt <= 3; attempt++) {
+			if (!isOwnHarnessEnabled() || !task.worktreePath || this.turns.has(task.id)) return;
+			const dir = this.dir(project, task.id);
+			const batch = inboxBatch(readInbox(dir, readLedger(dir)), MAX_MESSAGE_CHARS);
+			if (batch.length === 0) return;
+			try {
+				await this.send(project, task, inboxPrompt(batch), batch.map((message) => message.id));
+				return;
+			} catch (error) {
+				if (error instanceof HarnessInboxTakenError) continue;
+				if (error instanceof HarnessTaskBusyError) return;
+				// The messages stay queued; the card says why nothing answers them.
+				const reason = String((error as Error)?.message ?? error);
+				this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.turnStatus(ids, { kind: "ended", outcome: "error", error: reason }));
+				return;
+			}
+		}
+	}
+
 	/** Starts one turn and resolves once it holds the task's lock; the turn's events arrive as pushes. */
-	async send(project: StorageProject & { id: string }, task: ConversationTask, text: string): Promise<{ runId: string }> {
+	async send(project: StorageProject & { id: string }, task: ConversationTask, text: string, inboxIds?: readonly string[]): Promise<{ runId: string }> {
 		this.assertEnabled();
 		const prompt = text.trim();
 		if (!prompt) throw new Error("An empty message is not sent");
@@ -308,7 +344,7 @@ export class HarnessConversations {
 			const { choice } = await this.composer(project, task.id);
 			if (!choice) throw new HarnessNoAccountError();
 			entry.worker = this.deps.worker(await this.deps.account(choice.accountId));
-			return await this.start(project, task, prompt, choice, entry, release);
+			return await this.start(project, task, prompt, choice, entry, release, inboxIds);
 		} catch (error) {
 			release();
 			throw error;
@@ -322,6 +358,7 @@ export class HarnessConversations {
 		choice: HarnessComposerChoice,
 		entry: TaskTurn,
 		release: () => void,
+		inboxIds?: readonly string[],
 	): Promise<{ runId: string }> {
 		const worker = entry.worker as HarnessAccountWorker;
 		const ids = { projectId: project.id, taskId: task.id };
@@ -371,6 +408,7 @@ export class HarnessConversations {
 			task: { id: task.id, worktreePath: task.worktreePath as string, foreignCode: task.foreignCode },
 			worker,
 			prompt,
+			inboxIds,
 			model: choice.model ?? undefined,
 			onStarted: (runId) => {
 				entry.runId = runId;
@@ -390,10 +428,13 @@ export class HarnessConversations {
 				else early.push(event);
 			},
 		});
-		void turn.then(
-			(result) => this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: result.error, stopCause: result.stopCause }, release),
-			(error) => this.ended(ids, entry, stream, progress, { outcome: "error", error: String((error as Error)?.message ?? error) }, release),
-		);
+		void turn
+			.then(
+				(result) => this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: result.error, stopCause: result.stopCause }, release),
+				(error) => this.ended(ids, entry, stream, progress, { outcome: "error", error: String((error as Error)?.message ?? error) }, release),
+			)
+			// What arrived during the turn goes out as the next one; a turn refused before it ran drains nothing (no retry loop).
+			.then(() => (entry.runId ? this.drain(project, task) : undefined));
 		// Busy, off or a failed ledger write rejects before the turn starts: the caller hears it.
 		return Promise.race([startedRun, turn.then(() => startedRun)]).then((runId) => ({ runId }));
 	}

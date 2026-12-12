@@ -86,6 +86,19 @@ async function harnessTask(params: { projectId: string; taskId: string }): Promi
 	return { project, task };
 }
 
+/** The `harness` arm of `deliverAgentPrompt`: the text joins the task's inbox, answered by its next turn. */
+export async function enqueueHarnessPrompt(task: Task, text: string): Promise<{ id: string }> {
+	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: task.id });
+	return conversations.enqueue(project, fresh, text);
+}
+
+/** Sends what waits in a harness task's inbox, e.g. at boot after dev3 died with messages queued. */
+export async function drainHarnessInbox(ids: { projectId: string; taskId: string }): Promise<void> {
+	if (!isOwnHarnessEnabled()) return;
+	const { project, task } = await harnessTask(ids);
+	await conversations.drain(project, task);
+}
+
 /** Stops a harness task's running turn before its worktree goes; bounded, and a no-op when none runs. */
 export function stopHarnessTaskTurn(taskId: string): Promise<void> {
 	return conversations.stopTask(taskId);

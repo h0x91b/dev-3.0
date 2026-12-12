@@ -452,6 +452,13 @@ describe("message.send / message.schedule — the subject gate", () => {
 		expect(vi.mocked(sendMessageImmediately).mock.calls[0]?.[4]).toMatchObject({ subject: "CI green on main" });
 	});
 
+	it("tells the CLI when a harness task queued the message for its next turn (H4a-2)", async () => {
+		vi.mocked(sendMessageImmediately).mockResolvedValueOnce({ status: "held", reason: "harness-inbox", messageId: "m1" } as never);
+		const resp = await send({ text: "ping", subject: "queued" });
+		expect(resp.data).toMatchObject({ status: "held", queuedForHarness: true });
+		expect(resp.data).not.toHaveProperty("heldBehindPrompt");
+	});
+
 	it("refuses a missing, blank or over-limit subject, and never reaches the send seam", async () => {
 		const missing = await send({ text: "ping" });
 		expect(missing.ok).toBe(false);

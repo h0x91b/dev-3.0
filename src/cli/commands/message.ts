@@ -204,6 +204,7 @@ export async function handleMessage(
 			agentRole?: string;
 			replyUnavailable?: string;
 			heldBehindPrompt?: boolean;
+			queuedForHarness?: boolean;
 		};
 		const shortId = data.taskId.slice(0, 8);
 		const role = data.agentRole ? AGENT_ROLE_LABELS[data.agentRole] : undefined;
@@ -214,6 +215,7 @@ export async function handleMessage(
 				status: data.status ?? "delivered",
 				messageId: data.messageId ?? null,
 				...(data.heldBehindPrompt ? { heldBehindPrompt: true } : {}),
+				...(data.queuedForHarness ? { queuedForHarness: true } : {}),
 			})}\n`);
 			if (data.status === "unconfirmed") process.exit(CLI_EXIT_CODE_DELIVERY_UNCONFIRMED);
 			return;
@@ -235,6 +237,13 @@ export async function handleMessage(
 				`Message held for task ${shortId}${recipient}: the agent is showing a prompt (a permission menu, ` +
 					`a plan approval or a question), so nothing is typed into it. It is delivered after that prompt ` +
 					`is answered. Do not send it again.\n`,
+			);
+			return;
+		}
+		if (data.queuedForHarness) {
+			process.stdout.write(
+				`Message queued for task ${shortId}: its harness agent answers it in its next turn, at once if it is ` +
+					`idle or right after the running turn, together with anything else queued meanwhile. Do not send it again.\n`,
 			);
 			return;
 		}

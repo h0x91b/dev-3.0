@@ -47,7 +47,7 @@ vi.mock("../../native-pane-owner", () => ({
 }));
 
 vi.mock("../../harness-turn-status", () => ({
-	reconcileHarnessTask: vi.fn(() => Promise.resolve()),
+	recoverHarnessTask: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock("../service", () => ({
@@ -60,7 +60,7 @@ import { nativeTaskPanesAlive } from "../../native-task-panes";
 import * as pty from "../../pty-server";
 import { discoverPeerSockets } from "../../instance-broadcast";
 import { peerEndpointForPid } from "../../native-pane-owner";
-import { reconcileHarnessTask } from "../../harness-turn-status";
+import { recoverHarnessTask } from "../../harness-turn-status";
 import { dispatchLifecycleEvent } from "../service";
 import { rehydrateTaskLifecycles } from "../rehydrate";
 
@@ -274,13 +274,20 @@ describe("harness tasks at boot", () => {
 
 	it("asks to put each harness card right, and only harness cards", async () => {
 		const harnessTask = task({ id: "12345678-bbbb-cccc-dddd-eeeeeeeeeeee", status: "in-progress", agentHost: "harness" });
-		const terminalTask = task({ id: "87654321-bbbb-cccc-dddd-eeeeeeeeeeee", status: "in-progress" });
+		const terminalTask = task({
+			id: "87654321-bbbb-cccc-dddd-eeeeeeeeeeee",
+			status: "in-progress",
+			worktreePath: "/managed/87654321",
+			runtimeState: { runtime: "running", updatedAt: 1 },
+		});
 		vi.mocked(data.loadProjects).mockResolvedValue([project()]);
 		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([harnessTask, terminalTask]);
 
 		await rehydrateTaskLifecycles();
 
-		expect(reconcileHarnessTask).toHaveBeenCalledTimes(1);
-		expect(reconcileHarnessTask).toHaveBeenCalledWith({ projectId: "project-1", taskId: harnessTask.id });
+		expect(recoverHarnessTask).toHaveBeenCalledTimes(1);
+		expect(recoverHarnessTask).toHaveBeenCalledWith({ projectId: "project-1", taskId: harnessTask.id });
+		// The terminal task in the same pass still goes through its own rehydration (review 2573 N5).
+		expect(pty.tmuxSessionExists).toHaveBeenCalled();
 	});
 });

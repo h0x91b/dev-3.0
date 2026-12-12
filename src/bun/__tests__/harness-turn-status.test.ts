@@ -10,11 +10,13 @@ vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
 vi.mock("../rpc-handlers", () => ({ moveTask: vi.fn() }));
 vi.mock("../turn-attention", () => ({ raiseTurnAttention: vi.fn() }));
 vi.mock("../task-activity", () => ({ recordTaskActivity: vi.fn() }));
+vi.mock("../rpc-handlers/harness-conversation", () => ({ drainHarnessInbox: vi.fn(async () => undefined) }));
 
 import * as data from "../data";
 import { appendLedger } from "../harness/ledger";
 import { LOCK_FILE } from "../harness/lock";
-import { applyHarnessTurnChange, reconcileHarnessTask } from "../harness-turn-status";
+import { applyHarnessTurnChange, reconcileHarnessTask, recoverHarnessTask } from "../harness-turn-status";
+import { drainHarnessInbox } from "../rpc-handlers/harness-conversation";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { moveTask } from "../rpc-handlers";
 import { raiseTurnAttention } from "../turn-attention";
@@ -131,5 +133,25 @@ describe("reconcileHarnessTask", () => {
 		writeFileSync(join(dir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "r1", startedAt: "x" }));
 		await reconcileHarnessTask(ids, dev3Home);
 		expect(moveTask).not.toHaveBeenCalled();
+	});
+});
+
+describe("recoverHarnessTask", () => {
+	it("puts the card right first, then sends what dev3 left queued (H4a-2)", async () => {
+		withStatus("in-progress");
+		const order: string[] = [];
+		vi.mocked(moveTask).mockImplementationOnce(async ({ newStatus }) => {
+			order.push("reconcile");
+			return { ...task, status: newStatus } as Task;
+		});
+		vi.mocked(drainHarnessInbox).mockImplementationOnce(async () => void order.push("drain"));
+		await recoverHarnessTask(ids, dev3Home);
+		expect(order).toEqual(["reconcile", "drain"]);
+		expect(drainHarnessInbox).toHaveBeenCalledWith(ids);
+	});
+
+	it("swallows a drain that fails, so boot goes on", async () => {
+		vi.mocked(drainHarnessInbox).mockRejectedValueOnce(new Error("task gone"));
+		await expect(recoverHarnessTask(ids, dev3Home)).resolves.toBeUndefined();
 	});
 });

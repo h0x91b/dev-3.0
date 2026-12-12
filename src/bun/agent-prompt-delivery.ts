@@ -34,6 +34,7 @@
 import type { ScheduledMessageAuthor, ScheduledMessageTarget, Task } from "../shared/types";
 import {
 	AGENT_PROMPT_HELD_BEHIND_PROMPT,
+	AGENT_PROMPT_QUEUED_FOR_HARNESS,
 	type AgentPromptDelivery,
 	agentPromptDeliveryFromPaneInput,
 	agentPromptHeld,
@@ -42,6 +43,7 @@ import { holdMessageForPane, resolveHandoffPane, sendPromptToAgentPane, sendProm
 import { type HeldMessageTarget, addressedAgentRefusal, resolveMainAgentTarget } from "./agent-message-target";
 import { resolveNativeAgentPane, sendPromptToNativeAgentPane, sendPromptToNativePane } from "./agent-prompt-native";
 import { agentPromptLedger } from "./agent-prompt-ledger";
+import { isHarnessTask } from "./harness-visibility";
 import { createLogger } from "./logger";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { refreshClaudeHooksForTask } from "./agent-hooks-refresh";
@@ -88,6 +90,7 @@ export async function deliverAgentPrompt(
 		hook?: Pick<HookDeliverable, "text" | "delivered" | "notice">;
 	} = {},
 ): Promise<AgentPromptDelivery> {
+	if (isHarnessTask(task)) return deliverHarnessPrompt(task, prompt, target, opts.epilogue);
 	// The prompt about to land will fire UserPromptSubmit, so the hooks have to be
 	// in place before it is typed, not after. A no-op unless something rewrote the
 	// settings file behind us. Done at hold time too: a held message may land many
@@ -130,6 +133,26 @@ export async function deliverAgentPrompt(
 			? await sendPromptToPane(task, target.paneId, text)
 			: await sendPromptToAgentPane(task, text, task.sessionState?.panes);
 	return agentPromptDeliveryFromPaneInput(outcome);
+}
+
+/**
+ * A harness task has no pane: the text joins its on-disk inbox and its next turn answers it
+ * (H4a-2). `held`, since nothing reached the agent yet; the trailer is built now, as on native.
+ */
+async function deliverHarnessPrompt(
+	task: Task,
+	prompt: string,
+	target: ScheduledMessageTarget,
+	epilogue: AgentPromptEpilogue | undefined,
+): Promise<AgentPromptDelivery> {
+	if (target.kind === "pane") return { status: "not-delivered", reason: "pane-absent", detail: "a harness task has no panes" };
+	try {
+		const { enqueueHarnessPrompt } = await import("./rpc-handlers/harness-conversation");
+		await enqueueHarnessPrompt(task, await withEpilogue(prompt, epilogue));
+		return { status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, detail: "queued for the harness agent's next turn" };
+	} catch (error) {
+		return { status: "not-delivered", reason: "harness-refused", detail: String((error as Error)?.message ?? error) };
+	}
 }
 
 /**

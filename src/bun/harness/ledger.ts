@@ -27,6 +27,8 @@ export type LedgerRecord =
 			instance: string;
 			/** Written up front: a newer pi that dies mid-turn must still block an older one (W8). */
 			piVersion?: string;
+			/** The inbox messages this turn took (H4a-2): never sent again, even if their files outlive it. */
+			inbox?: string[];
 	  }
 	| {
 			type: "run-end";
