@@ -37,7 +37,9 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (mine !== generation.current) return;
 			setState({ status: "ready", conversation });
 			setLive((current) => {
-				if (conversation.runningRunId) return current?.runId === conversation.runningRunId ? current : { runId: conversation.runningRunId, prompt: "", replies: [""] };
+				const { runningRunId, runningReply } = conversation;
+				// Opened mid-reply: start from what was streamed so far; the pushes that follow continue it.
+				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", replies: [runningReply ?? ""] };
 				return null;
 			});
 		} catch (error) {

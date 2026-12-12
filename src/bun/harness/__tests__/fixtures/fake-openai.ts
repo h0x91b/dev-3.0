@@ -61,7 +61,7 @@ export const FAKE_MARKDOWN_REPLY = [
 	", step by step:\n\n1. Read `README.md`\n2. Run the tests\n",
 	"3. Report back\n\n```ts\nconst answer = 6 * 7;\n```\n\n",
 	"| Step | State |\n| --- | --- |\n| read | done |\n\n",
-	"See [the docs](https://example.com/docs). ",
+	"See [the docs](https://example.com/docs) and ![a remote pixel](http://127.0.0.1:9/pixel.png?leak=1). ",
 	"Not a link: [click me](javascript:alert(1)). <script>alert(2)</script>",
 ];
 

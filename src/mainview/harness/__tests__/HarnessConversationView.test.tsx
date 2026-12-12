@@ -17,6 +17,12 @@ const request = vi.hoisted(() => ({
 
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
+// The real renderer, counted: a streamed delta must not re-render the replies that are already finished.
+vi.mock("../../components/pr-review/markdown", async (importOriginal) => {
+	const original = await importOriginal<typeof import("../../components/pr-review/markdown")>();
+	return { ...original, HarnessReplyMarkdown: vi.fn(original.HarnessReplyMarkdown) };
+});
+
 installImmediateIntersectionObserver();
 
 const ids = { projectId: "p1", taskId: "t1" };
@@ -27,6 +33,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		messages: [],
 		truncated: false,
 		runningRunId: null,
+		runningReply: null,
 		composer: { accounts: [{ id: "acc-1", label: "Work", signedIn: true }], choice },
 		...over,
 	};
@@ -75,6 +82,42 @@ describe("HarnessReplyMarkdown", () => {
 		expect(reply.querySelector("[onerror]")).toBeNull();
 		expect(screen.getByText(/unsafe/).closest("a")).toBeNull();
 		expect(screen.getByRole("link", { name: "docs" })).toHaveAttribute("href", "https://example.com/");
+	});
+});
+
+describe("HarnessReplyMarkdown images", () => {
+	const body = [
+		"![chart](http://127.0.0.1:9/pixel.png?secret=TOP) inline",
+		"",
+		"![ref][logo]",
+		"",
+		"![](../../../api/x.png)",
+		"",
+		"[logo]: https://tracker.example/ref.png",
+	].join("\n");
+
+	it.each([false, true])("never fetches an image, remote, reference-style or relative (streaming: %s)", (streaming) => {
+		render(
+			<I18nProvider>
+				<HarnessReplyMarkdown {...ids} body={body} streaming={streaming} />
+			</I18nProvider>,
+		);
+		const reply = screen.getByTestId("harness-reply-markdown");
+		expect(reply.querySelector("img")).toBeNull();
+		expect(reply.querySelector("[src]")).toBeNull();
+		expect(screen.getByRole("link", { name: "Image: chart" })).toHaveAttribute("href", "http://127.0.0.1:9/pixel.png?secret=TOP");
+		// A same-origin path would carry the remote session's cookie: it is shown, never linked.
+		const relative = screen.getByText("Image: ../../../api/x.png");
+		expect(relative.closest("a")).toBeNull();
+	});
+
+	it("follows a reference-style image only as a link once its definition is in the same text", () => {
+		render(
+			<I18nProvider>
+				<HarnessReplyMarkdown {...ids} body={body} />
+			</I18nProvider>,
+		);
+		expect(screen.getByRole("link", { name: "Image: ref" })).toHaveAttribute("href", "https://tracker.example/ref.png");
 	});
 });
 
@@ -176,5 +219,74 @@ describe("HarnessConversationView", () => {
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole("button", { name: "Open Settings → Accounts" }));
 		expect(navigate).toHaveBeenCalledWith({ screen: "settings", section: "accounts" });
+	});
+	it("does not re-render finished replies while the live one streams", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u1", role: "user", text: "first", at: "" },
+					{ id: "a1", role: "assistant", text: "Stored reply", at: "" },
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("Stored reply");
+		push({ runId: "run-1", kind: "turn-started", prompt: "again", at: "" });
+		const rendered = vi.mocked(HarnessReplyMarkdown);
+		const storedRenders = () => rendered.mock.calls.filter(([props]) => props.body === "Stored reply").length;
+		const before = storedRenders();
+		for (const delta of ["a", "b", "c", "d"]) push({ runId: "run-1", kind: "assistant-delta", delta });
+		expect(screen.getByText("abcd")).toBeInTheDocument();
+		expect(storedRenders()).toBe(before);
+	});
+
+	it("opens mid-reply on the text streamed so far and continues it from the next push", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				runningRunId: "run-9",
+				runningReply: "The beginning, ",
+				messages: [{ id: "u1", role: "user", text: "long one", at: "" }],
+			}),
+		);
+		renderView();
+		expect(await screen.findByText("The beginning,")).toBeInTheDocument();
+		push({ runId: "run-9", kind: "assistant-delta", delta: "and the rest" });
+		expect(screen.getByText("The beginning, and the rest")).toBeInTheDocument();
+		expect(screen.queryByTestId("harness-working")).toBeNull();
+	});
+
+	it("gives Send and the pickers a 44px target on touch and narrow screens", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ composer: { accounts: [{ id: "acc-1", label: "Work", signedIn: true }, { id: "acc-2", label: "Home", signedIn: true }], choice } }),
+		);
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		for (const control of [screen.getByRole("button", { name: "Send" }), screen.getByRole("button", { name: "Model" }), screen.getByRole("combobox", { name: "Account" })]) {
+			// In px: the app scales rem down on a phone, so a rem height would land well under 44px.
+			expect(control.className).toContain("max-sm:min-h-[44px]");
+			expect(control.className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
+		}
+	});
+
+	it("lists models again on every open, shows provider/id in the trigger, and says when a pick is not saved", async () => {
+		request.listHarnessModels.mockResolvedValue([
+			{ provider: "fake", id: "fake-text", name: "Fake text" },
+			{ provider: "fake", id: "fake-markdown", name: "Fake markdown" },
+		]);
+		request.setHarnessComposerChoice.mockRejectedValueOnce(new Error("Unknown pi account acc-1"));
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		const trigger = screen.getByRole("button", { name: "Model" });
+		expect(trigger).toHaveTextContent("fake/fake-markdown");
+		fireEvent.click(trigger);
+		const option = await screen.findByRole("option", { name: /Fake text/ });
+		// The list names each model; the trigger keeps provider/id, as it shows before any list is loaded.
+		expect(option).toHaveTextContent("fake/fake-text");
+		expect(trigger).toHaveTextContent("fake/fake-markdown");
+		expect(trigger).not.toHaveTextContent("Fake markdown");
+		fireEvent.click(option);
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the choice: Unknown pi account acc-1");
+		fireEvent.click(trigger);
+		await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalledTimes(2));
 	});
 });

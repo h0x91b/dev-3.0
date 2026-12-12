@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessTurnEnd, useHarnessConversation } from "../harness/useHarnessConversation";
@@ -15,7 +15,8 @@ interface HarnessConversationViewProps {
 	navigate: (route: Route) => void;
 }
 
-function UserBubble({ text }: { text: string }) {
+// Memoized, as is AgentReply: a streamed delta re-renders the view, and only the live reply has changed.
+const UserBubble = memo(function UserBubble({ text }: { text: string }) {
 	const t = useT();
 	return (
 		<article className="flex justify-end" data-testid="harness-user-message">
@@ -23,7 +24,7 @@ function UserBubble({ text }: { text: string }) {
 			<p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-raised px-3.5 py-2 text-sm text-fg">{text}</p>
 		</article>
 	);
-}
+});
 
 interface AgentReplyProps {
 	text: string;
@@ -34,7 +35,7 @@ interface AgentReplyProps {
 	stopped?: boolean;
 }
 
-function AgentReply({ text, projectId, taskId, streaming = false, error, stopped = false }: AgentReplyProps) {
+const AgentReply = memo(function AgentReply({ text, projectId, taskId, streaming = false, error, stopped = false }: AgentReplyProps) {
 	const t = useT();
 	return (
 		<article className="min-w-0" data-testid="harness-agent-message">
@@ -44,7 +45,7 @@ function AgentReply({ text, projectId, taskId, streaming = false, error, stopped
 			{stopped && <p className="mt-1 text-xs text-fg-muted">{t("harness.turnStopped")}</p>}
 		</article>
 	);
-}
+});
 
 function TurnEndLine({ end }: { end: HarnessTurnEnd }) {
 	const t = useT();

@@ -8,10 +8,12 @@ import { isTouchPrimary } from "../utils/platform";
 
 /** Drafts outlive switching tasks, never the app. */
 const drafts = new Map<string, string>();
-/** Models per account, listed once per session by that account's worker. */
+/** Models per account as last listed: shown at once, refreshed each time the list opens. */
 const modelCache = new Map<string, HarnessModelOption[]>();
 
 const MAX_INPUT_HEIGHT_PX = 200;
+/** Touch and narrow screens get a 44px target (bible §12), in px: the app scales rem down on a phone. */
+const TOUCH_TARGET = "max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
 const DEFAULT_MODEL = "";
 
 const modelValue = (model: HarnessComposerChoice["model"]) => (model ? `${model.provider}/${model.id}` : DEFAULT_MODEL);
@@ -65,15 +67,20 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, onChoice, 
 	};
 
 	const loadModels = () => {
-		if (!choice || models) return;
+		if (!choice) return;
 		const accountId = choice.accountId;
 		api.request.listHarnessModels({ accountId }).then(
 			(list) => {
 				modelCache.set(accountId, list);
 				setModels(list);
+				setModelsFailed(false);
 			},
 			() => setModelsFailed(true),
 		);
+	};
+
+	const choose = (next: HarnessComposerChoice) => {
+		onChoice(next).catch((err) => setError(t("harness.choiceFailed", { error: String((err as Error)?.message ?? err) })));
 	};
 
 	const canSend = !!choice && !running && !sending && text.trim().length > 0;
@@ -110,8 +117,20 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, onChoice, 
 
 	const modelOptions: SelectOption[] = [
 		{ value: DEFAULT_MODEL, label: t("harness.modelDefault") },
-		...(models ?? []).map((model) => ({ value: modelValue(model), label: model.name, section: model.provider })),
+		...(models ?? []).map((model) => ({ value: modelValue(model), label: modelValue(model), section: model.provider })),
 	];
+	const modelNames = new Map((models ?? []).map((model) => [modelValue(model), model.name]));
+	// The list names each model; the trigger keeps provider/id, as it reads before any list is loaded.
+	const renderModel = (option: SelectOption, where: "row" | "trigger") => {
+		const name = modelNames.get(option.value);
+		if (where === "trigger" || !name || name === option.label) return option.label;
+		return (
+			<span className="flex min-w-0 items-baseline gap-2">
+				<span>{name}</span>
+				<span className="truncate text-xs text-fg-muted">{option.label}</span>
+			</span>
+		);
+	};
 	const accountOptions: SelectOption[] = accounts.map((account) => ({
 		value: account.id,
 		label: account.signedIn === false ? t("harness.accountSignedOut", { account: account.label }) : account.label,
@@ -151,7 +170,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, onChoice, 
 						<button
 							type="button"
 							onClick={stop}
-							className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-elevated px-3 text-sm text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-elevated-hover active:scale-[0.96] transition-transform"
+							className={`flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-elevated px-3 text-sm text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-elevated-hover active:scale-[0.96] transition-transform ${TOUCH_TARGET}`}
 							data-testid="harness-stop"
 						>
 							<span aria-hidden className="h-2.5 w-2.5 rounded-[2px] bg-fg-2" />
@@ -162,7 +181,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, onChoice, 
 							type="button"
 							onClick={() => void send()}
 							disabled={!canSend}
-							className="h-9 shrink-0 rounded-lg bg-accent-fill px-3 text-sm font-medium text-white hover:bg-accent-fill-hover disabled:cursor-not-allowed disabled:opacity-40 active:scale-[0.96] transition-transform"
+							className={`h-9 shrink-0 rounded-lg bg-accent-fill px-3 text-sm font-medium text-white hover:bg-accent-fill-hover disabled:cursor-not-allowed disabled:opacity-40 active:scale-[0.96] transition-transform ${TOUCH_TARGET}`}
 							data-testid="harness-send"
 						>
 							{t("harness.send")}
@@ -177,7 +196,8 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, onChoice, 
 									value={choice.accountId}
 									options={accountOptions}
 									ariaLabel={t("harness.account")}
-									onChange={(accountId) => void onChoice({ accountId, model: null })}
+									triggerClassName={TOUCH_TARGET}
+									onChange={(accountId) => choose({ accountId, model: null })}
 								/>
 							</div>
 						)}
@@ -186,12 +206,14 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, onChoice, 
 								value={modelValue(choice.model)}
 								options={modelOptions}
 								ariaLabel={t("harness.model")}
+								triggerClassName={TOUCH_TARGET}
+								renderOption={renderModel}
 								onOpen={loadModels}
 								allowCustom
 								searchPlaceholder={t("harness.searchModels")}
 								searchLabel={t("harness.searchModels")}
 								emptyLabel={modelsFailed ? t("harness.modelsFailed") : models ? t("harness.noModels") : t("harness.modelsLoading")}
-								onChange={(value) => void onChoice({ accountId: choice.accountId, model: parseModel(value) })}
+								onChange={(value) => choose({ accountId: choice.accountId, model: parseModel(value) })}
 							/>
 						</div>
 					</div>

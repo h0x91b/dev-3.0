@@ -54,6 +54,8 @@ export interface HarnessConversation {
 	truncated: boolean;
 	/** The turn running in this dev3, if any. */
 	runningRunId: string | null;
+	/** The running turn's assistant message as streamed so far; later pushes continue it. Null with no turn. */
+	runningReply: string | null;
 	composer: HarnessComposerState;
 }
 

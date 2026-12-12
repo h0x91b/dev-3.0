@@ -484,6 +484,11 @@ refuses while the setting is off.
 `HarnessComposer` under it. Replies render through `HarnessReplyMarkdown` (Streamdown in `taskText` mode: agent HTML
 stays literal text, unsafe link schemes are blocked) and stream while the turn runs. A stopped reply is marked
 `stopped`, not failed. The QA endpoint's `fake-markdown` model streams a Markdown reply in chunks.
+- **Review fixes (2570):** no image in a reply is fetched: each renders as `Image: <alt>`, linked only when it is a
+  web address (`imagesAsLinks`); H3 brings click-to-load. A view opening mid-reply starts from the running message's
+  text as already pushed (`runningReply`, read after the handler's last await so the pushes that follow continue it),
+  and pi appends the message to its session as it emits `message_end`, when the buffer resets. Finished messages are
+  memoized, so a delta re-renders only the live reply.
 
 ### D5. Release isolation: one setting; off means hidden (decided by the user)
 

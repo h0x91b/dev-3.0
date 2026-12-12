@@ -38,6 +38,8 @@ interface FakeScript {
 	abortEnds?: boolean;
 	/** Emits before `runTurn` returns, which the real worker cannot do. */
 	synchronous?: boolean;
+	/** After the first message ends, streams these as a second message and waits for another release. */
+	secondMessage?: string[];
 }
 
 /** Like the real worker: holds the turn from `runTurn`, answers through events that arrive later. */
@@ -63,6 +65,14 @@ function fakeWorker(script: FakeScript = {}) {
 			for (const delta of script.deltas ?? ["Hel", "lo"]) onEvent?.(textDelta(delta));
 			await released;
 			onEvent?.({ type: "message_end", message: { role: "assistant" } });
+			if (script.secondMessage) {
+				const again = new Promise<void>((resolve) => {
+					release = resolve;
+				});
+				for (const delta of script.secondMessage) onEvent?.(textDelta(delta));
+				await again;
+				onEvent?.({ type: "message_end", message: { role: "assistant" } });
+			}
 			live.delete(request.runId);
 			return { runId: request.runId, outcome: "settled", piVersion: "1.7.0", ...script.result } as HarnessTurnResult;
 		},
@@ -290,6 +300,33 @@ describe("harness conversations", () => {
 		await expect(conversations.send(project, task, "hi")).rejects.toMatchObject({ name: "HarnessTaskBusyError" });
 		expect(existsSync(lastChoicePath(dev3Home))).toBe(false);
 		expect(existsSync(join(taskDir(), COMPOSER_FILE))).toBe(false);
+	});
+
+	it("hands a view opening mid-reply the text pushed so far, and forgets it once the message is stored", async () => {
+		const { conversations } = service({}, undefined, null, { deltas: ["Long ", "answer"] });
+		const { runId } = await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "assistant-delta")).toBe(true));
+		const midway = await conversations.conversation(project, task);
+		expect(midway).toMatchObject({ runningRunId: runId, runningReply: "Long answer" });
+		// What the view seeds from plus every later push is the whole reply, with nothing twice.
+		const later = pushes.slice(pushes.findIndex((push) => push.kind === "assistant-delta") + 1);
+		expect(later.some((push) => push.kind === "assistant-delta")).toBe(false);
+		release();
+		await settledPushes();
+		expect(await conversations.conversation(project, task)).toMatchObject({ runningRunId: null, runningReply: null });
+	});
+
+	it("starts a turn's next assistant message from empty once the previous one ended", async () => {
+		const { conversations } = service({}, undefined, null, { secondMessage: ["Second"] });
+		const { runId } = await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "assistant-delta")).toBe(true));
+		expect((await conversations.conversation(project, task)).runningReply).toBe("Hello");
+		release();
+		await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "assistant-delta")).toHaveLength(2));
+		// The first message is in pi's session now; only the second one is still the view's to seed.
+		expect(await conversations.conversation(project, task)).toMatchObject({ runningRunId: runId, runningReply: "Second" });
+		release();
+		await settledPushes();
 	});
 
 	it("keeps the text of a worker that answers before the turn is handed back", async () => {

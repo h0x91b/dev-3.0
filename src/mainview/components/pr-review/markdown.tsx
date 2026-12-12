@@ -9,6 +9,7 @@ import {
 	type MermaidErrorComponentProps,
 } from "streamdown";
 import { useResolvedTheme } from "../../hooks/useResolvedTheme";
+import { useT } from "../../i18n";
 import { MarkdownImage, MarkdownImageProvider } from "./markdown-images";
 import { createSourceLineComponents } from "./markdown-source-lines";
 import { isDrivePath, isRelativeUrl, remarkProtectRelativeUrls, safeLinkHref, unprotect } from "./markdown-urls";
@@ -122,6 +123,14 @@ function ExternalMarkdownLink({ children, ...props }: ComponentProps<"a">) {
 	);
 }
 
+/** An image shown as its label, never fetched: a web address becomes a link the reader may follow. */
+function ImageAsLink({ src, alt }: { src: string | undefined; alt: string | undefined }) {
+	const t = useT();
+	const label = t("harness.image", { label: alt || src || "" });
+	const href = src && !isRelativeUrl(src) ? safeLinkHref(src) : undefined;
+	return href ? <ExternalMarkdownLink href={href}>{label}</ExternalMarkdownLink> : <span>{label}</span>;
+}
+
 export interface MarkdownSourceLines {
 	/** 1-based file line the rendered source starts on (whole documents pass 1). */
 	lineOffset: number;
@@ -143,6 +152,8 @@ interface MarkdownContentProps {
 	taskText?: boolean;
 	/** Text still arriving: an unclosed fence or emphasis renders as it will once complete. */
 	streaming?: boolean;
+	/** Shows each image as a link to it instead of loading it, for text an attacker may have shaped. */
+	imagesAsLinks?: boolean;
 }
 
 /** Lines the header and delimiter rows take before the first body row. */
@@ -158,6 +169,7 @@ export function MarkdownContent({
 	tableRows,
 	taskText = false,
 	streaming = false,
+	imagesAsLinks = false,
 }: MarkdownContentProps) {
 	const lineOffset = sourceLines?.lineOffset ?? null;
 	const commentedLines = sourceLines?.commentedLines ?? null;
@@ -193,7 +205,7 @@ export function MarkdownContent({
 			}
 			return <ExternalMarkdownLink {...props} href={safeLinkHref(target)}>{children}</ExternalMarkdownLink>;
 		},
-		img: ({ node: _node, src, ...props }) => (
+		img: ({ node: _node, src, ...props }) => imagesAsLinks ? <ImageAsLink src={unprotect(src)} alt={props.alt} /> : (
 			<MarkdownImage
 				{...props}
 				src={unprotect(src)}
@@ -203,7 +215,7 @@ export function MarkdownContent({
 		),
 		input: ({ node: _node, ...props }) => <input {...props} disabled />,
 		strong: ({ node: _node, ...props }) => <strong {...props} />,
-	}), [imageBaseDir, imageRootDir, lineOffset, commentedLines, rowSignature, taskText]);
+	}), [imageBaseDir, imageRootDir, lineOffset, commentedLines, rowSignature, taskText, imagesAsLinks]);
 
 	// Streamdown's memo comparator ignores `components`, so a changed set of
 	// commented lines or table row kinds only repaints through the key.
@@ -213,7 +225,7 @@ export function MarkdownContent({
 
 	return (
 		<Streamdown
-			key={`${rendererConfig.theme}:${isDocument}:${taskText}:${imageBaseDir ?? ""}:${imageRootDir ?? ""}:${lineOffset ?? ""}:${commentedSignature}:${rowSignature}`}
+			key={`${rendererConfig.theme}:${isDocument}:${taskText}:${imagesAsLinks}:${imageBaseDir ?? ""}:${imageRootDir ?? ""}:${lineOffset ?? ""}:${commentedSignature}:${rowSignature}`}
 			mode={streaming ? "streaming" : "static"}
 			isAnimating={streaming}
 			dir="auto"
@@ -282,23 +294,26 @@ export function CommentMarkdown({ body }: { body: string }) {
 }
 
 /**
- * A task description as Markdown: comment-sized type, line breaks kept as typed,
- * raw HTML shown literally, and every `seq:N` / `pr:N` a reference chip scoped
- * to the task's own project.
+ * A harness agent's reply (design D4): task-text rules, so its HTML stays literal text. The text is partly
+ * attacker-influenced (the agent reads web pages), so no image is fetched on view.
  */
-/** A harness agent's reply (design D4): task-text rules, so its HTML stays literal text. */
 export function HarnessReplyMarkdown({ body, projectId, taskId, streaming = false }: { body: string; projectId: string; taskId: string; streaming?: boolean }) {
 	const rendererConfig = useMarkdownRendererConfig();
 	const scope = useMemo(() => ({ projectId, taskId }), [projectId, taskId]);
 	return (
 		<TaskRefScopeContext.Provider value={scope}>
 			<div className="dev3-pr-md dev3-task-desc-md min-w-0 text-sm leading-relaxed text-fg" data-testid="harness-reply-markdown">
-				<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} />
+				<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} imagesAsLinks />
 			</div>
 		</TaskRefScopeContext.Provider>
 	);
 }
 
+/**
+ * A task description as Markdown: comment-sized type, line breaks kept as typed,
+ * raw HTML shown literally, and every `seq:N` / `pr:N` a reference chip scoped
+ * to the task's own project.
+ */
 export function TaskDescriptionMarkdown({ body, projectId, taskId }: { body: string; projectId: string; taskId: string }) {
 	const rendererConfig = useMarkdownRendererConfig();
 	const scope = useMemo(() => ({ projectId, taskId }), [projectId, taskId]);

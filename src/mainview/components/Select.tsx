@@ -78,7 +78,7 @@ interface ListboxProps {
 	activeIndex: number;
 	grow?: boolean;
 	maxHeight?: string;
-	renderOption?: (option: SelectOption) => ReactNode;
+	renderOption?: (option: SelectOption, where: "row" | "trigger") => ReactNode;
 	onHover: (index: number) => void;
 	onPick: (index: number) => void;
 	onDismiss: () => void;
@@ -235,11 +235,11 @@ function SelectListbox({
 							{renderOption && !opt.custom ? (
 								opt.disabled ? (
 									<span className="flex items-center gap-1.5 opacity-70">
-										{renderOption(opt)}
+										{renderOption(opt, "row")}
 										<LockIcon />
 									</span>
 								) : (
-									renderOption(opt)
+									renderOption(opt, "row")
 								)
 							) : opt.disabled ? (
 								<span className="flex items-center gap-1.5 opacity-70">
@@ -329,12 +329,13 @@ function Select({
 	customOptionLabel,
 	emptyLabel = "Nothing matches",
 	inputMode,
+	triggerClassName,
 }: {
 	id?: string;
 	value: string;
 	options: SelectOption[];
 	onChange: (value: string) => void;
-	renderOption?: (option: SelectOption) => ReactNode;
+	renderOption?: (option: SelectOption, where: "row" | "trigger") => ReactNode;
 	/** Let the open list be wider than the trigger, up to a cap. For a field whose
 	 *  rows carry a caption the trigger has no room for. */
 	growList?: boolean;
@@ -364,6 +365,8 @@ function Select({
 	customOptionLabel?: (query: string) => string;
 	emptyLabel?: string;
 	inputMode?: "text" | "decimal";
+	/** Extra classes for the trigger button, such as a larger touch target. */
+	triggerClassName?: string;
 }) {
 	const [open, setOpen] = useState(false);
 	const [activeIndex, setActiveIndex] = useState(-1);
@@ -518,11 +521,11 @@ function Select({
 				onKeyDown={handleKeyDown}
 				className={`w-full flex items-center justify-between gap-2 bg-elevated text-fg text-sm rounded-lg px-3 py-1.5 border transition-colors outline-none text-left ${
 					open ? "border-accent" : "border-edge hover:border-edge-active"
-				}`}
+				}${triggerClassName ? ` ${triggerClassName}` : ""}`}
 			>
 				<OverflowScroll className={selected ? "" : "text-fg-muted"} fullText={selected?.label ?? placeholder}>
 					{selected
-						? (renderOption && !selected.custom ? renderOption(selected) : selected.label)
+						? (renderOption && !selected.custom ? renderOption(selected, "trigger") : selected.label)
 						: (placeholder ?? "")}
 				</OverflowScroll>
 				<svg
