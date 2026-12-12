@@ -28,7 +28,7 @@ function ChainStep({ chain, from, call, host }: { chain: Chain; from: number; ca
 	}
 	if (drawn === null || drawn === undefined || drawn === false) return next();
 	return (
-		<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={entry.def.id} fallback={next}>
+		<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={`${entry.def.id}#${call.state}`} fallback={next}>
 			<CordisContext.Provider value={entry.ctx}>
 				<div data-harness-tool-renderer={entry.def.id} className="min-w-0">{drawn as never}</div>
 			</CordisContext.Provider>
@@ -36,7 +36,7 @@ function ChainStep({ chain, from, call, host }: { chain: Chain; from: number; ca
 	);
 }
 
-/** dev3's tool card, through the renderers extensions registered for this tool. Conversation only: never approvals. */
+/** dev3's tool card, through the renderers extensions registered for this tool: in replies and in approval records, never in the approval control. */
 export const ToolCardChain = memo(function ToolCardChain(props: ToolCardProps) {
 	const registry = getHarnessToolRenderersRegistry();
 	const entries = useSyncExternalStore(registry.subscribe, registry.list);

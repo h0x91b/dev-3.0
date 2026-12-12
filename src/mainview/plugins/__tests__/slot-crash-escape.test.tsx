@@ -36,7 +36,7 @@ import TaskContextMenu from "../../components/TaskContextMenu";
 import { BUILTIN_TASK_MENU_PLUGIN } from "../../task-menu/builtins";
 import TaskDock from "../../task-panels/TaskDock";
 import TaskPanelInstances from "../../task-panels/TaskPanelInstances";
-import { getTaskDock, openTaskPanel, resetTaskDocksForTests } from "../../task-panels/dock-store";
+import { getTaskDock, openTaskPanel, resetTaskDocksForTests, setTaskDockSeat } from "../../task-panels/dock-store";
 import { FILE_EXPLORER_COMPANION_ID } from "../../terminal-companion/builtins";
 import { TerminalCompanion } from "../../terminal-companion/TerminalCompanion";
 import { _resetFileExplorerPrefs, setFileExplorerMode } from "../../file-explorer-prefs";
@@ -464,6 +464,8 @@ const CASES: CrashCase[] = [
 		},
 		render() {
 			if (callback === "when") {
+				// The Open command is offered only to a task shown with room for a dock.
+				setTaskDockSeat("t1", {}, null, true);
 				mount(<CommandPaletteModal context={{ hasProject: true, hasTask: true, projectId: "p1", taskId: "t1", harnessTask: true }} onRun={vi.fn()} onClose={vi.fn()} />);
 				return;
 			}

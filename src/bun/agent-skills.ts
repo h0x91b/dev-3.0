@@ -730,8 +730,8 @@ may use hooks). Full example: \`examples/harness-extension\`; full contract: \`d
 | Slot | Def | Notes |
 |---|---|---|
 | \`ctx.harnessMarkdownBlocks\` | \`{ id, languages, order?, render(block) }\` | A reply's fenced block of a listed lower-case language. \`block\`: \`{ code, language, meta, complete, scope, Markdown }\`. Return \`null\` to pass it on; the end of the chain is the plain code block |
-| \`ctx.harnessToolRenderers\` | \`{ id, tools, order?, render(call, next) }\` | A tool call by name. \`call\`: \`{ id, name, args, state, output, isError, patch, tail, scope }\`. \`next()\` is the rest of the chain ending at dev3's card; null/throw/crash fall back to it. \`ask_user\` is refused |
-| \`ctx.harnessPanels\` | \`{ id, title, order?, when?, component }\` | A dock tab opened by the ⇧⌘P command "Open ‹title›" (dev3 tasks only). \`component\` gets \`{ projectId, taskId, locale, messages, running, close }\` |
+| \`ctx.harnessToolRenderers\` | \`{ id, tools, order?, render(call, next) }\` | A tool call by name, in replies and approval records. \`call\`: \`{ id, name, args, state, output, isError, patch, tail, scope }\`. \`next()\` is the rest of the chain ending at dev3's card; null/throw/crash fall back to it. \`ask_user\` is refused |
+| \`ctx.harnessPanels\` | \`{ id, title, order?, when?, component }\` | A dock tab opened by the ⇧⌘P command "Open ‹title›" (dev3 tasks with room for the dock). \`component\` gets \`{ projectId, taskId, locale, messages, running, close }\` |
 
 Everything handed over is frozen. Never slots: the composer, approvals, \`ask_user\` answers, secret prompts, account
 and model pickers. Markup you build yourself from the agent's text skips dev3's link and image checks: render

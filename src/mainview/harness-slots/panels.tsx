@@ -5,12 +5,12 @@ import { ALL_LOCALES } from "../i18n/types";
 import { currentLocale, translateIn, useLocale, type Locale } from "../i18n";
 import { resolveCommandTitle, type CommandTitle, type ExtensionCommandDef } from "../commands/public";
 import "../commands/registry";
-import { useHarnessConversation } from "../harness/useHarnessConversation";
+import { runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
 import { reportSlotItemFailure, type BuiltinPlugin } from "../plugins/runtime";
 import type { SlotEntry } from "../plugins/slot-registry";
-import { openTaskPanel } from "../task-panels/dock-store";
+import { openTaskPanel, taskCanDock } from "../task-panels/dock-store";
 import type { TaskPanelDef, TaskPanelProps } from "../task-panels/registry";
 import "../task-panels/registry";
 import { frozenCopy, type HarnessPanelDef } from "./public";
@@ -40,11 +40,11 @@ function ClosePanel({ close }: { close: () => void }) {
 }
 
 function ConversationPanel({ entry, projectId, taskId, close }: { entry: SlotEntry<HarnessPanelDef>; projectId: string; taskId: string; close: () => void }) {
-	const { state } = useHarnessConversation(projectId, taskId);
+	const { state, live } = useHarnessConversation(projectId, taskId);
 	const [locale] = useLocale();
 	const conversation = state.status === "ready" ? state.conversation : null;
 	const messages = useMemo(() => frozenCopy(conversation?.messages ?? []), [conversation?.messages]);
-	const running = !!conversation?.runningRunId;
+	const running = !!conversation && runningRunIdOf(conversation, live) !== null;
 	const Component = entry.def.component;
 	return (
 		<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={entry.def.id} fallback={() => <ClosePanel close={close} />}>
@@ -67,7 +67,7 @@ function panelComponent(entry: SlotEntry<HarnessPanelDef>) {
 
 function taskPanelOf(entry: SlotEntry<HarnessPanelDef>): TaskPanelDef {
 	const { id, title, order = 0 } = entry.def;
-	return { id, order: EXTENSION_PANEL_ORDER + order, title: () => resolveCommandTitle(title, currentLocale()), component: panelComponent(entry) };
+	return { id, order: EXTENSION_PANEL_ORDER + Math.max(0, order), title: () => resolveCommandTitle(title, currentLocale()), component: panelComponent(entry) };
 }
 
 /** Puts one extension panel in the task dock and its "Open" command in the palette; returns their removal. */
@@ -81,8 +81,8 @@ function mirror(ctx: Context, entry: SlotEntry<HarnessPanelDef>): () => void {
 			title: openTitle(title),
 			scope: "task",
 			order,
-			// Only for a dev3 task, and only when the extension's own rule says yes.
-			when: (cmd) => cmd.harnessTask && (!when || when(Object.freeze({ projectId: cmd.projectId ?? "", taskId: cmd.taskId ?? "", locale: cmd.locale })) === true),
+			// Only for a dev3 task shown with room for a dock (not narrow, not immersive), and only when the extension's own rule says yes.
+			when: (cmd) => cmd.harnessTask && !!cmd.taskId && taskCanDock(cmd.taskId) && (!when || when(Object.freeze({ projectId: cmd.projectId ?? "", taskId: cmd.taskId ?? "", locale: cmd.locale })) === true),
 			run: (cmd) => {
 				if (cmd.taskId && cmd.harnessTask) openTaskPanel(cmd.taskId, id, { activate: true });
 			},

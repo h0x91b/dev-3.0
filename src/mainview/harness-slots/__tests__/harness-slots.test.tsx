@@ -18,6 +18,8 @@ import { BUILTIN_HARNESS_SLOTS_PLUGIN, openPanelCommandId } from "../panels";
 import type { HarnessCodeBlock, HarnessPanelProps, HarnessToolCall } from "../public";
 import { getHarnessMarkdownBlocksRegistry, getHarnessPanelsRegistry, getHarnessToolRenderersRegistry } from "../registry";
 import { ToolCardChain } from "../tool-renderers";
+import { HARNESS_EVENT } from "../../harness/useHarnessConversation";
+import { ApprovalRecord } from "../../harness/HarnessApproval";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -185,6 +187,29 @@ describe("harnessToolRenderers", () => {
 		expect(screen.getByTestId("harness-tool-card")).toHaveAttribute("data-tool", "bash");
 	});
 
+	it("draws the calls an approval record ran through the same renderers", async () => {
+		await contribute("harnessToolRenderers", (ctx) => {
+			ctx.harnessToolRenderers.register({ id: "x:bash", tools: ["bash"], render: (call, next) => <section data-testid="wrapped">{call.output}{next()}</section> });
+		});
+		const block = { kind: "tool", id: "call-9", name: "bash", args: { command: "npm test" }, result: { text: "ok", isError: false } } as const;
+		render(<I18nProvider><ApprovalRecord decision="run" blocks={[block as never]} {...ids} /></I18nProvider>);
+		expect(within(screen.getByTestId("wrapped")).getByTestId("harness-tool-card")).toBeInTheDocument();
+	});
+
+	it("gives a renderer that crashed on a running call another try once the call is done", async () => {
+		const Fragile = ({ state }: { state: string }) => {
+			if (state === "running") throw new Error("no output yet");
+			return <p data-testid="fragile">drawn</p>;
+		};
+		await contribute("harnessToolRenderers", (ctx) => {
+			ctx.harnessToolRenderers.register({ id: "x:fragile", tools: ["bash"], render: (call) => <Fragile state={call.state} /> });
+		});
+		const { rerender } = render(<I18nProvider><ToolCardChain {...toolProps} result={undefined} state="running" /></I18nProvider>);
+		expect(screen.getByTestId("harness-tool-card")).toBeInTheDocument();
+		rerender(<I18nProvider><ToolCardChain {...toolProps} state="done" /></I18nProvider>);
+		expect(await screen.findByTestId("fragile")).toBeInTheDocument();
+	});
+
 	it("never offers ask_user: its card takes the user's answer", async () => {
 		let error: unknown;
 		await contribute("harnessToolRenderers", (ctx) => {
@@ -228,11 +253,11 @@ describe("harnessPanels", () => {
 	const panelCommands = (harnessTask: boolean, taskId = "t1") =>
 		availableCommands(getCommandsRegistry().list().map((entry) => entry.def), { hasProject: true, hasTask: true, projectId: "p1", taskId, locale: "en", harnessTask });
 
-	function Screen({ tasks = [dev3Task], taskId = "t1" }: { tasks?: Task[]; taskId?: string }) {
+	function Screen({ tasks = [dev3Task], taskId = "t1", canDock = true }: { tasks?: Task[]; taskId?: string; canDock?: boolean }) {
 		return (
 			<I18nProvider>
 				<TaskPanelInstances tasks={tasks} />
-				<div className="flex"><TaskDock taskId={taskId} covered={false} canDock /></div>
+				<div className="flex"><TaskDock taskId={taskId} covered={false} canDock={canDock} /></div>
 			</I18nProvider>
 		);
 	}
@@ -248,13 +273,13 @@ describe("harnessPanels", () => {
 		await contribute("harnessPanels", (ctx) => {
 			ctx.harnessPanels.register({ id: "x:plan", title: { en: "Plan", ru: "План" }, when, component: Plan });
 		});
+		render(<Screen />);
 		expect(panelCommands(false)).toEqual([]);
 		const [open] = panelCommands(true);
 		expect(open.id).toBe(openPanelCommandId("x:plan"));
 		expect(open.origin === "extension" && [resolveCommandTitle(open.title, "en"), resolveCommandTitle(open.title, "ru"), resolveCommandTitle(open.title, "es")]).toEqual(["Open Plan", "Открыть План", "Abrir Plan"]);
 		expect(when).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", locale: "en" });
 
-		render(<Screen />);
 		act(() => {
 			if (open.origin === "extension") void open.run({ projectId: "p1", taskId: "t1", locale: "en", harnessTask: true } as never);
 		});
@@ -266,6 +291,36 @@ describe("harnessPanels", () => {
 		expect(Object.isFrozen(props.messages) && Object.isFrozen(props.messages[0])).toBe(true);
 		expect(props).not.toHaveProperty("composer");
 		expect(props).not.toHaveProperty("approval");
+	});
+
+	it("reports a turn that starts after the panel opened as running, and idle again once it ends", async () => {
+		await withBridge();
+		await contribute("harnessPanels", (ctx) => {
+			ctx.harnessPanels.register({ id: "x:plan", title: "Plan", component: Plan });
+		});
+		render(<Screen />);
+		act(() => openTaskPanel("t1", "x:plan"));
+		expect(await screen.findByText("0 messages, idle")).toBeInTheDocument();
+		const push = (detail: object) => act(() => {
+			window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { ...ids, ...detail } }));
+		});
+		push({ kind: "turn-started", runId: "run-2", prompt: "go" });
+		expect(await screen.findByText("0 messages, running")).toBeInTheDocument();
+		push({ kind: "turn-ended", runId: "run-2", outcome: "done" });
+		expect(await screen.findByText("0 messages, idle")).toBeInTheDocument();
+	});
+
+	it("offers no Open command where the task has no room for a dock (narrow window, immersive)", async () => {
+		await withBridge();
+		await contribute("harnessPanels", (ctx) => {
+			ctx.harnessPanels.register({ id: "x:plan", title: "Plan", component: Plan });
+		});
+		expect(panelCommands(true)).toEqual([]);
+		const { unmount } = render(<Screen canDock={false} />);
+		expect(panelCommands(true)).toEqual([]);
+		unmount();
+		render(<Screen />);
+		expect(panelCommands(true).map((command) => command.id)).toEqual([openPanelCommandId("x:plan")]);
 	});
 
 	it("hides its command where its when() says no, and draws nothing for a terminal task", async () => {

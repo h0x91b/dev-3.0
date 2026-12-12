@@ -32,7 +32,7 @@ function CodeBlockChain({ chain, from, block, fence }: { chain: Chain; from: num
 		}
 		if (drawn === null || drawn === undefined || drawn === false) continue;
 		return (
-			<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={entry.def.id} fallback={() => <CodeBlockChain chain={chain} from={index + 1} block={block} fence={fence} />}>
+			<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={`${entry.def.id}#${block.complete}`} fallback={() => <CodeBlockChain chain={chain} from={index + 1} block={block} fence={fence} />}>
 				<CordisContext.Provider value={entry.ctx}>
 					<div data-harness-block={entry.def.id} className="my-2 min-w-0">{drawn as never}</div>
 				</CordisContext.Provider>

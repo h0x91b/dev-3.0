@@ -50,6 +50,11 @@ export type HarnessConversationState =
 
 export const HARNESS_EVENT = "rpc:harnessConversationEvent";
 
+/** The turn running now: the host's record, or one pushed since the conversation was read. */
+export function runningRunIdOf(conversation: Pick<HarnessConversation, "runningRunId">, live: HarnessLiveTurn | null): string | null {
+	return conversation.runningRunId ?? live?.runId ?? null;
+}
+
 export function useHarnessConversation(projectId: string, taskId: string) {
 	const [state, setState] = useState<HarnessConversationState>({ status: "loading" });
 	const [live, setLive] = useState<HarnessLiveTurn | null>(null);

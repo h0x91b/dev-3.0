@@ -196,18 +196,19 @@ export default {
   Renderers of one language run in `order`; when every one passes, or one throws or crashes, the block is the plain
   code block it would have been.
 - **`harnessToolRenderers`** — `{ id, tools, order?, render(call, next) }`: draws a tool call of the agent whose
-  name is in `tools`. `call` is frozen: `{ id, name, args, state, output, isError, patch, tail, scope }`; `state` is
+  name is in `tools`, in a reply and in the record of calls the user let run after an approval. `call` is frozen: `{ id, name, args, state, output, isError, patch, tail, scope }`; `state` is
   `running`, `done`, `failed`, `unfinished` or `not-run`. `next()` is the rest of the chain, ending at dev3's own card:
   return it as is, wrap it, or replace it. A `null`, a throw or a crash falls back to `next()`, so a call never
   vanishes. `ask_user` cannot be listed: its card takes the user's answer.
 - **`harnessPanels`** — `{ id, title, order?, when?, component }`: a side panel in the task's dock. dev3 adds a ⇧⌘P
-  command "Open ‹title›", shown only on a dev3 task and only when `when({ projectId, taskId, locale })` returns
+  command "Open ‹title›", shown only on a dev3 task whose window has room for the dock (not a narrow or immersive
+  one), and only when `when({ projectId, taskId, locale })` returns
   exactly `true` (omitted: every dev3 task); it opens the panel as a tab. `title` is a string or `{ en, ru?, es? }`
   of 1–40 chars. `component` receives `{ projectId, taskId, locale, messages, running, close }`: the stored
-  conversation, frozen, and whether a turn is running. A panel that crashes closes its tab.
+  conversation, frozen, and whether a turn is running (also one that started after the panel opened). A panel that crashes closes its tab.
 - **`render` is a plain function, not a component.** Do not call hooks in it; return elements, including your own
   components (which may use hooks). It runs again on every update of a streaming reply.
-- **What the slots never reach.** The composer and what it sends, approvals, the answer to an `ask_user` question,
+- **What the slots never reach.** The composer and what it sends, the approval control, the answer to an `ask_user` question,
   secret prompts and the account and model pickers are dev3's alone; no slot renders them or receives them.
 - **Full trust, honestly.** These slots give you data, not a sandbox. Images in an agent reply load only on a click
   and links pass dev3's checks *when dev3 draws them*: in `block.Markdown` and in `next()`. Markup you draw yourself

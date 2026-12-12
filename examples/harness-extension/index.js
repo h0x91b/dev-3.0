@@ -44,7 +44,8 @@ function testCounts(output) {
 function ToolTally({ messages, running }) {
 	const counts = new Map();
 	for (const message of messages) {
-		if (message.role !== "assistant") continue;
+		// An approval record holds the calls dev3 ran after the user pressed Run.
+		if (message.role !== "assistant" && message.role !== "approval") continue;
 		for (const block of message.blocks) if (block.kind === "tool") counts.set(block.name, (counts.get(block.name) ?? 0) + 1);
 	}
 	const sorted = [...counts].sort((a, b) => b[1] - a[1]);
