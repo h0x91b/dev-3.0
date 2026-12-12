@@ -319,6 +319,20 @@ describe("AgentLaunchRequestModal", () => {
 		expect(screen.getByTestId("agent-launch-accept")).toHaveTextContent("Wake with a plain shell");
 	});
 
+	it("shows a dev3 task's wake and hibernate without promising a terminal", async () => {
+		const { unmount } = renderModal(makeRequest({ canAddVariants: false, autoApproveAt: Date.now() + 5 * 60_000, sessionAction: { kind: "wake-dev3" } }));
+		expect(await screen.findByRole("heading", { name: "Agent wants to wake this task" })).toBeInTheDocument();
+		expect(screen.getByTestId("agent-launch-session-action")).toHaveTextContent("answers the messages that waited");
+		expect(screen.getByTestId("agent-launch-countdown")).toHaveTextContent(/Wakes on its own in/);
+		expect(screen.getByTestId("agent-launch-accept")).toHaveTextContent(/^Wake$/);
+		unmount();
+		renderModal(makeRequest({ canAddVariants: false, sessionAction: { kind: "hibernate", paneCount: 1, dev3: true } }));
+		await screen.findByRole("heading", { name: "Agent wants to hibernate this task" });
+		const body = screen.getByTestId("agent-launch-session-action");
+		expect(body).toHaveTextContent("messages sent meanwhile wait until you wake it");
+		expect(body).not.toHaveTextContent("terminal");
+	});
+
 	it("shows a close-extra-agent request that names the agent and keeps the conversation", async () => {
 		const user = userEvent.setup();
 		const { onRespond } = renderModal(makeRequest({

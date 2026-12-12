@@ -42,15 +42,19 @@ interface HarnessComposerProps {
 	questionPending?: boolean;
 	/** The agent's parked calls wait: a message sent now declines them (H4b-2a). */
 	approvalPending?: boolean;
+	/** The task is hibernated: the composer offers Wake instead of sending. */
+	hibernated?: boolean;
+	onWake?: () => Promise<void>;
 	/** A model for the next turns (null: the account's default); the account is fixed per variant. */
 	onModel: (model: HarnessModelRef | null) => Promise<void>;
 	navigate: (route: Route) => void;
 }
 
-function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, onModel, navigate }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, hibernated = false, onWake, onModel, navigate }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => drafts.get(taskId) ?? "");
 	const [sending, setSending] = useState(false);
+	const [waking, setWaking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [models, setModels] = useState<HarnessModelOption[] | null>(null);
 	const [modelsFailed, setModelsFailed] = useState(false);
@@ -98,7 +102,20 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		onModel(model).catch((err) => setError(t("harness.modelChangeFailed", { error: String((err as Error)?.message ?? err) })));
 	};
 
-	const writable = !!choice && !newerVersion;
+	const writable = !!choice && !newerVersion && !hibernated;
+
+	const wake = async () => {
+		if (!onWake || waking) return;
+		setWaking(true);
+		setError(null);
+		try {
+			await onWake();
+		} catch (err) {
+			setError(t("harness.wakeFailed", { error: String((err as Error)?.message ?? err) }));
+		} finally {
+			setWaking(false);
+		}
+	};
 	const canSend = writable && !running && !sending && text.trim().length > 0;
 
 	const send = async () => {
@@ -156,7 +173,22 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						{t("harness.newerVersion")}
 					</p>
 				)}
-				{!choice && (
+				{hibernated && (
+					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-hibernated">
+						<span className="text-pretty">{t("harness.hibernated")}</span>
+						{onWake && (
+							<button
+								type="button"
+								disabled={waking}
+								className="text-accent hover:text-accent-emphasis underline-offset-2 hover:underline disabled:opacity-60"
+								onClick={() => void wake()}
+							>
+								{t("harness.wake")}
+							</button>
+						)}
+					</div>
+				)}
+				{!choice && !hibernated && (
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-no-account">
 						<span>{t(NO_ACCOUNT_MESSAGE[account?.status ?? "none"])}</span>
 						{/* Settings can sign an account in, never bring a removed or foreign one back to this task. */}

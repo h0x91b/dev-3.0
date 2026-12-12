@@ -59,7 +59,9 @@ export type LedgerRecord =
 			/** The batch it parked for the user's approval (H4b-2a): waiting until a later turn starts. */
 			parked?: HarnessParked;
 	  }
-	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string };
+	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
+	/** The user restarted the task: later turns go to a fresh pi session, and nothing before this record waits. */
+	| { type: "new-conversation"; at: string; generation: number };
 
 /** Whether the file ends mid-line: a crash tore its last append. */
 function endsTorn(path: string): boolean {
@@ -100,6 +102,30 @@ export function readLedger(dir: string): LedgerRecord[] {
 	return records;
 }
 
+/** How many times the task's conversation started over. */
+export function conversationGeneration(records: readonly LedgerRecord[]): number {
+	let generation = 0;
+	for (const record of records) if (record.type === "new-conversation") generation = record.generation;
+	return generation;
+}
+
+/** pi's session id for the task's current conversation; its file is `<timestamp>_<id>.jsonl` (D2). */
+export function harnessSessionId(taskId: string, records: readonly LedgerRecord[] = []): string {
+	const generation = conversationGeneration(records);
+	return generation ? `dev3-${taskId}-${generation}` : `dev3-${taskId}`;
+}
+
+/** Whether a session file in the task's folder holds one of its conversations, the current one or a restarted one. */
+export function isHarnessSessionFile(fileName: string, taskId: string): boolean {
+	return fileName.endsWith(`_dev3-${taskId}.jsonl`) || new RegExp(`_dev3-${taskId.replace(/[^\w-]/g, "")}-\\d+\\.jsonl$`).test(fileName);
+}
+
+/** The records of the current conversation: a restart leaves nothing of the one before waiting or held. */
+function currentConversation(records: LedgerRecord[]): LedgerRecord[] {
+	for (let index = records.length - 1; index >= 0; index--) if (records[index].type === "new-conversation") return records.slice(index + 1);
+	return records;
+}
+
 /** The newest pi that ever started or ended a turn here; an older pi refuses to continue (W8). */
 export function newestLedgerPiVersion(records: LedgerRecord[]): string | undefined {
 	let newest: string | undefined;
@@ -116,7 +142,8 @@ export function newestLedgerPiVersion(records: LedgerRecord[]): string | undefin
  * failing the same way. A teardown is not a hold (the task takes nothing while torn down, and a wake sends
  * the queue); a deadline is not one either, and a newest run with no end died with dev3: its queue goes.
  */
-export function lastRunHeld(records: LedgerRecord[]): boolean {
+export function lastRunHeld(all: LedgerRecord[]): boolean {
+	const records = currentConversation(all);
 	let last: string | null = null;
 	for (const record of records) if (record.type === "run-start") last = record.runId;
 	if (!last) return false;
@@ -129,7 +156,8 @@ export function lastRunHeld(records: LedgerRecord[]): boolean {
  * later turn the model had, the user's answer included, replaces it from its start. A run that never reached pi
  * (refused, failed before its prompt) decided nothing, so what waits stays (review 2576 N2).
  */
-function newestReachedEnd(records: LedgerRecord[]): Extract<LedgerRecord, { type: "run-end" }> | null {
+function newestReachedEnd(all: LedgerRecord[]): Extract<LedgerRecord, { type: "run-end" }> | null {
+	const records = currentConversation(all);
 	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
 	for (const record of records) if (record.type === "run-end") ends.set(record.runId, record);
 	for (let index = records.length - 1; index >= 0; index--) {

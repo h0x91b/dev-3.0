@@ -31,6 +31,7 @@ import { applyAgentHooksToCommand, applyModelVersionNotice, discardOpenCodePane,
 import { rootProjectFor } from "../../ops-worktree";
 import { rememberVariantBedrockProfile } from "../../bedrock-profile-pref";
 import { prepareOpenCodeLaunch, startOpenCodePrompt, writeOpenCodeLaunchScript } from "../../opencode-server";
+import { assertTaskHasTerminal, NO_EXTRA_AGENT_REFUSAL } from "../../dev3-task-terminal";
 
 export async function spawnAgentInTask(params: {
 	prompt?: string;
@@ -53,6 +54,7 @@ export async function spawnAgentInTask(params: {
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
 
+	assertTaskHasTerminal(task, NO_EXTRA_AGENT_REFUSAL);
 	if (!task.worktreePath) {
 		throw new Error("Task has no worktree — cannot spawn agent");
 	}

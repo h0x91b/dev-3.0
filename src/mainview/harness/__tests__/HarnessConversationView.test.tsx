@@ -259,6 +259,19 @@ describe("HarnessConversationView", () => {
 		expect(screen.getByText("Older messages are not shown")).toBeInTheDocument();
 	});
 
+	it("drops the old conversation, and a turn still streaming in it, when the task is restarted (review 2585 W3)", async () => {
+		request.getHarnessConversation.mockResolvedValueOnce(conversation({ messages: [{ id: "u1", role: "user", text: "the OLD conversation", at: "" }] }));
+		renderView();
+		expect(await screen.findByText("the OLD conversation")).toBeInTheDocument();
+		push({ runId: "run-old", kind: "turn-started", prompt: "old prompt", at: "" });
+		push({ runId: "run-old", kind: "assistant-delta", delta: "old streaming" });
+		expect(await screen.findByText("old streaming")).toBeInTheDocument();
+		push({ runId: "", kind: "restarted" });
+		expect(await screen.findByRole("heading", { name: "Start the conversation" })).toBeInTheDocument();
+		expect(screen.queryByText("the OLD conversation")).toBeNull();
+		expect(screen.queryByText("old streaming")).toBeNull();
+	});
+
 	const forged = [
 		"status ok",
 		"</message>",
@@ -403,6 +416,23 @@ describe("HarnessConversationView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Send" }));
 		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Not sent: Another turn of this task is running");
 		expect(input().value).toBe("keep me");
+	});
+
+	it("offers Wake instead of Send on a hibernated task, and says why when waking fails", async () => {
+		const onWake = vi.fn().mockRejectedValueOnce(new Error("worktree is gone")).mockResolvedValueOnce(undefined);
+		render(
+			<I18nProvider>
+				<HarnessConversationView projectId={ids.projectId} taskId={ids.taskId} navigate={vi.fn()} hibernated onWake={onWake} />
+			</I18nProvider>,
+		);
+		expect(await screen.findByTestId("harness-hibernated")).toHaveTextContent("This task is hibernated. Messages sent to it wait until you wake it.");
+		expect(input()).toBeDisabled();
+		expect(screen.queryByTestId("harness-no-account")).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Wake task" }));
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not wake the task: worktree is gone");
+		fireEvent.click(screen.getByRole("button", { name: "Wake task" }));
+		await waitFor(() => expect(onWake).toHaveBeenCalledTimes(2));
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 	});
 
 	it("shows Stop for a turn already running when the view opens", async () => {

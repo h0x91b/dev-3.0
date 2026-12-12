@@ -11851,6 +11851,15 @@ describe("handlers.spawnAgentInTask", () => {
 		expect(push).toHaveBeenCalledWith("taskUpdated", { projectId: project.id, task: updatedTask });
 	});
 
+	it("refuses a dev3 task plainly, before touching tmux or the task", async () => {
+		(data.getProject as any).mockResolvedValue(makeProject());
+		(data.getTask as any).mockResolvedValue(makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", agentId: "builtin-dev3" }));
+		await expect(handlers.spawnAgentInTask({ taskId: "abcd1234-full-id", projectId: "proj-1", agentId: "builtin-claude", configId: "claude-default" }))
+			.rejects.toThrow("runs in dev3's own harness and has no terminal: no other agent can join it");
+		expect(mockSpawn).not.toHaveBeenCalled();
+		expect(data.updateTask).not.toHaveBeenCalled();
+	});
+
 	describe("column placement", () => {
 		const reply = (stdout: string, exitCode = 0) => ({ stderr: new Response(""), stdout: new TextEncoder().encode(stdout), exited: Promise.resolve(exitCode) });
 		const paneEntry = (paneId: string) => ({ paneId, agentCmd: "claude", sessionId: null, agentId: "builtin-claude", configId: "claude-default" });

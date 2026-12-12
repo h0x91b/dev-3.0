@@ -28,6 +28,7 @@ import { applyClaudeHookStatus, scheduleClaudeBackgroundExpiry } from "./claude-
 import { claudeApprovals } from "../claude-approval-state";
 import { recordTaskActivity } from "../task-activity";
 import { parkFailedTurn, raiseTurnAttention } from "../turn-attention";
+import { assertTaskHasTerminal, NO_RESUME_REFUSAL } from "../dev3-task-terminal";
 
 async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
 	await agentPromptLedger.run(event.taskId, async () => {
@@ -231,6 +232,7 @@ export const agentHandlers: Record<string, Handler> = {
 		}
 		const accountId = resumeAccountParam(params);
 		const { project, task } = await requirePaneTask(params);
+		assertTaskHasTerminal(task, NO_RESUME_REFUSAL);
 		const requester = senderRequester(params) ?? await resolveRequesterTask(params, "resume request");
 		const { resumeCliAgent } = await import("../cli-agent-resume");
 		return resumeCliAgent({ project, task, requester, allowAgentLatest: params.allowAgentLatest === true, ...(accountId !== undefined ? { accountId } : {}), ...approvalReasonFromParams(params) });

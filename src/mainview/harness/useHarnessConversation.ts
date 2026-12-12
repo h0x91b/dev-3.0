@@ -99,6 +99,13 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				void reload();
 				return;
 			}
+			if (event.kind === "restarted") {
+				setLive(null);
+				setEnded(null);
+				setTools({});
+				void reload();
+				return;
+			}
 			if (event.kind === "queued") {
 				const queued = event.count;
 				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, queued } } : current));
