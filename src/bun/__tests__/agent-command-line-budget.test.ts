@@ -102,6 +102,18 @@ describe("the protocol body fits the budget", () => {
 				expect(body.length).toBeLessThanOrEqual(AGENT_SKILL_BODY_LIMIT);
 			});
 		}
+		// dev3's own harness takes it as a system prompt over its worker pipe, not a command line: held to the same cap
+		// so no section grows here that could not ship to a terminal agent.
+		it(`the dev3 harness body on ${platform}`, async () => {
+			asPlatform(platform);
+			vi.resetModules();
+			const mod = await import("../../shared/agent-skill-content");
+			for (const mode of ["worktree", "shared-folder"] as const) {
+				const body = mod.harnessSkillBodyFor(mode);
+				expect(body.length).toBeGreaterThan(0);
+				expect(body.length).toBeLessThanOrEqual(AGENT_SKILL_BODY_LIMIT);
+			}
+		});
 	}
 });
 

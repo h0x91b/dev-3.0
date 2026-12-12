@@ -3,6 +3,7 @@ import type { TaskCompletionOwner, AgentFamily, ReviewedPullRequest, AgentCancel
 import { rememberVariantBedrockProfile } from "../bedrock-profile-pref";
 import type { TerminalBackendIdentity } from "../../shared/terminal-backend-identity";
 import { isTaskSoundEnabled } from "../../shared/task-sound-statuses";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
 import { armLaunchAfter, clearLaunchAfter, startLaunchAfterNow } from "../launch-after";
 import * as data from "../data";
@@ -512,6 +513,18 @@ async function cancelTaskPreparation(params: { taskId: string; projectId: string
 	}, { project, task });
 	log.info("← cancelTaskPreparation done", { taskId: task.id.slice(0, 8) });
 	return updated;
+}
+
+async function getSetupScriptOutput(params: { taskId: string; projectId: string }): Promise<{ tail: string }> {
+	const project = await data.getProject(params.projectId);
+	const task = await data.getTask(project, params.taskId);
+	// Only a dev3 task runs its setup headless; a terminal task shows it in its pane.
+	if (!isDev3Variant(task)) return { tail: "" };
+	const [{ readCleanupLogTail }, { headlessScriptLogPath }] = await Promise.all([
+		import("../lifecycle/cleanup-script-run"),
+		import("../lifecycle/headless-script-run"),
+	]);
+	return { tail: await readCleanupLogTail({ log: headlessScriptLogPath(git.taskDir(project, task), "setup") }) };
 }
 
 async function setTaskPriority(params: { taskId: string; projectId: string; priority: TaskPriority }): Promise<Task[]> {
@@ -1538,6 +1551,7 @@ export const taskLifecycleHandlers = {
 	moveTask,
 	debugEmitTaskSound,
 	cancelTaskPreparation,
+	getSetupScriptOutput,
 	setTaskPriority,
 	setTaskHidden,
 	hibernateTask,
