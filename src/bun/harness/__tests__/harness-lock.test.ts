@@ -2,8 +2,23 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, unlinkSync, utimesS
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { acquireRunLock, LOCK_FILE, type LockEnv } from "../lock";
+
+/** Runs once, right after the lock module's next rename: the gap between moving a lock aside and reading it. */
+let afterRename: (() => void) | null = null;
+vi.mock("node:fs", async (importOriginal) => {
+	const fs = await importOriginal<typeof import("node:fs")>();
+	return {
+		...fs,
+		renameSync: (from: string, to: string) => {
+			fs.renameSync(from, to);
+			const hook = afterRename;
+			afterRename = null;
+			hook?.();
+		},
+	};
+});
 
 let dir: string;
 let clock: number;
@@ -158,17 +173,40 @@ describe("acquireRunLock", () => {
 
 describe("run.lock across processes", () => {
 	// Each contender is its own process; a crash abandons the lock (sometimes torn) for a stale takeover.
+	it("survives another dev3 sweeping the lock it just moved aside, then reports that dev3 as the holder", () => {
+		// A moved-aside lock keeps the stale mtime, so another acquire's sweep may delete it at once.
+		writeLock(other, clock - 120_000);
+		let theirs: ReturnType<typeof acquireRunLock> | undefined;
+		afterRename = () => {
+			theirs = acquireRunLock(dir, "r-b", env({ pid: 3000, instance: "b", isPidAlive: (pid) => pid !== other.pid }));
+		};
+		const mine = acquireRunLock(dir, "r-me", env({ isPidAlive: (pid) => pid !== other.pid }));
+		expect(theirs?.ok).toBe(true);
+		expect(mine).toEqual({ ok: false, holder: expect.objectContaining({ instance: "b" }) });
+		expect(readdirSync(dir)).toEqual([LOCK_FILE]);
+	});
+
+	it("starts over when a sweep took the moved-aside lock and nobody holds the slot", () => {
+		writeLock(other, clock - 120_000);
+		afterRename = () => unlinkSync(join(dir, `${LOCK_FILE}.stale-me`));
+		const mine = acquireRunLock(dir, "r-me", env({ isPidAlive: (pid) => pid !== other.pid }));
+		expect(mine.ok).toBe(true);
+		expect(readdirSync(dir)).toEqual([LOCK_FILE]);
+	});
+
 	it("never lets two live contenders hold it at once", async () => {
 		const shared = mkdtempSync(join(tmpdir(), "harness-lock-procs-"));
 		const contender = resolve(__dirname, "fixtures/lock-contender.ts");
 		const runs = ["a", "b", "c", "d"].map(
 			(id) =>
-				new Promise<number | null>((done) => {
-					const child = spawn("bun", [contender, shared, id, "4000"], { stdio: "ignore" });
-					child.on("close", done);
+				new Promise<string>((done) => {
+					const child = spawn("bun", [contender, shared, id, "4000"], { stdio: ["ignore", "ignore", "pipe"] });
+					let stderr = "";
+					child.stderr.on("data", (chunk) => (stderr += chunk));
+					child.on("close", (code) => done(code === 0 ? "ok" : `${id} exited ${code}: ${stderr.slice(-2_000)}`));
 				}),
 		);
-		expect(await Promise.all(runs)).toEqual([0, 0, 0, 0]);
+		expect(await Promise.all(runs)).toEqual(["ok", "ok", "ok", "ok"]);
 		const lines = readFileSync(join(shared, "contenders.log"), "utf8").trim().split("\n");
 		let holder: string | null = null;
 		let enters = 0;

@@ -119,6 +119,8 @@ Compaction keeps every original entry. **Pi rewrites the file in place** when it
 
   The memory regression check therefore asserts two things: that sessions are collected, and that the object count
   stays flat. It never asserts heap MB. A deliberate leak trips the check: 150 live sessions and 5× the objects.
+  The object threshold is 10 %: without a leak a loaded CI box drifts up to ~4 %, and the leak control in the
+  contract suite (`memory-leak`) grows ~50 % in 20 turns.
 - An in-process turn costs 32–37 ms of overhead, against 230–320 ms of startup for an RPC child.
 - A 39 MB session peaked at about 470 MB during its run. In-process, that peak lands in dev3's process.
 
@@ -321,14 +323,18 @@ default that is `~/.dev3.0/data/<slug>/` under the frozen `projectSlug()`. Under
 `<project>/.dev3/data/`, and the storage switch's tree copy carries it along. Nothing existing is moved or renamed.
 
 *H2a (built).* `harnessTaskDataDir()` names the folder, and `runHarnessTaskTurn` (`run-turn.ts`) is the single entry
-point: take the lock, write the ledger, run the turn, release the lock.
+point: take the lock, write the ledger, run the turn, release the lock. It refuses while the setting is off, before
+anything is created on disk.
 - **The ledger, `runs.jsonl`:**
-  - a `run-start` record (run id, pid, dev3 instance) is written before the turn;
+  - a `run-start` record (run id, pid, dev3 instance, pi version) is written before the turn, so a newer pi that dies
+    mid-turn still makes an older one refuse the session;
   - a `run-end` record (outcome, stop cause, error, pi version, session header version) is written after it;
   - a `lock-takeover` record notes a stale lock that was taken over.
 
-  Each line is one `appendFileSync`. Readers skip a torn line. A `run-start` with no end is a turn that died with
-  dev3, and the next run closes it as `interrupted`. The pending approval or question joins the record in H4b.
+  Each line is one `appendFileSync`. Readers skip a torn line, and a writer that finds one starts a new line, so the
+  torn line never swallows the next record. A `run-start` with no end is a turn that died with dev3, and the next
+  run closes it as `interrupted`. A `run-end` that cannot be written (a full disk) leaves the turn's result intact:
+  the next run closes it the same way. The pending approval or question joins the record in H4b.
 - **The lock, `run.lock`:** one turn per task across every dev3 on the machine.
   - It is created by `link()` from a complete temp file.
   - It is live while its pid lives and its mtime is fresh: the holder touches it every 10 s, and it is stale after
@@ -337,6 +343,12 @@ point: take the lock, write the ledger, run the turn, release the lock.
   - A stale lock is renamed aside and checked before it is replaced, so two dev3s taking it over at once cannot both
     win. That rename touches only this lock, in this new folder, which no older dev3 reads, so it is not the kind of
     rename AGENTS.md's on-disk rules forbid.
+  - A lock that vanished or that another dev3 just took over is looked at again, never removed: an unreadable stale
+    lock whose moved-aside copy is readable belonged to a newcomer and is put back.
+  - A moved-aside lock keeps its old mtime, so another dev3's sweep of crash leftovers may delete it before it is
+    read. The taker then starts over instead of guessing what it moved (a contender crashed on this under load).
+  - A holder whose touch finds someone else's lock aborts its turn: it no longer owns the task.
+  - Taken only on dev3's main thread: a worker importing the module would be another instance with the same pid.
   - A second turn on a busy task throws `HarnessTaskBusyError`.
 
 **Versions (W8).** The writer is the pi that dev3 embeds, so an older dev3 means an older pi.

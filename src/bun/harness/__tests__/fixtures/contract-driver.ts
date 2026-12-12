@@ -16,6 +16,7 @@ import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE } from "../../lock";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
 import { runHarnessTaskTurn } from "../../run-turn";
+import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
@@ -541,6 +542,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "task-turn"() {
+		setOwnHarnessEnabled(true);
 		const worker = spawnWorker();
 		const dev3Home = join(workDir, "dev3-home");
 		const project = { path: join(workDir, "project") };
@@ -587,6 +589,18 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			ledger: readLedger(dir),
 			lockAtEnd: existsSync(join(dir, LOCK_FILE)),
 		};
+	},
+
+	async "memory-leak"() {
+		// The negative control: an extension that keeps every session must trip the same check.
+		const worker = spawnWorker({}, { maxTurns: 1_000 });
+		const samples: ({ turn: number } & HarnessWorkerStats)[] = [];
+		for (let i = 1; i <= 30; i++) {
+			await observe(worker, request({ sessionId: `leak-${i}`, extensionPaths: [join(extDir, "leak.ts")] }));
+			if (i === 10 || i === 30) samples.push({ turn: i, ...(await worker.stats()) });
+		}
+		await worker.terminate();
+		return { samples };
 	},
 
 	async memory() {

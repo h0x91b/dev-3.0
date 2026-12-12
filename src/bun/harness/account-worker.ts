@@ -6,6 +6,8 @@
  * - recycling: after an idle timeout, after `maxTurns`, or once a turn's abort hung (n2).
  * A dead worker turns every live turn into `interrupted`. Never imports pi: the worker loads it.
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { PI_PRIVACY_ENV } from "./privacy";
 import type {
@@ -72,6 +74,15 @@ export interface HarnessAccountWorkerOptions {
 	onStrayError?: (error: string) => void;
 }
 
+function chunkPiVersion(chunkPath: string): string {
+	try {
+		const pkg = JSON.parse(readFileSync(join(dirname(chunkPath), "package.json"), "utf8")) as { version?: unknown };
+		return typeof pkg.version === "string" ? pkg.version : "";
+	} catch {
+		return "";
+	}
+}
+
 /** Worker env (design n1): dev3's env, then the account's, then what the harness forces. */
 export function harnessWorkerEnv(
 	baseEnv: NodeJS.ProcessEnv,
@@ -107,6 +118,8 @@ function interruptedResult(runId: string, error: string, stopCause: HarnessStopC
 
 export class HarnessAccountWorker {
 	readonly accountId: string;
+	/** The embedded pi, from the chunk's package.json; known before the chunk is ever loaded. */
+	readonly piVersion: string;
 	private readonly worker: Worker;
 	private readonly policy: HarnessWorkerPolicy;
 	private readonly live = new Map<string, LiveTurn>();
@@ -128,6 +141,7 @@ export class HarnessAccountWorker {
 
 	constructor(options: HarnessAccountWorkerOptions) {
 		this.accountId = options.accountId;
+		this.piVersion = chunkPiVersion(options.chunkPath);
 		this.policy = { ...DEFAULT_WORKER_POLICY, ...options.policy };
 		const workerData: HarnessWorkerData = {
 			chunkPath: options.chunkPath,

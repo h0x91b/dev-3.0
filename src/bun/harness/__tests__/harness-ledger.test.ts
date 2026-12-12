@@ -18,12 +18,24 @@ describe("runs.jsonl ledger", () => {
 		expect(readLedger(dir)).toEqual([start("a"), end("a", "1.7.0")]);
 	});
 
+	it("starts a fresh line after a torn one, so the next record is not lost with it", () => {
+		const dir = mkdtempSync(join(tmpdir(), "harness-ledger-"));
+		appendFileSync(join(dir, LEDGER_FILE), '{"type":"run-start","runId":"torn"');
+		appendLedger(dir, end("a", "1.7.0"));
+		appendLedger(dir, end("b", "1.7.0"));
+		expect(readLedger(dir)).toEqual([end("a", "1.7.0"), end("b", "1.7.0")]);
+	});
+
 	it("reads an absent ledger as empty", () => {
 		expect(readLedger(mkdtempSync(join(tmpdir(), "harness-ledger-")))).toEqual([]);
 	});
 
 	it("finds turns that started and never ended", () => {
 		expect(unfinishedRuns([start("a"), end("a", "1.7.0"), start("b"), start("c"), end("c", "1.7.0")])).toEqual(["b"]);
+	});
+
+	it("counts a pi that started a turn and died in it: its run-start names it", () => {
+		expect(newestLedgerPiVersion([end("a", "1.7.0"), { ...start("b"), piVersion: "1.9.0" }])).toBe("1.9.0");
 	});
 
 	it("names the newest pi that ended a turn, ignoring empty versions", () => {
@@ -65,5 +77,6 @@ describe("version refusal", () => {
 		expect(readSessionHeaderVersion(file)).toBeUndefined();
 		writeFileSync(file, "not json");
 		expect(readSessionHeaderVersion(file)).toBeUndefined();
+		expect(readSessionHeaderVersion(join(dir, "vanished.jsonl"))).toBeUndefined();
 	});
 });

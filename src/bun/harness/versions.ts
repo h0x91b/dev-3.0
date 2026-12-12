@@ -17,7 +17,13 @@ export function compareVersions(a: string, b: string): number {
 
 /** The `version` of a pi session file's header line, read without parsing the rest. */
 export function readSessionHeaderVersion(path: string): number | undefined {
-	const fd = openSync(path, "r");
+	let fd: number;
+	try {
+		// The file can vanish between pi finding it and this read.
+		fd = openSync(path, "r");
+	} catch {
+		return undefined;
+	}
 	try {
 		const buffer = Buffer.alloc(64 * 1024);
 		const read = readSync(fd, buffer, 0, buffer.length, 0);

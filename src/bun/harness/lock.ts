@@ -4,7 +4,7 @@
  * its mtime is fresh (the holder touches it); a stale one is taken over.
  */
 import { randomUUID } from "node:crypto";
-import { linkSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isMainThread } from "node:worker_threads";
 import type { LockOwner } from "./ledger";
@@ -74,10 +74,12 @@ function createExclusive(lockPath: string, owner: LockOwner): boolean {
 		linkSync(tmp, lockPath);
 		return true;
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+		// ENOENT: a sweep took our temp file after a long stall; the caller looks again.
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code === "EEXIST" || code === "ENOENT") return false;
 		throw error;
 	} finally {
-		unlinkSync(tmp);
+		rmSync(tmp, { force: true });
 	}
 }
 
@@ -106,14 +108,17 @@ function isStale(mtimeMs: number, now: number, owner: LockOwner | null, env: Loc
  * Moves the stale lock aside and checks it is the one we judged stale: of two instances taking
  * over at once, only one rename finds it, and the other never removes the winner's fresh lock.
  */
-function evict(lockPath: string, stale: LockOwner | null, env: LockEnv): boolean {
+function evict(lockPath: string, stale: LockOwner | null, env: LockEnv): "evicted" | "kept" | "vanished" {
 	const aside = `${lockPath}.stale-${env.instance}`;
 	try {
 		renameSync(lockPath, aside);
 	} catch {
-		return false;
+		return "kept";
 	}
 	const moved = readOwner(aside);
+	// A moved lock keeps its old mtime, so another dev3's sweep can take it before we look: we
+	// cannot tell what we moved, so the caller starts over.
+	if (!moved && !existsSync(aside)) return "vanished";
 	// What we moved is not what we judged: a fresh lock someone linked meanwhile. With an unreadable
 	// stale lock (`stale` null), any readable owner in its place is such a newcomer.
 	if (stale ? !sameOwner(moved, stale) : moved !== null) {
@@ -123,11 +128,11 @@ function evict(lockPath: string, stale: LockOwner | null, env: LockEnv): boolean
 		} catch {
 			// The slot is taken again; that holder now owns it.
 		}
-		unlinkSync(aside);
-		return false;
+		rmSync(aside, { force: true });
+		return "kept";
 	}
-	unlinkSync(aside);
-	return true;
+	rmSync(aside, { force: true });
+	return "evicted";
 }
 
 /** Temp and evicted files a crash left between write and unlink. */
@@ -175,7 +180,9 @@ export function acquireRunLock(dir: string, runId: string, overrides: Partial<Lo
 		const verdict = judgeLock(lockPath, holder, env);
 		if (verdict === "gone") continue;
 		if (verdict === "live") return { ok: false, holder };
-		if (!evict(lockPath, holder, env)) return { ok: false, holder: readOwner(lockPath) };
+		const eviction = evict(lockPath, holder, env);
+		if (eviction === "vanished") continue;
+		if (eviction === "kept") return { ok: false, holder: readOwner(lockPath) };
 		if (!createExclusive(lockPath, owner)) return { ok: false, holder: readOwner(lockPath) };
 		return holder ? { ok: true, lock, tookOver: holder } : { ok: true, lock };
 	}

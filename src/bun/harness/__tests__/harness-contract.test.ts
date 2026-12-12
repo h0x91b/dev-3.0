@@ -52,6 +52,7 @@ const SCENARIOS = [
 	"refusal",
 	"task-turn",
 	"memory",
+	"memory-leak",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -89,7 +90,7 @@ beforeAll(async () => {
 			results.set(scenario, JSON.parse(readFileSync(join(workDir, "result.json"), "utf8")));
 		}),
 	);
-}, 120_000);
+}, 300_000);
 
 afterAll(() => {
 	if (root) rmSync(root, { recursive: true, force: true });
@@ -445,6 +446,10 @@ describe("H2a storage (design D2): version refusal, ledger, lock", () => {
 
 	it("records every run's pi version, and a refused run as none", () => {
 		const out = output<TaskTurn>("task-turn");
+		const starts = out.ledger.filter((r) => r.type === "run-start" && r.runId !== "dead-run");
+		expect(starts.length).toBeGreaterThanOrEqual(5);
+		// Written before the turn runs, so a pi that dies mid-turn is still on record.
+		expect(starts.every((r) => r.type === "run-start" && r.piVersion === "1.7.0")).toBe(true);
 		expect(out.refused.outcome).toBe("refused");
 		const ends = out.ledger.filter((r): r is Extract<LedgerRecord, { type: "run-end" }> => r.type === "run-end");
 		expect(ends.filter((r) => r.outcome === "settled" && r.runId !== "future").every((r) => r.piVersion === "1.7.0")).toBe(true);
@@ -454,6 +459,8 @@ describe("H2a storage (design D2): version refusal, ledger, lock", () => {
 
 describe("memory regression (design Investigation §4)", () => {
 	// Heap MB swings by tens of MB with JIT code, so it is reported, not asserted. Retention shows in these two.
+	// Live objects drift up to ~4 % on a loaded box without a leak; the leak control grows ~50 % in 20 turns.
+	const LEAK_GROWTH = 0.1;
 	it("collects every turn's session, and keeps the live object count flat over 150 turns", () => {
 		const out = output<{ samples: ({ turn: number } & HarnessWorkerStats)[]; outcomes: Record<string, number> }>(
 			"memory",
@@ -463,6 +470,13 @@ describe("memory regression (design Investigation §4)", () => {
 		const last = out.samples[out.samples.length - 1];
 		expect(last.turn).toBe(150);
 		expect(last.liveSessions).toBeLessThanOrEqual(2);
-		expect((last.liveObjects - first.liveObjects) / first.liveObjects).toBeLessThan(0.02);
+		expect((last.liveObjects - first.liveObjects) / first.liveObjects).toBeLessThan(LEAK_GROWTH);
+	});
+
+	it("trips on its negative control: an extension that keeps every session", () => {
+		const { samples } = output<{ samples: ({ turn: number } & HarnessWorkerStats)[] }>("memory-leak");
+		const [first, last] = [samples[0], samples[samples.length - 1]];
+		expect(last.liveSessions).toBeGreaterThanOrEqual(25);
+		expect((last.liveObjects - first.liveObjects) / first.liveObjects).toBeGreaterThan(LEAK_GROWTH);
 	});
 });

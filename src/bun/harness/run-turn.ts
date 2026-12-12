@@ -6,6 +6,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worker";
+import { isOwnHarnessEnabled } from "../harness-visibility";
+import { HarnessUnavailableError } from "./runner";
 import { appendLedger, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
@@ -47,13 +49,23 @@ export interface HarnessTaskTurn {
 
 /** Runs one turn under the task's lock. Throws `HarnessTaskBusyError` when another turn holds it. */
 export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<HarnessTurnResult> {
+	// Off means nothing on disk either, whoever handed us a worker.
+	if (!isOwnHarnessEnabled()) {
+		throw new HarnessUnavailableError("disabled", "The own harness is off (Settings → Advanced Experience)");
+	}
 	const dir = harnessTaskDataDir(turn.dev3Home, turn.project, turn.task.id);
 	mkdirSync(dir, { recursive: true });
 	const runId = randomUUID();
 	const acquired = acquireRunLock(dir, runId);
 	if (!acquired.ok) throw new HarnessTaskBusyError(turn.task.id, acquired.holder);
 	const { lock } = acquired;
-	const toucher = setInterval(() => lock.touch(), LOCK_TOUCH_MS);
+	let lockLost = false;
+	// Another dev3 took the lock over (ours went untouched past the stale window): stop writing.
+	const toucher = setInterval(() => {
+		if (lockLost || lock.touch()) return;
+		lockLost = true;
+		turn.worker.abort(runId);
+	}, LOCK_TOUCH_MS);
 	try {
 		const records = readLedger(dir);
 		if (acquired.tookOver) {
@@ -71,7 +83,14 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				piVersion: "",
 			});
 		}
-		appendLedger(dir, { type: "run-start", runId, at: new Date().toISOString(), pid: process.pid, instance: DEV3_INSTANCE });
+		appendLedger(dir, {
+			type: "run-start",
+			runId,
+			at: new Date().toISOString(),
+			pid: process.pid,
+			instance: DEV3_INSTANCE,
+			piVersion: turn.worker.piVersion || undefined,
+		});
 		const result = await turn.worker.runTurn(
 			{
 				runId,
@@ -92,17 +111,23 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			turn.onEvent,
 			turn.deadlines,
 		);
-		appendLedger(dir, {
-			type: "run-end",
-			runId,
-			at: new Date().toISOString(),
-			outcome: result.outcome,
-			stopCause: result.stopCause,
-			error: result.error?.slice(0, 2_000),
-			// A refused turn ran no pi of ours on this session: recording our version would lower nothing, but say so.
-			piVersion: result.outcome === "refused" ? "" : result.piVersion,
-			sessionHeaderVersion: result.sessionHeaderVersion,
-		});
+		if (lockLost) result.error ??= "another dev3 took over this task's run lock";
+		try {
+			appendLedger(dir, {
+				type: "run-end",
+				runId,
+				at: new Date().toISOString(),
+				outcome: result.outcome,
+				stopCause: result.stopCause,
+				error: result.error?.slice(0, 2_000),
+				// A refused turn ran no pi of ours on this session: recording our version would lower nothing, but say so.
+				piVersion: result.outcome === "refused" ? "" : result.piVersion,
+				sessionHeaderVersion: result.sessionHeaderVersion,
+			});
+		} catch (error) {
+			// The turn happened (a full disk, say); its run-end is missing, so the next turn closes it as interrupted.
+			result.error ??= `the run ledger could not be written: ${String((error as Error)?.message ?? error)}`;
+		}
 		return result;
 	} finally {
 		clearInterval(toucher);

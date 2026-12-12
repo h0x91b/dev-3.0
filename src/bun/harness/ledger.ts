@@ -3,7 +3,7 @@
  * a `run-start` before it runs and a `run-end` after, so a start with no end is a turn that
  * died with dev3. Readers skip lines they do not know, and a torn last line.
  */
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 import { compareVersions } from "./versions";
@@ -19,7 +19,15 @@ export interface LockOwner {
 }
 
 export type LedgerRecord =
-	| { type: "run-start"; runId: string; at: string; pid: number; instance: string }
+	| {
+			type: "run-start";
+			runId: string;
+			at: string;
+			pid: number;
+			instance: string;
+			/** Written up front: a newer pi that dies mid-turn must still block an older one (W8). */
+			piVersion?: string;
+	  }
 	| {
 			type: "run-end";
 			runId: string;
@@ -32,9 +40,27 @@ export type LedgerRecord =
 	  }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string };
 
+/** Whether the file ends mid-line: a crash tore its last append. */
+function endsTorn(path: string): boolean {
+	if (!existsSync(path)) return false;
+	const size = statSync(path).size;
+	if (size === 0) return false;
+	const fd = openSync(path, "r");
+	try {
+		const last = Buffer.alloc(1);
+		readSync(fd, last, 0, 1, size - 1);
+		return last[0] !== 0x0a;
+	} finally {
+		closeSync(fd);
+	}
+}
+
 export function appendLedger(dir: string, record: LedgerRecord): void {
+	const path = join(dir, LEDGER_FILE);
+	// After a torn line, start a fresh one, or this record would be glued to it and lost with it.
+	const lead = endsTorn(path) ? "\n" : "";
 	// One write per line with O_APPEND: two writers never interleave inside a line.
-	appendFileSync(join(dir, LEDGER_FILE), `${JSON.stringify(record)}\n`);
+	appendFileSync(path, `${lead}${JSON.stringify(record)}\n`);
 }
 
 export function readLedger(dir: string): LedgerRecord[] {
@@ -53,11 +79,11 @@ export function readLedger(dir: string): LedgerRecord[] {
 	return records;
 }
 
-/** The newest pi that ever ended a turn here; an older pi refuses to continue (W8). */
+/** The newest pi that ever started or ended a turn here; an older pi refuses to continue (W8). */
 export function newestLedgerPiVersion(records: LedgerRecord[]): string | undefined {
 	let newest: string | undefined;
 	for (const record of records) {
-		if (record.type !== "run-end" || !record.piVersion) continue;
+		if ((record.type !== "run-end" && record.type !== "run-start") || !record.piVersion) continue;
 		if (!newest || compareVersions(record.piVersion, newest) > 0) newest = record.piVersion;
 	}
 	return newest;
