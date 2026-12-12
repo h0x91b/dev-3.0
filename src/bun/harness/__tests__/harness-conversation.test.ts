@@ -8,6 +8,7 @@ import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
 import type { HarnessTurnChange } from "../board";
 import {
+	visibleApprovalText,
 	COMPOSER_FILE,
 	DELTA_FLUSH_CHARS,
 	HarnessConversations,
@@ -899,19 +900,19 @@ describe("harness conversations", () => {
 				];
 				writeFileSync(join(taskDir(), `2026-12-12T00-00-00-000Z_${harnessSessionId(task.id)}.jsonl`), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
 			}
-			async function parked(args = stored) {
+			async function parked(args = stored, parkedCalls = calls) {
 				head = "abc";
 				clock = Number.NaN;
 				enabled = true;
 				const deps = { approvalsEnabled: () => enabled, headSha: async () => head, now: () => clock };
-				const { conversations } = service(deps, undefined, null, { result: (request) => (request.prompt === "clean up" ? { parked: calls } : {}) });
+				const { conversations } = service(deps, undefined, null, { result: (request) => (request.prompt === "clean up" ? { parked: parkedCalls } : {}) });
 				await conversations.send(project, task, "clean up");
 				release();
 				await ended(1);
 				writeSession(args);
 				clock = Date.now();
 				const approval = (await conversations.conversation(project, task)).approval;
-				const binding = { parkedAt: approval?.parkedAt ?? "", argsHashes: calls.map((call) => call.argsHash) };
+				const binding = { parkedAt: approval?.parkedAt ?? "", argsHashes: parkedCalls.map((call) => call.argsHash) };
 				return { conversations, binding };
 			}
 
@@ -940,6 +941,16 @@ describe("harness conversations", () => {
 				expect(requests[2].decision).toBeUndefined();
 				release();
 				await ended(3);
+			});
+
+			it("shows what Run would run: invisible characters escaped, a run of blank lines as one marker (review 2577 D1)", async () => {
+				const command = `echo ok \u202E; txt.foorp hcuot${"\n".repeat(40)}touch hidden-proof.txt`;
+				const hostile = [stored[0], { id: "c1", name: "bash", arguments: { command } }];
+				const hostileCalls = [calls[0], { ...calls[1], argsHash: argsHash(hostile[1].arguments) }];
+				const { conversations } = await parked(hostile, hostileCalls);
+				const approval = (await conversations.conversation(project, task)).approval;
+				expect(approval?.calls[1].detail).toBe("echo ok ⟨U+202E⟩; txt.foorp hcuot\n⟨39 blank lines⟩\ntouch hidden-proof.txt");
+				expect(approval?.reviewable).toBe(true);
 			});
 
 			it("offers no Run for a batch it cannot show in full, nor for one whose stored calls changed (review 2577 W5)", async () => {
@@ -1056,5 +1067,20 @@ describe("harness conversations", () => {
 		await settledPushes();
 		expect(pushes.map((push) => push.kind)).toEqual(["turn-started", "assistant-delta", "assistant-done", "turn-ended"]);
 		expect(pushes[1]).toMatchObject({ runId, delta: "Hello" });
+	});
+});
+
+describe("visibleApprovalText (review 2577 D1)", () => {
+	it("escapes what would render invisibly or reorder the line, and leaves ordinary text alone", () => {
+		expect(visibleApprovalText("a\u200Bb\u2066c\rd\u{E0041}e\u00ADf")).toBe("a⟨U+200B⟩b⟨U+2066⟩c⟨U+000D⟩d⟨U+E0041⟩e⟨U+00AD⟩f");
+		expect(visibleApprovalText('{\n  "path": "a.ts",\n\t"x": 1\n}')).toBe('{\n  "path": "a.ts",\n\t"x": 1\n}');
+		expect(visibleApprovalText("echo 'héllo — 世界'")).toBe("echo 'héllo — 世界'");
+	});
+
+	it("keeps one blank line and indentation, and names longer blank runs and wide gaps", () => {
+		expect(visibleApprovalText("a\n\nb")).toBe("a\n\nb");
+		expect(visibleApprovalText("a\n  \n\n    b")).toBe("a\n⟨2 blank lines⟩\n    b");
+		expect(visibleApprovalText(`x${" ".repeat(39)}y`)).toBe(`x${" ".repeat(39)}y`);
+		expect(visibleApprovalText(`x${" \u3000".repeat(30)}y`)).toBe("x⟨60 spaces⟩y");
 	});
 });

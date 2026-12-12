@@ -426,7 +426,9 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
     `run === true` sends `run` (N6), any other message sends `replaced`, an expired batch sends `expired` and no longer
     holds queued messages back (N5). The card shows every call in full as the session stored it (a bash command as
     is, other arguments as JSON); a call longer than 20 000 chars, or one that cannot be read back, leaves the card
-    without Run (W5). The opt-in also lives in `harness-approvals.json` beside settings.json, which wins, so an older
+    without Run (W5). What the card shows is what runs (review 2577 D1): `visibleApprovalText` turns control, bidi,
+    zero-width and tag code points into `⟨U+XXXX⟩` and a run of blank lines or a wide gap into one marker naming its
+    size, and the card names each call's line count and says when its box scrolls. The opt-in also lives in `harness-approvals.json` beside settings.json, which wins, so an older
     build's whitelisted save cannot turn it off unseen (W2, the `auto-account-exclusions-sidecar` pattern). The HEAD
     check misses uncommitted edits made since parking; the card shows the arguments, not the files they touch. In the worker, `approvalDecision` answers `before_agent_start` with a `dev3.approval` custom
     message (deviation: one type for every outcome, not `dev3.approvedCall`). For `run` it first matches every parked

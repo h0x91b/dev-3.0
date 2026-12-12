@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { HarnessApproval, HarnessApprovalBinding, HarnessApprovalDecision, HarnessBlock } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
 import { ToolCard } from "./HarnessBlocks";
@@ -48,19 +48,15 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 			<ul className="mt-1.5 flex flex-col gap-2" data-testid="harness-approval-calls">
 				{approval.calls.map((call) => (
 					<li key={call.toolCallId} className="flex min-w-0 flex-col gap-1">
-						<span className="font-mono text-xs text-fg-3">{call.name}</span>
 						{call.detail !== null ? (
-							<pre
-								tabIndex={0}
-								role="region"
-								aria-label={t("harness.approvalArgsLabel", { tool: call.name })}
-								className="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-base px-2.5 py-2 font-mono text-xs leading-relaxed text-fg-2" data-testid="harness-approval-detail">
-								{call.detail}
-							</pre>
+							<ApprovalDetail name={call.name} detail={call.detail} />
 						) : (
+							<>
+							<span className="font-mono text-xs text-fg-3">{call.name}</span>
 							<p className="text-xs text-fg-3 text-pretty" data-testid="harness-approval-unshown">
 								{call.summary}
 							</p>
+						</>
 						)}
 					</li>
 				))}
@@ -108,6 +104,50 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 				</p>
 			)}
 		</section>
+	);
+}
+
+/**
+ * One call's arguments in full. The line count is always in view and a box that scrolls says so, so nothing that runs
+ * sits unseen below the fold (review 2577 D1); the host already made invisible characters and long gaps visible.
+ */
+function ApprovalDetail({ name, detail }: { name: string; detail: string }) {
+	const t = useT();
+	const box = useRef<HTMLPreElement>(null);
+	const [overflows, setOverflows] = useState(false);
+	const lines = detail.split("\n").length;
+	useLayoutEffect(() => {
+		const element = box.current;
+		if (!element) return;
+		const measure = () => setOverflows(element.scrollHeight > element.clientHeight + 1);
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [detail]);
+	return (
+		<>
+			<span className="font-mono text-xs text-fg-3">
+				{name}
+				{lines > 1 && <span className="font-sans" data-testid="harness-approval-lines"> · {t.plural("harness.approvalLines", lines)}</span>}
+			</span>
+			<pre
+				ref={box}
+				tabIndex={0}
+				role="region"
+				aria-label={t("harness.approvalArgsLabel", { tool: name })}
+				className="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-base px-2.5 py-2 font-mono text-xs leading-relaxed text-fg-2"
+				data-testid="harness-approval-detail"
+			>
+				{detail}
+			</pre>
+			{overflows && (
+				<p className="text-xs text-fg-3 text-pretty" data-testid="harness-approval-more">
+					{t("harness.approvalScrollMore")}
+				</p>
+			)}
+		</>
 	);
 }
 

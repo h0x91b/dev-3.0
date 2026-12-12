@@ -83,11 +83,28 @@ function sameBatch(parked: { parkedAt: string; calls: readonly HarnessParkedCall
 	);
 }
 
-/** A bash command as is (it is what runs), any other call's arguments as JSON; null past the limit. */
+/** Controls, bidi overrides, zero-width and other invisible code points: shown as `⟨U+XXXX⟩`, never rendered. */
+const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2028\u2029\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}]/gu;
+const WIDE_GAP = /[ \t\u00A0\u2000-\u200A\u202F\u205F\u3000]{40,}/g;
+const BLANK_RUN = /\n(?:[ \t]*\n){2,}/g;
+
+/**
+ * The arguments as the card may show them: nothing that runs is hidden from the reader (review 2577 D1). Invisible
+ * code points become visible escapes (a bidi override would reorder what is read), and blank lines or wide gaps
+ * that could push a tail out of view become one marker naming their size.
+ */
+export function visibleApprovalText(text: string): string {
+	return text
+		.replace(INVISIBLE, (char) => `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`)
+		.replace(BLANK_RUN, (run) => `\n⟨${run.split("\n").length - 2} blank lines⟩\n`)
+		.replace(WIDE_GAP, (gap) => `⟨${gap.length} spaces⟩`);
+}
+
+/** A bash command as is (it is what runs), any other call's arguments as JSON, made visible; null past the limit. */
 function approvalDetail(call: StoredToolCall): string | null {
 	const args = call.arguments as Record<string, unknown> | null;
 	const onlyCommand = call.name === "bash" && typeof args?.command === "string" && Object.keys(args).length === 1;
-	const text = onlyCommand ? (args.command as string) : JSON.stringify(call.arguments ?? {}, null, 2);
+	const text = visibleApprovalText(onlyCommand ? (args.command as string) : JSON.stringify(call.arguments ?? {}, null, 2));
 	return text.length > APPROVAL_DETAIL_LIMIT ? null : text;
 }
 

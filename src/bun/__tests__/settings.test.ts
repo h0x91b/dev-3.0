@@ -676,6 +676,15 @@ describe("the harness approvals opt-in survives an older build's save (review 25
 		expect(harnessApprovalsOn(TEST_HOME)).toBe(true);
 	});
 
+	it("stays on when settings.json is corrupt, so the next save cannot write it off (review 2577 D3)", async () => {
+		await saveSettings(makeSettings({ harnessApprovals: true }));
+		writeFileSync(settingsPath, "{ not json");
+		expect((await loadSettings()).harnessApprovals).toBe(true);
+		expect(loadSettingsSync().harnessApprovals).toBe(true);
+		await saveSettings(await loadSettings());
+		expect(JSON.parse(readFileSync(sidecarPath, "utf-8"))).toEqual({ version: 1, enabled: true });
+	});
+
 	it("stays off once turned off, whatever stale copy settings.json still carries", async () => {
 		await saveSettings(makeSettings({ harnessApprovals: true }));
 		await saveSettings(makeSettings({ harnessApprovals: undefined }));

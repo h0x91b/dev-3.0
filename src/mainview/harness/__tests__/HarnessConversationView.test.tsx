@@ -910,6 +910,28 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, ...binding, run: false }));
 	});
 
+	it("names each call's line count and says when its box scrolls, so no tail goes unseen (review 2577 D1)", async () => {
+		const heights = { scroll: 400, client: 240 };
+		const scroll = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => heights.scroll);
+		const client = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => heights.client);
+		try {
+			const long = { ...approval, calls: [{ ...calls[0], detail: "echo looks-harmless\n⟨39 blank lines⟩\ntouch hidden-proof.txt" }, calls[1]] };
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: long }));
+			renderView();
+			const asked = within(await screen.findByTestId("harness-approval"));
+			expect(asked.getAllByTestId("harness-approval-lines").map((item) => item.textContent)).toEqual([" · 3 lines", " · 3 lines"]);
+			expect(asked.getAllByTestId("harness-approval-more")[0]).toHaveTextContent("scroll it to read every line");
+			cleanup();
+			heights.scroll = 240;
+			renderView();
+			await screen.findByTestId("harness-approval");
+			expect(screen.queryByTestId("harness-approval-more")).toBeNull();
+		} finally {
+			scroll.mockRestore();
+			client.mockRestore();
+		}
+	});
+
 	it("asks about one call as one call", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, calls: [calls[0]] } }));
 		renderView();

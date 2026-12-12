@@ -413,7 +413,8 @@ export async function loadSettings(): Promise<GlobalSettings> {
 		return withAutoExclusionsSidecar(normalizeSettings(await file.json()));
 	} catch (err) {
 		log.error("Failed to load settings", { error: String(err) });
-		return { ...DEFAULT_SETTINGS };
+		// The sidecars still stand: defaults alone would make the next save write them off (review 2577 D3).
+		return withAutoExclusionsSidecar({ ...DEFAULT_SETTINGS });
 	}
 }
 
@@ -509,7 +510,7 @@ export function loadSettingsSync(): GlobalSettings {
 		return withAutoExclusionsSidecar(normalizeSettings(JSON.parse(readFileSync(SETTINGS_FILE, "utf-8"))));
 	} catch (err) {
 		log.error("Failed to load settings (sync)", { error: String(err) });
-		return { ...DEFAULT_SETTINGS };
+		return withAutoExclusionsSidecar({ ...DEFAULT_SETTINGS });
 	}
 }
 
