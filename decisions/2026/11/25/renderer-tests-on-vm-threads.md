@@ -57,7 +57,9 @@ costs only ~18 s of CPU.
 - Shared state the guard does not snapshot (module-level state in an externalised
   `node_modules` package, a never-cleared timer on the shared window) can still leak and show
   up as an order-dependent flake. Reproduce with `--sequence.shuffle.files --sequence.seed=N`.
-- vm pools are documented by vitest as leaking memory over long runs; peak RSS stayed ~1.5 GB.
+- vm pools are documented by vitest as leaking memory over long runs; peak RSS stayed ~1.5 GB. With
+  vitest's default `vmMemoryLimit` the concurrent run later peaked above 10 GB on a 16 GB box;
+  see `decisions/2026/12/05/absolute-vm-worker-memory-limit.md`.
 - Host-realm objects (Node `Response`, `Buffer`) behave differently inside the vm context;
   stubs should return plain objects.
 

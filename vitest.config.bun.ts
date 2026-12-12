@@ -2,7 +2,7 @@ import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
 import { configureTestIsolation } from "./test-isolation";
 import { ciRetry } from "./test-retry";
-import { resolveMaxWorkers } from "./test-workers";
+import { resolveMaxWorkers, resolveVmMemoryLimit } from "./test-workers";
 
 const repoRoot = fileURLToPath(new URL(".", import.meta.url));
 configureTestIsolation("bun", repoRoot);
@@ -13,6 +13,7 @@ export default defineConfig({
 		maxWorkers: resolveMaxWorkers("bun"),
 		// See decisions/2026/11/25/renderer-tests-on-vm-threads.md; test-realm-guard.ts restores per file.
 		pool: "vmForks",
+		vmMemoryLimit: resolveVmMemoryLimit(),
 		root: "src/bun",
 		globals: true,
 		setupFiles: ["./test-setup.ts"],
