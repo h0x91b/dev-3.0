@@ -14,9 +14,18 @@ import {
 	MAX_MESSAGE_CHARS,
 	MAX_PUSHED_ERROR_CHARS,
 	MAX_PUSHED_PROMPT_CHARS,
+	TOOL_PROGRESS_MS,
 	type ConversationDeps,
 } from "../conversation";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
+import { TOOL_TEXT_LIMIT } from "../tool-view";
+import { readHarnessTranscript } from "../transcript";
+
+// The real reader, wrapped so a test can make one read race the end of a message.
+vi.mock("../transcript", async (importOriginal) => {
+	const original = await importOriginal<typeof import("../transcript")>();
+	return { ...original, readHarnessTranscript: vi.fn(original.readHarnessTranscript) };
+});
 
 markDev3HostThread();
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
@@ -40,6 +49,8 @@ interface FakeScript {
 	synchronous?: boolean;
 	/** After the first message ends, streams these as a second message and waits for another release. */
 	secondMessage?: string[];
+	/** Emitted after the deltas, before the turn waits to be released. */
+	events?: HarnessEvent[];
 }
 
 /** Like the real worker: holds the turn from `runTurn`, answers through events that arrive later. */
@@ -63,6 +74,7 @@ function fakeWorker(script: FakeScript = {}) {
 			if (!script.synchronous) await Promise.resolve();
 			onEvent?.({ type: "agent_start" });
 			for (const delta of script.deltas ?? ["Hel", "lo"]) onEvent?.(textDelta(delta));
+			for (const event of script.events ?? []) onEvent?.(event);
 			await released;
 			onEvent?.({ type: "message_end", message: { role: "assistant" } });
 			if (script.secondMessage) {
@@ -307,24 +319,121 @@ describe("harness conversations", () => {
 		const { runId } = await conversations.send(project, task, "go");
 		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "assistant-delta")).toBe(true));
 		const midway = await conversations.conversation(project, task);
-		expect(midway).toMatchObject({ runningRunId: runId, runningReply: "Long answer" });
+		expect(midway).toMatchObject({ runningRunId: runId, runningMessage: [{ kind: "text", text: "Long answer" }] });
 		// What the view seeds from plus every later push is the whole reply, with nothing twice.
 		const later = pushes.slice(pushes.findIndex((push) => push.kind === "assistant-delta") + 1);
 		expect(later.some((push) => push.kind === "assistant-delta")).toBe(false);
 		release();
 		await settledPushes();
-		expect(await conversations.conversation(project, task)).toMatchObject({ runningRunId: null, runningReply: null });
+		expect(await conversations.conversation(project, task)).toMatchObject({ runningRunId: null, runningMessage: null });
 	});
 
 	it("starts a turn's next assistant message from empty once the previous one ended", async () => {
 		const { conversations } = service({}, undefined, null, { secondMessage: ["Second"] });
 		const { runId } = await conversations.send(project, task, "go");
 		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "assistant-delta")).toBe(true));
-		expect((await conversations.conversation(project, task)).runningReply).toBe("Hello");
+		expect((await conversations.conversation(project, task)).runningMessage).toEqual([{ kind: "text", text: "Hello" }]);
 		release();
 		await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "assistant-delta")).toHaveLength(2));
 		// The first message is in pi's session now; only the second one is still the view's to seed.
-		expect(await conversations.conversation(project, task)).toMatchObject({ runningRunId: runId, runningReply: "Second" });
+		expect(await conversations.conversation(project, task)).toMatchObject({ runningRunId: runId, runningMessage: [{ kind: "text", text: "Second" }] });
+		release();
+		await settledPushes();
+	});
+
+	it("reads the transcript again when a message ended during the read, so a message that just ended is never missing from both", async () => {
+		const { conversations } = service({}, undefined, null, { secondMessage: ["Second"] });
+		await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "assistant-delta")).toBe(true));
+		const read = vi.mocked(readHarnessTranscript);
+		read.mockClear();
+		read.mockImplementationOnce(async () => {
+			// The first message ends while this read is in flight, after the reader passed the point it was stored.
+			release();
+			await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "assistant-delta")).toHaveLength(2));
+			return { messages: [{ id: "stale", role: "user", text: "read before the message ended", at: "" }], truncated: false };
+		});
+		const out = await conversations.conversation(project, task);
+		expect(read).toHaveBeenCalledTimes(2);
+		expect(out.messages.map((message) => message.id)).not.toContain("stale");
+		expect(out.runningMessage).toEqual([{ kind: "text", text: "Second" }]);
+		release();
+		await settledPushes();
+	});
+
+	it("pushes thinking, a tool's start, non-empty progress and end in pi's order, and keeps thinking for a view opening mid-message", async () => {
+		const thinking = (delta: string): HarnessEvent => ({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta } });
+		const huge = "w".repeat(TOOL_TEXT_LIMIT * 2);
+		const { conversations } = service({}, undefined, null, {
+			deltas: ["Let me look."],
+			events: [
+				thinking("plan "),
+				thinking("more"),
+				{ type: "tool_execution_start", toolCallId: "t1", toolName: "write", args: { path: "a.txt", content: huge } },
+				{ type: "tool_execution_update", toolCallId: "t1", toolName: "write", partialResult: { content: [] } },
+				{ type: "tool_execution_update", toolCallId: "t1", toolName: "write", partialResult: { content: [{ type: "text", text: "line 1" }] } },
+				{ type: "tool_execution_end", toolCallId: "t1", toolName: "write", isError: false, result: { content: [{ type: "text", text: "Wrote a.txt" }], details: { patch: "+x" } } },
+			],
+		});
+		const { runId } = await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "tool-ended")).toBe(true));
+		expect((await conversations.conversation(project, task)).runningMessage).toEqual([
+			{ kind: "text", text: "Let me look." },
+			{ kind: "thinking", text: "plan more" },
+		]);
+		release();
+		await settledPushes();
+		const ids = { projectId: project.id, taskId: task.id, runId };
+		const started = pushes.find((push) => push.kind === "tool-started");
+		expect(started?.kind === "tool-started" && String(started.args.content).length).toBeLessThan(TOOL_TEXT_LIMIT + 100);
+		expect(pushes.map((push) => push.kind)).toEqual([
+			"turn-started",
+			"assistant-delta",
+			"thinking-delta",
+			"tool-started",
+			"tool-progress",
+			"tool-ended",
+			"assistant-done",
+			"turn-ended",
+		]);
+		expect(pushes[2]).toEqual({ ...ids, kind: "thinking-delta", delta: "plan more" });
+		expect(pushes[4]).toEqual({ ...ids, kind: "tool-progress", toolCallId: "t1", tail: "line 1" });
+		expect(pushes[5]).toEqual({ ...ids, kind: "tool-ended", toolCallId: "t1", result: { text: "Wrote a.txt", isError: false, patch: "+x" } });
+	});
+
+	it("pushes a running tool's output at most every TOOL_PROGRESS_MS, the newest tail last, and none after it ended", async () => {
+		const update = (text: string): HarnessEvent => ({ type: "tool_execution_update", toolCallId: "b", toolName: "bash", partialResult: { content: [{ type: "text", text }] } });
+		const { conversations } = service({}, undefined, null, {
+			deltas: [],
+			events: [{ type: "tool_execution_start", toolCallId: "b", toolName: "bash", args: { command: "make" } }, update("1"), update("1 2"), update("1 2 3")],
+		});
+		await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "tool-progress")).toHaveLength(2), { timeout: TOOL_PROGRESS_MS * 4 });
+		const tails = pushes.flatMap((push) => (push.kind === "tool-progress" ? [push.tail] : []));
+		// The first goes out at once; the two that followed within the window collapse into the newest.
+		expect(tails).toEqual(["1", "1 2 3"]);
+		release();
+		await settledPushes();
+		await new Promise((resolve) => setTimeout(resolve, TOOL_PROGRESS_MS * 2));
+		expect(pushes.filter((push) => push.kind === "tool-progress")).toHaveLength(2);
+	});
+
+	it("drops a tool's waiting output once the tool ended, so no progress arrives after its result", async () => {
+		const update = (text: string): HarnessEvent => ({ type: "tool_execution_update", toolCallId: "b", toolName: "bash", partialResult: { content: [{ type: "text", text }] } });
+		const { conversations } = service({}, undefined, null, {
+			deltas: [],
+			events: [
+				{ type: "tool_execution_start", toolCallId: "b", toolName: "bash", args: { command: "make" } },
+				update("1"),
+				update("1 2"),
+				{ type: "tool_execution_end", toolCallId: "b", toolName: "bash", isError: false, result: { content: [{ type: "text", text: "1 2" }] } },
+			],
+		});
+		await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "tool-ended")).toBe(true));
+		await new Promise((resolve) => setTimeout(resolve, TOOL_PROGRESS_MS * 2));
+		const tool = pushes.filter((push) => push.kind.startsWith("tool-")).map((push) => (push.kind === "tool-progress" ? `progress ${push.tail}` : push.kind));
+		expect(tool).toEqual(["tool-started", "progress 1", "tool-ended"]);
 		release();
 		await settledPushes();
 	});

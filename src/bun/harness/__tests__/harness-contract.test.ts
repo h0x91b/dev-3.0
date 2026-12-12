@@ -13,8 +13,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type LedgerRecord, unfinishedRuns } from "../ledger";
+import type { HarnessConversation, HarnessConversationEvent, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
-import { FAKE_MARKDOWN_REPLY } from "./fixtures/fake-openai";
+import { FAKE_MARKDOWN_REPLY, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+
+/** A message's text: the user's as typed, an assistant's text blocks joined. */
+const plain = (message: HarnessTranscriptMessage) =>
+	message.role === "user" ? message.text : message.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("");
 
 const REPO = resolve(__dirname, "../../../..");
 const DRIVER = resolve(__dirname, "fixtures/contract-driver.ts");
@@ -54,6 +59,7 @@ const SCENARIOS = [
 	"task-turn",
 	"conversation",
 	"host-in-worker",
+	"conversation-tools",
 	"memory",
 	"memory-leak",
 ] as const;
@@ -464,7 +470,7 @@ describe("conversation (H2b)", () => {
 	type Conversation = {
 		models: { provider: string; id: string }[];
 		before: { messages: unknown[]; composer: { choice: unknown } };
-		after: { messages: { role: string; text: string; model?: string }[]; runningRunId: string | null };
+		after: { messages: HarnessTranscriptMessage[]; runningRunId: string | null };
 		runs: string[];
 		pushes: { runId: string; kind: string; delta?: string; outcome?: string }[];
 	};
@@ -479,7 +485,7 @@ describe("conversation (H2b)", () => {
 		expect(out.before.messages).toEqual([]);
 		expect(out.before.composer.choice).toEqual({ accountId: "contract", model: { provider: "fake", id: "fake-text" } });
 		expect(out.after.runningRunId).toBeNull();
-		expect(out.after.messages.map(({ role, text, model }) => ({ role, text, model }))).toEqual([
+		expect(out.after.messages.map((m) => ({ role: m.role, text: plain(m), model: m.role === "assistant" ? m.model : undefined }))).toEqual([
 			{ role: "user", text: "hello", model: undefined },
 			{ role: "assistant", text: expect.stringMatching(/^done after \d+ messages$/), model: "fake/fake-text" },
 			{ role: "user", text: "and **again**", model: undefined },
@@ -497,8 +503,37 @@ describe("conversation (H2b)", () => {
 			expect(own[own.length - 1]).toMatchObject({ kind: "turn-ended", outcome: "settled" });
 			expect(own.some((p) => p.kind === "assistant-done")).toBe(true);
 			const streamed = own.filter((p) => p.kind === "assistant-delta").map((p) => p.delta).join("");
-			expect(streamed).toBe(out.after.messages[i * 2 + 1].text);
+			expect(streamed).toBe(plain(out.after.messages[i * 2 + 1]));
 		}
+	});
+});
+
+describe("tools and thinking (H3a)", () => {
+	type Tools = { pushes: HarnessConversationEvent[]; after: HarnessConversation };
+
+	it("pushes thinking, then the bash call's start, its end with the output, then the answer", () => {
+		const { pushes } = output<Tools>("conversation-tools");
+		// Progress only arrives when bash streamed a non-empty chunk in time; the order around it is fixed.
+		const kinds = pushes.map((p) => p.kind).filter((kind, i, all) => kind !== "tool-progress" && kind !== all[i - 1]);
+		expect(kinds).toEqual(["turn-started", "thinking-delta", "assistant-done", "tool-started", "tool-ended", "assistant-delta", "assistant-done", "turn-ended"]);
+		expect(pushes.filter((p) => p.kind === "tool-progress").every((p) => p.kind === "tool-progress" && p.tail !== "")).toBe(true);
+		expect(pushes.flatMap((p) => (p.kind === "thinking-delta" ? [p.delta] : [])).join("")).toBe(FAKE_THINKING.join(""));
+		const started = pushes.find((p) => p.kind === "tool-started");
+		expect(started).toMatchObject({ name: "bash", args: { command: FAKE_THINK_COMMAND } });
+		const ended = pushes.find((p) => p.kind === "tool-ended");
+		expect(ended?.kind === "tool-ended" && ended.result).toEqual({ text: "think-line-1\nthink-line-2\n", isError: false });
+	});
+
+	it("stores the turn as thinking and a tool call carrying its result, then the answer", () => {
+		const { after } = output<Tools>("conversation-tools");
+		const [prompt, call, answer] = after.messages;
+		expect(prompt).toMatchObject({ role: "user", text: "think, then run something" });
+		expect(call.role === "assistant" && call.blocks).toEqual([
+			{ kind: "thinking", text: FAKE_THINKING.join("") },
+			{ kind: "tool", id: expect.any(String), name: "bash", args: { command: FAKE_THINK_COMMAND }, result: { text: "think-line-1\nthink-line-2\n", isError: false } },
+		]);
+		expect(answer.role === "assistant" && plain(answer)).toMatch(/^done after \d+ messages$/);
+		expect(after.runningRunId).toBeNull();
 	});
 });
 

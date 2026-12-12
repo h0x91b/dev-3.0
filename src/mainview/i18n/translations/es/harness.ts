@@ -32,6 +32,19 @@ const harness = {
 	"harness.openAccounts": "Abrir Ajustes → Cuentas",
 	"harness.choiceFailed": "No se pudo cambiar la elección: {error}",
 	"harness.image": "Imagen: {label}",
+	"harness.thinking": "Pensando…",
+	"harness.thought": "Razonamiento",
+	"harness.thinkingHidden": "El proveedor ocultó el razonamiento",
+	"harness.activityThinking": "Pensando…",
+	"harness.activityTool": "Ejecutando {tool}…",
+	"harness.toolRunning": "En curso",
+	"harness.toolFailed": "Falló",
+	"harness.toolNoResult": "Sin resultado",
+	"harness.toolNoOutput": "Sin salida",
+	"harness.copyOutput": "Copiar salida",
+	"harness.copyDiff": "Copiar diff",
+	"harness.copied": "Copiado",
+	"harness.copyFailed": "No se pudo copiar",
 } as const;
 
 export default harness;

@@ -152,7 +152,8 @@ const BUDGET_KB: Record<string, number> = {
 	// stated once, and the bible has EIGHT bytes of slack. The next traffic feature needs its
 	// own compaction pass before it writes a word here.
 	// 126 → 127 for the `harness_conversation` surface (its states and narrow rules).
-	"ux-architecture.yaml": 127,
+	// 127 → 128 for its H3 content (tool and thinking cards, click-to-load images, interrupted/version states).
+	"ux-architecture.yaml": 128,
 	// 125 → 126 for `surfaces.plugin_slots` (allowed/forbidden for every slot) and the bar model's
 	// `registry` line. `main` had zero bytes of headroom; the entry was cut to the bare tokens first.
 	// 122 → 125 for board views (spec D25): `board_view_host` and `board_view_table/_tree/_attention`
@@ -275,7 +276,8 @@ const BUDGET_KB: Record<string, number> = {
 // 340 → 347: the board-views raises above (3 + 3 + 1 KB), nothing else.
 // 347 → 350: the plugin-slots raises above (2 + 1 KB); the tree had ~1 KB but the new rules need ~4.
 // 350 → 352: the harness-conversation raises above (1 + 1 KB).
-const TOTAL_BUDGET_KB = 352;
+// 352 → 353: the harness H3 yaml raise above.
+const TOTAL_BUDGET_KB = 353;
 
 /**
  * A byte allowance on top of one KB budget, and the only one there is.

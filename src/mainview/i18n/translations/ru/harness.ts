@@ -32,6 +32,19 @@ const harness = {
 	"harness.openAccounts": "Открыть Настройки → Аккаунты",
 	"harness.choiceFailed": "Не удалось сменить выбор: {error}",
 	"harness.image": "Изображение: {label}",
+	"harness.thinking": "Думает…",
+	"harness.thought": "Размышления",
+	"harness.thinkingHidden": "Провайдер скрыл размышления",
+	"harness.activityThinking": "Думает…",
+	"harness.activityTool": "Выполняет {tool}…",
+	"harness.toolRunning": "Выполняется",
+	"harness.toolFailed": "Ошибка",
+	"harness.toolNoResult": "Нет результата",
+	"harness.toolNoOutput": "Нет вывода",
+	"harness.copyOutput": "Скопировать вывод",
+	"harness.copyDiff": "Скопировать diff",
+	"harness.copied": "Скопировано",
+	"harness.copyFailed": "Не удалось скопировать",
 } as const;
 
 export default harness;

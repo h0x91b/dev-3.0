@@ -38,6 +38,7 @@ export const FAKE_MODELS = [
 	"fake-bash",
 	"fake-text",
 	"fake-markdown",
+	"fake-think",
 	"fake-ext",
 	"fake-codemode",
 	"fake-image",
@@ -45,6 +46,7 @@ export const FAKE_MODELS = [
 	"fake-batch",
 	"fake-env",
 	"fake-sleep",
+	"fake-stream",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -64,6 +66,10 @@ export const FAKE_MARKDOWN_REPLY = [
 	"See [the docs](https://example.com/docs) and ![a remote pixel](http://127.0.0.1:9/pixel.png?leak=1). ",
 	"Not a link: [click me](javascript:alert(1)). <script>alert(2)</script>",
 ];
+
+/** `fake-think`: what it thinks before its one bash call, and that call. */
+export const FAKE_THINKING = ["Let me check ", "the folder first."];
+export const FAKE_THINK_COMMAND = "echo think-line-1; echo think-line-2";
 
 type ChatMessage = { role: string; content: unknown };
 
@@ -129,8 +135,13 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			});
 			const afterTool = messages.slice(promptIndex + 1).some((m) => m.role === "tool");
 
+			// Thinking first, as reasoning-capable endpoints stream it, then the answer's own parts.
+			const reasoning = (...chunks: string[]) =>
+				chunks.map((reasoning_content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content }, finish_reason: null }] }));
 			let parts: Uint8Array[];
-			if (body.model === "fake-markdown") {
+			if (body.model === "fake-think" && !afterTool) {
+				parts = [...reasoning(...FAKE_THINKING), ...toolCalls([{ name: "bash", args: { command: FAKE_THINK_COMMAND } }])];
+			} else if (body.model === "fake-markdown") {
 				parts = text(...FAKE_MARKDOWN_REPLY);
 			} else if (afterTool || body.model === "fake-text" || body.model === "fake-slow") {
 				parts = text(`done after ${messages.length} messages`);
@@ -145,6 +156,9 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 					{ name: "read", args: { path: "README.md" } },
 					{ name: "bash", args: { command: "echo batch" } },
 				]);
+			} else if (body.model === "fake-stream") {
+				// For a viewer: a command whose output arrives line by line, as a build's does.
+				parts = toolCalls([{ name: "bash", args: { command: "for i in $(seq 1 12); do echo build step $i; sleep 0.5; done" } }]);
 			} else if (body.model === "fake-sleep") {
 				parts = toolCalls([{ name: "bash", args: { command: "sleep 5; echo slept" } }]);
 			} else if (body.model === "fake-env") {
