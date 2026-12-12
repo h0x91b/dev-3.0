@@ -19,6 +19,7 @@ const harness = {
 	"harness.approvalExpiredOff": "Caducó: esta tarea ya no pregunta antes de cambiar nada. Escribe al agente para seguir.",
 	"harness.approvalTooLarge": "Es demasiado largo para mostrarlo aquí completo, así que no se puede ejecutar desde esta tarjeta.",
 	"harness.approvalWriteDeclines": "Escribir al agente en su lugar cuenta como «No ejecutar».",
+	"harness.approvalLiveWaits": "El agente espera tu respuesta hasta las {time}; después se detiene y esta tarjeta sigue aquí.",
 	"harness.approvalArgsLabel": "Llamada {tool} completa",
 	"harness.approvalLines_one": "{count} línea",
 	"harness.approvalLines_many": "{count} líneas",

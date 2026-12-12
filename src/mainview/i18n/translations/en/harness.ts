@@ -19,6 +19,7 @@ const harness = {
 	"harness.approvalExpiredOff": "Expired: this task no longer asks before changes. Write to the agent to go on.",
 	"harness.approvalTooLarge": "Too long to show here in full, so it cannot be run from this card.",
 	"harness.approvalWriteDeclines": "Writing to the agent instead counts as Don't run.",
+	"harness.approvalLiveWaits": "The agent waits for your answer until {time}, then stops and keeps this card here.",
 	"harness.approvalArgsLabel": "{tool} call in full",
 	"harness.approvalLines_one": "{count} line",
 	"harness.approvalLines_other": "{count} lines",

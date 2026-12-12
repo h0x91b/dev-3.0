@@ -66,6 +66,7 @@ const SCENARIOS = [
 	"ask-user",
 	"ask-user-siblings",
 	"approvals",
+	"live-approvals",
 	"memory",
 	"memory-leak",
 	"sign-in",
@@ -665,6 +666,25 @@ describe("ask_user (H4b-1)", () => {
 
 	it("keeps a parked batch when pi fails a sibling before any hook (review 2576 B1, approvals)", () => {
 		expect(parkOut().unknown).toEqual({ parked: ["bash", "read", "read_file_that_does_not_exist"], requests: 1, ran: 0, ghost: false, stoppedShown: false });
+	});
+
+	type LiveOut = { asked: string[][]; closed: string[]; outcome: string; stopCause: string | null; parked: string[] | null; ran: number; ghost: boolean; requests: number; lastText: string; declined: number };
+	const liveOut = () => output<Record<"run" | "deny" | "unanswered" | "stopped", LiveOut>>("live-approvals");
+
+	it("runs a batch the user approves inside the turn, and asks again for the next one (H4b-2b)", () => {
+		expect(liveOut().run).toEqual({ asked: [["bash*", "read"], ["bash*"]], closed: ["run", "deny"], outcome: "settled", stopCause: null, parked: null, ran: 1, ghost: false, requests: 3, lastText: "done", declined: 1 });
+	});
+
+	it("runs nothing the user declines inside the turn, and the agent goes on", () => {
+		expect(liveOut().deny).toEqual({ asked: [["bash*", "read"], ["bash*"]], closed: ["deny", "deny"], outcome: "settled", stopCause: null, parked: null, ran: 0, ghost: false, requests: 3, lastText: "done", declined: 3 });
+	});
+
+	it("parks a batch nobody answered in time, ignores a wrong hash and a late answer, and is not idle meanwhile", () => {
+		expect(liveOut().unanswered).toMatchObject({ asked: [["bash*", "read"]], closed: ["parked"], outcome: "settled", stopCause: null, parked: ["bash", "read"], ran: 0, ghost: false, requests: 1, declined: 0 });
+	});
+
+	it("parks what it asked when the turn is stopped meanwhile", () => {
+		expect(liveOut().stopped).toMatchObject({ asked: [["bash*", "read"]], closed: ["parked"], outcome: "aborted", parked: ["bash", "read"], ran: 0, ghost: false });
 	});
 
 	it("holds what others send until the user answers, then sends it after the answer", () => {

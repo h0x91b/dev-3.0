@@ -442,6 +442,18 @@ archive (H4c). *Built: see `decisions/2026/12/12/dev3-conversation-retention.md`
     contract scenario `approvals` proves off/park/run/deny/changed and the unknown-sibling cut against the real worker.
     Not built: who approved and when in the record (one user per install today), a batch that mixes `ask_user` and a
     gated call (the question wins and blocks the rest).
+  - *H4b-2b (built), the live half:* pi awaits every `message_end` handler before it runs a call, so `approvalGate`'s
+    handler awaits a `confirm` (`harness/turn.ts`) before it decides. The worker posts `confirm` (every call with its
+    arguments and hash, a fresh `confirmId`) and later exactly one `confirm-closed`; the host answers with
+    `confirm-answer` (`HarnessAccountWorker.answerConfirm`). Run lets the batch through in the same turn; Don't run
+    blocks every call (not terminating) and the model goes on; no answer within `HARNESS_LIVE_CONFIRM_MS` (2 min), a
+    Stop, or a failing confirm parks it as H4b-2a does (fail closed). The worker takes an answer only when its
+    `confirmId` and ordered hashes match the waiting confirm, settles it once, and drops anything later; the host
+    binds the card by `parkedAt` and hashes as for a parked batch, sends one answer (`decideLive`), recomputes each
+    call's hash before it offers Run, and pushes the card (`approval` event, `HarnessApproval.live`). The idle
+    deadline pauses while a confirm is open (`armDeadlines`); the wall deadline does not. The card moves to Has
+    Questions (`{ kind: "confirm" }`, the PermissionRequest mapping) and back once answered. Writing while it waits
+    queues the message; it does not decline. Contract scenario `live-approvals`. No "always allow".
 - **Questions:** dev3's built-in extension registers `ask_user` (`model-only`, `terminate`), with the same
   batch rule. Its options render as host UI, and the answer becomes the next message.
   *H4b-1 (built):* `askUserExtension` (`harness/turn.ts`) registers the tool. At an assistant message's end, a

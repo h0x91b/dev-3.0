@@ -1,10 +1,11 @@
 /**
- * Approvals for the own harness (design D3, H4b-2a), worker side: which calls wait for the user, how their
- * batch parks, and what the next turn tells the agent once the user decided. Opt-in; the default never asks.
+ * Approvals for the own harness (design D3, H4b-2a/2b), worker side: which calls wait for the user, how their
+ * batch waits live and then parks, and what the next turn tells the agent once the user decided. Opt-in; the default never asks.
  * The pi module is never imported here: only types, which the bundler erases.
  */
 import { createHash } from "node:crypto";
 import type { HarnessApprovalDecision, HarnessParkedCall } from "../../shared/harness-conversation";
+import type { HarnessLiveCall } from "./protocol";
 import type { ExtensionFactory } from "./turn";
 
 /** The names dev3 gives its own extensions in a turn; pi loads each as `<inline:name>`. */
@@ -29,6 +30,10 @@ export const PARKED_REASON =
 	"Not run: it waits for the user's approval. If they approve, dev3 runs it itself and its output arrives as a message: do not call it again.";
 export const PARKED_BATCH_REASON =
 	"Not run: another call in this message waits for the user's approval. If they approve, dev3 runs this one with it: do not call it again.";
+export const DENIED_REASON =
+	"Not run: the user declined it. Go on without it, or use ask_user if you cannot.";
+export const DENIED_BATCH_REASON =
+	"Not run: the user declined another call in this message, so none of it ran. Go on without them, or use ask_user if you cannot.";
 /** The approval's custom message (`pi.sendMessage` shape), read back by the transcript. */
 export const APPROVAL_MESSAGE_TYPE = "dev3.approval";
 /** What dev3 tells the model of one call's output after an approval, at most. */
@@ -91,19 +96,27 @@ function toolCalls(message: { content?: unknown }): ToolCallBlock[] {
 	return content.filter((block): block is ToolCallBlock => block?.type === "toolCall" && typeof block.id === "string" && typeof block.name === "string");
 }
 
+/** The user's answer to a live confirm; any failure to get one (a timeout, an abort, an error) is `park`. */
+export type LiveConfirmAnswer = "run" | "deny" | "park";
+export type LiveConfirm = (calls: HarnessLiveCall[]) => Promise<LiveConfirmAnswer>;
+
 /**
- * Parks every call of an assistant message that has a gated one: each is blocked and terminating, and nothing runs
- * before the user decides. pi answers an unknown tool or bad arguments before `tool_call`, so such a sibling keeps the
- * batch from ending: the next model request is cut at its start instead, as for `ask_user` (review 2576 B1). A message
- * that calls `ask_user` is left to the question. Nested calls are never parked: only an approved or read-only call makes them.
+ * Holds every call of an assistant message that has a gated one until the user decides. pi awaits `message_end`
+ * before it runs any call, so with `confirm` (H4b-2b) the batch first waits for the user inside the turn: Run lets it
+ * through untouched, Don't run blocks every call and the model goes on. Anything else parks it: each call is blocked
+ * and terminating, and pi answers an unknown tool or bad arguments before `tool_call`, so such a sibling keeps the
+ * batch from ending: the next model request is cut at its start instead, as for `ask_user` (review 2576 B1). A
+ * message that calls `ask_user` is left to the question. Nested calls are never held: only an approved or read-only
+ * call makes them.
  */
-export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void): ExtensionFactory {
+export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm): ExtensionFactory {
 	return (pi) => {
 		const parked = new Map<string, boolean>();
+		const denied = new Map<string, boolean>();
 		pi.on("turn_start", (_event, ctx) => {
 			if (parked.size > 0) ctx.abort();
 		});
-		pi.on("message_end", (event) => {
+		pi.on("message_end", async (event) => {
 			const message = event.message as { role?: string; content?: unknown; stopReason?: string };
 			if (message.role !== "assistant" || !piRunsCalls(message) || parked.size > 0) return;
 			const calls = toolCalls(message);
@@ -111,18 +124,17 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void): Exte
 			const sources = new Map(pi.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
 			const gated = calls.map((call) => isGatedTool(call.name, sources.get(call.name)));
 			if (!gated.some(Boolean)) return;
-			calls.forEach((call, index) => parked.set(call.id, gated[index]));
-			onPark(
-				calls.map((call, index) => ({
-					toolCallId: call.id,
-					name: call.name,
-					argsHash: argsHash(call.arguments),
-					gated: gated[index],
-					summary: callSummary(call.name, call.arguments),
-				})),
-			);
+			const batch = calls.map((call, index) => ({ toolCallId: call.id, name: call.name, argsHash: argsHash(call.arguments), gated: gated[index], summary: callSummary(call.name, call.arguments) }));
+			// Fail closed: a confirm that throws parks, it never runs.
+			const answer = confirm ? await confirm(batch.map((call, index) => ({ ...call, arguments: calls[index].arguments }))).catch(() => "park" as const) : "park";
+			if (answer === "run") return;
+			const held = answer === "deny" ? denied : parked;
+			calls.forEach((call, index) => held.set(call.id, gated[index]));
+			if (answer === "park") onPark(batch);
 		});
 		pi.on("tool_call", (event) => {
+			const deniedGated = denied.get(event.toolCallId);
+			if (deniedGated !== undefined) return { block: true, reason: deniedGated ? DENIED_REASON : DENIED_BATCH_REASON };
 			const gated = parked.get(event.toolCallId);
 			if (gated === undefined) return undefined;
 			return { block: true, reason: gated ? PARKED_REASON : PARKED_BATCH_REASON, terminate: true };

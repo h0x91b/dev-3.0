@@ -985,6 +985,26 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		expect(card()).toBeNull();
 	});
 
+	it("asks inside a running turn, says how long the agent waits, and drops the card once answered (H4b-2b)", async () => {
+		const live = { ...approval, live: { until: "2026-12-12T00:02:00.000Z" } };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0]], runningRunId: "run-9" }));
+		renderView();
+		await screen.findByText("clean up");
+		expect(card()).toBeNull();
+		push({ runId: "run-9", kind: "approval", approval: live });
+		const asked = await screen.findByTestId("harness-approval");
+		expect(within(asked).getByTestId("harness-approval-live")).toHaveTextContent(/The agent waits for your answer until .+, then stops and keeps this card here\./);
+		expect(within(asked).queryByTestId("harness-approval-write")).toBeNull();
+		expect(screen.queryByTestId("harness-working")).toBeNull();
+		// The composer still queues: writing does not decline a batch the running turn asks about.
+		expect(input().placeholder).not.toBe("Or write instead: a message declines these calls");
+		await waitFor(() => expect(document.querySelector("[aria-live]")).toHaveTextContent("The agent waits for your approval: bash: rm -rf build"));
+		fireEvent.click(within(asked).getByRole("button", { name: "Run" }));
+		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, ...binding, run: true }));
+		push({ runId: "run-9", kind: "approval", approval: null });
+		expect(card()).toBeNull();
+	});
+
 	it("offers no Run for a batch it cannot show in full, only Don't run (review 2577 W5)", async () => {
 		const unshown = { ...approval, reviewable: false, calls: [{ ...calls[0], detail: null }, calls[1]] };
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: unshown }));

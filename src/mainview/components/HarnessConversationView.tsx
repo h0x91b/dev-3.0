@@ -342,8 +342,10 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 	useEffect(() => {
 		if (waitingQuestionId) setAnnouncement(t("harness.questionAnnounce", { question: waitingQuestionText }));
 	}, [waitingQuestionId, waitingQuestionText, t]);
-	const waitingApproval = state.status === "ready" && state.conversation.runningRunId === null && !live ? state.conversation.approval : null;
-	const waitingApprovalId = waitingApproval && !waitingApproval.expired ? (waitingApproval.calls[0]?.toolCallId ?? null) : null;
+	const shownApproval = state.status === "ready" ? state.conversation.approval : null;
+	// A parked batch once the turn ended, or the running turn's live confirm (H4b-2b).
+	const waitingApproval = shownApproval?.live || (state.status === "ready" && state.conversation.runningRunId === null && !live) ? shownApproval : null;
+	const waitingApprovalId = waitingApproval && !waitingApproval.expired ? `${waitingApproval.parkedAt}:${waitingApproval.calls[0]?.toolCallId ?? ""}` : null;
 	const waitingApprovalCall = waitingApproval?.calls.find((call) => call.gated)?.summary ?? waitingApproval?.calls[0]?.summary ?? "";
 	useEffect(() => {
 		if (waitingApprovalId) setAnnouncement(t("harness.approvalAnnounce", { call: waitingApprovalCall }));
@@ -402,7 +404,9 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 	// The host's own record of the question, not one read from the transcript; gone once any turn starts.
 	const pendingQuestion = running === null && !newerVersion ? state.conversation.question : null;
 	// The host's record of the parked batch (H4b-2a), with its expiry checked on the host.
-	const pendingApproval = running === null && !newerVersion ? state.conversation.approval : null;
+	const pendingApproval = running === null && !newerVersion && !state.conversation.approval?.live ? state.conversation.approval : null;
+	// The running turn waits for the user before a call that can change things (H4b-2b).
+	const liveApproval = running !== null && state.conversation.approval?.live ? state.conversation.approval : null;
 	// Opened onto a running turn: its earlier messages are stored, and a tool after its prompt may still run.
 	const lastPrompt = messages.map((message) => message.role).lastIndexOf("user");
 	const storedToolsRun = running !== null && live !== null && !live.prompt;
@@ -473,7 +477,8 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 							{liveTurn && liveTurn.blocks.length > 0 && (
 								<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
 							)}
-							{activity && (
+							{liveApproval && <ApprovalCard approval={liveApproval} onDecide={decideApproval} />}
+							{activity && !liveApproval && (
 								<p className="text-xs text-fg-muted motion-safe:animate-pulse" data-testid="harness-working">
 									{activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
 								</p>

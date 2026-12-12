@@ -11,7 +11,7 @@ import { HarnessUnavailableError } from "./runner";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
 import { appendLedger, harnessSessionId, type HarnessStoppedBy, type LedgerRecord, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
-import type { HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 
 
 export class HarnessTaskBusyError extends Error {
@@ -61,6 +61,10 @@ export interface HarnessTaskTurn {
 	stoppedBy?: () => HarnessStoppedBy | null;
 	/** Park a batch with a call that can change things for the user's approval (H4b-2a). */
 	approvals?: boolean;
+	/** How long such a batch first waits for the user inside the turn (H4b-2b); 0 or absent parks at once. */
+	liveConfirmMs?: number;
+	/** The turn's live confirm opening and closing; answers go back through `worker.answerConfirm`. */
+	onConfirm?: (message: HarnessConfirmMessage) => void;
 	/**
 	 * What becomes of the batch the last turn parked, decided under the task's lock from the ledger as it is then
 	 * (review 2577 N1). A throw starts nothing: the lock is released and the caller hears it.
@@ -132,7 +136,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				projectTrusted: turn.projectTrusted,
 				taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },
 				extensionPaths: turn.extensionPaths,
-				...(turn.approvals ? { approvals: true } : {}),
+				...(turn.approvals ? { approvals: true, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
 				...(decision ? { decision } : {}),
 				appendSystemPrompt: turn.appendSystemPrompt,
 				defaultTools: turn.defaultTools,
@@ -140,6 +144,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			},
 			turn.onEvent,
 			turn.deadlines,
+			turn.onConfirm,
 		);
 		try {
 			turn.onStarted?.(runId);

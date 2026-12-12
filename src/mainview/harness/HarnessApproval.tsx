@@ -93,8 +93,10 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 							{t("harness.approvalDeny")}
 						</button>
 					</div>
-					<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid="harness-approval-write">
-						{t("harness.approvalWriteDeclines")}
+					<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid={approval.live ? "harness-approval-live" : "harness-approval-write"}>
+						{approval.live
+							? t("harness.approvalLiveWaits", { time: new Date(approval.live.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })
+							: t("harness.approvalWriteDeclines")}
 					</p>
 				</>
 			)}

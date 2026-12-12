@@ -35,8 +35,30 @@ export interface HarnessTurnRequest {
 	newestLedgerPiVersion?: string;
 	/** The user asks to approve tool calls that can change things (H4b-2a): such a call parks its batch. */
 	approvals?: boolean;
+	/** With approvals on, a gated batch first waits this long for the user's answer inside the turn, then parks (H4b-2b). */
+	liveConfirmMs?: number;
 	/** What becomes of the batch the last turn parked, as the host decided it after its checks. */
 	decision?: HarnessTurnDecision;
+}
+
+/** A gated batch shown to the user while the turn waits: every call with the arguments it would run with. */
+export interface HarnessLiveCall extends HarnessParkedCall {
+	arguments: unknown;
+}
+
+/** How a live confirm ended: the user's Run or Don't run, or no answer in time (an abort included), so it parked. */
+export type HarnessLiveOutcome = "run" | "deny" | "parked";
+
+/** The turn's live confirm, worker to host; one `confirm-closed` follows every `confirm`. */
+export type HarnessConfirmMessage =
+	| { type: "confirm"; confirmId: string; calls: HarnessLiveCall[] }
+	| { type: "confirm-closed"; confirmId: string; outcome: HarnessLiveOutcome };
+
+/** The user's answer to a live confirm, bound to its id and the ordered argument hashes it showed. */
+export interface HarnessConfirmAnswer {
+	confirmId: string;
+	argsHashes: string[];
+	run: boolean;
 }
 
 /** The host's verdict on a parked batch: only `run` runs it, and only once the session's calls still match. */
@@ -91,6 +113,8 @@ export type HarnessEvent = { type: string } & Record<string, unknown>;
 export type HostToWorker =
 	| { op: "turn"; request: HarnessTurnRequest }
 	| { op: "abort"; runId: string; graceMs: number }
+	/** Ignored unless it names the confirm the turn is waiting on, with the same hashes in the same order. */
+	| ({ op: "confirm-answer"; runId: string } & HarnessConfirmAnswer)
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */
 	| { op: "stats" }
 	/** The models this account can run: pi's built-in list and its `models.json`, narrowed to signed-in providers. */
@@ -131,6 +155,7 @@ export interface HarnessWorkerStats {
 export type WorkerToHost =
 	| { type: "event"; runId: string; event: HarnessEvent }
 	| { type: "result"; runId: string; result: HarnessTurnResult }
+	| (HarnessConfirmMessage & { runId: string })
 	/** An error outside any turn (an extension's stray timer). The worker keeps running. */
 	| { type: "stray-error"; error: string }
 	/** How many code loads (the pi chunk, a turn's extensions) are running; they block the thread. */

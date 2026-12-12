@@ -112,6 +112,8 @@ export interface HarnessApproval {
 	expired: "head" | "age" | "off" | null;
 	/** False when a call could not be shown in full: Run is not offered, the user can still decline or write. */
 	reviewable: boolean;
+	/** Asked inside the running turn (H4b-2b): answered there, or parked once `until` passes unanswered. */
+	live?: { until: string };
 }
 
 /** What a decision names: the batch parked at `parkedAt` with exactly these argument hashes, in order. */
@@ -207,4 +209,6 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "queued"; count: number }
 		/** The user restarted the task: what the view shows belongs to the old conversation. */
 		| { kind: "restarted" }
+		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
+		| { kind: "approval"; approval: HarnessApproval | null }
 	);

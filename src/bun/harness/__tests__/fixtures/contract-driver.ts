@@ -15,7 +15,7 @@ import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPoli
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
-import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
+import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { argsHash } from "../../approvals";
@@ -110,6 +110,7 @@ async function observe(
 	req: HarnessTurnRequest,
 	during?: (runId: string, events: Record<string, number>) => Promise<void>,
 	deadlines?: Partial<HarnessTurnDeadlines>,
+	onConfirm?: (message: HarnessConfirmMessage) => void,
 ): Promise<TurnObservation> {
 	const before = fake.requests.length;
 	const events: Record<string, number> = {};
@@ -123,7 +124,7 @@ async function observe(
 			toolResults.push(`${String(event.toolName)}${event.isError ? " (error)" : ""}: ${content}`);
 		}
 	};
-	const pending = worker.runTurn(req, onEvent, deadlines);
+	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm);
 	if (during) await during(req.runId, events);
 	const result = await pending;
 	const requests = fake.requests.slice(before).map((r) => ({
@@ -865,6 +866,66 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			stoppedShown: unknownTranscript.some((message) => message.role === "assistant" && message.stopped === true),
 		};
 		reset();
+		await worker.terminate();
+		return out;
+	},
+
+	async "live-approvals"() {
+		// H4b-2b: a gated batch first waits for the user inside the turn; only a matching Run runs it, anything else parks.
+		const worker = spawnWorker();
+		const proofPath = join(worktree, FAKE_PARK_FILE);
+		const ghostPath = join(worktree, FAKE_ASK_GHOST_FILE);
+		const ran = () => (existsSync(proofPath) ? readFileSync(proofPath, "utf8").split("\n").filter(Boolean).length : 0);
+		const reset = () => {
+			rmSync(proofPath, { force: true });
+			rmSync(ghostPath, { force: true });
+		};
+		const model = { provider: "fake", id: "fake-park" };
+		type Seen = { asked: string[][]; closed: string[] };
+		// Answers each confirm in turn with `answers[i]` (true = Run, false = Don't run, null = no answer).
+		const live = async (sessionId: string, answers: (boolean | null)[], extra: { liveConfirmMs?: number; idleMs?: number; abort?: boolean; badHash?: boolean } = {}) => {
+			const req = request({ sessionId, model, approvals: true, liveConfirmMs: extra.liveConfirmMs ?? 30_000 });
+			const seen: Seen = { asked: [], closed: [] };
+			let late: (() => void) | null = null;
+			const observed = await observe(worker, req, undefined, extra.idleMs ? { idleMs: extra.idleMs } : undefined, (message) => {
+				if (message.type === "confirm-closed") {
+					seen.closed.push(message.outcome);
+					return;
+				}
+				seen.asked.push(message.calls.map((call) => `${call.name}${call.gated ? "*" : ""}`));
+				const answer = answers[seen.asked.length - 1] ?? null;
+				const argsHashes = message.calls.map((call) => call.argsHash);
+				if (extra.abort) worker.abort(req.runId);
+				if (extra.badHash) worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes: argsHashes.map(() => "0".repeat(64)), run: true });
+				if (answer !== null) worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes, run: answer });
+				// Sent again once the confirm closed: exactly once, so it must change nothing.
+				late = () => worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes, run: true });
+			});
+			(late as (() => void) | null)?.();
+			await new Promise((done) => setTimeout(done, 200));
+			const out = {
+				...seen,
+				outcome: observed.result.outcome,
+				stopCause: observed.result.stopCause ?? null,
+				parked: observed.result.parked?.map((call) => call.name) ?? null,
+				ran: ran(),
+				ghost: existsSync(ghostPath),
+				requests: observed.requests.length,
+				lastText: observed.result.lastText,
+				declined: observed.toolResults.filter((line) => line.includes("the user declined")).length,
+			};
+			reset();
+			return out;
+		};
+		reset();
+		const out = {
+			// Run the first batch, decline the second the model makes after it.
+			run: await live("live-run", [true, false]),
+			deny: await live("live-deny", [false, false]),
+			// No answer within the window, a wrong hash first: it parks, and the idle deadline does not fire meanwhile.
+			unanswered: await live("live-unanswered", [null], { liveConfirmMs: 1_500, idleMs: 400, badHash: true }),
+			stopped: await live("live-stopped", [null], { abort: true }),
+		};
 		await worker.terminate();
 		return out;
 	},

@@ -8,6 +8,9 @@ import {
 	approvalSummary,
 	argsHash,
 	callSummary,
+	DENIED_BATCH_REASON,
+	DENIED_REASON,
+	type LiveConfirm,
 	isGatedTool,
 	matchParkedCalls,
 	piRunsCalls,
@@ -54,12 +57,12 @@ describe("which calls wait for an approval (H4b-2a)", () => {
 describe("approvalGate", () => {
 	type Handler = (event: unknown, ctx: { abort: () => void }) => unknown;
 	const builtins = ["read", "grep", "find", "ls", "bash"].map((name) => ({ name, sourceInfo: { path: `builtin:${name}` } }));
-	function load(tools: { name: string; sourceInfo?: { path: string }; annotations?: { readOnlyHint?: boolean } }[] = []) {
+	function load(tools: { name: string; sourceInfo?: { path: string }; annotations?: { readOnlyHint?: boolean } }[] = [], confirm?: LiveConfirm) {
 		const handlers = new Map<string, Handler>();
 		const all = [...builtins.filter((tool) => !tools.some((own) => own.name === tool.name)), { name: "ask_user", sourceInfo: { path: "<inline:dev3-ask-user>" } }, ...tools];
 		const pi = { on: (event: string, handler: Handler) => handlers.set(event, handler), getAllTools: () => all };
 		const parked: HarnessParkedCall[][] = [];
-		(approvalGate((calls) => parked.push(calls)) as unknown as (api: typeof pi) => void)(pi);
+		(approvalGate((calls) => parked.push(calls), confirm) as unknown as (api: typeof pi) => void)(pi);
 		const abort = vi.fn();
 		const assistant = (calls: { name: string; args?: unknown }[], stopReason = "toolUse") =>
 			handlers.get("message_end")?.({ message: { role: "assistant", stopReason, content: calls.map((call, i) => ({ type: "toolCall", id: `c${i}`, name: call.name, arguments: call.args ?? {} })) } }, { abort });
@@ -118,6 +121,68 @@ describe("approvalGate", () => {
 		const plain = load();
 		plain.assistant([{ name: "bash", args: { command: "rm -rf build" } }], "stop");
 		expect(plain.parked).toHaveLength(1);
+	});
+});
+
+describe("approvalGate with a live confirm (H4b-2b)", () => {
+	type Handler = (event: unknown, ctx: { abort: () => void }) => unknown;
+	const tools = ["read", "bash"].map((name) => ({ name, sourceInfo: { path: `builtin:${name}` } }));
+	function load(confirm: LiveConfirm) {
+		const handlers = new Map<string, Handler>();
+		const pi = { on: (event: string, handler: Handler) => handlers.set(event, handler), getAllTools: () => tools };
+		const parked: HarnessParkedCall[][] = [];
+		(approvalGate((calls) => parked.push(calls), confirm) as unknown as (api: typeof pi) => void)(pi);
+		const abort = vi.fn();
+		const assistant = (calls: { name: string; args?: unknown }[]) =>
+			handlers.get("message_end")?.({ message: { role: "assistant", stopReason: "toolUse", content: calls.map((call, i) => ({ type: "toolCall", id: `c${i}`, name: call.name, arguments: call.args ?? {} })) } }, { abort });
+		const call = (toolCallId: string) => handlers.get("tool_call")?.({ toolCallId }, { abort });
+		const turnStart = () => handlers.get("turn_start")?.({}, { abort });
+		return { parked, assistant, call, turnStart, abort };
+	}
+	const batch = [{ name: "bash", args: { command: "rm -rf build" } }, { name: "read", args: { path: "a.ts" } }];
+
+	it("asks with every call and its arguments, and lets the batch run on Run", async () => {
+		const confirm = vi.fn<LiveConfirm>(async () => "run");
+		const gate = load(confirm);
+		await gate.assistant(batch);
+		expect(confirm).toHaveBeenCalledWith([
+			{ toolCallId: "c0", name: "bash", argsHash: argsHash({ command: "rm -rf build" }), gated: true, summary: "bash: rm -rf build", arguments: { command: "rm -rf build" } },
+			{ toolCallId: "c1", name: "read", argsHash: argsHash({ path: "a.ts" }), gated: false, summary: "read: a.ts", arguments: { path: "a.ts" } },
+		]);
+		expect(gate.call("c0")).toBeUndefined();
+		expect(gate.call("c1")).toBeUndefined();
+		expect(gate.parked).toEqual([]);
+		gate.turnStart();
+		expect(gate.abort).not.toHaveBeenCalled();
+	});
+
+	it("blocks every call on Don't run without ending the turn, and parks nothing", async () => {
+		const gate = load(async () => "deny");
+		await gate.assistant(batch);
+		expect(gate.call("c0")).toEqual({ block: true, reason: DENIED_REASON });
+		expect(gate.call("c1")).toEqual({ block: true, reason: DENIED_BATCH_REASON });
+		expect(gate.parked).toEqual([]);
+		gate.turnStart();
+		expect(gate.abort).not.toHaveBeenCalled();
+	});
+
+	it("parks as before when no answer came, and when the confirm itself failed (fail closed)", async () => {
+		for (const confirm of [async () => "park" as const, async () => Promise.reject(new Error("worker gone"))]) {
+			const gate = load(confirm as LiveConfirm);
+			await gate.assistant(batch);
+			expect(gate.parked).toHaveLength(1);
+			expect(gate.call("c0")).toEqual({ block: true, reason: PARKED_REASON, terminate: true });
+			gate.turnStart();
+			expect(gate.abort).toHaveBeenCalledOnce();
+		}
+	});
+
+	it("never asks about a read-only batch or the question", async () => {
+		const confirm = vi.fn<LiveConfirm>(async () => "run");
+		const gate = load(confirm);
+		await gate.assistant([{ name: "read" }]);
+		await gate.assistant([{ name: "ask_user" }, { name: "bash" }]);
+		expect(confirm).not.toHaveBeenCalled();
 	});
 });
 
