@@ -554,6 +554,11 @@ builds, but it would make it the only setting that does.
   `Bun.$` or a native addon's own spawn, still gets the app's OS env, so without the account's variables or the privacy
   flags. The five patched calls cover what pi 1.7.0 uses; the `account-env-spawn` contract scenario guards the
   `!command` path. The full fix is account workers as child processes, which D1 rejected for memory.
+- **A synchronous stall reads as a hang:** jiti compiles a TypeScript extension on the worker's thread, so a large
+  extension on a slow machine is silence to the heartbeat. With the default 5 s checks, a stall of 10 s or more
+  convicts a healthy worker; the turn becomes `interrupted` and the next turn starts in a fresh worker, which
+  compiles the extension again. H6 measures real extensions' compile times. The contract test warms its
+  extension first, after CI convicted it at 1 s checks.
 - **Bun is not pi's declared host:** pi targets Node. A silent incompatibility in an untested path (MCP, codemode,
   OAuth) shows up as a turn failure, not a crash. H2a's contract tests are the guard.
 - **pi drift:** events, session format and SDK signatures belong to pi. A version upgrade is a dev3 change with the

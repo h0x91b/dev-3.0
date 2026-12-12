@@ -339,7 +339,8 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 		expect(out.warm.result.outcome).toBe("settled");
 		expect(out.spin.result.outcome).toBe("interrupted");
 		expect(out.spin.result.stopCause).toBe("unresponsive-worker");
-		expect(out.convictedAfterMs).toBeGreaterThanOrEqual(1_000);
+		// -1: the worker was convicted before it reached the spin, i.e. while still healthy.
+		expect(out.convictedAfterMs).toBeGreaterThanOrEqual(2_000);
 		expect(out.convictedAfterMs).toBeLessThan(20_000);
 		expect(out.alive).toBe(false);
 	});

@@ -456,15 +456,20 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async heartbeat() {
-		const worker = spawnWorker({ CONTRACT_SPIN_MS: "60000" }, { heartbeatCheckMs: 1_000 });
-		// Loading the chunk blocks the worker's thread; a healthy worker survives it.
-		const warm = await observe(worker, request());
+		const flag = join(workDir, "spin-now");
+		const spinExt = [join(extDir, "spin.ts")];
+		const worker = spawnWorker({ CONTRACT_SPIN_MS: "60000", CONTRACT_SPIN_FLAG: flag }, { heartbeatCheckMs: 2_000 });
+		// The chunk load and jiti's compile of spin.ts block the worker's thread; a healthy worker survives
+		// both, and this turn leaves the extension cached for the next one.
+		const warm = await observe(worker, request({ extensionPaths: spinExt }));
+		writeFileSync(flag, "");
 		let spinStartedAt = 0;
-		const spin = await observe(worker, request({ extensionPaths: [join(extDir, "spin.ts")] }), async (_runId, events) => {
-			await waitFor(() => (events.tool_execution_start ?? 0) > 0, "the spinning tool call");
-			spinStartedAt = performance.now();
+		const spin = await observe(worker, request({ extensionPaths: spinExt }), async (_runId, events) => {
+			// A worker convicted before the spin is dead already: fail on that, not on a 60 s wait.
+			await waitFor(() => (events.tool_execution_start ?? 0) > 0 || !worker.isAlive, "the spinning tool call");
+			if (worker.isAlive) spinStartedAt = performance.now();
 		});
-		const convictedAfterMs = Math.round(performance.now() - spinStartedAt);
+		const convictedAfterMs = spinStartedAt ? Math.round(performance.now() - spinStartedAt) : -1;
 		return { warm, spin, convictedAfterMs, alive: worker.isAlive };
 	},
 
