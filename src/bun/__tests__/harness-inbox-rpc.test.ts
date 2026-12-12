@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,8 +7,10 @@ import type { Task, TaskStatus } from "../../shared/types";
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
 vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
 vi.mock("../rpc-handlers/shared", () => ({ getPushMessage: () => null }));
+vi.mock("../lifecycle/service", () => ({ dispatchLifecycleEvent: vi.fn(async () => ({})) }));
 
 import * as data from "../data";
+import { dispatchLifecycleEvent } from "../lifecycle/service";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { INBOX_DIR } from "../harness/inbox";
@@ -18,6 +20,7 @@ import {
 	enqueueHarnessPrompt,
 	harnessConversationHandlers,
 	harnessTaskTakesMessages,
+	HARNESS_TASK_HIBERNATED_ERROR,
 	reopenHarnessTask,
 	stopHarnessTaskTurn,
 	wakeHarnessTask,
@@ -63,12 +66,46 @@ describe("which harness tasks take a queued message (review 2574 W2)", () => {
 		};
 		vi.mocked(data.getTask).mockResolvedValue(harness({ status: "todo" }) as never);
 		await expect(enqueueHarnessPrompt(harness(), "too early")).rejects.toThrow(/todo takes no messages/);
-		vi.mocked(data.getTask).mockResolvedValue(harness({ hibernated: true }) as never);
-		await expect(enqueueHarnessPrompt(harness(), "asleep")).rejects.toThrow(/hibernated/);
+		vi.mocked(data.getTask).mockResolvedValue(harness({ status: "completed", hibernated: true }) as never);
+		await expect(enqueueHarnessPrompt(harness(), "finished and asleep")).rejects.toThrow(/completed takes no messages/);
 		expect(inbox()).toEqual([]);
 		vi.mocked(data.getTask).mockResolvedValue(harness() as never);
 		await enqueueHarnessPrompt(harness(), "at work");
 		expect(inbox()).toHaveLength(1);
+	});
+});
+
+describe("a hibernated dev3 task is parked, not gone", () => {
+	it("files what is sent to it, even after its teardown stopped the turn, and starts no turn", async () => {
+		const liveTask = vi.fn(async () => harness());
+		_setHarnessConversationDeps({ dev3Home, liveTask, push: () => {}, harnessAccounts: async () => ({ accounts: [], activeId: null }) });
+		vi.mocked(data.getTask).mockResolvedValue(harness({ hibernated: true }) as never);
+		await stopHarnessTaskTurn("t1");
+		await expect(enqueueHarnessPrompt(harness(), "while parked")).resolves.toMatchObject({ id: expect.any(String) });
+		expect(readdirSync(join(harnessTaskDataDir(dev3Home, project, "t1"), INBOX_DIR))).toHaveLength(1);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(liveTask).not.toHaveBeenCalled();
+		reopenHarnessTask("t1");
+	});
+
+	it("refuses the user's own message, answer and decision until it is woken", async () => {
+		vi.mocked(data.getTask).mockResolvedValue(harness({ hibernated: true }) as never);
+		await expect(harnessConversationHandlers.sendHarnessMessage({ projectId: "p1", taskId: "t1", text: "hi" })).rejects.toThrow(HARNESS_TASK_HIBERNATED_ERROR);
+		await expect(harnessConversationHandlers.answerHarnessQuestion({ projectId: "p1", taskId: "t1", toolCallId: "c1", option: 0 })).rejects.toThrow(HARNESS_TASK_HIBERNATED_ERROR);
+		await expect(harnessConversationHandlers.decideHarnessApproval({ projectId: "p1", taskId: "t1", parkedAt: "x", argsHashes: ["h"], run: true })).rejects.toThrow(HARNESS_TASK_HIBERNATED_ERROR);
+	});
+
+	it("wakes through the lifecycle, which lifts the hold, and leaves an awake task alone", async () => {
+		const worktree = mkdtempSync(join(tmpdir(), "harness-wake-wt-"));
+		writeFileSync(join(worktree, ".git"), "gitdir: elsewhere\n");
+		vi.mocked(data.getTask).mockResolvedValue(harness({ hibernated: true, worktreePath: worktree }) as never);
+		await harnessConversationHandlers.wakeDev3Task({ projectId: "p1", taskId: "t1" });
+		expect(dispatchLifecycleEvent).toHaveBeenCalledWith("p1", "t1", { type: "wakeRequested" }, expect.anything());
+		vi.mocked(dispatchLifecycleEvent).mockClear();
+		// Awake already: nothing to wake, so not even a gone worktree is an error.
+		vi.mocked(data.getTask).mockResolvedValue(harness({ worktreePath: join(worktree, "gone") }) as never);
+		await harnessConversationHandlers.wakeDev3Task({ projectId: "p1", taskId: "t1" });
+		expect(dispatchLifecycleEvent).not.toHaveBeenCalled();
 	});
 });
 

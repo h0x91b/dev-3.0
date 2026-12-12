@@ -21,6 +21,7 @@ vi.mock("../rpc-handlers/shared-pure", async (importOriginal) => ({ ...(await im
 vi.mock("../data", async (importOriginal) => ({ ...(await importOriginal<typeof import("../data")>()), updateTask: vi.fn(), updateTaskWith: vi.fn() }));
 vi.mock("../rpc-handlers", () => ({ getPushMessage: vi.fn(() => vi.fn()), moveTask: vi.fn(), pushCliAttention: vi.fn() }));
 vi.mock("../cli-socket/pane-sessions", () => ({ capturePaneSession: vi.fn(async () => {}), taskCodexHomes: vi.fn(async () => []) }));
+vi.mock("../cli-task-session", () => ({ wakeCliTask: vi.fn(async () => ({ outcome: "woke-dev3" })), hibernateCliTask: vi.fn() }));
 vi.mock("../cli-agent-resume", () => ({ resumeCliAgent: vi.fn(async () => ({ outcome: "resumed" })) }));
 
 import { paneHandlers } from "../cli-socket/pane-commands";
@@ -55,5 +56,18 @@ describe("terminal-only commands on a dev3 task", () => {
 		fixtures.task = terminalTask;
 		await agentHandlers["agent.resume"]({ ...base });
 		expect(resumeCliAgent).toHaveBeenCalledOnce();
+	});
+});
+
+describe("task.wake without a mode", () => {
+	it("wakes a dev3 task and still asks a terminal task for --resume or --shell", async () => {
+		const { taskHandlers } = await import("../cli-socket/task-commands");
+		const { wakeCliTask } = await import("../cli-task-session");
+		fixtures.task = dev3Task;
+		await taskHandlers["task.wake"]({ ...base });
+		expect(wakeCliTask).toHaveBeenCalledOnce();
+		fixtures.task = terminalTask;
+		await expect(taskHandlers["task.wake"]({ ...base })).rejects.toThrow("Pass exactly one of --resume or --shell.");
+		expect(wakeCliTask).toHaveBeenCalledOnce();
 	});
 });

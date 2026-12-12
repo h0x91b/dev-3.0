@@ -396,15 +396,16 @@ export class HarnessConversations {
 	 * Queues a message dev3 delivers to the agent (`dev3 message`, a hand-off, the task's description)
 	 * and drains the inbox now if no turn runs here; a running turn drains it as it ends (H4a-2).
 	 * `first` puts it ahead of what already waits: a task's description is its first message.
+	 * `hold` only files it: a hibernated task answers it when it wakes.
 	 */
 	enqueue(
 		project: StorageProject & { id: string },
 		task: ConversationTask,
 		text: string,
-		options: { first?: boolean; origin?: HarnessAgentMessagePart } = {},
+		options: { first?: boolean; origin?: HarnessAgentMessagePart; hold?: boolean } = {},
 	): { id: string } {
 		this.assertEnabled();
-		if (this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
+		if (!options.hold && this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
 		const message = text.trim();
 		if (!message) throw new Error("An empty message is not sent");
 		if (message.length > MAX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_MESSAGE_CHARS} characters`);
@@ -412,7 +413,7 @@ export class HarnessConversations {
 		this.waiting(project, task);
 		const { id } = enqueueInbox(this.dir(project, task.id), message, { first: options.first, origin: options.origin });
 		this.pushQueued(project, task);
-		void this.drain(project, task);
+		if (!options.hold) void this.drain(project, task);
 		return { id };
 	}
 

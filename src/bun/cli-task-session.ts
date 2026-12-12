@@ -8,6 +8,7 @@ import { hibernateTask } from "./rpc-handlers/task-lifecycle";
 import { taskTerminalAlive, wakeTaskShell } from "./rpc-handlers/tmux-pty";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { assertTaskWorkspacePresent } from "./task-workspace-guard";
+import { isDev3Variant } from "../shared/dev3-agent";
 
 interface SessionActionOptions {
 	project: Project;
@@ -28,7 +29,8 @@ async function hibernatePreflight(task: Task): Promise<CliHibernateOutcome | nul
 	if (task.draft) return refused(task, "draft", "The task is a draft; it has never run.");
 	if (!ACTIVE_STATUSES.includes(task.status)) return refused(task, "not-active", `The task is ${task.status}; only an active task has a session to free.`);
 	if (!task.worktreePath) return refused(task, "no-worktree", "The task has no worktree.");
-	if (!await taskTerminalAlive(task)) return refused(task, "not-running", "The task has no live terminal, so there is nothing running to free.");
+	// A dev3 task runs no terminal: hibernating it parks it (its turn stops, messages wait for Wake).
+	if (!isDev3Variant(task) && !await taskTerminalAlive(task)) return refused(task, "not-running", "The task has no live terminal, so there is nothing running to free.");
 	return null;
 }
 
@@ -48,7 +50,7 @@ async function performHibernate({ project, task, requester, reason }: SessionAct
 	if (early) return early;
 	let current = task;
 	if (requester) {
-		const answer = await askUser(project, task, requester, { kind: "hibernate", paneCount: task.sessionState?.panes?.length ?? 1 }, reason);
+		const answer = await askUser(project, task, requester, { kind: "hibernate", paneCount: task.sessionState?.panes?.length ?? 1, ...(isDev3Variant(task) ? { dev3: true as const } : {}) }, reason);
 		if (!answer.approved) return { outcome: "declined", taskId: task.id, seq: task.seq, ...(answer.stale ? { stale: true } : {}) };
 		current = await sameRunAfterApproval(project, task, RUN_CHANGED);
 		const again = await hibernatePreflight(current);
@@ -73,6 +75,22 @@ async function performWakeShell({ project, task, requester, reason }: SessionAct
 	return { outcome: "woke-shell", taskId: current.id, seq: current.seq, backend: taskTerminalBackendIdentity(current) };
 }
 
+/** A dev3 task has no shell and no session to resume: waking it sends what waited in its inbox. */
+async function performWakeDev3({ project, task, requester, reason }: SessionActionOptions): Promise<CliWakeOutcome> {
+	if (!task.hibernated) return { outcome: "not-hibernated", taskId: task.id, seq: task.seq };
+	assertTaskWorkspacePresent(project, task.worktreePath, task);
+	let current = task;
+	if (requester) {
+		const answer = await askUser(project, task, requester, { kind: "wake-dev3" }, reason);
+		if (!answer.approved) return { outcome: "declined", taskId: task.id, seq: task.seq, ...(answer.stale ? { stale: true } : {}) };
+		current = await sameRunAfterApproval(project, task, RUN_CHANGED);
+		if (!current.hibernated) return { outcome: "not-hibernated", taskId: current.id, seq: current.seq };
+	}
+	const { harnessConversationHandlers } = await import("./rpc-handlers/harness-conversation");
+	await harnessConversationHandlers.wakeDev3Task({ projectId: project.id, taskId: current.id });
+	return { outcome: "woke-dev3", taskId: current.id, seq: current.seq };
+}
+
 /** Retries join the whole operation, approval included: one answer acts once. */
 const joinOrRun = perTaskJoiner("Another session request is pending for this task — wait for its answer first.");
 
@@ -83,6 +101,7 @@ export function hibernateCliTask(opts: SessionActionOptions): Promise<CliHiberna
 
 /** `dev3 task wake --shell|--resume`: the wake screen's two buttons. */
 export async function wakeCliTask(opts: SessionActionOptions & { mode: "shell" | "resume"; allowAgentLatest: boolean; accountId?: string | null }): Promise<CliWakeOutcome> {
+	if (isDev3Variant(opts.task)) return joinOrRun(opts.task.id, `wake:${opts.requester?.id ?? ""}`, () => performWakeDev3(opts));
 	if (opts.mode === "shell") return joinOrRun(opts.task.id, `wake-shell:${opts.requester?.id ?? ""}`, () => performWakeShell(opts));
 	if (!opts.task.hibernated) return { outcome: "not-hibernated", taskId: opts.task.id, seq: opts.task.seq };
 	return { outcome: "resume", resume: await resumeCliAgent({ project: opts.project, task: opts.task, requester: opts.requester, allowAgentLatest: opts.allowAgentLatest, accountId: opts.accountId, reason: opts.reason }) };

@@ -163,6 +163,7 @@ const kanban = {
 	"task.hibernatedToastMem": "Task hibernated — about {mem} freed.",
 	"task.hibernateConfirmTitle": "Kill this session?",
 	"task.hibernateConfirmBody": "The agent, the terminal and the dev server are stopped. Your worktree, uncommitted changes, branch and the agent transcript are kept — the terminal scrollback is not, and it does not come back.",
+	"task.hibernateConfirmBodyDev3": "Its running turn and the dev server are stopped. The worktree, branch and conversation are kept, and messages sent meanwhile wait until you wake it.",
 	"task.hibernateConfirmMulti": "This task is running {count} agents. Waking it with \u201cWake and resume agent\u201d brings them all back; a plain shell starts none of them, and their conversations stay saved.",
 	"task.hibernateConfirmCta": "Hibernate",
 	"task.hibernateFailed": "Couldn’t hibernate the task — try again. ({error})",

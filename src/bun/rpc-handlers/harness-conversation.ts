@@ -20,6 +20,8 @@ import { DEV3_HOME } from "../paths";
 import { liveStorage } from "../project-storage-live";
 import { getPushMessage } from "./shared";
 import { log } from "./shared-pure";
+import { assertTaskWorkspacePresent } from "../task-workspace-guard";
+import { wakeIfHibernated } from "./tmux-pty/task-state";
 
 /** The account's startup model in its settings.json (`defaultProvider` + `defaultModel`). */
 export function harnessAccountDefaultModel(agentDir: string): HarnessModelRef | null {
@@ -38,6 +40,18 @@ export function harnessAccountDefaultModel(agentDir: string): HarnessModelRef | 
 export function harnessTaskTakesMessages(task: Task): boolean {
 	return isDev3Variant(task) && ACTIVE_STATUSES.includes(task.status) && !task.hibernated && task.runtimeState?.runtime !== "tearing-down";
 }
+
+/** A hibernated task is parked, not gone: what is sent to it waits in its inbox until it wakes. */
+function harnessTaskParked(task: Task): boolean {
+	return isDev3Variant(task) && ACTIVE_STATUSES.includes(task.status) && task.hibernated === true && task.runtimeState?.runtime !== "tearing-down";
+}
+
+/** The user's own act in a parked task's view is refused until they wake it: the view offers Wake. */
+function assertAwake(task: Task): void {
+	if (task.hibernated) throw new Error(HARNESS_TASK_HIBERNATED_ERROR);
+}
+
+export const HARNESS_TASK_HIBERNATED_ERROR = "This dev3 task is hibernated: wake it first";
 
 async function loadHarnessTask(ids: { projectId: string; taskId: string }): Promise<{ project: Project; task: Task }> {
 	const project = liveStorage(await data.getProject(ids.projectId));
@@ -149,10 +163,9 @@ export async function enqueueHarnessPrompt(
 	options: { first?: boolean; origin?: HarnessAgentMessagePart } = {},
 ): Promise<{ id: string }> {
 	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: task.id });
-	if (!harnessTaskTakesMessages(fresh)) {
-		throw new Error(fresh.hibernated ? "This harness task is hibernated: it takes no messages" : `A harness task in ${fresh.status} takes no messages`);
-	}
-	return conversations.enqueue(project, fresh, text, options);
+	const hold = harnessTaskParked(fresh);
+	if (!hold && !harnessTaskTakesMessages(fresh)) throw new Error(`A harness task in ${fresh.status} takes no messages`);
+	return conversations.enqueue(project, fresh, text, { ...options, hold });
 }
 
 /** Sends what waits in a harness task's inbox, e.g. at boot after dev3 died with messages queued. */
@@ -205,17 +218,20 @@ export const harnessConversationHandlers = {
 	},
 	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string }) {
 		const { project, task } = await harnessTask(params);
+		assertAwake(task);
 		// The user's own message: a task they still write to is not being torn down.
 		conversations.reopen(task.id);
 		return conversations.send(project, task, params.text);
 	},
 	async answerHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string; option: number }) {
 		const { project, task } = await harnessTask(params);
+		assertAwake(task);
 		conversations.reopen(task.id);
 		return conversations.answer(project, task, params.toolCallId, params.option);
 	},
 	async decideHarnessApproval(params: { projectId: string; taskId: string; parkedAt: string; argsHashes: string[]; run: boolean }) {
 		const { project, task } = await harnessTask(params);
+		assertAwake(task);
 		const argsHashes = Array.isArray(params.argsHashes) ? params.argsHashes.filter((hash): hash is string => typeof hash === "string") : [];
 		if (typeof params.parkedAt !== "string" || argsHashes.length === 0) return { decided: false };
 		conversations.reopen(task.id);
@@ -226,6 +242,15 @@ export const harnessConversationHandlers = {
 		if (!isOwnHarnessEnabled()) return { dataUrl: null };
 		const { task } = await harnessTask(params);
 		return { dataUrl: task.worktreePath ? await readWorktreeImage(task.worktreePath, params.src) : null };
+	},
+	/** Wakes a hibernated dev3 task: it takes messages again, and what waited in its inbox goes now. */
+	async wakeDev3Task(params: { projectId: string; taskId: string }): Promise<Task> {
+		const { project, task } = await harnessTask(params);
+		if (!task.hibernated) return task;
+		assertTaskWorkspacePresent(project, task.worktreePath, task);
+		// The lifecycle's wake clears the flag and drains the inbox (executor `liftHarnessHoldOnWake`).
+		await wakeIfHibernated(project, task);
+		return data.getTask(project, task.id);
 	},
 	async abortHarnessTurn(params: { projectId: string; taskId: string }) {
 		const { task } = await harnessTask(params);

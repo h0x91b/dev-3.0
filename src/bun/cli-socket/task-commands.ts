@@ -27,6 +27,7 @@ import { approvalStatusOf, launchSuggestionRequested, launcherHandoffNote, reque
 import { log, type Handler, withSenderVariant } from "./shared";
 import { findByIdPrefix, findTaskByRef, parseSeqRef, resolveAgentMessageSource, resolveRequesterTask, resolveTaskAcrossProjects, resolveTaskFromParams, resumeAccountParam, scopedTaskNotFoundError, senderRequester, sourceTaskProjectId, taskMatchesSeqRef, taskNotFoundError, withArchivedHistory, withEpic, withOriginParent, withSenderAgent } from "./task-resolution";
 import { approvalReasonFromParams } from "../../shared/approval-reason";
+import { isDev3Variant } from "../../shared/dev3-agent";
 
 // Lazy like `conversationImport` (shared.ts): it reaches the app and spaces handler domains.
 async function projectRegistration() {
@@ -804,13 +805,14 @@ export const taskHandlers: Record<string, Handler> = {
 
 	"task.wake": async (params) => {
 		const mode = params.mode;
-		if (mode !== "shell" && mode !== "resume") throw new Error('mode must be "shell" or "resume"');
 		const { project, task } = await resolveTaskFromParams(params);
+		// A dev3 task has neither a shell nor a session to resume: any mode, or none, wakes it.
+		if (!isDev3Variant(task) && mode !== "shell" && mode !== "resume") throw new Error("Pass exactly one of --resume or --shell.");
 		const requester = await resolveRequesterTask(params);
 		const { wakeCliTask } = await import("../cli-task-session");
 		const accountId = resumeAccountParam(params);
 		if (accountId !== undefined && mode !== "resume") throw new Error("accountId only applies to a resume.");
-		return wakeCliTask({ project, task, requester, mode, ...approvalReasonFromParams(params), allowAgentLatest: params.allowAgentLatest === true, ...(accountId !== undefined ? { accountId } : {}) });
+		return wakeCliTask({ project, task, requester, mode: mode === "resume" ? "resume" : "shell", ...approvalReasonFromParams(params), allowAgentLatest: params.allowAgentLatest === true, ...(accountId !== undefined ? { accountId } : {}) });
 	},
 
 	// Agent-initiated request to complete a task. Blocks until the user
