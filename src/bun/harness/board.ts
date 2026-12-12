@@ -1,0 +1,71 @@
+/**
+ * A harness task's board column, from its own turns (design D3, H4a): no hook round trip. The
+ * moves follow the terminal hooks' table (`getAgentHookTargetStatus`); a turn that ends is
+ * `review-by-user` even with Automatic AI Review on, as no harness reviewer exists yet.
+ */
+import { getAgentHookTargetStatus } from "../../shared/agent-hooks";
+import { ACTIVE_STATUSES, type TaskStatus } from "../../shared/types";
+import { readLedger, unfinishedRuns } from "./ledger";
+import { runLockLive } from "./lock";
+import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
+
+export type HarnessTurnChange =
+	| { kind: "started" }
+	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string }
+	/** No turn runs: what the ledger says about the last one. */
+	| { kind: "idle"; interrupted: boolean; everRan: boolean };
+
+export interface HarnessBoardMove {
+	status: TaskStatus;
+	/** Badge the card and tell the OS: the turn stopped on the user. */
+	attention?: string;
+}
+
+const HARNESS_STOP_TARGET: TaskStatus = "review-by-user";
+const MAX_REASON_ERROR_CHARS = 300;
+
+const STOP_CAUSE_REASONS: Record<HarnessStopCause, string> = {
+	"wall-deadline": "The harness turn ran past its time limit and was stopped",
+	"idle-deadline": "The harness turn made no progress for too long and was stopped",
+	"unresponsive-worker": "The harness worker stopped responding during the turn",
+	"worker-stopped": "The harness worker stopped during the turn",
+};
+
+/** Why an ended turn needs the user, or null when it ended as asked. */
+export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "ended" }>): string | null {
+	if (change.stopCause) return STOP_CAUSE_REASONS[change.stopCause];
+	if (change.outcome === "interrupted") return "The harness turn could not be stopped cleanly";
+	if (change.outcome === "refused") return "A newer dev3 continued this conversation: update dev3 to go on";
+	if (change.outcome === "error" || change.error) {
+		const detail = (change.error ?? "").trim();
+		const clipped = detail.length > MAX_REASON_ERROR_CHARS ? `${detail.slice(0, MAX_REASON_ERROR_CHARS - 1)}…` : detail;
+		return clipped ? `The harness turn failed: ${clipped}` : "The harness turn failed";
+	}
+	return null;
+}
+
+/** Where a card in `status` goes after `change`, or null to leave it. */
+export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus): HarnessBoardMove | null {
+	if (!ACTIVE_STATUSES.includes(status)) return null;
+	if (change.kind === "started") {
+		const target = getAgentHookTargetStatus("UserPromptSubmit", status, HARNESS_STOP_TARGET);
+		return target ? { status: target } : null;
+	}
+	if (change.kind === "ended") {
+		const failure = harnessTurnFailure(change);
+		if (failure) return { status: "user-questions", attention: failure };
+		const target = getAgentHookTargetStatus("Stop", status, HARNESS_STOP_TARGET);
+		return target ? { status: target } : null;
+	}
+	// Only a card that claims a turn is running can be wrong about it.
+	if (status !== "in-progress") return null;
+	if (change.interrupted) return { status: "user-questions", attention: "dev3 stopped during the harness turn: send a message to go on" };
+	return { status: change.everRan ? HARNESS_STOP_TARGET : "user-questions" };
+}
+
+/** The ledger's view of a task with no turn running here, or null while a live dev3 holds its run lock. */
+export function harnessIdleState(dir: string): Extract<HarnessTurnChange, { kind: "idle" }> | null {
+	if (runLockLive(dir)) return null;
+	const records = readLedger(dir);
+	return { kind: "idle", interrupted: unfinishedRuns(records).length > 0, everRan: records.some((record) => record.type === "run-start") };
+}

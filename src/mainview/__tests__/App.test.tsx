@@ -1318,6 +1318,27 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(screen.queryByTestId("terminal-immersive-chrome")).not.toBeInTheDocument();
 		});
 
+		it("is a no-op on a harness task, which has no terminal (review 2565)", async () => {
+			vi.mocked(api.request.getProjects).mockResolvedValue([
+				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+			]);
+			vi.mocked(api.request.getAllProjectTasks).mockResolvedValue([
+				{ id: "t1", seq: 1, projectId: "p1", title: "H", status: "in-progress", agentHost: "harness" } as never,
+			]);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "task", projectId: "p1", taskId: "t1" }),
+			});
+
+			await renderApp();
+			await waitFor(() => expect(api.request.getAllProjectTasks).toHaveBeenCalled());
+			await act(async () => {});
+			await userEvent.keyboard("{F11}");
+			await userEvent.keyboard("{Meta>}{Shift>}f{/Shift}{/Meta}");
+			expect(screen.queryByTestId("terminal-immersive-chrome")).not.toBeInTheDocument();
+			// `mockResolvedValue` outlives `clearAllMocks`: later tests reuse task t1 as a terminal task.
+			vi.mocked(api.request.getAllProjectTasks).mockResolvedValue([]);
+		});
+
 		it("is a no-op on Kanban routes", async () => {
 			await renderApp();
 			await userEvent.keyboard("{F11}");
@@ -5770,10 +5791,10 @@ describe("App launch requests for a harness task", () => {
 		});
 	}
 
-	it("starts it in the dropped column instead of opening the launch modal", async () => {
+	it("starts it on the host instead of opening the launch modal", async () => {
 		await renderApp();
-		requestLaunch({ targetStatus: "user-questions" });
-		await waitFor(() => expect(api.request.startHarnessTask).toHaveBeenCalledWith({ taskId: "h-1", projectId: "proj-h", targetStatus: "user-questions" }));
+		requestLaunch({ targetStatus: "review-by-user" });
+		await waitFor(() => expect(api.request.startHarnessTask).toHaveBeenCalledWith({ taskId: "h-1", projectId: "proj-h" }));
 		expect(document.getElementById("launch-variants-title")).toBeNull();
 	});
 

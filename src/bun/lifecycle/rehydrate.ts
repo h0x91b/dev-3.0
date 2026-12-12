@@ -11,6 +11,7 @@ import { nativeTaskPanesAlive } from "../native-task-panes";
 import { dispatchLifecycleEvent } from "./service";
 import { isHarnessTask } from "../harness-visibility";
 import { foreignRunOwner } from "./run-ownership";
+import { reconcileHarnessTask } from "../harness-turn-status";
 
 function shouldRehydrate(task: Task): boolean {
 	return (!!task.runtimeState && task.runtimeState.runtime !== "idle")
@@ -112,8 +113,12 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 			}
 		}
 		for (const task of tasks) {
-			// No tmux run to lose: the harness has its own recovery (design W7).
-			if (isHarnessTask(task) || !shouldRehydrate(task)) continue;
+			// No tmux run to lose (design W7): only a card still saying a turn runs is put right.
+			if (isHarnessTask(task)) {
+				work.push(reconcileHarnessTask({ projectId: project.id, taskId: task.id }));
+				continue;
+			}
+			if (!shouldRehydrate(task)) continue;
 			const owner = foreignRunOwner(task);
 			if (owner) {
 				log.info("Lifecycle boot left a run another live instance may own", {

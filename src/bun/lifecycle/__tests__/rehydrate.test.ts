@@ -46,6 +46,10 @@ vi.mock("../../native-pane-owner", () => ({
 	peerEndpointForPid: vi.fn(() => null),
 }));
 
+vi.mock("../../harness-turn-status", () => ({
+	reconcileHarnessTask: vi.fn(() => Promise.resolve()),
+}));
+
 vi.mock("../service", () => ({
 	dispatchLifecycleEvent: vi.fn(() => Promise.resolve()),
 }));
@@ -56,6 +60,7 @@ import { nativeTaskPanesAlive } from "../../native-task-panes";
 import * as pty from "../../pty-server";
 import { discoverPeerSockets } from "../../instance-broadcast";
 import { peerEndpointForPid } from "../../native-pane-owner";
+import { reconcileHarnessTask } from "../../harness-turn-status";
 import { dispatchLifecycleEvent } from "../service";
 import { rehydrateTaskLifecycles } from "../rehydrate";
 
@@ -265,5 +270,17 @@ describe("harness tasks at boot", () => {
 		expect(pty.tmuxSessionExists).not.toHaveBeenCalled();
 		const [, protectedPaths] = vi.mocked(git.recoverStaleInitializingWorktrees).mock.calls[0];
 		expect([...protectedPaths]).toEqual([harnessPath]);
+	});
+
+	it("asks to put each harness card right, and only harness cards", async () => {
+		const harnessTask = task({ id: "12345678-bbbb-cccc-dddd-eeeeeeeeeeee", status: "in-progress", agentHost: "harness" });
+		const terminalTask = task({ id: "87654321-bbbb-cccc-dddd-eeeeeeeeeeee", status: "in-progress" });
+		vi.mocked(data.loadProjects).mockResolvedValue([project()]);
+		vi.mocked(data.loadTasksUnfiltered).mockResolvedValue([harnessTask, terminalTask]);
+
+		await rehydrateTaskLifecycles();
+
+		expect(reconcileHarnessTask).toHaveBeenCalledTimes(1);
+		expect(reconcileHarnessTask).toHaveBeenCalledWith({ projectId: "project-1", taskId: harnessTask.id });
 	});
 });

@@ -225,7 +225,13 @@ function App() {
 	const t = useT();
 	const [locale, setLocale] = useLocale();
 	const [terminalImmersive, setTerminalImmersive] = useState(false);
-	const terminalImmersiveVisible = terminalImmersive && isTaskTerminalRoute(state.route);
+	const harnessTaskIds = useMemo(
+		() => new Set([state.currentProjectTasks, ...Object.values(state.taskSnapshots)].flat().filter((task) => task.agentHost === "harness").map((task) => task.id)),
+		[state.currentProjectTasks, state.taskSnapshots],
+	);
+	const harnessTaskIdsRef = useRef(harnessTaskIds);
+	harnessTaskIdsRef.current = harnessTaskIds;
+	const terminalImmersiveVisible = terminalImmersive && isTaskTerminalRoute(state.route, harnessTaskIds);
 	const skipNextTerminalCopyResetRef = useRef(false);
 	const skipTerminalCopyReset = terminalImmersiveVisible || skipNextTerminalCopyResetRef.current;
 	const setTerminalImmersiveActive = useCallback((active: boolean) => {
@@ -506,7 +512,7 @@ function App() {
 			const detail = (e as CustomEvent<LaunchRequestedDetail>).detail;
 			// A harness task has no agent or variants to pick: start it, or ignore an add-attempts ask.
 			if (detail.task.agentHost === "harness") {
-				if (detail.mode !== "addAttempts") void startHarnessTask({ task: detail.task, project: detail.project, targetStatus: detail.targetStatus, dispatch, t });
+				if (detail.mode !== "addAttempts") void startHarnessTask({ task: detail.task, project: detail.project, dispatch, t });
 				return;
 			}
 			setLaunchModal(detail);
@@ -997,7 +1003,7 @@ function App() {
 	);
 
 	const toggleTerminalImmersive = useCallback(() => {
-		if (!isTaskTerminalRoute(routeRef.current)) return;
+		if (!isTaskTerminalRoute(routeRef.current, harnessTaskIdsRef.current)) return;
 		setTerminalImmersiveActive(!terminalImmersive);
 	}, [setTerminalImmersiveActive, terminalImmersive]);
 
@@ -1058,10 +1064,10 @@ function App() {
 
 
 	useEffect(() => {
-		if (terminalImmersive && !isTaskTerminalRoute(state.route)) {
+		if (terminalImmersive && !isTaskTerminalRoute(state.route, harnessTaskIds)) {
 			setTerminalImmersiveActive(false);
 		}
-	}, [state.route, setTerminalImmersiveActive, terminalImmersive]);
+	}, [state.route, harnessTaskIds, setTerminalImmersiveActive, terminalImmersive]);
 
 	// Deep-link into a Global Settings section (e.g. clicking a proxy-gated
 	// preset in the launch picker dispatches this). Kept as a window event so no
@@ -1497,7 +1503,7 @@ function App() {
 	useGlobalShortcut(
 		(e) => {
 			if (!e.repeat && matchesShortcut(e, "terminal-fullscreen")) {
-				if (!isTaskTerminalRoute(state.route)) return;
+				if (!isTaskTerminalRoute(state.route, harnessTaskIdsRef.current)) return;
 				e.preventDefault();
 				e.stopPropagation();
 				toggleTerminalImmersive();

@@ -374,10 +374,23 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
   | Event | Column |
   |---|---|
   | A turn starts | `in-progress` |
-  | `prompt()` resolves | `review-by-user` (`review-by-ai` with Automatic AI Review) |
+  | `prompt()` resolves | `review-by-user`, also with Automatic AI Review (decision A below) |
   | A parked approval or question | `user-questions` |
   | Error, deadline or interrupt | `user-questions` + attention |
 
+- *H4a-1 (built):* `harness/board.ts` maps a turn's start and end onto the terminal hooks' table
+  (`getAgentHookTargetStatus`); `harness-turn-status.ts` applies it inside the task's `agentPromptLedger` queue with
+  `ifStatus` and no questions badge, and raises attention (`turn-attention.ts`, shared with the CLI) with the reason
+  when a turn ends on a stop cause, an interrupt, a refusal or an error. `HarnessConversations` chains each task's
+  moves, so an end never lands before its start. A card left in `in-progress` with no turn running here or under a
+  live `run.lock` is put right from the ledger: at boot (`rehydrate.ts`) and when the view opens (an unended run →
+  Has Questions with attention, an ended one → Your Review, none ever → Has Questions). **Decision A (coordinator,
+  2026-12-12):** a turn's end goes to `review-by-user` even with Automatic AI Review on, because no harness reviewer
+  exists and a terminal column agent cannot run in a harness task (`launchLifecycleColumnAgent` refuses one, review
+  2565 W1); revisit when a harness reviewer exists. **Decision B:** start parks the card in Has Questions without
+  attention until H4a-2 sends the task description as the first turn through the queue. The fullscreen shortcut
+  ignores a harness task's route (`isTaskTerminalRoute`). Known gap: attention raised at boot reaches the OS
+  notification but no badge, because badges are renderer state fed only by live pushes (as for terminal tasks).
 - **Approvals (policy decided by the user).** The default is **never ask**, as upstream pi does. Opt-in "ask for
   destructive tools" (it reads MCP-style `annotations`) uses the hybrid: a short live `confirm` through the host UI, then
   park. Options: never ask, always wait live, always park, **hybrid (rec, accepted)**.
@@ -621,7 +634,7 @@ builds, but it would make it the only setting that does.
 | **H2a** | `src/bun/harness/` headless: account worker, turn, D2 storage and ledger, lock, deadlines, heartbeat, recycle. Contract tests against the fake endpoint, which becomes a fixture: everything in Investigation §1, §5 and the Appendix, plus the `foreignCode` trust test (D1). Also a memory regression check. *Split in two PRs (2026-12-12): the chunk, account worker, turn and contract tests first (#2566); D2 storage, ledger, lock, deadlines, heartbeat, recycling and the memory check second. Folder retention moves to H4c* |
 | **H2b** | Host-owned composer; transcript RPC and push events; the Markdown conversation view, text only. *Split in two PRs (2026-12-12): H2b-1 the backend (transcript, composer choice, send/abort, push events), H2b-2 the view and composer UI* |
 | **H3** | Tool cards, thinking, streaming polish, images and links per D4, the interrupted and version states. *Split in two PRs (2026-12-12): H3a the structured transcript, tool and thinking events, tool cards, thinking and the activity line; H3b images, worktree links, the interrupted and newer-session states* |
-| **H4a** | Statuses from events, the `harness` arm of `deliverAgentPrompt`, the on-disk queue |
+| **H4a** | Statuses from events, the `harness` arm of `deliverAgentPrompt`, the on-disk queue. *Split in two PRs (2026-12-12): H4a-1 statuses from turn events, the card put right at boot, the column-agent and fullscreen gates; H4a-2 the `deliverAgentPrompt` arm, the on-disk queue and the description as the first turn* |
 | **H4b** | Hybrid approvals, injected approved calls, `ask_user` |
 | **H4c** | The harness protocol body and skill filter, notes, hidden pane-only surfaces, peek, the conversation archive |
 | **H5** | Open the D4 slots (minor `EXTENSION_API_VERSION` bump, docs, example); trusted-tier install and consent |
