@@ -1,42 +1,66 @@
 import { collectDescendants, collectProcessInfo } from "./port-scanner";
-import { spawn } from "./spawn";
 
-/** Passes looking for children forked after the previous freeze; a git tree settles in one or two. */
+/** Passes looking for children forked after the previous freeze; a process tree settles in one or two. */
 const FREEZE_ROUNDS = 4;
+/** One `ps` table read; the root waits frozen meanwhile, so a wedged `ps` must not stall Cancel. */
+const PROCESS_TABLE_WAIT_MS = 2_000;
 
 export interface ProcessTreeKillDeps {
-	signal(signal: "STOP" | "9", pids: number[]): Promise<void>;
+	/** Process groups exist (not Windows). */
+	groups: boolean;
+	/** false: no such process or group, or the signal could not be sent. */
+	signal(pid: number, signal: "SIGSTOP" | "SIGKILL"): boolean;
 	processTree(): Promise<Map<number, number[]>>;
 }
 
 const systemDeps: ProcessTreeKillDeps = {
-	async signal(signal, pids) {
-		await spawn(["kill", `-${signal}`, ...pids.map(String)], { stdout: "pipe", stderr: "pipe" }).exited;
+	groups: process.platform !== "win32",
+	signal(pid, signal) {
+		try {
+			process.kill(pid, signal);
+			return true;
+		} catch {
+			return false;
+		}
 	},
-	// A fresh `ps` table: a cached one predates the children forked since.
-	processTree: async () => (await collectProcessInfo({ maxAgeMs: 0 })).tree,
+	// A fresh table: a cached one predates the children forked since.
+	async processTree() {
+		let timeoutId: ReturnType<typeof setTimeout> | undefined;
+		try {
+			return await Promise.race([
+				collectProcessInfo({ maxAgeMs: 0 }).then((info) => info.tree),
+				new Promise<Map<number, number[]>>((resolve) => {
+					timeoutId = setTimeout(() => resolve(new Map()), PROCESS_TABLE_WAIT_MS);
+				}),
+			]);
+		} finally {
+			if (timeoutId) clearTimeout(timeoutId);
+		}
+	},
 };
 
 /**
- * SIGKILL `pid` and every process under it, returning the pids signalled.
- * Killing the root alone orphans its children: a killed `git worktree add` left
- * its `git reset --hard` checking out for another minute and a half. The tree is
- * frozen first, so nothing forks between the `ps` snapshot and the kill.
+ * SIGKILL `pid` and every process under it; returns what was signalled (`-pid`
+ * for a whole process group). Killing the root alone orphans its children: a
+ * killed `git worktree add` left its `git reset --hard` checking out for another
+ * minute and a half. See decisions/2026/12/12/reclaim-unfinished-worktree-checkout.md.
  */
 export async function killProcessTree(pid: number, deps: ProcessTreeKillDeps = systemDeps): Promise<number[]> {
+	// Every git dev3 runs leads its own group (`run` in git.ts): one signal takes all it spawned, with no `ps` and no window.
+	if (deps.groups && deps.signal(-pid, "SIGKILL")) return [-pid];
+	// Anything else: freeze the tree so nothing forks between the `ps` snapshot and the kill.
 	const frozen = [pid];
 	try {
-		await deps.signal("STOP", [pid]);
+		deps.signal(pid, "SIGSTOP");
 		for (let round = 0; round < FREEZE_ROUNDS; round++) {
 			const known = new Set(frozen);
 			const fresh = collectDescendants(pid, await deps.processTree()).filter((child) => !known.has(child));
 			if (fresh.length === 0) break;
-			await deps.signal("STOP", fresh);
+			for (const child of fresh) deps.signal(child, "SIGSTOP");
 			frozen.push(...fresh);
 		}
 	} finally {
-		// Whatever the discovery managed, everything found (the root at least) dies.
-		await deps.signal("9", frozen);
+		for (const target of frozen) deps.signal(target, "SIGKILL");
 	}
 	return frozen;
 }

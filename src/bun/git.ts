@@ -1162,8 +1162,10 @@ export async function assertWorkspaceReclaimable(wtPath: string): Promise<void> 
 	} catch {
 		throw new WorkspaceReclaimRefusedError("unknown-dir", { path: wtPath });
 	}
-	if (await isUnfinishedCheckout(wtPath)) {
-		await assertUnfinishedCheckoutHoldsNoWork(wtPath);
+	const adminDir = linkedWorktreeAdminDir(wtPath);
+	if (adminDir && isUnfinishedCheckout(adminDir)) {
+		// No HEAD: killed before the checkout began, so no commit can be reachable from here alone.
+		if (!await assertUnfinishedCheckoutHoldsNoWork(wtPath, adminDir)) return;
 	} else {
 		const status = await run(["git", "-C", wtPath, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], wtPath);
 		if (!status.ok) throw new WorkspaceReclaimRefusedError("inspect-failed", { path: wtPath });
@@ -1176,39 +1178,62 @@ export async function assertWorkspaceReclaimable(wtPath: string): Promise<void> 
 	if (onlyHere > 0) throw new WorkspaceReclaimRefusedError("unique-commits", { path: wtPath, sha: head.stdout.trim(), commits: onlyHere });
 }
 
+/** The admin dir a linked worktree's `.git` file names, read directly: git itself refuses a worktree whose HEAD is not written yet. */
+function linkedWorktreeAdminDir(wtPath: string): string | null {
+	try {
+		const link = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(joinPath(wtPath, ".git"), "utf8"));
+		return link ? resolvePath(wtPath, link[1]) : null;
+	} catch {
+		return null;
+	}
+}
+
 /**
  * A `git worktree add` killed mid-checkout: git's `initializing` lock is still on
  * it and no index was ever written (git writes it only once every file is out).
  * Plain `git status` reads such a tree as every file deleted and re-added.
  * See decisions/2026/12/12/reclaim-unfinished-worktree-checkout.md.
  */
-async function isUnfinishedCheckout(wtPath: string): Promise<boolean> {
-	const paths = await run(["git", "-C", wtPath, "rev-parse", "--path-format=absolute", "--git-path", "locked", "--git-path", "index"], wtPath);
-	if (!paths.ok) return false;
-	const [lockFile, indexFile] = paths.stdout.trim().split(/\r?\n/);
-	if (!lockFile || !indexFile) return false;
+function isUnfinishedCheckout(adminDir: string): boolean {
 	try {
-		if (readFileSync(lockFile, "utf8").trim() !== GIT_ADD_LOCK_REASON) return false;
+		if (readFileSync(joinPath(adminDir, "locked"), "utf8").trim() !== GIT_ADD_LOCK_REASON) return false;
 	} catch {
 		return false;
 	}
-	return !existsSync(indexFile);
+	return !existsSync(joinPath(adminDir, "index"));
 }
 
 /**
  * The checkout writes only paths HEAD has, and a killed one leaves some of them
- * missing or cut short — none of that is work. A file at a path HEAD does not
- * have cannot come from the checkout, so it is refused like any untracked file.
+ * missing or cut short — none of that is work. Anything else is refused: a file
+ * at a path HEAD lacks, anything inside a submodule path (the checkout never
+ * fills one), and, before HEAD exists, anything at all beside `.git`.
+ * Returns whether HEAD could be read.
  */
-async function assertUnfinishedCheckoutHoldsNoWork(wtPath: string): Promise<void> {
+async function assertUnfinishedCheckoutHoldsNoWork(wtPath: string, adminDir: string): Promise<boolean> {
+	const refuse = () => new WorkspaceReclaimRefusedError("dirty-dir", { path: wtPath });
 	const scratch = await mkdtemp(joinPath(tmpdir(), "dev3-reclaim-"));
 	try {
 		const env = { GIT_INDEX_FILE: joinPath(scratch, "index") };
-		const headIndex = await run(["git", "-C", wtPath, "read-tree", "HEAD"], wtPath, { env });
-		if (!headIndex.ok) throw new WorkspaceReclaimRefusedError("inspect-failed", { path: wtPath });
+		const headIndex = existsSync(joinPath(adminDir, "HEAD"))
+			? await run(["git", "-C", wtPath, "read-tree", "HEAD"], wtPath, { env })
+			: null;
+		if (!headIndex?.ok) {
+			if (readdirSync(wtPath).some((name) => name !== ".git")) throw refuse();
+			return false;
+		}
 		const foreign = await run(["git", "-C", wtPath, "ls-files", "--others", "--exclude-standard", "-z"], wtPath, { env });
 		if (!foreign.ok) throw new WorkspaceReclaimRefusedError("inspect-failed", { path: wtPath });
-		if (foreign.stdout.replaceAll("\0", "").trim()) throw new WorkspaceReclaimRefusedError("dirty-dir", { path: wtPath });
+		if (foreign.stdout.replaceAll("\0", "").trim()) throw refuse();
+		const staged = await run(["git", "-C", wtPath, "ls-files", "--stage", "-z"], wtPath, { env });
+		if (!staged.ok) throw new WorkspaceReclaimRefusedError("inspect-failed", { path: wtPath });
+		for (const entry of staged.stdout.split("\0")) {
+			if (!entry.startsWith("160000 ")) continue;
+			const submodule = joinPath(wtPath, entry.slice(entry.indexOf("\t") + 1));
+			if (!existsSync(submodule)) continue;
+			if (!statSync(submodule).isDirectory() || readdirSync(submodule).length > 0) throw refuse();
+		}
+		return true;
 	} finally {
 		await rm(scratch, { recursive: true, force: true });
 	}

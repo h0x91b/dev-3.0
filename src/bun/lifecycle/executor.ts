@@ -47,6 +47,7 @@ import { DEV3_HOME, OPS_DIR } from "../paths";
 import * as portPool from "../port-pool";
 import {
 	assertTaskPreparationActive,
+	getTaskPreparationSnapshot,
 	markTaskPreparationCancelled,
 	reportCurrentPreparationStage,
 	withTaskPreparationRunId,
@@ -1010,6 +1011,8 @@ async function killPreparationProcesses(taskId: string): Promise<void> {
 		reentrant,
 	} = markTaskPreparationCancelled(taskId);
 	for (const pid of pids) {
+		// Exited since (an earlier kill in this loop took it): its pid may already belong to something else.
+		if (!getTaskPreparationSnapshot(taskId)?.pids.includes(pid)) continue;
 		try {
 			// The whole tree: an orphaned child keeps writing into the task folder the cleanup below judges and removes.
 			await killProcessTree(pid);

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { spawn as cpSpawn } from "child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import type { Project, Task } from "../../shared/types";
 
@@ -74,6 +74,30 @@ describe("a worktree whose `git worktree add` never finished", () => {
 		expect(existsSync(join(wtPath, "notes.md"))).toBe(true);
 	});
 
+	it("is reclaimed when killed before git wrote its HEAD, unless something beside .git is there", async () => {
+		unfinishedCheckout();
+		const adminDir = readFileSync(join(wtPath, ".git"), "utf8").replace(/^gitdir:\s*/, "").trim();
+		renameSync(join(adminDir, "HEAD"), join(adminDir, "HEAD.lock"));
+		writeFileSync(join(wtPath, "notes.md"), "mine\n");
+		await expect(assertWorkspaceReclaimable(wtPath)).rejects.toMatchObject({ kind: "dirty-dir" });
+		rmSync(join(wtPath, "notes.md"));
+		await expect(assertWorkspaceReclaimable(wtPath)).resolves.toBeUndefined();
+
+		await expect(createWorktree(project(repo.local), task())).resolves.toMatchObject({ branchName: OWN });
+		expect(registrations(repo)).not.toContain("locked");
+	});
+
+	it("keeps anything inside a submodule path: the checkout never fills one", async () => {
+		const sha = g("git rev-parse HEAD", repo.local).trim();
+		g(`git update-index --add --cacheinfo 160000,${sha},vendor/lib && git commit -q -m submodule`, repo.local);
+		g(`git worktree add -q --no-checkout --lock --reason initializing -b ${OWN} "${wtPath}" HEAD`, repo.local);
+		mkdirSync(join(wtPath, "vendor", "lib"), { recursive: true });
+		await expect(assertWorkspaceReclaimable(wtPath)).resolves.toBeUndefined();
+
+		writeFileSync(join(wtPath, "vendor", "lib", "mine.txt"), "mine\n");
+		await expect(assertWorkspaceReclaimable(wtPath)).rejects.toMatchObject({ kind: "dirty-dir" });
+	});
+
 	it("is reclaimed once its checkout finished but the lock stayed behind", async () => {
 		g(`git worktree add -q --lock --reason initializing -b ${OWN} "${wtPath}" main`, repo.local);
 
@@ -97,19 +121,24 @@ describe.skipIf(process.platform === "win32")("cancelling a `git worktree add` m
 		return existsSync(wtPath) ? readdirSync(wtPath).filter((name) => name.endsWith(".txt")).length : 0;
 	}
 
-	it("kills the checkout under it, and the next start reclaims what it left", async () => {
+	// Detached is how dev3's own `run` starts git (a group leader); attached exercises the `ps` walk.
+	it.each([
+		{ detached: true, how: "its process group" },
+		{ detached: false, how: "the process tree" },
+	])("kills the checkout through $how, and the next start reclaims what it left", async ({ detached }) => {
 		for (let i = 0; i < FILES; i++) writeFileSync(join(repo.local, `f${i}.txt`), `${i}\n`);
 		g("git add . && git commit -q -m files && git push -q origin main", repo.local);
 		g('git config filter.slow.smudge "sleep 0.05; cat" && git config filter.slow.clean cat', repo.local);
 		writeFileSync(join(repo.local, ".git", "info", "attributes"), "*.txt filter=slow\n");
 
-		const add = cpSpawn("git", ["worktree", "add", "-q", "-b", OWN, wtPath, "main"], { cwd: repo.local, env: GIT_ENV, stdio: "ignore" });
+		const add = cpSpawn("git", ["worktree", "add", "-q", "-b", OWN, wtPath, "main"], { cwd: repo.local, env: GIT_ENV, stdio: "ignore", detached });
 		await vi.waitFor(() => expect(fileCount()).toBeGreaterThanOrEqual(3), { timeout: 10_000, interval: 20 });
 
 		const killed = await killProcessTree(add.pid!);
 
 		// Killing `git worktree add` alone left its `git reset --hard` writing on as an orphan.
-		expect(killed.length).toBeGreaterThan(1);
+		if (detached) expect(killed).toEqual([-add.pid!]);
+		else expect(killed.length).toBeGreaterThan(1);
 		const stoppedAt = fileCount();
 		await new Promise((resolve) => setTimeout(resolve, 400));
 		expect(fileCount()).toBe(stoppedAt);
