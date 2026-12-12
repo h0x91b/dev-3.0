@@ -14,15 +14,18 @@ import type {
 	HarnessModelOption,
 	HarnessModelRef,
 	HarnessStreamBlock,
+	HarnessAgentMessagePart,
+	HarnessUserPart,
 } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import type { HarnessEvent, HarnessStopCause, HarnessTurnOutcome } from "./protocol";
-import { lastRunHeld, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
+import { type HarnessStoppedBy, lastRunHeld, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
 import { runLockLive } from "./lock";
-import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox } from "./inbox";
+import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog } from "./inbox";
+import { batchParts, withUserParts } from "./user-parts";
 import { HarnessInboxTakenError, HarnessTaskBusyError, harnessSessionId, runHarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView } from "./tool-view";
@@ -47,7 +50,8 @@ const STOP_WAIT_MS = 15_000;
 interface TaskTurn {
 	runId: string | null;
 	worker: HarnessAccountWorker | null;
-	abortRequested: boolean;
+	/** Set once someone asked the turn to stop; its run-end records who. */
+	stoppedBy: HarnessStoppedBy | null;
 	/** The assistant message being streamed, as already pushed: a view opening mid-reply starts from it. */
 	message: HarnessStreamBlock[];
 	/** Assistant messages this turn has ended, each one stored by pi as it ended. */
@@ -58,6 +62,10 @@ interface TaskTurn {
 
 function clip(text: string, max: number): string {
 	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function clipPart(part: HarnessUserPart): HarnessUserPart {
+	return part.kind === "text" ? { ...part, text: clip(part.text, MAX_PUSHED_PROMPT_CHARS) } : { ...part, body: clip(part.body, MAX_PUSHED_PROMPT_CHARS) };
 }
 
 type StreamKind = HarnessStreamBlock["kind"];
@@ -206,8 +214,6 @@ export class HarnessConversations {
 	private boardMoves = new Map<string, Promise<void>>();
 	/** Tasks `stopTask` is tearing down: nothing new is queued or sent until `reopen`. */
 	private closing = new Set<string>();
-	/** Tasks whose last turn was stopped or never reached pi: a retry nobody asked for (`quiet`) leaves them be. */
-	private held = new Set<string>();
 
 	constructor(private deps: ConversationDeps) {}
 
@@ -249,12 +255,15 @@ export class HarnessConversations {
 		for (let attempt = 1; ; attempt++) {
 			const turn = this.turns.get(task.id);
 			const ended = turn?.messagesEnded;
-			const { messages, truncated } = await readHarnessTranscript(this.dir(project, task.id), harnessSessionId(task.id));
+			const dir = this.dir(project, task.id);
+			const transcript = await readHarnessTranscript(dir, harnessSessionId(task.id));
+			const { truncated } = transcript;
 			const now = this.turns.get(task.id);
 			if (attempt < MAX_TRANSCRIPT_READS && now && (now !== turn || now.messagesEnded !== ended)) continue;
 			// Same tick as the check: pushes already sent are in `reply`, and every later one continues it.
 			const runningRunId = now?.runId ?? null;
 			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block, text: block.kind === "thinking" ? clipMiddle(block.text, THINKING_LIMIT) : block.text })) : null;
+			const messages = withUserParts(transcript.messages, readLedger(dir), readInboxLog(dir));
 			return { messages, truncated, runningRunId, runningMessage, ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
 		}
 	}
@@ -316,7 +325,12 @@ export class HarnessConversations {
 	 * and drains the inbox now if no turn runs here; a running turn drains it as it ends (H4a-2).
 	 * `first` puts it ahead of what already waits: a task's description is its first message.
 	 */
-	enqueue(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { first?: boolean } = {}): { id: string } {
+	enqueue(
+		project: StorageProject & { id: string },
+		task: ConversationTask,
+		text: string,
+		options: { first?: boolean; origin?: HarnessAgentMessagePart } = {},
+	): { id: string } {
 		this.assertEnabled();
 		if (this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
 		const message = text.trim();
@@ -324,7 +338,7 @@ export class HarnessConversations {
 		if (message.length > MAX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_MESSAGE_CHARS} characters`);
 		// Sweeps the files of answered messages first, so they do not count against the inbox's bound.
 		this.waiting(project, task);
-		const { id } = enqueueInbox(this.dir(project, task.id), message, { first: options.first });
+		const { id } = enqueueInbox(this.dir(project, task.id), message, { first: options.first, origin: options.origin });
 		this.pushQueued(project, task);
 		void this.drain(project, task);
 		return { id };
@@ -340,7 +354,7 @@ export class HarnessConversations {
 		for (let attempt = 1; attempt <= 3; attempt++) {
 			if (!isOwnHarnessEnabled() || this.turns.has(task.id)) return;
 			// Reopening the view, or restarting dev3, after a Stop must not start the queue the user stopped.
-			if ((options.quiet || options.respectHold) && (this.held.has(task.id) || lastRunHeld(readLedger(this.dir(project, task.id))))) return;
+			if ((options.quiet || options.respectHold) && lastRunHeld(readLedger(this.dir(project, task.id)))) return;
 			// A task deleted meanwhile, or a board that cannot be read: nothing to send to.
 			const live = await this.deps.liveTask(ids).catch(() => null);
 			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;
@@ -349,7 +363,8 @@ export class HarnessConversations {
 			const batch = inboxBatch(this.waiting(project, live), MAX_MESSAGE_CHARS);
 			if (batch.length === 0) return;
 			try {
-				await this.send(project, live, inboxPrompt(batch), batch.map((message) => message.id));
+				const parts = batchParts(batch, readInboxLog(this.dir(project, live.id)));
+				await this.send(project, live, inboxPrompt(batch), batch.map((message) => message.id), parts);
 				this.pushQueued(project, live);
 				return;
 			} catch (error) {
@@ -364,7 +379,13 @@ export class HarnessConversations {
 	}
 
 	/** Starts one turn and resolves once it holds the task's lock; the turn's events arrive as pushes. */
-	async send(project: StorageProject & { id: string }, task: ConversationTask, text: string, inboxIds?: readonly string[]): Promise<{ runId: string }> {
+	async send(
+		project: StorageProject & { id: string },
+		task: ConversationTask,
+		text: string,
+		inboxIds?: readonly string[],
+		parts?: HarnessUserPart[],
+	): Promise<{ runId: string }> {
 		this.assertEnabled();
 		const prompt = text.trim();
 		if (!prompt) throw new Error("An empty message is not sent");
@@ -374,7 +395,7 @@ export class HarnessConversations {
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { runId: null, worker: null, abortRequested: false, message: [], messagesEnded: 0, settled: new Promise((resolve) => (settle = resolve)) };
+		const entry: TaskTurn = { runId: null, worker: null, stoppedBy: null, message: [], messagesEnded: 0, settled: new Promise((resolve) => (settle = resolve)) };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -384,7 +405,7 @@ export class HarnessConversations {
 			const { choice } = await this.composer(project, task.id);
 			if (!choice) throw new HarnessNoAccountError();
 			entry.worker = this.deps.worker(await this.deps.account(choice.accountId));
-			return await this.start(project, task, prompt, choice, entry, release, inboxIds);
+			return await this.start(project, task, prompt, choice, entry, release, inboxIds, parts);
 		} catch (error) {
 			release();
 			throw error;
@@ -399,6 +420,7 @@ export class HarnessConversations {
 		entry: TaskTurn,
 		release: () => void,
 		inboxIds?: readonly string[],
+		parts?: HarnessUserPart[],
 	): Promise<{ runId: string }> {
 		const worker = entry.worker as HarnessAccountWorker;
 		const ids = { projectId: project.id, taskId: task.id };
@@ -449,14 +471,21 @@ export class HarnessConversations {
 			worker,
 			prompt,
 			inboxIds,
+			stoppedBy: () => entry.stoppedBy,
 			model: choice.model ?? undefined,
 			onStarted: (runId) => {
 				entry.runId = runId;
-				this.held.delete(task.id);
 				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started" }));
-				this.deps.push({ ...ids, runId, kind: "turn-started", prompt: clip(prompt, MAX_PUSHED_PROMPT_CHARS), at: new Date().toISOString() });
+				this.deps.push({
+					...ids,
+					runId,
+					kind: "turn-started",
+					prompt: clip(prompt, MAX_PUSHED_PROMPT_CHARS),
+					at: new Date().toISOString(),
+					...(parts ? { parts: parts.map(clipPart) } : {}),
+				});
 				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
-				if (entry.abortRequested) worker.abort(runId);
+				if (entry.stoppedBy) worker.abort(runId);
 				// A worker that answered before the turn was handed back to us: its first events are not lost.
 				for (const event of early.splice(0)) forward(runId, event);
 				started(runId);
@@ -471,11 +500,7 @@ export class HarnessConversations {
 		});
 		// What arrived during a turn pi answered goes out as the next one. A stopped turn, or one that never
 		// reached pi (refused, failed), drains nothing: the next would end the same way, again and again.
-		const after = (answered: boolean): boolean => {
-			const drainNext = answered && entry.runId !== null && !entry.abortRequested;
-			if (entry.runId && !drainNext) this.held.add(task.id);
-			return drainNext;
-		};
+		const after = (answered: boolean): boolean => answered && entry.runId !== null && !entry.stoppedBy;
 		void turn
 			.then(
 				(result) => {
@@ -495,10 +520,10 @@ export class HarnessConversations {
 	}
 
 	/** True when a turn of this task was running or starting here; one still starting stops as it starts. */
-	abort(taskId: string): boolean {
+	abort(taskId: string, by: HarnessStoppedBy = "user"): boolean {
 		const entry = this.turns.get(taskId);
 		if (!entry) return false;
-		entry.abortRequested = true;
+		entry.stoppedBy ??= by;
 		if (entry.runId && entry.worker) entry.worker.abort(entry.runId);
 		return true;
 	}
@@ -507,7 +532,7 @@ export class HarnessConversations {
 	async stopTask(taskId: string, waitMs = STOP_WAIT_MS): Promise<void> {
 		this.closing.add(taskId);
 		const entry = this.turns.get(taskId);
-		if (!entry || !this.abort(taskId)) return;
+		if (!entry || !this.abort(taskId, "teardown")) return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		await Promise.race([entry.settled, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
 		clearTimeout(timer);

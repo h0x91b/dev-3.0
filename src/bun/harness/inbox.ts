@@ -4,12 +4,15 @@
  * took and its `run-end` says whether pi got them, so a message pi had is never sent twice and
  * one a turn could not deliver (refused, failed before the prompt) waits for the next turn.
  */
-import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { HarnessAgentMessagePart } from "../../shared/harness-conversation";
 import type { LedgerRecord } from "./ledger";
 
 export const INBOX_DIR = "inbox";
+/** One line per queued message: what the view needs to show who sent it, kept after its file goes. */
+export const INBOX_LOG_FILE = "messages.jsonl";
 /** Past either bound a new message is refused, so a task nothing drains cannot fill the disk. */
 export const MAX_INBOX_MESSAGES = 50;
 export const MAX_INBOX_BYTES = 2_000_000;
@@ -20,6 +23,38 @@ export interface InboxMessage {
 	id: string;
 	at: string;
 	text: string;
+}
+
+/**
+ * What dev3 recorded when it queued a message: its trimmed length and hash, so the view can find exactly this
+ * text in pi's stored prompt, and its sender when another agent sent it. The only source of a traffic card.
+ */
+export interface InboxLogRecord {
+	id: string;
+	chars: number;
+	sha256: string;
+	origin?: HarnessAgentMessagePart;
+}
+
+export function inboxTextHash(text: string): string {
+	return createHash("sha256").update(text).digest("hex");
+}
+
+/** The recorded messages by id; a torn or unknown line is skipped. */
+export function readInboxLog(dir: string): Map<string, InboxLogRecord> {
+	const path = join(dir, INBOX_LOG_FILE);
+	const records = new Map<string, InboxLogRecord>();
+	if (!existsSync(path)) return records;
+	for (const line of readFileSync(path, "utf8").split("\n")) {
+		if (!line.trim()) continue;
+		try {
+			const record = JSON.parse(line) as InboxLogRecord;
+			if (typeof record?.id === "string" && typeof record.chars === "number" && typeof record.sha256 === "string") records.set(record.id, record);
+		} catch {
+			// Torn by a crash mid-append.
+		}
+	}
+	return records;
 }
 
 export class HarnessInboxFullError extends Error {
@@ -60,7 +95,7 @@ let lastStamp = 0;
  * Queues `text`; the name sorts by arrival, and an exclusive create never overwrites another message.
  * `first` puts it ahead of everything already waiting (a task's description, decision B).
  */
-export function enqueueInbox(dir: string, text: string, options: { now?: Date; first?: boolean } = {}): InboxMessage {
+export function enqueueInbox(dir: string, text: string, options: { now?: Date; first?: boolean; origin?: HarnessAgentMessagePart } = {}): InboxMessage {
 	const now = options.now ?? new Date();
 	const files = inboxFiles(dir);
 	let bytes = Buffer.byteLength(text);
@@ -74,6 +109,10 @@ export function enqueueInbox(dir: string, text: string, options: { now?: Date; f
 	if (files.length >= MAX_INBOX_MESSAGES || bytes > MAX_INBOX_BYTES) throw new HarnessInboxFullError(files.length);
 	const message: InboxMessage = { id: randomUUID(), at: now.toISOString(), text };
 	mkdirSync(inboxPath(dir), { recursive: true });
+	// Recorded before the message exists: a message with no record would show as plain text, never the reverse.
+	const sent = text.trim();
+	const record: InboxLogRecord = { id: message.id, chars: sent.length, sha256: inboxTextHash(sent), ...(options.origin ? { origin: options.origin } : {}) };
+	appendFileSync(join(dir, INBOX_LOG_FILE), `${JSON.stringify(record)}\n`);
 	let stamp = 0;
 	if (!options.first) stamp = lastStamp = Math.max(now.getTime(), lastStamp + 1);
 	writeFileSync(join(inboxPath(dir), inboxFileName(stamp, message.id)), JSON.stringify(message), { flag: "wx" });
@@ -170,7 +209,7 @@ export function inboxBatch(messages: InboxMessage[], maxChars: number): InboxMes
 	return batch;
 }
 
-const INBOX_SEPARATOR = "\n\n";
+export const INBOX_SEPARATOR = "\n\n";
 
 export function inboxPrompt(batch: InboxMessage[]): string {
 	return batch.map((message) => message.text.trim()).join(INBOX_SEPARATOR);

@@ -29,12 +29,35 @@ interface HarnessMessageBase {
 	at: string;
 }
 
+/** Who sent a message dev3 delivered to the agent, as dev3 recorded it at delivery: never read back out of the text. */
+export type HarnessMessageSender =
+	/** `ref` is the sender's `<seq:N>` (or id) as the receiver resolves it; `role` its task type, when not standard. */
+	| { kind: "task"; ref: string; title?: string; role?: string }
+	/** An external sender (`dev3 message --as-sender`): self-asserted, it attributes and does not prove. */
+	| { kind: "external"; id: string; label: string };
+
+/** A message another agent sent, as dev3 delivered it: sender, subject and body from the delivery's own record. */
+export interface HarnessAgentMessagePart {
+	kind: "agent-message";
+	from: HarnessMessageSender;
+	subject?: string;
+	body: string;
+}
+
+/**
+ * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
+ * delivered that message; text that merely looks like an envelope stays `text`.
+ */
+export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart;
+
 export type HarnessTranscriptMessage = HarnessMessageBase &
 	(
 		| {
 				role: "user";
-				/** As typed. */
+				/** As pi stored it. */
 				text: string;
+				/** Set when dev3 delivered this turn from its inbox and every piece matches what it recorded. */
+				parts?: HarnessUserPart[];
 		  }
 		| {
 				role: "assistant";
@@ -102,7 +125,7 @@ interface HarnessConversationEventBase {
 
 export type HarnessConversationEvent = HarnessConversationEventBase &
 	(
-		| { kind: "turn-started"; prompt: string; at: string }
+		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[] }
 		| { kind: "assistant-delta"; delta: string }
 		| { kind: "thinking-delta"; delta: string }
 		/** One assistant message finished; the next delta starts a new one. */

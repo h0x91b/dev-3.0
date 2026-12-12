@@ -79,7 +79,7 @@ import {
 	savedAgentVerdict,
 } from "../rpc-handlers/tmux-pty";
 import { resolveOperationalProjectConfig } from "../rpc-handlers/settings-config";
-import { reopenHarnessTask, stopHarnessTaskTurn } from "../rpc-handlers/harness-conversation";
+import { reopenHarnessTask, stopHarnessTaskTurn, wakeHarnessTask } from "../rpc-handlers/harness-conversation";
 import {
 	buildGeneratedScriptRunnerCommand,
 	buildScriptRunnerCommand,
@@ -1122,9 +1122,9 @@ function prStatusUnchanged(task: Task, payload: { prNumber?: number; prUrl?: str
 	return samePrStatus(fresh, saved);
 }
 
-/** A harness task woken from hibernation takes messages again: lift the hold its teardown put on its queue. */
+/** A harness task woken from hibernation takes messages again, and sends what its teardown left queued. */
 function liftHarnessHoldOnWake(task: Task, patch: Partial<Task> | undefined): void {
-	if (patch?.hibernated === false && isHarnessTask(task)) reopenHarnessTask(task.id);
+	if (patch?.hibernated === false && isHarnessTask(task)) wakeHarnessTask({ projectId: task.projectId, taskId: task.id });
 }
 
 export async function executeLifecycleEffect(

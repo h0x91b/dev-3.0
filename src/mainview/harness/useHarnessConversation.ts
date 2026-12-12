@@ -5,6 +5,7 @@ import type {
 	HarnessConversation,
 	HarnessConversationEvent,
 	HarnessToolResult,
+	HarnessUserPart,
 } from "../../shared/harness-conversation";
 import { api } from "../rpc";
 
@@ -16,6 +17,8 @@ export interface HarnessLiveTurn {
 	runId: string;
 	/** Empty when the view opened onto a turn already running: its prompt is in the transcript. */
 	prompt: string;
+	/** The host's split of a turn it delivered from the inbox: who sent each piece. */
+	parts?: HarnessUserPart[];
 	blocks: HarnessLiveBlock[];
 	/** The last text or thinking block is still arriving; a delta of its kind continues it. */
 	open: boolean;
@@ -87,7 +90,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
 			if (event.kind === "turn-started") {
 				setEnded(null);
-				setLive({ runId: event.runId, prompt: event.prompt, blocks: [], open: false });
+				setLive({ runId: event.runId, prompt: event.prompt, ...(event.parts ? { parts: event.parts } : {}), blocks: [], open: false });
 				return;
 			}
 			if (event.kind === "turn-ended") {

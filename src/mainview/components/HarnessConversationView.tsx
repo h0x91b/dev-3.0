@@ -1,11 +1,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import type { HarnessAgentMessagePart, HarnessBlock, HarnessToolResult, HarnessTranscriptMessage, HarnessUserPart } from "../../shared/harness-conversation";
 import { type OpenTools, OpenToolsContext, ThinkingCard, ToolCard, type ToolState } from "../harness/HarnessBlocks";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useT } from "../i18n";
-import { type PromptSegment, promptSegments } from "../../shared/agent-envelope-segments";
 import { AgentTrafficIcon } from "./HeaderIcons";
+import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
 
@@ -24,59 +24,54 @@ const ROLE_LABEL_KEYS: Record<string, TranslationKey> = {
 	"board-cleanup": "createTask.taskTypeCleanup",
 };
 
-/** `<seq:12>` reads as `#12`; a raw task id as its short form. */
-function senderName(segment: Extract<PromptSegment, { kind: "agent-message" }>): string {
-	if (segment.fromSender) return segment.fromSender;
-	const seq = /^<seq:(.+)>$/.exec(segment.fromTask ?? "");
-	if (seq) return `#${seq[1]}`;
-	return (segment.fromTask ?? "").slice(0, 8);
-}
-
-function TrafficCard({ segment }: { segment: Extract<PromptSegment, { kind: "agent-message" }> }) {
+/**
+ * Another agent's message, shown from what dev3 recorded when it delivered it (review 2575 B1): the view never
+ * reads a sender out of text, so a body imitating an envelope is only ever this card's body.
+ */
+function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePart; projectId: string; taskId: string }) {
 	const t = useT();
-	const roleKey = segment.fromRole ? ROLE_LABEL_KEYS[segment.fromRole] : undefined;
+	const { from } = part;
+	const role = from.kind === "task" ? from.role : undefined;
+	const roleKey = role ? ROLE_LABEL_KEYS[role] : undefined;
 	return (
 		<article className="w-full max-w-[85%] self-end rounded-xl bg-agent/5 px-3.5 py-2.5 ring-1 ring-inset ring-agent/30" data-testid="harness-traffic-message">
 			<h3 className="flex min-w-0 items-center gap-1.5 text-xs text-agent">
 				<AgentTrafficIcon className="h-3.5 w-3.5 shrink-0" />
-				<span className="shrink-0 font-semibold">{t("harness.trafficFrom", { sender: senderName(segment) })}</span>
-				{segment.fromTitle && <span className="min-w-0 truncate text-fg-3">{segment.fromTitle}</span>}
-				{segment.fromRole && (
-					<span className="shrink-0 rounded-full bg-agent/15 px-1.5 text-micro font-medium">{roleKey ? t(roleKey) : segment.fromRole}</span>
-				)}
+				<span className="shrink-0 font-semibold">
+					{t("harness.trafficFrom")}{" "}
+					{from.kind === "task" ? <TaskRefText text={from.ref} contextProjectId={projectId} taskId={taskId} pathLinks={false} /> : from.label}
+				</span>
+				{from.kind === "task" && from.title && <span className="min-w-0 truncate text-fg-3">{from.title}</span>}
+				{role && <span className="shrink-0 rounded-full bg-agent/15 px-1.5 text-micro font-medium">{roleKey ? t(roleKey) : role}</span>}
 			</h3>
-			{segment.subject && <p className="mt-1 text-sm font-medium text-fg text-pretty">{segment.subject}</p>}
-			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2">{segment.body}</p>
+			{part.subject && <p className="mt-1 text-sm font-medium text-fg text-pretty">{part.subject}</p>}
+			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2">
+				<TaskRefText text={part.body} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
+			</p>
 		</article>
 	);
 }
 
-function PrStatusCard({ body }: { body: string }) {
-	const t = useT();
-	return (
-		<article className="w-full max-w-[85%] self-end rounded-xl bg-raised px-3.5 py-2.5" data-testid="harness-pr-status-message">
-			<h3 className="text-xs font-semibold text-fg-3">{t("harness.prStatus")}</h3>
-			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2">{body}</p>
-		</article>
-	);
+interface UserBubbleProps {
+	text: string;
+	/** The host's split of a turn it delivered; without it the whole text is the user's. */
+	parts?: HarnessUserPart[];
+	projectId: string;
+	taskId: string;
 }
 
 // Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
-const UserBubble = memo(function UserBubble({ text }: { text: string }) {
+const UserBubble = memo(function UserBubble({ text, parts, projectId, taskId }: UserBubbleProps) {
 	const t = useT();
-	// A message another agent sent (or a PR note) is shown as what it is, not as the user's words.
-	const segments = useMemo(() => promptSegments(text), [text]);
 	return (
 		<div className="flex flex-col items-end gap-2">
-			{segments.map((segment, index) =>
-				segment.kind === "agent-message" ? (
-					<TrafficCard key={index} segment={segment} />
-				) : segment.kind === "pr-status" ? (
-					<PrStatusCard key={index} body={segment.body} />
+			{(parts ?? [{ kind: "text", text }]).map((part, index) =>
+				part.kind === "agent-message" ? (
+					<TrafficCard key={index} part={part} projectId={projectId} taskId={taskId} />
 				) : (
 					<article key={index} className="flex w-full justify-end" data-testid="harness-user-message">
 						<h3 className="sr-only">{t("harness.you")}</h3>
-						<p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-raised px-3.5 py-2 text-sm text-fg">{segment.text}</p>
+						<p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-raised px-3.5 py-2 text-sm text-fg">{part.text}</p>
 					</article>
 				),
 			)}
@@ -310,7 +305,7 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 							)}
 							{messages.map((message, index) =>
 								message.role === "user" ? (
-									<UserBubble key={messageKey(message, index)} text={message.text} />
+									<UserBubble key={messageKey(message, index)} text={message.text} parts={message.parts} projectId={projectId} taskId={taskId} />
 								) : (
 									<AgentMessage
 										key={messageKey(message, index)}
@@ -324,7 +319,7 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 									/>
 								),
 							)}
-							{live?.prompt && <UserBubble text={live.prompt} />}
+							{live?.prompt && <UserBubble text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
 							{liveTurn && liveTurn.blocks.length > 0 && (
 								<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
 							)}

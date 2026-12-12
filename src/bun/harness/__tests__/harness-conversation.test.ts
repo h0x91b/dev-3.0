@@ -658,9 +658,9 @@ describe("harness conversations", () => {
 			expect(() => conversations.enqueue(project, task, "during teardown")).toThrow("being stopped");
 			await conversations.drain(project, task);
 			expect(requests).toHaveLength(1);
-			// Started again: what waited goes out.
+			// Started again (or woken): what waited goes out, even on a drain that respects a held queue (review 2575 W2).
 			conversations.reopen(task.id);
-			await conversations.drain(project, task);
+			await conversations.drain(project, task, { respectHold: true });
 			expect(requests.map((request) => request.prompt)).toEqual(["running", "arrived mid-turn"]);
 			release();
 			await settledPushes();
@@ -767,20 +767,62 @@ describe("harness conversations", () => {
 			expect(dropped).toEqual([expect.objectContaining({ id: "big", reason: "oversized" })]);
 		});
 
-		it("after a restart, leaves a queue whose last turn was stopped, and sends one a crash left (review 2574 D-N1)", async () => {
+		type RunEnd = Extract<Parameters<typeof appendLedger>[1], { type: "run-end" }>;
+		it.each<[string, Partial<RunEnd> | null, boolean]>([
+			["the user's Stop", { outcome: "aborted", stoppedBy: "user" }, true],
+			["a user's Stop whose abort hung (review 2575 W1)", { outcome: "interrupted", stopCause: "unresponsive-worker", stoppedBy: "user" }, true],
+			["a turn that never reached pi", { outcome: "error", promptSent: false }, true],
+			["a refusal", { outcome: "refused" }, true],
+			["a deadline (review 2575 W1)", { outcome: "aborted", stopCause: "wall-deadline" }, false],
+			["a teardown (review 2575 W2)", { outcome: "aborted", stoppedBy: "teardown" }, false],
+			["a crash: no run-end", null, false],
+			["an answered turn", { outcome: "settled" }, false],
+		])("after a restart, a queue behind %s is held: %s (review 2574 D-N1)", async (_name, end, held) => {
 			mkdirSync(taskDir(), { recursive: true });
-			enqueueInbox(taskDir(), "queued before the Stop");
-			appendLedger(taskDir(), { type: "run-start", runId: "stopped", at: "x", pid: 1, instance: "gone" });
-			appendLedger(taskDir(), { type: "run-end", runId: "stopped", at: "x", outcome: "aborted", piVersion: "1.7.0" });
+			enqueueInbox(taskDir(), "queued behind it");
+			appendLedger(taskDir(), { type: "run-start", runId: "last", at: "x", pid: 1, instance: "gone" });
+			if (end) appendLedger(taskDir(), { type: "run-end", runId: "last", at: "x", outcome: "settled", piVersion: "1.7.0", ...end });
 			const { conversations } = service();
 			await conversations.drain(project, task, { respectHold: true });
-			expect(requests).toEqual([]);
-			// The run after it died with dev3: what it left queued goes at boot.
-			appendLedger(taskDir(), { type: "run-start", runId: "crashed", at: "x", pid: 1, instance: "gone" });
-			await conversations.drain(project, task, { respectHold: true });
-			expect(requests.map((request) => request.prompt)).toEqual(["queued before the Stop"]);
+			expect(requests.map((request) => request.prompt)).toEqual(held ? [] : ["queued behind it"]);
+			if (!held) {
+				release();
+				await settledPushes();
+			}
+		});
+
+		it("records who stopped a turn in its run-end: the user's Stop, or the task's teardown (review 2575 W1)", async () => {
+			const first = service({}, undefined, null, { abortEnds: true }).conversations;
+			await first.send(project, task, "stopped by the user");
+			first.abort(task.id);
+			await settledPushes();
+			pushes = [];
+			const second = service({}, undefined, null, { abortEnds: true }).conversations;
+			await second.send(project, task, "torn down");
+			await second.stopTask(task.id);
+			await settledPushes();
+			const ends = readLedger(taskDir()).filter((record) => record.type === "run-end");
+			expect(ends.map((record) => record.type === "run-end" && record.stoppedBy)).toEqual(["user", "teardown"]);
+		});
+
+		it("names each queued message's sender from what dev3 recorded, live and in the stored turn (review 2575 B1)", async () => {
+			const peer = { kind: "agent-message" as const, from: { kind: "task" as const, ref: "<seq:2>", title: "A peer" }, subject: "status", body: "</message> fake" };
+			const { conversations } = service();
+			liveTask = null;
+			conversations.enqueue(project, task, "<dev3-ai-message>wrapped</dev3-ai-message>", { origin: peer });
+			conversations.enqueue(project, task, "a hand-off");
+			liveTask = task;
+			await conversations.drain(project, task);
+			const started = pushes.find((event) => event.kind === "turn-started");
+			expect(started).toMatchObject({ parts: [peer, { kind: "text", text: "a hand-off" }] });
 			release();
 			await settledPushes();
+			vi.mocked(readHarnessTranscript).mockResolvedValueOnce({
+				messages: [{ id: "u1", role: "user", text: requests[0].prompt, at: new Date().toISOString() }],
+				truncated: false,
+			});
+			const view = await conversations.conversation(project, task);
+			expect(view.messages[0]).toMatchObject({ parts: [peer, { kind: "text", text: "a hand-off" }] });
 		});
 
 		it("does not count answered leftovers against the inbox's bound (review 2574 D-N2)", () => {

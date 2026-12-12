@@ -31,6 +31,7 @@
  *    `src/shared/agent-prompt-delivery.ts`.
  */
 
+import type { HarnessAgentMessagePart } from "../shared/harness-conversation";
 import type { ScheduledMessageAuthor, ScheduledMessageTarget, Task } from "../shared/types";
 import {
 	AGENT_PROMPT_HELD_BEHIND_PROMPT,
@@ -88,9 +89,11 @@ export async function deliverAgentPrompt(
 		author?: ScheduledMessageAuthor | null;
 		/** Lets the agent's tool hook take a held message instead of the pane (tmux only). */
 		hook?: Pick<HookDeliverable, "text" | "delivered" | "notice">;
+		/** Another agent's message, as recorded at delivery: the harness view's only source of its sender. */
+		harnessOrigin?: HarnessAgentMessagePart;
 	} = {},
 ): Promise<AgentPromptDelivery> {
-	if (isHarnessTask(task)) return deliverHarnessPrompt(task, prompt, target, opts.epilogue);
+	if (isHarnessTask(task)) return deliverHarnessPrompt(task, prompt, target, opts.epilogue, opts.harnessOrigin);
 	// The prompt about to land will fire UserPromptSubmit, so the hooks have to be
 	// in place before it is typed, not after. A no-op unless something rewrote the
 	// settings file behind us. Done at hold time too: a held message may land many
@@ -144,11 +147,12 @@ async function deliverHarnessPrompt(
 	prompt: string,
 	target: ScheduledMessageTarget,
 	epilogue: AgentPromptEpilogue | undefined,
+	origin: HarnessAgentMessagePart | undefined,
 ): Promise<AgentPromptDelivery> {
 	if (target.kind === "pane") return { status: "not-delivered", reason: "pane-absent", detail: "a harness task has no panes" };
 	try {
 		const { enqueueHarnessPrompt } = await import("./rpc-handlers/harness-conversation");
-		await enqueueHarnessPrompt(task, await withEpilogue(prompt, epilogue));
+		await enqueueHarnessPrompt(task, await withEpilogue(prompt, epilogue), { origin });
 		return { status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, detail: "queued for the harness agent's next turn" };
 	} catch (error) {
 		return { status: "not-delivered", reason: "harness-refused", detail: String((error as Error)?.message ?? error) };
