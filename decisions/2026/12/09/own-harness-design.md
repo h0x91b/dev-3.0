@@ -254,6 +254,13 @@ code stays: pi itself, and extension factories, which pi caches per cwd and clea
   - otherwise the account's saved pi decision, defaulting to `false`, because nobody can answer a prompt.
 - **No other path builds a session.** The runner never calls `createAgentSession` without its own loader and settings
   manager.
+- **The account dir adds nothing (fixed 2026-12-12).** Project trust gates only `<cwd>/.pi`. pi still auto-loads
+  user-scope resources from the agent dir: `extensions/`, `skills/`, `prompts/`, and `settings.json`'s `extensions`,
+  `packages` and `skills`. A file an agent drops into `~/.dev3.0/harness-accounts/<id>/` would therefore run in every
+  later turn of that account, `foreignCode` included. `harnessLoaderSources` (`turn.ts`) sets `noExtensions`,
+  `noSkills` and `noPromptTemplates`. So dev3's explicit `extensionPaths` is the only extension source, even for a
+  trusted project. Skills come only from `~/.agents/skills`, where dev3 installs its own. Contract scenario
+  `account-dir-resources`.
 - **The contract test:** H2a runs a `foreignCode` worktree carrying `.pi/extensions` and `.pi/settings.json`, and
   proves neither loads, also after an extension calls `ctx.reload()`.
 
@@ -746,6 +753,9 @@ builds, but it would make it the only setting that does.
   `Bun.$` or a native addon's own spawn, still gets the app's OS env, so without the account's variables or the privacy
   flags. The five patched calls cover what pi 1.7.0 uses; the `account-env-spawn` contract scenario guards the
   `!command` path. The full fix is account workers as child processes, which D1 rejected for memory.
+  `HOME` is the exception the other way: a Bun 1.3.14 Worker takes it from the OS env and ignores the `env` option's
+  value (measured), so pi's `~/.agents` lookups always see the app's real home. The contract test therefore starts its
+  driver with a scratch `HOME`.
 - **Loading code blocks the worker:** jiti compiles a TypeScript extension on the worker's thread, so a large
   extension on a slow machine is silent for seconds. A heartbeat that only counted silence would convict a healthy
   turn there, and CI did exactly that. So the worker announces each code load: the pi chunk and a turn's

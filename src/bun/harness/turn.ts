@@ -5,6 +5,8 @@
  * task-specific outlives the turn (design D1, "A turn"). The pi module is passed in, so this
  * file never imports pi itself — only types, which the bundler erases.
  */
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
@@ -70,6 +72,22 @@ const TERMINAL_ONLY_SKILLS: ReadonlySet<string> = new Set(["dev3", "dev3-tmux"])
 
 export function withoutTerminalSkills<T extends { skills: { name: string }[] }>(base: T): T {
 	return { ...base, skills: base.skills.filter((skill) => !TERMINAL_ONLY_SKILLS.has(skill.name)) };
+}
+
+/**
+ * What a turn's loader reads besides dev3's own list. pi auto-loads extensions, packages, skills and
+ * prompt templates from the agent dir and its settings.json, with no consent; the harness turns all of
+ * that off. Skills keep `~/.agents/skills` (HOME as pi reads it), where dev3 installs its own.
+ */
+export function harnessLoaderSources(extensionPaths: string[] = [], home = process.env.HOME || homedir()) {
+	const sharedSkills = join(home, ".agents", "skills");
+	return {
+		noExtensions: true,
+		additionalExtensionPaths: extensionPaths,
+		noSkills: true,
+		additionalSkillPaths: existsSync(sharedSkills) ? [sharedSkills] : [],
+		noPromptTemplates: true,
+	};
 }
 
 export const ASK_USER_TOOL = "ask_user";
@@ -373,7 +391,7 @@ export function startHarnessTurn(
 			agentDir,
 			settingsManager,
 			appendSystemPrompt: request.appendSystemPrompt,
-			additionalExtensionPaths: request.extensionPaths ?? [],
+			...harnessLoaderSources(request.extensionPaths),
 			agentsFilesOverride: (base) => ({ agentsFiles: contextFilesFor(base.agentsFiles, request.cwd, request.foreignCode) }),
 			// The terminal protocol would contradict the harness body this turn carries (no panes, turns own the status).
 			skillsOverride: withoutTerminalSkills,

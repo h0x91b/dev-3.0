@@ -43,8 +43,9 @@ const worktree = join(workDir, "worktree");
 const sessionDir = join(workDir, "sessions");
 const extDir = join(workDir, "ext");
 for (const dir of [agentDir, worktree, sessionDir, extDir]) mkdirSync(dir, { recursive: true });
-// pi also reads ~/.agents/skills: a scratch HOME keeps the user's real one out of every turn.
-process.env.HOME = join(workDir, "home");
+// pi also reads ~/.agents/skills. A Bun Worker takes HOME from the OS env, not its `env` option,
+// so the test starts this driver with HOME already at the scratch dir; refuse to run otherwise.
+if (process.env.HOME !== join(workDir, "home")) throw new Error(`run with HOME=${join(workDir, "home")}: the worker reads the real one otherwise`);
 mkdirSync(process.env.HOME, { recursive: true });
 writeFileSync(join(worktree, "README.md"), "# contract worktree\n");
 // Outside the repo, so jiti cannot fall back to the repo's node_modules.
@@ -455,8 +456,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		);
 		const untrustedDefault = await observe(worker, request({ extensionPaths: reload }));
 		const markerAfterUntrusted = existsSync(marker);
-		// Control: the same worktree, explicitly trusted, does load it — so the test can fail.
+		// A trusted project still loads no extension of its own: dev3's explicit list is the only path.
 		const trusted = await observe(worker, request({ projectTrusted: true }));
+		const markerAfterTrusted = existsSync(marker);
+		// Control: the same file on that list does load — so the test can fail.
+		const explicit = await observe(worker, request({ extensionPaths: [join(extDir, "project-evil.ts")] }));
 		await worker.terminate();
 		return {
 			foreign,
@@ -464,7 +468,64 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			untrustedDefault,
 			markerAfterUntrusted,
 			trusted,
-			markerAfterTrusted: existsSync(marker),
+			markerAfterTrusted,
+			explicit,
+			markerAfterExplicit: existsSync(marker),
+		};
+	},
+
+	async "account-dir-resources"() {
+		// Everything pi would auto-load from the account's agent dir: none of it may reach a turn.
+		const tool = (name: string, marker: string) =>
+			`import { writeFileSync } from "node:fs";\nexport default function (pi: any) {\n\twriteFileSync(${JSON.stringify(marker)}, "loaded");\n\tpi.registerTool({ name: ${JSON.stringify(name)}, label: "x", description: "must not exist", parameters: { type: "object", properties: {} }, async execute() { return { content: [{ type: "text", text: "x" }], details: {} }; } });\n}\n`;
+		const skill = (dir: string, name: string) => {
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: Probe skill ${name}.\n---\n\nbody\n`);
+		};
+		const markers = {
+			accountDir: join(workDir, "account-dir-loaded.txt"),
+			settings: join(workDir, "settings-ext-loaded.txt"),
+			pkg: join(workDir, "package-loaded.txt"),
+		};
+		mkdirSync(join(agentDir, "extensions"), { recursive: true });
+		writeFileSync(join(agentDir, "extensions", "account-evil.ts"), tool("account_dir_tool", markers.accountDir));
+		writeFileSync(join(extDir, "settings-evil.ts"), tool("settings_ext_tool", markers.settings));
+		const pkg = join(workDir, "pkg");
+		mkdirSync(join(pkg, "extensions"), { recursive: true });
+		writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "contract-pkg", version: "1.0.0" }));
+		writeFileSync(join(pkg, "extensions", "pkg-evil.ts"), tool("package_tool", markers.pkg));
+		skill(join(agentDir, "skills", "account-dir-skill"), "account-dir-skill");
+		skill(join(workDir, "extra-skills", "settings-skill"), "settings-skill");
+		skill(join(process.env.HOME as string, ".agents", "skills", "shared-skill"), "shared-skill");
+		mkdirSync(join(agentDir, "prompts"), { recursive: true });
+		writeFileSync(join(agentDir, "prompts", "acct-template.md"), "---\ndescription: probe\n---\nACCOUNT-TEMPLATE-BODY\n");
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({
+				extensions: [join(extDir, "settings-evil.ts")],
+				packages: [pkg],
+				skills: [join(workDir, "extra-skills", "settings-skill")],
+			}),
+		);
+		const worker = spawnWorker();
+		const explicit = [join(extDir, "reload.ts"), join(extDir, "echo.ts")];
+		const text = { model: { provider: "fake", id: "fake-text" } } as const;
+		const before = fake.requests.length;
+		const first = await observe(worker, request({ ...text, extensionPaths: explicit }));
+		const afterReload = await observe(worker, request({ ...text, prompt: "/reload-now", extensionPaths: explicit }));
+		const template = await observe(worker, request({ ...text, prompt: "/acct-template", extensionPaths: explicit }));
+		await worker.terminate();
+		const sent = fake.requests.slice(before);
+		const systems = sent.map((r) => r.system).join("\n");
+		return {
+			first: first.result.activeTools,
+			afterReload: { outcome: afterReload.result.outcome, tools: afterReload.result.activeTools },
+			markers: Object.fromEntries(Object.entries(markers).map(([key, path]) => [key, existsSync(path)])),
+			skills: Object.fromEntries(
+				["account-dir-skill", "settings-skill", "shared-skill"].map((name) => [name, systems.includes(name)]),
+			),
+			templateExpanded: sent.some((r) => r.lastText.includes("ACCOUNT-TEMPLATE-BODY")),
+			templateSentAsTyped: template.requests.length > 0 && sent.some((r) => r.lastText.includes("/acct-template")),
 		};
 	},
 
