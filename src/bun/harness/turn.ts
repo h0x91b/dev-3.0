@@ -5,7 +5,7 @@
  * task-specific outlives the turn (design D1, "A turn"). The pi module is passed in, so this
  * file never imports pi itself — only types, which the bundler erases.
  */
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 
@@ -37,6 +37,21 @@ export function projectTrustFor(request: Pick<HarnessTurnRequest, "foreignCode" 
 	return !request.foreignCode && request.projectTrusted === true;
 }
 
+/** Whether `path` is `root` or inside it. */
+export function isInsideDir(path: string, root: string): boolean {
+	const rel = relative(root, path);
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/**
+ * pi loads `AGENTS.md`/`CLAUDE.md` whatever the project trust. Someone else's branch must not
+ * write this agent's instructions, so a foreign-code turn drops the ones inside the worktree;
+ * the account's own (its agent dir) and those above the worktree stay.
+ */
+export function contextFilesFor<T extends { path: string }>(files: T[], cwd: string, foreignCode: boolean): T[] {
+	return foreignCode ? files.filter((file) => !isInsideDir(file.path, cwd)) : files;
+}
+
 /**
  * Session events as plain data for `postMessage`. A `message_update` carries the whole partial
  * message on every delta; only the delta crosses the thread, or a long reply costs O(n²).
@@ -66,6 +81,37 @@ function describe(error: unknown): string {
 	return String((error as Error)?.stack ?? error);
 }
 
+/** How long extensions get to clean up (MCP servers, their own state) when a turn ends. */
+export const SHUTDOWN_GRACE_MS = 5_000;
+
+/**
+ * pi's own teardown: `session_shutdown` first, so extensions close what `session_start` opened
+ * (the MCP extension's connections and stdio servers), then `dispose()`. A hung handler gets
+ * `graceMs`, never the worker. Resolves with what went wrong, if anything.
+ */
+async function closeSession(session: AgentSession, graceMs: number): Promise<string | undefined> {
+	let problem: string | undefined;
+	const runner = session.extensionRunner;
+	if (runner?.hasHandlers("session_shutdown")) {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const shutdown = runner.emit({ type: "session_shutdown", reason: "quit" }).then(
+			() => undefined,
+			(error: unknown) => `session_shutdown failed: ${describe(error)}`,
+		);
+		const timeout = new Promise<string>((resolve) => {
+			timer = setTimeout(() => resolve(`session_shutdown did not return within ${graceMs} ms`), graceMs);
+		});
+		problem = await Promise.race([shutdown, timeout]);
+		clearTimeout(timer);
+	}
+	try {
+		session.dispose();
+	} catch (error) {
+		problem ??= `dispose failed: ${describe(error)}`;
+	}
+	return problem;
+}
+
 export function startHarnessTurn(
 	pi: PiModule,
 	agentDir: string,
@@ -85,7 +131,7 @@ export function startHarnessTurn(
 		resolveDone = resolve;
 	});
 
-	const finish = (outcome: HarnessTurnResult["outcome"], error?: string, awaitDispose = true): void => {
+	const finish = (outcome: HarnessTurnResult["outcome"], error?: string): void => {
 		if (finished) return;
 		finished = true;
 		unsubscribe?.();
@@ -104,16 +150,16 @@ export function startHarnessTurn(
 			activeTools: session?.getActiveToolNames() ?? [],
 			durationMs: Math.round(performance.now() - startedAt),
 		};
-		// A hung turn is dropped, not awaited: dispose() aborts too, and that abort is what hangs.
-		if (session) {
-			try {
-				if (awaitDispose) session.dispose();
-				else queueMicrotask(() => session?.dispose());
-			} catch (disposeError) {
-				result.error ??= `dispose failed: ${describe(disposeError)}`;
-			}
+		if (!session) {
+			resolveDone(result);
+			return;
 		}
-		resolveDone(result);
+		const closing = closeSession(session, SHUTDOWN_GRACE_MS).then((closeError) => {
+			if (closeError) result.error ??= closeError;
+		});
+		// A hung turn is dropped, not awaited: its session closes in the background.
+		if (outcome === "interrupted") resolveDone(result);
+		else void closing.then(() => resolveDone(result));
 	};
 
 	const run = async (): Promise<void> => {
@@ -141,6 +187,7 @@ export function startHarnessTurn(
 			settingsManager,
 			appendSystemPrompt: request.appendSystemPrompt,
 			additionalExtensionPaths: request.extensionPaths ?? [],
+			agentsFilesOverride: (base) => ({ agentsFiles: contextFilesFor(base.agentsFiles, request.cwd, request.foreignCode) }),
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
@@ -216,7 +263,7 @@ export function startHarnessTurn(
 				}),
 			]);
 			clearTimeout(timer);
-			if (outcome === "interrupted") finish("interrupted", `abort() did not return within ${graceMs} ms`, false);
+			if (outcome === "interrupted") finish("interrupted", `abort() did not return within ${graceMs} ms`);
 			return outcome;
 		},
 	};

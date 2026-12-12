@@ -1,0 +1,51 @@
+/**
+ * Under Bun 1.3.14, `new Worker(path, { env })` sets only the worker's JS `process.env`. The
+ * synchronous `node:child_process` calls and `Bun.spawn`/`Bun.spawnSync`, given no `env`, hand
+ * the child the app process's OS environment instead: no account variables, no
+ * `PI_CODING_AGENT_DIR`, no privacy flags. pi spawns that way for `!command` config values (an
+ * API key from a keychain helper). The async `child_process` calls already pass the worker's env.
+ *
+ * This is the in-worker twin of `src/bun/spawn.ts`: every such call without an `env` gets the
+ * worker's `process.env`. Patched in place, so pi's named ESM imports see it too.
+ */
+
+type Options = { env?: NodeJS.ProcessEnv | Record<string, string | undefined> } | undefined;
+type AnyFn = (...args: unknown[]) => unknown;
+
+function withEnv(options: unknown, env: NodeJS.ProcessEnv): unknown {
+	if (options === undefined || options === null) return { env };
+	if (typeof options !== "object" || Array.isArray(options)) return options;
+	return (options as Options)?.env ? options : { ...(options as object), env };
+}
+
+export interface SpawnTargets {
+	childProcess: Record<string, unknown>;
+	bun: { spawn: unknown; spawnSync: unknown } | undefined;
+}
+
+export function inheritWorkerEnvInSpawns(targets: SpawnTargets, env: NodeJS.ProcessEnv = process.env): void {
+	const cp = targets.childProcess;
+	const execSync = cp.execSync as AnyFn;
+	// execSync(command, options?)
+	cp.execSync = function (command: unknown, options?: unknown) {
+		return execSync.call(this, command, withEnv(options, env));
+	};
+	// execFileSync / spawnSync (file, args?, options?)
+	for (const name of ["execFileSync", "spawnSync"] as const) {
+		const original = cp[name] as AnyFn;
+		cp[name] = function (file: unknown, args?: unknown, options?: unknown) {
+			if (Array.isArray(args)) return original.call(this, file, args, withEnv(options, env));
+			return original.call(this, file, withEnv(args, env));
+		};
+	}
+	const bun = targets.bun;
+	if (!bun) return;
+	// Bun.spawn / Bun.spawnSync (cmd[], options?) or ({ cmd, ...options })
+	for (const name of ["spawn", "spawnSync"] as const) {
+		const original = bun[name] as AnyFn;
+		bun[name] = function (this: unknown, cmd: unknown, options?: unknown) {
+			if (Array.isArray(cmd)) return original.call(this, cmd, withEnv(options, env));
+			return original.call(this, withEnv(cmd, env));
+		};
+	}
+}

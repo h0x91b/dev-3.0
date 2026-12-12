@@ -59,6 +59,9 @@ dev3-style gate extension. Nothing was installed and no global config was touche
 - **Cancel:** `session.abort()`. In RPC, abort at 800 ms into a 3 s call persisted `stopReason: "aborted"`.
   **Measured (SDK): `abort()` never returns while an extension handler's promise never settles.** It was still pending
   after a 5 s grace period, with the turn stuck at `tool_execution_start`.
+  *H2a:* a cancel can also land before any session exists: a fresh worker spends 0.2–0.5 s (seconds on a slow CI box)
+  importing the chunk. The worker keeps an abort for a turn still loading pi and ends that turn `aborted` before it
+  starts, so no model request and no tool runs (contract scenario `abort-cold`).
 
 ### 2. Transcript on disk
 
@@ -170,7 +173,10 @@ From <seq:2734>:
    get pi's no-UI defaults until H4b supplies the host UI.*
 6. `subscribe` → stream to the renderer.
 7. Await `prompt()` under the deadline.
-8. `dispose()`, then release the lock.
+8. Emit `session_shutdown` (bounded: 5 s, `SHUTDOWN_GRACE_MS`), then `dispose()`, then release the lock. pi's own
+   teardown does the same; without the event the MCP extension, which connects on every turn's `session_start`, would
+   leave its connections and stdio servers alive in the long-lived worker. *H2a: an interrupted turn closes its session
+   in the background instead of waiting.*
 
 Nothing task-specific outlives the turn: the model runtime, loader, session and listeners are all per turn. Only module
 code stays: pi itself, and extension factories, which pi caches per cwd and clears when the cwd changes.
@@ -207,11 +213,17 @@ code stays: pi itself, and extension factories, which pi caches per cwd and clea
 - **The contract test:** H2a runs a `foreignCode` worktree carrying `.pi/extensions` and `.pi/settings.json`, and
   proves neither loads, also after an extension calls `ctx.reload()`.
 
-`AGENTS.md` and `CLAUDE.md` context files load regardless of trust, as they do in pi.
+`AGENTS.md` and `CLAUDE.md` context files load regardless of trust in pi. *H2a:* dev3 keeps that for the user's own
+code, but a `foreignCode` turn drops the context files inside the worktree (`contextFilesFor` in `turn.ts`): someone
+else's branch must not write this agent's instructions. The account's own file (its agent dir) and any above the
+worktree still load; the agent can still read the branch's files as data with its tools.
 
 **Worker env (n1).** The worker's env is dev3's **patched** `process.env` (the PATH that `src/bun/spawn.ts` relies
 on) plus the account's variables. MCP stdio servers and extensions' own spawns inherit it. Bash additionally gets the
-task's variables through its `spawnHook`.
+task's variables through its `spawnHook`. *H2a:* under Bun 1.3.14 a Worker's `env` reaches only its JS `process.env`:
+the sync `child_process` calls and `Bun.spawn`/`spawnSync` without an `env` hand children the app's OS env. The
+worker patches those five to default to its own env before pi loads (`worker-spawn-env.ts`); pi's `!command` config
+values (an API key from a keychain helper) go through them. The async `child_process` calls already inherit.
 
 **Packaging and version (I3).**
 - `@earendil-works/pi-coding-agent` is an exact-version dependency (no `^`). It installs through the Artifactory
@@ -473,12 +485,16 @@ builds, but it would make it the only setting that does.
   Workers contain the event loop and the JS heap, not the process.
 - **Hung abort:** measured. The design abandons the session and recycles the worker, so a misbehaving extension costs
   every turn in its account's worker.
-- **Size:** pi adds about 12 MB to every install, about 2 MB per compressed download, including for users who never
-  enable the setting (D1, measured on a standalone bundle; S0 re-measures it on the real artifact).
+- **Size:** pi adds 15.2 MB to every install (measured on the packaged 1.7.0 chunk; the standalone estimate was
+  12 MB), about 2 MB per compressed download, including for users who never enable the setting.
 - **Proxy settings are inert in-process (S0, recorded in H2a, not fixed):** pi installs
   `undici.setGlobalDispatcher(new EnvHttpProxyAgent(…))`, but Bun's built-in undici only stores the dispatcher and Bun's
   `fetch` never uses it, so pi's proxy and idle-timeout settings do nothing under Bun. A gap for corporate-proxy users;
   H6 checks it with a real provider.
+- **Worker env is JS-only under Bun (recorded and contained in H2a):** a spawn path the worker does not patch, such as
+  `Bun.$` or a native addon's own spawn, still gets the app's OS env, so without the account's variables or the privacy
+  flags. The five patched calls cover what pi 1.7.0 uses; the `account-env-spawn` contract scenario guards the
+  `!command` path. The full fix is account workers as child processes, which D1 rejected for memory.
 - **Bun is not pi's declared host:** pi targets Node. A silent incompatibility in an untested path (MCP, codemode,
   OAuth) shows up as a turn failure, not a crash. H2a's contract tests are the guard.
 - **pi drift:** events, session format and SDK signatures belong to pi. A version upgrade is a dev3 change with the

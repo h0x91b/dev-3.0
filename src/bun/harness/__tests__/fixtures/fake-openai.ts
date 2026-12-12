@@ -13,6 +13,10 @@ export interface FakeRequestLog {
 	messages: number;
 	lastRole?: string;
 	tools: string[];
+	/** The bearer token pi sent: proves where the account's API key came from. */
+	authorization: string;
+	/** The system prompt, which carries the context files pi loaded. */
+	system: string;
 }
 
 export interface FakeOpenAI {
@@ -40,11 +44,11 @@ export const FAKE_MODELS = [
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
-export function fakeModelsJson(baseUrl: string): string {
+export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
 	const models = FAKE_MODELS.map((id) =>
 		id === "fake-image" ? { id, contextWindow: 128_000, input: ["text", "image"] } : { id, contextWindow: 128_000 },
 	);
-	return JSON.stringify({ providers: { fake: { baseUrl, api: "openai-completions", apiKey: "fake", models } } }, null, 2);
+	return JSON.stringify({ providers: { fake: { baseUrl, api: "openai-completions", apiKey, models } } }, null, 2);
 }
 
 type ChatMessage = { role: string; content: unknown };
@@ -68,6 +72,11 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				messages: messages.length,
 				lastRole: last?.role,
 				tools: (body.tools ?? []).map((t) => t.function?.name ?? ""),
+				authorization: req.headers.get("authorization") ?? "",
+				system: messages
+					.filter((m) => m.role === "system" || m.role === "developer")
+					.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
+					.join("\n"),
 			});
 			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
 			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);

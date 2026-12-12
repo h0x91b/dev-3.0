@@ -21,7 +21,7 @@ export interface HarnessAccountWorkerOptions {
 	accountId: string;
 	/** The account's pi config dir; becomes the worker's `PI_CODING_AGENT_DIR`. */
 	agentDir: string;
-	/** The account's own variables (provider keys, proxy), visible to pi and every spawn it makes. */
+	/** The account's own variables (provider keys, proxy). The worker passes them to every spawn pi makes (`worker-spawn-env.ts`). */
 	accountEnv?: Record<string, string>;
 	workerPath: string;
 	chunkPath: string;
@@ -103,7 +103,7 @@ export class HarnessAccountWorker {
 
 	runTurn(request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void): Promise<HarnessTurnResult> {
 		if (this.exited) return Promise.resolve(interruptedResult(request.runId, this.exitReason));
-		if (this.live.has(request.runId)) throw new Error(`harness turn ${request.runId} is already running`);
+		if (this.live.has(request.runId)) return Promise.reject(new Error(`harness turn ${request.runId} is already running`));
 		return new Promise((resolve) => {
 			this.live.set(request.runId, { onEvent, resolve });
 			this.send({ op: "turn", request });

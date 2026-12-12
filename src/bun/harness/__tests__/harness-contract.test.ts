@@ -21,7 +21,7 @@ interface Turn {
 	result: HarnessTurnResult;
 	events: Record<string, number>;
 	toolResults: string[];
-	requests: { model: string; messages: number }[];
+	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean }[];
 }
 
 const SCENARIOS = [
@@ -35,6 +35,9 @@ const SCENARIOS = [
 	"stray-throw",
 	"hung-abort",
 	"spin-terminate",
+	"abort-cold",
+	"shutdown",
+	"account-env-spawn",
 	"worker-env",
 	"codemode",
 	"image",
@@ -181,6 +184,38 @@ describe("§5: containment", () => {
 		expect(out.spinMs).toBeLessThan(30_000);
 	});
 
+	it("honours an abort sent while a fresh worker still loads pi: no model request, no tool", () => {
+		const out = output<{ result: HarnessTurnResult; events: string[]; requests: number; warm: Turn }>("abort-cold");
+		expect(out.result.outcome).toBe("aborted");
+		expect(out.events).toEqual([]);
+		expect(out.requests).toBe(0);
+		expect(out.warm.result.outcome).toBe("settled");
+	});
+
+	it("ends every turn with session_shutdown, so extensions close what session_start opened", () => {
+		const out = output<{ first: Turn; second: Turn; afterTwo: string[]; hung: Turn; hungMs: number; next: Turn }>(
+			"shutdown",
+		);
+		expect(out.afterTwo).toEqual(["start", "shutdown", "start", "shutdown"]);
+		expect(out.first.result.outcome).toBe("settled");
+	});
+
+	it("bounds a session_shutdown handler that never returns, and keeps the worker", () => {
+		const out = output<{ hung: Turn; hungMs: number; next: Turn }>("shutdown");
+		expect(out.hung.result.outcome).toBe("settled");
+		expect(out.hung.result.error).toContain("session_shutdown did not return within 5000 ms");
+		expect(out.hungMs).toBeGreaterThanOrEqual(4_900);
+		expect(out.hungMs).toBeLessThan(30_000);
+		expect(out.next.result.outcome).toBe("settled");
+	});
+
+	it("runs pi's own sync spawns (an API key from a helper command) with the account env", () => {
+		const out = output<{ turn: Turn; hostAccountOnly: string | null }>("account-env-spawn");
+		expect(out.turn.result.outcome).toBe("settled");
+		expect(out.turn.requests[0]?.authorization).toBe("Bearer key-from-account");
+		expect(out.hostAccountOnly).toBeNull();
+	});
+
 	it("gives the worker its own env: account dir, account vars, privacy flags; task vars reach bash only", () => {
 		const out = output<{ turn: Turn; hostAgentDir: string | null; hostAccountOnly: string | null }>("worker-env");
 		const line = out.turn.toolResults[0] ?? "";
@@ -229,6 +264,14 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 		const out = output<TrustOut>("foreign-trust");
 		expect(out.afterReload.result.outcome).toBe("settled");
 		expect(out.afterReload.result.activeTools).not.toContain("evil_tool");
+	});
+
+	it("keeps the branch's AGENTS.md out of a foreign-code turn's system prompt, and in an own-code one", () => {
+		const out = output<TrustOut>("foreign-trust");
+		expect(out.foreign.requests[0]?.worktreeContext).toBe(false);
+		expect(out.afterReload.requests).toEqual([]);
+		expect(out.untrustedDefault.requests[0]?.worktreeContext).toBe(true);
+		expect(out.trusted.requests[0]?.worktreeContext).toBe(true);
 	});
 
 	it("does load them for an explicitly trusted project (the control that lets the test fail)", () => {
