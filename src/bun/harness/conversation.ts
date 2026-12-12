@@ -1,0 +1,291 @@
+/**
+ * A harness task's conversation on the host (H2b): its transcript, the composer's account and
+ * model (design option B: host-owned, kept per task in its D2 folder), and sending a message as
+ * one turn whose events are pushed to the renderer. Never imports pi.
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type {
+	HarnessComposerAccount,
+	HarnessComposerChoice,
+	HarnessComposerState,
+	HarnessConversation,
+	HarnessConversationEvent,
+	HarnessModelOption,
+	HarnessModelRef,
+} from "../../shared/harness-conversation";
+import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
+import { isOwnHarnessEnabled } from "../harness-visibility";
+import type { HarnessAccountWorker } from "./account-worker";
+import { HarnessTaskBusyError, harnessSessionId, runHarnessTaskTurn } from "./run-turn";
+import { type HarnessAccount, HarnessUnavailableError } from "./runner";
+import { readHarnessTranscript } from "./transcript";
+
+export const COMPOSER_FILE = "composer.json";
+/** A message longer than this is refused rather than sent. */
+export const MAX_MESSAGE_CHARS = 100_000;
+/** Pushes carry at most this much of a prompt or an error; the transcript has the whole text. */
+export const MAX_PUSHED_PROMPT_CHARS = 8_000;
+export const MAX_PUSHED_ERROR_CHARS = 2_000;
+/** Text deltas are sent at most this often, or once this many characters wait. */
+export const DELTA_FLUSH_MS = 60;
+export const DELTA_FLUSH_CHARS = 4_096;
+const STOP_WAIT_MS = 15_000;
+
+interface TaskTurn {
+	runId: string | null;
+	worker: HarnessAccountWorker | null;
+	abortRequested: boolean;
+	/** Resolves once the turn has ended or the send failed. */
+	settled: Promise<void>;
+}
+
+function clip(text: string, max: number): string {
+	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** Coalesces pi's per-token deltas into a few pushes: each push is a message to every connected renderer. */
+class DeltaStream {
+	private pending = "";
+	private timer: ReturnType<typeof setTimeout> | null = null;
+	private closed = false;
+
+	constructor(private send: (delta: string) => void) {}
+
+	add(delta: string): void {
+		if (this.closed) return;
+		this.pending += delta;
+		if (this.pending.length >= DELTA_FLUSH_CHARS) this.flush();
+		else this.timer ??= setTimeout(() => this.flush(), DELTA_FLUSH_MS);
+	}
+
+	flush(): void {
+		if (this.timer) clearTimeout(this.timer);
+		this.timer = null;
+		if (!this.pending) return;
+		const delta = this.pending;
+		this.pending = "";
+		this.send(delta);
+	}
+
+	close(): void {
+		this.closed = true;
+	}
+}
+
+export interface ConversationTask {
+	id: string;
+	worktreePath: string | null;
+	foreignCode?: boolean;
+}
+
+export interface ConversationDeps {
+	dev3Home: string;
+	/** dev3's managed pi accounts and the registry's default one. */
+	piAccounts: () => Promise<{ accounts: HarnessComposerAccount[]; activeId: string | null }>;
+	/** pi's own startup model for an account (its settings.json), when set. */
+	defaultModel: (accountId: string) => HarnessModelRef | null;
+	/** The account's agent dir and env, as a terminal pi launch on it would get. */
+	account: (accountId: string) => Promise<HarnessAccount>;
+	worker: (account: HarnessAccount) => HarnessAccountWorker;
+	push: (event: HarnessConversationEvent) => void;
+}
+
+export class HarnessNoAccountError extends Error {
+	constructor() {
+		super("No signed-in pi account: add one in Settings → Accounts");
+		this.name = "HarnessNoAccountError";
+	}
+}
+
+function readJson<T>(path: string): T | null {
+	try {
+		return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as T) : null;
+	} catch {
+		return null;
+	}
+}
+
+function writeJson(path: string, value: unknown): void {
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function isChoice(value: unknown): value is HarnessComposerChoice {
+	const choice = value as HarnessComposerChoice | null;
+	return typeof choice?.accountId === "string" && (choice.model === null || (typeof choice.model?.provider === "string" && typeof choice.model.id === "string"));
+}
+
+/** The account and model the last message in any harness task went out with. */
+export function lastChoicePath(dev3Home: string): string {
+	return join(dev3Home, "data", "harness-composer.json");
+}
+
+export class HarnessConversations {
+	/** The turn running or starting in this dev3, by task id. */
+	private turns = new Map<string, TaskTurn>();
+
+	constructor(private deps: ConversationDeps) {}
+
+	private dir(project: StorageProject, taskId: string): string {
+		return harnessTaskDataDir(this.deps.dev3Home, project, taskId);
+	}
+
+	private assertEnabled(): void {
+		if (!isOwnHarnessEnabled()) {
+			throw new HarnessUnavailableError("disabled", "The own harness is off (Settings → Advanced Experience)");
+		}
+	}
+
+	/** The task's own choice, else the last one used anywhere, else the registry default, else any usable account. */
+	async composer(project: StorageProject, taskId: string): Promise<HarnessComposerState> {
+		const { accounts, activeId } = await this.deps.piAccounts();
+		const usable = accounts.filter((account) => account.signedIn);
+		const known = (choice: HarnessComposerChoice | null) => (choice && usable.some((a) => a.id === choice.accountId) ? choice : null);
+		const stored = readJson<unknown>(join(this.dir(project, taskId), COMPOSER_FILE));
+		const last = readJson<unknown>(lastChoicePath(this.deps.dev3Home));
+		const picked =
+			known(isChoice(stored) ? stored : null) ??
+			known(isChoice(last) ? last : null) ??
+			known(activeId ? { accountId: activeId, model: null } : null) ??
+			(usable[0] ? { accountId: usable[0].id, model: null } : null);
+		const choice = picked && { accountId: picked.accountId, model: picked.model ?? this.deps.defaultModel(picked.accountId) };
+		return { accounts, choice };
+	}
+
+	async conversation(project: StorageProject, task: ConversationTask): Promise<HarnessConversation> {
+		this.assertEnabled();
+		const { messages, truncated } = await readHarnessTranscript(this.dir(project, task.id), harnessSessionId(task.id));
+		return {
+			messages,
+			truncated,
+			runningRunId: this.turns.get(task.id)?.runId ?? null,
+			composer: await this.composer(project, task.id),
+		};
+	}
+
+	async models(accountId: string): Promise<HarnessModelOption[]> {
+		this.assertEnabled();
+		return this.deps.worker(await this.deps.account(accountId)).models();
+	}
+
+	async setChoice(project: StorageProject, taskId: string, choice: HarnessComposerChoice): Promise<HarnessComposerState> {
+		this.assertEnabled();
+		if (!isChoice(choice)) throw new Error("A composer choice needs an account id and a model or null");
+		const { accounts } = await this.deps.piAccounts();
+		if (!accounts.some((account) => account.id === choice.accountId)) throw new Error(`Unknown pi account ${choice.accountId}`);
+		writeJson(join(this.dir(project, taskId), COMPOSER_FILE), choice);
+		return this.composer(project, taskId);
+	}
+
+	/** Starts one turn and resolves once it holds the task's lock; the turn's events arrive as pushes. */
+	async send(project: StorageProject & { id: string }, task: ConversationTask, text: string): Promise<{ runId: string }> {
+		this.assertEnabled();
+		const prompt = text.trim();
+		if (!prompt) throw new Error("An empty message is not sent");
+		if (prompt.length > MAX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_MESSAGE_CHARS} characters`);
+		if (!task.worktreePath) throw new Error("This harness task has no worktree yet: start it first");
+		const busy = this.turns.get(task.id);
+		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
+		// Claimed before the first await: a second send while this one starts is refused, never raced.
+		let settle: () => void = () => {};
+		const entry: TaskTurn = { runId: null, worker: null, abortRequested: false, settled: new Promise((resolve) => (settle = resolve)) };
+		this.turns.set(task.id, entry);
+		const release = () => {
+			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
+			settle();
+		};
+		try {
+			const { choice } = await this.composer(project, task.id);
+			if (!choice) throw new HarnessNoAccountError();
+			entry.worker = this.deps.worker(await this.deps.account(choice.accountId));
+			return await this.start(project, task, prompt, choice, entry, release);
+		} catch (error) {
+			release();
+			throw error;
+		}
+	}
+
+	private start(
+		project: StorageProject & { id: string },
+		task: ConversationTask,
+		prompt: string,
+		choice: HarnessComposerChoice,
+		entry: TaskTurn,
+		release: () => void,
+	): Promise<{ runId: string }> {
+		const worker = entry.worker as HarnessAccountWorker;
+		const ids = { projectId: project.id, taskId: task.id };
+		const stream = new DeltaStream((delta) => entry.runId && this.deps.push({ ...ids, runId: entry.runId, kind: "assistant-delta", delta }));
+		let started: (runId: string) => void = () => {};
+		const startedRun = new Promise<string>((resolve) => (started = resolve));
+		const turn = runHarnessTaskTurn({
+			dev3Home: this.deps.dev3Home,
+			project,
+			task: { id: task.id, worktreePath: task.worktreePath as string, foreignCode: task.foreignCode },
+			worker,
+			prompt,
+			model: choice.model ?? undefined,
+			onStarted: (runId) => {
+				entry.runId = runId;
+				this.deps.push({ ...ids, runId, kind: "turn-started", prompt: clip(prompt, MAX_PUSHED_PROMPT_CHARS), at: new Date().toISOString() });
+				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
+				if (entry.abortRequested) worker.abort(runId);
+				started(runId);
+				// Only a message that actually went out moves the defaults.
+				writeJson(join(this.dir(project, task.id), COMPOSER_FILE), choice);
+				writeJson(lastChoicePath(this.deps.dev3Home), choice);
+			},
+			onEvent: (event) => {
+				if (!entry.runId) return;
+				if (event.type === "message_update") {
+					const update = event.assistantMessageEvent as { type?: string; delta?: unknown } | undefined;
+					if (update?.type === "text_delta" && typeof update.delta === "string") stream.add(update.delta);
+				} else if (event.type === "message_end" && (event.message as { role?: string } | undefined)?.role === "assistant") {
+					stream.flush();
+					this.deps.push({ ...ids, runId: entry.runId, kind: "assistant-done" });
+				}
+			},
+		});
+		void turn.then(
+			(result) => this.ended(ids, entry, stream, result.outcome, result.error, release),
+			(error) => this.ended(ids, entry, stream, "error", String((error as Error)?.message ?? error), release),
+		);
+		// Busy, off or a failed ledger write rejects before the turn starts: the caller hears it.
+		return Promise.race([startedRun, turn.then(() => startedRun)]).then((runId) => ({ runId }));
+	}
+
+	/** True when a turn of this task was running or starting here; one still starting stops as it starts. */
+	abort(taskId: string): boolean {
+		const entry = this.turns.get(taskId);
+		if (!entry) return false;
+		entry.abortRequested = true;
+		if (entry.runId && entry.worker) entry.worker.abort(entry.runId);
+		return true;
+	}
+
+	/** Stops the task's turn and waits for it to end: its worktree is about to go. */
+	async stopTask(taskId: string, waitMs = STOP_WAIT_MS): Promise<void> {
+		const entry = this.turns.get(taskId);
+		if (!entry || !this.abort(taskId)) return;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		await Promise.race([entry.settled, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
+		clearTimeout(timer);
+	}
+
+	private ended(
+		ids: { projectId: string; taskId: string },
+		entry: TaskTurn,
+		stream: DeltaStream,
+		outcome: string,
+		error: string | undefined,
+		release: () => void,
+	): void {
+		stream.flush();
+		stream.close();
+		release();
+		// A send refused before its run started has nothing to end: the caller got the error.
+		if (!entry.runId) return;
+		this.deps.push({ ...ids, runId: entry.runId, kind: "turn-ended", outcome, ...(error ? { error: clip(error, MAX_PUSHED_ERROR_CHARS) } : {}) });
+	}
+}

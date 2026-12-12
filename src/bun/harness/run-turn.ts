@@ -45,6 +45,8 @@ export interface HarnessTaskTurn {
 	defaultTools?: string[];
 	deadlines?: Partial<HarnessTurnDeadlines>;
 	onEvent?: (event: HarnessEvent) => void;
+	/** Called once the worker has the turn (so `worker.abort(runId)` reaches it); a throw here never breaks the turn. */
+	onStarted?: (runId: string) => void;
 }
 
 /** Runs one turn under the task's lock. Throws `HarnessTaskBusyError` when another turn holds it. */
@@ -91,7 +93,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			instance: DEV3_INSTANCE,
 			piVersion: turn.worker.piVersion || undefined,
 		});
-		const result = await turn.worker.runTurn(
+		const running = turn.worker.runTurn(
 			{
 				runId,
 				taskId: turn.task.id,
@@ -111,6 +113,12 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			turn.onEvent,
 			turn.deadlines,
 		);
+		try {
+			turn.onStarted?.(runId);
+		} catch {
+			// The turn is the worker's now: a caller's bookkeeping failing must not strand it without its lock.
+		}
+		const result = await running;
 		if (lockLost) result.error ??= "another dev3 took over this task's run lock";
 		try {
 			appendLedger(dir, {

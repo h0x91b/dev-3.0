@@ -12,6 +12,7 @@ import { Worker } from "node:worker_threads";
 import { PI_PRIVACY_ENV } from "./privacy";
 import type {
 	HarnessEvent,
+	HarnessModelInfo,
 	HarnessStopCause,
 	HarnessTurnRequest,
 	HarnessTurnResult,
@@ -139,6 +140,8 @@ export class HarnessAccountWorker {
 	private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 	private idleTimer: ReturnType<typeof setTimeout> | null = null;
 	private statsWaiters: ((stats: HarnessWorkerStats) => void)[] = [];
+	private modelWaiters = new Map<string, { resolve: (models: HarnessModelInfo[]) => void; reject: (error: Error) => void }>();
+	private modelRequests = 0;
 
 	constructor(options: HarnessAccountWorkerOptions) {
 		this.accountId = options.accountId;
@@ -158,6 +161,7 @@ export class HarnessAccountWorker {
 			if (message.type === "event") this.onWorkerEvent(message.runId, message.event);
 			else if (message.type === "result") this.settle(message.runId, message.result);
 			else if (message.type === "stats") for (const waiter of this.statsWaiters.splice(0)) waiter(message.stats);
+			else if (message.type === "models") this.settleModels(message.requestId, message.models, message.error);
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
 			else if (message.type === "loading-code") this.codeLoads = message.depth;
 		});
@@ -168,6 +172,7 @@ export class HarnessAccountWorker {
 			this.exited = true;
 			this.stopTimers();
 			for (const waiter of this.statsWaiters.splice(0)) waiter(GONE_STATS);
+			for (const requestId of [...this.modelWaiters.keys()]) this.settleModels(requestId, undefined, this.exitReason);
 			for (const runId of [...this.live.keys()]) {
 				this.settle(runId, interruptedResult(runId, this.exitReason, this.live.get(runId)?.stopCause ?? this.exitCause));
 			}
@@ -209,6 +214,24 @@ export class HarnessAccountWorker {
 	/** Asks the turn to stop; its result arrives through `runTurn` as `aborted` or `interrupted`. */
 	abort(runId: string, graceMs = DEFAULT_TURN_DEADLINES.abortGraceMs): void {
 		if (this.live.has(runId)) this.send({ op: "abort", runId, graceMs });
+	}
+
+	/** The models this account can run, as the worker's own pi sees them. */
+	models(): Promise<HarnessModelInfo[]> {
+		if (this.exited || this.stopping) return Promise.reject(new Error(this.exitReason));
+		const requestId = `models-${++this.modelRequests}`;
+		return new Promise((resolve, reject) => {
+			this.modelWaiters.set(requestId, { resolve, reject });
+			this.send({ op: "models", requestId });
+		});
+	}
+
+	private settleModels(requestId: string, models: HarnessModelInfo[] | undefined, error: string | undefined): void {
+		const waiter = this.modelWaiters.get(requestId);
+		if (!waiter) return;
+		this.modelWaiters.delete(requestId);
+		if (models) waiter.resolve(models);
+		else waiter.reject(new Error(error ?? "the harness worker listed no models"));
 	}
 
 	/** The worker's JS heap after a full GC, and the turns it has finished. */

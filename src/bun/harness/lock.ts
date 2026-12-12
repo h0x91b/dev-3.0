@@ -170,10 +170,15 @@ export function acquireRunLock(dir: string, runId: string, overrides: Partial<Lo
 				return false;
 			}
 		},
-		// Another dev3 may move our lock aside between the read and the remove, then put it back.
-		// The remove tolerates that, and one more look takes a put-back copy of ours out again.
+		// Another dev3 may hold our lock moved aside, about to put it back. Removing that copy too
+		// makes its put-back fail (it tolerates that); a put-back that already landed goes in the last look.
 		release: () => {
-			for (let look = 0; look < 2 && sameOwner(readOwner(lockPath), owner); look++) rmSync(lockPath, { force: true });
+			const removeIfOurs = (path: string) => {
+				if (sameOwner(readOwner(path), owner)) rmSync(path, { force: true });
+			};
+			removeIfOurs(lockPath);
+			for (const name of readdirSync(dir)) if (name.startsWith(`${LOCK_FILE}.stale-`)) removeIfOurs(join(dir, name));
+			removeIfOurs(lockPath);
 		},
 	};
 	// A few rounds: a holder may release between our EEXIST and our look at its lock.

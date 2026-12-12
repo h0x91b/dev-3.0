@@ -1,0 +1,290 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { HarnessComposerAccount, HarnessConversationEvent } from "../../../shared/harness-conversation";
+import { harnessTaskDataDir } from "../../../shared/project-storage";
+import { setOwnHarnessEnabled } from "../../harness-visibility";
+import type { HarnessAccountWorker } from "../account-worker";
+import {
+	COMPOSER_FILE,
+	DELTA_FLUSH_CHARS,
+	HarnessConversations,
+	lastChoicePath,
+	MAX_MESSAGE_CHARS,
+	MAX_PUSHED_ERROR_CHARS,
+	MAX_PUSHED_PROMPT_CHARS,
+	type ConversationDeps,
+} from "../conversation";
+import { LOCK_FILE } from "../lock";
+import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
+
+let dev3Home: string;
+let pushes: HarnessConversationEvent[];
+let requests: HarnessTurnRequest[];
+let release: () => void;
+const project = { id: "p1", path: "/projects/app" };
+const task = { id: "t1", worktreePath: "/wt/t1" };
+const taskDir = () => harnessTaskDataDir(dev3Home, project, task.id);
+
+const textDelta = (delta: string): HarnessEvent => ({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta } });
+
+interface FakeScript {
+	deltas?: string[];
+	result?: Partial<HarnessTurnResult>;
+	/** An abort ends the turn, as pi's cancel guard does. */
+	abortEnds?: boolean;
+}
+
+/** Like the real worker: holds the turn from `runTurn`, answers through events that arrive later. */
+function fakeWorker(script: FakeScript = {}) {
+	const live = new Set<string>();
+	// Records whether the worker already had the turn when asked to stop it: the real one drops the abort otherwise.
+	const abort = vi.fn((runId: string) => {
+		if (live.has(runId) && script.abortEnds) release();
+		return live.has(runId);
+	});
+	const worker = {
+		piVersion: "1.7.0",
+		abort,
+		models: async () => [{ provider: "fake", id: "fake-text", name: "Fake text" }],
+		runTurn: async (request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void) => {
+			requests.push(request);
+			live.add(request.runId);
+			const released = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			await Promise.resolve();
+			onEvent?.({ type: "agent_start" });
+			for (const delta of script.deltas ?? ["Hel", "lo"]) onEvent?.(textDelta(delta));
+			await released;
+			onEvent?.({ type: "message_end", message: { role: "assistant" } });
+			live.delete(request.runId);
+			return { runId: request.runId, outcome: "settled", piVersion: "1.7.0", ...script.result } as HarnessTurnResult;
+		},
+	};
+	return { worker: worker as unknown as HarnessAccountWorker, abort };
+}
+
+function service(
+	over: Partial<ConversationDeps> = {},
+	accounts: HarnessComposerAccount[] = [{ id: "acc-1", label: "Work", signedIn: true }],
+	activeId: string | null = null,
+	script: FakeScript = {},
+) {
+	const { worker, abort } = fakeWorker(script);
+	const conversations = new HarnessConversations({
+		dev3Home,
+		piAccounts: async () => ({ accounts, activeId }),
+		defaultModel: (accountId) => ({ provider: "default", id: `model-of-${accountId}` }),
+		account: async (accountId) => ({ id: accountId, agentDir: `/accounts/${accountId}` }),
+		worker: () => worker,
+		push: (event) => pushes.push(event),
+		...over,
+	});
+	return { conversations, abort };
+}
+
+const settledPushes = () => vi.waitFor(() => expect(pushes[pushes.length - 1]?.kind).toBe("turn-ended"));
+
+beforeEach(() => {
+	dev3Home = mkdtempSync(join(tmpdir(), "harness-conversation-"));
+	pushes = [];
+	requests = [];
+	setOwnHarnessEnabled(true);
+});
+
+afterEach(() => setOwnHarnessEnabled(false));
+
+describe("harness conversations", () => {
+	it("refuses everything while the setting is off and writes nothing", async () => {
+		setOwnHarnessEnabled(false);
+		const { conversations } = service();
+		const disabled = { name: "HarnessUnavailableError", reason: "disabled" };
+		await expect(conversations.conversation(project, task)).rejects.toMatchObject(disabled);
+		await expect(conversations.models("acc-1")).rejects.toMatchObject(disabled);
+		await expect(conversations.setChoice(project, task.id, { accountId: "acc-1", model: null })).rejects.toMatchObject(disabled);
+		await expect(conversations.send(project, task, "hi")).rejects.toMatchObject(disabled);
+		expect(existsSync(taskDir())).toBe(false);
+		expect(existsSync(lastChoicePath(dev3Home))).toBe(false);
+		expect(pushes).toEqual([]);
+	});
+
+	it("sends one turn and pushes its start, text, message end and end in order", async () => {
+		const { conversations } = service();
+		const { runId } = await conversations.send(project, task, "  say hello  ");
+		expect(requests[0]).toMatchObject({ runId, prompt: "say hello", cwd: task.worktreePath, model: { provider: "default", id: "model-of-acc-1" } });
+		expect((await conversations.conversation(project, task)).runningRunId).toBe(runId);
+		release();
+		await settledPushes();
+		const ids = { projectId: project.id, taskId: task.id, runId };
+		expect(pushes).toEqual([
+			{ ...ids, kind: "turn-started", prompt: "say hello", at: expect.any(String) },
+			{ ...ids, kind: "assistant-delta", delta: "Hello" },
+			{ ...ids, kind: "assistant-done" },
+			{ ...ids, kind: "turn-ended", outcome: "settled" },
+		]);
+		expect((await conversations.conversation(project, task)).runningRunId).toBeNull();
+		expect(existsSync(join(taskDir(), LOCK_FILE))).toBe(false);
+	});
+
+	it("refuses a second message while a turn runs, and an empty one", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "first");
+		await expect(conversations.send(project, task, "second")).rejects.toMatchObject({ name: "HarnessTaskBusyError" });
+		await expect(conversations.send(project, { ...task, id: "t2" }, "   ")).rejects.toThrow("empty");
+		release();
+		await settledPushes();
+		expect(requests).toHaveLength(1);
+	});
+
+	it("tells the caller when another dev3 holds the task's lock, and pushes nothing", async () => {
+		const { conversations } = service();
+		mkdirSync(taskDir(), { recursive: true });
+		writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "theirs", startedAt: "x" }));
+		await expect(conversations.send(project, task, "hi")).rejects.toMatchObject({ name: "HarnessTaskBusyError" });
+		expect(pushes).toEqual([]);
+	});
+
+	it("aborts the running turn through its worker", async () => {
+		const { conversations, abort } = service();
+		expect(conversations.abort(task.id)).toBe(false);
+		const { runId } = await conversations.send(project, task, "go");
+		expect(conversations.abort(task.id)).toBe(true);
+		expect(abort).toHaveBeenCalledWith(runId);
+		release();
+		await settledPushes();
+	});
+
+	it("keeps the choice a message went out with, for this task and as the last one used", async () => {
+		const accounts = [
+			{ id: "acc-1", label: "One", signedIn: true },
+			{ id: "acc-2", label: "Two", signedIn: true },
+		];
+		const { conversations } = service({}, accounts);
+		const picked = { accountId: "acc-2", model: { provider: "fake", id: "fake-text" } };
+		expect((await conversations.setChoice(project, task.id, picked)).choice).toEqual(picked);
+		expect(JSON.parse(readFileSync(join(taskDir(), COMPOSER_FILE), "utf8"))).toEqual(picked);
+		await conversations.send(project, task, "hi");
+		expect(requests[0].model).toEqual(picked.model);
+		release();
+		await settledPushes();
+		// Another task with no choice of its own starts from the last one used.
+		expect((await conversations.composer(project, "t2")).choice).toEqual(picked);
+		await expect(conversations.setChoice(project, task.id, { accountId: "nope", model: null })).rejects.toThrow("Unknown pi account");
+	});
+
+	it("defaults to the registry's account, else the first usable one, and disables the composer without any", async () => {
+		const accounts = [
+			{ id: "signed-out", label: "Out", signedIn: false },
+			{ id: "acc-1", label: "One", signedIn: true },
+			{ id: "acc-2", label: "Two", signedIn: true },
+		];
+		expect((await service({}, accounts, "acc-2").conversations.composer(project, task.id)).choice).toEqual({
+			accountId: "acc-2",
+			model: { provider: "default", id: "model-of-acc-2" },
+		});
+		expect((await service({}, accounts, "signed-out").conversations.composer(project, task.id)).choice?.accountId).toBe("acc-1");
+		const none = service({}, [{ id: "signed-out", label: "Out", signedIn: false }]).conversations;
+		expect((await none.composer(project, task.id)).choice).toBeNull();
+		await expect(none.send(project, task, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
+		expect(existsSync(lastChoicePath(dev3Home))).toBe(false);
+	});
+
+	it("lists the account's models from its worker", async () => {
+		expect(await service().conversations.models("acc-1")).toEqual([{ provider: "fake", id: "fake-text", name: "Fake text" }]);
+	});
+
+	it("refuses the loser of two concurrent sends without touching the winner's turn", async () => {
+		const { conversations } = service();
+		const [first, second] = await Promise.allSettled([conversations.send(project, task, "one"), conversations.send(project, task, "two")]);
+		expect(first.status).toBe("fulfilled");
+		expect(second).toMatchObject({ status: "rejected", reason: { name: "HarnessTaskBusyError" } });
+		const { runId } = (first as PromiseFulfilledResult<{ runId: string }>).value;
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		// The winner still runs: nothing ended it, and its text kept streaming.
+		expect(pushes.map((push) => push.kind)).toEqual(["turn-started", "assistant-delta"]);
+		expect((await conversations.conversation(project, task)).runningRunId).toBe(runId);
+		release();
+		await settledPushes();
+		expect(requests.map((request) => request.prompt)).toEqual(["one"]);
+		expect(pushes.filter((push) => push.kind === "turn-ended")).toEqual([expect.objectContaining({ runId, outcome: "settled" })]);
+		expect(pushes.every((push) => push.runId === runId)).toBe(true);
+	});
+
+	it("stops a turn whose Stop came while it was still starting", async () => {
+		let accountReady: () => void = () => {};
+		const slowAccount = new Promise<void>((resolve) => (accountReady = resolve));
+		const { conversations, abort } = service(
+			{ account: async (accountId) => (await slowAccount, { id: accountId, agentDir: `/accounts/${accountId}` }) },
+			undefined,
+			null,
+			{ abortEnds: true },
+		);
+		const sending = conversations.send(project, task, "go");
+		expect(conversations.abort(task.id)).toBe(true);
+		accountReady();
+		const { runId } = await sending;
+		// Asked of the worker once it holds the turn, so the stop reaches the turn instead of being dropped.
+		expect(abort).toHaveBeenCalledWith(runId);
+		expect(abort.mock.results.map((result) => result.value)).toEqual([true]);
+		await settledPushes();
+	});
+
+	it("stops a task's turn and waits for it to end, and never waits past its bound", async () => {
+		const { conversations, abort } = service({}, undefined, null, { abortEnds: true });
+		await conversations.stopTask(task.id);
+		const { runId } = await conversations.send(project, task, "go");
+		await conversations.stopTask(task.id);
+		expect(abort).toHaveBeenCalledWith(runId);
+		expect(pushes[pushes.length - 1]).toMatchObject({ kind: "turn-ended", runId });
+		expect(existsSync(join(taskDir(), LOCK_FILE))).toBe(false);
+
+		const stuck = service().conversations;
+		await stuck.send(project, task, "hang");
+		const started = Date.now();
+		await stuck.stopTask(task.id, 50);
+		expect(Date.now() - started).toBeLessThan(1_000);
+		release();
+		await settledPushes();
+	});
+
+	it("coalesces a token stream into a few pushes that add up to the same text", async () => {
+		const deltas = Array.from({ length: 3_000 }, (_, index) => `t${index} `);
+		const { conversations } = service({}, undefined, null, { deltas });
+		await conversations.send(project, task, "stream");
+		// Text still reaches the view while the message is open, not only at its end.
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "assistant-delta")).toBe(true));
+		release();
+		await settledPushes();
+		const sent = pushes.flatMap((push) => (push.kind === "assistant-delta" ? [push.delta] : []));
+		expect(sent.join("")).toBe(deltas.join(""));
+		expect(sent.length).toBeLessThanOrEqual(Math.ceil(deltas.join("").length / DELTA_FLUSH_CHARS) + 1);
+		expect(Math.max(...sent.map((delta) => delta.length))).toBeLessThan(DELTA_FLUSH_CHARS + 16);
+	});
+
+	it("bounds what a message and its pushes may carry", async () => {
+		const { conversations } = service({}, undefined, null, { result: { outcome: "error", error: "e".repeat(50_000) } });
+		await expect(conversations.send(project, task, "x".repeat(MAX_MESSAGE_CHARS + 1))).rejects.toThrow("limited");
+		expect(requests).toEqual([]);
+		const long = "p".repeat(MAX_MESSAGE_CHARS);
+		await conversations.send(project, task, long);
+		expect(requests[0].prompt).toBe(long);
+		release();
+		await settledPushes();
+		const started = pushes.find((push) => push.kind === "turn-started");
+		const ended = pushes.find((push) => push.kind === "turn-ended");
+		expect(started?.kind === "turn-started" && started.prompt.length).toBe(MAX_PUSHED_PROMPT_CHARS);
+		expect(ended?.kind === "turn-ended" && ended.error?.length).toBe(MAX_PUSHED_ERROR_CHARS);
+		expect(JSON.stringify(pushes).length).toBeLessThan(MAX_PUSHED_PROMPT_CHARS + MAX_PUSHED_ERROR_CHARS + 2_000);
+	});
+
+	it("moves the remembered choice only when a message actually went out", async () => {
+		const { conversations } = service();
+		mkdirSync(taskDir(), { recursive: true });
+		writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "theirs", startedAt: "x" }));
+		await expect(conversations.send(project, task, "hi")).rejects.toMatchObject({ name: "HarnessTaskBusyError" });
+		expect(existsSync(lastChoicePath(dev3Home))).toBe(false);
+		expect(existsSync(join(taskDir(), COMPOSER_FILE))).toBe(false);
+	});
+});

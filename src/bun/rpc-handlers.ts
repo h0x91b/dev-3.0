@@ -100,9 +100,11 @@ import { extensionsHandlers } from "./rpc-handlers/extensions";
 import { epicsHandlers } from "./rpc-handlers/epics";
 import { secretHandlers } from "./rpc-handlers/secrets";
 import { heldAgentMessageHandlers } from "./rpc-handlers/held-agent-messages";
+import { harnessConversationHandlers } from "./rpc-handlers/harness-conversation";
 
 export const handlers = {
 	...secretHandlers,
+	...harnessConversationHandlers,
 	...appHandlers,
 	...terminalPathHandlers,
 	...fileExplorerHandlers,

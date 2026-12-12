@@ -228,6 +228,19 @@ describe("run.lock across processes", () => {
 		expect(readdirSync(dir)).toEqual([]);
 	});
 
+	it("leaves nothing a late put-back could restore when its lock was moved aside mid-release", () => {
+		const acquired = acquireRunLock(dir, "r-me", env());
+		if (!acquired.ok) throw new Error("expected the lock");
+		const lockPath = join(dir, LOCK_FILE);
+		const aside = `${lockPath}.stale-them`;
+		afterLockRead = () => renameSync(lockPath, aside);
+		acquired.lock.release();
+		// The other dev3 now finds it moved our lock and puts it back: there is nothing left to link.
+		expect(() => linkSync(aside, lockPath)).toThrow(/ENOENT/);
+		expect(readdirSync(dir)).toEqual([]);
+		expect(acquireRunLock(dir, "r-next", env()).ok).toBe(true);
+	});
+
 	it("never lets two live contenders hold it at once", async () => {
 		const shared = mkdtempSync(join(tmpdir(), "harness-lock-procs-"));
 		const contender = resolve(__dirname, "fixtures/lock-contender.ts");

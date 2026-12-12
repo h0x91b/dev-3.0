@@ -28,6 +28,7 @@ import type { TaskSoundStatus } from "../task-sound-statuses";
 import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./changelog";
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
+import type { HarnessComposerChoice, HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task, TaskAgentHost } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -857,6 +858,30 @@ export type AppRPCSchema = {
 			startHarnessTask: {
 				params: { taskId: string; projectId: string; targetStatus?: TaskStatus };
 				response: Task;
+			};
+			/** A harness task's text-only transcript, its running turn and the composer's account and model. */
+			getHarnessConversation: {
+				params: { taskId: string; projectId: string };
+				response: HarnessConversation;
+			};
+			/** The models a pi account can run, listed by its own harness worker. */
+			listHarnessModels: {
+				params: { accountId: string };
+				response: HarnessModelOption[];
+			};
+			setHarnessComposerChoice: {
+				params: { taskId: string; projectId: string; choice: HarnessComposerChoice };
+				response: HarnessComposerState;
+			};
+			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
+			sendHarnessMessage: {
+				params: { taskId: string; projectId: string; text: string };
+				response: { runId: string };
+			};
+			/** False when no turn of this task runs in this dev3. */
+			abortHarnessTurn: {
+				params: { taskId: string; projectId: string };
+				response: { aborted: boolean };
 			};
 			moveTask: {
 				// `clientPlayedSound`: the initiating renderer owns this move's sound — it
@@ -2317,6 +2342,7 @@ export type AppRPCSchema = {
 			};
 		};
 		messages: {
+			harnessConversationEvent: HarnessConversationEvent;
 			taskUpdated: { projectId: string; task: Task };
 			/** A task left `projectId`: deleted, or moved to another project (which also sends `taskUpdated`). */
 			taskRemoved: { projectId: string; taskId: string };
