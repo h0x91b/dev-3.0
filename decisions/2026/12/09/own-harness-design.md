@@ -508,6 +508,13 @@ adds `interrupted` (an unended `run-start` while no live dev3 holds `run.lock`; 
 run-end, so the turn running here never counts) and `newerVersion` (the worker's own `versionRefusal`, judged on
 the host from the chunk's `package.json` version and `BUNDLED_PI_SESSION_VERSION`, which a contract test pins to
 what the bundled pi writes). The view shows a muted note for the first and disables the composer for the second.
+The conversation follows content that grows after a render (a `ResizeObserver` on the column) and lets go only when
+the reader scrolls up. Review-2571 fixes: a tool already in the transcript is dropped from the live turn (no
+duplicate card); Copy falls back to `execCommand` where the async clipboard is missing (plain http); a codemode
+call made inside another tool (`parentToolCallId`) pushes nothing live, as it is never persisted; the transcript
+response stays under `TRANSCRIPT_BODY_BUDGET` by shortening older tool and thinking bodies, newest first, marked
+`shortened` (text is never cut), and an image tool result is parsed without its base64. A stored message
+re-renders only when its own tools change, and an opened card stays open through the turn's end.
 
 ### D5. Release isolation: one setting; off means hidden (decided by the user)
 

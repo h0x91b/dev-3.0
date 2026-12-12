@@ -6,7 +6,7 @@ import { readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
-import { clipToolArgs, toolResultView } from "./tool-view";
+import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, toolResultView } from "./tool-view";
 
 interface SessionEntry {
 	type: string;
@@ -57,10 +57,10 @@ function blocksOf(content: unknown, results: Map<string, HarnessToolResult>): Ha
 	for (const block of content as ContentBlock[]) {
 		if (block?.type === "text" && typeof block.text === "string" && block.text) blocks.push({ kind: "text", text: block.text });
 		else if (block?.type === "thinking" && typeof block.thinking === "string" && (block.thinking || block.redacted)) {
-			blocks.push({ kind: "thinking", text: block.redacted ? "" : block.thinking, ...(block.redacted ? { redacted: true as const } : {}) });
+			blocks.push({ kind: "thinking", text: block.redacted ? "" : clipMiddle(block.thinking, THINKING_LIMIT), ...(block.redacted ? { redacted: true as const } : {}) });
 		} else if (block?.type === "toolCall" && typeof block.id === "string" && typeof block.name === "string") {
 			const result = results.get(block.id);
-			blocks.push({ kind: "tool", id: block.id, name: block.name, args: clipToolArgs(block.arguments), ...(result ? { result } : {}) });
+			blocks.push({ kind: "tool", id: block.id, name: block.name, args: clipToolArgs(block.name, block.arguments), ...(result ? { result } : {}) });
 		}
 	}
 	return blocks;
@@ -121,9 +121,13 @@ function headOf(line: Line): { head: EntryHead | null; parsed?: SessionEntry } {
 	return { head: { type: parsed.type, id: parsed.id, parentId, role: parsed.message?.role }, parsed };
 }
 
-function parseLine(line: Line): SessionEntry | null {
+/** An image's base64 in a tool result: the view only names the image, so it is cut before the parse (review 2571 n8). */
+const IMAGE_DATA = /"data":"[A-Za-z0-9+/=]{256,}"/g;
+
+function parseLine(line: Line, withoutImageData = false): SessionEntry | null {
 	try {
-		const entry = JSON.parse(line.whole().toString("utf8")) as SessionEntry;
+		const text = line.whole().toString("utf8");
+		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, '"data":""') : text) as SessionEntry;
 		return entry && typeof entry.type === "string" ? entry : null;
 	} catch {
 		// A torn last line: the write in progress, or a crash mid-write.
@@ -195,6 +199,7 @@ export async function readHarnessTranscript(
 	const file = findHarnessSessionFile(dir, sessionId);
 	if (!file) return { messages: [], truncated: false };
 	const newestFirst: HarnessTranscriptMessage[] = [];
+	const page = (truncated: boolean) => ({ messages: fitTranscriptBudget(newestFirst.reverse()), truncated });
 	// A tool's result is written after the call it answers, so the backward walk meets it first.
 	const results = new Map<string, HarnessToolResult>();
 	// Parents are always written before their children, so one backward pass walks the active branch.
@@ -206,16 +211,16 @@ export async function readHarnessTranscript(
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
 		if (head.type === "message" && head.role === "toolResult") {
-			const entry = parsed ?? parseLine(line);
+			const entry = parsed ?? parseLine(line, true);
 			const result = entry?.message;
 			if (typeof result?.toolCallId === "string") results.set(result.toolCallId, toolResultView(result, result.isError === true));
 		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
 			const entry = parsed ?? parseLine(line);
 			const message = entry ? toMessage(entry, results) : null;
 			if (message) newestFirst.push(message);
-			if (newestFirst.length >= limit) return { messages: newestFirst.reverse(), truncated: wanted !== null };
+			if (newestFirst.length >= limit) return page(wanted !== null);
 		}
 		if (wanted === null) break;
 	}
-	return { messages: newestFirst.reverse(), truncated: false };
+	return page(false);
 }

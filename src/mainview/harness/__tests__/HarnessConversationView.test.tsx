@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
-import HarnessConversationView from "../../components/HarnessConversationView";
+import type { HarnessBlock, HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
+import HarnessConversationView, { type AgentMessageProps, sameOwnTools } from "../../components/HarnessConversationView";
 import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review/markdown";
+import { ToolCard } from "../HarnessBlocks";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
@@ -22,6 +23,13 @@ vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 vi.mock("../../components/pr-review/markdown", async (importOriginal) => {
 	const original = await importOriginal<typeof import("../../components/pr-review/markdown")>();
 	return { ...original, HarnessReplyMarkdown: vi.fn(original.HarnessReplyMarkdown) };
+});
+
+// The card a message renders, counted through a plain wrapper: a stored message must not re-render on another tool's progress.
+vi.mock("../HarnessBlocks", async (importOriginal) => {
+	const original = await importOriginal<typeof import("../HarnessBlocks")>();
+	const Card = original.ToolCard;
+	return { ...original, ToolCard: vi.fn((props: import("../HarnessBlocks").ToolCardProps) => <Card {...props} />) };
 });
 
 installImmediateIntersectionObserver();
@@ -588,5 +596,146 @@ describe("HarnessConversationView following the latest message", () => {
 		} finally {
 			globalThis.ResizeObserver = original;
 		}
+	});
+});
+
+describe("HarnessConversationView review 2571 fixes", () => {
+	const card = (name: string) => screen.getAllByTestId("harness-tool-card").filter((el) => el.dataset.tool === name);
+	const toolMessage = (id: string, blocks: HarnessBlock[]) => ({ id, role: "assistant" as const, at: "", blocks });
+
+	it("shows a stored call once when its live start arrives after the view opened (W1)", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				runningRunId: "run-9",
+				runningMessage: [],
+				messages: [
+					{ id: "u1", role: "user", text: "two steps", at: "" },
+					toolMessage("a1", [
+						{ kind: "tool", id: "t1", name: "bash", args: { command: "first" } },
+						{ kind: "tool", id: "t2", name: "read", args: { path: "second.ts" } },
+					]),
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("two steps");
+		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t1", result: { text: "ok", isError: false } });
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t2", name: "read", args: { path: "second.ts" } });
+		expect(screen.getAllByTestId("harness-tool-card")).toHaveLength(2);
+		expect(card("read")).toHaveLength(1);
+		expect(screen.getByTestId("harness-working")).toHaveTextContent("Running read…");
+	});
+
+	it("copies without the async clipboard, as over plain http on a phone, and says when it could not (W2)", async () => {
+		Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+		const execCommand = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+		Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ messages: [toolMessage("a1", [{ kind: "tool", id: "t1", name: "bash", args: { command: "ls" }, result: { text: "a.txt", isError: false } }])] }),
+		);
+		renderView();
+		fireEvent.click(within((await screen.findAllByTestId("harness-tool-card"))[0]).getAllByRole("button")[0]);
+		fireEvent.click(screen.getByRole("button", { name: "Copy output" }));
+		expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+		expect(execCommand).toHaveBeenCalledWith("copy");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Copy output" })).toBeInTheDocument(), { timeout: 3000 });
+		fireEvent.click(screen.getByRole("button", { name: "Copy output" }));
+		expect(await screen.findByRole("button", { name: "Could not copy" })).toBeInTheDocument();
+	});
+
+	it("keeps the cut marker out of a diff: not an added line, not counted, and Copy says it is shortened (n5)", async () => {
+		const marker = "… 9000 characters not shown …";
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					toolMessage("a1", [
+						{ kind: "tool", id: "w", name: "write", args: { path: "big.txt", content: `a\n${marker}\nz` }, result: { text: "Wrote", isError: false } },
+						{ kind: "tool", id: "e", name: "edit", args: { path: "e.ts" }, result: { text: "Edited", isError: false, patch: `-x\n+y\n${marker}\n+z` } },
+					]),
+				],
+			}),
+		);
+		renderView();
+		const [write] = await screen.findAllByTestId("harness-tool-card");
+		const header = within(write).getAllByRole("button")[0];
+		expect(header).toHaveTextContent("+2 −0");
+		fireEvent.click(header);
+		const lines = [...within(write).getByTestId("harness-tool-diff").children];
+		expect(lines.map((line) => line.textContent)).toEqual(["+a", marker, "+z"]);
+		expect(lines[1].className).not.toContain("text-success");
+		expect(within(write).getByRole("button", { name: "Copy (shortened)" })).toBeInTheDocument();
+		const edit = card("edit")[0];
+		expect(within(edit).getAllByRole("button")[0]).toHaveTextContent("+2 −1 …");
+	});
+
+	it("re-renders a stored message only when one of its own tools changes (n6)", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u1", role: "user", text: "first", at: "" },
+					toolMessage("a1", [{ kind: "tool", id: "stored", name: "bash", args: { command: "ls" }, result: { text: "a.txt", isError: false } }]),
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("ls");
+		push({ runId: "run-1", kind: "turn-started", prompt: "again", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		const cards = vi.mocked(ToolCard as unknown as (props: { id: string }) => unknown);
+		const storedRenders = () => cards.mock.calls.filter(([props]) => props.id === "stored").length;
+		const before = storedRenders();
+		for (const tail of ["1", "1 2", "1 2 3"]) push({ runId: "run-1", kind: "tool-progress", toolCallId: "b", tail });
+		expect(screen.getByText("1 2 3")).toBeInTheDocument();
+		expect(storedRenders()).toBe(before);
+	});
+
+	it("tells a stored message apart from the overlay only by its own tools' entries (n6)", () => {
+		const own = { tail: "1" };
+		const base: AgentMessageProps = {
+			blocks: [{ kind: "tool", id: "mine", name: "bash", args: {} }, { kind: "text", text: "x" }],
+			tools: { mine: own, other: { tail: "a" } },
+			projectId: "p1",
+			taskId: "t1",
+			worktreePath: null,
+			toolsRun: false,
+		};
+		expect(sameOwnTools(base, { ...base, tools: { mine: own, other: { tail: "a b" } } })).toBe(true);
+		expect(sameOwnTools(base, { ...base, tools: { mine: { tail: "1 2" }, other: base.tools.other } })).toBe(false);
+		expect(sameOwnTools(base, { ...base, toolsRun: true })).toBe(false);
+		expect(sameOwnTools(base, { ...base, stopped: true })).toBe(false);
+	});
+
+	it("keeps a card the reader opened during the turn open once the stored transcript replaces the live one (n7)", async () => {
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		fireEvent.click(within(card("bash")[0]).getAllByRole("button")[0]);
+		expect(within(card("bash")[0]).getAllByRole("button")[0]).toHaveAttribute("aria-expanded", "true");
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u1", role: "user", text: "go", at: "" },
+					toolMessage("a1", [{ kind: "tool", id: "b", name: "bash", args: { command: "make" }, result: { text: "built", isError: false } }]),
+				],
+			}),
+		);
+		push({ runId: "run-1", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(card("bash")[0].dataset.state).toBe("done"));
+		expect(within(card("bash")[0]).getAllByRole("button")[0]).toHaveAttribute("aria-expanded", "true");
+		expect(within(card("bash")[0]).getByTestId("harness-tool-output")).toHaveTextContent("built");
+	});
+
+	it("says an older body was shortened, inside the opened card", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [toolMessage("a1", [{ kind: "tool", id: "t", name: "bash", args: { command: "ls" }, result: { text: "a", isError: false }, shortened: true }])],
+			}),
+		);
+		renderView();
+		const [tool] = await screen.findAllByTestId("harness-tool-card");
+		expect(screen.queryByTestId("harness-shortened")).toBeNull();
+		fireEvent.click(within(tool).getAllByRole("button")[0]);
+		expect(screen.getByTestId("harness-shortened")).toHaveTextContent("Shortened: older output is cut to keep the conversation light.");
 	});
 });

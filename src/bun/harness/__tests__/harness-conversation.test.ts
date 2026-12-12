@@ -421,6 +421,24 @@ describe("harness conversations", () => {
 		expect(pushes.filter((push) => push.kind === "tool-progress")).toHaveLength(2);
 	});
 
+	it("pushes nothing for a call codemode makes inside its own, which the session never stores", async () => {
+		const { conversations } = service({}, undefined, null, {
+			deltas: [],
+			events: [
+				{ type: "tool_execution_start", toolCallId: "cm", toolName: "codemode", args: { code: "x" } },
+				{ type: "tool_execution_start", toolCallId: "cm/1", parentToolCallId: "cm", toolName: "read", args: { path: "a" } },
+				{ type: "tool_execution_update", toolCallId: "cm/1", parentToolCallId: "cm", toolName: "read", partialResult: { content: [{ type: "text", text: "inner" }] } },
+				{ type: "tool_execution_end", toolCallId: "cm/1", parentToolCallId: "cm", toolName: "read", isError: false, result: { content: [{ type: "text", text: "inner" }] } },
+				{ type: "tool_execution_end", toolCallId: "cm", toolName: "codemode", isError: false, result: { content: [{ type: "text", text: "outer" }] } },
+			],
+		});
+		await conversations.send(project, task, "go");
+		release();
+		await settledPushes();
+		const tool = pushes.flatMap((push) => (push.kind.startsWith("tool-") && "toolCallId" in push ? [`${push.kind} ${push.toolCallId}`] : []));
+		expect(tool).toEqual(["tool-started cm", "tool-ended cm"]);
+	});
+
 	it("drops a tool's waiting output once the tool ended, so no progress arrives after its result", async () => {
 		const update = (text: string): HarnessEvent => ({ type: "tool_execution_update", toolCallId: "b", toolName: "bash", partialResult: { content: [{ type: "text", text }] } });
 		const { conversations } = service({}, undefined, null, {

@@ -23,7 +23,7 @@ import { readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
 import { runLockLive } from "./lock";
 import { HarnessTaskBusyError, harnessSessionId, runHarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
-import { clipToolArgs, toolProgressTail, toolResultView } from "./tool-view";
+import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView } from "./tool-view";
 import { findHarnessSessionFile, readHarnessTranscript } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
 
@@ -231,7 +231,7 @@ export class HarnessConversations {
 			if (attempt < MAX_TRANSCRIPT_READS && now && (now !== turn || now.messagesEnded !== ended)) continue;
 			// Same tick as the check: pushes already sent are in `reply`, and every later one continues it.
 			const runningRunId = now?.runId ?? null;
-			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block })) : null;
+			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block, text: block.kind === "thinking" ? clipMiddle(block.text, THINKING_LIMIT) : block.text })) : null;
 			return { messages, truncated, runningRunId, runningMessage, ...this.runState(project, task), worktreePath: task.worktreePath, composer };
 		}
 	}
@@ -319,7 +319,9 @@ export class HarnessConversations {
 		});
 		const early: HarnessEvent[] = [];
 		const forward = (runId: string, event: HarnessEvent) => {
-			const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : null;
+			// A call codemode makes inside its own is not stored with the turn: a card for it would vanish at the reload (review 2571 W3).
+			const nested = typeof event.parentToolCallId === "string";
+			const toolCallId = typeof event.toolCallId === "string" && !nested ? event.toolCallId : null;
 			if (event.type === "message_update") {
 				const update = event.assistantMessageEvent as { type?: string; delta?: unknown } | undefined;
 				if (typeof update?.delta !== "string") return;
@@ -334,7 +336,7 @@ export class HarnessConversations {
 			} else if (event.type === "tool_execution_start" && toolCallId) {
 				stream.flush();
 				const name = typeof event.toolName === "string" ? event.toolName : "tool";
-				this.deps.push({ ...ids, runId, kind: "tool-started", toolCallId, name, args: clipToolArgs(event.args) });
+				this.deps.push({ ...ids, runId, kind: "tool-started", toolCallId, name, args: clipToolArgs(name, event.args) });
 			} else if (event.type === "tool_execution_update" && toolCallId) {
 				progress.update(toolCallId, toolProgressTail(event.partialResult));
 			} else if (event.type === "tool_execution_end" && toolCallId) {

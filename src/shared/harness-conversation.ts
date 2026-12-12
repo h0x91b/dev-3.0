@@ -15,9 +15,9 @@ export interface HarnessToolResult {
 export type HarnessBlock =
 	/** Markdown from the agent. */
 	| { kind: "text"; text: string }
-	| { kind: "thinking"; text: string; redacted?: true }
+	| { kind: "thinking"; text: string; redacted?: true; shortened?: true }
 	/** A tool call; `result` is absent until the tool has ended. */
-	| { kind: "tool"; id: string; name: string; args: Record<string, unknown>; result?: HarnessToolResult };
+	| { kind: "tool"; id: string; name: string; args: Record<string, unknown>; result?: HarnessToolResult; shortened?: true };
 
 /** The blocks a message streams before pi stores it: text and thinking (tools arrive as their own events). */
 export type HarnessStreamBlock = Extract<HarnessBlock, { kind: "text" | "thinking" }>;

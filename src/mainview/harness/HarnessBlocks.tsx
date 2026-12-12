@@ -1,8 +1,9 @@
-import { memo, useEffect, useId, useState } from "react";
+import { createContext, memo, useContext, useEffect, useId, useState } from "react";
 import type { HarnessToolResult } from "../../shared/harness-conversation";
 import Tooltip from "../components/Tooltip";
 import { PathLink, TaskRefScopeContext } from "../components/TaskRefText";
 import { useT } from "../i18n";
+import { copyTextToClipboard } from "../utils/clipboard";
 
 /** Lines of a running tool's output shown under its header while it runs. */
 export const RUNNING_TAIL_LINES = 8;
@@ -11,12 +12,28 @@ const PATH_TOOLS = new Set(["read", "edit", "write"]);
 
 export type ToolState = "running" | "done" | "failed" | "unfinished";
 
+/**
+ * Which tool cards the reader opened, by call id, held by the view: the live card and the stored one that
+ * replaces it at the turn's end are different components, and the second must open where the first was.
+ */
+export interface OpenTools {
+	open: ReadonlySet<string>;
+	toggle: (id: string) => void;
+}
+export const OpenToolsContext = createContext<OpenTools | null>(null);
+
+/** The line `clipMiddle` puts where it cut: not content, and never a diff line. */
+const CLIP_MARKER = /^… \d+ characters not shown …$/;
+
 export interface ToolCardProps {
+	id: string;
 	name: string;
 	args: Record<string, unknown>;
 	result?: HarnessToolResult;
 	tail?: string;
 	state: ToolState;
+	/** An older message's body, cut to keep the transcript small. */
+	shortened?: boolean;
 	projectId: string;
 	taskId: string;
 }
@@ -32,21 +49,30 @@ export function toolSummary(name: string, args: Record<string, unknown>): string
 	return json === "{}" ? "" : json;
 }
 
-/** Added and removed lines of a unified patch, its file headers left out. */
-export function diffStat(patch: string): { added: number; removed: number } {
+/** Added and removed lines of a unified patch, its file headers left out; `partial` when part of it was cut. */
+export function diffStat(patch: string): { added: number; removed: number; partial: boolean } {
 	let added = 0;
 	let removed = 0;
+	let partial = false;
 	for (const line of patch.split("\n")) {
-		if (line.startsWith("+") && !line.startsWith("+++")) added++;
+		if (CLIP_MARKER.test(line)) partial = true;
+		else if (line.startsWith("+") && !line.startsWith("+++")) added++;
 		else if (line.startsWith("-") && !line.startsWith("---")) removed++;
 	}
-	return { added, removed };
+	return { added, removed, partial };
 }
 
 function diffLines(name: string, args: Record<string, unknown>, result?: HarnessToolResult): string[] | null {
 	if (name === "edit" && result?.patch) return lines(result.patch);
-	if (name === "write" && str(args.content)) return lines(str(args.content)).map((line) => `+${line}`);
+	if (name === "write" && str(args.content)) return lines(str(args.content)).map((line) => (CLIP_MARKER.test(line) ? line : `+${line}`));
 	return null;
+}
+
+function diffLineClass(line: string): string {
+	if (CLIP_MARKER.test(line)) return "text-fg-muted italic";
+	if (line.startsWith("+") && !line.startsWith("+++")) return "bg-success/10 text-success";
+	if (line.startsWith("-") && !line.startsWith("---")) return "bg-danger/10 text-danger";
+	return "";
 }
 
 /** What Copy puts on the clipboard: the diff for a change, otherwise the output. */
@@ -70,7 +96,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 			<button
 				type="button"
 				aria-label={said}
-				onClick={() => navigator.clipboard.writeText(text).then(() => setCopied(true), () => setCopied(false))}
+				onClick={() => void copyTextToClipboard(text).then(setCopied)}
 				className="absolute right-1 top-1 flex size-7 items-center justify-center rounded-md bg-raised/80 text-fg-3 hover:bg-raised-hover hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:size-[44px] [@media(pointer:coarse)]:size-[44px]"
 				data-testid="harness-tool-copy"
 			>
@@ -92,10 +118,13 @@ function StatusGlyph({ state }: { state: ToolState }) {
 const BOX = "max-h-80 overflow-auto whitespace-pre rounded-md bg-raised px-2.5 py-2 font-mono text-xs leading-relaxed text-fg-2";
 
 /** One tool call, collapsed to a line; its output and diff open below the header (H3 UX plan). */
-export const ToolCard = memo(function ToolCard({ name, args, result, tail, state, projectId, taskId }: ToolCardProps) {
+export const ToolCard = memo(function ToolCard({ id, name, args, result, tail, state, shortened = false, projectId, taskId }: ToolCardProps) {
 	const t = useT();
 	const bodyId = useId();
-	const [open, setOpen] = useState(false);
+	const shared = useContext(OpenToolsContext);
+	const [ownOpen, setOwnOpen] = useState(false);
+	const open = shared ? shared.open.has(id) : ownOpen;
+	const toggle = () => (shared ? shared.toggle(id) : setOwnOpen((value) => !value));
 	const summary = toolSummary(name, args);
 	const diff = diffLines(name, args, result);
 	const stat = diff ? diffStat(diff.join("\n")) : null;
@@ -112,7 +141,7 @@ export const ToolCard = memo(function ToolCard({ name, args, result, tail, state
 				type="button"
 				aria-expanded={open}
 				aria-controls={bodyId}
-				onClick={() => setOpen((value) => !value)}
+				onClick={toggle}
 				className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-raised-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
 			>
 				<StatusGlyph state={state} />
@@ -122,6 +151,7 @@ export const ToolCard = memo(function ToolCard({ name, args, result, tail, state
 				{stat && (
 					<span className="shrink-0 font-mono text-xs tabular-nums">
 						<span className="text-success">+{stat.added}</span> <span className="text-danger">−{stat.removed}</span>
+						{stat.partial && <span className="text-fg-muted" title={t("harness.diffPartial")}> …</span>}
 					</span>
 				)}
 				<svg viewBox="0 0 16 16" aria-hidden="true" className={`size-3 shrink-0 text-fg-muted transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -147,16 +177,14 @@ export const ToolCard = memo(function ToolCard({ name, args, result, tail, state
 								</p>
 							</TaskRefScopeContext.Provider>
 						)}
+						{shortened && <p className="text-xs text-fg-muted" data-testid="harness-shortened">{t("harness.shortened")}</p>}
 						{name === "bash" && str(args.command) && <pre className={BOX}>{`$ ${str(args.command)}`}</pre>}
 						{!PATH_TOOLS.has(name) && name !== "bash" && <pre className={BOX}>{JSON.stringify(args, null, 2)}</pre>}
 						<div className="relative">
 							{diff ? (
 								<pre className={BOX} data-testid="harness-tool-diff">
 									{diff.map((line, index) => (
-										<span
-											key={index}
-											className={`block ${line.startsWith("+") && !line.startsWith("+++") ? "bg-success/10 text-success" : line.startsWith("-") && !line.startsWith("---") ? "bg-danger/10 text-danger" : ""}`}
-										>
+										<span key={index} className={`block ${diffLineClass(line)}`}>
 											{line || " "}
 										</span>
 									))}
@@ -166,7 +194,12 @@ export const ToolCard = memo(function ToolCard({ name, args, result, tail, state
 									{output || (state === "running" ? "" : t("harness.toolNoOutput"))}
 								</pre>
 							)}
-							{copy && <CopyButton text={copy} label={diff ? t("harness.copyDiff") : t("harness.copyOutput")} />}
+							{copy && (
+								<CopyButton
+									text={copy}
+									label={copy.split("\n").some((line) => CLIP_MARKER.test(line)) ? t("harness.copyShortened") : diff ? t("harness.copyDiff") : t("harness.copyOutput")}
+								/>
+							)}
 						</div>
 					</>
 				)}
@@ -176,7 +209,14 @@ export const ToolCard = memo(function ToolCard({ name, args, result, tail, state
 });
 
 /** The model's reasoning, collapsed; a redacted block only says that it was hidden. */
-export const ThinkingCard = memo(function ThinkingCard({ text, redacted = false, streaming = false }: { text: string; redacted?: boolean; streaming?: boolean }) {
+interface ThinkingCardProps {
+	text: string;
+	redacted?: boolean;
+	shortened?: boolean;
+	streaming?: boolean;
+}
+
+export const ThinkingCard = memo(function ThinkingCard({ text, redacted = false, shortened = false, streaming = false }: ThinkingCardProps) {
 	const t = useT();
 	const bodyId = useId();
 	const [open, setOpen] = useState(false);
@@ -196,7 +236,12 @@ export const ThinkingCard = memo(function ThinkingCard({ text, redacted = false,
 				{streaming ? t("harness.thinking") : t("harness.thought")}
 			</button>
 			<div id={bodyId} hidden={!open}>
-				{open && <p className="mt-1 whitespace-pre-wrap break-words border-l-2 border-edge pl-3 text-xs leading-relaxed text-fg-3">{text}</p>}
+				{open && (
+					<div className="mt-1 border-l-2 border-edge pl-3">
+						{shortened && <p className="text-xs text-fg-muted">{t("harness.shortened")}</p>}
+						<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-fg-3">{text}</p>
+					</div>
+				)}
 			</div>
 		</div>
 	);

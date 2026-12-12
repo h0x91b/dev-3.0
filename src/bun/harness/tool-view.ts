@@ -2,7 +2,7 @@
  * What of a pi tool call reaches the renderer (H3a): clipped text, never pi's raw payloads. A tool's output and
  * a write's content can run to megabytes, and every push goes to every connected renderer.
  */
-import type { HarnessToolResult } from "../../shared/harness-conversation";
+import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
 
 /** A result's text and each string argument keep this many characters: half from the start, half from the end. */
 export const TOOL_TEXT_LIMIT = 8_000;
@@ -10,6 +10,20 @@ export const TOOL_TEXT_LIMIT = 8_000;
 export const TOOL_PATCH_LIMIT = 32_000;
 /** A running tool's output tail, sent with each progress push. */
 export const TOOL_TAIL_LIMIT = 4_000;
+/** Thinking can run long; the card shows it collapsed, so it gets a text limit of its own. */
+export const THINKING_LIMIT = 16_000;
+/** Characters of tool and thinking bodies one transcript response carries, newest first; older ones are shortened. */
+export const TRANSCRIPT_BODY_BUDGET = 1_000_000;
+/** What a shortened body keeps: enough to recognise it. */
+export const SHORTENED_LIMIT = 600;
+
+/** The args each known tool's card renders; the rest (an edit's `edits`, say) never reaches the renderer. */
+const SHOWN_ARGS: Record<string, readonly string[]> = {
+	bash: ["command", "timeout"],
+	read: ["path", "offset", "limit"],
+	edit: ["path"],
+	write: ["path", "content"],
+};
 
 export function clipMiddle(text: string, limit: number): string {
 	if (text.length <= limit) return text;
@@ -21,18 +35,57 @@ function clipTail(text: string, limit: number): string {
 	return text.length <= limit ? text : `…${text.slice(text.length - limit)}`;
 }
 
-/** Each string clipped; any other value larger than the limit as JSON becomes its clipped JSON text. */
-export function clipToolArgs(args: unknown): Record<string, unknown> {
+/** The args a card shows (all of them for a tool it does not know), each string clipped; a large value becomes clipped JSON text. */
+export function clipToolArgs(name: string, args: unknown, limit = TOOL_TEXT_LIMIT): Record<string, unknown> {
 	if (!args || typeof args !== "object" || Array.isArray(args)) return {};
+	const shown = SHOWN_ARGS[name];
 	const clipped: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
-		if (typeof value === "string") clipped[key] = clipMiddle(value, TOOL_TEXT_LIMIT);
+		if (shown && !shown.includes(key)) continue;
+		if (typeof value === "string") clipped[key] = clipMiddle(value, limit);
 		else {
 			const json = JSON.stringify(value) ?? "";
-			clipped[key] = json.length > TOOL_TEXT_LIMIT ? clipMiddle(json, TOOL_TEXT_LIMIT) : value;
+			clipped[key] = json.length > limit ? clipMiddle(json, limit) : value;
 		}
 	}
 	return clipped;
+}
+
+function bodySize(block: HarnessBlock): number {
+	if (block.kind === "thinking") return block.text.length;
+	if (block.kind !== "tool") return 0;
+	return JSON.stringify(block.args).length + (block.result?.text.length ?? 0) + (block.result?.patch?.length ?? 0);
+}
+
+function shorten(block: HarnessBlock): HarnessBlock {
+	if (block.kind === "thinking") return block.text.length > SHORTENED_LIMIT ? { ...block, text: clipMiddle(block.text, SHORTENED_LIMIT), shortened: true } : block;
+	if (block.kind !== "tool" || bodySize(block) <= SHORTENED_LIMIT) return block;
+	const result = block.result && {
+		...block.result,
+		text: clipMiddle(block.result.text, SHORTENED_LIMIT),
+		...(block.result.patch ? { patch: clipMiddle(block.result.patch, SHORTENED_LIMIT * 2) } : {}),
+	};
+	return { ...block, args: clipToolArgs(block.name, block.args, SHORTENED_LIMIT), ...(result ? { result } : {}), shortened: true };
+}
+
+/**
+ * Bounds one transcript response (review 2571 W4): tool and thinking bodies are kept whole newest first, up to
+ * `TRANSCRIPT_BODY_BUDGET`; older ones are shortened. The messages' own text is never cut.
+ */
+export function fitTranscriptBudget(messages: HarnessTranscriptMessage[], budget = TRANSCRIPT_BODY_BUDGET): HarnessTranscriptMessage[] {
+	let used = 0;
+	const fitted = [...messages];
+	for (let m = fitted.length - 1; m >= 0; m--) {
+		const message = fitted[m];
+		if (message.role !== "assistant") continue;
+		const blocks = [...message.blocks];
+		for (let b = blocks.length - 1; b >= 0; b--) {
+			used += bodySize(blocks[b]);
+			if (used > budget) blocks[b] = shorten(blocks[b]);
+		}
+		fitted[m] = { ...message, blocks };
+	}
+	return fitted;
 }
 
 /** pi's tool result content: text blocks joined, an image named rather than shipped. */
