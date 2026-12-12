@@ -47,6 +47,7 @@ const SCENARIOS = [
 	"foreign-trust",
 	"deadlines",
 	"heartbeat",
+	"slow-load",
 	"recycle",
 	"refusal",
 	"task-turn",
@@ -343,6 +344,22 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 		expect(out.convictedAfterMs).toBeGreaterThanOrEqual(2_000);
 		expect(out.convictedAfterMs).toBeLessThan(20_000);
 		expect(out.alive).toBe(false);
+	});
+
+	it("does not convict a worker that blocks while loading an extension, within the load window", () => {
+		const out = output<{ healthy: Turn; healthyAlive: boolean }>("slow-load");
+		expect(out.healthy.result.outcome).toBe("settled");
+		expect(out.healthy.result.stopCause).toBeUndefined();
+		expect(out.healthyAlive).toBe(true);
+	});
+
+	it("still convicts a worker frozen in an extension's load, once the load window passes", () => {
+		const out = output<{ frozen: Turn; frozenAfterMs: number; frozenAlive: boolean }>("slow-load");
+		expect(out.frozen.result.outcome).toBe("interrupted");
+		expect(out.frozen.result.stopCause).toBe("unresponsive-worker");
+		expect(out.frozenAfterMs).toBeGreaterThanOrEqual(6_000);
+		expect(out.frozenAfterMs).toBeLessThan(30_000);
+		expect(out.frozenAlive).toBe(false);
 	});
 
 	it("recycles a worker after maxTurns and after its idle timeout", () => {

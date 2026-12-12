@@ -91,6 +91,8 @@ export type WorkerToHost =
 	| { type: "result"; runId: string; result: HarnessTurnResult }
 	/** An error outside any turn (an extension's stray timer). The worker keeps running. */
 	| { type: "stray-error"; error: string }
+	/** How many code loads (the pi chunk, a turn's extensions) are running; they block the thread. */
+	| { type: "loading-code"; depth: number }
 	/** Sent every `HEARTBEAT_INTERVAL_MS` with the worker's own clock (design n4). */
 	| { type: "heartbeat"; at: number }
 	| { type: "stats"; stats: HarnessWorkerStats };

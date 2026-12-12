@@ -215,7 +215,8 @@ code stays: pi itself, and extension factories, which pi caches per cwd and clea
   stamps after it has drained its queue, and acts only after two consecutive misses (≥ 10 s). That way a freeze of
   dev3's own main thread cannot convict a healthy worker. *H2a:* the host counts the messages that arrive between two
   checks (any message counts) rather than reading the stamps. A frozen host drains its queue before the next check,
-  which comes to the same thing. A worker importing the chunk is silent for 0.2–0.5 s, well under one check. A confirmed hang terminates the worker, and every live turn
+  which comes to the same thing. While the worker loads code (the chunk, a turn's extensions), silence ends it only
+  after `loadWindowMs` (Risks, "Loading code blocks the worker"). A confirmed hang terminates the worker, and every live turn
   in it becomes `interrupted` with a "Continue" action.
 - **Errors:** per-turn `try/finally`, the worker's `onerror`, and dev3's existing process handlers keep the app alive.
 - **Memory (n2):**
@@ -231,6 +232,7 @@ code stays: pi itself, and extension factories, which pi caches per cwd and clea
     | idle timeout | 5 min |
     | turns before recycling | 200 |
     | heartbeat check | every 5 s; two silent checks in a row convict the worker |
+    | load window | 120 s of silence while the worker loads code |
     | wall deadline | 4 h |
     | idle deadline | 10 min |
     | abort grace | 10 s |
@@ -554,11 +556,12 @@ builds, but it would make it the only setting that does.
   `Bun.$` or a native addon's own spawn, still gets the app's OS env, so without the account's variables or the privacy
   flags. The five patched calls cover what pi 1.7.0 uses; the `account-env-spawn` contract scenario guards the
   `!command` path. The full fix is account workers as child processes, which D1 rejected for memory.
-- **A synchronous stall reads as a hang:** jiti compiles a TypeScript extension on the worker's thread, so a large
-  extension on a slow machine is silence to the heartbeat. With the default 5 s checks, a stall of 10 s or more
-  convicts a healthy worker; the turn becomes `interrupted` and the next turn starts in a fresh worker, which
-  compiles the extension again. H6 measures real extensions' compile times. The contract test warms its
-  extension first, after CI convicted it at 1 s checks.
+- **Loading code blocks the worker:** jiti compiles a TypeScript extension on the worker's thread, so a large
+  extension on a slow machine is silent for seconds. A heartbeat that only counted silence would convict a healthy
+  turn there, and CI did exactly that. So the worker announces each code load: the pi chunk and a turn's
+  `resourceLoader.reload()`. During one, silence convicts only after `loadWindowMs` (120 s); outside, it still convicts
+  after two checks. An extension frozen in its own load is still caught, only later. Contract scenario `slow-load`
+  covers both cases. Not covered: an extension's `ctx.reload()` in the middle of a turn, which gets no load window.
 - **Bun is not pi's declared host:** pi targets Node. A silent incompatibility in an untested path (MCP, codemode,
   OAuth) shows up as a turn failure, not a crash. H2a's contract tests are the guard.
 - **pi drift:** events, session format and SDK signatures belong to pi. A version upgrade is a dev3 change with the

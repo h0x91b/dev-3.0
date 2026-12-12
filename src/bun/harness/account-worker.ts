@@ -26,12 +26,18 @@ export interface HarnessWorkerPolicy {
 	maxTurns: number;
 	/** How often the host judges the heartbeat; two silent checks in a row end the worker. */
 	heartbeatCheckMs: number;
+	/**
+	 * While the worker loads code (the pi chunk, a turn's extensions), it may block for seconds: jiti
+	 * compiles TypeScript on its thread. Silence then ends the worker only after this long.
+	 */
+	loadWindowMs: number;
 }
 
 export const DEFAULT_WORKER_POLICY: HarnessWorkerPolicy = {
 	idleTimeoutMs: 5 * 60_000,
 	maxTurns: 200,
 	heartbeatCheckMs: 5_000,
+	loadWindowMs: 120_000,
 };
 
 const GONE_STATS: HarnessWorkerStats = { heapUsedMb: -1, turnsServed: -1, liveSessions: -1, liveObjects: -1 };
@@ -114,6 +120,7 @@ export class HarnessAccountWorker {
 	private retireReason: string | null = null;
 	private beatsSinceCheck = 0;
 	private silentChecks = 0;
+	private codeLoads = 0;
 	private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 	private idleTimer: ReturnType<typeof setTimeout> | null = null;
 	private statsWaiters: ((stats: HarnessWorkerStats) => void)[] = [];
@@ -136,6 +143,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "result") this.settle(message.runId, message.result);
 			else if (message.type === "stats") for (const waiter of this.statsWaiters.splice(0)) waiter(message.stats);
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
+			else if (message.type === "loading-code") this.codeLoads = message.depth;
 		});
 		this.worker.on("error", (error) => {
 			this.exitReason = `the harness worker failed: ${String((error as Error)?.stack ?? error)}`;
@@ -243,7 +251,9 @@ export class HarnessAccountWorker {
 		const beats = this.beatsSinceCheck;
 		this.beatsSinceCheck = 0;
 		this.silentChecks = beats > 0 ? 0 : this.silentChecks + 1;
-		if (this.silentChecks >= 2) {
+		const limit =
+			this.codeLoads > 0 ? Math.max(2, Math.ceil(this.policy.loadWindowMs / this.policy.heartbeatCheckMs)) : 2;
+		if (this.silentChecks >= limit) {
 			void this.terminate("the harness worker stopped responding", "unresponsive-worker");
 		}
 	}

@@ -43,6 +43,19 @@ function post(message: WorkerToHost): void {
 	parentPort?.postMessage(message);
 }
 
+let codeLoads = 0;
+/** Tells the host before the thread may block on loading code, so silence then is judged by the load window. */
+async function whileLoadingCode<T>(load: () => Promise<T>): Promise<T> {
+	codeLoads += 1;
+	post({ type: "loading-code", depth: codeLoads });
+	try {
+		return await load();
+	} finally {
+		codeLoads -= 1;
+		post({ type: "loading-code", depth: codeLoads });
+	}
+}
+
 function loadPi(): Promise<PiModule> {
 	// A file URL, not a raw path: a Windows drive path is not a valid import specifier.
 	piModule ??= import(pathToFileURL(config.chunkPath).href).then((pi: PiModule) => {
@@ -105,7 +118,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	let pi: PiModule;
 	loading.add(runId);
 	try {
-		pi = await loadPi();
+		pi = await whileLoadingCode(loadPi);
 	} catch (error) {
 		piModule = null;
 		abortedWhileLoading.delete(runId);
@@ -127,9 +140,12 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		config.agentDir,
 		request.request,
 		(event) => post({ type: "event", runId, event }),
-		(session) => {
-			sessionsCreated += 1;
-			sessionGone.register(session, undefined);
+		{
+			onSession: (session) => {
+				sessionsCreated += 1;
+				sessionGone.register(session, undefined);
+			},
+			whileLoadingCode,
 		},
 	);
 	live.set(runId, handle);

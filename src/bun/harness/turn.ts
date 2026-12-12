@@ -138,14 +138,21 @@ async function closeSession(session: AgentSession, graceMs: number): Promise<str
 	return problem;
 }
 
+export interface HarnessTurnHooks {
+	/** Sees every session the turn creates, so the worker can tell whether it was collected. */
+	onSession?: (session: object) => void;
+	/** Wraps work that loads code and may block the thread for seconds (the heartbeat's load window). */
+	whileLoadingCode?: <T>(load: () => Promise<T>) => Promise<T>;
+}
+
 export function startHarnessTurn(
 	pi: PiModule,
 	agentDir: string,
 	request: HarnessTurnRequest,
 	onEvent: (event: HarnessEvent) => void,
-	/** Sees every session the turn creates, so the worker can tell whether it was collected. */
-	onSession?: (session: object) => void,
+	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
+	const { onSession, whileLoadingCode = (load) => load() } = hooks;
 	const startedAt = performance.now();
 	let session: AgentSession | null = null;
 	let sessionFile: string | undefined;
@@ -247,7 +254,8 @@ export function startHarnessTurn(
 		const trusted = projectTrustFor(request);
 		// Every later reload, an extension's ctx.reload() included, keeps this decision: pi preserves
 		// SettingsManager.projectTrusted when no resolver is passed.
-		await resourceLoader.reload({ resolveProjectTrust: async () => trusted });
+		// Loading extensions compiles them on this thread (jiti): a long block that is not a hang.
+		await whileLoadingCode(() => resourceLoader.reload({ resolveProjectTrust: async () => trusted }));
 		extensionErrors = resourceLoader.getExtensions().errors.map((e) => `${e.path}: ${e.error}`);
 		if (extensionErrors.length > 0) {
 			finish("error", "extensions failed to load");

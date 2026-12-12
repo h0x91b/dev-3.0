@@ -473,6 +473,19 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { warm, spin, convictedAfterMs, alive: worker.isAlive };
 	},
 
+	async "slow-load"() {
+		// 1 s checks convict after 2–3 s of silence; loading code gets its own, longer window.
+		const policy = { heartbeatCheckMs: 1_000, loadWindowMs: 6_000 };
+		const slow = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "3500" }, policy);
+		const healthy = await observe(slow, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
+		const healthyAlive = slow.isAlive;
+		await slow.terminate();
+		const stuck = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "forever" }, policy);
+		const t0 = performance.now();
+		const frozen = await observe(stuck, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
+		return { healthy, healthyAlive, frozen, frozenAfterMs: Math.round(performance.now() - t0), frozenAlive: stuck.isAlive };
+	},
+
 	async recycle() {
 		const byTurns = spawnWorker({}, { maxTurns: 2 });
 		const first = await observe(byTurns, request());
