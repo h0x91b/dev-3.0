@@ -18,6 +18,22 @@ jobs:
         with:
           bun-version: "1.3.14"
 
+      # Event data goes through env only, never into the script text (script injection).
+      # See decisions/2026/12/12/ci-check-external-pr-changelog-credit.md
+      - name: Fetch PR base and head
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git fetch --no-tags --depth=1 origin "$BASE_SHA" "$HEAD_SHA"
+
+      - name: Check changelog credit for external authors
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bun scripts/check-changelog-credit.ts
+
       # Retries a transient registry tarball failure, loudly. See
       # decisions/2026/08/22/retry-bun-install-on-a-registry-flake.md
       - uses: ./.github/actions/bun-install

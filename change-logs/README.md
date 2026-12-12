@@ -27,6 +27,8 @@ Credit lines stand on their own line at the end of the file and are stripped fro
 - `Suggested by @<login> (h0x91b/dev-3.0#<issue number>)` — the external author of the GitHub issue behind the change.
 - `Contributed by @<login> (h0x91b/dev-3.0#<PR number>)` — the author of the pull request, added only when they are an external contributor (not the maintainer `h0x91b`). The ref may be the short `(#<PR number>)` (the repo defaults to `h0x91b/dev-3.0`) or left out when the PR number is not known yet. Login only, never a name or email.
 
+CI fails an external PR whose added entry lacks this line; once the PR is open the line needs its PR number.
+
 ## Example
 
 File: `change-logs/2026/02/21/feature-00-add-dark-mode.md`
