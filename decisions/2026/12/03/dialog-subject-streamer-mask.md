@@ -1,3 +1,5 @@
+Partly superseded on 2026-12-04 by `decisions/2026/12/04/dialog-text-streamer-mask.md`: the launch request's reason note, prompt and window, and the merge branch name are masked now. The launch request's requester line and reason also follow the asking task's board; h0x91b/dev-3.0#2490 does not cover launch requests.
+
 # The dialog subject card masks a sensitive board itself
 
 ## Context

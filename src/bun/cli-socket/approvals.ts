@@ -414,7 +414,7 @@ export async function requestAgentLaunchApproval(opts: {
 		scratch: task.scratch === true,
 		...(isExternalSenderRequester(requester)
 			? { requesterSeq: 0, requesterTitle: requester.label, requesterSender: requester }
-			: { requesterSeq: requester.seq, requesterTitle: requester.title }),
+			: { requesterSeq: requester.seq, requesterTitle: requester.title, requesterProjectId: requester.projectId ?? project.id }),
 		// Same read-only context card as the completion dialog, so the user
 		// recognizes which task an agent wants to set running.
 		subject,

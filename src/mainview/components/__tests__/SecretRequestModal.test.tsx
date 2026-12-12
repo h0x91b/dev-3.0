@@ -5,6 +5,8 @@ import SecretRequestModal from "../SecretRequestModal";
 import { I18nProvider } from "../../i18n";
 import { api } from "../../rpc";
 import type { SecretRequest } from "../../../shared/secret-request";
+import { setSensitiveProjectIds } from "../../sensitive-projects";
+import { setStreamerMode } from "../../streamer-mode";
 
 vi.mock("../../rpc", () => ({ api: { request: { respondToSecretRequest: vi.fn() } } }));
 const request: SecretRequest = { requestId: "r", projectId: "p", taskId: "t", taskTitle: "Upload", env: "TOKEN", command: ["node", "upload.mjs", "a b"], cwd: "/worktree", expiresAt: Date.now() + 60_000, runStartedAt: null };
@@ -14,6 +16,30 @@ afterEach(cleanup);
 const mount = () => render(<I18nProvider><SecretRequestModal request={request} onDone={() => {}} /></I18nProvider>);
 
 describe("secret dialog", () => {
+	it("blurs the task title and command for a sensitive board in streamer mode", () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["p"], true);
+		try {
+			mount();
+			expect(screen.getByText("Upload").className).toContain("streamer-private");
+			expect(screen.getByText(JSON.stringify(request.command, null, 2), { normalizer: (text) => text }).className).toContain("streamer-private");
+			expect(document.querySelector('label[for="secret-value"]')?.className).toContain("streamer-private");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		}
+	});
+	it("leaves the task title readable for a board that is not sensitive", () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["other"], true);
+		try {
+			mount();
+			expect(screen.getByText("Upload").className).not.toContain("streamer-private");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		}
+	});
 	it("shows exact command and a masked input excluded from automatic capture", () => {
 		mount();
 		expect(screen.getByText(JSON.stringify(request.command, null, 2), { normalizer: (text) => text })).toBeInTheDocument();

@@ -237,6 +237,8 @@ describe("task.move — agent-initiated launch approval", () => {
 		// The dialog names who is asking, so the user is not guessing.
 		expect(payload.requesterSeq).toBe(3);
 		expect(payload.requesterTitle).toBe("Asking task");
+		// Streamer mode masks the asker's text by its own board.
+		expect(payload.requesterProjectId).toBe("proj-1");
 
 		const launch = { variants: [{ agentId: "builtin-claude", configId: "claude-auto", accountId: null }] };
 		resolveAgentRequest(payload.requestId as string, { approved: true, launch });
@@ -936,6 +938,7 @@ describe("task.moveAsSender — a start an external sender asks for", () => {
 		expect(event).toBe("agentLaunchRequested");
 		expect(payload.requesterSender).toEqual({ senderId: "openclaw:home:main", label: "OpenClaw main (home)" });
 		expect(payload.requesterTitle).toBe("OpenClaw main (home)");
+		expect(payload.requesterProjectId).toBeUndefined();
 		resolveAgentRequest(payload.requestId as string, { approved: true, launch: { variants: [{ agentId: null, configId: null }] } });
 
 		const resp = await respPromise;

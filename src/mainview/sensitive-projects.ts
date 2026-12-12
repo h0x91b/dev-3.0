@@ -38,11 +38,12 @@ export function isProjectSensitive(project: Project | null | undefined): boolean
 
 /** Publish the sensitive project ids. Called by `App.tsx` on every project change; `loaded` is false until a project list was actually fetched. */
 export function setSensitiveProjectIds(ids: string[], loaded: boolean): void {
+	const loadedChanged = sensitiveIdsLoaded !== loaded;
 	sensitiveIdsLoaded = loaded;
 	loadSettled = loaded;
 	if (loaded) releaseSensitiveProjectWaiters();
 	const next = new Set(ids);
-	if (next.size === sensitiveIds.size && [...next].every((id) => sensitiveIds.has(id))) return;
+	if (!loadedChanged && next.size === sensitiveIds.size && [...next].every((id) => sensitiveIds.has(id))) return;
 	sensitiveIds = next;
 	window.dispatchEvent(new Event(SENSITIVE_PROJECTS_CHANGED_EVENT));
 }
@@ -94,7 +95,10 @@ export interface ProjectPrivacy {
 	streamerMode: boolean;
 	/** True when the project is sensitive AND streamer mode is on. */
 	isLocked: (ref: ProjectRef) => boolean;
-	/** `"streamer-private"` when the project must be masked, else `""`. */
+	/**
+	 * `"streamer-private"` when the project must be masked, else `""`. An id masks
+	 * in streamer mode until the project list has loaded: it fails closed.
+	 */
 	maskClass: (ref: ProjectRef) => string;
 }
 
@@ -102,9 +106,11 @@ export interface ProjectPrivacy {
 export function useProjectPrivacy(): ProjectPrivacy {
 	const streamerMode = useStreamerMode();
 	const [ids, setIds] = useState(sensitiveIds);
+	const [loaded, setLoaded] = useState(sensitiveIdsLoaded);
 	useEffect(() => {
 		function onChange() {
 			setIds(sensitiveIds);
+			setLoaded(sensitiveIdsLoaded);
 		}
 		onChange();
 		window.addEventListener(SENSITIVE_PROJECTS_CHANGED_EVENT, onChange);
@@ -118,7 +124,10 @@ export function useProjectPrivacy(): ProjectPrivacy {
 		},
 		[streamerMode, ids],
 	);
-	const maskClass = useCallback((ref: ProjectRef) => (isLocked(ref) ? MASK_CLASS : ""), [isLocked]);
+	const maskClass = useCallback(
+		(ref: ProjectRef) => (isLocked(ref) || (streamerMode && !loaded && typeof ref === "string" && ref !== "") ? MASK_CLASS : ""),
+		[isLocked, streamerMode, loaded],
+	);
 	return useMemo(() => ({ streamerMode, isLocked, maskClass }), [streamerMode, isLocked, maskClass]);
 }
 

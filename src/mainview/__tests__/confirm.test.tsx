@@ -427,6 +427,42 @@ describe("confirm service", () => {
 			expect((await screen.findByText("Secret reason")).className).toContain("streamer-private");
 		});
 
+		it("blurs the merge dialog's branch name", async () => {
+			setStreamerMode(true);
+			setSensitiveProjectIds(["p-secret"], true);
+			renderHost();
+			act(() => {
+				void confirm({
+					title: "Merged", message: "M", confirmLabel: "Complete",
+					info: { title: "Secret task", projectId: "p-secret" },
+					outcomeCards: {
+						kicker: "K", statusLabel: "Branch", statusValue: "fix/secret-branch",
+						confirmDescription: "C", cancelDescription: "N", alternativeDescription: "A",
+					},
+				});
+			});
+			expect((await screen.findByText("fix/secret-branch")).className).toContain("streamer-private");
+		});
+
+		it("leaves the reason note and branch name readable for a board that is not sensitive", async () => {
+			setStreamerMode(true);
+			setSensitiveProjectIds(["p-secret"], true);
+			renderHost();
+			act(() => {
+				void confirm({
+					title: "Merged", message: "M", confirmLabel: "Complete",
+					info: { title: "Open task", projectId: "p-open" },
+					reason: { text: "Open reason" },
+					outcomeCards: {
+						kicker: "K", statusLabel: "Branch", statusValue: "fix/open-branch",
+						confirmDescription: "C", cancelDescription: "N", alternativeDescription: "A",
+					},
+				});
+			});
+			expect((await screen.findByText("Open reason")).className).not.toContain("streamer-private");
+			expect(screen.getByText("fix/open-branch").className).not.toContain("streamer-private");
+		});
+
 		it("does not blur anything while streamer mode is off", async () => {
 			setSensitiveProjectIds(["p-secret"], true);
 			renderHost();

@@ -758,4 +758,50 @@ describe("AgentLaunchRequestModal — variants", () => {
 			setSensitiveProjectIds([], true);
 		}
 	});
+
+	it("blurs the reason, the spawn prompt and its tab for a task on a sensitive board", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["proj-1"], true);
+		try {
+			const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
+			renderModal(makeRequest({ reason: { text: "Secret reason" }, spawn: { choice, prompt: "Secret prompt", handoff: false, window: "Secret tab" } }));
+			expect((await screen.findByText("Secret reason")).className).toContain("streamer-private");
+			expect(screen.getByText("Secret prompt").className).toContain("streamer-private");
+			expect(screen.getByText("Opens in a separate tab: Secret tab").className).toContain("streamer-private");
+			expect(screen.getByText(/Asking task/).className).toContain("streamer-private");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		}
+	});
+
+	it("blurs the asker's line and reason when only the asker's board is sensitive", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["asker-board"], true);
+		try {
+			const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
+			renderModal(makeRequest({ requesterProjectId: "asker-board", reason: { text: "Asker reason" }, spawn: { choice, prompt: "Target prompt", handoff: false } }));
+			expect((await screen.findByText("Asker reason")).className).toContain("streamer-private");
+			expect(screen.getByText(/Asking task/).className).toContain("streamer-private");
+			expect(screen.getByText("Target prompt").className).not.toContain("streamer-private");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		}
+	});
+
+	it("leaves the reason and the spawn prompt readable for a board that is not sensitive", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["other-board"], true);
+		try {
+			const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
+			renderModal(makeRequest({ reason: { text: "Open reason" }, spawn: { choice, prompt: "Open prompt", handoff: false } }));
+			expect((await screen.findByText("Open reason")).className).not.toContain("streamer-private");
+			expect(screen.getByText("Open prompt").className).not.toContain("streamer-private");
+			expect(screen.getByText(/Asking task/).className).not.toContain("streamer-private");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		}
+	});
 });
