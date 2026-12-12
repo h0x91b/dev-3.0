@@ -418,6 +418,61 @@ describe("HarnessConversationView", () => {
 		expect(input().value).toBe("keep me");
 	});
 
+	describe("a turn that ended before its prompt reached the model", () => {
+		async function sendAndWaitForClear(text: string) {
+			renderView();
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			fireEvent.change(input(), { target: { value: text } });
+			fireEvent.click(screen.getByRole("button", { name: "Send" }));
+			await waitFor(() => expect(input().value).toBe(""));
+			push({ runId: "run-1", kind: "turn-started", prompt: text, at: "" });
+		}
+
+		it("gives the message back to the composer", async () => {
+			await sendAndWaitForClear("do not lose me");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "extensions failed to load", notRun: true });
+			await waitFor(() => expect(input().value).toBe("do not lose me"));
+		});
+
+		it("puts it ahead of what the user started typing since", async () => {
+			await sendAndWaitForClear("first");
+			fireEvent.change(input(), { target: { value: "second" } });
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", notRun: true });
+			await waitFor(() => expect(input().value).toBe("first\n\nsecond"));
+		});
+
+		it("gives it back when the end arrives before the send's answer", async () => {
+			let answer!: (value: { runId: string }) => void;
+			request.sendHarnessMessage.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+			renderView();
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			fireEvent.change(input(), { target: { value: "raced" } });
+			fireEvent.click(screen.getByRole("button", { name: "Send" }));
+			push({ runId: "run-1", kind: "turn-started", prompt: "raced", at: "" });
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", notRun: true });
+			await act(async () => answer({ runId: "run-1" }));
+			await waitFor(() => expect(input().value).toBe("raced"));
+		});
+
+		it("leaves the composer empty when the prompt was sent, failed or not", async () => {
+			await sendAndWaitForClear("this one ran");
+			// The end line shows under a transcript, which the end reads back.
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", text: "earlier", at: "" }] }));
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "provider down" });
+			await screen.findByTestId("harness-turn-end");
+			expect(input().value).toBe("");
+		});
+
+		it("never restores a message this window did not send", async () => {
+			await sendAndWaitForClear("mine");
+			// The end line shows under a transcript, which the end reads back.
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", text: "earlier", at: "" }] }));
+			push({ runId: "run-other", kind: "turn-ended", outcome: "error", notRun: true });
+			await screen.findByTestId("harness-turn-end");
+			expect(input().value).toBe("");
+		});
+	});
+
 	it("offers Wake instead of Send on a hibernated task, and says why when waking fails", async () => {
 		const onWake = vi.fn().mockRejectedValueOnce(new Error("worktree is gone")).mockResolvedValueOnce(undefined);
 		render(

@@ -530,7 +530,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
-			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} hibernated={hibernated} onWake={onWake} onModel={setModel} navigate={navigate} />
+			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={ended} hibernated={hibernated} onWake={onWake} onModel={setModel} navigate={navigate} />
 		</section>
 	);
 }

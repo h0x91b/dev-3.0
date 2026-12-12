@@ -716,7 +716,7 @@ export class HarnessConversations {
 			.then(
 				(result) => {
 					const drainNext = after(result.outcome !== "refused" && result.promptSent !== false);
-					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: result.error, stopCause: result.stopCause, question: result.question?.question, approval: approvalSummary(result.parked) }, release);
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: result.error, stopCause: result.stopCause, question: result.question?.question, approval: approvalSummary(result.parked) }, release, result.promptSent === false);
 					return drainNext;
 				},
 				(error) => {
@@ -785,6 +785,7 @@ export class HarnessConversations {
 		progress: ToolProgress,
 		end: { outcome: HarnessTurnOutcome; error?: string; stopCause?: HarnessStopCause; question?: string; approval?: string },
 		release: () => void,
+		notRun = false,
 	): void {
 		const { outcome, error } = end;
 		stream.flush();
@@ -794,6 +795,6 @@ export class HarnessConversations {
 		// A send refused before its run started has nothing to end: the caller got the error.
 		if (!entry.runId) return;
 		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", ...end }));
-		this.deps.push({ ...ids, runId: entry.runId, kind: "turn-ended", outcome, ...(error ? { error: clip(error, MAX_PUSHED_ERROR_CHARS) } : {}) });
+		this.deps.push({ ...ids, runId: entry.runId, kind: "turn-ended", outcome, ...(error ? { error: clip(error, MAX_PUSHED_ERROR_CHARS) } : {}), ...(notRun ? { notRun: true as const } : {}) });
 	}
 }

@@ -398,6 +398,20 @@ describe("harness conversations", () => {
 		await settledPushes();
 	});
 
+	it.each([
+		["a prompt that never reached the model", false, true],
+		["one that did", true, false],
+		["a worker that did not say", undefined, false],
+	])("says when a turn ended before its prompt was sent: %s", async (_name, promptSent, notRun) => {
+		const { conversations } = service({}, undefined, null, { result: { outcome: "error", error: "extensions failed to load", promptSent } });
+		const { runId } = await conversations.send(project, task, "hello");
+		release();
+		await settledPushes();
+		const ended = pushes.find((push) => push.kind === "turn-ended" && push.runId === runId);
+		expect(ended).toMatchObject({ outcome: "error" });
+		expect((ended as { notRun?: true }).notRun).toBe(notRun ? true : undefined);
+	});
+
 	it("stops a task's turn and waits for it to end, and never waits past its bound", async () => {
 		const { conversations, abort } = service({}, undefined, null, { abortEnds: true });
 		await conversations.stopTask(task.id);
