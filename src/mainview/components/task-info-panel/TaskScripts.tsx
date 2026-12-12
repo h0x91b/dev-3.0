@@ -13,6 +13,7 @@ import { SCRIPT_PLACEMENTS, scriptStorageKey } from "../../../shared/types";
 import { api } from "../../rpc";
 import { isDev3Variant } from "../../../shared/dev3-agent";
 import { showTaskRunOutput } from "../../task-panels/output-panel";
+import { toast } from "../../toast";
 import { useT } from "../../i18n";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import Tooltip from "../Tooltip";
@@ -255,7 +256,10 @@ export default function TaskScripts({ task, project, isTaskActive }: TaskScripts
 				runner: source === "package" ? (runner ?? data?.package.runner) : undefined,
 			});
 			closeDropdown();
-			if (headless) showTaskRunOutput(task.id, { kind: "script", name: source === "make" ? `make ${name}` : name });
+			if (headless) {
+				const runName = source === "make" ? `make ${name}` : name;
+				if (!showTaskRunOutput(task.id, { kind: "script", name: runName })) toast.info(t("taskOutput.runningOffscreen", { name: runName }), { taskId: task.id });
+			}
 		} catch (err) {
 			setError(t("scripts.error.runFailed", { name, error: String(err) }));
 		} finally {

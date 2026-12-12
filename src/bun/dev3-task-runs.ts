@@ -4,14 +4,14 @@
  * sink the tmux dev server's pipe uses), its state in `<task folder>/runs/`. The run outlives the app, as a tmux dev
  * server does, and is found again by its pid and working directory. See decisions/2026/12/12/dev3-task-runs.md.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import type { Dev3RunKind, Dev3RunView } from "../shared/dev3-task-runs";
 import { DEV_SERVER_LOG_SINK_VERB } from "../shared/dev-server-log";
 import { launchDialectId } from "../shared/platform-launch";
 import { readDevServerLogTail, resetDevServerLog, type DevServerLogTail } from "./dev-server-log";
 import { createLogger } from "./logger";
-import { getPidCwd, isPidAlive, killProcessTree, ownProcessGroup } from "./process-reaper";
+import { getPidCwd, isPidAlive, ownProcessGroup, terminateProcessGroup } from "./process-reaper";
 import { spawn } from "./spawn";
 import { dev3CliExecutable } from "./task-pane-runs";
 
@@ -44,6 +44,24 @@ export interface Dev3RunStart {
 const children = new Map<string, { pid: number; exited: boolean }>();
 /** Runs of an earlier app whose pid was checked against their folder once. */
 const adopted = new Map<string, boolean>();
+/** One start or stop at a time per run: two starts at once would both spawn, and the first group could never be stopped. */
+const runLocks = new Map<string, Promise<unknown>>();
+/** How long a stopped run gets to clean up after SIGTERM before SIGKILL, like a closed terminal's HUP. */
+export const DEV3_RUN_STOP_GRACE_MS = 3000;
+
+function withRunLock<T>(taskRoot: string, kind: Dev3RunKind, name: string, work: () => Promise<T>): Promise<T> {
+	const key = `${taskRoot}\0${runFileKey(kind, name)}`;
+	const next = (runLocks.get(key) ?? Promise.resolve()).then(work, work);
+	const settled = next.then(
+		() => {},
+		() => {},
+	);
+	runLocks.set(key, settled);
+	void settled.then(() => {
+		if (runLocks.get(key) === settled) runLocks.delete(key);
+	});
+	return next;
+}
 
 export class Dev3RunsUnavailableError extends Error {}
 
@@ -111,10 +129,21 @@ async function isRunning(taskRoot: string, record: RunRecord): Promise<boolean> 
 	// A pid from an earlier app may have been reused: it is ours only while it still works in the run's folder.
 	const cached = adopted.get(`${key}\0${record.pid}`);
 	if (cached !== undefined) return cached && isPidAlive(record.pid);
-	const cwd = await getPidCwd(record.pid);
-	const ours = cwd === null || cwd === record.cwd;
+	const ours = await worksIn(record);
 	adopted.set(`${key}\0${record.pid}`, ours);
 	return ours;
+}
+
+/** An unreadable cwd is not proof: only a pid seen working in the run's folder is treated as the run. */
+async function worksIn(record: RunRecord): Promise<boolean> {
+	const cwd = await getPidCwd(record.pid);
+	if (cwd === null) return false;
+	if (cwd === record.cwd) return true;
+	try {
+		return cwd === realpathSync(record.cwd);
+	} catch {
+		return false;
+	}
 }
 
 async function viewOf(taskRoot: string, record: RunRecord): Promise<Dev3RunView> {
@@ -142,9 +171,13 @@ function logSink(logPath: string): string {
 }
 
 /** Starts a run, stopping the one of the same kind and name first: one run's log is that run's output. */
-export async function startDev3Run(start: Dev3RunStart): Promise<Dev3RunView> {
+export function startDev3Run(start: Dev3RunStart): Promise<Dev3RunView> {
 	assertDev3RunsAvailable(start.kind === "dev-server" ? "The dev server" : "Running a script");
-	await stopDev3Run(start.taskRoot, start.kind, start.name);
+	return withRunLock(start.taskRoot, start.kind, start.name, () => startUnlocked(start));
+}
+
+async function startUnlocked(start: Dev3RunStart): Promise<Dev3RunView> {
+	await stopUnlocked(start.taskRoot, start.kind, start.name);
 	mkdirSync(runsDir(start.taskRoot), { recursive: true });
 	resetDevServerLog(start.logPath);
 	const exitFile = exitPath(start.taskRoot, start.kind, start.name);
@@ -173,12 +206,19 @@ export async function startDev3Run(start: Dev3RunStart): Promise<Dev3RunView> {
 	return viewOf(start.taskRoot, record);
 }
 
-/** Kills the run's whole process group; false when nothing of that kind and name was running. */
-export async function stopDev3Run(taskRoot: string, kind: Dev3RunKind, name: string): Promise<boolean> {
+/** Stops the run's whole process group, SIGTERM first; false when nothing of that kind and name was running. */
+export function stopDev3Run(taskRoot: string, kind: Dev3RunKind, name: string): Promise<boolean> {
+	return withRunLock(taskRoot, kind, name, () => stopUnlocked(taskRoot, kind, name));
+}
+
+async function stopUnlocked(taskRoot: string, kind: Dev3RunKind, name: string): Promise<boolean> {
 	const path = recordPath(taskRoot, kind, name);
 	const record = readRecord(path);
 	if (!record || !(await isRunning(taskRoot, record))) return false;
-	await killProcessTree(record.pid);
+	const child = children.get(`${taskRoot}\0${runFileKey(kind, name)}`);
+	// A run from an earlier app is checked again right before the signal: its pid may have been reused since.
+	if ((!child || child.pid !== record.pid) && !(await worksIn(record))) return false;
+	await terminateProcessGroup(record.pid, DEV3_RUN_STOP_GRACE_MS);
 	writeFileSync(path, `${JSON.stringify({ ...record, stoppedAt: new Date().toISOString() })}\n`, { mode: 0o600 });
 	log.info("Stopped a dev3 task run", { kind, name, pid: record.pid });
 	return true;
@@ -222,4 +262,5 @@ export async function stopAllDev3Runs(taskRoot: string): Promise<void> {
 export function resetDev3RunsForTests(): void {
 	children.clear();
 	adopted.clear();
+	runLocks.clear();
 }

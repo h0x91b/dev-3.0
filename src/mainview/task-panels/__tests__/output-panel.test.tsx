@@ -63,6 +63,24 @@ describe("output panel", () => {
 		expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
 	});
 
+	it("says whether the run can be seen: false with no dock on screen, as on a phone", () => {
+		let shown = true;
+		render(<I18nProvider><TaskPanelInstances tasks={[task]} /></I18nProvider>);
+		act(() => {
+			shown = showTaskRunOutput("t1", { kind: "script", name: "make test" });
+		});
+		expect(shown).toBe(false);
+	});
+
+	it("says the run can be seen when the task's dock is on screen", () => {
+		let shown = false;
+		render(<Screen />);
+		act(() => {
+			shown = showTaskRunOutput("t1", { kind: "script", name: "make test" });
+		});
+		expect(shown).toBe(true);
+	});
+
 	it("shows an empty state when nothing has run", async () => {
 		render(<Screen />);
 		act(() => openTaskPanel("t1", OUTPUT_PANEL_ID, { activate: true }));

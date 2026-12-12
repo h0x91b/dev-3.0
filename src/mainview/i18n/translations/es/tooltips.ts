@@ -114,10 +114,10 @@ export const tooltips = {
 
 	// Scripts / dev server / ports / images
 	"ttip.scripts.run": "Ejecuta un script de package.json o un target de Makefile de este worktree en un panel tmux — ves la salida en vivo.",
-	"ttip.scripts.runHeadless": "Ejecuta un script de package.json o un target de Makefile de este worktree en segundo plano; la salida aparece en la pestaña Output.",
+	"ttip.scripts.runHeadless": "Ejecuta un script de package.json o un target de Makefile de este worktree en segundo plano; la salida aparece en la pestaña Salida.",
 	"ttip.devServer":
 		"Arranca el dev script del proyecto en su propia ventana tmux, en los puertos asignados a esta tarea — las tareas paralelas nunca pelean por un puerto.",
-	"ttip.devServerHeadless": "Inicia el script dev del proyecto en segundo plano, en los puertos asignados a esta tarea; la salida aparece en la pestaña Output.",
+	"ttip.devServerHeadless": "Inicia el script dev del proyecto en segundo plano, en los puertos asignados a esta tarea; la salida aparece en la pestaña Salida.",
 	"ttip.devServerRemoteWarning":
 		"Modo remoto: el dev server está pensado para uso local y aquí sigue siendo experimental — puede no arrancar o comportarse raro a través del túnel. Úsalo bajo tu propio riesgo mientras lo pulimos.",
 	"ttip.sharedImages": "Capturas, imágenes de QA y diagramas que el agente compartió contigo en esta tarea. Clic para verlos.",

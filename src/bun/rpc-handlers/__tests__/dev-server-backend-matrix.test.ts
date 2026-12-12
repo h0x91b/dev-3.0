@@ -28,7 +28,7 @@ const mocks = vi.hoisted(() => ({
 	buildPortEnv: vi.fn(() => ({})),
 	buildNamedPortEnv: vi.fn(() => ({})),
 	buildProcessTree: vi.fn(async () => new Map<number, number[]>()),
-	collectDescendants: vi.fn(() => [] as number[]),
+	collectDescendants: vi.fn((_pid: number, _tree?: Map<number, number[]>) => [] as number[]),
 	collectTaskPids: vi.fn(async () => new Set<number>()),
 	findPortHolders: vi.fn(async () => []),
 	getLsofOutput: vi.fn(async () => ""),
@@ -40,8 +40,8 @@ const mocks = vi.hoisted(() => ({
 	clearPortDataForTask: vi.fn(),
 	clearDevServerSummaryForTask: vi.fn(),
 	schedulePortScanSoon: vi.fn(),
-	getPidCwd: vi.fn(async () => null),
-	terminatePidsVerified: vi.fn(async () => [] as number[]),
+	getPidCwd: vi.fn(async (_pid: number): Promise<string | null> => null),
+	terminatePidsVerified: vi.fn(async (_pids: number[], _opts?: unknown) => [] as number[]),
 	getResourceUsage: vi.fn(() => undefined),
 	writeLaunchScript: vi.fn(async () => {}),
 	// tmux singleton — every method the dev-server paths could reach
@@ -385,5 +385,21 @@ describe("dev server of a dev3 task", () => {
 		expect(mocks.terminatePidsVerified).toHaveBeenCalledWith([900], expect.anything());
 		for (const call of ALL_TMUX_CALLS) expect(call).not.toHaveBeenCalled();
 		expect(status.running).toBe(false);
+	});
+
+	it("never reaps the task's own scripts or its agent's tool processes holding a pool port", async () => {
+		useBackend("tmux");
+		await runDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
+		// 4242 is a script the task runs (an app child) and 7777 something the server daemonized: both hold pool ports.
+		mocks.getPortAssignments.mockReturnValue([5173, 5174]);
+		mocks.findPortHolders.mockResolvedValue([{ pid: 4242, port: 5174 }, { pid: 7777, port: 5173 }] as never);
+		mocks.getPidCwd.mockResolvedValue("/repo/wt");
+		mocks.collectDescendants.mockImplementation((pid: number) => (pid === process.pid ? [900, 4242] : []));
+
+		await stopDevServer({ taskId: TASK_ID, projectId: PROJECT.id });
+
+		const reaped = mocks.terminatePidsVerified.mock.calls.flatMap(([pids]) => pids as number[]);
+		expect(reaped).toContain(7777);
+		expect(reaped).not.toContain(4242);
 	});
 });

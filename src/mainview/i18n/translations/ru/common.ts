@@ -911,6 +911,8 @@ const common = {
 	"taskOutput.noOutput": "Вывода пока нет.",
 	"taskOutput.stopFailed": "Не удалось остановить: {error}",
 	"taskOutput.show": "Показать вывод",
+	"taskOutput.runningOffscreen": "Запущено: {name}. Вывод — во вкладке «Вывод» в окне пошире.",
+	"taskOutput.devServerOffscreen": "Вывод dev-сервера — во вкладке «Вывод» в окне пошире или в `dev3 dev-server logs`.",
 	"artifactViewer.themeMode": "Тема артефакта: {mode}",
 	"artifactViewer.themeFollow": "Как в dev3",
 	"artifactViewer.themeLight": "Светлая",

@@ -842,6 +842,8 @@ const common = {
 	"taskOutput.noOutput": "No output yet.",
 	"taskOutput.stopFailed": "Could not stop it: {error}",
 	"taskOutput.show": "Show output",
+	"taskOutput.runningOffscreen": "Running {name}. Its output is in the Output tab on a wider window.",
+	"taskOutput.devServerOffscreen": "The dev server's output is in the Output tab on a wider window, or `dev3 dev-server logs`.",
 	"artifactViewer.themeMode": "Artifact theme: {mode}",
 	"artifactViewer.themeFollow": "Follow dev3",
 	"artifactViewer.themeLight": "Light",

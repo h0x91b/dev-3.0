@@ -367,10 +367,12 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 
 	// A dev3 task has no viewer pane to focus: starting a server brings its Output tab forward instead.
 	const headless = isDev3Variant(task);
-	function showOutput(server?: string) {
+	function showOutput(server?: string, asked = false) {
 		if (!headless) return;
 		const name = server ?? declaredServers.find((entry) => entry.isDefault)?.name ?? declaredServers[0]?.name;
-		if (name) showTaskRunOutput(task.id, { kind: "dev-server", name });
+		if (!name) return;
+		// Starting a server shows its state in the header anyway; only an explicit ask needs an answer on a narrow layout.
+		if (!showTaskRunOutput(task.id, { kind: "dev-server", name }) && asked) toast.info(t("taskOutput.devServerOffscreen"), { taskId: task.id });
 	}
 
 	async function refreshDevStatus() {
@@ -805,7 +807,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 					onStop={handleDevServerStop}
 					onShowOutput={headless ? () => {
 						setDevServerMenuOpen(false);
-						showOutput(devStatus?.servers.find((entry) => entry.running)?.name);
+						showOutput(devStatus?.servers.find((entry) => entry.running)?.name, true);
 					} : undefined}
 					onClose={() => {
 						setDevServerMenuOpen(false);

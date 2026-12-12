@@ -263,6 +263,15 @@ async function collectNativeDevServerTreePids(task: Task, serverName: string): P
 }
 
 /** A dev3 task's server: the run's process group leader and every descendant. */
+/**
+ * What a dev3 task's dev server stop must spare: its scripts and its agent's tool calls run as this app's children
+ * (the harness runs in worker threads), unlike a terminal task's, which live in its tmux session. The server being
+ * stopped is a child too, but its group is stopped on its own; only what daemonized out of it is an orphan.
+ */
+async function appChildPids(): Promise<Set<number>> {
+	return new Set(collectDescendants(process.pid, await buildProcessTree()));
+}
+
 async function collectHeadlessDevServerTreePids(task: Task, serverName: string): Promise<number[]> {
 	const rootPid = await dev3RunPid(await dev3TaskRoot(task), "dev-server", serverName);
 	if (rootPid === null) return [];
@@ -409,7 +418,7 @@ export async function killDevServerSession(
 	for (const name of targets) treePids.push(...(await collectOneDevServerPids(task, socket, name)));
 	// A sibling server that keeps running owns its own listeners: they must never
 	// look like orphans of the server being stopped.
-	const protectedPids = native || headless ? new Set<number>() : await collectTaskPids(socket, taskSession);
+	const protectedPids = headless ? await appChildPids() : native ? new Set<number>() : await collectTaskPids(socket, taskSession);
 	for (const name of survivors) {
 		for (const pid of await collectOneDevServerPids(task, socket, name)) protectedPids.add(pid);
 	}
@@ -909,6 +918,7 @@ async function startOneDevServer(
 		],
 		tmuxDetachCommand,
 		exitCodePath,
+		headless: ctx.headless,
 	});
 	// A restart must never see the previous run's code.
 	rmSync(exitCodePath, { force: true });

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -137,6 +137,44 @@ describe.skipIf(process.platform === "win32")("dev3 task runs", () => {
 		expect((await listDev3Runs(t.taskRoot))[0].running).toBe(false);
 		resetDev3RunsForTests();
 		pidCwd.value = t.cwd;
+		await stopDev3Run(t.taskRoot, "dev-server", "dev");
+	});
+
+	it("gives a stopped run SIGTERM and time to clean up before anything is killed", async () => {
+		const t = task();
+		const cleaned = join(t.cwd, "cleaned");
+		const ready = join(t.cwd, "ready");
+		// perl, not a bash trap: a bash subshell sometimes dies on TERM without running its trap, which is bash, not us.
+		const perl = `$SIG{TERM}=sub{select(undef,undef,undef,0.3); open(F,">${cleaned}"); print F "bye"; close F; exit 0}; open(R,">${ready}"); close R; sleep 1 while 1;`;
+		await startDev3Run({ ...t, kind: "dev-server", name: "dev", command: `exec perl -e '${perl}'`, env: {} });
+		await until(() => existsSync(ready));
+		expect(await stopDev3Run(t.taskRoot, "dev-server", "dev")).toBe(true);
+		expect(read(cleaned).trim()).toBe("bye");
+	});
+
+	it("never leaves an unstoppable group when two starts of one run race", { timeout: 15000 }, async () => {
+		const t = task();
+		const pids = join(t.cwd, "pids");
+		const start = () => startDev3Run({ ...t, kind: "dev-server", name: "dev", command: `echo $$ >> ${pids}; exec sleep 30`, env: {} });
+		await Promise.all([start(), start()]);
+		await until(() => read(pids).trim() !== "");
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		const started = read(pids).trim().split("\n").map(Number);
+		expect(await stopDev3Run(t.taskRoot, "dev-server", "dev")).toBe(true);
+		await until(() => started.every((pid) => !alive(pid)), 6000);
+	});
+
+	it("does not treat a pid from an earlier app as the run when its folder cannot be read", async () => {
+		const t = task();
+		await startDev3Run({ ...t, kind: "dev-server", name: "dev", command: "sleep 30", env: {} });
+		const [run] = await listDev3Runs(t.taskRoot);
+		resetDev3RunsForTests();
+		pidCwd.value = null;
+		expect((await listDev3Runs(t.taskRoot))[0].running).toBe(false);
+		expect(await stopDev3Run(t.taskRoot, "dev-server", "dev")).toBe(false);
+		resetDev3RunsForTests();
+		pidCwd.value = t.cwd;
+		expect(run.running).toBe(true);
 		await stopDev3Run(t.taskRoot, "dev-server", "dev");
 	});
 });

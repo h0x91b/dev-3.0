@@ -4,7 +4,7 @@ import { isDev3Variant } from "../../shared/dev3-agent";
 import { useT, type TFunction } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
-import { openTaskPanel } from "./dock-store";
+import { openTaskPanel, taskCanDock } from "./dock-store";
 import type { TaskPanelProps } from "./registry";
 
 export const OUTPUT_PANEL_ID = "builtin:output";
@@ -30,12 +30,16 @@ function subscribe(listener: () => void): () => void {
 	};
 }
 
-/** Brings a dev3 task's Output tab to the front, on the run that was just started. */
-export function showTaskRunOutput(taskId: string, run: RunRef): void {
+/**
+ * Brings a dev3 task's Output tab to the front, on the run that was just started. False when no dock is on screen
+ * (a narrow or phone layout): the tab is still opened for later, but the caller has to say where the run went.
+ */
+export function showTaskRunOutput(taskId: string, run: RunRef): boolean {
 	picked.set(taskId, run);
 	version++;
 	for (const listener of listeners) listener();
 	openTaskPanel(taskId, OUTPUT_PANEL_ID, { activate: true });
+	return taskCanDock(taskId);
 }
 
 export function resetTaskOutputForTests(): void {
