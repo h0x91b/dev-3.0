@@ -2,11 +2,12 @@
  * What of a pi tool call reaches the renderer (H3a): clipped text, never pi's raw payloads. A tool's output and
  * a write's content can run to megabytes, and every push goes to every connected renderer.
  */
+import { PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "./turn";
 
 /** Results dev3's own extensions give a call they held back. */
-const NOT_RUN_REASONS: ReadonlySet<string> = new Set([ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON]);
+const NOT_RUN_REASONS: ReadonlySet<string> = new Set([ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON, PARKED_REASON, PARKED_BATCH_REASON]);
 
 /** A result's text and each string argument keep this many characters: half from the start, half from the end. */
 export const TOOL_TEXT_LIMIT = 8_000;

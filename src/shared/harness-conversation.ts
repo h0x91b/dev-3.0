@@ -71,7 +71,39 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				/** Set when the user stopped it: whatever it has is all it wrote. */
 				stopped?: true;
 		  }
+		| {
+				/** What came of a parked batch (H4b-2a), as dev3's extension recorded it in the session. */
+				role: "approval";
+				decision: HarnessApprovalDecision;
+				/** The parked calls' ids. */
+				parked: string[];
+				/** The calls dev3 ran after the user approved them, with their results; empty otherwise. */
+				blocks: HarnessBlock[];
+		  }
 	);
+
+/** What the user decided about a parked batch, or why it could not run. */
+export type HarnessApprovalDecision = "run" | "deny" | "replaced" | "expired" | "changed";
+
+/** One call of a batch parked for the user's approval (H4b-2a). */
+export interface HarnessParkedCall {
+	toolCallId: string;
+	name: string;
+	/** sha256 of the arguments as stored in the session: checked again before the call runs. */
+	argsHash: string;
+	/** Whether this call is what asked for the approval; the rest of its batch only waits with it. */
+	gated: boolean;
+	/** One line for the card: a bash command, a path, or the tool's name. */
+	summary: string;
+}
+
+/** A batch the agent's last turn parked, waiting for the user. */
+export interface HarnessApproval {
+	calls: HarnessParkedCall[];
+	parkedAt: string;
+	/** Why it can no longer run: the worktree's HEAD moved, or it waited past its age. Null while it can. */
+	expired: "head" | "age" | null;
+}
 
 /** A question the agent asked with `ask_user`: its turn ended on it, and the user's next message answers it. */
 export interface HarnessQuestion {
@@ -126,6 +158,8 @@ export interface HarnessConversation {
 	queued: number;
 	/** The question the last turn ended on, while no turn has answered it; null while a turn runs. */
 	question: HarnessQuestion | null;
+	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
+	approval: HarnessApproval | null;
 	composer: HarnessComposerState;
 }
 

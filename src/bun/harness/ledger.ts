@@ -5,7 +5,7 @@
  */
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { HarnessQuestion } from "../../shared/harness-conversation";
+import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 import { compareVersions } from "./versions";
 
@@ -19,6 +19,14 @@ export interface LockOwner {
 	instance: string;
 	runId: string;
 	startedAt: string;
+}
+
+/** A parked batch and what it was parked against: an approval runs only while both still hold (H4b-2a). */
+export interface HarnessParked {
+	calls: HarnessParkedCall[];
+	/** The worktree's commit when the batch parked; null when it could not be read, which expires the approval. */
+	head: string | null;
+	worktree: string;
 }
 
 export type LedgerRecord =
@@ -48,6 +56,8 @@ export type LedgerRecord =
 			stoppedBy?: HarnessStoppedBy;
 			/** The `ask_user` question it ended on: waiting until a later turn starts (H4b-1). */
 			question?: HarnessQuestion;
+			/** The batch it parked for the user's approval (H4b-2a): waiting until a later turn starts. */
+			parked?: HarnessParked;
 	  }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string };
 
@@ -115,11 +125,11 @@ export function lastRunHeld(records: LedgerRecord[]): boolean {
 }
 
 /**
- * The question the newest run that reached pi ended on, or null: a later turn the model had, the user's answer
- * included, replaces it from its start. A run that never reached pi (refused, failed before its prompt) answers
- * nothing, so the question stays (review 2576 N2).
+ * The end of the newest run that reached pi, or null: what it ended on (a question, a parked batch) waits until a
+ * later turn the model had, the user's answer included, replaces it from its start. A run that never reached pi
+ * (refused, failed before its prompt) decided nothing, so what waits stays (review 2576 N2).
  */
-export function pendingQuestion(records: LedgerRecord[]): HarnessQuestion | null {
+function newestReachedEnd(records: LedgerRecord[]): Extract<LedgerRecord, { type: "run-end" }> | null {
 	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
 	for (const record of records) if (record.type === "run-end") ends.set(record.runId, record);
 	for (let index = records.length - 1; index >= 0; index--) {
@@ -127,9 +137,20 @@ export function pendingQuestion(records: LedgerRecord[]): HarnessQuestion | null
 		if (record.type !== "run-start") continue;
 		const end = ends.get(record.runId);
 		if (end && (end.promptSent === false || end.outcome === "refused")) continue;
-		return end?.question ?? null;
+		return end ?? null;
 	}
 	return null;
+}
+
+/** The `ask_user` question the agent waits on (H4b-1). */
+export function pendingQuestion(records: LedgerRecord[]): HarnessQuestion | null {
+	return newestReachedEnd(records)?.question ?? null;
+}
+
+/** The batch waiting for the user's approval, with when it parked (H4b-2a). */
+export function pendingApproval(records: LedgerRecord[]): (HarnessParked & { parkedAt: string }) | null {
+	const end = newestReachedEnd(records);
+	return end?.parked ? { ...end.parked, parkedAt: end.at } : null;
 }
 
 /** Turns that started and never ended: they died with the dev3 that ran them. */

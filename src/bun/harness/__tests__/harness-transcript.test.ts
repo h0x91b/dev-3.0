@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import { fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
+import { APPROVAL_MESSAGE_TYPE, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
 import { findHarnessSessionFile, readHarnessTranscript as readPage, withoutQuestionCuts } from "../transcript";
 
 const readHarnessTranscript = async (dir: string, sessionId: string) => (await readPage(dir, sessionId)).messages;
@@ -296,8 +297,44 @@ describe("toolResultView: calls dev3 held back (review 2576 N1)", () => {
 	it("marks a call the batch rule or a cancel kept from running as not run, and nothing else", () => {
 		expect(toolResultView(result(ASK_USER_BATCH_REASON), true).notRun).toBe(true);
 		expect(toolResultView(result(CANCELLED_TOOL_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result(PARKED_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result(PARKED_BATCH_REASON), true).notRun).toBe(true);
 		expect(toolResultView(result("ENOENT: no such file"), true).notRun).toBeUndefined();
 		expect(toolResultView(result(CANCELLED_TOOL_REASON), false).notRun).toBeUndefined();
+	});
+});
+
+describe("approvals in the transcript (H4b-2a)", () => {
+	const toolResult = (id: string, parentId: string, toolCallId: string, text: string, n: number) =>
+		JSON.stringify({ type: "message", id, parentId, timestamp: at(n), message: { role: "toolResult", toolCallId, isError: true, content: [{ type: "text", text }] } });
+	const approval = (id: string, parentId: string, details: object) =>
+		JSON.stringify({ type: "custom_message", customType: APPROVAL_MESSAGE_TYPE, content: "told", display: true, details, id, parentId, timestamp: at(6) });
+
+	it("shows what came of a parked batch, with the calls dev3 ran, and hides the cut after parking", async () => {
+		const ran = { id: "c0:approved", name: "bash", args: { command: "ls" }, result: { content: [{ type: "text", text: "a.ts" }] }, isError: false };
+		const dir = session([
+			header,
+			user("u1", null, "clean up"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "c0", name: "bash", arguments: { command: "ls" } }, { type: "toolCall", id: "c1", name: "x", arguments: {} }], { stopReason: "toolUse" }),
+			toolResult("r0", "a1", "c0", PARKED_REASON, 3),
+			toolResult("r1", "r0", "c1", "Tool x not found", 3),
+			assistant("cut", "r1", [], { stopReason: "aborted" }, 4),
+			user("u2", "cut", "I approved those calls: go on.", 5),
+			approval("ap", "u2", { decision: "run", parked: ["c0", "c1"], ran: [ran] }),
+			JSON.stringify({ type: "custom_message", customType: "someone.else", content: "x", display: true, details: { decision: "run" }, id: "other", parentId: "ap", timestamp: at(7) }),
+			assistant("a2", "other", [{ type: "text", text: "done" }], {}, 8),
+		]);
+		const messages = await readHarnessTranscript(dir, SESSION);
+		expect(messages.map((message) => message.id)).toEqual(["u1", "a1", "u2", "ap", "a2"]);
+		expect(messages[1]).toMatchObject({ role: "assistant", blocks: [{ id: "c0", result: { notRun: true } }, { id: "c1", result: { isError: true } }] });
+		expect(messages[3]).toEqual({
+			id: "ap",
+			at: at(6),
+			role: "approval",
+			decision: "run",
+			parked: ["c0", "c1"],
+			blocks: [{ kind: "tool", id: "c0:approved", name: "bash", args: { command: "ls" }, result: { text: "a.ts", isError: false } }],
+		});
 	});
 });
 

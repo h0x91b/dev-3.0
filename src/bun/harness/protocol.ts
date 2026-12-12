@@ -3,7 +3,7 @@
  * worker (`src/bun/workers/harness-worker.ts`). Plain data only: they cross `postMessage`.
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
-import type { HarnessQuestion } from "../../shared/harness-conversation";
+import type { HarnessApprovalDecision, HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 
 /** One harness turn: one user message, run to settle, then everything task-specific is dropped. */
 export interface HarnessTurnRequest {
@@ -32,6 +32,16 @@ export interface HarnessTurnRequest {
 	defaultTools?: string[];
 	/** The newest pi version the task's ledger names (D2): a newer one than ours refuses the turn. */
 	newestLedgerPiVersion?: string;
+	/** The user asks to approve tool calls that can change things (H4b-2a): such a call parks its batch. */
+	approvals?: boolean;
+	/** What becomes of the batch the last turn parked, as the host decided it after its checks. */
+	decision?: HarnessTurnDecision;
+}
+
+/** The host's verdict on a parked batch: only `run` runs it, and only once the session's calls still match. */
+export interface HarnessTurnDecision {
+	decision: HarnessApprovalDecision;
+	calls: HarnessParkedCall[];
 }
 
 export type HarnessTurnOutcome =
@@ -70,6 +80,8 @@ export interface HarnessTurnResult {
 	promptSent?: boolean;
 	/** The `ask_user` question the turn ended on, if it settled on one. */
 	question?: HarnessQuestion;
+	/** The batch the turn parked for the user's approval. */
+	parked?: HarnessParkedCall[];
 }
 
 /** A pi session event, projected to plain data (`projectSessionEvent`). */

@@ -334,6 +334,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		freezeDiagnosticsEnabled: d.freezeDiagnosticsEnabled === true ? true : undefined,
 		// Default-off beta: only an explicit true shows harness tasks.
 		experimentalOwnHarness: d.experimentalOwnHarness === true ? true : undefined,
+		// Default-off: only an explicit true makes a harness agent wait for approvals.
+		harnessApprovals: d.harnessApprovals === true ? true : undefined,
 		// Only a recorded pick survives; anything else falls back to the default view.
 		agentTrafficExperiment: d.agentTrafficExperiment === "1" || d.agentTrafficExperiment === "2"
 			? d.agentTrafficExperiment

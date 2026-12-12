@@ -16,6 +16,9 @@ import {
 	MAX_PUSHED_ERROR_CHARS,
 	MAX_PUSHED_PROMPT_CHARS,
 	TOOL_PROGRESS_MS,
+	APPROVAL_TTL_MS,
+	APPROVED_PROMPT,
+	DENIED_PROMPT,
 	type ConversationDeps,
 } from "../conversation";
 import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
@@ -866,6 +869,96 @@ describe("harness conversations", () => {
 			await settledPushes();
 			await expect(conversations.answer(project, task, "call-ask", 0)).resolves.toEqual({ answered: false });
 			expect(requests).toHaveLength(2);
+		});
+
+		describe("approvals (H4b-2a)", () => {
+			const calls = [
+				{ toolCallId: "c0", name: "read", argsHash: "h0", gated: false, summary: "read: a.ts" },
+				{ toolCallId: "c1", name: "bash", argsHash: "h1", gated: true, summary: "bash: rm -rf build" },
+			];
+			const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
+			let head: string | null;
+			let clock: number;
+			async function parked() {
+				head = "abc";
+				clock = Number.NaN;
+				const deps = { approvalsEnabled: () => true, headSha: async () => head, now: () => clock };
+				const { conversations } = service(deps, undefined, null, { result: (request) => (request.prompt === "clean up" ? { parked: calls } : {}) });
+				await conversations.send(project, task, "clean up");
+				release();
+				await ended(1);
+				clock = Date.now();
+				return conversations;
+			}
+
+			it("parks a batch: the card asks, the queue waits, and only Run on that batch runs it", async () => {
+				const conversations = await parked();
+				expect(requests[0].approvals).toBe(true);
+				expect(requests[0].decision).toBeUndefined();
+				expect(boardChanges[boardChanges.length - 1].change).toMatchObject({ kind: "ended", outcome: "settled", approval: "bash: rm -rf build (+1 more)" });
+				expect(readLedger(taskDir()).find((record) => record.type === "run-end")).toMatchObject({ parked: { calls, head: "abc", worktree: task.worktreePath } });
+				expect((await conversations.conversation(project, task)).approval).toEqual({ calls, parkedAt: expect.any(String), expired: null });
+
+				conversations.enqueue(project, task, "from a peer");
+				await conversations.drain(project, task);
+				expect(requests).toHaveLength(1);
+
+				await expect(conversations.decide(project, task, "c1", true)).resolves.toEqual({ decided: false });
+				await expect(conversations.decide(project, task, "c0", true)).resolves.toEqual({ decided: true });
+				expect(requests[1]).toMatchObject({ prompt: APPROVED_PROMPT, decision: { decision: "run", calls } });
+				await expect(conversations.decide(project, task, "c0", true)).resolves.toEqual({ decided: false });
+				release();
+				// The queue goes once the decision's turn is through, with no decision of its own.
+				await vi.waitFor(() => expect(requests).toHaveLength(3));
+				expect(requests[2].prompt).toContain("from a peer");
+				expect(requests[2].decision).toBeUndefined();
+				release();
+				await ended(3);
+			});
+
+			it("declines the batch with Don't run, or with any message the user types instead", async () => {
+				let conversations = await parked();
+				await conversations.decide(project, task, "c0", false);
+				expect(requests[1]).toMatchObject({ prompt: DENIED_PROMPT, decision: { decision: "deny", calls } });
+				release();
+				await ended(2);
+				rmSync(dev3Home, { recursive: true, force: true });
+				pushes = [];
+				requests = [];
+				conversations = await parked();
+				await conversations.send(project, task, "actually, keep the build");
+				expect(requests[1].decision).toEqual({ decision: "replaced", calls });
+				release();
+				await ended(2);
+			});
+
+			it("expires a batch once a day passed or the worktree's commit moved: it never runs then", async () => {
+				const conversations = await parked();
+				head = "moved";
+				expect((await conversations.conversation(project, task)).approval?.expired).toBe("head");
+				await conversations.decide(project, task, "c0", true);
+				expect(requests[1].decision).toEqual({ decision: "expired", calls });
+				release();
+				await ended(2);
+
+				rmSync(dev3Home, { recursive: true, force: true });
+				pushes = [];
+				requests = [];
+				const other = await parked();
+				clock += APPROVAL_TTL_MS + 1;
+				expect((await other.conversation(project, task)).approval?.expired).toBe("age");
+				clock -= APPROVAL_TTL_MS + 1;
+				expect((await other.conversation(project, task)).approval?.expired).toBeNull();
+				expect((await other.conversation(project, { ...task, worktreePath: "/wt/elsewhere" })).approval?.expired).toBe("head");
+			});
+
+			it("asks nothing while the setting is off", async () => {
+				const { conversations } = service();
+				await conversations.send(project, task, "hi");
+				expect(requests[0].approvals).toBeUndefined();
+				release();
+				await ended(1);
+			});
 		});
 
 		it("does not count answered leftovers against the inbox's bound (review 2574 D-N2)", () => {

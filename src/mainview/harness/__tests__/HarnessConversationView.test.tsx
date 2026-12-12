@@ -12,6 +12,7 @@ const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
 	sendHarnessMessage: vi.fn(),
 	answerHarnessQuestion: vi.fn(),
+	decideHarnessApproval: vi.fn(),
 	abortHarnessTurn: vi.fn(),
 	listHarnessModels: vi.fn(),
 	setHarnessComposerChoice: vi.fn(),
@@ -49,6 +50,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		newerVersion: false,
 		queued: 0,
 		question: null,
+		approval: null,
 		composer: { accounts: [{ id: "acc-1", label: "Work", signedIn: true }], choice },
 		...over,
 	};
@@ -79,6 +81,7 @@ beforeEach(() => {
 	request.sendHarnessMessage.mockResolvedValue({ runId: "run-1" });
 	request.abortHarnessTurn.mockResolvedValue({ aborted: true });
 	request.answerHarnessQuestion.mockResolvedValue({ answered: true });
+	request.decideHarnessApproval.mockResolvedValue({ decided: true });
 });
 
 describe("HarnessReplyMarkdown", () => {
@@ -806,6 +809,95 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 		renderView();
 		expect(await screen.findByTestId("harness-tool-card")).toHaveAttribute("data-tool", "ask_user");
 		expect(screen.queryByTestId("harness-question")).toBeNull();
+	});
+});
+
+describe("HarnessConversationView approvals (H4b-2a)", () => {
+	const calls = [
+		{ toolCallId: "c-bash", name: "bash", argsHash: "h1", gated: true, summary: "bash: rm -rf build" },
+		{ toolCallId: "c-read", name: "read", argsHash: "h2", gated: false, summary: "read: a.ts" },
+	];
+	const parked = (reason: string) => ({ text: reason, isError: true, notRun: true as const });
+	const stored = [
+		{ id: "u1", role: "user" as const, text: "clean up", at: "" },
+		{
+			id: "a1",
+			role: "assistant" as const,
+			at: "",
+			blocks: [
+				{ kind: "tool" as const, id: "c-bash", name: "bash", args: { command: "rm -rf build" }, result: parked("waits") },
+				{ kind: "tool" as const, id: "c-read", name: "read", args: { path: "a.ts" }, result: parked("waits too") },
+			],
+		},
+	];
+	const approval = { calls, parkedAt: "2026-12-12T00:00:00.000Z", expired: null };
+	const card = () => screen.queryByTestId("harness-approval");
+
+	it("asks to run the parked batch right after the message that parked it, and runs it on the host", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval }));
+		renderView();
+		const asked = await screen.findByTestId("harness-approval");
+		expect(within(asked).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["bash: rm -rf build", "read: a.ts"]);
+		expect(screen.getByTestId("harness-agent-message").nextElementSibling).toBe(asked);
+		expect(document.activeElement).not.toBe(within(asked).getByRole("button", { name: "Run" }));
+		expect(input().placeholder).toBe("Or write instead: a message declines these calls");
+		await waitFor(() => expect(document.querySelector("[aria-live]")).toHaveTextContent("The agent waits for your approval: bash: rm -rf build"));
+		fireEvent.click(within(asked).getByRole("button", { name: "Run" }));
+		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, toolCallId: "c-bash", run: true }));
+		push({ runId: "run-1", kind: "turn-started", prompt: "I approved those calls: go on.", at: "" });
+		expect(card()).toBeNull();
+	});
+
+	it("declines with Don't run, once for two clicks in one render", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval }));
+		let settle: (value: { decided: boolean }) => void = () => {};
+		request.decideHarnessApproval.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
+		renderView();
+		const asked = within(await screen.findByTestId("harness-approval"));
+		act(() => {
+			asked.getByRole("button", { name: "Don't run" }).click();
+			asked.getByRole("button", { name: "Run" }).click();
+		});
+		await act(async () => settle({ decided: true }));
+		expect(request.decideHarnessApproval).toHaveBeenCalledTimes(1);
+		expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, toolCallId: "c-bash", run: false });
+	});
+
+	it("offers no Run for an expired batch, and none while a turn runs", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, expired: "head" } }));
+		renderView();
+		const asked = await screen.findByTestId("harness-approval");
+		expect(within(asked).queryByRole("button")).toBeNull();
+		expect(within(asked).getByTestId("harness-approval-expired")).toHaveTextContent("the worktree's commit changed");
+		expect(input().placeholder).toBe("Message the agent");
+		cleanup();
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval, runningRunId: "run-9" }));
+		renderView();
+		await screen.findAllByTestId("harness-agent-message");
+		expect(card()).toBeNull();
+	});
+
+	it("reads the conversation again when the batch was already decided", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval }));
+		request.decideHarnessApproval.mockResolvedValueOnce({ decided: false });
+		renderView();
+		const asked = within(await screen.findByTestId("harness-approval"));
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+		fireEvent.click(asked.getByRole("button", { name: "Run" }));
+		await waitFor(() => expect(card()).toBeNull());
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("shows what came of a batch: the calls dev3 ran, or one line saying none ran", async () => {
+		const ran = { id: "r1", role: "approval" as const, at: "", decision: "run" as const, parked: ["c-bash"], blocks: [{ kind: "tool" as const, id: "c-bash:approved", name: "bash", args: { command: "rm -rf build" }, result: { text: "", isError: false } }] };
+		const denied = { id: "r2", role: "approval" as const, at: "", decision: "replaced" as const, parked: ["c-x"], blocks: [] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [...stored, ran, denied] }));
+		renderView();
+		const [first, second] = await screen.findAllByTestId("harness-approval-record");
+		expect(first).toHaveTextContent("Ran after your approval");
+		expect(within(first).getByTestId("harness-tool-card").dataset.state).toBe("done");
+		expect(second).toHaveTextContent("Not run: you sent a message instead");
+		expect(within(second).queryByTestId("harness-tool-card")).toBeNull();
 	});
 });
 

@@ -58,6 +58,15 @@ export function bundledVersionOf(chunkPath: string): string | null {
 	return chunkVersions.get(chunkPath) ?? null;
 }
 
+/** The approvals opt-in, read from disk at each turn's start: an explicit `true` only (H4b-2a). */
+function readApprovalsSetting(): boolean {
+	try {
+		return (JSON.parse(readFileSync(join(DEV3_HOME, "settings.json"), "utf8")) as { harnessApprovals?: unknown }).harnessApprovals === true;
+	} catch {
+		return false;
+	}
+}
+
 const defaultDeps: ConversationDeps = {
 	dev3Home: DEV3_HOME,
 	piAccounts: async () => {
@@ -86,6 +95,9 @@ const defaultDeps: ConversationDeps = {
 		return harnessTaskTakesMessages(task) ? task : null;
 	},
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
+	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
+	approvalsEnabled: () => readApprovalsSetting(),
+	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
 
 let conversations = new HarnessConversations(defaultDeps);
@@ -175,6 +187,11 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		conversations.reopen(task.id);
 		return conversations.answer(project, task, params.toolCallId, params.option);
+	},
+	async decideHarnessApproval(params: { projectId: string; taskId: string; toolCallId: string; run: boolean }) {
+		const { project, task } = await harnessTask(params);
+		conversations.reopen(task.id);
+		return conversations.decide(project, task, params.toolCallId, params.run);
 	},
 	async readHarnessImage(params: { projectId: string; taskId: string; src: string }) {
 		if (!isOwnHarnessEnabled()) return { dataUrl: null };

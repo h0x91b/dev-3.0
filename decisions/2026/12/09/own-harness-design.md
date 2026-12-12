@@ -335,7 +335,7 @@ anything is created on disk.
   torn line never swallows the next record. A `run-start` with no end is a turn that died with dev3, and the next
   run closes it as `interrupted`. A `run-end` that cannot be written (a full disk) leaves the turn's result intact:
   the next run closes it the same way. An `ask_user` question the turn ended on is in its `run-end` (H4b-1); the
-  pending approval joins the record in H4b-2.
+  parked batch is its `parked` (H4b-2a), with the worktree and its commit at parking time.
 - **The lock, `run.lock`:** one turn per task across every dev3 on the machine.
   - It is created by `link()` from a complete temp file.
   - It is live while its pid lives and its mtime is fresh: the holder touches it every 10 s, and it is stale after
@@ -407,6 +407,24 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
       "approval expired; ask again" and nothing runs.
   - A new user message while an approval is parked denies the call with "the user sent a new message instead".
   - Approvals are host-owned, never a slot (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`).
+  - *H4b-2a (built), park only; the live in-turn confirm is H4b-2b (split approved by the coordinator, 2026-12-12):*
+    one global setting, `harnessApprovals`, off by default and shown under Own harness only while it is on. Gated is
+    every call but `read`/`grep`/`find`/`ls`/`ask_user` and tools annotated `readOnlyHint: true` (built-ins carry no
+    annotations). `approvalGate` (`harness/approvals.ts`) parks every call of a message that has a gated one and, as
+    for `ask_user`, cuts the next `turn_start`: pi answers an unknown tool or invalid arguments before any hook, so the
+    batch rule alone fails open (review 2576 B1). The worker returns the batch (`toolCallId`, name, canonical sha256
+    of the arguments, `gated`, a one-line summary); `run-turn` records it with the worktree and `git rev-parse HEAD`.
+    The host checks expiry (24 h, a moved HEAD, another worktree) before every decision; only the approval's own
+    `decideHarnessApproval(firstToolCallId, run)` can send `run`, any other message sends `replaced`, an expired batch
+    sends `expired`. In the worker, `approvalDecision` answers `before_agent_start` with a `dev3.approval` custom
+    message (deviation: one type for every outcome, not `dev3.approvedCall`). For `run` it first matches every parked
+    call against the session's stored calls by id, name and hash (any mismatch → `changed`, nothing runs), then runs
+    them through pi's own `runToolCall` over the session's tools, ids `<id>:approved`, so the approved call is dev3's
+    extension running the same tool implementation, never a host reimplementation. Its output (cut at 30 000 chars)
+    reaches the model in that message; the transcript shows it as an `approval` record with the calls that ran. The
+    contract scenario `approvals` proves off/park/run/deny/changed and the unknown-sibling cut against the real worker.
+    Not built: who approved and when in the record (one user per install today), a batch that mixes `ask_user` and a
+    gated call (the question wins and blocks the rest).
 - **Questions:** dev3's built-in extension registers `ask_user` (`model-only`, `terminate`), with the same
   batch rule. Its options render as host UI, and the answer becomes the next message.
   *H4b-1 (built):* `askUserExtension` (`harness/turn.ts`) registers the tool. At an assistant message's end, a
