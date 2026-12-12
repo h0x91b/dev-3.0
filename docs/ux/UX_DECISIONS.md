@@ -10,24 +10,20 @@ reasoning (48 of 50 dates), so the record wins and this file stays an index. Wri
 in full only while no record exists — the case for 84 below, whose reasoning lives nowhere
 else, so never compact them by deleting it.
 
+2026-12-11 - A stale tmux server is a header pill at every width, not a launch toast (yaml `global_header`). Why: decisions/2026/12/11/stale-tmux-server-pill.md.
+
 2026-11-21 - Named saved views are presets atop the board view `Select` (bible §5.11, yaml `board_view_host`). Why: decisions/2026/11/21/named-saved-views-are-presets.md.
 
-## 2026-11-09 — Completion asks: dialog by default, a bar in the agent's pane on request
-- **Rule:** bible §10 "merge/agent completion ask", yaml `task_info_panel.completion_strip`.
-- **Why:** decisions/2026/11/09/completion-offer-style-setting.md.
+2026-11-09 — Completion asks: dialog by default, a bar in the agent's pane on request: bible §10 "merge/agent completion ask", yaml `task_info_panel.completion_strip`. Why: decisions/2026/11/09/completion-offer-style-setting.md.
 
-## 2026-11-09 — The user's own Complete/Cancel confirms beside the clicked button
-- **Rule:** bible §10 "the user's own one-click Complete/Cancel", yaml `popover.own_click_confirm`.
-- **Why:** decisions/2026/11/07/user-completion-confirm-anchored-not-modal.md.
+2026-11-09 — The user's own Complete/Cancel confirms beside the clicked button: bible §10 "the user's own one-click Complete/Cancel", yaml `popover.own_click_confirm`. Why: decisions/2026/11/07/user-completion-confirm-anchored-not-modal.md.
 
 2026-11-07 — Cards and sidebar rows show created + freshness-tinted last-activity stamps (yaml `task_card.age_stamps`). Why: decisions/2026/11/07/task-age-stamps-freshness.md.
 
 ## 2026-11-04 — A gone pre-strict agent path warns, not fails
 - **Rule:** PATH fallback + toast with Reset path; record `grandfather-stale-custom-agent-paths`.
 
-## 2026-11-01 — Board views: one board, many views
-- **Rule:** a view is never a destination, switched from the filter-row Select, `V 1–9`/`V V`, ⇧⌘P and View → Board View (bible §5.11, yaml `board-view-is-not-a-destination`).
-- **Why:** decisions/2026/10/31/board-host-cordis-provision.md.
+2026-11-01 — Board views: one board, many views: a view is never a destination, switched from the filter-row Select, `V 1–9`/`V V`, ⇧⌘P and View → Board View (bible §5.11, yaml `board-view-is-not-a-destination`). Why: decisions/2026/10/31/board-host-cordis-provision.md.
 
 ## 2026-10-27 — CPU and disk pills, earned by user-set levels
 - **Rule:** yaml `global_header.ambient_resource_readout`.
@@ -139,17 +135,11 @@ One round floating button over the canvas, only while that pane is scrolled up, 
 ## 2026-08-22 — Blast-radius copy is not an info icon; the nav budget is 8, spent
 - **Rule:** a dialog acting on the user's own files or remotes states what dev3 writes, where, and what it pushes — bible §10, §4/§9. **Why:** `decisions/2026/08/22/blast-radius-copy-is-not-an-info-icon.md`.
 
-## 2026-08-22 — First run advertises help mode; the tour ban is lifted
-- **Rule:** the header `?` rests highlighted on `dashboard`/`project`/`task`/`project-settings` until help mode is opened once; the first-run panel takes the stats card's slot rather than adding one; an empty state may not name a control its column lacks; no tips at zero tasks. Bible §5.4a, §5.4, §10; tours are now §5.4b.
-- **Why:** `decisions/2026/08/22/first-run-advertises-help-mode.md`.
+2026-08-22 — First run advertises help mode; the tour ban is lifted: the header `?` rests highlighted on `dashboard`/`project`/`task`/`project-settings` until help mode is opened once; the first-run panel takes the stats card's slot rather than adding one; an empty state may not name a control its column lacks; no tips at zero tasks. Bible §5.4a, §5.4, §10; tours are now §5.4b. Why: decisions/2026/08/22/first-run-advertises-help-mode.md.
 
-## 2026-08-21 — Prompt presets share one picker under the description
-- **Rule:** preamble-injecting task types (Coordinator, PR review) live in one `Task type` radiogroup under the description, never as scattered toggles — `CreateTaskModal.tsx`.
-- **Why:** `decisions/2026/08/21/coordinator-task-type-preset.md`.
+2026-08-21 — Prompt presets share one picker under the description: preamble-injecting task types (Coordinator, PR review) live in one `Task type` radiogroup under the description, never as scattered toggles — `CreateTaskModal.tsx`. Why: decisions/2026/08/21/coordinator-task-type-preset.md.
 
-## 2026-08-21 — The manifest owns placement; the `better-*` skills own craft
-- **Rule:** `ux-principal` is mandatory only for a change that adds a destination, surface or action (or pushes a budget); craft on an existing control goes to the owning `better-*` skill. §9a keeps only dev3's deltas — bible §1/§9a.
-- **Why:** `decisions/2026/08/21/split-ux-principal-from-the-better-skills.md`.
+2026-08-21 — The manifest owns placement; the `better-*` skills own craft: `ux-principal` is mandatory only for a change that adds a destination, surface or action (or pushes a budget); craft on an existing control goes to the owning `better-*` skill. §9a keeps only dev3's deltas — bible §1/§9a. Why: decisions/2026/08/21/split-ux-principal-from-the-better-skills.md.
 
 ## 2026-08-20 — The board card carries the dev server: one split control, open | stop
 

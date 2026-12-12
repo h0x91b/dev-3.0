@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { resolveDev3Home } from "../../shared/dev3-home";
-import { TMUX_MIRROR_DIR, executableDeleted, parseLsofExecutable } from "../../shared/tmux-server-executable";
+import { TMUX_MIRROR_DIR, executableDeleted, parseLsofExecutable, serverMirror } from "../../shared/tmux-server-executable";
 import { createLogger } from "../logger";
 import { type LsofResult, runLsof } from "../lsof-scan";
 import { spawnSync as defaultSpawnSync } from "../spawn";
@@ -433,8 +433,9 @@ function processExecutable(pid: number, deps: LaunchdServerDeps) {
 /**
  * Whether the live server on `socket` is at risk of losing folder access. `deleted`: its file has no
  * links left (an update replaced or removed the bundle it ran from), which macOS 27 answers by denying
- * every pane at its next check. A server running from this bundle or from a mirror (`mirrorBundle`)
- * is fine. `elsewhere`: another dev3 bundle, lost once that copy is deleted. Any doubt answers null:
+ * every pane at its next check. A server running from this bundle, or from a mirror (`mirrorBundle`)
+ * whose bundle is still installed, is fine; a mirror that outlived its bundle is `deleted` too.
+ * `elsewhere`: another dev3 bundle, lost once that copy is deleted. Any doubt answers null:
  * this only drives a hint.
  */
 export function staleServerBinary(
@@ -448,9 +449,9 @@ export function staleServerBinary(
 	const executable = processExecutable(serverPid, deps);
 	if (!executable) return null;
 	if (executableDeleted(executable, deps.inode)) return "deleted";
-	// lsof names a hardlinked file by its last-used link, so a mirror is recognised by its inode-named dir.
-	const mirrored = executable.inode !== null && deps.pathExists(join(deps.mirrorRoot(), String(executable.inode)));
-	if (executable.path === binary || mirrored) return null;
+	const mirror = serverMirror(executable, deps.mirrorRoot(), deps.pathExists);
+	if (mirror) return mirror.orphaned ? "deleted" : null;
+	if (executable.path === binary) return null;
 	// A file that still has a link is not gone, even when lsof is left with a bare `/tmux` for it.
 	if (executable.links === null && !deps.pathExists(executable.path)) return "deleted";
 	return usesLaunchdServer(deps.platform, executable.path) && deps.pathExists(executable.path) ? "elsewhere" : null;
