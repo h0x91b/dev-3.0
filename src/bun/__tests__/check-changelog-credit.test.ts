@@ -30,7 +30,7 @@ describe("changelog credit check for external PRs", () => {
 	});
 
 	it("passes when any one added entry carries the credit", () => {
-		const entries = [entry("No credit here.\n", "change-logs/2026/12/12/a.md"), entry("Ok.\n\nContributed by @alice (#77)\n", "change-logs/2026/12/12/b.md")];
+		const entries = [entry("No credit here.\n", "change-logs/2026/12/12/fix-a.md"), entry("Ok.\n\nContributed by @alice (#77)\n", "change-logs/2026/12/12/fix-b.md")];
 		expect(check("alice", entries)).toEqual({ ok: true });
 	});
 
@@ -48,6 +48,11 @@ describe("changelog credit check for external PRs", () => {
 		const message = failure(check("alice", [entry("Contributed by @alice (#77)\n", "change-logs/README.md")]));
 		expect(message).toContain("adds no changelog entry");
 		expect(message).toContain(EXPECTED);
+	});
+
+	it("does not count a credited file without a dash in its name", () => {
+		const message = failure(check("alice", [entry("Contributed by @alice (#77)\n", "change-logs/2026/12/12/notes.md")]));
+		expect(message).toContain("adds no changelog entry");
 	});
 
 	it("fails when the added entry has no credit", () => {

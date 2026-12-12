@@ -3,11 +3,12 @@
 // See decisions/2026/12/12/ci-check-external-pr-changelog-credit.md.
 
 import { spawnSync } from "node:child_process";
-import { parseChangelogCredits } from "../src/shared/changelog-credits";
+import { DEFAULT_REPO, parseChangelogCredits } from "../src/shared/changelog-credits";
 
 const MAINTAINER = "h0x91b";
-const REPO_PR_URL = "https://github.com/h0x91b/dev-3.0/pull";
-const ENTRY_PATH_RE = /^change-logs\/\d{4}\/\d{2}\/\d{2}\/[^/]+\.md$/;
+const REPO_PR_URL = `https://github.com/${DEFAULT_REPO}/pull`;
+// Mirrors scripts/generate-changelog.ts: an entry is `<type>-<slug>.md`, so the basename needs a dash.
+const ENTRY_PATH_RE = /^change-logs\/\d{4}\/\d{2}\/\d{2}\/[^/-]+-[^/]+\.md$/;
 
 export interface AddedEntry {
 	path: string;
@@ -25,7 +26,7 @@ export function checkChangelogCredit(input: {
 	const prNumber = String(input.prNumber);
 	if (author.toLowerCase() === MAINTAINER) return { ok: true };
 
-	const expectedLine = `Contributed by @${author} (h0x91b/dev-3.0#${prNumber})`;
+	const expectedLine = `Contributed by @${author} (${DEFAULT_REPO}#${prNumber})`;
 	const howToFix = `Put this line on its own line at the end of the changelog entry this PR adds:\n\n${expectedLine}`;
 	const expectedUrl = `${REPO_PR_URL}/${prNumber}`;
 
@@ -33,7 +34,7 @@ export function checkChangelogCredit(input: {
 	if (entries.length === 0) {
 		return {
 			ok: false,
-			message: `This PR by external author @${author} adds no changelog entry (change-logs/YYYY/MM/DD/*.md).\n${howToFix}`,
+			message: `This PR by external author @${author} adds no changelog entry (change-logs/YYYY/MM/DD/<type>-<slug>.md).\n${howToFix}`,
 		};
 	}
 
@@ -55,6 +56,10 @@ export function checkChangelogCredit(input: {
 		ok: false,
 		message: `No added changelog entry credits @${author} for PR ${expectedUrl}. Found:\n${found.join("\n")}\n${howToFix}`,
 	};
+}
+
+function escapeWorkflowData(text: string): string {
+	return text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 }
 
 function requireEnv(name: string): string {
@@ -81,7 +86,7 @@ function main(): void {
 	const base = requireEnv("BASE_SHA");
 	const head = requireEnv("HEAD_SHA");
 
-	const added = git(["diff", "--name-status", "--diff-filter=A", base, head, "--", "change-logs"])
+	const added = git(["diff", "--name-status", "--no-renames", "--diff-filter=A", base, head, "--", "change-logs"])
 		.split("\n")
 		.filter(Boolean)
 		.map((line) => line.split("\t")[1])
@@ -93,8 +98,7 @@ function main(): void {
 		console.log(`Changelog credit check passed for @${author} (PR #${prNumber}).`);
 		return;
 	}
-	console.error(`::error title=Changelog credit missing::See the log below.`);
-	console.error(result.message);
+	console.error(`::error title=Changelog credit missing::${escapeWorkflowData(result.message)}`);
 	process.exit(1);
 }
 
