@@ -1231,7 +1231,7 @@ export type AppRPCSchema = {
 			};
 			getAppVersion: {
 				params: void;
-				response: { version: string; channel: string; buildChannel: string; leanProtocolForcedByEnv: boolean; projectClaudeFolderSupported: boolean };
+				response: { version: string; channel: string; buildChannel: string; leanProtocolForcedByEnv: boolean };
 			};
 			/** Bun, Electrobun and tmux versions this server runs, for the About dialog. */
 			getRuntimeVersions: {
