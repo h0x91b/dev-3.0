@@ -53,6 +53,8 @@ const harness = {
 	"harness.shortened": "Acortado: la salida antigua se recorta para que la conversación siga ligera.",
 	"harness.diffPartial": "Contado sobre la parte mostrada",
 	"harness.copyShortened": "Copiar (acortado)",
+	"harness.queued_one": "{count} mensaje en cola para el próximo turno del agente",
+	"harness.queued_other": "{count} mensajes en cola para el próximo turno del agente",
 } as const;
 
 export default harness;

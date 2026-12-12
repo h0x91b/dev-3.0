@@ -51,6 +51,7 @@ self.onmessage = async ({ data }) => {
 		bundledPiVersion: () => null,
 		turnStatus: async () => {},
 		reconcile: async () => {},
+		liveTask: async () => null,
 	});
 	const project = { id: "p-host", path: `${data.dev3Home}/project` };
 	const task = { id: "t-host", worktreePath: data.worktree };

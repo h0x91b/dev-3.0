@@ -613,6 +613,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			bundledPiVersion: () => chunkPiVersion(chunkPath),
 			turnStatus: async () => {},
 			reconcile: async () => {},
+			liveTask: async () => null,
 		});
 		const project = { id: "p-conversation", path: join(workDir, "conversation-project") };
 		const task = { id: "t-conversation", worktreePath: worktree };
@@ -646,6 +647,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			bundledPiVersion: () => chunkPiVersion(chunkPath),
 			turnStatus: async () => {},
 			reconcile: async () => {},
+			liveTask: async () => null,
 		});
 		const project = { id: "p-tools", path: join(workDir, "tools-project") };
 		const task = { id: "t-tools", worktreePath: worktree };
@@ -673,6 +675,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			bundledPiVersion: () => chunkPiVersion(chunkPath),
 			turnStatus: async () => {},
 			reconcile: async () => {},
+			liveTask: async () => null,
 		});
 		const project = { id: "p-newer", path: join(workDir, "newer-project") };
 		const task = { id: "t-newer", worktreePath: worktree };

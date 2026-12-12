@@ -8,7 +8,7 @@ import { harnessTaskDataDir, type StorageProject } from "../../shared/project-st
 import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worker";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessUnavailableError } from "./runner";
-import { drainedInboxIds, removeInboxMessages } from "./inbox";
+import { inboxLedgerState, removeInboxMessages } from "./inbox";
 import { appendLedger, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
@@ -49,7 +49,7 @@ export interface HarnessTaskTurn {
 	task: { id: string; worktreePath: string; foreignCode?: boolean };
 	worker: HarnessAccountWorker;
 	prompt: string;
-	/** The inbox messages `prompt` was built from: recorded in `run-start`, then their files removed. */
+	/** The inbox messages `prompt` was built from: named in `run-start`; their files go once pi had the prompt. */
 	inboxIds?: readonly string[];
 	model?: HarnessTurnRequest["model"];
 	projectTrusted?: boolean;
@@ -85,7 +85,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 	try {
 		const records = readLedger(dir);
 		const inboxIds = turn.inboxIds ?? [];
-		const taken = drainedInboxIds(records);
+		const { taken } = inboxLedgerState(records);
 		if (inboxIds.some((id) => taken.has(id))) throw new HarnessInboxTakenError(turn.task.id);
 		if (acquired.tookOver) {
 			appendLedger(dir, { type: "lock-takeover", at: new Date().toISOString(), previous: acquired.tookOver, instance: DEV3_INSTANCE });
@@ -111,11 +111,6 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			piVersion: turn.worker.piVersion || undefined,
 			...(inboxIds.length ? { inbox: [...inboxIds] } : {}),
 		});
-		try {
-			removeInboxMessages(dir, inboxIds);
-		} catch {
-			// `run-start` names them: the next read drops whatever is left.
-		}
 		const running = turn.worker.runTurn(
 			{
 				runId,
@@ -154,10 +149,17 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				// A refused turn ran no pi of ours on this session: recording our version would lower nothing, but say so.
 				piVersion: result.outcome === "refused" ? "" : result.piVersion,
 				sessionHeaderVersion: result.sessionHeaderVersion,
+				...(result.promptSent === false ? { promptSent: false } : {}),
 			});
 		} catch (error) {
 			// The turn happened (a full disk, say); its run-end is missing, so the next turn closes it as interrupted.
 			result.error ??= `the run ledger could not be written: ${String((error as Error)?.message ?? error)}`;
+		}
+		try {
+			// A turn that never reached the prompt hands its messages back: they wait for the next one.
+			if (result.promptSent !== false) removeInboxMessages(dir, inboxIds);
+		} catch {
+			// The ledger names them as taken: the next read drops what is left.
 		}
 		return result;
 	} finally {

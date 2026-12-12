@@ -414,14 +414,23 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
   *H4a-2 (built), with a deviation approved by the coordinator (2026-12-12):* there is no mid-turn `followUp()` or
   `steer()` yet. `deliverAgentPrompt`'s harness arm writes the text, trailer included, to the task's `inbox/`
   (`harness/inbox.ts`: one exclusive-create file per message, its name sorting by arrival) and answers `held`.
-  `HarnessConversations.drain` sends everything waiting as one turn: at once when no turn runs here, right after the
-  running turn ends, and at boot (`recoverHarnessTask`). `run-start` records the ids it took, and `run-turn.ts`
-  refuses a batch that another turn already recorded (`HarnessInboxTakenError`), so a dev3 that dies before removing
-  the files never sends them twice. A drain that cannot start (no signed-in account, say) keeps the messages and
-  parks the card with the reason. Starting a task queues its description as the first message, which replaces
-  decision B's interim parking. *Follow-up path:* a worker `follow-up` message calls `session.followUp()` on the live
-  run with the drained batch, and records its ids the same way (a `run-followup` ledger line), so crash semantics stay
-  "taken means never sent again". Review 2573 W1 also landed: `harnessIdleState` reads the ledger before the lock.
+  `HarnessConversations.drain` sends everything waiting as one turn: at once when no turn runs here, right after a
+  turn pi answered ends, at boot (`recoverHarnessTask`, not awaited), when the setting goes on, and when the view opens.
+  It drains only a task that takes messages (`harnessTaskTakesMessages`: an active status, not hibernated, not
+  tearing down), never one `stopTask` is tearing down (held until activation or the user's own send), never after a
+  Stop or a turn that did not reach pi, and never a conversation a newer dev3 continued. `run-start` records the ids it
+  took and `run-turn.ts` refuses a batch another turn already recorded (`HarnessInboxTakenError`). The files go only
+  after `run-end`: a turn that ended before pi had the prompt (refused, extensions or model failed) writes
+  `promptSent: false` and its messages wait for the next turn (review 2574 B2). A run with no `run-end` (dev3 or the
+  worker died) counts its batch as taken, so the window where a message can be lost is a crash between `run-start`
+  and pi appending the prompt: at most once, never twice. The inbox is bounded (50 messages, 2 MB: past that the
+  sender hears `not-delivered`); a file too long to send, or one unreadable for 5 minutes, is dropped and logged so
+  it cannot block the queue; the view shows how many wait. A drain that cannot start (no signed-in account, say) keeps
+  the messages and parks the card with the reason. Starting a task queues its description ahead of anything already
+  waiting (`first`), which replaces decision B's interim parking; a To Do task takes no messages. *Follow-up path:* a
+  worker `follow-up` message calls `session.followUp()` on the live run with the drained batch and records its ids
+  the same way (a `run-followup` ledger line), handing them back the same way when pi never took them. Review 2573 W1
+  also landed: `harnessIdleState` reads the ledger before the lock.
 - **CLI inside a turn:** the agent's bash runs `dev3 …` with `DEV3_TASK_ID` from the spawn hook and cwd = the worktree.
   Blocking commands keep the turn alive. An approved completion destroys the worktree and ends the turn; the transcript
   survives in D2.

@@ -46,6 +46,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		runningMessage: null,
 		interrupted: false,
 		newerVersion: false,
+		queued: 0,
 		composer: { accounts: [{ id: "acc-1", label: "Work", signedIn: true }], choice },
 		...over,
 	};
@@ -559,6 +560,16 @@ describe("HarnessConversationView run states", () => {
 		{ id: "u1", role: "user" as const, text: "long job", at: "" },
 		{ id: "a1", role: "assistant" as const, blocks: [{ kind: "text" as const, text: "Starting" }], at: "" },
 	];
+
+	it("says how many messages wait for the agent's next turn, and follows the queue as it changes (review 2574 W3)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, queued: 2 }));
+		renderView();
+		expect(await screen.findByTestId("harness-queued")).toHaveTextContent("2 messages queued for the agent's next turn");
+		push({ runId: "", kind: "queued", count: 1 });
+		expect(screen.getByTestId("harness-queued")).toHaveTextContent("1 message queued for the agent's next turn");
+		push({ runId: "", kind: "queued", count: 0 });
+		expect(screen.queryByTestId("harness-queued")).toBeNull();
+	});
 
 	it("says the last turn was cut short at the end of the transcript, until the next turn starts", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, interrupted: true }));

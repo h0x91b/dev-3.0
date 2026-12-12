@@ -1539,10 +1539,19 @@ async function startHarnessTask(params: { taskId: string; projectId: string }): 
 	if (!isHarnessTask(task)) throw new Error("Only a harness task starts without an agent launch");
 	if (task.status !== "todo") throw new Error(`Only a To Do harness task can be started (got ${task.status})`);
 	const started = await moveTask({ taskId: task.id, projectId: project.id, newStatus: "user-questions", explicitLaunch: true });
-	// The description is the first message, as a terminal agent's launch prompt is (decision B).
+	// The description is the first message, as a terminal agent's launch prompt is (decision B): ahead of
+	// anything a peer queued while the task started.
 	if (started.description.trim()) {
-		const { enqueueHarnessPrompt } = await import("./harness-conversation");
-		await enqueueHarnessPrompt(started, started.description);
+		try {
+			const { enqueueHarnessPrompt } = await import("./harness-conversation");
+			await enqueueHarnessPrompt(started, started.description, { first: true });
+		} catch (error) {
+			// The task did start: say on its card that its description never went out, rather than failing the start.
+			const reason = `The task's description could not be sent to its agent: ${String((error as Error)?.message ?? error)}`;
+			log.warn("Could not queue a harness task's description", { taskId: task.id.slice(0, 8), error: String(error) });
+			const { applyHarnessTurnChange } = await import("../harness-turn-status");
+			await applyHarnessTurnChange({ projectId: project.id, taskId: task.id }, { kind: "ended", outcome: "error", error: reason });
+		}
 	}
 	return started;
 }

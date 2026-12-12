@@ -311,6 +311,12 @@ vi.mock("../updater", () => ({
 vi.mock("../rpc-handlers/harness-conversation", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../rpc-handlers/harness-conversation")>()),
 	enqueueHarnessPrompt: vi.fn(async () => ({ id: "m1" })),
+	reopenHarnessTask: vi.fn(),
+}));
+vi.mock("../harness-turn-status", () => ({
+	applyHarnessTurnChange: vi.fn(async () => {}),
+	reconcileHarnessTask: vi.fn(async () => {}),
+	recoverHarnessTask: vi.fn(async () => {}),
 }));
 
 vi.mock("../rpc-handlers/settings-config", async (importOriginal) => ({
@@ -503,7 +509,8 @@ import { setupAgentHooks } from "../agent-hooks";
 import { CLAUDE_STATUSLINE_SETTINGS_PATH } from "../rate-limit-monitor";
 import { loadSettings, loadSettingsSync, readSettingsFileStrict, saveSettings } from "../settings";
 import * as repoConfig from "../repo-config";
-import { enqueueHarnessPrompt } from "../rpc-handlers/harness-conversation";
+import { enqueueHarnessPrompt, reopenHarnessTask } from "../rpc-handlers/harness-conversation";
+import { applyHarnessTurnChange } from "../harness-turn-status";
 import * as cowClone from "../cow-clone";
 import * as gitInit from "../git-init-in-place";
 import { listNativeTaskAgents } from "../native-agent-attribution";
@@ -3552,8 +3559,24 @@ describe("handlers.moveTask", () => {
 		expect(push).not.toHaveBeenCalledWith("cliAttention", expect.anything());
 		expect(git.createWorktree).toHaveBeenCalled();
 		expect(pty.createSession).not.toHaveBeenCalled();
-		// The description goes out as the first turn, once the folder exists (H4a-2, decision B).
-		expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ id: "task-1", worktreePath: "/tmp/wt" }), task.description);
+		// The description goes out as the first turn, once the folder exists, ahead of anything queued meanwhile (decision B).
+		expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ id: "task-1", worktreePath: "/tmp/wt" }), task.description, { first: true });
+		// Activation lifts the hold a past teardown put on its queue (review 2574 B1).
+		expect(reopenHarnessTask).toHaveBeenCalledWith("task-1");
+	});
+
+	it("starts a harness task whose description could not be queued, and says so on its card (review 2574 N4)", async () => {
+		const task = makeTask({ status: "todo", worktreePath: null, agentHost: "harness" });
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
+		mockTaskWrites(task);
+		vi.mocked(enqueueHarnessPrompt).mockRejectedValueOnce(new Error("disk full"));
+		const result = await handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" });
+		expect(result.status).toBe("user-questions");
+		expect(applyHarnessTurnChange).toHaveBeenCalledWith(
+			{ projectId: "proj-1", taskId: "task-1" },
+			{ kind: "ended", outcome: "error", error: expect.stringContaining("disk full") },
+		);
 	});
 
 	it("queues nothing for a harness task started with an empty description", async () => {

@@ -53,6 +53,8 @@ const harness = {
 	"harness.shortened": "Shortened: older output is cut to keep the conversation light.",
 	"harness.diffPartial": "Counted on the part shown",
 	"harness.copyShortened": "Copy (shortened)",
+	"harness.queued_one": "{count} message queued for the agent's next turn",
+	"harness.queued_other": "{count} messages queued for the agent's next turn",
 } as const;
 
 export default harness;

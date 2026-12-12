@@ -161,6 +161,7 @@ export function startHarnessTurn(
 	let unsubscribe: (() => void) | null = null;
 	let finished = false;
 	let aborted = false;
+	let promptSent = false;
 	const cancel = new AbortController();
 	let resolveDone!: (result: HarnessTurnResult) => void;
 	const done = new Promise<HarnessTurnResult>((resolve) => {
@@ -191,6 +192,7 @@ export function startHarnessTurn(
 			lastText: last.text,
 			activeTools: session?.getActiveToolNames() ?? [],
 			durationMs: Math.round(performance.now() - startedAt),
+			promptSent,
 		};
 		if (!session) {
 			resolveDone(result);
@@ -298,6 +300,7 @@ export function startHarnessTurn(
 			finish("aborted");
 			return;
 		}
+		promptSent = true;
 		await session.prompt(request.prompt);
 		finish(aborted ? "aborted" : "settled");
 	};

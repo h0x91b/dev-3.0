@@ -22,7 +22,7 @@ import type { HarnessTurnChange } from "./board";
 import type { HarnessEvent, HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 import { readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
 import { runLockLive } from "./lock";
-import { enqueueInbox, inboxBatch, inboxPrompt, readInbox } from "./inbox";
+import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox } from "./inbox";
 import { HarnessInboxTakenError, HarnessTaskBusyError, harnessSessionId, runHarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView } from "./tool-view";
@@ -161,6 +161,10 @@ export interface ConversationDeps {
 	turnStatus: (ids: TaskIds, change: HarnessTurnChange) => Promise<void>;
 	/** Puts right a card that says a turn runs when none does here or elsewhere. */
 	reconcile: (ids: TaskIds) => Promise<void>;
+	/** The task as it is now when it takes queued messages; null when it does not (To Do, finished, hibernated, torn down). */
+	liveTask: (ids: TaskIds) => Promise<ConversationTask | null>;
+	/** A queued file that could not be sent was dropped (never its text). */
+	dropped?: (ids: TaskIds, drop: InboxDrop) => void;
 }
 
 type TaskIds = { projectId: string; taskId: string };
@@ -200,6 +204,10 @@ export class HarnessConversations {
 	private turns = new Map<string, TaskTurn>();
 	/** Each task's board moves, chained so they land in the order the turn produced them. */
 	private boardMoves = new Map<string, Promise<void>>();
+	/** Tasks `stopTask` is tearing down: nothing new is queued or sent until `reopen`. */
+	private closing = new Set<string>();
+	/** Tasks whose last turn was stopped or never reached pi: a retry nobody asked for (`quiet`) leaves them be. */
+	private held = new Set<string>();
 
 	constructor(private deps: ConversationDeps) {}
 
@@ -231,7 +239,11 @@ export class HarnessConversations {
 
 	async conversation(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessConversation> {
 		this.assertEnabled();
-		if (!this.turns.has(task.id)) this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.reconcile(ids));
+		if (!this.turns.has(task.id)) {
+			this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.reconcile(ids));
+			// Whatever kept the queue waiting (no account, the setting off, another dev3's lock) may be gone now.
+			void this.drain(project, task, { quiet: true });
+		}
 		const composer = await this.composer(project, task.id);
 		// The transcript and `reply` must describe one moment: a message that ended during the read is in neither.
 		for (let attempt = 1; ; attempt++) {
@@ -243,7 +255,7 @@ export class HarnessConversations {
 			// Same tick as the check: pushes already sent are in `reply`, and every later one continues it.
 			const runningRunId = now?.runId ?? null;
 			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block, text: block.kind === "thinking" ? clipMiddle(block.text, THINKING_LIMIT) : block.text })) : null;
-			return { messages, truncated, runningRunId, runningMessage, ...this.runState(project, task), composer };
+			return { messages, truncated, runningRunId, runningMessage, ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
 		}
 	}
 
@@ -288,36 +300,61 @@ export class HarnessConversations {
 		return this.composer(project, taskId);
 	}
 
+	/** The messages waiting in the task's inbox, oldest first; a file that can never be sent is dropped on the way. */
+	private waiting(project: StorageProject & { id: string }, task: ConversationTask) {
+		const dir = this.dir(project, task.id);
+		const onDrop = (drop: InboxDrop) => this.deps.dropped?.({ projectId: project.id, taskId: task.id }, drop);
+		return readInbox(dir, readLedger(dir), { maxChars: MAX_MESSAGE_CHARS, onDrop });
+	}
+
+	private pushQueued(project: StorageProject & { id: string }, task: ConversationTask): void {
+		this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "queued", count: this.waiting(project, task).length });
+	}
+
 	/**
 	 * Queues a message dev3 delivers to the agent (`dev3 message`, a hand-off, the task's description)
 	 * and drains the inbox now if no turn runs here; a running turn drains it as it ends (H4a-2).
+	 * `first` puts it ahead of what already waits: a task's description is its first message.
 	 */
-	enqueue(project: StorageProject & { id: string }, task: ConversationTask, text: string): { id: string } {
+	enqueue(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { first?: boolean } = {}): { id: string } {
 		this.assertEnabled();
+		if (this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
 		const message = text.trim();
 		if (!message) throw new Error("An empty message is not sent");
 		if (message.length > MAX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_MESSAGE_CHARS} characters`);
-		const { id } = enqueueInbox(this.dir(project, task.id), message);
+		const { id } = enqueueInbox(this.dir(project, task.id), message, { first: options.first });
+		this.pushQueued(project, task);
 		void this.drain(project, task);
 		return { id };
 	}
 
-	/** Sends every queued message as one turn, when this dev3 can take the task's lock; otherwise its holder will. */
-	async drain(project: StorageProject & { id: string }, task: ConversationTask): Promise<void> {
+	/**
+	 * Sends every queued message as one turn, when the task takes messages and this dev3 can take its
+	 * lock; otherwise its holder will. `quiet` keeps a failure off the card (a retry nobody asked for).
+	 */
+	async drain(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean } = {}): Promise<void> {
+		const ids = { projectId: project.id, taskId: task.id };
 		for (let attempt = 1; attempt <= 3; attempt++) {
-			if (!isOwnHarnessEnabled() || !task.worktreePath || this.turns.has(task.id)) return;
-			const dir = this.dir(project, task.id);
-			const batch = inboxBatch(readInbox(dir, readLedger(dir)), MAX_MESSAGE_CHARS);
+			if (!isOwnHarnessEnabled() || this.turns.has(task.id)) return;
+			// Reopening the view after a Stop must not start the queue the user just stopped.
+			if (options.quiet && this.held.has(task.id)) return;
+			// A task deleted meanwhile, or a board that cannot be read: nothing to send to.
+			const live = await this.deps.liveTask(ids).catch(() => null);
+			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;
+			// A newer dev3 continued this conversation: every turn would be refused, so nothing is taken.
+			if (this.runState(project, live).newerVersion) return;
+			const batch = inboxBatch(this.waiting(project, live), MAX_MESSAGE_CHARS);
 			if (batch.length === 0) return;
 			try {
-				await this.send(project, task, inboxPrompt(batch), batch.map((message) => message.id));
+				await this.send(project, live, inboxPrompt(batch), batch.map((message) => message.id));
+				this.pushQueued(project, live);
 				return;
 			} catch (error) {
 				if (error instanceof HarnessInboxTakenError) continue;
-				if (error instanceof HarnessTaskBusyError) return;
+				if (error instanceof HarnessTaskBusyError || options.quiet) return;
 				// The messages stay queued; the card says why nothing answers them.
 				const reason = String((error as Error)?.message ?? error);
-				this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.turnStatus(ids, { kind: "ended", outcome: "error", error: reason }));
+				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome: "error", error: reason }));
 				return;
 			}
 		}
@@ -412,6 +449,7 @@ export class HarnessConversations {
 			model: choice.model ?? undefined,
 			onStarted: (runId) => {
 				entry.runId = runId;
+				this.held.delete(task.id);
 				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started" }));
 				this.deps.push({ ...ids, runId, kind: "turn-started", prompt: clip(prompt, MAX_PUSHED_PROMPT_CHARS), at: new Date().toISOString() });
 				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
@@ -428,13 +466,27 @@ export class HarnessConversations {
 				else early.push(event);
 			},
 		});
+		// What arrived during a turn pi answered goes out as the next one. A stopped turn, or one that never
+		// reached pi (refused, failed), drains nothing: the next would end the same way, again and again.
+		const after = (answered: boolean): boolean => {
+			const drainNext = answered && entry.runId !== null && !entry.abortRequested;
+			if (entry.runId && !drainNext) this.held.add(task.id);
+			return drainNext;
+		};
 		void turn
 			.then(
-				(result) => this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: result.error, stopCause: result.stopCause }, release),
-				(error) => this.ended(ids, entry, stream, progress, { outcome: "error", error: String((error as Error)?.message ?? error) }, release),
+				(result) => {
+					const drainNext = after(result.outcome !== "refused" && result.promptSent !== false);
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: result.error, stopCause: result.stopCause }, release);
+					return drainNext;
+				},
+				(error) => {
+					after(false);
+					this.ended(ids, entry, stream, progress, { outcome: "error", error: String((error as Error)?.message ?? error) }, release);
+					return false;
+				},
 			)
-			// What arrived during the turn goes out as the next one; a turn refused before it ran drains nothing (no retry loop).
-			.then(() => (entry.runId ? this.drain(project, task) : undefined));
+			.then((drainNext) => (drainNext ? this.drain(project, task) : undefined));
 		// Busy, off or a failed ledger write rejects before the turn starts: the caller hears it.
 		return Promise.race([startedRun, turn.then(() => startedRun)]).then((runId) => ({ runId }));
 	}
@@ -448,13 +500,19 @@ export class HarnessConversations {
 		return true;
 	}
 
-	/** Stops the task's turn and waits for it to end: its worktree is about to go. */
+	/** Stops the task's turn and waits for it to end: its worktree is about to go, so nothing is sent until `reopen`. */
 	async stopTask(taskId: string, waitMs = STOP_WAIT_MS): Promise<void> {
+		this.closing.add(taskId);
 		const entry = this.turns.get(taskId);
 		if (!entry || !this.abort(taskId)) return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		await Promise.race([entry.settled, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))]);
 		clearTimeout(timer);
+	}
+
+	/** The task runs again (started, reopened, or the user sends to it): its queue drains again. */
+	reopen(taskId: string): void {
+		this.closing.delete(taskId);
 	}
 
 	private ended(

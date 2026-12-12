@@ -215,7 +215,7 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 		);
 	}
 
-	const { composer, runningRunId, interrupted, newerVersion } = state.conversation;
+	const { composer, runningRunId, interrupted, newerVersion, queued } = state.conversation;
 	const running = runningRunId ?? live?.runId ?? null;
 	// Opened onto a running turn: its earlier messages are stored, and a tool after its prompt may still run.
 	const lastPrompt = messages.map((message) => message.role).lastIndexOf("user");
@@ -297,6 +297,11 @@ function HarnessConversationView({ projectId, taskId, navigate }: HarnessConvers
 					</button>
 				)}
 			</div>
+			{queued > 0 && (
+				<p className="mx-auto w-full max-w-3xl px-4 pt-2 text-xs text-fg-muted tabular-nums" data-testid="harness-queued">
+					{t.plural("harness.queued", queued)}
+				</p>
+			)}
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>

@@ -65,6 +65,8 @@ export interface HarnessTurnResult {
 	activeTools: string[];
 	durationMs: number;
 	stopCause?: HarnessStopCause;
+	/** False when the turn ended before pi had the prompt; absent when nobody knows (the worker died). */
+	promptSent?: boolean;
 }
 
 /** A pi session event, projected to plain data (`projectSessionEvent`). */

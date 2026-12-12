@@ -27,7 +27,7 @@ export type LedgerRecord =
 			instance: string;
 			/** Written up front: a newer pi that dies mid-turn must still block an older one (W8). */
 			piVersion?: string;
-			/** The inbox messages this turn took (H4a-2): never sent again, even if their files outlive it. */
+			/** The inbox messages this turn took (H4a-2): never sent again unless its run-end hands them back. */
 			inbox?: string[];
 	  }
 	| {
@@ -39,6 +39,8 @@ export type LedgerRecord =
 			error?: string;
 			piVersion: string;
 			sessionHeaderVersion?: number;
+			/** False when the turn ended before pi had the prompt (refused, say): its inbox messages are queued again. */
+			promptSent?: boolean;
 	  }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string };
 

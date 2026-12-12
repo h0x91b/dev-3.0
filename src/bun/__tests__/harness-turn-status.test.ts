@@ -146,12 +146,15 @@ describe("recoverHarnessTask", () => {
 		});
 		vi.mocked(drainHarnessInbox).mockImplementationOnce(async () => void order.push("drain"));
 		await recoverHarnessTask(ids, dev3Home);
-		expect(order).toEqual(["reconcile", "drain"]);
+		await vi.waitFor(() => expect(order).toEqual(["reconcile", "drain"]));
 		expect(drainHarnessInbox).toHaveBeenCalledWith(ids);
 	});
 
-	it("swallows a drain that fails, so boot goes on", async () => {
-		vi.mocked(drainHarnessInbox).mockRejectedValueOnce(new Error("task gone"));
+	it("does not hold boot on the send (review 2574 N5), and swallows one that fails", async () => {
+		let fail: (error: Error) => void = () => {};
+		vi.mocked(drainHarnessInbox).mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)));
 		await expect(recoverHarnessTask(ids, dev3Home)).resolves.toBeUndefined();
+		await vi.waitFor(() => expect(drainHarnessInbox).toHaveBeenCalled());
+		fail(new Error("task gone"));
 	});
 });
