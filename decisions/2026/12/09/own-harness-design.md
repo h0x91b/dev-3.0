@@ -465,7 +465,8 @@ refuses while the setting is off.
   message is capped at 100 000 chars, and the prompt and error a push carries are clipped.
 - **Transcript reading:** the session file is read backwards, asynchronously, in 64 KB chunks. Each line's id,
   parent and role come from its first 512 bytes, which relies on pi's key order, with a full parse as the
-  fallback. Only the user and assistant entries on the path are parsed. The newest 200 messages come back, with
+  fallback. Only the user and assistant entries on the path are parsed. A line stays as the chunks it was read in and is
+  joined once, only if it is parsed: joining each chunk onto the rest of its line was quadratic (review 2569 D-W1). The newest 200 messages come back, with
   `truncated` set when there are older ones. The leaf is the last entry that has a `parentId` key; the session
   header is skipped, as in pi's own index.
 - **QA isolation:** a managed pi account links the non-private entries of `~/.pi/agent` into its dir, `models.json`

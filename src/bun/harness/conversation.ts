@@ -17,6 +17,7 @@ import type {
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
+import type { HarnessEvent } from "./protocol";
 import { HarnessTaskBusyError, harnessSessionId, runHarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { readHarnessTranscript } from "./transcript";
@@ -217,6 +218,16 @@ export class HarnessConversations {
 		const worker = entry.worker as HarnessAccountWorker;
 		const ids = { projectId: project.id, taskId: task.id };
 		const stream = new DeltaStream((delta) => entry.runId && this.deps.push({ ...ids, runId: entry.runId, kind: "assistant-delta", delta }));
+		const early: HarnessEvent[] = [];
+		const forward = (runId: string, event: HarnessEvent) => {
+			if (event.type === "message_update") {
+				const update = event.assistantMessageEvent as { type?: string; delta?: unknown } | undefined;
+				if (update?.type === "text_delta" && typeof update.delta === "string") stream.add(update.delta);
+			} else if (event.type === "message_end" && (event.message as { role?: string } | undefined)?.role === "assistant") {
+				stream.flush();
+				this.deps.push({ ...ids, runId, kind: "assistant-done" });
+			}
+		};
 		let started: (runId: string) => void = () => {};
 		const startedRun = new Promise<string>((resolve) => (started = resolve));
 		const turn = runHarnessTaskTurn({
@@ -231,20 +242,16 @@ export class HarnessConversations {
 				this.deps.push({ ...ids, runId, kind: "turn-started", prompt: clip(prompt, MAX_PUSHED_PROMPT_CHARS), at: new Date().toISOString() });
 				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
 				if (entry.abortRequested) worker.abort(runId);
+				// A worker that answered before the turn was handed back to us: its first events are not lost.
+				for (const event of early.splice(0)) forward(runId, event);
 				started(runId);
 				// Only a message that actually went out moves the defaults.
 				writeJson(join(this.dir(project, task.id), COMPOSER_FILE), choice);
 				writeJson(lastChoicePath(this.deps.dev3Home), choice);
 			},
 			onEvent: (event) => {
-				if (!entry.runId) return;
-				if (event.type === "message_update") {
-					const update = event.assistantMessageEvent as { type?: string; delta?: unknown } | undefined;
-					if (update?.type === "text_delta" && typeof update.delta === "string") stream.add(update.delta);
-				} else if (event.type === "message_end" && (event.message as { role?: string } | undefined)?.role === "assistant") {
-					stream.flush();
-					this.deps.push({ ...ids, runId: entry.runId, kind: "assistant-done" });
-				}
+				if (entry.runId) forward(entry.runId, event);
+				else early.push(event);
 			},
 		});
 		void turn.then(

@@ -34,6 +34,8 @@ interface FakeScript {
 	result?: Partial<HarnessTurnResult>;
 	/** An abort ends the turn, as pi's cancel guard does. */
 	abortEnds?: boolean;
+	/** Emits before `runTurn` returns, which the real worker cannot do. */
+	synchronous?: boolean;
 }
 
 /** Like the real worker: holds the turn from `runTurn`, answers through events that arrive later. */
@@ -54,7 +56,7 @@ function fakeWorker(script: FakeScript = {}) {
 			const released = new Promise<void>((resolve) => {
 				release = resolve;
 			});
-			await Promise.resolve();
+			if (!script.synchronous) await Promise.resolve();
 			onEvent?.({ type: "agent_start" });
 			for (const delta of script.deltas ?? ["Hel", "lo"]) onEvent?.(textDelta(delta));
 			await released;
@@ -286,5 +288,14 @@ describe("harness conversations", () => {
 		await expect(conversations.send(project, task, "hi")).rejects.toMatchObject({ name: "HarnessTaskBusyError" });
 		expect(existsSync(lastChoicePath(dev3Home))).toBe(false);
 		expect(existsSync(join(taskDir(), COMPOSER_FILE))).toBe(false);
+	});
+
+	it("keeps the text of a worker that answers before the turn is handed back", async () => {
+		const { conversations } = service({}, undefined, null, { synchronous: true });
+		const { runId } = await conversations.send(project, task, "quick");
+		release();
+		await settledPushes();
+		expect(pushes.map((push) => push.kind)).toEqual(["turn-started", "assistant-delta", "assistant-done", "turn-ended"]);
+		expect(pushes[1]).toMatchObject({ runId, delta: "Hello" });
 	});
 });
