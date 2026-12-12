@@ -18,11 +18,19 @@
  *    the host publishes no capture artifact, and peek says so instead of guessing.
  */
 
-import type { Task, TaskStatus } from "../shared/types";
+import { ACTIVE_STATUSES, type Task, type TaskStatus } from "../shared/types";
+import { isDev3Variant } from "../shared/dev3-agent";
+import { harnessTaskDataDir } from "../shared/project-storage";
+import { getProject } from "./data";
+import { readHarnessTranscript } from "./harness/transcript";
+import { harnessSessionId } from "./harness/run-turn";
+import { DEV3_HOME } from "./paths";
+import { liveStorage } from "./project-storage-live";
 import {
 	captureMissDetail,
 	clampPeekLines,
 	dropFaintText,
+	renderHarnessTranscriptText,
 	selectPeekPane,
 	tailLines,
 	type PeekBackend,
@@ -241,6 +249,28 @@ async function nativePeek(task: Task, params: TaskPeekParams, observedAt: string
 	return liveSnapshot(task, "native", observedAt, panes, tailOf(chosen, text));
 }
 
+/** A dev3 task's tail is its conversation, read from pi's session like the conversation view does. */
+async function dev3Peek(task: Task, params: TaskPeekParams, observedAt: string): Promise<TaskPeekSnapshot> {
+	if (task.draft || !task.worktreePath) return emptySnapshot(task, "dev3", observedAt, noSession(task));
+	const project = await getProject(task.projectId);
+	const dir = harnessTaskDataDir(DEV3_HOME, liveStorage(project), task.id);
+	const lines = clampPeekLines(params.lines);
+	const { messages } = await readHarnessTranscript(dir, harnessSessionId(task.id), lines);
+	const lastOutputAt = messages[messages.length - 1]?.at ?? null;
+	const pane: PeekPane = {
+		index: 1,
+		paneId: "conversation",
+		label: task.hibernated ? "dev3 conversation (hibernated)" : "dev3 conversation",
+		alive: !task.hibernated && ACTIVE_STATUSES.includes(task.status),
+		focused: true,
+		lastOutputAt,
+		lastOutputAgeMs: ageAt(observedAt, lastOutputAt),
+		granularity: "pane",
+	};
+	if (params.pane !== undefined && !selectPeekPane([pane], params.pane)) return liveSnapshot(task, "dev3", observedAt, [pane], null, paneNotFound(params.pane));
+	return liveSnapshot(task, "dev3", observedAt, [pane], tailOf(pane, tailLines(renderHarnessTranscriptText(messages), lines)));
+}
+
 /**
  * Read-only activity snapshot for one task. Never throws for an absent session
  * — a missing terminal is an answer ("no terminal session, because …"), not a
@@ -260,6 +290,7 @@ export async function taskPeek(params: TaskPeekParams): Promise<TaskPeekSnapshot
 	});
 
 	try {
+		if (isDev3Variant(task)) return await dev3Peek(task, params, observedAt);
 		return backend === "native"
 			? await nativePeek(task, params, observedAt)
 			: await tmuxPeek(task, params, observedAt);

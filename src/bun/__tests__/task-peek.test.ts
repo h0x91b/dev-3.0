@@ -86,7 +86,11 @@ vi.mock("../native-terminal-registry/registry", () => ({
 	stop: mocks.stopSession,
 }));
 
+vi.mock("../data", () => ({ getProject: vi.fn(async () => ({ id: "p1", path: "/projects/app" })) }));
+vi.mock("../harness/transcript", () => ({ readHarnessTranscript: vi.fn() }));
+
 import { _resetBackendForTests } from "../native-task-panes";
+import { readHarnessTranscript } from "../harness/transcript";
 import { taskPeek } from "../task-peek";
 import { isCaptureUnsupported, PEEK_MAX_LINES } from "../../shared/task-peek";
 
@@ -432,5 +436,45 @@ describe("native read discipline", () => {
 
 		expect(snap.panes[0].alive).toBe(false);
 		expect(snap.tail?.text).toBe("older\nlast words");
+	});
+});
+
+describe("a dev3 task: its conversation is the tail", () => {
+	const transcript = [
+		{ id: "u1", role: "user", text: "fix the login race", at: "2026-08-04T09:59:00.000Z" },
+		{
+			id: "a1",
+			role: "assistant",
+			at: ACTIVITY_ISO,
+			blocks: [
+				{ kind: "thinking", text: "hidden reasoning" },
+				{ kind: "text", text: "Running the tests." },
+				{ kind: "tool", id: "c1", name: "bash", args: { command: "bun test" }, result: { text: "ok", isError: false } },
+				{ kind: "tool", id: "c2", name: "bash", args: { command: "bun run lint" } },
+			],
+		},
+	];
+
+	beforeEach(() => vi.mocked(readHarnessTranscript).mockResolvedValue({ messages: transcript, truncated: false } as never));
+
+	it("reads one conversation pane with its last message's time, never the terminal", async () => {
+		const snapshot = await taskPeek({ task: task({ agentId: "builtin-dev3", worktreePath: "/wt", projectId: "p1" }) });
+		expect(snapshot).toMatchObject({ backend: "dev3", sessionPresent: true, unavailable: null });
+		expect(snapshot.panes).toEqual([expect.objectContaining({ paneId: "conversation", alive: true, lastOutputAt: ACTIVITY_ISO, granularity: "pane" })]);
+		expect(snapshot.tail?.text).toBe("› fix the login race\n\nRunning the tests.\n[bash] {\"command\":\"bun test\"} — done\n[bash] {\"command\":\"bun run lint\"} — running");
+		expect(snapshot.tail?.text).not.toContain("hidden reasoning");
+	});
+
+	it("says so for a hibernated one, and has no conversation before it ever ran", async () => {
+		const parked = await taskPeek({ task: task({ agentId: "builtin-dev3", worktreePath: "/wt", projectId: "p1", hibernated: true }) });
+		expect(parked.panes[0]).toMatchObject({ alive: false, label: "dev3 conversation (hibernated)" });
+		const draft = await taskPeek({ task: task({ agentId: "builtin-dev3", status: "todo", worktreePath: null, projectId: "p1" }) });
+		expect(draft).toMatchObject({ backend: "dev3", sessionPresent: false, unavailable: { kind: "no-session" } });
+	});
+
+	it("knows only its one pane", async () => {
+		const snapshot = await taskPeek({ task: task({ agentId: "builtin-dev3", worktreePath: "/wt", projectId: "p1" }), pane: "2" });
+		expect(snapshot.unavailable).toMatchObject({ kind: "pane-not-found" });
+		expect(snapshot.tail).toBeNull();
 	});
 });
