@@ -19,6 +19,16 @@ function shouldRehydrate(task: Task): boolean {
 		|| (!!task.worktreePath && task.status !== "completed" && task.status !== "cancelled");
 }
 
+function holdsLiveWorktree(task: Task): boolean {
+	const runtime = task.runtimeState?.runtime;
+	return !!task.worktreePath
+		&& task.status !== "completed"
+		&& task.status !== "cancelled"
+		&& runtime !== "tearing-down"
+		&& runtime !== "preparing"
+		&& task.preparing !== true;
+}
+
 function expectedWorktreePath(project: Project, task: Task): string | null {
 	if (task.worktreePath) return task.worktreePath;
 	if (
@@ -58,6 +68,10 @@ async function rehydrateTask(project: Project, task: Task): Promise<void> {
 	const worktreeExists = worktreePath ? existsSync(worktreePath) : false;
 	const terminalAlive = await terminalStillAlive(task);
 	let branchName = task.branchName ?? null;
+	// Worktrees created before open tasks were locked get their lock here, once per boot.
+	if (taskUsesWorktree(project, task) && worktreeExists && worktreePath && holdsLiveWorktree(task)) {
+		await git.lockTaskWorktree(project, worktreePath);
+	}
 	if (taskUsesWorktree(project, task) && worktreeExists && worktreePath && !branchName) {
 		try {
 			branchName = await git.getCurrentBranch(worktreePath);

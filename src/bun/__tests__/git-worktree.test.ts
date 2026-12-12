@@ -41,6 +41,8 @@ import {
 	recoverStaleInitializingWorktrees,
 	taskDir,
 	run,
+	lockTaskWorktree,
+	TASK_WORKTREE_LOCK_REASON,
 } from "../git";
 import { createTestRepo, cleanup, makeTaskCommits, g, spawnedCommands, setSpawnOverride, type TestRepo } from "./git-test-helpers";
 import { startBranchMissingMessage } from "../../shared/preparation-failure";
@@ -654,7 +656,7 @@ describe("createWorktree", () => {
 		expect(existsSync(result.worktreePath)).toBe(true);
 		expect(result.branchName).toBe("feature/available");
 
-		g(`git worktree remove --force "${result.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${result.worktreePath}"`, repo.local);
 	});
 
 	it("falls back to task branch when existing branch is already checked out", async () => {
@@ -670,7 +672,7 @@ describe("createWorktree", () => {
 		const wtContent = readFileSync(join(result.worktreePath, "app.ts"), "utf-8");
 		expect(wtContent).toBe(mainContent);
 
-		g(`git worktree remove --force "${result.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${result.worktreePath}"`, repo.local);
 		g("git branch -D dev3/task-aaaaaaaa", repo.local);
 	});
 
@@ -689,8 +691,8 @@ describe("createWorktree", () => {
 		expect(existsSync(result.worktreePath)).toBe(true);
 		expect(result.branchName).toBe("dev3/task-aaaaaaaa");
 
-		g(`git worktree remove --force "${result.worktreePath}"`, repo.local);
-		g(`git worktree remove --force "${otherWt}"`, repo.local);
+		g(`git worktree remove --force --force "${result.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${otherWt}"`, repo.local);
 		g("git branch -D dev3/task-aaaaaaaa", repo.local);
 	});
 
@@ -711,8 +713,8 @@ describe("createWorktree", () => {
 		const upstream = g(`git -C "${result.worktreePath}" rev-parse --abbrev-ref --symbolic-full-name @{u}`, repo.local);
 		expect(upstream.trim()).toBe("origin/feature/tracked");
 
-		g(`git worktree remove --force "${result.worktreePath}"`, repo.local);
-		g(`git worktree remove --force "${otherWt}"`, repo.local);
+		g(`git worktree remove --force --force "${result.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${otherWt}"`, repo.local);
 		g("git branch -D dev3/task-aaaaaaaa", repo.local);
 	});
 
@@ -732,8 +734,8 @@ describe("createWorktree", () => {
 		const upstreamResult = g(`git -C "${result.worktreePath}" rev-parse --abbrev-ref --symbolic-full-name @{u} 2>&1 || true`, repo.local);
 		expect(upstreamResult).not.toContain("origin/feature/local-only");
 
-		g(`git worktree remove --force "${result.worktreePath}"`, repo.local);
-		g(`git worktree remove --force "${otherWt}"`, repo.local);
+		g(`git worktree remove --force --force "${result.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${otherWt}"`, repo.local);
 		g("git branch -D dev3/task-aaaaaaaa", repo.local);
 	});
 
@@ -752,7 +754,7 @@ describe("createWorktree", () => {
 		expect(existsSync(result.worktreePath)).toBe(true);
 		expect(result.branchName).toBe("feature/remote-only");
 
-		g(`git worktree remove --force "${result.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${result.worktreePath}"`, repo.local);
 	});
 
 	it.each([
@@ -797,7 +799,7 @@ describe("createWorktree", () => {
 		expect(second.branchName).toBe("verif/evidence");
 		expect(second.worktreePath).toBe(first.worktreePath);
 
-		g(`git worktree remove --force "${second.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${second.worktreePath}"`, repo.local);
 	});
 
 	// Changed semantics (Seq 2007 F4): a surviving variant branch is no longer
@@ -819,7 +821,7 @@ describe("createWorktree", () => {
 		expect(second.branchName).toBe("feature/base-v1-2");
 		expect(g("git branch --list feature/base-v1", repo.local).trim()).toContain("feature/base-v1");
 
-		g(`git worktree remove --force "${second.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${second.worktreePath}"`, repo.local);
 		g("git branch -D feature/base-v1 feature/base-v1-2", repo.local);
 	});
 
@@ -832,7 +834,7 @@ describe("createWorktree", () => {
 		expect(existsSync(result.worktreePath)).toBe(true);
 		expect(result.branchName).toBe("dev3/task-aaaaaaaa");
 
-		g(`git worktree remove --force "${result.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${result.worktreePath}"`, repo.local);
 		g("git branch -D dev3/task-aaaaaaaa", repo.local);
 	});
 
@@ -858,7 +860,7 @@ describe("createWorktree", () => {
 		expect(existsSync(result.worktreePath)).toBe(true);
 		expect(existsSync(join(result.worktreePath, "new-file.ts"))).toBe(true);
 
-		g(`git worktree remove --force "${result.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${result.worktreePath}"`, repo.local);
 		g("git branch -D dev3/task-bbbbbbbb", repo.local);
 		rmSync(otherClone, { recursive: true, force: true });
 	});
@@ -878,7 +880,7 @@ describe("createWorktree", () => {
 		const wtContent = readFileSync(join(result.worktreePath, "app.ts"), "utf-8");
 		expect(wtContent).toBe(mainContent);
 
-		g(`git worktree remove --force "${result.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${result.worktreePath}"`, repo.local);
 		g("git branch -D dev3/task-cccccccc", repo.local);
 	});
 
@@ -901,7 +903,7 @@ describe("createWorktree", () => {
 		expect(result.branchName).toBe("dev3/task-dddddddd");
 		expect(existsSync(join(result.worktreePath, "dev-file.ts"))).toBe(true);
 
-		g(`git worktree remove --force "${result.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${result.worktreePath}"`, repo.local);
 		g("git branch -D dev3/task-dddddddd", repo.local);
 	});
 
@@ -957,7 +959,7 @@ describe("createWorktree", () => {
 				expect(result.branchName).toBe("dev3/task-abababab");
 				expect(addsSince(before).length).toBeGreaterThanOrEqual(2);
 				expect(g("git config branch.dev3/task-abababab.merge", repo.local).trim()).toBe("refs/heads/main");
-				g(`git worktree remove --force "${result.worktreePath}"`, repo.local);
+				g(`git worktree remove --force --force "${result.worktreePath}"`, repo.local);
 				g("git branch -D dev3/task-abababab", repo.local);
 			} finally {
 				clearInterval(release);
@@ -1036,7 +1038,7 @@ describe("createWorktree", () => {
 				const result = await createWorktree(project, task);
 				expect(existsSync(result.worktreePath)).toBe(true);
 				expect(branchDeletesSince(before, "dev3/task-acacacac").length).toBeGreaterThanOrEqual(2);
-				g(`git worktree remove --force "${result.worktreePath}"`, repo.local);
+				g(`git worktree remove --force --force "${result.worktreePath}"`, repo.local);
 				g("git branch -D dev3/task-acacacac", repo.local);
 			} finally {
 				clearInterval(choreograph);
@@ -1068,7 +1070,7 @@ describe("createWorktree", () => {
 				expect(existsSync(result.worktreePath)).toBe(true);
 				expect(addsSince(before).length).toBeGreaterThanOrEqual(2);
 				expect(readFileSync(join(sibling, "locked"), "utf-8")).toBe("initializing");
-				g(`git worktree remove --force "${result.worktreePath}"`, repo.local);
+				g(`git worktree remove --force --force "${result.worktreePath}"`, repo.local);
 				g("git branch -D dev3/task-dededede", repo.local);
 			} finally {
 				clearInterval(finishSibling);
@@ -1193,7 +1195,7 @@ describe("createWorktree edge cases", () => {
 			expect(existsSync(result.worktreePath)).toBe(true);
 			expect(result.branchName).toBe("dev3/task-eeeeeeee");
 
-			g(`git worktree remove --force "${result.worktreePath}"`, r.local);
+			g(`git worktree remove --force --force "${result.worktreePath}"`, r.local);
 			g("git branch -D dev3/task-eeeeeeee", r.local);
 		} finally {
 			cleanupLocal(r);
@@ -1211,7 +1213,7 @@ describe("createWorktree edge cases", () => {
 			expect(existsSync(result.worktreePath)).toBe(true);
 			expect(result.branchName).toBe("dev3/task-ffffffff");
 
-			g(`git worktree remove --force "${result.worktreePath}"`, r.local);
+			g(`git worktree remove --force --force "${result.worktreePath}"`, r.local);
 			g("git branch -D dev3/task-ffffffff", r.local);
 		} finally {
 			cleanupLocal(r);
@@ -1470,7 +1472,7 @@ describe("applySparseCheckout", () => {
 		expect(sparseList).toContain("docs");
 
 		// Clean up worktree
-		g(`git worktree remove --force "${wtPath}"`, repo.local);
+		g(`git worktree remove --force --force "${wtPath}"`, repo.local);
 	});
 
 	it("throws on init failure for non-git directory", async () => {
@@ -1483,5 +1485,95 @@ describe("applySparseCheckout", () => {
 		} finally {
 			rmSync(tmpDir, { recursive: true, force: true });
 		}
+	});
+});
+
+// ─── open task worktree lock (h0x91b/dev-3.0#2552) ──────────────────────────
+
+describe("an open task's worktree is locked against stray removal (h0x91b/dev-3.0#2552)", () => {
+	let repo: TestRepo;
+
+	beforeEach(() => {
+		_resetFetchState();
+		repo = createTestRepo();
+	});
+
+	afterEach(() => cleanup(repo));
+
+	function tryGit(cmd: string, cwd: string): { ok: boolean; output: string } {
+		try {
+			return { ok: true, output: g(cmd, cwd) };
+		} catch (err) {
+			return { ok: false, output: String((err as { stderr?: string }).stderr ?? err) };
+		}
+	}
+
+	it("survives the cleanup an agent in another task runs after `gh pr merge --delete-branch`", async () => {
+		const project = makeProject(repo.local);
+		const { worktreePath, branchName } = await createWorktree(project, makeTask());
+
+		// gh's own local delete fails here, and names this worktree in its error.
+		expect(tryGit(`git branch -D ${branchName}`, repo.local).ok).toBe(false);
+		// What used to empty the open task's folder.
+		const removal = tryGit(`git worktree remove --force "${worktreePath}"`, repo.local);
+		expect(removal.ok).toBe(false);
+		expect(removal.output).toContain(TASK_WORKTREE_LOCK_REASON);
+		rmSync(join(worktreePath, ".git"), { force: true });
+		g("git worktree prune", repo.local);
+
+		expect(g("git worktree list --porcelain", repo.local)).toContain(`locked ${TASK_WORKTREE_LOCK_REASON}`);
+		expect(existsSync(join(worktreePath, "app.ts"))).toBe(true);
+		expect(g("git branch", repo.local)).toContain(branchName);
+	});
+
+	it("still lets the sanctioned teardown remove the locked worktree and its branch", async () => {
+		const project = makeProject(repo.local);
+		const task = makeTask();
+		const created = await createWorktree(project, task);
+
+		await removeWorktree(project, { ...task, ...created });
+
+		expect(existsSync(created.worktreePath)).toBe(false);
+		expect(g("git worktree list --porcelain", repo.local)).not.toContain(created.worktreePath);
+		expect(g("git branch", repo.local)).not.toContain(created.branchName);
+	});
+
+	it("clears its own lock when the folder was already deleted out from under git", async () => {
+		const project = makeProject(repo.local);
+		const task = makeTask();
+		const created = await createWorktree(project, task);
+		rmSync(created.worktreePath, { recursive: true, force: true });
+
+		await removeWorktree(project, { ...task, ...created });
+
+		expect(g("git worktree list --porcelain", repo.local)).not.toContain(created.worktreePath);
+		expect(g("git branch", repo.local)).not.toContain(created.branchName);
+	});
+
+	it("re-creates a task whose locked worktree folder vanished", async () => {
+		const project = makeProject(repo.local);
+		const task = makeTask();
+		const created = await createWorktree(project, task);
+		rmSync(created.worktreePath, { recursive: true, force: true });
+
+		const again = await createWorktree(project, task);
+
+		expect(existsSync(join(again.worktreePath, "app.ts"))).toBe(true);
+		expect(g("git worktree list --porcelain", repo.local)).toContain(`locked ${TASK_WORKTREE_LOCK_REASON}`);
+		await removeWorktree(project, { ...task, ...again });
+	});
+
+	it("never locks the project folder, and leaves someone else's lock alone", async () => {
+		const project = makeProject(repo.local);
+		expect(await lockTaskWorktree(project, repo.local)).toBe(false);
+		expect(g("git worktree list --porcelain", repo.local)).not.toContain("locked");
+
+		const created = await createWorktree(project, makeTask());
+		g(`git worktree unlock "${created.worktreePath}"`, repo.local);
+		g(`git worktree lock --reason "on a removable disk" "${created.worktreePath}"`, repo.local);
+
+		expect(await lockTaskWorktree(project, created.worktreePath)).toBe(false);
+		expect(g("git worktree list --porcelain", repo.local)).toContain("locked on a removable disk");
+		g(`git worktree remove --force --force "${created.worktreePath}"`, repo.local);
 	});
 });
