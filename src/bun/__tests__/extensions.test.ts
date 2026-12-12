@@ -21,7 +21,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 	};
 });
 
-import { getExtensionsOverview, readExtensionSource } from "../extensions";
+import { activeAgentExtensions, getExtensionsOverview, readExtensionSource } from "../extensions";
 import { extensionsHandlers } from "../rpc-handlers/extensions";
 import { runAsRemoteRpc } from "../rpc-origin";
 
@@ -310,5 +310,77 @@ describe("remote sessions (D12)", () => {
 		expect((await getExtensionsOverview()).enabled).toBe(false);
 		await expect(runAsRemoteRpc(() => extensionsHandlers.setExtensionsEnabled({ enabled: true }))).rejects.toThrow(/desktop app only/);
 		expect((await getExtensionsOverview()).enabled).toBe(false);
+	});
+});
+
+describe("an agent part (API 1.4.0, harness trusted tier)", () => {
+	const AGENT = "export default function (pi) { pi.on('session_start', () => {}); }";
+	const agentManifest = (overrides: Record<string, unknown> = {}) => manifest({ engines: { dev3: "^1.4.0" }, agent: "agent.js", ...overrides });
+	function writeAgent(dir: string, text = AGENT) {
+		writeFileSync(`${dir}/agent.js`, text);
+	}
+
+	it("installs it beside the UI bundle, binds consent to its hash, and lists it for turns", async () => {
+		writeExtension(SOURCE, agentManifest());
+		writeAgent(SOURCE);
+		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		expect(readFileSync(`${INSTALLED}/agent.js`, "utf8")).toBe(AGENT);
+		expect(readTrustHashes().extensions["focus-list"]).toMatchObject({ mainSha256: sha256(BUNDLE), agentSha256: sha256(AGENT) });
+		expect(await activeAgentExtensions()).toEqual([{ id: "focus-list", path: `${INSTALLED}/agent.js`, agentSha256: sha256(AGENT) }]);
+	});
+
+	it("turns Not trusted when agent.js changes, and lists nothing for turns", async () => {
+		writeExtension(SOURCE, agentManifest());
+		writeAgent(SOURCE);
+		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		writeAgent(INSTALLED, `${AGENT}\nprocess.exit(1);`);
+		expect((await getExtensionsOverview()).extensions).toMatchObject([{ status: "untrusted", trustReason: "changed" }]);
+		expect(await activeAgentExtensions()).toEqual([]);
+	});
+
+	it("never covers an agent part with consent recorded without one, as an older version would write it", async () => {
+		writeExtension(SOURCE, manifest());
+		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		// The folder gains an agent part outside dev3; the old consent pinned no agent hash.
+		writeExtension(INSTALLED, agentManifest());
+		writeAgent(INSTALLED);
+		const pinned = readTrustHashes();
+		pinned.extensions["focus-list"].manifestSha256 = sha256(readFileSync(`${INSTALLED}/dev3-extension.json`, "utf8"));
+		writeFileSync(`${DEV3_HOME}/extensions-trust-hashes.json`, JSON.stringify(pinned));
+		expect((await getExtensionsOverview()).extensions).toMatchObject([{ status: "untrusted", trustReason: "changed" }]);
+	});
+
+	it("installs an agent-only extension with no index.js, which the renderer never gets", async () => {
+		writeExtension(SOURCE, agentManifest({ contributes: {} }), null);
+		writeAgent(SOURCE);
+		const installed = await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		expect(installed).toMatchObject({ status: "active", manifest: { agent: "agent.js" } });
+		expect(installed.manifest?.main).toBeUndefined();
+		expect(readTrustHashes().extensions["focus-list"]).toEqual({ manifestSha256: expect.any(String), agentSha256: sha256(AGENT), recordedAt: expect.any(String) });
+		await expect(readExtensionSource("focus-list")).rejects.toThrow(/no UI bundle/);
+		expect(await activeAgentExtensions()).toHaveLength(1);
+	});
+
+	it("removes a part an update drops, and lists none while extensions are off", async () => {
+		writeExtension(SOURCE, agentManifest());
+		writeAgent(SOURCE);
+		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		process.env.DEV3_EXTENSIONS = "off";
+		expect(await activeAgentExtensions()).toEqual([]);
+		delete process.env.DEV3_EXTENSIONS;
+		rmSync(SOURCE, { recursive: true, force: true });
+		writeExtension(SOURCE, manifest({ version: "1.1.0" }));
+		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		expect(existsSync(`${INSTALLED}/agent.js`)).toBe(false);
+		expect(readTrustHashes().extensions["focus-list"]).not.toHaveProperty("agentSha256");
+		expect(await activeAgentExtensions()).toEqual([]);
+	});
+
+	it("refuses an agent part missing on disk, or one under an engines range older than 1.4.0", async () => {
+		writeExtension(SOURCE, agentManifest());
+		await expect(extensionsHandlers.inspectExtension({ path: SOURCE })).rejects.toThrow(/agent\.js is missing/);
+		writeExtension(SOURCE, agentManifest({ engines: { dev3: "^1.3.0" } }));
+		writeAgent(SOURCE);
+		await expect(extensionsHandlers.inspectExtension({ path: SOURCE })).rejects.toThrow(/agent needs engines\.dev3 to start at 1\.4\.0/);
 	});
 });

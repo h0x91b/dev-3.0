@@ -6,6 +6,7 @@ import { withFileLock } from "./file-lock";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import {
+	EXTENSION_AGENT_FILE,
 	EXTENSION_API_VERSION,
 	EXTENSION_MAIN_FILE,
 	EXTENSION_MANIFEST_FILE,
@@ -46,9 +47,10 @@ function sha256(bytes: Uint8Array): string {
 	return createHash("sha256").update(bytes).digest("hex");
 }
 
-/** One digest of both files, for the renderer to tell one version of the code from another. */
+/** One digest of every file, for the renderer to tell one version of the code from another. */
 function codeHash(hashes: ExtensionCodeHashes): string {
-	return sha256(Buffer.from(`${hashes.manifestSha256}:${hashes.mainSha256}`));
+	const parts = [hashes.manifestSha256, hashes.mainSha256 ?? "", ...(hashes.agentSha256 ? [hashes.agentSha256] : [])];
+	return sha256(Buffer.from(parts.join(":")));
 }
 
 export function isExtensionsEnvLocked(): boolean {
@@ -120,13 +122,30 @@ interface ExtensionFolder {
 	manifest: ExtensionManifest;
 	/** The exact bytes hashed, so a copy or a served bundle is the code that was checked. */
 	manifestBytes: Buffer;
-	mainBytes: Buffer;
+	/** Absent when the manifest names no UI bundle. */
+	mainBytes?: Buffer;
+	/** Absent when the manifest names no agent part. */
+	agentBytes?: Buffer;
 	hashes: ExtensionCodeHashes;
 }
 
 type ReadResult = ({ ok: true } & ExtensionFolder) | { ok: false; error: string };
 
-/** Reads, validates and hashes a folder's two files — never imports or evaluates the bundle (D11). */
+/** One code file the manifest names, size-checked before it is read. */
+async function readCodeFile(dir: string, name: string): Promise<{ ok: true; bytes: Buffer } | { ok: false; error: string }> {
+	try {
+		const info = await stat(join(dir, name));
+		if (!info.isFile()) return { ok: false, error: `${name} is not a file` };
+		if (info.size > EXTENSION_MAX_BUNDLE_BYTES) return { ok: false, error: `${name} is larger than 5 MB` };
+		const bytes = await readFile(join(dir, name));
+		if (bytes.length > EXTENSION_MAX_BUNDLE_BYTES) return { ok: false, error: `${name} is larger than 5 MB` };
+		return { ok: true, bytes };
+	} catch {
+		return { ok: false, error: `${name} is missing` };
+	}
+}
+
+/** Reads, validates and hashes a folder's files — never imports or evaluates the code (D11). */
 async function readExtensionFolder(dir: string, folderName?: string): Promise<ReadResult> {
 	let manifestBytes: Buffer;
 	try {
@@ -142,18 +161,17 @@ async function readExtensionFolder(dir: string, folderName?: string): Promise<Re
 	}
 	const validation = validateExtensionManifest(parsed, folderName);
 	if (!validation.ok) return validation;
-	let mainBytes: Buffer;
-	try {
-		const info = await stat(join(dir, EXTENSION_MAIN_FILE));
-		if (!info.isFile()) return { ok: false, error: `${EXTENSION_MAIN_FILE} is not a file` };
-		if (info.size > EXTENSION_MAX_BUNDLE_BYTES) return { ok: false, error: `${EXTENSION_MAIN_FILE} is larger than 5 MB` };
-		mainBytes = await readFile(join(dir, EXTENSION_MAIN_FILE));
-	} catch {
-		return { ok: false, error: `${EXTENSION_MAIN_FILE} is missing` };
-	}
-	if (mainBytes.length > EXTENSION_MAX_BUNDLE_BYTES) return { ok: false, error: `${EXTENSION_MAIN_FILE} is larger than 5 MB` };
-	const hashes = { manifestSha256: sha256(manifestBytes), mainSha256: sha256(mainBytes) };
-	return { ok: true, manifest: validation.manifest, manifestBytes, mainBytes, hashes };
+	const { manifest } = validation;
+	const main = manifest.main ? await readCodeFile(dir, EXTENSION_MAIN_FILE) : null;
+	if (main && !main.ok) return main;
+	const agent = manifest.agent ? await readCodeFile(dir, EXTENSION_AGENT_FILE) : null;
+	if (agent && !agent.ok) return agent;
+	const hashes: ExtensionCodeHashes = {
+		manifestSha256: sha256(manifestBytes),
+		...(main ? { mainSha256: sha256(main.bytes) } : {}),
+		...(agent ? { agentSha256: sha256(agent.bytes) } : {}),
+	};
+	return { ok: true, manifest, manifestBytes, ...(main ? { mainBytes: main.bytes } : {}), ...(agent ? { agentBytes: agent.bytes } : {}), hashes };
 }
 
 function incompatibility(manifest: ExtensionManifest): string | undefined {
@@ -247,7 +265,7 @@ async function recordConsent(manifest: ExtensionManifest, hashes: ExtensionCodeH
 }
 
 /**
- * Copies the manifest and bundle — and nothing else — into `~/.dev3.0/extensions/<id>/` and
+ * Copies the manifest and the code files it names — and nothing else — into `~/.dev3.0/extensions/<id>/` and
  * records trust for that code. Consent is required unless this exact code is already trusted:
  * any change, an update from the same publisher included, asks again.
  */
@@ -263,7 +281,14 @@ export async function installExtensionFromFolder(path: string, consent: boolean)
 	if (resolve(targetDir) !== sourcePath) {
 		await mkdir(targetDir, { recursive: true });
 		await atomicWriteFile(join(targetDir, EXTENSION_MANIFEST_FILE), folder.manifestBytes);
-		await atomicWriteFile(join(targetDir, EXTENSION_MAIN_FILE), folder.mainBytes);
+		// A file this version does not name is removed, so an update that drops a part leaves none of it behind.
+		for (const [name, bytes] of [
+			[EXTENSION_MAIN_FILE, folder.mainBytes],
+			[EXTENSION_AGENT_FILE, folder.agentBytes],
+		] as const) {
+			if (bytes) await atomicWriteFile(join(targetDir, name), bytes);
+			else await rm(join(targetDir, name), { force: true });
+		}
 	}
 	const state = await recordConsent(manifest, folder.hashes, true);
 	return describeFolder(manifest.id, await loadTrustRecords(state));
@@ -324,10 +349,35 @@ export async function readExtensionSource(id: string): Promise<string> {
 	if (!overview.enabled) throw new Error("Extensions are turned off");
 	const ext = overview.extensions.find((e) => e.id === id);
 	if (!ext || ext.status !== "active") throw new Error(`Extension ${id} is not active`);
+	if (!ext.manifest?.main) throw new Error(`Extension ${id} has no UI bundle`);
 	// Read once and checked again: the bytes served are the bytes whose hash matched, not a later swap.
 	const bytes = await readFile(join(extensionsDir(), id, EXTENSION_MAIN_FILE));
 	if (sha256(bytes) !== (await loadTrustHashes()).extensions[id]?.mainSha256) {
 		throw new Error(`Extension ${id} changed since it was trusted`);
 	}
 	return bytes.toString("utf8");
+}
+
+/** An agent part a dev3 turn may load: the copy in the store, and the hash the user consented to. */
+export interface ActiveAgentExtension {
+	id: string;
+	path: string;
+	agentSha256: string;
+}
+
+/**
+ * Every agent part that may run now: extensions on, the extension active (trusted, compatible, enabled) and its
+ * agent file still the one consented to. A turn on someone else's code takes none of these (the caller's rule).
+ */
+export async function activeAgentExtensions(): Promise<ActiveAgentExtension[]> {
+	const overview = await getExtensionsOverview();
+	if (!overview.enabled) return [];
+	const pinned = (await loadTrustHashes()).extensions;
+	const active: ActiveAgentExtension[] = [];
+	for (const ext of overview.extensions) {
+		const agentSha256 = pinned[ext.id]?.agentSha256;
+		if (ext.status !== "active" || !ext.manifest?.agent || !agentSha256) continue;
+		active.push({ id: ext.id, path: join(extensionsDir(), ext.id, EXTENSION_AGENT_FILE), agentSha256 });
+	}
+	return active;
 }

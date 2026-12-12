@@ -13,6 +13,7 @@ import {
 	setExtensionImporterForTests,
 	restartWithExtensionsOff,
 	startPlugins,
+	hasLoadedExtensions,
 	syncPlugins,
 } from "../runtime";
 import type { BuiltinBoardView } from "../../board-views/builtins";
@@ -130,6 +131,15 @@ describe("extension loader", () => {
 		await syncPlugins();
 		await waitFor(() => expect(ids()).not.toContain("focus-list:focus"));
 		expect(getPluginsSnapshot().loads["focus-list"]).toBeUndefined();
+	});
+
+	it("loads nothing for an extension with only an agent part: dev3's turns run it, not this window (API 1.4.0)", async () => {
+		const agentOnly = extension("agent-only", []);
+		const { main: _main, ...noMain } = agentOnly.manifest!;
+		vi.mocked(api.request.listExtensions).mockResolvedValue(overview([{ ...agentOnly, manifest: { ...noMain, agent: "agent.js" } }]));
+		await syncPlugins();
+		expect(api.request.getExtensionSource).not.toHaveBeenCalled();
+		expect(hasLoadedExtensions()).toBe(false);
 	});
 
 	it("never runs an extension that is not active", async () => {

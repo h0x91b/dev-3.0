@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ExtensionInspection, ExtensionsOverview, InstalledExtension } from "../../../../shared/extensions";
 import { EXTENSION_AUTHOR_GUIDE_URL } from "../../../../shared/extensions";
 import { api } from "../../../rpc";
@@ -101,6 +101,26 @@ describe("ExtensionsSettingsSection", () => {
 		fireEvent.click(screen.getByTestId("extensions-install"));
 		fireEvent.click(await screen.findByTestId("extension-consent-confirm"));
 		await waitFor(() => expect(api.request.installExtension).toHaveBeenCalledWith({ path: "/Users/me/ext/focus-list", consent: true }));
+	});
+
+	it("spells out what an agent part can do before it is installed, and only then (API 1.4.0)", async () => {
+		const withAgent = { ...focusList.manifest!, engines: { dev3: "^1.4.0" }, agent: "agent.js" as const };
+		vi.mocked(openFolderPicker).mockResolvedValue("/x");
+		vi.mocked(api.request.inspectExtension).mockResolvedValue({ manifest: withAgent, sourcePath: "/x", compatible: true, alreadyTrusted: false });
+		render(<ExtensionsSettingsSection t={t} />);
+		fireEvent.click(await screen.findByTestId("extensions-install"));
+		const dialog = await screen.findByTestId("extension-consent");
+		expect(within(dialog).getByTestId("extension-consent-agent")).toHaveTextContent("extensions.consent.agent");
+		const risks = within(dialog).getByTestId("extension-consent-agent-risks");
+		for (const key of ["agentRuns", "agentReads", "agentActs", "agentSteers"]) expect(risks).toHaveTextContent(`extensions.consent.${key}`);
+		expect(within(dialog).getByTestId("extension-consent-cancel")).toHaveFocus();
+		fireEvent.click(within(dialog).getByTestId("extension-consent-cancel"));
+		cleanup();
+		vi.mocked(api.request.inspectExtension).mockResolvedValue({ manifest: focusList.manifest!, sourcePath: "/x", compatible: true, alreadyTrusted: false });
+		render(<ExtensionsSettingsSection t={t} />);
+		fireEvent.click(await screen.findByTestId("extensions-install"));
+		expect(await screen.findByTestId("extension-consent")).toBeInTheDocument();
+		expect(screen.queryByTestId("extension-consent-agent-risks")).not.toBeInTheDocument();
 	});
 
 	it("skips consent for an update from a publisher already trusted", async () => {
