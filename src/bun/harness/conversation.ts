@@ -18,7 +18,8 @@ import type {
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
-import type { HarnessEvent } from "./protocol";
+import type { HarnessTurnChange } from "./board";
+import type { HarnessEvent, HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 import { readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
 import { runLockLive } from "./lock";
 import { HarnessTaskBusyError, harnessSessionId, runHarnessTaskTurn } from "./run-turn";
@@ -155,7 +156,13 @@ export interface ConversationDeps {
 	push: (event: HarnessConversationEvent) => void;
 	/** The bundled pi's version, or null when this build has no chunk (then nothing is refused up front). */
 	bundledPiVersion: () => string | null;
+	/** Moves the task's card for a turn that started or ended (H4a). */
+	turnStatus: (ids: TaskIds, change: HarnessTurnChange) => Promise<void>;
+	/** Puts right a card that says a turn runs when none does here or elsewhere. */
+	reconcile: (ids: TaskIds) => Promise<void>;
 }
+
+type TaskIds = { projectId: string; taskId: string };
 
 export class HarnessNoAccountError extends Error {
 	constructor() {
@@ -190,6 +197,8 @@ export function lastChoicePath(dev3Home: string): string {
 export class HarnessConversations {
 	/** The turn running or starting in this dev3, by task id. */
 	private turns = new Map<string, TaskTurn>();
+	/** Each task's board moves, chained so they land in the order the turn produced them. */
+	private boardMoves = new Map<string, Promise<void>>();
 
 	constructor(private deps: ConversationDeps) {}
 
@@ -219,8 +228,9 @@ export class HarnessConversations {
 		return { accounts, choice };
 	}
 
-	async conversation(project: StorageProject, task: ConversationTask): Promise<HarnessConversation> {
+	async conversation(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessConversation> {
 		this.assertEnabled();
+		if (!this.turns.has(task.id)) this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.reconcile(ids));
 		const composer = await this.composer(project, task.id);
 		// The transcript and `reply` must describe one moment: a message that ended during the read is in neither.
 		for (let attempt = 1; ; attempt++) {
@@ -234,6 +244,14 @@ export class HarnessConversations {
 			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block, text: block.kind === "thinking" ? clipMiddle(block.text, THINKING_LIMIT) : block.text })) : null;
 			return { messages, truncated, runningRunId, runningMessage, ...this.runState(project, task), composer };
 		}
+	}
+
+	private board(ids: TaskIds, move: (ids: TaskIds) => Promise<void>): void {
+		const next = (this.boardMoves.get(ids.taskId) ?? Promise.resolve()).then(() => move(ids)).catch(() => {});
+		this.boardMoves.set(ids.taskId, next);
+		void next.then(() => {
+			if (this.boardMoves.get(ids.taskId) === next) this.boardMoves.delete(ids.taskId);
+		});
 	}
 
 	/** What the ledger says about turns this view did not see: one cut short, or one a newer dev3 ran. */
@@ -356,6 +374,7 @@ export class HarnessConversations {
 			model: choice.model ?? undefined,
 			onStarted: (runId) => {
 				entry.runId = runId;
+				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started" }));
 				this.deps.push({ ...ids, runId, kind: "turn-started", prompt: clip(prompt, MAX_PUSHED_PROMPT_CHARS), at: new Date().toISOString() });
 				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
 				if (entry.abortRequested) worker.abort(runId);
@@ -372,8 +391,8 @@ export class HarnessConversations {
 			},
 		});
 		void turn.then(
-			(result) => this.ended(ids, entry, stream, progress, result.outcome, result.error, release),
-			(error) => this.ended(ids, entry, stream, progress, "error", String((error as Error)?.message ?? error), release),
+			(result) => this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: result.error, stopCause: result.stopCause }, release),
+			(error) => this.ended(ids, entry, stream, progress, { outcome: "error", error: String((error as Error)?.message ?? error) }, release),
 		);
 		// Busy, off or a failed ledger write rejects before the turn starts: the caller hears it.
 		return Promise.race([startedRun, turn.then(() => startedRun)]).then((runId) => ({ runId }));
@@ -402,16 +421,17 @@ export class HarnessConversations {
 		entry: TaskTurn,
 		stream: DeltaStream,
 		progress: ToolProgress,
-		outcome: string,
-		error: string | undefined,
+		end: { outcome: HarnessTurnOutcome; error?: string; stopCause?: HarnessStopCause },
 		release: () => void,
 	): void {
+		const { outcome, error } = end;
 		stream.flush();
 		stream.close();
 		progress.close();
 		release();
 		// A send refused before its run started has nothing to end: the caller got the error.
 		if (!entry.runId) return;
+		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", ...end }));
 		this.deps.push({ ...ids, runId: entry.runId, kind: "turn-ended", outcome, ...(error ? { error: clip(error, MAX_PUSHED_ERROR_CHARS) } : {}) });
 	}
 }

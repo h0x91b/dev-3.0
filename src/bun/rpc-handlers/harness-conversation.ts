@@ -68,6 +68,8 @@ const defaultDeps: ConversationDeps = {
 		const paths = harnessRuntimePaths();
 		return paths ? bundledVersionOf(paths.chunkPath) : null;
 	},
+	turnStatus: async (ids, change) => (await import("../harness-turn-status")).applyHarnessTurnChange(ids, change),
+	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
 };
 
 let conversations = new HarnessConversations(defaultDeps);

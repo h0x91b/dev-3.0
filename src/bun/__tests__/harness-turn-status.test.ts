@@ -1,0 +1,135 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { harnessTaskDataDir } from "../../shared/project-storage";
+import type { Task, TaskStatus } from "../../shared/types";
+
+vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
+vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
+vi.mock("../rpc-handlers", () => ({ moveTask: vi.fn() }));
+vi.mock("../turn-attention", () => ({ raiseTurnAttention: vi.fn() }));
+vi.mock("../task-activity", () => ({ recordTaskActivity: vi.fn() }));
+
+import * as data from "../data";
+import { appendLedger } from "../harness/ledger";
+import { LOCK_FILE } from "../harness/lock";
+import { applyHarnessTurnChange, reconcileHarnessTask } from "../harness-turn-status";
+import { setOwnHarnessEnabled } from "../harness-visibility";
+import { moveTask } from "../rpc-handlers";
+import { raiseTurnAttention } from "../turn-attention";
+
+const project = { id: "p1", path: "/projects/app", name: "app" };
+const ids = { projectId: "p1", taskId: "t1" };
+let task: Task;
+let dev3Home: string;
+
+function withStatus(status: TaskStatus, over: Partial<Task> = {}): void {
+	task = { id: "t1", projectId: "p1", agentHost: "harness", status, ...over } as Task;
+}
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	dev3Home = mkdtempSync(join(tmpdir(), "harness-turn-status-"));
+	withStatus("user-questions");
+	vi.mocked(data.getProject).mockResolvedValue(project as never);
+	vi.mocked(data.getTask).mockImplementation(async () => task);
+	vi.mocked(moveTask).mockImplementation(async ({ newStatus }) => {
+		if (!newStatus) throw new Error("a status move only");
+		task = { ...task, status: newStatus, customColumnId: null };
+		return task;
+	});
+	setOwnHarnessEnabled(true);
+});
+
+afterEach(() => setOwnHarnessEnabled(false));
+
+describe("applyHarnessTurnChange", () => {
+	it("moves the card to Agent is Working on start, guarded by the status it read, with no questions badge", async () => {
+		await applyHarnessTurnChange(ids, { kind: "started" });
+		expect(moveTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", newStatus: "in-progress", ifStatus: "user-questions", skipQuestionsBadge: true });
+		expect(raiseTurnAttention).not.toHaveBeenCalled();
+	});
+
+	it("sends a cleanly ended turn to Your Review, even with Automatic AI Review on (decision A)", async () => {
+		withStatus("in-progress");
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled" });
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "review-by-user", ifStatus: "in-progress" }));
+		expect(raiseTurnAttention).not.toHaveBeenCalled();
+	});
+
+	it("parks a failed turn in Has Questions and raises attention with the reason", async () => {
+		withStatus("in-progress");
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "interrupted", stopCause: "wall-deadline" });
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions" }));
+		expect(raiseTurnAttention).toHaveBeenCalledWith(project, expect.objectContaining({ status: "user-questions" }), expect.stringMatching(/time limit/));
+	});
+
+	it("raises attention without a move when the card already sits in Has Questions", async () => {
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "error", error: "boom" });
+		expect(moveTask).not.toHaveBeenCalled();
+		expect(raiseTurnAttention).toHaveBeenCalledWith(project, task, "The harness turn failed: boom");
+	});
+
+	it("does not raise attention when the card moved elsewhere meanwhile and the guarded move was refused", async () => {
+		withStatus("in-progress");
+		vi.mocked(moveTask).mockImplementation(async () => ({ ...task, status: "completed" }) as Task);
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "error" });
+		expect(raiseTurnAttention).not.toHaveBeenCalled();
+	});
+
+	it("leaves a terminal task and a closed card alone", async () => {
+		withStatus("in-progress", { agentHost: undefined });
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "error" });
+		withStatus("completed");
+		await applyHarnessTurnChange(ids, { kind: "started" });
+		expect(moveTask).not.toHaveBeenCalled();
+		expect(raiseTurnAttention).not.toHaveBeenCalled();
+	});
+
+	it("swallows a failed move instead of rejecting into the turn", async () => {
+		vi.mocked(data.getProject).mockRejectedValueOnce(new Error("projects.json unreadable"));
+		await expect(applyHarnessTurnChange(ids, { kind: "started" })).resolves.toBeUndefined();
+	});
+});
+
+describe("reconcileHarnessTask", () => {
+	const dir = () => harnessTaskDataDir(dev3Home, project, "t1");
+
+	it("parks a card dev3 left in Agent is Working mid-turn, with attention", async () => {
+		withStatus("in-progress");
+		mkdirSync(dir(), { recursive: true });
+		appendLedger(dir(), { type: "run-start", runId: "r1", at: "x", pid: 1, instance: "gone" });
+		await reconcileHarnessTask(ids, dev3Home);
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", ifStatus: "in-progress" }));
+		expect(raiseTurnAttention).toHaveBeenCalledWith(project, expect.anything(), expect.stringMatching(/dev3 stopped/));
+	});
+
+	it("sends a card whose last turn ended to Your Review, and one that never ran to Has Questions", async () => {
+		withStatus("in-progress");
+		mkdirSync(dir(), { recursive: true });
+		await reconcileHarnessTask(ids, dev3Home);
+		expect(moveTask).toHaveBeenLastCalledWith(expect.objectContaining({ newStatus: "user-questions" }));
+		withStatus("in-progress");
+		appendLedger(dir(), { type: "run-start", runId: "r1", at: "x", pid: 1, instance: "gone" });
+		appendLedger(dir(), { type: "run-end", runId: "r1", at: "x", outcome: "settled", piVersion: "1.7.0" });
+		await reconcileHarnessTask(ids, dev3Home);
+		expect(moveTask).toHaveBeenLastCalledWith(expect.objectContaining({ newStatus: "review-by-user" }));
+		expect(raiseTurnAttention).not.toHaveBeenCalled();
+	});
+
+	it("leaves the card while the setting is off, outside Agent is Working, and while another live dev3 runs the turn", async () => {
+		withStatus("in-progress");
+		mkdirSync(dir(), { recursive: true });
+		appendLedger(dir(), { type: "run-start", runId: "r1", at: "x", pid: 1, instance: "gone" });
+		setOwnHarnessEnabled(false);
+		await reconcileHarnessTask(ids, dev3Home);
+		setOwnHarnessEnabled(true);
+		withStatus("review-by-user");
+		await reconcileHarnessTask(ids, dev3Home);
+		withStatus("in-progress");
+		writeFileSync(join(dir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "r1", startedAt: "x" }));
+		await reconcileHarnessTask(ids, dev3Home);
+		expect(moveTask).not.toHaveBeenCalled();
+	});
+});

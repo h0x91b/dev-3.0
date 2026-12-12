@@ -854,9 +854,9 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; hidden: boolean };
 				response: Task[];
 			};
-			/** Starts a To Do harness task without the agent launch modal: folder only, no terminal. */
+			/** Starts a To Do harness task without the agent launch modal: folder only, no terminal, parked in Has Questions. */
 			startHarnessTask: {
-				params: { taskId: string; projectId: string; targetStatus?: TaskStatus };
+				params: { taskId: string; projectId: string };
 				response: Task;
 			};
 			/** A harness task's text-only transcript, its running turn and the composer's account and model. */

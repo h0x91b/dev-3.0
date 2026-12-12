@@ -217,15 +217,15 @@ describe("startHarnessTask", () => {
 		const started = { ...todo, status: "in-progress" } as Task;
 		vi.mocked(api.request.startHarnessTask).mockResolvedValue(started);
 		const dispatch = vi.fn();
-		await startHarnessTask({ task: todo, project, targetStatus: "in-progress", dispatch, t });
-		expect(api.request.startHarnessTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", targetStatus: "in-progress" });
+		await startHarnessTask({ task: todo, project, dispatch, t });
+		expect(api.request.startHarnessTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1" });
 		expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: started });
 	});
 
 	it("says why when the host refuses, and leaves the card alone", async () => {
 		vi.mocked(api.request.startHarnessTask).mockRejectedValue(new Error("nope"));
 		const dispatch = vi.fn();
-		await startHarnessTask({ task: todo, project, targetStatus: "in-progress", dispatch, t });
+		await startHarnessTask({ task: todo, project, dispatch, t });
 		expect(dispatch).not.toHaveBeenCalled();
 		expect(mockedToastError).toHaveBeenCalledWith("task.harnessStartFailed", expect.objectContaining({ taskId: "t1" }));
 	});

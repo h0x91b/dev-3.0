@@ -1,0 +1,80 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { harnessBoardMove, harnessIdleState, harnessTurnFailure } from "../board";
+import { appendLedger } from "../ledger";
+import { LOCK_FILE, markDev3HostThread } from "../lock";
+
+markDev3HostThread();
+
+const settled = { kind: "ended", outcome: "settled" } as const;
+
+describe("harness board moves (H4a)", () => {
+	it("a starting turn works the card like a submitted prompt, never out of AI Review or a finished column", () => {
+		expect(harnessBoardMove({ kind: "started" }, "review-by-user")).toEqual({ status: "in-progress" });
+		expect(harnessBoardMove({ kind: "started" }, "user-questions")).toEqual({ status: "in-progress" });
+		expect(harnessBoardMove({ kind: "started" }, "in-progress")).toEqual({ status: "in-progress" });
+		expect(harnessBoardMove({ kind: "started" }, "review-by-ai")).toBeNull();
+		expect(harnessBoardMove({ kind: "started" }, "completed")).toBeNull();
+		expect(harnessBoardMove({ kind: "started" }, "todo")).toBeNull();
+	});
+
+	it("a turn that ended as asked goes to Your Review, even where Automatic AI Review would send a terminal agent's to AI Review", () => {
+		expect(harnessBoardMove(settled, "in-progress")).toEqual({ status: "review-by-user" });
+		expect(harnessBoardMove({ kind: "ended", outcome: "aborted" }, "in-progress")).toEqual({ status: "review-by-user" });
+		expect(harnessBoardMove(settled, "review-by-ai")).toEqual({ status: "review-by-user" });
+		// The user moved the card meanwhile: it stays where they put it.
+		expect(harnessBoardMove(settled, "user-questions")).toBeNull();
+		expect(harnessBoardMove(settled, "cancelled")).toBeNull();
+	});
+
+	it("a turn that ended on its own parks the card in Has Questions with a reason", () => {
+		expect(harnessBoardMove({ kind: "ended", outcome: "aborted", stopCause: "wall-deadline" }, "in-progress")).toEqual({
+			status: "user-questions",
+			attention: "The harness turn ran past its time limit and was stopped",
+		});
+		expect(harnessBoardMove({ kind: "ended", outcome: "error", error: "boom" }, "review-by-user")).toEqual({
+			status: "user-questions",
+			attention: "The harness turn failed: boom",
+		});
+		expect(harnessBoardMove({ kind: "ended", outcome: "error" }, "completed")).toBeNull();
+	});
+
+	it("names every way a turn can end without the user asking", () => {
+		const reason = (over: object) => harnessTurnFailure({ ...settled, ...over } as Parameters<typeof harnessTurnFailure>[0]);
+		expect(reason({})).toBeNull();
+		expect(reason({ outcome: "aborted" })).toBeNull();
+		expect(reason({ stopCause: "idle-deadline" })).toMatch(/no progress/);
+		expect(reason({ stopCause: "unresponsive-worker" })).toMatch(/stopped responding/);
+		expect(reason({ stopCause: "worker-stopped" })).toMatch(/worker stopped/);
+		expect(reason({ outcome: "interrupted" })).toMatch(/could not be stopped/);
+		expect(reason({ outcome: "refused" })).toMatch(/update dev3/);
+		// A turn that settled but lost its lock or its ledger write is not a clean end either.
+		expect(reason({ error: "another dev3 took over this task's run lock" })).toMatch(/took over/);
+		expect(reason({ outcome: "error", error: "x".repeat(1000) })?.length).toBeLessThan(400);
+	});
+
+	it("a card left in Agent is Working moves by what the ledger says, and no other card moves", () => {
+		const idle = (interrupted: boolean, everRan: boolean) => ({ kind: "idle", interrupted, everRan }) as const;
+		expect(harnessBoardMove(idle(true, true), "in-progress")).toEqual({
+			status: "user-questions",
+			attention: "dev3 stopped during the harness turn: send a message to go on",
+		});
+		expect(harnessBoardMove(idle(false, true), "in-progress")).toEqual({ status: "review-by-user" });
+		expect(harnessBoardMove(idle(false, false), "in-progress")).toEqual({ status: "user-questions" });
+		expect(harnessBoardMove(idle(true, true), "review-by-user")).toBeNull();
+		expect(harnessBoardMove(idle(true, true), "user-questions")).toBeNull();
+	});
+
+	it("reads the idle state from the ledger, and has none while a live dev3 holds the run lock", () => {
+		const dir = mkdtempSync(join(tmpdir(), "harness-board-"));
+		expect(harnessIdleState(dir)).toEqual({ kind: "idle", interrupted: false, everRan: false });
+		appendLedger(dir, { type: "run-start", runId: "r1", at: "t", pid: 1, instance: "i" });
+		expect(harnessIdleState(dir)).toEqual({ kind: "idle", interrupted: true, everRan: true });
+		appendLedger(dir, { type: "run-end", runId: "r1", at: "t", outcome: "settled", piVersion: "1.7.0" });
+		expect(harnessIdleState(dir)).toEqual({ kind: "idle", interrupted: false, everRan: true });
+		writeFileSync(join(dir, LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "r2", startedAt: "t" }));
+		expect(harnessIdleState(dir)).toBeNull();
+	});
+});

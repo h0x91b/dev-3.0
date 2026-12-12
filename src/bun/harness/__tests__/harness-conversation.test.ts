@@ -6,6 +6,7 @@ import type { HarnessComposerAccount, HarnessConversationEvent } from "../../../
 import { harnessTaskDataDir } from "../../../shared/project-storage";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
+import type { HarnessTurnChange } from "../board";
 import {
 	COMPOSER_FILE,
 	DELTA_FLUSH_CHARS,
@@ -34,6 +35,8 @@ import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../pro
 
 let dev3Home: string;
 let pushes: HarnessConversationEvent[];
+let boardChanges: { projectId: string; taskId: string; change: HarnessTurnChange }[];
+let reconciled: string[];
 let requests: HarnessTurnRequest[];
 let release: () => void;
 const project = { id: "p1", path: "/projects/app" };
@@ -109,6 +112,8 @@ function service(
 		worker: () => worker,
 		push: (event) => pushes.push(event),
 		bundledPiVersion: () => "1.7.0",
+		turnStatus: async (ids, change) => void boardChanges.push({ ...ids, change }),
+		reconcile: async (ids) => void reconciled.push(ids.taskId),
 		...over,
 	});
 	return { conversations, abort };
@@ -120,6 +125,8 @@ beforeEach(() => {
 	dev3Home = mkdtempSync(join(tmpdir(), "harness-conversation-"));
 	pushes = [];
 	requests = [];
+	boardChanges = [];
+	reconciled = [];
 	setOwnHarnessEnabled(true);
 });
 
@@ -497,6 +504,70 @@ describe("harness conversations", () => {
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(join(dir, `2026-12-12T00-00-00-000Z_${harnessSessionId(other.id)}.jsonl`), `${JSON.stringify({ type: "session", version: 99, id: "s" })}\n`);
 		expect((await service().conversations.conversation(project, other)).newerVersion).toBe(true);
+	});
+
+	it("moves the card when a turn starts and when it ends, with why it stopped", async () => {
+		const { conversations } = service({}, undefined, null, { result: { outcome: "interrupted", stopCause: "idle-deadline" } });
+		await conversations.send(project, task, "go");
+		release();
+		await settledPushes();
+		await vi.waitFor(() => expect(boardChanges).toHaveLength(2));
+		const ids = { projectId: project.id, taskId: task.id };
+		expect(boardChanges).toEqual([
+			{ ...ids, change: { kind: "started" } },
+			{ ...ids, change: { kind: "ended", outcome: "interrupted", stopCause: "idle-deadline" } },
+		]);
+	});
+
+	it("lands a turn's end after its start, however long the start's move takes", async () => {
+		let finishStart!: () => void;
+		const landed: string[] = [];
+		const turnStatus = async (_ids: unknown, change: HarnessTurnChange) => {
+			if (change.kind === "started") await new Promise<void>((resolve) => (finishStart = resolve));
+			landed.push(change.kind);
+		};
+		const { conversations } = service({ turnStatus });
+		await conversations.send(project, task, "go");
+		release();
+		await settledPushes();
+		await vi.waitFor(() => expect(finishStart).toBeTypeOf("function"));
+		expect(landed).toEqual([]);
+		finishStart();
+		await vi.waitFor(() => expect(landed).toEqual(["started", "ended"]));
+	});
+
+	it("keeps moving the card after a move failed", async () => {
+		const seen: string[] = [];
+		const turnStatus = async (_ids: unknown, change: HarnessTurnChange) => {
+			seen.push(change.kind);
+			if (change.kind === "started") throw new Error("board unreadable");
+		};
+		const { conversations } = service({ turnStatus });
+		await conversations.send(project, task, "go");
+		release();
+		await settledPushes();
+		await vi.waitFor(() => expect(seen).toEqual(["started", "ended"]));
+	});
+
+	it("moves nothing for a send refused before its turn started", async () => {
+		const { conversations } = service();
+		mkdirSync(taskDir(), { recursive: true });
+		writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "theirs", startedAt: "x" }));
+		await expect(conversations.send(project, task, "hi")).rejects.toMatchObject({ name: "HarnessTaskBusyError" });
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(boardChanges).toEqual([]);
+	});
+
+	it("asks to put the card right when the view opens with no turn running here, and not while one runs", async () => {
+		const { conversations } = service();
+		await conversations.conversation(project, task);
+		await vi.waitFor(() => expect(reconciled).toEqual([task.id]));
+		await conversations.send(project, task, "go");
+		await conversations.conversation(project, task);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(reconciled).toEqual([task.id]);
+		release();
+		await settledPushes();
 	});
 
 	it("keeps the text of a worker that answers before the turn is handed back", async () => {

@@ -360,7 +360,8 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 
 	it("does not convict a worker that blocks while loading an extension, within the load window", () => {
 		const out = output<{ healthy: Turn; healthyAlive: boolean }>("slow-load");
-		expect(out.healthy.result.outcome).toBe("settled");
+		// The whole result, so a CI failure shows the stop cause and error, not only the outcome.
+		expect(out.healthy.result).toMatchObject({ outcome: "settled" });
 		expect(out.healthy.result.stopCause).toBeUndefined();
 		expect(out.healthyAlive).toBe(true);
 	});

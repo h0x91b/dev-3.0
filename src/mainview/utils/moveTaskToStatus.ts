@@ -106,9 +106,9 @@ export async function requestTaskLaunch({
  * The launch modal's stand-in for a harness task: there is no agent to pick, so the
  * start goes straight to the host, which prepares the folder and runs nothing.
  */
-export async function startHarnessTask({ task, project, targetStatus, dispatch, t }: Pick<MoveTaskToStatusOptions, "task" | "project" | "dispatch" | "t"> & { targetStatus: TaskStatus }): Promise<void> {
+export async function startHarnessTask({ task, project, dispatch, t }: Pick<MoveTaskToStatusOptions, "task" | "project" | "dispatch" | "t">): Promise<void> {
 	try {
-		const started = await api.request.startHarnessTask({ taskId: task.id, projectId: project.id, targetStatus });
+		const started = await api.request.startHarnessTask({ taskId: task.id, projectId: project.id });
 		dispatch({ type: "updateTask", task: started });
 	} catch (err) {
 		toast.error(t("task.harnessStartFailed", { error: String(err) }), { taskId: task.id, projectId: project.id });

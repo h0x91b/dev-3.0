@@ -915,6 +915,8 @@ export async function launchLifecycleColumnAgent(
 	column: LifecycleColumn,
 	customColumn?: CustomColumn,
 ): Promise<Extract<LifecycleEvent, { type: "columnAgentFailed" }> | null> {
+	// A harness task has no terminal to run a column agent in (review 2565 W1); its own turns move its card.
+	if (isHarnessTask(task)) return null;
 	const identity = columnAgentIdentity(project, column, customColumn);
 	try {
 		const configured = await columnAgentConfig(project, task, column, customColumn);

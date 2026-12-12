@@ -3531,25 +3531,25 @@ describe("handlers.moveTask", () => {
 		expect(pty.createSession).toHaveBeenCalled();
 	});
 
-	it("starts a harness task into the column it was dropped on, with a folder and no PTY", async () => {
+	it("starts a harness task with a folder and no PTY, parked quietly in Has Questions until its first message (H4a)", async () => {
 		const project = makeProject();
 		const task = makeTask({ status: "todo", worktreePath: null, agentHost: "harness" });
 
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
 		mockTaskWrites(task);
+		const push = vi.fn();
+		setPushMessage(push);
 
-		const result = await handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1", targetStatus: "user-questions" });
+		const result = await handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" });
 		expect(result.status).toBe("user-questions");
+		expect(push).not.toHaveBeenCalledWith("cliAttention", expect.anything());
 		expect(git.createWorktree).toHaveBeenCalled();
 		expect(pty.createSession).not.toHaveBeenCalled();
 	});
 
-	it("refuses to start a harness task into a non-active column, or one already started", async () => {
+	it("refuses to start a harness task already started", async () => {
 		vi.mocked(data.getProject).mockResolvedValue(makeProject());
-		vi.mocked(data.getTask).mockResolvedValueOnce(makeTask({ status: "todo", agentHost: "harness" }));
-		await expect(handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1", targetStatus: "completed" }))
-			.rejects.toThrow(/active column/);
 		vi.mocked(data.getTask).mockResolvedValueOnce(makeTask({ status: "review-by-user", agentHost: "harness" }));
 		await expect(handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" }))
 			.rejects.toThrow(/Only a To Do harness task/);
