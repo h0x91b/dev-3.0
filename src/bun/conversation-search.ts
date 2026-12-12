@@ -1,7 +1,9 @@
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import type { TaskStatus } from "../shared/types";
-import type { StorageProject } from "../shared/project-storage";
+import { harnessTaskDataDir, type StorageProject } from "../shared/project-storage";
+import { DEV3_AGENT_ID } from "../shared/dev3-agent";
+import { harnessSessionId } from "./harness/run-turn";
 import { claudeConfigDirs, codexSessionRoots } from "./agent-store-roots";
 import {
 	bm25Score,
@@ -52,10 +54,21 @@ interface TranscriptLocator {
 	 * gemini aliased dirs). Returns null for path-keyed stores (claude).
 	 */
 	buildIndex?(home: string): WorktreeIndex | null;
-	/** Transcript files for one worktree path (may use the prebuilt index). */
-	filesForWorktree(worktreePath: string, home: string, index: WorktreeIndex | null): string[];
+	/**
+	 * Transcript files for one worktree path (may use the prebuilt index). `task` is set by the search, for a store
+	 * keyed by task instead of path (dev3's own conversation folder).
+	 */
+	filesForWorktree(worktreePath: string, home: string, index: WorktreeIndex | null, task?: TaskStoreContext): string[];
 	/** Parse a transcript file into searchable message texts (one unit per message). */
 	extractUnits(filePath: string): string[];
+}
+
+/** What locates a task-keyed store: the task, its project, and the dev3 home that holds its data. */
+interface TaskStoreContext {
+	taskId: string;
+	agentId: string | null;
+	project: StorageProject;
+	dev3Home: string;
 }
 
 // ---- shared fs helpers ----
@@ -401,8 +414,37 @@ const dumpLocator: TranscriptLocator = {
 	},
 };
 
+// ---- dev3: pi's session in the task's conversation folder, <projectDataDir>/harness/<taskId>/<time>_dev3-<taskId>.jsonl ----
+
+const dev3Locator: TranscriptLocator = {
+	kind: "dev3",
+	filesForWorktree(_worktreePath, _home, _index, task) {
+		if (!task || task.agentId !== DEV3_AGENT_ID) return [];
+		return jsonlFilesIn(harnessTaskDataDir(task.dev3Home, task.project, task.taskId)).filter((file) => file.endsWith(`_${harnessSessionId(task.taskId)}.jsonl`));
+	},
+	extractUnits(filePath) {
+		const content = readFileSafe(filePath);
+		if (!content) return [];
+		const units: string[] = [];
+		for (const line of content.split("\n")) {
+			if (!line.trim()) continue;
+			let entry: { type?: unknown; message?: { role?: unknown; content?: unknown } };
+			try {
+				entry = JSON.parse(line) as typeof entry;
+			} catch {
+				continue;
+			}
+			const role = entry.message?.role;
+			if (entry.type !== "message" || (role !== "user" && role !== "assistant")) continue;
+			const text = textFromBlocks(entry.message?.content, (type) => type === "text");
+			if (text.trim()) units.push(text);
+		}
+		return units;
+	},
+};
+
 /** Registered locators — every agent whose store maps to a single task (variant isolation). */
-const LOCATORS: TranscriptLocator[] = [claudeLocator, codexLocator, cursorLocator, geminiLocator, dumpLocator];
+const LOCATORS: TranscriptLocator[] = [claudeLocator, codexLocator, cursorLocator, geminiLocator, dumpLocator, dev3Locator];
 
 /** One transcript file found on disk, tagged with the agent whose store held it. */
 export interface TranscriptFile {
@@ -559,7 +601,8 @@ export function searchConversations(params: SearchConversationsParams): Conversa
 
 		for (let li = 0; li < LOCATORS.length; li++) {
 			const locator = LOCATORS[li];
-			for (const file of locator.filesForWorktree(worktreePath, home, locatorIndices[li])) {
+			const store = { taskId: task.id, agentId: task.agentId, project: params.project, dev3Home };
+			for (const file of locator.filesForWorktree(worktreePath, home, locatorIndices[li], store)) {
 				let mtimeMs = 0;
 				try {
 					mtimeMs = statSync(file).mtimeMs;
