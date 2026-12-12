@@ -10,6 +10,8 @@ import { compareVersions } from "./versions";
 
 export const LEDGER_FILE = "runs.jsonl";
 
+export type HarnessStoppedBy = "user" | "teardown";
+
 export interface LockOwner {
 	pid: number;
 	/** Random per dev3 process: a reused pid is not the same holder. */
@@ -41,6 +43,8 @@ export type LedgerRecord =
 			sessionHeaderVersion?: number;
 			/** False when the turn ended before pi had the prompt (refused, say): its inbox messages are queued again. */
 			promptSent?: boolean;
+			/** Who stopped it: the user's Stop, or the task's teardown (finished, hibernated). A deadline is `stopCause`. */
+			stoppedBy?: HarnessStoppedBy;
 	  }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string };
 
@@ -91,6 +95,20 @@ export function newestLedgerPiVersion(records: LedgerRecord[]): string | undefin
 		if (!newest || compareVersions(record.piVersion, newest) > 0) newest = record.piVersion;
 	}
 	return newest;
+}
+
+/**
+ * The one rule for a held queue (review 2575 W1): the newest run was stopped by the user, or never reached pi
+ * (refused, failed before the prompt), so sending the queue again unasked would be ignoring the Stop or
+ * failing the same way. A teardown is not a hold (the task takes nothing while torn down, and a wake sends
+ * the queue); a deadline is not one either, and a newest run with no end died with dev3: its queue goes.
+ */
+export function lastRunHeld(records: LedgerRecord[]): boolean {
+	let last: string | null = null;
+	for (const record of records) if (record.type === "run-start") last = record.runId;
+	if (!last) return false;
+	const end = records.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last);
+	return Boolean(end && (end.stoppedBy === "user" || end.promptSent === false || end.outcome === "refused"));
 }
 
 /** Turns that started and never ended: they died with the dev3 that ran them. */

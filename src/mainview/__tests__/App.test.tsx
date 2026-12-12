@@ -3474,6 +3474,26 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(await screen.findByText("Save & Start")).toBeInTheDocument();
 		});
 
+		it("Save & Start on a harness task starts it on the host, with no launch dialog", async () => {
+			vi.mocked(api.request.getProjects).mockResolvedValue([
+				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+			]);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "task", projectId: "p1", taskId: "t1" }),
+			});
+			const created = { id: "t-h", seq: 8, projectId: "p1", title: "Review the docs", description: "Review the docs", status: "todo", agentHost: "harness" };
+			vi.mocked(api.request.createTask).mockResolvedValue(created as never);
+			vi.mocked(api.request.startHarnessTask).mockResolvedValue({ ...created, status: "user-questions" } as never);
+
+			await renderApp();
+			await userEvent.keyboard("{Meta>}n{/Meta}");
+			await userEvent.type(await screen.findByRole("textbox", { name: /description/i }), "Review the docs");
+			await userEvent.click(await screen.findByText("Save & Start"));
+
+			await waitFor(() => expect(api.request.startHarnessTask).toHaveBeenCalledWith({ taskId: "t-h", projectId: "p1" }));
+			expect(document.getElementById("launch-variants-title")).toBeNull();
+		});
+
 		it("opens from the full task screen when rpc:openCreateTaskModal fires", async () => {
 			vi.mocked(api.request.getProjects).mockResolvedValue([
 				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },

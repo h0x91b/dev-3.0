@@ -79,7 +79,7 @@ import {
 	savedAgentVerdict,
 } from "../rpc-handlers/tmux-pty";
 import { resolveOperationalProjectConfig } from "../rpc-handlers/settings-config";
-import { reopenHarnessTask, stopHarnessTaskTurn } from "../rpc-handlers/harness-conversation";
+import { reopenHarnessTask, stopHarnessTaskTurn, wakeHarnessTask } from "../rpc-handlers/harness-conversation";
 import {
 	buildGeneratedScriptRunnerCommand,
 	buildScriptRunnerCommand,
@@ -1122,6 +1122,11 @@ function prStatusUnchanged(task: Task, payload: { prNumber?: number; prUrl?: str
 	return samePrStatus(fresh, saved);
 }
 
+/** A harness task woken from hibernation takes messages again, and sends what its teardown left queued. */
+function liftHarnessHoldOnWake(task: Task, patch: Partial<Task> | undefined): void {
+	if (patch?.hibernated === false && isHarnessTask(task)) wakeHarnessTask({ projectId: task.projectId, taskId: task.id });
+}
+
 export async function executeLifecycleEffect(
 	effect: LifecycleEffect,
 	ctx: LifecycleExecutionContext,
@@ -1182,6 +1187,7 @@ export async function executeLifecycleEffect(
 					return { stop: true };
 				}
 				ctx.task = taskAfterPersistedUpdate(previous, persisted, updates);
+				liftHarnessHoldOnWake(ctx.task, effect.taskPatch);
 			} else {
 				const updates = preparationRuntimeUpdates(effect.runtime);
 				const persisted = await data.updateTask(
@@ -1197,6 +1203,7 @@ export async function executeLifecycleEffect(
 			{
 				const persisted = await data.updateTask(ctx.project, ctx.task.id, effect.taskPatch);
 				ctx.task = taskAfterPersistedUpdate(ctx.task, persisted, effect.taskPatch);
+				liftHarnessHoldOnWake(ctx.task, effect.taskPatch);
 			}
 			ctx.stateTask = ctx.task;
 			return {};

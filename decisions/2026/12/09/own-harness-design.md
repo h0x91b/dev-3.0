@@ -417,8 +417,12 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
   `HarnessConversations.drain` sends everything waiting as one turn: at once when no turn runs here, right after a
   turn pi answered ends, at boot (`recoverHarnessTask`, not awaited), when the setting goes on, and when the view opens.
   It drains only a task that takes messages (`harnessTaskTakesMessages`: an active status, not hibernated, not
-  tearing down), never one `stopTask` is tearing down (held until activation or the user's own send), never after a
-  Stop or a turn that did not reach pi, and never a conversation a newer dev3 continued. `run-start` records the ids it
+  tearing down), never one `stopTask` is tearing down (taken again at activation or the user's own send; a wake
+  from hibernation reopens it and sends the queue, `wakeHarnessTask`, review 2574 D-W1 / 2575 W2), never after the
+  user's Stop or a turn that did not reach pi, and never a conversation a newer dev3 continued. That hold has one
+  source, the ledger (review 2575 W1): `run-end` records `stoppedBy` (`user` or `teardown`), and `lastRunHeld` holds
+  the queue behind a user's Stop (a hung one included), a refusal or `promptSent: false`, never behind a deadline, a
+  teardown or a crash. The quiet drains and the boot drain respect it, so it survives a restart (D-N1). `enqueue` sweeps answered leftovers before it counts the bound (D-N2). `run-start` records the ids it
   took and `run-turn.ts` refuses a batch another turn already recorded (`HarnessInboxTakenError`). The files go only
   after `run-end`: a turn that ended before pi had the prompt (refused, extensions or model failed) writes
   `promptSent: false` and its messages wait for the next turn (review 2574 B2). A run with no `run-end` (dev3 or the
@@ -655,7 +659,7 @@ builds, but it would make it the only setting that does.
 | **H2b** | Host-owned composer; transcript RPC and push events; the Markdown conversation view, text only. *Split in two PRs (2026-12-12): H2b-1 the backend (transcript, composer choice, send/abort, push events), H2b-2 the view and composer UI* |
 | **H3** | Tool cards, thinking, streaming polish, images and links per D4, the interrupted and version states. *Split in two PRs (2026-12-12): H3a the structured transcript, tool and thinking events, tool cards, thinking and the activity line; H3b images, worktree links, the interrupted and newer-session states* |
 | **H4a** | Statuses from events, the `harness` arm of `deliverAgentPrompt`, the on-disk queue. *Split in two PRs (2026-12-12): H4a-1 statuses from turn events, the card put right at boot, the column-agent and fullscreen gates; H4a-2 the `deliverAgentPrompt` arm, the on-disk queue and the description as the first turn* |
-| **H4b** | Hybrid approvals, injected approved calls, `ask_user` |
+| **H4b** | Hybrid approvals, injected approved calls, `ask_user`. *Split in three (coordinator, 2026-12-12): H4b-0 the two UX fixes the user meets first, H4b-1 `ask_user`, H4b-2 approvals (default still never ask). H4b-0 (built): another agent's message renders as an agent-traffic card (sender, title, role, subject, body). The card comes from what dev3 recorded when it delivered the message, never from the text (review 2575 B1): the scheduler hands the sender to the inbox, `inbox/../messages.jsonl` keeps each message's length, sha256 and sender, and `harness/user-parts.ts` gives a stored user message its parts only when it is exactly a recorded turn's messages, stored inside that run. A body imitating an envelope stays that card's body, and the user's own text, the description and agent output never become cards; `wrapAgentMessage` also neutralizes envelope tags in the body for every task. No PR-status card: nothing delivers PR status to a harness task yet (pr-watch targets a pane), and the New Task dialog's Save & Start starts a harness task on the host (`startHarnessTask`) instead of opening the agent launch dialog; Scratch stays terminal-only* |
 | **H4c** | The harness protocol body and skill filter, notes, hidden pane-only surfaces, peek, the conversation archive |
 | **H5** | Open the D4 slots (minor `EXTENSION_API_VERSION` bump, docs, example); trusted-tier install and consent |
 | **H6** | Dogfooding: footprint against Claude Code with the §4 method plus concurrent peaks, a real provider, MCP startup per turn, Windows; then a release decision |

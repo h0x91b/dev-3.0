@@ -8525,6 +8525,23 @@ describe("handlers.getPtyUrl", () => {
 		expect(pty.createSession).toHaveBeenCalled();
 	});
 
+	it("launches nothing and raises no error for a harness task, whose view may ask before it knows the task's host", async () => {
+		const project = makeProject();
+		const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt", agentHost: "harness" });
+		vi.mocked(pty.hasSession).mockReturnValue(false);
+		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(false);
+		vi.mocked(pty.getPtyPort).mockReturnValue(9999);
+		vi.mocked(data.loadProjects).mockResolvedValue([project]);
+		vi.mocked(data.getTask).mockResolvedValue(task);
+		const push = vi.fn();
+		setPushMessage(push);
+
+		const result = await handlers.getPtyUrl({ taskId: "task-1" });
+		expect(result).toEqual({ url: expect.stringContaining("session=task-1") });
+		expect(pty.createSession).not.toHaveBeenCalled();
+		expect(push).not.toHaveBeenCalled();
+	});
+
 	it("restores a VIRTUAL (Operations) task's dead session — scans virtual boards, skips git config", async () => {
 		// Regression: findTaskAcrossProjects scanned only git projects, so an active
 		// operation whose tmux session died could never be restored ("[session ended]").

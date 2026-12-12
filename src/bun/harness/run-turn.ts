@@ -9,7 +9,7 @@ import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worke
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessUnavailableError } from "./runner";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
-import { appendLedger, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
+import { appendLedger, type HarnessStoppedBy, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 
@@ -61,6 +61,8 @@ export interface HarnessTaskTurn {
 	onEvent?: (event: HarnessEvent) => void;
 	/** Called once the worker has the turn (so `worker.abort(runId)` reaches it); a throw here never breaks the turn. */
 	onStarted?: (runId: string) => void;
+	/** Who asked the turn to stop, if anyone: recorded in its `run-end`, the one source of a held queue. */
+	stoppedBy?: () => HarnessStoppedBy | null;
 }
 
 /** Runs one turn under the task's lock. Throws `HarnessTaskBusyError` when another turn holds it. */
@@ -137,6 +139,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			// The turn is the worker's now: a caller's bookkeeping failing must not strand it without its lock.
 		}
 		const result = await running;
+		const stoppedBy = turn.stoppedBy?.() ?? null;
 		if (lockLost) result.error = result.error ? `${HARNESS_LOCK_TAKEN_OVER}: ${result.error}` : HARNESS_LOCK_TAKEN_OVER;
 		try {
 			appendLedger(dir, {
@@ -150,6 +153,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				piVersion: result.outcome === "refused" ? "" : result.piVersion,
 				sessionHeaderVersion: result.sessionHeaderVersion,
 				...(result.promptSent === false ? { promptSent: false } : {}),
+				...(stoppedBy ? { stoppedBy } : {}),
 			});
 		} catch (error) {
 			// The turn happened (a full disk, say); its run-end is missing, so the next turn closes it as interrupted.

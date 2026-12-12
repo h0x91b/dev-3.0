@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ENV_UNSET } from "../../shared/agent-accounts";
-import type { HarnessComposerChoice, HarnessModelRef } from "../../shared/harness-conversation";
+import type { HarnessAgentMessagePart, HarnessComposerChoice, HarnessModelRef } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
 import { agentDirAccountDir, defaultAccountPaths, getActiveAgentDirSessionEnv, listAgentAccounts } from "../agent-accounts";
 import * as data from "../data";
@@ -105,7 +105,11 @@ async function harnessTask(params: { projectId: string; taskId: string }): Promi
  * The `harness` arm of `deliverAgentPrompt`: the text joins the task's inbox, answered by its next turn.
  * `first` is the task's description, which goes ahead of anything queued while it started.
  */
-export async function enqueueHarnessPrompt(task: Task, text: string, options: { first?: boolean } = {}): Promise<{ id: string }> {
+export async function enqueueHarnessPrompt(
+	task: Task,
+	text: string,
+	options: { first?: boolean; origin?: HarnessAgentMessagePart } = {},
+): Promise<{ id: string }> {
 	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: task.id });
 	if (!harnessTaskTakesMessages(fresh)) {
 		throw new Error(fresh.hibernated ? "This harness task is hibernated: it takes no messages" : `A harness task in ${fresh.status} takes no messages`);
@@ -117,7 +121,7 @@ export async function enqueueHarnessPrompt(task: Task, text: string, options: { 
 export async function drainHarnessInbox(ids: { projectId: string; taskId: string }): Promise<void> {
 	if (!isOwnHarnessEnabled()) return;
 	const { project, task } = await harnessTask(ids);
-	await conversations.drain(project, task);
+	await conversations.drain(project, task, { respectHold: true });
 }
 
 /** Stops a harness task's running turn before its worktree goes; bounded, and a no-op when none runs. */
@@ -128,6 +132,15 @@ export function stopHarnessTaskTurn(taskId: string): Promise<void> {
 /** The task is activated again: its queue, held since `stopHarnessTaskTurn`, may drain. */
 export function reopenHarnessTask(taskId: string): void {
 	conversations.reopen(taskId);
+}
+
+/**
+ * Woken from hibernation: the task takes messages again, and what its teardown left queued goes now
+ * (review 2575 W2). A queue the user stopped stays held.
+ */
+export function wakeHarnessTask(ids: { projectId: string; taskId: string }): void {
+	conversations.reopen(ids.taskId);
+	void drainHarnessInbox(ids).catch((error) => log.warn("Could not send a woken harness task's queued messages", { taskId: ids.taskId.slice(0, 8), error: String(error) }));
 }
 
 /** The setting went on: send what waited while it was off. Quiet, so a task that cannot answer stays as it was. */

@@ -19,7 +19,13 @@ import {
 	harnessTaskTakesMessages,
 	reopenHarnessTask,
 	stopHarnessTaskTurn,
+	wakeHarnessTask,
 } from "../rpc-handlers/harness-conversation";
+import type { HarnessAccountWorker } from "../harness/account-worker";
+import type { HarnessTurnRequest } from "../harness/protocol";
+import { markDev3HostThread } from "../harness/lock";
+
+markDev3HostThread();
 
 const project = { id: "p1", path: "/projects/app" };
 const harness = (over: Partial<Task> = {}) =>
@@ -76,5 +82,39 @@ describe("a harness task's queue across its teardown (review 2574 B1)", () => {
 		// No account, so the send itself fails; the user's own message still lifts the hold.
 		await expect(harnessConversationHandlers.sendHarnessMessage({ projectId: "p1", taskId: "t1", text: "hi" })).rejects.toThrow();
 		await expect(enqueueHarnessPrompt(harness(), "after the user wrote")).resolves.toMatchObject({ id: expect.any(String) });
+	});
+});
+
+describe("waking a harness task (review 2575 W2)", () => {
+	it("takes messages again and sends what its teardown left queued", async () => {
+		const prompts: string[] = [];
+		const worker = {
+			piVersion: "1.7.0",
+			abort: () => true,
+			runTurn: async (request: HarnessTurnRequest) => {
+				prompts.push(request.prompt);
+				return { runId: request.runId, outcome: "settled", piVersion: "1.7.0" };
+			},
+		} as unknown as HarnessAccountWorker;
+		let awake = false;
+		_setHarnessConversationDeps({
+			dev3Home,
+			push: () => {},
+			piAccounts: async () => ({ accounts: [{ id: "a1", label: "A", signedIn: true }], activeId: "a1" }),
+			account: async (id) => ({ id, agentDir: "/accounts/a1" }),
+			worker: () => worker,
+			bundledPiVersion: () => null,
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async () => (awake ? harness() : null),
+		});
+		vi.mocked(data.getTask).mockResolvedValue(harness() as never);
+		await enqueueHarnessPrompt(harness(), "queued while it slept");
+		await stopHarnessTaskTurn("t1");
+		await expect(enqueueHarnessPrompt(harness(), "while asleep")).rejects.toThrow(/being stopped/);
+		awake = true;
+		wakeHarnessTask({ projectId: "p1", taskId: "t1" });
+		await vi.waitFor(() => expect(prompts).toEqual(["queued while it slept"]));
+		await expect(enqueueHarnessPrompt(harness(), "after the wake")).resolves.toMatchObject({ id: expect.any(String) });
 	});
 });

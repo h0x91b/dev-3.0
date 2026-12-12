@@ -83,7 +83,7 @@ vi.mock("../../rpc-handlers/tmux-pty", () => ({
 	launchTaskPty: vi.fn(async () => undefined),
 }));
 
-vi.mock("../../rpc-handlers/harness-conversation", () => ({ stopHarnessTaskTurn: vi.fn(async () => undefined), reopenHarnessTask: vi.fn() }));
+vi.mock("../../rpc-handlers/harness-conversation", () => ({ stopHarnessTaskTurn: vi.fn(async () => undefined), reopenHarnessTask: vi.fn(), wakeHarnessTask: vi.fn() }));
 
 vi.mock("../../rpc-handlers/settings-config", () => ({
 	resolveOperationalProjectConfig: vi.fn(async () => ({ devScript: "", portCount: 0 })),
@@ -107,7 +107,7 @@ import * as data from "../../data";
 import * as git from "../../git";
 import * as pty from "../../pty-server";
 import { stopOpenCodeServers } from "../../opencode-server";
-import { stopHarnessTaskTurn } from "../../rpc-handlers/harness-conversation";
+import { stopHarnessTaskTurn, wakeHarnessTask } from "../../rpc-handlers/harness-conversation";
 import { killDevServerSession } from "../../rpc-handlers/tmux-pty";
 import { tmux } from "../../tmux";
 import { executeLifecycleEffect } from "../executor";
@@ -472,6 +472,25 @@ describe("persistTerminalTask", () => {
 			TASK_ID,
 			expect.objectContaining({ status: "completed", hibernated: false }),
 		);
+	});
+});
+
+describe("waking a harness task (review 2574 D-W1)", () => {
+	it.each(["in-progress", "user-questions"] as const)("takes messages again and sends what waited (from %s; review 2575 W2)", async (status) => {
+		recordSideEffects();
+		vi.mocked(data.updateTask).mockImplementation(async (_project, id, updates) => ({ id, agentHost: "harness", ...updates }) as Task);
+		const frozen = task({ status, hibernated: true, agentHost: "harness" });
+		const run = await runTeardown(activeState(status, { facts: { ...activeState(status).facts, hibernated: true } }), { type: "wakeRequested" }, frozen);
+		expect(run.error).toBeNull();
+		expect(wakeHarnessTask).toHaveBeenCalledWith({ projectId: frozen.projectId, taskId: TASK_ID });
+	});
+
+	it("leaves the hold alone while hibernating, and for a terminal task", async () => {
+		recordSideEffects();
+		vi.mocked(data.updateTask).mockImplementation(async (_project, id, updates) => ({ id, ...updates }) as Task);
+		await runTeardown(activeState("in-progress"), { type: "hibernateRequested" }, task({ status: "in-progress", agentHost: "harness" }));
+		await runTeardown(activeState("user-questions", { facts: { ...activeState("user-questions").facts, hibernated: true } }), { type: "wakeRequested" }, task({ status: "user-questions", hibernated: true }));
+		expect(wakeHarnessTask).not.toHaveBeenCalled();
 	});
 });
 

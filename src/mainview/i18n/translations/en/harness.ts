@@ -6,6 +6,7 @@ const harness = {
 	"harness.emptyTitle": "Start the conversation",
 	"harness.emptyBody": "Messages go to {model} on {account}.",
 	"harness.you": "You",
+	"harness.trafficFrom": "From",
 	"harness.agent": "Agent",
 	"harness.working": "Working…",
 	"harness.replyFailed": "This reply failed: {error}",

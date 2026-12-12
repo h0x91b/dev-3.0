@@ -359,11 +359,17 @@ describe("deliverAgentPrompt — harness tasks (H4a-2)", () => {
 		resetTypedPromptClaims();
 		const delivery = await deliverAgentPrompt(harness(), "peer report", { kind: "agent" }, { hold: true, epilogue: async () => "board snapshot" });
 		expect(delivery).toMatchObject({ status: "held" });
-		expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ id: TASK_ID }), "peer report\n\nboard snapshot");
+		expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ id: TASK_ID }), "peer report\n\nboard snapshot", { origin: undefined });
 		expect(holdMessageForPane).not.toHaveBeenCalled();
 		expect(sendPromptToAgentPane).not.toHaveBeenCalled();
 		expect(refreshClaudeHooksForTask).not.toHaveBeenCalled();
 		expect(typedPromptClaimCount(TASK_ID)).toBe(0);
+	});
+
+	it("hands the inbox the sender dev3 recorded for a peer's message (review 2575 B1)", async () => {
+		const origin = { kind: "agent-message" as const, from: { kind: "task" as const, ref: "<seq:2>" }, body: "report" };
+		await deliverAgentPrompt(harness(), "<dev3-ai-message>…", { kind: "agent" }, { harnessOrigin: origin });
+		expect(enqueueHarnessPrompt).toHaveBeenLastCalledWith(expect.objectContaining({ id: TASK_ID }), "<dev3-ai-message>…", { origin });
 	});
 
 	it("says not-delivered, safe to send again, when the inbox refuses, and for a pane it does not have", async () => {
