@@ -10,7 +10,9 @@ import {
 	HARNESS_SLOT_KINDS,
 	boardViewTelemetryId,
 	extensionsEnvLock,
+	extensionTrustVerdict,
 	normalizeExtensionsState,
+	normalizeTrustHashes,
 	satisfiesRange,
 	validateExtensionManifest,
 } from "../../shared/extensions";
@@ -188,5 +190,51 @@ describe("extensions state file", () => {
 		expect(extensionsEnvLock("0")).toBe(true);
 		expect(extensionsEnvLock("on")).toBe(false);
 		expect(extensionsEnvLock(undefined)).toBe(false);
+	});
+});
+
+describe("the agent part (API 1.4.0)", () => {
+	const agentOnly = { ...valid, engines: { dev3: "^1.4.0" }, contributes: {}, main: undefined, agent: "agent.js" };
+	const H = (c: string) => c.repeat(64);
+
+	it("accepts an agent-only manifest with no UI bundle, and keeps main for one that has UI too", () => {
+		const only = validateExtensionManifest(agentOnly);
+		expect(only).toMatchObject({ ok: true, manifest: { agent: "agent.js" } });
+		expect(only.ok && only.manifest.main).toBeUndefined();
+		const both = validateExtensionManifest({ ...valid, engines: { dev3: "^1.4.0" }, agent: "agent.js" });
+		expect(both).toMatchObject({ ok: true, manifest: { main: "index.js", agent: "agent.js" } });
+		expect(validateExtensionManifest(valid)).toMatchObject({ ok: true, manifest: { main: "index.js" } });
+		expect(validateExtensionManifest(valid).ok && "agent" in (validateExtensionManifest(valid) as { manifest: object }).manifest).toBe(false);
+	});
+
+	it("refuses another file name, an older engines range, and a manifest with neither UI nor agent", () => {
+		expect(validateExtensionManifest({ ...agentOnly, agent: "../x.js" })).toEqual({ ok: false, error: 'agent must be "agent.js"' });
+		expect(validateExtensionManifest({ ...agentOnly, engines: { dev3: "^1.3.0" } })).toMatchObject({ ok: false, error: expect.stringMatching(/agent needs engines\.dev3 to start at 1\.4\.0/) });
+		expect(validateExtensionManifest({ ...agentOnly, agent: undefined })).toMatchObject({ ok: false, error: expect.stringMatching(/or the manifest must name an agent part/) });
+	});
+
+	it("keeps an agent hash in the trust file, drops a malformed one's whole entry, and keeps unknown fields", () => {
+		const file = normalizeTrustHashes({
+			version: 1,
+			extensions: {
+				both: { manifestSha256: H("a"), mainSha256: H("b"), agentSha256: H("c"), recordedAt: "t", piVersion: "1.7.0" },
+				agent: { manifestSha256: H("a"), agentSha256: H("c") },
+				bad: { manifestSha256: H("a"), mainSha256: H("b"), agentSha256: "nope" },
+				none: { manifestSha256: H("a") },
+			},
+		});
+		expect(file.extensions).toEqual({
+			both: { manifestSha256: H("a"), mainSha256: H("b"), agentSha256: H("c"), recordedAt: "t", piVersion: "1.7.0" },
+			agent: { manifestSha256: H("a"), agentSha256: H("c"), recordedAt: "" },
+		});
+	});
+
+	it("trusts only matching agent hashes: an absent pin never covers a present file", () => {
+		const state = normalizeExtensionsState({ trust: { "focus-list": { publisher: "Someone", consentedAt: "t" } } });
+		const manifest = { ...(validateExtensionManifest(valid) as { manifest: Parameters<typeof extensionTrustVerdict>[2] }).manifest };
+		const pins = (pin: object) => normalizeTrustHashes({ extensions: { "focus-list": { manifestSha256: H("a"), mainSha256: H("b"), ...pin } } });
+		expect(extensionTrustVerdict(state, pins({ agentSha256: H("c") }), manifest, { manifestSha256: H("a"), mainSha256: H("b"), agentSha256: H("c") })).toEqual({ trusted: true });
+		expect(extensionTrustVerdict(state, pins({}), manifest, { manifestSha256: H("a"), mainSha256: H("b"), agentSha256: H("c") })).toEqual({ trusted: false, reason: "changed" });
+		expect(extensionTrustVerdict(state, pins({ agentSha256: H("c") }), manifest, { manifestSha256: H("a"), mainSha256: H("b") })).toEqual({ trusted: false, reason: "changed" });
 	});
 });

@@ -103,7 +103,7 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 		}
 		const doInstall = (consentGiven: boolean) => run(async () => {
 			clearExtensionFailure(inspection.manifest.id);
-			const installed = await api.request.installExtension({ path, consent: consentGiven });
+			const installed = await api.request.installExtension({ path, consent: consentGiven, codeHash: inspection.codeHash });
 			toast.success(t("extensions.installed", { name: installed.manifest?.name ?? installed.id }), { source: "settings" });
 		});
 		// Consent unless this exact code is already trusted: any change asks again.
@@ -215,7 +215,7 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 											apiVersion: overview?.apiVersion ?? "",
 											mode: "trust",
 											keepsOff: ext.disabled,
-											onConfirm: () => run(() => api.request.trustExtension({ id: ext.id })),
+											onConfirm: () => run(() => api.request.trustExtension({ id: ext.id, codeHash: ext.codeHash ?? "" })),
 										})}
 										onRemove={() => void remove(ext)}
 									/>

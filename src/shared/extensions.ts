@@ -4,13 +4,17 @@
  */
 
 /** The version of the extension contract (`ctx.board`, `ctx.boardViews`, `ctx.commands`, the `ctx.harness*` slots) an extension's `engines.dev3` is matched against. */
-export const EXTENSION_API_VERSION = "1.3.0";
+export const EXTENSION_API_VERSION = "1.4.0";
 
 /** The public author guide; it also tells an agent outside a dev3 clone where the `dev3-extensions` skill comes from. */
 export const EXTENSION_AUTHOR_GUIDE_URL = "https://github.com/h0x91b/dev-3.0/blob/main/docs/extensions.md";
 
 export const EXTENSION_MANIFEST_FILE = "dev3-extension.json";
 export const EXTENSION_MAIN_FILE = "index.js";
+/** The agent part (API 1.4.0): one pi extension module that dev3 turns load with full trust (harness trusted tier). */
+export const EXTENSION_AGENT_FILE = "agent.js";
+/** The API version the `agent` part arrived in. */
+export const EXTENSION_AGENT_SINCE = "1.4.0";
 /** A prebuilt bundle bigger than this is refused before it is ever read into the renderer. */
 export const EXTENSION_MAX_BUNDLE_BYTES = 5 * 1024 * 1024;
 
@@ -68,7 +72,10 @@ export interface ExtensionManifest {
 	engines: { dev3: string };
 	/** At least one contribution in total; a kind the manifest leaves out is empty. `commands` since API 1.2.0, the harness kinds since 1.3.0. */
 	contributes: { boardViews: ExtensionViewContribution[]; commands?: ExtensionCommandContribution[] } & Partial<Record<HarnessSlotKind, ExtensionItemContribution[]>>;
-	main: typeof EXTENSION_MAIN_FILE;
+	/** The UI bundle; absent for an extension that has only an agent part. */
+	main?: typeof EXTENSION_MAIN_FILE;
+	/** The agent part, which runs inside dev3's harness turns with full trust. */
+	agent?: typeof EXTENSION_AGENT_FILE;
 }
 
 export type ExtensionStatus = "active" | "disabled" | "incompatible" | "invalid" | "untrusted";
@@ -92,7 +99,7 @@ export interface InstalledExtension {
 	trustReason?: ExtensionTrustReason;
 	/** An untrusted folder the user had switched off; it stays off once trusted again. */
 	disabled?: boolean;
-	/** A digest of the code on disk now (both files); absent for an invalid folder. */
+	/** A digest of the code on disk now (every file it names); absent for an invalid folder. */
 	codeHash?: string;
 	consentedAt?: string;
 }
@@ -117,8 +124,10 @@ export interface ExtensionInspection {
 	sourcePath: string;
 	compatible: boolean;
 	problem?: string;
-	/** True only when this exact code (both files) is already trusted, so no consent is asked. Any change asks again. */
+	/** True only when this exact code (every file) is already trusted, so no consent is asked. Any change asks again. */
 	alreadyTrusted: boolean;
+	/** The digest of the files as inspected: the install carries it back, and is refused if the folder changed since. */
+	codeHash: string;
 }
 
 /** `~/.dev3.0/extensions-state.json` — a new sidecar file, never part of `settings.json`. */
@@ -134,7 +143,10 @@ export interface ExtensionsStateFile {
 /** SHA-256 hex of each file dev3 loads, as `shasum -a 256` prints it. */
 export interface ExtensionCodeHashes {
 	manifestSha256: string;
-	mainSha256: string;
+	/** Absent when the manifest names no UI bundle. */
+	mainSha256?: string;
+	/** Absent when the manifest names no agent part. */
+	agentSha256?: string;
 }
 
 /**
@@ -159,12 +171,22 @@ export function normalizeTrustHashes(raw: unknown): ExtensionTrustHashesFile {
 	for (const [id, value] of Object.entries(entries as Record<string, unknown>)) {
 		if (!isValidExtensionId(id) || !value || typeof value !== "object") continue;
 		const rec = value as Record<string, unknown>;
-		const { manifestSha256, mainSha256, recordedAt } = rec;
+		const { manifestSha256, mainSha256, agentSha256, recordedAt } = rec;
 		if (typeof manifestSha256 !== "string" || !SHA256_HEX.test(manifestSha256)) continue;
-		if (typeof mainSha256 !== "string" || !SHA256_HEX.test(mainSha256)) continue;
-		file.extensions[id] = { ...rec, manifestSha256, mainSha256, recordedAt: typeof recordedAt === "string" ? recordedAt : "" };
+		const main = optionalHash(mainSha256);
+		const agent = optionalHash(agentSha256);
+		// A malformed hash, or a record pinning no code at all, pins nothing.
+		if (main === null || agent === null || (main === undefined && agent === undefined)) continue;
+		const { mainSha256: _main, agentSha256: _agent, ...rest } = rec;
+		file.extensions[id] = { ...rest, manifestSha256, ...(main ? { mainSha256: main } : {}), ...(agent ? { agentSha256: agent } : {}), recordedAt: typeof recordedAt === "string" ? recordedAt : "" };
 	}
 	return file;
+}
+
+/** A hash field that may be absent: undefined when it is, null when it is there but not a SHA-256 hex. */
+function optionalHash(value: unknown): string | undefined | null {
+	if (value === undefined) return undefined;
+	return typeof value === "string" && SHA256_HEX.test(value) ? value : null;
 }
 
 /**
@@ -181,7 +203,13 @@ export function extensionTrustVerdict(
 	if (!consent) return { trusted: false, reason: "never-trusted" };
 	const pinned = hashes.extensions[manifest.id];
 	if (!pinned) return { trusted: false, reason: "unverified" };
-	if (consent.publisher !== manifest.publisher || pinned.manifestSha256 !== actual.manifestSha256 || pinned.mainSha256 !== actual.mainSha256) {
+	// An absent hash matches only an absent file: consent recorded without the agent part never covers one added later.
+	if (
+		consent.publisher !== manifest.publisher ||
+		pinned.manifestSha256 !== actual.manifestSha256 ||
+		pinned.mainSha256 !== actual.mainSha256 ||
+		pinned.agentSha256 !== actual.agentSha256
+	) {
 		return { trusted: false, reason: "changed" };
 	}
 	return { trusted: true };
@@ -244,8 +272,9 @@ export function validateExtensionManifest(raw: unknown, folderName?: string): Ma
 	if (!engines || typeof engines !== "object" || !nonEmptyString(engines.dev3, 64)) {
 		return { ok: false, error: "engines.dev3 is required, e.g. \"^1.0.0\"" };
 	}
-	const main = m.main ?? EXTENSION_MAIN_FILE;
-	if (main !== EXTENSION_MAIN_FILE) return { ok: false, error: `main must be "${EXTENSION_MAIN_FILE}"` };
+	if (m.main !== undefined && m.main !== EXTENSION_MAIN_FILE) return { ok: false, error: `main must be "${EXTENSION_MAIN_FILE}"` };
+	if (m.agent !== undefined && m.agent !== EXTENSION_AGENT_FILE) return { ok: false, error: `agent must be "${EXTENSION_AGENT_FILE}"` };
+	const agent = m.agent === EXTENSION_AGENT_FILE;
 	const contributes = m.contributes && typeof m.contributes === "object" ? (m.contributes as Record<string, unknown>) : {};
 	const views = validateViews(contributes.boardViews);
 	if (!views.ok) return views;
@@ -258,10 +287,16 @@ export function validateExtensionManifest(raw: unknown, folderName?: string): Ma
 		if (items.list.length > 0) harness[kind] = items.list;
 	}
 	const harnessCount = Object.values(harness).reduce((sum, list) => sum + list.length, 0);
-	if (views.list.length === 0 && commands.list.length === 0 && harnessCount === 0) {
-		return { ok: false, error: "contributes must list at least one board view, command or dev3 conversation item" };
+	const uiCount = views.list.length + commands.list.length + harnessCount;
+	if (uiCount === 0 && !agent) {
+		return { ok: false, error: "contributes must list at least one board view, command or dev3 conversation item, or the manifest must name an agent part" };
 	}
+	// The UI bundle loads when there is UI to contribute, or when the manifest names it.
+	const main = uiCount > 0 || m.main !== undefined;
 	const engineRange = (engines.dev3 as string).trim();
+	if (agent && !rangeStartsAtOrAbove(engineRange, EXTENSION_AGENT_SINCE)) {
+		return { ok: false, error: `agent needs engines.dev3 to start at ${EXTENSION_AGENT_SINCE} or later, e.g. "^${EXTENSION_AGENT_SINCE}"` };
+	}
 	for (const kind of ["commands", ...HARNESS_SLOT_KINDS] as const) {
 		const used = kind === "commands" ? commands.list.length > 0 : harness[kind] !== undefined;
 		if (used && !rangeStartsAtOrAbove(engineRange, MANIFEST_KIND_SINCE[kind])) {
@@ -277,7 +312,8 @@ export function validateExtensionManifest(raw: unknown, folderName?: string): Ma
 			publisher: (m.publisher as string).trim(),
 			engines: { dev3: (engines.dev3 as string).trim() },
 			contributes: { boardViews: views.list, commands: commands.list, ...harness },
-			main: EXTENSION_MAIN_FILE,
+			...(main ? { main: EXTENSION_MAIN_FILE } : {}),
+			...(agent ? { agent: EXTENSION_AGENT_FILE } : {}),
 		},
 	};
 }
