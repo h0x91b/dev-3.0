@@ -73,6 +73,9 @@ describe("QA scope seeding", () => {
 		const root = testScopedPath("qa-virgin");
 		const env = seedQaScope(root, "virgin");
 		expect(existsSync(env.DEV3_HOME)).toBe(true);
+		// The app learns it runs scoped even when `--qa` asked for it, not the env var.
+		expect(env.DEV3_QA_SCOPE).toBe("virgin");
+		expect(devRunEnv("dev", { staticCode: null, port0: undefined, qaScope: env }).DEV3_QA_SCOPE).toBe("virgin");
 		// tmux creates only its own `tmux-<uid>` dir and needs TMUX_TMPDIR to exist.
 		expect(existsSync(env.TMUX_TMPDIR)).toBe(true);
 		expect(existsSync(join(env.DEV3_HOME, "projects.json"))).toBe(false);

@@ -113,7 +113,8 @@ export function seedQaScope(
 	now = new Date().toISOString(),
 	run: QaScopeRunner = bunRunner,
 ): Record<string, string> {
-	const env = qaScopeEnv(root);
+	// Named in the app's env however the scope was asked for (`--qa` too): the harness keys its credential isolation on it.
+	const env = { ...qaScopeEnv(root), DEV3_QA_SCOPE: mode };
 	// The data root, log dir and tmux dir are created even for `virgin`: an absent parent is
 	// not "a new user", it is a different failure, and the app creates this dir on
 	// first run anyway.

@@ -472,8 +472,11 @@ refuses while the setting is off.
 - **QA isolation:** a managed pi account links the non-private entries of `~/.pi/agent` into its dir on every
   resolution, `models.json` and extensions included. dev3 refuses a `HOME` override for a dev server, and the QA scope
   keeps `HOME` real on purpose, so `qaScopeEnv` sets `DEV3_PI_AGENT_HOME` to an empty dir instead;
-  `defaultAccountPaths` reads it. Not isolated: the worker inherits dev3's env (n1), so pi also sees provider
-  `*_API_KEY` variables from the user's shell and lists their models. In QA, pick `fake/*` models only.
+  `defaultAccountPaths` reads it.
+- **Provider keys from the shell (decided 2026-12-12):** parity with terminal pi. A turn sees the user's own
+  `*_API_KEY`/`*_TOKEN` variables, because they are the user's credentials on their own machine. With `DEV3_QA_SCOPE`
+  set or under vitest, `harnessWorkerEnv` drops them and the user's `PI_*` config (`withoutUserCredentials`), so only
+  the scoped account's own env and dir can authenticate.
 
 *H2b-2 (built):* `HarnessConversationView` replaces the terminal for a harness task (`TaskWorkspacePane`), with the
 `HarnessComposer` under it. Replies render through `HarnessReplyMarkdown` (Streamdown in `taskText` mode: agent HTML

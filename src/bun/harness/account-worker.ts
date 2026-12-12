@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
-import { PI_PRIVACY_ENV } from "./privacy";
+import { isolatesUserCredentials, PI_PRIVACY_ENV, withoutUserCredentials } from "./privacy";
 import type {
 	HarnessEvent,
 	HarnessModelInfo,
@@ -84,14 +84,18 @@ function chunkPiVersion(chunkPath: string): string {
 	}
 }
 
-/** Worker env (design n1): dev3's env, then the account's, then what the harness forces. */
+/**
+ * Worker env (design n1): dev3's env, then the account's, then what the harness forces. Like terminal pi,
+ * a turn sees the user's own shell keys; a scoped QA board or a test sees only the account's.
+ */
 export function harnessWorkerEnv(
 	baseEnv: NodeJS.ProcessEnv,
 	accountEnv: Record<string, string> | undefined,
 	agentDir: string,
 ): Record<string, string> {
-	const env: Record<string, string> = {};
+	let env: Record<string, string> = {};
 	for (const [key, value] of Object.entries(baseEnv)) if (value !== undefined) env[key] = value;
+	if (isolatesUserCredentials(baseEnv)) env = withoutUserCredentials(env);
 	return { ...env, ...accountEnv, PI_CODING_AGENT_DIR: agentDir, ...PI_PRIVACY_ENV };
 }
 
