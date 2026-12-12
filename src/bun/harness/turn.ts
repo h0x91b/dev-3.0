@@ -7,6 +7,7 @@
  */
 import { isAbsolute, join, relative, sep } from "node:path";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
+import type { HarnessQuestion } from "../../shared/harness-conversation";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 
@@ -59,6 +60,74 @@ export function cancelGuard(signal: AbortSignal): ExtensionFactory {
 		pi.on("tool_call", () => (signal.aborted ? { block: true, reason: CANCELLED_TOOL_REASON, terminate: true } : undefined));
 		pi.on("agent_start", (_event, ctx) => {
 			if (signal.aborted) ctx.abort();
+		});
+	};
+}
+
+export const ASK_USER_TOOL = "ask_user";
+export const MAX_ASK_USER_OPTIONS = 6;
+const MAX_QUESTION_CHARS = 2_000;
+const MAX_OPTION_CHARS = 200;
+export const ASK_USER_SHOWN = "The question is shown to the user. Their answer arrives as their next message: end your turn now.";
+export const ASK_USER_BATCH_REASON =
+	"Not run: this message asks the user a question, and nothing else runs until they answer. Call it again after the answer if it is still needed.";
+
+/**
+ * dev3's `ask_user` (design D3, H4b-1): the turn ends on the question, the host shows it, and the user's
+ * answer is the next message. Every other call in the asking message is blocked and terminating (the batch
+ * rule). pi fails some siblings before any hook (an unknown tool, arguments that do not validate), and then
+ * the batch does not end the run, so once a question was asked the next model turn is cut at its start: the
+ * question stays, and nothing acts before the answer (review 2576 B1).
+ */
+export function askUserExtension(onAsk: (question: HarnessQuestion) => void): ExtensionFactory {
+	return (pi) => {
+		let asking: string | null = null;
+		let asked = false;
+		pi.on("turn_start", (_event, ctx) => {
+			if (asked) ctx.abort();
+		});
+		pi.on("message_end", (event) => {
+			const message = event.message as { role?: string; content?: unknown };
+			if (message.role !== "assistant") return;
+			const content = Array.isArray(message.content) ? (message.content as { type?: string; id?: string; name?: string }[]) : [];
+			asking = content.find((block) => block?.type === "toolCall" && block.name === ASK_USER_TOOL)?.id ?? null;
+		});
+		pi.on("tool_call", (event) => (asking && event.toolCallId !== asking ? { block: true, reason: ASK_USER_BATCH_REASON, terminate: true } : undefined));
+		pi.registerTool({
+			name: ASK_USER_TOOL,
+			label: "Ask the user",
+			exposure: "model-only",
+			description:
+				"Ask the user a question only they can answer, optionally with up to 6 short answers to pick from. It ends your turn; the user's answer arrives as their next message.",
+			promptSnippet: "Ask the user a question and wait for their answer",
+			promptGuidelines: [
+				"Use ask_user only when you cannot go on without the user's decision, call nothing else in the same message, and end your turn after it.",
+			],
+			parameters: {
+				type: "object",
+				properties: {
+					question: { type: "string", minLength: 1, description: "The question, complete on its own" },
+					options: { type: "array", items: { type: "string" }, maxItems: MAX_ASK_USER_OPTIONS, description: "Short answers the user can pick; omit for a free answer" },
+				},
+				required: ["question"],
+				additionalProperties: false,
+			} as never,
+			async execute(toolCallId: string, params: { question: string; options?: string[] }) {
+				const text = params.question.trim();
+				// A blank question would leave the task waiting on nothing it can show (review 2576 W3): the model retries.
+				if (!text) throw new Error("ask_user needs a question: it was empty");
+				const question = {
+					toolCallId,
+					question: text.slice(0, MAX_QUESTION_CHARS),
+					options: (params.options ?? [])
+						.map((option) => option.trim().slice(0, MAX_OPTION_CHARS))
+						.filter(Boolean)
+						.slice(0, MAX_ASK_USER_OPTIONS),
+				};
+				asked = true;
+				onAsk(question);
+				return { content: [{ type: "text" as const, text: ASK_USER_SHOWN }], details: question, terminate: true };
+			},
 		});
 	};
 }
@@ -162,6 +231,7 @@ export function startHarnessTurn(
 	let finished = false;
 	let aborted = false;
 	let promptSent = false;
+	let question: HarnessQuestion | null = null;
 	const cancel = new AbortController();
 	let resolveDone!: (result: HarnessTurnResult) => void;
 	const done = new Promise<HarnessTurnResult>((resolve) => {
@@ -193,6 +263,7 @@ export function startHarnessTurn(
 			activeTools: session?.getActiveToolNames() ?? [],
 			durationMs: Math.round(performance.now() - startedAt),
 			promptSent,
+			...(question ? { question } : {}),
 		};
 		if (!session) {
 			resolveDone(result);
@@ -248,6 +319,7 @@ export function startHarnessTurn(
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
+				{ name: "dev3-ask-user", factory: askUserExtension((asked) => (question = asked)) },
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: "tool-search", factory: pi.createToolSearchExtension(), replaceable: true },
 				{ name: "mcp", factory: pi.createMcpExtension(), replaceable: true },

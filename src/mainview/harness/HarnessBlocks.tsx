@@ -10,7 +10,8 @@ export const RUNNING_TAIL_LINES = 8;
 const COPIED_MS = 1500;
 const PATH_TOOLS = new Set(["read", "edit", "write"]);
 
-export type ToolState = "running" | "done" | "failed" | "unfinished";
+/** `not-run`: dev3 held the call back (the batch rule, a cancel): nothing failed. */
+export type ToolState = "running" | "done" | "failed" | "unfinished" | "not-run";
 
 /**
  * Which tool cards the reader opened, by call id, held by the view: the live card and the stored one that
@@ -128,7 +129,7 @@ export const ToolCard = memo(function ToolCard({ id, name, args, result, tail, s
 	const summary = toolSummary(name, args);
 	const diff = diffLines(name, args, result);
 	const stat = diff ? diffStat(diff.join("\n")) : null;
-	const word = state === "running" ? t("harness.toolRunning") : state === "failed" ? t("harness.toolFailed") : state === "unfinished" ? t("harness.toolNoResult") : null;
+	const word = state === "running" ? t("harness.toolRunning") : state === "failed" ? t("harness.toolFailed") : state === "unfinished" ? t("harness.toolNoResult") : state === "not-run" ? t("harness.toolNotRun") : null;
 	const output = result?.text ?? tail ?? "";
 	const copy = toolCopyText(name, args, result, tail);
 	const path = PATH_TOOLS.has(name) ? str(args.path) : "";

@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
-import { fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT } from "../tool-view";
-import { findHarnessSessionFile, readHarnessTranscript as readPage } from "../transcript";
+import { fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
+import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
+import { findHarnessSessionFile, readHarnessTranscript as readPage, withoutQuestionCuts } from "../transcript";
 
 const readHarnessTranscript = async (dir: string, sessionId: string) => (await readPage(dir, sessionId)).messages;
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
@@ -288,4 +289,44 @@ describe("harness transcript", () => {
 			concat.mockRestore();
 		}
 	}, 30_000);
+});
+
+describe("toolResultView: calls dev3 held back (review 2576 N1)", () => {
+	const result = (text: string) => ({ content: [{ type: "text", text }] });
+	it("marks a call the batch rule or a cancel kept from running as not run, and nothing else", () => {
+		expect(toolResultView(result(ASK_USER_BATCH_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result(CANCELLED_TOOL_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result("ENOENT: no such file"), true).notRun).toBeUndefined();
+		expect(toolResultView(result(CANCELLED_TOOL_REASON), false).notRun).toBeUndefined();
+	});
+});
+
+describe("withoutQuestionCuts (review 2576 B1)", () => {
+	const asked = (isError = false): HarnessTranscriptMessage => ({
+		id: "a1",
+		at: "",
+		role: "assistant",
+		blocks: [{ kind: "tool", id: "q", name: "ask_user", args: { question: "Which?" }, result: { text: "shown", isError } }],
+	});
+	const cut: HarnessTranscriptMessage = { id: "a2", at: "", role: "assistant", blocks: [], stopped: true };
+
+	it("drops the empty aborted message dev3's cut leaves after an asked question, and nothing else", () => {
+		expect(withoutQuestionCuts([asked(), cut])).toEqual([asked()]);
+		// A question that failed asked nothing: a stop after it is the user's.
+		expect(withoutQuestionCuts([asked(true), cut])).toEqual([asked(true), cut]);
+		expect(withoutQuestionCuts([{ id: "u", at: "", role: "user", text: "hi" }, cut])).toHaveLength(2);
+		expect(withoutQuestionCuts([asked(), { ...cut, blocks: [{ kind: "text", text: "partial" }] }])).toHaveLength(2);
+		expect(withoutQuestionCuts([asked(), { ...cut, error: "boom" }])).toHaveLength(2);
+	});
+
+	it("leaves the cut out of the transcript a view reads", async () => {
+		const dir = session([
+			header,
+			user("u1", null, "set it up"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "q", name: "ask_user", arguments: { question: "Which?", options: ["a", "b"] } }], { stopReason: "toolUse" }),
+			JSON.stringify({ type: "message", id: "r", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "q", content: [{ type: "text", text: "shown" }] } }),
+			assistant("a2", "r", [], { stopReason: "aborted" }, 4),
+		]);
+		expect((await readHarnessTranscript(dir, SESSION)).map((message) => message.id)).toEqual(["u1", "a1"]);
+	});
 });

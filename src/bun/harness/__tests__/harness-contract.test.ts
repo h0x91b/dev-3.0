@@ -16,7 +16,8 @@ import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { FAKE_MARKDOWN_REPLY, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_MARKDOWN_REPLY, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN } from "../turn";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
 const plain = (message: HarnessTranscriptMessage) =>
@@ -62,6 +63,8 @@ const SCENARIOS = [
 	"host-in-worker",
 	"conversation-tools",
 	"conversation-newer",
+	"ask-user",
+	"ask-user-siblings",
 	"memory",
 	"memory-leak",
 ] as const;
@@ -554,6 +557,55 @@ describe("a conversation a newer pi continued (H3b)", () => {
 		expect(out.fresh).toBe(false);
 		expect(out.before).toBe(true);
 		expect(out.ended).toMatchObject({ kind: "turn-ended", outcome: "refused", error: expect.stringContaining("99.0.0") });
+	});
+});
+
+describe("ask_user (H4b-1)", () => {
+	type AskOut = {
+		askRequests: number;
+		ended: HarnessConversationEvent;
+		question: HarnessConversation["question"];
+		askMessage: HarnessTranscriptMessage;
+		runEnd: LedgerRecord;
+		changes: unknown[];
+		startsWhileAsked: number;
+		queuedWhileAsked: number;
+		after: { question: HarnessConversation["question"]; queued: number; messages: ({ role: "user"; text: string } | { role: "assistant"; blocks: unknown[] })[] };
+	};
+
+	it("ends the turn on the question in one model request, and blocks the call batched with it", () => {
+		const out = output<AskOut>("ask-user");
+		expect(out.askRequests).toBe(1);
+		expect(out.ended).toMatchObject({ kind: "turn-ended", outcome: "settled" });
+		expect(out.question).toEqual({ toolCallId: expect.any(String), ...FAKE_ASK_QUESTION });
+		expect(out.runEnd).toMatchObject({ type: "run-end", outcome: "settled", question: out.question });
+		expect(out.askMessage).toMatchObject({
+			role: "assistant",
+			blocks: [
+				{ kind: "tool", id: out.question?.toolCallId, name: "ask_user", args: FAKE_ASK_QUESTION, result: { text: ASK_USER_SHOWN } },
+				{ kind: "tool", name: "bash", args: { command: FAKE_ASK_BLOCKED_COMMAND }, result: { isError: true, text: ASK_USER_BATCH_REASON } },
+			],
+		});
+		expect(out.changes[1]).toEqual({ kind: "ended", outcome: "settled", question: FAKE_ASK_QUESTION.question });
+	});
+
+	it.each(["fake-ask-unknown", "fake-ask-invalid"])("stops after the question even when pi fails a sibling before any hook: %s (review 2576 B1)", (model) => {
+		const out = output<Record<string, Turn & { ghost: boolean; answer: { outcome: string; lastText: string; requests: number } }>>("ask-user-siblings")[model];
+		expect(out.requests).toHaveLength(1);
+		expect(out.ghost).toBe(false);
+		expect(out.result.outcome).toBe("settled");
+		expect(out.result.question).toEqual({ toolCallId: expect.any(String), ...FAKE_ASK_QUESTION });
+		expect(out.answer).toEqual({ outcome: "settled", lastText: "You answered: Postgres", requests: 1 });
+	});
+
+	it("holds what others send until the user answers, then sends it after the answer", () => {
+		const out = output<AskOut>("ask-user");
+		expect(out.startsWhileAsked).toBe(1);
+		expect(out.queuedWhileAsked).toBe(1);
+		expect(out.after.question).toBeNull();
+		expect(out.after.queued).toBe(0);
+		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { text: string }).text)).toEqual(["set up a database", "Postgres", "a peer's message"]);
+		expect(out.after.messages[3]).toMatchObject({ role: "assistant", blocks: [{ kind: "text", text: "You answered: Postgres" }] });
 	});
 });
 

@@ -22,7 +22,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import type { HarnessEvent, HarnessStopCause, HarnessTurnOutcome } from "./protocol";
-import { type HarnessStoppedBy, lastRunHeld, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
+import { type HarnessStoppedBy, lastRunHeld, pendingQuestion, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
 import { runLockLive } from "./lock";
 import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog } from "./inbox";
 import { batchParts, withUserParts } from "./user-parts";
@@ -263,8 +263,9 @@ export class HarnessConversations {
 			// Same tick as the check: pushes already sent are in `reply`, and every later one continues it.
 			const runningRunId = now?.runId ?? null;
 			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block, text: block.kind === "thinking" ? clipMiddle(block.text, THINKING_LIMIT) : block.text })) : null;
-			const messages = withUserParts(transcript.messages, readLedger(dir), readInboxLog(dir));
-			return { messages, truncated, runningRunId, runningMessage, ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
+			const ledger = readLedger(dir);
+			const messages = withUserParts(transcript.messages, ledger, readInboxLog(dir));
+			return { messages, question: pendingQuestion(ledger), truncated, runningRunId, runningMessage, ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
 		}
 	}
 
@@ -353,8 +354,11 @@ export class HarnessConversations {
 		const ids = { projectId: project.id, taskId: task.id };
 		for (let attempt = 1; attempt <= 3; attempt++) {
 			if (!isOwnHarnessEnabled() || this.turns.has(task.id)) return;
+			const ledger = readLedger(this.dir(project, task.id));
+			// The agent waits for the user's answer: what others sent goes out after it, never instead of it.
+			if (pendingQuestion(ledger)) return;
 			// Reopening the view, or restarting dev3, after a Stop must not start the queue the user stopped.
-			if ((options.quiet || options.respectHold) && lastRunHeld(readLedger(this.dir(project, task.id)))) return;
+			if ((options.quiet || options.respectHold) && lastRunHeld(ledger)) return;
 			// A task deleted meanwhile, or a board that cannot be read: nothing to send to.
 			const live = await this.deps.liveTask(ids).catch(() => null);
 			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;
@@ -375,6 +379,27 @@ export class HarnessConversations {
 				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome: "error", error: reason }));
 				return;
 			}
+		}
+	}
+
+	/**
+	 * Answers the pending `ask_user` question with one of its options, as the host recorded them (review 2576 W2).
+	 * Checked and claimed in one synchronous step, so a stale window or a second click never sends a second answer.
+	 */
+	async answer(project: StorageProject & { id: string }, task: ConversationTask, toolCallId: string, option: number): Promise<{ answered: boolean }> {
+		this.assertEnabled();
+		// A running turn, the answer's own included, has no run-end yet, so nothing waits while it runs.
+		const question = pendingQuestion(readLedger(this.dir(project, task.id)));
+		if (question?.toolCallId !== toolCallId) return { answered: false };
+		const text = question.options[option];
+		if (text === undefined) throw new Error(`The question has no option ${option}`);
+		try {
+			await this.send(project, task, text);
+			return { answered: true };
+		} catch (error) {
+			// Another dev3 runs a turn of this task: the question is being answered there.
+			if (error instanceof HarnessTaskBusyError) return { answered: false };
+			throw error;
 		}
 	}
 
@@ -505,7 +530,7 @@ export class HarnessConversations {
 			.then(
 				(result) => {
 					const drainNext = after(result.outcome !== "refused" && result.promptSent !== false);
-					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: result.error, stopCause: result.stopCause }, release);
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: result.error, stopCause: result.stopCause, question: result.question?.question }, release);
 					return drainNext;
 				},
 				(error) => {
@@ -548,7 +573,7 @@ export class HarnessConversations {
 		entry: TaskTurn,
 		stream: DeltaStream,
 		progress: ToolProgress,
-		end: { outcome: HarnessTurnOutcome; error?: string; stopCause?: HarnessStopCause },
+		end: { outcome: HarnessTurnOutcome; error?: string; stopCause?: HarnessStopCause; question?: string },
 		release: () => void,
 	): void {
 		const { outcome, error } = end;

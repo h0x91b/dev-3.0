@@ -41,6 +41,16 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessBoardMove({ kind: "ended", outcome: "error" }, "completed")).toBeNull();
 	});
 
+	it("a turn that ended on the agent's question parks the card in Has Questions, naming it (H4b-1)", () => {
+		expect(harnessBoardMove({ ...settled, question: "Which\ndatabase?" }, "in-progress")).toEqual({
+			status: "user-questions",
+			attention: "The agent asks: Which database?",
+		});
+		const long = harnessBoardMove({ ...settled, question: "x".repeat(1_000) }, "in-progress");
+		expect(long?.attention).toHaveLength("The agent asks: ".length + 300);
+		expect(harnessBoardMove({ ...settled, question: "Which?" }, "completed")).toBeNull();
+	});
+
 	it("names every way a turn can end without the user asking", () => {
 		const reason = (over: object) => harnessTurnFailure({ ...settled, ...over } as Parameters<typeof harnessTurnFailure>[0]);
 		expect(reason({})).toBeNull();
@@ -68,6 +78,11 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessBoardMove(idle(false, false), "in-progress")).toEqual({ status: "user-questions" });
 		expect(harnessBoardMove(idle(true, true), "review-by-user")).toBeNull();
 		expect(harnessBoardMove(idle(true, true), "user-questions")).toBeNull();
+		// dev3 died between the question's run-end and the card's move (review 2576 N3).
+		expect(harnessBoardMove({ ...idle(false, true), question: "Which one?" }, "in-progress")).toEqual({
+			status: "user-questions",
+			attention: "The agent asks: Which one?",
+		});
 	});
 
 	it("reads the idle state from the ledger, and has none while a live dev3 holds the run lock", () => {
@@ -77,6 +92,9 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessIdleState(dir)).toEqual({ kind: "idle", interrupted: true, everRan: true });
 		appendLedger(dir, { type: "run-end", runId: "r1", at: "t", outcome: "settled", piVersion: "1.7.0" });
 		expect(harnessIdleState(dir)).toEqual({ kind: "idle", interrupted: false, everRan: true });
+		appendLedger(dir, { type: "run-start", runId: "r2", at: "t", pid: 1, instance: "i" });
+		appendLedger(dir, { type: "run-end", runId: "r2", at: "t", outcome: "settled", piVersion: "1.7.0", question: { toolCallId: "q", question: "Which?", options: [] } });
+		expect(harnessIdleState(dir)).toEqual({ kind: "idle", interrupted: false, everRan: true, question: "Which?" });
 		writeFileSync(join(dir, LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "r2", startedAt: "t" }));
 		expect(harnessIdleState(dir)).toBeNull();
 	});

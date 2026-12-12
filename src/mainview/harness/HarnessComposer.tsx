@@ -30,11 +30,13 @@ interface HarnessComposerProps {
 	runningRunId: string | null;
 	/** A newer dev3 continued the conversation: this one would refuse the turn, so nothing can be sent. */
 	newerVersion?: boolean;
+	/** The agent's last turn ended on a question: what the user writes next answers it. */
+	questionPending?: boolean;
 	onChoice: (choice: HarnessComposerChoice) => Promise<void>;
 	navigate: (route: Route) => void;
 }
 
-function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, onChoice, navigate }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, onChoice, navigate }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => drafts.get(taskId) ?? "");
 	const [sending, setSending] = useState(false);
@@ -170,7 +172,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						onKeyDown={onKeyDown}
 						aria-label={t("harness.composerLabel")}
 						aria-describedby={error ? "harness-send-error" : undefined}
-						placeholder={t("harness.composerPlaceholder")}
+						placeholder={t(questionPending ? "harness.answerPlaceholder" : "harness.composerPlaceholder")}
 						className="min-h-[1.5rem] flex-1 resize-none bg-transparent text-base text-fg placeholder:text-fg-muted outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
 						data-testid="harness-composer-input"
 					/>

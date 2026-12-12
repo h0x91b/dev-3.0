@@ -5,16 +5,17 @@
  */
 import { getAgentHookTargetStatus } from "../../shared/agent-hooks";
 import { ACTIVE_STATUSES, type TaskStatus } from "../../shared/types";
-import { type LedgerRecord, readLedger, unfinishedRuns } from "./ledger";
+import { type LedgerRecord, pendingQuestion, readLedger, unfinishedRuns } from "./ledger";
 import { runLockLive } from "./lock";
 import { HARNESS_LOCK_TAKEN_OVER } from "./run-turn";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 
 export type HarnessTurnChange =
 	| { kind: "started" }
-	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string }
+	/** `question`: the turn settled on an `ask_user` question, which waits for the user. */
+	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; question?: string }
 	/** No turn runs: what the ledger says about the last one. */
-	| { kind: "idle"; interrupted: boolean; everRan: boolean };
+	| { kind: "idle"; interrupted: boolean; everRan: boolean; question?: string };
 
 export interface HarnessBoardMove {
 	status: TaskStatus;
@@ -32,6 +33,15 @@ const STOP_CAUSE_REASONS: Record<HarnessStopCause, string> = {
 	"worker-stopped": "The harness worker stopped during the turn",
 };
 
+function clipReason(text: string): string {
+	const flat = text.replace(/\s+/g, " ").trim();
+	return flat.length > MAX_REASON_ERROR_CHARS ? `${flat.slice(0, MAX_REASON_ERROR_CHARS - 1)}…` : flat;
+}
+
+function questionReason(question: string): string {
+	return `The agent asks: ${clipReason(question)}`;
+}
+
 /** Why an ended turn needs the user, or null when it ended as asked. */
 export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "ended" }>): string | null {
 	if (change.stopCause) return STOP_CAUSE_REASONS[change.stopCause];
@@ -40,8 +50,7 @@ export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "e
 	// A Stop the user pressed may carry an error from the cancel itself; only a lock takeover makes it a failure (review 2573 N1).
 	const takenOver = change.error?.startsWith(HARNESS_LOCK_TAKEN_OVER) === true;
 	if (change.outcome === "error" || (change.error && (change.outcome !== "aborted" || takenOver))) {
-		const detail = (change.error ?? "").trim();
-		const clipped = detail.length > MAX_REASON_ERROR_CHARS ? `${detail.slice(0, MAX_REASON_ERROR_CHARS - 1)}…` : detail;
+		const clipped = clipReason(change.error ?? "");
 		return clipped ? `The harness turn failed: ${clipped}` : "The harness turn failed";
 	}
 	return null;
@@ -57,12 +66,15 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 	if (change.kind === "ended") {
 		const failure = harnessTurnFailure(change);
 		if (failure) return { status: "user-questions", attention: failure };
+		if (change.question) return { status: "user-questions", attention: questionReason(change.question) };
 		const target = getAgentHookTargetStatus("Stop", status, HARNESS_STOP_TARGET);
 		return target ? { status: target } : null;
 	}
 	// Only a card that claims a turn is running can be wrong about it.
 	if (status !== "in-progress") return null;
 	if (change.interrupted) return { status: "user-questions", attention: "dev3 stopped during the harness turn: send a message to go on" };
+	// dev3 died after the turn recorded its question and before the card moved (review 2576 N3).
+	if (change.question) return { status: "user-questions", attention: questionReason(change.question) };
 	return { status: change.everRan ? HARNESS_STOP_TARGET : "user-questions" };
 }
 
@@ -74,5 +86,11 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 export function harnessIdleState(dir: string, read: (dir: string) => LedgerRecord[] = readLedger): Extract<HarnessTurnChange, { kind: "idle" }> | null {
 	const records = read(dir);
 	if (runLockLive(dir)) return null;
-	return { kind: "idle", interrupted: unfinishedRuns(records).length > 0, everRan: records.some((record) => record.type === "run-start") };
+	const question = pendingQuestion(records)?.question;
+	return {
+		kind: "idle",
+		interrupted: unfinishedRuns(records).length > 0,
+		everRan: records.some((record) => record.type === "run-start"),
+		...(question ? { question } : {}),
+	};
 }

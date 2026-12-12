@@ -154,6 +154,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				sessionHeaderVersion: result.sessionHeaderVersion,
 				...(result.promptSent === false ? { promptSent: false } : {}),
 				...(stoppedBy ? { stoppedBy } : {}),
+				...(result.question ? { question: result.question } : {}),
 			});
 		} catch (error) {
 			// The turn happened (a full disk, say); its run-end is missing, so the next turn closes it as interrupted.

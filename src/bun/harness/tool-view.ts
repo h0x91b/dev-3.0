@@ -3,6 +3,10 @@
  * a write's content can run to megabytes, and every push goes to every connected renderer.
  */
 import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "./turn";
+
+/** Results dev3's own extensions give a call they held back. */
+const NOT_RUN_REASONS: ReadonlySet<string> = new Set([ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON]);
 
 /** A result's text and each string argument keep this many characters: half from the start, half from the end. */
 export const TOOL_TEXT_LIMIT = 8_000;
@@ -106,7 +110,9 @@ function contentText(content: unknown): string {
 export function toolResultView(result: unknown, isError: boolean): HarnessToolResult {
 	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown } };
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
-	return { text: clipMiddle(contentText(content), TOOL_TEXT_LIMIT), isError, ...(patch ? { patch } : {}) };
+	const text = contentText(content);
+	const notRun = isError && NOT_RUN_REASONS.has(text);
+	return { text: clipMiddle(text, TOOL_TEXT_LIMIT), isError, ...(patch ? { patch } : {}), ...(notRun ? { notRun: true as const } : {}) };
 }
 
 /** The end of a running tool's output, from a `tool_execution_update`'s partial result. */

@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appendLedger, LEDGER_FILE, newestLedgerPiVersion, readLedger, unfinishedRuns } from "../ledger";
+import { appendLedger, LEDGER_FILE, newestLedgerPiVersion, pendingQuestion, readLedger, unfinishedRuns } from "../ledger";
 import { compareVersions, readSessionHeaderVersion, versionRefusal } from "../versions";
 
 const at = "2026-12-12T00:00:00.000Z";
@@ -41,6 +41,20 @@ describe("runs.jsonl ledger", () => {
 	it("names the newest pi that ended a turn, ignoring empty versions", () => {
 		expect(newestLedgerPiVersion([end("a", "1.7.0"), end("b", "1.10.0"), end("c", "1.9.9"), end("d", "")])).toBe("1.10.0");
 		expect(newestLedgerPiVersion([start("a")])).toBeUndefined();
+	});
+
+	it("keeps the newest run's ask_user question waiting until a later turn starts (H4b-1)", () => {
+		const question = { toolCallId: "call-1", question: "Which one?", options: ["A", "B"] };
+		const asked = [start("a"), { ...end("a", "1.7.0"), question }];
+		expect(pendingQuestion(asked)).toEqual(question);
+		// The answer's turn replaces it from its start, before it ends.
+		expect(pendingQuestion([...asked, start("b")])).toBeNull();
+		expect(pendingQuestion([...asked, start("b"), end("b", "1.7.0")])).toBeNull();
+		expect(pendingQuestion([start("a"), end("a", "1.7.0")])).toBeNull();
+		// A turn that never reached pi answered nothing (review 2576 N2).
+		expect(pendingQuestion([...asked, start("b"), { ...end("b", ""), promptSent: false }])).toEqual(question);
+		expect(pendingQuestion([...asked, start("b"), { ...end("b", ""), outcome: "refused" as const }])).toEqual(question);
+		expect(pendingQuestion([])).toBeNull();
 	});
 });
 

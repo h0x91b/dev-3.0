@@ -171,6 +171,11 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return conversations.send(project, task, params.text);
 	},
+	async answerHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string; option: number }) {
+		const { project, task } = await harnessTask(params);
+		conversations.reopen(task.id);
+		return conversations.answer(project, task, params.toolCallId, params.option);
+	},
 	async readHarnessImage(params: { projectId: string; taskId: string; src: string }) {
 		if (!isOwnHarnessEnabled()) return { dataUrl: null };
 		const { task } = await harnessTask(params);

@@ -20,8 +20,9 @@ import { findHarnessSessionFile } from "../../transcript";
 import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
+import type { HarnessTurnChange } from "../../board";
 import { HarnessConversations } from "../../conversation";
-import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { FAKE_ASK_GHOST_FILE, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
@@ -689,6 +690,75 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), "the refused turn's end");
 		await worker.terminate();
 		return { fresh: fresh.newerVersion, before: before.newerVersion, ended: pushes.find((p) => p.kind === "turn-ended") };
+	},
+
+	async "ask-user"() {
+		// H4b-1 end to end: the turn ends on the question, a peer message waits behind it, the answer goes first.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const changes: HarnessTurnChange[] = [];
+		const dev3Home = join(workDir, "ask-home");
+		const project = { id: "p-ask", path: join(workDir, "ask-project") };
+		const task = { id: "t-ask", worktreePath: worktree };
+		const conversations = new HarnessConversations({
+			dev3Home,
+			piAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-ask" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async (_ids, change) => {
+				changes.push(change);
+			},
+			reconcile: async () => {},
+			liveTask: async () => task,
+		});
+		const ended = (runId: string) => waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), `the end of ${runId}`);
+		const requestsBefore = fake.requests.length;
+		const asked = await conversations.send(project, task, "set up a database");
+		await ended(asked.runId);
+		const askRequests = fake.requests.length - requestsBefore;
+		const waiting = await conversations.conversation(project, task);
+		const askLedger = readLedger(harnessTaskDataDir(dev3Home, project, task.id));
+
+		conversations.enqueue(project, task, "a peer's message");
+		await Bun.sleep(500);
+		const startsWhileAsked = pushes.filter((p) => p.kind === "turn-started").length;
+		const queuedWhileAsked = (await conversations.conversation(project, task)).queued;
+
+		const answer = await conversations.send(project, task, "Postgres");
+		await ended(answer.runId);
+		await waitFor(() => pushes.filter((p) => p.kind === "turn-ended").length === 3, "the queued message's turn");
+		const after = await conversations.conversation(project, task);
+		await worker.terminate();
+		return {
+			askRequests,
+			ended: pushes.find((p) => p.runId === asked.runId && p.kind === "turn-ended"),
+			question: waiting.question,
+			askMessage: waiting.messages[waiting.messages.length - 1],
+			runEnd: askLedger.find((r) => r.type === "run-end" && r.runId === asked.runId),
+			changes,
+			startsWhileAsked,
+			queuedWhileAsked,
+			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : { role: m.role, blocks: m.blocks })) },
+		};
+	},
+
+	async "ask-user-siblings"() {
+		// Review 2576 B1: siblings pi fails before dev3's hook still must not let the run go on past the question.
+		const worker = spawnWorker();
+		const out: Record<string, unknown> = {};
+		for (const model of ["fake-ask-unknown", "fake-ask-invalid"]) {
+			const observed = await observe(worker, request({ sessionId: `siblings-${model}`, model: { provider: "fake", id: model } }));
+			const ghost = existsSync(join(worktree, FAKE_ASK_GHOST_FILE));
+			// The answer resumes the same session: the cut turn must not stand between it and the model.
+			const answer = await observe(worker, request({ sessionId: `siblings-${model}`, prompt: "Postgres", model: { provider: "fake", id: model } }));
+			out[model] = { ...observed, ghost, answer: { outcome: answer.result.outcome, lastText: answer.result.lastText, requests: answer.requests.length } };
+		}
+		await worker.terminate();
+		return out;
 	},
 
 	async "host-in-worker"() {

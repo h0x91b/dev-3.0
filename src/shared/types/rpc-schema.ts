@@ -878,6 +878,14 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; text: string };
 				response: { runId: string };
 			};
+			/**
+			 * Answers the `ask_user` question `toolCallId` with its option `option`, taken from the host's record. False
+			 * when that question no longer waits (answered, or a turn runs): never a second answer.
+			 */
+			answerHarnessQuestion: {
+				params: { taskId: string; projectId: string; toolCallId: string; option: number };
+				response: { answered: boolean };
+			};
 			/** An image a harness reply names, read from the task's worktree only (symlinks resolved); null otherwise. */
 			readHarnessImage: {
 				params: { taskId: string; projectId: string; src: string };

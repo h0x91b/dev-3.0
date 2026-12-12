@@ -5,6 +5,7 @@
  */
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { HarnessQuestion } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 import { compareVersions } from "./versions";
 
@@ -45,6 +46,8 @@ export type LedgerRecord =
 			promptSent?: boolean;
 			/** Who stopped it: the user's Stop, or the task's teardown (finished, hibernated). A deadline is `stopCause`. */
 			stoppedBy?: HarnessStoppedBy;
+			/** The `ask_user` question it ended on: waiting until a later turn starts (H4b-1). */
+			question?: HarnessQuestion;
 	  }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string };
 
@@ -109,6 +112,24 @@ export function lastRunHeld(records: LedgerRecord[]): boolean {
 	if (!last) return false;
 	const end = records.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last);
 	return Boolean(end && (end.stoppedBy === "user" || end.promptSent === false || end.outcome === "refused"));
+}
+
+/**
+ * The question the newest run that reached pi ended on, or null: a later turn the model had, the user's answer
+ * included, replaces it from its start. A run that never reached pi (refused, failed before its prompt) answers
+ * nothing, so the question stays (review 2576 N2).
+ */
+export function pendingQuestion(records: LedgerRecord[]): HarnessQuestion | null {
+	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
+	for (const record of records) if (record.type === "run-end") ends.set(record.runId, record);
+	for (let index = records.length - 1; index >= 0; index--) {
+		const record = records[index];
+		if (record.type !== "run-start") continue;
+		const end = ends.get(record.runId);
+		if (end && (end.promptSent === false || end.outcome === "refused")) continue;
+		return end?.question ?? null;
+	}
+	return null;
 }
 
 /** Turns that started and never ended: they died with the dev3 that ran them. */
