@@ -11,17 +11,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const spawned = vi.hoisted(() => ({ workers: [] as { path: string; options: { env: Record<string, string> } }[] }));
 
 vi.mock("node:worker_threads", () => ({
+	// Like Bun's: a turn answers on a later tick, and `exit` follows terminate() asynchronously.
 	Worker: class {
-		private exitListeners: (() => void)[] = [];
+		private listeners = new Map<string, ((value?: unknown) => void)[]>();
 		constructor(path: string, options: { env: Record<string, string> }) {
 			spawned.workers.push({ path, options });
 		}
-		on(event: string, listener: () => void) {
-			if (event === "exit") this.exitListeners.push(listener);
+		on(event: string, listener: (value?: unknown) => void) {
+			this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
 		}
-		postMessage() {}
+		private emit(event: string, value?: unknown) {
+			for (const listener of this.listeners.get(event) ?? []) listener(value);
+		}
+		postMessage(message: { op: string; request?: { runId: string } }) {
+			if (message.op !== "turn" || !message.request) return;
+			const { runId } = message.request;
+			setTimeout(() =>
+				this.emit("message", {
+					type: "result",
+					runId,
+					result: { runId, outcome: "settled", extensionErrors: [], piVersion: "1.7.0", contextMessages: 2, lastText: "", activeTools: [], durationMs: 1 },
+				}),
+			);
+		}
 		async terminate() {
-			for (const listener of this.exitListeners) listener();
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			this.emit("exit");
 			return 0;
 		}
 	},
@@ -134,27 +149,37 @@ describe("harnessAccountWorker", () => {
 		expect(liveHarnessWorkerCount()).toBe(1);
 	});
 
-	it("lets a replaced worker finish its live turn before it stops", async () => {
+	it("lets a replaced worker finish its live turn, then stop", async () => {
 		setOwnHarnessEnabled(true);
 		configureHarnessRuntime(appRoot);
 		shipChunk();
+		const turn = (runId: string) => ({ runId, taskId: "t", cwd: "/w", sessionDir: "/s", sessionId: "s", prompt: "go", foreignCode: false, taskEnv: {} });
 		const first = harnessAccountWorker(account);
-		const turn = first.runTurn({
-			runId: "r1",
-			taskId: "t",
-			cwd: "/w",
-			sessionDir: "/s",
-			sessionId: "s",
-			prompt: "go",
-			foreignCode: false,
-			taskEnv: {},
-		});
+		const live = first.runTurn(turn("r1"));
 		harnessAccountWorker({ ...account, env: { KEY: "rotated" } });
 		expect(first.isAlive).toBe(true);
 		expect(liveHarnessWorkerCount()).toBe(2);
-		await expect(first.runTurn({ runId: "r2", taskId: "t", cwd: "/w", sessionDir: "/s", sessionId: "s", prompt: "go", foreignCode: false, taskEnv: {} })).resolves.toMatchObject({ outcome: "interrupted", error: "the account's settings changed" });
+		await expect(first.runTurn(turn("r2"))).resolves.toMatchObject({
+			outcome: "interrupted",
+			error: "the account's settings changed",
+		});
+		await expect(live).resolves.toMatchObject({ outcome: "settled" });
+		expect(first.isAlive).toBe(false);
+		expect(liveHarnessWorkerCount()).toBe(1);
 		await stopAllHarnessWorkers("test");
-		await expect(turn).resolves.toMatchObject({ outcome: "interrupted", error: "test" });
-		expect(liveHarnessWorkerCount()).toBe(0);
+	});
+
+	it("never hands out a worker that is recycling: a turn sent right after the recycle runs", async () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot, { maxTurns: 1 });
+		shipChunk();
+		const turn = (runId: string) => ({ runId, taskId: "t", cwd: "/w", sessionDir: "/s", sessionId: "s", prompt: "go", foreignCode: false, taskEnv: {} });
+		const first = harnessAccountWorker(account);
+		await expect(first.runTurn(turn("r1"))).resolves.toMatchObject({ outcome: "settled" });
+		// No wait: the delivery loop starts the next queued turn at once.
+		const next = harnessAccountWorker(account);
+		expect(next).not.toBe(first);
+		await expect(next.runTurn(turn("r2"))).resolves.toMatchObject({ outcome: "settled" });
+		await stopAllHarnessWorkers("test");
 	});
 });

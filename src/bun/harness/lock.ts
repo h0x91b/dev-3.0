@@ -4,8 +4,9 @@
  * its mtime is fresh (the holder touches it); a stale one is taken over.
  */
 import { randomUUID } from "node:crypto";
-import { linkSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { linkSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isMainThread } from "node:worker_threads";
 import type { LockOwner } from "./ledger";
 
 export const LOCK_FILE = "run.lock";
@@ -13,12 +14,13 @@ export const LOCK_FILE = "run.lock";
 export const LOCK_TOUCH_MS = 10_000;
 export const LOCK_STALE_MS = 60_000;
 
-/** This dev3 process, as lock holders know it. */
+/** This dev3 process, as lock holders know it. Per module instance, hence main-thread only (see acquireRunLock). */
 export const DEV3_INSTANCE = randomUUID();
 
 export interface RunLock {
 	owner: LockOwner;
-	touch(): void;
+	/** Keeps the lock fresh. False once another dev3 has taken it over: the turn no longer holds it. */
+	touch(): boolean;
 	release(): void;
 }
 
@@ -79,14 +81,20 @@ function createExclusive(lockPath: string, owner: LockOwner): boolean {
 	}
 }
 
-function isStale(lockPath: string, owner: LockOwner | null, env: LockEnv): boolean {
+/** `gone`: the lock vanished (its holder released it), so try to create it again rather than evict. */
+function judgeLock(lockPath: string, owner: LockOwner | null, env: LockEnv): "live" | "stale" | "gone" {
+	const now = env.now();
 	let mtimeMs: number;
 	try {
 		mtimeMs = statSync(lockPath).mtimeMs;
 	} catch {
-		return true;
+		return "gone";
 	}
-	const untouched = env.now() - mtimeMs > env.staleMs;
+	return isStale(mtimeMs, now, owner, env) ? "stale" : "live";
+}
+
+function isStale(mtimeMs: number, now: number, owner: LockOwner | null, env: LockEnv): boolean {
+	const untouched = now - mtimeMs > env.staleMs;
 	// Unreadable but fresh: another instance is mid-takeover. Leave it alone.
 	if (!owner) return untouched;
 	// Our own pid under another instance id is a previous dev3 whose pid we inherited.
@@ -106,7 +114,9 @@ function evict(lockPath: string, stale: LockOwner | null, env: LockEnv): boolean
 		return false;
 	}
 	const moved = readOwner(aside);
-	if (stale && !sameOwner(moved, stale)) {
+	// What we moved is not what we judged: a fresh lock someone linked meanwhile. With an unreadable
+	// stale lock (`stale` null), any readable owner in its place is such a newcomer.
+	if (stale ? !sameOwner(moved, stale) : moved !== null) {
 		// We moved someone's fresh lock: put it back if nobody took the slot meanwhile.
 		try {
 			linkSync(aside, lockPath);
@@ -120,28 +130,55 @@ function evict(lockPath: string, stale: LockOwner | null, env: LockEnv): boolean
 	return true;
 }
 
+/** Temp and evicted files a crash left between write and unlink. */
+function sweepLeftovers(dir: string, env: LockEnv): void {
+	for (const name of readdirSync(dir)) {
+		if (!name.startsWith(`${LOCK_FILE}.`) || !(name.endsWith(".tmp") || name.includes(".stale-"))) continue;
+		try {
+			const path = join(dir, name);
+			if (env.now() - statSync(path).mtimeMs > env.staleMs) unlinkSync(path);
+		} catch {
+			// Another dev3 swept it first.
+		}
+	}
+}
+
 export function acquireRunLock(dir: string, runId: string, overrides: Partial<LockEnv> = {}): AcquireResult {
+	// The instance id is per module instance: a worker thread importing this would look like
+	// another dev3 with our pid, and take the host's live lock over at once.
+	if (!isMainThread) throw new Error("run.lock is taken only on dev3's main thread");
 	const env = { ...defaultEnv(), ...overrides };
+	sweepLeftovers(dir, env);
 	const lockPath = join(dir, LOCK_FILE);
 	const owner: LockOwner = { pid: env.pid, instance: env.instance, runId, startedAt: new Date(env.now()).toISOString() };
 	const lock: RunLock = {
 		owner,
 		touch: () => {
+			if (!sameOwner(readOwner(lockPath), owner)) return false;
 			const at = new Date(env.now());
 			try {
 				utimesSync(lockPath, at, at);
+				return true;
 			} catch {
-				// Taken over or removed: release() checks ownership before deleting.
+				return false;
 			}
 		},
+		// Read-then-unlink: only a takeover inside that gap, of a lock touched seconds ago, could race it.
 		release: () => {
 			if (sameOwner(readOwner(lockPath), owner)) unlinkSync(lockPath);
 		},
 	};
-	if (createExclusive(lockPath, owner)) return { ok: true, lock };
-	const holder = readOwner(lockPath);
-	if (!isStale(lockPath, holder, env)) return { ok: false, holder };
-	if (!evict(lockPath, holder, env)) return { ok: false, holder: readOwner(lockPath) };
-	if (!createExclusive(lockPath, owner)) return { ok: false, holder: readOwner(lockPath) };
-	return holder ? { ok: true, lock, tookOver: holder } : { ok: true, lock };
+	// A few rounds: a holder may release between our EEXIST and our look at its lock.
+	for (let attempt = 0; attempt < 3; attempt++) {
+		if (createExclusive(lockPath, owner)) return { ok: true, lock };
+		const holder = readOwner(lockPath);
+		const verdict = judgeLock(lockPath, holder, env);
+		if (verdict === "gone") continue;
+		if (verdict === "live") return { ok: false, holder };
+		if (!evict(lockPath, holder, env)) return { ok: false, holder: readOwner(lockPath) };
+		if (!createExclusive(lockPath, owner)) return { ok: false, holder: readOwner(lockPath) };
+		return holder ? { ok: true, lock, tookOver: holder } : { ok: true, lock };
+	}
+	return { ok: false, holder: readOwner(lockPath) };
 }
+

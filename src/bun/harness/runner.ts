@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isOwnHarnessEnabled } from "../harness-visibility";
-import { HarnessAccountWorker } from "./account-worker";
+import { HarnessAccountWorker, type HarnessWorkerPolicy } from "./account-worker";
 
 export interface HarnessRuntimePaths {
 	workerPath: string;
@@ -31,6 +31,7 @@ export class HarnessUnavailableError extends Error {
 }
 
 let paths: HarnessRuntimePaths | null = null;
+let workerPolicy: Partial<HarnessWorkerPolicy> = {};
 const workers = new Map<string, { worker: HarnessAccountWorker; config: string }>();
 /** Replaced after an account change, still finishing their turns. */
 const retired = new Set<HarnessAccountWorker>();
@@ -42,7 +43,8 @@ function accountConfig(account: HarnessAccount): string {
 }
 
 /** `appRoot` holds `workers/` and `harness/`: the packaged `Resources/app`, or `dist/` beside the headless binary. */
-export function configureHarnessRuntime(appRoot: string): void {
+export function configureHarnessRuntime(appRoot: string, policy: Partial<HarnessWorkerPolicy> = {}): void {
+	workerPolicy = policy;
 	paths = {
 		workerPath: join(appRoot, "workers", "harness-worker.js"),
 		chunkPath: join(appRoot, "harness", "pi-sdk.js"),
@@ -78,6 +80,7 @@ export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWor
 		workerPath: paths.workerPath,
 		chunkPath: paths.chunkPath,
 		quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
+		policy: workerPolicy,
 	});
 	workers.set(account.id, { worker, config });
 	return worker;

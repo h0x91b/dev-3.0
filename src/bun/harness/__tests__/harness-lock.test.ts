@@ -1,6 +1,7 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { acquireRunLock, LOCK_FILE, type LockEnv } from "../lock";
 
@@ -89,4 +90,103 @@ describe("acquireRunLock", () => {
 		held.lock.release();
 		expect(existsSync(join(dir, LOCK_FILE))).toBe(false);
 	});
+
+	it("never evicts a fresh lock that appeared while it judged an unreadable stale one", () => {
+		writeLock("{torn", clock - 61_000);
+		let b: ReturnType<typeof acquireRunLock> | undefined;
+		let calls = 0;
+		// C judges the torn lock stale; in that moment B evicts it and links its own. C's late clock
+		// stands for "C looked at the old mtime": it judges B's fresh lock by it, and moves it aside.
+		const c = acquireRunLock(
+			dir,
+			"r-c",
+			env({
+				instance: "c",
+				pid: 3000,
+				// Call 1 stamps C's owner; call 2 is C judging the lock it found.
+				now: () => {
+					calls += 1;
+					if (calls < 2) return clock;
+					b ??= acquireRunLock(dir, "r-b", env({ instance: "b", pid: 2000 }));
+					return clock + 120_000;
+				},
+			}),
+		);
+		expect(b?.ok).toBe(true);
+		expect(c).toEqual({ ok: false, holder: expect.objectContaining({ instance: "b" }) });
+		expect(JSON.parse(readFileSync(join(dir, LOCK_FILE), "utf8")).instance).toBe("b");
+	});
+
+	it("tries again, rather than evicting, when the holder releases while it looks", () => {
+		writeLock(other);
+		let calls = 0;
+		const result = acquireRunLock(
+			dir,
+			"r1",
+			env({
+				// Call 2 is the judging of the holder's lock: the holder releases right then.
+				now: () => {
+					calls += 1;
+					if (calls === 2) unlinkSync(join(dir, LOCK_FILE));
+					return clock;
+				},
+			}),
+		);
+		expect(result.ok).toBe(true);
+		expect(result.ok && result.tookOver).toBeUndefined();
+	});
+
+	it("touch reports a lock another dev3 has taken over", () => {
+		const held = acquireRunLock(dir, "r1", env());
+		if (!held.ok) throw new Error("not acquired");
+		expect(held.lock.touch()).toBe(true);
+		writeLock(other);
+		expect(held.lock.touch()).toBe(false);
+	});
+
+	it("sweeps temp and evicted files a crash left behind, once they are stale", () => {
+		for (const name of [`${LOCK_FILE}.x.r.tmp`, `${LOCK_FILE}.stale-x`, `${LOCK_FILE}.fresh.r.tmp`]) {
+			writeFileSync(join(dir, name), "{}");
+		}
+		const old = new Date(clock - 61_000);
+		utimesSync(join(dir, `${LOCK_FILE}.x.r.tmp`), old, old);
+		utimesSync(join(dir, `${LOCK_FILE}.stale-x`), old, old);
+		expect(acquireRunLock(dir, "r1", env()).ok).toBe(true);
+		expect(readdirSync(dir).sort()).toEqual([LOCK_FILE, `${LOCK_FILE}.fresh.r.tmp`]);
+	});
+});
+
+describe("run.lock across processes", () => {
+	// Each contender is its own process; a crash abandons the lock (sometimes torn) for a stale takeover.
+	it("never lets two live contenders hold it at once", async () => {
+		const shared = mkdtempSync(join(tmpdir(), "harness-lock-procs-"));
+		const contender = resolve(__dirname, "fixtures/lock-contender.ts");
+		const runs = ["a", "b", "c", "d"].map(
+			(id) =>
+				new Promise<number | null>((done) => {
+					const child = spawn("bun", [contender, shared, id, "4000"], { stdio: "ignore" });
+					child.on("close", done);
+				}),
+		);
+		expect(await Promise.all(runs)).toEqual([0, 0, 0, 0]);
+		const lines = readFileSync(join(shared, "contenders.log"), "utf8").trim().split("\n");
+		let holder: string | null = null;
+		let enters = 0;
+		let crashes = 0;
+		for (const line of lines) {
+			const [event, id] = line.split(" ");
+			if (event === "enter") {
+				expect(holder, `${id} entered while ${holder} held the lock`).toBeNull();
+				holder = id;
+				enters += 1;
+			} else {
+				expect(id).toBe(holder);
+				holder = null;
+				if (event === "crash") crashes += 1;
+			}
+		}
+		// The run must actually contend and take over, or it proves nothing.
+		expect(enters).toBeGreaterThan(50);
+		expect(crashes).toBeGreaterThan(0);
+	}, 30_000);
 });

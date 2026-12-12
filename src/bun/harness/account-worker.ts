@@ -111,6 +111,7 @@ export class HarnessAccountWorker {
 	private readonly policy: HarnessWorkerPolicy;
 	private readonly live = new Map<string, LiveTurn>();
 	private exited = false;
+	private stopping = false;
 	private exitReason = "the harness worker exited";
 	private exitCause: HarnessStopCause = "worker-stopped";
 	private turnsStarted = 0;
@@ -164,8 +165,9 @@ export class HarnessAccountWorker {
 		return this.live.size;
 	}
 
+	/** False from the moment it starts stopping: its `exit` event comes later, and a turn sent meanwhile is lost. */
 	get isAlive(): boolean {
-		return !this.exited;
+		return !this.exited && !this.stopping;
 	}
 
 	runTurn(
@@ -173,7 +175,9 @@ export class HarnessAccountWorker {
 		onEvent?: (event: HarnessEvent) => void,
 		deadlines: Partial<HarnessTurnDeadlines> = {},
 	): Promise<HarnessTurnResult> {
-		if (this.exited) return Promise.resolve(interruptedResult(request.runId, this.exitReason, this.exitCause));
+		if (this.exited || this.stopping) {
+			return Promise.resolve(interruptedResult(request.runId, this.exitReason, this.exitCause));
+		}
 		if (this.retireReason) return Promise.resolve(interruptedResult(request.runId, this.retireReason, "worker-stopped"));
 		if (this.live.has(request.runId)) return Promise.reject(new Error(`harness turn ${request.runId} is already running`));
 		this.clearIdleTimer();
@@ -209,7 +213,8 @@ export class HarnessAccountWorker {
 
 	/** Ends the worker: every live turn resolves `interrupted` with `reason`. */
 	async terminate(reason = "the harness worker was stopped", cause: HarnessStopCause = "worker-stopped"): Promise<void> {
-		if (this.exited) return;
+		if (this.exited || this.stopping) return;
+		this.stopping = true;
 		this.exitReason = reason;
 		this.exitCause = cause;
 		this.stopTimers();
