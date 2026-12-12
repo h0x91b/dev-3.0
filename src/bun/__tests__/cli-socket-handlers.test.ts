@@ -1,5 +1,6 @@
 import codexQuestionHookTrace from "./fixtures/codex-0.154-question-hooks.json";
 import { agentPromptLedger } from "../agent-prompt-ledger";
+import { removeAgyPending } from "../agy-session-state";
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vitest";
 import { BOARD_CLEANUP_PROMPT, COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, TASK_REF_UNRESOLVED_PREFIX, getAllowedTransitions, withPresetPrompt, type Project, type Task, type CliRequest, type TaskNote, type TaskMovement, type SharedArtifact, type SharedImage } from "../../shared/types";
 
@@ -970,6 +971,7 @@ describe("task.agentHook", () => {
 				expect(agentPromptLedger.isPromptOpen(task.id, "%8")).toBe(true);
 			} finally {
 				agentPromptLedger.reset();
+				removeAgyPending(task.id, "%8");
 			}
 		}
 	});
@@ -1149,7 +1151,7 @@ describe("task.agentHook", () => {
 			taskId: task.id, harness: "codex", sessionId: "log-test", event: "PostToolUse",
 			toolName: "request_user_input_async", toolUseId: "q", pendingQuestions: true,
 			previousStatus: "in-progress", targetStatus: "user-questions",
-			actualStatus: "user-questions", moveAccepted: true,
+			actualStatus: "user-questions", moveAccepted: true, heldByOtherPane: false,
 		});
 		expect(JSON.stringify(hookInfo.mock.calls)).not.toContain("private");
 		mockAtomicHookUpdate(project, makeTask({ status: "user-questions" }));
