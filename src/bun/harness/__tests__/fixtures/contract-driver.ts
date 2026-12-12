@@ -498,9 +498,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "slow-load"() {
-		// 1 s checks convict after 2–3 s of silence; loading code gets its own, longer window.
-		const policy = { heartbeatCheckMs: 1_000, loadWindowMs: 6_000 };
-		const slow = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "3500" }, policy);
+		// 2 s checks convict after 4–6 s of silence, as in `heartbeat`: 1 s checks convicted a starved CI worker
+		// outside any load. The 7 s spin would be convicted without the load window, which is 12 s.
+		const policy = { heartbeatCheckMs: 2_000, loadWindowMs: 12_000 };
+		const slow = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "7000" }, policy);
 		const healthy = await observe(slow, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
 		const healthyAlive = slow.isAlive;
 		await slow.terminate();

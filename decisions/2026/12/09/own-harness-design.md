@@ -731,6 +731,10 @@ builds, but it would make it the only setting that does.
   `resourceLoader.reload()`. During one, silence convicts only after `loadWindowMs` (120 s); outside, it still convicts
   after two checks. An extension frozen in its own load is still caught, only later. Contract scenario `slow-load`
   covers both cases. Not covered: an extension's `ctx.reload()` in the middle of a turn, which gets no load window.
+  *De-flake (2026-12-12):* the scenario's healthy turn came back `interrupted` on CI twice (PRs 2572 and 2577) and
+  never locally, not even at 10× CPU oversubscription; its 1 s checks convicted after 2 s of silence anywhere outside
+  a load. It now uses 2 s checks like `heartbeat`, a 7 s spin and a 12 s window, and a conviction's error names the
+  silence and whether code was loading, so the next one says where it happened.
 - **Bun is not pi's declared host:** pi targets Node. A silent incompatibility in an untested path (MCP, codemode,
   OAuth) shows up as a turn failure, not a crash. H2a's contract tests are the guard.
 - **pi drift:** events, session format and SDK signatures belong to pi. A version upgrade is a dev3 change with the

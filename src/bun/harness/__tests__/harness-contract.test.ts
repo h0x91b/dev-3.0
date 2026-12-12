@@ -364,9 +364,9 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 
 	it("does not convict a worker that blocks while loading an extension, within the load window", () => {
 		const out = output<{ healthy: Turn; healthyAlive: boolean }>("slow-load");
-		// The whole result, so a CI failure shows the stop cause and error, not only the outcome.
-		expect(out.healthy.result).toMatchObject({ outcome: "settled" });
-		expect(out.healthy.result.stopCause).toBeUndefined();
+		// The stop cause and error too: toMatchObject's diff shows only the keys it was given.
+		const { outcome, stopCause, error } = out.healthy.result;
+		expect({ outcome, stopCause, error }).toEqual({ outcome: "settled", stopCause: undefined, error: undefined });
 		expect(out.healthyAlive).toBe(true);
 	});
 
@@ -374,8 +374,9 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 		const out = output<{ frozen: Turn; frozenAfterMs: number; frozenAlive: boolean }>("slow-load");
 		expect(out.frozen.result.outcome).toBe("interrupted");
 		expect(out.frozen.result.stopCause).toBe("unresponsive-worker");
-		expect(out.frozenAfterMs).toBeGreaterThanOrEqual(6_000);
-		expect(out.frozenAfterMs).toBeLessThan(30_000);
+		expect(out.frozen.result.error).toMatch(/silent for \d+ ms while loading code/);
+		expect(out.frozenAfterMs).toBeGreaterThanOrEqual(12_000);
+		expect(out.frozenAfterMs).toBeLessThan(40_000);
 		expect(out.frozenAlive).toBe(false);
 	});
 
