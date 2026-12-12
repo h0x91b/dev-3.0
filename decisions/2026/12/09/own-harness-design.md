@@ -266,16 +266,23 @@ code stays: pi itself, and extension factories, which pi caches per cwd and clea
     A write pi makes keeps those keys in the file. The MCP extension gets `loadConfig: NO_MCP_CONFIG`, so neither the
     account's nor the project's `mcp.json` spawns a server; MCP comes back as a list dev3 asks consent for, in the
     trusted tier (H5). A `"!command"` value in `auth.json` or `models.json` (pi runs it to resolve a key or header)
-    refuses the turn with an error naming the file and key (`configCommandRefusal`): dev3's own sign-in never writes
-    one.
-  - *No `SYSTEM.md`.* `systemPrompt: ""` stops pi discovering `<agentDir>/SYSTEM.md` (or a trusted project's), which
-    would replace pi's base prompt; dev3's own text goes in through `appendSystemPrompt`, as before.
+    refuses every runtime the worker builds, with an error naming the file and key: `createAccountRuntime`
+    (`account-dir.ts`) runs `configCommandRefusal` before each `ModelRuntime.create` (the turn, the model list and a
+    sign-in). Listing models resolves `auth.json` keys at create, outside any turn. A file that does not parse as
+    strict JSON is refused too, never skipped: pi reads `models.json` with comments and trailing commas, so a lenient
+    file could hide a command dev3 never checked. dev3's own sign-in writes strict JSON and never a command; the fix
+    is to correct the file or remove it and sign in again. The check runs when a runtime is built, so a write during a
+    turn is seen by the next one (pi caches `auth.json` after its first read; not verified end to end).
+  - *No `SYSTEM.md` or `APPEND_SYSTEM.md`.* `systemPrompt: ""` stops pi discovering `<agentDir>/SYSTEM.md` (or a
+    trusted project's), which would replace pi's base prompt, and `appendSystemPrompt` is never undefined, which stops
+    `APPEND_SYSTEM.md`; dev3's own text goes in through `appendSystemPrompt`, as before.
   - *Prompt text it keeps, on purpose.* The account's `AGENTS.md`/`CLAUDE.md` (see below) is where a user gives this
     account standing instructions, the twin of `~/.claude/CLAUDE.md` for a terminal agent. `~/.agents/skills` is
     where dev3 installs its own skills, shared with the terminal agents. Both are writable by any same-user agent,
     review tasks included, and so are an accepted prompt-injection persistence surface: prompt text runs nothing by
     itself, and the terminal agents read the same places.
-  Contract scenario `account-dir-resources` (each of the above fails it when removed) and `account-env-spawn`.
+  Contract scenario `account-dir-resources` (each of the above fails it when removed; a control runs the same files
+  through pi's unwrapped storage and MCP loader and must fire both) and `account-env-spawn`.
 - **The contract test:** H2a runs a `foreignCode` worktree carrying `.pi/extensions` and `.pi/settings.json`, and
   proves neither loads, also after an extension calls `ctx.reload()`.
 
@@ -289,8 +296,8 @@ on) plus the account's variables. MCP stdio servers and extensions' own spawns i
 task's variables through its `spawnHook`. *H2a:* under Bun 1.3.14 a Worker's `env` reaches only its JS `process.env`:
 the sync `child_process` calls and `Bun.spawn`/`spawnSync` without an `env` hand children the app's OS env. The
 worker patches those five to default to its own env before pi loads (`worker-spawn-env.ts`), for what an extension
-spawns. pi's own `!command` config values went through them too until review 2591; a turn now refuses an account
-that has one. The async `child_process` calls already inherit.
+spawns. pi's own `!command` config values went through them too until review 2591; the worker now builds no runtime
+for an account that has one. The async `child_process` calls already inherit.
 
 **Packaging and version (I3).**
 - `@earendil-works/pi-coding-agent` is an exact-version dependency (no `^`). It installs through the Artifactory

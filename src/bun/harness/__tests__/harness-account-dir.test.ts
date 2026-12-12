@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CODE_SETTINGS, configCommandRefusal, findConfigCommand, type SettingsStorageLike, withoutCodeSettings } from "../account-dir";
+import { AccountFilesRefused, CODE_SETTINGS, configCommandRefusal, createAccountRuntime, findConfigCommand, type SettingsStorageLike, withoutCodeSettings } from "../account-dir";
 
 function memoryStorage(global: string | undefined): SettingsStorageLike & { global: string | undefined } {
 	const storage = {
@@ -65,9 +65,40 @@ describe("a `!command` value in the account's auth.json or models.json (review 2
 		const dir = mkdtempSync(join(tmpdir(), "dev3-account-dir-"));
 		expect(configCommandRefusal(dir)).toBeNull();
 		writeFileSync(join(dir, "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "tok" } }));
-		writeFileSync(join(dir, "models.json"), "{ broken");
+		writeFileSync(join(dir, "models.json"), "\uFEFF{}");
 		expect(configCommandRefusal(dir)).toBeNull();
 		writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { p: { apiKey: "!op read secret" } } }));
 		expect(configCommandRefusal(dir)).toMatch(/^This account's models\.json runs a shell command to resolve "providers\.p\.apiKey"/);
 	});
+
+	// pi strips comments and trailing commas from models.json and resolves what is left (review 2591 D-B1).
+	it.each([
+		["a comment", '{\n  // note\n  "providers": { "p": { "apiKey": "!echo ran" } }\n}'],
+		["a trailing comma", '{ "providers": { "p": { "apiKey": "!echo ran" } }, }'],
+		["anything else that is not strict JSON", "{ broken"],
+	])("refuses a file with %s instead of skipping it", (_case, text) => {
+		const dir = mkdtempSync(join(tmpdir(), "dev3-account-dir-"));
+		writeFileSync(join(dir, "models.json"), text);
+		expect(configCommandRefusal(dir)).toMatch(/^This account's models\.json is not plain JSON \(.+\), so dev3 cannot check it for commands\. Fix or remove models\.json\.$/);
+	});
 });
+
+describe("createAccountRuntime (review 2591 D-B2)", () => {
+	const factory = () => {
+		const calls: unknown[] = [];
+		return { calls, create: async (options: unknown) => (calls.push(options), { runtime: true }) };
+	};
+
+	it("checks the files before every runtime it builds, and builds none for a refused account", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "dev3-account-dir-"));
+		const runtime = factory();
+		await expect(createAccountRuntime(runtime, dir, { refreshOnCreate: false })).resolves.toEqual({ runtime: true });
+		expect(runtime.calls).toEqual([{ authPath: join(dir, "auth.json"), modelsPath: join(dir, "models.json"), refreshOnCreate: false }]);
+		writeFileSync(join(dir, "auth.json"), JSON.stringify({ p: { type: "api_key", key: "!touch marker" } }));
+		const refused = createAccountRuntime(runtime, dir);
+		await expect(refused).rejects.toBeInstanceOf(AccountFilesRefused);
+		await expect(refused).rejects.toThrow(/auth\.json runs a shell command to resolve "p\.key"/);
+		expect(runtime.calls).toHaveLength(1);
+	});
+});
+

@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { configCommandRefusal, withoutCodeSettings } from "./account-dir";
+import { AccountFilesRefused, createAccountRuntime, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
@@ -407,15 +407,14 @@ export function startHarnessTurn(
 	};
 
 	const run = async (): Promise<void> => {
-		const commandRefusal = configCommandRefusal(agentDir);
-		if (commandRefusal) {
-			finish("refused", commandRefusal);
+		let modelRuntime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>;
+		try {
+			modelRuntime = await createAccountRuntime(pi.ModelRuntime, agentDir);
+		} catch (error) {
+			if (!(error instanceof AccountFilesRefused)) throw error;
+			finish("refused", error.message);
 			return;
 		}
-		const modelRuntime = await pi.ModelRuntime.create({
-			authPath: join(agentDir, "auth.json"),
-			modelsPath: join(agentDir, "models.json"),
-		});
 		const existing = pi.SessionManager.findById(request.cwd, request.sessionId, request.sessionDir);
 		// Before open(): opening migrates an older header in place, and must never touch a newer one.
 		sessionHeaderVersion = existing ? readSessionHeaderVersion(existing) : undefined;
@@ -455,7 +454,8 @@ export function startHarnessTurn(
 			cwd: request.cwd,
 			agentDir,
 			settingsManager,
-			appendSystemPrompt: request.appendSystemPrompt,
+			// Never undefined: pi would then discover an `APPEND_SYSTEM.md` in the agent dir or the project.
+			appendSystemPrompt: request.appendSystemPrompt ?? [],
 			...harnessLoaderSources(request.extensionPaths),
 			agentsFilesOverride: (base) => ({ agentsFiles: contextFilesFor(base.agentsFiles, request.cwd, request.foreignCode) }),
 			// The terminal protocol would contradict the harness body this turn carries (no panes, turns own the status).

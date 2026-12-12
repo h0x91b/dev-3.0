@@ -68,9 +68,10 @@ export function findConfigCommand(value: unknown, path = ""): string | null {
 }
 
 /**
- * Why a turn must not start on this account: its `auth.json` or `models.json` holds a `"!command"` value, which pi
- * runs to resolve a key or header. dev3's own sign-in never writes one; an agent that did would run it on every
- * later turn. A file that does not parse is pi's to report.
+ * Why the worker must not build a model runtime for this account: its `auth.json` or `models.json` holds a
+ * `"!command"` value, which pi runs to resolve a key or header, or does not parse as strict JSON. pi reads
+ * `models.json` with comments and trailing commas, so a file dev3 cannot check is refused, never skipped. dev3's own
+ * sign-in writes strict JSON and never a command.
  */
 export function configCommandRefusal(agentDir: string): string | null {
 	for (const name of ["auth.json", "models.json"]) {
@@ -79,13 +80,29 @@ export function configCommandRefusal(agentDir: string): string | null {
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
-		} catch {
-			continue;
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			return `This account's ${name} is not plain JSON (${reason}), so dev3 cannot check it for commands. Fix or remove ${name}.`;
 		}
 		const found = findConfigCommand(parsed);
 		if (found) {
-			return `This account's ${name} runs a shell command to resolve "${found}" (a value starting with "!"). dev3 turns do not run commands from account files: replace it with the value itself, or sign in again.`;
+			return `This account's ${name} runs a shell command to resolve "${found}" (a value starting with "!"). dev3 does not run commands from account files: replace it with the value itself, or remove ${name} and sign in again.`;
 		}
 	}
 	return null;
+}
+
+/** An account whose files `configCommandRefusal` refuses; the message says what to fix. */
+export class AccountFilesRefused extends Error {}
+
+type ModelRuntimeFactory<R> = { create(options: { authPath: string; modelsPath: string; refreshOnCreate?: boolean }): Promise<R> };
+
+/**
+ * The only way the worker builds pi's `ModelRuntime` for an account: a turn, the model list and a sign-in alike.
+ * Creating one may resolve every key in `auth.json`, so the files are checked first, each time.
+ */
+export function createAccountRuntime<R>(runtime: ModelRuntimeFactory<R>, agentDir: string, options: { refreshOnCreate?: boolean } = {}): Promise<R> {
+	const refusal = configCommandRefusal(agentDir);
+	if (refusal) return Promise.reject(new AccountFilesRefused(refusal));
+	return runtime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json"), ...options });
 }

@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { appendLedger, readLedger } from "../../ledger";
@@ -183,6 +184,42 @@ export default function (pi) {
 	pi.registerTool({ name: "trusted_tool", label: "x", description: "an installed agent part", parameters: { type: "object", properties: {} }, async execute() { return { content: [{ type: "text", text: "x" }], details: {} }; } });
 }
 `;
+
+/**
+ * Review 2591 D-N1: the same account files through pi's own settings storage and MCP loader, in this process.
+ * Proves the setup fires the npmCommand and the mcp.json server, so the turn's `false` markers mean something.
+ */
+async function unwrappedAccountControl(markers: { npmCommand: string; mcp: string }) {
+	const pi = (await import(pathToFileURL(chunkPath).href)) as typeof import("../../pi-entry");
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const settingsManager = pi.SettingsManager.fromStorage(new pi.FileSettingsStorage(worktree, agentDir), { projectTrusted: false });
+	const resourceLoader = new pi.DefaultResourceLoader({
+		cwd: worktree,
+		agentDir,
+		settingsManager,
+		noExtensions: true,
+		noSkills: true,
+		noPromptTemplates: true,
+		noThemes: true,
+		extensionFactories: [{ name: "mcp", factory: pi.createMcpExtension(), replaceable: true }],
+	});
+	await resourceLoader.reload({ resolveProjectTrust: async () => false }).catch(() => undefined);
+	const npmCommand = existsSync(markers.npmCommand);
+	const modelRuntime = await pi.ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
+	const { session } = await pi.createAgentSession({
+		cwd: worktree,
+		agentDir,
+		modelRuntime,
+		resourceLoader,
+		settingsManager,
+		sessionManager: pi.SessionManager.inMemory(worktree),
+	});
+	await session.bindExtensions({});
+	const deadline = Date.now() + 10_000;
+	while (!existsSync(markers.mcp) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
+	session.dispose();
+	return { npmCommand, mcp: existsSync(markers.mcp) };
+}
 
 const scenarios: Record<string, () => Promise<unknown>> = {
 	async "one-turn"() {
@@ -591,16 +628,24 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// Review 2591 W1: a key resolved by a shell command refuses the turn before anything resolves it.
 		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ fake: { type: "api_key", key: `!${appendTo(markers.authCommand)}` } }));
 		const authCommand = await observe(worker, request({ ...text }));
+		// D-B2: listing models (the conversation view, the model picker) and a sign-in build a runtime too.
+		const refusedOutsideTurns = {
+			models: await worker.models().then(() => null, (error: Error) => error.message),
+			signInProviders: await worker.signInProviders().then(() => null, (error: Error) => error.message),
+		};
 		writeFileSync(join(agentDir, "auth.json"), "{}");
 		// Give a stray MCP server or package lookup time to write its marker.
 		await new Promise((done) => setTimeout(done, 500));
 		await worker.terminate();
+		const markersSeen = Object.fromEntries(Object.entries(markers).map(([key, path]) => [key, existsSync(path)]));
 		const sent = fake.requests.slice(before);
 		const systems = sent.map((r) => r.system).join("\n");
+		const control = await unwrappedAccountControl(markers);
 		return {
 			first: first.result.activeTools,
 			afterReload: { outcome: afterReload.result.outcome, tools: afterReload.result.activeTools },
-			markers: Object.fromEntries(Object.entries(markers).map(([key, path]) => [key, existsSync(path)])),
+			markers: markersSeen,
+			control,
 			skills: Object.fromEntries(
 				["account-dir-skill", "settings-skill", "shared-skill"].map((name) => [name, systems.includes(name)]),
 			),
@@ -608,6 +653,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			templateSentAsTyped: template.requests.length > 0 && sent.some((r) => r.lastText.includes("/acct-template")),
 			systemFromAccount: systems.includes("ACCOUNT-SYSTEM-PROMPT"),
 			authCommand: { outcome: authCommand.result.outcome, error: authCommand.result.error ?? null, requests: authCommand.requests.length },
+			refusedOutsideTurns,
 		};
 	},
 

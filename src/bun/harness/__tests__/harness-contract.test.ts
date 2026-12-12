@@ -366,7 +366,9 @@ describe("the account's agent dir runs nothing in a turn: dev3's explicit list i
 		templateExpanded: boolean;
 		templateSentAsTyped: boolean;
 		systemFromAccount: boolean;
+		control: { npmCommand: boolean; mcp: boolean };
 		authCommand: { outcome: string; error: string | null; requests: number };
+		refusedOutsideTurns: { models: string | null; signInProviders: string | null };
 	};
 	const ACCOUNT_TOOLS = ["account_dir_tool", "settings_ext_tool", "package_tool"];
 
@@ -399,11 +401,20 @@ describe("the account's agent dir runs nothing in a turn: dev3's explicit list i
 	it("runs no command named in the account dir: settings.json npmCommand for an npm: package, mcp.json servers (review 2591 B1, W1)", () => {
 		const out = output<AccountOut>("account-dir-resources");
 		expect(out.markers).toMatchObject({ npmCommand: false, mcp: false });
+		// Control (D-N1): the same files through pi's unwrapped storage and default MCP loader do run both.
+		expect(out.control).toEqual({ npmCommand: true, mcp: true });
 	});
 
 	it("refuses a turn whose auth.json resolves a key by a shell command, before running it (review 2591 W1)", () => {
 		const out = output<AccountOut>("account-dir-resources");
 		expect(out.authCommand).toEqual({ outcome: "refused", error: expect.stringMatching(/auth\.json runs a shell command to resolve "fake\.key"/), requests: 0 });
+		expect(out.markers.authCommand).toBe(false);
+	});
+
+	it("refuses that account outside a turn too: the model list and a sign-in build no runtime over it (review 2591 D-B2)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		const refusal = expect.stringMatching(/auth\.json runs a shell command to resolve "fake\.key"/);
+		expect(out.refusedOutsideTurns).toEqual({ models: refusal, signInProviders: refusal });
 		expect(out.markers.authCommand).toBe(false);
 	});
 
