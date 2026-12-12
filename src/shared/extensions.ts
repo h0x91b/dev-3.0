@@ -3,8 +3,8 @@
  * its validation, and the host-side state. Pure — the bun side does the file I/O and semver.
  */
 
-/** The version of the extension contract (`ctx.board`, `ctx.boardViews`, `ctx.commands`) an extension's `engines.dev3` is matched against. */
-export const EXTENSION_API_VERSION = "1.2.0";
+/** The version of the extension contract (`ctx.board`, `ctx.boardViews`, `ctx.commands`, the `ctx.harness*` slots) an extension's `engines.dev3` is matched against. */
+export const EXTENSION_API_VERSION = "1.3.0";
 
 /** The public author guide; it also tells an agent outside a dev3 clone where the `dev3-extensions` skill comes from. */
 export const EXTENSION_AUTHOR_GUIDE_URL = "https://github.com/h0x91b/dev-3.0/blob/main/docs/extensions.md";
@@ -35,11 +35,29 @@ export interface ExtensionCommandContribution {
 /** At most this many palette commands per extension. */
 export const EXTENSION_MAX_COMMANDS = 32;
 
+/** The dev3-conversation slots (API 1.3.0): each is a list of `{ id }`, registered as `<extension id>:<id>`. */
+export const HARNESS_SLOT_KINDS = ["harnessMarkdownBlocks", "harnessToolRenderers", "harnessPanels"] as const;
+export type HarnessSlotKind = (typeof HARNESS_SLOT_KINDS)[number];
+
+/** At most this many items per extension in each dev3-conversation slot. */
+export const EXTENSION_MAX_HARNESS_ITEMS = 16;
+
 /**
  * The API version each manifest kind arrived in. A manifest using a kind must not admit an older API in
  * `engines.dev3`: on such a host the kind's slot is undeclared and the guard unloads the whole extension.
  */
-export const MANIFEST_KIND_SINCE: Readonly<Record<"commands", string>> = { commands: "1.2.0" };
+export const MANIFEST_KIND_SINCE: Readonly<Record<"commands" | HarnessSlotKind, string>> = {
+	commands: "1.2.0",
+	harnessMarkdownBlocks: "1.3.0",
+	harnessToolRenderers: "1.3.0",
+	harnessPanels: "1.3.0",
+};
+
+/** What a manifest names in one of the `HARNESS_SLOT_KINDS`. */
+export interface ExtensionItemContribution {
+	/** Local id; the registered id is `<extensionId>:<id>`. */
+	id: string;
+}
 
 export interface ExtensionManifest {
 	id: string;
@@ -48,8 +66,8 @@ export interface ExtensionManifest {
 	publisher: string;
 	/** A semver range over `EXTENSION_API_VERSION`. */
 	engines: { dev3: string };
-	/** At least one contribution in total; a kind the manifest leaves out is empty. `commands` since API 1.2.0. */
-	contributes: { boardViews: ExtensionViewContribution[]; commands?: ExtensionCommandContribution[] };
+	/** At least one contribution in total; a kind the manifest leaves out is empty. `commands` since API 1.2.0, the harness kinds since 1.3.0. */
+	contributes: { boardViews: ExtensionViewContribution[]; commands?: ExtensionCommandContribution[] } & Partial<Record<HarnessSlotKind, ExtensionItemContribution[]>>;
 	main: typeof EXTENSION_MAIN_FILE;
 }
 
@@ -231,14 +249,24 @@ export function validateExtensionManifest(raw: unknown, folderName?: string): Ma
 	const contributes = m.contributes && typeof m.contributes === "object" ? (m.contributes as Record<string, unknown>) : {};
 	const views = validateViews(contributes.boardViews);
 	if (!views.ok) return views;
-	const commands = validateCommands(contributes.commands);
+	const commands = validateIdList(contributes.commands, "commands", "command", EXTENSION_MAX_COMMANDS);
 	if (!commands.ok) return commands;
-	if (views.list.length === 0 && commands.list.length === 0) {
-		return { ok: false, error: "contributes must list at least one board view or command" };
+	const harness: Partial<Record<HarnessSlotKind, ExtensionItemContribution[]>> = {};
+	for (const kind of HARNESS_SLOT_KINDS) {
+		const items = validateIdList(contributes[kind], kind, "item", EXTENSION_MAX_HARNESS_ITEMS);
+		if (!items.ok) return items;
+		if (items.list.length > 0) harness[kind] = items.list;
+	}
+	const harnessCount = Object.values(harness).reduce((sum, list) => sum + list.length, 0);
+	if (views.list.length === 0 && commands.list.length === 0 && harnessCount === 0) {
+		return { ok: false, error: "contributes must list at least one board view, command or dev3 conversation item" };
 	}
 	const engineRange = (engines.dev3 as string).trim();
-	if (commands.list.length > 0 && !rangeStartsAtOrAbove(engineRange, MANIFEST_KIND_SINCE.commands)) {
-		return { ok: false, error: `contributes.commands needs engines.dev3 to start at ${MANIFEST_KIND_SINCE.commands} or later, e.g. "^${MANIFEST_KIND_SINCE.commands}"` };
+	for (const kind of ["commands", ...HARNESS_SLOT_KINDS] as const) {
+		const used = kind === "commands" ? commands.list.length > 0 : harness[kind] !== undefined;
+		if (used && !rangeStartsAtOrAbove(engineRange, MANIFEST_KIND_SINCE[kind])) {
+			return { ok: false, error: `contributes.${kind} needs engines.dev3 to start at ${MANIFEST_KIND_SINCE[kind]} or later, e.g. "^${MANIFEST_KIND_SINCE[kind]}"` };
+		}
 	}
 	return {
 		ok: true,
@@ -248,7 +276,7 @@ export function validateExtensionManifest(raw: unknown, folderName?: string): Ma
 			version: m.version,
 			publisher: (m.publisher as string).trim(),
 			engines: { dev3: (engines.dev3 as string).trim() },
-			contributes: { boardViews: views.list, commands: commands.list },
+			contributes: { boardViews: views.list, commands: commands.list, ...harness },
 			main: EXTENSION_MAIN_FILE,
 		},
 	};
@@ -273,18 +301,19 @@ function validateViews(views: unknown): ListValidation<ExtensionViewContribution
 	return { ok: true, list };
 }
 
-function validateCommands(commands: unknown): ListValidation<ExtensionCommandContribution> {
-	if (commands === undefined) return { ok: true, list: [] };
-	if (!Array.isArray(commands)) return { ok: false, error: "contributes.commands must be a list" };
-	if (commands.length > EXTENSION_MAX_COMMANDS) return { ok: false, error: `contributes.commands lists more than ${EXTENSION_MAX_COMMANDS} commands` };
+/** A list of `{ id }`: the shape of `commands` and of every harness kind. `noun` names one entry in errors. */
+function validateIdList(value: unknown, kind: string, noun: string, max: number): ListValidation<{ id: string }> {
+	if (value === undefined) return { ok: true, list: [] };
+	if (!Array.isArray(value)) return { ok: false, error: `contributes.${kind} must be a list` };
+	if (value.length > max) return { ok: false, error: `contributes.${kind} lists more than ${max} ${noun}s` };
 	const seen = new Set<string>();
-	const list: ExtensionCommandContribution[] = [];
-	for (const command of commands) {
-		const c = command as Record<string, unknown> | null;
-		if (!c || typeof c.id !== "string" || !VIEW_ID_PATTERN.test(c.id)) return { ok: false, error: "each command needs an id of a-z, 0-9 and '-'" };
-		if (seen.has(c.id)) return { ok: false, error: `command "${c.id}" is listed twice` };
-		seen.add(c.id);
-		list.push({ id: c.id });
+	const list: { id: string }[] = [];
+	for (const raw of value) {
+		const item = raw as Record<string, unknown> | null;
+		if (!item || typeof item.id !== "string" || !VIEW_ID_PATTERN.test(item.id)) return { ok: false, error: `each ${noun} in contributes.${kind} needs an id of a-z, 0-9 and '-'` };
+		if (seen.has(item.id)) return { ok: false, error: `${noun} "${item.id}" is listed twice in contributes.${kind}` };
+		seen.add(item.id);
+		list.push({ id: item.id });
 	}
 	return { ok: true, list };
 }
@@ -297,6 +326,16 @@ export function extensionViewId(extensionId: string, viewId: string): string {
 /** The full registered id of a contributed palette command. */
 export function extensionCommandId(extensionId: string, commandId: string): string {
 	return `${extensionId}:${commandId}`;
+}
+
+/** The full registered id of an item in one of the `HARNESS_SLOT_KINDS`. */
+export function extensionItemId(extensionId: string, itemId: string): string {
+	return `${extensionId}:${itemId}`;
+}
+
+/** Whether the manifest contributes to any dev3-conversation slot: it then reads the conversations it renders. */
+export function contributesToHarness(manifest: ExtensionManifest): boolean {
+	return HARNESS_SLOT_KINDS.some((kind) => (manifest.contributes[kind]?.length ?? 0) > 0);
 }
 
 /**

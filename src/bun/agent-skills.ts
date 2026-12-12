@@ -545,7 +545,7 @@ const TMUX_OPENAI_YAML = `interface:
 // ---- dev3-extensions skill (write a board-view extension) ----
 
 const EXTENSIONS_SKILL_DESCRIPTION =
-	"Write, install, screenshot and debug a dev3 extension (a Cordis plugin that adds a view to the project board via ctx.board, or commands to the ⇧⌘P palette via ctx.commands). Use when the user wants a custom board view or palette command, a dev3 extension or plugin, asks how to extend dev3, or an extension shows Failed to load, Not trusted, Incompatible or falls back to Kanban.";
+	"Write, install, screenshot and debug a dev3 extension (a Cordis plugin that adds a view to the project board via ctx.board, commands to the ⇧⌘P palette via ctx.commands, or renderers and side panels for a dev3 task's conversation via ctx.harness*). Use when the user wants a custom board view, palette command or conversation renderer, a dev3 extension or plugin, asks how to extend dev3, or an extension shows Failed to load, Not trusted, Incompatible or falls back to Kanban.";
 
 const EXTENSIONS_SKILL_BODY = `# dev3-extensions — write, install, see and debug a dev3 extension
 
@@ -605,9 +605,10 @@ name that differs from the id is rejected.
 | \`id\` | 2–64 chars of \`a-z\`, \`0-9\`, \`-\`, starting with a letter or digit. \`builtin\`, \`dev3\`, \`third-party\`, \`third_party\` are reserved |
 | \`name\`, \`publisher\` | Required, max 80 chars. Shown in Settings and the consent dialog. Trust is bound to \`id\` + \`publisher\`: change the publisher and the user must consent again |
 | \`version\` | Semver, e.g. \`1.2.0\` |
-| \`engines.dev3\` | Semver range over the **extension API version** (\`1.2.0\` today; dev3 names it only in the consent dialog of an incompatible extension), not over the app version. Use \`^1.0.0\` for views only; once you add commands it must admit nothing older than \`1.2.0\` (\`^1.2.0\`), or install refuses it. A range the app does not satisfy leaves it installed but **Incompatible** and off |
+| \`engines.dev3\` | Semver range over the **extension API version** (\`1.3.0\` today; dev3 names it only in the consent dialog of an incompatible extension), not over the app version. Use \`^1.0.0\` for views only; once you add commands it must admit nothing older than \`1.2.0\` (\`^1.2.0\`), and with a \`harness*\` kind nothing older than \`1.3.0\` (\`^1.3.0\`), or install refuses it. A range the app does not satisfy leaves it installed but **Incompatible** and off |
 | \`contributes.boardViews\` | 0–16 views, each \`{ id, label }\`; view id \`a-z0-9-\`, label max 40 chars. The id you register at runtime is \`<extension id>:<view id>\` |
-| \`contributes.commands\` | 0–32 palette commands, each \`{ id }\` (API 1.2.0); the id you register is \`<extension id>:<command id>\`. At least one view or command in total |
+| \`contributes.commands\` | 0–32 palette commands, each \`{ id }\` (API 1.2.0); the id you register is \`<extension id>:<command id>\` |
+| \`contributes.harnessMarkdownBlocks\` / \`harnessToolRenderers\` / \`harnessPanels\` | 0–16 items each, each \`{ id }\` (API 1.3.0); the id you register is \`<extension id>:<item id>\`. At least one contribution of any kind in total |
 | \`main\` | Must be \`"index.js"\` |
 
 \`index.js\` — a complete, working starting point:
@@ -705,8 +706,8 @@ another extension's id), makes dev3 unload the whole extension and mark it **Fai
 | \`run(cmd)\` | Required; may return a promise |
 
 \`cmd\` is the command's own context, **not** your plugin's \`ctx\`: \`projectId\`, \`taskId\` (or \`null\`), \`locale\`,
-\`openDashboard()\`, \`openProject(projectId)\`, \`toast.info/success/error(message)\`; \`when\` gets only the first
-three. No app state, no dispatch. Need the board? Register from a plugin that injects \`board\` too and use that
+\`harnessTask\` (a dev3 task; API 1.3.0), \`openDashboard()\`, \`openProject(projectId)\`,
+\`toast.info/success/error(message)\`; \`when\` gets only the first four. No app state, no dispatch. Need the board? Register from a plugin that injects \`board\` too and use that
 plugin's \`ctx.board\` in \`run\`; its commands then exist only while a board is open. A plugin injecting only
 \`commands\` keeps them everywhere. The palette shows each row with "From <extension name>".
 
@@ -721,6 +722,20 @@ ctx.commands.register({
   },
 });
 \`\`\`
+
+**Conversation slots (API 1.3.0)** — for a dev3 task (it shows a conversation, not a terminal). Inject the slot and
+declare the item under its kind. \`render\` is a plain function: no hooks in it, return elements (your own components
+may use hooks). Full example: \`examples/harness-extension\`; full contract: \`docs/extensions.md\`.
+
+| Slot | Def | Notes |
+|---|---|---|
+| \`ctx.harnessMarkdownBlocks\` | \`{ id, languages, order?, render(block) }\` | A reply's fenced block of a listed lower-case language. \`block\`: \`{ code, language, meta, complete, scope, Markdown }\`. Return \`null\` to pass it on; the end of the chain is the plain code block |
+| \`ctx.harnessToolRenderers\` | \`{ id, tools, order?, render(call, next) }\` | A tool call by name. \`call\`: \`{ id, name, args, state, output, isError, patch, tail, scope }\`. \`next()\` is the rest of the chain ending at dev3's card; null/throw/crash fall back to it. \`ask_user\` is refused |
+| \`ctx.harnessPanels\` | \`{ id, title, order?, when?, component }\` | A dock tab opened by the ⇧⌘P command "Open ‹title›" (dev3 tasks only). \`component\` gets \`{ projectId, taskId, locale, messages, running, close }\` |
+
+Everything handed over is frozen. Never slots: the composer, approvals, \`ask_user\` answers, secret prompts, account
+and model pickers. Markup you build yourself from the agent's text skips dev3's link and image checks: render
+Markdown through \`block.Markdown\` and never load a URL from the conversation on view.
 
 **\`ctx.board\`** — the board on screen. Read and act **only** through it; never reach into dev3's DOM or globals.
 
@@ -879,7 +894,7 @@ is no log file and no CLI for it yet.
 |---|---|---|
 | "This folder is not a dev3 extension: …" on install | Manifest invalid; the message names the field | Fix it against the field table |
 | **Invalid**, "folder name … does not match id" | Folder under \`extensions/\` is named differently from \`id\` | Rename the folder to the id |
-| **Incompatible** | \`engines.dev3\` does not admit API \`1.2.0\` | Use \`^1.0.0\` (\`^1.2.0\` with commands) |
+| **Incompatible** | \`engines.dev3\` does not admit API \`1.3.0\` | Use \`^1.0.0\` (\`^1.2.0\` with commands, \`^1.3.0\` with a \`harness*\` kind) |
 | **Not trusted**, "Added outside dev3" | Copied in by hand, never trusted | User: "Review and trust…" in Settings → Extensions (scoped QA: \`trust_ext\`) |
 | **Not trusted**, "Code changed since you trusted it" | A file or the publisher differs from the recorded hash | User: "Review and trust…" or install again (scoped QA: \`trust_ext\` after the copy; check the publisher) |
 | **Not trusted**, "dev3 now checks extension code — review once" | A trust record with no hash entry: trusted before hashes, or the entry is gone | User: "Review and trust…" once (scoped QA: \`trust_ext\`) |
@@ -892,6 +907,9 @@ is no log file and no CLI for it yet.
 | **Failed to load**, "… builtin: ids are reserved for dev3's own plugins" | A \`builtin:\` id, through your \`ctx\` or \`ctx.root\` | Use your own prefix |
 | "This folder is not a dev3 extension: contributes.commands needs engines.dev3 to start at 1.2.0 …" on install | Commands declared with an older \`engines.dev3\` floor | Use \`^1.2.0\` |
 | **Failed to load**, "Command … needs a title" / "needs a run(cmd) function" | The \`register\` def is missing a valid \`title\` or \`run\` | Fix the def |
+| **Failed to load**, "… needs languages" / "needs tools" / "needs a render(…) function" / "may not render the ask_user tool" | A conversation-slot def is invalid | Fix the def |
+| A fence or tool card looks like dev3's default, status **Active** | The language is not lower-case in the fence, the tool name differs, \`render\` returned \`null\`, or it threw (Settings: "Item callback failed (harness… · <id>)") | Match the names; check the console |
+| "Open ‹title›" missing from ⇧⌘P | The open task is not a dev3 task, or the panel's \`when\` did not return \`true\` | Open a dev3 task; check \`when\` |
 | Your command is missing from ⇧⌘P, status **Active** | Its \`scope\` does not fit the current screen, \`when\` did not return \`true\` (or threw: see Settings), or its plugin injects \`board\` and no board is open | Check scope and \`when\`; open a board |
 | Command runs but throws | Settings row: "Item callback failed (commands · <id>)" with the message | The console line has the stack |
 | Board shows Kanban with a red "This board view failed to load…" notice; Settings says **Active** with "Crashed while rendering (boardViews · <id>)" under it | The component threw while rendering; the choice of view is kept | The console line has the stack |

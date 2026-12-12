@@ -1,8 +1,10 @@
 # Writing a dev3 extension
 
-A dev3 **extension** adds board views (new ways of showing a project or space board next to Kanban and Table) and
-commands in the ⇧⌘P command palette. An extension is a folder with two files and no build tooling required. A complete working example lives in
-[`examples/board-view-extension`](../examples/board-view-extension).
+A dev3 **extension** adds board views (new ways of showing a project or space board next to Kanban and Table),
+commands in the ⇧⌘P command palette, and renderers and side panels for the conversation of a dev3 task. An extension
+is a folder with two files and no build tooling required. Complete working examples live in
+[`examples/board-view-extension`](../examples/board-view-extension) and
+[`examples/harness-extension`](../examples/harness-extension).
 
 > **Extensions are not sandboxed.** They run in the dev3 window with the same rights as dev3 itself. dev3 asks for
 > consent for the exact code you install, asks again whenever that code changes, and every extension can be switched
@@ -55,9 +57,10 @@ my-extension/
 | `id` | 2–64 chars of `a-z`, `0-9`, `-`, starting with a letter or digit. Becomes the install folder name. `builtin`, `dev3`, `third-party` and `third_party` are reserved |
 | `name`, `publisher` | Shown in Settings and in the consent dialog (max 80 chars) |
 | `version` | Semver, e.g. `1.2.0` |
-| `engines.dev3` | A semver range over the **dev3 extension API version** (currently `1.2.0`; the consent dialog of an incompatible extension names it). It tracks the contract below, not the app version. A range this app does not satisfy keeps the extension installed but **incompatible** and off. A manifest that declares `commands` must admit nothing older than `1.2.0` (e.g. `^1.2.0`), or it is refused as invalid |
+| `engines.dev3` | A semver range over the **dev3 extension API version** (currently `1.3.0`; the consent dialog of an incompatible extension names it). It tracks the contract below, not the app version. A range this app does not satisfy keeps the extension installed but **incompatible** and off. A manifest that declares `commands` must admit nothing older than `1.2.0` (e.g. `^1.2.0`), and one that declares a `harness*` kind nothing older than `1.3.0`, or it is refused as invalid |
 | `contributes.boardViews` | 0–16 views, each `{ id, label }`. The registered id must be `<extension id>:<view id>` |
-| `contributes.commands` | 0–32 palette commands, each `{ id }` (API 1.2.0). The registered id must be `<extension id>:<command id>`. A manifest lists at least one view or command |
+| `contributes.commands` | 0–32 palette commands, each `{ id }` (API 1.2.0). The registered id must be `<extension id>:<command id>` |
+| `contributes.harnessMarkdownBlocks`, `harnessToolRenderers`, `harnessPanels` | 0–16 items each, each `{ id }` (API 1.3.0); see [dev3 conversations](#dev3-conversations-api-130). The registered id must be `<extension id>:<item id>`. A manifest lists at least one contribution of any kind |
 | `main` | Must be `index.js` |
 
 ### `index.js`
@@ -153,8 +156,9 @@ export default {
     command, so a `"task"` command's `when` always sees a `taskId`.
   - `run(cmd)`: may return a promise.
 - **`cmd`** is the command's own small context, not the plugin's `ctx`: `projectId` and `taskId` (or `null`) of where the
-  palette was opened, `locale` (`"en"`, `"ru"`, `"es"`), `openDashboard()`, `openProject(projectId)`, and
-  `toast.info` / `toast.success` / `toast.error(message)`. `when` gets only `projectId`, `taskId` and `locale`. There is
+  palette was opened, `locale` (`"en"`, `"ru"`, `"es"`), `harnessTask` (the task is a dev3 task; API 1.3.0),
+  `openDashboard()`, `openProject(projectId)`, and `toast.info` / `toast.success` / `toast.error(message)`. `when`
+  gets only `projectId`, `taskId`, `locale` and `harnessTask`. There is
   no app state and no dispatch on it, by design.
 - **Where it lives decides when it exists.** A plugin with `inject: ["commands"]` alone keeps its commands while the
   extension runs. One that also injects `board` (like the example) starts only while a board is open, so its commands
@@ -165,6 +169,52 @@ export default {
   throws hides only that command; a `run` that throws or rejects is logged. Both are reported like any other
   failure (below) and the palette keeps working. An undeclared id unloads the extension. A `builtin:` id is refused from any extension context (the plugin's own
   `ctx` or `ctx.root`), and unloads the extension.
+
+## dev3 conversations (API 1.3.0)
+
+A **dev3 task** shows its agent's conversation instead of a terminal. Three slots let an extension draw in it.
+Declare each item under its kind in the manifest, then register it from a plugin that injects the slot. The whole
+example: [`examples/harness-extension`](../examples/harness-extension).
+
+```js
+export default {
+  name: "conversation-extras",
+  inject: ["harnessMarkdownBlocks", "harnessToolRenderers", "harnessPanels"],
+  apply(ctx) {
+    ctx.harnessMarkdownBlocks.register({ id: "conversation-extras:csv-table", languages: ["csv"], render: (block) => /* … */ null });
+    ctx.harnessToolRenderers.register({ id: "conversation-extras:test-summary", tools: ["bash"], render: (call, next) => next() });
+    ctx.harnessPanels.register({ id: "conversation-extras:tool-tally", title: "Tool tally", component: ToolTally });
+  },
+};
+```
+
+- **`harnessMarkdownBlocks`** — `{ id, languages, order?, render(block) }`: draws a fenced code block of an agent reply
+  whose language is in `languages` (1–32 names, lower-case; fences match them exactly). `block` is frozen:
+  `{ code, language, meta, complete, scope, Markdown }`, where `meta` is the rest of the fence line or `null`,
+  `complete` is false while the fence is still streaming, `scope` is `{ projectId, taskId, locale }`, and `Markdown`
+  is dev3's own reply renderer, for Markdown inside your block. Return what to draw, or `null` to pass the block on.
+  Renderers of one language run in `order`; when every one passes, or one throws or crashes, the block is the plain
+  code block it would have been.
+- **`harnessToolRenderers`** — `{ id, tools, order?, render(call, next) }`: draws a tool call of the agent whose
+  name is in `tools`. `call` is frozen: `{ id, name, args, state, output, isError, patch, tail, scope }`; `state` is
+  `running`, `done`, `failed`, `unfinished` or `not-run`. `next()` is the rest of the chain, ending at dev3's own card:
+  return it as is, wrap it, or replace it. A `null`, a throw or a crash falls back to `next()`, so a call never
+  vanishes. `ask_user` cannot be listed: its card takes the user's answer.
+- **`harnessPanels`** — `{ id, title, order?, when?, component }`: a side panel in the task's dock. dev3 adds a ⇧⌘P
+  command "Open ‹title›", shown only on a dev3 task and only when `when({ projectId, taskId, locale })` returns
+  exactly `true` (omitted: every dev3 task); it opens the panel as a tab. `title` is a string or `{ en, ru?, es? }`
+  of 1–40 chars. `component` receives `{ projectId, taskId, locale, messages, running, close }`: the stored
+  conversation, frozen, and whether a turn is running. A panel that crashes closes its tab.
+- **`render` is a plain function, not a component.** Do not call hooks in it; return elements, including your own
+  components (which may use hooks). It runs again on every update of a streaming reply.
+- **What the slots never reach.** The composer and what it sends, approvals, the answer to an `ask_user` question,
+  secret prompts and the account and model pickers are dev3's alone; no slot renders them or receives them.
+- **Full trust, honestly.** These slots give you data, not a sandbox. Images in an agent reply load only on a click
+  and links pass dev3's checks *when dev3 draws them*: in `block.Markdown` and in `next()`. Markup you draw yourself
+  from the agent's text — an `<img src>` or an `<a href>` built out of `block.code` or `call.output` — skips those
+  checks, and the agent's text may come from a web page it read. Prefer `block.Markdown` for anything that is
+  Markdown, and never load a URL from the conversation on view.
+- The consent dialog says an extension with any of these kinds reads dev3 agent conversations.
 
 ## Installing
 
@@ -203,8 +253,10 @@ enable them, and show no trust notice.
 - A plugin whose `apply()` throws after the extension has loaded (with `inject: ["board", …]` it starts only once
   a board opens) marks the extension **Failed to load** too, logs `[extensions] <id> failed to start: …` and
   shows the same notice.
+- A conversation renderer that throws or crashes falls back to dev3's own code block or tool card; a crashed panel
+  closes its tab.
 - Every failure of an extension — load, start, a view's render crash, a callback that throws (a command's `when` or
-  `run` included), an id dev3 refuses
+  `run`, a conversation renderer's `render` included), an id dev3 refuses
   — is reported to the app, which keeps the latest one and a short history while it runs. The latest one is
   shown in red under the extension's row in Settings → Extensions, with the slot and item that failed. It clears
   the next time the extension's plugin starts cleanly. Nothing about it leaves your machine. A
@@ -213,4 +265,5 @@ enable them, and show no trust notice.
 ## Privacy
 
 dev3's anonymous telemetry records which board view is active only as `builtin:<id>` or `third_party` — never an
-extension's id or name. Running an extension's command sends nothing.
+extension's id or name. Running an extension's command sends nothing, and neither does anything a conversation slot
+draws.

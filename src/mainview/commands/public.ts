@@ -2,10 +2,11 @@ import type { Locale } from "../i18n";
 import { ALL_LOCALES } from "../i18n/types";
 import { toast } from "../toast";
 import { navigateTo, type AppActionContext } from "../app-actions";
-import { projectIdForRoute, routeTaskId } from "../state";
+import { projectIdForRoute, routeTaskId, type AppState } from "../state";
+import { isDev3Variant } from "../../shared/dev3-agent";
 
 /**
- * The public command contract (extension API 1.2.0): what an extension registers into
+ * The public command contract (extension API 1.2.0; `harnessTask` since 1.3.0): what an extension registers into
  * `ctx.commands` and the narrow context its `when` and `run` receive. Built-ins keep their
  * internal path (`CommandItem`, full `AppActionContext`); nothing here hands out app state.
  * Record: `decisions/2026/12/09/public-command-contract.md`.
@@ -22,6 +23,8 @@ export interface CommandWhenContext {
 	readonly projectId: string | null;
 	readonly taskId: string | null;
 	readonly locale: Locale;
+	/** The current task is a dev3 task (its conversation shows instead of a terminal). Since API 1.3.0. */
+	readonly harnessTask: boolean;
 }
 
 /** What `run` receives: the same facts plus the few things a command may do to the app. */
@@ -105,8 +108,16 @@ export function resolveCommandTitle(title: CommandTitle, locale: Locale): string
 	return typeof title === "string" ? title : (title[locale] ?? title.en);
 }
 
-export function commandWhenContext(where: { projectId?: string | null; taskId?: string | null; locale?: Locale }): CommandWhenContext {
-	return Object.freeze({ projectId: where.projectId ?? null, taskId: where.taskId ?? null, locale: where.locale ?? "en" });
+export function commandWhenContext(where: { projectId?: string | null; taskId?: string | null; locale?: Locale; harnessTask?: boolean }): CommandWhenContext {
+	const taskId = where.taskId ?? null;
+	return Object.freeze({ projectId: where.projectId ?? null, taskId, locale: where.locale ?? "en", harnessTask: taskId !== null && where.harnessTask === true });
+}
+
+/** Whether the app knows `taskId` as a dev3 task: in the open board or in a loaded snapshot. */
+export function isHarnessTaskIn(state: Pick<AppState, "currentProjectTasks" | "taskSnapshots">, taskId: string | null): boolean {
+	if (!taskId) return false;
+	const task = (state.currentProjectTasks ?? []).find((candidate) => candidate.id === taskId) ?? Object.values(state.taskSnapshots ?? {}).flat().find((candidate) => candidate.id === taskId);
+	return !!task && isDev3Variant(task);
 }
 
 function requireId(value: unknown, what: string): string {
@@ -116,7 +127,8 @@ function requireId(value: unknown, what: string): string {
 
 /** Built from the app at run time; the command keeps nothing that reaches past it. */
 export function commandRunContext(app: AppActionContext, locale: Locale): CommandRunContext {
-	const where = commandWhenContext({ projectId: projectIdForRoute(app.state.route), taskId: routeTaskId(app.state.route), locale });
+	const taskId = routeTaskId(app.state.route);
+	const where = commandWhenContext({ projectId: projectIdForRoute(app.state.route), taskId, locale, harnessTask: isHarnessTaskIn(app.state, taskId) });
 	const say = (variant: "info" | "success" | "error") => (message: string) => {
 		const text = String(message);
 		toast[variant](text.length > MAX_TOAST ? `${text.slice(0, MAX_TOAST - 1)}…` : text);

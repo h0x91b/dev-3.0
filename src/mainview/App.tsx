@@ -3617,6 +3617,7 @@ function App() {
 						hasTask: Boolean(routeTaskId(state.route)),
 						projectId: getProjectIdForRoute(state.route) ?? null,
 						taskId: routeTaskId(state.route),
+						harnessTask: harnessTaskIds.has(routeTaskId(state.route) ?? ""),
 						isVirtual: state.projects.find((p) => p.id === getProjectIdForRoute(state.route))?.kind === "virtual",
 						gitless: (() => {
 							const project = state.projects.find((p) => p.id === getProjectIdForRoute(state.route));

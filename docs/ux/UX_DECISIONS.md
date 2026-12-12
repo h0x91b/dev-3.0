@@ -766,7 +766,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 
 2026-11-22 — ⌘1–9 keys are pinned from the row's own ⌘N chip (bible §10 slot pins). Why: decisions/2026/11/22/digit-slot-pins-over-default-order.md.
 
-2026-11-24 — Video in the image viewer gets its own transport (frame step, speed, marker scrubber); timeline comments are `video-time` review anchors. Why: native scrubbers cannot carry markers. Dropped on purpose: volume level (mute only), PiP, OS fullscreen (viewer `f` covers it). Yaml `task_image_viewer`.
+2026-11-24 — Video transport in the image viewer; `video-time` review anchors. Yaml `task_image_viewer`.
 
 2026-11-24 — Library: one menu-only route for every artifact and shown media, a projection of task records (no index file) — bible §4/§5. Why: `decisions/2026/11/24/library-is-a-projection-not-an-index.md`.
 
@@ -778,3 +778,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
 2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, account row = its own harness accounts, no "Runs in" on New Task. Why: one launch pipeline; `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`.
 2026-12-12 — dev3 variant: account fixed (read-only label); the model is picked like `/model`, saved on the task, divider in the transcript. Rejected: per-message account.
+2026-12-12 — Harness UI slots: extension panels = dock tabs opened only from ⇧⌘P; renderers in place. Rejected: a strip by the composer (send path). `harness-ui-plugin-slots`.

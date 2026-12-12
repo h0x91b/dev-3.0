@@ -68,6 +68,9 @@ import { BUILTIN_GO_TO_SOURCES_PLUGIN } from "../../go-to-sources/builtins";
 import FilePreviewModal from "../../components/FilePreviewModal";
 import { BUILTIN_FILE_VIEWERS_PLUGIN } from "../../file-viewers/builtins";
 import { resetFileViewerFailuresForTests } from "../../file-viewers/registry";
+import { HarnessReplyMarkdown } from "../../components/pr-review/markdown";
+import { ToolCardChain } from "../../harness-slots/tool-renderers";
+import { BUILTIN_HARNESS_SLOTS_PLUGIN } from "../../harness-slots/panels";
 
 vi.mock("../../rpc", () => ({
 	isElectrobun: false,
@@ -96,6 +99,7 @@ vi.mock("../../rpc", () => ({
 			getTaskTerminalBackend: vi.fn(() => new Promise(() => {})),
 			getNativeTerminalAvailability: vi.fn(() => new Promise(() => {})),
 			checkHarnessReadiness: vi.fn(() => Promise.resolve({ harnesses: [], usable: ["builtin-claude"], noneInstalled: false })),
+			getHarnessConversation: vi.fn(() => new Promise(() => {})),
 		},
 	},
 }));
@@ -418,6 +422,74 @@ const CASES: CrashCase[] = [
 			expect(getTaskDock("t1").open).toEqual(["fine:panel"]);
 		},
 		logs: callback === "title" ? "title() of task panel crash:panel threw" : "crash:panel",
+	})),
+	...(["render", "component"] as const).map((callback): CrashCase => ({
+		slot: "harnessMarkdownBlocks",
+		callback,
+		contribute(ctx) {
+			ctx.harnessMarkdownBlocks.register({ id: "crash:block", languages: ["csv"], order: 1, render: () => (callback === "render" ? boom() : <Boom />) });
+			ctx.harnessMarkdownBlocks.register({ id: "fine:block", languages: ["csv"], order: 2, render: () => <p data-testid="fine-block">fine</p> });
+		},
+		render() {
+			mount(<HarnessReplyMarkdown projectId="p1" taskId="t1" body={"Reply\n\n```csv\na,b\n```"} />);
+		},
+		async alive() {
+			expect(await screen.findByTestId("fine-block")).toBeInTheDocument();
+			expect(screen.getByText("Reply")).toBeInTheDocument();
+		},
+		logs: callback === "render" ? "[harnessMarkdownBlocks] crash:block render() threw" : "[slots] harnessMarkdownBlocks item crash:block crashed",
+	})),
+	...(["render", "component"] as const).map((callback): CrashCase => ({
+		slot: "harnessToolRenderers",
+		callback,
+		contribute(ctx) {
+			ctx.harnessToolRenderers.register({ id: "crash:tool", tools: ["bash"], order: 1, render: () => (callback === "render" ? boom() : <Boom />) });
+			ctx.harnessToolRenderers.register({ id: "fine:tool", tools: ["bash"], order: 2, render: (_call, next) => <div data-testid="fine-tool">{next()}</div> });
+		},
+		render() {
+			mount(<ToolCardChain id="call-1" name="bash" args={{ command: "ls" }} state="done" result={{ text: "ok", isError: false }} projectId="p1" taskId="t1" />);
+		},
+		alive() {
+			expect(within(screen.getByTestId("fine-tool")).getByTestId("harness-tool-card")).toBeInTheDocument();
+		},
+		logs: callback === "render" ? "[harnessToolRenderers] crash:tool render() threw" : "[slots] harnessToolRenderers item crash:tool crashed",
+	})),
+	...(["component", "when"] as const).map((callback): CrashCase => ({
+		slot: "harnessPanels",
+		callback,
+		builtins: [BUILTIN_COMMANDS_PLUGIN, BUILTIN_HARNESS_SLOTS_PLUGIN],
+		contribute(ctx) {
+			ctx.harnessPanels.register({ id: "crash:panel", title: "Crash panel", ...(callback === "when" ? { when: boom } : {}), component: callback === "component" ? Boom : () => <div /> });
+			ctx.harnessPanels.register({ id: "fine:panel", title: "Fine panel", component: () => <div data-testid="fine-harness-panel" /> });
+		},
+		render() {
+			if (callback === "when") {
+				mount(<CommandPaletteModal context={{ hasProject: true, hasTask: true, projectId: "p1", taskId: "t1", harnessTask: true }} onRun={vi.fn()} onClose={vi.fn()} />);
+				return;
+			}
+			mount(
+				<>
+					<TaskPanelInstances tasks={[{ ...task, agentId: "builtin-dev3" } as Task]} />
+					<div className="flex"><TaskDock taskId="t1" covered={false} canDock /></div>
+				</>,
+			);
+			act(() => {
+				openTaskPanel("t1", "crash:panel");
+				openTaskPanel("t1", "fine:panel");
+			});
+		},
+		async alive() {
+			if (callback === "when") {
+				await user.type(screen.getByRole("textbox"), "Open");
+				const labels = screen.getAllByRole("option").map((option) => option.textContent ?? "");
+				expect(labels.some((label) => label.includes("Open Fine panel"))).toBe(true);
+				expect(labels.some((label) => label.includes("Crash panel"))).toBe(false);
+				return;
+			}
+			expect(await screen.findByTestId("fine-harness-panel")).toBeInTheDocument();
+			await waitFor(() => expect(getTaskDock("t1").open).toEqual(["fine:panel"]));
+		},
+		logs: callback === "when" ? "crash:panel#open" : "[slots] harnessPanels item crash:panel crashed",
 	})),
 	...(["create", "provideLinks", "underlines", "touchAt", "refAt", "dispose"] as const).map((callback): CrashCase => ({
 		slot: "terminalLinks",

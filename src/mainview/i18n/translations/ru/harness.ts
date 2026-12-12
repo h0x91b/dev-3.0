@@ -132,6 +132,7 @@ const harness = {
 	"harnessSignIn.succeeded": "Вход выполнен: {name}",
 	"harnessSignIn.succeededBody": "Теперь harness-задачи могут пользоваться этим аккаунтом.",
 	"harnessSignIn.failed": "Вход не завершился",
+	"harnessPanels.open": "Открыть {title}",
 } as const;
 
 export default harness;
