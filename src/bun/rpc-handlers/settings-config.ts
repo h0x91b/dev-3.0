@@ -60,7 +60,7 @@ import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow
 import { writeShellInit } from "../shell-init";
 import { previewShellPrompt } from "../shell-prompt-preview";
 import { applyOwnHarnessSetting, countHarnessTasks } from "../harness-visibility-switch";
-import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, withoutDev3Agent } from "../../shared/dev3-agent";
 
 /** Reject malformed env maps at the RPC boundary — the UI validates too, but
  *  saves must not depend on the client being well-behaved. */
@@ -631,7 +631,8 @@ async function getAgentsStoreNotice() {
 
 async function saveAgents(params: { agents: CodingAgent[] }): Promise<void> {
 	log.info("→ saveAgents", { count: params.agents.length });
-	await agents.saveAllAgents(params.agents);
+	// The renderer lists the virtual dev3 agent; it is never a stored preset.
+	await agents.saveAllAgents(withoutDev3Agent(params.agents));
 	// The merged list, not what the caller sent: built-in presets and user
 	// overrides only exist merged, and every listener renders that view.
 	getPushMessage()?.("agentsUpdated", await agents.getRendererAgents());

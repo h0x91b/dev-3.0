@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { withoutDev3Agent } from "../../../shared/dev3-agent";
 import type { CodingAgent, ModelCatalogView, ModelSidecarStatus } from "../../../shared/types";
 import {
 	CATALOG_PROVIDER_KINDS,
@@ -245,7 +246,7 @@ export default function ModelCatalogSection({ t }: { t: TFunction }) {
 	useEffect(() => {
 		void load();
 		void refreshStatus();
-		void api.request.getAgents().then(setAgents).catch(() => setAgents([]));
+		void api.request.getAgents().then((a) => setAgents(withoutDev3Agent(a))).catch(() => setAgents([]));
 		const timer = setInterval(() => void refreshStatus(), 4000);
 		return () => clearInterval(timer);
 	}, [load, refreshStatus]);

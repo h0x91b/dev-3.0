@@ -3033,6 +3033,12 @@ describe("handlers.saveAgents", () => {
 		await handlers.saveAgents({ agents: agentList as any });
 		expect(agents.saveAllAgents).toHaveBeenCalledWith(agentList);
 	});
+
+	it("never stores the virtual dev3 agent the renderer lists", async () => {
+		const agentList = [{ id: "a1", name: "Claude" }, { id: "builtin-dev3", name: "dev3" }];
+		await handlers.saveAgents({ agents: agentList as any });
+		expect(agents.saveAllAgents).toHaveBeenCalledWith([agentList[0]]);
+	});
 });
 
 // ================================================================

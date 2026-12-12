@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { withoutDev3Agent } from "../../shared/dev3-agent";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task } from "../../shared/types";
 import { api } from "../rpc";
 import { useEscapeKey } from "../hooks/useEscapeKey";
@@ -38,7 +39,7 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 			api.request.getAgents(),
 			api.request.getGlobalSettings(),
 		]).then(([a, gs]) => {
-			setAgents(a);
+			setAgents(withoutDev3Agent(a));
 			setGlobalSettings(gs);
 
 			let defaultAgentId: string | null = gs.defaultAgentId ?? null;

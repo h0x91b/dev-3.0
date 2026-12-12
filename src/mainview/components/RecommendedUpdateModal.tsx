@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { withoutDev3Agent } from "../../shared/dev3-agent";
 import { createPortal } from "react-dom";
 import { modelRolesForAgent } from "../../shared/model-catalog";
 import {
@@ -55,7 +56,7 @@ export default function RecommendedUpdateModal({
 		try {
 			// Re-read rather than patch what this modal was opened with: settings may
 			// have been edited in another window while it sat open.
-			const agents = await api.request.getAgents();
+			const agents = withoutDev3Agent(await api.request.getAgents());
 			// The catalog matters even more than the agents do. `modelCatalogSave`
 			// REPLACES the catalog and forgets the keys of providers missing from what
 			// it is handed, so writing the snapshot this modal rendered from would

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { withoutDev3Agent } from "../../../shared/dev3-agent";
 import type {
 	AgentCheckResult,
 	AgentConfiguration,
@@ -88,7 +89,7 @@ type LibrarySelection = { kind: "agent" } | { kind: "preset"; configId: string }
 
 export default function AgentSettingsSection({
 	t,
-	agents,
+	agents: launchAgents,
 	globalSettings,
 	onAgentsChange,
 	onDefaultAgentChange,
@@ -100,6 +101,8 @@ export default function AgentSettingsSection({
 	onFocusPresetHandled,
 }: AgentSettingsSectionProps) {
 	const toggleFavorite = useToggleFavorite(onGlobalSettingsChange);
+	// dev3 may be the default agent, but it has no command or presets to edit and never coordinates.
+	const agents = useMemo(() => withoutDev3Agent(launchAgents), [launchAgents]);
 	const [leanForcedByEnv, setLeanForcedByEnv] = useState(false);
 	useEffect(() => {
 		api.request
@@ -123,7 +126,7 @@ export default function AgentSettingsSection({
 	const [agentSavingId, setAgentSavingId] = useState<string | null>(null);
 	const [agentCopied, setAgentCopied] = useState<{ agentId: string; command: string } | null>(null);
 
-	const selectedDefaultAgent = agents.find(
+	const selectedDefaultAgent = launchAgents.find(
 		(agent) => agent.id === globalSettings.defaultAgentId,
 	);
 	const defaultAgentConfigs = selectedDefaultAgent?.configurations || [];
@@ -328,7 +331,7 @@ export default function AgentSettingsSection({
 				</p>
 				<AgentConfigPicker
 					idPrefix="default-agent"
-					agents={agents}
+					agents={launchAgents}
 					agentId={globalSettings.defaultAgentId}
 					configId={globalSettings.defaultConfigId}
 					agentAvailability={agentAvailability}
