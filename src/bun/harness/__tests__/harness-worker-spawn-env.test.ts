@@ -42,9 +42,17 @@ describe("inheritWorkerEnvInSpawns", () => {
 			["ls", { cwd: "/x", env: ENV }],
 		]);
 		expect(calls.spawnSync).toEqual([
-			["ls", { env: ENV }],
+			["ls", undefined, { env: ENV }],
 			["ls", ["-l"], { encoding: "utf8", env: ENV }],
 		]);
+	});
+
+	it("keeps the options after an undefined or null args, as Node does", () => {
+		const { calls, childProcess: cp, call } = fakes();
+		call(cp, "spawnSync", "sh", undefined, { input: "data" });
+		call(cp, "execFileSync", "pwd", null, { cwd: "/usr", timeout: 5 });
+		expect(calls.spawnSync).toEqual([["sh", undefined, { input: "data", env: ENV }]]);
+		expect(calls.execFileSync).toEqual([["pwd", null, { cwd: "/usr", timeout: 5, env: ENV }]]);
 	});
 
 	it("keeps an explicit env, and fills an explicit undefined one", () => {

@@ -36,6 +36,7 @@ const SCENARIOS = [
 	"hung-abort",
 	"spin-terminate",
 	"abort-cold",
+	"abort-setup",
 	"shutdown",
 	"account-env-spawn",
 	"worker-env",
@@ -191,6 +192,14 @@ describe("§5: containment", () => {
 		expect(out.requests).toBe(0);
 		expect(out.warm.result.outcome).toBe("settled");
 	});
+
+	it.each(["session_start", "input", "before_agent_start"])(
+		"honours a cancel inside the %s handlers: no model request, no tool",
+		(stage) => {
+			const out = output<Record<string, { outcome: string; requests: number; toolStarts: number }>>("abort-setup");
+			expect(out[stage]).toEqual(expect.objectContaining({ outcome: "aborted", requests: 0, toolStarts: 0 }));
+		},
+	);
 
 	it("ends every turn with session_shutdown, so extensions close what session_start opened", () => {
 		const out = output<{ first: Turn; second: Turn; afterTwo: string[]; hung: Turn; hungMs: number; next: Turn }>(

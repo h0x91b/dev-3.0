@@ -34,7 +34,8 @@ export function inheritWorkerEnvInSpawns(targets: SpawnTargets, env: NodeJS.Proc
 	for (const name of ["execFileSync", "spawnSync"] as const) {
 		const original = cp[name] as AnyFn;
 		cp[name] = function (file: unknown, args?: unknown, options?: unknown) {
-			if (Array.isArray(args)) return original.call(this, file, args, withEnv(options, env));
+			// Node takes `args` as null/undefined with options after it; only an object in that slot is the options.
+			if (Array.isArray(args) || args == null) return original.call(this, file, args, withEnv(options, env));
 			return original.call(this, file, withEnv(args, env));
 		};
 	}

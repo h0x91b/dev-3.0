@@ -273,6 +273,32 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { result, events, requests: fake.requests.length - before - warm.requests.length, warm };
 	},
 
+	async "abort-setup"() {
+		// A cancel inside each async setup stage pi runs before its agent run exists.
+		const stages: Record<string, unknown> = {};
+		for (const stage of ["session_start", "input", "before_agent_start"]) {
+			const marker = join(workDir, `held-${stage}`);
+			const worker = spawnWorker({ CONTRACT_HOLD_STAGE: stage, CONTRACT_HOLD_MARKER: marker });
+			const before = fake.requests.length;
+			const events: string[] = [];
+			const req = request({ extensionPaths: [join(extDir, "hold.ts")] });
+			const pending = worker.runTurn(req, (event) => events.push(event.type));
+			await waitFor(() => existsSync(marker), `the held ${stage} stage`);
+			worker.abort(req.runId, 10_000);
+			const result = await pending;
+			// Had the turn gone on, its model requests and bash call would have landed by now.
+			await Bun.sleep(500);
+			stages[stage] = {
+				outcome: result.outcome,
+				error: result.error,
+				requests: fake.requests.length - before,
+				toolStarts: events.filter((type) => type === "tool_execution_start").length,
+			};
+			await worker.terminate();
+		}
+		return stages;
+	},
+
 	async shutdown() {
 		const log = join(workDir, "lifecycle.log");
 		const worker = spawnWorker({ CONTRACT_LIFECYCLE_LOG: log });

@@ -62,6 +62,16 @@ dev3-style gate extension. Nothing was installed and no global config was touche
   *H2a:* a cancel can also land before any session exists: a fresh worker spends 0.2–0.5 s (seconds on a slow CI box)
   importing the chunk. The worker keeps an abort for a turn still loading pi and ends that turn `aborted` before it
   starts, so no model request and no tool runs (contract scenario `abort-cold`).
+- A cancel can also be lost inside pi's own setup. `session.abort()` stops only a run that already exists, and pi
+  clears an earlier request when the run starts. Extensions' `session_start` and `input` handlers run before that.
+  The fix is structural rather than one patch per window: every turn loads dev3's cancel guard first
+  (`cancelGuard` in `turn.ts`). Once the turn is cancelled, the guard:
+  - blocks every `tool_call`;
+  - aborts the run at `agent_start`, before its first model request.
+
+  The turn also stops before `prompt()` if the cancel landed during `session_start`. Contract scenario
+  `abort-setup` holds `session_start`, `input` and `before_agent_start` open and cancels inside each: 0 model
+  requests and no tool.
 
 ### 2. Transcript on disk
 

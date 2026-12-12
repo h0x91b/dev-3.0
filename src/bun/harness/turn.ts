@@ -37,6 +37,31 @@ export function projectTrustFor(request: Pick<HarnessTurnRequest, "foreignCode" 
 	return !request.foreignCode && request.projectTrusted === true;
 }
 
+type ExtensionFactory = ConstructorParameters<PiModule["DefaultResourceLoader"]>[0]["extensionFactories"] extends
+	| (infer F)[]
+	| undefined
+	? F extends { factory: infer G }
+		? G
+		: never
+	: never;
+
+export const CANCELLED_TOOL_REASON = "The turn was cancelled.";
+
+/**
+ * dev3's cancel guard, loaded first in every turn. pi stops a run only once it exists, and
+ * clears a request made before that; extensions' `session_start` and `input` handlers run
+ * earlier. Whatever window a cancel lands in, after it no tool executes and the run that
+ * follows stops at `agent_start`, before its first model request.
+ */
+export function cancelGuard(signal: AbortSignal): ExtensionFactory {
+	return (pi) => {
+		pi.on("tool_call", () => (signal.aborted ? { block: true, reason: CANCELLED_TOOL_REASON, terminate: true } : undefined));
+		pi.on("agent_start", (_event, ctx) => {
+			if (signal.aborted) ctx.abort();
+		});
+	};
+}
+
 /** Whether `path` is `root` or inside it. */
 export function isInsideDir(path: string, root: string): boolean {
 	const rel = relative(root, path);
@@ -126,6 +151,7 @@ export function startHarnessTurn(
 	let unsubscribe: (() => void) | null = null;
 	let finished = false;
 	let aborted = false;
+	const cancel = new AbortController();
 	let resolveDone!: (result: HarnessTurnResult) => void;
 	const done = new Promise<HarnessTurnResult>((resolve) => {
 		resolveDone = resolve;
@@ -190,6 +216,7 @@ export function startHarnessTurn(
 			agentsFilesOverride: (base) => ({ agentsFiles: contextFilesFor(base.agentsFiles, request.cwd, request.foreignCode) }),
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
+				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: "tool-search", factory: pi.createToolSearchExtension(), replaceable: true },
 				{ name: "mcp", factory: pi.createMcpExtension(), replaceable: true },
@@ -235,7 +262,11 @@ export function startHarnessTurn(
 		});
 		// Headless until H4b brings host UI: extensions see no UI, so confirm/select get pi's defaults.
 		await session.bindExtensions({});
-		if (finished) return;
+		// A cancel during the session_start handlers: never prompt.
+		if (cancel.signal.aborted) {
+			finish("aborted");
+			return;
+		}
 		await session.prompt(request.prompt);
 		finish(aborted ? "aborted" : "settled");
 	};
@@ -247,6 +278,7 @@ export function startHarnessTurn(
 		async abort(graceMs) {
 			if (finished) return "not-running";
 			aborted = true;
+			cancel.abort();
 			if (!session) {
 				finish("aborted");
 				return "aborted";
