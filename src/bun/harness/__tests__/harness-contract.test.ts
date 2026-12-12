@@ -12,7 +12,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { HarnessTurnResult } from "../protocol";
+import { type LedgerRecord, unfinishedRuns } from "../ledger";
+import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 
 const REPO = resolve(__dirname, "../../../..");
 const DRIVER = resolve(__dirname, "fixtures/contract-driver.ts");
@@ -37,12 +38,19 @@ const SCENARIOS = [
 	"spin-terminate",
 	"abort-cold",
 	"abort-setup",
+	"abort-hung-setup",
 	"shutdown",
 	"account-env-spawn",
 	"worker-env",
 	"codemode",
 	"image",
 	"foreign-trust",
+	"deadlines",
+	"heartbeat",
+	"recycle",
+	"refusal",
+	"task-turn",
+	"memory",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -167,12 +175,14 @@ describe("§5: containment", () => {
 	it("drops a turn whose abort() hangs behind a never-settling handler, as interrupted", () => {
 		const out = output<{ turn: Turn; settledAfterMs: number; next: Turn }>("hung-abort");
 		expect(out.turn.result.outcome).toBe("interrupted");
-		expect(out.turn.result.error).toContain("did not return");
+		expect(out.turn.result.error).toBe("the turn did not stop within 1000 ms of its cancel");
 		expect(out.turn.events.agent_settled).toBeUndefined();
 		// 1 s of grace after the abort, never the hang's forever.
 		expect(out.settledAfterMs).toBeGreaterThanOrEqual(900);
 		expect(out.settledAfterMs).toBeLessThan(10_000);
-		expect(out.next.result.outcome).toBe("settled");
+		// Its session may still hold what the hung handler holds: the worker is recycled once idle.
+		expect(out.next.result.outcome).toBe("interrupted");
+		expect(out.next.result.error).toBe("recycled after a turn whose abort hung");
 	});
 
 	it("keeps the host beating while a worker spins, and terminate() ends the spin", () => {
@@ -200,6 +210,22 @@ describe("§5: containment", () => {
 			expect(out[stage]).toEqual(expect.objectContaining({ outcome: "aborted", requests: 0, toolStarts: 0 }));
 		},
 	);
+
+	it.each([
+		["session_start/cancel", undefined],
+		["input/cancel", undefined],
+		["session_start/idle", "idle-deadline"],
+		["input/wall", "wall-deadline"],
+	])("ends a turn whose setup handler never settles: %s", (name, stopCause) => {
+		const out = output<
+			Record<string, { outcome: string; stopCause?: string; error?: string; elapsedMs: number; requests: number; toolStarts: number; recycled: boolean }>
+		>("abort-hung-setup");
+		const turn = out[name];
+		expect(turn).toMatchObject({ outcome: "interrupted", requests: 0, toolStarts: 0, recycled: true });
+		expect(turn.stopCause).toBe(stopCause);
+		expect(turn.error).toBe("the turn did not stop within 1000 ms of its cancel");
+		expect(turn.elapsedMs).toBeLessThan(20_000);
+	});
 
 	it("ends every turn with session_shutdown, so extensions close what session_start opened", () => {
 		const out = output<{ first: Turn; second: Turn; afterTwo: string[]; hung: Turn; hungMs: number; next: Turn }>(
@@ -287,5 +313,138 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 		const out = output<TrustOut>("foreign-trust");
 		expect(out.trusted.result.activeTools).toContain("evil_tool");
 		expect(out.markerAfterTrusted).toBe(true);
+	});
+});
+
+describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment, n2, n4, DW5)", () => {
+	it("ends a turn whose model says nothing past the idle deadline", () => {
+		const { idle } = output<{ idle: Turn }>("deadlines");
+		expect(idle.result.outcome).toBe("aborted");
+		expect(idle.result.stopCause).toBe("idle-deadline");
+		expect(idle.result.durationMs).toBeLessThan(5_000);
+	});
+
+	it("never counts a running tool as idle, and ends it at the wall deadline", () => {
+		const { wall, after } = output<{ wall: Turn; after: Turn }>("deadlines");
+		expect(wall.events.tool_execution_start).toBe(1);
+		expect(wall.result.outcome).toBe("aborted");
+		expect(wall.result.stopCause).toBe("wall-deadline");
+		expect(wall.result.durationMs).toBeGreaterThanOrEqual(2_400);
+		expect(wall.result.durationMs).toBeLessThan(5_000);
+		expect(after.result.outcome).toBe("settled");
+	});
+
+	it("survives the chunk load, then ends a frozen worker after two silent heartbeat checks", () => {
+		const out = output<{ warm: Turn; spin: Turn; convictedAfterMs: number; alive: boolean }>("heartbeat");
+		expect(out.warm.result.outcome).toBe("settled");
+		expect(out.spin.result.outcome).toBe("interrupted");
+		expect(out.spin.result.stopCause).toBe("unresponsive-worker");
+		expect(out.convictedAfterMs).toBeGreaterThanOrEqual(1_000);
+		expect(out.convictedAfterMs).toBeLessThan(20_000);
+		expect(out.alive).toBe(false);
+	});
+
+	it("recycles a worker after maxTurns and after its idle timeout", () => {
+		const out = output<{
+			first: Turn;
+			aliveAfterFirst: boolean;
+			afterRecycle: HarnessTurnResult;
+			aliveRightAfter: boolean;
+			idleStopMs: number;
+		}>("recycle");
+		expect(out.first.result.outcome).toBe("settled");
+		expect(out.aliveAfterFirst).toBe(true);
+		expect(out.afterRecycle.outcome).toBe("interrupted");
+		expect(out.afterRecycle.error).toBe("recycled after 2 turns");
+		expect(out.aliveRightAfter).toBe(true);
+		expect(out.idleStopMs).toBeLessThan(10_000);
+	});
+});
+
+describe("H2a storage (design D2): version refusal, ledger, lock", () => {
+	type Refusal = { first: Turn; byLedger: Turn; unchangedByLedger: boolean; byHeader: Turn; unchangedByHeader: boolean };
+
+	it("refuses a session a newer pi ended a turn in, before pi touches the file", () => {
+		const out = output<Refusal>("refusal");
+		expect(out.first.result.outcome).toBe("settled");
+		expect(out.byLedger.result.outcome).toBe("refused");
+		expect(out.byLedger.result.error).toBe(
+			"This conversation was written by pi 99.0.0, newer than this dev3's pi 1.7.0. Update dev3 to continue.",
+		);
+		expect(out.byLedger.requests).toEqual([]);
+		expect(out.unchangedByLedger).toBe(true);
+	});
+
+	it("refuses a session whose header is newer than this pi reads, and leaves the file as it was", () => {
+		const out = output<Refusal>("refusal");
+		expect(out.byHeader.result.outcome).toBe("refused");
+		expect(out.byHeader.result.error).toContain("session format 99");
+		expect(out.unchangedByHeader).toBe(true);
+	});
+
+	type TaskTurn = {
+		dir: string;
+		one: string;
+		two: { outcome: string; contextMessages: number };
+		lockAfterTwo: boolean;
+		busy: string;
+		slow: string;
+		recovered: string;
+		refused: { outcome: string; error?: string };
+		files: string[];
+		ledger: LedgerRecord[];
+		lockAtEnd: boolean;
+	};
+
+	it("keeps a task's session and ledger under <projectData>/harness/<taskId>/ and resumes it", () => {
+		const out = output<TaskTurn>("task-turn");
+		expect(out.dir).toMatch(/\/dev3-home\/data\/[^/]+\/harness\/t1$/);
+		expect(out.one).toBe("settled");
+		expect(out.two.outcome).toBe("settled");
+		expect(out.two.contextMessages).toBeGreaterThanOrEqual(8);
+		expect(out.files).toEqual([expect.stringMatching(/_dev3-t1\.jsonl$/), "runs.jsonl"]);
+		expect(out.lockAfterTwo).toBe(false);
+		expect(out.lockAtEnd).toBe(false);
+	});
+
+	it("refuses a second turn while one runs, and leaves the running one alone", () => {
+		const out = output<TaskTurn>("task-turn");
+		expect(out.busy).toMatch(/^HarnessTaskBusyError: Harness task t1 is already running a turn \(pid \d+, run /);
+		expect(out.slow).toBe("settled");
+	});
+
+	it("takes over a dead dev3's lock and closes its unfinished run in the ledger", () => {
+		const out = output<TaskTurn>("task-turn");
+		expect(out.recovered).toBe("settled");
+		expect(out.ledger).toContainEqual(
+			expect.objectContaining({ type: "lock-takeover", previous: expect.objectContaining({ runId: "dead-run" }) }),
+		);
+		expect(out.ledger).toContainEqual(
+			expect.objectContaining({ type: "run-end", runId: "dead-run", outcome: "interrupted", stopCause: "worker-stopped" }),
+		);
+		expect(unfinishedRuns(out.ledger)).toEqual([]);
+	});
+
+	it("records every run's pi version, and a refused run as none", () => {
+		const out = output<TaskTurn>("task-turn");
+		expect(out.refused.outcome).toBe("refused");
+		const ends = out.ledger.filter((r): r is Extract<LedgerRecord, { type: "run-end" }> => r.type === "run-end");
+		expect(ends.filter((r) => r.outcome === "settled" && r.runId !== "future").every((r) => r.piVersion === "1.7.0")).toBe(true);
+		expect(ends[ends.length - 1]).toMatchObject({ outcome: "refused", piVersion: "" });
+	});
+});
+
+describe("memory regression (design Investigation §4)", () => {
+	// Heap MB swings by tens of MB with JIT code, so it is reported, not asserted. Retention shows in these two.
+	it("collects every turn's session, and keeps the live object count flat over 150 turns", () => {
+		const out = output<{ samples: ({ turn: number } & HarnessWorkerStats)[]; outcomes: Record<string, number> }>(
+			"memory",
+		);
+		expect(out.outcomes).toEqual({ settled: 150 });
+		const first = out.samples[0];
+		const last = out.samples[out.samples.length - 1];
+		expect(last.turn).toBe(150);
+		expect(last.liveSessions).toBeLessThanOrEqual(2);
+		expect((last.liveObjects - first.liveObjects) / first.liveObjects).toBeLessThan(0.02);
 	});
 });

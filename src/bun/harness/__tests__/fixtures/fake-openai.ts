@@ -41,6 +41,7 @@ export const FAKE_MODELS = [
 	"fake-slow",
 	"fake-batch",
 	"fake-env",
+	"fake-sleep",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -129,6 +130,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 					{ name: "read", args: { path: "README.md" } },
 					{ name: "bash", args: { command: "echo batch" } },
 				]);
+			} else if (body.model === "fake-sleep") {
+				parts = toolCalls([{ name: "bash", args: { command: "sleep 5; echo slept" } }]);
 			} else if (body.model === "fake-env") {
 				const vars = ["PI_CODING_AGENT_DIR", "ACCOUNT_ONLY", "TASK_ONLY", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY"];
 				parts = toolCalls([{ name: "bash", args: { command: `echo ${vars.map((v) => `${v}=$${v}`).join(" ")}` } }]);

@@ -7,6 +7,8 @@ export default function (pi: ExtensionAPI) {
 	const hold = async (name: string) => {
 		if (name !== stage) return;
 		appendFileSync(process.env.CONTRACT_HOLD_MARKER ?? "/dev/null", `${name}\n`);
+		// "forever": a handler that never settles.
+		if (process.env.CONTRACT_HOLD_MS === "forever") await new Promise(() => {});
 		await new Promise((resolve) => setTimeout(resolve, Number(process.env.CONTRACT_HOLD_MS ?? 1_500)));
 	};
 	pi.on("session_start", () => hold("session_start"));

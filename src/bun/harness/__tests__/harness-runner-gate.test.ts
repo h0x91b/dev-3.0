@@ -117,4 +117,44 @@ describe("harnessAccountWorker", () => {
 		expect(liveHarnessWorkerCount()).toBe(0);
 		expect(harnessAccountWorker(account)).not.toBe(first);
 	});
+
+	it("replaces an account's worker when its agent dir or env changes, and keeps it otherwise", () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		const first = harnessAccountWorker({ ...account, env: { KEY: "a", OTHER: "x" } });
+		expect(harnessAccountWorker({ ...account, env: { OTHER: "x", KEY: "a" } })).toBe(first);
+		const rotated = harnessAccountWorker({ ...account, env: { KEY: "b", OTHER: "x" } });
+		expect(rotated).not.toBe(first);
+		// It had no live turn, so it stopped at once.
+		expect(first.isAlive).toBe(false);
+		expect(spawned.workers[1].options.env.KEY).toBe("b");
+		const moved = harnessAccountWorker({ id: account.id, agentDir: "/elsewhere", env: { KEY: "b", OTHER: "x" } });
+		expect(moved).not.toBe(rotated);
+		expect(liveHarnessWorkerCount()).toBe(1);
+	});
+
+	it("lets a replaced worker finish its live turn before it stops", async () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		const first = harnessAccountWorker(account);
+		const turn = first.runTurn({
+			runId: "r1",
+			taskId: "t",
+			cwd: "/w",
+			sessionDir: "/s",
+			sessionId: "s",
+			prompt: "go",
+			foreignCode: false,
+			taskEnv: {},
+		});
+		harnessAccountWorker({ ...account, env: { KEY: "rotated" } });
+		expect(first.isAlive).toBe(true);
+		expect(liveHarnessWorkerCount()).toBe(2);
+		await expect(first.runTurn({ runId: "r2", taskId: "t", cwd: "/w", sessionDir: "/s", sessionId: "s", prompt: "go", foreignCode: false, taskEnv: {} })).resolves.toMatchObject({ outcome: "interrupted", error: "the account's settings changed" });
+		await stopAllHarnessWorkers("test");
+		await expect(turn).resolves.toMatchObject({ outcome: "interrupted", error: "test" });
+		expect(liveHarnessWorkerCount()).toBe(0);
+	});
 });

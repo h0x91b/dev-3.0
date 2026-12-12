@@ -1,0 +1,111 @@
+/**
+ * One harness turn for one task, end to end on the host: the task's D2 folder, the run lock, the
+ * ledger, the version refusal's input, and the deadlines. H4a's `harness` delivery arm calls this.
+ */
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
+import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worker";
+import { appendLedger, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
+import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
+import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+
+/** pi's session id for a task; its file is `<timestamp>_dev3-<taskId>.jsonl` (D2). */
+export function harnessSessionId(taskId: string): string {
+	return `dev3-${taskId}`;
+}
+
+export class HarnessTaskBusyError extends Error {
+	constructor(
+		readonly taskId: string,
+		readonly holder: { pid: number; runId: string } | null,
+	) {
+		super(
+			holder
+				? `Harness task ${taskId} is already running a turn (pid ${holder.pid}, run ${holder.runId})`
+				: `Harness task ${taskId} is locked by another dev3`,
+		);
+		this.name = "HarnessTaskBusyError";
+	}
+}
+
+export interface HarnessTaskTurn {
+	dev3Home: string;
+	project: StorageProject;
+	task: { id: string; worktreePath: string; foreignCode?: boolean };
+	worker: HarnessAccountWorker;
+	prompt: string;
+	model?: HarnessTurnRequest["model"];
+	projectTrusted?: boolean;
+	taskEnv?: Record<string, string>;
+	extensionPaths?: string[];
+	appendSystemPrompt?: string[];
+	defaultTools?: string[];
+	deadlines?: Partial<HarnessTurnDeadlines>;
+	onEvent?: (event: HarnessEvent) => void;
+}
+
+/** Runs one turn under the task's lock. Throws `HarnessTaskBusyError` when another turn holds it. */
+export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<HarnessTurnResult> {
+	const dir = harnessTaskDataDir(turn.dev3Home, turn.project, turn.task.id);
+	mkdirSync(dir, { recursive: true });
+	const runId = randomUUID();
+	const acquired = acquireRunLock(dir, runId);
+	if (!acquired.ok) throw new HarnessTaskBusyError(turn.task.id, acquired.holder);
+	const { lock } = acquired;
+	const toucher = setInterval(() => lock.touch(), LOCK_TOUCH_MS);
+	try {
+		const records = readLedger(dir);
+		if (acquired.tookOver) {
+			appendLedger(dir, { type: "lock-takeover", at: new Date().toISOString(), previous: acquired.tookOver, instance: DEV3_INSTANCE });
+		}
+		// We hold the lock, so every unfinished run died with the dev3 that ran it.
+		for (const deadRun of unfinishedRuns(records)) {
+			appendLedger(dir, {
+				type: "run-end",
+				runId: deadRun,
+				at: new Date().toISOString(),
+				outcome: "interrupted",
+				stopCause: "worker-stopped",
+				error: "dev3 exited during this turn",
+				piVersion: "",
+			});
+		}
+		appendLedger(dir, { type: "run-start", runId, at: new Date().toISOString(), pid: process.pid, instance: DEV3_INSTANCE });
+		const result = await turn.worker.runTurn(
+			{
+				runId,
+				taskId: turn.task.id,
+				cwd: turn.task.worktreePath,
+				sessionDir: dir,
+				sessionId: harnessSessionId(turn.task.id),
+				prompt: turn.prompt,
+				model: turn.model,
+				foreignCode: turn.task.foreignCode === true,
+				projectTrusted: turn.projectTrusted,
+				taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },
+				extensionPaths: turn.extensionPaths,
+				appendSystemPrompt: turn.appendSystemPrompt,
+				defaultTools: turn.defaultTools,
+				newestLedgerPiVersion: newestLedgerPiVersion(records),
+			},
+			turn.onEvent,
+			turn.deadlines,
+		);
+		appendLedger(dir, {
+			type: "run-end",
+			runId,
+			at: new Date().toISOString(),
+			outcome: result.outcome,
+			stopCause: result.stopCause,
+			error: result.error?.slice(0, 2_000),
+			// A refused turn ran no pi of ours on this session: recording our version would lower nothing, but say so.
+			piVersion: result.outcome === "refused" ? "" : result.piVersion,
+			sessionHeaderVersion: result.sessionHeaderVersion,
+		});
+		return result;
+	} finally {
+		clearInterval(toucher);
+		lock.release();
+	}
+}

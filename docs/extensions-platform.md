@@ -20,7 +20,7 @@ developer experience is a first-class part of the goal, not an afterthought.
 | 2 | Agent DX for writing extensions | Skill shipped (`dev3-extensions`, 2026-11-07); `dev3 extension` CLI not started |
 | 3 | Reliability bar: what "works well and reliably" means before migrating more | Partly covered by phase 1; versioning policy decided |
 | 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal migration track done (every surface on internal slots, built-ins only; shipped in v1.65.2); opening track started: `commands` is the first slot opened (API 1.2.0), the template for the rest |
-| 5 | dev3's own agent harness: Pi backend, Cordis frontend | Design accepted (H0, 2026-12-11); S0 spike done; H1 shipped; H2a first slice (pi chunk, account worker, turn, contract tests) in review; ships behind a default-off setting |
+| 5 | dev3's own agent harness: Pi backend, Cordis frontend | Design accepted (H0, 2026-12-11); S0 spike done; H1 shipped; H2a (pi chunk, account worker, turn, D2 storage, lock, deadlines, heartbeat, recycling) in review in two PRs; ships behind a default-off setting |
 
 ### Phase 1: Board views on Cordis (umbrella PR #2143)
 
@@ -283,7 +283,9 @@ H1–H6.
 Progress: S0 proved the packaging (2026-12-11). H1 shipped the setting, `Task.agentHost`, `harness-tasks.json` and the
 empty view. H2a is split in two: the first slice ships pi 1.7.0 as a lazily imported chunk, the account worker
 (`src/bun/harness/`), the turn and the contract tests (`decisions/2026/12/12/pi-harness-chunk-build.md`); the second
-adds D2's storage and ledger, the lock, deadlines, heartbeat and recycling.
+adds D2's storage and `runs.jsonl` ledger, the version refusal, the `run.lock`, the deadlines, the heartbeat, worker
+recycling and a memory regression check, with `runHarnessTaskTurn` (`src/bun/harness/run-turn.ts`) as the entry point
+H4a's `harness` delivery arm will call.
 
 ## Tech debt
 
