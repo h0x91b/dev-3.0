@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { cp, mkdir, readFile, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { HARNESS_TASKS_FILE_NAME, TASKS_FILE_NAME, storesInProject } from "../shared/project-storage";
 import { qualifyRefsFor, renumberSelfRefs } from "../shared/task-refs";
 import { qualifyPathsFor } from "../shared/path-refs";
@@ -1461,6 +1461,20 @@ export async function deleteTask(
 		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true });
 		const filtered = tasks.filter((t) => t.id !== taskId);
 		await rawSaveTasks(project, filtered);
+		// After the record: a crash in between leaves an orphan folder, never a task without its conversation.
+		if (tasks.some((t) => t.id === taskId && isDev3Variant(t))) await removeDev3TaskFolder(project, taskId);
+	});
+}
+
+/** A dev3 task's conversation folder (D2): its pi session, run ledger and inbox. */
+function dev3TaskFolder(project: Project, taskId: string): string {
+	return `${liveProjectDataDir(project)}/harness/${taskId}`;
+}
+
+/** Part of the user's delete or move, like its worktree: the folder belongs to that task alone. */
+async function removeDev3TaskFolder(project: Project, taskId: string): Promise<void> {
+	await rm(dev3TaskFolder(project, taskId), { recursive: true, force: true }).catch((error) => {
+		log.warn("Could not remove a dev3 task's conversation folder", { taskId: taskId.slice(0, 8), error: String(error) });
 	});
 }
 
@@ -1587,6 +1601,9 @@ export async function moveTaskToProject(
 
 			targetTasks.push(moved);
 
+			// The conversation goes first: a crash after it leaves a copy behind, never a task without its conversation.
+			const dev3Folder = isDev3Variant(source) && existsSync(dev3TaskFolder(sourceProject, taskId));
+			if (dev3Folder) await cp(dev3TaskFolder(sourceProject, taskId), dev3TaskFolder(targetProject, taskId), { recursive: true, force: false });
 			await rawSaveTasks(targetProject, targetTasks);
 
 			// Verify the append landed before removing the source copy — the same
@@ -1603,6 +1620,7 @@ export async function moveTaskToProject(
 
 			const remainingSource = sourceTasks.filter((t) => t.id !== taskId);
 			await rawSaveTasks(sourceProject, remainingSource);
+			if (dev3Folder) await removeDev3TaskFolder(sourceProject, taskId);
 
 			log.info("Task moved to project", { taskId, seq: moved.seq, to: targetProject.id });
 			return moved;
