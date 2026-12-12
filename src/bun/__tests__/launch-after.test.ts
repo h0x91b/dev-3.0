@@ -19,7 +19,7 @@ vi.mock("../data", () => ({
 	getTask: vi.fn(async (_project: unknown, taskId: string) => store.find((t) => t.id === taskId)),
 	loadTasks: vi.fn(async () => store.map((t) => ({ ...t }))),
 }));
-const { moveTask, launchTaskWithAgentChoice, requestAgentLaunchApproval, pushMessage, pushCliAttention, getPullRequestSnapshot, resolveTaskAcrossProjects } = vi.hoisted(() => ({
+const { moveTask, launchTaskWithAgentChoice, requestAgentLaunchApproval, pushMessage, pushCliAttention, getPullRequestSnapshot, resolveTaskAcrossProjects, validateLaunchVariant } = vi.hoisted(() => ({
 	moveTask: vi.fn(async (_params: unknown): Promise<unknown> => undefined),
 	launchTaskWithAgentChoice: vi.fn(async (_params: unknown): Promise<unknown> => []),
 	requestAgentLaunchApproval: vi.fn(async (_params: unknown): Promise<unknown> => ({ approved: true })),
@@ -27,6 +27,7 @@ const { moveTask, launchTaskWithAgentChoice, requestAgentLaunchApproval, pushMes
 	pushCliAttention: vi.fn(),
 	getPullRequestSnapshot: vi.fn(),
 	resolveTaskAcrossProjects: vi.fn(async (_id: string): Promise<unknown> => null),
+	validateLaunchVariant: vi.fn(async (v: unknown): Promise<unknown> => v),
 }));
 vi.mock("../rpc-handlers/task-lifecycle", () => ({ moveTask, launchTaskWithAgentChoice }));
 vi.mock("../cli-socket/approvals", () => ({ requestAgentLaunchApproval }));
@@ -34,11 +35,15 @@ vi.mock("../rpc-handlers/shared-pure", () => ({ getPushMessage: () => pushMessag
 vi.mock("../rpc-handlers/shared", () => ({ pushCliAttention }));
 vi.mock("../github-pr-status", () => ({ getPullRequestSnapshot }));
 vi.mock("../cli-socket/task-resolution", () => ({ resolveTaskAcrossProjects }));
+vi.mock("../cli-agent-spawn", () => ({ validateLaunchVariant }));
 vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-import { _resetLaunchAfterState, _settleLaunchAfterProbes, armLaunchAfter, clearLaunchAfter, startLaunchAfterNow, evaluateLaunchAfter, LAUNCH_AFTER_PROBE_CONCURRENCY, LAUNCH_AFTER_PROBE_INTERVAL_MS, launchAfterRefusal, prerequisiteMembers, prerequisiteRefusal, tickLaunchAfter } from "../launch-after";
+// An earlier file in the same vm worker may have loaded launch-after against its own
+// `../data` mock; drop that cached graph so this file's mocks apply.
+vi.resetModules();
+const { _resetLaunchAfterState, _settleLaunchAfterProbes, armLaunchAfter, clearLaunchAfter, prerequisiteVariant, satisfyingMember, setLaunchAfterPreApproved, startLaunchAfterNow, evaluateLaunchAfter, LAUNCH_AFTER_PROBE_CONCURRENCY, LAUNCH_AFTER_PROBE_INTERVAL_MS, launchAfterRefusal, prerequisiteMembers, prerequisiteRefusal, tickLaunchAfter } = await import("../launch-after");
 
 const project = { id: "proj-1", path: "/repo" } as never;
 
@@ -440,5 +445,180 @@ describe("board actions", () => {
 		store = [task({ id: "b", seq: 2, status: "in-progress", launchAfter: cond() })];
 		await expect(startLaunchAfterNow(project, { ...store[0]!, status: "todo" })).rejects.toThrow(/no longer waiting/);
 		expect(moveTask).not.toHaveBeenCalled();
+	});
+});
+
+describe("start-after inherits the prerequisite's agent and login", () => {
+	const ran = { agentId: "claude", configId: "opus", accountId: "work" };
+
+	it("starts a person-armed condition on the agent, config and account the prerequisite ran on", async () => {
+		store = [task({ id: "a", status: "completed", ...ran }), task({ id: "b", seq: 2, launchAfter: cond() })];
+		await tick();
+		expect(moveTask).not.toHaveBeenCalled();
+		expect(launchTaskWithAgentChoice).toHaveBeenCalledWith(expect.objectContaining({ taskId: "b", choice: { variants: [ran] } }));
+	});
+
+	it("preselects the inherited variant in the approval dialog of an agent-armed condition", async () => {
+		const armedBy = { taskId: "c", seq: 9 };
+		store = [task({ id: "a", status: "completed", ...ran }), task({ id: "b", seq: 2, launchAfter: cond({ armedBy }) })];
+		await tick();
+		// An agent never picks the login: the dialog (and its unwatched auto-approval) keeps the default account.
+		expect(requestAgentLaunchApproval).toHaveBeenCalledWith(expect.objectContaining({ suggested: { agentId: "claude", configId: "opus" } }));
+		expect(requestAgentLaunchApproval.mock.calls[0]![0]).not.toHaveProperty("preApproved");
+	});
+
+	it("keeps the agent chosen at arm time over the prerequisite's", async () => {
+		const variant = { agentId: "codex", configId: null };
+		store = [task({ id: "a", status: "completed", ...ran }), task({ id: "b", seq: 2, launchAfter: cond({ variant }) })];
+		await tick();
+		expect(validateLaunchVariant).not.toHaveBeenCalled();
+		expect(launchTaskWithAgentChoice).toHaveBeenCalledWith(expect.objectContaining({ choice: { variants: [variant] } }));
+	});
+
+	it("keeps the default launch when the prerequisite ran on plain defaults", async () => {
+		store = [task({ id: "a", status: "completed", agentId: null, configId: null }), task({ id: "b", seq: 2, launchAfter: cond() })];
+		await tick();
+		expect(launchTaskWithAgentChoice).not.toHaveBeenCalled();
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ taskId: "b", explicitLaunch: true }));
+	});
+
+	it("asks Auto again instead of pinning the account Auto picked last time", () => {
+		const pick = { reason: { code: "only" as const, short: null }, at: "2026-12-07T10:00:00.000Z" };
+		const routed = task({ id: "a", agentId: "claude", configId: "opus", accountId: "work", accountPick: pick, sessionState: { panes: [{ accountId: "work" }] } as never });
+		expect(prerequisiteVariant(routed)).toEqual({ agentId: "claude", configId: "opus", accountId: "auto" });
+		// Relaunched on a pinned account since: the stale pick no longer counts.
+		const pinned = task({ id: "a", agentId: "claude", configId: "opus", accountId: "b", accountPick: pick, sessionState: { panes: [{ accountId: "other" }] } as never });
+		expect(prerequisiteVariant(pinned)).toEqual({ agentId: "claude", configId: "opus", accountId: "b" });
+		expect(prerequisiteVariant(routed, false)).toEqual({ agentId: "claude", configId: "opus" });
+		expect(prerequisiteVariant(task({ id: "a", agentId: "claude", configId: null, accountId: null }))).toEqual({ agentId: "claude", configId: null, accountId: null });
+		expect(prerequisiteVariant(task({ id: "a", agentId: "bedrock", configId: null, bedrockProfile: "prod" }))).toEqual({ agentId: "bedrock", configId: null, bedrockProfile: "prod" });
+	});
+
+	it("drops an account that can no longer launch, then the agent, logging each fallback", async () => {
+		validateLaunchVariant.mockRejectedValueOnce(new Error("Unknown claude account \"work\"."));
+		store = [task({ id: "a", status: "completed", ...ran }), task({ id: "b", seq: 2, launchAfter: cond() })];
+		await tick();
+		expect(validateLaunchVariant).toHaveBeenLastCalledWith({ agentId: "claude", configId: "opus" });
+		expect(launchTaskWithAgentChoice).toHaveBeenCalledWith(expect.objectContaining({ choice: { variants: [{ agentId: "claude", configId: "opus" }] } }));
+
+		vi.clearAllMocks();
+		validateLaunchVariant.mockRejectedValue(new Error("Unknown agent \"claude\""));
+		store = [task({ id: "a", status: "completed", ...ran }), task({ id: "d", seq: 3, launchAfter: cond() })];
+		await tick();
+		validateLaunchVariant.mockImplementation(async (v: unknown) => v);
+		expect(launchTaskWithAgentChoice).not.toHaveBeenCalled();
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ taskId: "d" }));
+		expect(store[1]!.preparationError).toBeUndefined();
+	});
+
+	it("follows the variant that satisfied the condition, not the armed source", () => {
+		const members = [
+			task({ id: "a", groupId: "g", status: "cancelled", agentId: "claude" }),
+			task({ id: "a2", groupId: "g", status: "completed", agentId: "codex" }),
+			task({ id: "a3", groupId: "g", status: "completed", agentId: "gemini", prStatusCache: { number: 5, mergeState: { state: "MERGED" } } as never }),
+		];
+		expect(satisfyingMember(cond(), members)?.id).toBe("a2");
+		expect(satisfyingMember(cond({ until: "merged" }), members)?.id).toBe("a3");
+		expect(satisfyingMember(cond(), [members[0]!])?.id).toBe("a");
+		expect(satisfyingMember(cond(), [])).toBeNull();
+	});
+
+	it("follows the variant that completed first when several have, whatever their board order", () => {
+		const members = [
+			task({ id: "late", groupId: "g", status: "completed", statusEnteredAt: "2026-11-04T12:00:00.000Z" }),
+			task({ id: "early", groupId: "g", status: "completed", statusEnteredAt: "2026-11-04T11:00:00.000Z" }),
+			task({ id: "legacy", groupId: "g", status: "completed" }),
+		];
+		expect(satisfyingMember(cond({ taskId: "late" }), members)?.id).toBe("early");
+		expect(satisfyingMember(cond(), [members[2]!, members[0]!])?.id).toBe("late");
+	});
+
+	it("starts now on the inherited agent too", async () => {
+		store = [task({ id: "a", status: "in-progress", ...ran }), task({ id: "b", seq: 2, launchAfter: cond() })];
+		await startLaunchAfterNow(project, store[1]!);
+		expect(launchTaskWithAgentChoice).toHaveBeenCalledWith(expect.objectContaining({ choice: { variants: [ran] } }));
+	});
+
+	it("lets the waiting task's own stored agent and a coordinator's preset win over the prerequisite's", async () => {
+		store = [task({ id: "a", status: "completed", ...ran }), task({ id: "b", seq: 2, agentId: "codex", configId: null, launchAfter: cond() })];
+		await tick();
+		expect(launchTaskWithAgentChoice).not.toHaveBeenCalled();
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ taskId: "b" }));
+
+		vi.clearAllMocks();
+		const armedBy = { taskId: "c", seq: 9 };
+		store = [task({ id: "a", status: "completed", ...ran }), task({ id: "d", seq: 3, taskType: "coordinator", launchAfter: cond({ armedBy }) } as never)];
+		await tick();
+		expect(requestAgentLaunchApproval).toHaveBeenCalledWith(expect.objectContaining({ suggested: null }));
+	});
+
+	it("inherits from the variant whose PR a GitHub probe saw merge", async () => {
+		store = [
+			task({ id: "a", groupId: "g", status: "cancelled", ...ran }),
+			task({ id: "a2", groupId: "g", status: "completed", agentId: "codex", configId: null, prNumber: 12 }),
+			task({ id: "b", seq: 2, launchAfter: cond({ until: "merged" }) }),
+		];
+		getPullRequestSnapshot.mockResolvedValue({ state: "MERGED" });
+		await tick();
+		expect(launchTaskWithAgentChoice).toHaveBeenCalledWith(expect.objectContaining({ choice: { variants: [{ agentId: "codex", configId: null }] } }));
+	});
+});
+
+describe("start without asking", () => {
+	const armedBy = { taskId: "c", seq: 9 };
+
+	it("fires an agent-armed condition the user pre-approved without the dialog, still as that agent's launch", async () => {
+		store = [task({ id: "a", status: "completed" }), task({ id: "b", seq: 2, launchAfter: cond({ armedBy, preApproved: true }) })];
+		await tick();
+		expect(moveTask).not.toHaveBeenCalled();
+		expect(requestAgentLaunchApproval).toHaveBeenCalledWith(expect.objectContaining({ requester: armedBy, preApproved: true }));
+	});
+
+	it("inherits the login only once a person pre-approved the agent's start", async () => {
+		const ran = { agentId: "claude", configId: "opus", accountId: "work" };
+		store = [task({ id: "a", status: "completed", ...ran }), task({ id: "b", seq: 2, launchAfter: cond({ armedBy, preApproved: true }) })];
+		await tick();
+		expect(requestAgentLaunchApproval).toHaveBeenCalledWith(expect.objectContaining({ suggested: ran, preApproved: true }));
+	});
+
+	it("does not skip the dialog when the box was unticked after the tick read the condition", async () => {
+		store = [task({ id: "a", status: "completed" }), task({ id: "b", seq: 2, launchAfter: cond({ armedBy, preApproved: true }) })];
+		const snapshot = store.map((t) => ({ ...t }));
+		await setLaunchAfterPreApproved(project, "b", "2026-11-04T10:00:00.000Z", false);
+		await tickLaunchAfter(project, snapshot);
+		expect(requestAgentLaunchApproval).not.toHaveBeenCalled();
+		await tick();
+		expect(requestAgentLaunchApproval).toHaveBeenCalledTimes(1);
+		expect(requestAgentLaunchApproval.mock.calls[0]![0]).not.toHaveProperty("preApproved");
+	});
+
+	it("is set and cleared on an agent-armed condition, keeping the rest of it", async () => {
+		store = [task({ id: "b", seq: 2, launchAfter: cond({ armedBy }) })];
+		const on = await setLaunchAfterPreApproved(project, "b", "2026-11-04T10:00:00.000Z", true);
+		expect(on.launchAfter).toEqual({ ...cond({ armedBy }), preApproved: true });
+		expect(pushMessage).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ task: on }));
+		const off = await setLaunchAfterPreApproved(project, "b", "2026-11-04T10:00:00.000Z", false);
+		expect(off.launchAfter).toEqual(cond({ armedBy }));
+	});
+
+	it("refuses a person-armed condition, a re-armed one and a task that left To Do, writing nothing", async () => {
+		store = [task({ id: "b", seq: 2, launchAfter: cond() })];
+		await expect(setLaunchAfterPreApproved(project, "b", "2026-11-04T10:00:00.000Z", true)).rejects.toThrow(/set by a person/);
+		expect(store[0]!.launchAfter).toEqual(cond());
+
+		// The user confirmed the condition armed at 11-01; an agent re-armed it since.
+		store = [task({ id: "b", seq: 2, launchAfter: cond({ armedBy }) })];
+		await expect(setLaunchAfterPreApproved(project, "b", "2026-11-01T00:00:00.000Z", true)).rejects.toThrow(/changed since you opened it/);
+		expect(store[0]!.launchAfter?.preApproved).toBeUndefined();
+
+		store = [task({ id: "b", seq: 2, status: "in-progress", launchAfter: cond({ armedBy }) })];
+		await expect(setLaunchAfterPreApproved(project, "b", "2026-11-04T10:00:00.000Z", true)).rejects.toThrow(/no longer waiting/);
+		expect(store[0]!.launchAfter).toEqual(cond({ armedBy }));
+	});
+
+	it("is dropped when the condition is armed again", async () => {
+		store = [task({ id: "a", status: "in-progress" }), task({ id: "b", seq: 2, launchAfter: cond({ armedBy, preApproved: true }) })];
+		const rearmed = await armLaunchAfter(project, store[1]!, store[0]!, "completed", null, armedBy);
+		expect(rearmed.launchAfter?.preApproved).toBeUndefined();
 	});
 });

@@ -4,7 +4,7 @@ import { rememberVariantBedrockProfile } from "../bedrock-profile-pref";
 import type { TerminalBackendIdentity } from "../../shared/terminal-backend-identity";
 import { isTaskSoundEnabled } from "../../shared/task-sound-statuses";
 import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
-import { armLaunchAfter, clearLaunchAfter, startLaunchAfterNow } from "../launch-after";
+import { armLaunchAfter, clearLaunchAfter, setLaunchAfterPreApproved, startLaunchAfterNow } from "../launch-after";
 import * as data from "../data";
 import { isHarnessTask } from "../harness-visibility";
 import { resolveTaskAgentHooks } from "../agent-hooks-refresh";
@@ -1475,6 +1475,13 @@ async function clearTaskLaunchAfter(params: { taskId: string; projectId: string 
 	return clearLaunchAfter(project, await data.getTask(project, params.taskId));
 }
 
+async function setTaskLaunchAfterPreApproved(params: { taskId: string; projectId: string; armedAt: string; preApproved: boolean }): Promise<Task> {
+	log.info("→ setTaskLaunchAfterPreApproved", { taskId: params.taskId, preApproved: params.preApproved });
+	if (typeof params.armedAt !== "string" || !params.armedAt) throw new Error("armedAt is required");
+	const project = await data.getProject(params.projectId);
+	return setLaunchAfterPreApproved(project, params.taskId, params.armedAt, params.preApproved === true);
+}
+
 async function startTaskLaunchAfterNow(params: { taskId: string; projectId: string }): Promise<void> {
 	log.info("→ startTaskLaunchAfterNow", { taskId: params.taskId });
 	const project = await data.getProject(params.projectId);
@@ -1597,6 +1604,7 @@ export const taskLifecycleHandlers = {
 	startScheduledLaunchNow,
 	setTaskLaunchAfter,
 	clearTaskLaunchAfter,
+	setTaskLaunchAfterPreApproved,
 	startTaskLaunchAfterNow,
 	listPendingCompletionRequests,
 	respondToAgentCompletionRequest,
