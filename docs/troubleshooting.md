@@ -61,6 +61,10 @@ skipped by `--prune-orphans` — that is unpushed work. `--prune-older-than` rem
 only once it is 60 days old, and keeps the branch ref so committed work stays recoverable. Add
 `--force-unmerged` only when you are sure you want it gone sooner — it deletes the branch too.
 
+dev3 tasks' conversations (`<project data>/harness/<task id>/`) are listed too, with their total size. Each one is
+the only copy of that conversation, so it stays until its task is deleted. `--prune-orphans` removes only those whose
+task no longer exists, and neither `--prune-older-than` nor the daily cleanup ever touches them.
+
 Large media is reported too: images and videos of 5 MB or more in a project's `shared-images/`,
 `shared-artifacts/` and `uploads/`, plus stored artifact download ZIPs (downloads now build the ZIP
 on demand; only older versions wrote one). `--prune-media-older-than 60d` deletes media written over

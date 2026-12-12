@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runWorktreeCleanup } from "../../bun/worktree-cleanup-job";
 import {
 	collectWorktreeReport,
 	formatBytes,
@@ -316,6 +317,7 @@ describe("renderWorktreeReport", () => {
 			totalBytes: 20 * MB,
 			totalReclaimableBytes: 20 * MB,
 			unmergedBytes: 0,
+			conversations: [],
 			roots: [`${HOME}/worktrees`],
 			rootMissing: false,
 		});
@@ -708,5 +710,53 @@ describe("collectWorktreeReport — harness task dirs", () => {
 					: base.readFile(path),
 		});
 		expect(entry(collectWorktreeReport(enveloped).entries, "12345678").category).toBe("live-open");
+	});
+});
+
+describe("dev3 conversation folders", () => {
+	const HARNESS = `${HOME}/data/${SLUG}/harness`;
+	const LIVE = "aaaaaaaa-0000-0000-0000-000000000000";
+	const DONE = "bbbbbbbb-0000-0000-0000-000000000000";
+	const GONE = "77777777-0000-0000-0000-000000000000";
+	const base = fixtureDeps();
+	function deps(removed: string[] = []) {
+		return fixtureDeps({
+			listDirs: (dir) => (dir === HARNESS ? [LIVE, DONE, GONE, "not-a-task"] : base.listDirs(dir)),
+			dirSizes: (dirs) => new Map(dirs.map((d) => [d, d.startsWith(HARNESS) ? (d.endsWith(GONE) ? 3 * MB : 2 * MB) : (base.dirSizes([d]).get(d) ?? 0)])),
+			remove: (path) => removed.push(path),
+		});
+	}
+
+	it("lists each folder with its task, and marks one whose task no project has as orphaned", () => {
+		const r = collectWorktreeReport(deps());
+		expect(r.conversations.map((c) => [c.taskId, c.taskStatus, c.orphaned, c.bytes])).toEqual([
+			[GONE, null, true, 3 * MB],
+			[LIVE, "in-progress", false, 2 * MB],
+			[DONE, "completed", false, 2 * MB],
+		].sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+		expect(r.totalReclaimableBytes - collectWorktreeReport(base).totalReclaimableBytes).toBe(3 * MB);
+	});
+
+	it("reports their size, finished tasks' share, and the orphans with the flag that removes them", () => {
+		const out = renderWorktreeReport(collectWorktreeReport(deps()));
+		expect(out).toContain("dev3 conversations: 3 folders, 7 MB (2 MB of finished tasks), kept until each task is deleted.");
+		expect(out).toContain("1 orphaned (3 MB), their task deleted: dev3 doctor --worktrees --prune-orphans");
+	});
+
+	it("removes only the orphan, and only with --prune-orphans", () => {
+		const removed: string[] = [];
+		const d = deps(removed);
+		const report = collectWorktreeReport(d);
+		prune(report, { orphans: false, olderThanDays: 1, forceUnmerged: true }, d);
+		expect(removed.filter((p) => p.startsWith(HARNESS))).toEqual([]);
+		const outcomes = prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, d);
+		expect(removed.filter((p) => p.startsWith(HARNESS))).toEqual([`${HARNESS}/${GONE}`]);
+		expect(outcomes.find((o) => o.category === "orphaned-conversation")).toMatchObject({ action: "removed-dir", freedBytes: 3 * MB });
+	});
+
+	it("is never touched by the daily cleanup, orphan or not", () => {
+		const removed: string[] = [];
+		runWorktreeCleanup(deps(removed));
+		expect(removed.filter((p) => p.startsWith(HARNESS))).toEqual([]);
 	});
 });
