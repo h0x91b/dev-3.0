@@ -104,6 +104,7 @@ const harness = {
 	"harnessSignIn.apiKeys": "Use an API key",
 	"harnessSignIn.apiKeyProvider": "API key for",
 	"harnessSignIn.chooseApiKeyProvider": "Choose a provider",
+	"harnessSignIn.portBusy": "Port {port} on this computer is taken, most likely by a sign-in that never finished here or in the Codex CLI. Finish or cancel that sign-in, then try again.",
 	"harnessSignIn.continue": "Continue",
 	"harnessSignIn.running": "Signing in: {name}",
 	"harnessSignIn.openLink": "Open the sign-in page",

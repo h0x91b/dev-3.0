@@ -29,6 +29,18 @@ github-copilot (plus xai, kimi, meta, openrouter); Google/Gemini is API key only
   session per open modal, pushes `harnessSignInChanged`, never stores an answer. A new account is registered only when
   its first sign-in succeeds; otherwise its dir is discarded on close (or after 30 minutes). Sign-out goes through
   `ModelRuntime.logout` so pi's file lock covers it.
+- **Closing a session cancels its running sign-in and waits for the flow to settle (3 s cap) before terminating the
+  worker.** A flow's local callback server closes in its own `finally`; a worker terminated first leaves that socket
+  bound for the life of the app, and for ChatGPT it is port 1455, the Codex CLI's. The modal closes its session on
+  unmount and `pagehide` too; removing an account closes the sessions on it first.
+- **The registry fails closed.** Only a missing `accounts.json` is empty; one that exists but cannot be read or parsed,
+  or carries another `version`, throws on every read and write, and nothing is swept, so a corrupt or newer file never
+  turns into deleted credentials.
+- **The subscription grid is an allowlist** (`harnessSignInChoices`); the runtime's own Radius gateway is hidden, and
+  an unknown provider keeps only its API key. Provider errors pass through `signInFailure` (no "pi"; a taken callback
+  port gets dev3's own copy).
+- **A credential change retires the account's turn worker** (sign-out, a sign-in added): live turns finish, the next
+  turn reads the new `auth.json`.
 - **UI**: a "dev3 harness" block in Settings → Accounts and `HarnessSignInModal` (provider list from the runtime,
   link to open, device code, paste field), both hidden while Own harness is off; every RPC refuses then too.
 

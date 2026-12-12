@@ -46,6 +46,29 @@ describe("dev3 harness accounts RPC", () => {
 		await expect(harnessAccountsHandlers.signOutHarnessProvider({ accountId: id, providerId: "anthropic" })).rejects.toThrow("Unknown dev3 harness account");
 	});
 
+	it("removing an account first closes a sign-in open on it", async () => {
+		setOwnHarnessEnabled(true);
+		const id = createHarnessAccountDir(root);
+		registerHarnessAccount(id, "Claude", root);
+		let terminated = false;
+		_setHarnessAccountsDeps({
+			root,
+			worker: () => ({
+				signInProviders: async () => [],
+				signIn: () => new Promise(() => {}),
+				answerSignIn: () => {},
+				cancelSignIn: () => {},
+				terminate: async () => {
+					terminated = true;
+				},
+			}),
+		});
+		const session = await harnessAccountsHandlers.openHarnessSignIn({ accountId: id });
+		await harnessAccountsHandlers.removeHarnessAccount({ accountId: id });
+		expect(terminated).toBe(true);
+		expect(await harnessAccountsHandlers.getHarnessSignIn({ sessionId: session.sessionId })).toBeNull();
+	});
+
 	it("a failed worker spawn leaves no new account dir behind", async () => {
 		setOwnHarnessEnabled(true);
 		await expect(harnessAccountsHandlers.openHarnessSignIn({ accountId: null })).rejects.toThrow("no worker");

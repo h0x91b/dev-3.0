@@ -65,6 +65,8 @@ export interface HarnessSignInState {
 	info: { message: string; links: { url: string; label?: string }[] } | null;
 	prompt: HarnessSignInPrompt | null;
 	error: string | null;
+	/** Set when the sign-in failed because its local callback port is taken. */
+	busyPort: number | null;
 }
 
 /** Providers with a name a user recognises before the runtime's own `name`. */
@@ -99,15 +101,24 @@ export function harnessApiKeyOptions(providers: readonly HarnessSignInProvider[]
 		.sort((a, b) => a.label.localeCompare(b.label));
 }
 
-/** Subscription sign-ins first, in a stable order a user expects; the rest by name. */
-const SIGN_IN_ORDER = ["anthropic", "openai-codex", "openai", "github-copilot"];
+/** The subscription sign-ins offered, in the order a user expects. Others the runtime has stay API-key only. */
+const SUBSCRIPTION_SIGN_INS = ["anthropic", "openai-codex", "openai", "github-copilot", "xai", "kimi-coding", "meta", "openrouter"];
+/** Runtime-internal providers a user would not recognise (Radius is the runtime's own message gateway). */
+const HIDDEN_PROVIDERS = new Set(["radius"]);
 
-export function sortSignInProviders(providers: readonly HarnessSignInProvider[]): HarnessSignInProvider[] {
+/** What the sign-in offers: known subscriptions first, in a stable order, then API-key providers by name. */
+export function harnessSignInChoices(providers: readonly HarnessSignInProvider[]): HarnessSignInProvider[] {
+	const choices = providers.flatMap((p) => {
+		if (HIDDEN_PROVIDERS.has(p.id)) return [];
+		const { oauth, ...rest } = p;
+		const choice: HarnessSignInProvider = oauth && SUBSCRIPTION_SIGN_INS.includes(p.id) ? { ...rest, oauth } : rest;
+		return choice.oauth || choice.apiKey ? [choice] : [];
+	});
 	const rank = (p: HarnessSignInProvider) => {
-		const i = SIGN_IN_ORDER.indexOf(p.id);
-		return i === -1 ? SIGN_IN_ORDER.length : i;
+		const i = p.oauth ? SUBSCRIPTION_SIGN_INS.indexOf(p.id) : -1;
+		return i === -1 ? SUBSCRIPTION_SIGN_INS.length : i;
 	};
-	return [...providers].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+	return choices.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
 /** `auth.json` → its sign-ins: top-level provider ids with a credential type. Values never leave this function. */

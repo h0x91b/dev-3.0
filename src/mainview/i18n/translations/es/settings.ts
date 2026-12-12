@@ -763,6 +763,7 @@ const settings = {
 	// Agent Accounts (account switcher)
 	"settings.agentAccounts": "Cuentas de agentes",
 	"settings.agentAccountsDesc": "Guarda varios inicios de sesión por agente y cambia el activo sin volver a iniciar sesión.",
+	"settings.agentAccountsDescWithHarness": "Inicios de sesión del harness propio de dev3 y varios inicios de sesión por agente, que cambias sin volver a iniciar sesión.",
 	"settings.accountsDefaultLogin": "Sesión predeterminada ({dir})",
 	"settings.accountsProjectLogin": "Sesión del proyecto ({dir})",
 	"settings.accountsNotSignedIn": "Sin sesión iniciada",

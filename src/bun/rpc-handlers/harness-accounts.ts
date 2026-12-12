@@ -14,7 +14,7 @@ import {
 	renameHarnessAccount,
 	setDefaultHarnessAccount,
 } from "../harness/accounts";
-import { harnessSignInWorker, stopHarnessAccountWorker } from "../harness/runner";
+import { harnessSignInWorker, retireHarnessAccountWorker, stopHarnessAccountWorker } from "../harness/runner";
 import { HarnessSignIns, type SignInDeps } from "../harness/sign-in";
 import { getPushMessage } from "./shared";
 
@@ -23,7 +23,10 @@ function defaultDeps(): SignInDeps {
 		root: defaultHarnessAccountsRoot(),
 		worker: harnessSignInWorker,
 		push: (state) => getPushMessage()?.("harnessSignInChanged", state),
-		accountsChanged: () => getPushMessage()?.("harnessAccountsChanged", {}),
+		accountsChanged: (accountId) => {
+			retireHarnessAccountWorker(accountId, "a sign-in was added to its dev3 harness account");
+			getPushMessage()?.("harnessAccountsChanged", {});
+		},
 	};
 }
 
@@ -72,6 +75,7 @@ export const harnessAccountsHandlers = {
 	async removeHarnessAccount(params: { accountId: string }): Promise<HarnessAccountsState> {
 		requireOn();
 		requireAccount(params.accountId);
+		await signIns.closeForAccount(params.accountId);
 		await stopHarnessAccountWorker(params.accountId, "its dev3 harness account was removed");
 		removeHarnessAccount(params.accountId, deps.root);
 		return changed();
@@ -86,6 +90,8 @@ export const harnessAccountsHandlers = {
 		} finally {
 			await worker.terminate("signed out");
 		}
+		// A turn worker on the account still holds the signed-out credential in memory.
+		retireHarnessAccountWorker(params.accountId, "a provider was signed out of its dev3 harness account");
 		return changed();
 	},
 	async openHarnessSignIn(params: { accountId: string | null }): Promise<HarnessSignInState> {

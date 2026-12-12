@@ -11,8 +11,8 @@ import {
 	type HarnessSignInMethod,
 	type HarnessSignInProvider,
 	type HarnessSignInState,
+	harnessSignInChoices,
 	harnessSignInLabel,
-	sortSignInProviders,
 } from "../../shared/harness-accounts";
 import type { HarnessSignInHandlers, HarnessSignInResult } from "./account-worker";
 import {
@@ -37,17 +37,29 @@ export interface SignInDeps {
 	root: string;
 	worker: (account: HarnessAccount) => SignInWorker;
 	push: (state: HarnessSignInState) => void;
-	accountsChanged: () => void;
+	/** A sign-in landed in `accountId` (new or existing). */
+	accountsChanged: (accountId: string) => void;
 	/** A session no one closed (its window went away) ends after this long. */
 	maxSessionMs?: number;
+	/** How long a closing session waits for a cancelled sign-in to release its callback port. */
+	cancelGraceMs?: number;
 }
 
 const MAX_SESSION_MS = 30 * 60_000;
+const CANCEL_GRACE_MS = 3_000;
+
+/** A provider's failure in dev3's words: the runtime's own messages may name it. */
+export function signInFailure(message: string): { error: string; busyPort: number | null } {
+	const port = /\bPort (\d+) is in use\b/i.exec(message) ?? /EADDRINUSE\b.*?:(\d+)\b/.exec(message);
+	return { error: message.replace(/\bpi\b/gi, "dev3"), busyPort: port ? Number(port[1]) : null };
+}
 
 interface Session {
 	state: HarnessSignInState;
 	worker: SignInWorker;
 	loginId: string | null;
+	/** The running sign-in's outcome, settled once the worker's flow has cleaned up. */
+	running: Promise<unknown> | null;
 	expiry: ReturnType<typeof setTimeout>;
 }
 
@@ -81,6 +93,7 @@ function freshState(sessionId: string, accountId: string, isNew: boolean): Harne
 		info: null,
 		prompt: null,
 		error: null,
+		busyPort: null,
 	};
 }
 
@@ -109,12 +122,13 @@ export class HarnessSignIns {
 			state: freshState(sessionId, id, accountId === null),
 			worker,
 			loginId: null,
+			running: null,
 			expiry: setTimeout(() => void this.close(sessionId), this.deps.maxSessionMs ?? MAX_SESSION_MS),
 		};
 		this.sessions.set(sessionId, session);
 		void worker.signInProviders().then(
-			(providers) => this.update(sessionId, { phase: "choose", providers: sortSignInProviders(providers) }),
-			(error) => this.update(sessionId, { phase: "failed", error: String((error as Error)?.message ?? error) }),
+			(providers) => this.update(sessionId, { phase: "choose", providers: harnessSignInChoices(providers) }),
+			(error) => this.update(sessionId, { phase: "failed", ...signInFailure(String((error as Error)?.message ?? error)) }),
 		);
 		return session.state;
 	}
@@ -125,6 +139,7 @@ export class HarnessSignIns {
 		if (session.loginId) throw new Error("A sign-in is already running");
 		const provider = session.state.providers.find((p) => p.id === providerId);
 		if (!provider || (method === "oauth" ? !provider.oauth : !provider.apiKey)) throw new Error(`${providerId} has no ${method} sign-in`);
+		const deviceId = harnessDeviceId(this.deps.root);
 		const loginId = randomUUID();
 		session.loginId = loginId;
 		this.update(sessionId, {
@@ -137,10 +152,17 @@ export class HarnessSignIns {
 			info: null,
 			prompt: null,
 			error: null,
+			busyPort: null,
 		});
 		const live = () => this.sessions.get(sessionId)?.loginId === loginId;
-		void session.worker
-			.signIn(loginId, { providerId, method, deviceId: harnessDeviceId(this.deps.root) }, {
+		const ended = (current: Session | undefined) => {
+			if (!current || current.loginId !== loginId) return null;
+			current.loginId = null;
+			current.running = null;
+			return current;
+		};
+		session.running = session.worker
+			.signIn(loginId, { providerId, method, deviceId }, {
 				onPrompt: (prompt) => live() && this.update(sessionId, { prompt }),
 				onPromptClosed: (promptId) => live() && this.sessions.get(sessionId)?.state.prompt?.id === promptId && this.update(sessionId, { prompt: null }),
 				onEvent: (event) => {
@@ -152,12 +174,14 @@ export class HarnessSignIns {
 				},
 			})
 			.then((result) => {
-				const current = this.sessions.get(sessionId);
-				if (!current || current.loginId !== loginId) return;
-				current.loginId = null;
+				if (!ended(this.sessions.get(sessionId))) return;
 				if (result.ok) this.succeeded(sessionId, provider, method);
 				else if (result.cancelled) this.update(sessionId, { phase: "choose", prompt: null, progress: null });
-				else this.update(sessionId, { phase: "failed", prompt: null, error: result.error ?? "The sign-in failed" });
+				else this.update(sessionId, { phase: "failed", prompt: null, ...signInFailure(result.error ?? "The sign-in failed") });
+			})
+			.catch((error: unknown) => {
+				ended(this.sessions.get(sessionId));
+				if (this.sessions.has(sessionId)) this.update(sessionId, { phase: "failed", prompt: null, progress: null, ...signInFailure(String((error as Error)?.message ?? error)) });
 			});
 		return this.require(sessionId).state;
 	}
@@ -181,22 +205,37 @@ export class HarnessSignIns {
 		const session = this.require(sessionId);
 		if (session.loginId) throw new Error("A sign-in is still running");
 		if (session.state.providers.length === 0) throw new Error("No providers to choose from");
-		return this.update(sessionId, { phase: "choose", error: null, prompt: null, progress: null, authUrl: null, deviceCode: null, info: null });
+		return this.update(sessionId, { phase: "choose", error: null, busyPort: null, prompt: null, progress: null, authUrl: null, deviceCode: null, info: null });
 	}
 
-	/** Ends the session: a running sign-in stops, its worker goes, and a new account that never signed in is discarded. */
+	/**
+	 * Ends the session: a running sign-in is cancelled and given a moment to close its callback
+	 * server (a terminated worker would leave that socket bound — for ChatGPT it is the Codex CLI's
+	 * port 1455), then the worker goes, and a new account that never signed in is discarded.
+	 */
 	async close(sessionId: string): Promise<void> {
 		const session = this.sessions.get(sessionId);
 		if (!session) return;
 		this.sessions.delete(sessionId);
 		clearTimeout(session.expiry);
-		if (session.loginId) session.worker.cancelSignIn(session.loginId);
+		if (session.loginId && session.running) {
+			session.worker.cancelSignIn(session.loginId);
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			await Promise.race([session.running, new Promise((resolve) => (timer = setTimeout(resolve, this.deps.cancelGraceMs ?? CANCEL_GRACE_MS)))]);
+			clearTimeout(timer);
+		}
 		await session.worker.terminate("the sign-in closed");
 		if (session.state.isNew) discardHarnessAccountDir(session.state.accountId, this.deps.root);
 	}
 
 	async closeAll(): Promise<void> {
 		await Promise.all([...this.sessions.keys()].map((id) => this.close(id)));
+	}
+
+	/** Closes every session on an account, before the account itself goes. */
+	async closeForAccount(accountId: string): Promise<void> {
+		const ids = [...this.sessions].filter(([, session]) => session.state.accountId === accountId).map(([id]) => id);
+		await Promise.all(ids.map((id) => this.close(id)));
 	}
 
 	private succeeded(sessionId: string, provider: HarnessSignInProvider, method: HarnessSignInMethod): void {
@@ -208,7 +247,7 @@ export class HarnessSignIns {
 			session.state = { ...session.state, isNew: false };
 		}
 		this.update(sessionId, { phase: "succeeded", prompt: null, progress: null, error: null });
-		this.deps.accountsChanged();
+		this.deps.accountsChanged(session.state.accountId);
 	}
 
 	private require(sessionId: string): Session {

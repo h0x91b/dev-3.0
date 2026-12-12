@@ -113,6 +113,15 @@ export function harnessSignInWorker(account: HarnessAccount): HarnessAccountWork
 	});
 }
 
+/** The account's credentials changed on disk: live turns finish, the next turn starts a fresh worker that reads them. */
+export function retireHarnessAccountWorker(accountId: string, reason: string): void {
+	const entry = workers.get(accountId);
+	if (!entry) return;
+	workers.delete(accountId);
+	entry.worker.retire(reason);
+	if (entry.worker.isAlive) retired.add(entry.worker);
+}
+
 /** The account is gone (removed): its worker stops at once, live turns end `interrupted`. */
 export async function stopHarnessAccountWorker(accountId: string, reason: string): Promise<void> {
 	const entry = workers.get(accountId);

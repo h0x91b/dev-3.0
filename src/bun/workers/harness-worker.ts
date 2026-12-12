@@ -116,6 +116,8 @@ async function signInRuntime(): Promise<SignInRuntime> {
 }
 
 const signIns = new Map<string, SignInHandle>();
+/** Cancels that arrived while their sign-in was still loading the runtime. */
+const cancelledEarly = new Set<string>();
 
 async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}` }>): Promise<void> {
 	if (request.op === "sign-in-answer") {
@@ -123,7 +125,9 @@ async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}
 		return;
 	}
 	if (request.op === "sign-in-cancel") {
-		signIns.get(request.loginId)?.cancel();
+		const handle = signIns.get(request.loginId);
+		if (handle) handle.cancel();
+		else cancelledEarly.add(request.loginId);
 		return;
 	}
 	let runtime: SignInRuntime;
@@ -134,7 +138,10 @@ async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}
 		const message = String((error as Error)?.message ?? error);
 		if (request.op === "sign-in-providers") post({ type: "sign-in-providers", requestId: request.requestId, error: message });
 		else if (request.op === "sign-out") post({ type: "sign-out", requestId: request.requestId, error: message });
-		else post({ type: "sign-in-done", loginId: request.loginId, ok: false, error: message });
+		else {
+			cancelledEarly.delete(request.loginId);
+			post({ type: "sign-in-done", loginId: request.loginId, ok: false, error: message });
+		}
 		return;
 	}
 	if (request.op === "sign-in-providers") {
@@ -145,6 +152,8 @@ async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}
 			(e: unknown) => String((e as Error)?.message ?? e),
 		);
 		post({ type: "sign-out", requestId: request.requestId, ...(error ? { error } : {}) });
+	} else if (cancelledEarly.delete(request.loginId)) {
+		post({ type: "sign-in-done", loginId: request.loginId, ok: false, cancelled: true });
 	} else {
 		const handle = runSignIn(runtime, request, post);
 		signIns.set(request.loginId, handle);

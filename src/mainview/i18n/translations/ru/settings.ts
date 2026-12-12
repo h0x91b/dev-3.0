@@ -794,6 +794,7 @@ const settings = {
 	// Agent Accounts (account switcher)
 	"settings.agentAccounts": "Аккаунты агентов",
 	"settings.agentAccountsDesc": "Храните несколько логинов на агента и переключайте активный без повторного входа.",
+	"settings.agentAccountsDescWithHarness": "Входы для собственного harness dev3 и несколько логинов на агента с переключением без повторного входа.",
 	"settings.accountsDefaultLogin": "Вход по умолчанию ({dir})",
 	"settings.accountsProjectLogin": "Вход проекта ({dir})",
 	"settings.accountsNotSignedIn": "Вход не выполнен",

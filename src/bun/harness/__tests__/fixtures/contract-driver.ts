@@ -9,6 +9,7 @@
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
@@ -947,6 +948,31 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await until(abandoned.sessionId, (s) => s.phase !== "loading", "providers again");
 		await signIns.close(abandoned.sessionId);
 
+		// Closing a session mid-sign-in frees the flow's local callback port: a terminated worker alone
+		// left it bound for the life of the app (for ChatGPT, the Codex CLI's 1455).
+		const portFree = (port: number) =>
+			new Promise<boolean>((done) => {
+				const server = createServer();
+				server.once("error", () => done(false));
+				server.listen(port, "127.0.0.1", () => server.close(() => done(true)));
+			});
+		const browser = await signIns.open(accountId);
+		await until(browser.sessionId, (s) => s.phase !== "loading", "providers for the browser login");
+		signIns.start(browser.sessionId, "anthropic", "oauth");
+		await until(browser.sessionId, (s) => s.prompt?.type === "select", "the method choice again");
+		const browserChoice = state(browser.sessionId).prompt!;
+		signIns.answer(browser.sessionId, browserChoice.id, browserChoice.options!.find((o) => /browser/i.test(o.label))!.id);
+		await until(browser.sessionId, (s) => !!s.authUrl, "the browser login's link");
+		const redirect = new URL(state(browser.sessionId).authUrl!.url).searchParams.get("redirect_uri");
+		const callbackPort = redirect ? Number(new URL(redirect).port) : 53692;
+		let callbackBoundWhileRunning = false;
+		for (let i = 0; i < 40 && !callbackBoundWhileRunning; i++) {
+			callbackBoundWhileRunning = !(await portFree(callbackPort));
+			if (!callbackBoundWhileRunning) await new Promise((r) => setTimeout(r, 50));
+		}
+		await signIns.close(browser.sessionId);
+		const callbackFreedOnClose = await portFree(callbackPort);
+
 		// Sign-out goes through the runtime's credential store.
 		const outWorker = new HarnessAccountWorker({ accountId, agentDir: harnessAccountDir(root, accountId), workerPath: WORKER_PATH, chunkPath });
 		await outWorker.signOut("anthropic");
@@ -963,6 +989,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			declinedPhase,
 			accountsChanged,
 			abandonedDirLeft: existsSync(join(root, abandoned.accountId)),
+			callbackPort,
+			callbackBoundWhileRunning,
+			callbackFreedOnClose,
 			registered: listHarnessAccounts(root).accounts.length,
 			signInsAfterSignOut: afterSignOut.accounts[0]?.signIns ?? null,
 			rootEntries: readdirSync(root).sort(),

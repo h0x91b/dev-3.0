@@ -105,6 +105,7 @@ const harness = {
 	"harnessSignIn.apiKeys": "Usar una clave de API",
 	"harnessSignIn.apiKeyProvider": "Clave de API para",
 	"harnessSignIn.chooseApiKeyProvider": "Elige un proveedor",
+	"harnessSignIn.portBusy": "El puerto {port} de este equipo está ocupado, probablemente por un inicio de sesión que no terminó aquí o en Codex CLI. Termina o cancela ese inicio de sesión y vuelve a intentarlo.",
 	"harnessSignIn.continue": "Continuar",
 	"harnessSignIn.running": "Iniciando sesión: {name}",
 	"harnessSignIn.openLink": "Abrir la página de inicio de sesión",

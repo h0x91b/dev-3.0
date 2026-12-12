@@ -57,6 +57,7 @@ const SESSION: HarnessSignInState = {
 	info: null,
 	prompt: null,
 	error: null,
+	busyPort: null,
 };
 
 function Block() {
@@ -195,5 +196,42 @@ describe("HarnessSignInModal", () => {
 		expect(screen.getByRole("alert").textContent).toContain("Bad code");
 		await user.click(screen.getByRole("button", { name: "Try again" }));
 		expect(mockedApi.request.resetHarnessSignIn).toHaveBeenCalledWith({ sessionId: "s1" });
+	});
+
+	it("names a taken callback port in its own words, not the provider's", async () => {
+		await openNew();
+		push({ ...SESSION, phase: "failed", providerId: "openai-codex", method: "oauth", error: "Port 1455 is in use", busyPort: 1455 });
+		const alert = screen.getByRole("alert");
+		expect(alert.textContent).toContain("Port 1455 on this computer is taken");
+		expect(alert.textContent).not.toContain("is in use");
+	});
+
+	it("ends the host session when the page goes away or the modal unmounts without Close", async () => {
+		const first = renderBlock();
+		await userEvent.setup().click(await screen.findByTestId("harness-accounts-add"));
+		await screen.findByTestId("harness-sign-in-modal");
+		act(() => {
+			window.dispatchEvent(new Event("pagehide"));
+		});
+		expect(mockedApi.request.closeHarnessSignIn).toHaveBeenCalledWith({ sessionId: "s1" });
+		first.unmount();
+		vi.mocked(mockedApi.request.closeHarnessSignIn).mockClear();
+
+		const second = renderBlock();
+		await userEvent.setup().click(await screen.findByTestId("harness-accounts-add"));
+		await screen.findByTestId("harness-sign-in-modal");
+		second.unmount();
+		await waitFor(() => expect(mockedApi.request.closeHarnessSignIn).toHaveBeenCalledTimes(1));
+	});
+
+	it("blurs only the account's label in the title in streamer mode", async () => {
+		const user = userEvent.setup();
+		mockedApi.request.openHarnessSignIn.mockResolvedValue({ ...SESSION, accountId: "a1", isNew: false });
+		renderBlock();
+		const row = await screen.findByTestId("harness-account-a1");
+		await user.click(within(row).getByRole("button", { name: "Add a sign-in to Personal" }));
+		const title = await screen.findByRole("heading", { name: "Add a sign-in to Personal" });
+		const masked = title.querySelector(".streamer-private");
+		expect(masked?.textContent).toBe("Personal");
 	});
 });

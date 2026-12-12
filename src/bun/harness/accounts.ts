@@ -42,22 +42,32 @@ function registryFile(root: string): string {
 	return join(root, "accounts.json");
 }
 
+/**
+ * Only a missing file is an empty registry. One that exists but cannot be read or parsed, or that a
+ * newer dev3 wrote in another shape, throws: nothing may be swept or rewritten from a guess.
+ */
 function loadRegistry(root: string): Registry {
-	let data: { defaultId?: unknown; accounts?: unknown } | null = null;
+	const file = registryFile(root);
+	let data: { version?: unknown; defaultId?: unknown; accounts?: unknown };
 	try {
-		data = JSON.parse(readFileSync(registryFile(root), "utf8"));
-	} catch {
-		data = null;
+		data = JSON.parse(readFileSync(file, "utf8"));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { version: 1, defaultId: null, accounts: [] };
+		throw unreadableRegistry(file, error);
 	}
-	const accounts = Array.isArray(data?.accounts)
-		? (data.accounts as { id?: unknown; label?: unknown; createdAt?: unknown }[]).flatMap((a) =>
-				typeof a?.id === "string" && isSafeId(a.id)
-					? [{ id: a.id, label: typeof a.label === "string" && a.label.trim() ? a.label : a.id, createdAt: typeof a.createdAt === "number" ? a.createdAt : 0 }]
-					: [],
-			)
-		: [];
-	const defaultId = typeof data?.defaultId === "string" && accounts.some((a) => a.id === data?.defaultId) ? data.defaultId : null;
+	if (!data || typeof data !== "object" || data.version !== 1 || !Array.isArray(data.accounts)) throw unreadableRegistry(file, "unknown format");
+	const accounts = (data.accounts as { id?: unknown; label?: unknown; createdAt?: unknown }[]).flatMap((a) =>
+		typeof a?.id === "string" && isSafeId(a.id)
+			? [{ id: a.id, label: typeof a.label === "string" && a.label.trim() ? a.label : a.id, createdAt: typeof a.createdAt === "number" ? a.createdAt : 0 }]
+			: [],
+	);
+	const defaultId = typeof data.defaultId === "string" && accounts.some((a) => a.id === data.defaultId) ? data.defaultId : null;
 	return { version: 1, defaultId, accounts };
+}
+
+function unreadableRegistry(file: string, cause: unknown): Error {
+	const reason = typeof cause === "string" ? cause : String((cause as Error)?.message ?? cause);
+	return new Error(`Cannot read the dev3 harness accounts file ${file} (${reason}); nothing was changed`);
 }
 
 function saveRegistry(root: string, registry: Registry): void {
@@ -87,21 +97,19 @@ export function isRegisteredHarnessAccount(id: string, root: string = defaultHar
 	return loadRegistry(root).accounts.some((a) => a.id === id);
 }
 
-/** A fresh, unregistered agent dir: a new account exists only once a sign-in in it succeeds. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Far past the sign-in time cap, so another running dev3's sign-in in progress is never swept. */
 const ABANDONED_DIR_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** A sign-in the app quit or crashed in leaves an unregistered dir; clear the old ones. */
-function sweepAbandonedAccountDirs(root: string, now: number): void {
+function sweepAbandonedAccountDirs(root: string, registered: ReadonlySet<string>, now: number): void {
 	let entries: string[];
 	try {
 		entries = readdirSync(root);
 	} catch {
 		return;
 	}
-	const registered = new Set(listHarnessAccounts(root).accounts.map((a) => a.id));
 	for (const id of entries) {
 		if (!UUID.test(id) || registered.has(id)) continue;
 		const dir = join(root, id);
@@ -113,8 +121,12 @@ function sweepAbandonedAccountDirs(root: string, now: number): void {
 	}
 }
 
+/**
+ * A fresh, unregistered agent dir: a new account exists only once a sign-in in it succeeds.
+ * Throws on an unreadable registry, before anything is swept or created.
+ */
 export function createHarnessAccountDir(root: string = defaultHarnessAccountsRoot(), now: number = Date.now()): string {
-	sweepAbandonedAccountDirs(root, now);
+	sweepAbandonedAccountDirs(root, new Set(loadRegistry(root).accounts.map((a) => a.id)), now);
 	const id = randomUUID();
 	mkdirSync(harnessAccountDir(root, id), { recursive: true, mode: 0o700 });
 	return id;

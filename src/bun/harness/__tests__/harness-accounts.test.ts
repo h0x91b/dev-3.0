@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessSignInProvider, HarnessSignInState } from "../../../shared/harness-accounts";
-import { harnessApiKeyOptions, harnessSignInDetail, harnessSignInLabel, parseHarnessSignIns, sortSignInProviders } from "../../../shared/harness-accounts";
+import { harnessApiKeyOptions, harnessSignInDetail, harnessSignInChoices, harnessSignInLabel, parseHarnessSignIns } from "../../../shared/harness-accounts";
 import { listAgentAccounts, type AccountPaths } from "../../agent-accounts";
 import type { HarnessSignInHandlers, HarnessSignInResult } from "../account-worker";
 import {
@@ -23,7 +23,7 @@ import {
 	setDefaultHarnessAccount,
 } from "../accounts";
 import type { WorkerToHost } from "../protocol";
-import { HarnessSignIns, type SignInWorker } from "../sign-in";
+import { HarnessSignIns, type SignInWorker, signInFailure } from "../sign-in";
 import { runSignIn, type SignInRuntime, signInProviders, toSignInEvent } from "../sign-in-runner";
 
 let tmp = "";
@@ -106,6 +106,22 @@ describe("the registry", () => {
 		expect(existsSync(harnessAccountDir(root, kept))).toBe(true);
 	});
 
+	it("an unreadable registry deletes nothing and is never rewritten; only a missing one is empty", () => {
+		expect(listHarnessAccounts(root)).toEqual({ accounts: [], defaultId: null });
+		const kept = signedInAccount();
+		const dayAgo = (Date.now() - 3 * 24 * 60 * 60 * 1000) / 1000;
+		utimesSync(harnessAccountDir(root, kept), dayAgo, dayAgo);
+		for (const broken of ['{ "version": 2, ', '{ "version": 2, "accounts": [] }', "[]"]) {
+			writeFileSync(join(root, "accounts.json"), broken);
+			expect(() => createHarnessAccountDir(root)).toThrow("Cannot read the dev3 harness accounts file");
+			expect(() => listHarnessAccounts(root)).toThrow("nothing was changed");
+			expect(() => registerHarnessAccount(kept, "x", root)).toThrow("Cannot read");
+			expect(() => discardHarnessAccountDir(kept, root)).toThrow("Cannot read");
+			expect(readFileSync(join(root, "accounts.json"), "utf8")).toBe(broken);
+			expect(existsSync(join(harnessAccountDir(root, kept), "auth.json"))).toBe(true);
+		}
+	});
+
 	it("reads only provider ids and types from auth.json, never a value", () => {
 		expect(parseHarnessSignIns({ anthropic: { type: "oauth", access: "x" }, google: { type: "api_key", key: "y" }, junk: { type: "?" } })).toEqual([
 			{ provider: "anthropic", type: "oauth" },
@@ -157,8 +173,19 @@ describe("provider labels", () => {
 	];
 
 	it("names a sign-in by what the user subscribes to, and lists subscriptions first", () => {
-		expect(sortSignInProviders(providers).map((p) => p.id)).toEqual(["anthropic", "openai", "github-copilot", "google"]);
+		expect(harnessSignInChoices(providers).map((p) => p.id)).toEqual(["anthropic", "openai", "github-copilot", "google"]);
 		expect(providers.map(harnessSignInLabel)).toEqual(["Google", "GitHub Copilot", "ChatGPT", "Claude"]);
+	});
+
+	it("offers only known subscriptions, keeps an unknown one's API key, and hides the runtime's own gateway", () => {
+		const choices = harnessSignInChoices([
+			...providers,
+			{ id: "radius", name: "Radius", oauth: { name: "Radius", label: null, subscription: true }, apiKey: { name: "Radius API key" } },
+			{ id: "newcomer", name: "Newcomer", oauth: { name: "Newcomer OAuth", label: null, subscription: true }, apiKey: { name: "Newcomer API key" } },
+			{ id: "oauth-only", name: "OAuth only", oauth: { name: "OAuth only", label: null, subscription: true } },
+		]);
+		expect(choices.map((p) => p.id)).toEqual(["anthropic", "openai", "github-copilot", "google", "newcomer"]);
+		expect(choices.find((p) => p.id === "newcomer")).toEqual({ id: "newcomer", name: "Newcomer", apiKey: { name: "Newcomer API key" } });
 	});
 
 	it("drops a detail line that only repeats the button", () => {
@@ -377,6 +404,102 @@ describe("sign-in sessions on the host", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("closing a running sign-in cancels it and waits for its flow to clean up before the worker goes", async () => {
+		const order: string[] = [];
+		const signIns = new HarnessSignIns({
+			root,
+			worker: (account) => {
+				const worker = fakeWorker(account.agentDir);
+				const cancel = worker.cancelSignIn;
+				worker.cancelSignIn = (loginId) => {
+					order.push("cancel");
+					// The flow's own finally (closing its callback server) runs a moment later.
+					setTimeout(() => {
+						order.push("flow cleaned up");
+						cancel(loginId);
+					}, 20);
+				};
+				worker.terminate = async () => {
+					order.push("terminate");
+				};
+				return worker;
+			},
+			push: () => {},
+			accountsChanged: () => {},
+		});
+		const session = await ready(signIns, null);
+		signIns.start(session.sessionId, "anthropic", "oauth");
+		await signIns.close(session.sessionId);
+		expect(order).toEqual(["cancel", "flow cleaned up", "terminate"]);
+		expect(existsSync(harnessAccountDir(root, session.accountId))).toBe(false);
+	});
+
+	it("a sign-in that ignores the cancel is cut off after the grace period", async () => {
+		let terminated = false;
+		const signIns = new HarnessSignIns({
+			root,
+			worker: (account) => {
+				const worker = fakeWorker(account.agentDir);
+				worker.cancelSignIn = () => {};
+				worker.terminate = async () => {
+					terminated = true;
+				};
+				return worker;
+			},
+			push: () => {},
+			accountsChanged: () => {},
+			cancelGraceMs: 30,
+		});
+		const session = await ready(signIns, null);
+		signIns.start(session.sessionId, "anthropic", "oauth");
+		await signIns.close(session.sessionId);
+		expect(terminated).toBe(true);
+	});
+
+	it("a device id it cannot write leaves the session free to start again", async () => {
+		const { signIns } = sessions();
+		const session = await ready(signIns, null);
+		mkdirSync(join(root, "device-id"));
+		expect(() => signIns.start(session.sessionId, "anthropic", "api_key")).toThrow();
+		expect(signIns.get(session.sessionId)?.phase).toBe("choose");
+		rmSync(join(root, "device-id"), { recursive: true });
+		expect(signIns.start(session.sessionId, "anthropic", "api_key").phase).toBe("running");
+		await signIns.closeAll();
+	});
+
+	it("a sign-in whose account cannot be registered ends failed, not stuck running", async () => {
+		const { signIns } = sessions();
+		const session = await ready(signIns, null);
+		signIns.start(session.sessionId, "anthropic", "api_key");
+		writeFileSync(join(root, "accounts.json"), "{ broken");
+		signIns.answer(session.sessionId, "p1", "sk-fake");
+		await vi.waitFor(() => expect(signIns.get(session.sessionId)).toMatchObject({ phase: "failed", error: expect.stringContaining("Cannot read") }));
+		rmSync(join(root, "accounts.json"));
+		expect(signIns.reset(session.sessionId).phase).toBe("choose");
+		await signIns.closeAll();
+	});
+
+	it("closes every session on an account before the account goes", async () => {
+		const id = signedInAccount();
+		const { signIns, workers } = sessions();
+		const onIt = await ready(signIns, id);
+		const other = await ready(signIns, null);
+		await signIns.closeForAccount(id);
+		expect(signIns.get(onIt.sessionId)).toBeNull();
+		expect(signIns.get(other.sessionId)).not.toBeNull();
+		expect(workers[0].terminated).toBe(true);
+		await signIns.closeAll();
+	});
+
+	it("tells a provider's failure in dev3's words, and spots a taken callback port", () => {
+		expect(signInFailure("Port 1455 is in use, probably by an unfinished login in another pi session or by the Codex CLI.")).toEqual({
+			error: "Port 1455 is in use, probably by an unfinished login in another dev3 session or by the Codex CLI.",
+			busyPort: 1455,
+		});
+		expect(signInFailure("listen EADDRINUSE: address already in use 127.0.0.1:53692").busyPort).toBe(53692);
+		expect(signInFailure("Bad API key")).toEqual({ error: "Bad API key", busyPort: null });
 	});
 
 	it("keeps one device id per install", async () => {

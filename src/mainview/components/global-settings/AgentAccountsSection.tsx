@@ -1209,7 +1209,7 @@ export default function AgentAccountsSection({ t, ownHarness = false }: { t: TFu
 			<SettingsEntry anchor="agent-accounts">
 				<SettingsSection
 					title={t("settings.agentAccounts")}
-					description={t("settings.agentAccountsDesc")}
+					description={t(ownHarness ? "settings.agentAccountsDescWithHarness" : "settings.agentAccountsDesc")}
 					helpTopicId="settings.accounts"
 				>
 					<p className="text-fg-muted text-xs">…</p>
@@ -1296,7 +1296,7 @@ export default function AgentAccountsSection({ t, ownHarness = false }: { t: TFu
 		<SettingsEntry anchor="agent-accounts">
 			<SettingsSection
 				title={t("settings.agentAccounts")}
-				description={t("settings.agentAccountsDesc")}
+				description={t(ownHarness ? "settings.agentAccountsDescWithHarness" : "settings.agentAccountsDesc")}
 				helpTopicId="settings.accounts"
 			>
 			{/* Own harness off = hidden, like harness tasks: its accounts stay on disk. */}

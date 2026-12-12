@@ -735,6 +735,9 @@ describe("dev3 harness sign-in (H4d)", () => {
 		declinedPhase: string;
 		accountsChanged: number;
 		abandonedDirLeft: boolean;
+		callbackPort: number;
+		callbackBoundWhileRunning: boolean;
+		callbackFreedOnClose: boolean;
 		registered: number;
 		signInsAfterSignOut: unknown;
 		rootEntries: string[];
@@ -771,6 +774,13 @@ describe("dev3 harness sign-in (H4d)", () => {
 		expect(result.abandonedDirLeft).toBe(false);
 		expect(result.signInsAfterSignOut).toEqual([]);
 		expect(result.rootEntries.filter((e) => e !== "device-id" && e !== "accounts.json")).toHaveLength(1);
+	});
+
+	it("closing a session mid-sign-in frees the flow's local callback port", () => {
+		const result = output<SignIn>("sign-in");
+		expect(result.callbackPort).toBeGreaterThan(0);
+		expect(result.callbackBoundWhileRunning).toBe(true);
+		expect(result.callbackFreedOnClose).toBe(true);
 	});
 
 	it("touches nothing outside its own root: no ~/.pi, no terminal-agent accounts, no other agent dir", () => {

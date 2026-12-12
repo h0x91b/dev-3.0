@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
 	type HarnessSignInMethod,
@@ -181,7 +181,25 @@ export default function HarnessSignInModal({
 	const [busy, setBusy] = useState(false);
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	const closing = useRef(false);
+	const pendingUnmountClose = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const sessionId = initial.sessionId;
+
+	/** Ends the host session once; a running sign-in holds a local callback port until it does. */
+	const endSession = useCallback(() => {
+		if (closing.current) return;
+		closing.current = true;
+		void api.request.closeHarnessSignIn({ sessionId }).catch(() => {});
+	}, [sessionId]);
+
+	useEffect(() => {
+		// StrictMode re-runs effects at once: a close deferred to the next tick is cancelled by the re-run.
+		if (pendingUnmountClose.current) clearTimeout(pendingUnmountClose.current);
+		window.addEventListener("pagehide", endSession);
+		return () => {
+			window.removeEventListener("pagehide", endSession);
+			pendingUnmountClose.current = setTimeout(endSession, 0);
+		};
+	}, [endSession]);
 
 	useEffect(() => {
 		const onChanged = (event: Event) => {
@@ -207,14 +225,14 @@ export default function HarnessSignInModal({
 
 	function close() {
 		if (closing.current) return;
-		closing.current = true;
-		void api.request.closeHarnessSignIn({ sessionId }).catch(() => {});
+		endSession();
 		onClosed();
 	}
 
 	const provider = state.providers.find((p) => p.id === state.providerId) ?? null;
 	const providerName = provider ? (state.method === "oauth" ? harnessSignInLabel(provider) : provider.apiKey?.name ?? provider.name) : "";
-	const title = accountLabel ? t("harnessSignIn.titleExisting", { label: accountLabel }) : t("harnessSignIn.titleNew");
+	// Only the account's label is private in streamer mode, not the words around it.
+	const [titleBefore, titleAfter] = accountLabel ? t("harnessSignIn.titleExisting", { label: "\u0000" }).split("\u0000") : [t("harnessSignIn.titleNew"), ""];
 
 	return createPortal(
 		<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4" data-testid="harness-sign-in-modal">
@@ -234,7 +252,9 @@ export default function HarnessSignInModal({
 			>
 				<div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
 					<h2 id="harness-sign-in-title" className="text-fg text-base font-semibold text-balance min-w-0">
-						<span className={accountLabel ? "streamer-private" : ""}>{title}</span>
+						{titleBefore}
+						{accountLabel ? <span className="streamer-private">{accountLabel}</span> : null}
+						{titleAfter}
 					</h2>
 					<button
 						type="button"
@@ -318,7 +338,11 @@ export default function HarnessSignInModal({
 					{state.phase === "failed" ? (
 						<div role="alert" className="rounded-xl bg-danger/10 px-3.5 py-3">
 							<p className="text-fg text-sm font-medium">{t("harnessSignIn.failed")}</p>
-							{state.error ? <p className="text-fg-2 text-xs mt-0.5 break-words streamer-private">{state.error}</p> : null}
+							{state.busyPort ? (
+								<p className="text-fg-2 text-xs mt-0.5 text-pretty">{t("harnessSignIn.portBusy", { port: String(state.busyPort) })}</p>
+							) : state.error ? (
+								<p className="text-fg-2 text-xs mt-0.5 break-words streamer-private">{state.error}</p>
+							) : null}
 						</div>
 					) : null}
 				</div>

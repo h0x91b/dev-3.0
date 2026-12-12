@@ -760,6 +760,7 @@ const settings = {
 	// Agent Accounts (account switcher)
 	"settings.agentAccounts": "Agent accounts",
 	"settings.agentAccountsDesc": "Keep multiple logins per agent CLI and hot-swap the active one without re-login.",
+	"settings.agentAccountsDescWithHarness": "Sign-ins for dev3's own harness, and multiple logins per agent CLI that you hot-swap without re-login.",
 	"settings.accountsDefaultLogin": "Default login ({dir})",
 	"settings.accountsProjectLogin": "Project login ({dir})",
 	"settings.accountsNotSignedIn": "Not signed in",

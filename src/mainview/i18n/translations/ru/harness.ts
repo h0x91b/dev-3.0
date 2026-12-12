@@ -108,6 +108,7 @@ const harness = {
 	"harnessSignIn.apiKeys": "Использовать API-ключ",
 	"harnessSignIn.apiKeyProvider": "API-ключ для",
 	"harnessSignIn.chooseApiKeyProvider": "Выберите провайдера",
+	"harnessSignIn.portBusy": "Порт {port} на этом компьютере занят — скорее всего, незавершённым входом здесь или в Codex CLI. Завершите или отмените тот вход и попробуйте снова.",
 	"harnessSignIn.continue": "Продолжить",
 	"harnessSignIn.running": "Вход: {name}",
 	"harnessSignIn.openLink": "Открыть страницу входа",
