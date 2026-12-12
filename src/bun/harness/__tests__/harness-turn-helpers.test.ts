@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, CANCELLED_TOOL_REASON, askUserExtension, cancelGuard, contextFilesFor, isInsideDir, projectSessionEvent, projectTrustFor } from "../turn";
+import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, CANCELLED_TOOL_REASON, askUserExtension, cancelGuard, contextFilesFor, isInsideDir, projectSessionEvent, projectTrustFor, withoutTerminalSkills } from "../turn";
 
 describe("projectTrustFor", () => {
 	it("is false by default: nobody is there to answer a trust prompt", () => {
@@ -152,5 +152,12 @@ describe("askUserExtension (H4b-1)", () => {
 		const { tool, asked } = load();
 		await expect(tool.execute("call-1", { question: "  \n " })).rejects.toThrow(/needs a question/);
 		expect(asked).toEqual([]);
+	});
+});
+
+describe("withoutTerminalSkills (H4c)", () => {
+	it("drops the terminal agent's dev3 skills and keeps every other skill and diagnostic", () => {
+		const base = { skills: [{ name: "dev3" }, { name: "dev3-tmux" }, { name: "dev3-artifact" }, { name: "review" }], diagnostics: [{ message: "x" }] };
+		expect(withoutTerminalSkills(base)).toEqual({ skills: [{ name: "dev3-artifact" }, { name: "review" }], diagnostics: [{ message: "x" }] });
 	});
 });

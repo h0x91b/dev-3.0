@@ -490,6 +490,24 @@ const renderFull = (family: SkillFamily, mode: ProtocolMode): string =>
 const renderLean = (family: SkillFamily, mode: ProtocolMode): string =>
 	skillCore(mode) + SKILL_STATUS[family](mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_GET_ATTENTION + shellNote(family);
 
+// dev3's own harness: no terminal, so no panes or peek, and its turns move the card.
+function skillStatusHarness(mode: ProtocolMode): string {
+	return `
+## Task status management
+
+You run in dev3's own harness, not a terminal. dev3 moves this task's card from your turns: a turn that starts → \`in-progress\`, one that ends → review, one that ends on an \`ask_user\` question or a failure → \`user-questions\`. **Never call \`dev3 task move\` for these.** To ask the user something, use \`ask_user\`. Custom-column moves and the \`completed\` request below stay yours.
+${SKILL_CUSTOM_COLUMNS}${skillCompletionRequest(mode)}`;
+}
+
+const SKILL_LONG_WAIT_HARNESS = `
+## Long waits
+
+A command that waits for the user's approval can block 13+ minutes: run it with no \`timeout\`, or one of at least 900 seconds.
+`;
+
+const renderHarness = (mode: ProtocolMode): string =>
+	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_DEV_SERVER_CONTROL + SKILL_ARTIFACTS + SKILL_GET_ATTENTION + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + SKILL_LONG_WAIT_HARNESS + SKILL_MANUAL_COMPLETION;
+
 // Rendered once at module load, like the constants below always were: the PR
 // section reads `process.platform`, and a launch must not see a different body.
 type Rendered = Record<SkillFamily, Record<ProtocolMode, string>>;
@@ -506,6 +524,10 @@ const LEAN_BODIES = renderAll(renderLean);
 export const skillBodyFor = (family: SkillFamily, mode: ProtocolMode = "worktree"): string => FULL_BODIES[family][mode];
 /** The lean protocol for one agent family and mode. */
 export const leanSkillBodyFor = (family: SkillFamily, mode: ProtocolMode = "worktree"): string => LEAN_BODIES[family][mode];
+
+const HARNESS_BODIES: Record<ProtocolMode, string> = { worktree: renderHarness("worktree"), "shared-folder": renderHarness("shared-folder") };
+/** The protocol a dev3 harness turn gets in its system prompt (H4c). */
+export const harnessSkillBodyFor = (mode: ProtocolMode = "worktree"): string => HARNESS_BODIES[mode];
 
 export const CLAUDE_SKILL_BODY = skillBodyFor("claude");
 export const CODEX_SKILL_BODY = skillBodyFor("codex");

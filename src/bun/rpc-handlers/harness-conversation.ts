@@ -65,6 +65,7 @@ const defaultDeps: ConversationDeps = {
 	},
 	turnStatus: async (ids, change) => (await import("../harness-turn-status")).applyHarnessTurnChange(ids, change),
 	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
+	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),
 	liveTask: async (ids) => {
 		const { task } = await loadHarnessTask(ids);
 		return harnessTaskTakesMessages(task) ? task : null;

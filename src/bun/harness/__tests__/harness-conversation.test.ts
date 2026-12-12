@@ -158,6 +158,34 @@ describe("harness conversations", () => {
 		expect(pushes).toEqual([]);
 	});
 
+	it("gives every turn the task's env and the harness protocol, read again for each turn (H4c)", async () => {
+		let reads = 0;
+		const turnContext = vi.fn(async () => ({ taskEnv: { DEV3_PORT0: "4100" }, appendSystemPrompt: ["protocol", `notes ${++reads}`] }));
+		const { conversations } = service({ turnContext });
+		await conversations.send(project, task, "one");
+		expect(turnContext).toHaveBeenCalledWith({ projectId: project.id, taskId: task.id });
+		expect(requests[0]).toMatchObject({ taskEnv: { DEV3_TASK_ID: task.id, DEV3_PORT0: "4100" }, appendSystemPrompt: ["protocol", "notes 1"] });
+		release();
+		await settledPushes();
+		await conversations.send(project, task, "two");
+		expect(requests[1].appendSystemPrompt).toEqual(["protocol", "notes 2"]);
+		release();
+		await settledPushes();
+	});
+
+	it("starts no turn when the task's context cannot be read, and says why", async () => {
+		const turnContext = vi.fn().mockRejectedValueOnce(new Error("project gone")).mockResolvedValue({});
+		const { conversations } = service({ turnContext });
+		await expect(conversations.send(project, task, "hi")).rejects.toThrow("project gone");
+		expect(requests).toEqual([]);
+		// The task is not left busy: the next message goes out.
+		await vi.waitFor(async () => expect((await conversations.conversation(project, task)).runningRunId).toBeNull());
+		await conversations.send(project, task, "again");
+		expect(requests.map((request) => request.prompt)).toEqual(["again"]);
+		release();
+		await settledPushes();
+	});
+
 	it("sends one turn and pushes its start, text, message end and end in order", async () => {
 		const { conversations } = service();
 		const { runId } = await conversations.send(project, task, "  say hello  ");

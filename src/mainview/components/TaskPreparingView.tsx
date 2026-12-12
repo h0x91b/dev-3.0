@@ -11,6 +11,7 @@ export const PREPARING_STAGE_LABELS = {
 	"creating-worktree": "task.preparingStage.creatingWorktree",
 	"applying-sparse-checkout": "task.preparingStage.applyingSparseCheckout",
 	"cloning-shared-paths": "task.preparingStage.cloningSharedPaths",
+	"running-setup": "task.preparingStage.runningSetup",
 	"launching-pty": "task.preparingStage.launchingPty",
 } as const satisfies Record<PreparingStage, string>;
 

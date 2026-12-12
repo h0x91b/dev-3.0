@@ -66,6 +66,13 @@ export function cancelGuard(signal: AbortSignal): ExtensionFactory {
 }
 
 export const ASK_USER_TOOL = "ask_user";
+
+/** dev3 skills written for a terminal agent: a harness turn gets its own protocol instead (H4c). */
+const TERMINAL_ONLY_SKILLS: ReadonlySet<string> = new Set(["dev3", "dev3-tmux"]);
+
+export function withoutTerminalSkills<T extends { skills: { name: string }[] }>(base: T): T {
+	return { ...base, skills: base.skills.filter((skill) => !TERMINAL_ONLY_SKILLS.has(skill.name)) };
+}
 export const MAX_ASK_USER_OPTIONS = 6;
 const MAX_QUESTION_CHARS = 2_000;
 const MAX_OPTION_CHARS = 200;
@@ -368,6 +375,8 @@ export function startHarnessTurn(
 			appendSystemPrompt: request.appendSystemPrompt,
 			additionalExtensionPaths: request.extensionPaths ?? [],
 			agentsFilesOverride: (base) => ({ agentsFiles: contextFilesFor(base.agentsFiles, request.cwd, request.foreignCode) }),
+			// The terminal protocol would contradict the harness body this turn carries (no panes, turns own the status).
+			skillsOverride: withoutTerminalSkills,
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
