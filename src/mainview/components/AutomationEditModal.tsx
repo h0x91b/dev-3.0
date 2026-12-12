@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { withoutDev3Agent } from "../../shared/dev3-agent";
 import { createPortal } from "react-dom";
 import type { Automation, AutomationCatchUpPolicy, CodingAgent, Project } from "../../shared/types";
 import { AUTOMATION_TEMPLATES } from "../../shared/automation-templates";
@@ -118,7 +119,7 @@ function AutomationEditModal({ project, automation, onClose, onSaved }: Automati
 	useEscapeKey(onClose);
 
 	useEffect(() => {
-		api.request.getAgents().then(setAgents).catch(() => {});
+		api.request.getAgents().then((a) => setAgents(withoutDev3Agent(a))).catch(() => {});
 	}, []);
 
 	const workWeek = useMemo(() => workWeekFor(timezone.trim()), [timezone]);

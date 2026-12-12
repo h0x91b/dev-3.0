@@ -1702,6 +1702,12 @@ export async function executeLifecycleEffect(
 			}
 			return {};
 		}
+		case "queueLaunchPrompt":
+			{
+				const fresh = await data.getTask(ctx.project, ctx.task.id);
+				if (isDev3Variant(fresh)) await (await import("../harness-launch-prompt")).queueHarnessLaunchPrompt(fresh);
+			}
+			return {};
 		case "launchColumnAgent":
 			return launchColumnAgentEffect(ctx, effect.column);
 		case "notifyStatusChange":

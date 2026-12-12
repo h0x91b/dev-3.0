@@ -177,7 +177,7 @@ export const agentHandlers: Record<string, Handler> = {
 	"agent.awsProfiles.set": async (params) => {
 		if (typeof params.agentId !== "string" || !params.agentId) throw new Error("agentId is required.");
 		const result = await (await import("../agent-aws-profiles")).setAgentAwsProfiles(params.agentId, params.profiles, params.defaultProfile);
-		getPushMessage()?.("agentsUpdated", await (await import("../agents")).getAllAgents());
+		getPushMessage()?.("agentsUpdated", await (await import("../agents")).getRendererAgents());
 		// Any agent can call this, and it moves every later launch to another AWS account: say so on screen.
 		(await import("../rpc-handlers/shared")).pushCliToast({
 			taskId: null,

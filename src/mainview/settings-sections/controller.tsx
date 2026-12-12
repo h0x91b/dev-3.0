@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, launchDefault, withDev3Agent, withoutDev3Agent } from "../../shared/dev3-agent";
 import { useLocale, useT } from "../i18n";
 import { randomUUID } from "../uuid";
 import type {
@@ -225,6 +226,13 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 
 	useEffect(() => {
 		api.request.getAgents().then(setAgents).catch(() => {});
+		// Turning Own harness on or off adds or drops dev3. Only that is adopted from the push:
+		// the whole list could be an older save landing over edits still being typed.
+		function onAgentsUpdated(e: Event) {
+			const hostHasDev3 = (e as CustomEvent<CodingAgent[]>).detail.some((a) => a.id === DEV3_AGENT_ID);
+			setAgents((prev) => (hostHasDev3 ? withDev3Agent(prev) : withoutDev3Agent(prev)));
+		}
+		window.addEventListener("rpc:agentsUpdated", onAgentsUpdated);
 		api.request.getGlobalSettings().then((settings) => {
 			adoptHostSettings(settings);
 			if (settings.taskOpenMode === "fullscreen") {
@@ -241,7 +249,10 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 			adoptHostSettings((e as CustomEvent<GlobalSettingsType>).detail);
 		}
 		window.addEventListener("rpc:globalSettingsUpdated", onSettingsUpdated);
-		return () => window.removeEventListener("rpc:globalSettingsUpdated", onSettingsUpdated);
+		return () => {
+			window.removeEventListener("rpc:agentsUpdated", onAgentsUpdated);
+			window.removeEventListener("rpc:globalSettingsUpdated", onSettingsUpdated);
+		};
 	}, [adoptHostSettings]);
 
 	useEffect(() => {
@@ -980,14 +991,21 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		}
 	}, [persistSettingChange]);
 
+	// dev3 is stored apart (`defaultLaunchAgentId`): `defaultAgentId` stays a terminal agent for every terminal path.
 	const handleDefaultAgentChange = useCallback(
 		(agentId: string) => {
+			if (agentId === DEV3_AGENT_ID) {
+				persistSettingChange({ defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: DEV3_MODE_NEVER_ASK });
+				return;
+			}
 			const agent = agents.find((item) => item.id === agentId);
 			const configId =
 				agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? "";
 			persistSettingChange({
 				defaultAgentId: agentId,
 				defaultConfigId: configId,
+				defaultLaunchAgentId: undefined,
+				defaultLaunchConfigId: undefined,
 			});
 		},
 		[agents, persistSettingChange],
@@ -1002,7 +1020,9 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 
 	const handleDefaultConfigChange = useCallback(
 		(configId: string) => {
-			persistSettingChange({ defaultConfigId: configId });
+			const current = globalSettingsRef.current;
+			const dev3Shown = launchDefault(current, current.experimentalOwnHarness === true).agentId === DEV3_AGENT_ID;
+			persistSettingChange(dev3Shown ? { defaultLaunchConfigId: configId } : { defaultConfigId: configId });
 		},
 		[persistSettingChange],
 	);
@@ -1029,7 +1049,8 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	}, []);
 
 	const persistAgents = useCallback((updated: CodingAgent[]) => {
-		setAgents(updated);
+		// The editor never lists dev3, so its edits must not drop it from the default-agent picker.
+		setAgents((prev) => (prev.some((a) => a.id === DEV3_AGENT_ID) ? withDev3Agent(updated) : updated));
 		pendingAgentsSaveRef.current = updated;
 		void flushPendingAgentsSave();
 	}, [flushPendingAgentsSave]);

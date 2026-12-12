@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { withoutDev3Agent } from "../../shared/dev3-agent";
 import { createPortal } from "react-dom";
 import { CUSTOM_API_FORMATS, uniqueCustomProviderLabel, type CatalogProviderKind, type CustomApiFormat } from "../../shared/model-catalog";
 import { RECOMMENDED_MODELS, seedAgentPresets, seedCatalogModels } from "../../shared/recommended-models";
@@ -120,7 +121,7 @@ export default function ConnectProviderModal({ onClose, onConnected }: { onClose
 			});
 
 			if (seeds) {
-				const agents = await api.request.getAgents();
+				const agents = withoutDev3Agent(await api.request.getAgents());
 				const seeded = seedAgentPresets(agents, saved, randomUUID);
 				if (JSON.stringify(seeded) !== JSON.stringify(agents)) await api.request.saveAgents({ agents: seeded });
 				toast.success(t("connect.connected", { provider: target.label }), { source: "settings" });

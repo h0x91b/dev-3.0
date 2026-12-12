@@ -2,7 +2,6 @@ import { useState, useEffect, useRef, useCallback, useMemo, type Dispatch } from
 import { toast } from "../toast";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { DEFAULT_PRIORITY, hasGitWorkflow, orderProjectsForDisplay, projectDisplayName, presetPromptForTaskType, titleFromDescription, withPresetPrompt, withoutPresetPrompt, type GlobalSettings, type Project, type Task, type TaskPriority, type TaskType } from "../../shared/types";
-import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import type { AppAction } from "../state";
 import { api, isElectrobun } from "../rpc";
 import { useT } from "../i18n";
@@ -246,14 +245,6 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 		presetSettingsPromise.current = pending;
 		void pending.then((loaded) => setPresetSettings(loaded));
 	}, []);
-	// Offered only while Settings → Advanced Experience → Own harness is on; a draft keeps its host.
-	const ownHarnessOn = presetSettings?.experimentalOwnHarness === true && !isDraftEdit;
-	const [agentHost, setAgentHost] = useState<AgentHostChoice>("terminal");
-	const harnessHost = ownHarnessOn && agentHost === "harness";
-	// Save & Start starts a harness task on the host (its description is the first turn); a
-	// scratch task needs a terminal agent to talk to, so it steps aside.
-	const runAction = onCreateAndRun;
-	const scratchAction = harnessHost ? undefined : onCreateAndRun;
 
 	function presetPrompt(type: PresetTaskType, settings: GlobalSettings | null): string {
 		return presetPromptForTaskType(type, project, settings);
@@ -541,7 +532,6 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 				// Persist the role alongside its standing brief.
 				...(mode !== "scratch" && taskType !== "standard" ? { taskType } : {}),
 				...(epicId ? { epicId } : {}),
-				...(harnessHost && mode !== "scratch" ? { agentId: DEV3_AGENT_ID } : {}),
 			});
 			// The task is now persisted on disk. Make it visible on the board
 			// IMMEDIATELY — a task created into "todo" pushes no taskUpdated, so
@@ -613,8 +603,8 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 		if (creating || opsInspecting) return;
 		if (mode !== "scratch" && mode !== "draft" && !trimmed) return;
 		if (mode === "draft" && !(isDraftEdit ? true : hasAnyInput)) return;
-		if (mode === "run" && !runAction) return;
-		if (mode === "scratch" && !scratchAction) return;
+		if (mode === "run" && !onCreateAndRun) return;
+		if (mode === "scratch" && !onCreateAndRun) return;
 		if (reviewNeedsPr && mode !== "draft" && mode !== "scratch") {
 			setPrLinkNudge((n) => n + 1);
 			prLinkInputRef.current?.focus();
@@ -818,7 +808,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 							onKeyDown={(e) => {
 								if (skillAutocomplete.handleKeyDown(e)) return;
 								if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-									if (e.shiftKey && runAction) {
+									if (e.shiftKey && onCreateAndRun) {
 										handleCreateAndRun();
 									} else {
 										handleCreate();
@@ -915,8 +905,6 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 					onChange={handleTaskTypeChange}
 					reviewAvailable={!gitless}
 				/>
-
-				{ownHarnessOn && <AgentHostPicker value={agentHost} onChange={setAgentHost} />}
 
 				{reviewNeedsPr && (
 					<PrReviewLinkField
@@ -1147,7 +1135,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 							<div className="flex flex-wrap items-center justify-end gap-2">
 								{/* Scratch is the opposite of a draft (launch now, no prompt) and
 								    makes no sense on a task that already exists. */}
-								{scratchAction && !isDraftEdit && (
+								{onCreateAndRun && !isDraftEdit && (
 									<div className="mr-auto flex flex-col items-start gap-0.5">
 										<button
 											onClick={handleCreateScratch}
@@ -1180,7 +1168,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 								>
 									{t("createTask.saveAsDraft")}
 								</button>
-								{runAction && (
+								{onCreateAndRun && (
 									<button
 										data-tour-anchor="create-task.run"
 										onClick={handleCreateAndRun}
@@ -1218,7 +1206,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 									<span />
 								)}
 								<div className="text-fg-3 text-right">
-									{runAction
+									{onCreateAndRun
 										? t("createTask.submitHintRun")
 										: t("createTask.submitHint")}
 								</div>
@@ -1349,50 +1337,6 @@ function TaskTypePicker({ value, onChange, reviewAvailable }: TaskTypePickerProp
 			<p className="text-xs text-fg-3">
 				{t(hintKey[value])}
 			</p>
-		</div>
-	);
-}
-
-type AgentHostChoice = "terminal" | "harness";
-const AGENT_HOSTS: readonly AgentHostChoice[] = ["terminal", "harness"];
-
-/** Where the task's agent runs: a terminal CLI, or dev3's own harness (beta, setting-gated). */
-function AgentHostPicker({ value, onChange }: { value: AgentHostChoice; onChange: (next: AgentHostChoice) => void }) {
-	const t = useT();
-	const labelKey = { terminal: "createTask.runsInTerminal", harness: "createTask.runsInHarness" } as const;
-	const hintKey = { terminal: "createTask.runsInTerminalHint", harness: "createTask.runsInHarnessHint" } as const;
-	return (
-		<div className="space-y-1.5">
-			<div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-				<span className="text-fg-2 text-sm font-medium">{t("createTask.runsIn")}</span>
-				<div
-					role="radiogroup"
-					aria-label={t("createTask.runsIn")}
-					className="inline-flex items-center gap-0.5 rounded-lg border border-edge bg-raised p-0.5"
-					onKeyDown={(event) => handleRadioGroupKeys(event, AGENT_HOSTS, value, onChange)}
-				>
-					{AGENT_HOSTS.map((host) => {
-						const active = host === value;
-						return (
-							<button
-								key={host}
-								type="button"
-								role="radio"
-								aria-checked={active}
-								tabIndex={active ? 0 : -1}
-								data-testid={`agent-host-${host}`}
-								onClick={() => onChange(host)}
-								className={`px-3 py-1 text-xs font-semibold rounded-md transition-[background-color,color,transform] active:scale-[0.96] ${
-									active ? "bg-accent-fill text-white" : "text-fg-3 hover:text-fg hover:bg-elevated"
-								}`}
-							>
-								{t(labelKey[host])}
-							</button>
-						);
-					})}
-				</div>
-			</div>
-			<p className="text-xs text-fg-3">{t(hintKey[value])}</p>
 		</div>
 	);
 }

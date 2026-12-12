@@ -95,11 +95,12 @@ describe("dev3 tasks in tasks.json (dev3-harness-is-a-launch-variant)", () => {
 		expect(existsSync(HARNESS_FILE)).toBe(false);
 	});
 
-	it("never turns a dev3 task into a terminal task, whatever a launch path stamps", async () => {
+	it("never turns a started dev3 task into a terminal task, whatever a launch path stamps", async () => {
 		setOwnHarnessEnabled(true);
 		const dev3 = await data.addTask(project, "dev3 task", "todo", { agentId: DEV3_AGENT_ID });
-		const updated = await data.updateTask(project, dev3.id, { agentId: "builtin-claude", configId: "claude-default", accountId: "acc", status: "in-progress" });
-		expect(updated).toMatchObject({ agentId: DEV3_AGENT_ID, configId: null, status: "in-progress" });
+		await data.updateTask(project, dev3.id, { status: "in-progress" });
+		const updated = await data.updateTask(project, dev3.id, { agentId: "builtin-claude", configId: "claude-default", accountId: "acc", status: "review-by-user" });
+		expect(updated).toMatchObject({ agentId: DEV3_AGENT_ID, configId: null, status: "review-by-user" });
 		expect(updated.accountId).toBeUndefined();
 	});
 
@@ -122,6 +123,13 @@ describe("dev3 tasks in tasks.json (dev3-harness-is-a-launch-variant)", () => {
 		await expect(data.updateTask(project, todo.id, { agentId: DEV3_AGENT_ID })).rejects.toThrow(/Own harness/);
 		setOwnHarnessEnabled(true);
 		expect(await data.updateTask(project, todo.id, { agentId: DEV3_AGENT_ID, status: "in-progress" })).toMatchObject({ agentId: DEV3_AGENT_ID, status: "in-progress" });
+	});
+
+	it("lets the Launch dialog give a To Do dev3 task another agent: nothing runs yet", async () => {
+		setOwnHarnessEnabled(true);
+		const dev3 = await data.addTask(project, "dev3 task", "todo", { agentId: DEV3_AGENT_ID });
+		const updated = await data.updateTask(project, dev3.id, { agentId: "builtin-claude", configId: "claude-default", status: "in-progress" });
+		expect(updated).toMatchObject({ agentId: "builtin-claude", configId: "claude-default", status: "in-progress" });
 	});
 });
 

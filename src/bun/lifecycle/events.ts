@@ -73,6 +73,7 @@ export type LifecycleTaskPatch = Partial<Pick<
 	| "agentId"
 	| "configId"
 	| "accountId"
+	| "accountLabel"
 	| "bedrockProfile"
 	| "existingBranch"
 	| "worktreePath"

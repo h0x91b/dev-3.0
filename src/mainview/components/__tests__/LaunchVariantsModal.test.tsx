@@ -4,6 +4,7 @@ import LaunchVariantsModal from "../LaunchVariantsModal";
 import { I18nProvider } from "../../i18n";
 import type { CodingAgent, GlobalSettings, Project, Task, TaskStatus, SystemMemorySnapshot } from "../../../shared/types";
 import type { AppAction } from "../../state";
+import { DEV3_AGENT } from "../../../shared/dev3-agent";
 
 vi.mock("../../rpc", () => ({
 	api: {
@@ -22,6 +23,9 @@ vi.mock("../../rpc", () => ({
 			}),
 			saveGlobalSettings: vi.fn().mockResolvedValue(undefined),
 			checkAgentAvailability: vi.fn().mockResolvedValue([]),
+			listHarnessAccounts: vi.fn().mockResolvedValue({ accounts: [], defaultId: null }),
+			getAgentLiveModels: vi.fn().mockResolvedValue({ status: "resolved", models: [] }),
+			openHarnessSignIn: vi.fn().mockResolvedValue({ sessionId: "s1", phase: "choose" }),
 			getGlobalSettings: vi.fn().mockResolvedValue({
 				defaultAgentId: "builtin-claude",
 				defaultConfigId: "claude-default",
@@ -854,6 +858,38 @@ describe("LaunchVariantsModal", () => {
 
 			document.body.removeChild(outside);
 		});
+	});
+});
+
+describe("LaunchVariantsModal — dev3", () => {
+	const dev3Default = (on: boolean) => makeGlobalSettings({ experimentalOwnHarness: on, defaultLaunchAgentId: DEV3_AGENT.id, defaultLaunchConfigId: "dev3-ask-changes" });
+	const signedIn = { accounts: [{ id: "acct-work", label: "Work", signIns: [{ provider: "anthropic", type: "oauth" }], createdAt: 1 }], defaultId: "acct-work" };
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockedApi.request.listHarnessAccounts.mockResolvedValue(signedIn as never);
+	});
+
+	it("starts a row on the dev3 launch default while Own harness is on, and on the terminal default while it is off", () => {
+		const { unmount } = renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent] });
+		expect(getSelectedText(getHarnessButtons()[0])).toBe("dev3");
+		unmount();
+		renderModal(makeProject(), { globalSettings: dev3Default(false) });
+		expect(getSelectedText(getHarnessButtons()[0])).toBe("Claude");
+	});
+
+	it("blocks Launch while a dev3 row has no signed-in account (review-2583 W5)", async () => {
+		mockedApi.request.listHarnessAccounts.mockResolvedValue({ accounts: [], defaultId: null } as never);
+		renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent] });
+		await screen.findByTestId("dev3-account-needed");
+		expect(screen.getByRole("button", { name: "Launch" })).toBeDisabled();
+	});
+
+	it("lets a dev3 row launch on a signed-in account", async () => {
+		renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent] });
+		await screen.findByText("Work");
+		expect(screen.queryByTestId("dev3-account-needed")).toBeNull();
+		expect(screen.getByRole("button", { name: "Launch" })).toBeEnabled();
 	});
 });
 

@@ -1,3 +1,5 @@
+import type { CodingAgent } from "./types";
+import type { HarnessModelRef } from "./harness-conversation";
 /**
  * dev3's own harness is one more agent a task can run on (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`).
  * The id is never written to `agents.json`: an older build would run it in a terminal. It resolves nowhere, so an
@@ -8,4 +10,78 @@ export const DEV3_AGENT_ID = "builtin-dev3";
 /** A task (one variant) that runs on dev3's own harness: a conversation instead of a terminal. */
 export function isDev3Variant(task: { agentId?: string | null } | null | undefined): boolean {
 	return task?.agentId === DEV3_AGENT_ID;
+}
+
+/** The Launch dialog's Mode for a dev3 variant: its approval policy. */
+export const DEV3_MODE_NEVER_ASK = "dev3-never-ask";
+/** Ask before tool calls that change things (H4b-2a's parked calls). */
+export const DEV3_MODE_ASK_CHANGES = "dev3-ask-changes";
+export type Dev3Mode = typeof DEV3_MODE_NEVER_ASK | typeof DEV3_MODE_ASK_CHANGES;
+
+const MODEL_MARKER = "|model=";
+
+/**
+ * A dev3 variant's `Task.configId`: its mode, plus `|model=<provider>/<id>` when a model was picked
+ * (the live-model format of `agent-live-models.ts`). No model = the account's default model.
+ */
+export function dev3ConfigId(mode: Dev3Mode, model: HarnessModelRef | null): string {
+	return model ? `${mode}${MODEL_MARKER}${model.provider}/${model.id}` : mode;
+}
+
+/** Null for an absent or unrecognised configId. A model id may contain "/": the provider ends at the first one. */
+export function parseDev3ConfigId(configId: string | null | undefined): { mode: Dev3Mode; model: HarnessModelRef | null } | null {
+	if (!configId) return null;
+	const at = configId.indexOf(MODEL_MARKER);
+	const mode = at === -1 ? configId : configId.slice(0, at);
+	if (mode !== DEV3_MODE_NEVER_ASK && mode !== DEV3_MODE_ASK_CHANGES) return null;
+	if (at === -1) return { mode, model: null };
+	const selector = configId.slice(at + MODEL_MARKER.length);
+	const slash = selector.indexOf("/");
+	if (slash <= 0 || slash === selector.length - 1) return null;
+	return { mode, model: { provider: selector.slice(0, slash), id: selector.slice(slash + 1) } };
+}
+
+/**
+ * The agent the Launch dialog offers for dev3's own harness, served by the host only while Own harness is on. Its base
+ * command is empty on purpose: nothing may ever run it in a terminal, and every launch path branches on the id first.
+ */
+export const DEV3_AGENT: CodingAgent = {
+	id: DEV3_AGENT_ID,
+	name: "dev3",
+	baseCommand: "",
+	agentFamily: "none",
+	configurations: [
+		{ id: DEV3_MODE_NEVER_ASK, name: "Never ask" },
+		{ id: DEV3_MODE_ASK_CHANGES, name: "Ask before changing tools" },
+	],
+	defaultConfigId: DEV3_MODE_NEVER_ASK,
+};
+
+/** The list with dev3 second: near the top (user ruling) without becoming `agents[0]`, every picker's fallback. */
+export function withDev3Agent(agents: readonly CodingAgent[]): CodingAgent[] {
+	const rest = agents.filter((agent) => agent.id !== DEV3_AGENT_ID);
+	return [...rest.slice(0, 1), DEV3_AGENT, ...rest.slice(1)];
+}
+
+/** The list without dev3, for surfaces that run a terminal agent (an extra pane, Bug Hunters, the Agents editor). */
+export function withoutDev3Agent<T extends { id: string }>(agents: readonly T[]): T[] {
+	return agents.filter((agent) => agent.id !== DEV3_AGENT_ID);
+}
+
+export const DEV3_LAUNCH_OFF_ERROR = "dev3's own harness is off. Turn it on in Settings → Advanced Experience → Own harness, or pick another agent.";
+
+/** An extra pane or a Bug Hunter runs a terminal agent, which dev3 never is. */
+export function assertTerminalAgent(agentId: string | null | undefined): void {
+	if (agentId === DEV3_AGENT_ID) throw new Error("dev3 runs as a task of its own, never in a terminal pane. Pick another agent.");
+}
+
+type LaunchDefaultSettings = { defaultAgentId: string; defaultConfigId: string; defaultLaunchAgentId?: string; defaultLaunchConfigId?: string };
+
+/** The agent and preset a launch starts on when nothing is picked: dev3 only while Own harness is on, else the terminal default. */
+export function launchDefault(settings: LaunchDefaultSettings, ownHarnessOn: boolean): { agentId: string; configId: string } {
+	if (ownHarnessOn && settings.defaultLaunchAgentId === DEV3_AGENT_ID) {
+		const configId = settings.defaultLaunchConfigId && parseDev3ConfigId(settings.defaultLaunchConfigId) ? settings.defaultLaunchConfigId : DEV3_MODE_NEVER_ASK;
+		return { agentId: DEV3_AGENT_ID, configId };
+	}
+	return { agentId: settings.defaultAgentId, configId: settings.defaultConfigId };
 }

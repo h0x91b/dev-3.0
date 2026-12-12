@@ -353,6 +353,25 @@ describe("task lifecycle transition table", () => {
 		expect(dismisses("completed", "review-by-user", null, false), "virtual project, no branch").toBe(false);
 	});
 
+	it("queues the launch prompt only on a first start from To Do, never on a reopen", () => {
+		const queues = (origin: "completed" | "todo") => {
+			const preparing = state("in-progress", {
+				runtime: { phase: "preparing", stage: "creating-worktree", runId: "run", origin: { status: origin, customColumnId: null } },
+			});
+			return transition(preparing, {
+				type: "preparationSucceeded",
+				runId: "run",
+				worktreePath: "/tmp/wt",
+				branchName: "b",
+				origin: { status: origin, customColumnId: null },
+				target: { status: "in-progress", customColumnId: null },
+				mode: "activation",
+			}).effects.some((effect) => effect.type === "queueLaunchPrompt");
+		};
+		expect(queues("todo"), "first start").toBe(true);
+		expect(queues("completed"), "reopen").toBe(false);
+	});
+
 	it("clears a deleted custom column without launching the built-in agent, and on a terminal task without repeating teardown", () => {
 		const current = state("review-by-ai", {
 			column: { status: "review-by-ai", customColumnId: "obsolete-column" },

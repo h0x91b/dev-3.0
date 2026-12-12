@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { findAgentConfig } from "../../shared/agent-live-models";
+import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, withoutDev3Agent } from "../../shared/dev3-agent";
+import { useDev3LaunchBlocked } from "./AgentAccountIndicator";
 import type { AgentCheckResult, AgentLaunchChoice, AgentLaunchRequest, CodingAgent, GlobalSettings, LaunchVariant, TaskPriority } from "../../shared/types";
 import { api } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
@@ -26,15 +28,20 @@ const NOT_INSTALLED_ID = "agent-launch-not-installed";
  * `defaultConfigId` from a different harness, which renders an empty Mode.
  */
 function defaultVariant(agents: CodingAgent[], settings: GlobalSettings): LaunchVariant {
-	let agentId: string | null = settings.defaultAgentId ?? null;
+	// A dev3 default applies only where dev3 is offered (a task launch with Own harness on); a spawn gets the terminal one.
+	const fallback = agents.some((a) => a.id === DEV3_AGENT_ID)
+		? launchDefault(settings, true)
+		: { agentId: settings.defaultAgentId, configId: settings.defaultConfigId };
+	let agentId: string | null = fallback.agentId ?? null;
 	let agent = agentId ? agents.find((a) => a.id === agentId) : null;
 	if (!agent && agents.length > 0) {
 		agent = agents[0];
 		agentId = agent.id;
 	}
-	const globalConfig = settings.defaultConfigId && agent?.configurations.some((c) => c.id === settings.defaultConfigId)
-		? settings.defaultConfigId
-		: null;
+	const configMatches = agent?.id === DEV3_AGENT_ID
+		? parseDev3ConfigId(fallback.configId) != null
+		: !!agent?.configurations.some((c) => c.id === fallback.configId);
+	const globalConfig = fallback.configId && configMatches ? fallback.configId : null;
 	return {
 		agentId,
 		configId: globalConfig ?? agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null,
@@ -122,6 +129,8 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 				if (cancelled || loaded) return;
 				loaded = true;
 				setLoadFailed(false);
+				// A spawned agent is a terminal pane beside the task's own: dev3 is never one.
+				if (request.spawn) a = withoutDev3Agent(a);
 				setAgents(a);
 				setGlobalSettings(gs);
 				// Nothing is interactive until settings land (the picker is a skeleton and
@@ -260,14 +269,20 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	// which keeps full colour and gets a spinner instead.
 	// A resume or session action answers without agents or settings, so it never waits on them.
 	const waitsForSettings = !noAgentChoice && !globalSettings;
-	const notReady = agentNotInstalled || waitsForSettings;
+	// A dev3 row with no signed-in account cannot run: block it, and hold the countdown so it cannot launch on its own.
+	const dev3Blocked = useDev3LaunchBlocked(noAgentChoice ? [] : variants);
+	useEffect(() => {
+		if (dev3Blocked) takeOver();
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [dev3Blocked]);
+	const notReady = agentNotInstalled || waitsForSettings || dev3Blocked;
 	const canAddVariants = !request.spawn && request.canAddVariants && globalSettings != null;
 	const pressFeedback = reducedMotion
 		? "transition-colors"
 		: "transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.96]";
 
 	function handleLaunch() {
-		if (agentNotInstalled) return;
+		if (agentNotInstalled || dev3Blocked) return;
 		setLaunching(true);
 		const resumeChoice = request.resume && resumeAccount !== undefined ? { variants: [], resumeAccountId: resumeAccount } : undefined;
 		onRespond(true, noAgentChoice ? resumeChoice : { variants, ...(request.spawn ? {} : { priority }) });
@@ -545,7 +560,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						type="button"
 						data-testid="agent-launch-accept"
 						onClick={handleLaunch}
-						disabled={launching || waitsForSettings}
+						disabled={launching || waitsForSettings || dev3Blocked}
 						aria-disabled={agentNotInstalled || undefined}
 						aria-describedby={agentNotInstalled && selectedAgent ? NOT_INSTALLED_ID : undefined}
 						className={`text-sm font-medium px-5 py-2 rounded-xl inline-flex items-center gap-2 ${pressFeedback} ${

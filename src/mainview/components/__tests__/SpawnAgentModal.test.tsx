@@ -5,6 +5,7 @@ import SpawnAgentModal from "../SpawnAgentModal";
 import { I18nProvider } from "../../i18n";
 import { subscribeTaskTerminalFocus } from "../../terminal-focus-request";
 import type { CodingAgent, GlobalSettings, Project, Task } from "../../../shared/types";
+import { DEV3_AGENT } from "../../../shared/dev3-agent";
 
 const claudeAgent: CodingAgent = {
 	id: "builtin-claude",
@@ -387,6 +388,16 @@ describe("SpawnAgentModal", () => {
 		const configBtn = document.getElementById("spawn-mode") as HTMLButtonElement;
 		// Should NOT show blank — should fall back to Claude's defaultConfigId
 		expect(configBtn?.textContent?.trim()).toBe("Default");
+	});
+
+	it("never falls back to dev3, even when it is served first and the default is gone (review-2583 W1)", async () => {
+		mockedApi.request.getAgents.mockResolvedValue([DEV3_AGENT, ...agents]);
+		mockedApi.request.getGlobalSettings.mockResolvedValue({ ...globalSettings, defaultAgentId: "deleted-agent" });
+		renderModal();
+		await vi.waitFor(() => {
+			const agentBtn = document.getElementById("spawn-harness") as HTMLButtonElement;
+			expect(agentBtn?.textContent?.trim()).toBe("Claude");
+		});
 	});
 
 	it("switches agent and resets config", async () => {

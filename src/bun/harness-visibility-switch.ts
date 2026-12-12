@@ -25,6 +25,11 @@ export async function countHarnessTasks(): Promise<number> {
 	return (await harnessTasks()).length;
 }
 
+/** dev3 is in the renderer's agent list only while the switch is on: every open launch picker follows. */
+async function pushLaunchAgents(push: Push): Promise<void> {
+	push?.("agentsUpdated", await (await import("./agents")).getRendererAgents());
+}
+
 /**
  * Flip the Own harness switch and tell every open surface, reusing the board's own
  * events: going off removes each harness card before the push seam starts dropping
@@ -36,12 +41,14 @@ export async function applyOwnHarnessSetting(enabled: boolean, push: Push): Prom
 	if (!enabled) {
 		for (const task of tasks) push?.("taskRemoved", { projectId: task.projectId, taskId: task.id });
 		setOwnHarnessEnabled(false);
+		await pushLaunchAgents(push);
 		// Off means nothing runs: the workers go, and with them every live turn.
 		await (await import("./rpc-handlers/harness-accounts")).closeAllHarnessSignIns();
 		await stopAllHarnessWorkers("the own harness was turned off");
 		return;
 	}
 	setOwnHarnessEnabled(true);
+	await pushLaunchAgents(push);
 	for (const task of tasks) push?.("taskUpdated", { projectId: task.projectId, task });
 	// Messages that arrived just before it went off waited on disk: they go out now. Lazy: the RPC layer is heavy.
 	(await import("./rpc-handlers/harness-conversation")).drainAllHarnessInboxes(tasks);

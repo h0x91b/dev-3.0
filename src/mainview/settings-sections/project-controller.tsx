@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo, type Dispatch, type DragEvent, type MutableRefObject } from "react";
+import { withoutDev3Agent } from "../../shared/dev3-agent";
 import { toast } from "../toast";
 import { confirm } from "../confirm";
 import { confirmCustomColumnDelete } from "../utils/confirmCustomColumnDelete";
@@ -224,7 +225,8 @@ export function useProjectSettingsController({
 
 	// Load available agents
 	useEffect(() => {
-		api.request.getAgents().then(setAvailableAgents).catch(() => {});
+		// Column agents and the AI reviewer run in a terminal pane, which dev3 never does.
+		api.request.getAgents().then((a) => setAvailableAgents(withoutDev3Agent(a))).catch(() => {});
 		api.request.getGlobalSettings().then((s) => {
 			setGlobalReviewModePrompt(s.reviewModePrompt);
 			setGlobalCoordinatorPrompt(s.coordinatorPrompt);

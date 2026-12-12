@@ -2112,7 +2112,7 @@ describe("CreateTaskModal — task type presets", () => {
 // Runs in: dev3's own harness (beta, setting-gated)
 // ================================================================
 
-describe("CreateTaskModal — Runs in", () => {
+describe("CreateTaskModal — no agent choice at creation", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mockedApi.request.createTask.mockResolvedValue(mockTask);
@@ -2120,40 +2120,17 @@ describe("CreateTaskModal — Runs in", () => {
 		mockedApi.request.listAgentSkills.mockResolvedValue([]);
 	});
 
-	it("offers no host choice while Own harness is off", async () => {
-		mockedApi.request.getGlobalSettings.mockResolvedValue({} as GlobalSettings);
-		renderModal({ onCreateAndRun: vi.fn() });
-		await waitFor(() => expect(mockedApi.request.getGlobalSettings).toHaveBeenCalled());
-		expect(screen.queryByTestId("agent-host-harness")).not.toBeInTheDocument();
-	});
-
-	it("creates a harness task with Save and no Scratch once the harness is picked", async () => {
-		mockedApi.request.getGlobalSettings.mockResolvedValue({ experimentalOwnHarness: true } as GlobalSettings);
-		renderModal({ onCreateAndRun: vi.fn() });
-		const harness = await screen.findByTestId("agent-host-harness");
-		expect(screen.getByTestId("agent-host-terminal")).toHaveAttribute("aria-checked", "true");
-		expect(screen.getByText("Save & Start")).toBeInTheDocument();
-
-		await userEvent.click(harness);
-		expect(harness).toHaveAttribute("aria-checked", "true");
-		expect(screen.getByText("Save & Start")).toBeInTheDocument();
-		expect(screen.queryByText("Scratch Task")).not.toBeInTheDocument();
-
-		await fillText(screen.getByPlaceholderText("Describe what needs to be done..."), "Try the harness");
-		await userEvent.click(screen.getByRole("button", { name: "Save" }));
-		await waitFor(() => expect(mockedApi.request.createTask).toHaveBeenCalledWith(
-			expect.objectContaining({ description: "Try the harness", agentId: "builtin-dev3" }),
-		));
-	});
-
-	it("Save & Start creates a harness task and hands it to the start callback", async () => {
+	it("offers no host choice even with Own harness on: dev3 is picked in the Launch dialog", async () => {
 		mockedApi.request.getGlobalSettings.mockResolvedValue({ experimentalOwnHarness: true } as GlobalSettings);
 		const onCreateAndRun = vi.fn();
 		renderModal({ onCreateAndRun });
-		await userEvent.click(await screen.findByTestId("agent-host-harness"));
-		await fillText(screen.getByPlaceholderText("Describe what needs to be done..."), "Start the harness");
+		await waitFor(() => expect(mockedApi.request.getGlobalSettings).toHaveBeenCalled());
+		expect(screen.queryByRole("radiogroup", { name: /runs in/i })).not.toBeInTheDocument();
+		expect(screen.getByText("Scratch Task")).toBeInTheDocument();
+		await fillText(screen.getByPlaceholderText("Describe what needs to be done..."), "Start it");
 		await userEvent.click(screen.getByText("Save & Start"));
 		await waitFor(() => expect(onCreateAndRun).toHaveBeenCalled());
-		expect(mockedApi.request.createTask).toHaveBeenCalledWith(expect.objectContaining({ description: "Start the harness", agentId: "builtin-dev3" }));
+		expect(mockedApi.request.createTask).toHaveBeenCalledWith(expect.not.objectContaining({ agentId: expect.anything() }));
 	});
 });
+

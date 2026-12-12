@@ -1,4 +1,5 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { DEV3_AGENT_ID, parseDev3ConfigId } from "../shared/dev3-agent";
 import { randomUUID } from "node:crypto";
 import { normalizeAutoHibernateMinutes, normalizeAutoHibernateConfirmMinutes } from "../shared/auto-hibernate";
 import type { GlobalSettings, ShortcutOverride } from "../shared/types";
@@ -186,12 +187,35 @@ function normalizeAgentEnvDefaults(val: unknown): Record<string, string> | undef
 	return Object.keys(env).length > 0 ? env : undefined;
 }
 
+/**
+ * dev3 never stays in `defaultAgentId`, which terminal paths and older builds read: a value an S2 build wrote there
+ * moves to the launch default, and the terminal default goes back to the builtin one.
+ */
+function normalizeDefaultAgents(d: Record<string, unknown>): Pick<GlobalSettings, "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId"> {
+	const str = (value: unknown) => (typeof value === "string" ? value : undefined);
+	if (d.defaultAgentId === DEV3_AGENT_ID) {
+		const configId = str(d.defaultConfigId);
+		return {
+			defaultAgentId: DEFAULT_SETTINGS.defaultAgentId,
+			defaultConfigId: resolveDefaultConfigId(undefined),
+			defaultLaunchAgentId: DEV3_AGENT_ID,
+			...(configId && parseDev3ConfigId(configId) ? { defaultLaunchConfigId: configId } : {}),
+		};
+	}
+	const launchConfigId = str(d.defaultLaunchConfigId);
+	return {
+		defaultAgentId: str(d.defaultAgentId) ?? DEFAULT_SETTINGS.defaultAgentId,
+		defaultConfigId: resolveDefaultConfigId(d.defaultConfigId as string | undefined),
+		...(d.defaultLaunchAgentId === DEV3_AGENT_ID ? { defaultLaunchAgentId: DEV3_AGENT_ID } : {}),
+		...(d.defaultLaunchAgentId === DEV3_AGENT_ID && launchConfigId && parseDev3ConfigId(launchConfigId) ? { defaultLaunchConfigId: launchConfigId } : {}),
+	};
+}
+
 function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const d = data as any;
 	return {
-		defaultAgentId: d.defaultAgentId ?? DEFAULT_SETTINGS.defaultAgentId,
-		defaultConfigId: resolveDefaultConfigId(d.defaultConfigId),
+		...normalizeDefaultAgents(d),
 		taskSortOrder: d.taskSortOrder === "newest-first" ? "newest-first" : "oldest-first",
 		updateChannel: coerceUpdateChannel(d.updateChannel, hostPublishesCanary()),
 		theme: d.theme === "light" || d.theme === "beige" || d.theme === "system" || d.theme === "dark" ? d.theme : undefined,

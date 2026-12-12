@@ -285,7 +285,10 @@ vi.mock("../account-router", () => ({
 	previewAutoAccount: vi.fn(async () => null),
 }));
 
+const mockedGetAllAgents = vi.hoisted(() => vi.fn((): unknown => []));
 vi.mock("../agents", () => ({
+	// Without Own harness on, the renderer is served exactly the stored list.
+	getRendererAgents: vi.fn(async () => mockedGetAllAgents()),
 	ensureClaudeTrust: vi.fn(),
 	ensureClaudeConfigDir: vi.fn(),
 	ensureCodexTrust: vi.fn(),
@@ -296,7 +299,7 @@ vi.mock("../agents", () => ({
 	supportsPreAssignedSessionId: vi.fn(() => false),
 	resolveCommandForAgent: vi.fn(() => ({ command: "claude", extraEnv: {} })),
 	resolveCommandForProject: vi.fn(() => ({ command: "claude", extraEnv: {} })),
-	getAllAgents: vi.fn(() => []),
+	getAllAgents: mockedGetAllAgents,
 	findConfig: vi.fn(() => undefined),
 	saveAllAgents: vi.fn(),
 }));
@@ -312,6 +315,7 @@ vi.mock("../rpc-handlers/harness-conversation", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../rpc-handlers/harness-conversation")>()),
 	enqueueHarnessPrompt: vi.fn(async () => ({ id: "m1" })),
 	reopenHarnessTask: vi.fn(),
+	dev3LaunchAccount: vi.fn(async () => null),
 }));
 vi.mock("../harness-turn-status", () => ({
 	applyHarnessTurnChange: vi.fn(async () => {}),
@@ -509,8 +513,9 @@ import { setupAgentHooks } from "../agent-hooks";
 import { CLAUDE_STATUSLINE_SETTINGS_PATH } from "../rate-limit-monitor";
 import { loadSettings, loadSettingsSync, readSettingsFileStrict, saveSettings } from "../settings";
 import * as repoConfig from "../repo-config";
-import { enqueueHarnessPrompt, reopenHarnessTask } from "../rpc-handlers/harness-conversation";
+import { dev3LaunchAccount, enqueueHarnessPrompt, reopenHarnessTask } from "../rpc-handlers/harness-conversation";
 import { applyHarnessTurnChange } from "../harness-turn-status";
+import { setOwnHarnessEnabled } from "../harness-visibility";
 import * as cowClone from "../cow-clone";
 import * as gitInit from "../git-init-in-place";
 import { listNativeTaskAgents } from "../native-agent-attribution";
@@ -3029,6 +3034,12 @@ describe("handlers.saveAgents", () => {
 		await handlers.saveAgents({ agents: agentList as any });
 		expect(agents.saveAllAgents).toHaveBeenCalledWith(agentList);
 	});
+
+	it("never stores the virtual dev3 agent the renderer lists", async () => {
+		const agentList = [{ id: "a1", name: "Claude" }, { id: "builtin-dev3", name: "dev3" }];
+		await handlers.saveAgents({ agents: agentList as any });
+		expect(agents.saveAllAgents).toHaveBeenCalledWith([agentList[0]]);
+	});
 });
 
 // ================================================================
@@ -3093,25 +3104,6 @@ describe("handlers.createTask", () => {
 		expect(result).toEqual(task);
 		expect(data.addTask).toHaveBeenCalledWith(project, "New task", "todo", undefined);
 		expect(git.createWorktree).not.toHaveBeenCalled();
-	});
-
-	it("stores a harness task as one and refuses a harness scratch task", async () => {
-		const project = makeProject();
-		vi.mocked(data.getProject).mockResolvedValue(project);
-		vi.mocked(data.addTask).mockResolvedValue(makeTask({ agentId: "builtin-dev3" }));
-
-		await handlers.createTask({ projectId: "proj-1", description: "Harness task", agentId: "builtin-dev3" });
-		expect(data.addTask).toHaveBeenCalledWith(project, "Harness task", "todo", { agentId: "builtin-dev3" });
-
-		await expect(handlers.createTask({ projectId: "proj-1", description: "", scratch: true, agentId: "builtin-dev3" }))
-			.rejects.toThrow(/cannot be a scratch task/);
-	});
-
-	it("refuses the agent-less start for a terminal task", async () => {
-		const project = makeProject();
-		vi.mocked(data.getProject).mockResolvedValue(project);
-		vi.mocked(data.getTask).mockResolvedValueOnce(makeTask({ status: "todo" }));
-		await expect(handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" })).rejects.toThrow(/Only a harness task/);
 	});
 
 	it("creates an in-progress task with worktree + PTY", async () => {
@@ -3544,55 +3536,71 @@ describe("handlers.moveTask", () => {
 		expect(pty.createSession).toHaveBeenCalled();
 	});
 
-	it("starts a harness task with a folder and no PTY, parked quietly in Has Questions until its first message (H4a)", async () => {
+	it("starts a dev3 variant with a folder and no PTY, then queues its description as the first message", async () => {
 		const project = makeProject();
-		const task = makeTask({ status: "todo", worktreePath: null, agentId: "builtin-dev3" });
+		const task = makeTask({ status: "todo", worktreePath: null, agentId: "builtin-dev3", configId: "dev3-never-ask" });
 
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
 		mockTaskWrites(task);
-		const push = vi.fn();
-		setPushMessage(push);
 
-		const result = await handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" });
-		expect(result.status).toBe("user-questions");
-		expect(push).not.toHaveBeenCalledWith("cliAttention", expect.anything());
+		const result = await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
+		expect(result.status).toBe("in-progress");
+		// The description goes out once the folder exists, ahead of anything queued meanwhile (decision B).
+		await vi.waitFor(() => expect(enqueueHarnessPrompt).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "task-1", worktreePath: "/tmp/wt" }), task.description, { first: true },
+		));
 		expect(git.createWorktree).toHaveBeenCalled();
 		expect(pty.createSession).not.toHaveBeenCalled();
-		// The description goes out as the first turn, once the folder exists, ahead of anything queued meanwhile (decision B).
-		expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ id: "task-1", worktreePath: "/tmp/wt" }), task.description, { first: true });
 		// Activation lifts the hold a past teardown put on its queue (review 2574 B1).
 		expect(reopenHarnessTask).toHaveBeenCalledWith("task-1");
 	});
 
-	it("starts a harness task whose description could not be queued, and says so on its card (review 2574 N4)", async () => {
+	it("starts a dev3 variant whose description could not be queued, and says so on its card (review 2574 N4)", async () => {
 		const task = makeTask({ status: "todo", worktreePath: null, agentId: "builtin-dev3" });
 		vi.mocked(data.getProject).mockResolvedValue(makeProject());
 		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
 		mockTaskWrites(task);
 		vi.mocked(enqueueHarnessPrompt).mockRejectedValueOnce(new Error("disk full"));
-		const result = await handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" });
-		expect(result.status).toBe("user-questions");
-		expect(applyHarnessTurnChange).toHaveBeenCalledWith(
+		const result = await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
+		expect(result.status).toBe("in-progress");
+		await vi.waitFor(() => expect(applyHarnessTurnChange).toHaveBeenCalledWith(
 			{ projectId: "proj-1", taskId: "task-1" },
 			{ kind: "ended", outcome: "error", error: expect.stringContaining("disk full") },
-		);
+		));
 	});
 
-	it("queues nothing for a harness task started with an empty description", async () => {
-		const task = makeTask({ status: "todo", worktreePath: null, agentId: "builtin-dev3", description: "  " });
-		vi.mocked(data.getProject).mockResolvedValue(makeProject());
-		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
-		mockTaskWrites(task);
-		await handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" });
-		expect(enqueueHarnessPrompt).not.toHaveBeenCalled();
+	it("queues nothing for a dev3 variant started with an empty description or a scratch placeholder", async () => {
+		for (const description of ["  ", "Scratch — 14:32"]) {
+			vi.clearAllMocks();
+			const task = makeTask({ status: "todo", worktreePath: null, agentId: "builtin-dev3", description });
+			vi.mocked(data.getProject).mockResolvedValue(makeProject());
+			vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
+			mockTaskWrites(task);
+			await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
+			await vi.waitFor(() => expect(vi.mocked(data.updateTask).mock.calls.some(([, , patch]) => patch.worktreePath === "/tmp/wt")).toBe(true));
+			expect(enqueueHarnessPrompt).not.toHaveBeenCalled();
+		}
 	});
 
-	it("refuses to start a harness task already started", async () => {
-		vi.mocked(data.getProject).mockResolvedValue(makeProject());
-		vi.mocked(data.getTask).mockResolvedValueOnce(makeTask({ status: "review-by-user", agentId: "builtin-dev3" }));
-		await expect(handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" }))
-			.rejects.toThrow(/Only a To Do harness task/);
+	it("makes a task with no agent a dev3 variant when dev3 is the Settings default, and never opens a terminal", async () => {
+		setOwnHarnessEnabled(true);
+		try {
+			vi.mocked(loadSettingsSync).mockReturnValue({ defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes" } as any);
+			vi.mocked(dev3LaunchAccount).mockResolvedValueOnce({ id: "acct-work", label: "Work" });
+			const task = makeTask({ status: "todo", worktreePath: null, agentId: undefined, configId: undefined });
+			vi.mocked(data.getProject).mockResolvedValue(makeProject());
+			vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
+			mockTaskWrites(task);
+			await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
+			// In the write that starts it: the only moment a task may become a dev3 variant.
+			expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), "task-1", expect.objectContaining({ agentId: "builtin-dev3", configId: "dev3-ask-changes", accountId: "acct-work", accountLabel: "Work", status: "in-progress" }), { ifStatus: "todo" });
+			await vi.waitFor(() => expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ agentId: "builtin-dev3" }), task.description, { first: true }));
+			expect(pty.createSession).not.toHaveBeenCalled();
+		} finally {
+			setOwnHarnessEnabled(false);
+			vi.mocked(loadSettingsSync).mockReturnValue({ playSoundOnTaskComplete: false } as any);
+		}
 	});
 
 	it("aborts preparation before worktree creation when stage persistence fails", async () => {

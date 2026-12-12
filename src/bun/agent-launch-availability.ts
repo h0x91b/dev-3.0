@@ -18,6 +18,8 @@ import { loadSettings } from "./settings";
 import { agentKey } from "../shared/agent-adapters/families";
 import { agentCommandExecutable } from "../shared/agent-command-executable";
 import type { RoutableAccountKind } from "../shared/agent-accounts";
+import { DEV3_AGENT_ID, DEV3_LAUNCH_OFF_ERROR } from "../shared/dev3-agent";
+import { isOwnHarnessEnabled } from "./harness-visibility";
 
 const log = createLogger("agent-launch-availability");
 
@@ -150,6 +152,8 @@ export async function findMissingLaunchAgent(
 export async function assertLaunchAgentsInstalled(
 	launches: ReadonlyArray<{ agentId?: string | null; configId?: string | null }>,
 ): Promise<void> {
+	// dev3 has no binary to find: it runs in this process, and only while the switch is on.
+	if (!isOwnHarnessEnabled() && launches.some((launch) => launch.agentId === DEV3_AGENT_ID)) throw new Error(DEV3_LAUNCH_OFF_ERROR);
 	const missing = await findMissingLaunchAgent(launches);
 	if (missing) throw new AgentNotInstalledError(missing);
 }

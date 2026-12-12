@@ -171,6 +171,7 @@ const settings = {
 	"settings.cantDeleteDefault": "Встроенные агенты нельзя удалить",
 	"settings.defaultAgent": "Агент по умолчанию",
 	"settings.defaultAgentDesc": "Агент для запуска новых задач",
+	"settings.defaultAgentDev3Off": "По умолчанию выбран dev3, но «Собственный харнесс» выключен, поэтому задачи запускаются на {agent}. Включите его в разделе «Продвинутые возможности», чтобы снова запускать dev3.",
 	"settings.defaultConfig": "Конфигурация по умолчанию",
 	"settings.defaultConfigDesc": "Конфигурация при запуске задач",
 	"settings.coordinatorAgent": "Агент координатора",

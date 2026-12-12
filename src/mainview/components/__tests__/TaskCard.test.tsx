@@ -730,9 +730,9 @@ describe("TaskCard", () => {
 			expect(onAddAttempts).toHaveBeenCalledWith(task);
 		});
 
-		it("offers no + Variant on a harness task, which has no agents to add", () => {
+		it("offers + Variant on a dev3 variant like any task: the next variant may run on any agent", () => {
 			renderCard(makeTask({ status: "in-progress", worktreePath: "/tmp/wt", branchName: "feat/test", agentId: "builtin-dev3" }));
-			expect(screen.queryByRole("button", { name: "+ Variant" })).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "+ Variant" })).toBeInTheDocument();
 		});
 
 		it("X button asks for confirmation before cancelling", async () => {

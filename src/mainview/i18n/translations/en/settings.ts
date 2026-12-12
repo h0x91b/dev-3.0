@@ -165,6 +165,7 @@ const settings = {
 	"settings.cantDeleteDefault": "Default agents cannot be deleted",
 	"settings.defaultAgent": "Default agent",
 	"settings.defaultAgentDesc": "Agent used for new tasks",
+	"settings.defaultAgentDev3Off": "dev3 is your default, but Own harness is off, so tasks launch on {agent}. Turn Own harness on in Advanced Experience to use dev3 again.",
 	"settings.defaultConfig": "Default configuration",
 	"settings.defaultConfigDesc": "Configuration applied when launching tasks",
 	"settings.coordinatorAgent": "Coordinator agent",

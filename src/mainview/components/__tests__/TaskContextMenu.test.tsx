@@ -321,9 +321,9 @@ describe("TaskContextMenu", () => {
 		expect(screen.getByTestId("task-menu-startAfter")).toBeInTheDocument();
 	});
 
-	it("hides Start after… on a To Do harness task", () => {
+	it("offers Start after… on a To Do dev3 task, which starts through the ordinary launch", () => {
 		renderMenu(makeTask({ status: "todo", worktreePath: null, branchName: null, agentId: "builtin-dev3" }));
-		expect(screen.queryByTestId("task-menu-startAfter")).not.toBeInTheDocument();
+		expect(screen.getByTestId("task-menu-startAfter")).toBeInTheDocument();
 	});
 
 	it("keeps session-only actions disabled on a hibernated task", () => {
