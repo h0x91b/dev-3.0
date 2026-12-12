@@ -1228,7 +1228,7 @@ const settings = {
 	"boardCopy.failed.other": "Board copy for {name} not written. dev3 tries again in 30 seconds.",
 	// Settings → Extensions (board-view extensions)
 	"settings.categoryExtensions": "Extensions",
-	"settings.categoryExtensionsDesc": "Built-in board views, and extensions that add views, palette commands and conversation renderers.",
+	"settings.categoryExtensionsDesc": "Built-in board views, and extensions that add views, palette commands, conversation renderers and agent tools.",
 	"extensions.killSwitch": "Third-party extensions",
 	"extensions.killSwitchDesc": "Turns every extension off at once. Built-in board views keep working.",
 	"extensions.killSwitchLockedEnv": "Turned off for this launch by DEV3_EXTENSIONS=off.",
@@ -1237,7 +1237,7 @@ const settings = {
 	"extensions.builtinsDesc": "Choose which views the board switcher offers.",
 	"extensions.alwaysOn": "Always on: the fallback view",
 	"extensions.installedTitle": "Installed extensions",
-	"extensions.installedDesc": "Board views, palette commands and conversation renderers from you and third parties. They run with the same rights as dev3.",
+	"extensions.installedDesc": "Board views, palette commands, conversation renderers and agent tools from you and third parties. They run with the same rights as dev3.",
 	"extensions.empty": "No extensions installed.",
 	"extensions.emptyHint": "To build one, see docs/extensions.md in the dev3 repository.",
 	"extensions.install": "Install from folder…",

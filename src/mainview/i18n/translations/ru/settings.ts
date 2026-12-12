@@ -1282,7 +1282,7 @@ const settings = {
 	"boardCopy.failed.other": "Копия доски для {name} не записана. dev3 повторит через 30 секунд.",
 	// Settings → Extensions (board-view extensions)
 	"settings.categoryExtensions": "Расширения",
-	"settings.categoryExtensionsDesc": "Встроенные виды доски и расширения, которые добавляют виды, команды палитры и отрисовку разговоров.",
+	"settings.categoryExtensionsDesc": "Встроенные виды доски и расширения, которые добавляют виды, команды палитры, отрисовку разговоров и инструменты для агентов.",
 	"extensions.killSwitch": "Сторонние расширения",
 	"extensions.killSwitchDesc": "Выключает все расширения разом. Встроенные виды доски продолжают работать.",
 	"extensions.killSwitchLockedEnv": "Выключены на этот запуск переменной DEV3_EXTENSIONS=off.",
@@ -1291,7 +1291,7 @@ const settings = {
 	"extensions.builtinsDesc": "Какие виды предлагает переключатель доски.",
 	"extensions.alwaysOn": "Всегда включён: запасной вид",
 	"extensions.installedTitle": "Установленные расширения",
-	"extensions.installedDesc": "Виды доски, команды палитры и отрисовка разговоров от вас и сторонних авторов. Они работают с теми же правами, что и dev3.",
+	"extensions.installedDesc": "Виды доски, команды палитры, отрисовка разговоров и инструменты для агентов от вас и сторонних авторов. Они работают с теми же правами, что и dev3.",
 	"extensions.empty": "Расширения не установлены.",
 	"extensions.emptyHint": "Как написать своё — см. docs/extensions.md в репозитории dev3.",
 	"extensions.install": "Установить из папки…",
