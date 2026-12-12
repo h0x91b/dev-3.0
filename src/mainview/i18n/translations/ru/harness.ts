@@ -19,6 +19,7 @@ const harness = {
 	"harness.approvalExpiredOff": "Истекло: эта задача больше не спрашивает перед изменениями. Напишите агенту, чтобы продолжить.",
 	"harness.approvalTooLarge": "Слишком длинно, чтобы показать здесь целиком, поэтому запустить с этой карточки нельзя.",
 	"harness.approvalWriteDeclines": "Если вместо этого написать агенту, это засчитается как «Не запускать».",
+	"harness.approvalLiveWaits": "Агент ждёт ответа до {time}, потом остановится, а эта карточка останется здесь.",
 	"harness.approvalArgsLabel": "Вызов {tool} целиком",
 	"harness.approvalLines_one": "{count} строка",
 	"harness.approvalLines_few": "{count} строки",

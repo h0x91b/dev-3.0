@@ -181,6 +181,14 @@ function QuestionCard({ question, onAnswer, projectId, taskId }: QuestionCardPro
 	);
 }
 
+/**
+ * A call of a batch held for the user never ran under its own id: what pi answered it (a park, a Stop's "Operation
+ * aborted") shows as not run, not as a failure (review 2590 N5). An approved call runs as its own `:approved` card.
+ */
+function shownResult(result: HarnessToolResult | undefined, held: boolean): HarnessToolResult | undefined {
+	return held && result?.isError && !result.notRun ? { ...result, notRun: true } : result;
+}
+
 function toolState(result: HarnessToolResult | undefined, running: boolean): ToolState {
 	if (result?.notRun) return "not-run";
 	if (result) return result.isError ? "failed" : "done";
@@ -194,6 +202,8 @@ export interface AgentMessageProps {
 	taskId: string;
 	/** A tool with no result yet is still running (part of the running turn), not cut short. */
 	toolsRun: boolean;
+	/** Calls of batches held for the user: parked, decided, or stopped while asked. */
+	heldIds?: ReadonlySet<string>;
 	/** The last block is still arriving. */
 	streaming?: boolean;
 	error?: string;
@@ -210,7 +220,7 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, streaming = false, error, stopped = false, pendingQuestion = null, onAnswer }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, pendingQuestion = null, onAnswer }: AgentMessageProps) {
 	const t = useT();
 	return (
 		<article className="flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
@@ -220,7 +230,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 				if (block.kind === "text") return block.text ? <TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} /> : null;
 				if (block.kind === "thinking") return <ThinkingCard key={index} text={block.text} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} />;
 				const live = tools[block.id];
-				const result = ("result" in block ? block.result : undefined) ?? live?.result;
+				const result = shownResult(("result" in block ? block.result : undefined) ?? live?.result, heldIds?.has(block.id) === true);
 				const question = result?.isError ? null : askedQuestion(block);
 				if (question) {
 					const pending = pendingQuestion?.toolCallId === block.id ? pendingQuestion : null;
@@ -342,8 +352,17 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 	useEffect(() => {
 		if (waitingQuestionId) setAnnouncement(t("harness.questionAnnounce", { question: waitingQuestionText }));
 	}, [waitingQuestionId, waitingQuestionText, t]);
-	const waitingApproval = state.status === "ready" && state.conversation.runningRunId === null && !live ? state.conversation.approval : null;
-	const waitingApprovalId = waitingApproval && !waitingApproval.expired ? (waitingApproval.calls[0]?.toolCallId ?? null) : null;
+	const shownApproval = state.status === "ready" ? state.conversation.approval : null;
+	// A live confirm's calls may still run under their own ids; only a parked or decided batch is held.
+	const heldIds = useMemo(() => {
+		const ids = new Set<string>();
+		for (const message of messages) if (message.role === "approval") for (const id of message.parked) ids.add(id);
+		if (shownApproval && !shownApproval.live) for (const call of shownApproval.calls) ids.add(call.toolCallId);
+		return ids;
+	}, [messages, shownApproval]);
+	// A parked batch once the turn ended, or the running turn's live confirm (H4b-2b).
+	const waitingApproval = shownApproval?.live || (state.status === "ready" && state.conversation.runningRunId === null && !live) ? shownApproval : null;
+	const waitingApprovalId = waitingApproval && !waitingApproval.expired ? `${waitingApproval.parkedAt}:${waitingApproval.calls[0]?.toolCallId ?? ""}` : null;
 	const waitingApprovalCall = waitingApproval?.calls.find((call) => call.gated)?.summary ?? waitingApproval?.calls[0]?.summary ?? "";
 	useEffect(() => {
 		if (waitingApprovalId) setAnnouncement(t("harness.approvalAnnounce", { call: waitingApprovalCall }));
@@ -402,7 +421,9 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 	// The host's own record of the question, not one read from the transcript; gone once any turn starts.
 	const pendingQuestion = running === null && !newerVersion ? state.conversation.question : null;
 	// The host's record of the parked batch (H4b-2a), with its expiry checked on the host.
-	const pendingApproval = running === null && !newerVersion ? state.conversation.approval : null;
+	const pendingApproval = running === null && !newerVersion && !state.conversation.approval?.live ? state.conversation.approval : null;
+	// The running turn waits for the user before a call that can change things (H4b-2b).
+	const liveApproval = running !== null && state.conversation.approval?.live ? state.conversation.approval : null;
 	// Opened onto a running turn: its earlier messages are stored, and a tool after its prompt may still run.
 	const lastPrompt = messages.map((message) => message.role).lastIndexOf("user");
 	const storedToolsRun = running !== null && live !== null && !live.prompt;
@@ -456,6 +477,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 										blocks={message.blocks}
 										tools={tools}
 										toolsRun={storedToolsRun && index > lastPrompt}
+										heldIds={heldIds}
 										error={message.error}
 										stopped={message.stopped}
 										pendingQuestion={pendingQuestion}
@@ -471,9 +493,10 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 							)}
 							{live?.prompt && <UserBubble text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
 							{liveTurn && liveTurn.blocks.length > 0 && (
-								<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
+								<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
 							)}
-							{activity && (
+							{liveApproval && <ApprovalCard approval={liveApproval} onDecide={decideApproval} />}
+							{activity && !liveApproval && (
 								<p className="text-xs text-fg-muted motion-safe:animate-pulse" data-testid="harness-working">
 									{activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
 								</p>

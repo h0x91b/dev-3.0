@@ -26,9 +26,9 @@ import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3Conf
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
-import type { HarnessEvent, HarnessStopCause, HarnessTurnDecision, HarnessTurnOutcome } from "./protocol";
+import type { HarnessConfirmMessage, HarnessEvent, HarnessStopCause, HarnessTurnDecision, HarnessTurnOutcome } from "./protocol";
 import { appendLedger, conversationGeneration, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
-import { approvalSummary, argsHash } from "./approvals";
+import { approvalSummary, argsHash, visibleApprovalText, visibleSummary } from "./approvals";
 import { runLockLive } from "./lock";
 import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog, removeInboxMessages } from "./inbox";
 import { batchParts, withUserParts } from "./user-parts";
@@ -58,6 +58,8 @@ export const APPROVED_PROMPT = "I approved those calls: go on.";
 export const DENIED_PROMPT = "I did not approve those calls: go on without them.";
 /** A parked call longer than this is not shown on its card, and the batch offers no Run (review 2577 W5). */
 export const APPROVAL_DETAIL_LIMIT = 20_000;
+/** How long a gated batch waits for the user inside its turn before it parks (H4b-2b). */
+export const HARNESS_LIVE_CONFIRM_MS = 2 * 60_000;
 
 /** The batch a decision names is no longer the one that waits: another window or dev3 decided it, or it never parked. */
 export class HarnessApprovalStaleError extends Error {
@@ -83,23 +85,6 @@ function sameBatch(parked: { parkedAt: string; calls: readonly HarnessParkedCall
 	);
 }
 
-/** Controls, bidi overrides, zero-width and other invisible code points: shown as `⟨U+XXXX⟩`, never rendered. */
-const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2028\u2029\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}]/gu;
-const WIDE_GAP = /[ \t\u00A0\u2000-\u200A\u202F\u205F\u3000]{40,}/g;
-const BLANK_RUN = /\n(?:[ \t]*\n){2,}/g;
-
-/**
- * The arguments as the card may show them: nothing that runs is hidden from the reader (review 2577 D1). Invisible
- * code points become visible escapes (a bidi override would reorder what is read), and blank lines or wide gaps
- * that could push a tail out of view become one marker naming their size.
- */
-export function visibleApprovalText(text: string): string {
-	return text
-		.replace(INVISIBLE, (char) => `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`)
-		.replace(BLANK_RUN, (run) => `\n⟨${run.split("\n").length - 2} blank lines⟩\n`)
-		.replace(WIDE_GAP, (gap) => `⟨${gap.length} spaces⟩`);
-}
-
 /** A bash command as is (it is what runs), any other call's arguments as JSON, made visible; null past the limit. */
 function approvalDetail(call: StoredToolCall): string | null {
 	const args = call.arguments as Record<string, unknown> | null;
@@ -117,6 +102,8 @@ interface TaskTurn {
 	message: HarnessStreamBlock[];
 	/** Assistant messages this turn has ended, each one stored by pi as it ended. */
 	messagesEnded: number;
+	/** The batch the turn asks about right now (H4b-2b); `answered` once the user's one answer went to the worker. */
+	live: { confirmId: string; approval: HarnessApproval; answered: boolean } | null;
 	/** Resolves once the turn has ended or the send failed. */
 	settled: Promise<void>;
 }
@@ -246,6 +233,8 @@ export interface ConversationDeps {
 	saveAccount?: (ids: TaskIds, account: { accountId: string; accountLabel: string }) => Promise<void>;
 	/** The worktree's commit, checked again before an approved batch runs. */
 	headSha?: (worktreePath: string) => Promise<string | null>;
+	/** How long a gated batch waits for the user inside its turn; default {@link HARNESS_LIVE_CONFIRM_MS}. */
+	liveConfirmMs?: number;
 	/** What each turn carries beside its message: the task's env and the harness protocol (H4c). Read per turn. */
 	turnContext?: (ids: TaskIds) => Promise<HarnessTurnContext>;
 	now?: () => number;
@@ -339,7 +328,8 @@ export class HarnessConversations {
 			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block, text: block.kind === "thinking" ? clipMiddle(block.text, THINKING_LIMIT) : block.text })) : null;
 			const ledger = readLedger(dir);
 			const messages = withUserParts(transcript.messages, ledger, readInboxLog(dir));
-			const approval = runningRunId ? null : await this.approvalView(project, task, ledger);
+			const asked = runningRunId ? (now as TaskTurn).live : null;
+			const approval = runningRunId ? (asked && !asked.answered ? asked.approval : null) : await this.approvalView(project, task, ledger);
 			return { messages, question: pendingQuestion(ledger), approval, truncated, runningRunId, runningMessage, ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
 		}
 	}
@@ -493,7 +483,8 @@ export class HarnessConversations {
 	 */
 	async decide(project: StorageProject & { id: string }, task: ConversationTask, binding: HarnessApprovalBinding, run: boolean): Promise<{ decided: boolean }> {
 		this.assertEnabled();
-		if (this.turns.has(task.id)) return { decided: false };
+		const running = this.turns.get(task.id);
+		if (running) return { decided: this.decideLive({ projectId: project.id, taskId: task.id }, running, binding, run) };
 		const view = await this.approvalView(project, task, readLedger(this.dir(project, task.id)));
 		if (!view || !sameBatch(view, binding)) return { decided: false };
 		if (run && (view.expired || !view.reviewable)) return { decided: false };
@@ -506,6 +497,48 @@ export class HarnessConversations {
 		}
 	}
 
+	/**
+	 * The user's answer to the running turn's live confirm (H4b-2b): bound to the batch it showed, by the same rule
+	 * as a parked one, and sent at most once. The worker checks the hashes again and ignores an answer that comes
+	 * after the batch parked, so a late Run never runs anything: the parked card asks again.
+	 */
+	private decideLive(ids: TaskIds, entry: TaskTurn, binding: HarnessApprovalBinding, run: boolean): boolean {
+		const live = entry.live;
+		if (!live || live.answered || !entry.runId || !entry.worker || !sameBatch(live.approval, binding)) return false;
+		if (run && !live.approval.reviewable) return false;
+		live.answered = true;
+		entry.worker.answerConfirm(entry.runId, { confirmId: live.confirmId, argsHashes: binding.argsHashes, run });
+		// Every open view drops the card now: the one answer is spent.
+		this.deps.push({ ...ids, runId: entry.runId, kind: "approval", approval: null });
+		return true;
+	}
+
+	/** The turn's live confirm opened or closed: the view and the card follow it. */
+	private onConfirm(ids: TaskIds, entry: TaskTurn, message: HarnessConfirmMessage): void {
+		const runId = entry.runId;
+		if (!runId) return;
+		if (message.type === "confirm") {
+			// What the card shows is what the worker hashed: a call whose arguments do not hash back offers no Run.
+			const calls: HarnessApprovalCall[] = message.calls.map(({ arguments: args, ...call }) => ({
+				...call,
+				summary: visibleSummary(call.summary),
+				detail: argsHash(args) === call.argsHash ? approvalDetail({ id: call.toolCallId, name: call.name, arguments: args }) : null,
+			}));
+			const now = this.deps.now?.() ?? Date.now();
+			const until = new Date(now + (this.deps.liveConfirmMs ?? HARNESS_LIVE_CONFIRM_MS)).toISOString();
+			const approval: HarnessApproval = { calls, parkedAt: new Date(now).toISOString(), expired: null, reviewable: calls.length > 0 && calls.every((call) => call.detail !== null), live: { until } };
+			entry.live = { confirmId: message.confirmId, approval, answered: false };
+			this.deps.push({ ...ids, runId, kind: "approval", approval });
+			this.board(ids, (target) => this.deps.turnStatus(target, { kind: "confirm", approval: approvalSummary(calls) ?? "" }));
+			return;
+		}
+		if (entry.live?.confirmId !== message.confirmId) return;
+		entry.live = null;
+		this.deps.push({ ...ids, runId, kind: "approval", approval: null });
+		// A parked batch ends the turn, whose end moves the card; an answer lets the turn go on.
+		if (message.outcome !== "parked") this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started" }));
+	}
+
 	/** The parked batch as its card shows it: every call in full, as the session stored it, or null where it cannot be. */
 	private async approvalView(project: StorageProject, task: ConversationTask, ledger: LedgerRecord[]): Promise<HarnessApproval | null> {
 		const parked = pendingApproval(ledger);
@@ -514,7 +547,7 @@ export class HarnessConversations {
 		const stored = first ? await readStoredToolCalls(this.dir(project, task.id), harnessSessionId(task.id, ledger), first).catch(() => null) : null;
 		const calls: HarnessApprovalCall[] = parked.calls.map((call) => {
 			const found = stored?.find((each) => each.id === call.toolCallId && each.name === call.name && argsHash(each.arguments) === call.argsHash);
-			return { ...call, detail: found ? approvalDetail(found) : null };
+			return { ...call, summary: visibleSummary(call.summary), detail: found ? approvalDetail(found) : null };
 		});
 		return { calls, parkedAt: parked.parkedAt, expired: await this.approvalExpiry(parked, task), reviewable: calls.length > 0 && calls.every((call) => call.detail !== null) };
 	}
@@ -566,7 +599,7 @@ export class HarnessConversations {
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { runId: null, worker: null, stoppedBy: null, message: [], messagesEnded: 0, settled: new Promise((resolve) => (settle = resolve)) };
+		const entry: TaskTurn = { runId: null, worker: null, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)) };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -650,6 +683,8 @@ export class HarnessConversations {
 			stoppedBy: () => entry.stoppedBy,
 			model: choice.model ?? undefined,
 			approvals: this.approvalsOn(task),
+			liveConfirmMs: this.deps.liveConfirmMs ?? HARNESS_LIVE_CONFIRM_MS,
+			onConfirm: (message) => this.onConfirm(ids, entry, message),
 			decide,
 			headSha: this.deps.headSha,
 			onStarted: (runId) => {

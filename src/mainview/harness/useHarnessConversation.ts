@@ -111,6 +111,11 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				void reload();
 				return;
 			}
+			if (event.kind === "approval") {
+				const approval = event.approval;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, approval } } : current));
+				return;
+			}
 			if (event.kind === "queued") {
 				const queued = event.count;
 				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, queued } } : current));

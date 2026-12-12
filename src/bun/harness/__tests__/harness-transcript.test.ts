@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import { fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
-import { APPROVAL_MESSAGE_TYPE, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
+import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
 import { findHarnessSessionFile, readHarnessTranscript as readPage, withoutQuestionCuts } from "../transcript";
 
 const readHarnessTranscript = async (dir: string, sessionId: string) => (await readPage(dir, sessionId)).messages;
@@ -299,6 +299,10 @@ describe("toolResultView: calls dev3 held back (review 2576 N1)", () => {
 		expect(toolResultView(result(CANCELLED_TOOL_REASON), true).notRun).toBe(true);
 		expect(toolResultView(result(PARKED_REASON), true).notRun).toBe(true);
 		expect(toolResultView(result(PARKED_BATCH_REASON), true).notRun).toBe(true);
+		// Review 2590 W2: a declined call, and one changed after its approval, did not fail either.
+		expect(toolResultView(result(DENIED_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result(DENIED_BATCH_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result(CHANGED_AFTER_APPROVAL_REASON), true).notRun).toBe(true);
 		expect(toolResultView(result("ENOENT: no such file"), true).notRun).toBeUndefined();
 		expect(toolResultView(result(CANCELLED_TOOL_REASON), false).notRun).toBeUndefined();
 	});
