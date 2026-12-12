@@ -675,6 +675,20 @@ describe("harness conversations", () => {
 			await settledPushes();
 		});
 
+		it("drops what waited for the old conversation, a queue the user stopped included, and tells an open view (review 2585 W1, W3)", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			appendLedger(taskDir(), { type: "run-start", runId: "old", at: "x", pid: 1, instance: "gone" });
+			appendLedger(taskDir(), { type: "run-end", runId: "old", at: "x", outcome: "aborted", piVersion: "1.7.0", stoppedBy: "user" });
+			enqueueInbox(taskDir(), "stale message the user stopped");
+			const { conversations } = service();
+			await conversations.restart(project, task, "the brief");
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].prompt).toBe("the brief");
+			expect(pushes.map((push) => push.kind)).toContain("restarted");
+			release();
+			await settledPushes();
+		});
+
 		it("does not leave the old conversation's question in the way of the brief", async () => {
 			mkdirSync(taskDir(), { recursive: true });
 			appendLedger(taskDir(), { type: "run-start", runId: "old", at: "x", pid: 1, instance: "gone" });

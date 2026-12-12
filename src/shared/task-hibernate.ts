@@ -27,5 +27,8 @@ export type AgentSessionAction =
 	| { kind: "close-agent"; paneId: string; agentLabel: string };
 
 /** The first line of a task woken with a plain shell: the agent did not start, and its conversation is still saved. */
+/** The app's answer to a bare `task wake` on a terminal task; the CLI reports it as a usage error, exit 3. */
+export const WAKE_MODE_REQUIRED_ERROR = "Pass exactly one of --resume or --shell.";
+
 export const WAKE_SHELL_NOTICE =
 	"dev3: woken with a plain shell — the agent was not started. Its conversation is still saved: exit this shell, then choose Resume Session (or run `dev3 agent resume`).";

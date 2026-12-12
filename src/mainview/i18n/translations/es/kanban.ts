@@ -173,7 +173,7 @@ const kanban = {
 	"task.restartedSession": "Sesión del agente reiniciada.",
 	"task.restartConversation": "Reiniciar conversación…",
 	"task.restartConversationTitle": "¿Empezar una conversación nueva?",
-	"task.restartConversationConfirm": "El agente se detiene y vuelve a empezar desde la descripción de la tarea, sin esta conversación. La conversación anterior queda en disco y en la búsqueda; tus archivos no cambian.",
+	"task.restartConversationConfirm": "El agente se detiene y vuelve a empezar desde la descripción de la tarea, sin esta conversación. Los mensajes que aún lo esperan se descartan. La conversación anterior queda en disco; tus archivos no cambian.",
 	"task.restartConversationCta": "Empezar conversación nueva",
 	"task.restartedConversation": "Conversación nueva iniciada.",
 	"task.delete": "Eliminar",

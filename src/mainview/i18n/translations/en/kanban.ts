@@ -174,7 +174,7 @@ const kanban = {
 	"task.restartedSession": "Agent session restarted.",
 	"task.restartConversation": "Restart conversation…",
 	"task.restartConversationTitle": "Start a new conversation?",
-	"task.restartConversationConfirm": "The agent stops and starts again from the task’s description, without this conversation. The old conversation stays on disk and in search; your files stay intact.",
+	"task.restartConversationConfirm": "The agent stops and starts again from the task’s description, without this conversation. Messages still waiting for it are dropped. The old conversation stays on disk; your files stay intact.",
 	"task.restartConversationCta": "Start new conversation",
 	"task.restartedConversation": "Started a new conversation.",
 	"task.delete": "Delete",

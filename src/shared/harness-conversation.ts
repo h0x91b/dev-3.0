@@ -205,4 +205,6 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "turn-ended"; outcome: string; error?: string }
 		/** The inbox changed; `runId` is the running turn's, or empty. */
 		| { kind: "queued"; count: number }
+		/** The user restarted the task: what the view shows belongs to the old conversation. */
+		| { kind: "restarted" }
 	);

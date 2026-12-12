@@ -22,7 +22,7 @@ import { readReasonFlag } from "../approval-reason";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
 import { handleTasks } from "./tasks";
 import { parseResumeAccountFlag, reportResumeOutcome } from "./agent";
-import type { CliHibernateOutcome, CliWakeOutcome } from "../../shared/task-hibernate";
+import { type CliHibernateOutcome, type CliWakeOutcome, WAKE_MODE_REQUIRED_ERROR } from "../../shared/task-hibernate";
 import { SELF_COMPLETION_HINT, buildTaskShowJson, describeTaskEpic, describeTaskOrigin, type ShownTask } from "../task-json";
 import { exitEpicRequestFailed } from "./epic";
 import { withBooleanFlags } from "./spaces";
@@ -1524,6 +1524,7 @@ async function wakeTaskCommand(args: ParsedArgs, socketPath: string, context: Cl
 	const accountId = resume ? parseResumeAccountFlag(args) : undefined;
 	if (accountId !== undefined) params.accountId = accountId;
 	const resp = await sendSessionAction(socketPath, "task.wake", params, "wake");
+	if (!resp.ok && resp.error === WAKE_MODE_REQUIRED_ERROR) exitUsage(`${resp.error}\n${usage}`);
 	if (!resp.ok) exitError(resp.error || "Failed to wake the task");
 	const result = resp.data as CliWakeOutcome;
 	if (result.outcome === "resume") return reportResumeOutcome(result.resume, json);

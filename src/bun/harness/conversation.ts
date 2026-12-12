@@ -30,7 +30,7 @@ import type { HarnessEvent, HarnessStopCause, HarnessTurnDecision, HarnessTurnOu
 import { appendLedger, conversationGeneration, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
 import { approvalSummary, argsHash } from "./approvals";
 import { runLockLive } from "./lock";
-import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog } from "./inbox";
+import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog, removeInboxMessages } from "./inbox";
 import { batchParts, withUserParts } from "./user-parts";
 import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
@@ -712,7 +712,8 @@ export class HarnessConversations {
 
 	/**
 	 * The user's Restart: the running turn stops, later turns go to a fresh pi session, and the task's description
-	 * is its first message again, as a terminal agent's launch prompt is. The old conversation stays on disk.
+	 * is its first message again, as a terminal agent's launch prompt is. What waited for the old conversation,
+	 * a queue the user stopped included, is dropped with it (review 2585 W1). The old conversation stays on disk.
 	 */
 	async restart(project: StorageProject & { id: string }, task: ConversationTask, brief: string): Promise<void> {
 		this.assertEnabled();
@@ -721,10 +722,14 @@ export class HarnessConversations {
 			const dir = this.dir(project, task.id);
 			if (this.turns.has(task.id) || runLockLive(dir)) throw new Error("The task's turn has not stopped yet: try again in a moment");
 			mkdirSync(dir, { recursive: true });
+			removeInboxMessages(dir, this.waiting(project, task).map((message) => message.id));
 			appendLedger(dir, { type: "new-conversation", at: new Date().toISOString(), generation: conversationGeneration(readLedger(dir)) + 1 });
 		} finally {
 			this.reopen(task.id);
 		}
+		// An open view drops the old transcript and reads the new one (review 2585 W3).
+		this.deps.push({ projectId: project.id, taskId: task.id, runId: "", kind: "restarted" });
+		this.pushQueued(project, task);
 		if (brief.trim()) this.enqueue(project, task, brief, { first: true });
 		else this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.reconcile(ids));
 	}

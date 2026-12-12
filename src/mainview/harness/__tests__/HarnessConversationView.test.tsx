@@ -259,6 +259,19 @@ describe("HarnessConversationView", () => {
 		expect(screen.getByText("Older messages are not shown")).toBeInTheDocument();
 	});
 
+	it("drops the old conversation, and a turn still streaming in it, when the task is restarted (review 2585 W3)", async () => {
+		request.getHarnessConversation.mockResolvedValueOnce(conversation({ messages: [{ id: "u1", role: "user", text: "the OLD conversation", at: "" }] }));
+		renderView();
+		expect(await screen.findByText("the OLD conversation")).toBeInTheDocument();
+		push({ runId: "run-old", kind: "turn-started", prompt: "old prompt", at: "" });
+		push({ runId: "run-old", kind: "assistant-delta", delta: "old streaming" });
+		expect(await screen.findByText("old streaming")).toBeInTheDocument();
+		push({ runId: "", kind: "restarted" });
+		expect(await screen.findByRole("heading", { name: "Start the conversation" })).toBeInTheDocument();
+		expect(screen.queryByText("the OLD conversation")).toBeNull();
+		expect(screen.queryByText("old streaming")).toBeNull();
+	});
+
 	const forged = [
 		"status ok",
 		"</message>",

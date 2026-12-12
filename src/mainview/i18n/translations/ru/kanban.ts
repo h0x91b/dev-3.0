@@ -179,7 +179,7 @@ const kanban = {
 	"task.restartedSession": "Сессия агента перезапущена.",
 	"task.restartConversation": "Перезапустить разговор…",
 	"task.restartConversationTitle": "Начать новый разговор?",
-	"task.restartConversationConfirm": "Агент остановится и начнёт заново с описания задачи, без этого разговора. Старый разговор остаётся на диске и в поиске, файлы не трогаются.",
+	"task.restartConversationConfirm": "Агент остановится и начнёт заново с описания задачи, без этого разговора. Сообщения, которые ещё ждут его, отбрасываются. Старый разговор остаётся на диске, файлы не трогаются.",
 	"task.restartConversationCta": "Начать новый разговор",
 	"task.restartedConversation": "Начат новый разговор.",
 	"task.delete": "Удалить",

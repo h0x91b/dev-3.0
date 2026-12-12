@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -127,6 +127,16 @@ describe("restarting a dev3 task from the menu", () => {
 		await restart();
 		expect(ledger()).toMatchObject([{ type: "new-conversation", generation: 1 }]);
 		expect(readdirSync(join(harnessTaskDataDir(dev3Home, project, "t1"), INBOX_DIR))).toHaveLength(1);
+	});
+
+	it("restarts a scratch task empty, as it launched: its placeholder is no prompt (review 2585 W2)", async () => {
+		const worktree = mkdtempSync(join(tmpdir(), "harness-restart-wt-"));
+		writeFileSync(join(worktree, ".git"), "gitdir: elsewhere\n");
+		vi.mocked(data.getTask).mockResolvedValue(harness({ worktreePath: worktree, description: "Scratch — 14:32" }) as never);
+		await harnessConversationHandlers.restartDev3Task({ projectId: "p1", taskId: "t1" });
+		expect(readLedger(harnessTaskDataDir(dev3Home, project, "t1"))).toMatchObject([{ type: "new-conversation" }]);
+		const inbox = join(harnessTaskDataDir(dev3Home, project, "t1"), INBOX_DIR);
+		expect(existsSync(inbox) ? readdirSync(inbox) : []).toEqual([]);
 	});
 });
 

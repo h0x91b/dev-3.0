@@ -1,3 +1,4 @@
+import { WAKE_MODE_REQUIRED_ERROR } from "../../shared/task-hibernate";
 import type { AgentMessageSource, CustomColumn, LaunchAfterUntil, LaunchVariant, PresetPromptSource, Project, Task, TaskOrigin, TaskStatus, TaskType } from "../../shared/types";
 import { ACTIVE_STATUSES, ALL_STATUSES, LAUNCH_AFTER_UNTIL, TASK_TYPES, getTaskTitle, agentLaunchAutoApproveMs, isStatusGuardBlocked, normalizePriority, normalizeTaskType, presetPromptForTaskType, presetPromptSourceForTaskType, withPresetPrompt, withoutPresetPrompt } from "../../shared/types";
 import { taskDeepLinkNav } from "../../shared/deep-link";
@@ -807,7 +808,7 @@ export const taskHandlers: Record<string, Handler> = {
 		const mode = params.mode;
 		const { project, task } = await resolveTaskFromParams(params);
 		// A dev3 task has neither a shell nor a session to resume: any mode, or none, wakes it.
-		if (!isDev3Variant(task) && mode !== "shell" && mode !== "resume") throw new Error("Pass exactly one of --resume or --shell.");
+		if (!isDev3Variant(task) && mode !== "shell" && mode !== "resume") throw new Error(WAKE_MODE_REQUIRED_ERROR);
 		const requester = await resolveRequesterTask(params);
 		const { wakeCliTask } = await import("../cli-task-session");
 		const accountId = resumeAccountParam(params);

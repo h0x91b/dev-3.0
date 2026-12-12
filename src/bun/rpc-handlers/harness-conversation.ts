@@ -22,6 +22,7 @@ import { getPushMessage } from "./shared";
 import { log } from "./shared-pure";
 import { assertTaskWorkspacePresent } from "../task-workspace-guard";
 import { wakeIfHibernated } from "./tmux-pty/task-state";
+import { isScratchPlaceholderDescription } from "../board-operations/task-metadata";
 
 /** The account's startup model in its settings.json (`defaultProvider` + `defaultModel`). */
 export function harnessAccountDefaultModel(agentDir: string): HarnessModelRef | null {
@@ -258,7 +259,8 @@ export const harnessConversationHandlers = {
 		assertAwake(task);
 		if (!harnessTaskTakesMessages(task) || task.draft) throw new Error(`A dev3 task in ${task.status} cannot be restarted`);
 		assertTaskWorkspacePresent(project, task.worktreePath, task);
-		await conversations.restart(project, task, task.description);
+		// A scratch task restarts empty, as it launched (review 2585 W2).
+		await conversations.restart(project, task, isScratchPlaceholderDescription(task.description) ? "" : task.description);
 		return data.getTask(project, task.id);
 	},
 	async abortHarnessTurn(params: { projectId: string; taskId: string }) {
