@@ -25,7 +25,7 @@ export interface RunHandoffJobOptions {
 
 function runInWorker(path: string, job: HandoffJob, { timeoutMs }: RunHandoffJobOptions): Promise<HandoffJobResult> {
 	return new Promise((resolve, reject) => {
-		const worker = new Worker(path, { workerData: job });
+		const worker = new Worker(path, { name: "dev3-handoff", workerData: job });
 		let settled = false;
 		const finish = (settle: () => void) => {
 			if (settled) return;
