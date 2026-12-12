@@ -12,6 +12,7 @@ import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-co
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
 import type { HarnessConfirmAnswer, HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
+import { verifyTrustedExtensions } from "./trusted-extensions";
 
 export type PiModule = typeof import("./pi-entry");
 type AgentSession = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
@@ -411,12 +412,19 @@ export function startHarnessTurn(
 			...PI_PRIVACY_SETTINGS,
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
 		});
+		// The trusted tier: verified here again, and never on someone else's code (review 2593 W2b, W3).
+		const trustedTier = verifyTrustedExtensions(request.trustedExtensions ?? [], request.foreignCode);
+		if (trustedTier.errors.length > 0) {
+			extensionErrors = trustedTier.errors;
+			finish("error", "extensions failed to load");
+			return;
+		}
 		const resourceLoader = new pi.DefaultResourceLoader({
 			cwd: request.cwd,
 			agentDir,
 			settingsManager,
 			appendSystemPrompt: request.appendSystemPrompt,
-			additionalExtensionPaths: request.extensionPaths ?? [],
+			additionalExtensionPaths: [...(request.extensionPaths ?? []), ...trustedTier.paths],
 			agentsFilesOverride: (base) => ({ agentsFiles: contextFilesFor(base.agentsFiles, request.cwd, request.foreignCode) }),
 			// The terminal protocol would contradict the harness body this turn carries (no panes, turns own the status).
 			skillsOverride: withoutTerminalSkills,

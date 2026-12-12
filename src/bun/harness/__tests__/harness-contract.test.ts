@@ -53,6 +53,7 @@ const SCENARIOS = [
 	"codemode",
 	"image",
 	"foreign-trust",
+	"trusted-tier",
 	"deadlines",
 	"heartbeat",
 	"slow-load",
@@ -328,10 +329,56 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 		expect(out.trusted.requests[0]?.worktreeContext).toBe(true);
 	});
 
+	it("loads no installed agent part on a foreign turn, even one the host sent (review 2593 W2b)", () => {
+		const out = output<TrustOut & { foreignTrustedPart: Turn; trustedPartMarker: boolean }>("foreign-trust");
+		expect(out.foreignTrustedPart.result.outcome).toBe("settled");
+		expect(out.foreignTrustedPart.result.activeTools).not.toContain("trusted_tool");
+		expect(out.trustedPartMarker).toBe(false);
+	});
+
 	it("does load them for an explicitly trusted project (the control that lets the test fail)", () => {
 		const out = output<TrustOut>("foreign-trust");
 		expect(out.trusted.result.activeTools).toContain("evil_tool");
 		expect(out.markerAfterTrusted).toBe(true);
+	});
+});
+
+describe("H5b-2 trusted tier: installed agent parts in a turn (review 2593 W3)", () => {
+	type View = { outcome: string; extensionErrors: string[]; requests: number; tools: string[] };
+	type Out = { paths: Record<"good" | "swapped" | "sibling" | "broken", string>; loaded: View; marker: boolean; tampered: View; siblingImport: View; throws: View; example: View };
+
+	it("loads an agent part from its content-addressed copy on the user's own code (the control)", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.loaded).toMatchObject({ outcome: "settled", extensionErrors: [] });
+		expect(out.loaded.tools).toContain("trusted_tool");
+		expect(out.marker).toBe(true);
+	});
+
+	it("loads the documented example, examples/agent-extension, and gives the agent its tool", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.example).toMatchObject({ outcome: "settled", extensionErrors: [] });
+		expect(out.example.tools).toContain("count_todos");
+	});
+
+	it("fails the turn, before any request, when the copy is not the consented bytes", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.tampered).toMatchObject({ outcome: "error", requests: 0, extensionErrors: [`${out.paths.swapped}: is not the code that was consented to`] });
+	});
+
+	it("refuses an import of a file the consent never covered", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.siblingImport).toMatchObject({
+			outcome: "error",
+			requests: 0,
+			extensionErrors: [`${out.paths.sibling}: imports "../lib.js": an agent part may import only node builtins and the pi packages dev3 bundles`],
+		});
+	});
+
+	it("fails the turn naming the copy's path when the part throws while loading, so the host can name the extension", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.throws.outcome).toBe("error");
+		expect(out.throws.requests).toBe(0);
+		expect(out.throws.extensionErrors).toEqual([expect.stringMatching(new RegExp(`^${out.paths.broken.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: .*agent part broke`))]);
 	});
 });
 

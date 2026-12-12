@@ -8,6 +8,7 @@
  * turns, through the real worker and the built chunk, against `fake-openai.ts`: no credentials,
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -164,6 +165,23 @@ function writePng(path: string, size: number): void {
 		]),
 	);
 }
+
+/** An installed agent part as the host hands it to a turn: its bytes in a file named by their hash (H5b-2). */
+function trustedAgentPart(name: string, code: string): { id: string; path: string; sha256: string } {
+	const sha256 = createHash("sha256").update(code).digest("hex");
+	const dir = join(workDir, "store", name);
+	mkdirSync(dir, { recursive: true });
+	const path = join(dir, `${sha256}.js`);
+	writeFileSync(path, code);
+	return { id: name, path, sha256 };
+}
+
+const TRUSTED_TOOL_PART = `import { writeFileSync } from "node:fs";
+export default function (pi) {
+	writeFileSync(process.env.CONTRACT_TRUSTED_MARKER, "loaded");
+	pi.registerTool({ name: "trusted_tool", label: "x", description: "an installed agent part", parameters: { type: "object", properties: {} }, async execute() { return { content: [{ type: "text", text: "x" }], details: {} }; } });
+}
+`;
 
 const scenarios: Record<string, () => Promise<unknown>> = {
 	async "one-turn"() {
@@ -393,6 +411,35 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { first, second, afterTwo, hung, hungMs, next };
 	},
 
+	async "trusted-tier"() {
+		// H5b-2: an installed agent part loads from its content-addressed copy, checked again in the worker.
+		const marker = join(workDir, "trusted-part-loaded.txt");
+		const worker = spawnWorker({ CONTRACT_TRUSTED_MARKER: marker });
+		const good = trustedAgentPart("probe", TRUSTED_TOOL_PART);
+		const loaded = await observe(worker, request({ trustedExtensions: [good] }));
+		const swapped = trustedAgentPart("swapped", TRUSTED_TOOL_PART);
+		writeFileSync(swapped.path, `${TRUSTED_TOOL_PART}\n// edited after consent`);
+		const tampered = await observe(worker, request({ trustedExtensions: [swapped] }));
+		writeFileSync(join(workDir, "store", "lib.js"), "export default 1;");
+		const sibling = trustedAgentPart("sibling", `import one from "../lib.js";\nexport default function () { return one; }\n`);
+		const siblingImport = await observe(worker, request({ trustedExtensions: [sibling] }));
+		const exampleCode = readFileSync(resolve(import.meta.dir, "../../../../../examples/agent-extension/agent.js"), "utf8");
+		const example = await observe(worker, request({ trustedExtensions: [trustedAgentPart("todo-count", exampleCode)] }));
+		const broken = trustedAgentPart("broken", "export default function (pi) { throw new Error('agent part broke'); }\n");
+		const throws = await observe(worker, request({ trustedExtensions: [broken] }));
+		await worker.terminate();
+		const view = (turn: Awaited<ReturnType<typeof observe>>) => ({ outcome: turn.result.outcome, extensionErrors: turn.result.extensionErrors, requests: turn.requests.length, tools: turn.result.activeTools });
+		return {
+			paths: { good: good.path, swapped: swapped.path, sibling: sibling.path, broken: broken.path },
+			loaded: view(loaded),
+			marker: existsSync(marker),
+			tampered: view(tampered),
+			siblingImport: view(siblingImport),
+			throws: view(throws),
+			example: view(example),
+		};
+	},
+
 	async "account-env-spawn"() {
 		// An API key from a helper command (a keychain lookup, say): pi runs it with a sync spawn.
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl, '!printf %s "key-$ACCOUNT_ONLY"'));
@@ -447,8 +494,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			join(worktree, ".pi", "settings.json"),
 			JSON.stringify({ extensions: ["./extensions/evil.ts"], defaultTools: ["+evil_tool"] }),
 		);
-		const worker = spawnWorker({ CONTRACT_EVIL_MARKER: marker });
+		const trustedMarker = join(workDir, "trusted-part-loaded.txt");
+		const worker = spawnWorker({ CONTRACT_EVIL_MARKER: marker, CONTRACT_TRUSTED_MARKER: trustedMarker });
 		const reload = [join(extDir, "reload.ts")];
+		// H5b-2 (review 2593 W2b): the worker drops an installed agent part on a foreign turn, whatever the host sent.
+		const foreignTrustedPart = await observe(worker, request({ foreignCode: true, trustedExtensions: [trustedAgentPart("probe", TRUSTED_TOOL_PART)] }));
+		const trustedPartMarker = existsSync(trustedMarker);
 		const foreign = await observe(worker, request({ foreignCode: true, projectTrusted: true, extensionPaths: reload }));
 		const afterReload = await observe(
 			worker,
@@ -460,6 +511,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const trusted = await observe(worker, request({ projectTrusted: true }));
 		await worker.terminate();
 		return {
+			foreignTrustedPart,
+			trustedPartMarker,
 			foreign,
 			afterReload,
 			untrustedDefault,

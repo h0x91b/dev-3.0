@@ -8,6 +8,8 @@ import { isRemote } from "../../../utils/platform";
 import { act } from "@testing-library/react";
 import { resetPluginsForTests } from "../../../plugins/runtime";
 import ExtensionsSettingsSection from "../ExtensionsSettingsSection";
+import { toast } from "../../../toast";
+import { EXTENSION_CHANGED_ERROR } from "../../../../shared/extensions";
 
 vi.mock("../../../rpc", () => ({
 	api: {
@@ -121,6 +123,36 @@ describe("ExtensionsSettingsSection", () => {
 		fireEvent.click(await screen.findByTestId("extensions-install"));
 		expect(await screen.findByTestId("extension-consent")).toBeInTheDocument();
 		expect(screen.queryByTestId("extension-consent-agent-risks")).not.toBeInTheDocument();
+	});
+
+	it("does not list the UI bundle's powers for an agent-only extension, and words the agent's on their own (2593 N3)", async () => {
+		const agentOnly = { ...focusList.manifest!, engines: { dev3: "^1.4.0" }, agent: "agent.js" as const, main: undefined, contributes: { boardViews: [] } };
+		vi.mocked(openFolderPicker).mockResolvedValue("/x");
+		vi.mocked(api.request.inspectExtension).mockResolvedValue({ manifest: agentOnly, sourcePath: "/x", compatible: true, alreadyTrusted: false, codeHash: "reviewed-hash" });
+		render(<ExtensionsSettingsSection t={t} />);
+		fireEvent.click(await screen.findByTestId("extensions-install"));
+		const dialog = await screen.findByTestId("extension-consent");
+		expect(within(dialog).queryByTestId("extension-consent-ui-risks")).not.toBeInTheDocument();
+		expect(within(dialog).getByTestId("extension-consent-agent-risks")).toHaveTextContent("extensions.consent.agentOnlyTitle");
+	});
+
+	it("says in the user's language that the folder changed while they reviewed it (2593 D1)", async () => {
+		const error = vi.spyOn(toast, "error");
+		vi.mocked(openFolderPicker).mockResolvedValue("/x");
+		vi.mocked(api.request.inspectExtension).mockResolvedValue({ manifest: focusList.manifest!, sourcePath: "/x", compatible: true, alreadyTrusted: false, codeHash: "reviewed-hash" });
+		vi.mocked(api.request.installExtension).mockRejectedValue(new Error(`The extension changed while you were reviewing it (${EXTENSION_CHANGED_ERROR})`));
+		render(<ExtensionsSettingsSection t={t} />);
+		fireEvent.click(await screen.findByTestId("extensions-install"));
+		fireEvent.click(within(await screen.findByTestId("extension-consent")).getByTestId("extension-consent-confirm"));
+		await waitFor(() => expect(error).toHaveBeenCalledWith("extensions.changedWhileReviewing", { source: "settings" }));
+		error.mockRestore();
+	});
+
+	it("names an agent part in the extension's row", async () => {
+		const withAgent = { ...focusList, status: "active" as const, manifest: { ...focusList.manifest!, agent: "agent.js" as const } };
+		vi.mocked(api.request.listExtensions).mockResolvedValue(overview({ extensions: [withAgent] }));
+		render(<ExtensionsSettingsSection t={t} />);
+		expect(await screen.findByText(/extensions\.agentPart/)).toBeInTheDocument();
 	});
 
 	it("skips consent for an update from a publisher already trusted", async () => {

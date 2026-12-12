@@ -12,6 +12,7 @@ import { inboxLedgerState, removeInboxMessages } from "./inbox";
 import { appendLedger, harnessSessionId, type HarnessStoppedBy, type LedgerRecord, newestLedgerPiVersion, readLedger, unfinishedRuns } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+import type { TrustedExtensionRef } from "./trusted-extensions";
 
 
 export class HarnessTaskBusyError extends Error {
@@ -51,6 +52,8 @@ export interface HarnessTaskTurn {
 	projectTrusted?: boolean;
 	taskEnv?: Record<string, string>;
 	extensionPaths?: string[];
+	/** Installed agent parts (the trusted tier); the worker drops them on someone else's code. */
+	trustedExtensions?: TrustedExtensionRef[];
 	appendSystemPrompt?: string[];
 	defaultTools?: string[];
 	deadlines?: Partial<HarnessTurnDeadlines>;
@@ -136,6 +139,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				projectTrusted: turn.projectTrusted,
 				taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },
 				extensionPaths: turn.extensionPaths,
+				...(turn.trustedExtensions?.length ? { trustedExtensions: turn.trustedExtensions } : {}),
 				...(turn.approvals ? { approvals: true, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
 				...(decision ? { decision } : {}),
 				appendSystemPrompt: turn.appendSystemPrompt,

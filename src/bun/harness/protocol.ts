@@ -3,6 +3,7 @@
  * worker (`src/bun/workers/harness-worker.ts`). Plain data only: they cross `postMessage`.
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
+import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 
@@ -26,8 +27,10 @@ export interface HarnessTurnRequest {
 	projectTrusted?: boolean;
 	/** Extra env for the agent's bash only (DEV3_TASK_ID and the like). */
 	taskEnv: Record<string, string>;
-	/** The user's enabled pi extensions (trusted tier), loaded by pi's jiti. */
+	/** pi extensions dev3 itself passes, loaded by pi's jiti. Never an installed extension's code. */
 	extensionPaths?: string[];
+	/** Installed extensions' agent parts (the trusted tier); the worker drops them on a `foreignCode` turn. */
+	trustedExtensions?: TrustedExtensionRef[];
 	appendSystemPrompt?: string[];
 	/** pi's `defaultTools` setting, e.g. `["+codemode"]`. */
 	defaultTools?: string[];

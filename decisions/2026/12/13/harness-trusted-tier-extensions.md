@@ -1,7 +1,7 @@
 # The harness trusted tier: pi extensions from dev3's own store
 
 Status: **Accepted on 2026-12-13.** The user's rulings on the H5 design note, relayed by coordinator task seq:2526. H5b
-builds it in slices: the store, install and consent first, then turn wiring and the UI.
+built it in two slices: the store, install and consent (H5b-1), then turn wiring and the UI (H5b-2).
 
 ## Context
 
@@ -40,18 +40,28 @@ code reaches a turn, and it needs a source, a consent model and a kill switch.
 - **Enabled everywhere once installed** (user ruling), with one hard exception the host enforces and no setting can
   lift: a `foreignCode` turn (a PR review, someone else's branch) gets no trusted extension. Two checks, so one
   forgotten caller cannot undo it (review 2593 W2): `activeAgentExtensions({ foreignCode })` takes the turn's kind as a
-  required argument and returns nothing for a foreign turn; and in H5b-2 the agent parts travel in a protocol field
-  of their own (`trustedExtensionPaths`, apart from dev3's `extensionPaths`), which the worker drops on a
-  `foreignCode` request, the last hop before pi, with a `foreign-trust` contract assertion.
+  required argument and returns nothing for a foreign turn (on the host, `turnAgentExtensions` in
+  `harness/trusted-tier.ts` is its one caller for turns); and the agent parts travel in a protocol field of their own
+  (`HarnessTurnRequest.trustedExtensions`, apart from dev3's `extensionPaths`), which the worker drops on a
+  `foreignCode` request (`verifyTrustedExtensions`, `harness/trusted-extensions.ts`), the last hop before pi. Contract
+  scenario `foreign-trust` sends one anyway and asserts it never loads.
 - **The verified bytes load, not a path** (H5b-2, review 2593 W3). A path is check-then-use: anything that rewrites
   `agent.js` between the hash check and pi's import would run unconsented code. dev3 writes the consented bytes to a
-  content-addressed file (`<id>/<agentSha256>.js`) that the worker hashes again just before importing it, and the
-  import resolves only `node:` builtins and the pi packages dev3 bundles: a sibling `./lib.js` or a bare import found
-  up the tree (`~/.dev3.0/node_modules`, `~/node_modules`) is refused, since the consent covers one file.
-- **Fail closed.** An agent extension that fails to load fails the turn, naming it, with a "Disable" action; since
-  enablement is global, Disable is global too. `DEV3_EXTENSIONS=off` and the Settings kill switch cover both tiers.
-- **A worker per (account, extension set).** The account worker is keyed by the set's hash too, so module state never
-  crosses into a turn that did not load the same code. With global enablement that is usually one worker per account.
+  content-addressed file (`<id>/<agentSha256>.js`, `consentedAgentCopy` in `extensions.ts`) that the worker hashes
+  again just before importing it, and the file may import only node builtins and the pi packages dev3 bundles
+  (`PI_EXTENSION_MODULES`, pinned to pi's `VIRTUAL_MODULES` by a test): a sibling `./lib.js` or a bare import found up
+  the tree (`~/.dev3.0/node_modules`, `~/node_modules`) is refused, since the consent covers one file. The imports are
+  checked statically (`Bun.Transpiler.scanImports`: static, literal dynamic and `require`), not by a resolver hook:
+  measured on Bun 1.3.14, a runtime `Bun.plugin` `onResolve` never sees a bare import from a module, so it cannot
+  enforce this. A computed `import(x)` is not seen either; it is code the user consented to.
+- **Fail closed.** An agent extension that fails to load fails the turn before the model is asked, naming it, with a
+  "Disable" action; since enablement is global, Disable is global too. The host maps the worker's `<path>: <error>`
+  to the extension (`failedAgentExtension`) and pushes its id on `turn-ended`; Disable works from a remote session
+  too, since switching one extension off is the safe direction, like the kill switch. `DEV3_EXTENSIONS=off` and the
+  Settings kill switch cover both tiers.
+- **A worker per (account, extension set).** `runner.ts` keys workers by the account and `extensionSet` (ids and
+  hashes), so module state never crosses into a turn that did not load the same code: a foreign turn runs on the
+  account's empty-set worker. With global enablement that is two at most per account; an old set's worker idles out.
 - **MCP returns here.** Turns read no `mcp.json` (review 2591); MCP servers come back as a list the user consents to in
   this tier, never as an account or project file.
 
@@ -63,6 +73,9 @@ code reaches a turn, and it needs a source, a consent model and a kill switch.
   agent-only extension as invalid, since it has no `index.js`.
 - Extensions run against dev3's bundled pi; a pi bump can break one. A load error after an upgrade fails the turn with
   its name and the Disable action.
+- The worker's hash and pi's read of the copy are two reads: something with the user's rights that rewrites the copy
+  in the milliseconds between them runs its own code. It could as well rewrite dev3; the check stops accidental and
+  tool edits, not a same-user adversary.
 - jiti caches modules by path inside a worker. With content-addressed files a re-consented update is a new path, and
   a worker per extension set means an old set's module state never meets a new one; reusing one path for new content
   would serve the cached old module.
@@ -82,8 +95,8 @@ code reaches a turn, and it needs a source, a consent model and a kill switch.
   than dev3 decides what runs.
 - **Enable per project, opt-in** (the note's recommendation): the user chose global enablement for simplicity.
 
-## Carried into H5b-2
+## Carried into H5b-2 (done)
 
 The turn wiring above (W2b, W3), the consent dialog showing the renderer's capabilities only when the extension has a
-UI bundle (2593 N3), a sample `agent.js` in the docs and `examples/`, and the Settings row naming the agent part
-(2593 N5).
+UI bundle (2593 N3), a sample `agent.js` in the docs and `examples/agent-extension` (loaded by the contract suite),
+and the Settings row naming the agent part (2593 N5). Still open: the dialog showing the agent file's hash or date.

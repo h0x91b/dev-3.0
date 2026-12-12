@@ -4,6 +4,9 @@
  */
 
 /** The version of the extension contract (`ctx.board`, `ctx.boardViews`, `ctx.commands`, the `ctx.harness*` slots) an extension's `engines.dev3` is matched against. */
+/** Marks the error of an install or trust refused because the folder changed after the dialog opened (2593 D1). */
+export const EXTENSION_CHANGED_ERROR = "dev3:extension-changed-while-reviewing";
+
 export const EXTENSION_API_VERSION = "1.4.0";
 
 /** The public author guide; it also tells an agent outside a dev3 clone where the `dev3-extensions` skill comes from. */

@@ -50,7 +50,9 @@ import {
 	HarnessUnavailableError,
 	harnessAccountWorker,
 	liveHarnessWorkerCount,
+	retireHarnessAccountWorker,
 	stopAllHarnessWorkers,
+	stopHarnessAccountWorker,
 } from "../runner";
 
 const account = { id: "acc-1", agentDir: "/accounts/acc-1" };
@@ -120,6 +122,25 @@ describe("harnessAccountWorker", () => {
 			PI_TELEMETRY: "0",
 			PI_SKIP_VERSION_CHECK: "1",
 		});
+	});
+
+	it("gives each agent extension set a worker of its own, and retires or stops all of an account's", async () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		const plain = harnessAccountWorker(account);
+		const withExt = harnessAccountWorker({ ...account, extensionSet: "a@1" });
+		expect(withExt).not.toBe(plain);
+		expect(harnessAccountWorker({ ...account, extensionSet: "" })).toBe(plain);
+		expect(harnessAccountWorker({ ...account, extensionSet: "a@1" })).toBe(withExt);
+		expect(harnessAccountWorker({ ...account, extensionSet: "a@2" })).not.toBe(withExt);
+		const other = harnessAccountWorker({ id: "acc-2", agentDir: "/accounts/acc-2", extensionSet: "a@1" });
+		retireHarnessAccountWorker(account.id, "test");
+		expect(harnessAccountWorker(account)).not.toBe(plain);
+		expect(harnessAccountWorker({ id: "acc-2", agentDir: "/accounts/acc-2", extensionSet: "a@1" })).toBe(other);
+		await stopHarnessAccountWorker(account.id, "test");
+		expect(withExt.isAlive).toBe(false);
+		expect(other.isAlive).toBe(true);
 	});
 
 	it("stops every worker, and spawns a fresh one afterwards", async () => {

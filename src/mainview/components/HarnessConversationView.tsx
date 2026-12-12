@@ -7,6 +7,7 @@ import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useT } from "../i18n";
 import { api } from "../rpc";
+import { toast } from "../toast";
 import { AgentTrafficIcon } from "./HeaderIcons";
 import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
@@ -274,9 +275,46 @@ function TurnEndLine({ end }: { end: HarnessTurnEnd }) {
 	const text =
 		end.outcome === "aborted" ? t("harness.turnStopped") : end.outcome === "refused" ? t("harness.turnRefused", { error }) : t("harness.turnFailed", { error });
 	return (
-		<p className={`text-xs ${end.outcome === "aborted" ? "text-fg-muted" : "text-danger"}`} data-testid="harness-turn-end">
-			{text}
-		</p>
+		<div className="flex flex-col items-start gap-1.5">
+			<p className={`text-xs ${end.outcome === "aborted" ? "text-fg-muted" : "text-danger"}`} data-testid="harness-turn-end">
+				{text}
+			</p>
+			{end.extension && <DisableExtension extension={end.extension} />}
+		</div>
+	);
+}
+
+/** A turn an agent extension failed: switching it off (everywhere, as it is enabled) lets the next turn run. */
+function DisableExtension({ extension }: { extension: { id: string; name: string } }) {
+	const t = useT();
+	const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+	const disable = async () => {
+		setState("busy");
+		try {
+			await api.request.setExtensionEnabled({ id: extension.id, enabled: false });
+			setState("done");
+		} catch (error) {
+			setState("idle");
+			toast.error(t("harness.disableExtensionFailed", { name: extension.name, error: String((error as Error)?.message ?? error) }));
+		}
+	};
+	if (state === "done") {
+		return (
+			<p className="text-xs text-fg-muted" role="status" data-testid="harness-extension-disabled">
+				{t("harness.extensionDisabled", { name: extension.name })}
+			</p>
+		);
+	}
+	return (
+		<button
+			type="button"
+			disabled={state === "busy"}
+			onClick={() => void disable()}
+			className="rounded-lg bg-raised px-3 py-1.5 text-xs text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] transition-transform hover:bg-raised-hover active:scale-[0.96] disabled:opacity-60"
+			data-testid="harness-disable-extension"
+		>
+			{t("harness.disableExtension", { name: extension.name })}
+		</button>
 	);
 }
 

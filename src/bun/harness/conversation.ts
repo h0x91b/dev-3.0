@@ -34,6 +34,8 @@ import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readI
 import { batchParts, withUserParts } from "./user-parts";
 import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn } from "./run-turn";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
+import { agentExtensionFailure, failedAgentExtension, NO_AGENT_EXTENSIONS, turnAgentExtensions, type TurnAgentExtensions } from "./trusted-tier";
+import type { ActiveAgentExtension } from "../extensions";
 import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView } from "./tool-view";
 import { findHarnessSessionFile, readHarnessTranscript, readStoredToolCalls, type StoredToolCall } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
@@ -96,6 +98,8 @@ function approvalDetail(call: StoredToolCall): string | null {
 interface TaskTurn {
 	runId: string | null;
 	worker: HarnessAccountWorker | null;
+	/** The agent extensions this turn loads: its worker is the one for this set. */
+	extensions: TurnAgentExtensions;
 	/** Set once someone asked the turn to stop; its run-end records who. */
 	stoppedBy: HarnessStoppedBy | null;
 	/** The assistant message being streamed, as already pushed: a view opening mid-reply starts from it. */
@@ -216,6 +220,8 @@ export interface ConversationDeps {
 	/** The account's agent dir and env. */
 	account: (accountId: string) => Promise<HarnessAccount>;
 	worker: (account: HarnessAccount) => HarnessAccountWorker;
+	/** The installed agent extensions a turn of that kind may load; absent means none. Only `turnAgentExtensions` reads it. */
+	agentExtensions?: (turn: { foreignCode: boolean }) => Promise<ActiveAgentExtension[]>;
 	push: (event: HarnessConversationEvent) => void;
 	/** The bundled pi's version, or null when this build has no chunk (then nothing is refused up front). */
 	bundledPiVersion: () => string | null;
@@ -263,6 +269,9 @@ export class HarnessConversations {
 	private closing = new Set<string>();
 
 	constructor(private deps: ConversationDeps) {}
+
+	private activeAgentExtensions = (turn: { foreignCode: boolean }): Promise<ActiveAgentExtension[]> =>
+		this.deps.agentExtensions?.(turn) ?? Promise.resolve([]);
 
 	private dir(project: StorageProject, taskId: string): string {
 		return harnessTaskDataDir(this.deps.dev3Home, project, taskId);
@@ -363,7 +372,9 @@ export class HarnessConversations {
 
 	async models(accountId: string): Promise<HarnessModelOption[]> {
 		this.assertEnabled();
-		return this.deps.worker(await this.deps.account(accountId)).models();
+		// The worker a turn on the user's own code uses: listing models loads no extension, so it can share it.
+		const { set } = await turnAgentExtensions({ foreignCode: false }, this.activeAgentExtensions);
+		return this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: set }).models();
 	}
 
 	/** The model for the variant's next turns, like `/model`: the account stays, and the mode is kept. */
@@ -599,7 +610,7 @@ export class HarnessConversations {
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { runId: null, worker: null, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)) };
+		const entry: TaskTurn = { runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)) };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -609,7 +620,8 @@ export class HarnessConversations {
 			const { choice, account } = await this.composer(task);
 			if (!choice) throw new HarnessNoAccountError();
 			await this.fixAccount(project, task, account);
-			entry.worker = this.deps.worker(await this.deps.account(choice.accountId));
+			entry.extensions = await turnAgentExtensions(task, this.activeAgentExtensions);
+			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set });
 			const decide = (records: LedgerRecord[]) => this.turnDecision(task, records, inboxIds !== undefined, approval);
 			return await this.start(project, task, prompt, choice, entry, release, inboxIds, parts, decide);
 		} catch (error) {
@@ -678,6 +690,7 @@ export class HarnessConversations {
 			project,
 			task: { id: task.id, worktreePath: task.worktreePath as string, foreignCode: task.foreignCode },
 			worker,
+			trustedExtensions: entry.extensions.extensions.map((ext) => ({ id: ext.id, path: ext.path, sha256: ext.agentSha256 })),
 			prompt,
 			inboxIds,
 			stoppedBy: () => entry.stoppedBy,
@@ -716,7 +729,11 @@ export class HarnessConversations {
 			.then(
 				(result) => {
 					const drainNext = after(result.outcome !== "refused" && result.promptSent !== false);
-					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: result.error, stopCause: result.stopCause, question: result.question?.question, approval: approvalSummary(result.parked) }, release);
+					// Fail closed: an agent extension that did not load ran no turn; the error names it and offers Disable.
+					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions) : null;
+					const error = failed ? agentExtensionFailure(failed) : result.error;
+					const extension = failed ? { id: failed.id, name: failed.name } : undefined;
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error, extension, stopCause: result.stopCause, question: result.question?.question, approval: approvalSummary(result.parked) }, release);
 					return drainNext;
 				},
 				(error) => {
@@ -783,17 +800,17 @@ export class HarnessConversations {
 		entry: TaskTurn,
 		stream: DeltaStream,
 		progress: ToolProgress,
-		end: { outcome: HarnessTurnOutcome; error?: string; stopCause?: HarnessStopCause; question?: string; approval?: string },
+		end: { outcome: HarnessTurnOutcome; error?: string; extension?: { id: string; name: string }; stopCause?: HarnessStopCause; question?: string; approval?: string },
 		release: () => void,
 	): void {
-		const { outcome, error } = end;
+		const { outcome, error, extension, ...status } = end;
 		stream.flush();
 		stream.close();
 		progress.close();
 		release();
 		// A send refused before its run started has nothing to end: the caller got the error.
 		if (!entry.runId) return;
-		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", ...end }));
-		this.deps.push({ ...ids, runId: entry.runId, kind: "turn-ended", outcome, ...(error ? { error: clip(error, MAX_PUSHED_ERROR_CHARS) } : {}) });
+		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome, error, ...status }));
+		this.deps.push({ ...ids, runId: entry.runId, kind: "turn-ended", outcome, ...(error ? { error: clip(error, MAX_PUSHED_ERROR_CHARS) } : {}), ...(extension ? { extension } : {}) });
 	}
 }

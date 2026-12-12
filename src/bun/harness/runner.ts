@@ -1,5 +1,5 @@
 /**
- * The only door to the harness: one worker per account, and none at all while
+ * The only door to the harness: one worker per account and agent extension set, and none at all while
  * `experimentalOwnHarness` is off. While off, nothing here spawns a worker, so the pi chunk is
  * never imported and costs only its bytes on disk (design D1, "Packaging and version").
  */
@@ -19,6 +19,8 @@ export interface HarnessAccount {
 	/** The account's pi config dir (`PI_CODING_AGENT_DIR`). */
 	agentDir: string;
 	env?: Record<string, string>;
+	/** The agent extensions its turns load (`TurnAgentExtensions.set`): each set gets a worker of its own. */
+	extensionSet?: string;
 }
 
 export class HarnessUnavailableError extends Error {
@@ -33,7 +35,16 @@ export class HarnessUnavailableError extends Error {
 
 let paths: HarnessRuntimePaths | null = null;
 let workerPolicy: Partial<HarnessWorkerPolicy> = {};
-const workers = new Map<string, { worker: HarnessAccountWorker; config: string }>();
+/** By account and agent extension set: module state an extension leaves never reaches a turn that did not load it. */
+const workers = new Map<string, { accountId: string; worker: HarnessAccountWorker; config: string }>();
+
+function workerKey(account: HarnessAccount): string {
+	return JSON.stringify([account.id, account.extensionSet ?? ""]);
+}
+
+function accountEntries(accountId: string) {
+	return [...workers.entries()].filter(([, entry]) => entry.accountId === accountId);
+}
 /** Replaced after an account change, still finishing their turns. */
 const retired = new Set<HarnessAccountWorker>();
 
@@ -65,7 +76,8 @@ export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWor
 	}
 	if (!paths) throw new HarnessUnavailableError("not-configured", "The harness runtime paths were never configured");
 	const config = accountConfig(account);
-	const existing = workers.get(account.id);
+	const key = workerKey(account);
+	const existing = workers.get(key);
 	if (existing?.worker.isAlive) {
 		if (existing.config === config) return existing.worker;
 		existing.worker.retire("the account's settings changed");
@@ -85,7 +97,7 @@ export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWor
 		quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
 		policy: workerPolicy,
 	});
-	workers.set(account.id, { worker, config });
+	workers.set(key, { accountId: account.id, worker, config });
 	return worker;
 }
 
@@ -115,18 +127,18 @@ export function harnessSignInWorker(account: HarnessAccount): HarnessAccountWork
 
 /** The account's credentials changed on disk: live turns finish, the next turn starts a fresh worker that reads them. */
 export function retireHarnessAccountWorker(accountId: string, reason: string): void {
-	const entry = workers.get(accountId);
-	if (!entry) return;
-	workers.delete(accountId);
-	entry.worker.retire(reason);
-	if (entry.worker.isAlive) retired.add(entry.worker);
+	for (const [key, entry] of accountEntries(accountId)) {
+		workers.delete(key);
+		entry.worker.retire(reason);
+		if (entry.worker.isAlive) retired.add(entry.worker);
+	}
 }
 
 /** The account is gone (removed): its worker stops at once, live turns end `interrupted`. */
 export async function stopHarnessAccountWorker(accountId: string, reason: string): Promise<void> {
-	const entry = workers.get(accountId);
-	workers.delete(accountId);
-	await entry?.worker.terminate(reason);
+	const entries = accountEntries(accountId);
+	for (const [key] of entries) workers.delete(key);
+	await Promise.all(entries.map(([, entry]) => entry.worker.terminate(reason)));
 }
 
 export function liveHarnessWorkerCount(): number {

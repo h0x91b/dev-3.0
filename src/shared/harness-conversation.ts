@@ -204,7 +204,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		/** The end of the tool's output so far; each one replaces the last. */
 		| { kind: "tool-progress"; toolCallId: string; tail: string }
 		| { kind: "tool-ended"; toolCallId: string; result: HarnessToolResult }
-		| { kind: "turn-ended"; outcome: string; error?: string }
+		/** `extension`: the agent extension whose failed load stopped the turn; the view offers to disable it. */
+		| { kind: "turn-ended"; outcome: string; error?: string; extension?: { id: string; name: string } }
 		/** The inbox changed; `runId` is the running turn's, or empty. */
 		| { kind: "queued"; count: number }
 		/** The user restarted the task: what the view shows belongs to the old conversation. */

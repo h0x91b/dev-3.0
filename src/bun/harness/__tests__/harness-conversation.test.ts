@@ -1362,3 +1362,72 @@ describe("visibleApprovalText (review 2577 D1)", () => {
 		expect(visibleApprovalText(`x${" \u3000".repeat(30)}y`)).toBe("x⟨60 spaces⟩y");
 	});
 });
+
+describe("the trusted tier in a turn (H5b-2)", () => {
+	const agentExt = { id: "probe", name: "Agent probe", path: "/store/probe/aa.js", agentSha256: "aa" };
+
+	it("hands the turn the agent parts, on the worker for that set, and lists models on the same worker", async () => {
+		const workerFor = vi.fn();
+		const { worker } = fakeWorker();
+		const agentExtensions = vi.fn(async ({ foreignCode }: { foreignCode: boolean }) => (foreignCode ? [] : [agentExt]));
+		const { conversations } = service({ agentExtensions, worker: (account) => (workerFor(account), worker) });
+		await conversations.send(project, task, "hi");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		expect(requests[0].trustedExtensions).toEqual([{ id: "probe", path: "/store/probe/aa.js", sha256: "aa" }]);
+		expect(workerFor).toHaveBeenLastCalledWith(expect.objectContaining({ id: "acc-1", extensionSet: "probe@aa" }));
+		release();
+		await settledPushes();
+		await conversations.models("acc-1");
+		expect(workerFor).toHaveBeenLastCalledWith(expect.objectContaining({ extensionSet: "probe@aa" }));
+	});
+
+	it("gives a turn on someone else's code none of them, on a worker that never loaded them", async () => {
+		const workerFor = vi.fn();
+		const { worker } = fakeWorker();
+		const agentExtensions = vi.fn(async () => [agentExt]);
+		const foreign = { ...task, foreignCode: true };
+		liveTask = foreign;
+		const { conversations } = service({ agentExtensions, worker: (account) => (workerFor(account), worker) });
+		await conversations.send(project, foreign, "review this");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		expect(requests[0].trustedExtensions).toBeUndefined();
+		expect(requests[0].foreignCode).toBe(true);
+		expect(workerFor).toHaveBeenLastCalledWith(expect.objectContaining({ extensionSet: "" }));
+		expect(agentExtensions).not.toHaveBeenCalled();
+		release();
+		await settledPushes();
+	});
+
+	it("fails closed when an agent part does not load: the turn's error names it, and the view gets its id to disable", async () => {
+		const agentExtensions = async () => [agentExt];
+		const { conversations } = service({ agentExtensions }, undefined, null, {
+			result: { outcome: "error", error: "extensions failed to load", extensionErrors: ["/store/probe/aa.js: SyntaxError: Unexpected token"] },
+		});
+		await conversations.send(project, task, "hi");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		release();
+		await settledPushes();
+		const ended = pushes[pushes.length - 1];
+		expect(ended).toMatchObject({
+			kind: "turn-ended",
+			outcome: "error",
+			error: expect.stringMatching(/^The extension "Agent probe" failed to load its agent part, so this turn did not run: SyntaxError: Unexpected token\./),
+			extension: { id: "probe", name: "Agent probe" },
+		});
+		expect(boardChanges[boardChanges.length - 1].change).toMatchObject({ kind: "ended", outcome: "error", error: expect.stringContaining("Agent probe") });
+		expect(boardChanges[boardChanges.length - 1].change).not.toHaveProperty("extension");
+	});
+
+	it("names no extension for an error that is not an agent part's", async () => {
+		const { conversations } = service({ agentExtensions: async () => [agentExt] }, undefined, null, {
+			result: { outcome: "error", error: "boom", extensionErrors: ["/dev3/own.ts: boom"] },
+		});
+		await conversations.send(project, task, "hi");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		release();
+		await settledPushes();
+		expect(pushes[pushes.length - 1]).toMatchObject({ kind: "turn-ended", error: "boom" });
+		expect(pushes[pushes.length - 1]).not.toHaveProperty("extension");
+	});
+});
+

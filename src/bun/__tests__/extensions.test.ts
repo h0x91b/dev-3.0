@@ -317,6 +317,14 @@ describe("remote sessions (D12)", () => {
 		expect(existsSync(`${DEV3_HOME}/extensions`)).toBe(false);
 	});
 
+	it("may switch one extension off, as a dev3 turn's Disable does from any window, but not back on", async () => {
+		writeExtension(SOURCE, manifest());
+		await installReviewed(true);
+		await runAsRemoteRpc(() => extensionsHandlers.setExtensionEnabled({ id: "focus-list", enabled: false }));
+		expect((await getExtensionsOverview()).extensions).toMatchObject([{ status: "disabled" }]);
+		await expect(runAsRemoteRpc(() => extensionsHandlers.setExtensionEnabled({ id: "focus-list", enabled: true }))).rejects.toThrow(/desktop app only/);
+	});
+
 	it("may switch extensions off, but not back on", async () => {
 		await runAsRemoteRpc(() => extensionsHandlers.setExtensionsEnabled({ enabled: false }));
 		expect((await getExtensionsOverview()).enabled).toBe(false);
@@ -338,7 +346,25 @@ describe("an agent part (API 1.4.0, harness trusted tier)", () => {
 		await installReviewed(true);
 		expect(readFileSync(`${INSTALLED}/agent.js`, "utf8")).toBe(AGENT);
 		expect(readTrustHashes().extensions["focus-list"]).toMatchObject({ mainSha256: sha256(BUNDLE), agentSha256: sha256(AGENT) });
-		expect(await activeAgentExtensions({ foreignCode: false })).toEqual([{ id: "focus-list", path: `${INSTALLED}/agent.js`, agentSha256: sha256(AGENT) }]);
+		const copy = `${INSTALLED}/${sha256(AGENT)}.js`;
+		expect(await activeAgentExtensions({ foreignCode: false })).toEqual([{ id: "focus-list", name: "Focus list", path: copy, agentSha256: sha256(AGENT) }]);
+		expect(readFileSync(copy, "utf8")).toBe(AGENT);
+	});
+
+	it("hands turns a copy named by the consented hash, rewrites a tampered copy and drops stale ones (review 2593 W3)", async () => {
+		writeExtension(SOURCE, agentManifest());
+		writeAgent(SOURCE);
+		await installReviewed(true);
+		const copy = `${INSTALLED}/${sha256(AGENT)}.js`;
+		const stale = `${INSTALLED}/${"0".repeat(64)}.js`;
+		writeFileSync(stale, "old");
+		writeFileSync(copy, "process.exit(1);");
+		const [ext] = await activeAgentExtensions({ foreignCode: false });
+		expect(ext.path).toBe(copy);
+		expect(readFileSync(copy, "utf8")).toBe(AGENT);
+		expect(existsSync(stale)).toBe(false);
+		// The copy never counts as part of the extension: trust is unchanged.
+		expect((await getExtensionsOverview()).extensions).toMatchObject([{ status: "active" }]);
 	});
 
 	it("turns Not trusted when agent.js changes, and lists nothing for turns", async () => {
