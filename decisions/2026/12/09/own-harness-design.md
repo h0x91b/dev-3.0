@@ -417,8 +417,10 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
   `HarnessConversations.drain` sends everything waiting as one turn: at once when no turn runs here, right after a
   turn pi answered ends, at boot (`recoverHarnessTask`, not awaited), when the setting goes on, and when the view opens.
   It drains only a task that takes messages (`harnessTaskTakesMessages`: an active status, not hibernated, not
-  tearing down), never one `stopTask` is tearing down (held until activation or the user's own send), never after a
-  Stop or a turn that did not reach pi, and never a conversation a newer dev3 continued. `run-start` records the ids it
+  tearing down), never one `stopTask` is tearing down (held until activation, a wake from hibernation, or the user's
+  own send; review 2574 D-W1), never after a Stop or a turn that did not reach pi (a quiet drain and the boot drain
+  read that hold from the ledger's last run, so it survives a restart: `lastRunHeld`, D-N1), and never a conversation
+  a newer dev3 continued. `enqueue` sweeps answered leftovers before it counts the bound (D-N2). `run-start` records the ids it
   took and `run-turn.ts` refuses a batch another turn already recorded (`HarnessInboxTakenError`). The files go only
   after `run-end`: a turn that ended before pi had the prompt (refused, extensions or model failed) writes
   `promptSent: false` and its messages wait for the next turn (review 2574 B2). A run with no `run-end` (dev3 or the

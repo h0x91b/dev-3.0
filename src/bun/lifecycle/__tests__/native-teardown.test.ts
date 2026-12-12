@@ -107,7 +107,7 @@ import * as data from "../../data";
 import * as git from "../../git";
 import * as pty from "../../pty-server";
 import { stopOpenCodeServers } from "../../opencode-server";
-import { stopHarnessTaskTurn } from "../../rpc-handlers/harness-conversation";
+import { reopenHarnessTask, stopHarnessTaskTurn } from "../../rpc-handlers/harness-conversation";
 import { killDevServerSession } from "../../rpc-handlers/tmux-pty";
 import { tmux } from "../../tmux";
 import { executeLifecycleEffect } from "../executor";
@@ -472,6 +472,25 @@ describe("persistTerminalTask", () => {
 			TASK_ID,
 			expect.objectContaining({ status: "completed", hibernated: false }),
 		);
+	});
+});
+
+describe("waking a harness task (review 2574 D-W1)", () => {
+	it.each(["in-progress", "user-questions"] as const)("lifts the hold hibernation put on its queue (from %s)", async (status) => {
+		recordSideEffects();
+		vi.mocked(data.updateTask).mockImplementation(async (_project, id, updates) => ({ id, agentHost: "harness", ...updates }) as Task);
+		const frozen = task({ status, hibernated: true, agentHost: "harness" });
+		const run = await runTeardown(activeState(status, { facts: { ...activeState(status).facts, hibernated: true } }), { type: "wakeRequested" }, frozen);
+		expect(run.error).toBeNull();
+		expect(reopenHarnessTask).toHaveBeenCalledWith(TASK_ID);
+	});
+
+	it("leaves the hold alone while hibernating, and for a terminal task", async () => {
+		recordSideEffects();
+		vi.mocked(data.updateTask).mockImplementation(async (_project, id, updates) => ({ id, ...updates }) as Task);
+		await runTeardown(activeState("in-progress"), { type: "hibernateRequested" }, task({ status: "in-progress", agentHost: "harness" }));
+		await runTeardown(activeState("user-questions", { facts: { ...activeState("user-questions").facts, hibernated: true } }), { type: "wakeRequested" }, task({ status: "user-questions", hibernated: true }));
+		expect(reopenHarnessTask).not.toHaveBeenCalled();
 	});
 });
 

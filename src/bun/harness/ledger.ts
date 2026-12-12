@@ -94,6 +94,18 @@ export function newestLedgerPiVersion(records: LedgerRecord[]): string | undefin
 }
 
 /** Turns that started and never ended: they died with the dev3 that ran them. */
+/**
+ * The newest run was stopped (the user's Stop, a teardown) or never reached pi: its queue waits for a
+ * new reason to answer. A newest run with no end died with dev3, and what it left queued should go.
+ */
+export function lastRunHeld(records: LedgerRecord[]): boolean {
+	let last: string | null = null;
+	for (const record of records) if (record.type === "run-start") last = record.runId;
+	if (!last) return false;
+	const end = records.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last);
+	return Boolean(end && (end.outcome === "aborted" || end.promptSent === false));
+}
+
 export function unfinishedRuns(records: LedgerRecord[]): string[] {
 	const open = new Set<string>();
 	for (const record of records) {

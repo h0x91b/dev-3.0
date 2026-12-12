@@ -20,7 +20,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import type { HarnessEvent, HarnessStopCause, HarnessTurnOutcome } from "./protocol";
-import { readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
+import { lastRunHeld, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
 import { runLockLive } from "./lock";
 import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox } from "./inbox";
 import { HarnessInboxTakenError, HarnessTaskBusyError, harnessSessionId, runHarnessTaskTurn } from "./run-turn";
@@ -322,6 +322,8 @@ export class HarnessConversations {
 		const message = text.trim();
 		if (!message) throw new Error("An empty message is not sent");
 		if (message.length > MAX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_MESSAGE_CHARS} characters`);
+		// Sweeps the files of answered messages first, so they do not count against the inbox's bound.
+		this.waiting(project, task);
 		const { id } = enqueueInbox(this.dir(project, task.id), message, { first: options.first });
 		this.pushQueued(project, task);
 		void this.drain(project, task);
@@ -330,14 +332,15 @@ export class HarnessConversations {
 
 	/**
 	 * Sends every queued message as one turn, when the task takes messages and this dev3 can take its
-	 * lock; otherwise its holder will. `quiet` keeps a failure off the card (a retry nobody asked for).
+	 * lock; otherwise its holder will. `respectHold` leaves a queue whose last turn was stopped or never
+	 * reached pi; `quiet` does too, and keeps a failure off the card (a retry nobody asked for).
 	 */
-	async drain(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean } = {}): Promise<void> {
+	async drain(project: StorageProject & { id: string }, task: ConversationTask, options: { quiet?: boolean; respectHold?: boolean } = {}): Promise<void> {
 		const ids = { projectId: project.id, taskId: task.id };
 		for (let attempt = 1; attempt <= 3; attempt++) {
 			if (!isOwnHarnessEnabled() || this.turns.has(task.id)) return;
-			// Reopening the view after a Stop must not start the queue the user just stopped.
-			if (options.quiet && this.held.has(task.id)) return;
+			// Reopening the view, or restarting dev3, after a Stop must not start the queue the user stopped.
+			if ((options.quiet || options.respectHold) && (this.held.has(task.id) || lastRunHeld(readLedger(this.dir(project, task.id))))) return;
 			// A task deleted meanwhile, or a board that cannot be read: nothing to send to.
 			const live = await this.deps.liveTask(ids).catch(() => null);
 			if (!live?.worktreePath || this.closing.has(task.id) || this.turns.has(task.id)) return;

@@ -18,7 +18,7 @@ import {
 	TOOL_PROGRESS_MS,
 	type ConversationDeps,
 } from "../conversation";
-import { enqueueInbox, INBOX_DIR, readInbox } from "../inbox";
+import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
 import { HarnessInboxTakenError, harnessSessionId } from "../run-turn";
@@ -765,6 +765,32 @@ describe("harness conversations", () => {
 			writeFileSync(join(taskDir(), INBOX_DIR, "000000000000000-big.json"), JSON.stringify({ id: "big", at: "x", text: "x".repeat(MAX_MESSAGE_CHARS + 1) }));
 			expect((await conversations.conversation(project, task)).queued).toBe(2);
 			expect(dropped).toEqual([expect.objectContaining({ id: "big", reason: "oversized" })]);
+		});
+
+		it("after a restart, leaves a queue whose last turn was stopped, and sends one a crash left (review 2574 D-N1)", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			enqueueInbox(taskDir(), "queued before the Stop");
+			appendLedger(taskDir(), { type: "run-start", runId: "stopped", at: "x", pid: 1, instance: "gone" });
+			appendLedger(taskDir(), { type: "run-end", runId: "stopped", at: "x", outcome: "aborted", piVersion: "1.7.0" });
+			const { conversations } = service();
+			await conversations.drain(project, task, { respectHold: true });
+			expect(requests).toEqual([]);
+			// The run after it died with dev3: what it left queued goes at boot.
+			appendLedger(taskDir(), { type: "run-start", runId: "crashed", at: "x", pid: 1, instance: "gone" });
+			await conversations.drain(project, task, { respectHold: true });
+			expect(requests.map((request) => request.prompt)).toEqual(["queued before the Stop"]);
+			release();
+			await settledPushes();
+		});
+
+		it("does not count answered leftovers against the inbox's bound (review 2574 D-N2)", () => {
+			mkdirSync(taskDir(), { recursive: true });
+			const ids = Array.from({ length: MAX_INBOX_MESSAGES }, (_, i) => enqueueInbox(taskDir(), `answered ${i}`).id);
+			appendLedger(taskDir(), { type: "run-start", runId: "done", at: "x", pid: 1, instance: "gone", inbox: ids });
+			appendLedger(taskDir(), { type: "run-end", runId: "done", at: "x", outcome: "settled", piVersion: "1.7.0" });
+			const { conversations } = service({ liveTask: async () => null });
+			expect(() => conversations.enqueue(project, task, "after a crash")).not.toThrow();
+			expect(inboxFiles()).toHaveLength(1);
 		});
 
 		it("queues nothing empty, oversized, or while the setting is off", () => {

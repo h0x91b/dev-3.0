@@ -117,7 +117,7 @@ export async function enqueueHarnessPrompt(task: Task, text: string, options: { 
 export async function drainHarnessInbox(ids: { projectId: string; taskId: string }): Promise<void> {
 	if (!isOwnHarnessEnabled()) return;
 	const { project, task } = await harnessTask(ids);
-	await conversations.drain(project, task);
+	await conversations.drain(project, task, { respectHold: true });
 }
 
 /** Stops a harness task's running turn before its worktree goes; bounded, and a no-op when none runs. */
