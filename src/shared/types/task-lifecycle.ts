@@ -13,6 +13,7 @@ export type PreparingStage =
 	| "creating-worktree"
 	| "applying-sparse-checkout"
 	| "cloning-shared-paths"
+	| "running-setup"
 	| "launching-pty";
 
 export const PREPARING_STAGE_PROGRESS: Record<PreparingStage, number> = {
@@ -21,6 +22,7 @@ export const PREPARING_STAGE_PROGRESS: Record<PreparingStage, number> = {
 	"creating-worktree": 48,
 	"applying-sparse-checkout": 62,
 	"cloning-shared-paths": 82,
+	"running-setup": 88,
 	"launching-pty": 94,
 };
 

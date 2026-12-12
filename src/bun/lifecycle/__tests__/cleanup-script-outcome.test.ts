@@ -53,6 +53,7 @@ vi.mock("../../rpc-handlers/shared", async () => ({
 	pushCliToast: vi.fn(),
 	dropQueuedQuestionsAttention: vi.fn(),
 }));
+vi.mock("../headless-script-run", () => ({ runHeadlessScript: vi.fn(), headlessSetupFiles: vi.fn() }));
 vi.mock("../../board-operations/task-notes", () => ({ addNote: vi.fn(async () => ({})) }));
 vi.mock("../../board-operations/runtime", () => ({ boardPorts: {} }));
 vi.mock("../../board-operations/types", () => ({ AGENT_ACTOR: { kind: "agent" } }));
@@ -60,6 +61,7 @@ vi.mock("../../board-operations/types", () => ({ AGENT_ACTOR: { kind: "agent" } 
 import { buildGeneratedScriptRunnerCommand, buildScriptRunnerCommand, pushCliAttention, pushCliToast, writeLaunchScript } from "../../rpc-handlers/shared";
 import { buildGeneratedScriptRunnerCommand as realRunnerCommand } from "../../rpc-handlers/shared-pure";
 import { addNote } from "../../board-operations/task-notes";
+import { runHeadlessScript } from "../headless-script-run";
 import { resolveOperationalProjectConfig } from "../../rpc-handlers/settings-config";
 import { tmux } from "../../tmux";
 import { runCleanupScript } from "../executor";
@@ -119,13 +121,20 @@ afterEach(() => {
 });
 
 describe("cleanup script outcome", () => {
-	it("never runs for a harness task, whose setup script never ran", async () => {
-		fakeSession({ status: "0", log: "done\n" });
+	it("runs a dev3 task's script headless, never in tmux, and surfaces its failure the same way", async () => {
+		vi.mocked(runHeadlessScript).mockResolvedValue({ kind: "failed", exitCode: 2 });
 
 		await runCleanupScript({ ...task(), agentId: "builtin-dev3" }, project(), transitionTo("completed"));
 
 		expect(tmux.spawnAttachedSession).not.toHaveBeenCalled();
-		expect(resolveOperationalProjectConfig).not.toHaveBeenCalled();
+		expect(runHeadlessScript).toHaveBeenCalledWith(expect.objectContaining({
+			script: "docker compose down",
+			cwd: task().worktreePath,
+			timeoutMs: CLEANUP_SCRIPT_HARD_TIMEOUT_MS,
+			env: expect.objectContaining({ DEV3_TASK_TO_STATUS: "completed" }),
+		}));
+		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ taskId: TASK_ID, level: "error" }));
+		expect(addNote).toHaveBeenCalled();
 	});
 
 	it("stays quiet when the script exits 0", async () => {

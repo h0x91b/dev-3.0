@@ -200,6 +200,7 @@ const kanban = {
 	"task.preparingStage.creatingWorktree": "Создаю worktree",
 	"task.preparingStage.applyingSparseCheckout": "Применяю sparse checkout",
 	"task.preparingStage.cloningSharedPaths": "Копирую shared paths",
+	"task.preparingStage.runningSetup": "Запуск setup-скрипта",
 	"task.preparingStage.launchingPty": "Поднимаю терминал",
 	"task.cancel": "Отменить",
 	"task.age.created": "Создана {ago} · {date}",
