@@ -8,6 +8,7 @@ import { LAUNCH_ANNOTATION_MAX_ADDED_CHARS } from "../shared/path-refs";
 import { claudeConfigDirHasSession } from "./agent-transcripts";
 import type { AgentConfiguration, AgentFamily, CodingAgent, LlmProvider, Project, ProtocolMode } from "../shared/types";
 import { DEFAULT_AGENTS, DEPRECATED_DEFAULT_CONFIG_REMAP } from "../shared/types";
+import { DEV3_AGENT_ID } from "../shared/dev3-agent";
 export { skillInvocationPrefix } from "../shared/types";
 import { bedrockProfileEnv, bedrockProfilesFor, buildProviderEnv, getProviderDefinition, presetModelSlotEnv, providerOmitsModelFlag, providerPinnedModel, resolveBedrockProfile } from "../shared/llm-provider";
 import { createLogger } from "./logger";
@@ -464,7 +465,9 @@ async function ensureUnreadableFileBackedUp(): Promise<void> {
 	throw new Error("agents.json is unreadable and dev3 could not back it up, so it was not overwritten. Fix or remove the file, then save again.");
 }
 
-async function saveAgents(agents: CodingAgent[]): Promise<void> {
+/** dev3's own harness is a launch variant, not a stored agent: it never lands in agents.json. */
+async function saveAgents(all: CodingAgent[]): Promise<void> {
+	const agents = all.filter((agent) => agent.id !== DEV3_AGENT_ID);
 	await atomicWriteFile(AGENTS_FILE, JSON.stringify(agents, null, 2));
 	log.info(`Saved ${agents.length} agent(s)`);
 }

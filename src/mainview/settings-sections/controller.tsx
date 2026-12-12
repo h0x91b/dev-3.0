@@ -286,11 +286,13 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		refreshFreezeDiagnostics();
 	}, [refreshFreezeDiagnostics]);
 
+	// Re-read on every toggle: tasks created while the harness was on must be counted once it is off.
+	const ownHarnessOn = globalSettings.experimentalOwnHarness === true;
 	useEffect(() => {
 		api.request.getHarnessTaskCount()
 			.then((result) => setHarnessTaskCount(result.count))
 			.catch(() => {});
-	}, []);
+	}, [ownHarnessOn]);
 
 	useEffect(() => {
 		return () => clearTimeout(resetTimerRef.current);

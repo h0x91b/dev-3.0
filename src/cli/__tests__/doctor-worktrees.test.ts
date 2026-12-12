@@ -698,4 +698,15 @@ describe("collectWorktreeReport — harness task dirs", () => {
 		expect(entry(r.entries, "87654321").category).not.toBe("live-open");
 		expect(entry(r.entries, "aaaaaaaa").category).toBe("live-open");
 	});
+
+	it("reads an imported harness file, which is an envelope rather than an array", () => {
+		const enveloped = fixtureDeps({
+			...deps,
+			readFile: (path) =>
+				path === `${HOME}/data/${SLUG}/harness-tasks.json`
+					? JSON.stringify({ importedInto: "tasks.json", records: [{ id: "12345678-0000-0000-0000-000000000000", seq: 20, status: "in-progress", createdAt: daysAgo(1) }] })
+					: base.readFile(path),
+		});
+		expect(entry(collectWorktreeReport(enveloped).entries, "12345678").category).toBe("live-open");
+	});
 });

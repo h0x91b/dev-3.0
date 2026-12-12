@@ -23,7 +23,7 @@ beforeEach(() => {
 	writeFileSync(join(scratch, "secret.txt"), "TOP-SECRET");
 	symlinkSync(join(scratch, "secret.txt"), join(worktree, "secret.png"));
 	vi.mocked(data.getProject).mockResolvedValue({ id: "p1", path: "/projects/app" } as never);
-	vi.mocked(data.getTask).mockResolvedValue({ id: "t1", agentHost: "harness", worktreePath: worktree } as never);
+	vi.mocked(data.getTask).mockResolvedValue({ id: "t1", agentId: "builtin-dev3", worktreePath: worktree } as never);
 	setOwnHarnessEnabled(true);
 });
 
@@ -41,7 +41,7 @@ describe("readHarnessImage", () => {
 		setOwnHarnessEnabled(false);
 		expect(await read("shot.png")).toEqual({ dataUrl: null });
 		setOwnHarnessEnabled(true);
-		vi.mocked(data.getTask).mockResolvedValueOnce({ id: "t1", agentHost: "harness", worktreePath: null } as never);
+		vi.mocked(data.getTask).mockResolvedValueOnce({ id: "t1", agentId: "builtin-dev3", worktreePath: null } as never);
 		expect(await read("shot.png")).toEqual({ dataUrl: null });
 		vi.mocked(data.getTask).mockResolvedValueOnce({ id: "t1", worktreePath: worktree } as never);
 		await expect(read("shot.png")).rejects.toThrow(/Only a harness task/);

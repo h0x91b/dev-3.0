@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { Dispatch, MutableRefObject } from "react";
 import type { Project, Task } from "../../shared/types";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import type { AppAction, Route } from "../state";
 import type { NavigationGuard } from "../navigation-guard";
 import { api } from "../rpc";
@@ -80,8 +81,8 @@ function TaskWorkspacePane({
 	// live pane — silently swallows keystrokes until cleared. Reset on ordinary
 	// terminal re-entry, but never as a side effect of the app-only fullscreen
 	// remount because that would mutate user-owned tmux state.
-	// A harness task has no terminal: its agent runs inside dev3 (Task.agentHost).
-	const harness = task?.agentHost === "harness";
+	// A dev3 task has no terminal: its agent runs inside dev3.
+	const harness = isDev3Variant(task);
 	const terminalVisible = !inlineDiffRequest && !harness;
 	useEffect(() => {
 		if (!terminalVisible || skipCopyModeReset) return;

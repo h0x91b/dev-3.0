@@ -71,9 +71,6 @@ export interface CloneFailure {
 	error: string;
 }
 
-/** Who runs a task's agent. Only the harness is named; absent means a terminal agent. */
-export type TaskAgentHost = "harness";
-
 export interface Task {
 	id: string;
 	seq: number;
@@ -403,19 +400,6 @@ export interface Task {
 	 * so flipping that setting cannot move a live task. Absent means `~/.dev3.0`.
 	 */
 	taskDirLocation?: "project";
-	/**
-	 * `"harness"` for a task run by dev3's own harness instead of an agent in a
-	 * terminal. Set once at creation, never changed. Such a task lives in
-	 * `harness-tasks.json`, never in `tasks.json`, so older builds never see it
-	 * (`decisions/2026/12/09/own-harness-design.md`, D5). Absent on every other task.
-	 */
-	agentHost?: TaskAgentHost;
-	/**
-	 * Seqs this task answered to before a duplicate forced a new one: an older build
-	 * allocates seqs from `tasks.json` alone and can hand out a harness task's seq.
-	 * Only harness tasks carry it; `seq:N` follows an alias only while no task holds N.
-	 */
-	seqAliases?: number[];
 	/** Last-launch timestamps (ISO) per package.json script — used to sort the Scripts dropdown. */
 	scriptLastRunAt?: Record<string, string>;
 	/** Last-used placement per package.json script — pre-selects it in the placement picker. */

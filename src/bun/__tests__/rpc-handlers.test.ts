@@ -3098,12 +3098,12 @@ describe("handlers.createTask", () => {
 	it("stores a harness task as one and refuses a harness scratch task", async () => {
 		const project = makeProject();
 		vi.mocked(data.getProject).mockResolvedValue(project);
-		vi.mocked(data.addTask).mockResolvedValue(makeTask({ agentHost: "harness" }));
+		vi.mocked(data.addTask).mockResolvedValue(makeTask({ agentId: "builtin-dev3" }));
 
-		await handlers.createTask({ projectId: "proj-1", description: "Harness task", agentHost: "harness" });
-		expect(data.addTask).toHaveBeenCalledWith(project, "Harness task", "todo", { agentHost: "harness" });
+		await handlers.createTask({ projectId: "proj-1", description: "Harness task", agentId: "builtin-dev3" });
+		expect(data.addTask).toHaveBeenCalledWith(project, "Harness task", "todo", { agentId: "builtin-dev3" });
 
-		await expect(handlers.createTask({ projectId: "proj-1", description: "", scratch: true, agentHost: "harness" }))
+		await expect(handlers.createTask({ projectId: "proj-1", description: "", scratch: true, agentId: "builtin-dev3" }))
 			.rejects.toThrow(/cannot be a scratch task/);
 	});
 
@@ -3546,7 +3546,7 @@ describe("handlers.moveTask", () => {
 
 	it("starts a harness task with a folder and no PTY, parked quietly in Has Questions until its first message (H4a)", async () => {
 		const project = makeProject();
-		const task = makeTask({ status: "todo", worktreePath: null, agentHost: "harness" });
+		const task = makeTask({ status: "todo", worktreePath: null, agentId: "builtin-dev3" });
 
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
@@ -3566,7 +3566,7 @@ describe("handlers.moveTask", () => {
 	});
 
 	it("starts a harness task whose description could not be queued, and says so on its card (review 2574 N4)", async () => {
-		const task = makeTask({ status: "todo", worktreePath: null, agentHost: "harness" });
+		const task = makeTask({ status: "todo", worktreePath: null, agentId: "builtin-dev3" });
 		vi.mocked(data.getProject).mockResolvedValue(makeProject());
 		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
 		mockTaskWrites(task);
@@ -3580,7 +3580,7 @@ describe("handlers.moveTask", () => {
 	});
 
 	it("queues nothing for a harness task started with an empty description", async () => {
-		const task = makeTask({ status: "todo", worktreePath: null, agentHost: "harness", description: "  " });
+		const task = makeTask({ status: "todo", worktreePath: null, agentId: "builtin-dev3", description: "  " });
 		vi.mocked(data.getProject).mockResolvedValue(makeProject());
 		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
 		mockTaskWrites(task);
@@ -3590,7 +3590,7 @@ describe("handlers.moveTask", () => {
 
 	it("refuses to start a harness task already started", async () => {
 		vi.mocked(data.getProject).mockResolvedValue(makeProject());
-		vi.mocked(data.getTask).mockResolvedValueOnce(makeTask({ status: "review-by-user", agentHost: "harness" }));
+		vi.mocked(data.getTask).mockResolvedValueOnce(makeTask({ status: "review-by-user", agentId: "builtin-dev3" }));
 		await expect(handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" }))
 			.rejects.toThrow(/Only a To Do harness task/);
 	});
@@ -8527,7 +8527,7 @@ describe("handlers.getPtyUrl", () => {
 
 	it("launches nothing and raises no error for a harness task, whose view may ask before it knows the task's host", async () => {
 		const project = makeProject();
-		const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt", agentHost: "harness" });
+		const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt", agentId: "builtin-dev3" });
 		vi.mocked(pty.hasSession).mockReturnValue(false);
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(false);
 		vi.mocked(pty.getPtyPort).mockReturnValue(9999);
@@ -14964,7 +14964,7 @@ describe("launchTaskPty", () => {
 	// Every terminal launch passes here: resume, wake, a reattach, a retry.
 	it("never opens a terminal for a harness task", async () => {
 		const project = makeProject();
-		const task = makeTask({ agentHost: "harness" });
+		const task = makeTask({ agentId: "builtin-dev3" });
 
 		await expect(launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default")).rejects.toThrow(/has no terminal session/);
 		expect(pty.createSession).not.toHaveBeenCalled();

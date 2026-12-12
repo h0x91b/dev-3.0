@@ -353,7 +353,7 @@ describe("deliverAgentPrompt — a hand-off into a pane showing a prompt (#2342)
 });
 
 describe("deliverAgentPrompt — harness tasks (H4a-2)", () => {
-	const harness = () => task({ agentHost: "harness", sessionState: undefined } as Partial<Task>);
+	const harness = () => task({ agentId: "builtin-dev3", sessionState: undefined } as Partial<Task>);
 
 	it("queues the text with its trailer for the next turn and answers held, touching no pane or hook", async () => {
 		resetTypedPromptClaims();

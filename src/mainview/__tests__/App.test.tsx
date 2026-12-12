@@ -1323,7 +1323,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
 			]);
 			vi.mocked(api.request.getAllProjectTasks).mockResolvedValue([
-				{ id: "t1", seq: 1, projectId: "p1", title: "H", status: "in-progress", agentHost: "harness" } as never,
+				{ id: "t1", seq: 1, projectId: "p1", title: "H", status: "in-progress", agentId: "builtin-dev3" } as never,
 			]);
 			vi.mocked(api.request.getLastRoute).mockResolvedValue({
 				route: JSON.stringify({ screen: "task", projectId: "p1", taskId: "t1" }),
@@ -3481,7 +3481,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			vi.mocked(api.request.getLastRoute).mockResolvedValue({
 				route: JSON.stringify({ screen: "task", projectId: "p1", taskId: "t1" }),
 			});
-			const created = { id: "t-h", seq: 8, projectId: "p1", title: "Review the docs", description: "Review the docs", status: "todo", agentHost: "harness" };
+			const created = { id: "t-h", seq: 8, projectId: "p1", title: "Review the docs", description: "Review the docs", status: "todo", agentId: "builtin-dev3" };
 			vi.mocked(api.request.createTask).mockResolvedValue(created as never);
 			vi.mocked(api.request.startHarnessTask).mockResolvedValue({ ...created, status: "user-questions" } as never);
 
@@ -5790,7 +5790,7 @@ describe("Browser-mode Safari top band", () => {
 
 describe("App launch requests for a harness task", () => {
 	const project = { id: "proj-h", name: "P", path: "/p" } as never;
-	const harnessTask = { id: "h-1", seq: 4, projectId: "proj-h", title: "H", status: "todo", agentHost: "harness" } as never;
+	const harnessTask = { id: "h-1", seq: 4, projectId: "proj-h", title: "H", status: "todo", agentId: "builtin-dev3" } as never;
 
 	beforeEach(() => {
 		(window as Window & { __electrobunWebviewId?: number }).__electrobunWebviewId = 1;

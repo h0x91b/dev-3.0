@@ -211,7 +211,7 @@ describe("moveTaskToStatus", () => {
 
 describe("startHarnessTask", () => {
 	afterEach(() => vi.clearAllMocks());
-	const todo = { ...task, status: "todo", agentHost: "harness" } as Task;
+	const todo = { ...task, status: "todo", agentId: "builtin-dev3" } as Task;
 
 	it("starts the task on the host and shows the started card", async () => {
 		const started = { ...todo, status: "in-progress" } as Task;

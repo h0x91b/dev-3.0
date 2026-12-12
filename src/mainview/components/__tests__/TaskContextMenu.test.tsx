@@ -309,7 +309,7 @@ describe("TaskContextMenu", () => {
 	});
 
 	it("offers a harness task none of the terminal session actions", () => {
-		renderMenu(makeTask({ agentHost: "harness" }));
+		renderMenu(makeTask({ agentId: "builtin-dev3" }));
 		expect(screen.getByTestId("task-menu-delete")).toBeInTheDocument();
 		for (const name of ["keepAlive", "restartSession", "hibernate"]) {
 			expect(screen.queryByTestId(`task-menu-${name}`)).not.toBeInTheDocument();
@@ -322,7 +322,7 @@ describe("TaskContextMenu", () => {
 	});
 
 	it("hides Start after… on a To Do harness task", () => {
-		renderMenu(makeTask({ status: "todo", worktreePath: null, branchName: null, agentHost: "harness" }));
+		renderMenu(makeTask({ status: "todo", worktreePath: null, branchName: null, agentId: "builtin-dev3" }));
 		expect(screen.queryByTestId("task-menu-startAfter")).not.toBeInTheDocument();
 	});
 

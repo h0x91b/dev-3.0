@@ -8,7 +8,8 @@ import { harnessApprovalsOn } from "../harness-approvals-setting";
 import type { HarnessAgentMessagePart, HarnessComposerChoice, HarnessModelRef } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
-import { isHarnessTask, isOwnHarnessEnabled } from "../harness-visibility";
+import { isOwnHarnessEnabled } from "../harness-visibility";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
 import { defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts } from "../harness/accounts";
@@ -34,7 +35,7 @@ export function harnessAccountDefaultModel(agentDir: string): HarnessModelRef | 
 
 /** A queued message goes out only to a task at work: not To Do or finished, not hibernated, not being torn down. */
 export function harnessTaskTakesMessages(task: Task): boolean {
-	return isHarnessTask(task) && ACTIVE_STATUSES.includes(task.status) && !task.hibernated && task.runtimeState?.runtime !== "tearing-down";
+	return isDev3Variant(task) && ACTIVE_STATUSES.includes(task.status) && !task.hibernated && task.runtimeState?.runtime !== "tearing-down";
 }
 
 async function loadHarnessTask(ids: { projectId: string; taskId: string }): Promise<{ project: Project; task: Task }> {
@@ -81,7 +82,7 @@ export function _setHarnessConversationDeps(deps: Partial<ConversationDeps>): vo
 
 async function harnessTask(params: { projectId: string; taskId: string }): Promise<{ project: Project; task: Task }> {
 	const loaded = await loadHarnessTask(params);
-	if (!isHarnessTask(loaded.task)) throw new Error("Only a harness task has a conversation");
+	if (!isDev3Variant(loaded.task)) throw new Error("Only a harness task has a conversation");
 	return loaded;
 }
 
