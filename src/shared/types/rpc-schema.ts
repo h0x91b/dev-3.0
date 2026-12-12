@@ -56,7 +56,7 @@ import type { NoteSource } from "./task-notes";
 import type { BranchStatus, MergeRoute, TaskDiffMode, TaskDiffResponse, UnsavedWork } from "./git-status";
 import type { PRCheckInfo, PRCIStatus, PRInfo, PRMergeState, PRReviewDecision, PRReviewState, RefreshTaskPrStatusResult, ReviewedPullRequest, TaskPRCommentsPayload } from "./pull-requests";
 import type { ExposedPort, PortInfo, ResourceUsage, SystemLoadSnapshot, SystemMemorySnapshot, WorktreeDiskUsage, WorktreeOrphanGroup } from "./system-resources";
-import type { PtyThroughputStats, TmuxLayout, TmuxSessionInfo, TmuxWindowEntry } from "./tmux";
+import type { ProjectTerminalState, PtyThroughputStats, TmuxLayout, TmuxSessionInfo, TmuxWindowEntry } from "./tmux";
 import type { DevServerStatus, DevServerSummary } from "./dev-server";
 import type { RemoteAccessStatus, RemoteNetInterface } from "./remote";
 import type { AgentCheckResult, AgentSkillInfo, HarnessReadinessReport, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, RuntimeVersions, TmuxRestartImpact, TmuxServerNotice } from "./environment";
@@ -1051,9 +1051,20 @@ export type AppRPCSchema = {
 				params: { projectId: string };
 				response: string;
 			};
+			/** Ends the Repo terminal's tmux session and resolves once tmux no longer lists it. */
 			destroyProjectTerminal: {
 				params: { projectId: string };
 				response: void;
+			};
+			/** Whether the Repo terminal still runs, and which panes run something other than a shell. */
+			getProjectTerminalState: {
+				params: { projectId: string };
+				response: ProjectTerminalState;
+			};
+			/** Whether the Repo terminal's tmux session exists; the header dot's cheap read. */
+			isProjectTerminalRunning: {
+				params: { projectId: string };
+				response: boolean;
 			};
 			/** Spawn a fresh scratch op in the built-in Operations board, launched with the default agent. */
 			openQuickShell: {

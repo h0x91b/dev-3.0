@@ -32,6 +32,8 @@ vi.mock("../../rpc", () => ({
 			deleteTask: vi.fn(),
 			getSystemMemory: vi.fn().mockResolvedValue(null),
 			getSystemLoad: vi.fn().mockResolvedValue(null),
+			getProjectTerminalState: vi.fn().mockResolvedValue({ running: false, busyCommands: [] }),
+			isProjectTerminalRunning: vi.fn().mockResolvedValue(false),
 			getTasks: vi.fn().mockResolvedValue([]),
 			saveLastRoute: vi.fn(),
 			getProjectCurrentBranch: vi.fn().mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false, behindOrigin: 0 }),

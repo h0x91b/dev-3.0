@@ -980,7 +980,7 @@ function App() {
 		(route: Route, options?: NavigateOptions) => {
 			const projectId = projectIdForRoute(route);
 			if (projectId) recordProjectJump(projectId);
-			dispatch({ type: "navigate", route, inheritSpace: options?.inheritSpace });
+			dispatch({ type: "navigate", route, inheritSpace: options?.inheritSpace, replace: options?.replace });
 		},
 		[dispatch],
 	);
@@ -4309,6 +4309,7 @@ function App() {
 							projectPath={proj.path}
 							projectName={proj.name}
 							onBack={() => navigate({ screen: "project", projectId: route.projectId })}
+							onSessionGone={() => navigate({ screen: "project", projectId: route.projectId }, { replace: true })}
 							onEditFolders={() => navigate({ screen: "project-settings", projectId: route.projectId, tab: "project" })}
 						/>
 					</div>

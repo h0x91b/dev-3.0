@@ -161,6 +161,26 @@ describe("reducer", () => {
 		]);
 	});
 
+	it("navigate with replace: overwrites the current entry, so Back skips it", () => {
+		let state = reducer(initialState, { type: "navigate", route: { screen: "project", projectId: "p1" } });
+		state = reducer(state, { type: "navigate", route: { screen: "project-terminal", projectId: "p1" } });
+		state = reducer(state, { type: "navigate", route: { screen: "project", projectId: "p1" }, replace: true });
+		expect(state.route).toEqual({ screen: "project", projectId: "p1" });
+		// The board it came from is the entry before: collapse onto it, no doubled entry and no Forward to Repo.
+		expect(state.routeHistory).toEqual([{ screen: "dashboard" }, { screen: "project", projectId: "p1" }]);
+		expect(state.historyIndex).toBe(1);
+		state = reducer(state, { type: "goBack" });
+		expect(state.route).toEqual({ screen: "dashboard" });
+	});
+
+	it("navigate with replace: overwrites the current entry when the one before differs", () => {
+		let state = reducer(initialState, { type: "navigate", route: { screen: "project-terminal", projectId: "p1" } });
+		state = reducer(state, { type: "navigate", route: { screen: "project", projectId: "p1" }, replace: true });
+		expect(state.routeHistory).toEqual([{ screen: "dashboard" }, { screen: "project", projectId: "p1" }]);
+		state = reducer(state, { type: "goBack" });
+		expect(state.route).toEqual({ screen: "dashboard" });
+	});
+
 	it("goBack: no-op when already at beginning", () => {
 		const next = reducer(initialState, { type: "goBack" });
 		expect(next).toBe(initialState);

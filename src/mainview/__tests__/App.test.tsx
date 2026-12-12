@@ -21,6 +21,8 @@ vi.mock("../rpc", () => ({
 			startHarnessTask: vi.fn(),
 			getAllProjectTasks: vi.fn().mockResolvedValue([]),
 			getSystemLoad: vi.fn().mockResolvedValue(null),
+			getProjectTerminalState: vi.fn().mockResolvedValue({ running: false, busyCommands: [] }),
+			isProjectTerminalRunning: vi.fn().mockResolvedValue(false),
 			checkSystemRequirements: vi.fn().mockResolvedValue([]),
 			getRosettaWarning: vi.fn().mockResolvedValue(null),
 			getLaunchLocationIssue: vi.fn().mockResolvedValue(null),
