@@ -1,6 +1,6 @@
 # 177 — A created window is not a renderer: the desktop launch readiness contract
 
-> Updated on 2026-12-12 by `decisions/2026/12/12/restore-fullscreen-without-dom-ready.md`: the resize nudge now waits for the first of `dom-ready` or the window's first renderer heartbeat; both prove a live webview, so the guard below still holds.
+> Updated on 2026-12-12 by `decisions/2026/12/12/restore-fullscreen-without-dom-ready.md`: the resize nudge still waits for `dom-ready`, and falls back to the window's renderer heartbeat when `dom-ready` is still missing 8 s after it; both prove a live webview, so the guard below still holds.
 
 ## Context
 

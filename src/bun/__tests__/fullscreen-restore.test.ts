@@ -53,7 +53,7 @@ describe("restoreFullScreen", () => {
 		expect(results).toEqual([{ restored: true, attempts: 3 }]);
 	});
 
-	it("never toggles a window that is already fullscreen (a second toggle would take it out)", () => {
+	it("does not ask when the window is already fullscreen", () => {
 		const win = fakeWindow();
 		win.setFullScreen(true);
 		win.setFullScreen.mockClear();

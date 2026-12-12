@@ -390,14 +390,73 @@ describe("restoring a saved fullscreen window", () => {
 		expect(win.setFullScreen).toHaveBeenCalledTimes(1);
 	});
 
-	it("does not touch fullscreen for a windowed restore, but still nudges its size once the renderer is up", () => {
+	it("does not touch fullscreen for a windowed restore", () => {
 		const win = spawnRestored(false);
 
 		win.rpcRequests.rendererHeartbeat(beat);
-		vi.advanceTimersByTime(1000);
+		fireDomReady(win);
+		vi.advanceTimersByTime(60_000);
 
 		expect(win.setFullScreen).not.toHaveBeenCalled();
+	});
+});
+
+// The nudge exists to fix the FIRST PAINT, and the first heartbeat is sent before
+// React paints — so these wait for dom-ready, and use the heartbeat only as a late fallback.
+describe("first-paint steps of a windowed launch", () => {
+	const beat = { clientId: "c1", sinceLastBeatMs: 0, visible: true, hiddenSinceLastBeat: false, terminals: 0, frameErrorPanes: 0 };
+
+	function spawn() {
+		createAppWindow({ title: "dev-3.0", url: "views://mainview/index.html", handlers: {} });
+		return createdWindows[createdWindows.length - 1];
+	}
+
+	function fireDomReady(win: FakeWindow) {
+		for (const fn of win.webview.listeners["dom-ready"] ?? []) fn();
+	}
+
+	it("nudges after dom-ready, not on the earlier first heartbeat", () => {
+		const win = spawn();
+
+		win.rpcRequests.rendererHeartbeat(beat);
+		vi.advanceTimersByTime(1000);
+		expect(win.setSize).not.toHaveBeenCalled();
+
+		fireDomReady(win);
+		vi.advanceTimersByTime(1000);
 		expect(win.setSize).toHaveBeenCalledTimes(2);
+	});
+
+	it("still nudges when dom-ready never arrives, once the heartbeat fallback runs out", () => {
+		const win = spawn();
+
+		win.rpcRequests.rendererHeartbeat(beat);
+		vi.advanceTimersByTime(7999);
+		expect(win.setSize).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(1 + 1000);
+		expect(win.setSize).toHaveBeenCalledTimes(2);
+	});
+
+	it("re-applies a second window's frame on the heartbeat fallback when its dom-ready is lost", () => {
+		spawn();
+		const second = spawn();
+		const asked = { ...second.frame! };
+		second.setFrame.mockClear();
+
+		second.rpcRequests.rendererHeartbeat(beat);
+		vi.advanceTimersByTime(7999);
+		expect(second.setFrame).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(1);
+		expect(second.setFrame).toHaveBeenCalledWith(asked.x, asked.y, asked.width, asked.height);
+	});
+
+	it("never nudges a window whose renderer never came up", () => {
+		const win = spawn();
+		vi.advanceTimersByTime(60_000);
+		expect(win.setSize).not.toHaveBeenCalled();
+		expect(win.setFrame).not.toHaveBeenCalled();
 	});
 });
 

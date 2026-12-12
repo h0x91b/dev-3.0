@@ -8,6 +8,7 @@ import { loadWindowStates, saveWindowStates, resolveRestoreFrame, displayContain
 import { isFreshStartMode } from "./fresh-start";
 import { isQuitConfirmed } from "./quit-manager";
 import { restoreFullScreen as startFullScreenRestore } from "./fullscreen-restore";
+import { createRendererSignals } from "./renderer-signals";
 import { applyWindowsWindowIcon } from "./windows-icons/apply-window-icon";
 import { disableGtkFrameSync } from "./gtk-frame-sync";
 
@@ -203,19 +204,10 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 	// cannot do that (it has no idea which window called), hence the per-window
 	// override below over a back-reference filled in right after creation.
 	let self: BrowserWindow | null = null;
-	// Electrobun's `dom-ready` is the page's `load` event, and on macOS it never
-	// reaches us on a fair share of launches while the renderer runs fine. The
-	// first heartbeat proves a live renderer too, so whichever comes first counts.
-	let rendererUp = false;
-	const onRendererUp: Array<() => void> = [];
-	const markRendererUp = (source: "dom-ready" | "heartbeat"): void => {
-		if (rendererUp) return;
-		rendererUp = true;
-		log.info("Window renderer up", { id, source });
-		for (const fn of onRendererUp.splice(0)) {
-			try { fn(); } catch (err) { log.warn("Renderer-up step failed", { id, error: String(err) }); }
-		}
-	};
+	// `dom-ready` alone is not reliable on macOS; see renderer-signals.ts.
+	const renderer = createRendererSignals({
+		onError: (err) => log.warn("Renderer-ready step failed", { id, error: String(err) }),
+	});
 	const setWindowTitleContext = ({ context }: { context: string | null }): void => {
 		if (!self) return;
 		try {
@@ -234,7 +226,7 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 				rendererHeartbeat: (beat: FreezeBeat) => {
 					if (self) {
 						recordFreezeDiagnostic({ kind: "beat", windowId: id, beat: freezeBeat(beat) });
-						markRendererUp("heartbeat");
+						renderer.heartbeat();
 					}
 					return opts.handlers.rendererHeartbeat?.(beat);
 				},
@@ -324,6 +316,7 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 		recordFreezeDiagnostic({ kind: "window", windowId: id, event: "closed" });
 		self = null; // a late title report must not touch a closed window
 		cancelFullScreenRestore?.();
+		renderer.dispose();
 		windows.delete(entry);
 		if (focusedWindow === win) {
 			focusedWindow = firstWindow();
@@ -346,13 +339,17 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 		win.on("resize", () => scheduleWindowStateSave());
 	}
 
-	win.webview.on("dom-ready", () => markRendererUp("dom-ready"));
+	win.webview.on("dom-ready", () => renderer.domReady());
+	renderer.onUp((source) => log.info("Window renderer up", { id, source }));
+	renderer.onPainted((source) => {
+		if (source !== "dom-ready") log.info("No dom-ready; running first-paint steps on the heartbeat", { id, source });
+	});
 
 	if (restoreFullScreen) {
 		// macOS can't restore the exact Space, but re-entering fullscreen while the
 		// window sits on the saved monitor recreates it on the right screen. Do it
-		// once the renderer is up, then confirm it took (see fullscreen-restore.ts).
-		onRendererUp.push(() => {
+		// as soon as the renderer is up, then confirm it took (see fullscreen-restore.ts).
+		renderer.onUp(() => {
 			if (!self) return; // closed before its renderer came up
 			cancelFullScreenRestore = startFullScreenRestore(win, {
 				onResult: ({ restored, attempts, error }) => {
@@ -367,11 +364,11 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 		// layout immediately so the app's pb-8 padding stays reliable. Skipped when
 		// restoring fullscreen (setSize would fight the fullscreen transition).
 		//
-		// It waits for a live renderer because resizing a window whose webview never
-		// came up is fatal, not cosmetic: on Windows a failed WebView2 controller plus
-		// this nudge segfaults the native wrapper (decision 177). That is also when
-		// the nudge is meant to happen — it exists to fix the FIRST PAINT.
-		onRendererUp.push(() => {
+		// It waits for the first paint: resizing a window whose webview never came up
+		// is fatal, not cosmetic — on Windows a failed WebView2 controller plus this
+		// nudge segfaults the native wrapper (decision 177) — and the nudge exists to
+		// fix the FIRST PAINT, so it must not land before it.
+		renderer.onPainted(() => {
 			if (needsFrameApply) {
 				try {
 					writeFrame(win, frame, Screen.getAllDisplays());
