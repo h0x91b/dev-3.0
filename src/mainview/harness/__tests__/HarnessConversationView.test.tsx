@@ -840,6 +840,19 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		const asked = await screen.findByTestId("harness-approval");
 		// Each call in full, as it would run, not its one-line summary (review 2577 W5).
 		expect(within(asked).getAllByTestId("harness-approval-detail").map((item) => item.textContent)).toEqual(["rm -rf build --everything-after-the-summary", '{\n  "path": "a.ts"\n}']);
+		// Readable to its end by keyboard too (WebKit never focuses a scroller), and wrapped without splitting words.
+		const regions = within(asked).getAllByRole("region", { name: /call in full$/ });
+		expect(regions.map((region) => [region.getAttribute("aria-label"), region.tabIndex])).toEqual([
+			["bash call in full", 0],
+			["read call in full", 0],
+		]);
+		expect(regions[0].className).toContain("[overflow-wrap:anywhere]");
+		expect(regions[0].className).not.toContain("break-all");
+		expect(within(asked).getByRole("heading")).toHaveTextContent("Run these calls?");
+		// What typing does is said on the card itself, not only in a placeholder that vanishes on the first key.
+		expect(within(asked).getByTestId("harness-approval-write")).toHaveTextContent("Writing to the agent instead counts as Don't run.");
+		expect(within(asked).getByTestId("harness-approval-write").className).toContain("text-fg-3");
+		expect(within(asked).getByTestId("harness-approval-deny").className).not.toContain(" bg-elevated ");
 		expect(screen.getByTestId("harness-agent-message").nextElementSibling).toBe(asked);
 		expect(document.activeElement).not.toBe(within(asked).getByRole("button", { name: "Run" }));
 		expect(input().placeholder).toBe("Or write instead: a message declines these calls");
@@ -871,6 +884,9 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		const asked = await screen.findByTestId("harness-approval");
 		expect(within(asked).queryByRole("button")).toBeNull();
 		expect(within(asked).getByTestId("harness-approval-expired")).toHaveTextContent("the worktree's commit changed");
+		// Muted is for decoration only (DESIGN.md): it is 2.83:1 on this card in the light theme.
+		expect(within(asked).getByTestId("harness-approval-expired").className).toContain("text-fg-3");
+		expect(within(asked).queryByTestId("harness-approval-write")).toBeNull();
 		expect(input().placeholder).toBe("Message the agent");
 		cleanup();
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval, runningRunId: "run-9" }));
@@ -887,8 +903,18 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		expect(asked.queryByRole("button", { name: "Run" })).toBeNull();
 		expect(asked.getByTestId("harness-approval-too-large")).toHaveTextContent("cannot be run from this card");
 		expect(asked.getByTestId("harness-approval-unshown")).toHaveTextContent("bash: rm -rf build");
+		expect([asked.getByTestId("harness-approval-too-large").className, asked.getByTestId("harness-approval-unshown").className].every((name) => name.includes("text-fg-3"))).toBe(true);
+		// Alone, Don't run takes a button's shape instead of reading as a line of text.
+		expect(asked.getByTestId("harness-approval-deny").className).toContain(" bg-elevated ");
 		fireEvent.click(asked.getByRole("button", { name: "Don't run" }));
 		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, ...binding, run: false }));
+	});
+
+	it("asks about one call as one call", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, calls: [calls[0]] } }));
+		renderView();
+		const asked = await screen.findByTestId("harness-approval");
+		expect(within(asked).getByRole("heading")).toHaveTextContent("Run this call?");
 	});
 
 	it("says why a batch expired when approvals were turned off", async () => {
@@ -918,6 +944,7 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		expect(first).toHaveTextContent("Ran after your approval");
 		expect(within(first).getByTestId("harness-tool-card").dataset.state).toBe("done");
 		expect(second).toHaveTextContent("Not run: you sent a message instead");
+		expect([first, second].map((record) => record.querySelector(":scope > p")?.className)).toEqual(["text-xs text-fg-3", "text-xs text-fg-3"]);
 		expect(within(second).queryByTestId("harness-tool-card")).toBeNull();
 	});
 });

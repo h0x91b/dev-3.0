@@ -37,22 +37,28 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 			setSending(false);
 		}
 	};
+	const secondary = "bg-elevated text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-elevated-hover";
 	const button = "min-h-9 rounded-lg px-3 py-1.5 text-sm active:scale-[0.96] transition-transform disabled:cursor-not-allowed disabled:opacity-60 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
 	return (
 		<section className="rounded-xl bg-raised px-3.5 py-3 shadow-[0_0_0_1px_rgb(var(--border-default))]" aria-labelledby={headingId} data-testid="harness-approval">
 			<h4 id={headingId} className="text-xs font-semibold text-fg-3">
-				{t("harness.approvalHeading")}
+				{/* "this" or "these" follows exactly one call, not a CLDR category (Russian "one" also covers 21). */}
+				{t(approval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading")}
 			</h4>
 			<ul className="mt-1.5 flex flex-col gap-2" data-testid="harness-approval-calls">
 				{approval.calls.map((call) => (
 					<li key={call.toolCallId} className="flex min-w-0 flex-col gap-1">
 						<span className="font-mono text-xs text-fg-3">{call.name}</span>
 						{call.detail !== null ? (
-							<pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-md bg-base px-2.5 py-2 font-mono text-xs leading-relaxed text-fg-2" data-testid="harness-approval-detail">
+							<pre
+								tabIndex={0}
+								role="region"
+								aria-label={t("harness.approvalArgsLabel", { tool: call.name })}
+								className="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-base px-2.5 py-2 font-mono text-xs leading-relaxed text-fg-2" data-testid="harness-approval-detail">
 								{call.detail}
 							</pre>
 						) : (
-							<p className="text-xs text-fg-muted text-pretty" data-testid="harness-approval-unshown">
+							<p className="text-xs text-fg-3 text-pretty" data-testid="harness-approval-unshown">
 								{call.summary}
 							</p>
 						)}
@@ -60,29 +66,41 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 				))}
 			</ul>
 			{approval.expired ? (
-				<p className="mt-2 text-xs text-fg-muted text-pretty" data-testid="harness-approval-expired">
+				<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid="harness-approval-expired">
 					{t(EXPIRED_KEY[approval.expired])}
 				</p>
 			) : (
-				<div className="mt-2.5 flex flex-wrap items-center gap-2">
-					{approval.reviewable ? (
+				<>
+					<div className="mt-2.5 flex flex-wrap items-center gap-2">
+						{approval.reviewable ? (
+							<button
+								type="button"
+								disabled={sending}
+								onClick={() => void decide(true)}
+								className={`${button} ${secondary}`}
+							>
+								{t("harness.approvalRun")}
+							</button>
+						) : (
+							<p className="w-full text-xs text-fg-3 text-pretty" data-testid="harness-approval-too-large">
+								{t("harness.approvalTooLarge")}
+							</p>
+						)}
+						{/* Alone, a ghost button reads as text: it takes Run's shape when Run is gone. */}
 						<button
 							type="button"
 							disabled={sending}
-							onClick={() => void decide(true)}
-							className={`${button} bg-elevated text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-elevated-hover`}
+							onClick={() => void decide(false)}
+							className={`${button} ${approval.reviewable ? "text-fg-2 hover:bg-raised-hover hover:text-fg" : secondary}`}
+							data-testid="harness-approval-deny"
 						>
-							{t("harness.approvalRun")}
+							{t("harness.approvalDeny")}
 						</button>
-					) : (
-						<p className="w-full text-xs text-fg-muted text-pretty" data-testid="harness-approval-too-large">
-							{t("harness.approvalTooLarge")}
-						</p>
-					)}
-					<button type="button" disabled={sending} onClick={() => void decide(false)} className={`${button} text-fg-2 hover:bg-raised-hover hover:text-fg`}>
-						{t("harness.approvalDeny")}
-					</button>
-				</div>
+					</div>
+					<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid="harness-approval-write">
+						{t("harness.approvalWriteDeclines")}
+					</p>
+				</>
 			)}
 			{error && (
 				<p role="alert" className="mt-2 text-xs text-danger">
@@ -106,7 +124,7 @@ export function ApprovalRecord({ decision, blocks, projectId, taskId }: { decisi
 	const t = useT();
 	return (
 		<article className="flex min-w-0 flex-col gap-2" data-testid="harness-approval-record" data-decision={decision}>
-			<p className="text-xs text-fg-muted">{t(DECISION_KEY[decision] ?? "harness.approvalChanged")}</p>
+			<p className="text-xs text-fg-3">{t(DECISION_KEY[decision] ?? "harness.approvalChanged")}</p>
 			{blocks.map((block) =>
 				block.kind === "tool" ? (
 					<ToolCard
