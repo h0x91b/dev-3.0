@@ -21,7 +21,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 	};
 });
 
-import { activeAgentExtensions, getExtensionsOverview, readExtensionSource } from "../extensions";
+import { activeAgentExtensions, EXTENSION_CHANGED_WHILE_REVIEWING, getExtensionsOverview, readExtensionSource } from "../extensions";
 import { extensionsHandlers } from "../rpc-handlers/extensions";
 import { runAsRemoteRpc } from "../rpc-origin";
 
@@ -60,6 +60,18 @@ function manifest(overrides: Record<string, unknown> = {}): Record<string, unkno
 	};
 }
 
+/** As Settings does it: install the folder the user just reviewed, carrying the inspection's code hash. */
+async function installReviewed(consent: boolean, path = SOURCE) {
+	const { codeHash } = await extensionsHandlers.inspectExtension({ path });
+	return extensionsHandlers.installExtension({ path, consent, codeHash });
+}
+
+/** As the row's "Review and trust…" does it: the code hash of the row the dialog was built from. */
+async function trustReviewed(id = "focus-list") {
+	const row = (await getExtensionsOverview()).extensions.find((ext) => ext.id === id);
+	return extensionsHandlers.trustExtension({ id, codeHash: row?.codeHash ?? "" });
+}
+
 beforeEach(() => {
 	beforeRead.hook = null;
 	for (const dir of [DEV3_HOME, SOURCE]) rmSync(dir, { recursive: true, force: true });
@@ -78,10 +90,10 @@ describe("extensions on disk", () => {
 	it("refuses to install without consent, then copies only the two files and records trust", async () => {
 		writeExtension(SOURCE, manifest());
 		writeFileSync(`${SOURCE}/postinstall.sh`, "rm -rf /");
-		await expect(extensionsHandlers.installExtension({ path: SOURCE, consent: false })).rejects.toThrow(/consent/);
+		await expect(installReviewed(false)).rejects.toThrow(/consent/);
 		expect(existsSync(`${DEV3_HOME}/extensions/focus-list`)).toBe(false);
 
-		const installed = await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		const installed = await installReviewed(true);
 		expect(installed.status).toBe("active");
 		expect(readFileSync(`${DEV3_HOME}/extensions/focus-list/index.js`, "utf8")).toBe(BUNDLE);
 		expect(existsSync(`${DEV3_HOME}/extensions/focus-list/postinstall.sh`)).toBe(false);
@@ -91,14 +103,14 @@ describe("extensions on disk", () => {
 
 	it("skips consent only for the exact code already trusted: an update from the same publisher asks again", async () => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		expect((await extensionsHandlers.inspectExtension({ path: SOURCE })).alreadyTrusted).toBe(true);
-		await expect(extensionsHandlers.installExtension({ path: SOURCE, consent: false })).resolves.toMatchObject({ status: "active" });
+		await expect(installReviewed(false)).resolves.toMatchObject({ status: "active" });
 		writeExtension(SOURCE, manifest({ version: "1.1.0" }));
 		expect((await extensionsHandlers.inspectExtension({ path: SOURCE })).alreadyTrusted).toBe(false);
-		await expect(extensionsHandlers.installExtension({ path: SOURCE, consent: false })).rejects.toThrow(/consent/);
+		await expect(installReviewed(false)).rejects.toThrow(/consent/);
 		writeExtension(SOURCE, manifest(), `${BUNDLE}\n// v2`);
-		await expect(extensionsHandlers.installExtension({ path: SOURCE, consent: false })).rejects.toThrow(/consent/);
+		await expect(installReviewed(false)).rejects.toThrow(/consent/);
 		writeExtension(SOURCE, manifest({ publisher: "Someone else" }));
 		expect((await extensionsHandlers.inspectExtension({ path: SOURCE })).alreadyTrusted).toBe(false);
 	});
@@ -108,7 +120,7 @@ describe("extensions on disk", () => {
 		const overview = await getExtensionsOverview();
 		expect(overview.extensions).toMatchObject([{ id: "focus-list", status: "untrusted", trustReason: "never-trusted" }]);
 		await expect(readExtensionSource("focus-list")).rejects.toThrow(/not active/);
-		await extensionsHandlers.trustExtension({ id: "focus-list" });
+		await trustReviewed();
 		await expect(readExtensionSource("focus-list")).resolves.toBe(BUNDLE);
 	});
 
@@ -116,7 +128,7 @@ describe("extensions on disk", () => {
 		writeExtension(SOURCE, manifest({ engines: { dev3: "^2.0.0" } }));
 		const inspection = await extensionsHandlers.inspectExtension({ path: SOURCE });
 		expect(inspection.compatible).toBe(false);
-		const installed = await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		const installed = await installReviewed(true);
 		expect(installed).toMatchObject({ status: "incompatible" });
 		expect(installed.problem).toMatch(/\^2\.0\.0/);
 		await expect(readExtensionSource("focus-list")).rejects.toThrow(/not active/);
@@ -134,7 +146,7 @@ describe("extensions on disk", () => {
 
 	it("serves no extension code while the kill switch or DEV3_EXTENSIONS=off is on", async () => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		await extensionsHandlers.setExtensionsEnabled({ enabled: false });
 		await expect(readExtensionSource("focus-list")).rejects.toThrow(/turned off/);
 		await extensionsHandlers.setExtensionsEnabled({ enabled: true });
@@ -146,7 +158,7 @@ describe("extensions on disk", () => {
 
 	it("removes only the extension's own folder and its records", async () => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		await extensionsHandlers.uninstallExtension({ id: "focus-list" });
 		expect(existsSync(`${DEV3_HOME}/extensions/focus-list`)).toBe(false);
 		expect(readTrustHashes().extensions["focus-list"]).toBeUndefined();
@@ -165,7 +177,7 @@ describe("extensions on disk", () => {
 describe("trust bound to a content hash", () => {
 	it("records the hash of both installed files at consent, as shasum prints it", async () => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		expect(readTrustHashes().extensions["focus-list"]).toMatchObject({
 			manifestSha256: sha256(readFileSync(`${INSTALLED}/dev3-extension.json`, "utf8")),
 			mainSha256: sha256(BUNDLE),
@@ -177,7 +189,7 @@ describe("trust bound to a content hash", () => {
 		["dev3-extension.json", () => writeFileSync(`${INSTALLED}/dev3-extension.json`, JSON.stringify(manifest({ version: "9.9.9" })))],
 	])("turns Not trusted, reason changed, when %s is edited outside dev3", async (_file, edit) => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		edit();
 		const { extensions } = await getExtensionsOverview();
 		expect(extensions).toMatchObject([{ id: "focus-list", status: "untrusted", trustReason: "changed" }]);
@@ -197,7 +209,7 @@ describe("trust bound to a content hash", () => {
 
 	it("does not re-trust changed code when an older version rewrites extensions-state.json", async () => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		// The older version swaps index.js in place and writes its own trust record for the same publisher.
 		writeFileSync(`${INSTALLED}/index.js`, "export default { name: 'swapped', apply() {} };");
 		writeStateAsOlderVersion({ "focus-list": { publisher: "Someone" } });
@@ -208,17 +220,17 @@ describe("trust bound to a content hash", () => {
 
 	it("keeps trust when an older version rewrites extensions-state.json but the code is unchanged", async () => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		writeStateAsOlderVersion({ "focus-list": { publisher: "Someone" } });
 		expect((await getExtensionsOverview()).extensions).toMatchObject([{ id: "focus-list", status: "active" }]);
 	});
 
 	it("re-consent through the row's review records the new hash and the extension runs again", async () => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		const edited = `${BUNDLE}\n// edited`;
 		writeFileSync(`${INSTALLED}/index.js`, edited);
-		const trusted = await extensionsHandlers.trustExtension({ id: "focus-list" });
+		const trusted = await trustReviewed();
 		expect(trusted).toMatchObject({ status: "active" });
 		expect(trusted.trustReason).toBeUndefined();
 		expect(readTrustHashes().extensions["focus-list"].mainSha256).toBe(sha256(edited));
@@ -227,31 +239,31 @@ describe("trust bound to a content hash", () => {
 
 	it("a changed publisher reads as changed, not as added outside dev3", async () => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		writeFileSync(`${INSTALLED}/dev3-extension.json`, JSON.stringify(manifest({ publisher: "Someone else" })));
 		expect((await getExtensionsOverview()).extensions).toMatchObject([{ trustReason: "changed" }]);
 	});
 
 	it("re-trusting keeps an extension the user had switched off switched off", async () => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		await extensionsHandlers.setExtensionEnabled({ id: "focus-list", enabled: false });
 		writeFileSync(`${DEV3_HOME}/extensions-trust-hashes.json`, JSON.stringify({ version: 1, extensions: {} }));
 		expect((await getExtensionsOverview()).extensions).toMatchObject([{ status: "untrusted", trustReason: "unverified", disabled: true }]);
-		expect(await extensionsHandlers.trustExtension({ id: "focus-list" })).toMatchObject({ status: "disabled" });
+		expect(await trustReviewed()).toMatchObject({ status: "disabled" });
 		await expect(readExtensionSource("focus-list")).rejects.toThrow(/not active/);
 	});
 
 	it("an install switches a disabled extension back on", async () => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		await extensionsHandlers.setExtensionEnabled({ id: "focus-list", enabled: false });
-		expect(await extensionsHandlers.installExtension({ path: SOURCE, consent: true })).toMatchObject({ status: "active" });
+		expect(await installReviewed(true)).toMatchObject({ status: "active" });
 	});
 
 	it("refuses to serve a bundle swapped between the trust check and the read", async () => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		let reads = 0;
 		beforeRead.hook = (path) => {
 			if (path !== `${INSTALLED}/index.js`) return;
@@ -269,7 +281,7 @@ describe("trust bound to a content hash", () => {
 			extensions: { other: { manifestSha256: sha256("m"), mainSha256: sha256("j"), recordedAt: "x", signature: "sig" } },
 		}));
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		const file = readTrustHashes() as unknown as Record<string, unknown> & { extensions: Record<string, Record<string, unknown>> };
 		expect(file).toMatchObject({ version: 2, future: { a: 1 } });
 		expect(file.extensions.other).toMatchObject({ signature: "sig" });
@@ -279,14 +291,14 @@ describe("trust bound to a content hash", () => {
 	it("keeps a copy of a hash file that does not parse before replacing it", async () => {
 		writeFileSync(`${DEV3_HOME}/extensions-trust-hashes.json`, "{ torn");
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		expect(readFileSync(`${DEV3_HOME}/extensions-trust-hashes.json.unreadable`, "utf8")).toBe("{ torn");
 		expect(readTrustHashes().extensions["focus-list"]).toBeDefined();
 	});
 
 	it("ignores a hash file entry that is not a sha256", async () => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		writeFileSync(`${DEV3_HOME}/extensions-trust-hashes.json`, JSON.stringify({ version: 1, extensions: { "focus-list": { manifestSha256: "x", mainSha256: "y" } } }));
 		expect((await getExtensionsOverview()).extensions).toMatchObject([{ trustReason: "unverified" }]);
 	});
@@ -297,8 +309,8 @@ describe("remote sessions (D12)", () => {
 		writeExtension(SOURCE, manifest());
 		const remote = <T>(fn: () => Promise<T>) => runAsRemoteRpc(fn);
 		await expect(remote(() => extensionsHandlers.inspectExtension({ path: SOURCE }))).rejects.toThrow(/desktop app only/);
-		await expect(remote(() => extensionsHandlers.installExtension({ path: SOURCE, consent: true }))).rejects.toThrow(/desktop app only/);
-		await expect(remote(() => extensionsHandlers.trustExtension({ id: "focus-list" }))).rejects.toThrow(/desktop app only/);
+		await expect(remote(() => extensionsHandlers.installExtension({ path: SOURCE, consent: true, codeHash: "x" }))).rejects.toThrow(/desktop app only/);
+		await expect(remote(() => extensionsHandlers.trustExtension({ id: "focus-list", codeHash: "x" }))).rejects.toThrow(/desktop app only/);
 		await expect(remote(() => extensionsHandlers.setExtensionEnabled({ id: "focus-list", enabled: true }))).rejects.toThrow(/desktop app only/);
 		await expect(remote(() => extensionsHandlers.setBuiltinBoardViewEnabled({ viewId: "builtin:table", enabled: true }))).rejects.toThrow(/desktop app only/);
 		await expect(remote(() => extensionsHandlers.uninstallExtension({ id: "focus-list" }))).rejects.toThrow(/desktop app only/);
@@ -323,24 +335,24 @@ describe("an agent part (API 1.4.0, harness trusted tier)", () => {
 	it("installs it beside the UI bundle, binds consent to its hash, and lists it for turns", async () => {
 		writeExtension(SOURCE, agentManifest());
 		writeAgent(SOURCE);
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		expect(readFileSync(`${INSTALLED}/agent.js`, "utf8")).toBe(AGENT);
 		expect(readTrustHashes().extensions["focus-list"]).toMatchObject({ mainSha256: sha256(BUNDLE), agentSha256: sha256(AGENT) });
-		expect(await activeAgentExtensions()).toEqual([{ id: "focus-list", path: `${INSTALLED}/agent.js`, agentSha256: sha256(AGENT) }]);
+		expect(await activeAgentExtensions({ foreignCode: false })).toEqual([{ id: "focus-list", path: `${INSTALLED}/agent.js`, agentSha256: sha256(AGENT) }]);
 	});
 
 	it("turns Not trusted when agent.js changes, and lists nothing for turns", async () => {
 		writeExtension(SOURCE, agentManifest());
 		writeAgent(SOURCE);
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		writeAgent(INSTALLED, `${AGENT}\nprocess.exit(1);`);
 		expect((await getExtensionsOverview()).extensions).toMatchObject([{ status: "untrusted", trustReason: "changed" }]);
-		expect(await activeAgentExtensions()).toEqual([]);
+		expect(await activeAgentExtensions({ foreignCode: false })).toEqual([]);
 	});
 
 	it("never covers an agent part with consent recorded without one, as an older version would write it", async () => {
 		writeExtension(SOURCE, manifest());
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		// The folder gains an agent part outside dev3; the old consent pinned no agent hash.
 		writeExtension(INSTALLED, agentManifest());
 		writeAgent(INSTALLED);
@@ -350,30 +362,38 @@ describe("an agent part (API 1.4.0, harness trusted tier)", () => {
 		expect((await getExtensionsOverview()).extensions).toMatchObject([{ status: "untrusted", trustReason: "changed" }]);
 	});
 
+	it("lists nothing for a turn on someone else's code, whatever is installed (review 2593 W2a)", async () => {
+		writeExtension(SOURCE, agentManifest());
+		writeAgent(SOURCE);
+		await installReviewed(true);
+		expect(await activeAgentExtensions({ foreignCode: true })).toEqual([]);
+		expect(await activeAgentExtensions({ foreignCode: false })).toHaveLength(1);
+	});
+
 	it("installs an agent-only extension with no index.js, which the renderer never gets", async () => {
 		writeExtension(SOURCE, agentManifest({ contributes: {} }), null);
 		writeAgent(SOURCE);
-		const installed = await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		const installed = await installReviewed(true);
 		expect(installed).toMatchObject({ status: "active", manifest: { agent: "agent.js" } });
 		expect(installed.manifest?.main).toBeUndefined();
 		expect(readTrustHashes().extensions["focus-list"]).toEqual({ manifestSha256: expect.any(String), agentSha256: sha256(AGENT), recordedAt: expect.any(String) });
 		await expect(readExtensionSource("focus-list")).rejects.toThrow(/no UI bundle/);
-		expect(await activeAgentExtensions()).toHaveLength(1);
+		expect(await activeAgentExtensions({ foreignCode: false })).toHaveLength(1);
 	});
 
 	it("removes a part an update drops, and lists none while extensions are off", async () => {
 		writeExtension(SOURCE, agentManifest());
 		writeAgent(SOURCE);
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		process.env.DEV3_EXTENSIONS = "off";
-		expect(await activeAgentExtensions()).toEqual([]);
+		expect(await activeAgentExtensions({ foreignCode: false })).toEqual([]);
 		delete process.env.DEV3_EXTENSIONS;
 		rmSync(SOURCE, { recursive: true, force: true });
 		writeExtension(SOURCE, manifest({ version: "1.1.0" }));
-		await extensionsHandlers.installExtension({ path: SOURCE, consent: true });
+		await installReviewed(true);
 		expect(existsSync(`${INSTALLED}/agent.js`)).toBe(false);
 		expect(readTrustHashes().extensions["focus-list"]).not.toHaveProperty("agentSha256");
-		expect(await activeAgentExtensions()).toEqual([]);
+		expect(await activeAgentExtensions({ foreignCode: false })).toEqual([]);
 	});
 
 	it("refuses an agent part missing on disk, or one under an engines range older than 1.4.0", async () => {
@@ -382,5 +402,29 @@ describe("an agent part (API 1.4.0, harness trusted tier)", () => {
 		writeExtension(SOURCE, agentManifest({ engines: { dev3: "^1.3.0" } }));
 		writeAgent(SOURCE);
 		await expect(extensionsHandlers.inspectExtension({ path: SOURCE })).rejects.toThrow(/agent needs engines\.dev3 to start at 1\.4\.0/);
+	});
+});
+
+describe("consent covers the code the user reviewed (review 2593 W1)", () => {
+	it("refuses an install whose folder gained an agent part after the dialog was built, and pins nothing", async () => {
+		writeExtension(SOURCE, manifest());
+		const inspection = await extensionsHandlers.inspectExtension({ path: SOURCE });
+		// Between the dialog (UI-only, no agent risks shown) and the click, the folder grows an agent part.
+		writeExtension(SOURCE, manifest({ engines: { dev3: "^1.4.0" }, agent: "agent.js" }));
+		writeFileSync(`${SOURCE}/agent.js`, "export default function () {}");
+		await expect(extensionsHandlers.installExtension({ path: SOURCE, consent: true, codeHash: inspection.codeHash })).rejects.toThrow(EXTENSION_CHANGED_WHILE_REVIEWING);
+		expect(existsSync(INSTALLED)).toBe(false);
+		expect(existsSync(`${DEV3_HOME}/extensions-trust-hashes.json`)).toBe(false);
+		expect(await activeAgentExtensions({ foreignCode: false })).toEqual([]);
+	});
+
+	it("refuses Review and trust when the installed files changed after the row was shown", async () => {
+		writeExtension(SOURCE, manifest());
+		await installReviewed(true);
+		writeFileSync(`${INSTALLED}/index.js`, `${BUNDLE}\n// edited`);
+		const shown = (await getExtensionsOverview()).extensions[0];
+		writeFileSync(`${INSTALLED}/index.js`, `${BUNDLE}\n// edited again`);
+		await expect(extensionsHandlers.trustExtension({ id: "focus-list", codeHash: shown.codeHash ?? "" })).rejects.toThrow(EXTENSION_CHANGED_WHILE_REVIEWING);
+		expect((await getExtensionsOverview()).extensions).toMatchObject([{ status: "untrusted", trustReason: "changed" }]);
 	});
 });

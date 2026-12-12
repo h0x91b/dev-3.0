@@ -609,7 +609,7 @@ name that differs from the id is rejected.
 | \`contributes.boardViews\` | 0–16 views, each \`{ id, label }\`; view id \`a-z0-9-\`, label max 40 chars. The id you register at runtime is \`<extension id>:<view id>\` |
 | \`contributes.commands\` | 0–32 palette commands, each \`{ id }\` (API 1.2.0); the id you register is \`<extension id>:<command id>\` |
 | \`contributes.harnessMarkdownBlocks\` / \`harnessToolRenderers\` / \`harnessPanels\` | 0–16 items each, each \`{ id }\` (API 1.3.0); the id you register is \`<extension id>:<item id>\`. At least one contribution of any kind in total, or an \`agent\` part |
-| \`main\` | Must be \`"index.js"\`; required with any \`contributes\` item, left out by an agent-only extension |
+| \`main\` | Must be \`"index.js"\`; defaults to it with any \`contributes\` item, left out by an agent-only extension |
 | \`agent\` | Optional, must be \`"agent.js"\` (API 1.4.0): a pi extension for dev3 task turns, the trusted tier. Pinned with the rest; this version installs it but does not run it yet |
 
 \`index.js\` — a complete, working starting point:

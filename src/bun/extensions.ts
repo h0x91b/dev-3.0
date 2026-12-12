@@ -140,8 +140,8 @@ async function readCodeFile(dir: string, name: string): Promise<{ ok: true; byte
 		const bytes = await readFile(join(dir, name));
 		if (bytes.length > EXTENSION_MAX_BUNDLE_BYTES) return { ok: false, error: `${name} is larger than 5 MB` };
 		return { ok: true, bytes };
-	} catch {
-		return { ok: false, error: `${name} is missing` };
+	} catch (error) {
+		return { ok: false, error: (error as NodeJS.ErrnoException)?.code === "ENOENT" ? `${name} is missing` : `${name} cannot be read` };
 	}
 }
 
@@ -245,7 +245,15 @@ function inspectionOf(folder: ExtensionFolder, sourcePath: string, records: Trus
 		compatible: !problem,
 		problem,
 		alreadyTrusted: extensionTrustVerdict(records.state, records.hashes, folder.manifest, folder.hashes).trusted,
+		codeHash: codeHash(folder.hashes),
 	};
+}
+
+export const EXTENSION_CHANGED_WHILE_REVIEWING = "The extension changed while you were reviewing it: open it again to see what it does now";
+
+/** Consent covers the code the user was shown: a folder whose files changed since then is refused, never pinned. */
+function assertReviewed(folder: ExtensionFolder, reviewedCodeHash: string): void {
+	if (codeHash(folder.hashes) !== reviewedCodeHash) throw new Error(EXTENSION_CHANGED_WHILE_REVIEWING);
 }
 
 /**
@@ -269,10 +277,12 @@ async function recordConsent(manifest: ExtensionManifest, hashes: ExtensionCodeH
  * records trust for that code. Consent is required unless this exact code is already trusted:
  * any change, an update from the same publisher included, asks again.
  */
-export async function installExtensionFromFolder(path: string, consent: boolean): Promise<InstalledExtension> {
+export async function installExtensionFromFolder(path: string, consent: boolean, reviewedCodeHash: string): Promise<InstalledExtension> {
 	const sourcePath = resolve(path);
 	const folder = await readExtensionFolder(sourcePath);
 	if (!folder.ok) throw new Error(folder.error);
+	// The bytes checked here are the bytes written below: one read.
+	assertReviewed(folder, reviewedCodeHash);
 	const { manifest } = folder;
 	if (!inspectionOf(folder, sourcePath, await loadTrustRecords()).alreadyTrusted && !consent) {
 		throw new Error("Installing an extension needs the user's consent");
@@ -298,10 +308,11 @@ export async function installExtensionFromFolder(path: string, consent: boolean)
  * The row's "Review and trust…": consent for a folder dev3 does not trust as it is now — copied in
  * by hand, changed since it was trusted, or trusted before dev3 recorded code hashes.
  */
-export async function trustInstalledExtension(id: string): Promise<InstalledExtension> {
+export async function trustInstalledExtension(id: string, reviewedCodeHash: string): Promise<InstalledExtension> {
 	if (!isValidExtensionId(id)) throw new Error(`Invalid extension id: ${id}`);
 	const folder = await readExtensionFolder(join(extensionsDir(), id), id);
 	if (!folder.ok) throw new Error(folder.error);
+	assertReviewed(folder, reviewedCodeHash);
 	const state = await recordConsent(folder.manifest, folder.hashes, false);
 	return describeFolder(id, await loadTrustRecords(state));
 }
@@ -366,10 +377,12 @@ export interface ActiveAgentExtension {
 }
 
 /**
- * Every agent part that may run now: extensions on, the extension active (trusted, compatible, enabled) and its
- * agent file still the one consented to. A turn on someone else's code takes none of these (the caller's rule).
+ * Every agent part a turn may load now: extensions on, the extension active (trusted, compatible, enabled) and its
+ * agent file still the one consented to. A turn on someone else's code gets none; the argument is required so no
+ * caller can forget to say which kind of turn it is.
  */
-export async function activeAgentExtensions(): Promise<ActiveAgentExtension[]> {
+export async function activeAgentExtensions(turn: { foreignCode: boolean }): Promise<ActiveAgentExtension[]> {
+	if (turn.foreignCode) return [];
 	const overview = await getExtensionsOverview();
 	if (!overview.enabled) return [];
 	const pinned = (await loadTrustHashes()).extensions;

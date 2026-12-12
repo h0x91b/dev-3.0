@@ -126,6 +126,8 @@ export interface ExtensionInspection {
 	problem?: string;
 	/** True only when this exact code (every file) is already trusted, so no consent is asked. Any change asks again. */
 	alreadyTrusted: boolean;
+	/** The digest of the files as inspected: the install carries it back, and is refused if the folder changed since. */
+	codeHash: string;
 }
 
 /** `~/.dev3.0/extensions-state.json` — a new sidecar file, never part of `settings.json`. */

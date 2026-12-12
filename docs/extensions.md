@@ -61,7 +61,7 @@ my-extension/
 | `contributes.boardViews` | 0–16 views, each `{ id, label }`. The registered id must be `<extension id>:<view id>` |
 | `contributes.commands` | 0–32 palette commands, each `{ id }` (API 1.2.0). The registered id must be `<extension id>:<command id>` |
 | `contributes.harnessMarkdownBlocks`, `harnessToolRenderers`, `harnessPanels` | 0–16 items each, each `{ id }` (API 1.3.0); see [dev3 conversations](#dev3-conversations-api-130). The registered id must be `<extension id>:<item id>`. A manifest lists at least one contribution of any kind, or names an `agent` part |
-| `main` | Must be `index.js`. Required when `contributes` lists anything; an agent-only extension leaves it out |
+| `main` | Must be `index.js`; defaults to it when `contributes` lists anything. An agent-only extension leaves it out |
 | `agent` | Optional, must be `agent.js` (API 1.4.0): a pi extension for dev3 task turns; see [The agent part](#the-agent-part-api-140) |
 
 ### `index.js`
@@ -243,7 +243,8 @@ Settings → Extensions → **Install from folder…** (desktop app only). dev3 
 extension will be able to do, and copies `dev3-extension.json` and the code files it names (`index.js`, `agent.js`) into `~/.dev3.0/extensions/<id>/`.
 Trust is tied to the code: at consent dev3 records the SHA-256 of every one of those files in
 `~/.dev3.0/extensions-trust-hashes.json`, and any change asks for consent again, an update from the same publisher
-included. Reinstalling the identical files skips the dialog. An extension that is **Not trusted** does not run; its
+included. Reinstalling the identical files skips the dialog. Consent covers the files the dialog was built from: if
+the folder changes before you confirm, dev3 refuses the install and asks you to open it again. An extension that is **Not trusted** does not run; its
 row in Settings → Extensions says why, and **Review and trust…** shows the consent and records the code as it is now:
 
 | Row says | Why |

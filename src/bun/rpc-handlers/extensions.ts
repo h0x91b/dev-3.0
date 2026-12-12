@@ -32,14 +32,14 @@ async function inspectExtension(params: { path: string }): Promise<ExtensionInsp
 	return inspectExtensionFolder(params.path);
 }
 
-async function installExtension(params: { path: string; consent: boolean }): Promise<InstalledExtension> {
+async function installExtension(params: { path: string; consent: boolean; codeHash: string }): Promise<InstalledExtension> {
 	desktopOnly("Installing extensions");
-	return installExtensionFromFolder(params.path, params.consent);
+	return installExtensionFromFolder(params.path, params.consent, params.codeHash);
 }
 
-async function trustExtension(params: { id: string }): Promise<InstalledExtension> {
+async function trustExtension(params: { id: string; codeHash: string }): Promise<InstalledExtension> {
 	desktopOnly("Trusting extensions");
-	return trustInstalledExtension(params.id);
+	return trustInstalledExtension(params.id, params.codeHash);
 }
 
 async function setExtensionEnabledHandler(params: { id: string; enabled: boolean }): Promise<void> {

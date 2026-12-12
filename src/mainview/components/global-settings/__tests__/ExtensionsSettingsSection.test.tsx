@@ -82,7 +82,7 @@ describe("ExtensionsSettingsSection", () => {
 
 	it("asks for consent with Cancel focused, and installs only after Trust and install", async () => {
 		const inspection: ExtensionInspection = {
-			manifest: focusList.manifest!, sourcePath: "/Users/me/ext/focus-list", compatible: true, alreadyTrusted: false,
+			manifest: focusList.manifest!, sourcePath: "/Users/me/ext/focus-list", compatible: true, alreadyTrusted: false, codeHash: "reviewed-hash",
 		};
 		vi.mocked(openFolderPicker).mockResolvedValue("/Users/me/ext/focus-list");
 		vi.mocked(api.request.inspectExtension).mockResolvedValue(inspection);
@@ -100,13 +100,13 @@ describe("ExtensionsSettingsSection", () => {
 
 		fireEvent.click(screen.getByTestId("extensions-install"));
 		fireEvent.click(await screen.findByTestId("extension-consent-confirm"));
-		await waitFor(() => expect(api.request.installExtension).toHaveBeenCalledWith({ path: "/Users/me/ext/focus-list", consent: true }));
+		await waitFor(() => expect(api.request.installExtension).toHaveBeenCalledWith({ path: "/Users/me/ext/focus-list", consent: true, codeHash: "reviewed-hash" }));
 	});
 
 	it("spells out what an agent part can do before it is installed, and only then (API 1.4.0)", async () => {
 		const withAgent = { ...focusList.manifest!, engines: { dev3: "^1.4.0" }, agent: "agent.js" as const };
 		vi.mocked(openFolderPicker).mockResolvedValue("/x");
-		vi.mocked(api.request.inspectExtension).mockResolvedValue({ manifest: withAgent, sourcePath: "/x", compatible: true, alreadyTrusted: false });
+		vi.mocked(api.request.inspectExtension).mockResolvedValue({ manifest: withAgent, sourcePath: "/x", compatible: true, alreadyTrusted: false, codeHash: "reviewed-hash" });
 		render(<ExtensionsSettingsSection t={t} />);
 		fireEvent.click(await screen.findByTestId("extensions-install"));
 		const dialog = await screen.findByTestId("extension-consent");
@@ -116,7 +116,7 @@ describe("ExtensionsSettingsSection", () => {
 		expect(within(dialog).getByTestId("extension-consent-cancel")).toHaveFocus();
 		fireEvent.click(within(dialog).getByTestId("extension-consent-cancel"));
 		cleanup();
-		vi.mocked(api.request.inspectExtension).mockResolvedValue({ manifest: focusList.manifest!, sourcePath: "/x", compatible: true, alreadyTrusted: false });
+		vi.mocked(api.request.inspectExtension).mockResolvedValue({ manifest: focusList.manifest!, sourcePath: "/x", compatible: true, alreadyTrusted: false, codeHash: "reviewed-hash" });
 		render(<ExtensionsSettingsSection t={t} />);
 		fireEvent.click(await screen.findByTestId("extensions-install"));
 		expect(await screen.findByTestId("extension-consent")).toBeInTheDocument();
@@ -126,12 +126,12 @@ describe("ExtensionsSettingsSection", () => {
 	it("skips consent for an update from a publisher already trusted", async () => {
 		vi.mocked(openFolderPicker).mockResolvedValue("/x");
 		vi.mocked(api.request.inspectExtension).mockResolvedValue({
-			manifest: focusList.manifest!, sourcePath: "/x", compatible: true, alreadyTrusted: true,
+			manifest: focusList.manifest!, sourcePath: "/x", compatible: true, alreadyTrusted: true, codeHash: "reviewed-hash",
 		});
 		vi.mocked(api.request.installExtension).mockResolvedValue({ ...focusList, status: "active" });
 		render(<ExtensionsSettingsSection t={t} />);
 		fireEvent.click(await screen.findByTestId("extensions-install"));
-		await waitFor(() => expect(api.request.installExtension).toHaveBeenCalledWith({ path: "/x", consent: false }));
+		await waitFor(() => expect(api.request.installExtension).toHaveBeenCalledWith({ path: "/x", consent: false, codeHash: "reviewed-hash" }));
 		expect(screen.queryByTestId("extension-consent")).not.toBeInTheDocument();
 	});
 

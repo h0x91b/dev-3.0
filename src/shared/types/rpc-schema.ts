@@ -209,13 +209,17 @@ export type AppRPCSchema = {
 				params: { path: string };
 				response: ExtensionInspection;
 			};
-			/** Copies the extension in and records trust; `consent` is required unless it is already trusted. Desktop only. */
+			/**
+			 * Copies the extension in and records trust; `consent` is required unless it is already trusted. `codeHash` is
+			 * the inspection's: a folder that changed since is refused. Desktop only.
+			 */
 			installExtension: {
-				params: { path: string; consent: boolean };
+				params: { path: string; consent: boolean; codeHash: string };
 				response: InstalledExtension;
 			};
+			/** `codeHash` is the row's, as the consent dialog showed it: a folder that changed since is refused. */
 			trustExtension: {
-				params: { id: string };
+				params: { id: string; codeHash: string };
 				response: InstalledExtension;
 			};
 			setExtensionEnabled: {

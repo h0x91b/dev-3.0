@@ -34,9 +34,20 @@ code reaches a turn, and it needs a source, a consent model and a kill switch.
 - **Install is consent, once, for exactly that code.** Desktop only. The consent copy for an agent part says plainly
   that it runs inside dev3, outside any sandbox, can read the account's credentials and any file the app can, runs
   commands and uses the network without asking, and sees and steers every conversation. Any change to any file asks
-  again; there is no auto-update.
+  again; there is no auto-update. Consent is bound to the code the dialog was built from (review 2593 W1): the
+  inspection's or the row's `codeHash` travels with the click, and install or trust refuses a folder that hashes
+  differently by then, so a UI-only dialog can never grant an agent part that appeared after it opened.
 - **Enabled everywhere once installed** (user ruling), with one hard exception the host enforces and no setting can
-  lift: a `foreignCode` turn (a PR review, someone else's branch) gets no trusted extension.
+  lift: a `foreignCode` turn (a PR review, someone else's branch) gets no trusted extension. Two checks, so one
+  forgotten caller cannot undo it (review 2593 W2): `activeAgentExtensions({ foreignCode })` takes the turn's kind as a
+  required argument and returns nothing for a foreign turn; and in H5b-2 the agent parts travel in a protocol field
+  of their own (`trustedExtensionPaths`, apart from dev3's `extensionPaths`), which the worker drops on a
+  `foreignCode` request, the last hop before pi, with a `foreign-trust` contract assertion.
+- **The verified bytes load, not a path** (H5b-2, review 2593 W3). A path is check-then-use: anything that rewrites
+  `agent.js` between the hash check and pi's import would run unconsented code. dev3 writes the consented bytes to a
+  content-addressed file (`<id>/<agentSha256>.js`) that the worker hashes again just before importing it, and the
+  import resolves only `node:` builtins and the pi packages dev3 bundles: a sibling `./lib.js` or a bare import found
+  up the tree (`~/.dev3.0/node_modules`, `~/node_modules`) is refused, since the consent covers one file.
 - **Fail closed.** An agent extension that fails to load fails the turn, naming it, with a "Disable" action; since
   enablement is global, Disable is global too. `DEV3_EXTENSIONS=off` and the Settings kill switch cover both tiers.
 - **A worker per (account, extension set).** The account worker is keyed by the set's hash too, so module state never
@@ -52,6 +63,14 @@ code reaches a turn, and it needs a source, a consent model and a kill switch.
   agent-only extension as invalid, since it has no `index.js`.
 - Extensions run against dev3's bundled pi; a pi bump can break one. A load error after an upgrade fails the turn with
   its name and the Disable action.
+- jiti caches modules by path inside a worker. With content-addressed files a re-consented update is a new path, and
+  a worker per extension set means an old set's module state never meets a new one; reusing one path for new content
+  would serve the cached old module.
+- Older versions on the same machine (both fail closed): an N-1 build's `normalizeTrustHashes` drops every hash entry
+  without `mainSha256` whenever it rewrites the trust file, so an agent-only extension falls back to "review once";
+  and an N-1 install of a hybrid update copies only the manifest and `index.js`, leaving the previous `agent.js` in
+  the store, which "Review and trust…" here would then pin. The dialog does not yet show the agent file's hash or
+  date.
 
 ## Alternatives considered
 
@@ -62,3 +81,9 @@ code reaches a turn, and it needs a source, a consent model and a kill switch.
 - **pi's package manager in the worker:** network installs against `PI_OFFLINE`, no content binding, and pi rather
   than dev3 decides what runs.
 - **Enable per project, opt-in** (the note's recommendation): the user chose global enablement for simplicity.
+
+## Carried into H5b-2
+
+The turn wiring above (W2b, W3), the consent dialog showing the renderer's capabilities only when the extension has a
+UI bundle (2593 N3), a sample `agent.js` in the docs and `examples/`, and the Settings row naming the agent part
+(2593 N5).
