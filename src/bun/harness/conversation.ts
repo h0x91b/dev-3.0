@@ -30,6 +30,8 @@ export const MAX_PUSHED_PROMPT_CHARS = 8_000;
 export const MAX_PUSHED_ERROR_CHARS = 2_000;
 /** Text deltas are sent at most this often, or once this many characters wait. */
 export const DELTA_FLUSH_MS = 60;
+/** A transcript read that raced a message's end is retried this many times in all, then served as is. */
+export const MAX_TRANSCRIPT_READS = 3;
 export const DELTA_FLUSH_CHARS = 4_096;
 const STOP_WAIT_MS = 15_000;
 
@@ -39,6 +41,8 @@ interface TaskTurn {
 	abortRequested: boolean;
 	/** The assistant message being streamed, as already pushed: a view opening mid-reply starts from it. */
 	reply: string;
+	/** Assistant messages this turn has ended, each one stored by pi as it ended. */
+	messagesEnded: number;
 	/** Resolves once the turn has ended or the send failed. */
 	settled: Promise<void>;
 }
@@ -158,12 +162,18 @@ export class HarnessConversations {
 
 	async conversation(project: StorageProject, task: ConversationTask): Promise<HarnessConversation> {
 		this.assertEnabled();
-		const { messages, truncated } = await readHarnessTranscript(this.dir(project, task.id), harnessSessionId(task.id));
 		const composer = await this.composer(project, task.id);
-		// Read after the last await: pushes already sent are in `reply`, and every later one continues it.
-		const turn = this.turns.get(task.id);
-		const runningRunId = turn?.runId ?? null;
-		return { messages, truncated, runningRunId, runningReply: runningRunId ? (turn as TaskTurn).reply : null, composer };
+		// The transcript and `reply` must describe one moment: a message that ended during the read is in neither.
+		for (let attempt = 1; ; attempt++) {
+			const turn = this.turns.get(task.id);
+			const ended = turn?.messagesEnded;
+			const { messages, truncated } = await readHarnessTranscript(this.dir(project, task.id), harnessSessionId(task.id));
+			const now = this.turns.get(task.id);
+			if (attempt < MAX_TRANSCRIPT_READS && now && (now !== turn || now.messagesEnded !== ended)) continue;
+			// Same tick as the check: pushes already sent are in `reply`, and every later one continues it.
+			const runningRunId = now?.runId ?? null;
+			return { messages, truncated, runningRunId, runningReply: runningRunId ? (now as TaskTurn).reply : null, composer };
+		}
 	}
 
 	async models(accountId: string): Promise<HarnessModelOption[]> {
@@ -191,7 +201,7 @@ export class HarnessConversations {
 		if (busy) throw new HarnessTaskBusyError(task.id, { pid: process.pid, runId: busy.runId ?? "starting" });
 		// Claimed before the first await: a second send while this one starts is refused, never raced.
 		let settle: () => void = () => {};
-		const entry: TaskTurn = { runId: null, worker: null, abortRequested: false, reply: "", settled: new Promise((resolve) => (settle = resolve)) };
+		const entry: TaskTurn = { runId: null, worker: null, abortRequested: false, reply: "", messagesEnded: 0, settled: new Promise((resolve) => (settle = resolve)) };
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -232,6 +242,7 @@ export class HarnessConversations {
 				stream.flush();
 				// pi appends the message to its session in the same tick it emits this: the transcript carries it from here.
 				entry.reply = "";
+				entry.messagesEnded++;
 				this.deps.push({ ...ids, runId, kind: "assistant-done" });
 			}
 		};

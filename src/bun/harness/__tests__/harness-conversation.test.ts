@@ -17,6 +17,13 @@ import {
 	type ConversationDeps,
 } from "../conversation";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
+import { readHarnessTranscript } from "../transcript";
+
+// The real reader, wrapped so a test can make one read race the end of a message.
+vi.mock("../transcript", async (importOriginal) => {
+	const original = await importOriginal<typeof import("../transcript")>();
+	return { ...original, readHarnessTranscript: vi.fn(original.readHarnessTranscript) };
+});
 
 markDev3HostThread();
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
@@ -325,6 +332,26 @@ describe("harness conversations", () => {
 		await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "assistant-delta")).toHaveLength(2));
 		// The first message is in pi's session now; only the second one is still the view's to seed.
 		expect(await conversations.conversation(project, task)).toMatchObject({ runningRunId: runId, runningReply: "Second" });
+		release();
+		await settledPushes();
+	});
+
+	it("reads the transcript again when a message ended during the read, so a message that just ended is never missing from both", async () => {
+		const { conversations } = service({}, undefined, null, { secondMessage: ["Second"] });
+		await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "assistant-delta")).toBe(true));
+		const read = vi.mocked(readHarnessTranscript);
+		read.mockClear();
+		read.mockImplementationOnce(async () => {
+			// The first message ends while this read is in flight, after the reader passed the point it was stored.
+			release();
+			await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "assistant-delta")).toHaveLength(2));
+			return { messages: [{ id: "stale", role: "user", text: "read before the message ended", at: "" }], truncated: false };
+		});
+		const out = await conversations.conversation(project, task);
+		expect(read).toHaveBeenCalledTimes(2);
+		expect(out.messages.map((message) => message.id)).not.toContain("stale");
+		expect(out.runningReply).toBe("Second");
 		release();
 		await settledPushes();
 	});
