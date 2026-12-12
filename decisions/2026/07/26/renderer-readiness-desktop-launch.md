@@ -1,5 +1,7 @@
 # 177 — A created window is not a renderer: the desktop launch readiness contract
 
+> Updated on 2026-12-12 by `decisions/2026/12/12/restore-fullscreen-without-dom-ready.md`: the resize nudge still waits for `dom-ready`, and falls back to the window's renderer heartbeat when `dom-ready` is still missing 8 s after it; both prove a live webview, so the guard below still holds.
+
 ## Context
 
 On a real Windows x64 machine over SSH (no interactive desktop) dev3 booted, logged
