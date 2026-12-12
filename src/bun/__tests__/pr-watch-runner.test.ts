@@ -18,6 +18,7 @@ import * as git from "../git";
 import { log } from "../rpc-handlers/shared-pure";
 import { liveAgentPaneIds, resolveScheduledMessageAuthorPane } from "../scheduled-message-author";
 import { sendMessageImmediately } from "../scheduled-message-scheduler";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import { loadSettings } from "../settings";
 import {
 	MERGE_OFFER_SUBMITTED_GRACE_MS,
@@ -113,6 +114,22 @@ describe("runPrWatches", () => {
 		expect([target, source]).toEqual([{ kind: "pane", paneId: "pane-2" }, null]);
 		expect(opts).toEqual({ subject: "<pr:7>: CI passed", origin: "dev3" });
 		expect(lastStoredWatches()).toBeNull();
+	});
+
+	it("delivers a dev3 task's notice to its inbox: no pane to find, and a question does not hold it back", async () => {
+		current = task({ agentId: DEV3_AGENT_ID, sessionState: undefined, status: "user-questions", prWatches: [watch("ci", { author: { paneId: "%9", sessionId: null } as PrWatch["author"] })] });
+		await runPrWatches(project, "t1", greenSample, URL, Date.now(), true);
+		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(sendMessageImmediately).mock.calls[0][2]).toBeNull();
+		expect(liveAgentPaneIds).not.toHaveBeenCalled();
+		expect(resolveScheduledMessageAuthorPane).not.toHaveBeenCalled();
+		expect(lastStoredWatches()).toBeNull();
+	});
+
+	it("holds a hibernated dev3 task's notice until it wakes", async () => {
+		current = task({ agentId: DEV3_AGENT_ID, sessionState: undefined, hibernated: true });
+		await runPrWatches(project, "t1", greenSample, URL, Date.now(), true);
+		expect(sendMessageImmediately).not.toHaveBeenCalled();
 	});
 
 	it("sends nothing while CI is pending, and forgets the earlier finished look", async () => {
