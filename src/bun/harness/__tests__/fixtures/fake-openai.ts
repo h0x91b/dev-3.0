@@ -65,6 +65,7 @@ export const FAKE_MARKDOWN_REPLY = [
 	"| Step | State |\n| --- | --- |\n| read | done |\n\n",
 	"See [the docs](https://example.com/docs) and ![a remote pixel](http://127.0.0.1:9/pixel.png?leak=1). ",
 	"Not a link: [click me](javascript:alert(1)). <script>alert(2)</script>",
+	"\n\nFrom the worktree: ![a worktree shot](qa-shot.png), and one outside it: ![a climbing path](../../secret.png)",
 ];
 
 /** `fake-think`: what it thinks before its one bash call, and that call. */

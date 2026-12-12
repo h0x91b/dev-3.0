@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
+import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { FAKE_MARKDOWN_REPLY, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
@@ -60,6 +61,7 @@ const SCENARIOS = [
 	"conversation",
 	"host-in-worker",
 	"conversation-tools",
+	"conversation-newer",
 	"memory",
 	"memory-leak",
 ] as const;
@@ -509,7 +511,11 @@ describe("conversation (H2b)", () => {
 });
 
 describe("tools and thinking (H3a)", () => {
-	type Tools = { pushes: HarnessConversationEvent[]; after: HarnessConversation };
+	type Tools = { pushes: HarnessConversationEvent[]; after: HarnessConversation; sessionHeaderVersion: number | null };
+
+	it("writes the session format the host assumes for the bundled pi, so the host judges a newer one without loading pi", () => {
+		expect(output<Tools>("conversation-tools").sessionHeaderVersion).toBe(BUNDLED_PI_SESSION_VERSION);
+	});
 
 	it("pushes thinking, then the bash call's start, its end with the output, then the answer", () => {
 		const { pushes } = output<Tools>("conversation-tools");
@@ -534,6 +540,15 @@ describe("tools and thinking (H3a)", () => {
 		]);
 		expect(answer.role === "assistant" && plain(answer)).toMatch(/^done after \d+ messages$/);
 		expect(after.runningRunId).toBeNull();
+	});
+});
+
+describe("a conversation a newer pi continued (H3b)", () => {
+	it("is flagged by the host before a send, and the worker refuses the send", () => {
+		const out = output<{ fresh: boolean; before: boolean; ended: HarnessConversationEvent }>("conversation-newer");
+		expect(out.fresh).toBe(false);
+		expect(out.before).toBe(true);
+		expect(out.ended).toMatchObject({ kind: "turn-ended", outcome: "refused", error: expect.stringContaining("99.0.0") });
 	});
 });
 

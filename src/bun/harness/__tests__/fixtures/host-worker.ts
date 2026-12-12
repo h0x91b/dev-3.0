@@ -48,6 +48,7 @@ self.onmessage = async ({ data }) => {
 		account: async (id) => ({ id, agentDir: data.agentDir }),
 		worker: () => worker,
 		push: (event) => pushes.push(event),
+		bundledPiVersion: () => null,
 	});
 	const project = { id: "p-host", path: `${data.dev3Home}/project` };
 	const task = { id: "t-host", worktreePath: data.worktree };

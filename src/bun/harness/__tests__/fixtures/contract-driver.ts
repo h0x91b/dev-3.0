@@ -10,12 +10,14 @@
  */
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy } from "../../account-worker";
+import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
 import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
-import { runHarnessTaskTurn } from "../../run-turn";
+import { harnessSessionId, runHarnessTaskTurn } from "../../run-turn";
+import { findHarnessSessionFile } from "../../transcript";
+import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import { HarnessConversations } from "../../conversation";
@@ -608,6 +610,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
 			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
 		});
 		const project = { id: "p-conversation", path: join(workDir, "conversation-project") };
 		const task = { id: "t-conversation", worktreePath: worktree };
@@ -638,6 +641,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
 			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
 		});
 		const project = { id: "p-tools", path: join(workDir, "tools-project") };
 		const task = { id: "t-tools", worktreePath: worktree };
@@ -645,7 +649,37 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), "the tool turn's end");
 		const after = await conversations.conversation(project, task);
 		await worker.terminate();
-		return { pushes, after };
+		const session = findHarnessSessionFile(harnessTaskDataDir(join(workDir, "tools-home"), project, task.id), harnessSessionId(task.id));
+		return { pushes, after, sessionHeaderVersion: session ? readSessionHeaderVersion(session) : null };
+	},
+
+	async "conversation-newer"() {
+		// H3b: a conversation a newer pi continued. The host says so before a send, and the worker refuses the send.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const dev3Home = join(workDir, "newer-home");
+		const conversations = new HarnessConversations({
+			dev3Home,
+			piAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+		});
+		const project = { id: "p-newer", path: join(workDir, "newer-project") };
+		const task = { id: "t-newer", worktreePath: worktree };
+		const fresh = await conversations.conversation(project, task);
+		const dir = harnessTaskDataDir(dev3Home, project, task.id);
+		mkdirSync(dir, { recursive: true });
+		appendLedger(dir, { type: "run-start", runId: "from-the-future", at: new Date().toISOString(), pid: 1, instance: "other", piVersion: "99.0.0" });
+		appendLedger(dir, { type: "run-end", runId: "from-the-future", at: new Date().toISOString(), outcome: "settled", piVersion: "99.0.0" });
+		const before = await conversations.conversation(project, task);
+		const { runId } = await conversations.send(project, task, "continue it");
+		await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), "the refused turn's end");
+		await worker.terminate();
+		return { fresh: fresh.newerVersion, before: before.newerVersion, ended: pushes.find((p) => p.kind === "turn-ended") };
 	},
 
 	async "host-in-worker"() {

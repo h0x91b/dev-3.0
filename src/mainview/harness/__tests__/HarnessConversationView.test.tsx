@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
-import HarnessConversationView from "../../components/HarnessConversationView";
-import { HarnessReplyMarkdown } from "../../components/pr-review/markdown";
+import type { HarnessBlock, HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
+import HarnessConversationView, { type AgentMessageProps, sameOwnTools } from "../../components/HarnessConversationView";
+import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review/markdown";
+import { ToolCard } from "../HarnessBlocks";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
@@ -13,6 +14,8 @@ const request = vi.hoisted(() => ({
 	abortHarnessTurn: vi.fn(),
 	listHarnessModels: vi.fn(),
 	setHarnessComposerChoice: vi.fn(),
+	readFilePreview: vi.fn(),
+	readHarnessImage: vi.fn(async (_params: { projectId: string; taskId: string; src: string }): Promise<{ dataUrl: string | null }> => ({ dataUrl: null })),
 }));
 
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
@@ -21,6 +24,13 @@ vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 vi.mock("../../components/pr-review/markdown", async (importOriginal) => {
 	const original = await importOriginal<typeof import("../../components/pr-review/markdown")>();
 	return { ...original, HarnessReplyMarkdown: vi.fn(original.HarnessReplyMarkdown) };
+});
+
+// The card a message renders, counted through a plain wrapper: a stored message must not re-render on another tool's progress.
+vi.mock("../HarnessBlocks", async (importOriginal) => {
+	const original = await importOriginal<typeof import("../HarnessBlocks")>();
+	const Card = original.ToolCard;
+	return { ...original, ToolCard: vi.fn((props: import("../HarnessBlocks").ToolCardProps) => <Card {...props} />) };
 });
 
 installImmediateIntersectionObserver();
@@ -34,6 +44,8 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		truncated: false,
 		runningRunId: null,
 		runningMessage: null,
+		interrupted: false,
+		newerVersion: false,
 		composer: { accounts: [{ id: "acc-1", label: "Work", signedIn: true }], choice },
 		...over,
 	};
@@ -93,10 +105,12 @@ describe("HarnessReplyMarkdown images", () => {
 		"",
 		"![](../../../api/x.png)",
 		"",
+		"![inline](data:image/png;base64,AAAA)",
+		"",
 		"[logo]: https://tracker.example/ref.png",
 	].join("\n");
 
-	it.each([false, true])("never fetches an image, remote, reference-style or relative (streaming: %s)", (streaming) => {
+	it.each([false, true])("fetches nothing on view: a remote image waits for a click, other sources stay text (streaming: %s)", (streaming) => {
 		render(
 			<I18nProvider>
 				<HarnessReplyMarkdown {...ids} body={body} streaming={streaming} />
@@ -105,19 +119,104 @@ describe("HarnessReplyMarkdown images", () => {
 		const reply = screen.getByTestId("harness-reply-markdown");
 		expect(reply.querySelector("img")).toBeNull();
 		expect(reply.querySelector("[src]")).toBeNull();
-		expect(screen.getByRole("link", { name: "Image: chart" })).toHaveAttribute("href", "http://127.0.0.1:9/pixel.png?secret=TOP");
-		// A same-origin path would carry the remote session's cookie: it is shown, never linked.
-		const relative = screen.getByText("Image: ../../../api/x.png");
-		expect(relative.closest("a")).toBeNull();
+		const placeholders = screen.getAllByTestId("harness-remote-image");
+		// A reference-style image resolves only once its definition is parsed with it, which streaming does block by block.
+		expect(placeholders.map((el) => el.textContent)).toEqual(["chart127.0.0.1:9Load image", ...(streaming ? [] : ["reftracker.exampleLoad image"])]);
+		// A relative path is the host's to read from the worktree, never a same-origin fetch carrying the session's cookie.
+		expect(screen.getByText("Image: ../../../api/x.png").closest("a")).toBeNull();
+		expect(screen.getByText("[Image blocked: inline]")).toBeInTheDocument();
+		expect(request.readFilePreview).not.toHaveBeenCalled();
 	});
 
-	it("follows a reference-style image only as a link once its definition is in the same text", () => {
+	it("offers a click only for http and https: a file or ftp image stays its label", () => {
+		render(
+			<I18nProvider>
+				<HarnessReplyMarkdown {...ids} body={"![disk](file:///Users/me/a.png) ![old](ftp://files.example/a.png)"} />
+			</I18nProvider>,
+		);
+		const reply = screen.getByTestId("harness-reply-markdown");
+		expect(screen.queryByTestId("harness-remote-image")).toBeNull();
+		expect(reply.querySelector("img, [src]")).toBeNull();
+		expect(reply.textContent).not.toMatch(/Load image/);
+	});
+
+	it("takes only an http or https address as remote, whatever the Markdown hardening lets through", () => {
+		expect(remoteImageUrl("https://cdn.example/a.png")?.host).toBe("cdn.example");
+		expect(remoteImageUrl("http://127.0.0.1:9/a.png")?.host).toBe("127.0.0.1:9");
+		for (const src of ["file:///Users/me/a.png", "ftp://files.example/a.png", "data:image/png;base64,AAAA", "javascript:alert(1)", "/api/a.png", "//cdn.example/a.png", "docs/a.png", undefined]) {
+			expect(remoteImageUrl(src)).toBeNull();
+		}
+	});
+
+	it("loads one remote image on its click, without a referrer, and leaves the others waiting", () => {
 		render(
 			<I18nProvider>
 				<HarnessReplyMarkdown {...ids} body={body} />
 			</I18nProvider>,
 		);
-		expect(screen.getByRole("link", { name: "Image: ref" })).toHaveAttribute("href", "https://tracker.example/ref.png");
+		fireEvent.click(screen.getByRole("button", { name: "Load image: chart" }));
+		const loaded = screen.getByTestId("harness-remote-image-loaded");
+		expect(loaded).toHaveAttribute("src", "http://127.0.0.1:9/pixel.png?secret=TOP");
+		expect(loaded).toHaveAttribute("referrerpolicy", "no-referrer");
+		expect(screen.getAllByRole("img")).toHaveLength(1);
+		expect(screen.getByRole("button", { name: "Load image: ref" })).toBeInTheDocument();
+	});
+
+	it("asks the host for each worktree image by the path the reply names, and shows a label for one it refuses", async () => {
+		const shown = new Set(["docs/shot.png", "/img/top.png"]);
+		request.readHarnessImage.mockImplementation(async ({ src }: { src: string }) => ({ dataUrl: shown.has(src) ? `data:image/png;base64,${btoa(src)}` : null }));
+		render(
+			<I18nProvider>
+				<HarnessReplyMarkdown {...ids} body={"![shot](docs/shot.png) ![root](/img/top.png) ![out](../../home/me/secret.png) ![link](leak.png) ![again](docs/shot.png)"} />
+			</I18nProvider>,
+		);
+		await waitFor(() => expect(screen.getByAltText("shot")).toHaveAttribute("src", `data:image/png;base64,${btoa("docs/shot.png")}`));
+		expect(screen.getByAltText("root")).toHaveAttribute("src", `data:image/png;base64,${btoa("/img/top.png")}`);
+		// The host resolves symlinks and refuses anything outside the worktree: the reply only ever shows its label (review 2572 B1).
+		await waitFor(() => expect(screen.getByText("Image: link")).toBeInTheDocument());
+		expect(screen.getByText("Image: out")).toBeInTheDocument();
+		expect(screen.getAllByRole("img").every((img) => img.getAttribute("src")?.startsWith("data:image/png"))).toBe(true);
+		expect(request.readHarnessImage.mock.calls.map(([params]) => params.src).sort()).toEqual(["../../home/me/secret.png", "/img/top.png", "docs/shot.png", "leak.png"]);
+		expect(request.readHarnessImage).toHaveBeenCalledWith({ ...ids, src: "docs/shot.png" });
+	});
+
+	it("reads at most 40 distinct images for one reply (review 2572 W4)", async () => {
+		request.readHarnessImage.mockResolvedValue({ dataUrl: null });
+		const body = Array.from({ length: 45 }, (_, index) => `![i${index}](shot-${index}.png)`).join(" ");
+		render(
+			<I18nProvider>
+				<HarnessReplyMarkdown {...ids} body={body} />
+			</I18nProvider>,
+		);
+		await waitFor(() => expect(screen.getByText("Image: i44")).toBeInTheDocument());
+		expect(request.readHarnessImage).toHaveBeenCalledTimes(40);
+	});
+
+	it("shows a later reply's image as the file is now, not as an earlier reply saw it (review 2572 W3)", async () => {
+		request.readHarnessImage.mockResolvedValueOnce({ dataUrl: "data:image/png;base64,T0xE" }).mockResolvedValueOnce({ dataUrl: "data:image/png;base64,TkVX" });
+		render(
+			<I18nProvider>
+				<HarnessReplyMarkdown {...ids} body="Before: ![before](shot.png)" />
+				<HarnessReplyMarkdown {...ids} body="After the fix: ![after](shot.png)" />
+			</I18nProvider>,
+		);
+		await waitFor(() => expect(screen.getByAltText("after")).toHaveAttribute("src", "data:image/png;base64,TkVX"));
+		expect(screen.getByAltText("before")).toHaveAttribute("src", "data:image/png;base64,T0xE");
+	});
+
+	it("keeps a mermaid block as code, so nothing in it loads on view (review 2572 B2)", async () => {
+		const chart = "flowchart TD\n  A@{ img: \"http://127.0.0.1:9/mermaid-shape.png\" }\n  B[\"<img src='http://127.0.0.1:9/mermaid-label.png'/> label\"]";
+		const { container } = render(
+			<I18nProvider>
+				<HarnessReplyMarkdown {...ids} body={`Chart:\n\n\`\`\`mermaid\n${chart}\n\`\`\`\n`} />
+			</I18nProvider>,
+		);
+		await waitFor(() => expect(container.querySelector("code")?.textContent).toContain("mermaid-label.png"));
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		});
+		expect(container.querySelector("img, svg image, foreignObject")).toBeNull();
+		expect(container.querySelector("[data-mermaid-state], .mermaid")).toBeNull();
 	});
 });
 
@@ -452,5 +551,229 @@ describe("HarnessConversationView tools and thinking", () => {
 		expect(card("bash").dataset.state).toBe("failed");
 		expect(within(card("bash")).getByText("boom")).toBeInTheDocument();
 		expect(screen.getByTestId("harness-working")).toHaveTextContent("Working…");
+	});
+});
+
+describe("HarnessConversationView run states", () => {
+	const stored = [
+		{ id: "u1", role: "user" as const, text: "long job", at: "" },
+		{ id: "a1", role: "assistant" as const, blocks: [{ kind: "text" as const, text: "Starting" }], at: "" },
+	];
+
+	it("says the last turn was cut short at the end of the transcript, until the next turn starts", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, interrupted: true }));
+		renderView();
+		const note = await screen.findByTestId("harness-interrupted");
+		expect(note).toHaveTextContent("The last turn was cut short when dev3 stopped; its last reply may be missing.");
+		expect(note.compareDocumentPosition(screen.getByText("Starting")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+		// Not a failure, and the next send still works.
+		expect(note.className).not.toContain("text-danger");
+		expect(screen.getByRole("textbox", { name: "Message" })).toBeEnabled();
+		push({ runId: "run-1", kind: "turn-started", prompt: "again", at: "" });
+		expect(screen.queryByTestId("harness-interrupted")).toBeNull();
+	});
+
+	it("disables the composer in place when a newer dev3 continued the conversation, and keeps the transcript readable", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, newerVersion: true }));
+		renderView();
+		expect(await screen.findByTestId("harness-newer-version")).toHaveTextContent("This conversation was continued by a newer dev3. Update dev3 to continue it.");
+		expect(screen.getByText("Starting")).toBeInTheDocument();
+		expect(input()).toBeDisabled();
+		fireEvent.change(input(), { target: { value: "try anyway" } });
+		fireEvent.keyDown(input(), { key: "Enter", metaKey: true });
+		expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+});
+
+describe("HarnessConversationView following the latest message", () => {
+	const stored = [
+		{ id: "u1", role: "user" as const, text: "q", at: "" },
+		{ id: "a1", role: "assistant" as const, blocks: [{ kind: "text" as const, text: "a" }], at: "" },
+	];
+	function geometry(el: HTMLElement, box: { scrollHeight: number; clientHeight: number }) {
+		Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => box.scrollHeight });
+		Object.defineProperty(el, "clientHeight", { configurable: true, get: () => box.clientHeight });
+	}
+
+	it("keeps following when the content grows under it, and lets go only when the reader scrolls up", async () => {
+		const observed = new Map<Element, () => void>();
+		const original = globalThis.ResizeObserver;
+		globalThis.ResizeObserver = class {
+			constructor(private callback: () => void) {}
+			observe(target: Element) {
+				observed.set(target, this.callback);
+			}
+			disconnect() {}
+			unobserve() {}
+		} as unknown as typeof ResizeObserver;
+		// The transcript's content column, which grows as messages render.
+		const resized = () => observed.get(screen.getByTestId("harness-user-message").parentElement!)!();
+		try {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+			renderView();
+			await screen.findByText("q");
+			const el = screen.getByTestId("harness-transcript");
+			const box = { scrollHeight: 1000, clientHeight: 400 };
+			geometry(el, box);
+			el.scrollTop = 600;
+			fireEvent.scroll(el);
+			// A block finished rendering after the scroll: the bottom moved away, but nobody scrolled up.
+			box.scrollHeight = 1200;
+			fireEvent.scroll(el);
+			expect(screen.queryByTestId("harness-jump-latest")).toBeNull();
+			act(() => resized());
+			expect(el.scrollTop).toBe(1200);
+			// The reader scrolls up: the view stays where they put it, even as more arrives.
+			el.scrollTop = 300;
+			fireEvent.scroll(el);
+			expect(screen.getByTestId("harness-jump-latest")).toBeInTheDocument();
+			box.scrollHeight = 1500;
+			act(() => resized());
+			expect(el.scrollTop).toBe(300);
+		} finally {
+			globalThis.ResizeObserver = original;
+		}
+	});
+});
+
+describe("HarnessConversationView review 2571 fixes", () => {
+	const card = (name: string) => screen.getAllByTestId("harness-tool-card").filter((el) => el.dataset.tool === name);
+	const toolMessage = (id: string, blocks: HarnessBlock[]) => ({ id, role: "assistant" as const, at: "", blocks });
+
+	it("shows a stored call once when its live start arrives after the view opened (W1)", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				runningRunId: "run-9",
+				runningMessage: [],
+				messages: [
+					{ id: "u1", role: "user", text: "two steps", at: "" },
+					toolMessage("a1", [
+						{ kind: "tool", id: "t1", name: "bash", args: { command: "first" } },
+						{ kind: "tool", id: "t2", name: "read", args: { path: "second.ts" } },
+					]),
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("two steps");
+		push({ runId: "run-9", kind: "tool-ended", toolCallId: "t1", result: { text: "ok", isError: false } });
+		push({ runId: "run-9", kind: "tool-started", toolCallId: "t2", name: "read", args: { path: "second.ts" } });
+		expect(screen.getAllByTestId("harness-tool-card")).toHaveLength(2);
+		expect(card("read")).toHaveLength(1);
+		expect(screen.getByTestId("harness-working")).toHaveTextContent("Running read…");
+	});
+
+	it("copies without the async clipboard, as over plain http on a phone, and says when it could not (W2)", async () => {
+		Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+		const execCommand = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+		Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ messages: [toolMessage("a1", [{ kind: "tool", id: "t1", name: "bash", args: { command: "ls" }, result: { text: "a.txt", isError: false } }])] }),
+		);
+		renderView();
+		fireEvent.click(within((await screen.findAllByTestId("harness-tool-card"))[0]).getAllByRole("button")[0]);
+		fireEvent.click(screen.getByRole("button", { name: "Copy output" }));
+		expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+		expect(execCommand).toHaveBeenCalledWith("copy");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Copy output" })).toBeInTheDocument(), { timeout: 3000 });
+		fireEvent.click(screen.getByRole("button", { name: "Copy output" }));
+		expect(await screen.findByRole("button", { name: "Could not copy" })).toBeInTheDocument();
+	});
+
+	it("keeps the cut marker out of a diff: not an added line, not counted, and Copy says it is shortened (n5)", async () => {
+		const marker = "… 9000 characters not shown …";
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					toolMessage("a1", [
+						{ kind: "tool", id: "w", name: "write", args: { path: "big.txt", content: `a\n${marker}\nz` }, result: { text: "Wrote", isError: false } },
+						{ kind: "tool", id: "e", name: "edit", args: { path: "e.ts" }, result: { text: "Edited", isError: false, patch: `-x\n+y\n${marker}\n+z` } },
+					]),
+				],
+			}),
+		);
+		renderView();
+		const [write] = await screen.findAllByTestId("harness-tool-card");
+		const header = within(write).getAllByRole("button")[0];
+		expect(header).toHaveTextContent("+2 −0");
+		fireEvent.click(header);
+		const lines = [...within(write).getByTestId("harness-tool-diff").children];
+		expect(lines.map((line) => line.textContent)).toEqual(["+a", marker, "+z"]);
+		expect(lines[1].className).not.toContain("text-success");
+		expect(within(write).getByRole("button", { name: "Copy (shortened)" })).toBeInTheDocument();
+		const edit = card("edit")[0];
+		expect(within(edit).getAllByRole("button")[0]).toHaveTextContent("+2 −1 …");
+	});
+
+	it("re-renders a stored message only when one of its own tools changes (n6)", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u1", role: "user", text: "first", at: "" },
+					toolMessage("a1", [{ kind: "tool", id: "stored", name: "bash", args: { command: "ls" }, result: { text: "a.txt", isError: false } }]),
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("ls");
+		push({ runId: "run-1", kind: "turn-started", prompt: "again", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		const cards = vi.mocked(ToolCard as unknown as (props: { id: string }) => unknown);
+		const storedRenders = () => cards.mock.calls.filter(([props]) => props.id === "stored").length;
+		const before = storedRenders();
+		for (const tail of ["1", "1 2", "1 2 3"]) push({ runId: "run-1", kind: "tool-progress", toolCallId: "b", tail });
+		expect(screen.getByText("1 2 3")).toBeInTheDocument();
+		expect(storedRenders()).toBe(before);
+	});
+
+	it("tells a stored message apart from the overlay only by its own tools' entries (n6)", () => {
+		const own = { tail: "1" };
+		const base: AgentMessageProps = {
+			blocks: [{ kind: "tool", id: "mine", name: "bash", args: {} }, { kind: "text", text: "x" }],
+			tools: { mine: own, other: { tail: "a" } },
+			projectId: "p1",
+			taskId: "t1",
+			toolsRun: false,
+		};
+		expect(sameOwnTools(base, { ...base, tools: { mine: own, other: { tail: "a b" } } })).toBe(true);
+		expect(sameOwnTools(base, { ...base, tools: { mine: { tail: "1 2" }, other: base.tools.other } })).toBe(false);
+		expect(sameOwnTools(base, { ...base, toolsRun: true })).toBe(false);
+		expect(sameOwnTools(base, { ...base, stopped: true })).toBe(false);
+	});
+
+	it("keeps a card the reader opened during the turn open once the stored transcript replaces the live one (n7)", async () => {
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "go", at: "" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "b", name: "bash", args: { command: "make" } });
+		fireEvent.click(within(card("bash")[0]).getAllByRole("button")[0]);
+		expect(within(card("bash")[0]).getAllByRole("button")[0]).toHaveAttribute("aria-expanded", "true");
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u1", role: "user", text: "go", at: "" },
+					toolMessage("a1", [{ kind: "tool", id: "b", name: "bash", args: { command: "make" }, result: { text: "built", isError: false } }]),
+				],
+			}),
+		);
+		push({ runId: "run-1", kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(card("bash")[0].dataset.state).toBe("done"));
+		expect(within(card("bash")[0]).getAllByRole("button")[0]).toHaveAttribute("aria-expanded", "true");
+		expect(within(card("bash")[0]).getByTestId("harness-tool-output")).toHaveTextContent("built");
+	});
+
+	it("says an older body was shortened, inside the opened card", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [toolMessage("a1", [{ kind: "tool", id: "t", name: "bash", args: { command: "ls" }, result: { text: "a", isError: false }, shortened: true }])],
+			}),
+		);
+		renderView();
+		const [tool] = await screen.findAllByTestId("harness-tool-card");
+		expect(screen.queryByTestId("harness-shortened")).toBeNull();
+		fireEvent.click(within(tool).getAllByRole("button")[0]);
+		expect(screen.getByTestId("harness-shortened")).toHaveTextContent("Shortened: older output is cut to keep the conversation light.");
 	});
 });

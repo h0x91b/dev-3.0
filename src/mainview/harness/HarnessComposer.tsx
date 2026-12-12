@@ -28,11 +28,13 @@ interface HarnessComposerProps {
 	taskId: string;
 	composer: HarnessComposerState;
 	runningRunId: string | null;
+	/** A newer dev3 continued the conversation: this one would refuse the turn, so nothing can be sent. */
+	newerVersion?: boolean;
 	onChoice: (choice: HarnessComposerChoice) => Promise<void>;
 	navigate: (route: Route) => void;
 }
 
-function HarnessComposer({ projectId, taskId, composer, runningRunId, onChoice, navigate }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, onChoice, navigate }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => drafts.get(taskId) ?? "");
 	const [sending, setSending] = useState(false);
@@ -83,7 +85,8 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, onChoice, 
 		onChoice(next).catch((err) => setError(t("harness.choiceFailed", { error: String((err as Error)?.message ?? err) })));
 	};
 
-	const canSend = !!choice && !running && !sending && text.trim().length > 0;
+	const writable = !!choice && !newerVersion;
+	const canSend = writable && !running && !sending && text.trim().length > 0;
 
 	const send = async () => {
 		if (!canSend) return;
@@ -140,6 +143,11 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, onChoice, 
 	return (
 		<div className="border-t border-edge bg-base px-3 pb-3 pt-2" data-testid="harness-composer">
 			<div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+				{newerVersion && (
+					<p className="text-xs text-fg-2 text-pretty" data-testid="harness-newer-version">
+						{t("harness.newerVersion")}
+					</p>
+				)}
 				{!choice && (
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-no-account">
 						<span>{t("harness.noAccount")}</span>
@@ -157,7 +165,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, onChoice, 
 						ref={inputRef}
 						rows={1}
 						value={text}
-						disabled={!choice}
+						disabled={!writable}
 						onChange={(e) => updateText(e.target.value)}
 						onKeyDown={onKeyDown}
 						aria-label={t("harness.composerLabel")}

@@ -878,6 +878,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; text: string };
 				response: { runId: string };
 			};
+			/** An image a harness reply names, read from the task's worktree only (symlinks resolved); null otherwise. */
+			readHarnessImage: {
+				params: { taskId: string; projectId: string; src: string };
+				response: { dataUrl: string | null };
+			};
 			/** False when no turn of this task runs in this dev3. */
 			abortHarnessTurn: {
 				params: { taskId: string; projectId: string };

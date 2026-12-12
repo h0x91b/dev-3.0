@@ -500,6 +500,26 @@ thinking as a disclosure; a tool with no result is "running" only inside the run
 `conversation()` reads the transcript again when a message ended during the read (review 2570 Delta nit), so the
 message is never missing from both the transcript and `runningMessage`.
 
+*H3b (built):* an image in an agent's reply (`GatedImage` in `pr-review/markdown.tsx`) is read by the host
+(`readHarnessImage` → `harness/worktree-image.ts`), never through `readFilePreview`, whose gate compares path strings:
+the file's `realpath` must lie inside the worktree's `realpath`, so a symlink out of it (a foreign-code branch can
+commit one) stays a label, and its bytes must be an image by their magic, at most 4 MB. Each reply reads at most 40
+distinct images and keeps no cache past itself, so a later reply naming the same file shows it as it is now. Mermaid
+in a reply stays code: its labels and `img` shapes would load remote images on view (review 2572). An http(s) image
+is a placeholder until its "Load image" click, then loads with `referrerPolicy="no-referrer"`; any other scheme stays
+text. `conversation()`
+adds `interrupted` (an unended `run-start` while no live dev3 holds `run.lock`; the lock spans run-start to
+run-end, so the turn running here never counts) and `newerVersion` (the worker's own `versionRefusal`, judged on
+the host from the chunk's `package.json` version and `BUNDLED_PI_SESSION_VERSION`, which a contract test pins to
+what the bundled pi writes). The view shows a muted note for the first and disables the composer for the second.
+The conversation follows content that grows after a render (a `ResizeObserver` on the column) and lets go only when
+the reader scrolls up. Review-2571 fixes: a tool already in the transcript is dropped from the live turn (no
+duplicate card); Copy falls back to `execCommand` where the async clipboard is missing (plain http); a codemode
+call made inside another tool (`parentToolCallId`) pushes nothing live, as it is never persisted; the transcript
+response stays under `TRANSCRIPT_BODY_BUDGET` by shortening older tool and thinking bodies, newest first, marked
+`shortened` (text is never cut), and an image tool result is parsed without its base64. A stored message
+re-renders only when its own tools change, and an opened card stays open through the turn's end.
+
 ### D5. Release isolation: one setting; off means hidden (decided by the user)
 
 `experimentalOwnHarness`, default off, in Settings → Advanced Experience. A task is a harness task when it has the new

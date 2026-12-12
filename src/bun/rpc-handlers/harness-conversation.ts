@@ -9,9 +9,11 @@ import type { HarnessComposerChoice, HarnessModelRef } from "../../shared/harnes
 import type { Project, Task } from "../../shared/types";
 import { agentDirAccountDir, defaultAccountPaths, getActiveAgentDirSessionEnv, listAgentAccounts } from "../agent-accounts";
 import * as data from "../data";
-import { isHarnessTask } from "../harness-visibility";
+import { isHarnessTask, isOwnHarnessEnabled } from "../harness-visibility";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
-import { harnessAccountWorker, type HarnessAccount } from "../harness/runner";
+import { chunkPiVersion } from "../harness/account-worker";
+import { harnessAccountWorker, harnessRuntimePaths, type HarnessAccount } from "../harness/runner";
+import { readWorktreeImage } from "../harness/worktree-image";
 import { DEV3_HOME } from "../paths";
 import { liveStorage } from "../project-storage-live";
 import { getPushMessage } from "./shared";
@@ -38,6 +40,13 @@ export async function piHarnessAccount(accountId: string): Promise<HarnessAccoun
 	return { id: accountId, agentDir, env: rest };
 }
 
+/** The chunk ships with the app, so its version is read once per path (review 2572 n8). */
+const chunkVersions = new Map<string, string | null>();
+export function bundledVersionOf(chunkPath: string): string | null {
+	if (!chunkVersions.has(chunkPath)) chunkVersions.set(chunkPath, chunkPiVersion(chunkPath) || null);
+	return chunkVersions.get(chunkPath) ?? null;
+}
+
 const defaultDeps: ConversationDeps = {
 	dev3Home: DEV3_HOME,
 	piAccounts: async () => {
@@ -55,6 +64,10 @@ const defaultDeps: ConversationDeps = {
 	account: piHarnessAccount,
 	worker: harnessAccountWorker,
 	push: (event) => getPushMessage()?.("harnessConversationEvent", event),
+	bundledPiVersion: () => {
+		const paths = harnessRuntimePaths();
+		return paths ? bundledVersionOf(paths.chunkPath) : null;
+	},
 };
 
 let conversations = new HarnessConversations(defaultDeps);
@@ -91,6 +104,11 @@ export const harnessConversationHandlers = {
 	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string }) {
 		const { project, task } = await harnessTask(params);
 		return conversations.send(project, task, params.text);
+	},
+	async readHarnessImage(params: { projectId: string; taskId: string; src: string }) {
+		if (!isOwnHarnessEnabled()) return { dataUrl: null };
+		const { task } = await harnessTask(params);
+		return { dataUrl: task.worktreePath ? await readWorktreeImage(task.worktreePath, params.src) : null };
 	},
 	async abortHarnessTurn(params: { projectId: string; taskId: string }) {
 		const { task } = await harnessTask(params);

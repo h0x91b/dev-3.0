@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
-import { TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT } from "../tool-view";
+import { fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT } from "../tool-view";
 import { findHarnessSessionFile, readHarnessTranscript as readPage } from "../transcript";
 
 const readHarnessTranscript = async (dir: string, sessionId: string) => (await readPage(dir, sessionId)).messages;
@@ -107,6 +107,79 @@ describe("harness transcript", () => {
 		expect(String(ed.args.content).length).toBeLessThan(TOOL_TEXT_LIMIT + 100);
 		expect(open).toEqual({ kind: "tool", id: "open", name: "bash", args: { command: "sleep 9" } });
 		expect(bigEdit.result?.patch?.length).toBeLessThan(TOOL_PATCH_LIMIT + 100);
+	});
+
+	it("ships only the args a card shows, clips long thinking, and parses an image result without its base64", async () => {
+		const toolResult = (id: string, parentId: string, toolCallId: string, content: unknown) =>
+			JSON.stringify({ type: "message", id, parentId, timestamp: at(3), message: { role: "toolResult", toolCallId, content } });
+		const image = "QUJD".repeat(500_000);
+		const dir = session([
+			header,
+			user("u1", null, "go"),
+			assistant("a1", "u1", [
+				{ type: "thinking", thinking: "t".repeat(THINKING_LIMIT * 3) },
+				{ type: "toolCall", id: "ed", name: "edit", arguments: { path: "a.ts", edits: [{ oldText: "x", newText: "y" }], oldText: "x", newText: "y" } },
+				{ type: "toolCall", id: "mcp", name: "custom_tool", arguments: { query: "q", depth: 2 } },
+				{ type: "toolCall", id: "shot", name: "read", arguments: { path: "s.png" } },
+			]),
+			toolResult("r1", "a1", "shot", [{ type: "image", data: image, mimeType: "image/png" }]),
+		]);
+		const parse = vi.spyOn(JSON, "parse");
+		try {
+			const [, reply] = await readHarnessTranscript(dir, SESSION);
+			const blocks = reply.role === "assistant" ? reply.blocks : [];
+			expect(blocks[0].kind === "thinking" && blocks[0].text.length).toBeLessThan(THINKING_LIMIT + 100);
+			expect(blocks[1]).toMatchObject({ kind: "tool", args: { path: "a.ts" } });
+			expect(blocks[1].kind === "tool" && Object.keys(blocks[1].args)).toEqual(["path"]);
+			// A tool the view does not know shows all of its args.
+			expect(blocks[2]).toMatchObject({ kind: "tool", args: { query: "q", depth: 2 } });
+			expect(blocks[3]).toMatchObject({ kind: "tool", result: { text: "[image: image/png]" } });
+			const longest = Math.max(...parse.mock.calls.map(([text]) => String(text).length));
+			expect(longest).toBeLessThan(image.length / 10);
+		} finally {
+			parse.mockRestore();
+		}
+	});
+
+	it("bounds a whole transcript response: a long run of big tool results comes back shortened at the old end", async () => {
+		const lines = [header, user("u1", null, "go")];
+		let parent = "u1";
+		for (let i = 0; i < 40; i++) {
+			lines.push(assistant(`a${i}`, parent, [{ type: "toolCall", id: `c${i}`, name: "edit", arguments: { path: `f${i}.ts` } }]));
+			lines.push(JSON.stringify({ type: "message", id: `r${i}`, parentId: `a${i}`, timestamp: at(3), message: { role: "toolResult", toolCallId: `c${i}`, content: [{ type: "text", text: "Edited" }], details: { patch: `+${"p".repeat(TOOL_PATCH_LIMIT)}` } } }));
+			parent = `r${i}`;
+		}
+		const messages = await readHarnessTranscript(session(lines), SESSION);
+		const tools = messages.flatMap((message) => (message.role === "assistant" ? message.blocks : []));
+		expect(tools[0]).toMatchObject({ kind: "tool", shortened: true });
+		expect(tools[tools.length - 1]).not.toHaveProperty("shortened");
+		expect(JSON.stringify(messages).length).toBeLessThan(TRANSCRIPT_BODY_BUDGET * 1.2);
+	});
+
+	it("keeps tool and thinking bodies whole newest first up to the budget, and shortens older ones, never the text", () => {
+		const big = "o".repeat(5_000);
+		const reply = (id: string): Extract<HarnessTranscriptMessage, { role: "assistant" }> => ({
+			id,
+			at: "",
+			role: "assistant",
+			blocks: [
+				{ kind: "text", text: `text ${id} ${big}` },
+				{ kind: "thinking", text: big },
+				{ kind: "tool", id: `t-${id}`, name: "bash", args: { command: "ls" }, result: { text: big, isError: false, patch: big } },
+			],
+		});
+		const messages = ["m1", "m2", "m3"].map(reply);
+		// Each message carries 5 000 of thinking and about 10 000 of tool body.
+		const fitted = fitTranscriptBudget(messages, 26_000);
+		const [oldest, middle, newest] = fitted.map((message) => (message.role === "assistant" ? message.blocks : []));
+		expect(newest).toEqual(reply("m3").blocks);
+		// The middle message crosses the budget: its last block still fits, what comes before it does not.
+		expect(middle[2]).toEqual(reply("m2").blocks[2]);
+		expect(middle[1]).toMatchObject({ kind: "thinking", shortened: true });
+		expect(oldest[2]).toMatchObject({ kind: "tool", shortened: true });
+		expect(oldest[2].kind === "tool" && oldest[2].result!.text.length).toBeLessThan(SHORTENED_LIMIT + 100);
+		for (const blocks of [oldest, middle, newest]) expect(blocks[0].kind === "text" && blocks[0].text.length).toBeGreaterThan(5_000);
+		expect(messages).toEqual(["m1", "m2", "m3"].map(reply));
 	});
 
 	it("keeps a failed assistant message with its error, and a stopped one marked as stopped", async () => {

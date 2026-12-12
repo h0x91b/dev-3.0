@@ -1,0 +1,60 @@
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
+vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
+vi.mock("../rpc-handlers/shared", () => ({ getPushMessage: () => null }));
+
+import * as data from "../data";
+import { setOwnHarnessEnabled } from "../harness-visibility";
+import { bundledVersionOf, harnessConversationHandlers } from "../rpc-handlers/harness-conversation";
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7]);
+let worktree: string;
+
+beforeEach(() => {
+	const scratch = mkdtempSync(join(tmpdir(), "harness-image-rpc-"));
+	worktree = join(scratch, "worktree");
+	mkdirSync(worktree);
+	writeFileSync(join(worktree, "shot.png"), PNG);
+	writeFileSync(join(scratch, "secret.txt"), "TOP-SECRET");
+	symlinkSync(join(scratch, "secret.txt"), join(worktree, "secret.png"));
+	vi.mocked(data.getProject).mockResolvedValue({ id: "p1", path: "/projects/app" } as never);
+	vi.mocked(data.getTask).mockResolvedValue({ id: "t1", agentHost: "harness", worktreePath: worktree } as never);
+	setOwnHarnessEnabled(true);
+});
+
+afterEach(() => setOwnHarnessEnabled(false));
+
+describe("readHarnessImage", () => {
+	const read = (src: string) => harnessConversationHandlers.readHarnessImage({ projectId: "p1", taskId: "t1", src });
+
+	it("reads from the task's own worktree and refuses a symlink out of it (review 2572 B1)", async () => {
+		expect(await read("shot.png")).toEqual({ dataUrl: `data:image/png;base64,${PNG.toString("base64")}` });
+		expect(await read("secret.png")).toEqual({ dataUrl: null });
+	});
+
+	it("reads nothing while the setting is off, for a task with no worktree, or for a terminal task", async () => {
+		setOwnHarnessEnabled(false);
+		expect(await read("shot.png")).toEqual({ dataUrl: null });
+		setOwnHarnessEnabled(true);
+		vi.mocked(data.getTask).mockResolvedValueOnce({ id: "t1", agentHost: "harness", worktreePath: null } as never);
+		expect(await read("shot.png")).toEqual({ dataUrl: null });
+		vi.mocked(data.getTask).mockResolvedValueOnce({ id: "t1", worktreePath: worktree } as never);
+		await expect(read("shot.png")).rejects.toThrow(/Only a harness task/);
+	});
+});
+
+describe("bundledVersionOf", () => {
+	it("reads the bundled chunk's version once per path, not on every conversation read (review 2572 n8)", () => {
+		const dir = mkdtempSync(join(tmpdir(), "harness-chunk-"));
+		writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "1.7.0" }));
+		const chunk = join(dir, "pi-sdk.js");
+		expect(bundledVersionOf(chunk)).toBe("1.7.0");
+		writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "9.9.9" }));
+		expect(bundledVersionOf(chunk)).toBe("1.7.0");
+		expect(bundledVersionOf(join(mkdtempSync(join(tmpdir(), "harness-chunk-")), "pi-sdk.js"))).toBeNull();
+	});
+});
