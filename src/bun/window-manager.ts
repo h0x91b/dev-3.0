@@ -7,6 +7,7 @@ import { composeWindowTitle } from "./app-utils";
 import { loadWindowStates, saveWindowStates, resolveRestoreFrame, displayContaining, offscreenFrameClamp, nativeFrameToGlobal, globalFrameToNative, type DisplayLike, type Rect, type WindowState } from "./window-state";
 import { isFreshStartMode } from "./fresh-start";
 import { isQuitConfirmed } from "./quit-manager";
+import { restoreFullScreen as startFullScreenRestore } from "./fullscreen-restore";
 import { applyWindowsWindowIcon } from "./windows-icons/apply-window-icon";
 import { disableGtkFrameSync } from "./gtk-frame-sync";
 
@@ -202,6 +203,19 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 	// cannot do that (it has no idea which window called), hence the per-window
 	// override below over a back-reference filled in right after creation.
 	let self: BrowserWindow | null = null;
+	// Electrobun's `dom-ready` is the page's `load` event, and on macOS it never
+	// reaches us on a fair share of launches while the renderer runs fine. The
+	// first heartbeat proves a live renderer too, so whichever comes first counts.
+	let rendererUp = false;
+	const onRendererUp: Array<() => void> = [];
+	const markRendererUp = (source: "dom-ready" | "heartbeat"): void => {
+		if (rendererUp) return;
+		rendererUp = true;
+		log.info("Window renderer up", { id, source });
+		for (const fn of onRendererUp.splice(0)) {
+			try { fn(); } catch (err) { log.warn("Renderer-up step failed", { id, error: String(err) }); }
+		}
+	};
 	const setWindowTitleContext = ({ context }: { context: string | null }): void => {
 		if (!self) return;
 		try {
@@ -218,7 +232,10 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 			requests: {
 				...opts.handlers, setWindowTitleContext,
 				rendererHeartbeat: (beat: FreezeBeat) => {
-					if (self) recordFreezeDiagnostic({ kind: "beat", windowId: id, beat: freezeBeat(beat) });
+					if (self) {
+						recordFreezeDiagnostic({ kind: "beat", windowId: id, beat: freezeBeat(beat) });
+						markRendererUp("heartbeat");
+					}
 					return opts.handlers.rendererHeartbeat?.(beat);
 				},
 			} as any,
@@ -286,6 +303,7 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 	applyWindowsWindowIcon(win.ptr as unknown as number);
 
 	self = win;
+	let cancelFullScreenRestore: (() => void) | null = null;
 
 	const id = ++seq;
 	const entry: WindowEntry = { window: win, id, lastWindowedFrame: restored ? restored.frame : frame };
@@ -305,6 +323,7 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 	win.on("close", () => {
 		recordFreezeDiagnostic({ kind: "window", windowId: id, event: "closed" });
 		self = null; // a late title report must not touch a closed window
+		cancelFullScreenRestore?.();
 		windows.delete(entry);
 		if (focusedWindow === win) {
 			focusedWindow = firstWindow();
@@ -327,15 +346,20 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 		win.on("resize", () => scheduleWindowStateSave());
 	}
 
+	win.webview.on("dom-ready", () => markRendererUp("dom-ready"));
+
 	if (restoreFullScreen) {
 		// macOS can't restore the exact Space, but re-entering fullscreen while the
 		// window sits on the saved monitor recreates it on the right screen. Do it
-		// after dom-ready (a small delay — the style mask isn't reliably applied at
-		// creation time).
-		win.webview.on("dom-ready", () => {
-			setTimeout(() => {
-				try { win.setFullScreen(true); } catch (err) { log.warn("Restore fullscreen failed", { error: String(err) }); }
-			}, 100);
+		// once the renderer is up, then confirm it took (see fullscreen-restore.ts).
+		onRendererUp.push(() => {
+			if (!self) return; // closed before its renderer came up
+			cancelFullScreenRestore = startFullScreenRestore(win, {
+				onResult: ({ restored, attempts, error }) => {
+					if (restored) log.info("Fullscreen restored", { id, attempts });
+					else log.warn("Fullscreen restore did not take", { id, attempts, error });
+				},
+			});
 		});
 	} else {
 		// WKWebView clips the bottom ~16px after the first paint on some macOS
@@ -343,14 +367,11 @@ export function createAppWindow(opts: CreateAppWindowOptions): BrowserWindow {
 		// layout immediately so the app's pb-8 padding stays reliable. Skipped when
 		// restoring fullscreen (setSize would fight the fullscreen transition).
 		//
-		// It waits for dom-ready because resizing a window whose webview never came
-		// up is fatal, not cosmetic: on Windows a failed WebView2 controller plus
-		// this nudge segfaults the native wrapper (decision 177). dom-ready is also
-		// when the nudge is meant to happen — it exists to fix the FIRST PAINT.
-		let nudged = false;
-		win.webview.on("dom-ready", () => {
-			if (nudged) return; // a reload re-fires dom-ready; one nudge per window
-			nudged = true;
+		// It waits for a live renderer because resizing a window whose webview never
+		// came up is fatal, not cosmetic: on Windows a failed WebView2 controller plus
+		// this nudge segfaults the native wrapper (decision 177). That is also when
+		// the nudge is meant to happen — it exists to fix the FIRST PAINT.
+		onRendererUp.push(() => {
 			if (needsFrameApply) {
 				try {
 					writeFrame(win, frame, Screen.getAllDisplays());

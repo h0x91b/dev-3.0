@@ -1,5 +1,7 @@
 # Persist every window of a session, not just the focused one
 
+> Updated on 2026-12-12 by `decisions/2026/12/12/restore-fullscreen-without-dom-ready.md`: the frame re-apply now waits for the first of `dom-ready` or the window's first renderer heartbeat, because `dom-ready` alone was lost on some macOS launches.
+
 ## Context
 
 `~/.dev3.0/window-state.json` held a single window: `captureWindowState()` wrote the
