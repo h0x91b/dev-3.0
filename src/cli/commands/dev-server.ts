@@ -239,9 +239,9 @@ function printStatusLine(action: string, status: DevServerStatus, server?: strin
 }
 
 function printStatusDetails(status: DevServerStatus): void {
-	// A native task hosts each dev server in a pane of its own terminal, so it has
-	// no tmux session and no socket to report.
-	const native = status.backend === "native";
+	// A native task hosts each dev server in a pane of its own terminal, a dev3 task
+	// runs it headless: neither has a tmux session or a socket to report.
+	const native = status.backend !== "tmux";
 	printDetail([
 		["Task:", status.taskId.slice(0, 8)],
 		["Backend:", status.backend],

@@ -43,7 +43,7 @@ import AddProjectModal from "./components/AddProjectModal";
 import ImportConversationsModal from "./components/ImportConversationsModal";
 import CreateTaskModal from "./components/CreateTaskModal";
 import LaunchVariantsModal from "./components/LaunchVariantsModal";
-import { LAUNCH_REQUESTED_EVENT, startHarnessTask, type LaunchRequestedDetail } from "./utils/moveTaskToStatus";
+import { LAUNCH_REQUESTED_EVENT, type LaunchRequestedDetail } from "./utils/moveTaskToStatus";
 import ProjectView from "./components/ProjectView";
 import TaskWorkspaceView from "./components/TaskWorkspaceView";
 import ProjectTerminal from "./components/ProjectTerminal";
@@ -113,6 +113,7 @@ import TaskSwitcherOverlay from "./components/TaskSwitcherOverlay";
 import GoToPalette, { type GoToMode } from "./components/GoToPalette";
 import CommandPaletteModal from "./components/CommandPaletteModal";
 import { runCommandSafely, type PaletteCommand } from "./commands/registry";
+import { isHarnessTaskIn } from "./commands/public";
 import { isBoardMounted, runBoardViewCommand } from "./board-views/view-commands";
 import CoordinatorFinderModal from "./components/CoordinatorFinderModal";
 import OpenInPickerModal from "./components/OpenInPickerModal";
@@ -500,17 +501,11 @@ function App() {
 	// To Do card through the same launch modal the board uses.
 	useEffect(() => {
 		const onLaunchRequested = (e: Event) => {
-			const detail = (e as CustomEvent<LaunchRequestedDetail>).detail;
-			// A harness task has no agent or variants to pick: start it, or ignore an add-attempts ask.
-			if (isDev3Variant(detail.task)) {
-				if (detail.mode !== "addAttempts") void startHarnessTask({ task: detail.task, project: detail.project, dispatch, t });
-				return;
-			}
-			setLaunchModal(detail);
+			setLaunchModal((e as CustomEvent<LaunchRequestedDetail>).detail);
 		};
 		window.addEventListener(LAUNCH_REQUESTED_EVENT, onLaunchRequested);
 		return () => window.removeEventListener(LAUNCH_REQUESTED_EVENT, onLaunchRequested);
-	}, [dispatch, t]);
+	}, []);
 	// Lightbox for images an agent surfaced via `dev3 show-image`, bound to a task.
 	// `newIds` freezes which images were unread at open time: opening marks them
 	// read, so without the snapshot the "these three are new" highlight would
@@ -3568,6 +3563,7 @@ function App() {
 						hasTask: Boolean(routeTaskId(state.route)),
 						projectId: getProjectIdForRoute(state.route) ?? null,
 						taskId: routeTaskId(state.route),
+						harnessTask: isHarnessTaskIn(state, routeTaskId(state.route)),
 						isVirtual: state.projects.find((p) => p.id === getProjectIdForRoute(state.route))?.kind === "virtual",
 						gitless: (() => {
 							const project = state.projects.find((p) => p.id === getProjectIdForRoute(state.route));
@@ -3626,9 +3622,7 @@ function App() {
 					onCreateAndRun={(task, project) => {
 						setCreateTaskProjectId(null);
 						setCreateTaskInitialText("");
-						// No agent or variants to pick for a harness task: the host starts it.
-						if (isDev3Variant(task)) void startHarnessTask({ task, project, dispatch, t });
-						else setLaunchModal({ task, targetStatus: "in-progress", project });
+						setLaunchModal({ task, targetStatus: "in-progress", project });
 					}}
 					onOpenAutomations={(project) => {
 						setCreateTaskProjectId(null);

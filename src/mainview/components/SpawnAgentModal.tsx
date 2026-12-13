@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { withoutDev3Agent } from "../../shared/dev3-agent";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task } from "../../shared/types";
 import type { HandoffPreview } from "../../shared/conversation-handoff-model";
 import { CONVERSATION_SOURCE_LABELS } from "../../shared/conversation-import-model";
@@ -68,7 +69,9 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 		Promise.all([
 			api.request.getAgents(),
 			api.request.getGlobalSettings(),
-		]).then(([a, gs]) => {
+		]).then(([served, gs]) => {
+			// Spawned agents are terminal panes: dev3 is neither offered nor a fallback default.
+			const a = withoutDev3Agent(served);
 			setAgents(a);
 			setGlobalSettings(gs);
 

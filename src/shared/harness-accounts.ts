@@ -23,6 +23,11 @@ export interface HarnessAccountsState {
 	defaultId: string | null;
 }
 
+/** The one rule for the account a dev3 launch with no pick runs on, host and renderer alike: the default while it exists, else the first signed in. */
+export function dev3FallbackAccount<T extends { id: string }>(accounts: readonly T[], defaultId: string | null | undefined, signedIn: (account: T) => boolean): T | null {
+	return accounts.find((account) => account.id === defaultId) ?? accounts.find(signedIn) ?? null;
+}
+
 /** A way into one provider, from the bundled runtime's own capabilities. */
 export interface HarnessSignInProvider {
 	id: string;

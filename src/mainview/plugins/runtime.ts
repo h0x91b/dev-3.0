@@ -3,7 +3,7 @@ import * as ReactJsxRuntime from "react/jsx-runtime";
 import * as ReactDom from "react-dom";
 import * as Cordis from "cordis";
 import type { Context, Fiber } from "cordis";
-import { extensionCommandId, extensionViewId, type ExtensionsOverview, type InstalledExtension } from "../../shared/extensions";
+import { extensionCommandId, extensionItemId, extensionViewId, HARNESS_SLOT_KINDS, type ExtensionsOverview, type InstalledExtension } from "../../shared/extensions";
 import { EXTENSION_FAILURE_HISTORY_LIMIT, type ExtensionFailureKind, type ExtensionFailureRecord, type ExtensionFailureReport, type ExtensionFailuresSnapshot } from "../../shared/extension-failures";
 import { api } from "../rpc";
 import { getAppRoot, observeAppSlots, resetAppRootForTests } from "./root";
@@ -371,8 +371,9 @@ function isPlugin(value: unknown): boolean {
 async function loadExtension(ext: InstalledExtension): Promise<void> {
 	const manifest = ext.manifest!;
 	// One entry per manifest kind, keyed by its slot name; a slot not listed here refuses the extension.
-	const declared = new Map([
+	const declared = new Map<string, ReadonlySet<string>>([
 		["boardViews", new Set(manifest.contributes.boardViews.map((view) => extensionViewId(manifest.id, view.id)))],
+		...HARNESS_SLOT_KINDS.map((kind) => [kind, new Set((manifest.contributes[kind] ?? []).map((item) => extensionItemId(manifest.id, item.id)))] as const),
 		["commands", new Set((manifest.contributes.commands ?? []).map((command) => extensionCommandId(manifest.id, command.id)))],
 	]);
 	let url: string | null = null;
@@ -423,7 +424,8 @@ async function reconcile(overview: ExtensionsOverview): Promise<void> {
 		/* no storage */
 	}
 	const wanted = overview.enabled && !skipOnce
-		? overview.extensions.filter((ext) => ext.status === "active" && ext.manifest)
+		? // An extension with only an agent part has nothing for this window: dev3's turns load it, not the renderer.
+			overview.extensions.filter((ext) => ext.status === "active" && ext.manifest?.main)
 		: [];
 	const wantedIds = new Set(wanted.map((ext) => ext.id));
 	for (const id of [...extensionFibers.keys()]) if (!wantedIds.has(id)) unloadExtension(id);
@@ -512,7 +514,7 @@ export function startPlugins(builtins: readonly BuiltinPlugin[]): void {
 export function hasLoadedExtensions(): boolean {
 	if (extensionFibers.size > 0) return true;
 	const overview = snapshot.overview;
-	return !!overview?.enabled && overview.extensions.some((ext) => ext.status === "active");
+	return !!overview?.enabled && overview.extensions.some((ext) => ext.status === "active" && ext.manifest?.main);
 }
 
 /**

@@ -1,3 +1,4 @@
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { createPortal } from "react-dom";
 import { useState, type Dispatch, type ReactNode } from "react";
 import type { Project, Task } from "../../shared/types";
@@ -42,9 +43,11 @@ export function useTaskSessionController({ task, project, dispatch }: SessionCon
 		const paneCount = task.sessionState?.panes?.length ?? 0;
 		const confirmed = await confirm({
 			title: t("task.hibernateConfirmTitle"),
-			message: paneCount > 1
-				? `${t("task.hibernateConfirmBody")}\n\n${t("task.hibernateConfirmMulti", { count: String(paneCount) })}`
-				: t("task.hibernateConfirmBody"),
+			message: isDev3Variant(task)
+				? t("task.hibernateConfirmBodyDev3")
+				: paneCount > 1
+					? `${t("task.hibernateConfirmBody")}\n\n${t("task.hibernateConfirmMulti", { count: String(paneCount) })}`
+					: t("task.hibernateConfirmBody"),
 			confirmLabel: t("task.hibernateConfirmCta"),
 			danger: true,
 			info: { title: task.title },

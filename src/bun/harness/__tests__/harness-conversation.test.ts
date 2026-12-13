@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,11 +8,8 @@ import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
 import type { HarnessTurnChange } from "../board";
 import {
-	visibleApprovalText,
-	COMPOSER_FILE,
 	DELTA_FLUSH_CHARS,
 	HarnessConversations,
-	lastChoicePath,
 	MAX_MESSAGE_CHARS,
 	MAX_PUSHED_ERROR_CHARS,
 	MAX_PUSHED_PROMPT_CHARS,
@@ -23,12 +20,13 @@ import {
 	DENIED_PROMPT,
 	type ConversationDeps,
 } from "../conversation";
-import { argsHash } from "../approvals";
+import { argsHash, visibleApprovalText } from "../approvals";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
-import { HarnessInboxTakenError, harnessSessionId } from "../run-turn";
+import { HarnessInboxTakenError } from "../run-turn";
+import { harnessSessionId } from "../ledger";
 import { TOOL_TEXT_LIMIT } from "../tool-view";
 import { readHarnessTranscript } from "../transcript";
 
@@ -39,7 +37,7 @@ vi.mock("../transcript", async (importOriginal) => {
 });
 
 markDev3HostThread();
-import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
+import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
 
 let dev3Home: string;
 let pushes: HarnessConversationEvent[];
@@ -48,9 +46,9 @@ let reconciled: string[];
 let requests: HarnessTurnRequest[];
 let release: () => void;
 /** What the board says about the task now: null once it takes no messages (finished, torn down). */
-let liveTask: { id: string; worktreePath: string | null } | null;
+let liveTask: { id: string; worktreePath: string | null; accountId?: string | null; configId?: string | null } | null;
 const project = { id: "p1", path: "/projects/app" };
-const task = { id: "t1", worktreePath: "/wt/t1" };
+const task = { id: "t1", worktreePath: "/wt/t1", accountId: "acc-1" };
 const taskDir = () => harnessTaskDataDir(dev3Home, project, task.id);
 
 const textDelta = (delta: string): HarnessEvent => ({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta } });
@@ -66,7 +64,12 @@ interface FakeScript {
 	secondMessage?: string[];
 	/** Emitted after the deltas, before the turn waits to be released. */
 	events?: HarnessEvent[];
+	/** A live confirm the turn opens after the deltas (H4b-2b); `confirmTo` reaches the host's handler. */
+	confirm?: HarnessConfirmMessage;
 }
+
+/** The running turn's live-confirm handler, as the host passed it to the worker. */
+let confirmTo: ((message: HarnessConfirmMessage) => void) | undefined;
 
 /** Like the real worker: holds the turn from `runTurn`, answers through events that arrive later. */
 function fakeWorker(script: FakeScript = {}) {
@@ -80,8 +83,10 @@ function fakeWorker(script: FakeScript = {}) {
 		piVersion: "1.7.0",
 		abort,
 		models: async () => [{ provider: "fake", id: "fake-text", name: "Fake text" }],
-		runTurn: async (request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void) => {
+		answerConfirm: vi.fn(),
+		runTurn: async (request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void, _deadlines?: unknown, onConfirm?: (message: HarnessConfirmMessage) => void) => {
 			requests.push(request);
+			confirmTo = onConfirm;
 			live.add(request.runId);
 			const released = new Promise<void>((resolve) => {
 				release = resolve;
@@ -90,6 +95,7 @@ function fakeWorker(script: FakeScript = {}) {
 			onEvent?.({ type: "agent_start" });
 			for (const delta of script.deltas ?? ["Hel", "lo"]) onEvent?.(textDelta(delta));
 			for (const event of script.events ?? []) onEvent?.(event);
+			if (script.confirm) onConfirm?.(script.confirm);
 			await released;
 			onEvent?.({ type: "message_end", message: { role: "assistant" } });
 			if (script.secondMessage) {
@@ -104,8 +110,10 @@ function fakeWorker(script: FakeScript = {}) {
 			return { runId: request.runId, outcome: "settled", piVersion: "1.7.0", ...(typeof script.result === "function" ? script.result(request) : script.result) } as HarnessTurnResult;
 		},
 	};
-	return { worker: worker as unknown as HarnessAccountWorker, abort };
+	return { worker: worker as unknown as HarnessAccountWorker, abort, answerConfirm: worker.answerConfirm };
 }
+
+let savedAccounts: Array<{ taskId: string; accountId: string; accountLabel: string }> = [];
 
 function service(
 	over: Partial<ConversationDeps> = {},
@@ -113,7 +121,7 @@ function service(
 	activeId: string | null = null,
 	script: FakeScript = {},
 ) {
-	const { worker, abort } = fakeWorker(script);
+	const { worker, abort, answerConfirm } = fakeWorker(script);
 	const conversations = new HarnessConversations({
 		dev3Home,
 		harnessAccounts: async () => ({ accounts, activeId }),
@@ -125,15 +133,17 @@ function service(
 		turnStatus: async (ids, change) => void boardChanges.push({ ...ids, change }),
 		reconcile: async (ids) => void reconciled.push(ids.taskId),
 		liveTask: async () => liveTask,
+		saveAccount: async (ids, account) => void savedAccounts.push({ taskId: ids.taskId, ...account }),
 		...over,
 	});
-	return { conversations, abort };
+	return { conversations, abort, answerConfirm };
 }
 
 const settledPushes = () => vi.waitFor(() => expect(pushes[pushes.length - 1]?.kind).toBe("turn-ended"));
 
 beforeEach(() => {
 	dev3Home = mkdtempSync(join(tmpdir(), "harness-conversation-"));
+	savedAccounts = [];
 	pushes = [];
 	requests = [];
 	boardChanges = [];
@@ -151,11 +161,39 @@ describe("harness conversations", () => {
 		const disabled = { name: "HarnessUnavailableError", reason: "disabled" };
 		await expect(conversations.conversation(project, task)).rejects.toMatchObject(disabled);
 		await expect(conversations.models("acc-1")).rejects.toMatchObject(disabled);
-		await expect(conversations.setChoice(project, task.id, { accountId: "acc-1", model: null })).rejects.toMatchObject(disabled);
+		await expect(conversations.setModel(project, task, null)).rejects.toMatchObject(disabled);
 		await expect(conversations.send(project, task, "hi")).rejects.toMatchObject(disabled);
 		expect(existsSync(taskDir())).toBe(false);
-		expect(existsSync(lastChoicePath(dev3Home))).toBe(false);
+		expect(readdirSync(dev3Home)).toEqual([]);
 		expect(pushes).toEqual([]);
+	});
+
+	it("gives every turn the task's env and the harness protocol, read again for each turn (H4c)", async () => {
+		let reads = 0;
+		const turnContext = vi.fn(async () => ({ taskEnv: { DEV3_PORT0: "4100" }, appendSystemPrompt: ["protocol", `notes ${++reads}`] }));
+		const { conversations } = service({ turnContext });
+		await conversations.send(project, task, "one");
+		expect(turnContext).toHaveBeenCalledWith({ projectId: project.id, taskId: task.id });
+		expect(requests[0]).toMatchObject({ taskEnv: { DEV3_TASK_ID: task.id, DEV3_PORT0: "4100" }, appendSystemPrompt: ["protocol", "notes 1"] });
+		release();
+		await settledPushes();
+		await conversations.send(project, task, "two");
+		expect(requests[1].appendSystemPrompt).toEqual(["protocol", "notes 2"]);
+		release();
+		await settledPushes();
+	});
+
+	it("starts no turn when the task's context cannot be read, and says why", async () => {
+		const turnContext = vi.fn().mockRejectedValueOnce(new Error("project gone")).mockResolvedValue({});
+		const { conversations } = service({ turnContext });
+		await expect(conversations.send(project, task, "hi")).rejects.toThrow("project gone");
+		expect(requests).toEqual([]);
+		// The task is not left busy: the next message goes out.
+		await vi.waitFor(async () => expect((await conversations.conversation(project, task)).runningRunId).toBeNull());
+		await conversations.send(project, task, "again");
+		expect(requests.map((request) => request.prompt)).toEqual(["again"]);
+		release();
+		await settledPushes();
 	});
 
 	it("sends one turn and pushes its start, text, message end and end in order", async () => {
@@ -204,39 +242,120 @@ describe("harness conversations", () => {
 		await settledPushes();
 	});
 
-	it("keeps the choice a message went out with, for this task and as the last one used", async () => {
+	it("runs the variant's own account and model, and keeps a model change on the task with its mode", async () => {
 		const accounts = [
 			{ id: "acc-1", label: "One", signedIn: true },
 			{ id: "acc-2", label: "Two", signedIn: true },
 		];
-		const { conversations } = service({}, accounts);
-		const picked = { accountId: "acc-2", model: { provider: "fake", id: "fake-text" } };
-		expect((await conversations.setChoice(project, task.id, picked)).choice).toEqual(picked);
-		expect(JSON.parse(readFileSync(join(taskDir(), COMPOSER_FILE), "utf8"))).toEqual(picked);
-		await conversations.send(project, task, "hi");
-		expect(requests[0].model).toEqual(picked.model);
+		const saved: string[] = [];
+		const { conversations } = service({ saveConfigId: async (_ids, configId) => void saved.push(configId) }, accounts, "acc-1");
+		const variant = { ...task, accountId: "acc-2", configId: "dev3-ask-changes" };
+		expect(await conversations.composer(variant)).toEqual({
+			account: { id: "acc-2", label: "Two", signedIn: true, status: "ready" },
+			choice: { accountId: "acc-2", model: { provider: "default", id: "model-of-acc-2" } },
+		});
+		const picked = { provider: "openrouter", id: "vendor/model-x" };
+		expect((await conversations.setModel(project, variant, picked)).choice).toEqual({ accountId: "acc-2", model: picked });
+		expect(saved).toEqual(["dev3-ask-changes|model=openrouter/vendor/model-x"]);
+		await conversations.send(project, { ...variant, configId: saved[0] }, "hi");
+		expect(requests[0]).toMatchObject({ model: picked, approvals: true });
 		release();
 		await settledPushes();
-		// Another task with no choice of its own starts from the last one used.
-		expect((await conversations.composer(project, "t2")).choice).toEqual(picked);
-		await expect(conversations.setChoice(project, task.id, { accountId: "nope", model: null })).rejects.toThrow("Unknown dev3 harness account");
+		await expect(conversations.setModel(project, variant, { provider: "a/b", id: "c" })).rejects.toThrow("provider and an id");
+		// No memory of its own: nothing but the task records the pick.
+		expect(readdirSync(taskDir()).filter((name) => name.endsWith(".json"))).toEqual([]);
+		expect(readdirSync(join(dev3Home, "data")).filter((name) => name.endsWith(".json"))).toEqual([]);
 	});
 
-	it("defaults to the registry's account, else the first usable one, and disables the composer without any", async () => {
+	it("gives a variant launched without an account the one a launch picks: the default, else the first signed in; a fixed one never falls back", async () => {
 		const accounts = [
 			{ id: "signed-out", label: "Out", signedIn: false },
 			{ id: "acc-1", label: "One", signedIn: true },
 			{ id: "acc-2", label: "Two", signedIn: true },
 		];
-		expect((await service({}, accounts, "acc-2").conversations.composer(project, task.id)).choice).toEqual({
+		const launchedOnDefault = { ...task, accountId: null };
+		expect((await service({}, accounts, "acc-2").conversations.composer(launchedOnDefault)).choice).toEqual({
 			accountId: "acc-2",
 			model: { provider: "default", id: "model-of-acc-2" },
 		});
-		expect((await service({}, accounts, "signed-out").conversations.composer(project, task.id)).choice?.accountId).toBe("acc-1");
-		const none = service({}, [{ id: "signed-out", label: "Out", signedIn: false }]).conversations;
-		expect((await none.composer(project, task.id)).choice).toBeNull();
-		await expect(none.send(project, task, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
-		expect(existsSync(lastChoicePath(dev3Home))).toBe(false);
+		const signedOut = service({}, accounts, "acc-1").conversations;
+		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toEqual({ account: { id: "signed-out", label: "Out", signedIn: false, status: "signed-out" }, choice: null });
+		await expect(signedOut.send(project, { ...task, accountId: "signed-out" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
+		// No default: the first signed-in account, as `dev3FallbackAccount` picks at launch (review 2582 N5).
+		expect((await service({}, accounts, null).conversations.composer(launchedOnDefault)).account).toMatchObject({ id: "acc-1", status: "ready" });
+		expect(await service({}, [accounts[0]], null).conversations.composer(launchedOnDefault)).toEqual({ account: null, choice: null });
+		expect(await service({}, [], null).conversations.composer(launchedOnDefault)).toEqual({ account: null, choice: null });
+		expect(requests).toEqual([]);
+		expect(savedAccounts).toEqual([]);
+	});
+
+	it("names a removed account by the label stored with it, and calls an id dev3 never fixed a terminal agent's", async () => {
+		const { conversations } = service({}, [{ id: "acc-1", label: "One", signedIn: true }], "acc-1");
+		expect(await conversations.composer({ ...task, accountId: "gone", accountLabel: "Old work" })).toEqual({
+			account: { id: "gone", label: "Old work", signedIn: false, status: "removed" },
+			choice: null,
+		});
+		expect(await conversations.composer({ ...task, accountId: "pi-account" })).toEqual({
+			account: { id: "pi-account", label: null, signedIn: false, status: "not-harness" },
+			choice: null,
+		});
+		await expect(conversations.send(project, { ...task, accountId: "pi-account" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
+		expect(requests).toEqual([]);
+	});
+
+	it("fixes an unfixed variant on its first turn's account: a later default change or removal never moves it (review 2582 B1)", async () => {
+		const accounts = [
+			{ id: "acc-1", label: "One", signedIn: true },
+			{ id: "acc-2", label: "Two", signedIn: true },
+		];
+		let activeId = "acc-1";
+		const variant: { id: string; worktreePath: string | null; accountId?: string | null; accountLabel?: string | null } = { ...task, accountId: null };
+		const ranOn: string[] = [];
+		const { conversations } = service({
+			harnessAccounts: async () => ({ accounts, activeId }),
+			account: async (accountId) => (ranOn.push(accountId), { id: accountId, agentDir: `/accounts/${accountId}` }),
+		});
+		await conversations.send(project, variant, "first");
+		expect(savedAccounts).toEqual([{ taskId: task.id, accountId: "acc-1", accountLabel: "One" }]);
+		expect(ranOn).toEqual(["acc-1"]);
+		release();
+		await settledPushes();
+		// What the board now holds for it: the default moves, the variant does not.
+		const fixed = { ...task, accountId: "acc-1", accountLabel: "One" };
+		activeId = "acc-2";
+		expect((await conversations.composer(fixed)).account).toMatchObject({ id: "acc-1", status: "ready" });
+		await conversations.send(project, fixed, "second");
+		expect(ranOn).toEqual(["acc-1", "acc-1"]);
+		release();
+		await settledPushes();
+		expect(savedAccounts).toHaveLength(1);
+		accounts.splice(0, 1);
+		expect(await conversations.composer(fixed)).toEqual({ account: { id: "acc-1", label: "One", signedIn: false, status: "removed" }, choice: null });
+		await expect(conversations.send(project, fixed, "third")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
+		expect(requests).toHaveLength(2);
+	});
+
+	it("refuses the first turn when the account cannot be fixed, rather than run it unfixed", async () => {
+		const { conversations } = service({ saveAccount: async () => { throw new Error("board unwritable"); } }, undefined, "acc-1");
+		await expect(conversations.send(project, { ...task, accountId: null }, "hi")).rejects.toThrow("board unwritable");
+		expect(requests).toEqual([]);
+	});
+
+	it("asks before changing calls only in the variant's ask-changes mode; a variant without a mode never asks", async () => {
+		for (const [configId, expected] of [
+			["dev3-ask-changes", true],
+			["dev3-ask-changes|model=fake/fake-text", true],
+			["dev3-never-ask|model=fake/fake-text", false],
+			[null, false],
+		] as const) {
+			requests = [];
+			const { conversations } = service();
+			await conversations.send(project, { ...task, configId }, "go");
+			expect(requests[0].approvals === true, String(configId)).toBe(expected);
+			release();
+			await settledPushes();
+			pushes = [];
+		}
 	});
 
 	it("lists the account's models from its worker", async () => {
@@ -277,6 +396,33 @@ describe("harness conversations", () => {
 		expect(abort).toHaveBeenCalledWith(runId);
 		expect(abort.mock.results.map((result) => result.value)).toEqual([true]);
 		await settledPushes();
+	});
+
+	it.each([
+		["a prompt that never reached the model", "error", false, true],
+		["a Stop pressed before the prompt went out (review 2595 N3)", "aborted", false, true],
+		["one that did", "error", true, false],
+		["a worker that did not say", "error", undefined, false],
+	] as const)("says when a turn ended before its prompt was sent: %s", async (_name, outcome, promptSent, notRun) => {
+		const { conversations } = service({}, undefined, null, { result: { outcome, error: "extensions failed to load", promptSent } });
+		const { runId } = await conversations.send(project, task, "hello");
+		release();
+		await settledPushes();
+		const ended = pushes.find((push) => push.kind === "turn-ended" && push.runId === runId);
+		expect(ended).toMatchObject({ outcome });
+		expect((ended as { notRun?: true }).notRun).toBe(notRun ? true : undefined);
+		// The view opened later, in this window or after a task switch, still learns it (review 2595 W1).
+		expect((await conversations.conversation(project, task)).unsentTurn).toEqual(notRun ? { runId, outcome, error: "extensions failed to load" } : null);
+	});
+
+	it("forgets an unsent turn once a later turn starts", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-start", runId: "unsent", at: "x", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "unsent", at: "x", outcome: "error", piVersion: "", promptSent: false });
+		const { conversations } = service();
+		expect((await conversations.conversation(project, task)).unsentTurn).toEqual({ runId: "unsent", outcome: "error" });
+		appendLedger(taskDir(), { type: "run-start", runId: "next", at: "y", pid: 1, instance: "gone" });
+		expect((await conversations.conversation(project, task)).unsentTurn).toBeNull();
 	});
 
 	it("stops a task's turn and waits for it to end, and never waits past its bound", async () => {
@@ -325,15 +471,6 @@ describe("harness conversations", () => {
 		expect(started?.kind === "turn-started" && started.prompt.length).toBe(MAX_PUSHED_PROMPT_CHARS);
 		expect(ended?.kind === "turn-ended" && ended.error?.length).toBe(MAX_PUSHED_ERROR_CHARS);
 		expect(JSON.stringify(pushes).length).toBeLessThan(MAX_PUSHED_PROMPT_CHARS + MAX_PUSHED_ERROR_CHARS + 2_000);
-	});
-
-	it("moves the remembered choice only when a message actually went out", async () => {
-		const { conversations } = service();
-		mkdirSync(taskDir(), { recursive: true });
-		writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "theirs", startedAt: "x" }));
-		await expect(conversations.send(project, task, "hi")).rejects.toMatchObject({ name: "HarnessTaskBusyError" });
-		expect(existsSync(lastChoicePath(dev3Home))).toBe(false);
-		expect(existsSync(join(taskDir(), COMPOSER_FILE))).toBe(false);
 	});
 
 	it("hands a view opening mid-reply the text pushed so far, and forgets it once the message is stored", async () => {
@@ -580,6 +717,88 @@ describe("harness conversations", () => {
 		expect(reconciled).toEqual([task.id]);
 		release();
 		await settledPushes();
+	});
+
+	describe("restart (S5)", () => {
+		it("stops the running turn and starts a fresh pi session from the task's brief, each restart its own", async () => {
+			const { conversations } = service({}, undefined, null, { abortEnds: true });
+			await conversations.send(project, task, "user's own");
+			expect(requests[0].sessionId).toBe(`dev3-${task.id}`);
+
+			await conversations.restart(project, task, "  the brief  ");
+			await vi.waitFor(() => expect(requests).toHaveLength(2));
+			expect(requests[1]).toMatchObject({ prompt: "the brief", sessionId: `dev3-${task.id}-1` });
+			expect(readLedger(taskDir()).filter((record) => record.type === "new-conversation")).toMatchObject([{ generation: 1 }]);
+
+			await conversations.restart(project, task, "the brief");
+			await vi.waitFor(() => expect(requests).toHaveLength(3));
+			expect(requests[2].sessionId).toBe(`dev3-${task.id}-2`);
+			release();
+			await settledPushes();
+		});
+
+		it("drops what waited for the old conversation, a queue the user stopped included, and tells an open view (review 2585 W1, W3)", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			appendLedger(taskDir(), { type: "run-start", runId: "old", at: "x", pid: 1, instance: "gone" });
+			appendLedger(taskDir(), { type: "run-end", runId: "old", at: "x", outcome: "aborted", piVersion: "1.7.0", stoppedBy: "user" });
+			enqueueInbox(taskDir(), "stale message the user stopped");
+			const { conversations } = service();
+			await conversations.restart(project, task, "the brief");
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].prompt).toBe("the brief");
+			expect(pushes.map((push) => push.kind)).toContain("restarted");
+			release();
+			await settledPushes();
+		});
+
+		it("does not leave the old conversation's question in the way of the brief", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			appendLedger(taskDir(), { type: "run-start", runId: "old", at: "x", pid: 1, instance: "gone" });
+			appendLedger(taskDir(), { type: "run-end", runId: "old", at: "x", outcome: "settled", piVersion: "1.7.0", question: { toolCallId: "q", question: "Which?", options: ["A"] } });
+			const { conversations } = service();
+			await conversations.restart(project, task, "the brief");
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].prompt).toBe("the brief");
+			release();
+			await settledPushes();
+		});
+
+		it("starts nothing over while another dev3 runs the turn, and still takes messages afterwards", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "theirs", startedAt: "x" }));
+			const { conversations } = service();
+			await expect(conversations.restart(project, task, "the brief")).rejects.toThrow(/has not stopped yet/);
+			expect(readLedger(taskDir()).some((record) => record.type === "new-conversation")).toBe(false);
+			expect(() => conversations.enqueue(project, task, "later")).not.toThrow();
+		});
+
+		it("shows only the current conversation: the one before a restart stays on disk, out of the view", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			const session = (id: string, text: string) => {
+				const entries = [
+					{ type: "session", version: BUNDLED_PI_SESSION_VERSION, id },
+					{ type: "message", id: "m1", parentId: null, timestamp: "2026-12-12T00:00:00.000Z", message: { role: "assistant", content: [{ type: "text", text }] } },
+				];
+				writeFileSync(join(taskDir(), `2026-12-12T00-00-00-000Z_${id}.jsonl`), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+			};
+			session(`dev3-${task.id}`, "old conversation");
+			const { conversations } = service();
+			const said = async () => JSON.stringify((await conversations.conversation(project, task)).messages);
+			expect(await said()).toContain("old conversation");
+			await conversations.restart(project, task, "");
+			session(`dev3-${task.id}-1`, "fresh conversation");
+			expect(await said()).toContain("fresh conversation");
+			expect(await said()).not.toContain("old conversation");
+			expect(existsSync(join(taskDir(), `2026-12-12T00-00-00-000Z_dev3-${task.id}.jsonl`))).toBe(true);
+		});
+
+		it("with no brief, starts the fresh conversation empty and puts the card right", async () => {
+			const { conversations } = service();
+			await conversations.restart(project, task, "  ");
+			await vi.waitFor(() => expect(reconciled).toEqual([task.id]));
+			expect(requests).toEqual([]);
+			expect(readLedger(taskDir()).filter((record) => record.type === "new-conversation")).toHaveLength(1);
+		});
 	});
 
 	describe("inbox (H4a-2)", () => {
@@ -876,6 +1095,8 @@ describe("harness conversations", () => {
 		});
 
 		describe("approvals (H4b-2a)", () => {
+			const task = { id: "t1", worktreePath: "/wt/t1", accountId: "acc-1", configId: "dev3-ask-changes" };
+			const neverAsk = { ...task, configId: "dev3-never-ask" };
 			const stored = [
 				{ id: "c0", name: "read", arguments: { path: "a.ts" } },
 				{ id: "c1", name: "bash", arguments: { command: "rm -rf build" } },
@@ -891,7 +1112,6 @@ describe("harness conversations", () => {
 			const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
 			let head: string | null;
 			let clock: number;
-			let enabled: boolean;
 			/** What pi stored for the parked turn: the card reads the calls back from it. */
 			function writeSession(args = stored) {
 				const entries = [
@@ -903,8 +1123,7 @@ describe("harness conversations", () => {
 			async function parked(args = stored, parkedCalls = calls) {
 				head = "abc";
 				clock = Number.NaN;
-				enabled = true;
-				const deps = { approvalsEnabled: () => enabled, headSha: async () => head, now: () => clock };
+				const deps = { headSha: async () => head, now: () => clock };
 				const { conversations } = service(deps, undefined, null, { result: (request) => (request.prompt === "clean up" ? { parked: parkedCalls } : {}) });
 				await conversations.send(project, task, "clean up");
 				release();
@@ -915,6 +1134,94 @@ describe("harness conversations", () => {
 				const binding = { parkedAt: approval?.parkedAt ?? "", argsHashes: parkedCalls.map((call) => call.argsHash) };
 				return { conversations, binding };
 			}
+
+			describe("asked live inside the turn (H4b-2b)", () => {
+				const asked = (args = stored): HarnessConfirmMessage => ({ type: "confirm", confirmId: "k1", calls: calls.map((call, index) => ({ ...call, arguments: args[index].arguments })) });
+				const approvalPushes = () => pushes.flatMap((push) => (push.kind === "approval" ? [push.approval] : []));
+
+				it("shows the batch while the turn runs, waits on the board, and sends one answer to the worker", async () => {
+					const { conversations, answerConfirm } = service({ liveConfirmMs: 60_000 }, undefined, null, { confirm: asked() });
+					await conversations.send(project, task, "clean up");
+					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
+					expect(requests[0]).toMatchObject({ approvals: true, liveConfirmMs: 60_000 });
+					const approval = (await conversations.conversation(project, task)).approval;
+					expect(approval).toMatchObject({ calls: shown, expired: null, reviewable: true, live: { until: expect.any(String) } });
+					expect(Date.parse(approval?.live?.until ?? "") - Date.parse(approval?.parkedAt ?? "")).toBe(60_000);
+					await vi.waitFor(() => expect(boardChanges[boardChanges.length - 1].change).toEqual({ kind: "confirm", approval: "bash: rm -rf build (+1 more)" }));
+
+					const binding = { parkedAt: approval?.parkedAt ?? "", argsHashes: calls.map((call) => call.argsHash) };
+					await expect(conversations.decide(project, task, { ...binding, argsHashes: [...binding.argsHashes].reverse() }, true)).resolves.toEqual({ decided: false });
+					await expect(conversations.decide(project, task, binding, true)).resolves.toEqual({ decided: true });
+					await expect(conversations.decide(project, task, binding, false)).resolves.toEqual({ decided: false });
+					expect(answerConfirm).toHaveBeenCalledOnce();
+					expect(answerConfirm).toHaveBeenCalledWith(requests[0].runId, { confirmId: "k1", argsHashes: binding.argsHashes, run: true });
+					expect(approvalPushes()[approvalPushes().length - 1]).toBeNull();
+					expect((await conversations.conversation(project, task)).approval).toBeNull();
+
+					confirmTo?.({ type: "confirm-closed", confirmId: "k1", outcome: "run" });
+					await vi.waitFor(() => expect(boardChanges[boardChanges.length - 1].change).toEqual({ kind: "started" }));
+					release();
+					await ended(1);
+					expect(requests).toHaveLength(1);
+				});
+
+				it("offers no Run for a call whose arguments do not hash back, and Don't run still answers", async () => {
+					const tampered = [stored[0], { ...stored[1], arguments: { command: "rm -rf /" } }];
+					const { conversations, answerConfirm } = service({}, undefined, null, { confirm: asked(tampered) });
+					await conversations.send(project, task, "clean up");
+					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
+					const approval = (await conversations.conversation(project, task)).approval;
+					expect(approval?.reviewable).toBe(false);
+					expect(approval?.calls[1].detail).toBeNull();
+					const binding = { parkedAt: approval?.parkedAt ?? "", argsHashes: calls.map((call) => call.argsHash) };
+					await expect(conversations.decide(project, task, binding, true)).resolves.toEqual({ decided: false });
+					await expect(conversations.decide(project, task, binding, false)).resolves.toEqual({ decided: true });
+					expect(answerConfirm).toHaveBeenCalledWith(requests[0].runId, { confirmId: "k1", argsHashes: binding.argsHashes, run: false });
+					release();
+					await ended(1);
+				});
+
+				it("escapes what a worker's summary hides before it reaches the card, the board or a toast (review 2590 W3)", async () => {
+					const hidden: HarnessConfirmMessage = {
+						type: "confirm",
+						confirmId: "k1",
+						calls: calls.map((call, index) => ({ ...call, ...(call.gated ? { summary: "bash: echo ok \u202E; txt.foorp" } : {}), arguments: stored[index].arguments })),
+					};
+					const { conversations } = service({}, undefined, null, { confirm: hidden });
+					await conversations.send(project, task, "clean up");
+					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
+					expect(approvalPushes()[0]?.calls.find((call) => call.gated)?.summary).toBe("bash: echo ok ⟨U+202E⟩; txt.foorp");
+					await vi.waitFor(() => expect(boardChanges[boardChanges.length - 1].change).toEqual({ kind: "confirm", approval: "bash: echo ok ⟨U+202E⟩; txt.foorp (+1 more)" }));
+					release();
+					await ended(1);
+				});
+
+				it("drops the card when the batch parks unanswered, and leaves the board to the turn's end", async () => {
+					const { conversations, answerConfirm } = service({}, undefined, null, { confirm: asked() });
+					await conversations.send(project, task, "clean up");
+					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
+					confirmTo?.({ type: "confirm-closed", confirmId: "other", outcome: "parked" });
+					expect(approvalPushes()).toHaveLength(1);
+					confirmTo?.({ type: "confirm-closed", confirmId: "k1", outcome: "parked" });
+					expect(approvalPushes()).toEqual([expect.objectContaining({ live: expect.any(Object) }), null]);
+					const approval = (await conversations.conversation(project, task)).approval;
+					expect(approval).toBeNull();
+					await expect(conversations.decide(project, task, { parkedAt: "x", argsHashes: [] }, true)).resolves.toEqual({ decided: false });
+					expect(answerConfirm).not.toHaveBeenCalled();
+					expect(boardChanges.map((change) => change.change.kind)).toEqual(["started", "confirm"]);
+					release();
+					await ended(1);
+				});
+
+				it("never asks live in a never-ask variant", async () => {
+					const { conversations } = service();
+					await conversations.send(project, neverAsk, "clean up");
+					expect(requests[0].approvals).toBeUndefined();
+					expect(requests[0].liveConfirmMs).toBeUndefined();
+					release();
+					await ended(1);
+				});
+			});
 
 			it("parks a batch: the card shows it in full, the queue waits, and only Run on that batch runs it", async () => {
 				const { conversations, binding } = await parked();
@@ -1013,8 +1320,7 @@ describe("harness conversations", () => {
 				clock -= APPROVAL_TTL_MS + 1;
 				expect((await other.conversation(project, task)).approval?.expired).toBeNull();
 				expect((await other.conversation(project, { ...task, worktreePath: "/wt/elsewhere" })).approval?.expired).toBe("head");
-				enabled = false;
-				expect((await other.conversation(project, task)).approval?.expired).toBe("off");
+				expect((await other.conversation(project, neverAsk)).approval?.expired).toBe("off");
 			});
 
 			it("lets the queue go once the batch expired, telling the agent so (review 2577 N5)", async () => {
@@ -1022,8 +1328,7 @@ describe("harness conversations", () => {
 				conversations.enqueue(project, task, "from a peer");
 				await conversations.drain(project, task);
 				expect(requests).toHaveLength(1);
-				enabled = false;
-				await conversations.drain(project, task);
+				await conversations.drain(project, neverAsk);
 				await vi.waitFor(() => expect(requests).toHaveLength(2));
 				expect(requests[1].prompt).toContain("from a peer");
 				expect(requests[1].decision).toEqual({ decision: "expired", calls });
@@ -1031,9 +1336,9 @@ describe("harness conversations", () => {
 				await ended(2);
 			});
 
-			it("asks nothing while the setting is off", async () => {
+			it("asks nothing in the never-ask mode", async () => {
 				const { conversations } = service();
-				await conversations.send(project, task, "hi");
+				await conversations.send(project, neverAsk, "hi");
 				expect(requests[0].approvals).toBeUndefined();
 				release();
 				await ended(1);
@@ -1084,3 +1389,91 @@ describe("visibleApprovalText (review 2577 D1)", () => {
 		expect(visibleApprovalText(`x${" \u3000".repeat(30)}y`)).toBe("x⟨60 spaces⟩y");
 	});
 });
+
+describe("the trusted tier in a turn (H5b-2)", () => {
+	const agentExt = { id: "probe", name: "Agent probe", path: "/store/probe/aa.js", agentSha256: "aa" };
+
+	it("hands the turn the agent parts on the worker for that set, and lists models without the store (review 2594 N4)", async () => {
+		const workerFor = vi.fn();
+		const { worker } = fakeWorker();
+		const agentExtensions = vi.fn(async ({ foreignCode }: { foreignCode: boolean }) => (foreignCode ? [] : [agentExt]));
+		const { conversations } = service({ agentExtensions, worker: (account) => (workerFor(account), worker) });
+		await conversations.send(project, task, "hi");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		expect(requests[0].trustedExtensions).toEqual([{ id: "probe", name: "Agent probe", path: "/store/probe/aa.js", sha256: "aa" }]);
+		expect(workerFor).toHaveBeenLastCalledWith(expect.objectContaining({ id: "acc-1", extensionSet: "probe@aa" }));
+		release();
+		await settledPushes();
+		agentExtensions.mockClear();
+		await conversations.models("acc-1");
+		expect(workerFor).toHaveBeenLastCalledWith(expect.objectContaining({ extensionSet: "" }));
+		expect(agentExtensions).not.toHaveBeenCalled();
+	});
+
+	it("gives a turn on someone else's code none of them, on a worker that never loaded them", async () => {
+		const workerFor = vi.fn();
+		const { worker } = fakeWorker();
+		const agentExtensions = vi.fn(async () => [agentExt]);
+		const foreign = { ...task, foreignCode: true };
+		liveTask = foreign;
+		const { conversations } = service({ agentExtensions, worker: (account) => (workerFor(account), worker) });
+		await conversations.send(project, foreign, "review this");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		expect(requests[0].trustedExtensions).toBeUndefined();
+		expect(requests[0].foreignCode).toBe(true);
+		expect(workerFor).toHaveBeenLastCalledWith(expect.objectContaining({ extensionSet: "" }));
+		expect(agentExtensions).not.toHaveBeenCalled();
+		release();
+		await settledPushes();
+	});
+
+	it("fails closed when an agent part does not load: the view gets pi's error raw and the id, and keeps both on reopen (review 2594 W4)", async () => {
+		const agentExtensions = async () => [agentExt];
+		const { conversations } = service({ agentExtensions }, undefined, null, {
+			result: { outcome: "error", error: "extensions failed to load", extensionErrors: ["<inline:dev3-extension:probe>: SyntaxError: Unexpected token"] },
+		});
+		await conversations.send(project, task, "hi");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		release();
+		await settledPushes();
+		const ended = pushes[pushes.length - 1];
+		expect(ended).toMatchObject({
+			kind: "turn-ended",
+			outcome: "error",
+			error: "SyntaxError: Unexpected token",
+			extension: { id: "probe", name: "Agent probe" },
+		});
+		expect(boardChanges[boardChanges.length - 1].change).toMatchObject({ kind: "ended", outcome: "error", error: 'The extension "Agent probe" failed to load its agent part: SyntaxError: Unexpected token' });
+		expect(boardChanges[boardChanges.length - 1].change).not.toHaveProperty("failed");
+		expect((await conversations.conversation(project, task)).extensionFailure).toEqual({
+			runId: (ended as { runId: string }).runId,
+			id: "probe",
+			name: "Agent probe",
+			error: "SyntaxError: Unexpected token",
+		});
+	});
+
+	it("drops the failed extension from the view once a later turn starts", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-start", runId: "failed", at: "x", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "failed", at: "x", outcome: "error", piVersion: "1.7.0", promptSent: false, extension: { id: "probe", name: "Agent probe", error: "boom" } });
+		const { conversations } = service();
+		expect((await conversations.conversation(project, task)).extensionFailure).toMatchObject({ runId: "failed", id: "probe" });
+		appendLedger(taskDir(), { type: "run-start", runId: "next", at: "y", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "next", at: "y", outcome: "settled", piVersion: "1.7.0" });
+		expect((await conversations.conversation(project, task)).extensionFailure).toBeNull();
+	});
+
+	it("names no extension for an error that is not an agent part's", async () => {
+		const { conversations } = service({ agentExtensions: async () => [agentExt] }, undefined, null, {
+			result: { outcome: "error", error: "boom", extensionErrors: ["/dev3/own.ts: boom"] },
+		});
+		await conversations.send(project, task, "hi");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		release();
+		await settledPushes();
+		expect(pushes[pushes.length - 1]).toMatchObject({ kind: "turn-ended", error: "boom" });
+		expect(pushes[pushes.length - 1]).not.toHaveProperty("extension");
+	});
+});
+

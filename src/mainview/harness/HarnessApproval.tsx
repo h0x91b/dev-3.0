@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { HarnessApproval, HarnessApprovalBinding, HarnessApprovalDecision, HarnessBlock } from "../../shared/harness-conversation";
-import { useT } from "../i18n";
-import { ToolCard } from "./HarnessBlocks";
+import { useLocale, useT } from "../i18n";
+import { ToolCardChain } from "../harness-slots/tool-renderers";
 
 interface ApprovalCardProps {
 	approval: HarnessApproval;
@@ -17,6 +17,7 @@ const EXPIRED_KEY = { head: "harness.approvalExpiredHead", age: "harness.approva
  */
 export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 	const t = useT();
+	const [locale] = useLocale();
 	const [sending, setSending] = useState(false);
 	const inFlight = useRef(false);
 	const [error, setError] = useState<string | null>(null);
@@ -93,8 +94,10 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
 							{t("harness.approvalDeny")}
 						</button>
 					</div>
-					<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid="harness-approval-write">
-						{t("harness.approvalWriteDeclines")}
+					<p className="mt-2 text-xs text-fg-3 text-pretty" data-testid={approval.live ? "harness-approval-live" : "harness-approval-write"}>
+						{approval.live
+							? t("harness.approvalLiveWaits", { time: new Date(approval.live.until).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) })
+							: t("harness.approvalWriteDeclines")}
 					</p>
 				</>
 			)}
@@ -167,7 +170,7 @@ export function ApprovalRecord({ decision, blocks, projectId, taskId }: { decisi
 			<p className="text-xs text-fg-3">{t(DECISION_KEY[decision] ?? "harness.approvalChanged")}</p>
 			{blocks.map((block) =>
 				block.kind === "tool" ? (
-					<ToolCard
+					<ToolCardChain
 						key={block.id}
 						id={block.id}
 						name={block.name}

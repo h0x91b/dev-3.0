@@ -2,7 +2,6 @@ import { Fragment, memo, useState, useRef, useEffect, useLayoutEffect, type Disp
 import { toast } from "../toast";
 import { createPortal } from "react-dom";
 import type { CodingAgent, DevServerSummary, Epic, PortInfo, Project, ResourceUsage, Task, TaskPRBadgeInfo, TaskStatus } from "../../shared/types";
-import { isDev3Variant } from "../../shared/dev3-agent";
 import { ACTIVE_STATUSES, getAllowedTransitions, getPreparingStageProgress, getTaskTitle, isCoordinatorTask, isTaskAgentless, isTaskDisconnected, projectDisplayName } from "../../shared/types";
 import { earlierPullRequests } from "../../shared/task-pull-requests";
 import { getTaskOpenMode, type AppAction, type Route } from "../state";
@@ -1373,7 +1372,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 							{devServerControl}
 							{watchButton}
 							<div className="flex-1" />
-							{isActive && !spawnVariantHidden && !isDev3Variant(task) && (
+							{isActive && !spawnVariantHidden && (
 								<Tooltip content={t("task.addVariant")} detail={t("ttip.task.addVariant")}>
 									<button
 										onClick={(e) => {

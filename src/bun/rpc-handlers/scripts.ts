@@ -17,6 +17,14 @@ import { parseMakefile } from "../makefile";
 import { runScript as runScriptInTmux } from "../script-runner";
 import { assertTaskWorkspacePresent } from "../task-workspace-guard";
 import { getPushMessage, log } from "./shared-pure";
+import type { Project, Task } from "../../shared/types";
+import type { Dev3RunKind, Dev3RunLog, Dev3RunView } from "../../shared/dev3-task-runs";
+import { isDev3Variant } from "../../shared/dev3-agent";
+import * as git from "../git";
+import { resolveRunnerCommand } from "../package-scripts";
+import { resolveMakeCommand } from "../makefile";
+import { dev3TaskEnv } from "../harness-task-env";
+import { dev3ScriptLogPath, listDev3Runs, readDev3RunLog, startDev3Run, stopDev3Run } from "../dev3-task-runs";
 
 async function parseRunnableScriptsHandler(params: {
 	taskId: string;
@@ -79,16 +87,19 @@ async function runScriptHandler(params: {
 		runner = isValidRunner(params.runner) ? params.runner : pkg.runner;
 	}
 
-	const socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
-	await runScriptInTmux({
-		taskId: task.id,
-		worktreePath: task.worktreePath,
-		scriptName: params.scriptName,
-		source,
-		runner,
-		placement: params.placement,
-		socket,
-	});
+	if (isDev3Variant(task)) {
+		await runDev3Script(project, task, task.worktreePath, params.scriptName, source, runner);
+	} else {
+		await runScriptInTmux({
+			taskId: task.id,
+			worktreePath: task.worktreePath,
+			scriptName: params.scriptName,
+			source,
+			runner,
+			placement: params.placement,
+			socket: task.tmuxSocket ?? DEFAULT_TMUX_SOCKET,
+		});
+	}
 
 	const storageKey = scriptStorageKey(source, params.scriptName);
 	const { task: updated } = await data.updateTaskWith(project, task.id, (t) => ({
@@ -108,7 +119,52 @@ async function runScriptHandler(params: {
 	return { ok: true };
 }
 
+/** A dev3 task has no pane for the script: it runs headless and its output goes to the task's Output tab. */
+async function runDev3Script(project: Project, task: Task, worktreePath: string, scriptName: string, source: ScriptSource, runner: ScriptRunner): Promise<void> {
+	const taskRoot = git.taskDir(project, task);
+	// A make target and a package script may share a name; the run's name keeps them apart.
+	const name = source === "make" ? `make ${scriptName}` : scriptName;
+	await startDev3Run({
+		taskRoot,
+		kind: "script",
+		name,
+		command: source === "make" ? resolveMakeCommand(scriptName) : resolveRunnerCommand(runner, scriptName),
+		cwd: worktreePath,
+		env: await dev3TaskEnv(project, task, worktreePath, task.branchName),
+		logPath: dev3ScriptLogPath(taskRoot, name),
+	});
+}
+
+async function listDev3RunsHandler(params: { taskId: string; projectId: string }): Promise<Dev3RunView[]> {
+	const project = await data.getProject(params.projectId);
+	const task = await data.getTask(project, params.taskId);
+	if (!isDev3Variant(task)) return [];
+	return listDev3Runs(git.taskDir(project, task));
+}
+
+function isRunKind(kind: unknown): kind is Dev3RunKind {
+	return kind === "dev-server" || kind === "script";
+}
+
+async function readDev3RunLogHandler(params: { taskId: string; projectId: string; kind: Dev3RunKind; name: string; lines?: number }): Promise<Dev3RunLog> {
+	if (!isRunKind(params.kind) || typeof params.name !== "string") throw new Error("invalid run");
+	const project = await data.getProject(params.projectId);
+	const task = await data.getTask(project, params.taskId);
+	const lines = Math.min(Math.max(Math.floor(params.lines ?? 400), 1), 2000);
+	return readDev3RunLog(git.taskDir(project, task), params.kind, params.name, lines) ?? { exists: false, text: "", bytes: 0 };
+}
+
+/** Stops a script run. A dev server is stopped through `stopDevServer`, which also waits for its ports. */
+async function stopDev3ScriptHandler(params: { taskId: string; projectId: string; name: string }): Promise<{ stopped: boolean }> {
+	const project = await data.getProject(params.projectId);
+	const task = await data.getTask(project, params.taskId);
+	return { stopped: await stopDev3Run(git.taskDir(project, task), "script", params.name) };
+}
+
 export const scriptsHandlers = {
 	parseRunnableScripts: parseRunnableScriptsHandler,
 	runScript: runScriptHandler,
+	listDev3Runs: listDev3RunsHandler,
+	readDev3RunLog: readDev3RunLogHandler,
+	stopDev3Script: stopDev3ScriptHandler,
 };

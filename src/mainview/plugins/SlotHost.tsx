@@ -45,7 +45,7 @@ export class SlotErrorBoundary extends Component<BoundaryProps, { error: Error |
 	}
 
 	componentDidCatch(error: Error, info: ErrorInfo) {
-		console.error(`[slots] ${this.props.slot} item ${this.props.resetKey || "(fallback)"} crashed:`, error, info.componentStack);
+		console.error(`[slots] ${this.props.slot} item ${this.props.itemId ?? (this.props.resetKey || "(fallback)")} crashed:`, error, info.componentStack);
 		reportSlotItemFailure(this.props.slot, this.props.itemId ?? this.props.resetKey, "render", "", error);
 		this.props.onCatch?.(error, info);
 	}

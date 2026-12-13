@@ -881,16 +881,6 @@ export const SETTINGS_ENTRIES = [
 		storage: "global",
 	},
 	{
-		id: "harness-approvals",
-		category: "system",
-		section: "advanced-experience",
-		titleKey: "settings.harnessApprovals",
-		descriptionKey: "settings.harnessApprovalsDesc",
-		anchor: "harness-approvals",
-		globalField: "harnessApprovals",
-		storage: "global",
-	},
-	{
 		id: "freeze-diagnostics",
 		category: "system",
 		section: "advanced-experience",
@@ -930,6 +920,9 @@ export type SettingsEntryAnchor = (typeof SETTINGS_ENTRIES)[number] extends infe
 
 /** GlobalSettings fields intentionally kept outside the visible settings registry. */
 export const SETTINGS_GLOBAL_FIELD_EXCLUSIONS = [
+	// Written by the Default agent row when it picks dev3; that row is registered under defaultAgentId.
+	"defaultLaunchAgentId",
+	"defaultLaunchConfigId",
 	"hiddenControls",
 	"personalHiddenControls",
 	"simplifiedModeSource",
@@ -979,6 +972,8 @@ export const SETTINGS_GLOBAL_FIELD_EXCLUSIONS = [
 export const GLOBAL_SETTINGS_FIELDS = [
 	"defaultAgentId",
 	"defaultConfigId",
+	"defaultLaunchAgentId",
+	"defaultLaunchConfigId",
 	"taskSortOrder",
 	"updateChannel",
 	"theme",
@@ -1003,7 +998,6 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"experimentalAgentTraffic",
 	"freezeDiagnosticsEnabled",
 	"experimentalOwnHarness",
-	"harnessApprovals",
 	"agentTrafficExperiment",
 	"playSoundOnTaskComplete",
 	"playSoundOnTaskQuestions",

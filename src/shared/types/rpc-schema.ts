@@ -8,6 +8,7 @@ import type { HandoffPreview, SpawnAgentResult } from "../conversation-handoff-m
 import type { TaskConversationView } from "../task-conversation-model";
 import type { AgentRateLimitsReport } from "../rate-limits";
 import type { LibraryReport } from "../library";
+import type { Dev3RunKind, Dev3RunLog, Dev3RunView } from "../dev3-task-runs";
 import type { AutoAccountPreview } from "../account-routing";
 import type { AccountLoginState, AgentAccount, AgentAccountKind, AgentAccountsState, ClaudePickLaunches, ClaudeSlotModels, PinnedClaudeLogin, ProjectClaudeLogin } from "../agent-accounts";
 import type { TerminalBackendIdentity } from "../terminal-backend-identity";
@@ -29,10 +30,9 @@ import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./ch
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
-import type { HarnessComposerChoice, HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption } from "../harness-conversation";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
-import type { DEV3_AGENT_ID } from "../dev3-agent";
 import type { TaskLineageIndex } from "./task-origin";
 import type { ColumnAgentConfig, ColumnAgentFailureReason, ColumnAgentIdentity } from "./column-agents";
 import type { AgentModelAvailability, CodingAgent } from "./coding-agents";
@@ -209,13 +209,17 @@ export type AppRPCSchema = {
 				params: { path: string };
 				response: ExtensionInspection;
 			};
-			/** Copies the extension in and records trust; `consent` is required unless it is already trusted. Desktop only. */
+			/**
+			 * Copies the extension in and records trust; `consent` is required unless it is already trusted. `codeHash` is
+			 * the inspection's: a folder that changed since is refused. Desktop only.
+			 */
 			installExtension: {
-				params: { path: string; consent: boolean };
+				params: { path: string; consent: boolean; codeHash: string };
 				response: InstalledExtension;
 			};
+			/** `codeHash` is the row's, as the consent dialog showed it: a folder that changed since is refused. */
 			trustExtension: {
-				params: { id: string };
+				params: { id: string; codeHash: string };
 				response: InstalledExtension;
 			};
 			setExtensionEnabled: {
@@ -798,7 +802,7 @@ export type AppRPCSchema = {
 				 * `renameTask`'s customTitle: this does NOT mark the title user-edited,
 				 * so an agent may still rename it.
 				 */
-				params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean; agentId?: typeof DEV3_AGENT_ID };
+				params: { projectId: string; description: string; title?: string; status?: TaskStatus; existingBranch?: string; scratch?: boolean; draft?: boolean; opsWorkDir?: string; opsWorktree?: boolean; priority?: TaskPriority; taskType?: TaskType; epicId?: string; ownWorktree?: boolean };
 				response: Task;
 			};
 			/** Stored PR a review task reviews; looks it up once for tasks created before it was stored. */
@@ -855,11 +859,6 @@ export type AppRPCSchema = {
 			setTaskHidden: {
 				params: { taskId: string; projectId: string; hidden: boolean };
 				response: Task[];
-			};
-			/** Starts a To Do harness task without the agent launch modal: folder only, no terminal, parked in Has Questions. */
-			startHarnessTask: {
-				params: { taskId: string; projectId: string };
-				response: Task;
 			};
 			/** A harness task's text-only transcript, its running turn and the composer's account and model. */
 			getHarnessConversation: {
@@ -922,9 +921,19 @@ export type AppRPCSchema = {
 				params: { accountId: string };
 				response: HarnessModelOption[];
 			};
-			setHarnessComposerChoice: {
-				params: { taskId: string; projectId: string; choice: HarnessComposerChoice };
+			/** The model for the variant's next turns (null: the account's default); stored in `Task.configId`. */
+			setHarnessModel: {
+				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
 				response: HarnessComposerState;
+			};
+			/** Wakes a hibernated dev3 task; what waited in its inbox is sent to its agent. */
+			wakeDev3Task: {
+				params: { taskId: string; projectId: string };
+				response: Task;
+			};
+			restartDev3Task: {
+				params: { taskId: string; projectId: string };
+				response: Task;
 			};
 			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
 			sendHarnessMessage: {
@@ -987,6 +996,11 @@ export type AppRPCSchema = {
 			cancelTaskPreparation: {
 				params: { taskId: string; projectId: string };
 				response: Task;
+			};
+			/** A dev3 task's headless setup script output, redacted: its last lines, while preparation shows it running. */
+			getSetupScriptOutput: {
+				params: { taskId: string; projectId: string };
+				response: { tail: string };
 			};
 			deleteTask: {
 				params: { taskId: string; projectId: string };
@@ -1177,6 +1191,18 @@ export type AppRPCSchema = {
 					runner?: ScriptRunner;
 				};
 				response: { ok: true };
+			};
+			listDev3Runs: {
+				params: { taskId: string; projectId: string };
+				response: Dev3RunView[];
+			};
+			readDev3RunLog: {
+				params: { taskId: string; projectId: string; kind: Dev3RunKind; name: string; lines?: number };
+				response: Dev3RunLog;
+			};
+			stopDev3Script: {
+				params: { taskId: string; projectId: string; name: string };
+				response: { stopped: boolean };
 			};
 			openFileBrowser: {
 				params: { taskId: string; projectId: string };

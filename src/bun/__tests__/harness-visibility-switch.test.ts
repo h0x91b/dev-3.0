@@ -16,6 +16,13 @@ vi.mock("../rpc-handlers/harness-conversation", () => ({ drainAllHarnessInboxes 
 const closeAllHarnessSignIns = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../rpc-handlers/harness-accounts", () => ({ closeAllHarnessSignIns }));
 
+vi.mock("../agents", async () => {
+	const { isOwnHarnessEnabled } = await import("../harness-visibility");
+	const { withDev3Agent } = await import("../../shared/dev3-agent");
+	const stored = [{ id: "builtin-claude" }, { id: "builtin-codex" }];
+	return { getRendererAgents: vi.fn(async () => (isOwnHarnessEnabled() ? withDev3Agent(stored as never) : stored)) };
+});
+
 import { applyOwnHarnessSetting, countHarnessTasks } from "../harness-visibility-switch";
 import { _resetHarnessVisibility, isOwnHarnessEnabled, pushNamesHiddenHarnessTask } from "../harness-visibility";
 
@@ -44,18 +51,31 @@ describe("the Own harness switch", () => {
 			pushed.push([name, payload]);
 		});
 		expect(isOwnHarnessEnabled()).toBe(true);
-		expect(pushed).toEqual([["taskUpdated", { projectId: "p1", task: harness }]]);
+		expect(pushed.filter(([name]) => name === "taskUpdated")).toEqual([["taskUpdated", { projectId: "p1", task: harness }]]);
+	});
+
+	it("puts dev3 into every open launch picker when turned on, second in the list, and takes it out when turned off", async () => {
+		const agentLists: Array<Array<{ id: string }>> = [];
+		const collect = (name: string, payload: unknown) => {
+			if (name === "agentsUpdated") agentLists.push(payload as Array<{ id: string }>);
+		};
+		await applyOwnHarnessSetting(true, collect);
+		await applyOwnHarnessSetting(false, collect);
+		expect(agentLists.map((list) => list.map((agent) => agent.id))).toEqual([
+			["builtin-claude", "builtin-dev3", "builtin-codex"],
+			["builtin-claude", "builtin-codex"],
+		]);
 	});
 
 	it("removes every harness card when turned off, before the seam starts dropping their ids", async () => {
 		await applyOwnHarnessSetting(true, null);
 		const pushed: Array<[string, unknown]> = [];
 		await applyOwnHarnessSetting(false, (name, payload) => {
-			expect(isOwnHarnessEnabled()).toBe(true);
+			if (name === "taskRemoved") expect(isOwnHarnessEnabled()).toBe(true);
 			pushed.push([name, payload]);
 		});
 		expect(isOwnHarnessEnabled()).toBe(false);
-		expect(pushed).toEqual([["taskRemoved", { projectId: "p1", taskId: "h1" }]]);
+		expect(pushed.filter(([name]) => name === "taskRemoved")).toEqual([["taskRemoved", { projectId: "p1", taskId: "h1" }]]);
 	});
 
 	it("stops every harness worker and open sign-in when turned off, and none when turned on", async () => {

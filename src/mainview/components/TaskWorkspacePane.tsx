@@ -2,11 +2,12 @@ import { useEffect, useRef } from "react";
 import type { Dispatch, MutableRefObject } from "react";
 import type { Project, Task } from "../../shared/types";
 import { isDev3Variant } from "../../shared/dev3-agent";
-import type { AppAction, Route } from "../state";
+import { getTaskOpenMode, taskClosedHomeRoute, type AppAction, type Route } from "../state";
 import type { NavigationGuard } from "../navigation-guard";
 import { api } from "../rpc";
 import TaskTerminal from "./TaskTerminal";
 import HarnessConversationView from "./HarnessConversationView";
+import TaskPreparingView from "./TaskPreparingView";
 import TaskDiffViewer from "./TaskDiffViewer";
 import type { TaskInlineDiffRequest } from "./task-inline-diff";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
@@ -118,7 +119,25 @@ function TaskWorkspacePane({
 				   the "clean of screen of the task we leave" flicker. */}
 				{harness ? (
 					<div className="flex min-w-0 min-h-0 flex-1 flex-col">
-						<HarnessConversationView projectId={projectId} taskId={taskId} navigate={navigate} />
+						{/* Preparing (its setup script can run for minutes): progress and Cancel, like a terminal task's. */}
+						{task?.preparing && project ? (
+							<TaskPreparingView
+								task={task}
+								project={project}
+								onCancelled={(updated) => {
+									dispatch({ type: "updateTask", task: updated });
+									navigate(taskClosedHomeRoute(projectId, getTaskOpenMode()));
+								}}
+							/>
+						) : (
+							<HarnessConversationView
+								projectId={projectId}
+								taskId={taskId}
+								navigate={navigate}
+								hibernated={task?.hibernated === true}
+								onWake={async () => dispatch({ type: "updateTask", task: await api.request.wakeDev3Task({ projectId, taskId }) })}
+							/>
+						)}
 					</div>
 				) : (
 					<div className="flex min-w-0 min-h-0 flex-1 flex-col">

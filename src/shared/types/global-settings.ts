@@ -88,8 +88,15 @@ export interface TaskHeaderUserLayout {
 }
 
 export interface GlobalSettings {
+	/** Always a terminal agent: CLI spawns, automations on "default", older builds and every terminal path read it. */
 	defaultAgentId: string;
 	defaultConfigId: string;
+	/**
+	 * The Launch dialog's default when it is dev3 (own harness), which `defaultAgentId` must never name. Read only while
+	 * Own harness is on; otherwise the launch default is `defaultAgentId`. See `launchDefault` in shared/dev3-agent.ts.
+	 */
+	defaultLaunchAgentId?: string;
+	defaultLaunchConfigId?: string;
 	/**
 	 * Secondary order inside a priority band, shared by the Kanban board and the
 	 * Active Tasks sidebar. `oldest-first` floats the task whose status changed
@@ -168,11 +175,6 @@ export interface GlobalSettings {
 	 * notifications — and nothing runs for them; their data stays on disk.
 	 */
 	experimentalOwnHarness?: boolean;
-	/**
-	 * Own harness: park an agent message whose tool calls can change things (bash, edit, write, MCP) until the
-	 * user approves it. Off unless the key is an explicit `true`: the default never asks.
-	 */
-	harnessApprovals?: boolean;
 	/** Effective hidden ids, retained for older installed versions. */
 	hiddenControls?: string[];
 	/** Personal choices survive applying and removing the Simplified Mode preset. */

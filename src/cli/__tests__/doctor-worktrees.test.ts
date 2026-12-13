@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runWorktreeCleanup } from "../../bun/worktree-cleanup-job";
 import {
 	collectWorktreeReport,
 	formatBytes,
@@ -14,6 +15,7 @@ import {
 } from "../commands/doctor-worktrees";
 import { handleDoctor, type DoctorDeps } from "../commands/doctor";
 import { projectStorageKey } from "../../shared/project-storage-key";
+import { harnessDataRoot, projectHarnessTasksFile, projectTasksFile } from "../../shared/project-storage";
 import {
 	CLI_EXIT_CODE_PRUNE_INCOMPLETE,
 	CLI_EXIT_CODE_SUCCESS,
@@ -316,6 +318,8 @@ describe("renderWorktreeReport", () => {
 			totalBytes: 20 * MB,
 			totalReclaimableBytes: 20 * MB,
 			unmergedBytes: 0,
+			conversations: [],
+			conversationRecordsUnreadable: [],
 			roots: [`${HOME}/worktrees`],
 			rootMissing: false,
 		});
@@ -708,5 +712,225 @@ describe("collectWorktreeReport — harness task dirs", () => {
 					: base.readFile(path),
 		});
 		expect(entry(collectWorktreeReport(enveloped).entries, "12345678").category).toBe("live-open");
+	});
+});
+
+describe("dev3 conversation folders", () => {
+	const REPO_B = "/src/repoB";
+	const VIRTUAL = "/virtual/ops";
+	const P1 = { id: "p1", name: "repoA", path: REPO, defaultBaseBranch: "main" };
+	const P2 = { id: "p2", name: "repoB", path: REPO_B, storageRoot: "project" as const };
+	const P3 = { id: "p3", name: "Operations", path: VIRTUAL, kind: "virtual" as const };
+	const HARNESS = harnessDataRoot(HOME, P1);
+	const HARNESS_B = harnessDataRoot(HOME, P2);
+	const LIVE = "aaaaaaaa-0000-0000-0000-000000000000";
+	const DONE = "bbbbbbbb-0000-0000-0000-000000000000";
+	const GONE = "77777777-0000-0000-0000-000000000000";
+	const OLD = NOW - 30 * 24 * 60 * 60 * 1000;
+	const base = fixtureDeps();
+	const enoent = (path: string) => Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
+
+	interface World {
+		files: Map<string, string>;
+		folders: Map<string, string[]>;
+		removed: string[];
+		changedMs: Map<string, number>;
+		/** Files that exist but refuse to be read. */
+		denied: Set<string>;
+	}
+
+	function world(): World {
+		return {
+			files: new Map([
+				[`${HOME}/projects.json`, JSON.stringify([P1, P2])],
+				[projectTasksFile(HOME, P1), JSON.stringify(TASKS)],
+			]),
+			folders: new Map([[HARNESS, [LIVE, DONE, GONE, "not-a-task"]]]),
+			removed: [],
+			changedMs: new Map(),
+			denied: new Set(),
+		};
+	}
+
+	function depsOf(w: World, overrides: Partial<WorktreeScanDeps> = {}): WorktreeScanDeps {
+		return fixtureDeps({
+			readFile: (path) => {
+				if (w.denied.has(path)) throw Object.assign(new Error(`EACCES: ${path}`), { code: "EACCES" });
+				const text = w.files.get(path);
+				if (text === undefined) throw enoent(path);
+				return text;
+			},
+			exists: (path) => w.files.has(path) || w.denied.has(path) || w.folders.has(path) || base.exists(path),
+			listDirs: (dir) => w.folders.get(dir) ?? base.listDirs(dir),
+			dirSizes: (dirs) => new Map(dirs.map((d) => [d, d.endsWith(GONE) ? 3 * MB : d.includes("/harness") ? 2 * MB : (base.dirSizes([d]).get(d) ?? 0)])),
+			mtimeMs: (path) => w.changedMs.get(path) ?? OLD,
+			walkFiles: () => [],
+			remove: (path) => w.removed.push(path),
+			...overrides,
+		});
+	}
+
+	const harnessRemoved = (w: World) => w.removed.filter((p) => p.includes("/harness"));
+	const scan = (d: WorktreeScanDeps) => collectWorktreeReport(d, { conversations: true });
+
+	it("lists each folder with its task, and marks one no task record names as orphaned", () => {
+		const r = scan(depsOf(world()));
+		expect(r.conversations.map((c) => [c.taskId, c.taskStatus, c.orphaned, c.bytes])).toEqual([
+			[GONE, null, true, 3 * MB],
+			[LIVE, "in-progress", false, 2 * MB],
+			[DONE, "completed", false, 2 * MB],
+		].sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+		expect(r.conversationRecordsUnreadable).toEqual([]);
+		expect(r.totalReclaimableBytes - collectWorktreeReport(base).totalReclaimableBytes).toBe(3 * MB);
+	});
+
+	it("reports their size, finished tasks' share, and the orphans with the flag that removes them", () => {
+		const out = renderWorktreeReport(scan(depsOf(world())));
+		expect(out).toContain("dev3 conversations: 3 folders, 7 MB (2 MB of finished tasks), kept until each task is deleted.");
+		expect(out).toContain("1 with no task record found (3 MB): dev3 doctor --worktrees --prune-orphans");
+	});
+
+	it("removes only the orphan, and only with --prune-orphans", () => {
+		const w = world();
+		const d = depsOf(w);
+		const report = scan(d);
+		prune(report, { orphans: false, olderThanDays: 1, forceUnmerged: true }, d);
+		expect(harnessRemoved(w)).toEqual([]);
+		const outcomes = prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, d);
+		expect(harnessRemoved(w)).toEqual([`${HARNESS}/${GONE}`]);
+		expect(outcomes.find((o) => o.category === "orphaned-conversation")).toMatchObject({ action: "removed-dir", freedBytes: 3 * MB });
+	});
+
+	it("is neither scanned nor touched by the daily cleanup", () => {
+		const w = world();
+		const listed: string[] = [];
+		const d = depsOf(w);
+		runWorktreeCleanup({ ...d, listDirs: (dir) => (listed.push(dir), d.listDirs(dir)) });
+		expect(harnessRemoved(w)).toEqual([]);
+		expect(listed.filter((dir) => dir.includes("/harness"))).toEqual([]);
+	});
+
+	it("keeps a folder owned through any record file: another project, a virtual one, the legacy harness file, a hidden dev3 task", () => {
+		const w = world();
+		const ids = {
+			movedAway: "10000000-0000-0000-0000-000000000000",
+			inVirtual: "20000000-0000-0000-0000-000000000000",
+			legacyArray: "30000000-0000-0000-0000-000000000000",
+			legacyEnvelope: "40000000-0000-0000-0000-000000000000",
+			hidden: "50000000-0000-0000-0000-000000000000",
+			inProjectRoot: "60000000-0000-0000-0000-000000000000",
+		};
+		w.files.set(`${HOME}/virtual-projects.json`, JSON.stringify([P3]));
+		// A move copies before it deletes: a crash leaves the folder in the old project, owned by the new one.
+		w.files.set(projectTasksFile(HOME, P2), JSON.stringify([{ id: ids.movedAway, seq: 1, status: "in-progress" }]));
+		w.files.set(projectTasksFile(HOME, P3), JSON.stringify([{ id: ids.inVirtual, seq: 2, status: "todo" }]));
+		w.files.set(projectHarnessTasksFile(HOME, P1), JSON.stringify([{ id: ids.legacyArray, seq: 3, status: "in-progress" }]));
+		w.files.set(projectHarnessTasksFile(HOME, P2), JSON.stringify({ importedInto: "tasks.json", records: [{ id: ids.legacyEnvelope, seq: 4, status: "in-progress" }] }));
+		w.files.set(projectTasksFile(HOME, P1), JSON.stringify([...TASKS, { id: ids.hidden, seq: 5, status: "in-progress", agentId: "builtin-dev3" }]));
+		w.folders.set(HARNESS, [GONE, ids.movedAway, ids.inVirtual, ids.legacyArray, ids.legacyEnvelope, ids.hidden]);
+		w.folders.set(HARNESS_B, [ids.inProjectRoot]);
+		w.files.set(projectTasksFile(HOME, P2), JSON.stringify([{ id: ids.movedAway, seq: 1, status: "in-progress" }, { id: ids.inProjectRoot, seq: 6, status: "in-progress" }]));
+		const d = depsOf(w);
+		const report = scan(d);
+		expect(report.conversations.filter((c) => c.orphaned).map((c) => c.taskId)).toEqual([GONE]);
+		expect(report.conversations.map((c) => c.dir)).toContain(`${HARNESS_B}/${ids.inProjectRoot}`);
+		prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, d);
+		expect(harnessRemoved(w)).toEqual([`${HARNESS}/${GONE}`]);
+	});
+
+	describe("fails closed when a record file cannot be read in full (review 2589 B1)", () => {
+		const cases: Array<[string, (w: World) => void]> = [
+			["a truncated tasks.json in another project", (w) => w.files.set(projectTasksFile(HOME, P2), '[{"id":"22222222-0000-0000-0000-000000000000","seq":2')],
+			["a tasks.json it may not read", (w) => w.denied.add(projectTasksFile(HOME, P2))],
+			["a record without an id", (w) => w.files.set(projectTasksFile(HOME, P2), JSON.stringify([{ seq: 2 }]))],
+			["an object that is no record list", (w) => w.files.set(projectHarnessTasksFile(HOME, P1), JSON.stringify({ tasks: [] }))],
+			["an unreadable virtual-projects.json", (w) => w.files.set(`${HOME}/virtual-projects.json`, "{")],
+			["an unreadable projects.json", (w) => w.denied.add(`${HOME}/projects.json`)],
+		];
+		it.each(cases)("%s: no folder anywhere is an orphan, and the prune removes none", (_name, breakIt) => {
+			const w = world();
+			const d = depsOf(w);
+			breakIt(w);
+			const report = scan(d);
+			expect(report.conversationRecordsUnreadable.length).toBeGreaterThan(0);
+			expect(report.conversations.some((c) => c.orphaned)).toBe(false);
+			expect(renderWorktreeReport(report)).not.toContain("with no task record found");
+			prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, d);
+			expect(harnessRemoved(w)).toEqual([]);
+		});
+
+		it("says which file could not be read and that nothing is pruned", () => {
+			const w = world();
+			w.files.set(projectTasksFile(HOME, P2), "[");
+			const out = renderWorktreeReport(scan(depsOf(w)));
+			expect(out).toContain(`Not checked for orphans: ${projectTasksFile(HOME, P2)} could not be read, so --prune-orphans removes none of them.`);
+		});
+	});
+
+	it("reads ownership again right before the removal: a task recorded since the scan keeps its folder (review 2589 W2)", () => {
+		const w = world();
+		const d = depsOf(w);
+		const report = scan(d);
+		w.files.set(projectTasksFile(HOME, P1), JSON.stringify([...TASKS, { id: GONE, seq: 77, status: "todo" }]));
+		const outcomes = prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, d);
+		expect(harnessRemoved(w)).toEqual([]);
+		expect(outcomes.find((o) => o.category === "orphaned-conversation")).toMatchObject({ action: "skipped", reason: "kept: task <seq:77> records it now" });
+	});
+
+	it("keeps a record file that broke since the scan from letting the removal through", () => {
+		const w = world();
+		const d = depsOf(w);
+		const report = scan(d);
+		w.files.set(projectTasksFile(HOME, P1), "[");
+		prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, d);
+		expect(harnessRemoved(w)).toEqual([]);
+	});
+
+	it("keeps an orphan that changed within a day, says so, and leaves it out of the reclaimable total (review 2589 W2)", () => {
+		const w = world();
+		const d = depsOf(w, { walkFiles: (dir) => (dir.endsWith(GONE) ? [{ path: `${dir}/s.jsonl`, bytes: 1, changedMs: NOW - 60 * 60 * 1000 }] : []) });
+		const report = scan(d);
+		expect(report.conversations.find((c) => c.taskId === GONE)).toMatchObject({ orphaned: true, recentlyChanged: true });
+		expect(report.totalReclaimableBytes).toBe(collectWorktreeReport(base).totalReclaimableBytes);
+		expect(renderWorktreeReport(report)).toContain("1 with no task record found (3 MB): 1 changed within 24 h, kept until older");
+		const outcomes = prune(report, { orphans: true, olderThanDays: null, forceUnmerged: false }, d);
+		expect(harnessRemoved(w)).toEqual([]);
+		expect(outcomes.find((o) => o.category === "orphaned-conversation")).toMatchObject({ action: "skipped" });
+	});
+
+	it("warns and exits incomplete when an unreadable projects.json hides every folder (review 2589 N-D1)", async () => {
+		const w = world();
+		w.files.set(`${HOME}/projects.json`, "[");
+		const report = scan(depsOf(w));
+		expect(report.conversations).toEqual([]);
+		expect(renderWorktreeReport(report)).toContain(`Not checked for orphans: ${HOME}/projects.json could not be read`);
+		const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
+			throw new Error("exit");
+		}) as never);
+		const outSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+		try {
+			await expect(handleDoctor({ flags: { worktrees: "true", "prune-orphans": "true" }, positional: [] }, {} as DoctorDeps, depsOf(w))).rejects.toThrow("exit");
+			expect(exitSpy).toHaveBeenLastCalledWith(CLI_EXIT_CODE_PRUNE_INCOMPLETE);
+		} finally {
+			exitSpy.mockRestore();
+			outSpy.mockRestore();
+		}
+	});
+
+	it("exits with the prune-incomplete code when --prune-orphans could not classify the folders", async () => {
+		const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => {
+			throw new Error("exit");
+		}) as never);
+		const outSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+		try {
+			const w = world();
+			w.files.set(projectTasksFile(HOME, P2), "[");
+			await expect(handleDoctor({ flags: { worktrees: "true", "prune-orphans": "true" }, positional: [] }, {} as DoctorDeps, depsOf(w))).rejects.toThrow("exit");
+			expect(exitSpy).toHaveBeenLastCalledWith(CLI_EXIT_CODE_PRUNE_INCOMPLETE);
+			expect(harnessRemoved(w)).toEqual([]);
+		} finally {
+			exitSpy.mockRestore();
+			outSpy.mockRestore();
+		}
 	});
 });

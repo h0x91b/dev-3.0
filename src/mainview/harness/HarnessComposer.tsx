@@ -1,13 +1,30 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { HarnessComposerChoice, HarnessComposerState, HarnessModelOption } from "../../shared/harness-conversation";
+import type { HarnessAccountStatus, HarnessComposerState, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import Select, { type SelectOption } from "../components/Select";
-import { useT } from "../i18n";
+import { useT, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
 import type { Route } from "../state";
 import { isTouchPrimary } from "../utils/platform";
+import type { HarnessTurnEnd } from "./useHarnessConversation";
+
+const NO_ACCOUNT_MESSAGE = {
+	none: "harness.noAccount",
+	"signed-out": "harness.accountSignedOut",
+	removed: "harness.accountGone",
+	"not-harness": "harness.accountNotHarness",
+	ready: "harness.accountSignedOut",
+} as const satisfies Record<HarnessAccountStatus | "none", TranslationKey>;
 
 /** Drafts outlive switching tasks, never the app. */
 const drafts = new Map<string, string>();
+/** The message this window last sent per task, until its turn shows whether the prompt reached the model. */
+const sent = new Map<string, { text: string; runId: string | null }>();
+
+/** Tests only: what the composer remembers lives for the app, so each test starts without it. */
+export function _resetComposerMemory(): void {
+	drafts.clear();
+	sent.clear();
+}
 /** Models per account as last listed: shown at once, refreshed each time the list opens. */
 const modelCache = new Map<string, HarnessModelOption[]>();
 
@@ -16,9 +33,9 @@ const MAX_INPUT_HEIGHT_PX = 200;
 const TOUCH_TARGET = "max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
 const DEFAULT_MODEL = "";
 
-const modelValue = (model: HarnessComposerChoice["model"]) => (model ? `${model.provider}/${model.id}` : DEFAULT_MODEL);
+const modelValue = (model: HarnessModelRef | null) => (model ? `${model.provider}/${model.id}` : DEFAULT_MODEL);
 
-function parseModel(value: string): HarnessComposerChoice["model"] {
+function parseModel(value: string): HarnessModelRef | null {
 	const slash = value.indexOf("/");
 	return slash > 0 ? { provider: value.slice(0, slash), id: value.slice(slash + 1) } : null;
 }
@@ -34,19 +51,27 @@ interface HarnessComposerProps {
 	questionPending?: boolean;
 	/** The agent's parked calls wait: a message sent now declines them (H4b-2a). */
 	approvalPending?: boolean;
-	onChoice: (choice: HarnessComposerChoice) => Promise<void>;
+	/** How the last turn ended: one that never sent its prompt gives this window's message back. */
+	lastEnd?: HarnessTurnEnd | null;
+	/** The task is hibernated: the composer offers Wake instead of sending. */
+	hibernated?: boolean;
+	onWake?: () => Promise<void>;
+	/** A model for the next turns (null: the account's default); the account is fixed per variant. */
+	onModel: (model: HarnessModelRef | null) => Promise<void>;
 	navigate: (route: Route) => void;
 }
 
-function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, onChoice, navigate }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, navigate }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => drafts.get(taskId) ?? "");
 	const [sending, setSending] = useState(false);
+	const [sentRunId, setSentRunId] = useState<string | null>(null);
+	const [waking, setWaking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [models, setModels] = useState<HarnessModelOption[] | null>(null);
 	const [modelsFailed, setModelsFailed] = useState(false);
 	const inputRef = useRef<HTMLTextAreaElement>(null);
-	const { choice, accounts } = composer;
+	const { choice, account } = composer;
 	const running = runningRunId !== null;
 
 	useEffect(() => {
@@ -72,6 +97,16 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		if (error) setError(null);
 	};
 
+	// The end and the send's answer race over the wire: whichever lands second restores.
+	useEffect(() => {
+		const mine = sent.get(taskId);
+		if (!lastEnd || !mine?.runId || mine.runId !== lastEnd.runId) return;
+		sent.delete(taskId);
+		if (!lastEnd.notRun) return;
+		const typed = drafts.get(taskId) ?? "";
+		updateText(typed.trim() ? `${mine.text}\n\n${typed}` : mine.text);
+	}, [lastEnd, sentRunId, taskId]);
+
 	const loadModels = () => {
 		if (!choice) return;
 		const accountId = choice.accountId;
@@ -85,21 +120,39 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		);
 	};
 
-	const choose = (next: HarnessComposerChoice) => {
-		onChoice(next).catch((err) => setError(t("harness.choiceFailed", { error: String((err as Error)?.message ?? err) })));
+	const chooseModel = (model: HarnessModelRef | null) => {
+		onModel(model).catch((err) => setError(t("harness.modelChangeFailed", { error: String((err as Error)?.message ?? err) })));
 	};
 
-	const writable = !!choice && !newerVersion;
+	const writable = !!choice && !newerVersion && !hibernated;
+
+	const wake = async () => {
+		if (!onWake || waking) return;
+		setWaking(true);
+		setError(null);
+		try {
+			await onWake();
+		} catch (err) {
+			setError(t("harness.wakeFailed", { error: String((err as Error)?.message ?? err) }));
+		} finally {
+			setWaking(false);
+		}
+	};
 	const canSend = writable && !running && !sending && text.trim().length > 0;
 
 	const send = async () => {
 		if (!canSend) return;
 		setSending(true);
 		setError(null);
+		sent.set(taskId, { text, runId: null });
 		try {
-			await api.request.sendHarnessMessage({ projectId, taskId, text });
+			const { runId } = await api.request.sendHarnessMessage({ projectId, taskId, text });
 			updateText("");
+			const mine = sent.get(taskId);
+			if (mine?.text === text) mine.runId = runId;
+			setSentRunId(runId);
 		} catch (err) {
+			sent.delete(taskId);
 			// The draft stays: a refused message is not lost.
 			setError(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
 		} finally {
@@ -138,11 +191,6 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 			</span>
 		);
 	};
-	const accountOptions: SelectOption[] = accounts.map((account) => ({
-		value: account.id,
-		label: account.signedIn === false ? t("harness.accountSignedOut", { account: account.label }) : account.label,
-		disabled: account.signedIn === false,
-	}));
 
 	return (
 		<div className="border-t border-edge bg-base px-3 pb-3 pt-2" data-testid="harness-composer">
@@ -152,16 +200,34 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						{t("harness.newerVersion")}
 					</p>
 				)}
-				{!choice && (
+				{hibernated && (
+					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-hibernated">
+						<span className="text-pretty">{t("harness.hibernated")}</span>
+						{onWake && (
+							<button
+								type="button"
+								disabled={waking}
+								className="text-accent hover:text-accent-emphasis underline-offset-2 hover:underline disabled:opacity-60"
+								onClick={() => void wake()}
+							>
+								{t("harness.wake")}
+							</button>
+						)}
+					</div>
+				)}
+				{!choice && !hibernated && (
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-no-account">
-						<span>{t("harness.noAccount")}</span>
-						<button
-							type="button"
-							className="text-accent hover:text-accent-emphasis underline-offset-2 hover:underline"
-							onClick={() => navigate({ screen: "settings", section: "accounts" })}
-						>
-							{t("harness.openAccounts")}
-						</button>
+						<span>{t(NO_ACCOUNT_MESSAGE[account?.status ?? "none"])}</span>
+						{/* Settings can sign an account in, never bring a removed or foreign one back to this task. */}
+						{(!account || account.status === "signed-out") && (
+							<button
+								type="button"
+								className="text-accent hover:text-accent-emphasis underline-offset-2 hover:underline"
+								onClick={() => navigate({ screen: "settings", section: "accounts" })}
+							>
+								{t("harness.openAccounts")}
+							</button>
+						)}
 					</div>
 				)}
 				<div className="flex items-end gap-2 rounded-xl bg-raised px-3 py-2 shadow-[0_0_0_1px_rgb(var(--border-default))] focus-within:shadow-[0_0_0_2px_rgb(var(--accent))]">
@@ -200,34 +266,31 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						</button>
 					)}
 				</div>
-				{choice && (
+				{account && (
 					<div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-						{accounts.length > 1 && (
-							<div className="min-w-0 max-w-[14rem]">
+						{account.label !== null && (
+							<span className="flex min-w-0 items-center gap-1.5 text-fg-muted" data-testid="harness-account">
+								{t("harness.account")}
+								<span className="streamer-private truncate text-fg-2">{account.label}</span>
+							</span>
+						)}
+						{choice && (
+							<div className="min-w-0 max-w-[18rem]">
 								<Select
-									value={choice.accountId}
-									options={accountOptions}
-									ariaLabel={t("harness.account")}
+									value={modelValue(choice.model)}
+									options={modelOptions}
+									ariaLabel={t("harness.model")}
 									triggerClassName={TOUCH_TARGET}
-									onChange={(accountId) => choose({ accountId, model: null })}
+									renderOption={renderModel}
+									onOpen={loadModels}
+									allowCustom
+									searchPlaceholder={t("harness.searchModels")}
+									searchLabel={t("harness.searchModels")}
+									emptyLabel={modelsFailed ? t("harness.modelsFailed") : models ? t("harness.noModels") : t("harness.modelsLoading")}
+									onChange={(value) => chooseModel(parseModel(value))}
 								/>
 							</div>
 						)}
-						<div className="min-w-0 max-w-[18rem]">
-							<Select
-								value={modelValue(choice.model)}
-								options={modelOptions}
-								ariaLabel={t("harness.model")}
-								triggerClassName={TOUCH_TARGET}
-								renderOption={renderModel}
-								onOpen={loadModels}
-								allowCustom
-								searchPlaceholder={t("harness.searchModels")}
-								searchLabel={t("harness.searchModels")}
-								emptyLabel={modelsFailed ? t("harness.modelsFailed") : models ? t("harness.noModels") : t("harness.modelsLoading")}
-								onChange={(value) => choose({ accountId: choice.accountId, model: parseModel(value) })}
-							/>
-						</div>
 					</div>
 				)}
 				{error && (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type {
 	AgentAccount,
@@ -15,6 +15,9 @@ import { AUTO_ACCOUNT_ID, type ProjectClaudeBackend, codexWorkspaceIdNeeded, isA
 import { exclusionKey } from "../../shared/account-routing";
 import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./auto-account-ui";
 import type { CodingAgent } from "../../shared/types";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
+import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessProviderName } from "../../shared/harness-accounts";
+import HarnessSignInModal from "./global-settings/HarnessSignInModal";
 import type {
 	AgentRateLimitSnapshot,
 	AgentRateLimitsReport,
@@ -554,7 +557,7 @@ function SwitcherPopover({
 			    with several the action must not scroll out of reach. Settings owns the
 			    login flow — this is a link to it, never a second place to configure. */}
 			{onAddAccount ? (
-				<div className="border-t border-edge mt-1 pt-1 px-1.5">
+				<div className={`px-1.5 ${rows.length > 0 ? "border-t border-edge mt-1 pt-1" : ""}`}>
 					<button
 						type="button"
 						role="menuitem"
@@ -568,7 +571,7 @@ function SwitcherPopover({
 						<span aria-hidden className="text-sm leading-none">
 							+
 						</span>
-						<span className="truncate">{t("launch.accountAddAnother")}</span>
+						<span className="truncate">{t(rows.length > 0 ? "launch.accountAddAnother" : "settings.accountsAdd")}</span>
 					</button>
 				</div>
 			) : null}
@@ -578,6 +581,170 @@ function SwitcherPopover({
 		</div>,
 		document.body,
 	);
+}
+
+/** The dev3 harness accounts, kept current while `enabled`; null until read or when the read fails. */
+export function useHarnessAccounts(enabled: boolean): HarnessAccountsState | null {
+	const [state, setState] = useState<HarnessAccountsState | null>(null);
+	useEffect(() => {
+		if (!enabled) return;
+		let alive = true;
+		const load = () => {
+			Promise.resolve()
+				.then(() => api.request.listHarnessAccounts({}))
+				.then((next) => alive && setState(next), () => {});
+		};
+		load();
+		window.addEventListener("rpc:harnessAccountsChanged", load);
+		return () => {
+			alive = false;
+			window.removeEventListener("rpc:harnessAccountsChanged", load);
+		};
+	}, [enabled]);
+	return enabled ? state : null;
+}
+
+/** The account a dev3 launch with no pick runs on, as the host resolves it: the default, else the first signed in. */
+export function dev3LaunchAccount(state: HarnessAccountsState | null, value: string | null | undefined): HarnessAccountInfo | null {
+	if (!state) return null;
+	if (value) return state.accounts.find((account) => account.id === value) ?? null;
+	return dev3FallbackAccount(state.accounts, state.defaultId, (account) => account.signIns.length > 0);
+}
+
+/** An account a dev3 launch can run on: resolved as the host does, and signed in to at least one provider. */
+export function dev3AccountUsable(state: HarnessAccountsState | null, value: string | null | undefined): boolean {
+	return (dev3LaunchAccount(state, value)?.signIns.length ?? 0) > 0;
+}
+
+/**
+ * True once the accounts are read and some dev3 row has none it could run on: launching it would only fail at its
+ * first turn, so the dialog blocks it and the row's account line says why (review-2583 W5).
+ */
+export function useDev3LaunchBlocked(rows: ReadonlyArray<{ agentId: string | null; accountId?: string | null }>): boolean {
+	const dev3Rows = rows.filter((row) => row.agentId === DEV3_AGENT_ID);
+	const state = useHarnessAccounts(dev3Rows.length > 0);
+	return state !== null && dev3Rows.some((row) => !dev3AccountUsable(state, row.accountId));
+}
+
+/** Opens the dev3 harness sign-in in place: no trip to Settings, so nothing in the dialog is lost. */
+export function useHarnessSignIn(): { open: (account: HarnessAccountInfo | null) => void; modal: ReactNode } {
+	const t = useT();
+	const [session, setSession] = useState<{ state: HarnessSignInState; accountLabel: string | null } | null>(null);
+	const open = useCallback((account: HarnessAccountInfo | null) => {
+		api.request.openHarnessSignIn({ accountId: account?.id ?? null }).then(
+			(state) => setSession({ state, accountLabel: account?.label ?? null }),
+			(err) => toast.error(err instanceof Error ? err.message : String(err), { source: "settings" }),
+		);
+	}, []);
+	const modal = session ? (
+		<HarnessSignInModal key={session.state.sessionId} initial={session.state} accountLabel={session.accountLabel} onClosed={() => setSession(null)} t={t} />
+	) : null;
+	return { open, modal };
+}
+
+/**
+ * dev3's own harness draws from its own accounts (Settings → Accounts → dev3 harness), never a terminal agent's. One
+ * account per variant for its whole life, so there is no Auto; adding one signs in right here.
+ */
+function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSelect?: (accountId: string | null | undefined) => void }) {
+	const t = useT();
+	const state = useHarnessAccounts(true);
+	const signIn = useHarnessSignIn();
+	const [anchor, setAnchor] = useState<DOMRect | null>(null);
+	const [busy, setBusy] = useState(false);
+	const buttonRef = useRef<HTMLButtonElement>(null);
+	const isLocal = !!onSelect;
+	const closePopover = useCallback(() => {
+		setAnchor(null);
+		buttonRef.current?.focus();
+	}, []);
+	const active = isLocal ? dev3LaunchAccount(state, value) : dev3LaunchAccount(state, undefined);
+
+	async function select(account: HarnessAccountInfo) {
+		closePopover();
+		if (isLocal) {
+			onSelect?.(account.id);
+			return;
+		}
+		setBusy(true);
+		try {
+			await api.request.setDefaultHarnessAccount({ accountId: account.id });
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : String(err), { source: "settings" });
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	const rows: PopoverRow[] = (state?.accounts ?? []).map((account) => ({
+		key: account.id,
+		label: account.label,
+		sub: account.signIns.length > 0 ? account.signIns.map((signIn) => harnessProviderName(signIn.provider)).join(" · ") : t("harnessAccounts.notSignedIn"),
+		planLabel: null,
+		workspaceLabel: null,
+		isApi: false,
+		isActive: account.id === active?.id,
+		usage: null,
+		onSelect: () => void select(account),
+	}));
+	const label = active?.label ?? t("launch.dev3NoAccount");
+
+	return (
+		<>
+			<button
+				ref={buttonRef}
+				type="button"
+				data-testid="agent-account-trigger"
+				aria-haspopup="menu"
+				aria-expanded={anchor !== null}
+				onClick={() => setAnchor(buttonRef.current?.getBoundingClientRect() ?? null)}
+				className="mt-1 flex items-center gap-1 max-w-full text-micro text-fg-3 hover:text-fg transition-colors"
+				title={t("launch.dev3AccountTooltip")}
+			>
+				<span aria-hidden className="text-xs leading-none shrink-0" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
+					{"\u{F0004}"}
+				</span>
+				<span title={label} className={`truncate ${active ? "streamer-private" : ""}`}>
+					{label}
+				</span>
+				<span aria-hidden className="text-micro leading-none shrink-0 text-fg-muted" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
+					{"\u{F0140}"}
+				</span>
+			</button>
+			{isLocal && state && !dev3AccountUsable(state, value) ? (
+				<p className="mt-0.5 text-micro text-danger" data-testid="dev3-account-needed">
+					{t("launch.dev3NeedsAccount")}{" "}
+					<button type="button" onClick={() => signIn.open(active)} className="underline underline-offset-2 hover:text-fg transition-colors">
+						{active ? t("launch.dev3SignIn") : t("settings.accountsAdd")}
+					</button>
+				</p>
+			) : null}
+			{anchor ? (
+				<SwitcherPopover
+					anchor={anchor}
+					rows={rows}
+					busy={busy}
+					hint={t("launch.dev3AccountHint")}
+					title={isLocal ? t("launch.accountForLaunchTitle") : t("launch.accountActiveTitle")}
+					subtitle={isLocal ? t("launch.dev3AccountForLaunchSubtitle") : t("launch.accountGlobalSubtitle")}
+					onAddAccount={() => signIn.open(null)}
+					onClose={closePopover}
+					triggerRef={buttonRef}
+				/>
+			) : null}
+			{signIn.modal}
+		</>
+	);
+}
+
+/**
+ * The account line under a launch picker, for every agent with accounts of its own: dev3's harness accounts, or the
+ * claude/codex/omp/pi registries, keyed on the base command.
+ */
+export default function AgentAccountIndicator(props: Parameters<typeof TerminalAgentAccountIndicator>[0]) {
+	return props.agent?.id === DEV3_AGENT_ID
+		? <Dev3AccountIndicator value={props.value} onSelect={props.onSelect} />
+		: <TerminalAgentAccountIndicator {...props} />;
 }
 
 /**
@@ -596,7 +763,7 @@ function SwitcherPopover({
  * decisions/2026/09/14/always-show-the-launch-account-line.md). Anything that is
  * not claude/codex has no account registry and still renders nothing.
  */
-export default function AgentAccountIndicator({
+function TerminalAgentAccountIndicator({
 	agent,
 	value,
 	onSelect,

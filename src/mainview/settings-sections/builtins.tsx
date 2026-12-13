@@ -280,7 +280,6 @@ function BuiltinAdvancedExperienceSection() {
 			onTerminalBidiToggle={s.handleTerminalBidiToggle}
 			onAgentTrafficToggle={s.handleAgentTrafficToggle}
 			onOwnHarnessToggle={s.handleOwnHarnessToggle}
-			onHarnessApprovalsToggle={s.handleHarnessApprovalsToggle}
 			onFreezeDiagnosticsToggle={s.handleFreezeDiagnosticsToggle}
 		/>
 	);
