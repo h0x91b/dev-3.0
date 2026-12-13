@@ -41,6 +41,10 @@ export interface HarnessTurnEnd {
 	runId: string;
 	outcome: string;
 	error?: string;
+	/** The agent extension whose failed load stopped the turn. */
+	extension?: { id: string; name: string };
+	/** The prompt never reached the model: the message the user sent was not sent. */
+	notRun?: boolean;
 }
 
 export type HarnessConversationState =
@@ -99,7 +103,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				return;
 			}
 			if (event.kind === "turn-ended") {
-				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error });
+				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error, ...(event.extension ? { extension: event.extension } : {}), ...(event.notRun ? { notRun: true } : {}) });
 				// The stored transcript replaces the streamed text once it is read back.
 				void reload();
 				return;
@@ -109,6 +113,11 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				setEnded(null);
 				setTools({});
 				void reload();
+				return;
+			}
+			if (event.kind === "approval") {
+				const approval = event.approval;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, approval } } : current));
 				return;
 			}
 			if (event.kind === "queued") {

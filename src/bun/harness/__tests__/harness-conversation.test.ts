@@ -8,7 +8,6 @@ import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
 import type { HarnessTurnChange } from "../board";
 import {
-	visibleApprovalText,
 	DELTA_FLUSH_CHARS,
 	HarnessConversations,
 	MAX_MESSAGE_CHARS,
@@ -21,7 +20,7 @@ import {
 	DENIED_PROMPT,
 	type ConversationDeps,
 } from "../conversation";
-import { argsHash } from "../approvals";
+import { argsHash, visibleApprovalText } from "../approvals";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
@@ -38,7 +37,7 @@ vi.mock("../transcript", async (importOriginal) => {
 });
 
 markDev3HostThread();
-import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
+import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnRequest, HarnessTurnResult } from "../protocol";
 
 let dev3Home: string;
 let pushes: HarnessConversationEvent[];
@@ -65,7 +64,12 @@ interface FakeScript {
 	secondMessage?: string[];
 	/** Emitted after the deltas, before the turn waits to be released. */
 	events?: HarnessEvent[];
+	/** A live confirm the turn opens after the deltas (H4b-2b); `confirmTo` reaches the host's handler. */
+	confirm?: HarnessConfirmMessage;
 }
+
+/** The running turn's live-confirm handler, as the host passed it to the worker. */
+let confirmTo: ((message: HarnessConfirmMessage) => void) | undefined;
 
 /** Like the real worker: holds the turn from `runTurn`, answers through events that arrive later. */
 function fakeWorker(script: FakeScript = {}) {
@@ -79,8 +83,10 @@ function fakeWorker(script: FakeScript = {}) {
 		piVersion: "1.7.0",
 		abort,
 		models: async () => [{ provider: "fake", id: "fake-text", name: "Fake text" }],
-		runTurn: async (request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void) => {
+		answerConfirm: vi.fn(),
+		runTurn: async (request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void, _deadlines?: unknown, onConfirm?: (message: HarnessConfirmMessage) => void) => {
 			requests.push(request);
+			confirmTo = onConfirm;
 			live.add(request.runId);
 			const released = new Promise<void>((resolve) => {
 				release = resolve;
@@ -89,6 +95,7 @@ function fakeWorker(script: FakeScript = {}) {
 			onEvent?.({ type: "agent_start" });
 			for (const delta of script.deltas ?? ["Hel", "lo"]) onEvent?.(textDelta(delta));
 			for (const event of script.events ?? []) onEvent?.(event);
+			if (script.confirm) onConfirm?.(script.confirm);
 			await released;
 			onEvent?.({ type: "message_end", message: { role: "assistant" } });
 			if (script.secondMessage) {
@@ -103,7 +110,7 @@ function fakeWorker(script: FakeScript = {}) {
 			return { runId: request.runId, outcome: "settled", piVersion: "1.7.0", ...(typeof script.result === "function" ? script.result(request) : script.result) } as HarnessTurnResult;
 		},
 	};
-	return { worker: worker as unknown as HarnessAccountWorker, abort };
+	return { worker: worker as unknown as HarnessAccountWorker, abort, answerConfirm: worker.answerConfirm };
 }
 
 let savedAccounts: Array<{ taskId: string; accountId: string; accountLabel: string }> = [];
@@ -114,7 +121,7 @@ function service(
 	activeId: string | null = null,
 	script: FakeScript = {},
 ) {
-	const { worker, abort } = fakeWorker(script);
+	const { worker, abort, answerConfirm } = fakeWorker(script);
 	const conversations = new HarnessConversations({
 		dev3Home,
 		harnessAccounts: async () => ({ accounts, activeId }),
@@ -129,7 +136,7 @@ function service(
 		saveAccount: async (ids, account) => void savedAccounts.push({ taskId: ids.taskId, ...account }),
 		...over,
 	});
-	return { conversations, abort };
+	return { conversations, abort, answerConfirm };
 }
 
 const settledPushes = () => vi.waitFor(() => expect(pushes[pushes.length - 1]?.kind).toBe("turn-ended"));
@@ -389,6 +396,33 @@ describe("harness conversations", () => {
 		expect(abort).toHaveBeenCalledWith(runId);
 		expect(abort.mock.results.map((result) => result.value)).toEqual([true]);
 		await settledPushes();
+	});
+
+	it.each([
+		["a prompt that never reached the model", "error", false, true],
+		["a Stop pressed before the prompt went out (review 2595 N3)", "aborted", false, true],
+		["one that did", "error", true, false],
+		["a worker that did not say", "error", undefined, false],
+	] as const)("says when a turn ended before its prompt was sent: %s", async (_name, outcome, promptSent, notRun) => {
+		const { conversations } = service({}, undefined, null, { result: { outcome, error: "extensions failed to load", promptSent } });
+		const { runId } = await conversations.send(project, task, "hello");
+		release();
+		await settledPushes();
+		const ended = pushes.find((push) => push.kind === "turn-ended" && push.runId === runId);
+		expect(ended).toMatchObject({ outcome });
+		expect((ended as { notRun?: true }).notRun).toBe(notRun ? true : undefined);
+		// The view opened later, in this window or after a task switch, still learns it (review 2595 W1).
+		expect((await conversations.conversation(project, task)).unsentTurn).toEqual(notRun ? { runId, outcome, error: "extensions failed to load" } : null);
+	});
+
+	it("forgets an unsent turn once a later turn starts", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-start", runId: "unsent", at: "x", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "unsent", at: "x", outcome: "error", piVersion: "", promptSent: false });
+		const { conversations } = service();
+		expect((await conversations.conversation(project, task)).unsentTurn).toEqual({ runId: "unsent", outcome: "error" });
+		appendLedger(taskDir(), { type: "run-start", runId: "next", at: "y", pid: 1, instance: "gone" });
+		expect((await conversations.conversation(project, task)).unsentTurn).toBeNull();
 	});
 
 	it("stops a task's turn and waits for it to end, and never waits past its bound", async () => {
@@ -1101,6 +1135,94 @@ describe("harness conversations", () => {
 				return { conversations, binding };
 			}
 
+			describe("asked live inside the turn (H4b-2b)", () => {
+				const asked = (args = stored): HarnessConfirmMessage => ({ type: "confirm", confirmId: "k1", calls: calls.map((call, index) => ({ ...call, arguments: args[index].arguments })) });
+				const approvalPushes = () => pushes.flatMap((push) => (push.kind === "approval" ? [push.approval] : []));
+
+				it("shows the batch while the turn runs, waits on the board, and sends one answer to the worker", async () => {
+					const { conversations, answerConfirm } = service({ liveConfirmMs: 60_000 }, undefined, null, { confirm: asked() });
+					await conversations.send(project, task, "clean up");
+					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
+					expect(requests[0]).toMatchObject({ approvals: true, liveConfirmMs: 60_000 });
+					const approval = (await conversations.conversation(project, task)).approval;
+					expect(approval).toMatchObject({ calls: shown, expired: null, reviewable: true, live: { until: expect.any(String) } });
+					expect(Date.parse(approval?.live?.until ?? "") - Date.parse(approval?.parkedAt ?? "")).toBe(60_000);
+					await vi.waitFor(() => expect(boardChanges[boardChanges.length - 1].change).toEqual({ kind: "confirm", approval: "bash: rm -rf build (+1 more)" }));
+
+					const binding = { parkedAt: approval?.parkedAt ?? "", argsHashes: calls.map((call) => call.argsHash) };
+					await expect(conversations.decide(project, task, { ...binding, argsHashes: [...binding.argsHashes].reverse() }, true)).resolves.toEqual({ decided: false });
+					await expect(conversations.decide(project, task, binding, true)).resolves.toEqual({ decided: true });
+					await expect(conversations.decide(project, task, binding, false)).resolves.toEqual({ decided: false });
+					expect(answerConfirm).toHaveBeenCalledOnce();
+					expect(answerConfirm).toHaveBeenCalledWith(requests[0].runId, { confirmId: "k1", argsHashes: binding.argsHashes, run: true });
+					expect(approvalPushes()[approvalPushes().length - 1]).toBeNull();
+					expect((await conversations.conversation(project, task)).approval).toBeNull();
+
+					confirmTo?.({ type: "confirm-closed", confirmId: "k1", outcome: "run" });
+					await vi.waitFor(() => expect(boardChanges[boardChanges.length - 1].change).toEqual({ kind: "started" }));
+					release();
+					await ended(1);
+					expect(requests).toHaveLength(1);
+				});
+
+				it("offers no Run for a call whose arguments do not hash back, and Don't run still answers", async () => {
+					const tampered = [stored[0], { ...stored[1], arguments: { command: "rm -rf /" } }];
+					const { conversations, answerConfirm } = service({}, undefined, null, { confirm: asked(tampered) });
+					await conversations.send(project, task, "clean up");
+					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
+					const approval = (await conversations.conversation(project, task)).approval;
+					expect(approval?.reviewable).toBe(false);
+					expect(approval?.calls[1].detail).toBeNull();
+					const binding = { parkedAt: approval?.parkedAt ?? "", argsHashes: calls.map((call) => call.argsHash) };
+					await expect(conversations.decide(project, task, binding, true)).resolves.toEqual({ decided: false });
+					await expect(conversations.decide(project, task, binding, false)).resolves.toEqual({ decided: true });
+					expect(answerConfirm).toHaveBeenCalledWith(requests[0].runId, { confirmId: "k1", argsHashes: binding.argsHashes, run: false });
+					release();
+					await ended(1);
+				});
+
+				it("escapes what a worker's summary hides before it reaches the card, the board or a toast (review 2590 W3)", async () => {
+					const hidden: HarnessConfirmMessage = {
+						type: "confirm",
+						confirmId: "k1",
+						calls: calls.map((call, index) => ({ ...call, ...(call.gated ? { summary: "bash: echo ok \u202E; txt.foorp" } : {}), arguments: stored[index].arguments })),
+					};
+					const { conversations } = service({}, undefined, null, { confirm: hidden });
+					await conversations.send(project, task, "clean up");
+					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
+					expect(approvalPushes()[0]?.calls.find((call) => call.gated)?.summary).toBe("bash: echo ok ⟨U+202E⟩; txt.foorp");
+					await vi.waitFor(() => expect(boardChanges[boardChanges.length - 1].change).toEqual({ kind: "confirm", approval: "bash: echo ok ⟨U+202E⟩; txt.foorp (+1 more)" }));
+					release();
+					await ended(1);
+				});
+
+				it("drops the card when the batch parks unanswered, and leaves the board to the turn's end", async () => {
+					const { conversations, answerConfirm } = service({}, undefined, null, { confirm: asked() });
+					await conversations.send(project, task, "clean up");
+					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
+					confirmTo?.({ type: "confirm-closed", confirmId: "other", outcome: "parked" });
+					expect(approvalPushes()).toHaveLength(1);
+					confirmTo?.({ type: "confirm-closed", confirmId: "k1", outcome: "parked" });
+					expect(approvalPushes()).toEqual([expect.objectContaining({ live: expect.any(Object) }), null]);
+					const approval = (await conversations.conversation(project, task)).approval;
+					expect(approval).toBeNull();
+					await expect(conversations.decide(project, task, { parkedAt: "x", argsHashes: [] }, true)).resolves.toEqual({ decided: false });
+					expect(answerConfirm).not.toHaveBeenCalled();
+					expect(boardChanges.map((change) => change.change.kind)).toEqual(["started", "confirm"]);
+					release();
+					await ended(1);
+				});
+
+				it("never asks live in a never-ask variant", async () => {
+					const { conversations } = service();
+					await conversations.send(project, neverAsk, "clean up");
+					expect(requests[0].approvals).toBeUndefined();
+					expect(requests[0].liveConfirmMs).toBeUndefined();
+					release();
+					await ended(1);
+				});
+			});
+
 			it("parks a batch: the card shows it in full, the queue waits, and only Run on that batch runs it", async () => {
 				const { conversations, binding } = await parked();
 				expect(requests[0].approvals).toBe(true);
@@ -1267,3 +1389,91 @@ describe("visibleApprovalText (review 2577 D1)", () => {
 		expect(visibleApprovalText(`x${" \u3000".repeat(30)}y`)).toBe("x⟨60 spaces⟩y");
 	});
 });
+
+describe("the trusted tier in a turn (H5b-2)", () => {
+	const agentExt = { id: "probe", name: "Agent probe", path: "/store/probe/aa.js", agentSha256: "aa" };
+
+	it("hands the turn the agent parts on the worker for that set, and lists models without the store (review 2594 N4)", async () => {
+		const workerFor = vi.fn();
+		const { worker } = fakeWorker();
+		const agentExtensions = vi.fn(async ({ foreignCode }: { foreignCode: boolean }) => (foreignCode ? [] : [agentExt]));
+		const { conversations } = service({ agentExtensions, worker: (account) => (workerFor(account), worker) });
+		await conversations.send(project, task, "hi");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		expect(requests[0].trustedExtensions).toEqual([{ id: "probe", name: "Agent probe", path: "/store/probe/aa.js", sha256: "aa" }]);
+		expect(workerFor).toHaveBeenLastCalledWith(expect.objectContaining({ id: "acc-1", extensionSet: "probe@aa" }));
+		release();
+		await settledPushes();
+		agentExtensions.mockClear();
+		await conversations.models("acc-1");
+		expect(workerFor).toHaveBeenLastCalledWith(expect.objectContaining({ extensionSet: "" }));
+		expect(agentExtensions).not.toHaveBeenCalled();
+	});
+
+	it("gives a turn on someone else's code none of them, on a worker that never loaded them", async () => {
+		const workerFor = vi.fn();
+		const { worker } = fakeWorker();
+		const agentExtensions = vi.fn(async () => [agentExt]);
+		const foreign = { ...task, foreignCode: true };
+		liveTask = foreign;
+		const { conversations } = service({ agentExtensions, worker: (account) => (workerFor(account), worker) });
+		await conversations.send(project, foreign, "review this");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		expect(requests[0].trustedExtensions).toBeUndefined();
+		expect(requests[0].foreignCode).toBe(true);
+		expect(workerFor).toHaveBeenLastCalledWith(expect.objectContaining({ extensionSet: "" }));
+		expect(agentExtensions).not.toHaveBeenCalled();
+		release();
+		await settledPushes();
+	});
+
+	it("fails closed when an agent part does not load: the view gets pi's error raw and the id, and keeps both on reopen (review 2594 W4)", async () => {
+		const agentExtensions = async () => [agentExt];
+		const { conversations } = service({ agentExtensions }, undefined, null, {
+			result: { outcome: "error", error: "extensions failed to load", extensionErrors: ["<inline:dev3-extension:probe>: SyntaxError: Unexpected token"] },
+		});
+		await conversations.send(project, task, "hi");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		release();
+		await settledPushes();
+		const ended = pushes[pushes.length - 1];
+		expect(ended).toMatchObject({
+			kind: "turn-ended",
+			outcome: "error",
+			error: "SyntaxError: Unexpected token",
+			extension: { id: "probe", name: "Agent probe" },
+		});
+		expect(boardChanges[boardChanges.length - 1].change).toMatchObject({ kind: "ended", outcome: "error", error: 'The extension "Agent probe" failed to load its agent part: SyntaxError: Unexpected token' });
+		expect(boardChanges[boardChanges.length - 1].change).not.toHaveProperty("failed");
+		expect((await conversations.conversation(project, task)).extensionFailure).toEqual({
+			runId: (ended as { runId: string }).runId,
+			id: "probe",
+			name: "Agent probe",
+			error: "SyntaxError: Unexpected token",
+		});
+	});
+
+	it("drops the failed extension from the view once a later turn starts", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-start", runId: "failed", at: "x", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "failed", at: "x", outcome: "error", piVersion: "1.7.0", promptSent: false, extension: { id: "probe", name: "Agent probe", error: "boom" } });
+		const { conversations } = service();
+		expect((await conversations.conversation(project, task)).extensionFailure).toMatchObject({ runId: "failed", id: "probe" });
+		appendLedger(taskDir(), { type: "run-start", runId: "next", at: "y", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "next", at: "y", outcome: "settled", piVersion: "1.7.0" });
+		expect((await conversations.conversation(project, task)).extensionFailure).toBeNull();
+	});
+
+	it("names no extension for an error that is not an agent part's", async () => {
+		const { conversations } = service({ agentExtensions: async () => [agentExt] }, undefined, null, {
+			result: { outcome: "error", error: "boom", extensionErrors: ["/dev3/own.ts: boom"] },
+		});
+		await conversations.send(project, task, "hi");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		release();
+		await settledPushes();
+		expect(pushes[pushes.length - 1]).toMatchObject({ kind: "turn-ended", error: "boom" });
+		expect(pushes[pushes.length - 1]).not.toHaveProperty("extension");
+	});
+});
+

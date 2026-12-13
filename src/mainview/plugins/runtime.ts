@@ -424,7 +424,8 @@ async function reconcile(overview: ExtensionsOverview): Promise<void> {
 		/* no storage */
 	}
 	const wanted = overview.enabled && !skipOnce
-		? overview.extensions.filter((ext) => ext.status === "active" && ext.manifest)
+		? // An extension with only an agent part has nothing for this window: dev3's turns load it, not the renderer.
+			overview.extensions.filter((ext) => ext.status === "active" && ext.manifest?.main)
 		: [];
 	const wantedIds = new Set(wanted.map((ext) => ext.id));
 	for (const id of [...extensionFibers.keys()]) if (!wantedIds.has(id)) unloadExtension(id);
@@ -513,7 +514,7 @@ export function startPlugins(builtins: readonly BuiltinPlugin[]): void {
 export function hasLoadedExtensions(): boolean {
 	if (extensionFibers.size > 0) return true;
 	const overview = snapshot.overview;
-	return !!overview?.enabled && overview.extensions.some((ext) => ext.status === "active");
+	return !!overview?.enabled && overview.extensions.some((ext) => ext.status === "active" && ext.manifest?.main);
 }
 
 /**

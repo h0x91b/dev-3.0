@@ -63,9 +63,9 @@ describe("runtime items", () => {
 		expect(order()).toEqual(["open-in", "file-explorer", "ports", "images", "artifacts"]);
 	});
 
-	it("leaves the terminal-side controls out of a harness task", () => {
+	it("gives a dev3 task its scripts and dev server, which run headless, but no file explorer, which needs a terminal", () => {
 		renderRuntime({ task: { ...baseTask, agentId: "builtin-dev3" } as Task });
-		expect(order()).toEqual(["open-in", "ports", "images", "artifacts"]);
+		expect(order()).toEqual(["open-in", "scripts", "dev-server", "ports", "images", "artifacts"]);
 	});
 
 	it("draws nothing on the narrow summary bar", () => {

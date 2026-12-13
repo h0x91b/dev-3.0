@@ -3,8 +3,16 @@
 // `quickjs-wasi/quickjs.wasm` cannot be resolved, so the worker points codemode at the shipped copy.
 export * from "@earendil-works/pi-coding-agent";
 export { setEmbeddedQuickJSWasmPath } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/config.js";
+// The file storage pi's SettingsManager.create() uses, not re-exported: a turn wraps it to drop code settings.
+export { FileSettingsStorage } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/settings-manager.js";
 // Runs a call the user approved through the session's own tools, outside a model turn (H4b-2a).
 export { runToolCall } from "@earendil-works/pi-agent-core";
+// What pi hands `tool_call` handlers: the approval gate hashes it to see that a Run runs what was approved.
+export { validateToolArguments } from "@earendil-works/pi-ai";
 // pi-ai loads each OAuth flow by a variable import of a file next to it, which a bundle does not
 // have: without this every account sign-in and token refresh fails with "Cannot find module".
 export { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
+// The worker imports a consented agent part from bytes it has just hashed, through pi's own jiti
+// and the modules pi hands extensions: never from a path, so jiti's disk cache never runs instead.
+export { createJiti } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/jiti-static-loader.js";
+export { VIRTUAL_MODULES } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/virtual-modules.js";

@@ -8,6 +8,7 @@ import type { HandoffPreview, SpawnAgentResult } from "../conversation-handoff-m
 import type { TaskConversationView } from "../task-conversation-model";
 import type { AgentRateLimitsReport } from "../rate-limits";
 import type { LibraryReport } from "../library";
+import type { Dev3RunKind, Dev3RunLog, Dev3RunView } from "../dev3-task-runs";
 import type { AutoAccountPreview } from "../account-routing";
 import type { AccountLoginState, AgentAccount, AgentAccountKind, AgentAccountsState, ClaudePickLaunches, ClaudeSlotModels, PinnedClaudeLogin, ProjectClaudeLogin } from "../agent-accounts";
 import type { TerminalBackendIdentity } from "../terminal-backend-identity";
@@ -208,13 +209,17 @@ export type AppRPCSchema = {
 				params: { path: string };
 				response: ExtensionInspection;
 			};
-			/** Copies the extension in and records trust; `consent` is required unless it is already trusted. Desktop only. */
+			/**
+			 * Copies the extension in and records trust; `consent` is required unless it is already trusted. `codeHash` is
+			 * the inspection's: a folder that changed since is refused. Desktop only.
+			 */
 			installExtension: {
-				params: { path: string; consent: boolean };
+				params: { path: string; consent: boolean; codeHash: string };
 				response: InstalledExtension;
 			};
+			/** `codeHash` is the row's, as the consent dialog showed it: a folder that changed since is refused. */
 			trustExtension: {
-				params: { id: string };
+				params: { id: string; codeHash: string };
 				response: InstalledExtension;
 			};
 			setExtensionEnabled: {
@@ -1187,6 +1192,18 @@ export type AppRPCSchema = {
 					runner?: ScriptRunner;
 				};
 				response: { ok: true };
+			};
+			listDev3Runs: {
+				params: { taskId: string; projectId: string };
+				response: Dev3RunView[];
+			};
+			readDev3RunLog: {
+				params: { taskId: string; projectId: string; kind: Dev3RunKind; name: string; lines?: number };
+				response: Dev3RunLog;
+			};
+			stopDev3Script: {
+				params: { taskId: string; projectId: string; name: string };
+				response: { stopped: boolean };
 			};
 			openFileBrowser: {
 				params: { taskId: string; projectId: string };

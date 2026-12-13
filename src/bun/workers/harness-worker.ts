@@ -7,9 +7,9 @@
  */
 import { heapStats } from "bun:jsc";
 import { createRequire } from "node:module";
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
+import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signOutWithoutRuntime } from "../harness/account-dir";
 import {
 	HEARTBEAT_INTERVAL_MS,
 	type HarnessModelInfo,
@@ -94,10 +94,7 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 		return { error: String((error as Error)?.message ?? error) };
 	}
 	try {
-		const runtime = await pi.ModelRuntime.create({
-			authPath: join(config.agentDir, "auth.json"),
-			modelsPath: join(config.agentDir, "models.json"),
-		});
+		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
 		const available = await runtime.getAvailable();
 		return { models: available.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id })) };
 	} catch (error) {
@@ -108,11 +105,7 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 /** A runtime over the account's own auth.json, for a sign-in: no catalog refresh, no network until a flow asks. */
 async function signInRuntime(): Promise<SignInRuntime> {
 	const pi = await whileLoadingCode(loadPi);
-	return (await pi.ModelRuntime.create({
-		authPath: join(config.agentDir, "auth.json"),
-		modelsPath: join(config.agentDir, "models.json"),
-		refreshOnCreate: false,
-	})) as unknown as SignInRuntime;
+	return (await createAccountRuntime(pi.ModelRuntime, config.agentDir, { refreshOnCreate: false })) as unknown as SignInRuntime;
 }
 
 const signIns = new Map<string, SignInHandle>();
@@ -134,8 +127,23 @@ async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}
 	try {
 		runtime = await signInRuntime();
 	} catch (error) {
-		piModule = null;
+		// A refused account file leaves the loaded pi alone; only a failed load is retried from scratch.
+		if (!(error instanceof AccountFilesRefused)) piModule = null;
 		const message = String((error as Error)?.message ?? error);
+		// Signing out of a refused account is how the user clears it: it needs no runtime (review 2591 C-N2).
+		if (request.op === "sign-out" && error instanceof AccountFilesRefused) {
+			let outcome: string | undefined;
+			try {
+				signOutWithoutRuntime(config.agentDir, request.providerId);
+				// The refusal may come from another entry or models.json: then signing out did not clear it (review 2599 N4).
+				const still = configCommandRefusal(config.agentDir);
+				if (still) outcome = `Signed out of ${request.providerId}, but the account is still refused. ${still}`;
+			} catch (failure) {
+				outcome = `${message} (signing out without a runtime failed: ${String((failure as Error)?.message ?? failure)})`;
+			}
+			post({ type: "sign-out", requestId: request.requestId, ...(outcome ? { error: outcome } : {}) });
+			return;
+		}
 		if (request.op === "sign-in-providers") post({ type: "sign-in-providers", requestId: request.requestId, error: message });
 		else if (request.op === "sign-out") post({ type: "sign-out", requestId: request.requestId, error: message });
 		else {
@@ -192,6 +200,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		else if (loading.has(request.runId)) abortedWhileLoading.add(request.runId);
 		return;
 	}
+	if (request.op === "confirm-answer") {
+		live.get(request.runId)?.answerConfirm(request);
+		return;
+	}
 	if (request.op === "stats") {
 		post({ type: "stats", stats: await collectStats() });
 		return;
@@ -236,6 +248,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 				sessionGone.register(session, undefined);
 			},
 			whileLoadingCode,
+			onConfirm: (message) => post({ ...message, runId }),
 		},
 	);
 	live.set(runId, handle);

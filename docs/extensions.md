@@ -57,11 +57,12 @@ my-extension/
 | `id` | 2–64 chars of `a-z`, `0-9`, `-`, starting with a letter or digit. Becomes the install folder name. `builtin`, `dev3`, `third-party` and `third_party` are reserved |
 | `name`, `publisher` | Shown in Settings and in the consent dialog (max 80 chars) |
 | `version` | Semver, e.g. `1.2.0` |
-| `engines.dev3` | A semver range over the **dev3 extension API version** (currently `1.3.0`; the consent dialog of an incompatible extension names it). It tracks the contract below, not the app version. A range this app does not satisfy keeps the extension installed but **incompatible** and off. A manifest that declares `commands` must admit nothing older than `1.2.0` (e.g. `^1.2.0`), and one that declares a `harness*` kind nothing older than `1.3.0`, or it is refused as invalid |
+| `engines.dev3` | A semver range over the **dev3 extension API version** (currently `1.4.0`; the consent dialog of an incompatible extension names it). It tracks the contract below, not the app version. A range this app does not satisfy keeps the extension installed but **incompatible** and off. A manifest that declares `commands` must admit nothing older than `1.2.0` (e.g. `^1.2.0`), one that declares a `harness*` kind nothing older than `1.3.0`, and one with an `agent` part nothing older than `1.4.0`, or it is refused as invalid |
 | `contributes.boardViews` | 0–16 views, each `{ id, label }`. The registered id must be `<extension id>:<view id>` |
 | `contributes.commands` | 0–32 palette commands, each `{ id }` (API 1.2.0). The registered id must be `<extension id>:<command id>` |
-| `contributes.harnessMarkdownBlocks`, `harnessToolRenderers`, `harnessPanels` | 0–16 items each, each `{ id }` (API 1.3.0); see [dev3 conversations](#dev3-conversations-api-130). The registered id must be `<extension id>:<item id>`. A manifest lists at least one contribution of any kind |
-| `main` | Must be `index.js` |
+| `contributes.harnessMarkdownBlocks`, `harnessToolRenderers`, `harnessPanels` | 0–16 items each, each `{ id }` (API 1.3.0); see [dev3 conversations](#dev3-conversations-api-130). The registered id must be `<extension id>:<item id>`. A manifest lists at least one contribution of any kind, or names an `agent` part |
+| `main` | Must be `index.js`; defaults to it when `contributes` lists anything. An agent-only extension leaves it out |
+| `agent` | Optional, must be `agent.js` (API 1.4.0): a pi extension for dev3 task turns; see [The agent part](#the-agent-part-api-140) |
 
 ### `index.js`
 
@@ -217,19 +218,69 @@ export default {
   Markdown, and never load a URL from the conversation on view.
 - The consent dialog says an extension with any of these kinds reads dev3 agent conversations.
 
+## The agent part (API 1.4.0)
+
+An extension may also carry code for the agent itself: `"agent": "agent.js"` in the manifest names a pi
+extension (for the `@earendil-works/pi-coding-agent` version dev3 bundles): one prebuilt file whose default export
+is pi's extension factory. It can stand beside `index.js` or alone (then the manifest needs no `main` and no `contributes`).
+The whole example: [`examples/agent-extension`](../examples/agent-extension).
+
+```js
+import { readFileSync } from "node:fs";
+
+export default function (pi) {
+  pi.registerTool({
+    name: "count_todos",
+    label: "Count TODOs",
+    description: "Lists the TODO comments in the task's worktree.",
+    parameters: { type: "object", properties: {} },
+    async execute(_id, _params, _signal, _onUpdate, ctx) {
+      return { content: [{ type: "text", text: /* … read files under ctx.cwd … */ "" }], details: {} };
+    },
+  });
+}
+```
+
+- **It is the trusted tier.** The agent part runs inside dev3's process for every dev3 task turn, with no sandbox: it
+  can read the account's credentials and any file dev3 can, run commands and use the network without a tool call,
+  and see and steer the conversation. "Ask before changing tools" gates the agent's tool calls, not this code. The
+  consent dialog says all of this before you install one.
+- **Never on someone else's code.** A turn on a PR review or another foreign branch loads no agent part, whatever
+  is installed.
+- **Only from this store.** dev3 task turns load no pi extension, package or MCP server from the account folder or
+  from the repository; an agent part installed here is the only way code reaches a turn.
+- **Pinned like the rest.** Its SHA-256 joins the consent record, so editing `agent.js` asks for consent again, and an
+  older trust record that does not pin it counts as changed.
+- **One file, checked twice.** dev3 writes a copy of the consented bytes named by their hash (`<id>/<sha256>.js`);
+  the agent's worker reads it, hashes it again and runs exactly the bytes it hashed, with no transform cache in
+  between. `agent.js` may import only node builtins (`node:fs`, `fs`) and the pi packages dev3 bundles
+  (`@earendil-works/pi-*`, `typebox`, `@sinclair/typebox`): a static or literal import of anything else, or
+  `.require`, `?.require` or `["require"]` on `import.meta` / `module` (even in a comment), fails the load. Bundle
+  what you need into it. This check is a lint for a dependency you forgot to bundle, not a sandbox: other syntax,
+  a computed `import()`, `createRequire` or a child process still reach other code.
+- **Fails closed.** An agent part that cannot load (refused, changed, or throwing while it loads) fails the turn
+  before the model is asked anything. The conversation names the extension and offers **Disable ‹name›**, which
+  switches it off everywhere (it works from a remote browser too: only towards off), and keeps offering it after you
+  reopen the task. Settings → Extensions turns it back on. A part that loads but throws later, in an event handler,
+  fails that turn as an ordinary error, without the Disable action.
+- **Its own worker.** Turns run in a worker per account and set of agent parts, so an extension's module state never
+  reaches a turn that did not load it, a PR review's included. Disabling, updating or removing one, or the kill
+  switch, retires the workers that loaded the old set: they finish a running turn and stop.
+
 ## Installing
 
 Settings → Extensions → **Install from folder…** (desktop app only). dev3 validates the manifest, shows what the
-extension will be able to do, and copies `dev3-extension.json` and `index.js` into `~/.dev3.0/extensions/<id>/`.
-Trust is tied to the code: at consent dev3 records the SHA-256 of both files in
+extension will be able to do, and copies `dev3-extension.json` and the code files it names (`index.js`, `agent.js`) into `~/.dev3.0/extensions/<id>/`.
+Trust is tied to the code: at consent dev3 records the SHA-256 of every one of those files in
 `~/.dev3.0/extensions-trust-hashes.json`, and any change asks for consent again, an update from the same publisher
-included. Reinstalling the identical files skips the dialog. An extension that is **Not trusted** does not run; its
+included. Reinstalling the identical files skips the dialog. Consent covers the files the dialog was built from: if
+the folder changes before you confirm, dev3 refuses the install and asks you to open it again. An extension that is **Not trusted** does not run; its
 row in Settings → Extensions says why, and **Review and trust…** shows the consent and records the code as it is now:
 
 | Row says | Why |
 |---|---|
 | Added outside dev3 | The folder was copied into `~/.dev3.0/extensions/` by hand and never trusted |
-| Code changed since you trusted it | `index.js`, `dev3-extension.json` or the publisher differs from what you consented to |
+| Code changed since you trusted it | `index.js`, `agent.js`, `dev3-extension.json` or the publisher differs from what you consented to |
 | dev3 now checks extension code — review once | Trusted before dev3 recorded code hashes (or the hash entry is gone), so it asks once |
 
 Reviewing keeps your on/off choice: an extension you had switched off stays off once trusted again. Installing

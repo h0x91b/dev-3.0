@@ -12,6 +12,8 @@ export interface FakeRequestLog {
 	/** Messages the model received, system prompt included. */
 	messages: number;
 	lastRole?: string;
+	/** The last message's text: shows whether pi expanded a prompt template. */
+	lastText: string;
 	tools: string[];
 	/** The bearer token pi sent: proves where the account's API key came from. */
 	authorization: string;
@@ -114,6 +116,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				model: body.model,
 				messages: messages.length,
 				lastRole: last?.role,
+				lastText: messageText(last),
 				tools: (body.tools ?? []).map((t) => t.function?.name ?? ""),
 				authorization: req.headers.get("authorization") ?? "",
 				system: messages

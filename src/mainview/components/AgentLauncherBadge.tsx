@@ -1,15 +1,18 @@
 import type { CodingAgent } from "../../shared/types";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import {
 	type AgentIcon,
 	ClaudeIcon,
 	CodexIcon,
 	CopilotIcon,
 	CursorIcon,
+	Dev3Icon,
 	GeminiIcon,
 	OpenCodeIcon,
 } from "./agent-launcher-icons";
 
 export function resolveAgentLauncherIcon(agent: CodingAgent): AgentIcon | null {
+	if (agent.id === DEV3_AGENT_ID) return Dev3Icon;
 	const agentName = agent.name.toLowerCase();
 
 	if (agent.id === "builtin-claude" || agent.baseCommand === "claude" || agentName.includes("claude")) {

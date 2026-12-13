@@ -70,7 +70,12 @@ export const HARNESS_TASKS_FILE_NAME = "harness-tasks.json";
  * moves with the storage switch's tree copy; nothing existing is renamed.
  */
 export function harnessTaskDataDir(dev3Home: string, project: StorageProject, taskId: string): string {
-	return `${projectDataDir(dev3Home, project)}/harness/${taskId}`;
+	return `${harnessDataRoot(dev3Home, project)}/${taskId}`;
+}
+
+/** The folder holding every dev3 task's conversation folder in a project, named by full task id. */
+export function harnessDataRoot(dev3Home: string, project: StorageProject): string {
+	return `${projectDataDir(dev3Home, project)}/harness`;
 }
 
 export function projectTasksFile(dev3Home: string, project: StorageProject): string {

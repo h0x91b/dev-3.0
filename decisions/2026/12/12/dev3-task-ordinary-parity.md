@@ -21,4 +21,4 @@ An older dev3 that opens the same ledger ignores `new-conversation` and keeps us
 - Renaming the old session file away: this is a rename inside `~/.dev3.0`, which an older reader would trip over.
 - Resuming the same conversation (as the terminal Restart does): the harness has no process to bring back, so a restart has to mean starting over.
 
-Deferred: dev server, scripts and Find bugs for dev3 tasks, which still run beside a terminal.
+Deferred: dev server, scripts and Find bugs for dev3 tasks. The first two now run headless (`decisions/2026/12/12/dev3-task-runs.md`); Find bugs stays hidden for the reason given there.
