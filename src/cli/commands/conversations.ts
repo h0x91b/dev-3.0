@@ -2,7 +2,8 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { formatTaskRef } from "../../shared/task-refs";
 import type { Task, TaskHistoryEntry, TaskStatus } from "../../shared/types";
 import { ALL_STATUSES } from "../../shared/types";
-import { projectDataDir } from "../../shared/project-storage";
+import { projectDataDir, type StorageProject } from "../../shared/project-storage";
+import { readProjectTaskRecordsSync } from "../../shared/project-task-files";
 import { toPosixSeparators } from "../../shared/project-storage-key";
 import { searchConversations, type EngineTask } from "../../bun/conversation-search";
 import {
@@ -64,14 +65,13 @@ export function resolveHomes(cwd: string = process.cwd()): { home: string; dev3H
 
 /** The task dir a detected worktree cwd belongs to, in either layout. */
 function taskContainerOf(info: NonNullable<ReturnType<typeof detectFromWorktreePath>>): string {
-	return info.inProjectTaskDir ?? taskContainerDir(info.realDev3Home, info.projectSlug, info.taskShortId);
+	return info.inProjectTaskDir ?? taskContainerDir(info.realDev3Home, info.projectSlug, info.taskShortId, info.rootName);
 }
 
-function loadProjectTasks(dataDir: string): Task[] {
-	const tasksFile = `${dataDir}/tasks.json`;
-	if (!existsSync(tasksFile)) return [];
+/** The project's tasks as the user may see them: harness tasks only while the beta is on. */
+function loadProjectTasks(dev3Home: string, project: StorageProject): Task[] {
 	try {
-		return JSON.parse(readFileSync(tasksFile, "utf-8")) as Task[];
+		return readProjectTaskRecordsSync<Task>(dev3Home, project, "visible") ?? [];
 	} catch {
 		return [];
 	}
@@ -118,7 +118,7 @@ async function searchCmd(args: ParsedArgs, context: CliContext | null): Promise<
 
 	const { home, dev3Home } = resolveHomes();
 	const dataDir = projectDataDir(dev3Home, project);
-	const tasks = loadProjectTasks(dataDir);
+	const tasks = loadProjectTasks(dev3Home, project);
 
 	const currentTaskId = (args.flags.task || args.flags["task-id"] || context?.taskId) ?? null;
 	const currentTask = currentTaskId ? tasks.find((t) => t.id === currentTaskId || t.id.startsWith(currentTaskId)) : null;
@@ -329,7 +329,7 @@ async function importCmd(args: ParsedArgs, context: CliContext | null, socketPat
 	const requested = (args.flags.sessions ?? "").split(",").map((id) => id.trim()).filter(Boolean);
 
 	const { home, dev3Home } = resolveHomes();
-	const tasks = loadProjectTasks(projectDataDir(dev3Home, project));
+	const tasks = loadProjectTasks(dev3Home, project);
 	const found = scanImportableConversations({
 		projectPath: project.path,
 		importedSessionIds: tasks
@@ -447,7 +447,7 @@ export async function handleImportCurrentSession(
 	const { sessionId, project } = target;
 
 	const { home, dev3Home } = resolveHomes();
-	const tasks = loadProjectTasks(projectDataDir(dev3Home, project));
+	const tasks = loadProjectTasks(dev3Home, project);
 	const found = scanImportableConversations({
 		projectPath: project.path,
 		importedSessionIds: tasks

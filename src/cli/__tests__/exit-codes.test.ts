@@ -24,6 +24,10 @@ describe("CLI exit code registry", () => {
 		expect(exported.filter((name) => !registered.includes(name))).toEqual([]);
 	});
 
+	it("keeps an incomplete doctor prune on 12, which scripts read", () => {
+		expect(exitCodes.CLI_EXIT_CODE_PRUNE_INCOMPLETE).toBe(12);
+	});
+
 	it("gives a half-removed worktree its own code", () => {
 		expect(exitCodes.CLI_EXIT_CODE_WORKTREE_HALF_REMOVED).toBe(48);
 	});
@@ -40,6 +44,10 @@ describe("CLI exit code registry", () => {
 
 	it("gives a command refused inside the Codex sandbox its own code", () => {
 		expect(exitCodes.CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED).toBe(53);
+	});
+
+	it("gives a command naming a hidden harness task its own code", () => {
+		expect(exitCodes.CLI_EXIT_CODE_HARNESS_TASK_HIDDEN).toBe(54);
 	});
 
 	it("documents every registered exit code in docs/cli-exit-codes.md", () => {

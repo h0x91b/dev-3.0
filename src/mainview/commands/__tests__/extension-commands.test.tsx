@@ -130,7 +130,7 @@ describe("extension commands", () => {
 		expect(run).toHaveBeenCalledTimes(1);
 		const cmd = run.mock.calls[0][0];
 		// The contract, and only it: no app state, no dispatch, no translation function.
-		expect(Object.keys(cmd).sort()).toEqual(["locale", "openDashboard", "openProject", "projectId", "taskId", "toast"]);
+		expect(Object.keys(cmd).sort()).toEqual(["harnessTask", "locale", "openDashboard", "openProject", "projectId", "taskId", "toast"]);
 		expect(cmd).not.toHaveProperty("state");
 		expect(cmd).not.toHaveProperty("dispatch");
 		expect(Object.isFrozen(cmd)).toBe(true);
@@ -212,8 +212,8 @@ describe("extension commands", () => {
 		renderPalette({ hasProject: true, hasTask: false, projectId: "p1", taskId: null, isVirtual: true, gitless: true });
 		await userEvent.setup().type(screen.getByRole("textbox"), "Zebra");
 		expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringContaining("Zebra p1")]);
-		expect(Object.keys(seen[0]).sort()).toEqual(["locale", "projectId", "taskId"]);
-		expect(seen[0]).toEqual({ projectId: "p1", taskId: null, locale: "en" });
+		expect(Object.keys(seen[0]).sort()).toEqual(["harnessTask", "locale", "projectId", "taskId"]);
+		expect(seen[0]).toEqual({ projectId: "p1", taskId: null, locale: "en", harnessTask: false });
 	});
 
 	it("unloads an extension that registers an undeclared command or a builtin: id", async () => {

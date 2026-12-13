@@ -21,6 +21,7 @@ import { closeSync, constants as fsConstants, fchmodSync, ftruncateSync, openSyn
 import { delimiter, dirname, join, resolve } from "node:path";
 import { whichSync } from "../which";
 import { isExecutableFile } from "../executable";
+import { pushNamesHiddenHarnessTask } from "../harness-visibility";
 
 export const log = createLogger("rpc");
 
@@ -536,6 +537,8 @@ let pushMessage: ((name: string, payload: any) => void) | null = null;
 export function setPushMessage(fn: (name: string, payload: any) => void): void {
 	pushMessageRaw = fn;
 	pushMessage = (name, payload) => {
+		// The push seam of the own-harness filter: a hidden harness task leaves no trace in any window, browser or peer.
+		if (pushNamesHiddenHarnessTask(payload)) return;
 		fn(name, payload);
 		if (name === "taskUpdated" || name === "projectUpdated" || name === "projectAdded" || name === "taskRemoved" || name === "spacesUpdated" || name === "agentMessageLogChanged") {
 			const params: Record<string, string> = { event: name };

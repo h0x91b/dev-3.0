@@ -353,7 +353,11 @@ export async function resolveProjectEnv(
 	worktreePath?: string | null,
 	opts?: { foreignCode?: boolean },
 ): Promise<Record<string, string>> {
-	const resolved = await resolveOperationalProjectConfig(project, worktreePath ?? undefined, opts);
+	return envOfResolvedProject(await resolveOperationalProjectConfig(project, worktreePath ?? undefined, opts), project);
+}
+
+/** {@link resolveProjectEnv} for a caller that already resolved the project and needs more of it than the env. */
+export async function envOfResolvedProject(resolved: Project, project: Project): Promise<Record<string, string>> {
 	return applyAgentEnvDefaults(resolved.env ?? {}, await loadAgentEnvDefaults(), project, homedir());
 }
 

@@ -52,6 +52,7 @@ export const CLI_EXIT_CODE_PROJECT_SETTING_UNAVAILABLE = 50;
 export const CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT = 51;
 export const CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA = 52;
 export const CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED = 53;
+export const CLI_EXIT_CODE_HARNESS_TASK_HIDDEN = 54;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -125,7 +126,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_PRUNE_INCOMPLETE",
 		code: CLI_EXIT_CODE_PRUNE_INCOMPLETE,
 		description:
-			"`dev3 doctor --worktrees` was asked to prune and at least one selected directory was NOT reclaimed: it was skipped (its `dev3/task-*` branch is not merged into the base branch and `--force-unmerged` was absent) or the deletion failed. Everything else in the run was still deleted. A report-only run always exits 0.",
+			"`dev3 doctor --worktrees` was asked to prune and at least one selected directory was NOT reclaimed: it was skipped (its `dev3/task-*` branch is not merged into the base branch and `--force-unmerged` was absent) or the deletion failed. `--prune-orphans` also exits 12 when it kept a dev3 conversation folder: a project or task record file could not be read (then no folder was considered at all), the folder changed within 24 h, or a task record names it again. Everything else in the run was still deleted. A report-only run always exits 0.",
 	},
 	{
 		constant: "CLI_EXIT_CODE_ARTIFACT_ASSET_MISSING",
@@ -372,5 +373,11 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED,
 		description:
 			"`dev3` ran inside Codex's sandbox (`CODEX_SANDBOX` is set) with a command that can start a process outside the sandbox (`pane run`, `agent spawn`, `dev-server start` and the rest of the commands outside `DEV3_AUTO_APPROVED_SUBCOMMANDS`), so **nothing** was run. Re-run the same command with escalated permissions (`sandbox_permissions=\"require_escalated\"`) so Codex asks the user. Distinct from exit 1 so an agent escalates instead of retrying in the sandbox.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_HARNESS_TASK_HIDDEN",
+		code: CLI_EXIT_CODE_HARNESS_TASK_HIDDEN,
+		description:
+			"The command named a task run by dev3's own harness while Settings → Advanced Experience → Own harness is off, so **nothing** was sent, queued or changed: `dev3 message` (now or `--in`/`--at`), `--start-after`, `pr watch` and every other command treat such a task as hidden. Nothing is queued silently, because nobody could see the queue. Turning the setting on makes the task addressable again. Distinct from exit 1 so an agent stops instead of retrying.",
 	},
 ] as const;

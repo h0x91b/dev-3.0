@@ -289,6 +289,7 @@ import { setAgentTrafficEnabledForTests, syncAgentTrafficFromGlobalSettings } fr
 import { OPEN_AGENT_TRAFFIC_LOG_EVENT, openAgentTrafficLog } from "../agent-traffic-events";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { installTaskPanelBuiltins } from "../task-panels/__tests__/install-builtins";
+import { LAUNCH_REQUESTED_EVENT, type LaunchRequestedDetail } from "../utils/moveTaskToStatus";
 
 const mockedAdjustZoom = vi.mocked(adjustZoom);
 
@@ -1314,6 +1315,27 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			fakePlatform("linux");
 			await userEvent.keyboard("{Control>}{Shift>}f{/Shift}{/Control}");
 			expect(screen.queryByTestId("terminal-immersive-chrome")).not.toBeInTheDocument();
+		});
+
+		it("is a no-op on a harness task, which has no terminal (review 2565)", async () => {
+			vi.mocked(api.request.getProjects).mockResolvedValue([
+				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+			]);
+			vi.mocked(api.request.getAllProjectTasks).mockResolvedValue([
+				{ id: "t1", seq: 1, projectId: "p1", title: "H", status: "in-progress", agentId: "builtin-dev3" } as never,
+			]);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "task", projectId: "p1", taskId: "t1" }),
+			});
+
+			await renderApp();
+			await waitFor(() => expect(api.request.getAllProjectTasks).toHaveBeenCalled());
+			await act(async () => {});
+			await userEvent.keyboard("{F11}");
+			await userEvent.keyboard("{Meta>}{Shift>}f{/Shift}{/Meta}");
+			expect(screen.queryByTestId("terminal-immersive-chrome")).not.toBeInTheDocument();
+			// `mockResolvedValue` outlives `clearAllMocks`: later tests reuse task t1 as a terminal task.
+			vi.mocked(api.request.getAllProjectTasks).mockResolvedValue([]);
 		});
 
 		it("is a no-op on Kanban routes", async () => {
@@ -5744,3 +5766,29 @@ describe("Browser-mode Safari top band", () => {
 		expect(header.querySelector(".glass-header")).not.toBeNull();
 	});
 });
+
+describe("App launch requests for a dev3 variant", () => {
+	const project = { id: "proj-h", name: "P", path: "/p" } as never;
+	const harnessTask = { id: "h-1", seq: 4, projectId: "proj-h", title: "H", status: "todo", agentId: "builtin-dev3" } as never;
+
+	beforeEach(() => {
+		(window as Window & { __electrobunWebviewId?: number }).__electrobunWebviewId = 1;
+		rpcTransport.isElectrobun = true;
+		vi.clearAllMocks();
+		vi.mocked(api.request.checkSystemRequirements).mockResolvedValue([]);
+		vi.mocked(api.request.getProjects).mockResolvedValue([]);
+		vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: null });
+		vi.mocked(api.request.listTmuxSessions).mockResolvedValue([]);
+	});
+
+	it("opens the launch dialog like any task: dev3 is one more harness in it", async () => {
+		await renderApp();
+		act(() => {
+			window.dispatchEvent(new CustomEvent(LAUNCH_REQUESTED_EVENT, {
+				detail: { task: harnessTask, project, targetStatus: "in-progress" } satisfies Partial<LaunchRequestedDetail>,
+			}));
+		});
+		await waitFor(() => expect(document.getElementById("launch-variants-title")).not.toBeNull());
+	});
+});
+

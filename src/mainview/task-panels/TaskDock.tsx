@@ -80,8 +80,8 @@ export default function TaskDock({ taskId, covered, canDock }: TaskDockProps) {
 	const [owner] = useState(() => ({}));
 	const [body, setBody] = useState<HTMLDivElement | null>(null);
 	useLayoutEffect(() => {
-		setTaskDockSeat(taskId, owner, covered ? undefined : show ? body : null);
-	}, [taskId, owner, covered, show, body]);
+		setTaskDockSeat(taskId, owner, covered ? undefined : show ? body : null, canDock);
+	}, [taskId, owner, covered, show, body, canDock]);
 	useLayoutEffect(() => () => setTaskDockSeat(taskId, owner, undefined), [taskId, owner]);
 
 	const [width, setWidth] = useState(initialWidth);

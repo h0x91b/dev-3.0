@@ -54,12 +54,15 @@ export function qaScopeRoot(worktreeRoot: string, mode: QaScopeMode, tempRoot = 
  * moving it would break the QA run rather than isolate it. `DEV3_TEST_ROOT` (the
  * OS scratch root behind `dev3TempPath`) also stays real — task scratch files are
  * not board state, and folding them in here would put them inside the data root.
+ * `DEV3_PI_AGENT_HOME` replaces `~/.pi/agent` as the source a pi account dir links
+ * from, so a harness turn there never loads the user's own pi extensions or config.
  */
 export function qaScopeEnv(root: string): Record<string, string> {
 	return {
 		DEV3_HOME: join(root, "home", ".dev3.0").replaceAll("\\", "/"),
 		DEV3_LOG_DIR: join(root, "logs").replaceAll("\\", "/"),
 		TMUX_TMPDIR: join(root, "t").replaceAll("\\", "/"),
+		DEV3_PI_AGENT_HOME: join(root, "pi-agent").replaceAll("\\", "/"),
 	};
 }
 
@@ -110,7 +113,8 @@ export function seedQaScope(
 	now = new Date().toISOString(),
 	run: QaScopeRunner = bunRunner,
 ): Record<string, string> {
-	const env = qaScopeEnv(root);
+	// Named in the app's env however the scope was asked for (`--qa` too): the harness keys its credential isolation on it.
+	const env = { ...qaScopeEnv(root), DEV3_QA_SCOPE: mode };
 	// The data root, log dir and tmux dir are created even for `virgin`: an absent parent is
 	// not "a new user", it is a different failure, and the app creates this dir on
 	// first run anyway.

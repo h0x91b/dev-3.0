@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { withoutDev3Agent } from "../../shared/dev3-agent";
 import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task } from "../../shared/types";
 import { api } from "../rpc";
 import { useEscapeKey } from "../hooks/useEscapeKey";
@@ -37,7 +38,9 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 		Promise.all([
 			api.request.getAgents(),
 			api.request.getGlobalSettings(),
-		]).then(([a, gs]) => {
+		]).then(([served, gs]) => {
+			// Spawned agents are terminal panes: dev3 is neither offered nor a fallback default.
+			const a = withoutDev3Agent(served);
 			setAgents(a);
 			setGlobalSettings(gs);
 

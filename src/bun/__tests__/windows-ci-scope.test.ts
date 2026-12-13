@@ -37,6 +37,11 @@ describe("windows CI scope matching", () => {
 		).toEqual([]);
 	});
 
+	it("puts the own-harness pi chunk's build inputs in scope: they ship into the Windows app", () => {
+		expect(matchesWindowsScope("scripts/build-harness-chunk.ts")).toBe(true);
+		expect(matchesWindowsScope("src/bun/harness/pi-entry.ts")).toBe(true);
+	});
+
 	it("puts a change to the scope list itself in scope", () => {
 		// Otherwise a wrong list could be shipped by a PR that judged itself irrelevant.
 		expect(matchesWindowsScope("src/shared/windows-ci-scope.ts")).toBe(true);
