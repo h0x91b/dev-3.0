@@ -271,7 +271,9 @@ code stays: pi itself, and extension factories, which pi caches per cwd and clea
     sign-in). Listing models resolves `auth.json` keys at create, outside any turn. A file that does not parse as
     strict JSON is refused too, never skipped: pi reads `models.json` with comments and trailing commas, so a lenient
     file could hide a command dev3 never checked. dev3's own sign-in writes strict JSON and never a command; the fix
-    is to correct the file or remove it and sign in again. The check runs when a runtime is built, so a write during a
+    is to correct the file or remove it and sign in again. Sign-out needs no runtime: on a refused account it drops
+    the provider's entry from a strict-JSON `auth.json` itself (`signOutWithoutRuntime`, as pi's logout does), which
+    is how a user clears a bad key from Settings (review 2591 C-N2). The check runs when a runtime is built, so a write during a
     turn is seen by the next one (pi caches `auth.json` after its first read; not verified end to end).
   - *No `SYSTEM.md` or `APPEND_SYSTEM.md`.* `systemPrompt: ""` stops pi discovering `<agentDir>/SYSTEM.md` (or a
     trusted project's), which would replace pi's base prompt, and `appendSystemPrompt` is never undefined, which stops

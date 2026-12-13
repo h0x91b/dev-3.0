@@ -3,7 +3,7 @@
  * that account can write. pi would run code named there on every turn; the turn reads none of it (review 2591).
  * Worker-side, no pi import.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** pi's `SettingsStorage`: one scope's file, read and optionally rewritten under its lock. */
@@ -105,4 +105,21 @@ export function createAccountRuntime<R>(runtime: ModelRuntimeFactory<R>, agentDi
 	const refusal = configCommandRefusal(agentDir);
 	if (refusal) return Promise.reject(new AccountFilesRefused(refusal));
 	return runtime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json"), ...options });
+}
+
+/**
+ * Sign-out for an account `configCommandRefusal` refuses (review 2591 C-N2). pi's logout only deletes the provider's
+ * entry, so this drops it from a strict-JSON auth.json directly, without the runtime that would resolve its commands.
+ * Throws when auth.json is not a plain JSON object: nothing dev3 can edit safely.
+ */
+export function signOutWithoutRuntime(agentDir: string, providerId: string): void {
+	const file = join(agentDir, "auth.json");
+	if (!existsSync(file)) return;
+	const parsed: unknown = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("auth.json is not a JSON object");
+	if (!Object.prototype.hasOwnProperty.call(parsed, providerId)) return;
+	const { [providerId]: _signedOut, ...rest } = parsed as Record<string, unknown>;
+	const tmp = `${file}.sign-out-${process.pid}`;
+	writeFileSync(tmp, `${JSON.stringify(rest, null, 2)}\n`, { mode: 0o600 });
+	renameSync(tmp, file);
 }

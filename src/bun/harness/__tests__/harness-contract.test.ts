@@ -369,6 +369,7 @@ describe("the account's agent dir runs nothing in a turn: dev3's explicit list i
 		control: { npmCommand: boolean; mcp: boolean };
 		authCommand: { outcome: string; error: string | null; requests: number };
 		refusedOutsideTurns: { models: string | null; signInProviders: string | null };
+		signedOut: { error: string | null; authLeft: string[] };
 	};
 	const ACCOUNT_TOOLS = ["account_dir_tool", "settings_ext_tool", "package_tool"];
 
@@ -415,6 +416,12 @@ describe("the account's agent dir runs nothing in a turn: dev3's explicit list i
 		const out = output<AccountOut>("account-dir-resources");
 		const refusal = expect.stringMatching(/auth\.json runs a shell command to resolve "fake\.key"/);
 		expect(out.refusedOutsideTurns).toEqual({ models: refusal, signInProviders: refusal });
+		expect(out.markers.authCommand).toBe(false);
+	});
+
+	it("still signs that account out, by dropping the provider's entry instead of building a runtime (review 2591 C-N2)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.signedOut).toEqual({ error: null, authLeft: ["other"] });
 		expect(out.markers.authCommand).toBe(false);
 	});
 

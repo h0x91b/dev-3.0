@@ -1,8 +1,8 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AccountFilesRefused, CODE_SETTINGS, configCommandRefusal, createAccountRuntime, findConfigCommand, type SettingsStorageLike, withoutCodeSettings } from "../account-dir";
+import { AccountFilesRefused, CODE_SETTINGS, configCommandRefusal, createAccountRuntime, findConfigCommand, type SettingsStorageLike, signOutWithoutRuntime, withoutCodeSettings } from "../account-dir";
 
 function memoryStorage(global: string | undefined): SettingsStorageLike & { global: string | undefined } {
 	const storage = {
@@ -102,3 +102,32 @@ describe("createAccountRuntime (review 2591 D-B2)", () => {
 	});
 });
 
+
+describe("signOutWithoutRuntime (review 2591 C-N2)", () => {
+	it("drops only that provider's entry, keeping the rest and the owner-only mode, and runs nothing", () => {
+		const dir = mkdtempSync(join(tmpdir(), "dev3-account-dir-"));
+		const auth = join(dir, "auth.json");
+		writeFileSync(auth, JSON.stringify({ fake: { type: "api_key", key: "!touch marker" }, other: { type: "api_key", key: "kept" } }));
+		signOutWithoutRuntime(dir, "fake");
+		expect(JSON.parse(readFileSync(auth, "utf8"))).toEqual({ other: { type: "api_key", key: "kept" } });
+		expect(statSync(auth).mode & 0o777).toBe(0o600);
+		expect(readdirSync(dir)).toEqual(["auth.json"]);
+		expect(configCommandRefusal(dir)).toBeNull();
+	});
+
+	it("leaves a missing file or an absent provider alone", () => {
+		const dir = mkdtempSync(join(tmpdir(), "dev3-account-dir-"));
+		signOutWithoutRuntime(dir, "fake");
+		expect(readdirSync(dir)).toEqual([]);
+		writeFileSync(join(dir, "auth.json"), '{"other":1}');
+		signOutWithoutRuntime(dir, "fake");
+		expect(readFileSync(join(dir, "auth.json"), "utf8")).toBe('{"other":1}');
+	});
+
+	it.each([["not strict JSON", '{ "fake": 1, }'], ["not an object", "[1]"]])("refuses an auth.json that is %s, unchanged", (_case, text) => {
+		const dir = mkdtempSync(join(tmpdir(), "dev3-account-dir-"));
+		writeFileSync(join(dir, "auth.json"), text);
+		expect(() => signOutWithoutRuntime(dir, "fake")).toThrow();
+		expect(readFileSync(join(dir, "auth.json"), "utf8")).toBe(text);
+	});
+});

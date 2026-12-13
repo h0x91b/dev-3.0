@@ -633,6 +633,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			models: await worker.models().then(() => null, (error: Error) => error.message),
 			signInProviders: await worker.signInProviders().then(() => null, (error: Error) => error.message),
 		};
+		// C-N2: signing out of that account still works, and is what clears it, without resolving the command.
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ fake: { type: "api_key", key: `!${appendTo(markers.authCommand)}` }, other: { type: "api_key", key: "kept" } }));
+		const signOutError = await worker.signOut("fake").then(() => null, (error: Error) => error.message);
+		const signedOut = { error: signOutError, authLeft: Object.keys(JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"))) };
 		writeFileSync(join(agentDir, "auth.json"), "{}");
 		// Give a stray MCP server or package lookup time to write its marker.
 		await new Promise((done) => setTimeout(done, 500));
@@ -654,6 +658,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			systemFromAccount: systems.includes("ACCOUNT-SYSTEM-PROMPT"),
 			authCommand: { outcome: authCommand.result.outcome, error: authCommand.result.error ?? null, requests: authCommand.requests.length },
 			refusedOutsideTurns,
+			signedOut,
 		};
 	},
 

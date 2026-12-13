@@ -9,7 +9,7 @@ import { heapStats } from "bun:jsc";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
-import { AccountFilesRefused, createAccountRuntime } from "../harness/account-dir";
+import { AccountFilesRefused, createAccountRuntime, signOutWithoutRuntime } from "../harness/account-dir";
 import {
 	HEARTBEAT_INTERVAL_MS,
 	type HarnessModelInfo,
@@ -130,6 +130,16 @@ async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}
 		// A refused account file leaves the loaded pi alone; only a failed load is retried from scratch.
 		if (!(error instanceof AccountFilesRefused)) piModule = null;
 		const message = String((error as Error)?.message ?? error);
+		// Signing out of a refused account is how the user clears it: it needs no runtime (review 2591 C-N2).
+		if (request.op === "sign-out" && error instanceof AccountFilesRefused) {
+			try {
+				signOutWithoutRuntime(config.agentDir, request.providerId);
+				post({ type: "sign-out", requestId: request.requestId });
+			} catch {
+				post({ type: "sign-out", requestId: request.requestId, error: message });
+			}
+			return;
+		}
 		if (request.op === "sign-in-providers") post({ type: "sign-in-providers", requestId: request.requestId, error: message });
 		else if (request.op === "sign-out") post({ type: "sign-out", requestId: request.requestId, error: message });
 		else {
