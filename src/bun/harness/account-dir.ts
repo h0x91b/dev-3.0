@@ -3,7 +3,8 @@
  * that account can write. pi would run code named there on every turn; the turn reads none of it (review 2591).
  * Worker-side, no pi import.
  */
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** pi's `SettingsStorage`: one scope's file, read and optionally rewritten under its lock. */
@@ -110,16 +111,34 @@ export function createAccountRuntime<R>(runtime: ModelRuntimeFactory<R>, agentDi
 /**
  * Sign-out for an account `configCommandRefusal` refuses (review 2591 C-N2). pi's logout only deletes the provider's
  * entry, so this drops it from a strict-JSON auth.json directly, without the runtime that would resolve its commands.
- * Throws when auth.json is not a plain JSON object: nothing dev3 can edit safely.
+ * Throws when auth.json is a symlink or not a plain JSON object: nothing dev3 can edit safely.
+ * pi's `auth.json.lock` is not taken: a refused account has no runtime anywhere in dev3 that could write it meanwhile.
  */
-export function signOutWithoutRuntime(agentDir: string, providerId: string): void {
+export function signOutWithoutRuntime(agentDir: string, providerId: string, tempPath = (file: string) => `${file}.sign-out-${randomUUID()}`): void {
 	const file = join(agentDir, "auth.json");
-	if (!existsSync(file)) return;
+	let stat: ReturnType<typeof lstatSync>;
+	try {
+		stat = lstatSync(file);
+	} catch {
+		return;
+	}
+	// Writing through a link would edit a file outside the account dir; replacing it would detach the account.
+	if (stat.isSymbolicLink()) throw new Error("auth.json is a symbolic link, which dev3 does not edit: remove that provider from the file it points to");
 	const parsed: unknown = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("auth.json is not a JSON object");
 	if (!Object.prototype.hasOwnProperty.call(parsed, providerId)) return;
 	const { [providerId]: _signedOut, ...rest } = parsed as Record<string, unknown>;
-	const tmp = `${file}.sign-out-${process.pid}`;
-	writeFileSync(tmp, `${JSON.stringify(rest, null, 2)}\n`, { mode: 0o600 });
-	renameSync(tmp, file);
+	const tmp = tempPath(file);
+	// "wx" (O_EXCL) refuses any existing path, a planted symlink included (review 2599 W1).
+	writeFileSync(tmp, `${JSON.stringify(rest, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+	try {
+		renameSync(tmp, file);
+	} catch (error) {
+		try {
+			unlinkSync(tmp);
+		} catch {
+			// Already gone: nothing to clean up.
+		}
+		throw error;
+	}
 }

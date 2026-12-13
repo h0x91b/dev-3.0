@@ -361,7 +361,7 @@ describe("the account's agent dir runs nothing in a turn: dev3's explicit list i
 	type AccountOut = {
 		first: string[];
 		afterReload: { outcome: string; tools: string[] };
-		markers: Record<"accountDir" | "settings" | "pkg" | "npmCommand" | "mcp" | "authCommand", boolean>;
+		markers: Record<"accountDir" | "settings" | "pkg" | "npmCommand" | "mcp" | "authCommand" | "signOutCommand", boolean>;
 		skills: Record<"account-dir-skill" | "settings-skill" | "shared-skill", boolean>;
 		templateExpanded: boolean;
 		templateSentAsTyped: boolean;
@@ -370,6 +370,7 @@ describe("the account's agent dir runs nothing in a turn: dev3's explicit list i
 		authCommand: { outcome: string; error: string | null; requests: number };
 		refusedOutsideTurns: { models: string | null; signInProviders: string | null };
 		signedOut: { error: string | null; authLeft: string[] };
+		stillRefused: { error: string | null; authLeft: string[] };
 	};
 	const ACCOUNT_TOOLS = ["account_dir_tool", "settings_ext_tool", "package_tool"];
 
@@ -422,7 +423,15 @@ describe("the account's agent dir runs nothing in a turn: dev3's explicit list i
 	it("still signs that account out, by dropping the provider's entry instead of building a runtime (review 2591 C-N2)", () => {
 		const out = output<AccountOut>("account-dir-resources");
 		expect(out.signedOut).toEqual({ error: null, authLeft: ["other"] });
-		expect(out.markers.authCommand).toBe(false);
+		expect(out.markers.signOutCommand).toBe(false);
+	});
+
+	it("says so when the account is still refused after the sign-out (review 2599 N4)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.stillRefused).toEqual({
+			error: expect.stringMatching(/^Signed out of fake, but the account is still refused\. This account's models\.json runs a shell command to resolve "providers\.fake\.apiKey"/),
+			authLeft: ["other"],
+		});
 	});
 
 	it("keeps pi's own base prompt: <agentDir>/SYSTEM.md replaces nothing (review 2591 W3)", () => {

@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -122,6 +122,37 @@ describe("signOutWithoutRuntime (review 2591 C-N2)", () => {
 		writeFileSync(join(dir, "auth.json"), '{"other":1}');
 		signOutWithoutRuntime(dir, "fake");
 		expect(readFileSync(join(dir, "auth.json"), "utf8")).toBe('{"other":1}');
+	});
+
+	it("never writes through a link planted at its temp name, and leaves auth.json a regular file (review 2599 W1)", () => {
+		const dir = mkdtempSync(join(tmpdir(), "dev3-account-dir-"));
+		const auth = join(dir, "auth.json");
+		const original = JSON.stringify({ fake: { type: "api_key", key: "!touch marker" } });
+		writeFileSync(auth, original);
+		const victim = join(mkdtempSync(join(tmpdir(), "dev3-victim-")), "rc");
+		writeFileSync(victim, "# the user's own file\n");
+		const planted = join(dir, "auth.json.planted");
+		symlinkSync(victim, planted);
+		expect(() => signOutWithoutRuntime(dir, "fake", () => planted)).toThrow(/EEXIST/);
+		expect(readFileSync(victim, "utf8")).toBe("# the user's own file\n");
+		expect(lstatSync(auth).isFile()).toBe(true);
+		expect(readFileSync(auth, "utf8")).toBe(original);
+		// A dangling link is refused the same way.
+		const dangling = join(dir, "auth.json.dangling");
+		symlinkSync(join(dir, "nowhere"), dangling);
+		expect(() => signOutWithoutRuntime(dir, "fake", () => dangling)).toThrow(/EEXIST/);
+		expect(readdirSync(dir).sort()).toEqual(["auth.json", "auth.json.dangling", "auth.json.planted"]);
+	});
+
+	it("refuses a symlinked auth.json instead of replacing or following it (review 2599 N1)", () => {
+		const dir = mkdtempSync(join(tmpdir(), "dev3-account-dir-"));
+		const shared = join(mkdtempSync(join(tmpdir(), "dev3-shared-")), "auth.json");
+		const text = JSON.stringify({ fake: { type: "api_key", key: "!touch marker" } });
+		writeFileSync(shared, text);
+		symlinkSync(shared, join(dir, "auth.json"));
+		expect(() => signOutWithoutRuntime(dir, "fake")).toThrow(/symbolic link/);
+		expect(lstatSync(join(dir, "auth.json")).isSymbolicLink()).toBe(true);
+		expect(readFileSync(shared, "utf8")).toBe(text);
 	});
 
 	it.each([["not strict JSON", '{ "fake": 1, }'], ["not an object", "[1]"]])("refuses an auth.json that is %s, unchanged", (_case, text) => {

@@ -80,7 +80,10 @@ export const harnessAccountsHandlers = {
 		removeHarnessAccount(params.accountId, deps.root);
 		return changed();
 	},
-	/** Removes one provider's sign-in, through the runtime's own credential store (it locks the file). */
+	/**
+	 * Removes one provider's sign-in through the runtime's credential store (it locks the file). An account whose files
+	 * dev3 refuses has no runtime: the worker drops the entry itself (`signOutWithoutRuntime`).
+	 */
 	async signOutHarnessProvider(params: { accountId: string; providerId: string }): Promise<HarnessAccountsState> {
 		requireOn();
 		requireAccount(params.accountId);
