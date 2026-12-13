@@ -110,7 +110,8 @@ of implying a fence it does not have.
 5. **The harness.** Trusted chrome stays host-owned: tool and launch approvals, the composer's send path, secret
    prompts, and account and model pickers are never slots. Under H that rule keeps the UI legible; it does not stop an
    extension. Before third-party harness slots open, the harness beta may revisit this decision. The upgrade path is
-   written down below for that.
+   written down below for that. (2026-12-12: they opened under H without that revisit; see
+   `decisions/2026/12/12/harness-ui-plugin-slots.md`.)
 
 What this changes elsewhere:
 - `EXTENSION_API_VERSION`, `examples/board-view-extension/` and installed extensions are unaffected. Consent copy and

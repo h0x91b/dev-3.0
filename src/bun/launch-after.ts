@@ -3,6 +3,7 @@ import { startAfterAbandonedMessage, type StartAfterAbandonReason } from "../sha
 import { dependencyWouldCycle, summarizeDependencies } from "../shared/task-dependencies";
 import * as data from "./data";
 import { createLogger } from "./logger";
+import { isHiddenHarnessTask } from "./harness-visibility";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
 
 const log = createLogger("launch-after");
@@ -307,10 +308,11 @@ function scheduleProbe(project: Project, task: Task, cond: LaunchAfter, prNumber
  * One scheduler tick over a project's tasks. Makes no network call unless a merge is
  * unknown, and never waits on one: GitHub probes run in the background, a few at a time.
  */
+/** `tasks` is every task, hidden harness ones included: they can be prerequisites, never waiters. */
 export async function tickLaunchAfter(project: Project, tasks: Task[], now = Date.now()): Promise<void> {
 	for (const task of tasks) {
 		const cond = task.launchAfter;
-		if (!cond) continue;
+		if (!cond || isHiddenHarnessTask(task)) continue;
 		try {
 			// Started some other way: the condition has nothing left to start.
 			if (task.status !== "todo") {

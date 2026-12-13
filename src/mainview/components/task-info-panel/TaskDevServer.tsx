@@ -4,6 +4,8 @@ import { createPortal } from "react-dom";
 import type { DevServerStatus, Project, Task } from "../../../shared/types";
 import { formatDevServerArgs, resolveDevServers } from "../../../shared/dev-servers";
 import { api } from "../../rpc";
+import { isDev3Variant } from "../../../shared/dev3-agent";
+import { showTaskRunOutput } from "../../task-panels/output-panel";
 import { traceDevServerOp, type DevServerTrace } from "../../dev-server-trace";
 
 /** Whether a paint happened before the request settled, or after it. */
@@ -55,9 +57,11 @@ interface DevServerMenuProps {
 	onRestart: () => void;
 	onStop: () => void;
 	onClose: () => void;
+	/** A dev3 task: its server runs headless, and its Output tab is where it is watched. */
+	onShowOutput?: () => void;
 }
 
-function DevServerMenu({ position, scriptArgs, onRestart, onStop, onClose }: DevServerMenuProps) {
+function DevServerMenu({ position, scriptArgs, onRestart, onStop, onClose, onShowOutput }: DevServerMenuProps) {
 	const t = useT();
 	const menuRef = useRef<HTMLDivElement>(null);
 	const argsText = formatDevServerArgs(scriptArgs);
@@ -87,6 +91,19 @@ function DevServerMenu({ position, scriptArgs, onRestart, onStop, onClose }: Dev
 				>
 					{argsText}
 				</div>
+			)}
+			{onShowOutput && (
+				<button
+					type="button"
+					onClick={onShowOutput}
+					data-testid="dev-server-show-output"
+					className={`w-full text-left px-3 py-2 text-sm text-fg-2 hover:bg-fg/10 hover:text-fg flex items-center gap-2.5 transition-colors ${FOCUS_ROW}`}
+				>
+					<svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
+						<path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h10" />
+					</svg>
+					{t("taskOutput.show")}
+				</button>
 			)}
 			<button
 				type="button"
@@ -348,6 +365,16 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 	const [devStatus, setDevStatus] = useState<DevServerStatus | null>(null);
 	const [busyServer, setBusyServer] = useState<string | null>(null);
 
+	// A dev3 task has no viewer pane to focus: starting a server brings its Output tab forward instead.
+	const headless = isDev3Variant(task);
+	function showOutput(server?: string, asked = false) {
+		if (!headless) return;
+		const name = server ?? declaredServers.find((entry) => entry.isDefault)?.name ?? declaredServers[0]?.name;
+		if (!name) return;
+		// Starting a server shows its state in the header anyway; only an explicit ask needs an answer on a narrow layout.
+		if (!showTaskRunOutput(task.id, { kind: "dev-server", name }) && asked) toast.info(t("taskOutput.devServerOffscreen"), { taskId: task.id });
+	}
+
 	async function refreshDevStatus() {
 		try {
 			const status = await api.request.getDevServerStatus({ taskId: task.id, projectId: project.id });
@@ -379,6 +406,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 					: await api.request.restartDevServer({ ...params, focus: true });
 			setDevStatus(status);
 			setDevState(status.running ? "running" : "stopped");
+			if (action !== "stop" && !all) showOutput(server);
 		} catch (err) {
 			toast.error(t("infoPanel.devServerFailed", { error: String(err) }), { taskId: task.id });
 			void refreshDevStatus();
@@ -510,6 +538,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 			const next = status?.running === false ? "stopped" : "running";
 			setDevState(next);
 			markRendered(trace, "settled", next);
+			showOutput();
 		} catch (err) {
 			trace.rejected(err);
 			setDevState("stopped");
@@ -601,6 +630,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 		try {
 			const status = await api.request.restartDevServer({ taskId: task.id, projectId: project.id, focus: true });
 			setDevState(status?.running === false ? "stopped" : "running");
+			showOutput();
 		} catch (err) {
 			setDevState("stopped");
 			toast.error(t("infoPanel.devServerFailed", { error: String(err) }), { taskId: task.id });
@@ -663,7 +693,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 
 	const devServerDetail = (
 		<>
-			{t("ttip.devServer")}
+			{t(headless ? "ttip.devServerHeadless" : "ttip.devServer")}
 			<RemoteBetaWarning text={t("ttip.devServerRemoteWarning")} />
 		</>
 	);
@@ -775,6 +805,10 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 					scriptArgs={devStatus?.servers.find((entry) => entry.running)?.scriptArgs ?? []}
 					onRestart={handleDevServerRestart}
 					onStop={handleDevServerStop}
+					onShowOutput={headless ? () => {
+						setDevServerMenuOpen(false);
+						showOutput(devStatus?.servers.find((entry) => entry.running)?.name, true);
+					} : undefined}
 					onClose={() => {
 						setDevServerMenuOpen(false);
 						devServerBtnRef.current?.focus();

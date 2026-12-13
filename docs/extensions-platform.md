@@ -19,8 +19,8 @@ developer experience is a first-class part of the goal, not an afterthought.
 | 1 | Board views on Cordis: the first real proof | Done; merged to `main` via #2143 (2026-11-07) |
 | 2 | Agent DX for writing extensions | Skill shipped (`dev3-extensions`, 2026-11-07); `dev3 extension` CLI not started |
 | 3 | Reliability bar: what "works well and reliably" means before migrating more | Partly covered by phase 1; versioning policy decided |
-| 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal migration track done (every surface on internal slots, built-ins only; shipped in v1.65.2); opening track started: `commands` is the first slot opened (API 1.2.0), the template for the rest |
-| 5 | dev3's own agent harness: Pi backend, Cordis frontend | Not started; begins after the opening-track preconditions, behind a default-off setting |
+| 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal migration track done (every surface on internal slots, built-ins only; shipped in v1.65.2); opening track started: `commands` is the first slot opened (API 1.2.0), the template for the rest; the three harness UI slots followed (API 1.3.0) |
+| 5 | dev3's own agent harness: Pi backend, Cordis frontend | Design accepted (H0, 2026-12-11); S0 spike done; H1 shipped; H2a (pi chunk, account worker, turn, D2 storage, lock, deadlines, heartbeat, recycling) in review in two PRs; H5a opened the UI-tier slots to extensions (API 1.3.0); ships behind a default-off setting |
 
 ### Phase 1: Board views on Cordis (umbrella PR #2143)
 
@@ -246,15 +246,15 @@ the example extension and the `dev3-extensions` skill. Three rules learned on `c
 ### Phase 5: dev3's own agent harness (Pi backend, Cordis frontend)
 
 The Cordis GUI move (phases 1–4) is the frontend half of dev3's own agent harness. The backend is Pi, already a
-supported dev3 harness; the frontend is the Cordis slot platform. An agent conversation renders as HTML (images,
-widgets, HTML the agent writes) rather than a terminal, and every part of that UI is a plugin. Goals recorded on
+supported dev3 harness; the frontend is the Cordis slot platform. The agent writes Markdown, which dev3 renders in a
+chat-style view rather than a terminal, and the renderer and the rest of that UI extend through plugins. Goals recorded on
 2026-11-21 and restated on 2026-12-09.
 
 Why:
 
 - **Memory.** Today every Claude Code or Codex task keeps a process alive even while idle, and hibernating is the only
-  lever. That is the main limit on how many agents run in parallel. The harness runs per message: it starts for one
-  turn and exits, while the UI keeps showing the conversation.
+  lever. That is the main limit on how many agents run in parallel. The harness runs per message: one turn, then
+  nothing task-specific stays resident, while the UI keeps showing the conversation.
 - **Large text.** Terminal UIs are hard to use with large volumes of text.
 - **Customisation.** Backend and frontend can both be changed through plugins.
 
@@ -269,10 +269,31 @@ What it changes:
   user decides otherwise.
 - Release isolation: the harness ships behind a default-off setting in Settings → Advanced Experience (a setting,
   not a feature flag) until it is complete. Phases 1–4 keep shipping normally.
-- Extension trust gets revisited before any third-party harness slot opens. Extensions run with full trust today, and
-  next to the agent conversation they could read it, steer the agent and press approvals. The opaque-origin realm
-  with capabilities is the ready upgrade path (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`,
+- The harness UI slots open under honest full trust (H0 § Plugin tiers): data-shaped, and never the composer,
+  approvals, `ask_user` answers, secret prompts or the account and model pickers. Full trust still means an extension
+  could reach past that contract, so the consent dialog names conversation access. The opaque-origin realm with
+  capabilities stays the upgrade path (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`,
   "Upgrade path").
+
+Design (H0, accepted on 2026-12-11): `decisions/2026/12/09/own-harness-design.md`. The pi SDK runs inside dev3's bun
+process, in one worker per account, for one turn per message, and the session is disposed after it. The transcript is
+pi's JSONL under a new `harness/<taskId>/` folder in the project's data dir. Output is Markdown rendered by dev3, and harness
+tasks are hidden while the setting is off. The record also maps the lifecycle and the two plugin tiers, and slices
+H1–H6.
+
+Progress: S0 proved the packaging (2026-12-11). H1 shipped the setting, `Task.agentHost`, `harness-tasks.json` and the
+empty view. H2a is split in two: the first slice ships pi 1.7.0 as a lazily imported chunk, the account worker
+(`src/bun/harness/`), the turn and the contract tests (`decisions/2026/12/12/pi-harness-chunk-build.md`); the second
+adds D2's storage and `runs.jsonl` ledger, the version refusal, the `run.lock`, the deadlines, the heartbeat, worker
+recycling and a memory regression check, with `runHarnessTaskTurn` (`src/bun/harness/run-turn.ts`) as the entry point
+H4a's `harness` delivery arm will call.
+H5a (API 1.3.0) opened the UI tier to extensions: `harnessMarkdownBlocks`, `harnessToolRenderers` and
+`harnessPanels` (`src/mainview/harness-slots/`, `decisions/2026/12/12/harness-ui-plugin-slots.md`, example
+`examples/harness-extension`). The trusted tier (pi extensions in the account worker) is decided in
+`decisions/2026/12/13/harness-trusted-tier-extensions.md`: H5b-1 (API 1.4.0) lets the extension store install, pin
+and consent to an `agent.js` part; H5b-2 loads it into turns (worker per extension set, fail closed with Disable).
+S1+S4 of the 2026-12-12 redesign (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`) replaced
+`Task.agentHost` and the parallel file with `agentId: "builtin-dev3"` in `tasks.json`, importing legacy records once.
 
 ## Tech debt
 

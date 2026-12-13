@@ -1,0 +1,305 @@
+/**
+ * Reads a harness task's conversation from pi's session file on the main thread, without pi.
+ * The session is a tree; the conversation is the path from the newest entry back to the root.
+ */
+import { readdirSync } from "node:fs";
+import { open } from "node:fs/promises";
+import { join } from "node:path";
+import type { HarnessBlock, HarnessToolResult, HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
+import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, toolResultView } from "./tool-view";
+
+interface SessionEntry {
+	type: string;
+	customType?: string;
+	details?: unknown;
+	id?: string;
+	parentId?: string | null;
+	timestamp?: string;
+	message?: {
+		role?: string;
+		content?: unknown;
+		toolCallId?: string;
+		details?: unknown;
+		isError?: boolean;
+		provider?: string;
+		model?: string;
+		stopReason?: string;
+		errorMessage?: string;
+	};
+}
+
+/** pi names the file `<timestamp>_<sessionId>.jsonl`; the newest wins if there are several. */
+export function findHarnessSessionFile(dir: string, sessionId: string): string | null {
+	let names: string[];
+	try {
+		names = readdirSync(dir);
+	} catch {
+		return null;
+	}
+	const matches = names.filter((name) => name.endsWith(`_${sessionId}.jsonl`)).sort();
+	return matches.length > 0 ? join(dir, matches[matches.length - 1]) : null;
+}
+
+function textOf(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.filter((block): block is { type: "text"; text: string } => block?.type === "text" && typeof block.text === "string")
+		.map((block) => block.text)
+		.join("\n\n");
+}
+
+type ContentBlock = { type?: string; text?: unknown; thinking?: unknown; redacted?: unknown; id?: unknown; name?: unknown; arguments?: unknown };
+
+/** An assistant message's text, thinking and tool calls in order, each tool with its result once it has one. */
+function blocksOf(content: unknown, results: Map<string, HarnessToolResult>): HarnessBlock[] {
+	if (typeof content === "string") return content ? [{ kind: "text", text: content }] : [];
+	if (!Array.isArray(content)) return [];
+	const blocks: HarnessBlock[] = [];
+	for (const block of content as ContentBlock[]) {
+		if (block?.type === "text" && typeof block.text === "string" && block.text) blocks.push({ kind: "text", text: block.text });
+		else if (block?.type === "thinking" && typeof block.thinking === "string" && (block.thinking || block.redacted)) {
+			blocks.push({ kind: "thinking", text: block.redacted ? "" : clipMiddle(block.thinking, THINKING_LIMIT), ...(block.redacted ? { redacted: true as const } : {}) });
+		} else if (block?.type === "toolCall" && typeof block.id === "string" && typeof block.name === "string") {
+			const result = results.get(block.id);
+			blocks.push({ kind: "tool", id: block.id, name: block.name, args: clipToolArgs(block.name, block.arguments), ...(result ? { result } : {}) });
+		}
+	}
+	return blocks;
+}
+
+/** The newest messages a transcript returns; older ones stay in the file. */
+export const TRANSCRIPT_MESSAGE_LIMIT = 200;
+const CHUNK_BYTES = 64 * 1024;
+const PREFIX_BYTES = 512;
+// pi writes every entry as {type, id, parentId, timestamp, ...} and every message as {role, ...}.
+const ENTRY_PREFIX = /^\{"type":"([^"\\]*)","id":"([^"\\]*)","parentId":(?:null|"([^"\\]*)")/;
+const ROLE_PREFIX = /"message":\{"role":"([a-zA-Z]+)"/;
+
+interface EntryHead {
+	type: string;
+	id: string;
+	parentId: string | null;
+	/** Undefined when the prefix did not show it. */
+	role?: string;
+}
+
+/** One line of the file as the chunks it was read in: joined only if it is parsed. */
+class Line {
+	private joined: Buffer | null = null;
+
+	constructor(private readonly pieces: Buffer[]) {}
+
+	prefix(bytes: number): Buffer {
+		if (this.pieces[0].length >= bytes) return this.pieces[0].subarray(0, bytes);
+		const head: Buffer[] = [];
+		let length = 0;
+		for (const piece of this.pieces) {
+			head.push(piece);
+			length += piece.length;
+			if (length >= bytes) break;
+		}
+		return Buffer.concat(head).subarray(0, bytes);
+	}
+
+	whole(): Buffer {
+		this.joined ??= this.pieces.length === 1 ? this.pieces[0] : Buffer.concat(this.pieces);
+		return this.joined;
+	}
+}
+
+/** The id fields from the line's first bytes, so a tool result megabytes long is never parsed to be skipped. */
+function headOf(line: Line): { head: EntryHead | null; parsed?: SessionEntry } {
+	const prefix = line.prefix(PREFIX_BYTES).toString("utf8");
+	const match = ENTRY_PREFIX.exec(prefix);
+	if (match) {
+		const role = ROLE_PREFIX.exec(prefix)?.[1];
+		return { head: { type: match[1], id: match[2], parentId: match[3] ?? null, role } };
+	}
+	const parsed = parseLine(line);
+	// No parentId key: not a tree entry (pi's own header has none either), so never the leaf.
+	if (!parsed || typeof parsed.id !== "string" || !("parentId" in parsed)) return { head: null };
+	const parentId = typeof parsed.parentId === "string" ? parsed.parentId : null;
+	return { head: { type: parsed.type, id: parsed.id, parentId, role: parsed.message?.role }, parsed };
+}
+
+/** An image's base64 in a tool result: the view only names the image, so it is cut before the parse (review 2571 n8). */
+const IMAGE_DATA = /"data":"[A-Za-z0-9+/=]{256,}"/g;
+
+function parseLine(line: Line, withoutImageData = false): SessionEntry | null {
+	try {
+		const text = line.whole().toString("utf8");
+		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, '"data":""') : text) as SessionEntry;
+		return entry && typeof entry.type === "string" ? entry : null;
+	} catch {
+		// A torn last line: the write in progress, or a crash mid-write.
+		return null;
+	}
+}
+
+/** The file's lines, last first, read in chunks from the end; each byte is copied at most once more. */
+async function* linesFromEnd(path: string): AsyncGenerator<Line> {
+	const file = await open(path, "r");
+	try {
+		let position = (await file.stat()).size;
+		// The chunks of the line still being read, newest-read first.
+		let unfinished: Buffer[] = [];
+		while (position > 0) {
+			const size = Math.min(CHUNK_BYTES, position);
+			position -= size;
+			const chunk = Buffer.alloc(size);
+			await file.read(chunk, 0, size, position);
+			let end = size;
+			while (end > 0) {
+				const newline = chunk.lastIndexOf(0x0a, end - 1);
+				if (newline < 0) break;
+				const pieces = [chunk.subarray(newline + 1, end), ...unfinished.reverse()].filter((piece) => piece.length > 0);
+				unfinished = [];
+				if (pieces.length > 0) yield new Line(pieces);
+				end = newline;
+			}
+			if (end > 0) unfinished.push(chunk.subarray(0, end));
+		}
+		if (unfinished.length > 0) yield new Line(unfinished.reverse());
+	} finally {
+		await file.close();
+	}
+}
+
+function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>): HarnessTranscriptMessage | null {
+	const { message } = entry;
+	if (entry.type !== "message" || !message) return null;
+	const base = { id: entry.id as string, at: entry.timestamp ?? "" };
+	if (message.role === "user") {
+		const text = textOf(message.content);
+		return text ? { ...base, role: "user", text } : null;
+	}
+	if (message.role !== "assistant") return null;
+	const blocks = blocksOf(message.content, results);
+	const failed = message.stopReason === "error";
+	const stopped = message.stopReason === "aborted";
+	if (blocks.length === 0 && !failed && !stopped) return null;
+	return {
+		...base,
+		role: "assistant",
+		blocks,
+		...(message.provider && message.model ? { model: `${message.provider}/${message.model}` } : {}),
+		...(failed ? { error: message.errorMessage || message.stopReason } : {}),
+		...(stopped ? { stopped: true as const } : {}),
+	};
+}
+
+/** What came of a parked batch (H4b-2a), from the message dev3's extension stored ahead of the next prompt. */
+function toApproval(entry: SessionEntry): HarnessTranscriptMessage | null {
+	if (entry.type !== "custom_message" || entry.customType !== APPROVAL_MESSAGE_TYPE || typeof entry.id !== "string") return null;
+	const details = entry.details as Partial<ApprovalDetails> | undefined;
+	if (typeof details?.decision !== "string") return null;
+	const ran = Array.isArray(details.ran) ? details.ran : [];
+	return {
+		id: entry.id,
+		at: entry.timestamp ?? "",
+		role: "approval",
+		decision: details.decision,
+		parked: Array.isArray(details.parked) ? details.parked.filter((id): id is string => typeof id === "string") : [],
+		blocks: ran.map((run) => ({ kind: "tool" as const, id: String(run.id), name: String(run.name), args: clipToolArgs(String(run.name), run.args), result: toolResultView(run.result, run.isError === true) })),
+	};
+}
+
+const HELD_FOR_THE_USER: ReadonlySet<string> = new Set([PARKED_REASON, PARKED_BATCH_REASON]);
+
+/**
+ * Drops the empty, aborted message pi stores when dev3 cuts a run after an `ask_user` question or a parked batch
+ * (review 2576 B1): the turn ended waiting for the user, nobody stopped it.
+ */
+export function withoutQuestionCuts(messages: HarnessTranscriptMessage[]): HarnessTranscriptMessage[] {
+	return messages.filter((message, index) => {
+		if (message.role !== "assistant" || !message.stopped || message.error || message.blocks.length > 0) return true;
+		const previous = messages[index - 1];
+		const waited =
+			previous?.role === "assistant" &&
+			previous.blocks.some(
+				(block) =>
+					block.kind === "tool" &&
+					block.result &&
+					((block.name === "ask_user" && !block.result.isError) || (block.result.isError && HELD_FOR_THE_USER.has(block.result.text))),
+			);
+		return !waited;
+	});
+}
+
+/**
+ * The newest user and assistant messages on the active branch, oldest first, each assistant tool call with its
+ * result. Reads the file backwards, off the event loop's critical path, and parses only the entries it returns.
+ */
+export async function readHarnessTranscript(
+	dir: string,
+	sessionId: string,
+	limit = TRANSCRIPT_MESSAGE_LIMIT,
+): Promise<{ messages: HarnessTranscriptMessage[]; truncated: boolean }> {
+	const file = findHarnessSessionFile(dir, sessionId);
+	if (!file) return { messages: [], truncated: false };
+	const newestFirst: HarnessTranscriptMessage[] = [];
+	const page = (truncated: boolean) => ({ messages: fitTranscriptBudget(withoutQuestionCuts(newestFirst.reverse())), truncated });
+	// A tool's result is written after the call it answers, so the backward walk meets it first.
+	const results = new Map<string, HarnessToolResult>();
+	// Parents are always written before their children, so one backward pass walks the active branch.
+	let wanted: string | null | undefined;
+	for await (const line of linesFromEnd(file)) {
+		const { head, parsed } = headOf(line);
+		// The session header is the tree's root, never a leaf; pi's own index skips it too.
+		if (!head || head.type === "session") continue;
+		if (wanted !== undefined && head.id !== wanted) continue;
+		wanted = head.parentId;
+		if (head.type === "message" && head.role === "toolResult") {
+			const entry = parsed ?? parseLine(line, true);
+			const result = entry?.message;
+			if (typeof result?.toolCallId === "string") results.set(result.toolCallId, toolResultView(result, result.isError === true));
+		} else if (head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant")) {
+			const entry = parsed ?? parseLine(line);
+			const message = entry ? toMessage(entry, results) : null;
+			if (message) newestFirst.push(message);
+			if (newestFirst.length >= limit) return page(wanted !== null);
+		} else if (head.type === "custom_message") {
+			const entry = parsed ?? parseLine(line, true);
+			const approval = entry ? toApproval(entry) : null;
+			if (approval) newestFirst.push(approval);
+			if (newestFirst.length >= limit) return page(wanted !== null);
+		}
+		if (wanted === null) break;
+	}
+	return page(false);
+}
+
+/** A tool call exactly as the session stored it: the arguments an approved call would run with. */
+export interface StoredToolCall {
+	id: string;
+	name: string;
+	arguments: unknown;
+}
+
+/**
+ * The calls of the newest assistant message on the active branch that holds `toolCallId`, unclipped, or null when
+ * there is none. The parked batch's card shows these in full (review 2577 W5).
+ */
+export async function readStoredToolCalls(dir: string, sessionId: string, toolCallId: string): Promise<StoredToolCall[] | null> {
+	const file = findHarnessSessionFile(dir, sessionId);
+	if (!file) return null;
+	let wanted: string | null | undefined;
+	for await (const line of linesFromEnd(file)) {
+		const { head, parsed } = headOf(line);
+		if (!head || head.type === "session") continue;
+		if (wanted !== undefined && head.id !== wanted) continue;
+		wanted = head.parentId;
+		if (head.type === "message" && (head.role === undefined || head.role === "assistant")) {
+			const message = (parsed ?? parseLine(line))?.message;
+			const content = message?.role === "assistant" && Array.isArray(message.content) ? (message.content as ContentBlock[]) : [];
+			const calls = content.flatMap((block) =>
+				block?.type === "toolCall" && typeof block.id === "string" && typeof block.name === "string" ? [{ id: block.id, name: block.name, arguments: block.arguments }] : [],
+			);
+			if (calls.some((call) => call.id === toolCallId)) return calls;
+		}
+		if (wanted === null) break;
+	}
+	return null;
+}

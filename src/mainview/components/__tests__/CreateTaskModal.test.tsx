@@ -2107,3 +2107,30 @@ describe("CreateTaskModal — task type presets", () => {
 		expect(mockedApi.request.createTask.mock.calls[0][0].taskType).toBeUndefined();
 	});
 });
+
+// ================================================================
+// Runs in: dev3's own harness (beta, setting-gated)
+// ================================================================
+
+describe("CreateTaskModal — no agent choice at creation", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockedApi.request.createTask.mockResolvedValue(mockTask);
+		mockedApi.request.getProjectCurrentBranch.mockResolvedValue({ branch: "main", isBaseBranch: true, isDirty: false, behindOrigin: 0 });
+		mockedApi.request.listAgentSkills.mockResolvedValue([]);
+	});
+
+	it("offers no host choice even with Own harness on: dev3 is picked in the Launch dialog", async () => {
+		mockedApi.request.getGlobalSettings.mockResolvedValue({ experimentalOwnHarness: true } as GlobalSettings);
+		const onCreateAndRun = vi.fn();
+		renderModal({ onCreateAndRun });
+		await waitFor(() => expect(mockedApi.request.getGlobalSettings).toHaveBeenCalled());
+		expect(screen.queryByRole("radiogroup", { name: /runs in/i })).not.toBeInTheDocument();
+		expect(screen.getByText("Scratch Task")).toBeInTheDocument();
+		await fillText(screen.getByPlaceholderText("Describe what needs to be done..."), "Start it");
+		await userEvent.click(screen.getByText("Save & Start"));
+		await waitFor(() => expect(onCreateAndRun).toHaveBeenCalled());
+		expect(mockedApi.request.createTask).toHaveBeenCalledWith(expect.not.objectContaining({ agentId: expect.anything() }));
+	});
+});
+

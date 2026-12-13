@@ -1,5 +1,6 @@
 import type { ParsedArgs } from "../args";
 import { formatPrRef } from "../../shared/task-refs";
+import { parseGitHubRef } from "../../shared/github-refs";
 import { exitError, exitUsage } from "../output";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
@@ -18,6 +19,12 @@ const WATCH_SUMMARY: Record<PrWatchUntil, string> = {
 	ci: "CI finishes",
 	merged: "it is merged or closed",
 };
+
+/** A URL or `owner/repo#N` is how an agent names another repo's PR, which no watch can follow. */
+function prFlagError(raw: string): string {
+	if (!/^https?:\/\//i.test(raw.trim()) && !parseGitHubRef(raw)) return `--pr takes a pull request number, got "${raw}".`;
+	return `--pr takes a PR number in this project's own repository, got "${raw}". A PR in another repository cannot be watched; for one in this repository, pass its number.`;
+}
 
 /**
  * `dev3 pr watch` — subscribe this task's agent to its PR, or with `--pr` to any open PR
@@ -40,7 +47,7 @@ export async function handlePrWatch(args: ParsedArgs, socketPath: string, contex
 	let prNumber: number | undefined;
 	if (args.flags.pr !== undefined) {
 		prNumber = Number(args.flags.pr);
-		if (!/^\d+$/.test(args.flags.pr) || prNumber < 1) exitUsage(`--pr takes a pull request number, got "${args.flags.pr}".`);
+		if (!/^\d+$/.test(args.flags.pr) || prNumber < 1) exitUsage(prFlagError(args.flags.pr));
 	}
 
 	const rawTaskId = args.flags.task || args.flags["task-id"] || context?.taskId;
