@@ -18,6 +18,7 @@ const updates = {
 	"update.restarting": "Reiniciando...",
 	"update.checking": "Verificando...",
 	"update.downloading": "Baixando...",
+	"update.downloadingPercent": "Baixando {percent}%",
 	"update.upToDateVersion": "Você está em dia — v{version}",
 	"update.checkFailedDetail": "Falha ao verificar atualizações: {error}",
 	"update.devBuildNotice": "Esta é uma build de desenvolvimento — as atualizações estão desativadas. Recompile a partir do código-fonte para atualizar.",

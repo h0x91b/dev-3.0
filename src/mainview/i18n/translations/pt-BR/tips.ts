@@ -220,7 +220,7 @@ const tips = {
 	"tip.terminalPathLinks.title": "Abra os arquivos que o agente cita",
 	"tip.terminalPathLinks.body": "⌘+clique (Ctrl no Linux) em um caminho de arquivo na saída do terminal para ver uma prévia no dev3, ou mude a configuração para abri-lo ou revelá-lo.",
 	"tip.cliDoctorWorktrees.title": "Recupere gigabytes de worktrees",
-	"tip.cliDoctorWorktrees.body": "Execute `dev3 doctor --worktrees` para ver o que ~/.dev3.0 guarda em disco. Adicione --prune-orphans para apagar pastas que nenhuma tarefa possui.",
+	"tip.cliDoctorWorktrees.body": "Execute `dev3 doctor --worktrees` para ver o que ~/.dev3.0 guarda em disco. Adicione --prune-orphans para apagar pastas que nenhuma tarefa possui, inclusive as conversas do dev3.",
 	"tip.shareArtifactLink.title": "Compartilhe um relatório como link",
 	"tip.shareArtifactLink.body": "Peça ao agente para compartilhar um artefato. Ele publica o relatório como um gist secreto e devolve uma URL de prévia que você pode abrir no celular.",
 	"tip.modelCatalogRoles.title": "Misture modelos em um agente",

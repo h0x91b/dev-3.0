@@ -328,6 +328,7 @@ const terminal = {
 	"terminal.restartImpactTask": "#{seq} {title} · {project}",
 	"terminal.fileLinkNotFound": "Não é possível abrir {path} — ele não existe ou está fora das pastas permitidas.",
 	"terminal.fileLinkUnreadable": "Esse link não é um caminho de arquivo legível: {uri}",
+	"terminal.pathRefNotFound": "Nada para abrir em {uri}: o arquivo ou o projeto dele não existe mais.",
 	"terminal.deepLinkNotFound": "Nada para abrir em {uri} — essa tarefa, projeto ou espaço não existe mais.",
 	"terminal.deepLinkBad": "Esse não é um link do dev3 que o app conheça: {uri}",
 	// Touch link sheet: a tap on a terminal link (no Cmd/Ctrl on a phone)

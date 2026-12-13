@@ -22,6 +22,7 @@ import nativePaneLab from "./pt-BR/nativePaneLab";
 import panes from "./pt-BR/panes";
 import tour from "./pt-BR/tour";
 import fileExplorer from "./pt-BR/fileExplorer";
+import harness from "./pt-BR/harness";
 
 const ptBR: TranslationRecord & Record<string, string> = {
 	...common,
@@ -47,6 +48,7 @@ const ptBR: TranslationRecord & Record<string, string> = {
 	...panes,
 	...tour,
 	...fileExplorer,
+	...harness,
 };
 
 export default ptBR;
