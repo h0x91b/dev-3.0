@@ -85,7 +85,6 @@ function main(): void {
 		process.exit(1);
 	}
 
-	// On pull_request, checkout is the merge commit: HEAD^1 is the base tip, HEAD is base plus the PR.
 	const added = git(["diff", "--name-only", "--no-renames", "--diff-filter=A", "HEAD^1", "HEAD", "--", "change-logs"])
 		.split("\n")
 		.filter(Boolean);
