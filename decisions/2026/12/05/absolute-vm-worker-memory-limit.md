@@ -5,7 +5,7 @@
 `bun run test` runs three vitest processes at once, and the renderer (`vmThreads`) and backend
 (`vmForks`) suites recycle a worker only past `vmMemoryLimit`. Unset, vitest 4 sizes that as
 `1 / maxWorkers` of the machine's **total** RAM (`getWorkerMemoryLimit` in vitest's `cli-api`
-chunk), per process, so on a 12-core, 16 GB Linux box the six vm workers could each grow to
+chunk), per process, and compares it with the worker's V8 `heapUsed` after each test file, so on a 12-core, 16 GB Linux box the six vm workers could each grow to
 ~5 GB. Lowering `DEV3_TEST_MAX_WORKERS` made it worse: fewer workers means a bigger slice each.
 
 ## Investigation
@@ -26,15 +26,21 @@ twice. All four runs were green.
 
 ## Decision
 
-`resolveVmMemoryLimit()` in `test-workers.ts` returns `DEFAULT_VM_MEMORY_LIMIT` (`512MiB`),
-or `DEV3_TEST_VM_MEMORY_LIMIT` when set, and both `vitest.config.ts` and
-`vitest.config.bun.ts` pass it as `vmMemoryLimit`. 512 MiB halves the peak at no measurable
+`resolveVmMemoryLimit()` in `test-workers.ts` returns `DEFAULT_VM_MEMORY_LIMIT` (`512MiB`)
+only under `DEV3_TEST_CONCURRENT`, the same scope as `resolveMaxWorkers`; elsewhere it returns
+`undefined` and vitest keeps its default. `DEV3_TEST_VM_MEMORY_LIMIT` overrides it anywhere, and
+a value outside `<number><K|M|G with optional B or iB>` throws: vitest's `stringToBytes` reads
+`1 GiB` or `abc` as no limit, `512` as bytes and `0.5` or `50%` as a share of RAM. Both
+`vitest.config.ts` and `vitest.config.bun.ts` pass the result as `vmMemoryLimit`. 512 MiB halves the peak at no measurable
 wall or CPU cost; 256 MiB starts paying in recycles. `src/bun/__tests__/test-workers.test.ts`
 fails if a vm-pool config drops the ceiling.
 
 ## Risks
 
 - One run per setting on a noisy desktop: the timing columns are within run-to-run noise.
+- CI was never measured with a ceiling (sequential suites, one vitest each, default `maxWorkers`),
+  so it keeps vitest's default; a CI ceiling would need shard wall times compared against main.
+- The RSS columns above are not what vitest checks: it recycles on heap, so RSS runs higher.
 - A single test file that alone needs more than 512 MiB still runs (the check happens after a
   file), but its worker is recycled right after; raise the env var if that ever thrashes.
 
