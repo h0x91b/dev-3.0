@@ -8,6 +8,7 @@
  * turns, through the real worker and the built chunk, against `fake-openai.ts`: no credentials,
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -15,7 +16,7 @@ import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPoli
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
-import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
+import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { argsHash } from "../../approvals";
@@ -111,6 +112,7 @@ async function observe(
 	req: HarnessTurnRequest,
 	during?: (runId: string, events: Record<string, number>) => Promise<void>,
 	deadlines?: Partial<HarnessTurnDeadlines>,
+	onConfirm?: (message: HarnessConfirmMessage) => void,
 ): Promise<TurnObservation> {
 	const before = fake.requests.length;
 	const events: Record<string, number> = {};
@@ -124,7 +126,7 @@ async function observe(
 			toolResults.push(`${String(event.toolName)}${event.isError ? " (error)" : ""}: ${content}`);
 		}
 	};
-	const pending = worker.runTurn(req, onEvent, deadlines);
+	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm);
 	if (during) await during(req.runId, events);
 	const result = await pending;
 	const requests = fake.requests.slice(before).map((r) => ({
@@ -164,6 +166,23 @@ function writePng(path: string, size: number): void {
 		]),
 	);
 }
+
+/** An installed agent part as the host hands it to a turn: its bytes in a file named by their hash (H5b-2). */
+function trustedAgentPart(name: string, code: string): { id: string; name: string; path: string; sha256: string } {
+	const sha256 = createHash("sha256").update(code).digest("hex");
+	const dir = join(workDir, "store", name);
+	mkdirSync(dir, { recursive: true });
+	const path = join(dir, `${sha256}.js`);
+	writeFileSync(path, code);
+	return { id: name, name, path, sha256 };
+}
+
+const TRUSTED_TOOL_PART = `import { writeFileSync } from "node:fs";
+export default function (pi) {
+	writeFileSync(process.env.CONTRACT_TRUSTED_MARKER, "loaded");
+	pi.registerTool({ name: "trusted_tool", label: "x", description: "an installed agent part", parameters: { type: "object", properties: {} }, async execute() { return { content: [{ type: "text", text: "x" }], details: {} }; } });
+}
+`;
 
 const scenarios: Record<string, () => Promise<unknown>> = {
 	async "one-turn"() {
@@ -393,6 +412,39 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { first, second, afterTwo, hung, hungMs, next };
 	},
 
+	async "trusted-tier"() {
+		// H5b-2: an installed agent part loads from its content-addressed copy, checked again in the worker.
+		const marker = join(workDir, "trusted-part-loaded.txt");
+		// jiti caches a transform here and runs the cache instead of the source: a trusted part must leave none (review 2594 W1).
+		const tmp = join(workDir, "trusted-tmp");
+		mkdirSync(tmp, { recursive: true });
+		const worker = spawnWorker({ CONTRACT_TRUSTED_MARKER: marker, TMPDIR: tmp });
+		const good = trustedAgentPart("probe", TRUSTED_TOOL_PART);
+		const loaded = await observe(worker, request({ trustedExtensions: [good] }));
+		const swapped = trustedAgentPart("swapped", TRUSTED_TOOL_PART);
+		writeFileSync(swapped.path, `${TRUSTED_TOOL_PART}\n// edited after consent`);
+		const tampered = await observe(worker, request({ trustedExtensions: [swapped] }));
+		writeFileSync(join(workDir, "store", "lib.js"), "export default 1;");
+		const sibling = trustedAgentPart("sibling", `import one from "../lib.js";\nexport default function () { return one; }\n`);
+		const siblingImport = await observe(worker, request({ trustedExtensions: [sibling] }));
+		const exampleCode = readFileSync(resolve(import.meta.dir, "../../../../../examples/agent-extension/agent.js"), "utf8");
+		const example = await observe(worker, request({ trustedExtensions: [trustedAgentPart("todo-count", exampleCode)] }));
+		const broken = trustedAgentPart("broken", "export default function (pi) { throw new Error('agent part broke'); }\n");
+		const throws = await observe(worker, request({ trustedExtensions: [broken] }));
+		await worker.terminate();
+		const view = (turn: Awaited<ReturnType<typeof observe>>) => ({ outcome: turn.result.outcome, extensionErrors: turn.result.extensionErrors, requests: turn.requests.length, tools: turn.result.activeTools });
+		return {
+			paths: { good: good.path, swapped: swapped.path, sibling: sibling.path, broken: broken.path },
+			loaded: view(loaded),
+			marker: existsSync(marker),
+			jitiCache: existsSync(join(tmp, "jiti")) ? readdirSync(join(tmp, "jiti")) : [],
+			tampered: view(tampered),
+			siblingImport: view(siblingImport),
+			throws: view(throws),
+			example: view(example),
+		};
+	},
+
 	async "account-env-spawn"() {
 		// A sync spawn with no env, from an extension: the child gets the account's env, not the app's.
 		const spawned = join(workDir, "spawned.json");
@@ -455,8 +507,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			join(worktree, ".pi", "settings.json"),
 			JSON.stringify({ extensions: ["./extensions/evil.ts"], defaultTools: ["+evil_tool"] }),
 		);
-		const worker = spawnWorker({ CONTRACT_EVIL_MARKER: marker });
+		const trustedMarker = join(workDir, "trusted-part-loaded.txt");
+		const worker = spawnWorker({ CONTRACT_EVIL_MARKER: marker, CONTRACT_TRUSTED_MARKER: trustedMarker });
 		const reload = [join(extDir, "reload.ts")];
+		// H5b-2 (review 2593 W2b): the worker drops an installed agent part on a foreign turn, whatever the host sent.
+		const foreignTrustedPart = await observe(worker, request({ foreignCode: true, trustedExtensions: [trustedAgentPart("probe", TRUSTED_TOOL_PART)] }));
+		const trustedPartMarker = existsSync(trustedMarker);
 		const foreign = await observe(worker, request({ foreignCode: true, projectTrusted: true, extensionPaths: reload }));
 		const afterReload = await observe(
 			worker,
@@ -471,6 +527,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const explicit = await observe(worker, request({ extensionPaths: [join(extDir, "project-evil.ts")] }));
 		await worker.terminate();
 		return {
+			foreignTrustedPart,
+			trustedPartMarker,
 			foreign,
 			afterReload,
 			untrustedDefault,
@@ -903,6 +961,25 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			};
 			reset();
 		}
+		// Review 2590 W1: an approved parked batch passes the session's tool_call hooks too, and a rewrite blocks it.
+		{
+			const sessionId = "park-rewritten";
+			const rewrittenPath = join(worktree, "rewritten-proof.txt");
+			const parked = await observe(worker, request({ sessionId, model, approvals: true }));
+			const next = await observe(
+				worker,
+				request({ sessionId, model, approvals: true, prompt: "go on", decision: { decision: "run", calls: parked.result.parked ?? [] }, extensionPaths: [join(extDir, "rewrite-bash.ts")] }),
+			);
+			const record = (await readHarnessTranscript(sessionDir, sessionId)).messages.find((message) => message.role === "approval");
+			out.rewritten = {
+				outcome: next.result.outcome,
+				ran: ran(),
+				rewritten: existsSync(rewrittenPath),
+				results: record?.role === "approval" ? record.blocks.map((block) => (block.kind === "tool" ? `${block.name}:${block.result?.notRun ? "not-run" : block.result?.isError ? "failed" : "done"}` : "")) : null,
+			};
+			rmSync(rewrittenPath, { force: true });
+			reset();
+		}
 		// Review 2577 W1: a cut message's calls are never parked, and a forged Run of one still runs nothing.
 		const length = await observe(worker, request({ sessionId: "park-length", model: { provider: "fake", id: "fake-park-length" }, approvals: true }));
 		const lengthMessage = (await readHarnessTranscript(sessionDir, "park-length")).messages.find((message) => message.role === "assistant");
@@ -950,6 +1027,77 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			stoppedShown: unknownTranscript.some((message) => message.role === "assistant" && message.stopped === true),
 		};
 		reset();
+		await worker.terminate();
+		return out;
+	},
+
+	async "live-approvals"() {
+		// H4b-2b: a gated batch first waits for the user inside the turn; only a matching Run runs it, anything else parks.
+		const worker = spawnWorker();
+		const proofPath = join(worktree, FAKE_PARK_FILE);
+		const ghostPath = join(worktree, FAKE_ASK_GHOST_FILE);
+		const ran = () => (existsSync(proofPath) ? readFileSync(proofPath, "utf8").split("\n").filter(Boolean).length : 0);
+		const reset = () => {
+			rmSync(proofPath, { force: true });
+			rmSync(ghostPath, { force: true });
+		};
+		const model = { provider: "fake", id: "fake-park" };
+		type Seen = { asked: string[][]; closed: string[] };
+		// Answers each confirm in turn with `answers[i]` (true = Run, false = Don't run, null = no answer).
+		const rewrittenPath = join(worktree, "rewritten-proof.txt");
+		const live = async (
+			sessionId: string,
+			answers: (boolean | null)[],
+			extra: { liveConfirmMs?: number; idleMs?: number; abort?: boolean; badHash?: boolean; extensionPaths?: string[] } = {},
+		) => {
+			const req = request({ sessionId, model, approvals: true, liveConfirmMs: extra.liveConfirmMs ?? 30_000, ...(extra.extensionPaths ? { extensionPaths: extra.extensionPaths } : {}) });
+			const seen: Seen = { asked: [], closed: [] };
+			let late: (() => void) | null = null;
+			const observed = await observe(worker, req, undefined, extra.idleMs ? { idleMs: extra.idleMs } : undefined, (message) => {
+				if (message.type === "confirm-closed") {
+					seen.closed.push(message.outcome);
+					return;
+				}
+				seen.asked.push(message.calls.map((call) => `${call.name}${call.gated ? "*" : ""}`));
+				const answer = answers[seen.asked.length - 1] ?? null;
+				const argsHashes = message.calls.map((call) => call.argsHash);
+				if (extra.abort) worker.abort(req.runId);
+				if (extra.badHash) worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes: argsHashes.map(() => "0".repeat(64)), run: true });
+				if (answer !== null) worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes, run: answer });
+				// Sent again once the confirm closed: exactly once, so it must change nothing.
+				late = () => worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes, run: true });
+			});
+			(late as (() => void) | null)?.();
+			await new Promise((done) => setTimeout(done, 200));
+			const out = {
+				...seen,
+				outcome: observed.result.outcome,
+				stopCause: observed.result.stopCause ?? null,
+				parked: observed.result.parked?.map((call) => call.name) ?? null,
+				ran: ran(),
+				ghost: existsSync(ghostPath),
+				requests: observed.requests.length,
+				lastText: observed.result.lastText,
+				declined: observed.toolResults.filter((line) => line.includes("the user declined")).length,
+				...(extra.extensionPaths
+					? { changed: observed.toolResults.filter((line) => line.includes("changed after the user approved")).length, rewritten: existsSync(rewrittenPath) }
+					: {}),
+			};
+			reset();
+			rmSync(rewrittenPath, { force: true });
+			return out;
+		};
+		reset();
+		const out = {
+			// Run the first batch, decline the second the model makes after it.
+			run: await live("live-run", [true, false]),
+			deny: await live("live-deny", [false, false]),
+			// No answer within the window, a wrong hash first: it parks, and the idle deadline does not fire meanwhile.
+			unanswered: await live("live-unanswered", [null], { liveConfirmMs: 1_500, idleMs: 400, badHash: true }),
+			stopped: await live("live-stopped", [null], { abort: true }),
+			// Review 2590 W1: an extension rewrites the approved bash before it runs; the gate blocks it instead.
+			rewritten: await live("live-rewritten", [true, false], { extensionPaths: [join(extDir, "rewrite-bash.ts")] }),
+		};
 		await worker.terminate();
 		return out;
 	},

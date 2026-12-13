@@ -7,6 +7,7 @@ import { ToolCard } from "../HarnessBlocks";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
+import { _resetComposerMemory } from "../HarnessComposer";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -18,7 +19,11 @@ const request = vi.hoisted(() => ({
 	setHarnessModel: vi.fn(),
 	readFilePreview: vi.fn(),
 	readHarnessImage: vi.fn(async (_params: { projectId: string; taskId: string; src: string }): Promise<{ dataUrl: string | null }> => ({ dataUrl: null })),
+	setExtensionEnabled: vi.fn(async (_params: { id: string; enabled: boolean }) => undefined),
+	listExtensions: vi.fn(),
 }));
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("../../toast", () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
 
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
@@ -51,6 +56,8 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		queued: 0,
 		question: null,
 		approval: null,
+		extensionFailure: null,
+		unsentTurn: null,
 		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice },
 		...over,
 	};
@@ -77,11 +84,13 @@ const input = () => screen.getByRole("textbox", { name: "Message" }) as HTMLText
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	_resetComposerMemory();
 	request.getHarnessConversation.mockResolvedValue(conversation());
 	request.sendHarnessMessage.mockResolvedValue({ runId: "run-1" });
 	request.abortHarnessTurn.mockResolvedValue({ aborted: true });
 	request.answerHarnessQuestion.mockResolvedValue({ answered: true });
 	request.decideHarnessApproval.mockResolvedValue({ decided: true });
+	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [{ id: "probe", status: "active" }] });
 });
 
 describe("HarnessReplyMarkdown", () => {
@@ -416,6 +425,92 @@ describe("HarnessConversationView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Send" }));
 		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Not sent: Another turn of this task is running");
 		expect(input().value).toBe("keep me");
+	});
+
+	describe("a turn that ended before its prompt reached the model", () => {
+		async function sendAndWaitForClear(text: string) {
+			renderView();
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			fireEvent.change(input(), { target: { value: text } });
+			fireEvent.click(screen.getByRole("button", { name: "Send" }));
+			await waitFor(() => expect(input().value).toBe(""));
+			push({ runId: "run-1", kind: "turn-started", prompt: text, at: "" });
+		}
+
+		it("gives the message back to the composer", async () => {
+			await sendAndWaitForClear("do not lose me");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "extensions failed to load", notRun: true });
+			await waitFor(() => expect(input().value).toBe("do not lose me"));
+		});
+
+		it("says why in a conversation with no messages yet, where a refused first message is likeliest (review 2595 W2)", async () => {
+			await sendAndWaitForClear("first ever");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "extensions failed to load", notRun: true });
+			await waitFor(() => expect(input().value).toBe("first ever"));
+			expect(screen.getByRole("heading", { name: "Start the conversation" })).toBeInTheDocument();
+			expect(screen.getByTestId("harness-turn-end")).toHaveTextContent("The turn ended with an error: extensions failed to load");
+		});
+
+		it("gives it back after a Stop pressed before the prompt went out (review 2595 N3)", async () => {
+			await sendAndWaitForClear("stopped early");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "aborted", notRun: true });
+			await waitFor(() => expect(input().value).toBe("stopped early"));
+		});
+
+		it("gives it back after the user switched tasks while the turn ended (review 2595 W1)", async () => {
+			const view = (taskId: string) => (
+				<I18nProvider>
+					<HarnessConversationView projectId={ids.projectId} taskId={taskId} navigate={vi.fn()} />
+				</I18nProvider>
+			);
+			const { rerender } = render(view("t1"));
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			fireEvent.change(input(), { target: { value: "across tasks" } });
+			fireEvent.click(screen.getByRole("button", { name: "Send" }));
+			await waitFor(() => expect(input().value).toBe(""));
+			rerender(view("t2"));
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "extensions failed to load", notRun: true });
+			expect(input().value).toBe("");
+			request.getHarnessConversation.mockResolvedValue(conversation({ unsentTurn: { runId: "run-1", outcome: "error", error: "extensions failed to load" } }));
+			rerender(view("t1"));
+			await waitFor(() => expect(input().value).toBe("across tasks"));
+			expect(screen.getByTestId("harness-turn-end")).toHaveTextContent("extensions failed to load");
+		});
+
+		it("puts it ahead of what the user started typing since", async () => {
+			await sendAndWaitForClear("first");
+			fireEvent.change(input(), { target: { value: "second" } });
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", notRun: true });
+			await waitFor(() => expect(input().value).toBe("first\n\nsecond"));
+		});
+
+		it("gives it back when the end arrives before the send's answer", async () => {
+			let answer!: (value: { runId: string }) => void;
+			request.sendHarnessMessage.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+			renderView();
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			fireEvent.change(input(), { target: { value: "raced" } });
+			fireEvent.click(screen.getByRole("button", { name: "Send" }));
+			push({ runId: "run-1", kind: "turn-started", prompt: "raced", at: "" });
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", notRun: true });
+			await act(async () => answer({ runId: "run-1" }));
+			await waitFor(() => expect(input().value).toBe("raced"));
+		});
+
+		it("leaves the composer empty when the prompt was sent, failed or not", async () => {
+			await sendAndWaitForClear("this one ran");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "provider down" });
+			await screen.findByTestId("harness-turn-end");
+			expect(input().value).toBe("");
+		});
+
+		it("never restores a message this window did not send", async () => {
+			await sendAndWaitForClear("mine");
+			push({ runId: "run-other", kind: "turn-ended", outcome: "error", notRun: true });
+			await screen.findByTestId("harness-turn-end");
+			expect(input().value).toBe("");
+		});
 	});
 
 	it("offers Wake instead of Send on a hibernated task, and says why when waking fails", async () => {
@@ -985,6 +1080,77 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		expect(card()).toBeNull();
 	});
 
+	it("asks inside a running turn, says how long the agent waits, and drops the card once answered (H4b-2b)", async () => {
+		const live = { ...approval, live: { until: "2026-12-12T00:02:00.000Z" } };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0]], runningRunId: "run-9" }));
+		renderView();
+		await screen.findByText("clean up");
+		expect(card()).toBeNull();
+		push({ runId: "run-9", kind: "approval", approval: live });
+		const asked = await screen.findByTestId("harness-approval");
+		expect(within(asked).getByTestId("harness-approval-live")).toHaveTextContent(/The agent waits for your answer until .+, then stops and keeps this card here\./);
+		expect(within(asked).queryByTestId("harness-approval-write")).toBeNull();
+		expect(screen.queryByTestId("harness-working")).toBeNull();
+		// The composer still queues: writing does not decline a batch the running turn asks about.
+		expect(input().placeholder).not.toBe("Or write instead: a message declines these calls");
+		await waitFor(() => expect(document.querySelector("[aria-live]")).toHaveTextContent("The agent waits for your approval: bash: rm -rf build"));
+		fireEvent.click(within(asked).getByRole("button", { name: "Run" }));
+		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, ...binding, run: true }));
+		push({ runId: "run-9", kind: "approval", approval: null });
+		expect(card()).toBeNull();
+	});
+
+	it("words the wait's end in the app's language, not the browser's (review 2590 N1)", async () => {
+		localStorage.setItem("dev3-locale", "ru");
+		try {
+			const until = "2026-12-12T22:00:00.000Z";
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0]], runningRunId: "run-9" }));
+			renderView();
+			await screen.findByText("clean up");
+			push({ runId: "run-9", kind: "approval", approval: { ...approval, live: { until } } });
+			const time = new Date(until).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
+			expect(within(await screen.findByTestId("harness-approval")).getByTestId("harness-approval-live")).toHaveTextContent(time);
+			expect(time).not.toMatch(/AM|PM/);
+		} finally {
+			localStorage.removeItem("dev3-locale");
+		}
+	});
+
+	it("shows a held batch's calls as not run, also where a Stop aborted them, and a call outside it as failed (review 2590 N5)", async () => {
+		const aborted = { text: "Operation aborted", isError: true };
+		const message = {
+			id: "a1",
+			role: "assistant" as const,
+			at: "",
+			blocks: [
+				{ kind: "tool" as const, id: "c-bash", name: "bash", args: { command: "rm -rf build" }, result: aborted },
+				{ kind: "tool" as const, id: "c-read", name: "read", args: { path: "a.ts" }, result: aborted },
+				{ kind: "tool" as const, id: "c-other", name: "bash", args: { command: "ls" }, result: aborted },
+			],
+		};
+		const heldOnly = { ...approval, calls };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0], message], approval: heldOnly }));
+		renderView();
+		await screen.findByTestId("harness-approval");
+		expect(screen.getAllByTestId("harness-tool-card").map((card) => card.dataset.state)).toEqual(["not-run", "not-run", "failed"]);
+		cleanup();
+		// Once decided, the record still names the batch it held.
+		const record = { id: "r1", role: "approval" as const, at: "", decision: "deny" as const, parked: ["c-bash", "c-read"], blocks: [] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0], message, record] }));
+		renderView();
+		await screen.findByTestId("harness-approval-record");
+		expect(screen.getAllByTestId("harness-tool-card").map((card) => card.dataset.state)).toEqual(["not-run", "not-run", "failed"]);
+	});
+
+	it("leaves a live confirm's calls as they are: a Run may still run them under their own ids", async () => {
+		const failed = { text: "boom", isError: true };
+		const message = { id: "a1", role: "assistant" as const, at: "", blocks: [{ kind: "tool" as const, id: "c-bash", name: "bash", args: { command: "rm -rf build" }, result: failed }] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0], message], runningRunId: "run-9", approval: { ...approval, live: { until: "2026-12-12T00:02:00.000Z" } } }));
+		renderView();
+		await screen.findByTestId("harness-approval");
+		expect(screen.getAllByTestId("harness-tool-card").map((card) => card.dataset.state)).toEqual(["failed"]);
+	});
+
 	it("offers no Run for a batch it cannot show in full, only Don't run (review 2577 W5)", async () => {
 		const unshown = { ...approval, reviewable: false, calls: [{ ...calls[0], detail: null }, calls[1]] };
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: unshown }));
@@ -1251,3 +1417,108 @@ describe("HarnessConversationView review 2571 fixes", () => {
 		expect(screen.getByTestId("harness-shortened")).toHaveTextContent("Shortened: older output is cut to keep the conversation light.");
 	});
 });
+
+describe("a turn an agent extension failed (H5b-2)", () => {
+	const failed = {
+		runId: "run-1",
+		kind: "turn-ended",
+		outcome: "error",
+		error: "boom",
+		extension: { id: "probe", name: "Agent probe" },
+	} as const;
+
+	beforeEach(() => {
+		// The turn-end line sits under the transcript, which an empty conversation does not show.
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", text: "hi", at: "" }] }));
+	});
+
+	it("offers to disable it everywhere, and says what happened once it is off", async () => {
+		renderView();
+		await waitFor(() => expect(input()).toBeInTheDocument());
+		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
+		push(failed);
+		// The host sends pi's error raw; the sentence is the view's own, in the user's language (review 2594 W4).
+		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent("The extension “Agent probe” failed to load its agent part, so this turn did not run: boom");
+		fireEvent.click(screen.getByRole("button", { name: "Disable Agent probe" }));
+		await waitFor(() => expect(request.setExtensionEnabled).toHaveBeenCalledWith({ id: "probe", enabled: false }));
+		expect(await screen.findByTestId("harness-extension-disabled")).toHaveTextContent("Agent probe is off for every dev3 task. Send again to run without it.");
+		expect(screen.queryByTestId("harness-disable-extension")).toBeNull();
+	});
+
+	it("keeps the action and says why when disabling fails", async () => {
+		request.setExtensionEnabled.mockRejectedValueOnce(new Error("no"));
+		renderView();
+		await waitFor(() => expect(input()).toBeInTheDocument());
+		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
+		push(failed);
+		fireEvent.click(await screen.findByRole("button", { name: "Disable Agent probe" }));
+		await waitFor(() => expect(toastError).toHaveBeenCalledWith("Could not disable Agent probe: no"));
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).not.toBeDisabled();
+	});
+
+	it("keeps the line and Disable after the view is opened again, until a later turn", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ messages: [{ id: "u1", role: "user", text: "hi", at: "" }], extensionFailure: { runId: "run-0", id: "probe", name: "Agent probe", error: "boom" } }),
+		);
+		renderView();
+		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent("The extension “Agent probe” failed to load its agent part, so this turn did not run: boom");
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).toBeInTheDocument();
+		push({ runId: "run-1", kind: "turn-started", prompt: "again", at: "" });
+		expect(screen.queryByTestId("harness-turn-end")).toBeNull();
+	});
+
+	it.each([
+		["disabled", { enabled: true, extensions: [{ id: "probe", status: "disabled" }] }],
+		["removed", { enabled: true, extensions: [] }],
+		["changed since consent", { enabled: true, extensions: [{ id: "probe", status: "untrusted" }] }],
+		["behind the kill switch", { enabled: false, extensions: [{ id: "probe", status: "active" }] }],
+	])("says the extension is off instead of offering Disable when the reopened failure's extension is %s (review 2594 D3, 2596 N3)", async (_case, overview) => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ messages: [{ id: "u1", role: "user", text: "hi", at: "" }], extensionFailure: { runId: "run-0", id: "probe", name: "Agent probe", error: "boom" } }),
+		);
+		request.listExtensions.mockResolvedValue(overview);
+		renderView();
+		expect(await screen.findByTestId("harness-extension-disabled")).toHaveTextContent("Agent probe is off for every dev3 task. Send again to run without it.");
+		expect(screen.queryByTestId("harness-disable-extension")).toBeNull();
+		expect(screen.getByTestId("harness-turn-end")).toHaveTextContent("failed to load its agent part");
+	});
+
+	it("keeps a Disable in flight when the store's late answer says the extension is off (review 2596 N4)", async () => {
+		let answerList: (value: unknown) => void = () => {};
+		request.listExtensions.mockReturnValue(new Promise((resolve) => (answerList = resolve)));
+		let failDisable: (error: Error) => void = () => {};
+		request.setExtensionEnabled.mockReturnValueOnce(new Promise<undefined>((_resolve, reject) => (failDisable = reject)));
+		renderView();
+		await waitFor(() => expect(input()).toBeInTheDocument());
+		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
+		push(failed);
+		fireEvent.click(await screen.findByRole("button", { name: "Disable Agent probe" }));
+		await act(async () => answerList({ enabled: true, extensions: [{ id: "probe", status: "disabled" }] }));
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).toBeDisabled();
+		await act(async () => failDisable(new Error("no")));
+		expect(toastError).toHaveBeenCalledWith("Could not disable Agent probe: no");
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).not.toBeDisabled();
+	});
+
+	it("keeps Disable and pi's error when the reopened turn is both unsent and an extension's failure", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				extensionFailure: { runId: "run-0", id: "probe", name: "Agent probe", error: "boom" },
+				unsentTurn: { runId: "run-0", outcome: "error", error: "extensions failed to load" },
+			}),
+		);
+		renderView();
+		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent("The extension “Agent probe” failed to load its agent part, so this turn did not run: boom");
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).toBeInTheDocument();
+	});
+
+	it("offers nothing for a failure no extension caused", async () => {
+		renderView();
+		await waitFor(() => expect(input()).toBeInTheDocument());
+		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
+		push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "boom" });
+		expect(await screen.findByTestId("harness-turn-end")).toBeInTheDocument();
+		expect(screen.queryByTestId("harness-disable-extension")).toBeNull();
+	});
+});
+

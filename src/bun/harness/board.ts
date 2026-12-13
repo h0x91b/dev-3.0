@@ -13,6 +13,8 @@ import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 
 export type HarnessTurnChange =
 	| { kind: "started" }
+	/** The running turn asks the user before a call that can change things (H4b-2b); `started` again once answered. */
+	| { kind: "confirm"; approval: string }
 	/** `question`: the turn settled on an `ask_user` question, which waits for the user. */
 	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; question?: string; approval?: string }
 	/** No turn runs: what the ledger says about the last one. */
@@ -73,6 +75,10 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 	if (change.kind === "started") {
 		const target = getAgentHookTargetStatus("UserPromptSubmit", status, HARNESS_STOP_TARGET);
 		return target ? { status: target } : null;
+	}
+	if (change.kind === "confirm") {
+		const target = getAgentHookTargetStatus("PermissionRequest", status, HARNESS_STOP_TARGET);
+		return target ? { status: target, attention: approvalReason(change.approval) } : null;
 	}
 	if (change.kind === "ended") {
 		const failure = harnessTurnFailure(change);

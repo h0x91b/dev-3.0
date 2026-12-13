@@ -605,11 +605,12 @@ name that differs from the id is rejected.
 | \`id\` | 2–64 chars of \`a-z\`, \`0-9\`, \`-\`, starting with a letter or digit. \`builtin\`, \`dev3\`, \`third-party\`, \`third_party\` are reserved |
 | \`name\`, \`publisher\` | Required, max 80 chars. Shown in Settings and the consent dialog. Trust is bound to \`id\` + \`publisher\`: change the publisher and the user must consent again |
 | \`version\` | Semver, e.g. \`1.2.0\` |
-| \`engines.dev3\` | Semver range over the **extension API version** (\`1.3.0\` today; dev3 names it only in the consent dialog of an incompatible extension), not over the app version. Use \`^1.0.0\` for views only; once you add commands it must admit nothing older than \`1.2.0\` (\`^1.2.0\`), and with a \`harness*\` kind nothing older than \`1.3.0\` (\`^1.3.0\`), or install refuses it. A range the app does not satisfy leaves it installed but **Incompatible** and off |
+| \`engines.dev3\` | Semver range over the **extension API version** (\`1.4.0\` today; dev3 names it only in the consent dialog of an incompatible extension), not over the app version. Use \`^1.0.0\` for views only; once you add commands it must admit nothing older than \`1.2.0\` (\`^1.2.0\`), with a \`harness*\` kind nothing older than \`1.3.0\` (\`^1.3.0\`), and with an \`agent\` part nothing older than \`1.4.0\` (\`^1.4.0\`), or install refuses it. A range the app does not satisfy leaves it installed but **Incompatible** and off |
 | \`contributes.boardViews\` | 0–16 views, each \`{ id, label }\`; view id \`a-z0-9-\`, label max 40 chars. The id you register at runtime is \`<extension id>:<view id>\` |
 | \`contributes.commands\` | 0–32 palette commands, each \`{ id }\` (API 1.2.0); the id you register is \`<extension id>:<command id>\` |
-| \`contributes.harnessMarkdownBlocks\` / \`harnessToolRenderers\` / \`harnessPanels\` | 0–16 items each, each \`{ id }\` (API 1.3.0); the id you register is \`<extension id>:<item id>\`. At least one contribution of any kind in total |
-| \`main\` | Must be \`"index.js"\` |
+| \`contributes.harnessMarkdownBlocks\` / \`harnessToolRenderers\` / \`harnessPanels\` | 0–16 items each, each \`{ id }\` (API 1.3.0); the id you register is \`<extension id>:<item id>\`. At least one contribution of any kind in total, or an \`agent\` part |
+| \`main\` | Must be \`"index.js"\`; defaults to it with any \`contributes\` item, left out by an agent-only extension |
+| \`agent\` | Optional, must be \`"agent.js"\` (API 1.4.0): a pi extension (default-exported factory) every dev3 task turn loads, except turns on someone else's code. One file: bundle its dependencies, since a static import of anything but node builtins and the pi packages dev3 bundles fails the load. Pinned with the rest; a part that fails to load fails the turn, which offers Disable. Example: \`examples/agent-extension\` |
 
 \`index.js\` — a complete, working starting point:
 
@@ -894,7 +895,7 @@ is no log file and no CLI for it yet.
 |---|---|---|
 | "This folder is not a dev3 extension: …" on install | Manifest invalid; the message names the field | Fix it against the field table |
 | **Invalid**, "folder name … does not match id" | Folder under \`extensions/\` is named differently from \`id\` | Rename the folder to the id |
-| **Incompatible** | \`engines.dev3\` does not admit API \`1.3.0\` | Use \`^1.0.0\` (\`^1.2.0\` with commands, \`^1.3.0\` with a \`harness*\` kind) |
+| **Incompatible** | \`engines.dev3\` does not admit API \`1.4.0\` | Use \`^1.0.0\` (\`^1.2.0\` with commands, \`^1.3.0\` with a \`harness*\` kind, \`^1.4.0\` with an \`agent\` part) |
 | **Not trusted**, "Added outside dev3" | Copied in by hand, never trusted | User: "Review and trust…" in Settings → Extensions (scoped QA: \`trust_ext\`) |
 | **Not trusted**, "Code changed since you trusted it" | A file or the publisher differs from the recorded hash | User: "Review and trust…" or install again (scoped QA: \`trust_ext\` after the copy; check the publisher) |
 | **Not trusted**, "dev3 now checks extension code — review once" | A trust record with no hash entry: trusted before hashes, or the entry is gone | User: "Review and trust…" once (scoped QA: \`trust_ext\`) |

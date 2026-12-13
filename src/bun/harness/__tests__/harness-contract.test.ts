@@ -53,6 +53,7 @@ const SCENARIOS = [
 	"codemode",
 	"image",
 	"foreign-trust",
+	"trusted-tier",
 	"account-dir-resources",
 	"deadlines",
 	"heartbeat",
@@ -67,6 +68,7 @@ const SCENARIOS = [
 	"ask-user",
 	"ask-user-siblings",
 	"approvals",
+	"live-approvals",
 	"memory",
 	"memory-leak",
 	"sign-in",
@@ -338,6 +340,13 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 		expect(out.trusted.requests[0]?.worktreeContext).toBe(true);
 	});
 
+	it("loads no installed agent part on a foreign turn, even one the host sent (review 2593 W2b)", () => {
+		const out = output<TrustOut & { foreignTrustedPart: Turn; trustedPartMarker: boolean }>("foreign-trust");
+		expect(out.foreignTrustedPart.result.outcome).toBe("settled");
+		expect(out.foreignTrustedPart.result.activeTools).not.toContain("trusted_tool");
+		expect(out.trustedPartMarker).toBe(false);
+	});
+
 	it("loads no project extension even for a trusted project: only dev3's explicit list loads one", () => {
 		const out = output<TrustOut>("foreign-trust");
 		expect(out.trusted.result.activeTools).not.toContain("evil_tool");
@@ -400,6 +409,51 @@ describe("the account's agent dir runs nothing in a turn: dev3's explicit list i
 
 	it("keeps pi's own base prompt: <agentDir>/SYSTEM.md replaces nothing (review 2591 W3)", () => {
 		expect(output<AccountOut>("account-dir-resources").systemFromAccount).toBe(false);
+	});
+});
+
+describe("H5b-2 trusted tier: installed agent parts in a turn (review 2593 W3)", () => {
+	type View = { outcome: string; extensionErrors: string[]; requests: number; tools: string[] };
+	type Out = { paths: Record<"good" | "swapped" | "sibling" | "broken", string>; loaded: View; marker: boolean; jitiCache: string[]; tampered: View; siblingImport: View; throws: View; example: View };
+
+	it("loads an agent part from its content-addressed copy on the user's own code (the control)", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.loaded).toMatchObject({ outcome: "settled", extensionErrors: [] });
+		expect(out.loaded.tools).toContain("trusted_tool");
+		expect(out.marker).toBe(true);
+	});
+
+	it("runs the bytes it hashed: no jiti transform cache is written that a later load would run instead (review 2594 W1)", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.loaded.outcome).toBe("settled");
+		expect(out.jitiCache).toEqual([]);
+	});
+
+	it("loads the documented example, examples/agent-extension, and gives the agent its tool", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.example).toMatchObject({ outcome: "settled", extensionErrors: [] });
+		expect(out.example.tools).toContain("count_todos");
+	});
+
+	it("fails the turn, before any request, when the copy is not the consented bytes", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.tampered).toMatchObject({ outcome: "error", requests: 0, extensionErrors: ["<inline:dev3-extension:swapped>: is not the code that was consented to"] });
+	});
+
+	it("refuses an import of a file the consent never covered", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.siblingImport).toMatchObject({
+			outcome: "error",
+			requests: 0,
+			extensionErrors: ['<inline:dev3-extension:sibling>: imports "../lib.js": an agent part may import only node builtins and the pi packages dev3 bundles'],
+		});
+	});
+
+	it("fails the turn naming the part when it throws while loading, so the host can name the extension", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.throws.outcome).toBe("error");
+		expect(out.throws.requests).toBe(0);
+		expect(out.throws.extensionErrors).toEqual([expect.stringMatching(/^<inline:dev3-extension:broken>: .*agent part broke/)]);
 	});
 });
 
@@ -734,6 +788,30 @@ describe("ask_user (H4b-1)", () => {
 
 	it("keeps a parked batch when pi fails a sibling before any hook (review 2576 B1, approvals)", () => {
 		expect(parkOut().unknown).toEqual({ parked: ["bash", "read", "read_file_that_does_not_exist"], requests: 1, ran: 0, ghost: false, stoppedShown: false });
+	});
+
+	type LiveOut = { asked: string[][]; closed: string[]; outcome: string; stopCause: string | null; parked: string[] | null; ran: number; ghost: boolean; requests: number; lastText: string; declined: number };
+	const liveOut = () => output<Record<"run" | "deny" | "unanswered" | "stopped" | "rewritten", LiveOut>>("live-approvals");
+
+	it("blocks an approved call an extension rewrote before it ran, live and parked (review 2590 W1)", () => {
+		expect(liveOut().rewritten).toMatchObject({ asked: [["bash*", "read"], ["bash*"]], closed: ["run", "deny"], outcome: "settled", ran: 0, changed: 1, rewritten: false, lastText: "done" });
+		expect(output<{ rewritten: unknown }>("approvals").rewritten).toEqual({ outcome: "settled", ran: 0, rewritten: false, results: ["bash:not-run", "read:done"] });
+	});
+
+	it("runs a batch the user approves inside the turn, and asks again for the next one (H4b-2b)", () => {
+		expect(liveOut().run).toEqual({ asked: [["bash*", "read"], ["bash*"]], closed: ["run", "deny"], outcome: "settled", stopCause: null, parked: null, ran: 1, ghost: false, requests: 3, lastText: "done", declined: 1 });
+	});
+
+	it("runs nothing the user declines inside the turn, and the agent goes on", () => {
+		expect(liveOut().deny).toEqual({ asked: [["bash*", "read"], ["bash*"]], closed: ["deny", "deny"], outcome: "settled", stopCause: null, parked: null, ran: 0, ghost: false, requests: 3, lastText: "done", declined: 3 });
+	});
+
+	it("parks a batch nobody answered in time, ignores a wrong hash and a late answer, and is not idle meanwhile", () => {
+		expect(liveOut().unanswered).toMatchObject({ asked: [["bash*", "read"]], closed: ["parked"], outcome: "settled", stopCause: null, parked: ["bash", "read"], ran: 0, ghost: false, requests: 1, declined: 0 });
+	});
+
+	it("parks what it asked when the turn is stopped meanwhile", () => {
+		expect(liveOut().stopped).toMatchObject({ asked: [["bash*", "read"]], closed: ["parked"], outcome: "aborted", parked: ["bash", "read"], ran: 0, ghost: false });
 	});
 
 	it("holds what others send until the user answers, then sends it after the answer", () => {

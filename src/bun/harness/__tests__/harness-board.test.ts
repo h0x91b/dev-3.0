@@ -20,6 +20,13 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessBoardMove({ kind: "started" }, "todo")).toBeNull();
 	});
 
+	it("a turn asking before a change waits in Has Questions with a badge, like a permission prompt (H4b-2b)", () => {
+		const confirm = { kind: "confirm", approval: "bash: rm -rf build" } as const;
+		expect(harnessBoardMove(confirm, "in-progress")).toEqual({ status: "user-questions", attention: "Approval needed: bash: rm -rf build" });
+		expect(harnessBoardMove(confirm, "completed")).toBeNull();
+		expect(harnessBoardMove(confirm, "todo")).toBeNull();
+	});
+
 	it("a turn that ended as asked goes to Your Review, even where Automatic AI Review would send a terminal agent's to AI Review", () => {
 		expect(harnessBoardMove(settled, "in-progress")).toEqual({ status: "review-by-user" });
 		expect(harnessBoardMove({ kind: "ended", outcome: "aborted" }, "in-progress")).toEqual({ status: "review-by-user" });

@@ -192,6 +192,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		else if (loading.has(request.runId)) abortedWhileLoading.add(request.runId);
 		return;
 	}
+	if (request.op === "confirm-answer") {
+		live.get(request.runId)?.answerConfirm(request);
+		return;
+	}
 	if (request.op === "stats") {
 		post({ type: "stats", stats: await collectStats() });
 		return;
@@ -236,6 +240,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 				sessionGone.register(session, undefined);
 			},
 			whileLoadingCode,
+			onConfirm: (message) => post({ ...message, runId }),
 		},
 	);
 	live.set(runId, handle);
