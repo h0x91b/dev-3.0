@@ -62,10 +62,10 @@ export type ScanImports = (code: string) => readonly { path: string }[];
 const bunScan: ScanImports = (code) => new Bun.Transpiler({ loader: "js" }).scanImports(code);
 
 /**
- * The require Bun's import scan does not report, called, aliased or bracketed (review 2594 D4). Textual, so a comment
- * naming it is refused too: the error says what to do. A computed specifier stays unseen by design.
+ * `.require`, `?.require` or `["require"]` on `import.meta` / `module`, which Bun's import scan does not report. A lint,
+ * so destructuring, escapes and computed keys stay unseen, and a comment naming the form is refused too.
  */
-const UNSCANNED_REQUIRE = /\b(?:import\.meta|module)\s*(?:\.\s*require\b|\[\s*["'`]require["'`]\s*\])/;
+const UNSCANNED_REQUIRE = /(?<![\w$.])(?:import\.meta|module)\s*(?:\??\.\s*require\b|(?:\?\.)?\s*\[\s*["'`]require["'`]\s*\])/;
 
 /**
  * Why this source may not load, or null. A lint against an author's unbundled dependency, not a boundary against

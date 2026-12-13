@@ -293,13 +293,13 @@ function TurnEndLine({ end }: { end: HarnessTurnEnd }) {
 function DisableExtension({ extension }: { extension: { id: string; name: string } }) {
 	const t = useT();
 	const [state, setState] = useState<"idle" | "busy" | "done">("idle");
-	// Reopened after a Disable: the failure is still the newest turn's, but the extension is already off (review 2594 D3).
+	// Reopened after a Disable, a Remove or a change: the failure is still the newest turn's, but the part cannot load.
 	useEffect(() => {
 		let current = true;
 		api.request.listExtensions().then(
 			(overview) => {
 				const ext = overview.extensions.find((candidate) => candidate.id === extension.id);
-				if (current && (!overview.enabled || ext?.status === "disabled")) setState((now) => (now === "idle" ? "done" : now));
+				if (current && (!overview.enabled || ext?.status !== "active")) setState((now) => (now === "idle" ? "done" : now));
 			},
 			() => {},
 		);

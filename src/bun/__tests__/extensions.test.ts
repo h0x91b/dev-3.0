@@ -21,7 +21,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 	};
 });
 
-import { activeAgentExtensions, consentedAgentCopy, EXTENSION_CHANGED_WHILE_REVIEWING, getExtensionsOverview, onExtensionsStateChanged, readExtensionSource, setBuiltinBoardViewEnabled, setExtensionEnabled, setExtensionsKillSwitch } from "../extensions";
+import { activeAgentExtensions, consentedAgentCopy, EXTENSION_CHANGED_WHILE_REVIEWING, getExtensionsOverview, onExtensionsStateChanged, readExtensionSource, removeExtension, setBuiltinBoardViewEnabled, setExtensionEnabled, setExtensionsKillSwitch } from "../extensions";
 import { extensionsHandlers } from "../rpc-handlers/extensions";
 import { runAsRemoteRpc } from "../rpc-origin";
 
@@ -406,7 +406,7 @@ describe("an agent part (API 1.4.0, harness trusted tier)", () => {
 		expect(existsSync(`${INSTALLED}/${pin}.js`)).toBe(false);
 	});
 
-	it("tells its listeners after every state write, so workers that loaded the old set retire (review 2594 W2)", async () => {
+	it("tells its listeners after a write that changes which agent parts load, so workers on the old set retire (review 2594 W2)", async () => {
 		const listener = vi.fn();
 		const stop = onExtensionsStateChanged(listener);
 		await setExtensionEnabled("focus-list", false);
@@ -414,6 +414,39 @@ describe("an agent part (API 1.4.0, harness trusted tier)", () => {
 		stop();
 		await setExtensionEnabled("focus-list", true);
 		expect(listener).toHaveBeenCalledTimes(1);
+	});
+
+	it("tells its listeners on install and remove, once for the consent and once for the pin (review 2596 W2)", async () => {
+		writeExtension(SOURCE, agentManifest());
+		writeAgent(SOURCE);
+		const listener = vi.fn();
+		const stop = onExtensionsStateChanged(listener);
+		await installReviewed(true);
+		expect(listener).toHaveBeenCalledTimes(2);
+		listener.mockClear();
+		await removeExtension("focus-list");
+		expect(listener).toHaveBeenCalledTimes(2);
+		stop();
+	});
+
+	it("tells its listeners when only the agent pin changes, and not when nothing does (review 2596 W2)", async () => {
+		// One clock for both consents, so the state file's consentedAt does not change and only the pin can.
+		vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-13T00:00:00.000Z") });
+		try {
+			writeExtension(SOURCE, agentManifest());
+			writeAgent(SOURCE);
+			await installReviewed(true);
+			const listener = vi.fn();
+			const stop = onExtensionsStateChanged(listener);
+			await trustReviewed();
+			expect(listener).not.toHaveBeenCalled();
+			writeAgent(INSTALLED, `${AGENT}\n// changed`);
+			await trustReviewed();
+			expect(listener).toHaveBeenCalledTimes(1);
+			stop();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("stays quiet on a write that cannot change which agent parts load (review 2594 D2)", async () => {

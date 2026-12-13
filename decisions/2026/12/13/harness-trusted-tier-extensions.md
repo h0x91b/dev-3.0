@@ -56,8 +56,8 @@ code reaches a turn, and it needs a source, a consent model and a kill switch.
 - **The import check is a lint, not a boundary** (review 2594 W3). The part may import only node builtins and the pi
   packages dev3 bundles (`PI_EXTENSION_MODULES`, pinned to pi's `VIRTUAL_MODULES` by a test), checked statically
   (`Bun.Transpiler.scanImports`: static, `export … from`, literal or template `import()`, literal `require`) plus a
-  textual refusal of `import.meta.require` / `module.require` as `.require` or `["require"]` (so an alias or a
-  comma call is refused too; a comment naming it is a false positive the error explains), which the scan misses. Measured on Bun 1.3.14,
+  textual refusal of `.require`, `?.require` or `["require"]` on `import.meta` / `module`, which the scan misses;
+  destructuring and escaped names stay unmatched, and a comment naming a form is refused. Measured on Bun 1.3.14,
   a runtime `Bun.plugin` `onResolve` never sees a bare import from a module, so a resolver hook cannot enforce it. It
   catches an author who forgot to bundle a dependency; it does not stop one who means to load more: a computed
   `import()`, `new Function`, `createRequire` from `node:module`, `node:vm`, `node:worker_threads` and child processes

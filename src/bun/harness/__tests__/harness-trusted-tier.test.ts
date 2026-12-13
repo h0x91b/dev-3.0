@@ -79,14 +79,18 @@ describe("verifyTrustedExtensions: the worker's last check (review 2593 W2b, W3)
 			'import.meta["require"]("x");',
 			"module[ 'require' ]('x');",
 			"import.meta[`require`]('x');",
+			"module?.require('x');",
+			"import.meta?.require('x');",
+			"module?.['require']('x');",
 		];
 		for (const form of forms) {
 			expect(agentImportRefusal(form, scan), form).toBe("uses import.meta.require or module.require: an agent part must be one bundled file");
 		}
 	});
 
-	it("lets names that only start with require through", () => {
+	it("lets names that only start with require, or another object's module, through (review 2596 N2)", () => {
 		expect(agentImportRefusal("const x = module.requireCount + import.meta.requireAll;", scan)).toBeNull();
+		expect(agentImportRefusal("const a = $module.require; const b = this.module.require;", scan)).toBeNull();
 	});
 
 	it("runs the source it was handed, through pi's jiti with the disk cache off, never the file again (review 2594 W1)", async () => {

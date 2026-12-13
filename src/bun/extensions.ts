@@ -126,7 +126,7 @@ function notifyAgentSetChanged(): void {
 }
 
 const agentPins = (file: ExtensionTrustHashesFile): string =>
-	JSON.stringify(Object.entries(file.extensions).map(([id, pin]) => [id, (pin as { agentSha256?: string }).agentSha256 ?? null]).sort());
+	JSON.stringify(Object.entries(file.extensions).map(([id, pin]) => [id, pin.agentSha256 ?? null]).sort());
 
 const agentRelevantState = (state: ExtensionsStateFile): string =>
 	JSON.stringify([state.enabled ?? true, [...state.disabledExtensions].sort(), Object.entries(state.trust).sort(([a], [b]) => a.localeCompare(b))]);
