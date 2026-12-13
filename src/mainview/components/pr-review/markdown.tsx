@@ -6,6 +6,7 @@ import {
 	Streamdown,
 	defaultRemarkPlugins,
 	type Components,
+	type CustomRenderer,
 	type MermaidErrorComponentProps,
 } from "streamdown";
 import { useResolvedTheme } from "../../hooks/useResolvedTheme";
@@ -19,6 +20,7 @@ import { pathLinkLabel } from "../../text-path-links";
 import { parseRefUri } from "../../../shared/task-refs";
 import { parsePathRefUri, pathRefUri } from "../../../shared/path-refs";
 import { GitHubRefLink, PathLink, TaskRefLink, TaskRefScopeContext } from "../TaskRefText";
+import { useHarnessCodeRenderers } from "../../harness-slots/markdown-blocks";
 import { parseGitHubRef } from "../../../shared/github-refs";
 
 const mermaidPlugin = createMermaidPlugin();
@@ -241,6 +243,9 @@ interface MarkdownContentProps {
 	streaming?: boolean;
 	/** Text an agent wrote: images load from the worktree (`imageBaseDir`) or on a click, never on view. */
 	gatedImages?: boolean;
+	/** Extension renderers for fenced code (`harnessMarkdownBlocks`); `codeRenderersKey` changes with the set. */
+	codeRenderers?: CustomRenderer[];
+	codeRenderersKey?: string;
 }
 
 /** Lines the header and delimiter rows take before the first body row. */
@@ -257,6 +262,8 @@ export function MarkdownContent({
 	taskText = false,
 	streaming = false,
 	gatedImages = false,
+	codeRenderers,
+	codeRenderersKey = "",
 }: MarkdownContentProps) {
 	const lineOffset = sourceLines?.lineOffset ?? null;
 	const commentedLines = sourceLines?.commentedLines ?? null;
@@ -312,7 +319,7 @@ export function MarkdownContent({
 
 	return (
 		<Streamdown
-			key={`${rendererConfig.theme}:${isDocument}:${taskText}:${gatedImages}:${imageBaseDir ?? ""}:${imageRootDir ?? ""}:${lineOffset ?? ""}:${commentedSignature}:${rowSignature}`}
+			key={`${rendererConfig.theme}:${isDocument}:${taskText}:${gatedImages}:${codeRenderersKey}:${imageBaseDir ?? ""}:${imageRootDir ?? ""}:${lineOffset ?? ""}:${commentedSignature}:${rowSignature}`}
 			mode={streaming ? "streaming" : "static"}
 			isAnimating={streaming}
 			dir="auto"
@@ -330,7 +337,8 @@ export function MarkdownContent({
 			linkSafety={{ enabled: false }}
 			allowedTags={allowedTags}
 			// Mermaid in an agent's reply stays code: its labels and shapes can load images on view (review 2572 B2).
-			plugins={gatedImages ? undefined : plugins}
+			// An extension's fence renderer is full trust and does its own drawing (docs/extensions.md).
+			plugins={gatedImages ? (codeRenderers ? { renderers: codeRenderers } : undefined) : plugins}
 			mermaid={gatedImages ? undefined : { config: rendererConfig.mermaid, errorComponent: MermaidSourceFallback }}
 			remarkPlugins={taskText ? taskTextRemarkPlugins : isDocument ? documentRemarkPlugins : commentRemarkPlugins}
 		>
@@ -390,20 +398,27 @@ export function HarnessReplyMarkdown({
 	projectId,
 	taskId,
 	streaming = false,
+	extensionBlocks = true,
 }: {
 	body: string;
 	projectId: string;
 	taskId: string;
 	streaming?: boolean;
+	/** False for Markdown an extension's own block renders through `block.Markdown`: no renderer recursion. */
+	extensionBlocks?: boolean;
 }) {
 	const rendererConfig = useMarkdownRendererConfig();
 	const scope = useMemo(() => ({ projectId, taskId }), [projectId, taskId]);
 	const images = useReplyImages(projectId, taskId);
+	const Nested = useMemo(() => function NestedReplyMarkdown({ body: nested }: { body: string }) {
+		return <HarnessReplyMarkdown body={String(nested ?? "")} projectId={projectId} taskId={taskId} extensionBlocks={false} />;
+	}, [projectId, taskId]);
+	const code = useHarnessCodeRenderers(projectId, taskId, Nested, extensionBlocks);
 	return (
 		<TaskRefScopeContext.Provider value={scope}>
 			<ReplyImagesContext.Provider value={images}>
 				<div className="dev3-pr-md dev3-task-desc-md min-w-0 text-sm leading-relaxed text-fg" data-testid="harness-reply-markdown">
-					<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} gatedImages />
+					<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} gatedImages codeRenderers={code.renderers} codeRenderersKey={code.key} />
 				</div>
 			</ReplyImagesContext.Provider>
 		</TaskRefScopeContext.Provider>

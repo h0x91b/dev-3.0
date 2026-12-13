@@ -3,6 +3,9 @@
  * worker (`src/bun/workers/harness-worker.ts`). Plain data only: they cross `postMessage`.
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
+import type { TrustedExtensionRef } from "./trusted-extensions";
+import type { HarnessApprovalDecision, HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
+import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 
 /** One harness turn: one user message, run to settle, then everything task-specific is dropped. */
 export interface HarnessTurnRequest {
@@ -24,13 +27,47 @@ export interface HarnessTurnRequest {
 	projectTrusted?: boolean;
 	/** Extra env for the agent's bash only (DEV3_TASK_ID and the like). */
 	taskEnv: Record<string, string>;
-	/** The user's enabled pi extensions (trusted tier), loaded by pi's jiti. */
+	/** pi extensions dev3 itself passes, loaded by pi's jiti. Never an installed extension's code. */
 	extensionPaths?: string[];
+	/** Installed extensions' agent parts (the trusted tier); the worker drops them on a `foreignCode` turn. */
+	trustedExtensions?: TrustedExtensionRef[];
 	appendSystemPrompt?: string[];
 	/** pi's `defaultTools` setting, e.g. `["+codemode"]`. */
 	defaultTools?: string[];
 	/** The newest pi version the task's ledger names (D2): a newer one than ours refuses the turn. */
 	newestLedgerPiVersion?: string;
+	/** The user asks to approve tool calls that can change things (H4b-2a): such a call parks its batch. */
+	approvals?: boolean;
+	/** With approvals on, a gated batch first waits this long for the user's answer inside the turn, then parks (H4b-2b). */
+	liveConfirmMs?: number;
+	/** What becomes of the batch the last turn parked, as the host decided it after its checks. */
+	decision?: HarnessTurnDecision;
+}
+
+/** A gated batch shown to the user while the turn waits: every call with the arguments it would run with. */
+export interface HarnessLiveCall extends HarnessParkedCall {
+	arguments: unknown;
+}
+
+/** How a live confirm ended: the user's Run or Don't run, or no answer in time (an abort included), so it parked. */
+export type HarnessLiveOutcome = "run" | "deny" | "parked";
+
+/** The turn's live confirm, worker to host; one `confirm-closed` follows every `confirm`. */
+export type HarnessConfirmMessage =
+	| { type: "confirm"; confirmId: string; calls: HarnessLiveCall[] }
+	| { type: "confirm-closed"; confirmId: string; outcome: HarnessLiveOutcome };
+
+/** The user's answer to a live confirm, bound to its id and the ordered argument hashes it showed. */
+export interface HarnessConfirmAnswer {
+	confirmId: string;
+	argsHashes: string[];
+	run: boolean;
+}
+
+/** The host's verdict on a parked batch: only `run` runs it, and only once the session's calls still match. */
+export interface HarnessTurnDecision {
+	decision: HarnessApprovalDecision;
+	calls: HarnessParkedCall[];
 }
 
 export type HarnessTurnOutcome =
@@ -67,6 +104,10 @@ export interface HarnessTurnResult {
 	stopCause?: HarnessStopCause;
 	/** False when the turn ended before pi had the prompt; absent when nobody knows (the worker died). */
 	promptSent?: boolean;
+	/** The `ask_user` question the turn ended on, if it settled on one. */
+	question?: HarnessQuestion;
+	/** The batch the turn parked for the user's approval. */
+	parked?: HarnessParkedCall[];
 }
 
 /** A pi session event, projected to plain data (`projectSessionEvent`). */
@@ -75,10 +116,28 @@ export type HarnessEvent = { type: string } & Record<string, unknown>;
 export type HostToWorker =
 	| { op: "turn"; request: HarnessTurnRequest }
 	| { op: "abort"; runId: string; graceMs: number }
+	/** Ignored unless it names the confirm the turn is waiting on, with the same hashes in the same order. */
+	| ({ op: "confirm-answer"; runId: string } & HarnessConfirmAnswer)
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */
 	| { op: "stats" }
 	/** The models this account can run: pi's built-in list and its `models.json`, narrowed to signed-in providers. */
-	| { op: "models"; requestId: string };
+	| { op: "models"; requestId: string }
+	/** The providers this runtime can sign in to, and how. */
+	| { op: "sign-in-providers"; requestId: string }
+	/** Runs one provider sign-in into the account's auth.json; its prompts and events come back with `loginId`. */
+	| { op: "sign-in"; loginId: string; providerId: string; method: HarnessSignInMethod; deviceId: string }
+	/** The user's answer to a prompt; `cancel` rejects it, which ends the sign-in. */
+	| { op: "sign-in-answer"; loginId: string; promptId: string; value?: string; cancel?: boolean }
+	| { op: "sign-in-cancel"; loginId: string }
+	/** Removes one provider's credential from the account. */
+	| { op: "sign-out"; requestId: string; providerId: string };
+
+/** What a running sign-in shows the user; the provider's own words, relayed as they come. */
+export type HarnessSignInEvent =
+	| { type: "info"; message: string; links: { url: string; label?: string }[] }
+	| { type: "auth_url"; url: string; instructions?: string }
+	| { type: "device_code"; userCode: string; verificationUri: string }
+	| { type: "progress"; message: string };
 
 export interface HarnessModelInfo {
 	provider: string;
@@ -99,6 +158,7 @@ export interface HarnessWorkerStats {
 export type WorkerToHost =
 	| { type: "event"; runId: string; event: HarnessEvent }
 	| { type: "result"; runId: string; result: HarnessTurnResult }
+	| (HarnessConfirmMessage & { runId: string })
 	/** An error outside any turn (an extension's stray timer). The worker keeps running. */
 	| { type: "stray-error"; error: string }
 	/** How many code loads (the pi chunk, a turn's extensions) are running; they block the thread. */
@@ -106,7 +166,14 @@ export type WorkerToHost =
 	/** Sent every `HEARTBEAT_INTERVAL_MS` with the worker's own clock (design n4). */
 	| { type: "heartbeat"; at: number }
 	| { type: "stats"; stats: HarnessWorkerStats }
-	| { type: "models"; requestId: string; models?: HarnessModelInfo[]; error?: string };
+	| { type: "models"; requestId: string; models?: HarnessModelInfo[]; error?: string }
+	| { type: "sign-in-providers"; requestId: string; providers?: HarnessSignInProvider[]; error?: string }
+	| { type: "sign-in-prompt"; loginId: string; prompt: HarnessSignInPrompt }
+	/** The prompt is no longer wanted: the browser callback finished that step first. */
+	| { type: "sign-in-prompt-closed"; loginId: string; promptId: string }
+	| { type: "sign-in-event"; loginId: string; event: HarnessSignInEvent }
+	| { type: "sign-in-done"; loginId: string; ok: boolean; cancelled?: boolean; error?: string }
+	| { type: "sign-out"; requestId: string; error?: string };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

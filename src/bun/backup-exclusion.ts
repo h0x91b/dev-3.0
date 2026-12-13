@@ -28,9 +28,6 @@ export function _resetBackupExclusionGuard(): void {
 	ensured.clear();
 }
 
-/** Harness task dirs: excluded on first use rather than at startup, so the root only exists once needed. */
-export const HARNESS_WORKTREES_ROOT = `${DEV3_HOME}/harness-worktrees`;
-
 /** Ensure the home worktrees root exists and is excluded from OS backups. */
 export async function ensureWorktreesBackupExclusion(): Promise<void> {
 	await excludeFromBackups(WORKTREES_ROOT);

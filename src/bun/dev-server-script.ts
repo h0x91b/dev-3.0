@@ -45,6 +45,11 @@ export interface DevServerScriptOptions {
 	 * crashed server from a running one. Omitted: nothing is recorded.
 	 */
 	exitCodePath?: string;
+	/**
+	 * A dev3 task's run: no terminal reads a key, so a failure records its code and the wrapper exits with it, which
+	 * is what the run's own exit code then reports.
+	 */
+	headless?: boolean;
 }
 
 const EXIT_CODE_VAR = "EXIT_CODE";
@@ -144,7 +149,8 @@ export function buildDevServerScript(options: DevServerScriptOptions): string {
 			: options.devScript,
 		d.captureExitCode(EXIT_CODE_VAR),
 		d.traceOff(),
-		...d.branchOnFailure(EXIT_CODE_VAR, { fail: indentLines(2, [...exitCodeLine, failNotice, d.readKey()]) }),
+		...d.branchOnFailure(EXIT_CODE_VAR, { fail: indentLines(2, options.headless ? exitCodeLine : [...exitCodeLine, failNotice, d.readKey()]) }),
 		...(options.tmuxDetachCommand ? [options.tmuxDetachCommand] : []),
+		...(options.headless ? [d.exitWith(EXIT_CODE_VAR)] : []),
 	].join("\n") + "\n";
 }

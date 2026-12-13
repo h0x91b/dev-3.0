@@ -4,6 +4,8 @@ import {
 	signalPids,
 	waitForPidsGone,
 	terminatePidsVerified,
+	killProcessTree,
+	ownProcessGroup,
 	type ReaperDeps,
 } from "../process-reaper";
 
@@ -169,5 +171,24 @@ describe("terminatePidsVerified", () => {
 		const leftovers = await terminatePidsVerified([], {}, deps);
 		expect(leftovers).toEqual([]);
 		expect(deps.clock()).toBe(0);
+	});
+});
+
+describe("killProcessTree", () => {
+	it("SIGKILLs the whole process group a POSIX child leads", async () => {
+		const deps = makeFakeDeps(new Map([[-700, {}], [700, {}]]));
+		await killProcessTree(700, deps, "darwin");
+		expect(deps.signalsSent).toEqual([{ pid: -700, signal: "SIGKILL" }]);
+	});
+
+	it("falls back to the pid itself when it leads no group", async () => {
+		const deps = makeFakeDeps(new Map([[701, {}]]));
+		await killProcessTree(701, deps, "linux");
+		expect(deps.signalsSent).toEqual([{ pid: 701, signal: "SIGKILL" }]);
+	});
+
+	it("starts a child as a group leader only where groups exist", () => {
+		expect(ownProcessGroup("darwin")).toEqual({ detached: true });
+		expect(ownProcessGroup("win32")).toEqual({});
 	});
 });

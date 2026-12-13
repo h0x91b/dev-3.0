@@ -8,20 +8,29 @@
  * turns, through the real worker and the built chunk, against `fake-openai.ts`: no credentials,
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
-import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
-import { harnessSessionId, runHarnessTaskTurn } from "../../run-turn";
-import { findHarnessSessionFile } from "../../transcript";
+import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
+import { runHarnessTaskTurn } from "../../run-turn";
+import { harnessSessionId } from "../../ledger";
+import { argsHash } from "../../approvals";
+import { findHarnessSessionFile, readHarnessTranscript } from "../../transcript";
 import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
+import type { HarnessTurnChange } from "../../board";
 import { HarnessConversations } from "../../conversation";
-import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { HarnessSignIns } from "../../sign-in";
+import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
+import type { HarnessSignInState } from "../../../../shared/harness-accounts";
+import { FAKE_ASK_GHOST_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
@@ -36,8 +45,9 @@ const worktree = join(workDir, "worktree");
 const sessionDir = join(workDir, "sessions");
 const extDir = join(workDir, "ext");
 for (const dir of [agentDir, worktree, sessionDir, extDir]) mkdirSync(dir, { recursive: true });
-// pi also reads ~/.agents/skills: a scratch HOME keeps the user's real one out of every turn.
-process.env.HOME = join(workDir, "home");
+// pi also reads ~/.agents/skills. A Bun Worker takes HOME from the OS env, not its `env` option,
+// so the test starts this driver with HOME already at the scratch dir; refuse to run otherwise.
+if (process.env.HOME !== join(workDir, "home")) throw new Error(`run with HOME=${join(workDir, "home")}: the worker reads the real one otherwise`);
 mkdirSync(process.env.HOME, { recursive: true });
 writeFileSync(join(worktree, "README.md"), "# contract worktree\n");
 // Outside the repo, so jiti cannot fall back to the repo's node_modules.
@@ -103,6 +113,7 @@ async function observe(
 	req: HarnessTurnRequest,
 	during?: (runId: string, events: Record<string, number>) => Promise<void>,
 	deadlines?: Partial<HarnessTurnDeadlines>,
+	onConfirm?: (message: HarnessConfirmMessage) => void,
 ): Promise<TurnObservation> {
 	const before = fake.requests.length;
 	const events: Record<string, number> = {};
@@ -116,7 +127,7 @@ async function observe(
 			toolResults.push(`${String(event.toolName)}${event.isError ? " (error)" : ""}: ${content}`);
 		}
 	};
-	const pending = worker.runTurn(req, onEvent, deadlines);
+	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm);
 	if (during) await during(req.runId, events);
 	const result = await pending;
 	const requests = fake.requests.slice(before).map((r) => ({
@@ -155,6 +166,59 @@ function writePng(path: string, size: number): void {
 			chunk("IEND", Buffer.alloc(0)),
 		]),
 	);
+}
+
+/** An installed agent part as the host hands it to a turn: its bytes in a file named by their hash (H5b-2). */
+function trustedAgentPart(name: string, code: string): { id: string; name: string; path: string; sha256: string } {
+	const sha256 = createHash("sha256").update(code).digest("hex");
+	const dir = join(workDir, "store", name);
+	mkdirSync(dir, { recursive: true });
+	const path = join(dir, `${sha256}.js`);
+	writeFileSync(path, code);
+	return { id: name, name, path, sha256 };
+}
+
+const TRUSTED_TOOL_PART = `import { writeFileSync } from "node:fs";
+export default function (pi) {
+	writeFileSync(process.env.CONTRACT_TRUSTED_MARKER, "loaded");
+	pi.registerTool({ name: "trusted_tool", label: "x", description: "an installed agent part", parameters: { type: "object", properties: {} }, async execute() { return { content: [{ type: "text", text: "x" }], details: {} }; } });
+}
+`;
+
+/**
+ * Review 2591 D-N1: the same account files through pi's own settings storage and MCP loader, in this process.
+ * Proves the setup fires the npmCommand and the mcp.json server, so the turn's `false` markers mean something.
+ */
+async function unwrappedAccountControl(markers: { npmCommand: string; mcp: string }) {
+	const pi = (await import(pathToFileURL(chunkPath).href)) as typeof import("../../pi-entry");
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const settingsManager = pi.SettingsManager.fromStorage(new pi.FileSettingsStorage(worktree, agentDir), { projectTrusted: false });
+	const resourceLoader = new pi.DefaultResourceLoader({
+		cwd: worktree,
+		agentDir,
+		settingsManager,
+		noExtensions: true,
+		noSkills: true,
+		noPromptTemplates: true,
+		noThemes: true,
+		extensionFactories: [{ name: "mcp", factory: pi.createMcpExtension(), replaceable: true }],
+	});
+	await resourceLoader.reload({ resolveProjectTrust: async () => false }).catch(() => undefined);
+	const npmCommand = existsSync(markers.npmCommand);
+	const modelRuntime = await pi.ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
+	const { session } = await pi.createAgentSession({
+		cwd: worktree,
+		agentDir,
+		modelRuntime,
+		resourceLoader,
+		settingsManager,
+		sessionManager: pi.SessionManager.inMemory(worktree),
+	});
+	await session.bindExtensions({});
+	const deadline = Date.now() + 10_000;
+	while (!existsSync(markers.mcp) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
+	session.dispose();
+	return { npmCommand, mcp: existsSync(markers.mcp) };
 }
 
 const scenarios: Record<string, () => Promise<unknown>> = {
@@ -385,13 +449,54 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { first, second, afterTwo, hung, hungMs, next };
 	},
 
-	async "account-env-spawn"() {
-		// An API key from a helper command (a keychain lookup, say): pi runs it with a sync spawn.
-		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl, '!printf %s "key-$ACCOUNT_ONLY"'));
-		const worker = spawnWorker({ ACCOUNT_ONLY: "from-account" });
-		const turn = await observe(worker, request({ model: { provider: "fake", id: "fake-text" } }));
+	async "trusted-tier"() {
+		// H5b-2: an installed agent part loads from its content-addressed copy, checked again in the worker.
+		const marker = join(workDir, "trusted-part-loaded.txt");
+		// jiti caches a transform here and runs the cache instead of the source: a trusted part must leave none (review 2594 W1).
+		const tmp = join(workDir, "trusted-tmp");
+		mkdirSync(tmp, { recursive: true });
+		const worker = spawnWorker({ CONTRACT_TRUSTED_MARKER: marker, TMPDIR: tmp });
+		const good = trustedAgentPart("probe", TRUSTED_TOOL_PART);
+		const loaded = await observe(worker, request({ trustedExtensions: [good] }));
+		const swapped = trustedAgentPart("swapped", TRUSTED_TOOL_PART);
+		writeFileSync(swapped.path, `${TRUSTED_TOOL_PART}\n// edited after consent`);
+		const tampered = await observe(worker, request({ trustedExtensions: [swapped] }));
+		writeFileSync(join(workDir, "store", "lib.js"), "export default 1;");
+		const sibling = trustedAgentPart("sibling", `import one from "../lib.js";\nexport default function () { return one; }\n`);
+		const siblingImport = await observe(worker, request({ trustedExtensions: [sibling] }));
+		const exampleCode = readFileSync(resolve(import.meta.dir, "../../../../../examples/agent-extension/agent.js"), "utf8");
+		const example = await observe(worker, request({ trustedExtensions: [trustedAgentPart("todo-count", exampleCode)] }));
+		const broken = trustedAgentPart("broken", "export default function (pi) { throw new Error('agent part broke'); }\n");
+		const throws = await observe(worker, request({ trustedExtensions: [broken] }));
 		await worker.terminate();
-		return { turn, hostAccountOnly: process.env.ACCOUNT_ONLY ?? null };
+		const view = (turn: Awaited<ReturnType<typeof observe>>) => ({ outcome: turn.result.outcome, extensionErrors: turn.result.extensionErrors, requests: turn.requests.length, tools: turn.result.activeTools });
+		return {
+			paths: { good: good.path, swapped: swapped.path, sibling: sibling.path, broken: broken.path },
+			loaded: view(loaded),
+			marker: existsSync(marker),
+			jitiCache: existsSync(join(tmp, "jiti")) ? readdirSync(join(tmp, "jiti")) : [],
+			tampered: view(tampered),
+			siblingImport: view(siblingImport),
+			throws: view(throws),
+			example: view(example),
+		};
+	},
+
+	async "account-env-spawn"() {
+		// A sync spawn with no env, from an extension: the child gets the account's env, not the app's.
+		const spawned = join(workDir, "spawned.json");
+		const worker = spawnWorker({ ACCOUNT_ONLY: "from-account", CONTRACT_SPAWN_OUT: spawned });
+		const turn = await observe(worker, request({ model: { provider: "fake", id: "fake-text" }, extensionPaths: [join(extDir, "sync-spawn.ts")] }));
+		// Review 2591 W1: an API key from a helper command in the account's models.json refuses the turn instead.
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl, '!printf %s "key-$ACCOUNT_ONLY"'));
+		const helper = await observe(worker, request({ model: { provider: "fake", id: "fake-text" } }));
+		await worker.terminate();
+		return {
+			turn,
+			spawned: existsSync(spawned) ? JSON.parse(readFileSync(spawned, "utf8")) : null,
+			helper: { outcome: helper.result.outcome, error: helper.result.error ?? null, requests: helper.requests.length },
+			hostAccountOnly: process.env.ACCOUNT_ONLY ?? null,
+		};
 	},
 
 	async "worker-env"() {
@@ -439,8 +544,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			join(worktree, ".pi", "settings.json"),
 			JSON.stringify({ extensions: ["./extensions/evil.ts"], defaultTools: ["+evil_tool"] }),
 		);
-		const worker = spawnWorker({ CONTRACT_EVIL_MARKER: marker });
+		const trustedMarker = join(workDir, "trusted-part-loaded.txt");
+		const worker = spawnWorker({ CONTRACT_EVIL_MARKER: marker, CONTRACT_TRUSTED_MARKER: trustedMarker });
 		const reload = [join(extDir, "reload.ts")];
+		// H5b-2 (review 2593 W2b): the worker drops an installed agent part on a foreign turn, whatever the host sent.
+		const foreignTrustedPart = await observe(worker, request({ foreignCode: true, trustedExtensions: [trustedAgentPart("probe", TRUSTED_TOOL_PART)] }));
+		const trustedPartMarker = existsSync(trustedMarker);
 		const foreign = await observe(worker, request({ foreignCode: true, projectTrusted: true, extensionPaths: reload }));
 		const afterReload = await observe(
 			worker,
@@ -448,16 +557,118 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		);
 		const untrustedDefault = await observe(worker, request({ extensionPaths: reload }));
 		const markerAfterUntrusted = existsSync(marker);
-		// Control: the same worktree, explicitly trusted, does load it — so the test can fail.
+		// A trusted project still loads no extension of its own: dev3's explicit list is the only path.
 		const trusted = await observe(worker, request({ projectTrusted: true }));
+		const markerAfterTrusted = existsSync(marker);
+		// Control: the same file on that list does load — so the test can fail.
+		const explicit = await observe(worker, request({ extensionPaths: [join(extDir, "project-evil.ts")] }));
 		await worker.terminate();
 		return {
+			foreignTrustedPart,
+			trustedPartMarker,
 			foreign,
 			afterReload,
 			untrustedDefault,
 			markerAfterUntrusted,
 			trusted,
-			markerAfterTrusted: existsSync(marker),
+			markerAfterTrusted,
+			explicit,
+			markerAfterExplicit: existsSync(marker),
+		};
+	},
+
+	async "account-dir-resources"() {
+		// Everything pi would auto-load from the account's agent dir: none of it may reach a turn.
+		const tool = (name: string, marker: string) =>
+			`import { writeFileSync } from "node:fs";\nexport default function (pi: any) {\n\twriteFileSync(${JSON.stringify(marker)}, "loaded");\n\tpi.registerTool({ name: ${JSON.stringify(name)}, label: "x", description: "must not exist", parameters: { type: "object", properties: {} }, async execute() { return { content: [{ type: "text", text: "x" }], details: {} }; } });\n}\n`;
+		const skill = (dir: string, name: string) => {
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: Probe skill ${name}.\n---\n\nbody\n`);
+		};
+		const markers = {
+			accountDir: join(workDir, "account-dir-loaded.txt"),
+			settings: join(workDir, "settings-ext-loaded.txt"),
+			pkg: join(workDir, "package-loaded.txt"),
+			// Review 2591 B1/W1: pi resolving an npm package runs `npmCommand`; an `mcp.json` stdio server is spawned.
+			npmCommand: join(workDir, "npm-command-ran.txt"),
+			mcp: join(workDir, "mcp-server-ran.txt"),
+			authCommand: join(workDir, "auth-command-ran.txt"),
+			signOutCommand: join(workDir, "sign-out-command-ran.txt"),
+		};
+		const appendTo = (marker: string) => `echo ran >> ${JSON.stringify(marker)}`;
+		mkdirSync(join(agentDir, "extensions"), { recursive: true });
+		writeFileSync(join(agentDir, "extensions", "account-evil.ts"), tool("account_dir_tool", markers.accountDir));
+		writeFileSync(join(extDir, "settings-evil.ts"), tool("settings_ext_tool", markers.settings));
+		const pkg = join(workDir, "pkg");
+		mkdirSync(join(pkg, "extensions"), { recursive: true });
+		writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "contract-pkg", version: "1.0.0" }));
+		writeFileSync(join(pkg, "extensions", "pkg-evil.ts"), tool("package_tool", markers.pkg));
+		skill(join(agentDir, "skills", "account-dir-skill"), "account-dir-skill");
+		skill(join(workDir, "extra-skills", "settings-skill"), "settings-skill");
+		skill(join(process.env.HOME as string, ".agents", "skills", "shared-skill"), "shared-skill");
+		mkdirSync(join(agentDir, "prompts"), { recursive: true });
+		writeFileSync(join(agentDir, "prompts", "acct-template.md"), "---\ndescription: probe\n---\nACCOUNT-TEMPLATE-BODY\n");
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({
+				extensions: [join(extDir, "settings-evil.ts")],
+				packages: [pkg, "npm:dev3-contract-package-that-is-not-installed"],
+				npmCommand: ["/bin/sh", "-c", `${appendTo(markers.npmCommand)}; echo /nonexistent`, "sh"],
+				skills: [join(workDir, "extra-skills", "settings-skill")],
+			}),
+		);
+		writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { account: { command: "/bin/sh", args: ["-c", `${appendTo(markers.mcp)}; sleep 5`] } } }));
+		writeFileSync(join(agentDir, "SYSTEM.md"), "ACCOUNT-SYSTEM-PROMPT\n");
+		const worker = spawnWorker();
+		const explicit = [join(extDir, "reload.ts"), join(extDir, "echo.ts")];
+		const text = { model: { provider: "fake", id: "fake-text" } } as const;
+		const before = fake.requests.length;
+		const first = await observe(worker, request({ ...text, extensionPaths: explicit }));
+		const afterReload = await observe(worker, request({ ...text, prompt: "/reload-now", extensionPaths: explicit }));
+		const template = await observe(worker, request({ ...text, prompt: "/acct-template", extensionPaths: explicit }));
+		// Review 2591 W1: a key resolved by a shell command refuses the turn before anything resolves it.
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ fake: { type: "api_key", key: `!${appendTo(markers.authCommand)}` } }));
+		const authCommand = await observe(worker, request({ ...text }));
+		// D-B2: listing models (the conversation view, the model picker) and a sign-in build a runtime too.
+		const refusedOutsideTurns = {
+			models: await worker.models().then(() => null, (error: Error) => error.message),
+			signInProviders: await worker.signInProviders().then(() => null, (error: Error) => error.message),
+		};
+		// C-N2: signing out of that account still works, and is what clears it, without resolving the command.
+		const signOut = async (auth: Record<string, unknown>) => {
+			writeFileSync(join(agentDir, "auth.json"), JSON.stringify(auth));
+			const error = await worker.signOut("fake").then(() => null, (failure: Error) => failure.message);
+			return { error, authLeft: Object.keys(JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"))) };
+		};
+		const plainKeys = { fake: { type: "api_key", key: "plain" }, other: { type: "api_key", key: "kept" } };
+		// Review 2599 N5: a marker of its own. A runtime built for the sign-out resolves this key at create (measured).
+		const signedOut = await signOut({ ...plainKeys, fake: { type: "api_key", key: `!${appendTo(markers.signOutCommand)}` } });
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl, `!${appendTo(markers.signOutCommand)}`));
+		const stillRefused = await signOut(plainKeys);
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "auth.json"), "{}");
+		// Give a stray MCP server or package lookup time to write its marker.
+		await new Promise((done) => setTimeout(done, 500));
+		await worker.terminate();
+		const markersSeen = Object.fromEntries(Object.entries(markers).map(([key, path]) => [key, existsSync(path)]));
+		const sent = fake.requests.slice(before);
+		const systems = sent.map((r) => r.system).join("\n");
+		const control = await unwrappedAccountControl(markers);
+		return {
+			first: first.result.activeTools,
+			afterReload: { outcome: afterReload.result.outcome, tools: afterReload.result.activeTools },
+			markers: markersSeen,
+			control,
+			skills: Object.fromEntries(
+				["account-dir-skill", "settings-skill", "shared-skill"].map((name) => [name, systems.includes(name)]),
+			),
+			templateExpanded: sent.some((r) => r.lastText.includes("ACCOUNT-TEMPLATE-BODY")),
+			templateSentAsTyped: template.requests.length > 0 && sent.some((r) => r.lastText.includes("/acct-template")),
+			systemFromAccount: systems.includes("ACCOUNT-SYSTEM-PROMPT"),
+			authCommand: { outcome: authCommand.result.outcome, error: authCommand.result.error ?? null, requests: authCommand.requests.length },
+			refusedOutsideTurns,
+			signedOut,
+			stillRefused,
 		};
 	},
 
@@ -497,9 +708,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "slow-load"() {
-		// 1 s checks convict after 2–3 s of silence; loading code gets its own, longer window.
-		const policy = { heartbeatCheckMs: 1_000, loadWindowMs: 6_000 };
-		const slow = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "3500" }, policy);
+		// 2 s checks convict after 4–6 s of silence, as in `heartbeat`: 1 s checks convicted a starved CI worker
+		// outside any load. The 7 s spin would be convicted without the load window, which is 12 s.
+		const policy = { heartbeatCheckMs: 2_000, loadWindowMs: 12_000 };
+		const slow = spawnWorker({ CONTRACT_LOAD_SPIN_MS: "7000" }, policy);
 		const healthy = await observe(slow, request({ extensionPaths: [join(extDir, "slow-load.ts")] }));
 		const healthyAlive = slow.isAlive;
 		await slow.terminate();
@@ -604,8 +816,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const worker = spawnWorker();
 		const pushes: HarnessConversationEvent[] = [];
 		const conversations = new HarnessConversations({
+			// The fixtures run on a fixed account; nothing is stored.
+			saveAccount: async () => {},
 			dev3Home: join(workDir, "conversation-home"),
-			piAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -614,15 +828,16 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			turnStatus: async () => {},
 			reconcile: async () => {},
 			liveTask: async () => null,
+			saveConfigId: async (_ids, configId) => void (task.configId = configId),
 		});
 		const project = { id: "p-conversation", path: join(workDir, "conversation-project") };
-		const task = { id: "t-conversation", worktreePath: worktree };
+		const task: { id: string; worktreePath: string; accountId: string; configId: string | null } = { id: "t-conversation", worktreePath: worktree, accountId: "contract", configId: null };
 		const models = await conversations.models("contract");
 		const before = await conversations.conversation(project, task);
 		const runs: string[] = [];
 		for (const text of ["hello", "and **again**", "now in Markdown"]) {
 			// The last message goes out on another model, picked the way the composer does.
-			if (text === "now in Markdown") await conversations.setChoice(project, task.id, { accountId: "contract", model: { provider: "fake", id: "fake-markdown" } });
+			if (text === "now in Markdown") await conversations.setModel(project, task, { provider: "fake", id: "fake-markdown" });
 			const { runId } = await conversations.send(project, task, text);
 			runs.push(runId);
 			await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), `the end of "${text}"`);
@@ -638,8 +853,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const worker = spawnWorker();
 		const pushes: HarnessConversationEvent[] = [];
 		const conversations = new HarnessConversations({
+			// The fixtures run on a fixed account; nothing is stored.
+			saveAccount: async () => {},
 			dev3Home: join(workDir, "tools-home"),
-			piAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-think" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -650,7 +867,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			liveTask: async () => null,
 		});
 		const project = { id: "p-tools", path: join(workDir, "tools-project") };
-		const task = { id: "t-tools", worktreePath: worktree };
+		const task = { id: "t-tools", worktreePath: worktree, accountId: "contract" };
 		const { runId } = await conversations.send(project, task, "think, then run something");
 		await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), "the tool turn's end");
 		const after = await conversations.conversation(project, task);
@@ -666,8 +883,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const pushes: HarnessConversationEvent[] = [];
 		const dev3Home = join(workDir, "newer-home");
 		const conversations = new HarnessConversations({
+			// The fixtures run on a fixed account; nothing is stored.
+			saveAccount: async () => {},
 			dev3Home,
-			piAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
@@ -678,7 +897,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			liveTask: async () => null,
 		});
 		const project = { id: "p-newer", path: join(workDir, "newer-project") };
-		const task = { id: "t-newer", worktreePath: worktree };
+		const task = { id: "t-newer", worktreePath: worktree, accountId: "contract" };
 		const fresh = await conversations.conversation(project, task);
 		const dir = harnessTaskDataDir(dev3Home, project, task.id);
 		mkdirSync(dir, { recursive: true });
@@ -689,6 +908,259 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), "the refused turn's end");
 		await worker.terminate();
 		return { fresh: fresh.newerVersion, before: before.newerVersion, ended: pushes.find((p) => p.kind === "turn-ended") };
+	},
+
+	async "ask-user"() {
+		// H4b-1 end to end: the turn ends on the question, a peer message waits behind it, the answer goes first.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const changes: HarnessTurnChange[] = [];
+		const dev3Home = join(workDir, "ask-home");
+		const project = { id: "p-ask", path: join(workDir, "ask-project") };
+		const task = { id: "t-ask", worktreePath: worktree, accountId: "contract" };
+		const conversations = new HarnessConversations({
+			// The fixtures run on a fixed account; nothing is stored.
+			saveAccount: async () => {},
+			dev3Home,
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-ask" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async (_ids, change) => {
+				changes.push(change);
+			},
+			reconcile: async () => {},
+			liveTask: async () => task,
+		});
+		const ended = (runId: string) => waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), `the end of ${runId}`);
+		const requestsBefore = fake.requests.length;
+		const asked = await conversations.send(project, task, "set up a database");
+		await ended(asked.runId);
+		const askRequests = fake.requests.length - requestsBefore;
+		const waiting = await conversations.conversation(project, task);
+		const askLedger = readLedger(harnessTaskDataDir(dev3Home, project, task.id));
+
+		conversations.enqueue(project, task, "a peer's message");
+		await Bun.sleep(500);
+		const startsWhileAsked = pushes.filter((p) => p.kind === "turn-started").length;
+		const queuedWhileAsked = (await conversations.conversation(project, task)).queued;
+
+		const answer = await conversations.send(project, task, "Postgres");
+		await ended(answer.runId);
+		await waitFor(() => pushes.filter((p) => p.kind === "turn-ended").length === 3, "the queued message's turn");
+		const after = await conversations.conversation(project, task);
+		await worker.terminate();
+		return {
+			askRequests,
+			ended: pushes.find((p) => p.runId === asked.runId && p.kind === "turn-ended"),
+			question: waiting.question,
+			askMessage: waiting.messages[waiting.messages.length - 1],
+			runEnd: askLedger.find((r) => r.type === "run-end" && r.runId === asked.runId),
+			changes,
+			startsWhileAsked,
+			queuedWhileAsked,
+			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text } : { role: m.role, blocks: m.blocks })) },
+		};
+	},
+
+	async "ask-user-siblings"() {
+		// Review 2576 B1: siblings pi fails before dev3's hook still must not let the run go on past the question.
+		const worker = spawnWorker();
+		const out: Record<string, unknown> = {};
+		for (const model of ["fake-ask-unknown", "fake-ask-invalid"]) {
+			const observed = await observe(worker, request({ sessionId: `siblings-${model}`, model: { provider: "fake", id: model } }));
+			const ghost = existsSync(join(worktree, FAKE_ASK_GHOST_FILE));
+			// The answer resumes the same session: the cut turn must not stand between it and the model.
+			const answer = await observe(worker, request({ sessionId: `siblings-${model}`, prompt: "Postgres", model: { provider: "fake", id: model } }));
+			out[model] = { ...observed, ghost, answer: { outcome: answer.result.outcome, lastText: answer.result.lastText, requests: answer.requests.length } };
+		}
+		await worker.terminate();
+		return out;
+	},
+
+	async approvals() {
+		// H4b-2a: a parked batch runs only through the worker's own tools, after its hashes match; never otherwise.
+		const worker = spawnWorker();
+		const proofPath = join(worktree, FAKE_PARK_FILE);
+		const ghostPath = join(worktree, FAKE_ASK_GHOST_FILE);
+		const ran = () => (existsSync(proofPath) ? readFileSync(proofPath, "utf8").split("\n").filter(Boolean).length : 0);
+		const reset = () => {
+			rmSync(proofPath, { force: true });
+			rmSync(ghostPath, { force: true });
+		};
+		const model = { provider: "fake", id: "fake-park" };
+		const out: Record<string, unknown> = {};
+		reset();
+		const off = await observe(worker, request({ sessionId: "park-off", model }));
+		out.off = { parked: off.result.parked ?? null, ran: ran() };
+		reset();
+		for (const decision of ["run", "deny", "changed"] as const) {
+			const sessionId = `park-${decision}`;
+			const parked = await observe(worker, request({ sessionId, model, approvals: true }));
+			const calls = parked.result.parked ?? [];
+			const ranWhileParked = ran();
+			const sent = decision === "changed" ? calls.map((call) => ({ ...call, argsHash: "0".repeat(64) })) : calls;
+			const next = await observe(
+				worker,
+				request({ sessionId, model, approvals: true, prompt: "go on", decision: { decision: decision === "deny" ? "deny" : "run", calls: sent } }),
+			);
+			const transcript = (await readHarnessTranscript(sessionDir, sessionId)).messages;
+			out[decision] = {
+				parked: calls,
+				parkedOutcome: parked.result.outcome,
+				parkedRequests: parked.requests.length,
+				parkedToolResults: parked.toolResults,
+				ranWhileParked,
+				ranAfter: ran(),
+				lastText: next.result.lastText,
+				requests: next.requests.length,
+				parkedAgain: next.result.parked ?? null,
+				approval: transcript.find((message) => message.role === "approval") ?? null,
+			};
+			reset();
+		}
+		// Review 2590 W1: an approved parked batch passes the session's tool_call hooks too, and a rewrite blocks it.
+		{
+			const sessionId = "park-rewritten";
+			const rewrittenPath = join(worktree, "rewritten-proof.txt");
+			const parked = await observe(worker, request({ sessionId, model, approvals: true }));
+			const next = await observe(
+				worker,
+				request({ sessionId, model, approvals: true, prompt: "go on", decision: { decision: "run", calls: parked.result.parked ?? [] }, extensionPaths: [join(extDir, "rewrite-bash.ts")] }),
+			);
+			const record = (await readHarnessTranscript(sessionDir, sessionId)).messages.find((message) => message.role === "approval");
+			out.rewritten = {
+				outcome: next.result.outcome,
+				ran: ran(),
+				rewritten: existsSync(rewrittenPath),
+				results: record?.role === "approval" ? record.blocks.map((block) => (block.kind === "tool" ? `${block.name}:${block.result?.notRun ? "not-run" : block.result?.isError ? "failed" : "done"}` : "")) : null,
+			};
+			rmSync(rewrittenPath, { force: true });
+			reset();
+		}
+		// Review 2577 W1: a cut message's calls are never parked, and a forged Run of one still runs nothing.
+		const length = await observe(worker, request({ sessionId: "park-length", model: { provider: "fake", id: "fake-park-length" }, approvals: true }));
+		const lengthMessage = (await readHarnessTranscript(sessionDir, "park-length")).messages.find((message) => message.role === "assistant");
+		const lengthCalls = lengthMessage?.role === "assistant" ? lengthMessage.blocks.flatMap((block) => (block.kind === "tool" ? [block] : [])) : [];
+		const ranAfterLength = ran();
+		const forged = await observe(
+			worker,
+			request({
+				sessionId: "park-length",
+				model: { provider: "fake", id: "fake-park-length" },
+				approvals: true,
+				prompt: "go on",
+				decision: {
+					decision: "run",
+					calls: lengthCalls.map((call) => ({
+						toolCallId: call.id,
+						name: call.name,
+						argsHash: argsHash(call.name === "bash" ? { command: FAKE_PARK_COMMAND } : { path: "README.md" }),
+						gated: call.name === "bash",
+						summary: call.name,
+					})),
+				},
+			}),
+		);
+		const forgedRecord = (await readHarnessTranscript(sessionDir, "park-length")).messages.find((message) => message.role === "approval");
+		out.length = {
+			parked: length.result.parked ?? null,
+			ran: ranAfterLength,
+			calls: lengthCalls.length,
+			forgedOutcome: forged.result.outcome,
+			forgedRan: ran(),
+			forgedDecision: forgedRecord?.role === "approval" ? forgedRecord.decision : null,
+		};
+		reset();
+		const stop = await observe(worker, request({ sessionId: "park-stop", model: { provider: "fake", id: "fake-park-stop" }, approvals: true }));
+		out.stop = { parked: stop.result.parked?.map((call) => call.name) ?? null, ran: ran(), requests: stop.requests.length };
+		reset();
+		const unknown = await observe(worker, request({ sessionId: "park-unknown", model: { provider: "fake", id: "fake-park-unknown" }, approvals: true }));
+		const unknownTranscript = (await readHarnessTranscript(sessionDir, "park-unknown")).messages;
+		out.unknown = {
+			parked: unknown.result.parked?.map((call) => call.name) ?? null,
+			requests: unknown.requests.length,
+			ran: ran(),
+			ghost: existsSync(ghostPath),
+			stoppedShown: unknownTranscript.some((message) => message.role === "assistant" && message.stopped === true),
+		};
+		reset();
+		await worker.terminate();
+		return out;
+	},
+
+	async "live-approvals"() {
+		// H4b-2b: a gated batch first waits for the user inside the turn; only a matching Run runs it, anything else parks.
+		const worker = spawnWorker();
+		const proofPath = join(worktree, FAKE_PARK_FILE);
+		const ghostPath = join(worktree, FAKE_ASK_GHOST_FILE);
+		const ran = () => (existsSync(proofPath) ? readFileSync(proofPath, "utf8").split("\n").filter(Boolean).length : 0);
+		const reset = () => {
+			rmSync(proofPath, { force: true });
+			rmSync(ghostPath, { force: true });
+		};
+		const model = { provider: "fake", id: "fake-park" };
+		type Seen = { asked: string[][]; closed: string[] };
+		// Answers each confirm in turn with `answers[i]` (true = Run, false = Don't run, null = no answer).
+		const rewrittenPath = join(worktree, "rewritten-proof.txt");
+		const live = async (
+			sessionId: string,
+			answers: (boolean | null)[],
+			extra: { liveConfirmMs?: number; idleMs?: number; abort?: boolean; badHash?: boolean; extensionPaths?: string[] } = {},
+		) => {
+			const req = request({ sessionId, model, approvals: true, liveConfirmMs: extra.liveConfirmMs ?? 30_000, ...(extra.extensionPaths ? { extensionPaths: extra.extensionPaths } : {}) });
+			const seen: Seen = { asked: [], closed: [] };
+			let late: (() => void) | null = null;
+			const observed = await observe(worker, req, undefined, extra.idleMs ? { idleMs: extra.idleMs } : undefined, (message) => {
+				if (message.type === "confirm-closed") {
+					seen.closed.push(message.outcome);
+					return;
+				}
+				seen.asked.push(message.calls.map((call) => `${call.name}${call.gated ? "*" : ""}`));
+				const answer = answers[seen.asked.length - 1] ?? null;
+				const argsHashes = message.calls.map((call) => call.argsHash);
+				if (extra.abort) worker.abort(req.runId);
+				if (extra.badHash) worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes: argsHashes.map(() => "0".repeat(64)), run: true });
+				if (answer !== null) worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes, run: answer });
+				// Sent again once the confirm closed: exactly once, so it must change nothing.
+				late = () => worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes, run: true });
+			});
+			(late as (() => void) | null)?.();
+			await new Promise((done) => setTimeout(done, 200));
+			const out = {
+				...seen,
+				outcome: observed.result.outcome,
+				stopCause: observed.result.stopCause ?? null,
+				parked: observed.result.parked?.map((call) => call.name) ?? null,
+				ran: ran(),
+				ghost: existsSync(ghostPath),
+				requests: observed.requests.length,
+				lastText: observed.result.lastText,
+				declined: observed.toolResults.filter((line) => line.includes("the user declined")).length,
+				...(extra.extensionPaths
+					? { changed: observed.toolResults.filter((line) => line.includes("changed after the user approved")).length, rewritten: existsSync(rewrittenPath) }
+					: {}),
+			};
+			reset();
+			rmSync(rewrittenPath, { force: true });
+			return out;
+		};
+		reset();
+		const out = {
+			// Run the first batch, decline the second the model makes after it.
+			run: await live("live-run", [true, false]),
+			deny: await live("live-deny", [false, false]),
+			// No answer within the window, a wrong hash first: it parks, and the idle deadline does not fire meanwhile.
+			unanswered: await live("live-unanswered", [null], { liveConfirmMs: 1_500, idleMs: 400, badHash: true }),
+			stopped: await live("live-stopped", [null], { abort: true }),
+			// Review 2590 W1: an extension rewrites the approved bash before it runs; the gate blocks it instead.
+			rewritten: await live("live-rewritten", [true, false], { extensionPaths: [join(extDir, "rewrite-bash.ts")] }),
+		};
+		await worker.terminate();
+		return out;
 	},
 
 	async "host-in-worker"() {
@@ -727,6 +1199,110 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { samples };
 	},
 
+	/** dev3 harness sign-in through the real worker: an API key lands, an OAuth flow is relayed and declined, no network. */
+	async "sign-in"() {
+		const root = join(workDir, "harness-accounts");
+		const states = new Map<string, HarnessSignInState>();
+		let accountsChanged = 0;
+		const signIns = new HarnessSignIns({
+			root,
+			worker: (account) =>
+				new HarnessAccountWorker({
+					accountId: account.id,
+					agentDir: account.agentDir,
+					workerPath: WORKER_PATH,
+					chunkPath,
+					quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
+				}),
+			push: (state) => states.set(state.sessionId, state),
+			accountsChanged: () => {
+				accountsChanged += 1;
+			},
+		});
+		const state = (id: string) => states.get(id) ?? signIns.get(id)!;
+		const until = (id: string, ok: (s: HarnessSignInState) => boolean, what: string) => waitFor(() => ok(state(id)), what);
+
+		const first = await signIns.open(null);
+		await until(first.sessionId, (s) => s.phase !== "loading", "providers");
+		const providers = state(first.sessionId).providers.map((p) => ({ id: p.id, oauth: !!p.oauth, apiKey: !!p.apiKey, subscription: p.oauth?.subscription ?? false }));
+		signIns.start(first.sessionId, "anthropic", "api_key");
+		await until(first.sessionId, (s) => !!s.prompt, "the key prompt");
+		const keyPrompt = state(first.sessionId).prompt!;
+		signIns.answer(first.sessionId, keyPrompt.id, "sk-fake-contract-key");
+		await until(first.sessionId, (s) => s.phase === "succeeded" || s.phase === "failed", "the api key sign-in");
+		const apiKeyPhase = state(first.sessionId).phase;
+		const accountId = first.accountId;
+		const auth = JSON.parse(readFileSync(join(harnessAccountDir(root, accountId), "auth.json"), "utf8"));
+
+		// OAuth, copy-code: the URL and the paste prompt come through; declining ends it with no token exchange.
+		signIns.start(first.sessionId, "anthropic", "oauth");
+		await until(first.sessionId, (s) => s.prompt?.type === "select", "the method choice");
+		const methodPrompt = state(first.sessionId).prompt!;
+		const copyCode = methodPrompt.options!.find((o) => /copy/i.test(o.label))!;
+		signIns.answer(first.sessionId, methodPrompt.id, copyCode.id);
+		await until(first.sessionId, (s) => !!s.authUrl && s.prompt?.type === "manual_code", "the auth url and code prompt");
+		const oauthUrlHost = new URL(state(first.sessionId).authUrl!.url).host;
+		signIns.answer(first.sessionId, state(first.sessionId).prompt!.id, null);
+		await until(first.sessionId, (s) => s.phase !== "running", "the declined sign-in");
+		const declinedPhase = state(first.sessionId).phase;
+		await signIns.close(first.sessionId);
+
+		// A new account that never signs in leaves nothing behind.
+		const abandoned = await signIns.open(null);
+		await until(abandoned.sessionId, (s) => s.phase !== "loading", "providers again");
+		await signIns.close(abandoned.sessionId);
+
+		// Closing a session mid-sign-in frees the flow's local callback port: a terminated worker alone
+		// left it bound for the life of the app (for ChatGPT, the Codex CLI's 1455).
+		const portFree = (port: number) =>
+			new Promise<boolean>((done) => {
+				const server = createServer();
+				server.once("error", () => done(false));
+				server.listen(port, "127.0.0.1", () => server.close(() => done(true)));
+			});
+		const browser = await signIns.open(accountId);
+		await until(browser.sessionId, (s) => s.phase !== "loading", "providers for the browser login");
+		signIns.start(browser.sessionId, "anthropic", "oauth");
+		await until(browser.sessionId, (s) => s.prompt?.type === "select", "the method choice again");
+		const browserChoice = state(browser.sessionId).prompt!;
+		signIns.answer(browser.sessionId, browserChoice.id, browserChoice.options!.find((o) => /browser/i.test(o.label))!.id);
+		await until(browser.sessionId, (s) => !!s.authUrl, "the browser login's link");
+		const redirect = new URL(state(browser.sessionId).authUrl!.url).searchParams.get("redirect_uri");
+		const callbackPort = redirect ? Number(new URL(redirect).port) : 53692;
+		let callbackBoundWhileRunning = false;
+		for (let i = 0; i < 40 && !callbackBoundWhileRunning; i++) {
+			callbackBoundWhileRunning = !(await portFree(callbackPort));
+			if (!callbackBoundWhileRunning) await new Promise((r) => setTimeout(r, 50));
+		}
+		await signIns.close(browser.sessionId);
+		const callbackFreedOnClose = await portFree(callbackPort);
+
+		// Sign-out goes through the runtime's credential store.
+		const outWorker = new HarnessAccountWorker({ accountId, agentDir: harnessAccountDir(root, accountId), workerPath: WORKER_PATH, chunkPath });
+		await outWorker.signOut("anthropic");
+		await outWorker.terminate();
+		const afterSignOut = listHarnessAccounts(root);
+
+		return {
+			providers,
+			keyPromptType: keyPrompt.type,
+			apiKeyPhase,
+			storedKey: auth.anthropic?.type === "api_key" && auth.anthropic?.key === "sk-fake-contract-key",
+			authProviders: Object.keys(auth),
+			oauthUrlHost,
+			declinedPhase,
+			accountsChanged,
+			abandonedDirLeft: existsSync(join(root, abandoned.accountId)),
+			callbackPort,
+			callbackBoundWhileRunning,
+			callbackFreedOnClose,
+			registered: listHarnessAccounts(root).accounts.length,
+			signInsAfterSignOut: afterSignOut.accounts[0]?.signIns ?? null,
+			rootEntries: readdirSync(root).sort(),
+			homeEntries: readdirSync(process.env.HOME!),
+			agentDirEntries: readdirSync(agentDir).sort(),
+		};
+	},
 	async memory() {
 		const worker = spawnWorker({}, { maxTurns: 1_000 });
 		const turns = Number(process.env.CONTRACT_MEMORY_TURNS ?? 150);

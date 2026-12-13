@@ -1,5 +1,7 @@
 # dev3's own agent harness: Pi backend, Cordis frontend (H0 design)
 
+> Partly superseded on 2026-12-12 by `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`: a dev3 task is now `agentId: "builtin-dev3"` in `tasks.json` (no `Task.agentHost`, no parallel `harness-tasks.json`, no seq aliases, no `harness-worktrees/` root for new tasks); D5's "off means hidden" stays, keyed on the agent id. D4's composer-owned account/model pick, H4b-0's Save & Start and the New Task "Runs in" control are superseded too.
+
 Status: **Accepted (decided by the user on 2026-12-11).**
 - **The user's own choices (2026-12-10):**
   - D1: the runner is the pi SDK inside dev3's bun process, against H0's recommendation;
@@ -252,6 +254,39 @@ code stays: pi itself, and extension factories, which pi caches per cwd and clea
   - otherwise the account's saved pi decision, defaulting to `false`, because nobody can answer a prompt.
 - **No other path builds a session.** The runner never calls `createAgentSession` without its own loader and settings
   manager.
+- **What a turn takes from the account dir (fixed 2026-12-12, review 2591).** Project trust gates only `<cwd>/.pi`;
+  pi also reads the agent dir, `~/.dev3.0/harness-accounts/<id>/`, which any agent of that account can write, with no
+  consent. Code from there would run in every later turn of that account, `foreignCode` included. A turn now reads:
+  - *Nothing that loads or runs code.* `harnessLoaderSources` (`turn.ts`) sets `noExtensions`, `noSkills`,
+    `noPromptTemplates` and `noThemes`, so dev3's explicit `extensionPaths` is the only extension source, a trusted
+    project's included. The settings manager is built over pi's `FileSettingsStorage` wrapped by `withoutCodeSettings`
+    (`account-dir.ts`), which hides `packages`, `extensions`, `skills`, `prompts`, `themes` and `npmCommand` in both
+    scopes before pi parses them: pi resolves packages from the raw scopes, and an `npm:` package not installed makes
+    it run `npmCommand` (`npm root -g`) on every reload, `PI_OFFLINE` or not, before `noExtensions` filters anything.
+    A write pi makes keeps those keys in the file. The MCP extension gets `loadConfig: NO_MCP_CONFIG`, so neither the
+    account's nor the project's `mcp.json` spawns a server; MCP comes back as a list dev3 asks consent for, in the
+    trusted tier (H5). A `"!command"` value in `auth.json` or `models.json` (pi runs it to resolve a key or header)
+    refuses every runtime the worker builds, with an error naming the file and key: `createAccountRuntime`
+    (`account-dir.ts`) runs `configCommandRefusal` before each `ModelRuntime.create` (the turn, the model list and a
+    sign-in). Listing models resolves `auth.json` keys at create, outside any turn. A file that does not parse as
+    strict JSON is refused too, never skipped: pi reads `models.json` with comments and trailing commas, so a lenient
+    file could hide a command dev3 never checked. dev3's own sign-in writes strict JSON and never a command; the fix
+    is to correct the file or remove it and sign in again. Sign-out needs no runtime: on a refused account it drops
+    the provider's entry from a strict-JSON `auth.json` itself (`signOutWithoutRuntime`, as pi's logout does), so a
+    listed provider whose own entry carries the command is cleared from Settings (review 2591 C-N2). A refusal left in
+    another entry or `models.json` comes back as the sign-out's error. The write never follows a link: a symlinked
+    `auth.json` is refused, and the temp file is a random name opened `O_EXCL` (review 2599 W1, N1). The check runs when a runtime is built, so a write during a
+    turn is seen by the next one (pi caches `auth.json` after its first read; not verified end to end).
+  - *No `SYSTEM.md` or `APPEND_SYSTEM.md`.* `systemPrompt: ""` stops pi discovering `<agentDir>/SYSTEM.md` (or a
+    trusted project's), which would replace pi's base prompt, and `appendSystemPrompt` is never undefined, which stops
+    `APPEND_SYSTEM.md`; dev3's own text goes in through `appendSystemPrompt`, as before.
+  - *Prompt text it keeps, on purpose.* The account's `AGENTS.md`/`CLAUDE.md` (see below) is where a user gives this
+    account standing instructions, the twin of `~/.claude/CLAUDE.md` for a terminal agent. `~/.agents/skills` is
+    where dev3 installs its own skills, shared with the terminal agents. Both are writable by any same-user agent,
+    review tasks included, and so are an accepted prompt-injection persistence surface: prompt text runs nothing by
+    itself, and the terminal agents read the same places.
+  Contract scenario `account-dir-resources` (each of the above fails it when removed; a control runs the same files
+  through pi's unwrapped storage and MCP loader and must fire both) and `account-env-spawn`.
 - **The contract test:** H2a runs a `foreignCode` worktree carrying `.pi/extensions` and `.pi/settings.json`, and
   proves neither loads, also after an extension calls `ctx.reload()`.
 
@@ -264,8 +299,9 @@ worktree still load; the agent can still read the branch's files as data with it
 on) plus the account's variables. MCP stdio servers and extensions' own spawns inherit it. Bash additionally gets the
 task's variables through its `spawnHook`. *H2a:* under Bun 1.3.14 a Worker's `env` reaches only its JS `process.env`:
 the sync `child_process` calls and `Bun.spawn`/`spawnSync` without an `env` hand children the app's OS env. The
-worker patches those five to default to its own env before pi loads (`worker-spawn-env.ts`); pi's `!command` config
-values (an API key from a keychain helper) go through them. The async `child_process` calls already inherit.
+worker patches those five to default to its own env before pi loads (`worker-spawn-env.ts`), for what an extension
+spawns. pi's own `!command` config values went through them too until review 2591; the worker now builds no runtime
+for an account that has one. The async `child_process` calls already inherit.
 
 **Packaging and version (I3).**
 - `@earendil-works/pi-coding-agent` is an exact-version dependency (no `^`). It installs through the Artifactory
@@ -334,7 +370,8 @@ anything is created on disk.
   Each line is one `appendFileSync`. Readers skip a torn line, and a writer that finds one starts a new line, so the
   torn line never swallows the next record. A `run-start` with no end is a turn that died with dev3, and the next
   run closes it as `interrupted`. A `run-end` that cannot be written (a full disk) leaves the turn's result intact:
-  the next run closes it the same way. The pending approval or question joins the record in H4b.
+  the next run closes it the same way. An `ask_user` question the turn ended on is in its `run-end` (H4b-1); the
+  parked batch is its `parked` (H4b-2a), with the worktree and its commit at parking time.
 - **The lock, `run.lock`:** one turn per task across every dev3 on the machine.
   - It is created by `link()` from a complete temp file.
   - It is live while its pid lives and its mtime is fresh: the holder touches it every 10 s, and it is stale after
@@ -365,7 +402,7 @@ anything is created on disk.
   with "Update dev3 to continue".
 
 **Retention (N9).** The folder is deleted with the task, kept on complete and cancel, and indexed by the conversation
-archive (H4c). *Not in H2a: nothing deletes the folder yet.*
+archive (H4c). *Built: see `decisions/2026/12/12/dev3-conversation-retention.md`, which adds doctor's view and orphan prune.*
 
 ### D3. The lifecycle without a pane
 
@@ -406,8 +443,83 @@ archive (H4c). *Not in H2a: nothing deletes the folder yet.*
       "approval expired; ask again" and nothing runs.
   - A new user message while an approval is parked denies the call with "the user sent a new message instead".
   - Approvals are host-owned, never a slot (`decisions/2026/12/09/extensions-run-with-honest-full-trust.md`).
+  - *H4b-2a (built), park only; the live in-turn confirm is H4b-2b (split approved by the coordinator, 2026-12-12):*
+    one global setting, `harnessApprovals`, off by default and shown under Own harness only while it is on (superseded
+    2026-12-12: the mode is per variant, `dev3-harness-is-a-launch-variant` point 7). Gated is
+    every call but pi's built-in `read`/`grep`/`find`/`ls` and dev3's own `ask_user`/`tool_search`, recognised by tool
+    identity (`sourceInfo.path`: `builtin:<name>`, `<inline:<factory>>`), never by name, and never trusting an
+    extension's `readOnlyHint` (review 2577 W3: a file extension can name a tool `read` or claim it only reads).
+    `approvalGate` (`harness/approvals.ts`) parks every call of a message that has a gated one and, as
+    for `ask_user`, cuts the next `turn_start`: pi answers an unknown tool or invalid arguments before any hook, so the
+    batch rule alone fails open (review 2576 B1). The worker returns the batch (`toolCallId`, name, canonical sha256
+    of the arguments, `gated`, a one-line summary); `run-turn` records it with the worktree and `git rev-parse HEAD`.
+    It parks only a message whose calls pi would run: pi runs tool calls on any stop reason but `length` (it fails
+    those as truncated), `error` and `aborted`, and openai-completions maps `finish_reason: "stop"` with tool calls to
+    `stop`, which pi still runs, so the review's "park only `toolUse`" would fail open; `piRunsCalls` is the rule, and
+    `matchParkedCalls` refuses a batch in any other message (review 2577 W1, scenarios `fake-park-length`/`-stop`).
+    The host decides under the task's lock (`run-turn`'s `decide`, review 2577 N1): the approval names its batch by
+    `parkedAt` and the ordered argument hashes, never the provider's call id (W4), and expiry (24 h, a moved HEAD,
+    another worktree, approvals turned off) is checked there; only the approval's own `decideHarnessApproval` with
+    `run === true` sends `run` (N6), any other message sends `replaced`, an expired batch sends `expired` and no longer
+    holds queued messages back (N5). The card shows every call in full as the session stored it (a bash command as
+    is, other arguments as JSON); a call longer than 20 000 chars, or one that cannot be read back, leaves the card
+    without Run (W5). What the card shows is what runs (review 2577 D1): `visibleApprovalText` turns control, bidi,
+    zero-width and tag code points into `⟨U+XXXX⟩` and a run of blank lines or a wide gap into one marker naming its
+    size, and the card names each call's line count and says when its box scrolls. The opt-in also lives in `harness-approvals.json` beside settings.json, which wins, so an older
+    build's whitelisted save cannot turn it off unseen (W2, the `auto-account-exclusions-sidecar` pattern). The HEAD
+    check misses uncommitted edits made since parking; the card shows the arguments, not the files they touch. In the worker, `approvalDecision` answers `before_agent_start` with a `dev3.approval` custom
+    message (deviation: one type for every outcome, not `dev3.approvedCall`). For `run` it first matches every parked
+    call against the session's stored calls by id, name and hash (any mismatch → `changed`, nothing runs), then runs
+    them through pi's own `runToolCall` over the session's tools, ids `<id>:approved`, so the approved call is dev3's
+    extension running the same tool implementation, never a host reimplementation. Its output (cut at 30 000 chars)
+    reaches the model in that message; the transcript shows it as an `approval` record with the calls that ran. The
+    contract scenario `approvals` proves off/park/run/deny/changed and the unknown-sibling cut against the real worker.
+    Not built: who approved and when in the record (one user per install today), a batch that mixes `ask_user` and a
+    gated call (the question wins and blocks the rest).
+  - *H4b-2b (built), the live half:* pi awaits every `message_end` handler before it runs a call, so `approvalGate`'s
+    handler awaits a `confirm` (`harness/turn.ts`) before it decides. The worker posts `confirm` (every call with its
+    arguments and hash, a fresh `confirmId`) and later exactly one `confirm-closed`; the host answers with
+    `confirm-answer` (`HarnessAccountWorker.answerConfirm`). Run lets the batch through in the same turn; Don't run
+    blocks every call (not terminating) and the model goes on; no answer within `HARNESS_LIVE_CONFIRM_MS` (2 min), a
+    Stop, or a failing confirm parks it as H4b-2a does (fail closed). The worker takes an answer only when its
+    `confirmId` and ordered hashes match the waiting confirm, settles it once, and drops anything later; the host
+    binds the card by `parkedAt` and hashes as for a parked batch, sends one answer (`decideLive`), recomputes each
+    call's hash before it offers Run, and pushes the card (`approval` event, `HarnessApproval.live`). The idle
+    deadline pauses while a confirm is open (`armDeadlines`); the wall deadline does not. The card moves to Has
+    Questions (`{ kind: "confirm" }`, the PermissionRequest mapping) and back once answered. Writing while it waits
+    queues the message; it does not decline. Contract scenario `live-approvals`. No "always allow".
+    *Review 2590 W1, a Run runs what the card showed:* pi orders extensions loaded from a path before dev3's inline
+    ones and lets a `tool_call` handler rewrite `event.input` in place, which is what executes. On Run the gate
+    records each call's hash in the form pi hands `tool_call` (prepared and validated, `validateArgs` in
+    `turn.ts`), and its own `tool_call` blocks a call whose input no longer hashes to it (`CHANGED_AFTER_APPROVAL_REASON`,
+    not terminating; a call dev3 cannot validate is blocked too). An approved parked batch now goes through the
+    session's own `tool_call`/`tool_result` hooks as well (`runToolCall` with the agent's `beforeToolCall`,
+    wrapped by `unchangedArgsHook`, which compares the hash before and after), so both paths mean the same Run:
+    every extension sees the call, none may change it. Contract cases with `rewrite-bash.ts`, live and parked.
+    Blocked, declined and held calls render as "Not run", never as a failure (W2, N5); a call summary is escaped
+    (`visibleSummary`) before it reaches the board, a toast or an aria-live announcement (W3).
 - **Questions:** dev3's built-in extension registers `ask_user` (`model-only`, `terminate`), with the same
   batch rule. Its options render as host UI, and the answer becomes the next message.
+  *H4b-1 (built):* `askUserExtension` (`harness/turn.ts`) registers the tool. At an assistant message's end, a
+  message that calls `ask_user` makes every other call in it blocked and terminating, so the run stops after one
+  model request with nothing done before the answer. The question (trimmed, at most 6 options) goes into the turn
+  result and its `run-end`. `pendingQuestion(ledger)` is the only source of "the agent waits": it is the newest
+  run's question, cleared from the next `run-start`. The card goes to Has Questions with "The agent asks: …"; every
+  inbox drain waits while a question is pending, so a peer's message goes out after the user's answer, never instead
+  of it. The view shows each `ask_user` call as an inline card where it was asked. Only the question the host says
+  is pending gets one-click option buttons (secondary role), each sending the option's text through the ordinary
+  send path, and the composer's placeholder asks for the answer. Earlier questions keep their options as a
+  read-only list.
+  *Review 2576 fixes:* the batch rule alone failed open. pi answers an unknown tool or invalid arguments before
+  `tool_call`, so such a sibling never reached dev3's block, the batch did not terminate, and the next model request
+  could act before the answer. So once `ask_user` has executed, the next `turn_start` aborts, and the question is kept.
+  pi then stores an empty aborted assistant message; `withoutQuestionCuts` (`harness/transcript.ts`) leaves exactly that
+  message out of the view. The contract scenario `ask-user-siblings` pins both sibling kinds. A blank question is
+  refused. An option button calls `answerHarnessQuestion` with the question's `toolCallId` and the option's index;
+  the host answers only the question `pendingQuestion` names and takes the text from its own record, never from the
+  view. `pendingQuestion` skips runs that never reached pi, and idle reconcile moves the card for a recorded question.
+  A held peer message stays held until the user answers: a coordinator does not answer for the user, and the
+  `dev3 message` reply says so. Not done: reserving the `ask_user` name against another extension's tool (review N7).
 - **Inbound text:** `deliverAgentPrompt` gets a `harness` arm. With no live turn it starts one. With a live turn it calls
   `session.followUp()` (rec; `steer()` for a "now" send). Messages are written to the on-disk queue first, and the lock
   holder drains them, so messages arriving together become one turn and a restart loses none.
@@ -480,6 +592,10 @@ Plugin tiers:
   They are data-shaped and run under honest full trust.
 - **Trusted tier:** pi extensions in the account's worker (D1).
 - **Never slots:** the composer's send path, approvals, `ask_user` answers, secret prompts, account and model pickers.
+
+> Superseded in part on 2026-12-12 by `decisions/2026/12/12/dev3-harness-account-kind.md`: the harness no longer
+> offers pi accounts. It has its own account kind (Settings → Accounts → dev3 harness) with an in-app sign-in, and
+> reads only that; "pi registry" and "managed pi accounts" below now mean those accounts.
 
 **Account and model (decided 2026-12-12, option B).** The composer owns an account and model picker. The choice is
 kept per task in its D2 folder (`composer.json`) and, as the default for other tasks, in
@@ -659,7 +775,7 @@ builds, but it would make it the only setting that does.
 | **H2b** | Host-owned composer; transcript RPC and push events; the Markdown conversation view, text only. *Split in two PRs (2026-12-12): H2b-1 the backend (transcript, composer choice, send/abort, push events), H2b-2 the view and composer UI* |
 | **H3** | Tool cards, thinking, streaming polish, images and links per D4, the interrupted and version states. *Split in two PRs (2026-12-12): H3a the structured transcript, tool and thinking events, tool cards, thinking and the activity line; H3b images, worktree links, the interrupted and newer-session states* |
 | **H4a** | Statuses from events, the `harness` arm of `deliverAgentPrompt`, the on-disk queue. *Split in two PRs (2026-12-12): H4a-1 statuses from turn events, the card put right at boot, the column-agent and fullscreen gates; H4a-2 the `deliverAgentPrompt` arm, the on-disk queue and the description as the first turn* |
-| **H4b** | Hybrid approvals, injected approved calls, `ask_user`. *Split in three (coordinator, 2026-12-12): H4b-0 the two UX fixes the user meets first, H4b-1 `ask_user`, H4b-2 approvals (default still never ask). H4b-0 (built): another agent's message renders as an agent-traffic card (sender, title, role, subject, body). The card comes from what dev3 recorded when it delivered the message, never from the text (review 2575 B1): the scheduler hands the sender to the inbox, `inbox/../messages.jsonl` keeps each message's length, sha256 and sender, and `harness/user-parts.ts` gives a stored user message its parts only when it is exactly a recorded turn's messages, stored inside that run. A body imitating an envelope stays that card's body, and the user's own text, the description and agent output never become cards; `wrapAgentMessage` also neutralizes envelope tags in the body for every task. No PR-status card: nothing delivers PR status to a harness task yet (pr-watch targets a pane), and the New Task dialog's Save & Start starts a harness task on the host (`startHarnessTask`) instead of opening the agent launch dialog; Scratch stays terminal-only* |
+| **H4b** | Hybrid approvals, injected approved calls, `ask_user`. *Split in three (coordinator, 2026-12-12): H4b-0 the two UX fixes the user meets first, H4b-1 `ask_user`, H4b-2 approvals (default still never ask). H4b-0 (built): another agent's message renders as an agent-traffic card (sender, title, role, subject, body). The card comes from what dev3 recorded when it delivered the message, never from the text (review 2575 B1): the scheduler hands the sender to the inbox, `inbox/../messages.jsonl` keeps each message's length, sha256 and sender, and `harness/user-parts.ts` gives a stored user message its parts only when it is exactly a recorded turn's messages, stored inside that run. A body imitating an envelope stays that card's body, and the user's own text, the description and agent output never become cards; `wrapAgentMessage` also neutralizes envelope tags in the body for every task. No PR-status card: nothing delivers PR status to a harness task yet (pr-watch targets a pane), and the New Task dialog's Save & Start starts a harness task on the host (`startHarnessTask`) instead of opening the agent launch dialog; Scratch stays terminal-only. H4b-1 (built): `ask_user`, see Questions above* |
 | **H4c** | The harness protocol body and skill filter, notes, hidden pane-only surfaces, peek, the conversation archive |
 | **H5** | Open the D4 slots (minor `EXTENSION_API_VERSION` bump, docs, example); trusted-tier install and consent |
 | **H6** | Dogfooding: footprint against Claude Code with the §4 method plus concurrent peaks, a real provider, MCP startup per turn, Windows; then a release decision |
@@ -684,14 +800,21 @@ builds, but it would make it the only setting that does.
   H6 checks it with a real provider.
 - **Worker env is JS-only under Bun (recorded and contained in H2a):** a spawn path the worker does not patch, such as
   `Bun.$` or a native addon's own spawn, still gets the app's OS env, so without the account's variables or the privacy
-  flags. The five patched calls cover what pi 1.7.0 uses; the `account-env-spawn` contract scenario guards the
-  `!command` path. The full fix is account workers as child processes, which D1 rejected for memory.
+  flags. The five patched calls cover what pi 1.7.0 uses; the `account-env-spawn` contract scenario guards them
+  with an extension's sync spawns. The full fix is account workers as child processes, which D1 rejected for memory.
+  `HOME` is the exception the other way: a Bun 1.3.14 Worker takes it from the OS env and ignores the `env` option's
+  value (measured), so pi's `~/.agents` lookups always see the app's real home. The contract test therefore starts its
+  driver with a scratch `HOME`.
 - **Loading code blocks the worker:** jiti compiles a TypeScript extension on the worker's thread, so a large
   extension on a slow machine is silent for seconds. A heartbeat that only counted silence would convict a healthy
   turn there, and CI did exactly that. So the worker announces each code load: the pi chunk and a turn's
   `resourceLoader.reload()`. During one, silence convicts only after `loadWindowMs` (120 s); outside, it still convicts
   after two checks. An extension frozen in its own load is still caught, only later. Contract scenario `slow-load`
   covers both cases. Not covered: an extension's `ctx.reload()` in the middle of a turn, which gets no load window.
+  *De-flake (2026-12-12):* the scenario's healthy turn came back `interrupted` on CI twice (PRs 2572 and 2577) and
+  never locally, not even at 10× CPU oversubscription; its 1 s checks convicted after 2 s of silence anywhere outside
+  a load. It now uses 2 s checks like `heartbeat`, a 7 s spin and a 12 s window, and a conviction's error names the
+  silence and whether code was loading, so the next one says where it happened.
 - **Bun is not pi's declared host:** pi targets Node. A silent incompatibility in an untested path (MCP, codemode,
   OAuth) shows up as a turn failure, not a crash. H2a's contract tests are the guard.
 - **pi drift:** events, session format and SDK signatures belong to pi. A version upgrade is a dev3 change with the

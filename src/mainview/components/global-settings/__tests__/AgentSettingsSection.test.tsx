@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import AgentSettingsSection from "../AgentSettingsSection";
 import { I18nProvider } from "../../../i18n";
 import { DEFAULT_AGENTS, type CodingAgent, type GlobalSettings } from "../../../../shared/types";
+import { DEV3_AGENT, withDev3Agent } from "../../../../shared/dev3-agent";
 
 // The section renders AgentConfigPicker → AgentAccountIndicator, which lists
 // managed agent accounts. Empty registries keep the indicator hidden here.
@@ -755,3 +756,60 @@ describe("AgentSettingsSection - lean protocol toggle", () => {
 		expect(toggle.tabIndex).toBe(-1);
 	});
 });
+
+describe("AgentSettingsSection — dev3", () => {
+	it("offers dev3 as the default agent but keeps it out of the preset library and the coordinator pick", async () => {
+		const user = userEvent.setup();
+		const onAgentsChange = vi.fn();
+		render(
+			<I18nProvider>
+				<AgentSettingsSection
+					t={identityT as never}
+					agents={withDev3Agent(DEFAULT_AGENTS)}
+					globalSettings={{ ...baseSettings, experimentalOwnHarness: true, defaultLaunchAgentId: DEV3_AGENT.id, defaultLaunchConfigId: "dev3-never-ask" }}
+					onAgentsChange={onAgentsChange}
+					onDefaultAgentChange={vi.fn()}
+					onDefaultConfigChange={vi.fn()}
+					onCoordinatorDefaultChange={vi.fn()}
+					onGlobalSettingsChange={vi.fn()}
+					onLeanProtocolToggle={vi.fn()}
+				/>
+			</I18nProvider>,
+		);
+
+		expect(document.getElementById("default-agent-harness")?.textContent).toContain("dev3");
+		// No command line to preview for dev3.
+		expect(screen.queryByText("settings.commandPreview")).toBeNull();
+
+		await user.click(document.getElementById("agent-library-agent") as HTMLElement);
+		const libraryOptions = Array.from(document.querySelectorAll("[role=option]")).map((o) => o.textContent?.trim());
+		expect(libraryOptions.length).toBeGreaterThan(0);
+		expect(libraryOptions).not.toContain("dev3");
+		await user.keyboard("{Escape}");
+
+		await user.click(document.getElementById("coordinator-agent-harness") as HTMLElement);
+		const coordinatorOptions = Array.from(document.querySelectorAll("[role=option]")).map((o) => o.textContent?.trim() ?? "");
+		expect(coordinatorOptions.some((o) => o.startsWith("dev3"))).toBe(false);
+	});
+});
+
+	it("with Own harness off, shows the terminal default and says the dev3 default is parked (review-2583 W3)", () => {
+		render(
+			<I18nProvider>
+				<AgentSettingsSection
+					t={identityT as never}
+					agents={DEFAULT_AGENTS}
+					globalSettings={{ ...baseSettings, defaultLaunchAgentId: DEV3_AGENT.id, defaultLaunchConfigId: "dev3-never-ask" }}
+					onAgentsChange={vi.fn()}
+					onDefaultAgentChange={vi.fn()}
+					onDefaultConfigChange={vi.fn()}
+					onCoordinatorDefaultChange={vi.fn()}
+					onGlobalSettingsChange={vi.fn()}
+					onLeanProtocolToggle={vi.fn()}
+				/>
+			</I18nProvider>,
+		);
+		expect(document.getElementById("default-agent-harness")?.textContent).not.toContain("dev3");
+		expect(screen.getByTestId("default-agent-dev3-off")).toBeInTheDocument();
+	});
+

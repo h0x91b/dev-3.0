@@ -1,0 +1,269 @@
+/**
+ * Approvals for the own harness (design D3, H4b-2a/2b), worker side: which calls wait for the user, how their
+ * batch waits live and then parks, and what the next turn tells the agent once the user decided. Opt-in; the default never asks.
+ * The pi module is never imported here: only types, which the bundler erases.
+ */
+import { createHash } from "node:crypto";
+import type { HarnessApprovalDecision, HarnessParkedCall } from "../../shared/harness-conversation";
+import type { HarnessLiveCall } from "./protocol";
+import type { ExtensionFactory } from "./turn";
+
+/** The names dev3 gives its own extensions in a turn; pi loads each as `<inline:name>`. */
+export const ASK_USER_EXTENSION = "dev3-ask-user";
+export const TOOL_SEARCH_EXTENSION = "tool-search";
+
+/**
+ * The tools that never wait for an approval, by identity: pi's own read-only built-ins, dev3's question and pi's
+ * tool search as dev3 loads it. An extension may register a tool under any of these names and replace the original
+ * without a warning, so the name alone proves nothing (review 2577 W3); pi's `sourceInfo.path` says who registered it.
+ */
+const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
+	["read", "builtin:read"],
+	["grep", "builtin:grep"],
+	["find", "builtin:find"],
+	["ls", "builtin:ls"],
+	["ask_user", `<inline:${ASK_USER_EXTENSION}>`],
+	["tool_search", `<inline:${TOOL_SEARCH_EXTENSION}>`],
+]);
+
+export const PARKED_REASON =
+	"Not run: it waits for the user's approval. If they approve, dev3 runs it itself and its output arrives as a message: do not call it again.";
+export const PARKED_BATCH_REASON =
+	"Not run: another call in this message waits for the user's approval. If they approve, dev3 runs this one with it: do not call it again.";
+export const DENIED_REASON =
+	"Not run: the user declined it. Go on without it, or use ask_user if you cannot.";
+export const DENIED_BATCH_REASON =
+	"Not run: the user declined another call in this message, so none of it ran. Go on without them, or use ask_user if you cannot.";
+export const CHANGED_AFTER_APPROVAL_REASON =
+	"Not run: its arguments changed after the user approved them. Go on without it, or use ask_user if you cannot.";
+/** The approval's custom message (`pi.sendMessage` shape), read back by the transcript. */
+export const APPROVAL_MESSAGE_TYPE = "dev3.approval";
+/** What dev3 tells the model of one call's output after an approval, at most. */
+export const APPROVED_OUTPUT_LIMIT = 30_000;
+
+type ToolCallBlock = { type: "toolCall"; id: string; name: string; arguments: unknown };
+
+/**
+ * Whether a call waits for the user: all but the ungated tools above, an unknown tool included. A tool's own
+ * `readOnlyHint` is never trusted: an MCP server sets it for any tool it likes (review 2577 W3).
+ */
+export function isGatedTool(name: string, sourcePath: string | undefined): boolean {
+	return sourcePath === undefined || UNGATED_TOOLS.get(name) !== sourcePath;
+}
+
+function canonical(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonical);
+	if (value && typeof value === "object") {
+		return Object.fromEntries(
+			Object.keys(value as Record<string, unknown>)
+				.sort()
+				.map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
+		);
+	}
+	return value;
+}
+
+/** sha256 of a call's arguments, independent of key order: the same call parked and approved hashes the same. */
+export function argsHash(args: unknown): string {
+	return createHash("sha256").update(JSON.stringify(canonical(args ?? {}))).digest("hex");
+}
+
+/** Controls, bidi overrides, zero-width and other invisible code points: shown as `⟨U+XXXX⟩`, never rendered. */
+const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2028\u2029\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}]/gu;
+const WIDE_GAP = /[ \t\u00A0\u2000-\u200A\u202F\u205F\u3000]{40,}/g;
+const BLANK_RUN = /\n(?:[ \t]*\n){2,}/g;
+
+/**
+ * The arguments as the card may show them: nothing that runs is hidden from the reader (review 2577 D1). Invisible
+ * code points become visible escapes (a bidi override would reorder what is read), and blank lines or wide gaps
+ * that could push a tail out of view become one marker naming their size.
+ */
+export function visibleApprovalText(text: string): string {
+	return text
+		.replace(INVISIBLE, (char) => `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`)
+		.replace(BLANK_RUN, (run) => `\n⟨${run.split("\n").length - 2} blank lines⟩\n`)
+		.replace(WIDE_GAP, (gap) => `⟨${gap.length} spaces⟩`);
+}
+
+/**
+ * A call's summary as one visible line, wherever it leaves the host: the board's reason, a toast, an aria-live
+ * announcement (review 2590 W3). Escaping is idempotent, so a summary escaped by the worker passes unchanged.
+ */
+export function visibleSummary(summary: string): string {
+	return visibleApprovalText(summary.replace(/\s+/g, " ").trim());
+}
+
+/** The parked batch in one line for the board: its first call that asked, and how many more wait with it. */
+export function approvalSummary(parked: readonly HarnessParkedCall[] | undefined): string | undefined {
+	if (!parked?.length) return undefined;
+	const first = visibleSummary((parked.find((call) => call.gated) ?? parked[0]).summary);
+	return parked.length > 1 ? `${first} (+${parked.length - 1} more)` : first;
+}
+
+/** One line for a parked call's card and the board's reason. */
+export function callSummary(name: string, args: unknown): string {
+	const record = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
+	const detail = [record.command, record.path, record.file_path].find((value): value is string => typeof value === "string" && value.trim() !== "");
+	const line = visibleSummary(detail ?? "");
+	return line ? `${name}: ${line.length > 200 ? `${line.slice(0, 199)}…` : line}` : name;
+}
+
+/**
+ * pi runs the calls of every assistant message but one cut short: `length` (it fails them, their arguments may be
+ * incomplete), `error` or `aborted` (it runs nothing). Only the calls pi would run are held; the rest are never
+ * offered for approval (review 2577 W1). Not `stopReason === "toolUse"`: pi also runs calls under `stop`, and a
+ * provider that reports one would get them run unasked.
+ */
+export function piRunsCalls(message: { stopReason?: unknown }): boolean {
+	return message.stopReason !== "length" && message.stopReason !== "error" && message.stopReason !== "aborted";
+}
+
+function toolCalls(message: { content?: unknown }): ToolCallBlock[] {
+	const content = Array.isArray(message.content) ? (message.content as Partial<ToolCallBlock>[]) : [];
+	return content.filter((block): block is ToolCallBlock => block?.type === "toolCall" && typeof block.id === "string" && typeof block.name === "string");
+}
+
+/** The user's answer to a live confirm; any failure to get one (a timeout, an abort, an error) is `park`. */
+export type LiveConfirmAnswer = "run" | "deny" | "park";
+export type LiveConfirm = (calls: HarnessLiveCall[]) => Promise<LiveConfirmAnswer>;
+/** A call's arguments as pi will hand them to `tool_call` (prepared, coerced, validated); throws where pi would fail the call. */
+export type ValidateArgs = (name: string, args: unknown) => unknown;
+/** The hash nothing matches: a call whose arguments dev3 could not validate never runs as approved. */
+const UNMATCHABLE = "";
+
+/**
+ * Holds every call of an assistant message that has a gated one until the user decides. pi awaits `message_end`
+ * before it runs any call, so with `confirm` (H4b-2b) the batch first waits for the user inside the turn: Run lets it
+ * through, Don't run blocks every call and the model goes on. Anything else parks it: each call is blocked
+ * and terminating, and pi answers an unknown tool or bad arguments before `tool_call`, so such a sibling keeps the
+ * batch from ending: the next model request is cut at its start instead, as for `ask_user` (review 2576 B1). A
+ * message that calls `ask_user` is left to the question. Nested calls are never held: only an approved or read-only
+ * call makes them.
+ *
+ * A Run approves the arguments the card showed. pi runs extensions loaded from a path before this gate, and their
+ * `tool_call` handlers may rewrite `event.input` in place; a call whose validated arguments no longer hash to what
+ * was approved is blocked (review 2590 W1).
+ */
+export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm, validate: ValidateArgs = (_name, args) => args): ExtensionFactory {
+	return (pi) => {
+		const parked = new Map<string, boolean>();
+		const denied = new Map<string, boolean>();
+		const approved = new Map<string, string>();
+		pi.on("turn_start", (_event, ctx) => {
+			if (parked.size > 0) ctx.abort();
+		});
+		pi.on("message_end", async (event) => {
+			const message = event.message as { role?: string; content?: unknown; stopReason?: string };
+			if (message.role !== "assistant" || !piRunsCalls(message) || parked.size > 0) return;
+			const calls = toolCalls(message);
+			if (calls.length === 0 || calls.some((call) => call.name === "ask_user")) return;
+			const sources = new Map(pi.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
+			const gated = calls.map((call) => isGatedTool(call.name, sources.get(call.name)));
+			if (!gated.some(Boolean)) return;
+			const batch = calls.map((call, index) => ({ toolCallId: call.id, name: call.name, argsHash: argsHash(call.arguments), gated: gated[index], summary: callSummary(call.name, call.arguments) }));
+			// Fail closed: a confirm that throws parks, it never runs.
+			const answer = confirm ? await confirm(batch.map((call, index) => ({ ...call, arguments: calls[index].arguments }))).catch(() => "park" as const) : "park";
+			if (answer === "run") {
+				for (const call of calls) approved.set(call.id, validatedHash(validate, call));
+				return;
+			}
+			const held = answer === "deny" ? denied : parked;
+			calls.forEach((call, index) => held.set(call.id, gated[index]));
+			if (answer === "park") onPark(batch);
+		});
+		pi.on("tool_call", (event) => {
+			const approvedHash = approved.get(event.toolCallId);
+			if (approvedHash !== undefined) {
+				approved.delete(event.toolCallId);
+				return argsHash(event.input) === approvedHash ? undefined : { block: true, reason: CHANGED_AFTER_APPROVAL_REASON };
+			}
+			const deniedGated = denied.get(event.toolCallId);
+			if (deniedGated !== undefined) return { block: true, reason: deniedGated ? DENIED_REASON : DENIED_BATCH_REASON };
+			const gated = parked.get(event.toolCallId);
+			if (gated === undefined) return undefined;
+			return { block: true, reason: gated ? PARKED_REASON : PARKED_BATCH_REASON, terminate: true };
+		});
+	};
+}
+
+function validatedHash(validate: ValidateArgs, call: ToolCallBlock): string {
+	try {
+		return argsHash(validate(call.name, call.arguments));
+	} catch {
+		return UNMATCHABLE;
+	}
+}
+
+type BeforeToolCall = (context: { args: unknown }, signal?: AbortSignal) => Promise<{ block?: boolean; reason?: string } | undefined>;
+
+/**
+ * The session's own `tool_call` hook for a parked call dev3 runs after the user approved it, so that both paths
+ * mean the same Run (review 2590 W1): pi hands the hook freshly validated arguments, and a call some handler
+ * rewrote is blocked instead of run.
+ */
+export function unchangedArgsHook(before: BeforeToolCall | undefined): BeforeToolCall {
+	return async (context, signal) => {
+		const approvedHash = argsHash(context.args);
+		const result = await before?.(context, signal);
+		if (result?.block) return result;
+		return argsHash(context.args) === approvedHash ? result : { block: true, reason: CHANGED_AFTER_APPROVAL_REASON };
+	};
+}
+
+/** A call dev3 ran after the user approved it: what the transcript shows and the model reads. */
+export interface ApprovedRun {
+	/** The parked call's id with `:approved`: its own card, apart from the parked one. */
+	id: string;
+	name: string;
+	args: unknown;
+	result: { content: unknown; details?: unknown };
+	isError: boolean;
+}
+
+export interface ApprovalDetails {
+	decision: HarnessApprovalDecision;
+	parked: string[];
+	ran: ApprovedRun[];
+}
+
+const NOT_RUN: Record<Exclude<HarnessApprovalDecision, "run">, string> = {
+	deny: "The user did not approve the calls of your last message, so none of them ran.",
+	replaced: "The user wrote a new message instead of approving the calls of your last message, so none of them ran.",
+	expired:
+		"The approval of the calls in your last message expired (the worktree's commit changed or a day passed), so none of them ran. Ask again if they are still needed.",
+	changed: "The calls of your last message no longer match what was parked, so dev3 ran none of them.",
+};
+
+function outputText(content: unknown): string {
+	const text = Array.isArray(content)
+		? (content as { type?: string; text?: unknown }[]).map((block) => (block?.type === "text" && typeof block.text === "string" ? block.text : block?.type ? `[${block.type}]` : "")).join("\n")
+		: String(content ?? "");
+	return text.length > APPROVED_OUTPUT_LIMIT ? `${text.slice(0, APPROVED_OUTPUT_LIMIT)}\n… output cut at ${APPROVED_OUTPUT_LIMIT} characters …` : text;
+}
+
+/** The custom message that tells the agent what became of its parked batch, ahead of the user's text. */
+export function approvalMessage(details: ApprovalDetails): { customType: string; content: string; display: true; details: ApprovalDetails } {
+	const content =
+		details.decision === "run"
+			? [
+					"The user approved the calls of your last message, and dev3 ran them for you. Their results above say they were not run; these replace them:",
+					...details.ran.map((run) => `\n${run.name} (${run.isError ? "failed" : "done"}):\n${outputText(run.result.content)}`),
+				].join("\n")
+			: NOT_RUN[details.decision];
+	return { customType: APPROVAL_MESSAGE_TYPE, content, display: true, details };
+}
+
+/** The parked calls as the session stored them, when each still matches its record; null when any does not. */
+export function matchParkedCalls(messages: readonly unknown[], parked: readonly HarnessParkedCall[]): { message: unknown; calls: ToolCallBlock[] } | null {
+	if (parked.length === 0) return null;
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index] as { role?: string; content?: unknown; stopReason?: string };
+		if (message?.role !== "assistant") continue;
+		const calls = toolCalls(message);
+		if (!calls.some((call) => call.id === parked[0].toolCallId)) continue;
+		if (!piRunsCalls(message)) return null;
+		const matched = parked.map((record) => calls.find((call) => call.id === record.toolCallId && call.name === record.name && argsHash(call.arguments) === record.argsHash));
+		return matched.every(Boolean) && calls.length === parked.length ? { message, calls: matched as ToolCallBlock[] } : null;
+	}
+	return null;
+}

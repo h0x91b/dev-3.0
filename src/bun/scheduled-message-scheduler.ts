@@ -20,7 +20,7 @@ import { agentPromptLedger } from "./agent-prompt-ledger";
 import { coordinatorBoardEpilogue } from "./coordinator-board";
 import { agentMessageView, type ExternalSenderStamp, wrapAgentMessage, wrapExternalSenderMessage } from "../shared/agent-message-envelope";
 import type { HarnessAgentMessagePart } from "../shared/harness-conversation";
-import { isHarnessTask } from "./harness-visibility";
+import { isDev3Variant } from "../shared/dev3-agent";
 import type { ExternalSender } from "../shared/external-senders";
 import { spillOversizedAgentMessage } from "./agent-message-spill";
 import { appendAgentMessageLog, appendAgentMessageLogReceipt } from "./agent-message-log";
@@ -111,7 +111,7 @@ async function senderIsAlone(source: AgentMessageSource): Promise<boolean> {
 
 /** Another agent's message as the harness view shows it, from this record and never from the wrapped text. */
 function harnessMessagePart(task: Task, message: ScheduledMessage, sender: ExternalSenderStamp | undefined): HarnessAgentMessagePart | undefined {
-	if (!isHarnessTask(task)) return undefined;
+	if (!isDev3Variant(task)) return undefined;
 	if (sender) {
 		return { kind: "agent-message", from: { kind: "external", id: sender.id, label: sender.label }, ...(message.subject ? { subject: message.subject } : {}), body: message.text };
 	}

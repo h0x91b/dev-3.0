@@ -1,7 +1,7 @@
 /**
  * What dev3 knows about one agent it spawned, keyed by a launch id minted per
  * spawn: the session id Claude gets with `--session-id`, or a bare launch id for
- * every other harness. Only the task's latest launch may move its card, so a
+ * a resume and every other harness. Only the task's latest launch may move its card, so a
  * replaced or previous agent can never answer for this one.
  *
  * - launched: this app process spawned it. `startReceipts` says whether the
@@ -101,10 +101,11 @@ export function isLatestAgentLaunch(taskId: string, sessionId: string): boolean 
 	return latestLaunch.get(taskId) === sessionId;
 }
 
-/** The record of the launch the task answers to now, for a harness whose own session id is not the launch id. */
-export function latestAgentLaunchRecord(taskId: string): AgentSessionRecord | null {
-	const launchId = latestLaunch.get(taskId);
-	return launchId ? records.get(keyOf(taskId, launchId)) ?? null : null;
+/** The launch the task answers to now, with its id: the pane's own, whatever session id its agent reports. */
+export function latestAgentLaunch(taskId: string): { id: string; record: AgentSessionRecord } | null {
+	const id = latestLaunch.get(taskId);
+	const record = id ? records.get(keyOf(taskId, id)) : undefined;
+	return id && record ? { id, record } : null;
 }
 
 export function agentSessionRecord(taskId: string, sessionId: string): AgentSessionRecord | null {

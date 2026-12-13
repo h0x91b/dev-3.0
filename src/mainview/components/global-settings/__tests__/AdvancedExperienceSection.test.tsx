@@ -200,3 +200,11 @@ describe("AdvancedExperienceSection — own harness", () => {
 		expect(screen.queryByTestId("own-harness-hidden-count")).toBeNull();
 	});
 });
+
+describe("AdvancedExperienceSection — no global approvals toggle", () => {
+	it("leaves approvals to each dev3 variant's mode, chosen at launch", () => {
+		renderSection({ experimentalOwnHarness: true });
+		expect(screen.queryByLabelText("settings.harnessApprovals")).toBeNull();
+	});
+});
+

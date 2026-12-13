@@ -358,7 +358,7 @@ describe("TaskHeader", () => {
 
 		it("offers neither tmux shortcuts nor full screen for a harness task, which has no terminal", async () => {
 			await act(async () => {
-				renderPanel(makeTask({ status: "in-progress", agentHost: "harness" }));
+				renderPanel(makeTask({ status: "in-progress", agentId: "builtin-dev3" }));
 			});
 			expect(screen.getByLabelText("Expand panel")).toBeInTheDocument();
 			expect(screen.queryByLabelText("Full screen")).not.toBeInTheDocument();

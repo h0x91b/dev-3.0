@@ -12,6 +12,7 @@ import * as portPool from "../../port-pool";
 import * as repoConfig from "../../repo-config";
 import { recordFavoriteUsages } from "../../settings";
 import { assertLaunchAgentsInstalled } from "../../agent-launch-availability";
+import { assertTerminalAgent } from "../../../shared/dev3-agent";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import { markAgentPane } from "../../agent-prompt";
 import { dev3TaskTempPath } from "../../temp-paths";
@@ -30,6 +31,7 @@ import { applyAgentHooksToCommand, applyModelVersionNotice, discardOpenCodePane,
 import { rootProjectFor } from "../../ops-worktree";
 import { rememberVariantBedrockProfile } from "../../bedrock-profile-pref";
 import { prepareOpenCodeLaunch, startOpenCodePrompt, writeOpenCodeLaunchScript } from "../../opencode-server";
+import { assertTaskHasTerminal, NO_EXTRA_AGENT_REFUSAL } from "../../dev3-task-terminal";
 
 export async function spawnAgentInTask(params: {
 	prompt?: string;
@@ -52,10 +54,12 @@ export async function spawnAgentInTask(params: {
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
 
+	assertTaskHasTerminal(task, NO_EXTRA_AGENT_REFUSAL);
 	if (!task.worktreePath) {
 		throw new Error("Task has no worktree — cannot spawn agent");
 	}
 	assertTaskWorkspacePresent(project, task.worktreePath, task);
+	assertTerminalAgent(params.agentId);
 	await assertLaunchAgentsInstalled([{ agentId: params.agentId, configId: params.configId }]);
 
 	// Written BEFORE the split on purpose: a conversation that cannot be retold

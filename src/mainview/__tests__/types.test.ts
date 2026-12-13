@@ -1,3 +1,4 @@
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import {
 	compareTaskSortRank,
 	isLiftedCoordinator,
@@ -1014,6 +1015,11 @@ describe("isTaskDisconnected — a session that died with the app", () => {
 		expect(isTaskDisconnected(dead({ status: "todo" }))).toBe(false);
 		expect(isTaskDisconnected(dead({ status: "completed" }))).toBe(false);
 		expect(isTaskDisconnected(dead({ worktreePath: null }))).toBe(false);
+	});
+
+	it("never calls a dev3 task disconnected, even after an older build's boot marked it idle", () => {
+		expect(isTaskDisconnected(dead({ agentId: DEV3_AGENT_ID }))).toBe(false);
+		expect(isTaskDisconnected(dead({ agentId: "builtin-claude" }))).toBe(true);
 	});
 
 	it("sinks a disconnected P0 below a live P4, but keeps it above hibernation", () => {

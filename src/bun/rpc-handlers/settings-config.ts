@@ -45,7 +45,7 @@ import { collectTelemetryProfile } from "../telemetry-profile";
 import { runBoardCopy } from "../board-copy";
 import { ensureInProjectStorageDirs } from "../in-project-storage";
 import { copyHomeDataIntoProject, copyProjectDataToHome } from "../project-storage-switch";
-import { projectTaskFiles, storesInProject } from "../../shared/project-storage";
+import { projectTasksFile, storesInProject } from "../../shared/project-storage";
 import { withFileLock } from "../file-lock";
 import { recordStorageSwitch } from "../project-storage-live";
 import { projectClaudeFolderSupported } from "../../shared/agent-env-defaults";
@@ -60,6 +60,7 @@ import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow
 import { writeShellInit } from "../shell-init";
 import { previewShellPrompt } from "../shell-prompt-preview";
 import { applyOwnHarnessSetting, countHarnessTasks } from "../harness-visibility-switch";
+import { DEV3_AGENT_ID, withoutDev3Agent } from "../../shared/dev3-agent";
 
 /** Reject malformed env maps at the RPC boundary — the UI validates too, but
  *  saves must not depend on the client being well-behaved. */
@@ -170,8 +171,8 @@ async function assertStorageSwitchAllowed(project: Project, next: "project" | "h
 async function switchProjectStorage(project: Project, next: "project" | "home"): Promise<"project" | undefined> {
 	await assertStorageSwitchAllowed(project, next);
 	const storageRoot = next === "project" ? "project" as const : undefined;
-	// The board file's lock is the one every task write takes, harness-tasks.json included.
-	const [from, to] = [projectTaskFiles(DEV3_HOME, project).board, projectTaskFiles(DEV3_HOME, { ...project, storageRoot }).board];
+	// The board file's lock is the one every task write takes.
+	const [from, to] = [projectTasksFile(DEV3_HOME, project), projectTasksFile(DEV3_HOME, { ...project, storageRoot })];
 	await Promise.all([from, to].map((file) => mkdir(dirname(file), { recursive: true })));
 	// Sorted like moveTaskToProject's locks, so the two can never deadlock.
 	const [first, second] = [from, to].sort();
@@ -619,7 +620,7 @@ async function installDev3Cli(): Promise<{ installedFrom: string; selfShimPath: 
 
 async function getAgents(): Promise<CodingAgent[]> {
 	log.info("→ getAgents");
-	const all = await agents.getAllAgents();
+	const all = await agents.getRendererAgents();
 	log.info(`← getAgents: ${all.length} agent(s)`);
 	return all;
 }
@@ -630,10 +631,11 @@ async function getAgentsStoreNotice() {
 
 async function saveAgents(params: { agents: CodingAgent[] }): Promise<void> {
 	log.info("→ saveAgents", { count: params.agents.length });
-	await agents.saveAllAgents(params.agents);
+	// The renderer lists the virtual dev3 agent; it is never a stored preset.
+	await agents.saveAllAgents(withoutDev3Agent(params.agents));
 	// The merged list, not what the caller sent: built-in presets and user
 	// overrides only exist merged, and every listener renders that view.
-	getPushMessage()?.("agentsUpdated", await agents.getAllAgents());
+	getPushMessage()?.("agentsUpdated", await agents.getRendererAgents());
 	log.info("← saveAgents done");
 }
 
@@ -653,6 +655,7 @@ async function getAgentLiveModels(params: {
 	accountId?: string | null;
 	refresh?: boolean;
 }): Promise<AgentLiveModels> {
+	if (params.agentId === DEV3_AGENT_ID) return (await import("./harness-conversation")).dev3LaunchModels(params.accountId);
 	const all = await agents.getAllAgents();
 	const agent = all.find((a) => a.id === params.agentId);
 	const kind = agent ? agentKey(agent.baseCommand, agent.agentFamily) : null;
@@ -695,7 +698,7 @@ async function downloadUpdate(): Promise<{ ok: boolean; error?: string }> {
 		},
 	);
 	log.info("<- downloadUpdate", result);
-	return result;
+	return { ok: result.ok, error: result.error };
 }
 
 async function applyUpdate(): Promise<{ restarting: boolean; message?: string }> {
@@ -713,7 +716,13 @@ async function applyUpdate(): Promise<{ restarting: boolean; message?: string }>
 		// with the sentence explaining the manual restart going nowhere.
 		return { restarting: outcome.restarting, message: outcome.message };
 	}
-	await updater.applyUpdate();
+	try {
+		await updater.applyUpdate();
+	} catch (err) {
+		// A click-time download may have left a progress indicator behind.
+		getPushMessage()?.("updateDownloadProgress", { status: "idle" });
+		throw err;
+	}
 	return { restarting: true };
 }
 

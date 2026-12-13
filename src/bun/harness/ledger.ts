@@ -5,6 +5,7 @@
  */
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { FailedAgentExtension, HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 import { compareVersions } from "./versions";
 
@@ -18,6 +19,14 @@ export interface LockOwner {
 	instance: string;
 	runId: string;
 	startedAt: string;
+}
+
+/** A parked batch and what it was parked against: an approval runs only while both still hold (H4b-2a). */
+export interface HarnessParked {
+	calls: HarnessParkedCall[];
+	/** The worktree's commit when the batch parked; null when it could not be read, which expires the approval. */
+	head: string | null;
+	worktree: string;
 }
 
 export type LedgerRecord =
@@ -45,8 +54,16 @@ export type LedgerRecord =
 			promptSent?: boolean;
 			/** Who stopped it: the user's Stop, or the task's teardown (finished, hibernated). A deadline is `stopCause`. */
 			stoppedBy?: HarnessStoppedBy;
+			/** The `ask_user` question it ended on: waiting until a later turn starts (H4b-1). */
+			question?: HarnessQuestion;
+			/** The batch it parked for the user's approval (H4b-2a): waiting until a later turn starts. */
+			parked?: HarnessParked;
+			/** The installed agent extension that failed to load, so the turn never ran (H5b-2): the view offers Disable. */
+			extension?: FailedAgentExtension;
 	  }
-	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string };
+	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
+	/** The user restarted the task: later turns go to a fresh pi session, and nothing before this record waits. */
+	| { type: "new-conversation"; at: string; generation: number };
 
 /** Whether the file ends mid-line: a crash tore its last append. */
 function endsTorn(path: string): boolean {
@@ -87,6 +104,30 @@ export function readLedger(dir: string): LedgerRecord[] {
 	return records;
 }
 
+/** How many times the task's conversation started over. */
+export function conversationGeneration(records: readonly LedgerRecord[]): number {
+	let generation = 0;
+	for (const record of records) if (record.type === "new-conversation") generation = record.generation;
+	return generation;
+}
+
+/** pi's session id for the task's current conversation; its file is `<timestamp>_<id>.jsonl` (D2). */
+export function harnessSessionId(taskId: string, records: readonly LedgerRecord[] = []): string {
+	const generation = conversationGeneration(records);
+	return generation ? `dev3-${taskId}-${generation}` : `dev3-${taskId}`;
+}
+
+/** Whether a session file in the task's folder holds one of its conversations, the current one or a restarted one. */
+export function isHarnessSessionFile(fileName: string, taskId: string): boolean {
+	return fileName.endsWith(`_dev3-${taskId}.jsonl`) || new RegExp(`_dev3-${taskId.replace(/[^\w-]/g, "")}-\\d+\\.jsonl$`).test(fileName);
+}
+
+/** The records of the current conversation: a restart leaves nothing of the one before waiting or held. */
+function currentConversation(records: LedgerRecord[]): LedgerRecord[] {
+	for (let index = records.length - 1; index >= 0; index--) if (records[index].type === "new-conversation") return records.slice(index + 1);
+	return records;
+}
+
 /** The newest pi that ever started or ended a turn here; an older pi refuses to continue (W8). */
 export function newestLedgerPiVersion(records: LedgerRecord[]): string | undefined {
 	let newest: string | undefined;
@@ -103,12 +144,63 @@ export function newestLedgerPiVersion(records: LedgerRecord[]): string | undefin
  * failing the same way. A teardown is not a hold (the task takes nothing while torn down, and a wake sends
  * the queue); a deadline is not one either, and a newest run with no end died with dev3: its queue goes.
  */
-export function lastRunHeld(records: LedgerRecord[]): boolean {
+export function lastRunHeld(all: LedgerRecord[]): boolean {
+	const records = currentConversation(all);
 	let last: string | null = null;
 	for (const record of records) if (record.type === "run-start") last = record.runId;
 	if (!last) return false;
 	const end = records.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last);
 	return Boolean(end && (end.stoppedBy === "user" || end.promptSent === false || end.outcome === "refused"));
+}
+
+/**
+ * The end of the newest run that reached pi, or null: what it ended on (a question, a parked batch) waits until a
+ * later turn the model had, the user's answer included, replaces it from its start. A run that never reached pi
+ * (refused, failed before its prompt) decided nothing, so what waits stays (review 2576 N2).
+ */
+function newestReachedEnd(all: LedgerRecord[]): Extract<LedgerRecord, { type: "run-end" }> | null {
+	const records = currentConversation(all);
+	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
+	for (const record of records) if (record.type === "run-end") ends.set(record.runId, record);
+	for (let index = records.length - 1; index >= 0; index--) {
+		const record = records[index];
+		if (record.type !== "run-start") continue;
+		const end = ends.get(record.runId);
+		if (end && (end.promptSent === false || end.outcome === "refused")) continue;
+		return end ?? null;
+	}
+	return null;
+}
+
+/** The `ask_user` question the agent waits on (H4b-1). */
+export function pendingQuestion(records: LedgerRecord[]): HarnessQuestion | null {
+	return newestReachedEnd(records)?.question ?? null;
+}
+
+/** The batch waiting for the user's approval, with when it parked (H4b-2a). */
+export function pendingApproval(records: LedgerRecord[]): (HarnessParked & { parkedAt: string }) | null {
+	const end = newestReachedEnd(records);
+	return end?.parked ? { ...end.parked, parkedAt: end.at } : null;
+}
+
+/** The newest turn, if it ended before its prompt reached the model: the window that sent it gets the text back. */
+export function unsentRun(records: LedgerRecord[]): { runId: string; outcome: HarnessTurnOutcome; error?: string } | null {
+	const current = currentConversation(records);
+	let last: string | null = null;
+	for (const record of current) if (record.type === "run-start") last = record.runId;
+	const end = last ? current.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last) : undefined;
+	if (!end || end.promptSent !== false) return null;
+	return { runId: end.runId, outcome: end.outcome, ...(end.error ? { error: end.error } : {}) };
+}
+
+/** The agent extension the newest turn failed on, until a later turn starts: the view still offers to disable it. */
+export function failedExtensionRun(records: LedgerRecord[]): (FailedAgentExtension & { runId: string }) | null {
+	const current = currentConversation(records);
+	let last: string | null = null;
+	for (const record of current) if (record.type === "run-start") last = record.runId;
+	if (!last) return null;
+	const end = current.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last);
+	return end?.extension ? { ...end.extension, runId: last } : null;
 }
 
 /** Turns that started and never ended: they died with the dev3 that ran them. */

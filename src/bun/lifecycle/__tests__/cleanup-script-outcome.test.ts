@@ -53,6 +53,7 @@ vi.mock("../../rpc-handlers/shared", async () => ({
 	pushCliToast: vi.fn(),
 	dropQueuedQuestionsAttention: vi.fn(),
 }));
+vi.mock("../headless-script-run", () => ({ runHeadlessScript: vi.fn(), headlessScriptFiles: (taskId: string, taskRoot: string, kind: string) => ({ body: `/tmp/${taskId}/${kind}.sh`, log: `${taskRoot}/logs/${kind}.log` }) }));
 vi.mock("../../board-operations/task-notes", () => ({ addNote: vi.fn(async () => ({})) }));
 vi.mock("../../board-operations/runtime", () => ({ boardPorts: {} }));
 vi.mock("../../board-operations/types", () => ({ AGENT_ACTOR: { kind: "agent" } }));
@@ -60,6 +61,7 @@ vi.mock("../../board-operations/types", () => ({ AGENT_ACTOR: { kind: "agent" } 
 import { buildGeneratedScriptRunnerCommand, buildScriptRunnerCommand, pushCliAttention, pushCliToast, writeLaunchScript } from "../../rpc-handlers/shared";
 import { buildGeneratedScriptRunnerCommand as realRunnerCommand } from "../../rpc-handlers/shared-pure";
 import { addNote } from "../../board-operations/task-notes";
+import { runHeadlessScript } from "../headless-script-run";
 import { resolveOperationalProjectConfig } from "../../rpc-handlers/settings-config";
 import { tmux } from "../../tmux";
 import { runCleanupScript } from "../executor";
@@ -119,13 +121,23 @@ afterEach(() => {
 });
 
 describe("cleanup script outcome", () => {
-	it("never runs for a harness task, whose setup script never ran", async () => {
-		fakeSession({ status: "0", log: "done\n" });
+	it("runs a dev3 task's script headless, never in tmux, and surfaces its failure the same way", async () => {
+		vi.mocked(runHeadlessScript).mockResolvedValue({ kind: "failed", exitCode: 2 });
 
-		await runCleanupScript({ ...task(), agentHost: "harness" }, project(), transitionTo("completed"));
+		await runCleanupScript({ ...task(), agentId: "builtin-dev3" }, project(), transitionTo("completed"));
 
 		expect(tmux.spawnAttachedSession).not.toHaveBeenCalled();
-		expect(resolveOperationalProjectConfig).not.toHaveBeenCalled();
+		expect(runHeadlessScript).toHaveBeenCalledWith(expect.objectContaining({
+			script: "docker compose down",
+			cwd: task().worktreePath,
+			timeoutMs: CLEANUP_SCRIPT_HARD_TIMEOUT_MS,
+			env: expect.objectContaining({ DEV3_TASK_TO_STATUS: "completed" }),
+		}));
+		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ taskId: TASK_ID, level: "error" }));
+		// Its log stays in the task's folder, which outlives the worktree, and the note names it.
+		const { log } = vi.mocked(runHeadlessScript).mock.calls[0][0].files;
+		expect(log).toMatch(/\/logs\/cleanup\.log$/);
+		expect(JSON.stringify(vi.mocked(addNote).mock.calls[0])).toContain(`Full output: ${log}`);
 	});
 
 	it("stays quiet when the script exits 0", async () => {

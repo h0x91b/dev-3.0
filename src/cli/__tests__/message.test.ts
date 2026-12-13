@@ -127,6 +127,8 @@ describe("message — immediate (bare form)", () => {
 		mockSend.mockResolvedValue(okResp({ delivered: true, status: "held", queuedForHarness: true, messageId: "m1", taskId: CTX.taskId }));
 		await handleMessage(args(["ping"]), SOCKET, CTX);
 		expect(stdoutOutput).toContain("its harness agent answers it in its next turn");
+		// A pending question holds it until the user answers (review 2576 N4).
+		expect(stdoutOutput).toContain("it goes out after that answer: only the user answers it");
 		expect(stdoutOutput).toContain("Do not send it again.");
 		expect(stdoutOutput).not.toContain("quiet on that pane");
 

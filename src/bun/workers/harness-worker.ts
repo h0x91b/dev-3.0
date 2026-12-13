@@ -7,9 +7,9 @@
  */
 import { heapStats } from "bun:jsc";
 import { createRequire } from "node:module";
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
+import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signOutWithoutRuntime } from "../harness/account-dir";
 import {
 	HEARTBEAT_INTERVAL_MS,
 	type HarnessModelInfo,
@@ -19,6 +19,7 @@ import {
 	type HostToWorker,
 	type WorkerToHost,
 } from "../harness/protocol";
+import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } from "../harness/sign-in-runner";
 import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
 
@@ -63,6 +64,7 @@ function loadPi(): Promise<PiModule> {
 	piModule ??= import(pathToFileURL(config.chunkPath).href).then((pi: PiModule) => {
 		// Without node_modules, `quickjs-wasi/quickjs.wasm` cannot be resolved; the chunk ships a copy.
 		if (config.quickjsWasmPath) pi.setEmbeddedQuickJSWasmPath(config.quickjsWasmPath);
+		pi.registerBunOAuthFlows();
 		return pi;
 	});
 	return piModule;
@@ -92,14 +94,79 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 		return { error: String((error as Error)?.message ?? error) };
 	}
 	try {
-		const runtime = await pi.ModelRuntime.create({
-			authPath: join(config.agentDir, "auth.json"),
-			modelsPath: join(config.agentDir, "models.json"),
-		});
+		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
 		const available = await runtime.getAvailable();
 		return { models: available.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id })) };
 	} catch (error) {
 		return { error: String((error as Error)?.message ?? error) };
+	}
+}
+
+/** A runtime over the account's own auth.json, for a sign-in: no catalog refresh, no network until a flow asks. */
+async function signInRuntime(): Promise<SignInRuntime> {
+	const pi = await whileLoadingCode(loadPi);
+	return (await createAccountRuntime(pi.ModelRuntime, config.agentDir, { refreshOnCreate: false })) as unknown as SignInRuntime;
+}
+
+const signIns = new Map<string, SignInHandle>();
+/** Cancels that arrived while their sign-in was still loading the runtime. */
+const cancelledEarly = new Set<string>();
+
+async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}` }>): Promise<void> {
+	if (request.op === "sign-in-answer") {
+		signIns.get(request.loginId)?.answer(request.promptId, request.value, request.cancel === true);
+		return;
+	}
+	if (request.op === "sign-in-cancel") {
+		const handle = signIns.get(request.loginId);
+		if (handle) handle.cancel();
+		else cancelledEarly.add(request.loginId);
+		return;
+	}
+	let runtime: SignInRuntime;
+	try {
+		runtime = await signInRuntime();
+	} catch (error) {
+		// A refused account file leaves the loaded pi alone; only a failed load is retried from scratch.
+		if (!(error instanceof AccountFilesRefused)) piModule = null;
+		const message = String((error as Error)?.message ?? error);
+		// Signing out of a refused account is how the user clears it: it needs no runtime (review 2591 C-N2).
+		if (request.op === "sign-out" && error instanceof AccountFilesRefused) {
+			let outcome: string | undefined;
+			try {
+				signOutWithoutRuntime(config.agentDir, request.providerId);
+				// The refusal may come from another entry or models.json: then signing out did not clear it (review 2599 N4).
+				const still = configCommandRefusal(config.agentDir);
+				if (still) outcome = `Signed out of ${request.providerId}, but the account is still refused. ${still}`;
+			} catch (failure) {
+				outcome = `${message} (signing out without a runtime failed: ${String((failure as Error)?.message ?? failure)})`;
+			}
+			post({ type: "sign-out", requestId: request.requestId, ...(outcome ? { error: outcome } : {}) });
+			return;
+		}
+		if (request.op === "sign-in-providers") post({ type: "sign-in-providers", requestId: request.requestId, error: message });
+		else if (request.op === "sign-out") post({ type: "sign-out", requestId: request.requestId, error: message });
+		else {
+			cancelledEarly.delete(request.loginId);
+			post({ type: "sign-in-done", loginId: request.loginId, ok: false, error: message });
+		}
+		return;
+	}
+	if (request.op === "sign-in-providers") {
+		post({ type: "sign-in-providers", requestId: request.requestId, providers: signInProviders(runtime) });
+	} else if (request.op === "sign-out") {
+		const error = await runtime.logout(request.providerId).then(
+			() => undefined,
+			(e: unknown) => String((e as Error)?.message ?? e),
+		);
+		post({ type: "sign-out", requestId: request.requestId, ...(error ? { error } : {}) });
+	} else if (cancelledEarly.delete(request.loginId)) {
+		post({ type: "sign-in-done", loginId: request.loginId, ok: false, cancelled: true });
+	} else {
+		const handle = runSignIn(runtime, request, post);
+		signIns.set(request.loginId, handle);
+		await handle.done;
+		signIns.delete(request.loginId);
 	}
 }
 
@@ -133,12 +200,20 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		else if (loading.has(request.runId)) abortedWhileLoading.add(request.runId);
 		return;
 	}
+	if (request.op === "confirm-answer") {
+		live.get(request.runId)?.answerConfirm(request);
+		return;
+	}
 	if (request.op === "stats") {
 		post({ type: "stats", stats: await collectStats() });
 		return;
 	}
 	if (request.op === "models") {
 		post({ type: "models", requestId: request.requestId, ...(await listModels()) });
+		return;
+	}
+	if (request.op !== "turn") {
+		await handleSignIn(request);
 		return;
 	}
 	const { runId } = request.request;
@@ -173,6 +248,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 				sessionGone.register(session, undefined);
 			},
 			whileLoadingCode,
+			onConfirm: (message) => post({ ...message, runId }),
 		},
 	);
 	live.set(runId, handle);

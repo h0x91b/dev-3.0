@@ -42,8 +42,10 @@ self.onmessage = async ({ data }) => {
 	});
 	const pushes: HarnessConversationEvent[] = [];
 	const conversations = new HarnessConversations({
+		// The fixtures run on a fixed account; nothing is stored.
+		saveAccount: async () => {},
 		dev3Home: data.dev3Home,
-		piAccounts: async () => ({ accounts: [{ id: "host", label: "Host", signedIn: true }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: "host", label: "Host", signedIn: true }], activeId: null }),
 		defaultModel: () => ({ provider: "fake", id: "fake-text" }),
 		account: async (id) => ({ id, agentDir: data.agentDir }),
 		worker: () => worker,
@@ -54,7 +56,7 @@ self.onmessage = async ({ data }) => {
 		liveTask: async () => null,
 	});
 	const project = { id: "p-host", path: `${data.dev3Home}/project` };
-	const task = { id: "t-host", worktreePath: data.worktree };
+	const task = { id: "t-host", worktreePath: data.worktree, accountId: "host" };
 	const output: HostWorkerOutput = { isMainThread, messages: [], pushes: [] };
 	try {
 		await conversations.send(project, task, "from the host worker");

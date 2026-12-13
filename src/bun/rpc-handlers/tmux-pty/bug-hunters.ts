@@ -10,6 +10,7 @@ import * as portPool from "../../port-pool";
 import * as repoConfig from "../../repo-config";
 import { recordFavoriteUsages } from "../../settings";
 import { assertLaunchAgentsInstalled } from "../../agent-launch-availability";
+import { assertTerminalAgent } from "../../../shared/dev3-agent";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import { taskSessionName } from "../../tmux";
 import { dev3TaskTempPath } from "../../temp-paths";
@@ -318,6 +319,7 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 	if (!task.worktreePath) {
 		throw new Error("Task has no worktree — cannot spawn bug hunters");
 	}
+	assertTerminalAgent(params.agentId);
 	await assertLaunchAgentsInstalled([{ agentId: params.agentId, configId: params.configId }]);
 
 	const socket = pty.getSessionSocket(params.taskId);

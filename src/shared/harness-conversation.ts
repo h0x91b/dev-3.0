@@ -10,6 +10,8 @@ export interface HarnessToolResult {
 	isError: boolean;
 	/** The unified patch an edit made (pi's `details.patch`). */
 	patch?: string;
+	/** dev3 held the call back (the `ask_user` batch rule, a cancel): it never ran, and nothing failed. */
+	notRun?: true;
 }
 
 export type HarnessBlock =
@@ -69,7 +71,64 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				/** Set when the user stopped it: whatever it has is all it wrote. */
 				stopped?: true;
 		  }
+		| {
+				/** What came of a parked batch (H4b-2a), as dev3's extension recorded it in the session. */
+				role: "approval";
+				decision: HarnessApprovalDecision;
+				/** The parked calls' ids. */
+				parked: string[];
+				/** The calls dev3 ran after the user approved them, with their results; empty otherwise. */
+				blocks: HarnessBlock[];
+		  }
 	);
+
+/** What the user decided about a parked batch, or why it could not run. */
+export type HarnessApprovalDecision = "run" | "deny" | "replaced" | "expired" | "changed";
+
+/** One call of a batch parked for the user's approval (H4b-2a). */
+export interface HarnessParkedCall {
+	toolCallId: string;
+	name: string;
+	/** sha256 of the arguments as stored in the session: checked again before the call runs. */
+	argsHash: string;
+	/** Whether this call is what asked for the approval; the rest of its batch only waits with it. */
+	gated: boolean;
+	/** One line for the card: a bash command, a path, or the tool's name. */
+	summary: string;
+}
+
+/** A parked call as the card shows it: in full, so the user sees exactly what Run would run (review 2577 W5). */
+export interface HarnessApprovalCall extends HarnessParkedCall {
+	/** A bash command as is, any other call's arguments as JSON; null when too large to review here, or no longer stored as parked. */
+	detail: string | null;
+}
+
+/** A batch the agent's last turn parked, waiting for the user. */
+export interface HarnessApproval {
+	calls: HarnessApprovalCall[];
+	/** When the host parked it: with the calls' hashes, what a decision is bound to (review 2577 W4). */
+	parkedAt: string;
+	/** Why it can no longer run: the worktree's HEAD moved, it waited past its age, or the task no longer asks first. Null while it can. */
+	expired: "head" | "age" | "off" | null;
+	/** False when a call could not be shown in full: Run is not offered, the user can still decline or write. */
+	reviewable: boolean;
+	/** Asked inside the running turn (H4b-2b): answered there, or parked once `until` passes unanswered. */
+	live?: { until: string };
+}
+
+/** What a decision names: the batch parked at `parkedAt` with exactly these argument hashes, in order. */
+export interface HarnessApprovalBinding {
+	parkedAt: string;
+	argsHashes: string[];
+}
+
+/** A question the agent asked with `ask_user`: its turn ended on it, and the user's next message answers it. */
+export interface HarnessQuestion {
+	toolCallId: string;
+	question: string;
+	/** Short answers to pick from; empty when the answer is free text. */
+	options: string[];
+}
 
 export interface HarnessModelRef {
 	provider: string;
@@ -93,10 +152,23 @@ export interface HarnessComposerChoice {
 	model: HarnessModelRef | null;
 }
 
+export type HarnessAccountStatus = "ready" | "signed-out" | "removed" | "not-harness";
+
 export interface HarnessComposerState {
-	accounts: HarnessComposerAccount[];
-	/** Null when no pi account can run a turn: the composer is disabled. */
+	/**
+	 * The variant's account: fixed at launch or by its first turn, the registry default until then; null when there is
+	 * none. `label` is the stored one once removed. `not-harness`: an id dev3 never fixed (a pre-#2578 pi account).
+	 */
+	account: { id: string; label: string | null; signedIn: boolean; status: HarnessAccountStatus } | null;
+	/** Null when that account cannot run a turn: the composer is disabled and names it. */
 	choice: HarnessComposerChoice | null;
+}
+
+/** An installed extension whose agent part failed to load, and pi's error, raw: the view words it. */
+export interface FailedAgentExtension {
+	id: string;
+	name: string;
+	error: string;
 }
 
 export interface HarnessConversation {
@@ -114,6 +186,14 @@ export interface HarnessConversation {
 	newerVersion: boolean;
 	/** Messages dev3 queued for the agent (`dev3 message`, the description) that no turn has taken yet. */
 	queued: number;
+	/** The question the last turn ended on, while no turn has answered it; null while a turn runs. */
+	question: HarnessQuestion | null;
+	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
+	approval: HarnessApproval | null;
+	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
+	extensionFailure: (FailedAgentExtension & { runId: string }) | null;
+	/** The newest turn ended before its prompt reached the model; null while a turn runs. */
+	unsentTurn: { runId: string; outcome: string; error?: string } | null;
 	composer: HarnessComposerState;
 }
 
@@ -135,7 +215,15 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		/** The end of the tool's output so far; each one replaces the last. */
 		| { kind: "tool-progress"; toolCallId: string; tail: string }
 		| { kind: "tool-ended"; toolCallId: string; result: HarnessToolResult }
-		| { kind: "turn-ended"; outcome: string; error?: string }
+		/**
+		 * `extension`: the agent extension whose failed load stopped the turn; the view offers to disable it.
+		 * `notRun`: the turn ended before its prompt reached the model, so the message was never sent.
+		 */
+		| { kind: "turn-ended"; outcome: string; error?: string; extension?: { id: string; name: string }; notRun?: true }
 		/** The inbox changed; `runId` is the running turn's, or empty. */
 		| { kind: "queued"; count: number }
+		/** The user restarted the task: what the view shows belongs to the old conversation. */
+		| { kind: "restarted" }
+		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
+		| { kind: "approval"; approval: HarnessApproval | null }
 	);

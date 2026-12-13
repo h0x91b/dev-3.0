@@ -123,7 +123,7 @@ describe("AI Review column launch reads the config Project Settings saved", () =
 	});
 
 	it("launches no column agent for a harness task, which has no terminal to run it in (review 2565 W1)", async () => {
-		expect(await launchLifecycleColumnAgent(project(), task({ agentHost: "harness" }), REVIEW_COLUMN)).toBeNull();
+		expect(await launchLifecycleColumnAgent(project(), task({ agentId: "builtin-dev3" }), REVIEW_COLUMN)).toBeNull();
 		expect(launchColumnAgent).not.toHaveBeenCalled();
 	});
 

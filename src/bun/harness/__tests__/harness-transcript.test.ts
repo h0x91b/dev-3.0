@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
-import { fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT } from "../tool-view";
-import { findHarnessSessionFile, readHarnessTranscript as readPage } from "../transcript";
+import { fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
+import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
+import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
+import { findHarnessSessionFile, readHarnessTranscript as readPage, withoutQuestionCuts } from "../transcript";
 
 const readHarnessTranscript = async (dir: string, sessionId: string) => (await readPage(dir, sessionId)).messages;
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
@@ -288,4 +290,84 @@ describe("harness transcript", () => {
 			concat.mockRestore();
 		}
 	}, 30_000);
+});
+
+describe("toolResultView: calls dev3 held back (review 2576 N1)", () => {
+	const result = (text: string) => ({ content: [{ type: "text", text }] });
+	it("marks a call the batch rule or a cancel kept from running as not run, and nothing else", () => {
+		expect(toolResultView(result(ASK_USER_BATCH_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result(CANCELLED_TOOL_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result(PARKED_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result(PARKED_BATCH_REASON), true).notRun).toBe(true);
+		// Review 2590 W2: a declined call, and one changed after its approval, did not fail either.
+		expect(toolResultView(result(DENIED_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result(DENIED_BATCH_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result(CHANGED_AFTER_APPROVAL_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result("ENOENT: no such file"), true).notRun).toBeUndefined();
+		expect(toolResultView(result(CANCELLED_TOOL_REASON), false).notRun).toBeUndefined();
+	});
+});
+
+describe("approvals in the transcript (H4b-2a)", () => {
+	const toolResult = (id: string, parentId: string, toolCallId: string, text: string, n: number) =>
+		JSON.stringify({ type: "message", id, parentId, timestamp: at(n), message: { role: "toolResult", toolCallId, isError: true, content: [{ type: "text", text }] } });
+	const approval = (id: string, parentId: string, details: object) =>
+		JSON.stringify({ type: "custom_message", customType: APPROVAL_MESSAGE_TYPE, content: "told", display: true, details, id, parentId, timestamp: at(6) });
+
+	it("shows what came of a parked batch, with the calls dev3 ran, and hides the cut after parking", async () => {
+		const ran = { id: "c0:approved", name: "bash", args: { command: "ls" }, result: { content: [{ type: "text", text: "a.ts" }] }, isError: false };
+		const dir = session([
+			header,
+			user("u1", null, "clean up"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "c0", name: "bash", arguments: { command: "ls" } }, { type: "toolCall", id: "c1", name: "x", arguments: {} }], { stopReason: "toolUse" }),
+			toolResult("r0", "a1", "c0", PARKED_REASON, 3),
+			toolResult("r1", "r0", "c1", "Tool x not found", 3),
+			assistant("cut", "r1", [], { stopReason: "aborted" }, 4),
+			user("u2", "cut", "I approved those calls: go on.", 5),
+			approval("ap", "u2", { decision: "run", parked: ["c0", "c1"], ran: [ran] }),
+			JSON.stringify({ type: "custom_message", customType: "someone.else", content: "x", display: true, details: { decision: "run" }, id: "other", parentId: "ap", timestamp: at(7) }),
+			assistant("a2", "other", [{ type: "text", text: "done" }], {}, 8),
+		]);
+		const messages = await readHarnessTranscript(dir, SESSION);
+		expect(messages.map((message) => message.id)).toEqual(["u1", "a1", "u2", "ap", "a2"]);
+		expect(messages[1]).toMatchObject({ role: "assistant", blocks: [{ id: "c0", result: { notRun: true } }, { id: "c1", result: { isError: true } }] });
+		expect(messages[3]).toEqual({
+			id: "ap",
+			at: at(6),
+			role: "approval",
+			decision: "run",
+			parked: ["c0", "c1"],
+			blocks: [{ kind: "tool", id: "c0:approved", name: "bash", args: { command: "ls" }, result: { text: "a.ts", isError: false } }],
+		});
+	});
+});
+
+describe("withoutQuestionCuts (review 2576 B1)", () => {
+	const asked = (isError = false): HarnessTranscriptMessage => ({
+		id: "a1",
+		at: "",
+		role: "assistant",
+		blocks: [{ kind: "tool", id: "q", name: "ask_user", args: { question: "Which?" }, result: { text: "shown", isError } }],
+	});
+	const cut: HarnessTranscriptMessage = { id: "a2", at: "", role: "assistant", blocks: [], stopped: true };
+
+	it("drops the empty aborted message dev3's cut leaves after an asked question, and nothing else", () => {
+		expect(withoutQuestionCuts([asked(), cut])).toEqual([asked()]);
+		// A question that failed asked nothing: a stop after it is the user's.
+		expect(withoutQuestionCuts([asked(true), cut])).toEqual([asked(true), cut]);
+		expect(withoutQuestionCuts([{ id: "u", at: "", role: "user", text: "hi" }, cut])).toHaveLength(2);
+		expect(withoutQuestionCuts([asked(), { ...cut, blocks: [{ kind: "text", text: "partial" }] }])).toHaveLength(2);
+		expect(withoutQuestionCuts([asked(), { ...cut, error: "boom" }])).toHaveLength(2);
+	});
+
+	it("leaves the cut out of the transcript a view reads", async () => {
+		const dir = session([
+			header,
+			user("u1", null, "set it up"),
+			assistant("a1", "u1", [{ type: "toolCall", id: "q", name: "ask_user", arguments: { question: "Which?", options: ["a", "b"] } }], { stopReason: "toolUse" }),
+			JSON.stringify({ type: "message", id: "r", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "q", content: [{ type: "text", text: "shown" }] } }),
+			assistant("a2", "r", [], { stopReason: "aborted" }, 4),
+		]);
+		expect((await readHarnessTranscript(dir, SESSION)).map((message) => message.id)).toEqual(["u1", "a1"]);
+	});
 });

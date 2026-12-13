@@ -126,7 +126,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_PRUNE_INCOMPLETE",
 		code: CLI_EXIT_CODE_PRUNE_INCOMPLETE,
 		description:
-			"`dev3 doctor --worktrees` was asked to prune and at least one selected directory was NOT reclaimed: it was skipped (its `dev3/task-*` branch is not merged into the base branch and `--force-unmerged` was absent) or the deletion failed. Everything else in the run was still deleted. A report-only run always exits 0.",
+			"`dev3 doctor --worktrees` was asked to prune and at least one selected directory was NOT reclaimed: it was skipped (its `dev3/task-*` branch is not merged into the base branch and `--force-unmerged` was absent) or the deletion failed. `--prune-orphans` also exits 12 when it kept a dev3 conversation folder: a project or task record file could not be read (then no folder was considered at all), the folder changed within 24 h, or a task record names it again. Everything else in the run was still deleted. A report-only run always exits 0.",
 	},
 	{
 		constant: "CLI_EXIT_CODE_ARTIFACT_ASSET_MISSING",

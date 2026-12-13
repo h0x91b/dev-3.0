@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef } from "react";
-import type { ExtensionManifest } from "../../../shared/extensions";
+import { contributesToHarness, type ExtensionManifest } from "../../../shared/extensions";
 import { useT } from "../../i18n";
 import { useFocusTrap } from "../../utils/useFocusTrap";
 import { useEscapeClaim } from "../../hooks/useEscapeClaim";
@@ -90,6 +90,16 @@ export default function ExtensionConsentModal({
 							{t.plural("extensions.consent.commands", manifest.contributes.commands!.length)}
 						</p>
 					)}
+					{contributesToHarness(manifest) && (
+						<p className="text-fg-3 text-xs break-words" data-testid="extension-consent-harness">
+							{t("extensions.consent.harness")}
+						</p>
+					)}
+					{manifest.agent && (
+						<p className="text-fg-3 text-xs break-words" data-testid="extension-consent-agent">
+							{t("extensions.consent.agent")}
+						</p>
+					)}
 					{request.sourcePath && (
 						<div className="pt-1.5">
 							<p className="text-fg-3 text-xs">{t("extensions.consent.folder")}</p>
@@ -102,14 +112,28 @@ export default function ExtensionConsentModal({
 				<p id="extension-consent-intro" className="rounded-xl bg-warning/10 px-3.5 py-2.5 text-warning-strong text-sm">
 					{t("extensions.consent.intro", { name: manifest.name, publisher: manifest.publisher })}
 				</p>
-				<div>
-					<p className="text-fg text-sm font-semibold mb-1.5">{t("extensions.consent.canTitle")}</p>
-					<ul className="list-disc pl-5 space-y-1 text-fg-2 text-sm">
-						<li>{t("extensions.consent.canRead")}</li>
-						<li>{t("extensions.consent.canAct")}</li>
-						<li>{t("extensions.consent.canRun")}</li>
-					</ul>
-				</div>
+				{/* What the UI bundle can do: an agent-only extension has none (2593 N3). */}
+				{manifest.main && (
+					<div data-testid="extension-consent-ui-risks">
+						<p className="text-fg text-sm font-semibold mb-1.5">{t("extensions.consent.canTitle")}</p>
+						<ul className="list-disc pl-5 space-y-1 text-fg-2 text-sm">
+							<li>{t("extensions.consent.canRead")}</li>
+							<li>{t("extensions.consent.canAct")}</li>
+							<li>{t("extensions.consent.canRun")}</li>
+						</ul>
+					</div>
+				)}
+				{manifest.agent && (
+					<div data-testid="extension-consent-agent-risks">
+						<p className="text-fg text-sm font-semibold mb-1.5">{t(manifest.main ? "extensions.consent.agentTitle" : "extensions.consent.agentOnlyTitle")}</p>
+						<ul className="list-disc pl-5 space-y-1 text-fg-2 text-sm">
+							<li>{t("extensions.consent.agentRuns")}</li>
+							<li>{t("extensions.consent.agentReads")}</li>
+							<li>{t("extensions.consent.agentActs")}</li>
+							<li>{t("extensions.consent.agentSteers")}</li>
+						</ul>
+					</div>
+				)}
 				{!request.compatible && (
 					<p className="text-warning-strong text-sm" role="note">
 						{t("extensions.consent.incompatible", { range: manifest.engines.dev3, version: request.apiVersion })}

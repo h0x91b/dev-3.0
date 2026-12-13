@@ -11,7 +11,6 @@ vi.mock("../logger", () => ({
 }));
 vi.mock("../backup-exclusion", () => ({
 	excludeFromBackups: vi.fn(() => Promise.resolve()),
-	HARNESS_WORKTREES_ROOT: "/home/u/.dev3.0/harness-worktrees",
 }));
 
 import { taskShortIdFromWorktreePath } from "../worktree-reaper";
@@ -24,8 +23,8 @@ import { excludeFromBackups } from "../backup-exclusion";
 
 const HARNESS_TASK = `${HOME}/harness-worktrees/proj/abcd1234/worktree`;
 
-/** Every place that knows where task dirs live must know the harness root too (review W4 of <pr:2563>). */
-describe("the harness-worktrees root", () => {
+/** Imported dev3 tasks still live under the legacy harness root, so every place that knows task dirs keeps knowing it. */
+describe("the legacy harness-worktrees root", () => {
 	it("is a task root to the worktree reaper", () => {
 		expect(taskShortIdFromWorktreePath(`${HARNESS_TASK}/src`)).toBe("abcd1234");
 	});
@@ -43,15 +42,13 @@ describe("the harness-worktrees root", () => {
 		expect(taskContainerDir(HOME, "proj", "abcd1234", "harness-worktrees")).toBe(`${HOME}/harness-worktrees/proj/abcd1234`);
 	});
 
-	it("ignores itself in the project's git and stays out of backups, only once a harness task needs it", async () => {
+	it("is never created again: a new dev3 task's dir goes under the ordinary root", async () => {
 		const project = mkdtempSync(join(tmpdir(), "dev3-harness-root-"));
 		try {
 			await ensureInProjectStorageDirs(project);
 			expect(existsSync(join(project, ".dev3", "harness-worktrees"))).toBe(false);
-
-			await ensureInProjectStorageDirs(project, { harness: true });
-			expect(readFileSync(join(project, ".dev3", "harness-worktrees", ".gitignore"), "utf8")).toBe(IN_PROJECT_GITIGNORE);
-			expect(excludeFromBackups).toHaveBeenCalledWith(join(project, ".dev3", "harness-worktrees"));
+			expect(readFileSync(join(project, ".dev3", "worktrees", ".gitignore"), "utf8")).toBe(IN_PROJECT_GITIGNORE);
+			expect(excludeFromBackups).toHaveBeenCalledWith(join(project, ".dev3", "worktrees"));
 		} finally {
 			rmSync(project, { recursive: true, force: true });
 		}

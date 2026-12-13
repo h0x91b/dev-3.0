@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessBlock, HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
 import HarnessConversationView, { type AgentMessageProps, sameOwnTools } from "../../components/HarnessConversationView";
@@ -7,16 +7,23 @@ import { ToolCard } from "../HarnessBlocks";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
+import { _resetComposerMemory } from "../HarnessComposer";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
 	sendHarnessMessage: vi.fn(),
+	answerHarnessQuestion: vi.fn(),
+	decideHarnessApproval: vi.fn(),
 	abortHarnessTurn: vi.fn(),
 	listHarnessModels: vi.fn(),
-	setHarnessComposerChoice: vi.fn(),
+	setHarnessModel: vi.fn(),
 	readFilePreview: vi.fn(),
 	readHarnessImage: vi.fn(async (_params: { projectId: string; taskId: string; src: string }): Promise<{ dataUrl: string | null }> => ({ dataUrl: null })),
+	setExtensionEnabled: vi.fn(async (_params: { id: string; enabled: boolean }) => undefined),
+	listExtensions: vi.fn(),
 }));
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("../../toast", () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
 
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
@@ -47,7 +54,11 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,
-		composer: { accounts: [{ id: "acc-1", label: "Work", signedIn: true }], choice },
+		question: null,
+		approval: null,
+		extensionFailure: null,
+		unsentTurn: null,
+		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice },
 		...over,
 	};
 }
@@ -73,9 +84,13 @@ const input = () => screen.getByRole("textbox", { name: "Message" }) as HTMLText
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	_resetComposerMemory();
 	request.getHarnessConversation.mockResolvedValue(conversation());
 	request.sendHarnessMessage.mockResolvedValue({ runId: "run-1" });
 	request.abortHarnessTurn.mockResolvedValue({ aborted: true });
+	request.answerHarnessQuestion.mockResolvedValue({ answered: true });
+	request.decideHarnessApproval.mockResolvedValue({ decided: true });
+	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [{ id: "probe", status: "active" }] });
 });
 
 describe("HarnessReplyMarkdown", () => {
@@ -229,7 +244,10 @@ describe("HarnessConversationView", () => {
 		expect(screen.queryByRole("textbox")).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 		expect(await screen.findByRole("heading", { name: "Start the conversation" })).toBeInTheDocument();
-		expect(screen.getByText("Messages go to fake/fake-markdown on Work.")).toBeInTheDocument();
+		expect(screen.getByText("Messages go to fake/fake-markdown.")).toBeInTheDocument();
+		// The account is fixed per variant: a read-only label, masked in streamer mode, never a picker.
+		expect(screen.getByTestId("harness-account").querySelector(".streamer-private")).toHaveTextContent("Work");
+		expect(screen.queryByRole("combobox", { name: "Account" })).toBeNull();
 	});
 
 	it("renders the stored transcript, and says when older messages are left out", async () => {
@@ -248,6 +266,19 @@ describe("HarnessConversationView", () => {
 		expect(screen.getAllByTestId("harness-agent-message")[0].querySelector("strong")?.textContent).toBe("fine");
 		expect(screen.getByText("This reply failed: 401 from the provider")).toBeInTheDocument();
 		expect(screen.getByText("Older messages are not shown")).toBeInTheDocument();
+	});
+
+	it("drops the old conversation, and a turn still streaming in it, when the task is restarted (review 2585 W3)", async () => {
+		request.getHarnessConversation.mockResolvedValueOnce(conversation({ messages: [{ id: "u1", role: "user", text: "the OLD conversation", at: "" }] }));
+		renderView();
+		expect(await screen.findByText("the OLD conversation")).toBeInTheDocument();
+		push({ runId: "run-old", kind: "turn-started", prompt: "old prompt", at: "" });
+		push({ runId: "run-old", kind: "assistant-delta", delta: "old streaming" });
+		expect(await screen.findByText("old streaming")).toBeInTheDocument();
+		push({ runId: "", kind: "restarted" });
+		expect(await screen.findByRole("heading", { name: "Start the conversation" })).toBeInTheDocument();
+		expect(screen.queryByText("the OLD conversation")).toBeNull();
+		expect(screen.queryByText("old streaming")).toBeNull();
 	});
 
 	const forged = [
@@ -396,6 +427,109 @@ describe("HarnessConversationView", () => {
 		expect(input().value).toBe("keep me");
 	});
 
+	describe("a turn that ended before its prompt reached the model", () => {
+		async function sendAndWaitForClear(text: string) {
+			renderView();
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			fireEvent.change(input(), { target: { value: text } });
+			fireEvent.click(screen.getByRole("button", { name: "Send" }));
+			await waitFor(() => expect(input().value).toBe(""));
+			push({ runId: "run-1", kind: "turn-started", prompt: text, at: "" });
+		}
+
+		it("gives the message back to the composer", async () => {
+			await sendAndWaitForClear("do not lose me");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "extensions failed to load", notRun: true });
+			await waitFor(() => expect(input().value).toBe("do not lose me"));
+		});
+
+		it("says why in a conversation with no messages yet, where a refused first message is likeliest (review 2595 W2)", async () => {
+			await sendAndWaitForClear("first ever");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "extensions failed to load", notRun: true });
+			await waitFor(() => expect(input().value).toBe("first ever"));
+			expect(screen.getByRole("heading", { name: "Start the conversation" })).toBeInTheDocument();
+			expect(screen.getByTestId("harness-turn-end")).toHaveTextContent("The turn ended with an error: extensions failed to load");
+		});
+
+		it("gives it back after a Stop pressed before the prompt went out (review 2595 N3)", async () => {
+			await sendAndWaitForClear("stopped early");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "aborted", notRun: true });
+			await waitFor(() => expect(input().value).toBe("stopped early"));
+		});
+
+		it("gives it back after the user switched tasks while the turn ended (review 2595 W1)", async () => {
+			const view = (taskId: string) => (
+				<I18nProvider>
+					<HarnessConversationView projectId={ids.projectId} taskId={taskId} navigate={vi.fn()} />
+				</I18nProvider>
+			);
+			const { rerender } = render(view("t1"));
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			fireEvent.change(input(), { target: { value: "across tasks" } });
+			fireEvent.click(screen.getByRole("button", { name: "Send" }));
+			await waitFor(() => expect(input().value).toBe(""));
+			rerender(view("t2"));
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "extensions failed to load", notRun: true });
+			expect(input().value).toBe("");
+			request.getHarnessConversation.mockResolvedValue(conversation({ unsentTurn: { runId: "run-1", outcome: "error", error: "extensions failed to load" } }));
+			rerender(view("t1"));
+			await waitFor(() => expect(input().value).toBe("across tasks"));
+			expect(screen.getByTestId("harness-turn-end")).toHaveTextContent("extensions failed to load");
+		});
+
+		it("puts it ahead of what the user started typing since", async () => {
+			await sendAndWaitForClear("first");
+			fireEvent.change(input(), { target: { value: "second" } });
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", notRun: true });
+			await waitFor(() => expect(input().value).toBe("first\n\nsecond"));
+		});
+
+		it("gives it back when the end arrives before the send's answer", async () => {
+			let answer!: (value: { runId: string }) => void;
+			request.sendHarnessMessage.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+			renderView();
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			fireEvent.change(input(), { target: { value: "raced" } });
+			fireEvent.click(screen.getByRole("button", { name: "Send" }));
+			push({ runId: "run-1", kind: "turn-started", prompt: "raced", at: "" });
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", notRun: true });
+			await act(async () => answer({ runId: "run-1" }));
+			await waitFor(() => expect(input().value).toBe("raced"));
+		});
+
+		it("leaves the composer empty when the prompt was sent, failed or not", async () => {
+			await sendAndWaitForClear("this one ran");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "provider down" });
+			await screen.findByTestId("harness-turn-end");
+			expect(input().value).toBe("");
+		});
+
+		it("never restores a message this window did not send", async () => {
+			await sendAndWaitForClear("mine");
+			push({ runId: "run-other", kind: "turn-ended", outcome: "error", notRun: true });
+			await screen.findByTestId("harness-turn-end");
+			expect(input().value).toBe("");
+		});
+	});
+
+	it("offers Wake instead of Send on a hibernated task, and says why when waking fails", async () => {
+		const onWake = vi.fn().mockRejectedValueOnce(new Error("worktree is gone")).mockResolvedValueOnce(undefined);
+		render(
+			<I18nProvider>
+				<HarnessConversationView projectId={ids.projectId} taskId={ids.taskId} navigate={vi.fn()} hibernated onWake={onWake} />
+			</I18nProvider>,
+		);
+		expect(await screen.findByTestId("harness-hibernated")).toHaveTextContent("This task is hibernated. Messages sent to it wait until you wake it.");
+		expect(input()).toBeDisabled();
+		expect(screen.queryByTestId("harness-no-account")).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Wake task" }));
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not wake the task: worktree is gone");
+		fireEvent.click(screen.getByRole("button", { name: "Wake task" }));
+		await waitFor(() => expect(onWake).toHaveBeenCalledTimes(2));
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
 	it("shows Stop for a turn already running when the view opens", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9" }));
 		renderView();
@@ -404,10 +538,13 @@ describe("HarnessConversationView", () => {
 		expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
 	});
 
-	it("disables the composer without a signed-in pi account and points to Settings → Accounts", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { accounts: [], choice: null } }));
+	it.each([
+		["no account at all", null, "No dev3 harness account is signed in."],
+		["its account signed out", { id: "acc-1", label: "Work", signedIn: false, status: "signed-out" as const }, "Signed out. Sign this account in again to continue."],
+	])("disables the composer with %s and points to Settings → Accounts", async (_case, account, notice) => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account, choice: null } }));
 		const navigate = renderView();
-		expect(await screen.findByText("No pi account is signed in.")).toBeInTheDocument();
+		expect(await screen.findByText(notice)).toBeInTheDocument();
 		expect(input()).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 		fireEvent.keyDown(input(), { key: "Enter", metaKey: true });
@@ -415,6 +552,20 @@ describe("HarnessConversationView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Open Settings → Accounts" }));
 		expect(navigate).toHaveBeenCalledWith({ screen: "settings", section: "accounts" });
 	});
+
+	it.each([
+		["its account removed, still named", { id: "acc-1", label: "Work", signedIn: false, status: "removed" as const }, "This task's account was removed. Start a new variant on another account to continue.", "Work"],
+		["a terminal agent's account", { id: "pi-7", label: null, signedIn: false, status: "not-harness" as const }, "This task ran on a terminal agent's account, not a dev3 harness account. Start a new variant on a dev3 harness account to continue.", null],
+	])("disables the composer with %s, offering no Settings link that cannot bring it back", async (_case, account, notice, label) => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account, choice: null } }));
+		renderView();
+		expect(await screen.findByText(notice)).toBeInTheDocument();
+		expect(input()).toBeDisabled();
+		expect(screen.queryByRole("button", { name: "Open Settings → Accounts" })).toBeNull();
+		if (label) expect(screen.getByTestId("harness-account")).toHaveTextContent(label);
+		else expect(screen.queryByTestId("harness-account")).toBeNull();
+	});
+
 	it("does not re-render finished replies while the live one streams", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({
@@ -452,11 +603,11 @@ describe("HarnessConversationView", () => {
 
 	it("gives Send and the pickers a 44px target on touch and narrow screens", async () => {
 		request.getHarnessConversation.mockResolvedValue(
-			conversation({ composer: { accounts: [{ id: "acc-1", label: "Work", signedIn: true }, { id: "acc-2", label: "Home", signedIn: true }], choice } }),
+			conversation(),
 		);
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
-		for (const control of [screen.getByRole("button", { name: "Send" }), screen.getByRole("button", { name: "Model" }), screen.getByRole("combobox", { name: "Account" })]) {
+		for (const control of [screen.getByRole("button", { name: "Send" }), screen.getByRole("button", { name: "Model" })]) {
 			// In px: the app scales rem down on a phone, so a rem height would land well under 44px.
 			expect(control.className).toContain("max-sm:min-h-[44px]");
 			expect(control.className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
@@ -468,7 +619,7 @@ describe("HarnessConversationView", () => {
 			{ provider: "fake", id: "fake-text", name: "Fake text" },
 			{ provider: "fake", id: "fake-markdown", name: "Fake markdown" },
 		]);
-		request.setHarnessComposerChoice.mockRejectedValueOnce(new Error("Unknown pi account acc-1"));
+		request.setHarnessModel.mockRejectedValueOnce(new Error("Unknown dev3 harness account acc-1"));
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
 		const trigger = screen.getByRole("button", { name: "Model" });
@@ -480,9 +631,49 @@ describe("HarnessConversationView", () => {
 		expect(trigger).toHaveTextContent("fake/fake-markdown");
 		expect(trigger).not.toHaveTextContent("Fake markdown");
 		fireEvent.click(option);
-		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the choice: Unknown pi account acc-1");
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not change the model: Unknown dev3 harness account acc-1");
 		fireEvent.click(trigger);
 		await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalledTimes(2));
+	});
+});
+
+describe("HarnessConversationView model switching (choice on the task)", () => {
+	it("saves a picked model on the task and shows what the server answers", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		request.listHarnessModels.mockResolvedValue([
+			{ provider: "fake", id: "fake-text", name: "Fake text" },
+			{ provider: "fake", id: "fake-markdown", name: "Fake markdown" },
+		]);
+		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", signedIn: true }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-text" } } });
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		fireEvent.click(screen.getByRole("button", { name: "Model" }));
+		fireEvent.click(await screen.findByRole("option", { name: /Fake text/ }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("fake/fake-text"));
+		expect(request.setHarnessModel).toHaveBeenCalledWith({ ...ids, model: { provider: "fake", id: "fake-text" } });
+	});
+
+	it("marks where the transcript moved to another model, like /model", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u1", role: "user", text: "one", at: "" },
+					{ id: "a1", role: "assistant", blocks: [{ kind: "text", text: "first" }], model: "fake/fake-markdown", at: "" },
+					{ id: "u2", role: "user", text: "two", at: "" },
+					{ id: "a2", role: "assistant", blocks: [{ kind: "text", text: "second" }], model: "fake/fake-markdown", at: "" },
+					{ id: "u3", role: "user", text: "three", at: "" },
+					{ id: "a3", role: "assistant", blocks: [{ kind: "text", text: "third" }], model: "fake/fake-text", at: "" },
+				],
+			}),
+		);
+		renderView();
+		await screen.findByText("third");
+		const dividers = screen.getAllByTestId("harness-model-divider");
+		expect(dividers).toHaveLength(1);
+		expect(dividers[0]).toHaveTextContent("Now on fake/fake-text");
+		// It sits right above the first reply on the new model.
+		expect(dividers[0].compareDocumentPosition(screen.getByText("third")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(dividers[0].compareDocumentPosition(screen.getByText("second")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
 	});
 });
 
@@ -525,6 +716,7 @@ describe("HarnessConversationView tools and thinking", () => {
 							{ kind: "tool", id: "c2", name: "edit", args: { path: "src/a.ts" }, result: { text: "Edited", isError: false, patch } },
 							{ kind: "tool", id: "c3", name: "read", args: { path: "missing.ts" }, result: { text: "\nENOENT: no such file\nat read", isError: true } },
 							{ kind: "tool", id: "c4", name: "grep", args: { pattern: "todo" } },
+							{ kind: "tool", id: "c5", name: "write", args: { path: "b.ts" }, result: { text: "held back", isError: true, notRun: true } },
 						],
 					},
 				],
@@ -547,6 +739,10 @@ describe("HarnessConversationView tools and thinking", () => {
 		// A call that never got a result, with no turn running, is not shown as running.
 		expect(card("grep").dataset.state).toBe("unfinished");
 		expect(header("grep")).toHaveTextContent("No result");
+		// A call dev3 held back did not fail: it says it did not run (review 2576 N1).
+		expect(card("write").dataset.state).toBe("not-run");
+		expect(header("write")).toHaveTextContent("Not run");
+		expect(header("write")).not.toHaveTextContent("Failed");
 		expect(screen.getByText("Thinking hidden by the provider")).toBeInTheDocument();
 
 		fireEvent.click(header("bash"));
@@ -690,6 +886,344 @@ describe("HarnessConversationView run states", () => {
 		expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		expect(screen.queryByRole("alert")).toBeNull();
+	});
+});
+
+describe("HarnessConversationView ask_user (H4b-1)", () => {
+	const question = { toolCallId: "ask-2", question: "Which database?", options: ["Postgres", "SQLite"] };
+	const asking = (id: string, text: string, options: unknown, result: { text: string; isError?: boolean } = { text: "shown" }) => ({
+		id: `a-${id}`,
+		role: "assistant" as const,
+		at: "",
+		blocks: [{ kind: "tool" as const, id, name: "ask_user", args: { question: text, options }, result: { isError: false, ...result } }],
+	});
+	const stored = [
+		{ id: "u1", role: "user" as const, text: "set it up", at: "" },
+		asking("ask-1", "Which port?", ["3000", "8080"]),
+		{ id: "u2", role: "user" as const, text: "3000", at: "" },
+		// The transcript clips a long list of options to text; the host's own record of the question keeps them.
+		asking("ask-2", "Which database?", '["Postgres", "SQ…'),
+	];
+	const group = () => screen.queryByRole("group", { name: "The agent asks" });
+
+	it("answers the question the conversation waits on with one click, and shows earlier ones as a record", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		const options = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement).getAllByRole("button");
+		expect(options.map((option) => option.textContent)).toEqual(["Postgres", "SQLite"]);
+		const [older, pending] = screen.getAllByTestId("harness-question");
+		expect(older).toHaveTextContent("Which port?");
+		expect(within(older).queryByRole("button")).toBeNull();
+		expect(within(older).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["3000", "8080"]);
+		expect(pending).toHaveTextContent("Which database?");
+		expect(screen.queryByTestId("harness-tool-card")).toBeNull();
+		expect(input().placeholder).toBe("Answer the agent's question");
+
+		fireEvent.click(options[1]);
+		// The host takes the option's text from its own record, by index, for this very question (review 2576 W2).
+		await waitFor(() => expect(request.answerHarnessQuestion).toHaveBeenCalledWith({ ...ids, toolCallId: "ask-2", option: 1 }));
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		push({ runId: "run-1", kind: "turn-started", prompt: "SQLite", at: "" });
+		expect(group()).toBeNull();
+		expect(input().placeholder).toBe("Message the agent");
+	});
+
+	it("takes no answer for a question the host does not say is waiting, or while a turn runs", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+		renderView();
+		await screen.findAllByTestId("harness-question");
+		expect(group()).toBeNull();
+		expect(input().placeholder).toBe("Message the agent");
+		cleanup();
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question, runningRunId: "run-9" }));
+		renderView();
+		await screen.findAllByTestId("harness-question");
+		expect(group()).toBeNull();
+	});
+
+	it("keeps the options and says why when the answer is not sent, until the question is no longer waiting", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		request.answerHarnessQuestion.mockRejectedValueOnce(new Error("disk full"));
+		renderView();
+		fireEvent.click(within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement).getByRole("button", { name: "Postgres" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Not sent: disk full");
+		expect(within(group() as HTMLElement).getByRole("button", { name: "Postgres" })).toBeEnabled();
+		// Answered elsewhere: the card turns into a record and its old error goes with it (review 2576 W1).
+		push({ runId: "run-2", kind: "turn-started", prompt: "Postgres", at: "" });
+		expect(group()).toBeNull();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("sends one answer for two clicks that land before the card re-renders (review 2576 W1)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		let settle: (value: { answered: boolean }) => void = () => {};
+		request.answerHarnessQuestion.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
+		renderView();
+		const options = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		// One act: no render in between, so the disabled state cannot stop the second click; only the ref can.
+		act(() => {
+			options.getByRole("button", { name: "Postgres" }).click();
+			options.getByRole("button", { name: "SQLite" }).click();
+		});
+		await act(async () => settle({ answered: true }));
+		expect(request.answerHarnessQuestion).toHaveBeenCalledTimes(1);
+	});
+
+	it("reads the conversation again, with no error, when the question was already answered (review 2576 W1)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		request.answerHarnessQuestion.mockResolvedValueOnce({ answered: false });
+		renderView();
+		const options = within((await screen.findByRole("group", { name: "The agent asks" })) as HTMLElement);
+		const loads = request.getHarnessConversation.mock.calls.length;
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+		fireEvent.click(options.getByRole("button", { name: "Postgres" }));
+		await waitFor(() => expect(request.getHarnessConversation.mock.calls.length).toBeGreaterThan(loads));
+		await waitFor(() => expect(group()).toBeNull());
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("announces a question the agent waits on (review 2576 N5)", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, question }));
+		renderView();
+		await screen.findByRole("group", { name: "The agent asks" });
+		await waitFor(() => expect(document.querySelector("[aria-live]")).toHaveTextContent("The agent asks: Which database?"));
+	});
+
+	it("shows an ask_user call pi refused as a failed tool, not a question", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [asking("ask-x", "Which?", ["a"], { text: "invalid arguments", isError: true })] }));
+		renderView();
+		expect(await screen.findByTestId("harness-tool-card")).toHaveAttribute("data-tool", "ask_user");
+		expect(screen.queryByTestId("harness-question")).toBeNull();
+	});
+});
+
+describe("HarnessConversationView approvals (H4b-2a)", () => {
+	const calls = [
+		{ toolCallId: "c-bash", name: "bash", argsHash: "h1", gated: true, summary: "bash: rm -rf build", detail: "rm -rf build --everything-after-the-summary" },
+		{ toolCallId: "c-read", name: "read", argsHash: "h2", gated: false, summary: "read: a.ts", detail: '{\n  "path": "a.ts"\n}' },
+	];
+	const binding = { parkedAt: "2026-12-12T00:00:00.000Z", argsHashes: ["h1", "h2"] };
+	const parked = (reason: string) => ({ text: reason, isError: true, notRun: true as const });
+	const stored = [
+		{ id: "u1", role: "user" as const, text: "clean up", at: "" },
+		{
+			id: "a1",
+			role: "assistant" as const,
+			at: "",
+			blocks: [
+				{ kind: "tool" as const, id: "c-bash", name: "bash", args: { command: "rm -rf build" }, result: parked("waits") },
+				{ kind: "tool" as const, id: "c-read", name: "read", args: { path: "a.ts" }, result: parked("waits too") },
+			],
+		},
+	];
+	const approval = { calls, parkedAt: "2026-12-12T00:00:00.000Z", expired: null, reviewable: true };
+	const card = () => screen.queryByTestId("harness-approval");
+
+	it("asks to run the parked batch right after the message that parked it, and runs it on the host", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval }));
+		renderView();
+		const asked = await screen.findByTestId("harness-approval");
+		// Each call in full, as it would run, not its one-line summary (review 2577 W5).
+		expect(within(asked).getAllByTestId("harness-approval-detail").map((item) => item.textContent)).toEqual(["rm -rf build --everything-after-the-summary", '{\n  "path": "a.ts"\n}']);
+		// Readable to its end by keyboard too (WebKit never focuses a scroller), and wrapped without splitting words.
+		const regions = within(asked).getAllByRole("region", { name: /call in full$/ });
+		expect(regions.map((region) => [region.getAttribute("aria-label"), region.tabIndex])).toEqual([
+			["bash call in full", 0],
+			["read call in full", 0],
+		]);
+		expect(regions[0].className).toContain("[overflow-wrap:anywhere]");
+		expect(regions[0].className).not.toContain("break-all");
+		expect(within(asked).getByRole("heading")).toHaveTextContent("Run these calls?");
+		// What typing does is said on the card itself, not only in a placeholder that vanishes on the first key.
+		expect(within(asked).getByTestId("harness-approval-write")).toHaveTextContent("Writing to the agent instead counts as Don't run.");
+		expect(within(asked).getByTestId("harness-approval-write").className).toContain("text-fg-3");
+		expect(within(asked).getByTestId("harness-approval-deny").className).not.toContain(" bg-elevated ");
+		expect(screen.getByTestId("harness-agent-message").nextElementSibling).toBe(asked);
+		expect(document.activeElement).not.toBe(within(asked).getByRole("button", { name: "Run" }));
+		expect(input().placeholder).toBe("Or write instead: a message declines these calls");
+		await waitFor(() => expect(document.querySelector("[aria-live]")).toHaveTextContent("The agent waits for your approval: bash: rm -rf build"));
+		fireEvent.click(within(asked).getByRole("button", { name: "Run" }));
+		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, ...binding, run: true }));
+		push({ runId: "run-1", kind: "turn-started", prompt: "I approved those calls: go on.", at: "" });
+		expect(card()).toBeNull();
+	});
+
+	it("declines with Don't run, once for two clicks in one render", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval }));
+		let settle: (value: { decided: boolean }) => void = () => {};
+		request.decideHarnessApproval.mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
+		renderView();
+		const asked = within(await screen.findByTestId("harness-approval"));
+		act(() => {
+			asked.getByRole("button", { name: "Don't run" }).click();
+			asked.getByRole("button", { name: "Run" }).click();
+		});
+		await act(async () => settle({ decided: true }));
+		expect(request.decideHarnessApproval).toHaveBeenCalledTimes(1);
+		expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, ...binding, run: false });
+	});
+
+	it("offers no Run for an expired batch, and none while a turn runs", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, expired: "head" } }));
+		renderView();
+		const asked = await screen.findByTestId("harness-approval");
+		expect(within(asked).queryByRole("button")).toBeNull();
+		expect(within(asked).getByTestId("harness-approval-expired")).toHaveTextContent("the worktree's commit changed");
+		// Muted is for decoration only (DESIGN.md): it is 2.83:1 on this card in the light theme.
+		expect(within(asked).getByTestId("harness-approval-expired").className).toContain("text-fg-3");
+		expect(within(asked).queryByTestId("harness-approval-write")).toBeNull();
+		expect(input().placeholder).toBe("Message the agent");
+		cleanup();
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval, runningRunId: "run-9" }));
+		renderView();
+		await screen.findAllByTestId("harness-agent-message");
+		expect(card()).toBeNull();
+	});
+
+	it("asks inside a running turn, says how long the agent waits, and drops the card once answered (H4b-2b)", async () => {
+		const live = { ...approval, live: { until: "2026-12-12T00:02:00.000Z" } };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0]], runningRunId: "run-9" }));
+		renderView();
+		await screen.findByText("clean up");
+		expect(card()).toBeNull();
+		push({ runId: "run-9", kind: "approval", approval: live });
+		const asked = await screen.findByTestId("harness-approval");
+		expect(within(asked).getByTestId("harness-approval-live")).toHaveTextContent(/The agent waits for your answer until .+, then stops and keeps this card here\./);
+		expect(within(asked).queryByTestId("harness-approval-write")).toBeNull();
+		expect(screen.queryByTestId("harness-working")).toBeNull();
+		// The composer still queues: writing does not decline a batch the running turn asks about.
+		expect(input().placeholder).not.toBe("Or write instead: a message declines these calls");
+		await waitFor(() => expect(document.querySelector("[aria-live]")).toHaveTextContent("The agent waits for your approval: bash: rm -rf build"));
+		fireEvent.click(within(asked).getByRole("button", { name: "Run" }));
+		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, ...binding, run: true }));
+		push({ runId: "run-9", kind: "approval", approval: null });
+		expect(card()).toBeNull();
+	});
+
+	it("words the wait's end in the app's language, not the browser's (review 2590 N1)", async () => {
+		localStorage.setItem("dev3-locale", "ru");
+		try {
+			const until = "2026-12-12T22:00:00.000Z";
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0]], runningRunId: "run-9" }));
+			renderView();
+			await screen.findByText("clean up");
+			push({ runId: "run-9", kind: "approval", approval: { ...approval, live: { until } } });
+			const time = new Date(until).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
+			expect(within(await screen.findByTestId("harness-approval")).getByTestId("harness-approval-live")).toHaveTextContent(time);
+			expect(time).not.toMatch(/AM|PM/);
+		} finally {
+			localStorage.removeItem("dev3-locale");
+		}
+	});
+
+	it("shows a held batch's calls as not run, also where a Stop aborted them, and a call outside it as failed (review 2590 N5)", async () => {
+		const aborted = { text: "Operation aborted", isError: true };
+		const message = {
+			id: "a1",
+			role: "assistant" as const,
+			at: "",
+			blocks: [
+				{ kind: "tool" as const, id: "c-bash", name: "bash", args: { command: "rm -rf build" }, result: aborted },
+				{ kind: "tool" as const, id: "c-read", name: "read", args: { path: "a.ts" }, result: aborted },
+				{ kind: "tool" as const, id: "c-other", name: "bash", args: { command: "ls" }, result: aborted },
+			],
+		};
+		const heldOnly = { ...approval, calls };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0], message], approval: heldOnly }));
+		renderView();
+		await screen.findByTestId("harness-approval");
+		expect(screen.getAllByTestId("harness-tool-card").map((card) => card.dataset.state)).toEqual(["not-run", "not-run", "failed"]);
+		cleanup();
+		// Once decided, the record still names the batch it held.
+		const record = { id: "r1", role: "approval" as const, at: "", decision: "deny" as const, parked: ["c-bash", "c-read"], blocks: [] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0], message, record] }));
+		renderView();
+		await screen.findByTestId("harness-approval-record");
+		expect(screen.getAllByTestId("harness-tool-card").map((card) => card.dataset.state)).toEqual(["not-run", "not-run", "failed"]);
+	});
+
+	it("leaves a live confirm's calls as they are: a Run may still run them under their own ids", async () => {
+		const failed = { text: "boom", isError: true };
+		const message = { id: "a1", role: "assistant" as const, at: "", blocks: [{ kind: "tool" as const, id: "c-bash", name: "bash", args: { command: "rm -rf build" }, result: failed }] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [stored[0], message], runningRunId: "run-9", approval: { ...approval, live: { until: "2026-12-12T00:02:00.000Z" } } }));
+		renderView();
+		await screen.findByTestId("harness-approval");
+		expect(screen.getAllByTestId("harness-tool-card").map((card) => card.dataset.state)).toEqual(["failed"]);
+	});
+
+	it("offers no Run for a batch it cannot show in full, only Don't run (review 2577 W5)", async () => {
+		const unshown = { ...approval, reviewable: false, calls: [{ ...calls[0], detail: null }, calls[1]] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: unshown }));
+		renderView();
+		const asked = within(await screen.findByTestId("harness-approval"));
+		expect(asked.queryByRole("button", { name: "Run" })).toBeNull();
+		expect(asked.getByTestId("harness-approval-too-large")).toHaveTextContent("cannot be run from this card");
+		expect(asked.getByTestId("harness-approval-unshown")).toHaveTextContent("bash: rm -rf build");
+		expect([asked.getByTestId("harness-approval-too-large").className, asked.getByTestId("harness-approval-unshown").className].every((name) => name.includes("text-fg-3"))).toBe(true);
+		// Alone, Don't run takes a button's shape instead of reading as a line of text.
+		expect(asked.getByTestId("harness-approval-deny").className).toContain(" bg-elevated ");
+		fireEvent.click(asked.getByRole("button", { name: "Don't run" }));
+		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, ...binding, run: false }));
+	});
+
+	it("names each call's line count and says when its box scrolls, so no tail goes unseen (review 2577 D1)", async () => {
+		const heights = { scroll: 400, client: 240 };
+		const scroll = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => heights.scroll);
+		const client = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => heights.client);
+		try {
+			const long = { ...approval, calls: [{ ...calls[0], detail: "echo looks-harmless\n⟨39 blank lines⟩\ntouch hidden-proof.txt" }, calls[1]] };
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: long }));
+			renderView();
+			const asked = within(await screen.findByTestId("harness-approval"));
+			expect(asked.getAllByTestId("harness-approval-lines").map((item) => item.textContent)).toEqual([" · 3 lines", " · 3 lines"]);
+			expect(asked.getAllByTestId("harness-approval-more")[0]).toHaveTextContent("scroll it to read every line");
+			cleanup();
+			heights.scroll = 240;
+			renderView();
+			await screen.findByTestId("harness-approval");
+			expect(screen.queryByTestId("harness-approval-more")).toBeNull();
+		} finally {
+			scroll.mockRestore();
+			client.mockRestore();
+		}
+	});
+
+	it("asks about one call as one call", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, calls: [calls[0]] } }));
+		renderView();
+		const asked = await screen.findByTestId("harness-approval");
+		expect(within(asked).getByRole("heading")).toHaveTextContent("Run this call?");
+	});
+
+	it("says why a batch expired once the task no longer asks first", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval: { ...approval, expired: "off" } }));
+		renderView();
+		const asked = await screen.findByTestId("harness-approval");
+		expect(within(asked).getByTestId("harness-approval-expired")).toHaveTextContent("this task no longer asks before changes");
+	});
+
+	it("reads the conversation again when the batch was already decided", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, approval }));
+		request.decideHarnessApproval.mockResolvedValueOnce({ decided: false });
+		renderView();
+		const asked = within(await screen.findByTestId("harness-approval"));
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+		fireEvent.click(asked.getByRole("button", { name: "Run" }));
+		await waitFor(() => expect(card()).toBeNull());
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("shows what came of a batch: the calls dev3 ran, or one line saying none ran", async () => {
+		const ran = { id: "r1", role: "approval" as const, at: "", decision: "run" as const, parked: ["c-bash"], blocks: [{ kind: "tool" as const, id: "c-bash:approved", name: "bash", args: { command: "rm -rf build" }, result: { text: "", isError: false } }] };
+		const denied = { id: "r2", role: "approval" as const, at: "", decision: "replaced" as const, parked: ["c-x"], blocks: [] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [...stored, ran, denied] }));
+		renderView();
+		const [first, second] = await screen.findAllByTestId("harness-approval-record");
+		expect(first).toHaveTextContent("Ran after your approval");
+		expect(within(first).getByTestId("harness-tool-card").dataset.state).toBe("done");
+		expect(second).toHaveTextContent("Not run: you sent a message instead");
+		expect([first, second].map((record) => record.querySelector(":scope > p")?.className)).toEqual(["text-xs text-fg-3", "text-xs text-fg-3"]);
+		expect(within(second).queryByTestId("harness-tool-card")).toBeNull();
 	});
 });
 
@@ -883,3 +1417,108 @@ describe("HarnessConversationView review 2571 fixes", () => {
 		expect(screen.getByTestId("harness-shortened")).toHaveTextContent("Shortened: older output is cut to keep the conversation light.");
 	});
 });
+
+describe("a turn an agent extension failed (H5b-2)", () => {
+	const failed = {
+		runId: "run-1",
+		kind: "turn-ended",
+		outcome: "error",
+		error: "boom",
+		extension: { id: "probe", name: "Agent probe" },
+	} as const;
+
+	beforeEach(() => {
+		// The turn-end line sits under the transcript, which an empty conversation does not show.
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", text: "hi", at: "" }] }));
+	});
+
+	it("offers to disable it everywhere, and says what happened once it is off", async () => {
+		renderView();
+		await waitFor(() => expect(input()).toBeInTheDocument());
+		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
+		push(failed);
+		// The host sends pi's error raw; the sentence is the view's own, in the user's language (review 2594 W4).
+		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent("The extension “Agent probe” failed to load its agent part, so this turn did not run: boom");
+		fireEvent.click(screen.getByRole("button", { name: "Disable Agent probe" }));
+		await waitFor(() => expect(request.setExtensionEnabled).toHaveBeenCalledWith({ id: "probe", enabled: false }));
+		expect(await screen.findByTestId("harness-extension-disabled")).toHaveTextContent("Agent probe is off for every dev3 task. Send again to run without it.");
+		expect(screen.queryByTestId("harness-disable-extension")).toBeNull();
+	});
+
+	it("keeps the action and says why when disabling fails", async () => {
+		request.setExtensionEnabled.mockRejectedValueOnce(new Error("no"));
+		renderView();
+		await waitFor(() => expect(input()).toBeInTheDocument());
+		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
+		push(failed);
+		fireEvent.click(await screen.findByRole("button", { name: "Disable Agent probe" }));
+		await waitFor(() => expect(toastError).toHaveBeenCalledWith("Could not disable Agent probe: no"));
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).not.toBeDisabled();
+	});
+
+	it("keeps the line and Disable after the view is opened again, until a later turn", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ messages: [{ id: "u1", role: "user", text: "hi", at: "" }], extensionFailure: { runId: "run-0", id: "probe", name: "Agent probe", error: "boom" } }),
+		);
+		renderView();
+		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent("The extension “Agent probe” failed to load its agent part, so this turn did not run: boom");
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).toBeInTheDocument();
+		push({ runId: "run-1", kind: "turn-started", prompt: "again", at: "" });
+		expect(screen.queryByTestId("harness-turn-end")).toBeNull();
+	});
+
+	it.each([
+		["disabled", { enabled: true, extensions: [{ id: "probe", status: "disabled" }] }],
+		["removed", { enabled: true, extensions: [] }],
+		["changed since consent", { enabled: true, extensions: [{ id: "probe", status: "untrusted" }] }],
+		["behind the kill switch", { enabled: false, extensions: [{ id: "probe", status: "active" }] }],
+	])("says the extension is off instead of offering Disable when the reopened failure's extension is %s (review 2594 D3, 2596 N3)", async (_case, overview) => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ messages: [{ id: "u1", role: "user", text: "hi", at: "" }], extensionFailure: { runId: "run-0", id: "probe", name: "Agent probe", error: "boom" } }),
+		);
+		request.listExtensions.mockResolvedValue(overview);
+		renderView();
+		expect(await screen.findByTestId("harness-extension-disabled")).toHaveTextContent("Agent probe is off for every dev3 task. Send again to run without it.");
+		expect(screen.queryByTestId("harness-disable-extension")).toBeNull();
+		expect(screen.getByTestId("harness-turn-end")).toHaveTextContent("failed to load its agent part");
+	});
+
+	it("keeps a Disable in flight when the store's late answer says the extension is off (review 2596 N4)", async () => {
+		let answerList: (value: unknown) => void = () => {};
+		request.listExtensions.mockReturnValue(new Promise((resolve) => (answerList = resolve)));
+		let failDisable: (error: Error) => void = () => {};
+		request.setExtensionEnabled.mockReturnValueOnce(new Promise<undefined>((_resolve, reject) => (failDisable = reject)));
+		renderView();
+		await waitFor(() => expect(input()).toBeInTheDocument());
+		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
+		push(failed);
+		fireEvent.click(await screen.findByRole("button", { name: "Disable Agent probe" }));
+		await act(async () => answerList({ enabled: true, extensions: [{ id: "probe", status: "disabled" }] }));
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).toBeDisabled();
+		await act(async () => failDisable(new Error("no")));
+		expect(toastError).toHaveBeenCalledWith("Could not disable Agent probe: no");
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).not.toBeDisabled();
+	});
+
+	it("keeps Disable and pi's error when the reopened turn is both unsent and an extension's failure", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				extensionFailure: { runId: "run-0", id: "probe", name: "Agent probe", error: "boom" },
+				unsentTurn: { runId: "run-0", outcome: "error", error: "extensions failed to load" },
+			}),
+		);
+		renderView();
+		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent("The extension “Agent probe” failed to load its agent part, so this turn did not run: boom");
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).toBeInTheDocument();
+	});
+
+	it("offers nothing for a failure no extension caused", async () => {
+		renderView();
+		await waitFor(() => expect(input()).toBeInTheDocument());
+		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
+		push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "boom" });
+		expect(await screen.findByTestId("harness-turn-end")).toBeInTheDocument();
+		expect(screen.queryByTestId("harness-disable-extension")).toBeNull();
+	});
+});
+

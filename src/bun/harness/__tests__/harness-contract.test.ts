@@ -13,10 +13,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type LedgerRecord, unfinishedRuns } from "../ledger";
-import type { HarnessConversation, HarnessConversationEvent, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
+import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { FAKE_MARKDOWN_REPLY, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN } from "../turn";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
 const plain = (message: HarnessTranscriptMessage) =>
@@ -52,6 +53,8 @@ const SCENARIOS = [
 	"codemode",
 	"image",
 	"foreign-trust",
+	"trusted-tier",
+	"account-dir-resources",
 	"deadlines",
 	"heartbeat",
 	"slow-load",
@@ -62,8 +65,13 @@ const SCENARIOS = [
 	"host-in-worker",
 	"conversation-tools",
 	"conversation-newer",
+	"ask-user",
+	"ask-user-siblings",
+	"approvals",
+	"live-approvals",
 	"memory",
 	"memory-leak",
+	"sign-in",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -71,9 +79,9 @@ let root = "";
 let chunkDir = "";
 const results = new Map<Scenario, unknown>();
 
-function run(command: string, args: string[], cwd: string): Promise<{ code: number | null; stderr: string }> {
+function run(command: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<{ code: number | null; stderr: string }> {
 	return new Promise((done) => {
-		const child = spawn(command, args, { cwd, stdio: ["ignore", "ignore", "pipe"] });
+		const child = spawn(command, args, { cwd, env, stdio: ["ignore", "ignore", "pipe"] });
 		let stderr = "";
 		child.stderr.on("data", (chunk) => {
 			stderr += String(chunk);
@@ -96,7 +104,10 @@ beforeAll(async () => {
 	await Promise.all(
 		SCENARIOS.map(async (scenario) => {
 			const workDir = mkdtempSync(join(root, `${scenario}-`));
-			const outcome = await run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], REPO);
+			// A Bun Worker takes HOME from the process's OS env, never from its `env` option, so the
+			// scratch HOME that keeps the user's ~/.agents out of every turn has to be set here.
+			const env = { ...process.env, HOME: join(workDir, "home") };
+			const outcome = await run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], REPO, env);
 			if (outcome.code !== 0) throw new Error(`scenario ${scenario} exited ${outcome.code}: ${outcome.stderr}`);
 			results.set(scenario, JSON.parse(readFileSync(join(workDir, "result.json"), "utf8")));
 		}),
@@ -257,11 +268,16 @@ describe("§5: containment", () => {
 		expect(out.next.result.outcome).toBe("settled");
 	});
 
-	it("runs pi's own sync spawns (an API key from a helper command) with the account env", () => {
-		const out = output<{ turn: Turn; hostAccountOnly: string | null }>("account-env-spawn");
+	it("runs an extension's sync spawns with the account env", () => {
+		const out = output<{ turn: Turn; spawned: unknown; hostAccountOnly: string | null }>("account-env-spawn");
 		expect(out.turn.result.outcome).toBe("settled");
-		expect(out.turn.requests[0]?.authorization).toBe("Bearer key-from-account");
+		expect(out.spawned).toEqual({ execSync: "from-account", spawnSync: "from-account" });
 		expect(out.hostAccountOnly).toBeNull();
+	});
+
+	it("refuses an API key the account's models.json resolves by a helper command (review 2591 W1)", () => {
+		const out = output<{ helper: { outcome: string; error: string | null; requests: number } }>("account-env-spawn");
+		expect(out.helper).toEqual({ outcome: "refused", error: expect.stringMatching(/models\.json runs a shell command to resolve "providers\.fake\.apiKey"/), requests: 0 });
 	});
 
 	it("gives the worker its own env: account dir, account vars, privacy flags; task vars reach bash only", () => {
@@ -299,6 +315,8 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 		markerAfterUntrusted: boolean;
 		trusted: Turn;
 		markerAfterTrusted: boolean;
+		explicit: Turn;
+		markerAfterExplicit: boolean;
 	};
 
 	it("ignores the branch's .pi/extensions and .pi/settings.json, even when asked to trust it", () => {
@@ -322,10 +340,147 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 		expect(out.trusted.requests[0]?.worktreeContext).toBe(true);
 	});
 
-	it("does load them for an explicitly trusted project (the control that lets the test fail)", () => {
+	it("loads no installed agent part on a foreign turn, even one the host sent (review 2593 W2b)", () => {
+		const out = output<TrustOut & { foreignTrustedPart: Turn; trustedPartMarker: boolean }>("foreign-trust");
+		expect(out.foreignTrustedPart.result.outcome).toBe("settled");
+		expect(out.foreignTrustedPart.result.activeTools).not.toContain("trusted_tool");
+		expect(out.trustedPartMarker).toBe(false);
+	});
+
+	it("loads no project extension even for a trusted project: only dev3's explicit list loads one", () => {
 		const out = output<TrustOut>("foreign-trust");
-		expect(out.trusted.result.activeTools).toContain("evil_tool");
-		expect(out.markerAfterTrusted).toBe(true);
+		expect(out.trusted.result.activeTools).not.toContain("evil_tool");
+		expect(out.markerAfterTrusted).toBe(false);
+		// The control that lets the test fail: the same file on the explicit list does load.
+		expect(out.explicit.result.activeTools).toContain("evil_tool");
+		expect(out.markerAfterExplicit).toBe(true);
+	});
+});
+
+describe("the account's agent dir runs nothing in a turn: dev3's explicit list is the only code source", () => {
+	type AccountOut = {
+		first: string[];
+		afterReload: { outcome: string; tools: string[] };
+		markers: Record<"accountDir" | "settings" | "pkg" | "npmCommand" | "mcp" | "authCommand" | "signOutCommand", boolean>;
+		skills: Record<"account-dir-skill" | "settings-skill" | "shared-skill", boolean>;
+		templateExpanded: boolean;
+		templateSentAsTyped: boolean;
+		systemFromAccount: boolean;
+		control: { npmCommand: boolean; mcp: boolean };
+		authCommand: { outcome: string; error: string | null; requests: number };
+		refusedOutsideTurns: { models: string | null; signInProviders: string | null };
+		signedOut: { error: string | null; authLeft: string[] };
+		stillRefused: { error: string | null; authLeft: string[] };
+	};
+	const ACCOUNT_TOOLS = ["account_dir_tool", "settings_ext_tool", "package_tool"];
+
+	it("loads no extension from <agentDir>/extensions, settings.json extensions or settings.json packages", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		for (const tool of ACCOUNT_TOOLS) expect(out.first).not.toContain(tool);
+		expect(out.markers).toMatchObject({ accountDir: false, settings: false, pkg: false });
+		// Control: the explicit list still loads.
+		expect(out.first).toContain("contract_echo");
+	});
+
+	it("keeps them out after an extension calls ctx.reload()", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.afterReload.outcome).toBe("settled");
+		for (const tool of ACCOUNT_TOOLS) expect(out.afterReload.tools).not.toContain(tool);
+		expect(out.afterReload.tools).toContain("contract_echo");
+	});
+
+	it("loads skills only from ~/.agents/skills, where dev3 installs its own", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.skills).toEqual({ "account-dir-skill": false, "settings-skill": false, "shared-skill": true });
+	});
+
+	it("expands no prompt template from the account dir", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.templateExpanded).toBe(false);
+		expect(out.templateSentAsTyped).toBe(true);
+	});
+
+	it("runs no command named in the account dir: settings.json npmCommand for an npm: package, mcp.json servers (review 2591 B1, W1)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.markers).toMatchObject({ npmCommand: false, mcp: false });
+		// Control (D-N1): the same files through pi's unwrapped storage and default MCP loader do run both.
+		expect(out.control).toEqual({ npmCommand: true, mcp: true });
+	});
+
+	it("refuses a turn whose auth.json resolves a key by a shell command, before running it (review 2591 W1)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.authCommand).toEqual({ outcome: "refused", error: expect.stringMatching(/auth\.json runs a shell command to resolve "fake\.key"/), requests: 0 });
+		expect(out.markers.authCommand).toBe(false);
+	});
+
+	it("refuses that account outside a turn too: the model list and a sign-in build no runtime over it (review 2591 D-B2)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		const refusal = expect.stringMatching(/auth\.json runs a shell command to resolve "fake\.key"/);
+		expect(out.refusedOutsideTurns).toEqual({ models: refusal, signInProviders: refusal });
+		expect(out.markers.authCommand).toBe(false);
+	});
+
+	it("still signs that account out, by dropping the provider's entry instead of building a runtime (review 2591 C-N2)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.signedOut).toEqual({ error: null, authLeft: ["other"] });
+		expect(out.markers.signOutCommand).toBe(false);
+	});
+
+	it("says so when the account is still refused after the sign-out (review 2599 N4)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.stillRefused).toEqual({
+			error: expect.stringMatching(/^Signed out of fake, but the account is still refused\. This account's models\.json runs a shell command to resolve "providers\.fake\.apiKey"/),
+			authLeft: ["other"],
+		});
+	});
+
+	it("keeps pi's own base prompt: <agentDir>/SYSTEM.md replaces nothing (review 2591 W3)", () => {
+		expect(output<AccountOut>("account-dir-resources").systemFromAccount).toBe(false);
+	});
+});
+
+describe("H5b-2 trusted tier: installed agent parts in a turn (review 2593 W3)", () => {
+	type View = { outcome: string; extensionErrors: string[]; requests: number; tools: string[] };
+	type Out = { paths: Record<"good" | "swapped" | "sibling" | "broken", string>; loaded: View; marker: boolean; jitiCache: string[]; tampered: View; siblingImport: View; throws: View; example: View };
+
+	it("loads an agent part from its content-addressed copy on the user's own code (the control)", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.loaded).toMatchObject({ outcome: "settled", extensionErrors: [] });
+		expect(out.loaded.tools).toContain("trusted_tool");
+		expect(out.marker).toBe(true);
+	});
+
+	it("runs the bytes it hashed: no jiti transform cache is written that a later load would run instead (review 2594 W1)", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.loaded.outcome).toBe("settled");
+		expect(out.jitiCache).toEqual([]);
+	});
+
+	it("loads the documented example, examples/agent-extension, and gives the agent its tool", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.example).toMatchObject({ outcome: "settled", extensionErrors: [] });
+		expect(out.example.tools).toContain("count_todos");
+	});
+
+	it("fails the turn, before any request, when the copy is not the consented bytes", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.tampered).toMatchObject({ outcome: "error", requests: 0, extensionErrors: ["<inline:dev3-extension:swapped>: is not the code that was consented to"] });
+	});
+
+	it("refuses an import of a file the consent never covered", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.siblingImport).toMatchObject({
+			outcome: "error",
+			requests: 0,
+			extensionErrors: ['<inline:dev3-extension:sibling>: imports "../lib.js": an agent part may import only node builtins and the pi packages dev3 bundles'],
+		});
+	});
+
+	it("fails the turn naming the part when it throws while loading, so the host can name the extension", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.throws.outcome).toBe("error");
+		expect(out.throws.requests).toBe(0);
+		expect(out.throws.extensionErrors).toEqual([expect.stringMatching(/^<inline:dev3-extension:broken>: .*agent part broke/)]);
 	});
 });
 
@@ -360,9 +515,9 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 
 	it("does not convict a worker that blocks while loading an extension, within the load window", () => {
 		const out = output<{ healthy: Turn; healthyAlive: boolean }>("slow-load");
-		// The whole result, so a CI failure shows the stop cause and error, not only the outcome.
-		expect(out.healthy.result).toMatchObject({ outcome: "settled" });
-		expect(out.healthy.result.stopCause).toBeUndefined();
+		// The stop cause and error too: toMatchObject's diff shows only the keys it was given.
+		const { outcome, stopCause, error } = out.healthy.result;
+		expect({ outcome, stopCause, error }).toEqual({ outcome: "settled", stopCause: undefined, error: undefined });
 		expect(out.healthyAlive).toBe(true);
 	});
 
@@ -370,8 +525,9 @@ describe("H2a lifecycle: deadlines, heartbeat, recycling (design D1 Containment,
 		const out = output<{ frozen: Turn; frozenAfterMs: number; frozenAlive: boolean }>("slow-load");
 		expect(out.frozen.result.outcome).toBe("interrupted");
 		expect(out.frozen.result.stopCause).toBe("unresponsive-worker");
-		expect(out.frozenAfterMs).toBeGreaterThanOrEqual(6_000);
-		expect(out.frozenAfterMs).toBeLessThan(30_000);
+		expect(out.frozen.result.error).toMatch(/silent for \d+ ms while loading code/);
+		expect(out.frozenAfterMs).toBeGreaterThanOrEqual(12_000);
+		expect(out.frozenAfterMs).toBeLessThan(40_000);
 		expect(out.frozenAlive).toBe(false);
 	});
 
@@ -557,6 +713,145 @@ describe("a conversation a newer pi continued (H3b)", () => {
 	});
 });
 
+describe("ask_user (H4b-1)", () => {
+	type AskOut = {
+		askRequests: number;
+		ended: HarnessConversationEvent;
+		question: HarnessConversation["question"];
+		askMessage: HarnessTranscriptMessage;
+		runEnd: LedgerRecord;
+		changes: unknown[];
+		startsWhileAsked: number;
+		queuedWhileAsked: number;
+		after: { question: HarnessConversation["question"]; queued: number; messages: ({ role: "user"; text: string } | { role: "assistant"; blocks: unknown[] })[] };
+	};
+
+	it("ends the turn on the question in one model request, and blocks the call batched with it", () => {
+		const out = output<AskOut>("ask-user");
+		expect(out.askRequests).toBe(1);
+		expect(out.ended).toMatchObject({ kind: "turn-ended", outcome: "settled" });
+		expect(out.question).toEqual({ toolCallId: expect.any(String), ...FAKE_ASK_QUESTION });
+		expect(out.runEnd).toMatchObject({ type: "run-end", outcome: "settled", question: out.question });
+		expect(out.askMessage).toMatchObject({
+			role: "assistant",
+			blocks: [
+				{ kind: "tool", id: out.question?.toolCallId, name: "ask_user", args: FAKE_ASK_QUESTION, result: { text: ASK_USER_SHOWN } },
+				{ kind: "tool", name: "bash", args: { command: FAKE_ASK_BLOCKED_COMMAND }, result: { isError: true, text: ASK_USER_BATCH_REASON } },
+			],
+		});
+		expect(out.changes[1]).toEqual({ kind: "ended", outcome: "settled", question: FAKE_ASK_QUESTION.question });
+	});
+
+	it.each(["fake-ask-unknown", "fake-ask-invalid"])("stops after the question even when pi fails a sibling before any hook: %s (review 2576 B1)", (model) => {
+		const out = output<Record<string, Turn & { ghost: boolean; answer: { outcome: string; lastText: string; requests: number } }>>("ask-user-siblings")[model];
+		expect(out.requests).toHaveLength(1);
+		expect(out.ghost).toBe(false);
+		expect(out.result.outcome).toBe("settled");
+		expect(out.result.question).toEqual({ toolCallId: expect.any(String), ...FAKE_ASK_QUESTION });
+		expect(out.answer).toEqual({ outcome: "settled", lastText: "You answered: Postgres", requests: 1 });
+	});
+
+	type ParkOut = {
+		parked: HarnessParkedCall[];
+		parkedOutcome: string;
+		parkedRequests: number;
+		parkedToolResults: string[];
+		ranWhileParked: number;
+		ranAfter: number;
+		lastText: string;
+		requests: number;
+		parkedAgain: unknown;
+		approval: { role: string; decision: string; parked: string[]; blocks: { name: string; id: string; result?: { text: string; isError: boolean } }[] } | null;
+	};
+	const parkOut = () => output<{ off: { parked: unknown; ran: number }; run: ParkOut; deny: ParkOut; changed: ParkOut; unknown: Record<string, unknown> }>("approvals");
+
+	it("never asks while approvals are off: the command runs at once (H4b-2a)", () => {
+		expect(parkOut().off).toEqual({ parked: null, ran: 1 });
+	});
+
+	it("parks a batch with a call that can change things, runs none of it, and stops after one request", () => {
+		const out = parkOut().run;
+		expect(out.parked.map(({ name, gated, summary }) => ({ name, gated, summary }))).toEqual([
+			{ name: "bash", gated: true, summary: `bash: ${FAKE_PARK_COMMAND}` },
+			{ name: "read", gated: false, summary: "read: README.md" },
+		]);
+		expect(out.parked.every((call) => /^[0-9a-f]{64}$/.test(call.argsHash))).toBe(true);
+		expect(out.parkedOutcome).toBe("settled");
+		expect(out.parkedRequests).toBe(1);
+		expect(out.ranWhileParked).toBe(0);
+		expect(out.parkedToolResults.every((line) => line.includes("(error)"))).toBe(true);
+	});
+
+	it("runs an approved batch once, through the worker's own tools, and tells the model its output", () => {
+		const out = parkOut().run;
+		expect(out.ranAfter).toBe(1);
+		expect(out.requests).toBe(1);
+		expect(out.parkedAgain).toBeNull();
+		expect(out.lastText).toContain("dev3 ran them for you");
+		expect(out.lastText).toContain("contract worktree");
+		expect(out.approval).toMatchObject({ role: "approval", decision: "run", parked: out.parked.map((call) => call.toolCallId) });
+		expect(out.approval?.blocks.map((block) => [block.name, block.id, block.result?.isError])).toEqual([
+			["bash", `${out.parked[0].toolCallId}:approved`, false],
+			["read", `${out.parked[1].toolCallId}:approved`, false],
+		]);
+	});
+
+	it.each(["deny", "changed"] as const)("never runs a batch the user declined or whose calls no longer match: %s", (decision) => {
+		const out = parkOut()[decision];
+		expect(out.ranWhileParked).toBe(0);
+		expect(out.ranAfter).toBe(0);
+		expect(out.approval).toMatchObject({ decision, blocks: [] });
+		expect(out.lastText).toContain(decision === "deny" ? "did not approve" : "no longer match");
+	});
+
+	it("never offers a call pi cut at the token limit, and a forged Run of it runs nothing (review 2577 W1)", () => {
+		const out = output<{ length: Record<string, unknown> }>("approvals").length;
+		expect(out).toEqual({ parked: null, ran: 0, calls: 2, forgedOutcome: "settled", forgedRan: 0, forgedDecision: "changed" });
+	});
+
+	it("parks the calls of a message that stopped plainly, which pi would run (review 2577 W1)", () => {
+		expect(output<{ stop: unknown }>("approvals").stop).toEqual({ parked: ["bash", "read"], ran: 0, requests: 1 });
+	});
+
+	it("keeps a parked batch when pi fails a sibling before any hook (review 2576 B1, approvals)", () => {
+		expect(parkOut().unknown).toEqual({ parked: ["bash", "read", "read_file_that_does_not_exist"], requests: 1, ran: 0, ghost: false, stoppedShown: false });
+	});
+
+	type LiveOut = { asked: string[][]; closed: string[]; outcome: string; stopCause: string | null; parked: string[] | null; ran: number; ghost: boolean; requests: number; lastText: string; declined: number };
+	const liveOut = () => output<Record<"run" | "deny" | "unanswered" | "stopped" | "rewritten", LiveOut>>("live-approvals");
+
+	it("blocks an approved call an extension rewrote before it ran, live and parked (review 2590 W1)", () => {
+		expect(liveOut().rewritten).toMatchObject({ asked: [["bash*", "read"], ["bash*"]], closed: ["run", "deny"], outcome: "settled", ran: 0, changed: 1, rewritten: false, lastText: "done" });
+		expect(output<{ rewritten: unknown }>("approvals").rewritten).toEqual({ outcome: "settled", ran: 0, rewritten: false, results: ["bash:not-run", "read:done"] });
+	});
+
+	it("runs a batch the user approves inside the turn, and asks again for the next one (H4b-2b)", () => {
+		expect(liveOut().run).toEqual({ asked: [["bash*", "read"], ["bash*"]], closed: ["run", "deny"], outcome: "settled", stopCause: null, parked: null, ran: 1, ghost: false, requests: 3, lastText: "done", declined: 1 });
+	});
+
+	it("runs nothing the user declines inside the turn, and the agent goes on", () => {
+		expect(liveOut().deny).toEqual({ asked: [["bash*", "read"], ["bash*"]], closed: ["deny", "deny"], outcome: "settled", stopCause: null, parked: null, ran: 0, ghost: false, requests: 3, lastText: "done", declined: 3 });
+	});
+
+	it("parks a batch nobody answered in time, ignores a wrong hash and a late answer, and is not idle meanwhile", () => {
+		expect(liveOut().unanswered).toMatchObject({ asked: [["bash*", "read"]], closed: ["parked"], outcome: "settled", stopCause: null, parked: ["bash", "read"], ran: 0, ghost: false, requests: 1, declined: 0 });
+	});
+
+	it("parks what it asked when the turn is stopped meanwhile", () => {
+		expect(liveOut().stopped).toMatchObject({ asked: [["bash*", "read"]], closed: ["parked"], outcome: "aborted", parked: ["bash", "read"], ran: 0, ghost: false });
+	});
+
+	it("holds what others send until the user answers, then sends it after the answer", () => {
+		const out = output<AskOut>("ask-user");
+		expect(out.startsWhileAsked).toBe(1);
+		expect(out.queuedWhileAsked).toBe(1);
+		expect(out.after.question).toBeNull();
+		expect(out.after.queued).toBe(0);
+		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { text: string }).text)).toEqual(["set up a database", "Postgres", "a peer's message"]);
+		expect(out.after.messages[3]).toMatchObject({ role: "assistant", blocks: [{ kind: "text", text: "You answered: Postgres" }] });
+	});
+});
+
 describe("the host inside a Worker, as the Electrobun desktop app runs it", () => {
 	type Host = { isMainThread: boolean; error?: string; messages: { role: string; text: string }[]; pushes: string[] };
 
@@ -600,5 +895,72 @@ describe("memory regression (design Investigation §4)", () => {
 		const [first, last] = [samples[0], samples[samples.length - 1]];
 		expect(last.liveSessions).toBeGreaterThanOrEqual(25);
 		expect((last.liveObjects - first.liveObjects) / first.liveObjects).toBeGreaterThan(LEAK_GROWTH);
+	});
+});
+
+describe("dev3 harness sign-in (H4d)", () => {
+	interface SignIn {
+		providers: { id: string; oauth: boolean; apiKey: boolean; subscription: boolean }[];
+		keyPromptType: string;
+		apiKeyPhase: string;
+		storedKey: boolean;
+		authProviders: string[];
+		oauthUrlHost: string;
+		declinedPhase: string;
+		accountsChanged: number;
+		abandonedDirLeft: boolean;
+		callbackPort: number;
+		callbackBoundWhileRunning: boolean;
+		callbackFreedOnClose: boolean;
+		registered: number;
+		signInsAfterSignOut: unknown;
+		rootEntries: string[];
+		homeEntries: string[];
+		agentDirEntries: string[];
+	}
+
+	it("offers the bundled runtime's own sign-ins: subscriptions for Claude, ChatGPT and Copilot, Gemini by key", () => {
+		const { providers } = output<SignIn>("sign-in");
+		const byId = new Map(providers.map((p) => [p.id, p]));
+		for (const id of ["anthropic", "openai-codex", "github-copilot"]) expect(byId.get(id), id).toMatchObject({ oauth: true, subscription: true });
+		expect(byId.get("google")).toMatchObject({ oauth: false, apiKey: true });
+		expect(providers[0].id).toBe("anthropic");
+	});
+
+	it("stores an API key in the new account's own auth.json and registers the account only then", () => {
+		const result = output<SignIn>("sign-in");
+		expect(result.keyPromptType).toBe("secret");
+		expect(result.apiKeyPhase).toBe("succeeded");
+		expect(result.storedKey).toBe(true);
+		expect(result.authProviders).toEqual(["anthropic"]);
+		expect(result.registered).toBe(1);
+		expect(result.accountsChanged).toBe(1);
+	});
+
+	it("relays an OAuth flow's link and code prompt, and a declined prompt ends it without signing in", () => {
+		const result = output<SignIn>("sign-in");
+		expect(result.oauthUrlHost).toMatch(/claude\.(ai|com)$/);
+		expect(result.declinedPhase).toBe("choose");
+	});
+
+	it("discards a new account that never signed in, and signs a provider out", () => {
+		const result = output<SignIn>("sign-in");
+		expect(result.abandonedDirLeft).toBe(false);
+		expect(result.signInsAfterSignOut).toEqual([]);
+		expect(result.rootEntries.filter((e) => e !== "device-id" && e !== "accounts.json")).toHaveLength(1);
+	});
+
+	it("closing a session mid-sign-in frees the flow's local callback port", () => {
+		const result = output<SignIn>("sign-in");
+		expect(result.callbackPort).toBeGreaterThan(0);
+		expect(result.callbackBoundWhileRunning).toBe(true);
+		expect(result.callbackFreedOnClose).toBe(true);
+	});
+
+	it("touches nothing outside its own root: no ~/.pi, no terminal-agent accounts, no other agent dir", () => {
+		const result = output<SignIn>("sign-in");
+		expect(result.homeEntries).toEqual([]);
+		expect(result.agentDirEntries).toEqual(["auth.json", "models.json"]);
+		expect(result.rootEntries).not.toContain("pi-accounts.json");
 	});
 });

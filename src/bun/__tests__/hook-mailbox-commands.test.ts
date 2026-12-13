@@ -41,6 +41,7 @@ describe("task.claudePostToolUse", () => {
 			taskId: "task-full-id",
 			projectId: "p",
 			newStatus: "in-progress",
+			keepCustomColumn: true,
 			ifStatus: "review-by-user",
 		});
 	});

@@ -44,7 +44,7 @@ import { holdMessageForPane, resolveHandoffPane, sendPromptToAgentPane, sendProm
 import { type HeldMessageTarget, addressedAgentRefusal, resolveMainAgentTarget } from "./agent-message-target";
 import { resolveNativeAgentPane, sendPromptToNativeAgentPane, sendPromptToNativePane } from "./agent-prompt-native";
 import { agentPromptLedger } from "./agent-prompt-ledger";
-import { isHarnessTask } from "./harness-visibility";
+import { isDev3Variant } from "../shared/dev3-agent";
 import { createLogger } from "./logger";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { refreshClaudeHooksForTask } from "./agent-hooks-refresh";
@@ -93,7 +93,7 @@ export async function deliverAgentPrompt(
 		harnessOrigin?: HarnessAgentMessagePart;
 	} = {},
 ): Promise<AgentPromptDelivery> {
-	if (isHarnessTask(task)) return deliverHarnessPrompt(task, prompt, target, opts.epilogue, opts.harnessOrigin);
+	if (isDev3Variant(task)) return deliverHarnessPrompt(task, prompt, target, opts.epilogue, opts.harnessOrigin);
 	// The prompt about to land will fire UserPromptSubmit, so the hooks have to be
 	// in place before it is typed, not after. A no-op unless something rewrote the
 	// settings file behind us. Done at hold time too: a held message may land many

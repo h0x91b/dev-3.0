@@ -21,7 +21,7 @@ import { buildProjectTerminalEnv, buildTaskLifecycleEnv, generatedScriptLaunch, 
 import { sessionStateOrLostCodexPane } from "./resume";
 import { launchTaskPty } from "./task-launch";
 import { findTaskAcrossProjects, markTerminalAttached } from "./task-state";
-import { isHarnessTask } from "../../harness-visibility";
+import { isDev3Variant } from "../../../shared/dev3-agent";
 
 export async function openFileBrowser(params: { taskId: string; projectId: string }): Promise<{ notInstalled: true; installCommand: string; linuxHint?: boolean } | void> {
 	log.info("→ openFileBrowser", params);
@@ -132,7 +132,7 @@ export async function getPtyUrl(params: { taskId: string; resume?: boolean }) {
 
 		// A view that mounted before it knew the task's host asks for a terminal a harness task never has:
 		// nothing to launch, and nothing to complain about.
-		if (foundTask && isHarnessTask(foundTask)) {
+		if (foundTask && isDev3Variant(foundTask)) {
 			log.info("Harness task — no terminal to restore", { taskId: params.taskId.slice(0, 8) });
 			return { url: ptyWsUrl(pty.getPtyPort(), params.taskId) };
 		}

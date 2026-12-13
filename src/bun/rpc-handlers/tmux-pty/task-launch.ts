@@ -5,7 +5,7 @@ import { ACTIVE_STATUSES, getPrimaryStopTarget, isCoordinatorTask, taskProtocolM
 import { rootProjectFor } from "../../ops-worktree";
 import { coordinatorLaunchDefault } from "../../../shared/coordinator-launch";
 import * as data from "../../data";
-import { isHarnessTask } from "../../harness-visibility";
+import { isDev3Variant } from "../../../shared/dev3-agent";
 import * as git from "../../git";
 import * as pty from "../../pty-server";
 import * as agents from "../../agents";
@@ -420,7 +420,7 @@ type LaunchTaskPtyArgs = Parameters<typeof launchTaskPtyOnce> extends [unknown, 
 export async function launchTaskPty(...args: LaunchTaskPtyArgs): ReturnType<typeof launchTaskPtyOnce> {
 	const [project, task, worktreePath, , , , , opts] = args;
 	// The one door every terminal launch passes: a harness task's agent runs in dev3, never in a pane.
-	if (isHarnessTask(task)) throw new Error(HARNESS_TASK_HAS_NO_TERMINAL_ERROR);
+	if (isDev3Variant(task)) throw new Error(HARNESS_TASK_HAS_NO_TERMINAL_ERROR);
 	assertTaskWorkspacePresent(project, worktreePath, task);
 	// A launch that replaces the session ends a pending reopen's wait to add its extra agents; a reconnect does not.
 	if (!opts?.skipSessionPersist) cancelSetupRestore(task.id);
@@ -527,8 +527,9 @@ async function launchTaskPtyOnce(
 	clearSetupHandoff(task.id);
 
 	const resumeFresh = resume && !!opts?.freshSessionId;
-	// A never-started relaunch has no conversation to stay with, so it routes its account like a first launch.
-	const routesAccount = !resume || !!opts?.freshWithTaskPrompt;
+	// A resume that reopens its own conversation keeps the pane's saved account unless Auto picks one; a fresh
+	// session (never-started or conversation-less) routes like a first launch.
+	const resumesConversation = resume && !resumeFresh;
 	const ctx: agents.TemplateContext = {
 		taskTitle: task.title,
 		taskDescription: resumeFresh && !opts?.freshWithTaskPrompt ? "" : task.description,
@@ -579,7 +580,7 @@ async function launchTaskPtyOnce(
 		let freshSessionId: string | null = null;
 		// A launch that resolved an agent records the preset it ran; only one that resolved none follows the card's.
 		let presetFollowsTask = true;
-		if (routesAccount && !skipSessionPersist && !opts?.shellNotice) {
+		if (!skipSessionPersist && !opts?.shellNotice) {
 			cmdOptions.autoRouting = await autoRoutingContext(project, reservationKey, projectEnv);
 		}
 
@@ -717,14 +718,17 @@ async function launchTaskPtyOnce(
 				: undefined;
 			// A resume passes the pane's own agent back in, so the default marker rides along with it.
 			const carriedDefault = resume && !!priorMain?.agentFromDefault && agentId === priorMain.agentId;
+			// A resume keeps the pane's saved account unless Auto picked one or the saved one was dropped.
+			const keepsSavedAccount = resumesConversation && !accountPick && !staleAccountDropped && !projectLoginKept;
+			const paneAccountId = keepsSavedAccount ? accountId
+				: (agentKey(resolvedBaseCmd, resolvedAgentFamily) === "codex" ? codexAccountIdForHome(extraEnv.CODEX_HOME) : undefined) ?? launchAccountId;
 			const paneEntry = {
 				main: true,
 				agentCmd: resolvedBaseCmd,
 				sessionId: effectiveSessionId ?? null,
 				agentId: agentId ?? task.agentId,
 				configId: paneConfigId,
-				accountId: !routesAccount && !staleAccountDropped && !projectLoginKept ? accountId : (agentKey(resolvedBaseCmd, resolvedAgentFamily) === "codex"
-					? codexAccountIdForHome(extraEnv.CODEX_HOME) : undefined) ?? launchAccountId,
+				accountId: paneAccountId,
 				agentFamily: resolvedAgentFamily,
 				sessionOriginCwd: carriedOriginCwd,
 				agentFromDefault: agentFromDefault || carriedDefault || undefined,
@@ -788,7 +792,8 @@ async function launchTaskPtyOnce(
 
 	// A fresh Claude session reports SessionStart once it is past its startup
 	// dialogs; remember the spawn so the handoff and the wrapper's exit report can
-	// tell "still at the trust prompt" from "running" (#2034).
+	// tell "still at the trust prompt" from "running" (#2034). A resume sends no
+	// SessionStart (the hook matcher excludes it), so it gets a launch id per spawn.
 	// Never on a reconnect: the agent already running there kept its old session.
 	const trackedSessionId = opts?.shellNotice || skipSessionPersist ? null
 		: resumeFresh ? opts?.freshSessionId ?? null

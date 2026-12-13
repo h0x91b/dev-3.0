@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { searchConversations, type EngineTask } from "../conversation-search";
 import { claudeEncodePath, reconstructWorktreePath } from "../../shared/conversation-search-core";
+import { harnessTaskDataDir } from "../../shared/project-storage";
 
 const PROJECT = { path: "/test-proj" };
 const wtPath = (taskId: string) => reconstructWorktreePath(dev3Home, PROJECT, { id: taskId });
@@ -333,4 +334,30 @@ describe("searchConversations", () => {
 		expect(results[0].transcriptPaths[0]).toContain("/conversations/claude-sess.json");
 	});
 
+	it("searches a dev3 task's own conversation folder, user and agent text only", () => {
+		const id = "dev3task-a";
+		const folder = harnessTaskDataDir(dev3Home, PROJECT, id);
+		mkdirSync(folder, { recursive: true });
+		const entry = (role: string, content: unknown[]) => JSON.stringify({ type: "message", message: { role, content } });
+		writeFileSync(
+			join(folder, `2026-12-12T10-00-00-000Z_dev3-${id}.jsonl`),
+			[
+				JSON.stringify({ type: "session", id: `dev3-${id}` }),
+				entry("user", [{ type: "text", text: "rename the flaky lockfile helper" }]),
+				entry("assistant", [{ type: "thinking", thinking: "secret plan about zebras" }, { type: "text", text: "Renamed the lockfile helper." }]),
+				entry("toolResult", [{ type: "text", text: "zebras in a tool result" }]),
+			].join("\n") + "\n",
+		);
+		// A file of another session in the same folder is not this task's conversation.
+		writeFileSync(join(folder, "2026-12-12T10-00-00-000Z_other.jsonl"), entry("user", [{ type: "text", text: "lockfile helper elsewhere" }]) + "\n");
+
+		const search = (query: string, agentId: string) =>
+			searchConversations({ query, tasks: [task(id, { agentId })], project: PROJECT, currentTaskId: null, currentGroupId: null, home, dev3Home });
+
+		const results = search("lockfile helper", "builtin-dev3");
+		expect(results.map((r) => r.taskId)).toEqual([id]);
+		expect(results[0].transcriptPaths).toEqual([join(folder, `2026-12-12T10-00-00-000Z_dev3-${id}.jsonl`)]);
+		expect(search("zebras", "builtin-dev3")).toEqual([]);
+		expect(search("lockfile helper", "builtin-claude")).toEqual([]);
+	});
 });

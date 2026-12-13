@@ -4,6 +4,7 @@ import { toast } from "../toast";
 import { toastClearanceRef } from "../toast-clearance";
 import { confirm } from "../confirm";
 import type { Task, Project, PortInfo, ResourceUsage, TaskPRBadgeInfo } from "../../shared/types";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import LabelChip from "./LabelChip";
 import { formatDate } from "./NoteItem";
 import { ACTIVE_STATUSES, getTaskTitle, resolveTaskCompareBaseBranch } from "../../shared/types";
@@ -138,7 +139,7 @@ function TaskHeaderFrame({
 	const tight = panelWidth > 0 && panelWidth < TIGHT_PANEL_WIDTH;
 	const dragging = useRef(false);
 	// A harness task has no terminal: no tmux shortcuts, nothing to show full screen.
-	const hasTerminal = task.agentHost !== "harness";
+	const hasTerminal = !isDev3Variant(task);
 	const terminalFullscreenActive = onToggleTerminalFullscreen
 		? Boolean(isTerminalFullscreen)
 		: Boolean(isFullPage);

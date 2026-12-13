@@ -285,7 +285,10 @@ vi.mock("../account-router", () => ({
 	previewAutoAccount: vi.fn(async () => null),
 }));
 
+const mockedGetAllAgents = vi.hoisted(() => vi.fn((): unknown => []));
 vi.mock("../agents", () => ({
+	// Without Own harness on, the renderer is served exactly the stored list.
+	getRendererAgents: vi.fn(async () => mockedGetAllAgents()),
 	ensureClaudeTrust: vi.fn(),
 	ensureClaudeConfigDir: vi.fn(),
 	ensureCodexTrust: vi.fn(),
@@ -296,7 +299,7 @@ vi.mock("../agents", () => ({
 	supportsPreAssignedSessionId: vi.fn(() => false),
 	resolveCommandForAgent: vi.fn(() => ({ command: "claude", extraEnv: {} })),
 	resolveCommandForProject: vi.fn(() => ({ command: "claude", extraEnv: {} })),
-	getAllAgents: vi.fn(() => []),
+	getAllAgents: mockedGetAllAgents,
 	findConfig: vi.fn(() => undefined),
 	saveAllAgents: vi.fn(),
 }));
@@ -312,6 +315,7 @@ vi.mock("../rpc-handlers/harness-conversation", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../rpc-handlers/harness-conversation")>()),
 	enqueueHarnessPrompt: vi.fn(async () => ({ id: "m1" })),
 	reopenHarnessTask: vi.fn(),
+	dev3LaunchAccount: vi.fn(async () => null),
 }));
 vi.mock("../harness-turn-status", () => ({
 	applyHarnessTurnChange: vi.fn(async () => {}),
@@ -429,6 +433,12 @@ vi.mock("../native-agent-attribution", () => ({
 
 const mockSpawn = vi.fn();
 const mockSpawnSync = vi.fn();
+// Real signals would hit whatever live process owns the fake pids these tests register.
+vi.mock("../process-reaper", async (importOriginal) => ({
+	...await importOriginal<typeof import("../process-reaper")>(),
+	killProcessTree: vi.fn(async () => {}),
+	signalPids: vi.fn(),
+}));
 vi.mock("../spawn", () => ({
 	spawn: (...args: any[]) => mockSpawn(...args),
 	spawnSync: (...args: any[]) => mockSpawnSync(...args),
@@ -509,8 +519,9 @@ import { setupAgentHooks } from "../agent-hooks";
 import { CLAUDE_STATUSLINE_SETTINGS_PATH } from "../rate-limit-monitor";
 import { loadSettings, loadSettingsSync, readSettingsFileStrict, saveSettings } from "../settings";
 import * as repoConfig from "../repo-config";
-import { enqueueHarnessPrompt, reopenHarnessTask } from "../rpc-handlers/harness-conversation";
+import { dev3LaunchAccount, enqueueHarnessPrompt, reopenHarnessTask } from "../rpc-handlers/harness-conversation";
 import { applyHarnessTurnChange } from "../harness-turn-status";
+import { setOwnHarnessEnabled } from "../harness-visibility";
 import * as cowClone from "../cow-clone";
 import * as gitInit from "../git-init-in-place";
 import { listNativeTaskAgents } from "../native-agent-attribution";
@@ -522,6 +533,7 @@ import {
 	finishTaskPreparation,
 	registerPreparationSpawn,
 } from "../preparation-runtime";
+import { signalPids } from "../process-reaper";
 
 // Import handlers and pure helper functions after all mocks are set up
 const {
@@ -3029,6 +3041,12 @@ describe("handlers.saveAgents", () => {
 		await handlers.saveAgents({ agents: agentList as any });
 		expect(agents.saveAllAgents).toHaveBeenCalledWith(agentList);
 	});
+
+	it("never stores the virtual dev3 agent the renderer lists", async () => {
+		const agentList = [{ id: "a1", name: "Claude" }, { id: "builtin-dev3", name: "dev3" }];
+		await handlers.saveAgents({ agents: agentList as any });
+		expect(agents.saveAllAgents).toHaveBeenCalledWith([agentList[0]]);
+	});
 });
 
 // ================================================================
@@ -3093,25 +3111,6 @@ describe("handlers.createTask", () => {
 		expect(result).toEqual(task);
 		expect(data.addTask).toHaveBeenCalledWith(project, "New task", "todo", undefined);
 		expect(git.createWorktree).not.toHaveBeenCalled();
-	});
-
-	it("stores a harness task as one and refuses a harness scratch task", async () => {
-		const project = makeProject();
-		vi.mocked(data.getProject).mockResolvedValue(project);
-		vi.mocked(data.addTask).mockResolvedValue(makeTask({ agentHost: "harness" }));
-
-		await handlers.createTask({ projectId: "proj-1", description: "Harness task", agentHost: "harness" });
-		expect(data.addTask).toHaveBeenCalledWith(project, "Harness task", "todo", { agentHost: "harness" });
-
-		await expect(handlers.createTask({ projectId: "proj-1", description: "", scratch: true, agentHost: "harness" }))
-			.rejects.toThrow(/cannot be a scratch task/);
-	});
-
-	it("refuses the agent-less start for a terminal task", async () => {
-		const project = makeProject();
-		vi.mocked(data.getProject).mockResolvedValue(project);
-		vi.mocked(data.getTask).mockResolvedValueOnce(makeTask({ status: "todo" }));
-		await expect(handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" })).rejects.toThrow(/Only a harness task/);
 	});
 
 	it("creates an in-progress task with worktree + PTY", async () => {
@@ -3544,55 +3543,71 @@ describe("handlers.moveTask", () => {
 		expect(pty.createSession).toHaveBeenCalled();
 	});
 
-	it("starts a harness task with a folder and no PTY, parked quietly in Has Questions until its first message (H4a)", async () => {
+	it("starts a dev3 variant with a folder and no PTY, then queues its description as the first message", async () => {
 		const project = makeProject();
-		const task = makeTask({ status: "todo", worktreePath: null, agentHost: "harness" });
+		const task = makeTask({ status: "todo", worktreePath: null, agentId: "builtin-dev3", configId: "dev3-never-ask" });
 
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
 		mockTaskWrites(task);
-		const push = vi.fn();
-		setPushMessage(push);
 
-		const result = await handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" });
-		expect(result.status).toBe("user-questions");
-		expect(push).not.toHaveBeenCalledWith("cliAttention", expect.anything());
+		const result = await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
+		expect(result.status).toBe("in-progress");
+		// The description goes out once the folder exists, ahead of anything queued meanwhile (decision B).
+		await vi.waitFor(() => expect(enqueueHarnessPrompt).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "task-1", worktreePath: "/tmp/wt" }), task.description, { first: true },
+		));
 		expect(git.createWorktree).toHaveBeenCalled();
 		expect(pty.createSession).not.toHaveBeenCalled();
-		// The description goes out as the first turn, once the folder exists, ahead of anything queued meanwhile (decision B).
-		expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ id: "task-1", worktreePath: "/tmp/wt" }), task.description, { first: true });
 		// Activation lifts the hold a past teardown put on its queue (review 2574 B1).
 		expect(reopenHarnessTask).toHaveBeenCalledWith("task-1");
 	});
 
-	it("starts a harness task whose description could not be queued, and says so on its card (review 2574 N4)", async () => {
-		const task = makeTask({ status: "todo", worktreePath: null, agentHost: "harness" });
+	it("starts a dev3 variant whose description could not be queued, and says so on its card (review 2574 N4)", async () => {
+		const task = makeTask({ status: "todo", worktreePath: null, agentId: "builtin-dev3" });
 		vi.mocked(data.getProject).mockResolvedValue(makeProject());
 		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
 		mockTaskWrites(task);
 		vi.mocked(enqueueHarnessPrompt).mockRejectedValueOnce(new Error("disk full"));
-		const result = await handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" });
-		expect(result.status).toBe("user-questions");
-		expect(applyHarnessTurnChange).toHaveBeenCalledWith(
+		const result = await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
+		expect(result.status).toBe("in-progress");
+		await vi.waitFor(() => expect(applyHarnessTurnChange).toHaveBeenCalledWith(
 			{ projectId: "proj-1", taskId: "task-1" },
 			{ kind: "ended", outcome: "error", error: expect.stringContaining("disk full") },
-		);
+		));
 	});
 
-	it("queues nothing for a harness task started with an empty description", async () => {
-		const task = makeTask({ status: "todo", worktreePath: null, agentHost: "harness", description: "  " });
-		vi.mocked(data.getProject).mockResolvedValue(makeProject());
-		vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
-		mockTaskWrites(task);
-		await handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" });
-		expect(enqueueHarnessPrompt).not.toHaveBeenCalled();
+	it("queues nothing for a dev3 variant started with an empty description or a scratch placeholder", async () => {
+		for (const description of ["  ", "Scratch — 14:32"]) {
+			vi.clearAllMocks();
+			const task = makeTask({ status: "todo", worktreePath: null, agentId: "builtin-dev3", description });
+			vi.mocked(data.getProject).mockResolvedValue(makeProject());
+			vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
+			mockTaskWrites(task);
+			await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
+			await vi.waitFor(() => expect(vi.mocked(data.updateTask).mock.calls.some(([, , patch]) => patch.worktreePath === "/tmp/wt")).toBe(true));
+			expect(enqueueHarnessPrompt).not.toHaveBeenCalled();
+		}
 	});
 
-	it("refuses to start a harness task already started", async () => {
-		vi.mocked(data.getProject).mockResolvedValue(makeProject());
-		vi.mocked(data.getTask).mockResolvedValueOnce(makeTask({ status: "review-by-user", agentHost: "harness" }));
-		await expect(handlers.startHarnessTask({ taskId: "task-1", projectId: "proj-1" }))
-			.rejects.toThrow(/Only a To Do harness task/);
+	it("makes a task with no agent a dev3 variant when dev3 is the Settings default, and never opens a terminal", async () => {
+		setOwnHarnessEnabled(true);
+		try {
+			vi.mocked(loadSettingsSync).mockReturnValue({ defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes" } as any);
+			vi.mocked(dev3LaunchAccount).mockResolvedValueOnce({ id: "acct-work", label: "Work" });
+			const task = makeTask({ status: "todo", worktreePath: null, agentId: undefined, configId: undefined });
+			vi.mocked(data.getProject).mockResolvedValue(makeProject());
+			vi.mocked(git.createWorktree).mockResolvedValue({ worktreePath: "/tmp/wt", branchName: "dev3/t" });
+			mockTaskWrites(task);
+			await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
+			// In the write that starts it: the only moment a task may become a dev3 variant.
+			expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), "task-1", expect.objectContaining({ agentId: "builtin-dev3", configId: "dev3-ask-changes", accountId: "acct-work", accountLabel: "Work", status: "in-progress" }), { ifStatus: "todo" });
+			await vi.waitFor(() => expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ agentId: "builtin-dev3" }), task.description, { first: true }));
+			expect(pty.createSession).not.toHaveBeenCalled();
+		} finally {
+			setOwnHarnessEnabled(false);
+			vi.mocked(loadSettingsSync).mockReturnValue({ playSoundOnTaskComplete: false } as any);
+		}
 	});
 
 	it("aborts preparation before worktree creation when stage persistence fails", async () => {
@@ -5568,7 +5583,7 @@ describe("activateTask", () => {
 			"",
 			"/tmp/wt",
 			undefined,
-			{ resume: true, projectEnv: {}, protocolMode: "worktree" },
+			expect.objectContaining({ resume: true, projectEnv: {}, protocolMode: "worktree", autoRouting: expect.objectContaining({ reservationKey: "k" }) }),
 		);
 	});
 
@@ -5639,7 +5654,7 @@ describe("activateTask", () => {
 			"builtin-claude",
 			null,
 			expect.objectContaining({ worktreePath: "/tmp/wt" }),
-			{ resume: true, projectEnv: {}, protocolMode: "worktree" },
+			expect.objectContaining({ resume: true, projectEnv: {}, protocolMode: "worktree", autoRouting: expect.objectContaining({ reservationKey: "k" }) }),
 		);
 		expect(agents.resolveCommandForProject).not.toHaveBeenCalled();
 	});
@@ -7114,8 +7129,8 @@ describe("handlers.cancelTaskPreparation", () => {
 		});
 
 		await vi.waitFor(() => {
-			expect(mockSpawn).toHaveBeenCalledWith(["kill", "-9", "111"], expect.anything());
-			expect(mockSpawn).toHaveBeenCalledWith(["kill", "-9", "222"], expect.anything());
+			expect(signalPids).toHaveBeenCalledWith([111], "SIGKILL");
+			expect(signalPids).toHaveBeenCalledWith([222], "SIGKILL");
 		});
 		finishTaskPreparation(task.id, runId);
 		await Promise.resolve();
@@ -7191,7 +7206,7 @@ describe("handlers.cancelTaskPreparation", () => {
 			});
 
 			await vi.waitFor(() => {
-				expect(mockSpawn).toHaveBeenCalledWith(["kill", "-9", "333"], expect.anything());
+				expect(signalPids).toHaveBeenCalledWith([333], "SIGKILL");
 			});
 			finishTaskPreparation(task.id, runId);
 			await Promise.resolve();
@@ -8527,7 +8542,7 @@ describe("handlers.getPtyUrl", () => {
 
 	it("launches nothing and raises no error for a harness task, whose view may ask before it knows the task's host", async () => {
 		const project = makeProject();
-		const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt", agentHost: "harness" });
+		const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt", agentId: "builtin-dev3" });
 		vi.mocked(pty.hasSession).mockReturnValue(false);
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(false);
 		vi.mocked(pty.getPtyPort).mockReturnValue(9999);
@@ -9383,7 +9398,7 @@ describe("handlers.downloadUpdate", () => {
 
 	it("downloads update for configured channel", async () => {
 		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable" } as any);
-		vi.mocked(updater.downloadUpdateForChannel).mockResolvedValue({ ok: true });
+		vi.mocked(updater.downloadUpdateForChannel).mockResolvedValue({ ok: true, replacedReady: false });
 
 		const result = await handlers.downloadUpdate();
 		expect(result).toEqual({ ok: true });
@@ -9397,6 +9412,16 @@ describe("handlers.applyUpdate", () => {
 	it("delegates to updater.applyUpdate", async () => {
 		await handlers.applyUpdate();
 		expect(updater.applyUpdate).toHaveBeenCalledOnce();
+	});
+
+	it("clears the download indicator when the apply fails", async () => {
+		const push = vi.fn();
+		setPushMessage(push);
+		vi.mocked(updater.applyUpdate).mockRejectedValueOnce(new Error("swap failed"));
+
+		await expect(handlers.applyUpdate()).rejects.toThrow("swap failed");
+
+		expect(push).toHaveBeenCalledWith("updateDownloadProgress", { status: "idle" });
 	});
 });
 
@@ -11841,6 +11866,15 @@ describe("handlers.spawnAgentInTask", () => {
 			sessionState: { panes: [expect.objectContaining({ main: false })] },
 		}));
 		expect(push).toHaveBeenCalledWith("taskUpdated", { projectId: project.id, task: updatedTask });
+	});
+
+	it("refuses a dev3 task plainly, before touching tmux or the task", async () => {
+		(data.getProject as any).mockResolvedValue(makeProject());
+		(data.getTask as any).mockResolvedValue(makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", agentId: "builtin-dev3" }));
+		await expect(handlers.spawnAgentInTask({ taskId: "abcd1234-full-id", projectId: "proj-1", agentId: "builtin-claude", configId: "claude-default" }))
+			.rejects.toThrow("runs in dev3's own harness and has no terminal: no other agent can join it");
+		expect(mockSpawn).not.toHaveBeenCalled();
+		expect(data.updateTask).not.toHaveBeenCalled();
 	});
 
 	describe("column placement", () => {
@@ -14964,7 +14998,7 @@ describe("launchTaskPty", () => {
 	// Every terminal launch passes here: resume, wake, a reattach, a retry.
 	it("never opens a terminal for a harness task", async () => {
 		const project = makeProject();
-		const task = makeTask({ agentHost: "harness" });
+		const task = makeTask({ agentId: "builtin-dev3" });
 
 		await expect(launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default")).rejects.toThrow(/has no terminal session/);
 		expect(pty.createSession).not.toHaveBeenCalled();
@@ -15025,15 +15059,114 @@ describe("launchTaskPty", () => {
 		);
 	});
 
-	it("never hands a resume the routing context", async () => {
+	it("hands a resume the routing context", async () => {
 		const project = makeProject();
 		const task = makeTask({ accountId: "acct-a" });
 
 		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1" });
 
 		const options = vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3];
-		expect(options).not.toHaveProperty("autoRouting");
-		expect(options).toMatchObject({ accountId: "acct-a", resume: true });
+		expect(options).toMatchObject({ accountId: "acct-a", resume: true, autoRouting: { reservationKey: "k" } });
+	});
+
+	it("hands neither a reconnect nor a plain-shell launch the routing context", async () => {
+		const project = makeProject();
+		const task = makeTask();
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1", skipSessionPersist: true });
+		expect(vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3]).not.toHaveProperty("autoRouting");
+
+		await launchTaskPty(project, task, "/tmp/wt", null, null, false, false, { shellNotice: "parked" });
+		expect(accountRouter.autoRoutingContext).not.toHaveBeenCalled();
+		expect(vi.mocked(agents.resolveCommandForAgent)).toHaveBeenCalledTimes(1);
+	});
+
+	it("pins Auto's pick for a resume whose stored account was removed", async () => {
+		const project = makeProject();
+		const task = makeTask({ accountId: "acct-gone" });
+		const reason = { code: "lowest-short" as const, short: 20, nextShort: 60 };
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({
+			command: "claude", extraEnv: {}, agent: { baseCommand: "claude" }, resolvedAccountId: "acct-b", staleAccountDropped: true,
+			accountPick: { accountId: "acct-b", label: "B", reason },
+		} as never);
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1", accountId: "acct-gone" });
+
+		const patch = vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates).find((u) => u.sessionState);
+		expect(patch).toMatchObject({ accountId: "acct-b", accountPick: { reason } });
+		expect(patch?.sessionState?.panes[0].accountId).toBe("acct-b");
+	});
+
+	it("keeps the system login of a resume as null", async () => {
+		const project = makeProject();
+		const task = makeTask({ accountId: null });
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({
+			command: "claude", extraEnv: {}, agent: { baseCommand: "claude" }, resolvedAccountId: null,
+		} as never);
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1", accountId: null });
+
+		expect(vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3]).toMatchObject({ accountId: null });
+		const patch = vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates).find((u) => u.sessionState);
+		expect(patch).not.toHaveProperty("accountPick");
+		expect(patch?.sessionState?.panes[0].accountId).toBeNull();
+	});
+
+	it("routes a conversation-less fresh session like a first launch, whatever the agent", async () => {
+		const project = makeProject();
+		const task = makeTask({ accountId: undefined });
+		const reason = { code: "lowest-short" as const, short: 20, nextShort: 60 };
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({
+			command: "codex", extraEnv: {}, agent: { baseCommand: "codex" }, resolvedAccountId: "acct-c",
+			accountPick: { accountId: "acct-c", label: "C", reason },
+		} as never);
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-codex", "codex-default", false, true, { freshSessionId: "new-id" });
+
+		const options = vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3];
+		expect(options).toMatchObject({ sessionId: "new-id", autoRouting: { reservationKey: "k" } });
+		expect(options).not.toHaveProperty("resume");
+		const patch = vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates).find((u) => u.sessionState);
+		expect(patch).toMatchObject({ accountId: "acct-c", accountPick: { reason } });
+		expect(patch?.sessionState?.panes[0].accountId).toBe("acct-c");
+	});
+
+	it("pins Auto's pick for a resume that had no account, on the task and the pane", async () => {
+		const project = makeProject();
+		const task = makeTask({ accountId: undefined });
+		const reason = { code: "lowest-short" as const, short: 20, nextShort: 60 };
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({
+			command: "claude", extraEnv: {}, agent: { baseCommand: "claude" }, resolvedAccountId: "acct-b",
+			accountPick: { accountId: "acct-b", label: "B", reason },
+		} as never);
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1", accountId: undefined });
+
+		const patch = vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates).find((u) => u.sessionState);
+		expect(patch).toMatchObject({ accountId: "acct-b", accountPick: { reason } });
+		expect(patch?.sessionState?.panes[0].accountId).toBe("acct-b");
+	});
+
+	it("keeps the saved account on a resume that Auto did not route", async () => {
+		const project = makeProject();
+		const task = makeTask({ accountId: "acct-a" });
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({
+			command: "claude", extraEnv: {}, agent: { baseCommand: "claude" }, resolvedAccountId: "acct-a",
+		} as never);
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1", accountId: "acct-a" });
+
+		const patch = vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates).find((u) => u.sessionState);
+		expect(patch).not.toHaveProperty("accountPick");
+		expect(patch?.sessionState?.panes[0].accountId).toBe("acct-a");
+	});
+
+	it("releases the reservation when a resume's routing fails", async () => {
+		vi.mocked(agents.resolveCommandForAgent).mockRejectedValueOnce(new Error("no eligible account"));
+
+		await expect(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1" })).rejects.toThrow("no eligible account");
+
+		expect(accountRouter.releaseAccountReservation).toHaveBeenCalledWith(expect.stringMatching(/^task-/));
 	});
 
 	it("routes a never-started relaunch like a first launch and pins the new pick on the pane", async () => {
@@ -15502,6 +15635,20 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 			}),
 		);
 		expect(result.customColumnId).toBe("col-aaa");
+	});
+
+	it("changes only the status of a card kept in its custom column, and clears the column without keepCustomColumn", async () => {
+		const col = { id: "col-aaa", name: "Alpha", color: "#ff0000", llmInstruction: "" };
+		const project = makeProject({ customColumns: [col] });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+
+		mockTaskWrites(makeTask({ status: "in-progress", customColumnId: "col-aaa" }));
+		const kept = await handlers.moveTask({ taskId: "task-1", projectId: "proj-1", newStatus: "review-by-user", keepCustomColumn: true });
+		expect(kept).toMatchObject({ status: "review-by-user", customColumnId: "col-aaa" });
+
+		mockTaskWrites(makeTask({ status: "in-progress", customColumnId: "col-aaa" }));
+		const cleared = await handlers.moveTask({ taskId: "task-1", projectId: "proj-1", newStatus: "review-by-user" });
+		expect(cleared).toMatchObject({ status: "review-by-user", customColumnId: null });
 	});
 
 	it("resumes completed task when moved to custom column", async () => {

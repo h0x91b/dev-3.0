@@ -22,7 +22,7 @@ import { readReasonFlag } from "../approval-reason";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
 import { handleTasks } from "./tasks";
 import { parseResumeAccountFlag, reportResumeOutcome } from "./agent";
-import type { CliHibernateOutcome, CliWakeOutcome } from "../../shared/task-hibernate";
+import { type CliHibernateOutcome, type CliWakeOutcome, WAKE_MODE_REQUIRED_ERROR } from "../../shared/task-hibernate";
 import { SELF_COMPLETION_HINT, buildTaskShowJson, describeTaskEpic, describeTaskOrigin, type ShownTask } from "../task-json";
 import { exitEpicRequestFailed } from "./epic";
 import { withBooleanFlags } from "./spaces";
@@ -1510,25 +1510,29 @@ async function hibernateTaskCommand(args: ParsedArgs, socketPath: string, contex
 /** `dev3 task wake --resume|--shell` — the wake screen's two buttons. */
 async function wakeTaskCommand(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
 	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "resume", "shell", "allow-agent-latest", "account", "json", "reason"]);
-	const usage = "Usage: dev3 task wake [<id>|--task <id>] --resume [--allow-agent-latest] [--account <id|system>] | --shell [--reason <text>] [--json]";
+	const usage = "Usage: dev3 task wake [<id>|--task <id>] --resume [--allow-agent-latest] [--account <id|system>] | --shell [--reason <text>] [--json]\n(a dev3 task takes neither --resume nor --shell)";
 	rejectFlagValues(args, ["resume", "shell", "allow-agent-latest", "json"], usage);
 	const resume = "resume" in args.flags;
 	const shell = "shell" in args.flags;
-	if (resume === shell) exitUsage(`Pass exactly one of --resume or --shell.\n${usage}`);
+	if (resume && shell) exitUsage(`Pass only one of --resume or --shell.\n${usage}`);
 	if (shell && "allow-agent-latest" in args.flags) exitUsage("--allow-agent-latest only applies to --resume.");
 	if (shell && "account" in args.flags) exitUsage("--account only applies to --resume.");
 	const json = "json" in args.flags;
 	const params = sessionActionParams(args, context, usage);
-	params.mode = resume ? "resume" : "shell";
+	if (resume || shell) params.mode = resume ? "resume" : "shell";
 	if (resume) params.allowAgentLatest = "allow-agent-latest" in args.flags;
 	const accountId = resume ? parseResumeAccountFlag(args) : undefined;
 	if (accountId !== undefined) params.accountId = accountId;
 	const resp = await sendSessionAction(socketPath, "task.wake", params, "wake");
+	if (!resp.ok && resp.error === WAKE_MODE_REQUIRED_ERROR) exitUsage(`${resp.error}\n${usage}`);
 	if (!resp.ok) exitError(resp.error || "Failed to wake the task");
 	const result = resp.data as CliWakeOutcome;
 	if (result.outcome === "resume") return reportResumeOutcome(result.resume, json);
 	if (json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 	switch (result.outcome) {
+		case "woke-dev3":
+			if (!json) process.stdout.write(`Woke task ${formatTaskRef(result.seq)}; its agent now answers what waited in its inbox.\n`);
+			return;
 		case "woke-shell":
 			if (!json) process.stdout.write(`Woke task ${formatTaskRef(result.seq)} with a plain shell (${result.backend}); the agent was not started and its saved conversation is kept.\n`);
 			return;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
 	HarnessBlock,
-	HarnessComposerChoice,
+	HarnessModelRef,
 	HarnessConversation,
 	HarnessConversationEvent,
 	HarnessToolResult,
@@ -41,6 +41,10 @@ export interface HarnessTurnEnd {
 	runId: string;
 	outcome: string;
 	error?: string;
+	/** The agent extension whose failed load stopped the turn. */
+	extension?: { id: string; name: string };
+	/** The prompt never reached the model: the message the user sent was not sent. */
+	notRun?: boolean;
 }
 
 export type HarnessConversationState =
@@ -49,6 +53,11 @@ export type HarnessConversationState =
 	| { status: "ready"; conversation: HarnessConversation };
 
 export const HARNESS_EVENT = "rpc:harnessConversationEvent";
+
+/** The turn running now: the host's record, or one pushed since the conversation was read. */
+export function runningRunIdOf(conversation: Pick<HarnessConversation, "runningRunId">, live: HarnessLiveTurn | null): string | null {
+	return conversation.runningRunId ?? live?.runId ?? null;
+}
 
 export function useHarnessConversation(projectId: string, taskId: string) {
 	const [state, setState] = useState<HarnessConversationState>({ status: "loading" });
@@ -94,9 +103,21 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				return;
 			}
 			if (event.kind === "turn-ended") {
-				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error });
+				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error, ...(event.extension ? { extension: event.extension } : {}), ...(event.notRun ? { notRun: true } : {}) });
 				// The stored transcript replaces the streamed text once it is read back.
 				void reload();
+				return;
+			}
+			if (event.kind === "restarted") {
+				setLive(null);
+				setEnded(null);
+				setTools({});
+				void reload();
+				return;
+			}
+			if (event.kind === "approval") {
+				const approval = event.approval;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, approval } } : current));
 				return;
 			}
 			if (event.kind === "queued") {
@@ -123,13 +144,13 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
 	}, [projectId, taskId, reload]);
 
-	const setChoice = useCallback(
-		async (choice: HarnessComposerChoice) => {
-			const composer = await api.request.setHarnessComposerChoice({ projectId, taskId, choice });
+	const setModel = useCallback(
+		async (model: HarnessModelRef | null) => {
+			const composer = await api.request.setHarnessModel({ projectId, taskId, model });
 			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer } } : current));
 		},
 		[projectId, taskId],
 	);
 
-	return { state, live, tools, ended, reload, setChoice };
+	return { state, live, tools, ended, reload, setModel };
 }

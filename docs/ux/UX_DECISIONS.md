@@ -750,17 +750,13 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 - **Rule:** "After task" is a third mode of the launch modal's Launch later panel (task picker + completed/merged, agent from the variant row); the card chip shares the deferred-timer slot with a Start now / Remove popover (agent-armed: plus a "Start without asking" checkbox, confirmed on enable), and the To Do context menu opens that panel or removes it. Yaml `deferred_timer_chip`.
 - **Why:** a deferred launch like Start in. The menu opens the same panel, never a second picker; no × on the chip (strip is full). `decisions/2026/11/05/start-after-conditional-launch.md`.
 
-## 2026-11-09 — Number keys can follow spaces
-- **Rule:** an opt-in Keyboard setting interleaves spaces with standalone projects in one draggable dashboard order; ⌘1–9 follow it, a space opens its board, ⌘0 stays Operations. Bible §10 space order.
-- **Why:** digits by project skipped past grouped work. Rejected per-key pinning (manual, user-rejected) and slot-of-first-member (not movable). Off = unchanged.
+2026-11-09 — Number keys can follow spaces (opt-in): now bible §10 space order. Why: digits by project skipped grouped work. Rejected per-key pinning and slot-of-first-member.
 
 ## 2026-11-16 — The phone actions sheet is the complete inventory
 - **Rule:** Full screen (first) and Hibernate (last) are narrow sheet rows; narrow offers no hiding and ignores personal hiding (Simplified Mode still trims). Card long-press stays the drag; move = status-rail tap. Bible §12.3, §5.10.
 - **Why:** no touch path existed and hidden rows had no restore on a phone. Rejected a restore row and a per-user mobile button setting. `decisions/2026/11/16/phone-task-actions-sheet-is-the-complete-inventory.md`.
 
-## 2026-11-21 — Surfaces become plugin slots, internal first
-- **Rule:** two slot kinds, replace (chooser + built-in fallback) and contribution (host owns order and budget); extensions are add-only and get slots only after every surface has moved internally. Bible §5.12, yaml `plugin_slots`.
-- **Why:** no sandbox, so replacing Push or Accounts is a phishing surface; rejected opening each slot as soon as it landed. `decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`.
+2026-11-21 — Surfaces become plugin slots, internal first: now bible §5.12, yaml `plugin_slots`. Why: `decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`.
 
 ## 2026-11-22 — Finished-task detail is a contribution slot; the draft editor is not
 - **Rule:** `taskDetailSections` covers the archived view's body (`main`, `meta`), built-ins first; extensions read-only, 2 sections then `More from extensions (N)`, 3 meta rows. Bible §5.12, §9.
@@ -776,4 +772,8 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 
 2026-12-02 - `owner/repo#N` in task text is the same chip, opening on GitHub; hover reads it through gh as the board's account. Bare `#N` stays text (bible §10). Why: decisions/2026/12/02/github-issue-refs-in-task-text.md.
 
-2026-12-12 — A harness task's conversation takes the terminal's slot: one docked composer owns send, Stop and the account+model pick (bible §5, yaml `harness_conversation`). Why: D4 keeps pickers host-owned; rejected a header picker (task-wide config next to object actions) and a modal composer. H3: tool calls and thinking are collapsed cards in reading order (rejected a side drawer); remote images load on click. `decisions/2026/12/09/own-harness-design.md`.
+2026-12-12 — Harness conversation replaces the terminal slot; one docked composer (bible §5).
+2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
+2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, account row = its own harness accounts, no "Runs in" on New Task. Why: one launch pipeline; `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`.
+2026-12-12 — dev3 variant: account fixed (read-only label); the model is picked like `/model`, saved on the task, divider in the transcript. Rejected: per-message account.
+2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
