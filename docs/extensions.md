@@ -254,8 +254,8 @@ export default function (pi) {
 - **One file, checked twice.** dev3 writes a copy of the consented bytes named by their hash (`<id>/<sha256>.js`);
   the agent's worker reads it, hashes it again and runs exactly the bytes it hashed, with no transform cache in
   between. `agent.js` may import only node builtins (`node:fs`, `fs`) and the pi packages dev3 bundles
-  (`@earendil-works/pi-*`, `typebox`, `@sinclair/typebox`): a static or literal import of anything else, or a literal
-  `import.meta.require(` / `module.require(`, fails the load. Bundle what you need into it. This check catches a
+  (`@earendil-works/pi-*`, `typebox`, `@sinclair/typebox`): a static or literal import of anything else, or any use of
+  `import.meta.require` / `module.require` (called, aliased or bracketed, even inside a comment), fails the load. Bundle what you need into it. This check catches a
   dependency you forgot to bundle; it is not a sandbox, since a computed `import()`, `createRequire` or a child
   process still reach other code.
 - **Fails closed.** An agent part that cannot load (refused, changed, or throwing while it loads) fails the turn

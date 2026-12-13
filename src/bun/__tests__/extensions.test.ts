@@ -21,7 +21,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 	};
 });
 
-import { activeAgentExtensions, consentedAgentCopy, EXTENSION_CHANGED_WHILE_REVIEWING, getExtensionsOverview, onExtensionsStateChanged, readExtensionSource, setExtensionEnabled } from "../extensions";
+import { activeAgentExtensions, consentedAgentCopy, EXTENSION_CHANGED_WHILE_REVIEWING, getExtensionsOverview, onExtensionsStateChanged, readExtensionSource, setBuiltinBoardViewEnabled, setExtensionEnabled, setExtensionsKillSwitch } from "../extensions";
 import { extensionsHandlers } from "../rpc-handlers/extensions";
 import { runAsRemoteRpc } from "../rpc-origin";
 
@@ -414,6 +414,18 @@ describe("an agent part (API 1.4.0, harness trusted tier)", () => {
 		stop();
 		await setExtensionEnabled("focus-list", true);
 		expect(listener).toHaveBeenCalledTimes(1);
+	});
+
+	it("stays quiet on a write that cannot change which agent parts load (review 2594 D2)", async () => {
+		const listener = vi.fn();
+		const stop = onExtensionsStateChanged(listener);
+		await setBuiltinBoardViewEnabled("builtin:table", false);
+		await setExtensionEnabled("focus-list", true);
+		await setExtensionsKillSwitch(true);
+		expect(listener).not.toHaveBeenCalled();
+		await setExtensionsKillSwitch(false);
+		expect(listener).toHaveBeenCalledTimes(1);
+		stop();
 	});
 
 	it("installs an agent-only extension with no index.js, which the renderer never gets", async () => {

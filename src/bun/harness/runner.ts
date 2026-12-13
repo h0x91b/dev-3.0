@@ -182,6 +182,11 @@ export async function stopAllHarnessWorkers(reason: string): Promise<void> {
 	await Promise.all(all.map((worker) => worker.terminate(reason)));
 }
 
+/** Test-only: entries the map still holds, dead workers included, so pruning is observable. */
+export function _harnessWorkerEntryCount(): number {
+	return workers.size;
+}
+
 export function _resetHarnessRuntime(): void {
 	paths = null;
 	stopWatchingExtensions?.();

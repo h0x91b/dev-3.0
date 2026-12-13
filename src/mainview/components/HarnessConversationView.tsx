@@ -293,6 +293,20 @@ function TurnEndLine({ end }: { end: HarnessTurnEnd }) {
 function DisableExtension({ extension }: { extension: { id: string; name: string } }) {
 	const t = useT();
 	const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+	// Reopened after a Disable: the failure is still the newest turn's, but the extension is already off (review 2594 D3).
+	useEffect(() => {
+		let current = true;
+		api.request.listExtensions().then(
+			(overview) => {
+				const ext = overview.extensions.find((candidate) => candidate.id === extension.id);
+				if (current && (!overview.enabled || ext?.status === "disabled")) setState((now) => (now === "idle" ? "done" : now));
+			},
+			() => {},
+		);
+		return () => {
+			current = false;
+		};
+	}, [extension.id]);
 	const disable = async () => {
 		setState("busy");
 		try {
@@ -439,6 +453,27 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 		setStuck(true);
 	};
 
+	// The newest turn's end, still said after a reopen: one that never sent its prompt gives its window the text back
+	// (review 2595 W1), and one an agent extension failed keeps its Disable (review 2594 W4). Memoized: the composer's
+	// restore effect depends on it, and a stream of deltas must not re-run it (review 2595 D-N1).
+	const conversationNow = state.status === "ready" ? state.conversation : null;
+	const idle = conversationNow !== null && runningRunIdOf(conversationNow, live) === null;
+	const unsent = idle ? conversationNow.unsentTurn : null;
+	const failed = idle ? conversationNow.extensionFailure : null;
+	const shownEnd = useMemo((): HarnessTurnEnd | null => {
+		if (ended) return ended;
+		const lastRun = unsent ?? (failed ? { runId: failed.runId, outcome: "error", error: failed.error } : null);
+		if (!lastRun) return null;
+		const failedHere = failed && failed.runId === lastRun.runId ? failed : null;
+		return {
+			runId: lastRun.runId,
+			outcome: lastRun.outcome,
+			error: failedHere ? failedHere.error : lastRun.error,
+			...(unsent ? { notRun: true } : {}),
+			...(failedHere ? { extension: { id: failedHere.id, name: failedHere.name } } : {}),
+		};
+	}, [ended, unsent, failed]);
+
 	if (state.status === "loading") {
 		return (
 			<section data-testid="harness-conversation-view" className="flex h-full w-full items-center justify-center bg-base text-xs text-fg-muted" aria-busy="true">
@@ -461,23 +496,6 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 
 	const { composer, interrupted, newerVersion, queued } = state.conversation;
 	const running = runningRunIdOf(state.conversation, live);
-	// The newest turn's end, still said after a reopen: one that never sent its prompt gives its window the text back
-	// (review 2595 W1), and one an agent extension failed keeps its Disable (review 2594 W4).
-	const unsent = running === null ? state.conversation.unsentTurn : null;
-	const failed = running === null ? state.conversation.extensionFailure : null;
-	const lastRun = unsent ?? (failed ? { runId: failed.runId, outcome: "error", error: failed.error } : null);
-	const failedHere = failed && failed.runId === lastRun?.runId ? failed : null;
-	const shownEnd: HarnessTurnEnd | null =
-		ended ??
-		(lastRun
-			? {
-					runId: lastRun.runId,
-					outcome: lastRun.outcome,
-					error: failedHere ? failedHere.error : lastRun.error,
-					...(unsent ? { notRun: true } : {}),
-					...(failedHere ? { extension: { id: failedHere.id, name: failedHere.name } } : {}),
-				}
-			: null);
 	// The host's own record of the question, not one read from the transcript; gone once any turn starts.
 	const pendingQuestion = running === null && !newerVersion ? state.conversation.question : null;
 	// The host's record of the parked batch (H4b-2a), with its expiry checked on the host.

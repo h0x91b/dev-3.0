@@ -91,40 +91,57 @@ export async function loadTrustHashes(): Promise<ExtensionTrustHashesFile> {
 
 async function updateTrustHashes(change: (file: ExtensionTrustHashesFile) => void): Promise<void> {
 	const filePath = trustHashesFilePath();
-	await withFileLock(filePath, async () => {
+	const changed = await withFileLock(filePath, async () => {
 		const { file, unreadable } = await readTrustHashes();
 		// The next write replaces it, so keep a copy of what could not be read for whoever repairs it.
 		if (unreadable) await copyFile(filePath, `${filePath}.unreadable`);
+		const before = agentPins(file);
 		change(file);
 		await mkdir(DEV3_HOME, { recursive: true });
 		await atomicWriteFile(filePath, JSON.stringify(normalizeTrustHashes(file), null, 2));
+		return agentPins(file) !== before;
 	});
+	if (changed) notifyAgentSetChanged();
 }
 
 const stateListeners = new Set<() => void>();
 
-/** Called after every write of the store's state (enable, consent, the kill switch, remove); returns the unsubscribe. */
+/**
+ * Called after a write that can change which agent parts a turn loads: enable, consent, the kill switch, remove, a
+ * new agent pin. A board-view toggle is not one (review 2594 D2). Returns the unsubscribe.
+ */
 export function onExtensionsStateChanged(listener: () => void): () => void {
 	stateListeners.add(listener);
 	return () => stateListeners.delete(listener);
 }
+
+function notifyAgentSetChanged(): void {
+	for (const listener of stateListeners) {
+		try {
+			listener();
+		} catch {
+			// A listener's failure never fails the user's toggle.
+		}
+	}
+}
+
+const agentPins = (file: ExtensionTrustHashesFile): string =>
+	JSON.stringify(Object.entries(file.extensions).map(([id, pin]) => [id, (pin as { agentSha256?: string }).agentSha256 ?? null]).sort());
+
+const agentRelevantState = (state: ExtensionsStateFile): string =>
+	JSON.stringify([state.enabled ?? true, [...state.disabledExtensions].sort(), Object.entries(state.trust).sort(([a], [b]) => a.localeCompare(b))]);
 
 /** Read-modify-write under the file lock, so two windows toggling at once never lose a change. */
 export async function updateExtensionsState(change: (state: ExtensionsStateFile) => void): Promise<ExtensionsStateFile> {
 	const filePath = stateFilePath();
 	return withFileLock(filePath, async () => {
 		const state = await loadExtensionsState();
+		const before = agentRelevantState(normalizeExtensionsState(state));
 		change(state);
 		const normalized = normalizeExtensionsState(state);
 		await mkdir(DEV3_HOME, { recursive: true });
 		await atomicWriteFile(filePath, JSON.stringify(normalized, null, 2));
-		for (const listener of stateListeners) {
-			try {
-				listener();
-			} catch {
-				// A listener's failure never fails the user's toggle.
-			}
-		}
+		if (agentRelevantState(normalized) !== before) notifyAgentSetChanged();
 		return normalized;
 	});
 }

@@ -20,6 +20,7 @@ const request = vi.hoisted(() => ({
 	readFilePreview: vi.fn(),
 	readHarnessImage: vi.fn(async (_params: { projectId: string; taskId: string; src: string }): Promise<{ dataUrl: string | null }> => ({ dataUrl: null })),
 	setExtensionEnabled: vi.fn(async (_params: { id: string; enabled: boolean }) => undefined),
+	listExtensions: vi.fn(),
 }));
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock("../../toast", () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
@@ -89,6 +90,7 @@ beforeEach(() => {
 	request.abortHarnessTurn.mockResolvedValue({ aborted: true });
 	request.answerHarnessQuestion.mockResolvedValue({ answered: true });
 	request.decideHarnessApproval.mockResolvedValue({ decided: true });
+	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
 });
 
 describe("HarnessReplyMarkdown", () => {
@@ -1463,6 +1465,17 @@ describe("a turn an agent extension failed (H5b-2)", () => {
 		expect(screen.getByRole("button", { name: "Disable Agent probe" })).toBeInTheDocument();
 		push({ runId: "run-1", kind: "turn-started", prompt: "again", at: "" });
 		expect(screen.queryByTestId("harness-turn-end")).toBeNull();
+	});
+
+	it("says the extension is already off when the reopened failure's extension was disabled (review 2594 D3)", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ messages: [{ id: "u1", role: "user", text: "hi", at: "" }], extensionFailure: { runId: "run-0", id: "probe", name: "Agent probe", error: "boom" } }),
+		);
+		request.listExtensions.mockResolvedValue({ enabled: true, extensions: [{ id: "probe", status: "disabled" }] });
+		renderView();
+		expect(await screen.findByTestId("harness-extension-disabled")).toHaveTextContent("Agent probe is off for every dev3 task. Send again to run without it.");
+		expect(screen.queryByTestId("harness-disable-extension")).toBeNull();
+		expect(screen.getByTestId("harness-turn-end")).toHaveTextContent("failed to load its agent part");
 	});
 
 	it("keeps Disable and pi's error when the reopened turn is both unsent and an extension's failure", async () => {
