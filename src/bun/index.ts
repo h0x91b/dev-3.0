@@ -24,6 +24,9 @@ import {
 	getLocalVersion,
 	downloadUpdateForChannel,
 	isUpdateAlreadyReady,
+	onUpdaterDownloadProgress,
+	attachUpdaterStatusFeed,
+	shouldAnnounceDownload,
 	updatesDisabled,
 } from "./updater";
 import { loadSettings, loadSettingsSync } from "./settings";
@@ -1016,6 +1019,9 @@ const sendUpdateProgress = (status: string, progress?: number) => {
 	pushEverywhere("updateDownloadProgress", { status, progress });
 };
 
+onUpdaterDownloadProgress(sendUpdateProgress);
+attachUpdaterStatusFeed();
+
 // --- Menu Event Handlers ---
 
 Electrobun.events.on("application-menu-clicked", async (e) => {
@@ -1071,12 +1077,11 @@ Electrobun.events.on("application-menu-clicked", async (e) => {
 			} else if (result.updateAvailable) {
 				// Already downloaded — answer instantly with the ready prompt instead
 				// of downloading the same tar again (issue #1072).
-				if (isUpdateAlreadyReady(result.version)) {
+				if (isUpdateAlreadyReady(result.hash)) {
 					sendUpdateProgress("idle");
 					pushEverywhere("updateAvailable", {
 						version: result.version,
 						changelog: result.changelog,
-						reminder: true,
 					});
 					return;
 				}
@@ -1147,16 +1152,16 @@ startAutoCheck(
 		const dlResult = await downloadUpdateForChannel(settings.updateChannel, sendUpdateProgress);
 		if (dlResult.ok) {
 			log.info("Auto-download complete, notifying renderer", { version });
-			pushEverywhere("updateAvailable", { version, changelog });
+			const silent = !shouldAnnounceDownload(dlResult.replacedReady);
+			pushEverywhere("updateAvailable", silent ? { version, changelog, silent: true } : { version, changelog });
 		} else {
 			log.error("Auto-download failed", { error: dlResult.error });
 			sendUpdateProgress("error");
 		}
 	},
-	sendUpdateProgress,
 	(version, changelog) => {
 		log.info("Re-prompting for the downloaded update", { version });
-		pushEverywhere("updateAvailable", { version, changelog, reminder: true });
+		pushEverywhere("updateAvailable", { version, changelog });
 	},
 );
 
