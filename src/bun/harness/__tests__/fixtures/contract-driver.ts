@@ -593,6 +593,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			npmCommand: join(workDir, "npm-command-ran.txt"),
 			mcp: join(workDir, "mcp-server-ran.txt"),
 			authCommand: join(workDir, "auth-command-ran.txt"),
+			signOutCommand: join(workDir, "sign-out-command-ran.txt"),
 		};
 		const appendTo = (marker: string) => `echo ran >> ${JSON.stringify(marker)}`;
 		mkdirSync(join(agentDir, "extensions"), { recursive: true });
@@ -633,6 +634,18 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			models: await worker.models().then(() => null, (error: Error) => error.message),
 			signInProviders: await worker.signInProviders().then(() => null, (error: Error) => error.message),
 		};
+		// C-N2: signing out of that account still works, and is what clears it, without resolving the command.
+		const signOut = async (auth: Record<string, unknown>) => {
+			writeFileSync(join(agentDir, "auth.json"), JSON.stringify(auth));
+			const error = await worker.signOut("fake").then(() => null, (failure: Error) => failure.message);
+			return { error, authLeft: Object.keys(JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"))) };
+		};
+		const plainKeys = { fake: { type: "api_key", key: "plain" }, other: { type: "api_key", key: "kept" } };
+		// Review 2599 N5: a marker of its own. A runtime built for the sign-out resolves this key at create (measured).
+		const signedOut = await signOut({ ...plainKeys, fake: { type: "api_key", key: `!${appendTo(markers.signOutCommand)}` } });
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl, `!${appendTo(markers.signOutCommand)}`));
+		const stillRefused = await signOut(plainKeys);
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 		writeFileSync(join(agentDir, "auth.json"), "{}");
 		// Give a stray MCP server or package lookup time to write its marker.
 		await new Promise((done) => setTimeout(done, 500));
@@ -654,6 +667,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			systemFromAccount: systems.includes("ACCOUNT-SYSTEM-PROMPT"),
 			authCommand: { outcome: authCommand.result.outcome, error: authCommand.result.error ?? null, requests: authCommand.requests.length },
 			refusedOutsideTurns,
+			signedOut,
+			stillRefused,
 		};
 	},
 
