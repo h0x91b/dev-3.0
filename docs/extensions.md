@@ -251,17 +251,21 @@ export default function (pi) {
   from the repository; an agent part installed here is the only way code reaches a turn.
 - **Pinned like the rest.** Its SHA-256 joins the consent record, so editing `agent.js` asks for consent again, and an
   older trust record that does not pin it counts as changed.
-- **One file, checked twice.** A turn imports a copy of the consented bytes named by their hash
-  (`<id>/<sha256>.js`, written by dev3), and the agent's worker hashes it again just before the import. `agent.js`
-  may import only node builtins (`node:fs`, `fs`) and the pi packages dev3 bundles (`@earendil-works/pi-*`,
-  `@sinclair/typebox`); a sibling file, an npm package or any other import fails the load, because the consent
-  covers one file. Bundle what you need into it.
+- **One file, checked twice.** dev3 writes a copy of the consented bytes named by their hash (`<id>/<sha256>.js`);
+  the agent's worker reads it, hashes it again and runs exactly the bytes it hashed, with no transform cache in
+  between. `agent.js` may import only node builtins (`node:fs`, `fs`) and the pi packages dev3 bundles
+  (`@earendil-works/pi-*`, `typebox`, `@sinclair/typebox`): a static or literal import of anything else, or a literal
+  `import.meta.require(` / `module.require(`, fails the load. Bundle what you need into it. This check catches a
+  dependency you forgot to bundle; it is not a sandbox, since a computed `import()`, `createRequire` or a child
+  process still reach other code.
 - **Fails closed.** An agent part that cannot load (refused, changed, or throwing while it loads) fails the turn
   before the model is asked anything. The conversation names the extension and offers **Disable ‹name›**, which
-  switches it off everywhere (it works from a remote browser too: only towards off). Settings → Extensions turns it
-  back on.
+  switches it off everywhere (it works from a remote browser too: only towards off), and keeps offering it after you
+  reopen the task. Settings → Extensions turns it back on. A part that loads but throws later, in an event handler,
+  fails that turn as an ordinary error, without the Disable action.
 - **Its own worker.** Turns run in a worker per account and set of agent parts, so an extension's module state never
-  reaches a turn that did not load it, a PR review's included.
+  reaches a turn that did not load it, a PR review's included. Disabling, updating or removing one, or the kill
+  switch, retires the workers that loaded the old set: they finish a running turn and stop.
 
 ## Installing
 

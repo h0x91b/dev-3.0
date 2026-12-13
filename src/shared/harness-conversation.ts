@@ -164,6 +164,13 @@ export interface HarnessComposerState {
 	choice: HarnessComposerChoice | null;
 }
 
+/** An installed extension whose agent part failed to load, and pi's error, raw: the view words it. */
+export interface FailedAgentExtension {
+	id: string;
+	name: string;
+	error: string;
+}
+
 export interface HarnessConversation {
 	/** The newest messages only, oldest first. */
 	messages: HarnessTranscriptMessage[];
@@ -183,6 +190,8 @@ export interface HarnessConversation {
 	question: HarnessQuestion | null;
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
 	approval: HarnessApproval | null;
+	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
+	extensionFailure: (FailedAgentExtension & { runId: string }) | null;
 	composer: HarnessComposerState;
 }
 

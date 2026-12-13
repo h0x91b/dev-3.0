@@ -2,7 +2,9 @@
  * The harness trusted tier on the host: which agent parts of installed extensions a turn loads
  * (`decisions/2026/12/13/harness-trusted-tier-extensions.md`).
  */
+import type { FailedAgentExtension } from "../../shared/harness-conversation";
 import type { ActiveAgentExtension } from "../extensions";
+import { trustedExtensionLabel } from "./trusted-extensions";
 
 export interface TurnAgentExtensions {
 	extensions: readonly ActiveAgentExtension[];
@@ -26,20 +28,21 @@ export async function turnAgentExtensions(
 	return { extensions, set: extensions.map((ext) => `${ext.id}@${ext.agentSha256}`).join(",") };
 }
 
-/** The agent extension a turn's load errors (`<path>: <error>`, as the worker reports them) name first, if any. */
+/** The agent extension a turn's load errors (`<inline:dev3-extension:<id>>: <error>`, as pi reports them) name first. */
 export function failedAgentExtension(
 	loadErrors: readonly string[] | undefined,
-	turn: TurnAgentExtensions,
-): { id: string; name: string; error: string } | null {
+	extensions: readonly { id: string; name: string }[],
+): FailedAgentExtension | null {
 	for (const line of loadErrors ?? []) {
-		for (const ext of turn.extensions) {
-			if (line.startsWith(`${ext.path}: `)) return { id: ext.id, name: ext.name, error: line.slice(ext.path.length + 2) };
+		for (const ext of extensions) {
+			const label = `${trustedExtensionLabel(ext.id)}: `;
+			if (line.startsWith(label)) return { id: ext.id, name: ext.name, error: line.slice(label.length) };
 		}
 	}
 	return null;
 }
 
-/** The turn's error for a failed agent extension: names it, and says turns stay off until it is fixed or disabled. */
-export function agentExtensionFailure(failed: { name: string; error: string }): string {
-	return `The extension "${failed.name}" failed to load its agent part, so this turn did not run: ${failed.error}. Disable it, or fix it and try again.`;
+/** The board's attention line for it, in the host's English like every other reason; the view words its own. */
+export function agentExtensionFailure(failed: FailedAgentExtension): string {
+	return `The extension "${failed.name}" failed to load its agent part: ${failed.error}`;
 }

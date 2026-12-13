@@ -167,13 +167,13 @@ function writePng(path: string, size: number): void {
 }
 
 /** An installed agent part as the host hands it to a turn: its bytes in a file named by their hash (H5b-2). */
-function trustedAgentPart(name: string, code: string): { id: string; path: string; sha256: string } {
+function trustedAgentPart(name: string, code: string): { id: string; name: string; path: string; sha256: string } {
 	const sha256 = createHash("sha256").update(code).digest("hex");
 	const dir = join(workDir, "store", name);
 	mkdirSync(dir, { recursive: true });
 	const path = join(dir, `${sha256}.js`);
 	writeFileSync(path, code);
-	return { id: name, path, sha256 };
+	return { id: name, name, path, sha256 };
 }
 
 const TRUSTED_TOOL_PART = `import { writeFileSync } from "node:fs";
@@ -414,7 +414,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	async "trusted-tier"() {
 		// H5b-2: an installed agent part loads from its content-addressed copy, checked again in the worker.
 		const marker = join(workDir, "trusted-part-loaded.txt");
-		const worker = spawnWorker({ CONTRACT_TRUSTED_MARKER: marker });
+		// jiti caches a transform here and runs the cache instead of the source: a trusted part must leave none (review 2594 W1).
+		const tmp = join(workDir, "trusted-tmp");
+		mkdirSync(tmp, { recursive: true });
+		const worker = spawnWorker({ CONTRACT_TRUSTED_MARKER: marker, TMPDIR: tmp });
 		const good = trustedAgentPart("probe", TRUSTED_TOOL_PART);
 		const loaded = await observe(worker, request({ trustedExtensions: [good] }));
 		const swapped = trustedAgentPart("swapped", TRUSTED_TOOL_PART);
@@ -433,6 +436,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			paths: { good: good.path, swapped: swapped.path, sibling: sibling.path, broken: broken.path },
 			loaded: view(loaded),
 			marker: existsSync(marker),
+			jitiCache: existsSync(join(tmp, "jiti")) ? readdirSync(join(tmp, "jiti")) : [],
 			tampered: view(tampered),
 			siblingImport: view(siblingImport),
 			throws: view(throws),

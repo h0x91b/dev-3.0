@@ -101,6 +101,14 @@ async function updateTrustHashes(change: (file: ExtensionTrustHashesFile) => voi
 	});
 }
 
+const stateListeners = new Set<() => void>();
+
+/** Called after every write of the store's state (enable, consent, the kill switch, remove); returns the unsubscribe. */
+export function onExtensionsStateChanged(listener: () => void): () => void {
+	stateListeners.add(listener);
+	return () => stateListeners.delete(listener);
+}
+
 /** Read-modify-write under the file lock, so two windows toggling at once never lose a change. */
 export async function updateExtensionsState(change: (state: ExtensionsStateFile) => void): Promise<ExtensionsStateFile> {
 	const filePath = stateFilePath();
@@ -110,6 +118,13 @@ export async function updateExtensionsState(change: (state: ExtensionsStateFile)
 		const normalized = normalizeExtensionsState(state);
 		await mkdir(DEV3_HOME, { recursive: true });
 		await atomicWriteFile(filePath, JSON.stringify(normalized, null, 2));
+		for (const listener of stateListeners) {
+			try {
+				listener();
+			} catch {
+				// A listener's failure never fails the user's toggle.
+			}
+		}
 		return normalized;
 	});
 }
@@ -407,7 +422,7 @@ const AGENT_COPY = /^[0-9a-f]{64}\.js$/;
  * imports bytes that were checked, the worker checks them again, and a re-consented update is a new path, so pi's
  * module cache never serves the old one. Older copies go. Null when the file no longer matches the pin.
  */
-async function consentedAgentCopy(id: string, agentSha256: string): Promise<string | null> {
+export async function consentedAgentCopy(id: string, agentSha256: string): Promise<string | null> {
 	const dir = join(extensionsDir(), id);
 	const bytes = await readFile(join(dir, EXTENSION_AGENT_FILE)).catch(() => null);
 	if (!bytes || sha256(bytes) !== agentSha256) return null;

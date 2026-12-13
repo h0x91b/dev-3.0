@@ -54,6 +54,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		queued: 0,
 		question: null,
 		approval: null,
+		extensionFailure: null,
 		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice },
 		...over,
 	};
@@ -1331,7 +1332,7 @@ describe("a turn an agent extension failed (H5b-2)", () => {
 		runId: "run-1",
 		kind: "turn-ended",
 		outcome: "error",
-		error: 'The extension "Agent probe" failed to load its agent part, so this turn did not run: boom.',
+		error: "boom",
 		extension: { id: "probe", name: "Agent probe" },
 	} as const;
 
@@ -1345,7 +1346,8 @@ describe("a turn an agent extension failed (H5b-2)", () => {
 		await waitFor(() => expect(input()).toBeInTheDocument());
 		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
 		push(failed);
-		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent('The extension "Agent probe" failed to load');
+		// The host sends pi's error raw; the sentence is the view's own, in the user's language (review 2594 W4).
+		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent("The extension “Agent probe” failed to load its agent part, so this turn did not run: boom");
 		fireEvent.click(screen.getByRole("button", { name: "Disable Agent probe" }));
 		await waitFor(() => expect(request.setExtensionEnabled).toHaveBeenCalledWith({ id: "probe", enabled: false }));
 		expect(await screen.findByTestId("harness-extension-disabled")).toHaveTextContent("Agent probe is off for every dev3 task. Send again to run without it.");
@@ -1361,6 +1363,17 @@ describe("a turn an agent extension failed (H5b-2)", () => {
 		fireEvent.click(await screen.findByRole("button", { name: "Disable Agent probe" }));
 		await waitFor(() => expect(toastError).toHaveBeenCalledWith("Could not disable Agent probe: no"));
 		expect(screen.getByRole("button", { name: "Disable Agent probe" })).not.toBeDisabled();
+	});
+
+	it("keeps the line and Disable after the view is opened again, until a later turn", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ messages: [{ id: "u1", role: "user", text: "hi", at: "" }], extensionFailure: { runId: "run-0", id: "probe", name: "Agent probe", error: "boom" } }),
+		);
+		renderView();
+		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent("The extension “Agent probe” failed to load its agent part, so this turn did not run: boom");
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).toBeInTheDocument();
+		push({ runId: "run-1", kind: "turn-started", prompt: "again", at: "" });
+		expect(screen.queryByTestId("harness-turn-end")).toBeNull();
 	});
 
 	it("offers nothing for a failure no extension caused", async () => {

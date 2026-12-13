@@ -20,6 +20,7 @@ import type {
 	HarnessApprovalCall,
 	HarnessParkedCall,
 	HarnessUserPart,
+	FailedAgentExtension,
 } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
@@ -27,7 +28,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessStopCause, HarnessTurnDecision, HarnessTurnOutcome } from "./protocol";
-import { appendLedger, conversationGeneration, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, lastRunHeld, pendingApproval, pendingQuestion, readLedger, newestLedgerPiVersion, unfinishedRuns } from "./ledger";
 import { approvalSummary, argsHash, visibleApprovalText, visibleSummary } from "./approvals";
 import { runLockLive } from "./lock";
 import { enqueueInbox, type InboxDrop, inboxBatch, inboxPrompt, readInbox, readInboxLog, removeInboxMessages } from "./inbox";
@@ -339,7 +340,7 @@ export class HarnessConversations {
 			const messages = withUserParts(transcript.messages, ledger, readInboxLog(dir));
 			const asked = runningRunId ? (now as TaskTurn).live : null;
 			const approval = runningRunId ? (asked && !asked.answered ? asked.approval : null) : await this.approvalView(project, task, ledger);
-			return { messages, question: pendingQuestion(ledger), approval, truncated, runningRunId, runningMessage, ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
+			return { messages, question: pendingQuestion(ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), truncated, runningRunId, runningMessage, ...this.runState(project, task), queued: this.waiting(project, task).length, composer };
 		}
 	}
 
@@ -372,9 +373,8 @@ export class HarnessConversations {
 
 	async models(accountId: string): Promise<HarnessModelOption[]> {
 		this.assertEnabled();
-		// The worker a turn on the user's own code uses: listing models loads no extension, so it can share it.
-		const { set } = await turnAgentExtensions({ foreignCode: false }, this.activeAgentExtensions);
-		return this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: set }).models();
+		// Listing models loads no extension: the plain worker answers, and the extension store stays off this read path.
+		return this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: "" }).models();
 	}
 
 	/** The model for the variant's next turns, like `/model`: the account stays, and the mode is kept. */
@@ -690,7 +690,7 @@ export class HarnessConversations {
 			project,
 			task: { id: task.id, worktreePath: task.worktreePath as string, foreignCode: task.foreignCode },
 			worker,
-			trustedExtensions: entry.extensions.extensions.map((ext) => ({ id: ext.id, path: ext.path, sha256: ext.agentSha256 })),
+			trustedExtensions: entry.extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
 			prompt,
 			inboxIds,
 			stoppedBy: () => entry.stoppedBy,
@@ -729,11 +729,9 @@ export class HarnessConversations {
 			.then(
 				(result) => {
 					const drainNext = after(result.outcome !== "refused" && result.promptSent !== false);
-					// Fail closed: an agent extension that did not load ran no turn; the error names it and offers Disable.
-					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions) : null;
-					const error = failed ? agentExtensionFailure(failed) : result.error;
-					const extension = failed ? { id: failed.id, name: failed.name } : undefined;
-					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error, extension, stopCause: result.stopCause, question: result.question?.question, approval: approvalSummary(result.parked) }, release);
+					// Fail closed: an agent extension that did not load ran no turn; the view names it and offers Disable.
+					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, question: result.question?.question, approval: approvalSummary(result.parked) }, release);
 					return drainNext;
 				},
 				(error) => {
@@ -800,17 +798,18 @@ export class HarnessConversations {
 		entry: TaskTurn,
 		stream: DeltaStream,
 		progress: ToolProgress,
-		end: { outcome: HarnessTurnOutcome; error?: string; extension?: { id: string; name: string }; stopCause?: HarnessStopCause; question?: string; approval?: string },
+		end: { outcome: HarnessTurnOutcome; error?: string; failed?: FailedAgentExtension | null; stopCause?: HarnessStopCause; question?: string; approval?: string },
 		release: () => void,
 	): void {
-		const { outcome, error, extension, ...status } = end;
+		const { outcome, error, failed, ...status } = end;
 		stream.flush();
 		stream.close();
 		progress.close();
 		release();
 		// A send refused before its run started has nothing to end: the caller got the error.
 		if (!entry.runId) return;
-		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome, error, ...status }));
+		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "ended", outcome, error: failed ? agentExtensionFailure(failed) : error, ...status }));
+		const extension = failed ? { id: failed.id, name: failed.name } : null;
 		this.deps.push({ ...ids, runId: entry.runId, kind: "turn-ended", outcome, ...(error ? { error: clip(error, MAX_PUSHED_ERROR_CHARS) } : {}), ...(extension ? { extension } : {}) });
 	}
 }

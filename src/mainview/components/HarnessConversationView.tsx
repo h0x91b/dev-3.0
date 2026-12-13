@@ -272,8 +272,13 @@ function TurnEndLine({ end }: { end: HarnessTurnEnd }) {
 	const t = useT();
 	if (end.outcome === "settled") return null;
 	const error = end.error ?? end.outcome;
-	const text =
-		end.outcome === "aborted" ? t("harness.turnStopped") : end.outcome === "refused" ? t("harness.turnRefused", { error }) : t("harness.turnFailed", { error });
+	const text = end.extension
+		? t("harness.extensionFailed", { name: end.extension.name, error })
+		: end.outcome === "aborted"
+			? t("harness.turnStopped")
+			: end.outcome === "refused"
+				? t("harness.turnRefused", { error })
+				: t("harness.turnFailed", { error });
 	return (
 		<div className="flex flex-col items-start gap-1.5">
 			<p className={`text-xs ${end.outcome === "aborted" ? "text-fg-muted" : "text-danger"}`} data-testid="harness-turn-end">
@@ -456,6 +461,10 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 
 	const { composer, interrupted, newerVersion, queued } = state.conversation;
 	const running = runningRunIdOf(state.conversation, live);
+	// A turn an agent extension failed keeps its line and its Disable across a reopen (review 2594 W4).
+	const failed = running === null ? state.conversation.extensionFailure : null;
+	const shownEnd: HarnessTurnEnd | null =
+		ended ?? (failed ? { runId: failed.runId, outcome: "error", error: failed.error, extension: { id: failed.id, name: failed.name } } : null);
 	// The host's own record of the question, not one read from the transcript; gone once any turn starts.
 	const pendingQuestion = running === null && !newerVersion ? state.conversation.question : null;
 	// The host's record of the parked batch (H4b-2a), with its expiry checked on the host.
@@ -544,7 +553,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 									{t("harness.interrupted")}
 								</p>
 							)}
-							{!live && ended && !(ended.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && <TurnEndLine end={ended} />}
+							{!live && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && <TurnEndLine end={shownEnd} />}
 						</div>
 					)}
 					</OpenToolsContext.Provider>

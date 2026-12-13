@@ -12,7 +12,7 @@ import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-co
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
 import type { HarnessConfirmAnswer, HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
-import { verifyTrustedExtensions } from "./trusted-extensions";
+import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 
 export type PiModule = typeof import("./pi-entry");
 type AgentSession = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
@@ -424,7 +424,7 @@ export function startHarnessTurn(
 			agentDir,
 			settingsManager,
 			appendSystemPrompt: request.appendSystemPrompt,
-			additionalExtensionPaths: [...(request.extensionPaths ?? []), ...trustedTier.paths],
+			additionalExtensionPaths: request.extensionPaths ?? [],
 			agentsFilesOverride: (base) => ({ agentsFiles: contextFilesFor(base.agentsFiles, request.cwd, request.foreignCode) }),
 			// The terminal protocol would contradict the harness body this turn carries (no panes, turns own the status).
 			skillsOverride: withoutTerminalSkills,
@@ -437,6 +437,7 @@ export function startHarnessTurn(
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
 				{ name: "mcp", factory: pi.createMcpExtension(), replaceable: true },
+				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
 			],
 		});
 		const trusted = projectTrustFor(request);

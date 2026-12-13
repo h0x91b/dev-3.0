@@ -2,6 +2,7 @@
  * One harness turn for one task, end to end on the host: the task's D2 folder, the run lock, the
  * ledger, the version refusal's input, and the deadlines. H4a's `harness` delivery arm calls this.
  */
+import { failedAgentExtension } from "./trusted-tier";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
@@ -159,6 +160,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const stoppedBy = turn.stoppedBy?.() ?? null;
 		const head = result.parked ? await (turn.headSha?.(turn.task.worktreePath) ?? Promise.resolve(null)).catch(() => null) : null;
 		if (lockLost) result.error = result.error ? `${HARNESS_LOCK_TAKEN_OVER}: ${result.error}` : HARNESS_LOCK_TAKEN_OVER;
+		const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, turn.trustedExtensions ?? []) : null;
 		try {
 			appendLedger(dir, {
 				type: "run-end",
@@ -174,6 +176,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(stoppedBy ? { stoppedBy } : {}),
 				...(result.question ? { question: result.question } : {}),
 				...(result.parked ? { parked: { calls: result.parked, head, worktree: turn.task.worktreePath } } : {}),
+				...(failed ? { extension: failed } : {}),
 			});
 		} catch (error) {
 			// The turn happened (a full disk, say); its run-end is missing, so the next turn closes it as interrupted.

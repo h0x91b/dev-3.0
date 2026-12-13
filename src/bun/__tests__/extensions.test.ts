@@ -21,7 +21,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 	};
 });
 
-import { activeAgentExtensions, EXTENSION_CHANGED_WHILE_REVIEWING, getExtensionsOverview, readExtensionSource } from "../extensions";
+import { activeAgentExtensions, consentedAgentCopy, EXTENSION_CHANGED_WHILE_REVIEWING, getExtensionsOverview, onExtensionsStateChanged, readExtensionSource, setExtensionEnabled } from "../extensions";
 import { extensionsHandlers } from "../rpc-handlers/extensions";
 import { runAsRemoteRpc } from "../rpc-origin";
 
@@ -394,6 +394,26 @@ describe("an agent part (API 1.4.0, harness trusted tier)", () => {
 		await installReviewed(true);
 		expect(await activeAgentExtensions({ foreignCode: true })).toEqual([]);
 		expect(await activeAgentExtensions({ foreignCode: false })).toHaveLength(1);
+	});
+
+	it("copies nothing when agent.js stopped matching its pin after the overview read it (review 2594 N2)", async () => {
+		writeExtension(SOURCE, agentManifest());
+		writeAgent(SOURCE);
+		await installReviewed(true);
+		const pin = sha256(AGENT);
+		writeFileSync(`${INSTALLED}/agent.js`, `${AGENT}\n// changed after the overview`);
+		expect(await consentedAgentCopy("focus-list", pin)).toBeNull();
+		expect(existsSync(`${INSTALLED}/${pin}.js`)).toBe(false);
+	});
+
+	it("tells its listeners after every state write, so workers that loaded the old set retire (review 2594 W2)", async () => {
+		const listener = vi.fn();
+		const stop = onExtensionsStateChanged(listener);
+		await setExtensionEnabled("focus-list", false);
+		expect(listener).toHaveBeenCalledTimes(1);
+		stop();
+		await setExtensionEnabled("focus-list", true);
+		expect(listener).toHaveBeenCalledTimes(1);
 	});
 
 	it("installs an agent-only extension with no index.js, which the renderer never gets", async () => {
