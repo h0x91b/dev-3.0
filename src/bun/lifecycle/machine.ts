@@ -441,7 +441,9 @@ function moveTransition(
 	const nextRuntime = state.runtime.phase === "idle" && ACTIVE_STATUSES.has(target.status) && state.facts.hasWorktree
 		? { phase: "running" } as const
 		: state.runtime;
-	const launchAgentNow = state.runtime.phase !== "preparing" && event.launchColumnAgent !== false;
+	// A status change inside the custom column the card already sits in does not enter that column.
+	const staysInCustomColumn = target.customColumnId !== null && target.customColumnId === state.column.customColumnId;
+	const launchAgentNow = state.runtime.phase !== "preparing" && event.launchColumnAgent !== false && !staysInCustomColumn;
 	return {
 		next: { ...state, column: target, runtime: nextRuntime },
 		effects: [

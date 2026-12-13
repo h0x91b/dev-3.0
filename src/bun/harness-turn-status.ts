@@ -9,6 +9,7 @@ import * as data from "./data";
 import { harnessBoardMove, harnessIdleState, type HarnessTurnChange } from "./harness/board";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 import { isDev3Variant } from "../shared/dev3-agent";
+import { hookMoveKeepsCustomColumn } from "../shared/agent-hooks";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { moveTask } from "./rpc-handlers";
@@ -22,8 +23,9 @@ async function applyMove(project: Project, task: Task, change: HarnessTurnChange
 	const move = harnessBoardMove(change, task.status);
 	if (!move) return;
 	let updated = task;
-	if (task.status !== move.status || task.customColumnId != null) {
-		updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: move.status, ifStatus: task.status, skipQuestionsBadge: true });
+	const keepCustomColumn = hookMoveKeepsCustomColumn(change.kind === "started", move.status);
+	if (task.status !== move.status || (task.customColumnId != null && !keepCustomColumn)) {
+		updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: move.status, keepCustomColumn, ifStatus: task.status, skipQuestionsBadge: true });
 	}
 	if (move.attention && updated.status === move.status) await raiseTurnAttention(project, updated, move.attention);
 }
