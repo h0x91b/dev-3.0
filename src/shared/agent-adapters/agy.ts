@@ -133,6 +133,7 @@ export const agyAdapter: AgentAdapter = {
 	// The statusLine reports a permission wait (`tool_confirmation_pending`), so a BEL adds nothing:
 	// agy rings one at every turn end too, and acting on it fought the Stop hook.
 	hooksReportPermissionWaits: true,
+	hooksReportPromptSubmissions: true,
 
 	// agy takes no pre-assigned id; the SessionStart hook's capture is the first sign it is up.
 	readyEvidence: "session-capture",

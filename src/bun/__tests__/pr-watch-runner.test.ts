@@ -53,7 +53,7 @@ function task(overrides: Partial<Task> = {}): Task {
 		status: "in-progress",
 		worktreePath: "/wt",
 		prWatches: [watch("ci")],
-		sessionState: { panes: [{ id: "%1" }] },
+		sessionState: { panes: [{ paneId: "%1", agentCmd: "claude", sessionId: null, agentId: null, configId: null }] },
 		...overrides,
 	} as unknown as Task;
 }
@@ -234,6 +234,28 @@ describe("runPrWatches", () => {
 			await runPrWatches(project, "t1", merged, URL, Date.now(), true);
 			expect(sentText()).toContain("dev3 leaves completing this task to you: if work remains after the merge");
 			expect(sentText()).toContain("request completion with `dev3 task move --status completed`");
+		});
+
+		it("promises dev3's own offer when the receiving pane cannot prove the notice arrived", async () => {
+			for (const panes of [[{ paneId: "%1", agentCmd: "gemini", sessionId: null, agentId: null, configId: null }], [{ paneId: "%1", agentCmd: "my-wrapper", agentFamily: "none", sessionId: null, agentId: null, configId: null }]]) {
+				vi.mocked(sendMessageImmediately).mockClear();
+				_resetPrWatchRunnerState();
+				current = task({ sessionState: { panes } } as Partial<Task>);
+				await runPrWatches(project, "t1", merged, URL, Date.now(), true);
+				expect(sentText(), panes[0].agentCmd).toContain("dev3 offers the user task completion after your turn ends, so do not request it yourself.");
+			}
+		});
+
+		it("promises dev3's own offer to a dev3 task's inbox, which reports no submission", async () => {
+			current = task({ agentId: DEV3_AGENT_ID, sessionState: undefined });
+			await runPrWatches(project, "t1", merged, URL, Date.now(), true);
+			expect(sentText()).toContain("dev3 offers the user task completion after your turn ends");
+		});
+
+		it("promises dev3's own offer when the head cannot be read", async () => {
+			vi.mocked(getMergeCompletionFingerprint).mockRejectedValue(new Error("git failed"));
+			await runPrWatches(project, "t1", merged, URL, Date.now(), true);
+			expect(sentText()).toContain("dev3 offers the user task completion after your turn ends");
 		});
 
 		it("says completion waits for local work when the merged PR does not cover the worktree head", async () => {
@@ -631,36 +653,30 @@ describe("the merge-completion offer hold", () => {
 		expect(mergeOfferHeld({ ...withoutWatches(), statusEnteredAt: later } as Task, Date.now() + minutes(9))).toBe(true);
 	});
 
-	it("dismisses dev3's own offer for the checked-out head once the agent proves it got a notice leaving completion to it", async () => {
+	it("dismisses dev3's own offer for the head the notice was sent about once the agent proves it got it", async () => {
 		const text = await deliverMerged();
 		expect(dispatchLifecycleEvent).not.toHaveBeenCalled();
 
+		// The agent commits follow-up work before its hook reports the notice: the delivered head is still the one dismissed.
+		vi.mocked(getMergeCompletionFingerprint).mockResolvedValue({ fingerprint: "v1:feat/x:newer", precise: true });
 		releaseMergeOfferHoldOnSubmission(project, "t1", text);
 		await vi.waitFor(() => expect(dispatchLifecycleEvent).toHaveBeenCalledTimes(1));
 
+		expect(getMergeCompletionFingerprint).toHaveBeenCalledTimes(1);
 		expect(getMergeCompletionFingerprint).toHaveBeenCalledWith(current, "feat/x");
 		expect(vi.mocked(dispatchLifecycleEvent).mock.calls[0]).toEqual(["p1", "t1", {
 			type: "mergePromptDismissed", fingerprint: `v1:feat/x:${HEAD}`, precise: true, dismissedAt: expect.any(String),
 		}]);
 	});
 
-	it("keeps dev3's own offer when the merged notice did not leave completion to the agent", async () => {
-		for (const setup of [
-			() => { current = task({ manualCompletion: true }); },
-			() => { vi.mocked(loadSettings).mockResolvedValue({ suggestCompletingTasksAfterMerge: false } as Awaited<ReturnType<typeof loadSettings>>); },
-		]) {
-			_resetPrWatchRunnerState();
-			vi.mocked(sendMessageImmediately).mockClear();
-			current = task();
-			setup();
-			const text = await deliverMerged();
-			releaseMergeOfferHoldOnSubmission(project, "t1", text);
-		}
-		vi.mocked(sendMessageImmediately).mockClear();
-		_resetPrWatchRunnerState();
-		current = task();
-		vi.mocked(loadSettings).mockResolvedValue({} as Awaited<ReturnType<typeof loadSettings>>);
-		await runPrWatches(project, "t1", merged, URL, Date.now(), false);
+	it.each([
+		{ name: "manual completion", covered: true, setup: () => { current = task({ manualCompletion: true }); } },
+		{ name: "suggestions switched off", covered: true, setup: () => { vi.mocked(loadSettings).mockResolvedValue({ suggestCompletingTasksAfterMerge: false } as Awaited<ReturnType<typeof loadSettings>>); } },
+		{ name: "local work the PR does not cover", covered: false, setup: () => {} },
+		{ name: "a pane that cannot prove receipt", covered: true, setup: () => { current = task({ sessionState: { panes: [{ paneId: "%1", agentCmd: "gemini", sessionId: null, agentId: null, configId: null }] } } as Partial<Task>); } },
+	])("keeps dev3's own offer for $name", async ({ covered, setup }) => {
+		setup();
+		await runPrWatches(project, "t1", merged, URL, Date.now(), covered);
 		releaseMergeOfferHoldOnSubmission(project, "t1", vi.mocked(sendMessageImmediately).mock.calls[0][1]);
 
 		await new Promise((resolve) => setTimeout(resolve, 20));

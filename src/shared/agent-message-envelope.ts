@@ -178,10 +178,11 @@ export function wrapArtifactMessage(
 	].join("\n");
 }
 
-export type PrMergedCompletion = "agent-decides" | "not-offered" | "after-local-work" | "pinned";
+export type PrMergedCompletion = "agent-decides" | "offered" | "not-offered" | "after-local-work" | "pinned";
 
 const PR_MERGED_SENTENCE: Record<PrMergedCompletion, (prNumber: number) => string> = {
 	"agent-decides": (n) => `${formatPrRef(n)} merged. dev3 leaves completing this task to you: if work remains after the merge (rollout, deploy checks, monitoring, a follow-up PR), do it first; once nothing is left, wrap up (final report, notes, report to whoever started you) and request completion with \`dev3 task move --status completed\`.`,
+	offered: (n) => `${formatPrRef(n)} merged. Wrap up now (final report, notes, report to whoever started you); dev3 offers the user task completion after your turn ends, so do not request it yourself.`,
 	"not-offered": (n) => `${formatPrRef(n)} merged. dev3 does not offer completion for this task; continue per your task rules.`,
 	"after-local-work": (n) => `${formatPrRef(n)} merged, but this worktree has uncommitted changes or commits the PR does not include; dev3 offers completion only once they are merged or dropped.`,
 	pinned: (n) => `${formatPrRef(n)} merged. It is not this task's own PR, so dev3 offers no completion for it.`,
@@ -239,7 +240,7 @@ export function wrapPrStatusMessage(input: {
 	notices: readonly PrStatusNotice[];
 	/** Kinds of watch that remain on the task after this message. */
 	remaining: readonly PrWatchUntil[];
-	/** What the merge path does next: leave completion to the agent, only post a notice, or wait for local work to land. */
+	/** What the merge path does next: leave completion to the agent, offer it itself, only post a notice, or wait for local work to land. */
 	completion: PrMergedCompletion;
 }): string {
 	const sentences = [...new Set(input.notices.map((notice) => prNoticeSentence(input.prNumber, notice, input.completion)))];

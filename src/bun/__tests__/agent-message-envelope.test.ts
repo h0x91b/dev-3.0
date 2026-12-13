@@ -231,7 +231,7 @@ describe("wrapHeldBatchPointer — the one envelope typed for a held backlog", (
 describe("wrapPrStatusMessage", () => {
 	const URL = "https://github.com/acme/app/pull/2041";
 	const failed: PrStatusNotice = { kind: "ci-failed", sha: "1a2b3c4d5e6f", failedCount: 2, totalChecks: 14 };
-	const text = (notices: PrStatusNotice[], completion: "agent-decides" | "not-offered" | "after-local-work" = "agent-decides") =>
+	const text = (notices: PrStatusNotice[], completion: "agent-decides" | "offered" | "not-offered" | "after-local-work" = "agent-decides") =>
 		wrapPrStatusMessage({ prNumber: 5, url: URL, notices, remaining: [], completion });
 
 	it("tells a red CI with the short sha and counts, points at gh for the names, and says whether a watch stays", () => {
@@ -251,6 +251,7 @@ describe("wrapPrStatusMessage", () => {
 		const agentDecides = text([{ kind: "merged" }]);
 		expect(agentDecides).toContain("<pr:5> merged. dev3 leaves completing this task to you: if work remains after the merge (rollout, deploy checks, monitoring, a follow-up PR), do it first; once nothing is left, wrap up (final report, notes, report to whoever started you) and request completion with `dev3 task move --status completed`.\n");
 		expect(agentDecides).toContain("No watch is left. Act per your task rules.");
+		expect(text([{ kind: "merged" }], "offered")).toContain("<pr:5> merged. Wrap up now (final report, notes, report to whoever started you); dev3 offers the user task completion after your turn ends, so do not request it yourself.\n");
 		expect(text([{ kind: "merged" }], "not-offered")).toContain("<pr:5> merged. dev3 does not offer completion for this task; continue per your task rules.\n");
 		expect(text([{ kind: "merged" }], "after-local-work")).toContain("<pr:5> merged, but this worktree has uncommitted changes or commits the PR does not include; dev3 offers completion only once they are merged or dropped.\n");
 	});
