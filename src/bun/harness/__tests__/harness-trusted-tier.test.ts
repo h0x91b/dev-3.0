@@ -69,10 +69,28 @@ describe("verifyTrustedExtensions: the worker's last check (review 2593 W2b, W3)
 		expect(agentImportRefusal("x", () => { throw new Error("Unexpected token"); })).toMatch(/^cannot be parsed as JavaScript \(Unexpected token\)$/);
 	});
 
-	it("refuses the literal require forms Bun's scan does not report (review 2594 W3)", () => {
-		for (const form of ['import.meta.require("./lib.js");', 'module.require("./lib.js");', "import.meta . require ('x')"]) {
-			expect(agentImportRefusal(form, scan)).toBe("calls import.meta.require or module.require: an agent part must be one bundled file");
+	it("refuses the literal require forms Bun's scan does not report (review 2594 W3, D4)", () => {
+		const forms = [
+			'import.meta.require("./lib.js");',
+			'module.require("./lib.js");',
+			"import.meta . require ('x')",
+			"const r = import.meta.require; r('x');",
+			"(0, module.require)('x');",
+			'import.meta["require"]("x");',
+			"module[ 'require' ]('x');",
+			"import.meta[`require`]('x');",
+			"module?.require('x');",
+			"import.meta?.require('x');",
+			"module?.['require']('x');",
+		];
+		for (const form of forms) {
+			expect(agentImportRefusal(form, scan), form).toBe("uses import.meta.require or module.require: an agent part must be one bundled file");
 		}
+	});
+
+	it("lets names that only start with require, or another object's module, through (review 2596 N2)", () => {
+		expect(agentImportRefusal("const x = module.requireCount + import.meta.requireAll;", scan)).toBeNull();
+		expect(agentImportRefusal("const a = $module.require; const b = this.module.require;", scan)).toBeNull();
 	});
 
 	it("runs the source it was handed, through pi's jiti with the disk cache off, never the file again (review 2594 W1)", async () => {

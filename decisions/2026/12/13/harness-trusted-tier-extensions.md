@@ -56,7 +56,8 @@ code reaches a turn, and it needs a source, a consent model and a kill switch.
 - **The import check is a lint, not a boundary** (review 2594 W3). The part may import only node builtins and the pi
   packages dev3 bundles (`PI_EXTENSION_MODULES`, pinned to pi's `VIRTUAL_MODULES` by a test), checked statically
   (`Bun.Transpiler.scanImports`: static, `export … from`, literal or template `import()`, literal `require`) plus a
-  textual refusal of literal `import.meta.require(` / `module.require(`, which the scan misses. Measured on Bun 1.3.14,
+  textual refusal of `.require`, `?.require` or `["require"]` on `import.meta` / `module`, which the scan misses;
+  destructuring and escaped names stay unmatched, and a comment naming a form is refused. Measured on Bun 1.3.14,
   a runtime `Bun.plugin` `onResolve` never sees a bare import from a module, so a resolver hook cannot enforce it. It
   catches an author who forgot to bundle a dependency; it does not stop one who means to load more: a computed
   `import()`, `new Function`, `createRequire` from `node:module`, `node:vm`, `node:worker_threads` and child processes
@@ -72,7 +73,8 @@ code reaches a turn, and it needs a source, a consent model and a kill switch.
 - **A worker per (account, extension set).** `runner.ts` keys workers by the account and `extensionSet` (ids and
   hashes), so module state never crosses into a turn that did not load the same code: a foreign turn runs on the
   account's empty-set worker, which also lists models. A new set retires the account's other non-empty sets, and every
-  write of the store's state (enable, consent, remove, the kill switch) retires every set worker
+  write that can change which agent parts load (enable, consent, remove, the kill switch, a new agent pin; not a
+  board-view toggle, review 2594 D2) retires every set worker
   (`retireHarnessExtensionWorkers`, review 2594 W2): a running turn finishes on the old code, then the worker stops.
 - **MCP returns here.** Turns read no `mcp.json` (review 2591); MCP servers come back as a list the user consents to in
   this tier, never as an account or project file.

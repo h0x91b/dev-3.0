@@ -53,6 +53,7 @@ vi.mock("../../extensions", () => ({
 
 import { _resetHarnessVisibility, setOwnHarnessEnabled } from "../../harness-visibility";
 import {
+	_harnessWorkerEntryCount,
 	_resetHarnessRuntime,
 	configureHarnessRuntime,
 	HarnessUnavailableError,
@@ -176,6 +177,19 @@ describe("harnessAccountWorker", () => {
 		// Configuring again replaces the subscription instead of stacking a second.
 		configureHarnessRuntime(appRoot);
 		expect(extensionListeners.size).toBe(1);
+	});
+
+	it("forgets a worker that died on its own the next time any worker is asked for (review 2594 D1)", async () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		const a1 = harnessAccountWorker({ ...account, extensionSet: "a@1" });
+		const other = harnessAccountWorker({ id: "acc-2", agentDir: "/accounts/acc-2" });
+		expect(_harnessWorkerEntryCount()).toBe(2);
+		await a1.terminate("crashed");
+		expect(_harnessWorkerEntryCount()).toBe(2);
+		expect(harnessAccountWorker({ id: "acc-2", agentDir: "/accounts/acc-2" })).toBe(other);
+		expect(_harnessWorkerEntryCount()).toBe(1);
 	});
 
 	it("stops every worker, and spawns a fresh one afterwards", async () => {

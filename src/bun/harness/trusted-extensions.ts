@@ -61,8 +61,11 @@ export type ScanImports = (code: string) => readonly { path: string }[];
 
 const bunScan: ScanImports = (code) => new Bun.Transpiler({ loader: "js" }).scanImports(code);
 
-/** Literal forms Bun's import scan does not report; a computed specifier stays unseen by design. */
-const UNSCANNED_REQUIRE = /\b(?:import\.meta|module)\s*\.\s*require\s*\(/;
+/**
+ * `.require`, `?.require` or `["require"]` on `import.meta` / `module`, which Bun's import scan does not report. A lint,
+ * so destructuring, escapes and computed keys stay unseen, and a comment naming the form is refused too.
+ */
+const UNSCANNED_REQUIRE = /(?<![\w$.])(?:import\.meta|module)\s*(?:\??\.\s*require\b|(?:\?\.)?\s*\[\s*["'`]require["'`]\s*\])/;
 
 /**
  * Why this source may not load, or null. A lint against an author's unbundled dependency, not a boundary against
@@ -75,7 +78,7 @@ export function agentImportRefusal(code: string, scan: ScanImports = bunScan): s
 	} catch (error) {
 		return `cannot be parsed as JavaScript (${String((error as Error)?.message ?? error)})`;
 	}
-	if (UNSCANNED_REQUIRE.test(code)) return "calls import.meta.require or module.require: an agent part must be one bundled file";
+	if (UNSCANNED_REQUIRE.test(code)) return "uses import.meta.require or module.require: an agent part must be one bundled file";
 	for (const { path } of imports) {
 		if (isBuiltin(path) || PI_EXTENSION_MODULES.includes(path)) continue;
 		return `imports "${path}": an agent part may import only node builtins and the pi packages dev3 bundles`;
