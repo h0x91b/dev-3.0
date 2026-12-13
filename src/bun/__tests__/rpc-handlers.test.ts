@@ -433,6 +433,12 @@ vi.mock("../native-agent-attribution", () => ({
 
 const mockSpawn = vi.fn();
 const mockSpawnSync = vi.fn();
+// Real signals would hit whatever live process owns the fake pids these tests register.
+vi.mock("../process-reaper", async (importOriginal) => ({
+	...await importOriginal<typeof import("../process-reaper")>(),
+	killProcessTree: vi.fn(async () => {}),
+	signalPids: vi.fn(),
+}));
 vi.mock("../spawn", () => ({
 	spawn: (...args: any[]) => mockSpawn(...args),
 	spawnSync: (...args: any[]) => mockSpawnSync(...args),
@@ -527,6 +533,7 @@ import {
 	finishTaskPreparation,
 	registerPreparationSpawn,
 } from "../preparation-runtime";
+import { signalPids } from "../process-reaper";
 
 // Import handlers and pure helper functions after all mocks are set up
 const {
@@ -7122,8 +7129,8 @@ describe("handlers.cancelTaskPreparation", () => {
 		});
 
 		await vi.waitFor(() => {
-			expect(mockSpawn).toHaveBeenCalledWith(["kill", "-9", "111"], expect.anything());
-			expect(mockSpawn).toHaveBeenCalledWith(["kill", "-9", "222"], expect.anything());
+			expect(signalPids).toHaveBeenCalledWith([111], "SIGKILL");
+			expect(signalPids).toHaveBeenCalledWith([222], "SIGKILL");
 		});
 		finishTaskPreparation(task.id, runId);
 		await Promise.resolve();
@@ -7199,7 +7206,7 @@ describe("handlers.cancelTaskPreparation", () => {
 			});
 
 			await vi.waitFor(() => {
-				expect(mockSpawn).toHaveBeenCalledWith(["kill", "-9", "333"], expect.anything());
+				expect(signalPids).toHaveBeenCalledWith([333], "SIGKILL");
 			});
 			finishTaskPreparation(task.id, runId);
 			await Promise.resolve();

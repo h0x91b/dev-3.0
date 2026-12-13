@@ -48,6 +48,7 @@ import { DEV3_HOME, OPS_DIR } from "../paths";
 import * as portPool from "../port-pool";
 import {
 	assertTaskPreparationActive,
+	getTaskPreparationSnapshot,
 	markTaskPreparationCancelled,
 	reportCurrentPreparationStage,
 	withTaskPreparationRunId,
@@ -60,8 +61,7 @@ import { isTaskSoundEnabled, type TaskSoundStatus } from "../../shared/task-soun
 import { loadSettingsSync } from "../settings";
 import { getUserShell } from "../shell-env";
 import { forgetDev3TaskEnv } from "../harness-task-env";
-import { killProcessTree } from "../process-reaper";
-import { spawn } from "../spawn";
+import { killProcessTree, signalPids } from "../process-reaper";
 import { stopOpenCodeServers } from "../opencode-server";
 import { reapWorktreeProcesses } from "../worktree-reaper";
 import { forgetWorktreeTrust } from "../worktree-trust";
@@ -1043,16 +1043,11 @@ async function killPreparationProcesses(taskId: string): Promise<void> {
 		reentrant,
 	} = markTaskPreparationCancelled(taskId);
 	for (const pid of pids) {
-		if (treePids.includes(pid)) {
-			await killProcessTree(pid);
-			continue;
-		}
-		try {
-			const proc = spawn(["kill", "-9", String(pid)], { stdout: "pipe", stderr: "pipe" });
-			await proc.exited;
-		} catch (error) {
-			log.warn("Failed to kill preparation process", { taskId: taskId.slice(0, 8), pid, error: String(error) });
-		}
+		// Exited since (an earlier kill in this loop took it): its pid may already belong to something else.
+		if (!getTaskPreparationSnapshot(taskId)?.pids.includes(pid)) continue;
+		// A tree too: an orphaned `git reset --hard` kept checking out into the folder the cleanup below judges and removes.
+		if (treePids.includes(pid)) await killProcessTree(pid);
+		else signalPids([pid], "SIGKILL");
 	}
 	let timeoutId: ReturnType<typeof setTimeout> | undefined;
 	const exited = await Promise.race([
