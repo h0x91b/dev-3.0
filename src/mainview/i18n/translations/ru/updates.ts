@@ -18,6 +18,7 @@ const updates = {
 	"update.restarting": "Перезапуск...",
 	"update.checking": "Проверка...",
 	"update.downloading": "Загрузка...",
+	"update.downloadingPercent": "Загрузка {percent}%",
 	"update.upToDateVersion": "У вас последняя версия — v{version}",
 	"update.checkFailedDetail": "Не удалось проверить обновления: {error}",
 	"update.devBuildNotice": "Это dev-сборка — обновления отключены. Чтобы обновиться, пересоберите из исходников.",

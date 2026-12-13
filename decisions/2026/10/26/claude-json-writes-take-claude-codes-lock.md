@@ -1,5 +1,7 @@
 # Claude trust writes take Claude Code's lock; the launch handoff waits for SessionStart
 
+> Superseded on 2026-12-09 by `decisions/2026/12/09/launch-handoff-reads-the-latest-launch.md`: a session with no receipt of its own (a Claude resume) no longer gets the handoff typed blind; it follows the task's latest launch record.
+
 ## Context
 
 Issue #2034: two Claude tasks launched about a second apart, and one died at Claude Code's trust dialog. Two defects combine. dev3's `writeClaudeTrustEntry` did a plain read-modify-write of `~/.claude.json`, and a concurrent Claude save erased the new entry. Then `deliverLaunchHandoff` typed the peer-launch note as soon as a pane existed, and its Enter picked the dialog's default `No, exit`. No hook fires for a session that never started, so the card stayed on "Agent is Working". #1792 had fixed the typing half with a task-wide readiness gate on every dev3-typed prompt. #1794 reverted it because long-lived, reattached and resumed agents had their messages refused.

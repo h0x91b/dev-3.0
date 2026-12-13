@@ -698,7 +698,7 @@ async function downloadUpdate(): Promise<{ ok: boolean; error?: string }> {
 		},
 	);
 	log.info("<- downloadUpdate", result);
-	return result;
+	return { ok: result.ok, error: result.error };
 }
 
 async function applyUpdate(): Promise<{ restarting: boolean; message?: string }> {
@@ -716,7 +716,13 @@ async function applyUpdate(): Promise<{ restarting: boolean; message?: string }>
 		// with the sentence explaining the manual restart going nowhere.
 		return { restarting: outcome.restarting, message: outcome.message };
 	}
-	await updater.applyUpdate();
+	try {
+		await updater.applyUpdate();
+	} catch (err) {
+		// A click-time download may have left a progress indicator behind.
+		getPushMessage()?.("updateDownloadProgress", { status: "idle" });
+		throw err;
+	}
 	return { restarting: true };
 }
 

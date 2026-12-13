@@ -433,6 +433,12 @@ vi.mock("../native-agent-attribution", () => ({
 
 const mockSpawn = vi.fn();
 const mockSpawnSync = vi.fn();
+// Real signals would hit whatever live process owns the fake pids these tests register.
+vi.mock("../process-reaper", async (importOriginal) => ({
+	...await importOriginal<typeof import("../process-reaper")>(),
+	killProcessTree: vi.fn(async () => {}),
+	signalPids: vi.fn(),
+}));
 vi.mock("../spawn", () => ({
 	spawn: (...args: any[]) => mockSpawn(...args),
 	spawnSync: (...args: any[]) => mockSpawnSync(...args),
@@ -527,6 +533,7 @@ import {
 	finishTaskPreparation,
 	registerPreparationSpawn,
 } from "../preparation-runtime";
+import { signalPids } from "../process-reaper";
 
 // Import handlers and pure helper functions after all mocks are set up
 const {
@@ -5607,7 +5614,7 @@ describe("activateTask", () => {
 			"",
 			"/tmp/wt",
 			undefined,
-			{ resume: true, projectEnv: {}, protocolMode: "worktree" },
+			expect.objectContaining({ resume: true, projectEnv: {}, protocolMode: "worktree", autoRouting: expect.objectContaining({ reservationKey: "k" }) }),
 		);
 	});
 
@@ -5678,7 +5685,7 @@ describe("activateTask", () => {
 			"builtin-claude",
 			null,
 			expect.objectContaining({ worktreePath: "/tmp/wt" }),
-			{ resume: true, projectEnv: {}, protocolMode: "worktree" },
+			expect.objectContaining({ resume: true, projectEnv: {}, protocolMode: "worktree", autoRouting: expect.objectContaining({ reservationKey: "k" }) }),
 		);
 		expect(agents.resolveCommandForProject).not.toHaveBeenCalled();
 	});
@@ -7154,8 +7161,8 @@ describe("handlers.cancelTaskPreparation", () => {
 		});
 
 		await vi.waitFor(() => {
-			expect(mockSpawn).toHaveBeenCalledWith(["kill", "-9", "111"], expect.anything());
-			expect(mockSpawn).toHaveBeenCalledWith(["kill", "-9", "222"], expect.anything());
+			expect(signalPids).toHaveBeenCalledWith([111], "SIGKILL");
+			expect(signalPids).toHaveBeenCalledWith([222], "SIGKILL");
 		});
 		finishTaskPreparation(task.id, runId);
 		await Promise.resolve();
@@ -7231,7 +7238,7 @@ describe("handlers.cancelTaskPreparation", () => {
 			});
 
 			await vi.waitFor(() => {
-				expect(mockSpawn).toHaveBeenCalledWith(["kill", "-9", "333"], expect.anything());
+				expect(signalPids).toHaveBeenCalledWith([333], "SIGKILL");
 			});
 			finishTaskPreparation(task.id, runId);
 			await Promise.resolve();
@@ -9423,7 +9430,7 @@ describe("handlers.downloadUpdate", () => {
 
 	it("downloads update for configured channel", async () => {
 		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable" } as any);
-		vi.mocked(updater.downloadUpdateForChannel).mockResolvedValue({ ok: true });
+		vi.mocked(updater.downloadUpdateForChannel).mockResolvedValue({ ok: true, replacedReady: false });
 
 		const result = await handlers.downloadUpdate();
 		expect(result).toEqual({ ok: true });
@@ -9437,6 +9444,16 @@ describe("handlers.applyUpdate", () => {
 	it("delegates to updater.applyUpdate", async () => {
 		await handlers.applyUpdate();
 		expect(updater.applyUpdate).toHaveBeenCalledOnce();
+	});
+
+	it("clears the download indicator when the apply fails", async () => {
+		const push = vi.fn();
+		setPushMessage(push);
+		vi.mocked(updater.applyUpdate).mockRejectedValueOnce(new Error("swap failed"));
+
+		await expect(handlers.applyUpdate()).rejects.toThrow("swap failed");
+
+		expect(push).toHaveBeenCalledWith("updateDownloadProgress", { status: "idle" });
 	});
 });
 
@@ -15098,15 +15115,114 @@ describe("launchTaskPty", () => {
 		);
 	});
 
-	it("never hands a resume the routing context", async () => {
+	it("hands a resume the routing context", async () => {
 		const project = makeProject();
 		const task = makeTask({ accountId: "acct-a" });
 
 		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1" });
 
 		const options = vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3];
-		expect(options).not.toHaveProperty("autoRouting");
-		expect(options).toMatchObject({ accountId: "acct-a", resume: true });
+		expect(options).toMatchObject({ accountId: "acct-a", resume: true, autoRouting: { reservationKey: "k" } });
+	});
+
+	it("hands neither a reconnect nor a plain-shell launch the routing context", async () => {
+		const project = makeProject();
+		const task = makeTask();
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1", skipSessionPersist: true });
+		expect(vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3]).not.toHaveProperty("autoRouting");
+
+		await launchTaskPty(project, task, "/tmp/wt", null, null, false, false, { shellNotice: "parked" });
+		expect(accountRouter.autoRoutingContext).not.toHaveBeenCalled();
+		expect(vi.mocked(agents.resolveCommandForAgent)).toHaveBeenCalledTimes(1);
+	});
+
+	it("pins Auto's pick for a resume whose stored account was removed", async () => {
+		const project = makeProject();
+		const task = makeTask({ accountId: "acct-gone" });
+		const reason = { code: "lowest-short" as const, short: 20, nextShort: 60 };
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({
+			command: "claude", extraEnv: {}, agent: { baseCommand: "claude" }, resolvedAccountId: "acct-b", staleAccountDropped: true,
+			accountPick: { accountId: "acct-b", label: "B", reason },
+		} as never);
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1", accountId: "acct-gone" });
+
+		const patch = vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates).find((u) => u.sessionState);
+		expect(patch).toMatchObject({ accountId: "acct-b", accountPick: { reason } });
+		expect(patch?.sessionState?.panes[0].accountId).toBe("acct-b");
+	});
+
+	it("keeps the system login of a resume as null", async () => {
+		const project = makeProject();
+		const task = makeTask({ accountId: null });
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({
+			command: "claude", extraEnv: {}, agent: { baseCommand: "claude" }, resolvedAccountId: null,
+		} as never);
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1", accountId: null });
+
+		expect(vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3]).toMatchObject({ accountId: null });
+		const patch = vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates).find((u) => u.sessionState);
+		expect(patch).not.toHaveProperty("accountPick");
+		expect(patch?.sessionState?.panes[0].accountId).toBeNull();
+	});
+
+	it("routes a conversation-less fresh session like a first launch, whatever the agent", async () => {
+		const project = makeProject();
+		const task = makeTask({ accountId: undefined });
+		const reason = { code: "lowest-short" as const, short: 20, nextShort: 60 };
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({
+			command: "codex", extraEnv: {}, agent: { baseCommand: "codex" }, resolvedAccountId: "acct-c",
+			accountPick: { accountId: "acct-c", label: "C", reason },
+		} as never);
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-codex", "codex-default", false, true, { freshSessionId: "new-id" });
+
+		const options = vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3];
+		expect(options).toMatchObject({ sessionId: "new-id", autoRouting: { reservationKey: "k" } });
+		expect(options).not.toHaveProperty("resume");
+		const patch = vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates).find((u) => u.sessionState);
+		expect(patch).toMatchObject({ accountId: "acct-c", accountPick: { reason } });
+		expect(patch?.sessionState?.panes[0].accountId).toBe("acct-c");
+	});
+
+	it("pins Auto's pick for a resume that had no account, on the task and the pane", async () => {
+		const project = makeProject();
+		const task = makeTask({ accountId: undefined });
+		const reason = { code: "lowest-short" as const, short: 20, nextShort: 60 };
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({
+			command: "claude", extraEnv: {}, agent: { baseCommand: "claude" }, resolvedAccountId: "acct-b",
+			accountPick: { accountId: "acct-b", label: "B", reason },
+		} as never);
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1", accountId: undefined });
+
+		const patch = vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates).find((u) => u.sessionState);
+		expect(patch).toMatchObject({ accountId: "acct-b", accountPick: { reason } });
+		expect(patch?.sessionState?.panes[0].accountId).toBe("acct-b");
+	});
+
+	it("keeps the saved account on a resume that Auto did not route", async () => {
+		const project = makeProject();
+		const task = makeTask({ accountId: "acct-a" });
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({
+			command: "claude", extraEnv: {}, agent: { baseCommand: "claude" }, resolvedAccountId: "acct-a",
+		} as never);
+
+		await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1", accountId: "acct-a" });
+
+		const patch = vi.mocked(data.updateTask).mock.calls.map(([, , updates]) => updates).find((u) => u.sessionState);
+		expect(patch).not.toHaveProperty("accountPick");
+		expect(patch?.sessionState?.panes[0].accountId).toBe("acct-a");
+	});
+
+	it("releases the reservation when a resume's routing fails", async () => {
+		vi.mocked(agents.resolveCommandForAgent).mockRejectedValueOnce(new Error("no eligible account"));
+
+		await expect(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default", false, true, { sessionId: "s-1" })).rejects.toThrow("no eligible account");
+
+		expect(accountRouter.releaseAccountReservation).toHaveBeenCalledWith(expect.stringMatching(/^task-/));
 	});
 
 	it("routes a never-started relaunch like a first launch and pins the new pick on the pane", async () => {
@@ -15596,6 +15712,20 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 			}),
 		);
 		expect(result.customColumnId).toBe("col-aaa");
+	});
+
+	it("changes only the status of a card kept in its custom column, and clears the column without keepCustomColumn", async () => {
+		const col = { id: "col-aaa", name: "Alpha", color: "#ff0000", llmInstruction: "" };
+		const project = makeProject({ customColumns: [col] });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+
+		mockTaskWrites(makeTask({ status: "in-progress", customColumnId: "col-aaa" }));
+		const kept = await handlers.moveTask({ taskId: "task-1", projectId: "proj-1", newStatus: "review-by-user", keepCustomColumn: true });
+		expect(kept).toMatchObject({ status: "review-by-user", customColumnId: "col-aaa" });
+
+		mockTaskWrites(makeTask({ status: "in-progress", customColumnId: "col-aaa" }));
+		const cleared = await handlers.moveTask({ taskId: "task-1", projectId: "proj-1", newStatus: "review-by-user" });
+		expect(cleared).toMatchObject({ status: "review-by-user", customColumnId: null });
 	});
 
 	it("resumes completed task when moved to custom column", async () => {
