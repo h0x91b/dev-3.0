@@ -232,10 +232,11 @@ export class HarnessAccountWorker {
 		deadlines: Partial<HarnessTurnDeadlines> = {},
 		onConfirm?: (message: HarnessConfirmMessage) => void,
 	): Promise<HarnessTurnResult> {
+		// Never handed to the worker: the prompt provably did not reach pi.
 		if (this.exited || this.stopping) {
-			return Promise.resolve(interruptedResult(request.runId, this.exitReason, this.exitCause));
+			return Promise.resolve({ ...interruptedResult(request.runId, this.exitReason, this.exitCause), promptSent: false });
 		}
-		if (this.retireReason) return Promise.resolve(interruptedResult(request.runId, this.retireReason, "worker-stopped"));
+		if (this.retireReason) return Promise.resolve({ ...interruptedResult(request.runId, this.retireReason, "worker-stopped"), promptSent: false });
 		if (this.live.has(request.runId)) return Promise.reject(new Error(`harness turn ${request.runId} is already running`));
 		this.clearIdleTimer();
 		this.turnsStarted += 1;

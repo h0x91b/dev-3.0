@@ -192,6 +192,8 @@ export interface HarnessConversation {
 	approval: HarnessApproval | null;
 	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
 	extensionFailure: (FailedAgentExtension & { runId: string }) | null;
+	/** The newest turn ended before its prompt reached the model; null while a turn runs. */
+	unsentTurn: { runId: string; outcome: string; error?: string } | null;
 	composer: HarnessComposerState;
 }
 
@@ -213,8 +215,11 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		/** The end of the tool's output so far; each one replaces the last. */
 		| { kind: "tool-progress"; toolCallId: string; tail: string }
 		| { kind: "tool-ended"; toolCallId: string; result: HarnessToolResult }
-		/** `extension`: the agent extension whose failed load stopped the turn; the view offers to disable it. */
-		| { kind: "turn-ended"; outcome: string; error?: string; extension?: { id: string; name: string } }
+		/**
+		 * `extension`: the agent extension whose failed load stopped the turn; the view offers to disable it.
+		 * `notRun`: the turn ended before its prompt reached the model, so the message was never sent.
+		 */
+		| { kind: "turn-ended"; outcome: string; error?: string; extension?: { id: string; name: string }; notRun?: true }
 		/** The inbox changed; `runId` is the running turn's, or empty. */
 		| { kind: "queued"; count: number }
 		/** The user restarted the task: what the view shows belongs to the old conversation. */

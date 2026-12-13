@@ -7,6 +7,7 @@ import { ToolCard } from "../HarnessBlocks";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
+import { _resetComposerMemory } from "../HarnessComposer";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -55,6 +56,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		question: null,
 		approval: null,
 		extensionFailure: null,
+		unsentTurn: null,
 		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice },
 		...over,
 	};
@@ -81,6 +83,7 @@ const input = () => screen.getByRole("textbox", { name: "Message" }) as HTMLText
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	_resetComposerMemory();
 	request.getHarnessConversation.mockResolvedValue(conversation());
 	request.sendHarnessMessage.mockResolvedValue({ runId: "run-1" });
 	request.abortHarnessTurn.mockResolvedValue({ aborted: true });
@@ -420,6 +423,92 @@ describe("HarnessConversationView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Send" }));
 		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Not sent: Another turn of this task is running");
 		expect(input().value).toBe("keep me");
+	});
+
+	describe("a turn that ended before its prompt reached the model", () => {
+		async function sendAndWaitForClear(text: string) {
+			renderView();
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			fireEvent.change(input(), { target: { value: text } });
+			fireEvent.click(screen.getByRole("button", { name: "Send" }));
+			await waitFor(() => expect(input().value).toBe(""));
+			push({ runId: "run-1", kind: "turn-started", prompt: text, at: "" });
+		}
+
+		it("gives the message back to the composer", async () => {
+			await sendAndWaitForClear("do not lose me");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "extensions failed to load", notRun: true });
+			await waitFor(() => expect(input().value).toBe("do not lose me"));
+		});
+
+		it("says why in a conversation with no messages yet, where a refused first message is likeliest (review 2595 W2)", async () => {
+			await sendAndWaitForClear("first ever");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "extensions failed to load", notRun: true });
+			await waitFor(() => expect(input().value).toBe("first ever"));
+			expect(screen.getByRole("heading", { name: "Start the conversation" })).toBeInTheDocument();
+			expect(screen.getByTestId("harness-turn-end")).toHaveTextContent("The turn ended with an error: extensions failed to load");
+		});
+
+		it("gives it back after a Stop pressed before the prompt went out (review 2595 N3)", async () => {
+			await sendAndWaitForClear("stopped early");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "aborted", notRun: true });
+			await waitFor(() => expect(input().value).toBe("stopped early"));
+		});
+
+		it("gives it back after the user switched tasks while the turn ended (review 2595 W1)", async () => {
+			const view = (taskId: string) => (
+				<I18nProvider>
+					<HarnessConversationView projectId={ids.projectId} taskId={taskId} navigate={vi.fn()} />
+				</I18nProvider>
+			);
+			const { rerender } = render(view("t1"));
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			fireEvent.change(input(), { target: { value: "across tasks" } });
+			fireEvent.click(screen.getByRole("button", { name: "Send" }));
+			await waitFor(() => expect(input().value).toBe(""));
+			rerender(view("t2"));
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "extensions failed to load", notRun: true });
+			expect(input().value).toBe("");
+			request.getHarnessConversation.mockResolvedValue(conversation({ unsentTurn: { runId: "run-1", outcome: "error", error: "extensions failed to load" } }));
+			rerender(view("t1"));
+			await waitFor(() => expect(input().value).toBe("across tasks"));
+			expect(screen.getByTestId("harness-turn-end")).toHaveTextContent("extensions failed to load");
+		});
+
+		it("puts it ahead of what the user started typing since", async () => {
+			await sendAndWaitForClear("first");
+			fireEvent.change(input(), { target: { value: "second" } });
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", notRun: true });
+			await waitFor(() => expect(input().value).toBe("first\n\nsecond"));
+		});
+
+		it("gives it back when the end arrives before the send's answer", async () => {
+			let answer!: (value: { runId: string }) => void;
+			request.sendHarnessMessage.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+			renderView();
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			fireEvent.change(input(), { target: { value: "raced" } });
+			fireEvent.click(screen.getByRole("button", { name: "Send" }));
+			push({ runId: "run-1", kind: "turn-started", prompt: "raced", at: "" });
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", notRun: true });
+			await act(async () => answer({ runId: "run-1" }));
+			await waitFor(() => expect(input().value).toBe("raced"));
+		});
+
+		it("leaves the composer empty when the prompt was sent, failed or not", async () => {
+			await sendAndWaitForClear("this one ran");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "provider down" });
+			await screen.findByTestId("harness-turn-end");
+			expect(input().value).toBe("");
+		});
+
+		it("never restores a message this window did not send", async () => {
+			await sendAndWaitForClear("mine");
+			push({ runId: "run-other", kind: "turn-ended", outcome: "error", notRun: true });
+			await screen.findByTestId("harness-turn-end");
+			expect(input().value).toBe("");
+		});
 	});
 
 	it("offers Wake instead of Send on a hibernated task, and says why when waking fails", async () => {
@@ -1374,6 +1463,18 @@ describe("a turn an agent extension failed (H5b-2)", () => {
 		expect(screen.getByRole("button", { name: "Disable Agent probe" })).toBeInTheDocument();
 		push({ runId: "run-1", kind: "turn-started", prompt: "again", at: "" });
 		expect(screen.queryByTestId("harness-turn-end")).toBeNull();
+	});
+
+	it("keeps Disable and pi's error when the reopened turn is both unsent and an extension's failure", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				extensionFailure: { runId: "run-0", id: "probe", name: "Agent probe", error: "boom" },
+				unsentTurn: { runId: "run-0", outcome: "error", error: "extensions failed to load" },
+			}),
+		);
+		renderView();
+		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent("The extension “Agent probe” failed to load its agent part, so this turn did not run: boom");
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).toBeInTheDocument();
 	});
 
 	it("offers nothing for a failure no extension caused", async () => {

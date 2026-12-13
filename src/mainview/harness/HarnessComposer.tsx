@@ -5,6 +5,7 @@ import { useT, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
 import type { Route } from "../state";
 import { isTouchPrimary } from "../utils/platform";
+import type { HarnessTurnEnd } from "./useHarnessConversation";
 
 const NO_ACCOUNT_MESSAGE = {
 	none: "harness.noAccount",
@@ -16,6 +17,14 @@ const NO_ACCOUNT_MESSAGE = {
 
 /** Drafts outlive switching tasks, never the app. */
 const drafts = new Map<string, string>();
+/** The message this window last sent per task, until its turn shows whether the prompt reached the model. */
+const sent = new Map<string, { text: string; runId: string | null }>();
+
+/** Tests only: what the composer remembers lives for the app, so each test starts without it. */
+export function _resetComposerMemory(): void {
+	drafts.clear();
+	sent.clear();
+}
 /** Models per account as last listed: shown at once, refreshed each time the list opens. */
 const modelCache = new Map<string, HarnessModelOption[]>();
 
@@ -42,6 +51,8 @@ interface HarnessComposerProps {
 	questionPending?: boolean;
 	/** The agent's parked calls wait: a message sent now declines them (H4b-2a). */
 	approvalPending?: boolean;
+	/** How the last turn ended: one that never sent its prompt gives this window's message back. */
+	lastEnd?: HarnessTurnEnd | null;
 	/** The task is hibernated: the composer offers Wake instead of sending. */
 	hibernated?: boolean;
 	onWake?: () => Promise<void>;
@@ -50,10 +61,11 @@ interface HarnessComposerProps {
 	navigate: (route: Route) => void;
 }
 
-function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, hibernated = false, onWake, onModel, navigate }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, navigate }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => drafts.get(taskId) ?? "");
 	const [sending, setSending] = useState(false);
+	const [sentRunId, setSentRunId] = useState<string | null>(null);
 	const [waking, setWaking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [models, setModels] = useState<HarnessModelOption[] | null>(null);
@@ -84,6 +96,16 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		drafts.set(taskId, value);
 		if (error) setError(null);
 	};
+
+	// The end and the send's answer race over the wire: whichever lands second restores.
+	useEffect(() => {
+		const mine = sent.get(taskId);
+		if (!lastEnd || !mine?.runId || mine.runId !== lastEnd.runId) return;
+		sent.delete(taskId);
+		if (!lastEnd.notRun) return;
+		const typed = drafts.get(taskId) ?? "";
+		updateText(typed.trim() ? `${mine.text}\n\n${typed}` : mine.text);
+	}, [lastEnd, sentRunId, taskId]);
 
 	const loadModels = () => {
 		if (!choice) return;
@@ -122,10 +144,15 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		if (!canSend) return;
 		setSending(true);
 		setError(null);
+		sent.set(taskId, { text, runId: null });
 		try {
-			await api.request.sendHarnessMessage({ projectId, taskId, text });
+			const { runId } = await api.request.sendHarnessMessage({ projectId, taskId, text });
 			updateText("");
+			const mine = sent.get(taskId);
+			if (mine?.text === text) mine.runId = runId;
+			setSentRunId(runId);
 		} catch (err) {
+			sent.delete(taskId);
 			// The draft stays: a refused message is not lost.
 			setError(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
 		} finally {
