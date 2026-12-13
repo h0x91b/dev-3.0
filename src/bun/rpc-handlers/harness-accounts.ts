@@ -92,10 +92,12 @@ export const harnessAccountsHandlers = {
 			await worker.signOut(params.providerId);
 		} finally {
 			await worker.terminate("signed out");
+			// Even a sign-out that rejects may have removed the entry ("still refused", review 2599 DW1): refresh anyway.
+			// A turn worker on the account still holds the signed-out credential in memory.
+			retireHarnessAccountWorker(params.accountId, "a provider was signed out of its dev3 harness account");
+			changed();
 		}
-		// A turn worker on the account still holds the signed-out credential in memory.
-		retireHarnessAccountWorker(params.accountId, "a provider was signed out of its dev3 harness account");
-		return changed();
+		return listHarnessAccounts(deps.root);
 	},
 	async openHarnessSignIn(params: { accountId: string | null }): Promise<HarnessSignInState> {
 		requireOn();

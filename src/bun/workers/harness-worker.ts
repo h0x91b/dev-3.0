@@ -132,16 +132,16 @@ async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}
 		const message = String((error as Error)?.message ?? error);
 		// Signing out of a refused account is how the user clears it: it needs no runtime (review 2591 C-N2).
 		if (request.op === "sign-out" && error instanceof AccountFilesRefused) {
-			let error: string | undefined;
+			let outcome: string | undefined;
 			try {
 				signOutWithoutRuntime(config.agentDir, request.providerId);
 				// The refusal may come from another entry or models.json: then signing out did not clear it (review 2599 N4).
 				const still = configCommandRefusal(config.agentDir);
-				if (still) error = `Signed out of ${request.providerId}, but the account is still refused. ${still}`;
+				if (still) outcome = `Signed out of ${request.providerId}, but the account is still refused. ${still}`;
 			} catch (failure) {
-				error = `${message} (signing out without a runtime failed: ${String((failure as Error)?.message ?? failure)})`;
+				outcome = `${message} (signing out without a runtime failed: ${String((failure as Error)?.message ?? failure)})`;
 			}
-			post({ type: "sign-out", requestId: request.requestId, ...(error ? { error } : {}) });
+			post({ type: "sign-out", requestId: request.requestId, ...(outcome ? { error: outcome } : {}) });
 			return;
 		}
 		if (request.op === "sign-in-providers") post({ type: "sign-in-providers", requestId: request.requestId, error: message });
