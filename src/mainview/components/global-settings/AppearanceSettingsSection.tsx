@@ -330,7 +330,7 @@ function LanguageCard({
 		en: "EN",
 		ru: "RU",
 		es: "ES",
-		"pt-BR": "PT",
+		"pt-BR": "BR",
 	};
 
 	return (
