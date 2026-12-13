@@ -12,6 +12,8 @@ vi.mock("../git", () => ({ isRefMergedInto: vi.fn(), getRemoteBranchTips: vi.fn(
 vi.mock("../scheduled-message-author", () => ({ resolveScheduledMessageAuthorPane: vi.fn(), liveAgentPaneIds: vi.fn() }));
 vi.mock("../scheduled-message-scheduler", () => ({ sendMessageImmediately: vi.fn() }));
 vi.mock("../settings", () => ({ loadSettings: vi.fn() }));
+vi.mock("../lifecycle/service", () => ({ dispatchLifecycleEvent: vi.fn() }));
+vi.mock("../lifecycle/merge-fingerprint", () => ({ getMergeCompletionFingerprint: vi.fn() }));
 
 import * as data from "../data";
 import * as git from "../git";
@@ -20,6 +22,8 @@ import { liveAgentPaneIds, resolveScheduledMessageAuthorPane } from "../schedule
 import { sendMessageImmediately } from "../scheduled-message-scheduler";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import { loadSettings } from "../settings";
+import { dispatchLifecycleEvent } from "../lifecycle/service";
+import { getMergeCompletionFingerprint } from "../lifecycle/merge-fingerprint";
 import {
 	MERGE_OFFER_SUBMITTED_GRACE_MS,
 	MERGE_OFFER_WATCH_HOLD_MS,
@@ -84,6 +88,7 @@ beforeEach(() => {
 	vi.mocked(liveAgentPaneIds).mockResolvedValue(["%1"]);
 	vi.mocked(loadSettings).mockResolvedValue({} as Awaited<ReturnType<typeof loadSettings>>);
 	vi.mocked(sendMessageImmediately).mockResolvedValue({ status: "held", spilledPath: null, messageId: "m" });
+	vi.mocked(getMergeCompletionFingerprint).mockResolvedValue({ fingerprint: `v1:feat/x:${HEAD}`, precise: true });
 });
 
 describe("runPrWatches", () => {
@@ -225,9 +230,10 @@ describe("runPrWatches", () => {
 		const merged = { ...greenSample, state: "MERGED" };
 		const sentText = () => vi.mocked(sendMessageImmediately).mock.calls[0][1];
 
-		it("tells the agent to wrap up when dev3 will offer completion after its turn", async () => {
+		it("leaves completion to the agent when the merged PR covers the worktree head", async () => {
 			await runPrWatches(project, "t1", merged, URL, Date.now(), true);
-			expect(sentText()).toContain("Wrap up now (final report, notes, report to whoever started you); dev3 offers the user task completion after your turn ends");
+			expect(sentText()).toContain("dev3 leaves completing this task to you: if work remains after the merge");
+			expect(sentText()).toContain("request completion with `dev3 task move --status completed`");
 		});
 
 		it("says completion waits for local work when the merged PR does not cover the worktree head", async () => {
@@ -609,7 +615,7 @@ describe("the merge-completion offer hold", () => {
 
 	it("keeps only a short grace after a submission that contains the merged text inside a burst", async () => {
 		const text = await deliverMerged();
-		releaseMergeOfferHoldOnSubmission("t1", `<dev3-ai-message>peer</dev3-ai-message>\n\n${text}`);
+		releaseMergeOfferHoldOnSubmission(project, "t1", `<dev3-ai-message>peer</dev3-ai-message>\n\n${text}`);
 		const now = Date.now();
 
 		expect(mergeOfferHeld(withoutWatches(), now + MERGE_OFFER_SUBMITTED_GRACE_MS - 1_000)).toBe(true);
@@ -618,15 +624,58 @@ describe("the merge-completion offer hold", () => {
 
 	it("keeps holding over a submission of unrelated text and over a status change alone", async () => {
 		await deliverMerged();
-		releaseMergeOfferHoldOnSubmission("t1", "the user typed something else");
-		releaseMergeOfferHoldOnSubmission("other-task", "<dev3-pr-status>");
+		releaseMergeOfferHoldOnSubmission(project, "t1", "the user typed something else");
+		releaseMergeOfferHoldOnSubmission(project, "other-task", "<dev3-pr-status>");
 		const later = new Date(Date.now() + 5_000).toISOString();
 
 		expect(mergeOfferHeld({ ...withoutWatches(), statusEnteredAt: later } as Task, Date.now() + minutes(9))).toBe(true);
 	});
 
+	it("dismisses dev3's own offer for the checked-out head once the agent proves it got a notice leaving completion to it", async () => {
+		const text = await deliverMerged();
+		expect(dispatchLifecycleEvent).not.toHaveBeenCalled();
+
+		releaseMergeOfferHoldOnSubmission(project, "t1", text);
+		await vi.waitFor(() => expect(dispatchLifecycleEvent).toHaveBeenCalledTimes(1));
+
+		expect(getMergeCompletionFingerprint).toHaveBeenCalledWith(current, "feat/x");
+		expect(vi.mocked(dispatchLifecycleEvent).mock.calls[0]).toEqual(["p1", "t1", {
+			type: "mergePromptDismissed", fingerprint: `v1:feat/x:${HEAD}`, precise: true, dismissedAt: expect.any(String),
+		}]);
+	});
+
+	it("keeps dev3's own offer when the merged notice did not leave completion to the agent", async () => {
+		for (const setup of [
+			() => { current = task({ manualCompletion: true }); },
+			() => { vi.mocked(loadSettings).mockResolvedValue({ suggestCompletingTasksAfterMerge: false } as Awaited<ReturnType<typeof loadSettings>>); },
+		]) {
+			_resetPrWatchRunnerState();
+			vi.mocked(sendMessageImmediately).mockClear();
+			current = task();
+			setup();
+			const text = await deliverMerged();
+			releaseMergeOfferHoldOnSubmission(project, "t1", text);
+		}
+		vi.mocked(sendMessageImmediately).mockClear();
+		_resetPrWatchRunnerState();
+		current = task();
+		vi.mocked(loadSettings).mockResolvedValue({} as Awaited<ReturnType<typeof loadSettings>>);
+		await runPrWatches(project, "t1", merged, URL, Date.now(), false);
+		releaseMergeOfferHoldOnSubmission(project, "t1", vi.mocked(sendMessageImmediately).mock.calls[0][1]);
+
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(dispatchLifecycleEvent).not.toHaveBeenCalled();
+	});
+
+	it("dismisses nothing when the agent did not submit the merged text", async () => {
+		await deliverMerged();
+		releaseMergeOfferHoldOnSubmission(project, "t1", "the user typed something else");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(dispatchLifecycleEvent).not.toHaveBeenCalled();
+	});
+
 	it("ignores a submission when no merged notice was delivered", () => {
-		releaseMergeOfferHoldOnSubmission("t1", "<dev3-pr-status>anything");
+		releaseMergeOfferHoldOnSubmission(project, "t1", "<dev3-pr-status>anything");
 		expect(mergeOfferHeld(withoutWatches())).toBe(false);
 	});
 
