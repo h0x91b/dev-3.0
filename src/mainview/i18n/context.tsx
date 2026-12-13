@@ -9,15 +9,13 @@ import {
 import { ALL_LOCALES, type Locale } from "./types";
 import type { TranslationKey } from "./translations/en";
 import en from "./translations/en";
-import ru from "./translations/ru";
-import es from "./translations/es";
-import ptBR from "./translations/pt-BR";
+import { LOCALE_DICTIONARIES } from "./dictionaries";
 import { interpolate, getPluralForm } from "./interpolate";
 import { markMissingKey, warnMissingKey } from "./missing-key";
 
 const STORAGE_KEY = "dev3-locale";
 
-const translationSets: Record<Locale, Record<string, string>> = { en, ru, es, "pt-BR": ptBR };
+const translationSets = LOCALE_DICTIONARIES;
 
 export type TFunction = {
 	(key: TranslationKey, vars?: Record<string, string | number>): string;
