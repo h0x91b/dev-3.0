@@ -19,7 +19,10 @@ const request = vi.hoisted(() => ({
 	setHarnessModel: vi.fn(),
 	readFilePreview: vi.fn(),
 	readHarnessImage: vi.fn(async (_params: { projectId: string; taskId: string; src: string }): Promise<{ dataUrl: string | null }> => ({ dataUrl: null })),
+	setExtensionEnabled: vi.fn(async (_params: { id: string; enabled: boolean }) => undefined),
 }));
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("../../toast", () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
 
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
@@ -52,6 +55,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		queued: 0,
 		question: null,
 		approval: null,
+		extensionFailure: null,
 		unsentTurn: null,
 		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice },
 		...over,
@@ -1411,3 +1415,75 @@ describe("HarnessConversationView review 2571 fixes", () => {
 		expect(screen.getByTestId("harness-shortened")).toHaveTextContent("Shortened: older output is cut to keep the conversation light.");
 	});
 });
+
+describe("a turn an agent extension failed (H5b-2)", () => {
+	const failed = {
+		runId: "run-1",
+		kind: "turn-ended",
+		outcome: "error",
+		error: "boom",
+		extension: { id: "probe", name: "Agent probe" },
+	} as const;
+
+	beforeEach(() => {
+		// The turn-end line sits under the transcript, which an empty conversation does not show.
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", text: "hi", at: "" }] }));
+	});
+
+	it("offers to disable it everywhere, and says what happened once it is off", async () => {
+		renderView();
+		await waitFor(() => expect(input()).toBeInTheDocument());
+		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
+		push(failed);
+		// The host sends pi's error raw; the sentence is the view's own, in the user's language (review 2594 W4).
+		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent("The extension “Agent probe” failed to load its agent part, so this turn did not run: boom");
+		fireEvent.click(screen.getByRole("button", { name: "Disable Agent probe" }));
+		await waitFor(() => expect(request.setExtensionEnabled).toHaveBeenCalledWith({ id: "probe", enabled: false }));
+		expect(await screen.findByTestId("harness-extension-disabled")).toHaveTextContent("Agent probe is off for every dev3 task. Send again to run without it.");
+		expect(screen.queryByTestId("harness-disable-extension")).toBeNull();
+	});
+
+	it("keeps the action and says why when disabling fails", async () => {
+		request.setExtensionEnabled.mockRejectedValueOnce(new Error("no"));
+		renderView();
+		await waitFor(() => expect(input()).toBeInTheDocument());
+		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
+		push(failed);
+		fireEvent.click(await screen.findByRole("button", { name: "Disable Agent probe" }));
+		await waitFor(() => expect(toastError).toHaveBeenCalledWith("Could not disable Agent probe: no"));
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).not.toBeDisabled();
+	});
+
+	it("keeps the line and Disable after the view is opened again, until a later turn", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({ messages: [{ id: "u1", role: "user", text: "hi", at: "" }], extensionFailure: { runId: "run-0", id: "probe", name: "Agent probe", error: "boom" } }),
+		);
+		renderView();
+		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent("The extension “Agent probe” failed to load its agent part, so this turn did not run: boom");
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).toBeInTheDocument();
+		push({ runId: "run-1", kind: "turn-started", prompt: "again", at: "" });
+		expect(screen.queryByTestId("harness-turn-end")).toBeNull();
+	});
+
+	it("keeps Disable and pi's error when the reopened turn is both unsent and an extension's failure", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				extensionFailure: { runId: "run-0", id: "probe", name: "Agent probe", error: "boom" },
+				unsentTurn: { runId: "run-0", outcome: "error", error: "extensions failed to load" },
+			}),
+		);
+		renderView();
+		expect(await screen.findByTestId("harness-turn-end")).toHaveTextContent("The extension “Agent probe” failed to load its agent part, so this turn did not run: boom");
+		expect(screen.getByRole("button", { name: "Disable Agent probe" })).toBeInTheDocument();
+	});
+
+	it("offers nothing for a failure no extension caused", async () => {
+		renderView();
+		await waitFor(() => expect(input()).toBeInTheDocument());
+		push({ runId: "run-1", kind: "turn-started", prompt: "hi", at: "" });
+		push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "boom" });
+		expect(await screen.findByTestId("harness-turn-end")).toBeInTheDocument();
+		expect(screen.queryByTestId("harness-disable-extension")).toBeNull();
+	});
+});
+

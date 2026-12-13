@@ -10,3 +10,7 @@ export { validateToolArguments } from "@earendil-works/pi-ai";
 // pi-ai loads each OAuth flow by a variable import of a file next to it, which a bundle does not
 // have: without this every account sign-in and token refresh fails with "Cannot find module".
 export { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
+// The worker imports a consented agent part from bytes it has just hashed, through pi's own jiti
+// and the modules pi hands extensions: never from a path, so jiti's disk cache never runs instead.
+export { createJiti } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/jiti-static-loader.js";
+export { VIRTUAL_MODULES } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/virtual-modules.js";

@@ -3,6 +3,9 @@
  * its validation, and the host-side state. Pure — the bun side does the file I/O and semver.
  */
 
+/** Marks the error of an install or trust refused because the folder changed after the dialog opened (2593 D1). */
+export const EXTENSION_CHANGED_ERROR = "dev3:extension-changed-while-reviewing";
+
 /** The version of the extension contract (`ctx.board`, `ctx.boardViews`, `ctx.commands`, the `ctx.harness*` slots) an extension's `engines.dev3` is matched against. */
 export const EXTENSION_API_VERSION = "1.4.0";
 

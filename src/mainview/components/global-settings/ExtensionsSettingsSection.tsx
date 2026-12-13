@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { KANBAN_VIEW_ID } from "../../../shared/board-view-state";
-import { contributesToHarness, EXTENSION_AUTHOR_GUIDE_URL, type ExtensionTrustReason, type ExtensionsOverview, type InstalledExtension } from "../../../shared/extensions";
+import { contributesToHarness, EXTENSION_AUTHOR_GUIDE_URL, EXTENSION_CHANGED_ERROR, type ExtensionTrustReason, type ExtensionsOverview, type InstalledExtension } from "../../../shared/extensions";
 import type { ExtensionFailureEvent } from "../../../shared/extension-failures";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
@@ -84,7 +84,8 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 		try {
 			await action();
 		} catch (err) {
-			toast.error(t("extensions.actionFailed", { error: errorText(err) }), { source: "settings" });
+			const text = errorText(err);
+			toast.error(text.includes(EXTENSION_CHANGED_ERROR) ? t("extensions.changedWhileReviewing") : t("extensions.actionFailed", { error: text }), { source: "settings" });
 		} finally {
 			setBusy(false);
 			await refresh();
@@ -316,6 +317,7 @@ function ExtensionRow({ t, ext, load, failure, extensionsOn, readOnly, onToggle,
 								manifest.contributes.boardViews.length > 0 && t("extensions.views", { views: manifest.contributes.boardViews.map((v) => v.label).join(", ") }),
 								(manifest.contributes.commands?.length ?? 0) > 0 && t.plural("extensions.commands", manifest.contributes.commands!.length),
 								contributesToHarness(manifest) && t("extensions.harness"),
+								manifest.agent && t("extensions.agentPart"),
 							].filter(Boolean).join(" · ")}
 						</p>
 					)}

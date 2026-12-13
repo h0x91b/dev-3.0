@@ -5,7 +5,7 @@
  */
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
+import type { FailedAgentExtension, HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 import { compareVersions } from "./versions";
 
@@ -58,6 +58,8 @@ export type LedgerRecord =
 			question?: HarnessQuestion;
 			/** The batch it parked for the user's approval (H4b-2a): waiting until a later turn starts. */
 			parked?: HarnessParked;
+			/** The installed agent extension that failed to load, so the turn never ran (H5b-2): the view offers Disable. */
+			extension?: FailedAgentExtension;
 	  }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
 	/** The user restarted the task: later turns go to a fresh pi session, and nothing before this record waits. */
@@ -189,6 +191,16 @@ export function unsentRun(records: LedgerRecord[]): { runId: string; outcome: Ha
 	const end = last ? current.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last) : undefined;
 	if (!end || end.promptSent !== false) return null;
 	return { runId: end.runId, outcome: end.outcome, ...(end.error ? { error: end.error } : {}) };
+}
+
+/** The agent extension the newest turn failed on, until a later turn starts: the view still offers to disable it. */
+export function failedExtensionRun(records: LedgerRecord[]): (FailedAgentExtension & { runId: string }) | null {
+	const current = currentConversation(records);
+	let last: string | null = null;
+	for (const record of current) if (record.type === "run-start") last = record.runId;
+	if (!last) return null;
+	const end = current.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last);
+	return end?.extension ? { ...end.extension, runId: last } : null;
 }
 
 /** Turns that started and never ended: they died with the dev3 that ran them. */

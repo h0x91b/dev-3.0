@@ -223,6 +223,23 @@ export default {
 An extension may also carry code for the agent itself: `"agent": "agent.js"` in the manifest names a pi
 extension (for the `@earendil-works/pi-coding-agent` version dev3 bundles): one prebuilt file whose default export
 is pi's extension factory. It can stand beside `index.js` or alone (then the manifest needs no `main` and no `contributes`).
+The whole example: [`examples/agent-extension`](../examples/agent-extension).
+
+```js
+import { readFileSync } from "node:fs";
+
+export default function (pi) {
+  pi.registerTool({
+    name: "count_todos",
+    label: "Count TODOs",
+    description: "Lists the TODO comments in the task's worktree.",
+    parameters: { type: "object", properties: {} },
+    async execute(_id, _params, _signal, _onUpdate, ctx) {
+      return { content: [{ type: "text", text: /* … read files under ctx.cwd … */ "" }], details: {} };
+    },
+  });
+}
+```
 
 - **It is the trusted tier.** The agent part runs inside dev3's process for every dev3 task turn, with no sandbox: it
   can read the account's credentials and any file dev3 can, run commands and use the network without a tool call,
@@ -234,8 +251,21 @@ is pi's extension factory. It can stand beside `index.js` or alone (then the man
   from the repository; an agent part installed here is the only way code reaches a turn.
 - **Pinned like the rest.** Its SHA-256 joins the consent record, so editing `agent.js` asks for consent again, and an
   older trust record that does not pin it counts as changed.
-- **Status.** This version installs and pins agent parts but does not run them yet. When turns start loading them,
-  an agent part that fails to load will fail the turn, name the extension and offer to disable it.
+- **One file, checked twice.** dev3 writes a copy of the consented bytes named by their hash (`<id>/<sha256>.js`);
+  the agent's worker reads it, hashes it again and runs exactly the bytes it hashed, with no transform cache in
+  between. `agent.js` may import only node builtins (`node:fs`, `fs`) and the pi packages dev3 bundles
+  (`@earendil-works/pi-*`, `typebox`, `@sinclair/typebox`): a static or literal import of anything else, or a literal
+  `import.meta.require(` / `module.require(`, fails the load. Bundle what you need into it. This check catches a
+  dependency you forgot to bundle; it is not a sandbox, since a computed `import()`, `createRequire` or a child
+  process still reach other code.
+- **Fails closed.** An agent part that cannot load (refused, changed, or throwing while it loads) fails the turn
+  before the model is asked anything. The conversation names the extension and offers **Disable ‹name›**, which
+  switches it off everywhere (it works from a remote browser too: only towards off), and keeps offering it after you
+  reopen the task. Settings → Extensions turns it back on. A part that loads but throws later, in an event handler,
+  fails that turn as an ordinary error, without the Disable action.
+- **Its own worker.** Turns run in a worker per account and set of agent parts, so an extension's module state never
+  reaches a turn that did not load it, a PR review's included. Disabling, updating or removing one, or the kill
+  switch, retires the workers that loaded the old set: they finish a running turn and stop.
 
 ## Installing
 

@@ -101,7 +101,8 @@ export function harnessWorkerEnv(
 	let env: Record<string, string> = {};
 	for (const [key, value] of Object.entries(baseEnv)) if (value !== undefined) env[key] = value;
 	if (isolatesUserCredentials(baseEnv)) env = withoutUserCredentials(env);
-	return { ...env, ...accountEnv, PI_CODING_AGENT_DIR: agentDir, ...PI_PRIVACY_ENV };
+	// jiti would otherwise run its transform cache under $TMPDIR, which nothing hashes, instead of an extension's source.
+	return { ...env, ...accountEnv, PI_CODING_AGENT_DIR: agentDir, ...PI_PRIVACY_ENV, JITI_FS_CACHE: "false" };
 }
 
 interface LiveTurn {
