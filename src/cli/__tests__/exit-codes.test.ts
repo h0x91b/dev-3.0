@@ -24,6 +24,10 @@ describe("CLI exit code registry", () => {
 		expect(exported.filter((name) => !registered.includes(name))).toEqual([]);
 	});
 
+	it("keeps an incomplete doctor prune on 12, which scripts read", () => {
+		expect(exitCodes.CLI_EXIT_CODE_PRUNE_INCOMPLETE).toBe(12);
+	});
+
 	it("gives a half-removed worktree its own code", () => {
 		expect(exitCodes.CLI_EXIT_CODE_WORKTREE_HALF_REMOVED).toBe(48);
 	});

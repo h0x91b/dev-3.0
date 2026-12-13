@@ -289,7 +289,9 @@ recycling and a memory regression check, with `runHarnessTaskTurn` (`src/bun/har
 H4a's `harness` delivery arm will call.
 H5a (API 1.3.0) opened the UI tier to extensions: `harnessMarkdownBlocks`, `harnessToolRenderers` and
 `harnessPanels` (`src/mainview/harness-slots/`, `decisions/2026/12/12/harness-ui-plugin-slots.md`, example
-`examples/harness-extension`). The trusted tier (pi extensions in the account worker) is not started.
+`examples/harness-extension`). The trusted tier (pi extensions in the account worker) is decided in
+`decisions/2026/12/13/harness-trusted-tier-extensions.md`: H5b-1 (API 1.4.0) lets the extension store install, pin
+and consent to an `agent.js` part; H5b-2 loads it into turns (worker per extension set, fail closed with Disable).
 S1+S4 of the 2026-12-12 redesign (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`) replaced
 `Task.agentHost` and the parallel file with `agentId: "builtin-dev3"` in `tasks.json`, importing legacy records once.
 

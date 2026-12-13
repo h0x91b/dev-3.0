@@ -7,6 +7,7 @@ import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useT } from "../i18n";
 import { api } from "../rpc";
+import { toast } from "../toast";
 import { AgentTrafficIcon } from "./HeaderIcons";
 import { TaskRefText } from "./TaskRefText";
 import type { Route } from "../state";
@@ -181,6 +182,14 @@ function QuestionCard({ question, onAnswer, projectId, taskId }: QuestionCardPro
 	);
 }
 
+/**
+ * A call of a batch held for the user never ran under its own id: what pi answered it (a park, a Stop's "Operation
+ * aborted") shows as not run, not as a failure (review 2590 N5). An approved call runs as its own `:approved` card.
+ */
+function shownResult(result: HarnessToolResult | undefined, held: boolean): HarnessToolResult | undefined {
+	return held && result?.isError && !result.notRun ? { ...result, notRun: true } : result;
+}
+
 function toolState(result: HarnessToolResult | undefined, running: boolean): ToolState {
 	if (result?.notRun) return "not-run";
 	if (result) return result.isError ? "failed" : "done";
@@ -194,6 +203,8 @@ export interface AgentMessageProps {
 	taskId: string;
 	/** A tool with no result yet is still running (part of the running turn), not cut short. */
 	toolsRun: boolean;
+	/** Calls of batches held for the user: parked, decided, or stopped while asked. */
+	heldIds?: ReadonlySet<string>;
 	/** The last block is still arriving. */
 	streaming?: boolean;
 	error?: string;
@@ -210,7 +221,7 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, streaming = false, error, stopped = false, pendingQuestion = null, onAnswer }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, streaming = false, error, stopped = false, pendingQuestion = null, onAnswer }: AgentMessageProps) {
 	const t = useT();
 	return (
 		<article className="flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
@@ -220,7 +231,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 				if (block.kind === "text") return block.text ? <TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} /> : null;
 				if (block.kind === "thinking") return <ThinkingCard key={index} text={block.text} redacted={block.redacted} shortened={"shortened" in block && block.shortened} streaming={open} />;
 				const live = tools[block.id];
-				const result = ("result" in block ? block.result : undefined) ?? live?.result;
+				const result = shownResult(("result" in block ? block.result : undefined) ?? live?.result, heldIds?.has(block.id) === true);
 				const question = result?.isError ? null : askedQuestion(block);
 				if (question) {
 					const pending = pendingQuestion?.toolCallId === block.id ? pendingQuestion : null;
@@ -261,12 +272,68 @@ function TurnEndLine({ end }: { end: HarnessTurnEnd }) {
 	const t = useT();
 	if (end.outcome === "settled") return null;
 	const error = end.error ?? end.outcome;
-	const text =
-		end.outcome === "aborted" ? t("harness.turnStopped") : end.outcome === "refused" ? t("harness.turnRefused", { error }) : t("harness.turnFailed", { error });
+	const text = end.extension
+		? t("harness.extensionFailed", { name: end.extension.name, error })
+		: end.outcome === "aborted"
+			? t("harness.turnStopped")
+			: end.outcome === "refused"
+				? t("harness.turnRefused", { error })
+				: t("harness.turnFailed", { error });
 	return (
-		<p className={`text-xs ${end.outcome === "aborted" ? "text-fg-muted" : "text-danger"}`} data-testid="harness-turn-end">
-			{text}
-		</p>
+		<div className="flex flex-col items-start gap-1.5">
+			<p className={`text-xs ${end.outcome === "aborted" ? "text-fg-muted" : "text-danger"}`} data-testid="harness-turn-end">
+				{text}
+			</p>
+			{end.extension && <DisableExtension extension={end.extension} />}
+		</div>
+	);
+}
+
+/** A turn an agent extension failed: switching it off (everywhere, as it is enabled) lets the next turn run. */
+function DisableExtension({ extension }: { extension: { id: string; name: string } }) {
+	const t = useT();
+	const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+	// Reopened after a Disable, a Remove or a change: the failure is still the newest turn's, but the part cannot load.
+	useEffect(() => {
+		let current = true;
+		api.request.listExtensions().then(
+			(overview) => {
+				const ext = overview.extensions.find((candidate) => candidate.id === extension.id);
+				if (current && (!overview.enabled || ext?.status !== "active")) setState((now) => (now === "idle" ? "done" : now));
+			},
+			() => {},
+		);
+		return () => {
+			current = false;
+		};
+	}, [extension.id]);
+	const disable = async () => {
+		setState("busy");
+		try {
+			await api.request.setExtensionEnabled({ id: extension.id, enabled: false });
+			setState("done");
+		} catch (error) {
+			setState("idle");
+			toast.error(t("harness.disableExtensionFailed", { name: extension.name, error: String((error as Error)?.message ?? error) }));
+		}
+	};
+	if (state === "done") {
+		return (
+			<p className="text-xs text-fg-muted" role="status" data-testid="harness-extension-disabled">
+				{t("harness.extensionDisabled", { name: extension.name })}
+			</p>
+		);
+	}
+	return (
+		<button
+			type="button"
+			disabled={state === "busy"}
+			onClick={() => void disable()}
+			className="rounded-lg bg-raised px-3 py-1.5 text-xs text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] transition-transform hover:bg-raised-hover active:scale-[0.96] disabled:opacity-60"
+			data-testid="harness-disable-extension"
+		>
+			{t("harness.disableExtension", { name: extension.name })}
+		</button>
 	);
 }
 
@@ -342,8 +409,17 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 	useEffect(() => {
 		if (waitingQuestionId) setAnnouncement(t("harness.questionAnnounce", { question: waitingQuestionText }));
 	}, [waitingQuestionId, waitingQuestionText, t]);
-	const waitingApproval = state.status === "ready" && state.conversation.runningRunId === null && !live ? state.conversation.approval : null;
-	const waitingApprovalId = waitingApproval && !waitingApproval.expired ? (waitingApproval.calls[0]?.toolCallId ?? null) : null;
+	const shownApproval = state.status === "ready" ? state.conversation.approval : null;
+	// A live confirm's calls may still run under their own ids; only a parked or decided batch is held.
+	const heldIds = useMemo(() => {
+		const ids = new Set<string>();
+		for (const message of messages) if (message.role === "approval") for (const id of message.parked) ids.add(id);
+		if (shownApproval && !shownApproval.live) for (const call of shownApproval.calls) ids.add(call.toolCallId);
+		return ids;
+	}, [messages, shownApproval]);
+	// A parked batch once the turn ended, or the running turn's live confirm (H4b-2b).
+	const waitingApproval = shownApproval?.live || (state.status === "ready" && state.conversation.runningRunId === null && !live) ? shownApproval : null;
+	const waitingApprovalId = waitingApproval && !waitingApproval.expired ? `${waitingApproval.parkedAt}:${waitingApproval.calls[0]?.toolCallId ?? ""}` : null;
 	const waitingApprovalCall = waitingApproval?.calls.find((call) => call.gated)?.summary ?? waitingApproval?.calls[0]?.summary ?? "";
 	useEffect(() => {
 		if (waitingApprovalId) setAnnouncement(t("harness.approvalAnnounce", { call: waitingApprovalCall }));
@@ -377,6 +453,27 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 		setStuck(true);
 	};
 
+	// The newest turn's end, still said after a reopen: one that never sent its prompt gives its window the text back
+	// (review 2595 W1), and one an agent extension failed keeps its Disable (review 2594 W4). Memoized: the composer's
+	// restore effect depends on it, and a stream of deltas must not re-run it (review 2595 D-N1).
+	const conversationNow = state.status === "ready" ? state.conversation : null;
+	const idle = conversationNow !== null && runningRunIdOf(conversationNow, live) === null;
+	const unsent = idle ? conversationNow.unsentTurn : null;
+	const failed = idle ? conversationNow.extensionFailure : null;
+	const shownEnd = useMemo((): HarnessTurnEnd | null => {
+		if (ended) return ended;
+		const lastRun = unsent ?? (failed ? { runId: failed.runId, outcome: "error", error: failed.error } : null);
+		if (!lastRun) return null;
+		const failedHere = failed && failed.runId === lastRun.runId ? failed : null;
+		return {
+			runId: lastRun.runId,
+			outcome: lastRun.outcome,
+			error: failedHere ? failedHere.error : lastRun.error,
+			...(unsent ? { notRun: true } : {}),
+			...(failedHere ? { extension: { id: failedHere.id, name: failedHere.name } } : {}),
+		};
+	}, [ended, unsent, failed]);
+
 	if (state.status === "loading") {
 		return (
 			<section data-testid="harness-conversation-view" className="flex h-full w-full items-center justify-center bg-base text-xs text-fg-muted" aria-busy="true">
@@ -402,7 +499,9 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 	// The host's own record of the question, not one read from the transcript; gone once any turn starts.
 	const pendingQuestion = running === null && !newerVersion ? state.conversation.question : null;
 	// The host's record of the parked batch (H4b-2a), with its expiry checked on the host.
-	const pendingApproval = running === null && !newerVersion ? state.conversation.approval : null;
+	const pendingApproval = running === null && !newerVersion && !state.conversation.approval?.live ? state.conversation.approval : null;
+	// The running turn waits for the user before a call that can change things (H4b-2b).
+	const liveApproval = running !== null && state.conversation.approval?.live ? state.conversation.approval : null;
 	// Opened onto a running turn: its earlier messages are stored, and a tool after its prompt may still run.
 	const lastPrompt = messages.map((message) => message.role).lastIndexOf("user");
 	const storedToolsRun = running !== null && live !== null && !live.prompt;
@@ -429,6 +528,8 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
 							<h2 className="text-sm font-medium text-fg-2 text-balance">{t("harness.emptyTitle")}</h2>
 							{composer.choice && <p className="max-w-sm text-xs text-fg-muted text-pretty">{t("harness.emptyBody", { model })}</p>}
+							{/* The first message is the likeliest to be refused before it runs: its reason shows here too (review 2595 W2). */}
+							{shownEnd && <div className="mt-3"><TurnEndLine end={shownEnd} /></div>}
 						</div>
 					) : (
 						<div ref={followContent} className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-5">
@@ -456,6 +557,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 										blocks={message.blocks}
 										tools={tools}
 										toolsRun={storedToolsRun && index > lastPrompt}
+										heldIds={heldIds}
 										error={message.error}
 										stopped={message.stopped}
 										pendingQuestion={pendingQuestion}
@@ -471,9 +573,10 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 							)}
 							{live?.prompt && <UserBubble text={live.prompt} parts={live.parts} projectId={projectId} taskId={taskId} />}
 							{liveTurn && liveTurn.blocks.length > 0 && (
-								<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
+								<AgentMessage blocks={liveTurn.blocks} tools={tools} toolsRun heldIds={heldIds} projectId={projectId} taskId={taskId} streaming={liveTurn.open} />
 							)}
-							{activity && (
+							{liveApproval && <ApprovalCard approval={liveApproval} onDecide={decideApproval} />}
+							{activity && !liveApproval && (
 								<p className="text-xs text-fg-muted motion-safe:animate-pulse" data-testid="harness-working">
 									{activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
 								</p>
@@ -483,7 +586,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 									{t("harness.interrupted")}
 								</p>
 							)}
-							{!live && ended && !(ended.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && <TurnEndLine end={ended} />}
+							{!live && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && <TurnEndLine end={shownEnd} />}
 						</div>
 					)}
 					</OpenToolsContext.Provider>
@@ -507,7 +610,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
-			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} hibernated={hibernated} onWake={onWake} onModel={setModel} navigate={navigate} />
+			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} navigate={navigate} />
 		</section>
 	);
 }

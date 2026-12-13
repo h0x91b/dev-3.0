@@ -5,12 +5,17 @@
  * task-specific outlives the turn (design D1, "A turn"). The pi module is passed in, so this
  * file never imports pi itself — only types, which the bundler erases.
  */
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { AccountFilesRefused, createAccountRuntime, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
-import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, matchParkedCalls, TOOL_SEARCH_EXTENSION } from "./approvals";
-import type { HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
+import type { HarnessConfirmAnswer, HarnessConfirmMessage, HarnessEvent, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
+import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 
 export type PiModule = typeof import("./pi-entry");
 type AgentSession = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
@@ -20,6 +25,8 @@ export interface HarnessTurnHandle {
 	readonly done: Promise<HarnessTurnResult>;
 	/** Cancels the turn. `interrupted` when it has not stopped within `graceMs`: an extension handler can hang forever. */
 	abort(graceMs: number): Promise<"aborted" | "interrupted" | "not-running">;
+	/** The user's answer to the live confirm; false (and ignored) unless it names the one waiting, with its hashes. */
+	answerConfirm(answer: HarnessConfirmAnswer): boolean;
 }
 
 /**
@@ -71,6 +78,29 @@ const TERMINAL_ONLY_SKILLS: ReadonlySet<string> = new Set(["dev3", "dev3-tmux"])
 export function withoutTerminalSkills<T extends { skills: { name: string }[] }>(base: T): T {
 	return { ...base, skills: base.skills.filter((skill) => !TERMINAL_ONLY_SKILLS.has(skill.name)) };
 }
+
+/**
+ * What a turn's loader reads besides dev3's own list. pi auto-loads extensions, packages, skills, prompt
+ * templates, themes and a `SYSTEM.md` from the agent dir, with no consent; the harness turns all of that off.
+ * Skills keep `~/.agents/skills` (HOME as pi reads it), where dev3 installs its own.
+ */
+export function harnessLoaderSources(extensionPaths: string[] = [], home = process.env.HOME || homedir()) {
+	const sharedSkills = join(home, ".agents", "skills");
+	return {
+		noExtensions: true,
+		additionalExtensionPaths: extensionPaths,
+		noSkills: true,
+		additionalSkillPaths: existsSync(sharedSkills) ? [sharedSkills] : [],
+		noPromptTemplates: true,
+		noThemes: true,
+		// A set source is never discovered: `<agentDir>/SYSTEM.md` would replace pi's base prompt. Empty means pi's own.
+		systemPrompt: "",
+		systemPromptOverride: () => undefined,
+	};
+}
+
+/** No `mcp.json` from the account dir or the project: MCP comes back as a list dev3 asks consent for (H5). */
+export const NO_MCP_CONFIG = () => ({ servers: [], errors: [] });
 
 export const ASK_USER_TOOL = "ask_user";
 export const MAX_ASK_USER_OPTIONS = 6;
@@ -232,6 +262,8 @@ export interface HarnessTurnHooks {
 	onSession?: (session: object) => void;
 	/** Wraps work that loads code and may block the thread for seconds (the heartbeat's load window). */
 	whileLoadingCode?: <T>(load: () => Promise<T>) => Promise<T>;
+	/** Shows a gated batch to the user while the turn waits (H4b-2b); without it a gated batch parks at once. */
+	onConfirm?: (message: HarnessConfirmMessage) => void;
 }
 
 export function startHarnessTurn(
@@ -241,7 +273,7 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load() } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm } = hooks;
 	const startedAt = performance.now();
 	let session: AgentSession | null = null;
 	let sessionFile: string | undefined;
@@ -299,6 +331,41 @@ export function startHarnessTurn(
 		else void closing.then(() => resolveDone(result));
 	};
 
+	// The live confirm (H4b-2b): one at a time, settled exactly once, by the user's matching answer or else as `park`.
+	let waiting: { confirmId: string; argsHashes: string[]; settle: (answer: LiveConfirmAnswer) => void } | null = null;
+	const liveConfirmMs = request.liveConfirmMs ?? 0;
+	const confirm: LiveConfirm | undefined =
+		onConfirm && liveConfirmMs > 0
+			? (calls) =>
+					new Promise((resolve) => {
+						if (cancel.signal.aborted || waiting) return resolve("park");
+						const confirmId = randomUUID();
+						let timer: ReturnType<typeof setTimeout> | undefined;
+						const settle = (answer: LiveConfirmAnswer) => {
+							if (waiting?.confirmId !== confirmId) return;
+							waiting = null;
+							clearTimeout(timer);
+							cancel.signal.removeEventListener("abort", onAbort);
+							onConfirm({ type: "confirm-closed", confirmId, outcome: answer === "park" ? "parked" : answer });
+							resolve(answer);
+						};
+						// Stop pressed while the user is asked: what was asked parks, nothing runs.
+						const onAbort = () => settle("park");
+						waiting = { confirmId, argsHashes: calls.map((call) => call.argsHash), settle };
+						timer = setTimeout(() => settle("park"), liveConfirmMs);
+						cancel.signal.addEventListener("abort", onAbort, { once: true });
+						onConfirm({ type: "confirm", confirmId, calls });
+					})
+			: undefined;
+
+	// As pi prepares a call before its `tool_call` hooks: what a live Run approved is hashed in this form.
+	const validateArgs: ValidateArgs = (name, args) => {
+		const tool = (session as AgentSession).agent.state.tools.find((each) => each.name === name);
+		if (!tool) throw new Error(`no tool ${name}`);
+		const prepared = tool.prepareArguments ? tool.prepareArguments(args) : args;
+		return pi.validateToolArguments(tool, { type: "toolCall", id: "", name, arguments: prepared } as never);
+	};
+
 	const emit = (event: { type: string } & Record<string, unknown>) => {
 		const projected = projectSessionEvent(event);
 		if (projected) onEvent(projected);
@@ -320,6 +387,9 @@ export function startHarnessTurn(
 				tools,
 				assistantMessage: matched.message as never,
 				context: { systemPrompt: "", messages: live.agent.state.messages, tools },
+				// The session's own hooks, as for a call the model makes: extensions see it, and none may change it.
+				beforeToolCall: unchangedArgsHook(live.agent.beforeToolCall as never),
+				afterToolCall: live.agent.afterToolCall,
 				signal: cancel.signal,
 				onUpdate: (partialResult: unknown) => emit({ type: "tool_execution_update", toolCallId: id, toolName: call.name, partialResult }),
 			} as never);
@@ -337,10 +407,14 @@ export function startHarnessTurn(
 	};
 
 	const run = async (): Promise<void> => {
-		const modelRuntime = await pi.ModelRuntime.create({
-			authPath: join(agentDir, "auth.json"),
-			modelsPath: join(agentDir, "models.json"),
-		});
+		let modelRuntime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>;
+		try {
+			modelRuntime = await createAccountRuntime(pi.ModelRuntime, agentDir);
+		} catch (error) {
+			if (!(error instanceof AccountFilesRefused)) throw error;
+			finish("refused", error.message);
+			return;
+		}
 		const existing = pi.SessionManager.findById(request.cwd, request.sessionId, request.sessionDir);
 		// Before open(): opening migrates an older header in place, and must never touch a newer one.
 		sessionHeaderVersion = existing ? readSessionHeaderVersion(existing) : undefined;
@@ -363,17 +437,26 @@ export function startHarnessTurn(
 
 		// projectTrusted: false at construction, so the project's .pi/settings.json is not even read
 		// before trust is resolved (the SDK default is `?? true`).
-		const settingsManager = pi.SettingsManager.create(request.cwd, agentDir, { projectTrusted: false });
+		// Built over pi's own file storage, without the settings that load or run code (`withoutCodeSettings`).
+		const settingsManager = pi.SettingsManager.fromStorage(withoutCodeSettings(new pi.FileSettingsStorage(request.cwd, agentDir)), { projectTrusted: false });
 		pinSettingsOverrides(settingsManager, {
 			...PI_PRIVACY_SETTINGS,
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
 		});
+		// The trusted tier: verified here again, and never on someone else's code (review 2593 W2b, W3).
+		const trustedTier = verifyTrustedExtensions(request.trustedExtensions ?? [], request.foreignCode);
+		if (trustedTier.errors.length > 0) {
+			extensionErrors = trustedTier.errors;
+			finish("error", "extensions failed to load");
+			return;
+		}
 		const resourceLoader = new pi.DefaultResourceLoader({
 			cwd: request.cwd,
 			agentDir,
 			settingsManager,
-			appendSystemPrompt: request.appendSystemPrompt,
-			additionalExtensionPaths: request.extensionPaths ?? [],
+			// Never undefined: pi would then discover an `APPEND_SYSTEM.md` in the agent dir or the project.
+			appendSystemPrompt: request.appendSystemPrompt ?? [],
+			...harnessLoaderSources(request.extensionPaths),
 			agentsFilesOverride: (base) => ({ agentsFiles: contextFilesFor(base.agentsFiles, request.cwd, request.foreignCode) }),
 			// The terminal protocol would contradict the harness body this turn carries (no panes, turns own the status).
 			skillsOverride: withoutTerminalSkills,
@@ -381,11 +464,12 @@ export function startHarnessTurn(
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				{ name: ASK_USER_EXTENSION, factory: askUserExtension((asked) => (question = asked)) },
-				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => (parked = calls)) }] : []),
+				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => (parked = calls), confirm, validateArgs) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
-				{ name: "mcp", factory: pi.createMcpExtension(), replaceable: true },
+				{ name: "mcp", factory: pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
+				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
 			],
 		});
 		const trusted = projectTrustFor(request);
@@ -465,6 +549,14 @@ export function startHarnessTurn(
 			clearTimeout(timer);
 			if (outcome === "interrupted") finish("interrupted", `the turn did not stop within ${graceMs} ms of its cancel`);
 			return outcome;
+		},
+		answerConfirm(answer) {
+			const now = waiting;
+			if (!now || now.confirmId !== answer.confirmId) return false;
+			const same = now.argsHashes.length === answer.argsHashes.length && now.argsHashes.every((hash, index) => hash === answer.argsHashes[index]);
+			if (!same) return false;
+			now.settle(answer.run ? "run" : "deny");
+			return true;
 		},
 	};
 }

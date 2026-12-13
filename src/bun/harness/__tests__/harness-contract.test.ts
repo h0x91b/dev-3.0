@@ -53,6 +53,8 @@ const SCENARIOS = [
 	"codemode",
 	"image",
 	"foreign-trust",
+	"trusted-tier",
+	"account-dir-resources",
 	"deadlines",
 	"heartbeat",
 	"slow-load",
@@ -66,6 +68,7 @@ const SCENARIOS = [
 	"ask-user",
 	"ask-user-siblings",
 	"approvals",
+	"live-approvals",
 	"memory",
 	"memory-leak",
 	"sign-in",
@@ -76,9 +79,9 @@ let root = "";
 let chunkDir = "";
 const results = new Map<Scenario, unknown>();
 
-function run(command: string, args: string[], cwd: string): Promise<{ code: number | null; stderr: string }> {
+function run(command: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<{ code: number | null; stderr: string }> {
 	return new Promise((done) => {
-		const child = spawn(command, args, { cwd, stdio: ["ignore", "ignore", "pipe"] });
+		const child = spawn(command, args, { cwd, env, stdio: ["ignore", "ignore", "pipe"] });
 		let stderr = "";
 		child.stderr.on("data", (chunk) => {
 			stderr += String(chunk);
@@ -101,7 +104,10 @@ beforeAll(async () => {
 	await Promise.all(
 		SCENARIOS.map(async (scenario) => {
 			const workDir = mkdtempSync(join(root, `${scenario}-`));
-			const outcome = await run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], REPO);
+			// A Bun Worker takes HOME from the process's OS env, never from its `env` option, so the
+			// scratch HOME that keeps the user's ~/.agents out of every turn has to be set here.
+			const env = { ...process.env, HOME: join(workDir, "home") };
+			const outcome = await run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], REPO, env);
 			if (outcome.code !== 0) throw new Error(`scenario ${scenario} exited ${outcome.code}: ${outcome.stderr}`);
 			results.set(scenario, JSON.parse(readFileSync(join(workDir, "result.json"), "utf8")));
 		}),
@@ -262,11 +268,16 @@ describe("§5: containment", () => {
 		expect(out.next.result.outcome).toBe("settled");
 	});
 
-	it("runs pi's own sync spawns (an API key from a helper command) with the account env", () => {
-		const out = output<{ turn: Turn; hostAccountOnly: string | null }>("account-env-spawn");
+	it("runs an extension's sync spawns with the account env", () => {
+		const out = output<{ turn: Turn; spawned: unknown; hostAccountOnly: string | null }>("account-env-spawn");
 		expect(out.turn.result.outcome).toBe("settled");
-		expect(out.turn.requests[0]?.authorization).toBe("Bearer key-from-account");
+		expect(out.spawned).toEqual({ execSync: "from-account", spawnSync: "from-account" });
 		expect(out.hostAccountOnly).toBeNull();
+	});
+
+	it("refuses an API key the account's models.json resolves by a helper command (review 2591 W1)", () => {
+		const out = output<{ helper: { outcome: string; error: string | null; requests: number } }>("account-env-spawn");
+		expect(out.helper).toEqual({ outcome: "refused", error: expect.stringMatching(/models\.json runs a shell command to resolve "providers\.fake\.apiKey"/), requests: 0 });
 	});
 
 	it("gives the worker its own env: account dir, account vars, privacy flags; task vars reach bash only", () => {
@@ -304,6 +315,8 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 		markerAfterUntrusted: boolean;
 		trusted: Turn;
 		markerAfterTrusted: boolean;
+		explicit: Turn;
+		markerAfterExplicit: boolean;
 	};
 
 	it("ignores the branch's .pi/extensions and .pi/settings.json, even when asked to trust it", () => {
@@ -327,10 +340,147 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 		expect(out.trusted.requests[0]?.worktreeContext).toBe(true);
 	});
 
-	it("does load them for an explicitly trusted project (the control that lets the test fail)", () => {
+	it("loads no installed agent part on a foreign turn, even one the host sent (review 2593 W2b)", () => {
+		const out = output<TrustOut & { foreignTrustedPart: Turn; trustedPartMarker: boolean }>("foreign-trust");
+		expect(out.foreignTrustedPart.result.outcome).toBe("settled");
+		expect(out.foreignTrustedPart.result.activeTools).not.toContain("trusted_tool");
+		expect(out.trustedPartMarker).toBe(false);
+	});
+
+	it("loads no project extension even for a trusted project: only dev3's explicit list loads one", () => {
 		const out = output<TrustOut>("foreign-trust");
-		expect(out.trusted.result.activeTools).toContain("evil_tool");
-		expect(out.markerAfterTrusted).toBe(true);
+		expect(out.trusted.result.activeTools).not.toContain("evil_tool");
+		expect(out.markerAfterTrusted).toBe(false);
+		// The control that lets the test fail: the same file on the explicit list does load.
+		expect(out.explicit.result.activeTools).toContain("evil_tool");
+		expect(out.markerAfterExplicit).toBe(true);
+	});
+});
+
+describe("the account's agent dir runs nothing in a turn: dev3's explicit list is the only code source", () => {
+	type AccountOut = {
+		first: string[];
+		afterReload: { outcome: string; tools: string[] };
+		markers: Record<"accountDir" | "settings" | "pkg" | "npmCommand" | "mcp" | "authCommand" | "signOutCommand", boolean>;
+		skills: Record<"account-dir-skill" | "settings-skill" | "shared-skill", boolean>;
+		templateExpanded: boolean;
+		templateSentAsTyped: boolean;
+		systemFromAccount: boolean;
+		control: { npmCommand: boolean; mcp: boolean };
+		authCommand: { outcome: string; error: string | null; requests: number };
+		refusedOutsideTurns: { models: string | null; signInProviders: string | null };
+		signedOut: { error: string | null; authLeft: string[] };
+		stillRefused: { error: string | null; authLeft: string[] };
+	};
+	const ACCOUNT_TOOLS = ["account_dir_tool", "settings_ext_tool", "package_tool"];
+
+	it("loads no extension from <agentDir>/extensions, settings.json extensions or settings.json packages", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		for (const tool of ACCOUNT_TOOLS) expect(out.first).not.toContain(tool);
+		expect(out.markers).toMatchObject({ accountDir: false, settings: false, pkg: false });
+		// Control: the explicit list still loads.
+		expect(out.first).toContain("contract_echo");
+	});
+
+	it("keeps them out after an extension calls ctx.reload()", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.afterReload.outcome).toBe("settled");
+		for (const tool of ACCOUNT_TOOLS) expect(out.afterReload.tools).not.toContain(tool);
+		expect(out.afterReload.tools).toContain("contract_echo");
+	});
+
+	it("loads skills only from ~/.agents/skills, where dev3 installs its own", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.skills).toEqual({ "account-dir-skill": false, "settings-skill": false, "shared-skill": true });
+	});
+
+	it("expands no prompt template from the account dir", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.templateExpanded).toBe(false);
+		expect(out.templateSentAsTyped).toBe(true);
+	});
+
+	it("runs no command named in the account dir: settings.json npmCommand for an npm: package, mcp.json servers (review 2591 B1, W1)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.markers).toMatchObject({ npmCommand: false, mcp: false });
+		// Control (D-N1): the same files through pi's unwrapped storage and default MCP loader do run both.
+		expect(out.control).toEqual({ npmCommand: true, mcp: true });
+	});
+
+	it("refuses a turn whose auth.json resolves a key by a shell command, before running it (review 2591 W1)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.authCommand).toEqual({ outcome: "refused", error: expect.stringMatching(/auth\.json runs a shell command to resolve "fake\.key"/), requests: 0 });
+		expect(out.markers.authCommand).toBe(false);
+	});
+
+	it("refuses that account outside a turn too: the model list and a sign-in build no runtime over it (review 2591 D-B2)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		const refusal = expect.stringMatching(/auth\.json runs a shell command to resolve "fake\.key"/);
+		expect(out.refusedOutsideTurns).toEqual({ models: refusal, signInProviders: refusal });
+		expect(out.markers.authCommand).toBe(false);
+	});
+
+	it("still signs that account out, by dropping the provider's entry instead of building a runtime (review 2591 C-N2)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.signedOut).toEqual({ error: null, authLeft: ["other"] });
+		expect(out.markers.signOutCommand).toBe(false);
+	});
+
+	it("says so when the account is still refused after the sign-out (review 2599 N4)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.stillRefused).toEqual({
+			error: expect.stringMatching(/^Signed out of fake, but the account is still refused\. This account's models\.json runs a shell command to resolve "providers\.fake\.apiKey"/),
+			authLeft: ["other"],
+		});
+	});
+
+	it("keeps pi's own base prompt: <agentDir>/SYSTEM.md replaces nothing (review 2591 W3)", () => {
+		expect(output<AccountOut>("account-dir-resources").systemFromAccount).toBe(false);
+	});
+});
+
+describe("H5b-2 trusted tier: installed agent parts in a turn (review 2593 W3)", () => {
+	type View = { outcome: string; extensionErrors: string[]; requests: number; tools: string[] };
+	type Out = { paths: Record<"good" | "swapped" | "sibling" | "broken", string>; loaded: View; marker: boolean; jitiCache: string[]; tampered: View; siblingImport: View; throws: View; example: View };
+
+	it("loads an agent part from its content-addressed copy on the user's own code (the control)", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.loaded).toMatchObject({ outcome: "settled", extensionErrors: [] });
+		expect(out.loaded.tools).toContain("trusted_tool");
+		expect(out.marker).toBe(true);
+	});
+
+	it("runs the bytes it hashed: no jiti transform cache is written that a later load would run instead (review 2594 W1)", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.loaded.outcome).toBe("settled");
+		expect(out.jitiCache).toEqual([]);
+	});
+
+	it("loads the documented example, examples/agent-extension, and gives the agent its tool", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.example).toMatchObject({ outcome: "settled", extensionErrors: [] });
+		expect(out.example.tools).toContain("count_todos");
+	});
+
+	it("fails the turn, before any request, when the copy is not the consented bytes", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.tampered).toMatchObject({ outcome: "error", requests: 0, extensionErrors: ["<inline:dev3-extension:swapped>: is not the code that was consented to"] });
+	});
+
+	it("refuses an import of a file the consent never covered", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.siblingImport).toMatchObject({
+			outcome: "error",
+			requests: 0,
+			extensionErrors: ['<inline:dev3-extension:sibling>: imports "../lib.js": an agent part may import only node builtins and the pi packages dev3 bundles'],
+		});
+	});
+
+	it("fails the turn naming the part when it throws while loading, so the host can name the extension", () => {
+		const out = output<Out>("trusted-tier");
+		expect(out.throws.outcome).toBe("error");
+		expect(out.throws.requests).toBe(0);
+		expect(out.throws.extensionErrors).toEqual([expect.stringMatching(/^<inline:dev3-extension:broken>: .*agent part broke/)]);
 	});
 });
 
@@ -665,6 +815,30 @@ describe("ask_user (H4b-1)", () => {
 
 	it("keeps a parked batch when pi fails a sibling before any hook (review 2576 B1, approvals)", () => {
 		expect(parkOut().unknown).toEqual({ parked: ["bash", "read", "read_file_that_does_not_exist"], requests: 1, ran: 0, ghost: false, stoppedShown: false });
+	});
+
+	type LiveOut = { asked: string[][]; closed: string[]; outcome: string; stopCause: string | null; parked: string[] | null; ran: number; ghost: boolean; requests: number; lastText: string; declined: number };
+	const liveOut = () => output<Record<"run" | "deny" | "unanswered" | "stopped" | "rewritten", LiveOut>>("live-approvals");
+
+	it("blocks an approved call an extension rewrote before it ran, live and parked (review 2590 W1)", () => {
+		expect(liveOut().rewritten).toMatchObject({ asked: [["bash*", "read"], ["bash*"]], closed: ["run", "deny"], outcome: "settled", ran: 0, changed: 1, rewritten: false, lastText: "done" });
+		expect(output<{ rewritten: unknown }>("approvals").rewritten).toEqual({ outcome: "settled", ran: 0, rewritten: false, results: ["bash:not-run", "read:done"] });
+	});
+
+	it("runs a batch the user approves inside the turn, and asks again for the next one (H4b-2b)", () => {
+		expect(liveOut().run).toEqual({ asked: [["bash*", "read"], ["bash*"]], closed: ["run", "deny"], outcome: "settled", stopCause: null, parked: null, ran: 1, ghost: false, requests: 3, lastText: "done", declined: 1 });
+	});
+
+	it("runs nothing the user declines inside the turn, and the agent goes on", () => {
+		expect(liveOut().deny).toEqual({ asked: [["bash*", "read"], ["bash*"]], closed: ["deny", "deny"], outcome: "settled", stopCause: null, parked: null, ran: 0, ghost: false, requests: 3, lastText: "done", declined: 3 });
+	});
+
+	it("parks a batch nobody answered in time, ignores a wrong hash and a late answer, and is not idle meanwhile", () => {
+		expect(liveOut().unanswered).toMatchObject({ asked: [["bash*", "read"]], closed: ["parked"], outcome: "settled", stopCause: null, parked: ["bash", "read"], ran: 0, ghost: false, requests: 1, declined: 0 });
+	});
+
+	it("parks what it asked when the turn is stopped meanwhile", () => {
+		expect(liveOut().stopped).toMatchObject({ asked: [["bash*", "read"]], closed: ["parked"], outcome: "aborted", parked: ["bash", "read"], ran: 0, ghost: false });
 	});
 
 	it("holds what others send until the user answers, then sends it after the answer", () => {

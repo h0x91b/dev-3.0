@@ -109,6 +109,25 @@ export async function getPidCwd(pid: number): Promise<string | null> {
 	}
 }
 
+/**
+ * Stops a process group the way closing its terminal would: SIGTERM to the group, up to `graceMs` for it to clean
+ * up (a `docker compose up` stops its containers), then SIGKILL whatever is left. POSIX only.
+ */
+export async function terminateProcessGroup(pid: number, graceMs: number, deps: ReaperDeps = defaultReaperDeps, pollMs = 100): Promise<void> {
+	try {
+		deps.kill(-pid, "SIGTERM");
+	} catch {
+		signalPids([pid], "SIGTERM", deps);
+	}
+	const left = await waitForPidsGone([-pid], graceMs, pollMs, deps);
+	if (left.length === 0) return;
+	try {
+		deps.kill(-pid, "SIGKILL");
+	} catch {
+		signalPids([pid], "SIGKILL", deps);
+	}
+}
+
 /** Spawn options that make a child lead its own process group on POSIX, so {@link killProcessTree} reaches what it starts. */
 export function ownProcessGroup(platform: NodeJS.Platform = process.platform): { detached?: true } {
 	return platform === "win32" ? {} : { detached: true };
