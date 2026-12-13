@@ -109,6 +109,11 @@ describe("managed CLI agent spawning", () => {
 		expect(await pending).toEqual({ approved: false });
 		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
 	});
+	it("names the asker's own board so streamer mode masks it, even when the target sits on another board", async () => {
+		const asker = { ...task, id: "task-asker", seq: 4, title: "Asker", projectId: "project-sensitive" } as Task;
+		const pending = spawnCliAgent(options(asker)); await answer(false); await pending;
+		expect(push.mock.calls[0][1]).toMatchObject({ requesterSeq: 4, requesterTitle: "Asker", requesterProjectId: "project-sensitive", projectId: project.id });
+	});
 	it("uses the user's selected account (a slot, none, or Auto for Claude/Codex) and returns the pane identity", async () => {
 		for (const accountId of ["slot-1", null, "auto"]) {
 			push.mockClear();
