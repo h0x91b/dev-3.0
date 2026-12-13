@@ -408,7 +408,7 @@ beforeEach(() => {
 		const allowed = params.ifStatus?.split(",").map((value) => value.trim());
 		const blocked = params.ifStatusNot?.split(",").map((value) => value.trim());
 		if ((allowed && !allowed.includes(task.status)) || blocked?.includes(task.status)) return task;
-		if (params.newStatus === task.status && task.customColumnId == null) return task;
+		if (params.newStatus === task.status && (task.customColumnId == null || params.keepCustomColumn)) return task;
 		if (
 			params.enforceAllowedTransition
 			&& params.newStatus
@@ -418,7 +418,7 @@ beforeEach(() => {
 			throw new Error(`Cannot move task from "${task.status}" to "${params.newStatus}". Allowed: ${getAllowedTransitions(task.status).join(", ")}`);
 		}
 		if (params.newStatus) {
-			return { ...task, status: params.newStatus, customColumnId: params.customColumnId ?? null };
+			return { ...task, status: params.newStatus, customColumnId: params.keepCustomColumn ? task.customColumnId : params.customColumnId ?? null };
 		}
 		return {
 			...task,
@@ -887,6 +887,26 @@ describe("task.agentHook", () => {
 			expect(storedTask.status).toBe(initialStatus === "review-by-ai" ? "review-by-user" : "review-by-ai");
 		},
 	);
+
+	it("keeps a Codex card in the custom column its agent chose through the turn's Stop, until the next prompt", async () => {
+		const project = makeProject();
+		let storedTask = makeTask({ status: "in-progress", customColumnId: "col-pending-review" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockImplementation(async () => [storedTask]);
+		const move = vi.mocked(moveTask).getMockImplementation()!;
+		vi.mocked(moveTask).mockImplementation(async (params) => (storedTask = await move(params)));
+		const hook = async (event: string) => {
+			const response = await handleRequest(makeRequest("task.agentHook", {
+				taskId: storedTask.id, projectId: project.id, harness: "codex", sessionId: "codex-column", event,
+			}));
+			expect(response.ok).toBe(true);
+		};
+		await hook("PostToolUse");
+		await hook("Stop");
+		expect(storedTask).toMatchObject({ status: "review-by-user", customColumnId: "col-pending-review" });
+		await hook("UserPromptSubmit");
+		expect(storedTask).toMatchObject({ status: "in-progress", customColumnId: null });
+	});
 
 	it("moves a Cursor task back to work on the user's reply, and parks it at turn end the way the others do", async () => {
 		const project = makeProject();
@@ -4731,6 +4751,39 @@ describe("Claude approval ownership", () => {
 	it("reports continued teammate work after the parent has stopped", async () => {
 		stored = { ...stored, status: "review-by-user" };
 		expect(await hook("PreToolUse", "teammate")).toBe("in-progress");
+	});
+
+	describe("a custom column the agent chose during its turn", () => {
+		const column = "col-pending-review";
+		const stop = (stopTarget: string) => handleRequest(makeRequest("task.claudeTurnEnded", {
+			taskId: stored.id, projectId: project.id, sessionId: "session-1", paneId: "%1", stopTarget,
+		}));
+
+		beforeEach(() => {
+			stored = { ...stored, status: "in-progress", customColumnId: column };
+		});
+
+		it("survives the rest of the turn's tool calls and its Stop", async () => {
+			expect(await hook("PostToolUse")).toBe("in-progress");
+			expect(await hook("PreToolUse")).toBe("in-progress");
+			expect(stored.customColumnId).toBe(column);
+			expect((await stop("review-by-user")).ok).toBe(true);
+			expect(stored).toMatchObject({ status: "review-by-user", customColumnId: column });
+		});
+
+		it("is left by the next prompt, as a new turn always did", async () => {
+			await stop("review-by-user");
+			expect(await hook("UserPromptSubmit")).toBe("in-progress");
+			expect(stored.customColumnId).toBeNull();
+		});
+
+		it("is left for a wait on the user and for Automatic AI Review", async () => {
+			expect(await hook("PermissionRequest")).toBe("user-questions");
+			expect(stored.customColumnId).toBeNull();
+			stored = { ...stored, status: "in-progress", customColumnId: column };
+			await stop("review-by-ai");
+			expect(stored).toMatchObject({ status: "review-by-ai", customColumnId: null });
+		});
 	});
 
 	it("returns to the parent's stopped lane on the final SubagentStop or TeammateIdle", async () => {

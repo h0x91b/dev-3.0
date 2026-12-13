@@ -454,6 +454,16 @@ export function getAgentHookTargetStatus(
 	}
 }
 
+/**
+ * Whether a hook-driven move to `target` leaves the card in the custom column it sits in.
+ * Work going on or ending keeps it; a new turn, a wait on the user and AI review (whose
+ * reviewer launches only from the built-in column) take the card out, as a board move does.
+ */
+export function hookMoveKeepsCustomColumn(event: string, target: TaskStatus): boolean {
+	if (event === "UserPromptSubmit" || event === "SessionStart") return false;
+	return target === "in-progress" || target === "review-by-user";
+}
+
 export interface HookEntry {
 	type: string;
 	command: string;

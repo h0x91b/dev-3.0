@@ -281,6 +281,18 @@ describe("task lifecycle transition table", () => {
 		expect(lateSuccess.effects).toEqual([]);
 	});
 
+	it("changes only the status of a card kept in its custom column, without relaunching that column's agent", () => {
+		const inColumn = state("in-progress", { column: { status: "in-progress", customColumnId: "col-1" } });
+		const stopped = transition(inColumn, { type: "moveRequested", target: { status: "review-by-user" } });
+
+		expect(stopped.next.column).toEqual({ status: "review-by-user", customColumnId: "col-1" });
+		expect(stopped.effects).toContainEqual(expect.objectContaining({ type: "persistColumn", patch: "statusOnly" }));
+		expect(stopped.effects.some((effect) => effect.type === "launchColumnAgent")).toBe(false);
+
+		const entered = transition(state("in-progress"), { type: "moveRequested", target: { customColumnId: "col-1" } });
+		expect(entered.effects.some((effect) => effect.type === "launchColumnAgent")).toBe(true);
+	});
+
 	it("keeps a manual column move when background preparation finishes", () => {
 		const preparing = state("in-progress", {
 			runtime: {

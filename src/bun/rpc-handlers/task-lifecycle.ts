@@ -369,6 +369,8 @@ export async function moveTask(params: {
 	projectId: string;
 	newStatus?: TaskStatus;
 	customColumnId?: string | null;
+	/** With `newStatus`: change only the status and leave the card in its custom column. */
+	keepCustomColumn?: boolean;
 	force?: boolean;
 	ifStatus?: string;
 	ifStatusNot?: string;
@@ -386,9 +388,11 @@ export async function moveTask(params: {
 	}
 	return dispatchLifecycleEvent(params.projectId, params.taskId, {
 		type: "moveRequested",
-		target: params.newStatus !== undefined
-			? { status: params.newStatus, customColumnId: params.customColumnId ?? null }
-			: { customColumnId: params.customColumnId },
+		target: params.newStatus === undefined
+			? { customColumnId: params.customColumnId }
+			: params.keepCustomColumn
+				? { status: params.newStatus }
+				: { status: params.newStatus, customColumnId: params.customColumnId ?? null },
 		guards: {
 			...(params.ifStatus ? { ifStatus: params.ifStatus } : {}),
 			...(params.ifStatusNot ? { ifStatusNot: params.ifStatusNot } : {}),
