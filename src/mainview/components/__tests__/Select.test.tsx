@@ -318,4 +318,34 @@ describe("growList", () => {
 		// The floor is set from the trigger, so a short list still fills the field.
 		expect(minWidth).not.toBe("");
 	});
+
+	it("keeps a grown panel inside the window gutter, measuring it before the entry scale", async () => {
+		// The panel is measured while its entry transition still scales it to 0.98: its
+		// bounding rect then reads 2% narrow, which let it run into the window edge.
+		const rect = (r: Partial<DOMRect>) => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, ...r, toJSON() {} }) as DOMRect;
+		const restore = [
+			vi.spyOn(window, "innerWidth", "get").mockReturnValue(420),
+			vi.spyOn(window, "innerHeight", "get").mockReturnValue(800),
+			vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+				if (this.getAttribute("role") === "listbox") return rect({ width: 300 * 0.98, height: 100 * 0.98 });
+				return rect({ top: 20, bottom: 50, left: 300, right: 400, width: 100, height: 30 });
+			}),
+			vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+				return this.getAttribute("role") === "listbox" ? 300 : 0;
+			}),
+			vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+				return this.getAttribute("role") === "listbox" ? 100 : 0;
+			}),
+		];
+		try {
+			const user = userEvent.setup();
+			render(<Select value="a" options={[{ value: "a", label: "Alpha" }]} onChange={() => {}} growList />);
+			await user.click(screen.getByRole("combobox"));
+			const panel = document.querySelector("[role=listbox]") as HTMLElement;
+			// 420 window − 300 panel − 8 gutter.
+			expect(panel.style.left).toBe("112px");
+		} finally {
+			for (const spy of restore) spy.mockRestore();
+		}
+	});
 });

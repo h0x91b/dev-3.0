@@ -15,6 +15,11 @@ export interface DevServerEntry {
 	/** True for the server backed by `devScript` — the one an unnamed command means. */
 	isDefault: boolean;
 	running: boolean;
+	/**
+	 * The script's non-zero exit code, set only while its pane is still alive
+	 * after the failure (waiting for a key). Null otherwise, and from an older app.
+	 */
+	exitCode: number | null;
 	/** tmux only — empty on a native task, whose dev server runs in its pane. */
 	devSessionName: string;
 	viewerPaneId: string | null;
@@ -85,8 +90,8 @@ export interface DevServerStatus {
 	tmuxSocket: string;
 	/** tmux only — empty on a native task, which has no tmux session of any kind. */
 	taskSessionName: string;
-	/** Which terminal backend hosts these dev servers. */
-	backend: TaskPaneBackendKind;
+	/** Which terminal backend hosts these dev servers; `headless` for a dev3 task, which has no terminal. */
+	backend: TaskPaneBackendKind | "headless";
 	/** Every pool port of the task: the positional block first, then the named ones. */
 	assignedPorts: number[];
 	/** The task's named ports and the pool port each resolved to — every server gets all of them. */

@@ -1,12 +1,14 @@
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
+import type { PageMemoryCounters } from "../page-memory";
 import type { ConversationMatch } from "../conversation-search-core";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
 import type { HandoffPreview, SpawnAgentResult } from "../conversation-handoff-model";
 import type { TaskConversationView } from "../task-conversation-model";
 import type { AgentRateLimitsReport } from "../rate-limits";
 import type { LibraryReport } from "../library";
+import type { Dev3RunKind, Dev3RunLog, Dev3RunView } from "../dev3-task-runs";
 import type { AutoAccountPreview } from "../account-routing";
 import type { AccountLoginState, AgentAccount, AgentAccountKind, AgentAccountsState, ClaudePickLaunches, ClaudeSlotModels, PinnedClaudeLogin, ProjectClaudeLogin } from "../agent-accounts";
 import type { TerminalBackendIdentity } from "../terminal-backend-identity";
@@ -27,6 +29,8 @@ import type { TaskSoundStatus } from "../task-sound-statuses";
 import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./changelog";
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
+import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -42,6 +46,7 @@ import type { Space, SpacesFile } from "./spaces";
 import type { BoardFilterState } from "../board-filter-state";
 import type { BoardRef, BoardViewState, NamedViewChange, NamedViewChangeResult } from "../board-view-state";
 import type { ExtensionInspection, ExtensionsOverview, InstalledExtension } from "../extensions";
+import type { ExtensionFailureRecord, ExtensionFailureReport, ExtensionFailuresSnapshot } from "../extension-failures";
 import type { Epic, EpicMember, EpicsFile } from "./epics";
 import type { AgentCancellationRequest, AgentCompletionRequest, AgentLaunchChoice, AgentLaunchRequest, LaunchAfterUntil, LaunchVariant, PendingMergeOffer, TaskDialogSubject } from "./agent-launch";
 import type { ScheduledMessageTarget } from "./scheduled-messages";
@@ -56,7 +61,7 @@ import type { ExposedPort, PortInfo, ResourceUsage, SystemLoadSnapshot, SystemMe
 import type { PtyThroughputStats, TmuxLayout, TmuxSessionInfo, TmuxWindowEntry } from "./tmux";
 import type { DevServerStatus, DevServerSummary } from "./dev-server";
 import type { RemoteAccessStatus, RemoteNetInterface } from "./remote";
-import type { AgentCheckResult, AgentSkillInfo, HarnessReadinessReport, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, TmuxRestartImpact, TmuxServerNotice } from "./environment";
+import type { AgentCheckResult, AgentSkillInfo, HarnessReadinessReport, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, RuntimeVersions, TmuxRestartImpact, TmuxServerNotice } from "./environment";
 import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explorer";
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 
@@ -76,7 +81,8 @@ export type CliToastMessageKey =
 	| "kanban.cleanupNoStatus"
 	| "kanban.cleanupNoStatusDeleted"
 	| "kanban.cleanupCouldNotStart"
-	| "kanban.cleanupCouldNotStartDeleted";
+	| "kanban.cleanupCouldNotStartDeleted"
+	| "kanban.openCodeSetupWatchExpired";
 
 export type RendererLogLevel = "debug" | "info" | "warn" | "error";
 
@@ -203,13 +209,17 @@ export type AppRPCSchema = {
 				params: { path: string };
 				response: ExtensionInspection;
 			};
-			/** Copies the extension in and records trust; `consent` is required unless it is already trusted. Desktop only. */
+			/**
+			 * Copies the extension in and records trust; `consent` is required unless it is already trusted. `codeHash` is
+			 * the inspection's: a folder that changed since is refused. Desktop only.
+			 */
 			installExtension: {
-				params: { path: string; consent: boolean };
+				params: { path: string; consent: boolean; codeHash: string };
 				response: InstalledExtension;
 			};
+			/** `codeHash` is the row's, as the consent dialog showed it: a folder that changed since is refused. */
 			trustExtension: {
-				params: { id: string };
+				params: { id: string; codeHash: string };
 				response: InstalledExtension;
 			};
 			setExtensionEnabled: {
@@ -233,6 +243,21 @@ export type AppRPCSchema = {
 			getExtensionSource: {
 				params: { id: string };
 				response: string;
+			};
+			/** Each extension's current failure and recent history since the app started (in memory). */
+			getExtensionFailures: {
+				params: void;
+				response: ExtensionFailuresSnapshot;
+			};
+			/** A renderer reports a failure of an extension it runs; bun validates, bounds and broadcasts it. */
+			reportExtensionFailure: {
+				params: ExtensionFailureReport;
+				response: void;
+			};
+			/** A renderer has the extension's plugin running, which ends its current failure. */
+			reportExtensionLoaded: {
+				params: { id: string };
+				response: void;
 			};
 			getEpics: {
 				params: Record<string, never>;
@@ -656,6 +681,16 @@ export type AppRPCSchema = {
 				params: { kind: AgentAccountKind; accountId: string };
 				response: { label: string; baseUrl: string; apiKey: string; model: string; slotModels: ClaudeSlotModels; envText: string; hasApiKey: boolean };
 			};
+			/** Extra env vars of an account as KEY=value lines. Values travel only here, on demand. */
+			getAgentAccountEnv: {
+				params: { kind: AgentAccountKind; accountId: string };
+				response: { envText: string };
+			};
+			/** Replace the account's extra env vars; empty text clears them. Refused for a Claude API profile. */
+			setAgentAccountEnv: {
+				params: { kind: AgentAccountKind; accountId: string; envText: string };
+				response: void;
+			};
 			updateAgentApiProfile: {
 				params: { kind: AgentAccountKind; accountId: string; label?: string; baseUrl?: string; apiKey?: string; model?: string; slotModels?: ClaudeSlotModels; envText?: string };
 				response: AgentAccount;
@@ -825,6 +860,109 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; hidden: boolean };
 				response: Task[];
 			};
+			/** A harness task's text-only transcript, its running turn and the composer's account and model. */
+			getHarnessConversation: {
+				params: { taskId: string; projectId: string };
+				response: HarnessConversation;
+			};
+			/** dev3 harness accounts (Settings → Accounts), apart from every terminal agent's. Refused while the own harness is off. */
+			listHarnessAccounts: {
+				params: Record<string, never>;
+				response: HarnessAccountsState;
+			};
+			renameHarnessAccount: {
+				params: { accountId: string; label: string };
+				response: HarnessAccountsState;
+			};
+			setDefaultHarnessAccount: {
+				params: { accountId: string };
+				response: HarnessAccountsState;
+			};
+			removeHarnessAccount: {
+				params: { accountId: string };
+				response: HarnessAccountsState;
+			};
+			signOutHarnessProvider: {
+				params: { accountId: string; providerId: string };
+				response: HarnessAccountsState;
+			};
+			/** Opens a sign-in session on an account, or on a new one (`null`) registered only once a sign-in succeeds. */
+			openHarnessSignIn: {
+				params: { accountId: string | null };
+				response: HarnessSignInState;
+			};
+			getHarnessSignIn: {
+				params: { sessionId: string };
+				response: HarnessSignInState | null;
+			};
+			startHarnessSignIn: {
+				params: { sessionId: string; providerId: string; method: HarnessSignInMethod };
+				response: HarnessSignInState;
+			};
+			/** The answer goes to the sign-in as is and is never stored; `null` declines the prompt. */
+			answerHarnessSignIn: {
+				params: { sessionId: string; promptId: string; value: string | null };
+				response: void;
+			};
+			cancelHarnessSignIn: {
+				params: { sessionId: string };
+				response: void;
+			};
+			resetHarnessSignIn: {
+				params: { sessionId: string };
+				response: HarnessSignInState;
+			};
+			closeHarnessSignIn: {
+				params: { sessionId: string };
+				response: void;
+			};
+			/** The models a dev3 harness account can run, listed by its own harness worker. */
+			listHarnessModels: {
+				params: { accountId: string };
+				response: HarnessModelOption[];
+			};
+			/** The model for the variant's next turns (null: the account's default); stored in `Task.configId`. */
+			setHarnessModel: {
+				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
+				response: HarnessComposerState;
+			};
+			/** Wakes a hibernated dev3 task; what waited in its inbox is sent to its agent. */
+			wakeDev3Task: {
+				params: { taskId: string; projectId: string };
+				response: Task;
+			};
+			restartDev3Task: {
+				params: { taskId: string; projectId: string };
+				response: Task;
+			};
+			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
+			sendHarnessMessage: {
+				params: { taskId: string; projectId: string; text: string };
+				response: { runId: string };
+			};
+			/**
+			 * Answers the `ask_user` question `toolCallId` with its option `option`, taken from the host's record. False
+			 * when that question no longer waits (answered, or a turn runs): never a second answer.
+			 */
+			answerHarnessQuestion: {
+				params: { taskId: string; projectId: string; toolCallId: string; option: number };
+				response: { answered: boolean };
+			};
+			/** Runs or declines the batch the agent parked (H4b-2a), named by when it parked and its hashes; false when it no longer waits. */
+			decideHarnessApproval: {
+				params: { taskId: string; projectId: string; parkedAt: string; argsHashes: string[]; run: boolean };
+				response: { decided: boolean };
+			};
+			/** An image a harness reply names, read from the task's worktree only (symlinks resolved); null otherwise. */
+			readHarnessImage: {
+				params: { taskId: string; projectId: string; src: string };
+				response: { dataUrl: string | null };
+			};
+			/** False when no turn of this task runs in this dev3. */
+			abortHarnessTurn: {
+				params: { taskId: string; projectId: string };
+				response: { aborted: boolean };
+			};
 			moveTask: {
 				// `clientPlayedSound`: the initiating renderer owns this move's sound — it
 				// played the completion/cancel chime optimistically, or the user moved
@@ -858,6 +996,11 @@ export type AppRPCSchema = {
 			cancelTaskPreparation: {
 				params: { taskId: string; projectId: string };
 				response: Task;
+			};
+			/** A dev3 task's headless setup script output, redacted: its last lines, while preparation shows it running. */
+			getSetupScriptOutput: {
+				params: { taskId: string; projectId: string };
+				response: { tail: string };
 			};
 			deleteTask: {
 				params: { taskId: string; projectId: string };
@@ -1049,6 +1192,18 @@ export type AppRPCSchema = {
 				};
 				response: { ok: true };
 			};
+			listDev3Runs: {
+				params: { taskId: string; projectId: string };
+				response: Dev3RunView[];
+			};
+			readDev3RunLog: {
+				params: { taskId: string; projectId: string; kind: Dev3RunKind; name: string; lines?: number };
+				response: Dev3RunLog;
+			};
+			stopDev3Script: {
+				params: { taskId: string; projectId: string; name: string };
+				response: { stopped: boolean };
+			};
 			openFileBrowser: {
 				params: { taskId: string; projectId: string };
 				response: { notInstalled: true; installCommand: string; linuxHint?: boolean } | void;
@@ -1162,6 +1317,11 @@ export type AppRPCSchema = {
 				params: void;
 				response: { version: string; channel: string; buildChannel: string; leanProtocolForcedByEnv: boolean; projectClaudeFolderSupported: boolean };
 			};
+			/** Bun, Electrobun and tmux versions this server runs, for the About dialog. */
+			getRuntimeVersions: {
+				params: void;
+				response: RuntimeVersions;
+			};
 			/** Coarse, bucketed install facts for analytics — never names, paths or titles. */
 			getTelemetryProfile: {
 				params: void;
@@ -1245,6 +1405,11 @@ export type AppRPCSchema = {
 			consumePendingQuitDialog: {
 				params: void;
 				response: boolean;
+			};
+			/** The quit dialog is on screen; without this the gate quits after a bounded wait. */
+			ackQuitDialog: {
+				params: void;
+				response: void;
 			};
 			/**
 			 * Read-and-clear a deep link (`dev3://…`) that arrived while the app sat
@@ -1383,6 +1548,14 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; foreignCode: boolean };
 				response: Task;
 			};
+			/**
+			 * Re-point a To Do task that has not started at another start ref, or at none
+			 * (`null`: start from the base branch). Clears the preparation error.
+			 */
+			setTaskStartBranch: {
+				params: { taskId: string; projectId: string; branch: string | null };
+				response: Task;
+			};
 			/** The project's last explicit AWS profile pick; null when it never made one. */
 			getRememberedBedrockProfile: {
 				params: { projectId: string };
@@ -1424,6 +1597,12 @@ export type AppRPCSchema = {
 			/** Remove a "start after" condition without starting the task. */
 			clearTaskLaunchAfter: {
 				params: { taskId: string; projectId: string };
+				response: Task;
+			};
+			/** Let an agent-armed condition start without the approval dialog (chip → "Start without asking"). */
+			setTaskLaunchAfterPreApproved: {
+				/** `armedAt` of the condition the user saw: a condition re-armed since is refused. */
+				params: { taskId: string; projectId: string; armedAt: string; preApproved: boolean };
 				response: Task;
 			};
 			/** Start a waiting task now with its condition's agent (chip → "Start now"). */
@@ -1720,6 +1899,16 @@ export type AppRPCSchema = {
 				params: { path: string };
 				response: void;
 			};
+			/** Desktop only: select the file in Finder / Explorer / the file manager. */
+			revealImageFile: {
+				params: { path: string };
+				response: void;
+			};
+			/** Desktop only: put PNG bytes on the host clipboard. */
+			copyImageToClipboard: {
+				params: { pngBase64: string };
+				response: void;
+			};
 			openFolder: {
 				params: { path: string };
 				response: void;
@@ -1842,6 +2031,8 @@ export type AppRPCSchema = {
 					animationFrameAgeMs?: number | null;
 					/** Since this page last saw keyboard/pointer input — remote users never touch the host's HID. */
 					inputIdleMs?: number;
+					/** Since input inside an artifact iframe, which the artifact's script could forge. */
+					artifactInputIdleMs?: number;
 					/** On screen, so focus time is credited per window instead of to the last route reported. */
 					projectId?: string | null;
 					taskId?: string | null;
@@ -1856,6 +2047,11 @@ export type AppRPCSchema = {
 				params: { clientId: string };
 				response: void;
 			};
+			/** A desktop page's memory counters for the host's local page-memory log. */
+			reportPageMemoryCounters: {
+				params: { clientId: string; counters: PageMemoryCounters };
+				response: void;
+			};
 			/**
 			 * One-shot: was the artifact popup turned on for the user because the
 			 * previous session stopped responding with an artifact open? Reading it
@@ -1864,6 +2060,11 @@ export type AppRPCSchema = {
 			consumeArtifactFreezeNotice: {
 				params: Record<string, never>;
 				response: { freezeAt: number } | null;
+			};
+			/** One-shot: other dev3 builds found running on the same data at launch (macOS). */
+			consumeRunningPeerNotice: {
+				params: Record<string, never>;
+				response: Array<{ pid: number; reason: "other-install" | "other-build" | "older-build"; version?: string }>;
 			};
 			listBranches: {
 				params: { projectId: string };
@@ -1986,6 +2187,11 @@ export type AppRPCSchema = {
 			getFreezeDiagnosticsStatus: {
 				params: void;
 				response: { supported: boolean; running: boolean; directory: string };
+			};
+			/** Harness tasks on disk, shown or not; Settings quotes the count while Own harness is off. */
+			getHarnessTaskCount: {
+				params: void;
+				response: { count: number };
 			};
 			getPreventSleepState: {
 				params: void;
@@ -2239,6 +2445,9 @@ export type AppRPCSchema = {
 			};
 		};
 		messages: {
+			harnessConversationEvent: HarnessConversationEvent;
+			harnessSignInChanged: HarnessSignInState;
+			harnessAccountsChanged: Record<string, never>;
 			taskUpdated: { projectId: string; task: Task };
 			/** A task left `projectId`: deleted, or moved to another project (which also sends `taskUpdated`). */
 			taskRemoved: { projectId: string; taskId: string };
@@ -2248,6 +2457,8 @@ export type AppRPCSchema = {
 			/** A project registered outside the renderer (`dev3 projects add|clone`). */
 			projectAdded: { project: Project };
 			spacesUpdated: { file: SpacesFile };
+			/** An extension failed, started cleanly after a failure, or was removed: its record, null once gone. */
+			extensionFailuresChanged: { extensionId: string; record: ExtensionFailureRecord | null };
 			epicsUpdated: { file: EpicsFile };
 			taskSound: { status: TaskSoundStatus; taskId: string };
 			ptyDied: { taskId: string };
@@ -2258,12 +2469,12 @@ export type AppRPCSchema = {
 			accountLoginChanged: { kind: AgentAccountKind; state: AccountLoginState | null };
 			gitOpCompleted: { taskId: string; projectId: string; operation: string; ok: boolean };
 			/**
-			 * A downloaded update waits for a restart. `reminder` marks a repeat
-			 * announcement of an already-announced version (the user postponed it),
-			 * telling the renderer to re-show the prompt even though the version
-			 * itself did not change.
+			 * A downloaded update waits for a restart. Every push re-shows the prompt,
+			 * a repeat of a postponed version included, except `silent`: a newer build
+			 * that replaced an already-ready one between reminders, which only swaps
+			 * the version.
 			 */
-			updateAvailable: { version: string; changelog?: UpdateChangelog; reminder?: boolean };
+			updateAvailable: { version: string; changelog?: UpdateChangelog; silent?: boolean };
 			branchMerged: { taskId: string; projectId: string; taskTitle: string; branchName: string; fingerprint: string | null; subject: TaskDialogSubject; shouldPrompt?: boolean; shouldNotify?: boolean };
 			manualCompletionChanged: { taskId: string; projectId: string; manualCompletion: boolean; selfCompletion?: boolean; taskSeq?: number; taskTitle?: string; projectName?: string };
 			/**

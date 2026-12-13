@@ -2,6 +2,7 @@
  * `dev3 task hibernate` / `dev3 task wake`: who asks decides whether the app
  * shows a dialog (sourceTaskId), and every refusal has its own exit code.
  */
+import { WAKE_MODE_REQUIRED_ERROR } from "../../shared/task-hibernate";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { handleTask } from "../commands/task";
 import type { CliContext } from "../context";
@@ -102,8 +103,7 @@ describe("task hibernate", () => {
 });
 
 describe("task wake", () => {
-	it("requires exactly one of --resume or --shell", async () => {
-		expect(await exitCode(handleTask("wake", args([OTHER_ID]), SOCKET, null))).toBe(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
+	it("takes at most one of --resume or --shell", async () => {
 		expect(await exitCode(handleTask("wake", args([OTHER_ID], { resume: "true", shell: "true" }), SOCKET, null))).toBe(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
 		expect(await exitCode(handleTask("wake", args([OTHER_ID], { shell: "true", "allow-agent-latest": "true" }), SOCKET, null))).toBe(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
 		expect(mockSend).not.toHaveBeenCalled();
@@ -115,6 +115,19 @@ describe("task wake", () => {
 			expect(stderrOutput, flag).toContain(`--${flag} takes no value`);
 		}
 		expect(mockSend).not.toHaveBeenCalled();
+	});
+
+	it("reports a bare wake of a terminal task as a usage error, as before dev3 tasks woke without a flag", async () => {
+		mockSend.mockResolvedValue({ ok: false, error: WAKE_MODE_REQUIRED_ERROR } as never);
+		expect(await exitCode(handleTask("wake", args([OTHER_ID]), SOCKET, null))).toBe(`EXIT_${CLI_EXIT_CODE_USAGE_ERROR}`);
+		expect(stderrOutput).toContain("Pass exactly one of --resume or --shell.");
+	});
+
+	it("sends no mode without a flag, which the app accepts only for a dev3 task, and says what woke", async () => {
+		mockSend.mockResolvedValue(ok({ outcome: "woke-dev3", taskId: OTHER_ID, seq: 12 }));
+		await handleTask("wake", args([OTHER_ID]), SOCKET, null);
+		expect(mockSend.mock.calls[0][2]).toEqual({ taskId: OTHER_ID });
+		expect(stdoutOutput).toContain("Woke task <seq:12>; its agent now answers what waited in its inbox.");
 	});
 
 	it("wakes with a plain shell", async () => {

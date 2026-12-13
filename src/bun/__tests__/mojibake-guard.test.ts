@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -29,7 +29,7 @@ const TEXT_FILE = /\.(ts|tsx|js|jsx|css|html|json|md|yml|yaml|sh|ps1)$/;
 function trackedTextFiles(): string[] {
 	const ls = spawnSync("git", ["ls-files", "-z"], { cwd: REPO, encoding: "utf8" });
 	if (ls.status !== 0) throw new Error(`git ls-files failed: ${ls.stderr}`);
-	return ls.stdout.split("\0").filter((path) => path && TEXT_FILE.test(path));
+	return ls.stdout.split("\0").filter((path) => path && TEXT_FILE.test(path) && existsSync(`${REPO}/${path}`));
 }
 
 /** Reads a string's code units back as bytes and decodes them as UTF-8, or null. */

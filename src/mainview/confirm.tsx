@@ -62,6 +62,8 @@ export interface ConfirmOptions {
 		seqLabel?: string;
 		/** Owning project's display name. */
 		projectName?: string;
+		/** Owning project's id: a sensitive board blurs the card in streamer mode. */
+		projectId?: string;
 		/** Task importance band, shown as a static `P{n}` badge. */
 		priority?: TaskPriority;
 		/** Resolved task labels; shown as read-only chips below the body. */
@@ -425,6 +427,7 @@ function ConfirmDialog({ pending, close }: { pending: PendingConfirm; close: (re
 						body={pending.info.body}
 						seqLabel={pending.info.seqLabel}
 						projectName={pending.info.projectName}
+						projectId={pending.info.projectId}
 						priority={pending.info.priority}
 						labels={pending.info.labels}
 						tone={dangerTone ? "danger" : pending.outcomeCards ? "neutral" : "accent"}
@@ -436,7 +439,7 @@ function ConfirmDialog({ pending, close }: { pending: PendingConfirm; close: (re
 						} : {})}
 					/>
 				)}
-				{pending.reason && <ApprovalReasonNote reason={pending.reason} tone={dangerTone ? "danger" : "accent"} />}
+				{pending.reason && <ApprovalReasonNote reason={pending.reason} tone={dangerTone ? "danger" : "accent"} projectId={pending.info?.projectId} />}
 				{pending.outcomeCards && (
 					<div className="flex min-w-0 items-center gap-2 rounded-lg border border-success/25 bg-success/10 px-3 py-2 text-xs">
 						<span className="text-success" aria-hidden>✓</span>

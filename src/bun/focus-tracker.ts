@@ -8,8 +8,8 @@ const log = createLogger("focus-tracker");
 
 /** How often the tracker samples attention. */
 const TICK_MS = 15_000;
-/** Idle-past-this (input silence, seconds) means the user has stepped away. */
-const IDLE_THRESHOLD_SEC = 60;
+/** Idle-past-this (input silence, seconds) means the user has stepped away. Long enough to read a diff or watch agent output. */
+const IDLE_THRESHOLD_SEC = 180;
 /** Renderers beat every 2s; one silent this long is frozen, closed or offline. */
 const CLIENT_STALE_MS = 10_000;
 /** Flush the in-memory buffer to disk every N ticks (~1 min at the default tick). */
@@ -30,6 +30,8 @@ export interface ClientSample {
 	desktop: boolean;
 	/** Seconds since this page last saw keyboard/pointer input; null when unknown. */
 	inputIdleSeconds: number | null;
+	/** Seconds since input inside an artifact iframe; null when unknown. The artifact can forge it. */
+	artifactInputIdleSeconds: number | null;
 	projectId: string | null;
 	taskId: string | null;
 }
@@ -48,21 +50,26 @@ function minKnown(a: number | null, b: number | null): number | null {
 }
 
 /**
- * Pure decision: which task, if any, gets the elapsed interval? Each focused client
- * with a task on screen is idle for the less of its own input silence and — for a
- * desktop window only — the host's HID silence; a remote tab's user is not at this
- * host's keyboard. The least idle client within the threshold wins, so one person
- * on two screens is never credited twice. Idle unknown counts as active.
+ * Pure decision: which task or project, if any, gets the elapsed interval? Each focused
+ * client with a project on screen is idle for the less of its own input silence and —
+ * for a desktop window only — the host's HID silence; a remote tab's user is not at this
+ * host's keyboard. Artifact-frame input counts only where that HID silence is unknown
+ * (remote tabs, non-macOS): HID already sees real input in the frame, and the artifact's
+ * script can forge the message. The least idle client within the threshold wins, so one
+ * person on two screens is never credited twice. Idle unknown counts as active. A null
+ * `taskId` is board-level work (the Kanban, project terminal or settings).
  */
 export function shouldCreditFocus(
 	sample: FocusSample,
 	idleThresholdSec: number = IDLE_THRESHOLD_SEC,
-): { taskId: string; projectId: string } | null {
-	let best: { taskId: string; projectId: string } | null = null;
+): { taskId: string | null; projectId: string } | null {
+	let best: { taskId: string | null; projectId: string } | null = null;
 	let bestIdle = Infinity;
 	for (const client of sample.clients) {
-		if (!client.focused || !client.taskId || !client.projectId) continue;
-		const idle = minKnown(client.desktop ? sample.hostIdleSeconds : null, client.inputIdleSeconds) ?? 0;
+		if (!client.focused || !client.projectId) continue;
+		const hostIdle = client.desktop ? sample.hostIdleSeconds : null;
+		const pageIdle = hostIdle == null ? minKnown(client.inputIdleSeconds, client.artifactInputIdleSeconds) : client.inputIdleSeconds;
+		const idle = minKnown(hostIdle, pageIdle) ?? 0;
 		if (idle > idleThresholdSec || idle >= bestIdle) continue;
 		best = { taskId: client.taskId, projectId: client.projectId };
 		bestIdle = idle;
@@ -70,7 +77,10 @@ export function shouldCreditFocus(
 	return best;
 }
 
-type ClientBeat = Pick<RendererBeat, "clientId" | "visible" | "desktop" | "focused" | "inputIdleMs" | "projectId" | "taskId">;
+type ClientBeat = Pick<
+	RendererBeat,
+	"clientId" | "visible" | "desktop" | "focused" | "inputIdleMs" | "artifactInputIdleMs" | "projectId" | "taskId"
+>;
 
 /** clientId → its latest heartbeat and when it arrived (host clock). */
 const clientBeats = new Map<string, { beat: ClientBeat; at: number }>();
@@ -85,6 +95,11 @@ export function forgetClientBeat(clientId: string): void {
 	clientBeats.delete(clientId);
 }
 
+/** An idle span off the wire (remote tabs are untrusted), aged by `ageMs`, in seconds; null when absent or not finite. */
+function idleSeconds(ms: unknown, ageMs: number): number | null {
+	return typeof ms === "number" && Number.isFinite(ms) ? (Math.max(0, ms) + ageMs) / 1000 : null;
+}
+
 /** Every client still beating as of `now`, aged to `now`; silent ones are dropped. */
 export function sampleClients(now: number): ClientSample[] {
 	const samples: ClientSample[] = [];
@@ -93,11 +108,12 @@ export function sampleClients(now: number): ClientSample[] {
 			clientBeats.delete(clientId);
 			continue;
 		}
-		const inputIdleMs = typeof beat.inputIdleMs === "number" && Number.isFinite(beat.inputIdleMs) ? Math.max(0, beat.inputIdleMs) : null;
+		const age = Math.max(0, now - at);
 		samples.push({
 			focused: beat.focused === true && beat.visible === true,
 			desktop: beat.desktop === true,
-			inputIdleSeconds: inputIdleMs == null ? null : (inputIdleMs + Math.max(0, now - at)) / 1000,
+			inputIdleSeconds: idleSeconds(beat.inputIdleMs, age),
+			artifactInputIdleSeconds: idleSeconds(beat.artifactInputIdleMs, age),
 			// Remote tabs are clients across a trust boundary; the flush path assumes strings.
 			projectId: typeof beat.projectId === "string" ? beat.projectId : null,
 			taskId: typeof beat.taskId === "string" ? beat.taskId : null,
@@ -118,8 +134,8 @@ export interface FocusTrackerDeps {
 	getClients: (now: number) => ClientSample[];
 	/** Host HID idle seconds; null when unknown. */
 	getIdleSeconds: () => Promise<number | null>;
-	/** Persist accumulated attention for one task, with its split by clock hour. */
-	addFocusMs: (projectId: string, taskId: string, ms: number, byHour: Record<string, number>) => Promise<void>;
+	/** Persist accumulated attention for one task (null: the project's board), with its split by clock hour. */
+	addFocusMs: (projectId: string, taskId: string | null, ms: number, byHour: Record<string, number>) => Promise<void>;
 	tickMs?: number;
 	idleThresholdSec?: number;
 	flushEveryTicks?: number;
@@ -128,7 +144,8 @@ export interface FocusTrackerDeps {
 
 /**
  * Accumulates real UI attention time per task from each client's focus, input idle
- * and on-screen task (plus host HID idle) and flushes it to `Task.focusMs`. Kept as a class with injected
+ * and on-screen task (plus host HID idle) and flushes it to `Task.focusMs`, or to the
+ * project's board time when no task is open. Kept as a class with injected
  * deps so the tick/flush logic is unit-testable without timers or disk. See
  * decision record on time tracking.
  */
@@ -138,8 +155,8 @@ export class FocusTracker {
 	private tickCount = 0;
 	private tickInFlight = false;
 	private flushInFlight = false;
-	/** taskId → pending (unflushed) attention. */
-	private pending = new Map<string, { projectId: string; ms: number; byHour: Record<string, number> }>();
+	/** taskId (or `project:<id>` for board time) → pending (unflushed) attention. */
+	private pending = new Map<string, { projectId: string; taskId: string | null; ms: number; byHour: Record<string, number> }>();
 
 	constructor(private readonly deps: FocusTrackerDeps) {}
 
@@ -180,13 +197,14 @@ export class FocusTracker {
 					this.deps.idleThresholdSec ?? IDLE_THRESHOLD_SEC,
 				);
 				if (credit) {
-					const entry = this.pending.get(credit.taskId) ?? { projectId: credit.projectId, ms: 0, byHour: {} };
+					const key = credit.taskId ?? `project:${credit.projectId}`;
+					const entry = this.pending.get(key) ?? { projectId: credit.projectId, taskId: credit.taskId, ms: 0, byHour: {} };
 					entry.ms += elapsed;
 					for (const [hour, ms] of Object.entries(splitIntervalByHour(now - elapsed, now))) {
 						entry.byHour[hour] = (entry.byHour[hour] ?? 0) + ms;
 					}
 					entry.projectId = credit.projectId;
-					this.pending.set(credit.taskId, entry);
+					this.pending.set(key, entry);
 				}
 			}
 
@@ -206,11 +224,11 @@ export class FocusTracker {
 		const batch = [...this.pending.entries()];
 		this.pending.clear();
 		try {
-			for (const [taskId, { projectId, ms, byHour }] of batch) {
+			for (const [key, { projectId, taskId, ms, byHour }] of batch) {
 				try {
 					await this.deps.addFocusMs(projectId, taskId, ms, byHour);
 				} catch (err) {
-					log.warn("Failed to flush focus time (dropped)", { taskId: taskId.slice(0, 8), error: String(err) });
+					log.warn("Failed to flush focus time (dropped)", { key: key.slice(0, 16), error: String(err) });
 				}
 			}
 		} finally {
@@ -229,7 +247,8 @@ function defaultDeps(): FocusTrackerDeps {
 		getIdleSeconds: getUserIdleSeconds,
 		addFocusMs: async (projectId, taskId, ms, byHour) => {
 			const project = await data.getProject(projectId);
-			await data.addTaskFocusMs(project, taskId, ms, byHour);
+			if (taskId) await data.addTaskFocusMs(project, taskId, ms, byHour);
+			else await data.addProjectFocusMs(project.id, ms, byHour);
 		},
 	};
 }

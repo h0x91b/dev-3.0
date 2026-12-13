@@ -16,6 +16,7 @@ import { settingsConfigHandlers } from "./rpc-handlers/settings-config";
 import { taskTerminalAlive, tmuxPtyHandlers } from "./rpc-handlers/tmux-pty";
 import { agentKey } from "../shared/agent-adapters/families";
 import type { ApprovalReason } from "../shared/approval-reason";
+import { assertTaskHasTerminal, NO_EXTRA_AGENT_REFUSAL } from "./dev3-task-terminal";
 
 interface SpawnOptions {
 	project: Project;
@@ -42,7 +43,8 @@ export async function listCliAgents() {
 type SpawnOutcome = { approved: false; stale?: boolean } | { approved: true; spawn: SpawnAgentResult };
 const pendingSpawns = new Map<string, { signature: string; result: Promise<SpawnOutcome> }>();
 
-async function validateChoice(choice: LaunchVariant): Promise<LaunchVariant> {
+/** Check a launch variant, account included, against the installed agents; fills in the default agent and config. */
+export async function validateLaunchVariant(choice: LaunchVariant): Promise<LaunchVariant> {
 	const settings = await loadSettings();
 	const all = await getAllAgents();
 	const id = choice.agentId ?? settings.defaultAgentId;
@@ -79,10 +81,11 @@ async function validateChoice(choice: LaunchVariant): Promise<LaunchVariant> {
  */
 export async function validateLaunchSuggestion(choice: Pick<LaunchVariant, "agentId" | "configId">): Promise<LaunchVariant> {
 	if (!choice.agentId) throw new Error("--config requires --agent (see dev3 agent list).");
-	return validateChoice({ agentId: choice.agentId, configId: choice.configId });
+	return validateLaunchVariant({ agentId: choice.agentId, configId: choice.configId });
 }
 
 async function assertRunning(task: Task): Promise<void> {
+	assertTaskHasTerminal(task, NO_EXTRA_AGENT_REFUSAL);
 	if (!task.worktreePath || task.hibernated || task.draft || !ACTIVE_STATUSES.includes(task.status)) throw new Error("The target task must have a running terminal and worktree — start or wake it first.");
 	// An active card can outlive its terminal (a machine restart); asking first would approve a split that cannot happen.
 	if (!(await taskTerminalAlive(task))) throw new Error("The target task's terminal is not running — resume it first with `dev3 agent resume`.");
@@ -93,7 +96,7 @@ async function performSpawn(opts: SpawnOptions): Promise<SpawnOutcome> {
 	await assertRunning(task);
 	if (window && taskTerminalBackendIdentity(task) === "native") throw new Error("--window needs a tmux task terminal: the native terminal backend has no tabs. Run without --window to split the current tab.");
 	// Account overrides belong to the human approval response, never the caller.
-	let choice = await validateChoice({ agentId: opts.choice.agentId, configId: opts.choice.configId });
+	let choice = await validateLaunchVariant({ agentId: opts.choice.agentId, configId: opts.choice.configId });
 	// The new pane starts on the task's AWS account; the dialog seeds from this.
 	if (task.bedrockProfile !== undefined) choice = { ...choice, bedrockProfile: task.bedrockProfile };
 	if (requester) {
@@ -120,7 +123,7 @@ async function performSpawn(opts: SpawnOptions): Promise<SpawnOutcome> {
 		if (!answer.approved) return { approved: false, ...(answer.stale ? { stale: true } : {}) };
 		if (answer.launch) {
 			if (answer.launch.variants.length !== 1) throw new Error("Adding an agent requires exactly one agent choice.");
-			choice = await validateChoice(answer.launch.variants[0]);
+			choice = await validateLaunchVariant(answer.launch.variants[0]);
 		}
 	}
 	const current = await getTask(project, task.id);

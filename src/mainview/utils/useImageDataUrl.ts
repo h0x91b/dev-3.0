@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../rpc";
-
-/** Shared across every caller so the same file is read from disk once per session. */
-const dataUrlCache = new Map<string, string>();
+import { cacheGet, cacheHas, cacheSet, retainDataUrl } from "./imageDataUrlCache";
 
 export interface ImageDataUrlState {
 	dataUrl: string | null;
@@ -12,12 +10,14 @@ export interface ImageDataUrlState {
 
 /** Reads a local image file into a base64 data URL, cached by absolute path. */
 export function useImageDataUrl(path: string): ImageDataUrlState {
-	const [dataUrl, setDataUrl] = useState<string | null>(dataUrlCache.get(path) ?? null);
+	const [dataUrl, setDataUrl] = useState<string | null>(() => cacheGet(path) ?? null);
 	const [error, setError] = useState(false);
-	const [loading, setLoading] = useState(!dataUrlCache.has(path));
+	const [loading, setLoading] = useState(() => !cacheHas(path));
+
+	useEffect(() => retainDataUrl(path), [path]);
 
 	useEffect(() => {
-		const cached = dataUrlCache.get(path);
+		const cached = cacheGet(path);
 		if (cached) {
 			setDataUrl(cached);
 			setError(false);
@@ -32,7 +32,7 @@ export function useImageDataUrl(path: string): ImageDataUrlState {
 		api.request.readImageBase64({ path }).then((result) => {
 			if (cancelled) return;
 			if (result) {
-				dataUrlCache.set(path, result.dataUrl);
+				cacheSet(path, result.dataUrl);
 				setDataUrl(result.dataUrl);
 			} else {
 				setError(true);

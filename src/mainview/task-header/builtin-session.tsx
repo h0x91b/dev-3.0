@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import { ACTIVE_STATUSES, taskUsesWorktree } from "../../shared/types";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { useT } from "../i18n";
 import { useIsSimplifyViewApplied } from "../hooks/useIsControlHidden";
 import type { TranslationKey } from "../i18n";
@@ -201,16 +202,18 @@ function PaneControlsItem() {
 	);
 }
 
-function item(id: string, component: ComponentType<SlotItemProps>, when?: TaskHeaderItem["when"]): TaskHeaderItem {
-	return { id: `builtin:session.${id}`, region: "session", label: `taskHeaderItem.session.${id}` as TranslationKey, component, when };
+/** Most session controls drive a terminal agent, which a dev3 task has not; `dev3` marks the ones its inbox serves too. */
+function item(id: string, component: ComponentType<SlotItemProps>, when?: TaskHeaderItem["when"], dev3 = false): TaskHeaderItem {
+	const scoped: TaskHeaderItem["when"] = (scope) => (dev3 || !isDev3Variant(scope.task)) && (when ? when(scope) : true);
+	return { id: `builtin:session.${id}`, region: "session", label: `taskHeaderItem.session.${id}` as TranslationKey, component, when: scoped };
 }
 
 /** The session bar, left to right; the narrow sheet's session section reads the same order. */
 export const SESSION_ITEMS: readonly TaskHeaderItem[] = [
 	item("bug-hunters", BugHuntersItem, canHuntBugs),
 	item("spawn-agent", SpawnAgentItem, hasLiveSession),
-	item("send-later", SendLaterItem, hasLiveSession),
-	item("hibernate", HibernateItem, canHibernate),
-	item("scheduled-messages", ScheduledMessagesItem, hasLiveSession),
+	item("send-later", SendLaterItem, hasLiveSession, true),
+	item("hibernate", HibernateItem, canHibernate, true),
+	item("scheduled-messages", ScheduledMessagesItem, hasLiveSession, true),
 	item("pane-controls", PaneControlsItem),
 ];

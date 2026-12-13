@@ -3,7 +3,8 @@ import type { TaskHeaderUserLayout } from "../../shared/types";
 import { patchGlobalSettings } from "../global-settings-cache";
 import { updateHiddenControls } from "../hidden-controls";
 import type { TaskHeaderItemId } from "../hideable-controls";
-import { isBuiltinItem, type SlotUserLayout } from "../plugins/SlotItems";
+import { type SlotUserLayout } from "../plugins/SlotItems";
+import { isBuiltinItem } from "../plugins/slot-registry";
 import { TASK_HEADER_ALWAYS_SHOWN } from "./registry";
 
 /**

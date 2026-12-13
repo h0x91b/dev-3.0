@@ -1,11 +1,12 @@
-import { isAutoAccountId, isRoutableAccountKind } from "../../shared/agent-accounts";
+import { isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentCheckResult, AgentConfiguration, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
 import { isFavorite } from "../../shared/favorites";
 import { useT } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
-import AgentAccountIndicator, { agentAccountKindForCommand } from "./AgentAccountIndicator";
+import AgentAccountIndicator, { agentAccountKindForCommand, dev3LaunchAccount, useHarnessAccounts, useHarnessSignIn } from "./AgentAccountIndicator";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
 import {
@@ -20,11 +21,12 @@ import {
 	providerCaptionForConfig,
 	resolveFavoriteChips,
 	prettifyModel,
+	type PickerGroup,
 } from "../utils/agentPicker";
 import { useModelCatalog } from "../hooks/useModelCatalog";
 import { useLiveModels } from "../hooks/useLiveModels";
 import { findAgentConfig, liveModelConfigId, parseLiveModelConfigId, withLiveModelConfigs, withSelectedLiveConfig } from "../../shared/agent-live-models";
-import { useUnavailableModels } from "../hooks/useUnavailableModels";
+import { useUnavailableModels, type UnavailableModelReason } from "../hooks/useUnavailableModels";
 import {
 	CLAUDE_ROLE_BUILTIN_MODEL,
 	catalogForCurrentRevision,
@@ -42,6 +44,12 @@ const NO_AWS_PROFILE = "";
 const INHERIT_AWS_PROFILE = "\u0000inherit";
 import ConnectProviderModal from "./ConnectProviderModal";
 import RecommendedUpdateModal from "./RecommendedUpdateModal";
+
+/** Which account registry a pick draws from; dev3 has its own, which no base command names. */
+function accountKindOf(agent: CodingAgent | undefined): AgentAccountKind | "dev3" | null {
+	if (!agent) return null;
+	return agent.id === DEV3_AGENT_ID ? "dev3" : agentAccountKindForCommand(agent.baseCommand);
+}
 
 export interface AgentConfigSelection {
 	agentId: string | null;
@@ -92,6 +100,29 @@ function lockedCaption(model: RecommendedModel, t: ReturnType<typeof useT>): str
 		// dialog wide, and the vendor is not the point — the slot is.
 		builtin: prettifyModel(CLAUDE_ROLE_BUILTIN_MODEL[model.pricedAgainst]).replace(/^Claude /, ""),
 	});
+}
+
+/** The reason shown for a flagged group: a known CLI floor wins, since it is
+ *  the one cause dev3 can name for sure. */
+function unavailableReasonForGroup(
+	group: PickerGroup,
+	reasons: ReadonlyMap<string, UnavailableModelReason> | null,
+): UnavailableModelReason | undefined {
+	const found = group.configs.flatMap((c) => (c.model ? [reasons?.get(c.model)] : [])).filter((r) => r != null);
+	return found.find((r) => r.kind === "cli-too-old") ?? found[0];
+}
+
+/** Catalog absence is never captioned with a cause dev3 cannot know: an older
+ *  CLI omits newer models, a current one omits retired ones (#2515). Only a
+ *  known version floor names one. */
+function unavailableModelCaption(reason: UnavailableModelReason, t: ReturnType<typeof useT>): string {
+	return reason.kind === "cli-too-old" ? t("launch.modelNeedsCliUpdate") : t("launch.modelUnavailable");
+}
+
+function unavailableModelToast(reason: UnavailableModelReason, t: ReturnType<typeof useT>): string {
+	return reason.kind === "cli-too-old"
+		? t("launch.modelNeedsCliUpdateToast", { required: reason.required, installed: reason.installed })
+		: t("launch.modelUnavailableToast");
 }
 
 interface AgentConfigPickerProps {
@@ -219,8 +250,9 @@ function AgentConfigPicker({
 			setConnectOpen(true);
 			return;
 		}
-		if (unavailableByLabel.has(value)) {
-			toast.info(t("launch.modelUnavailableToast"), { source: "settings" });
+		const reason = unavailableByLabel.get(value);
+		if (reason) {
+			toast.info(unavailableModelToast(reason, t), { source: "settings" });
 			return;
 		}
 		toast.info(t("pxpipe.disabledPresetToast"), {
@@ -233,6 +265,10 @@ function AgentConfigPicker({
 	}
 
 	const storedAgent = agents.find((a) => a.id === agentId);
+	const isDev3 = agentId === DEV3_AGENT_ID;
+	const harnessAccounts = useHarnessAccounts(isDev3);
+	const dev3Account = isDev3 ? dev3LaunchAccount(harnessAccounts, accountId) : null;
+	const harnessSignIn = useHarnessSignIn();
 	// Same guard as the launcher: a preset's baseCommandOverride decides the CLI.
 	const awsProfiles = onBedrockProfileChange
 		? agentBedrockProfiles(storedAgent, storedAgent && configId ? findAgentConfig(storedAgent, configId)?.baseCommandOverride : undefined)
@@ -318,9 +354,14 @@ function AgentConfigPicker({
 	// Provider → Model → Mode cascade: group the flat presets by model (UI-only;
 	// the leaf is still a plain configId).
 	const groups = buildPickerGroups(selectedAgent, unavailableModels);
-	// Group labels the account cannot use, so the Model row can disable + caption
-	// them and the disabled-click handler can explain why.
-	const unavailableByLabel = new Set(groups.filter((g) => g.unavailable).map((g) => g.label));
+	// Group labels the account cannot use, with why, so the Model row can disable
+	// + caption them and the disabled-click handler can explain it.
+	const unavailableByLabel = new Map(
+		groups.flatMap((g) => {
+			const reason = g.unavailable ? unavailableReasonForGroup(g, unavailableModels) : undefined;
+			return reason ? [[g.label, reason] as const] : [];
+		}),
+	);
 	// Keyed by group label, which is what the Model field's option values are.
 	const providerCaptions = new Map(
 		groups
@@ -370,10 +411,10 @@ function AgentConfigPicker({
 		const nextConfigId = agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null;
 		// An account belongs to one registry, so a Claude account cannot travel to a
 		// Codex launch: crossing registries drops back to the new harness's default.
-		const prevKind = selectedAgent ? agentAccountKindForCommand(selectedAgent.baseCommand) : null;
-		const nextKind = agent ? agentAccountKindForCommand(agent.baseCommand) : null;
+		const prevKind = accountKindOf(selectedAgent);
+		const nextKind = accountKindOf(agent);
 		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
-		const autoTravels = isAutoAccountId(accountId) && isRoutableAccountKind(nextKind);
+		const autoTravels = isAutoAccountId(accountId) && nextKind !== "dev3" && isRoutableAccountKind(nextKind);
 		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);
 		modelPickedByHand.current = false;
 		onChange({ agentId: nextAgentId, configId: nextConfigId });
@@ -384,7 +425,9 @@ function AgentConfigPicker({
 		// Not a model: the row that exists so connecting is never more than one
 		// click away, whether or not anything is being advertised above it.
 		if (groupLabel === CONNECT_PROVIDER_VALUE) {
-			setConnectOpen(true);
+			// dev3 signs in to its own account here; every other agent connects a provider for its presets.
+			if (isDev3) harnessSignIn.open(dev3Account);
+			else setConnectOpen(true);
 			return;
 		}
 		// Switching Model keeps the current Mode *kind* when the new group has it
@@ -508,10 +551,11 @@ function AgentConfigPicker({
 						growList
 						renderOption={(option) => {
 							const offered = lockedByLabel.get(option.value);
+							const unavailableReason = unavailableByLabel.get(option.value);
 							const caption = offered
 									? lockedCaption(offered, t)
-									: unavailableByLabel.has(option.value)
-										? t("launch.modelUnavailable")
+									: unavailableReason
+										? unavailableModelCaption(unavailableReason, t)
 										: providerCaptions.get(option.value);
 							return (
 								<span className="flex items-baseline gap-1.5 min-w-0">
@@ -565,6 +609,9 @@ function AgentConfigPicker({
 							label: getModeLeafLabel(c),
 						}))}
 						onChange={handleModeChange}
+						// A custom modeLabel ("Auto Code Mode · X-High") outgrows the narrowest
+						// column; clipped, sibling presets become indistinguishable (#2396).
+						growList
 					/>
 				</div>
 
@@ -656,6 +703,8 @@ function AgentConfigPicker({
 					onConnected={() => setCatalogVersion((v) => v + 1)}
 				/>
 			)}
+
+			{harnessSignIn.modal}
 
 			{updateOpen && revision && (
 				<RecommendedUpdateModal

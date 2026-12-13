@@ -8,21 +8,24 @@ import { digitCoordinator, hasListedActiveTask } from "./utils/coordinatorFinder
 import { useDigitSpacesFile } from "./mixed-order-store";
 import { api, isElectrobun, getRpcConnectionState } from "./rpc";
 import { onScreen } from "./renderer-heartbeat";
+import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
 import { useT, useLocale, type TranslationKey } from "./i18n";
 import { useStreamerMode } from "./streamer-mode";
-import { isProjectSilencedForDisplay, setSensitiveProjectIds } from "./sensitive-projects";
+import { isProjectSilencedForDisplay, releaseSensitiveProjectWaiters, setSensitiveProjectIds, whenSensitiveProjectsKnown } from "./sensitive-projects";
 import { statusKey } from "./i18n/status";
 import { columnAgentFailureCopy } from "./utils/columnAgentFailureToast";
 import { preparationFailureMessage } from "./utils/preparationFailureMessage";
 import { handleMenuAction } from "./menuRouter";
 import { trackPageView, trackEvent, registerAgents } from "./analytics";
-import type { AgentLaunchChoice, ApprovalRequester, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus, UpdateChangelog } from "../shared/types";
+import type { AgentLaunchChoice, ApprovalRequester, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus } from "../shared/types";
+import { isDev3Variant } from "../shared/dev3-agent";
 import { ACTIVE_STATUSES, DEFAULT_COMPLETION_OFFER_STYLE, hasGitWorkflow, orderProjectsForDisplay, getTaskTitle } from "../shared/types";
 import type { DeepLinkNav } from "../shared/deep-link";
 import { useGlobalShortcut } from "./hooks/useGlobalShortcut";
 import { useAgents } from "./hooks/useAgents";
+import { useUpdateAnnouncements } from "./hooks/useUpdateAnnouncements";
 import { isRemote } from "./utils/platform";
 import { isTypingContext } from "./utils/typing-context";
 import { installHorizontalWheelBridge } from "./utils/horizontal-wheel";
@@ -57,6 +60,8 @@ import { completionOfferTitle, getCompletionOfferStyle, hasCompletionOffer, isCo
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
 import { agentMessageToast, type AgentMessageDetail, type AgentToastEnd } from "./agent-message-toast";
 import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agent-path-toast";
+import { getPluginsSnapshot, subscribePlugins } from "./plugins/runtime";
+import { showExtensionTrustNotice } from "./plugins/trust-notice";
 import { showAgentsStoreNoticeToast } from "./agents-store-notice-toast";
 import { useSpaces } from "./useSpaces";
 import { noteTrafficArrival } from "./agent-traffic";
@@ -107,7 +112,8 @@ import { useTaskSwitcher } from "./hooks/useTaskSwitcher";
 import TaskSwitcherOverlay from "./components/TaskSwitcherOverlay";
 import GoToPalette, { type GoToMode } from "./components/GoToPalette";
 import CommandPaletteModal from "./components/CommandPaletteModal";
-import { runCommandSafely, type CommandItem } from "./commands/registry";
+import { runCommandSafely, type PaletteCommand } from "./commands/registry";
+import { isHarnessTaskIn } from "./commands/public";
 import { isBoardMounted, runBoardViewCommand } from "./board-views/view-commands";
 import CoordinatorFinderModal from "./components/CoordinatorFinderModal";
 import OpenInPickerModal from "./components/OpenInPickerModal";
@@ -133,6 +139,7 @@ import { restoreFocusAfterViewer } from "./utils/viewer-focus";
 import { sharedArrivalNoun, type SharedArrivalKind } from "./utils/sharedArrivalNoun";
 import PushEnrollmentInvite from "./components/PushEnrollmentInvite";
 import ArtifactFreezeNotice from "./components/ArtifactFreezeNotice";
+import RunningPeerNotice from "./components/RunningPeerNotice";
 import { setTabCloseGuardEnabled } from "./tab-close-guard";
 import { setDesktopAutoFullscreen } from "./fullscreen";
 
@@ -219,9 +226,15 @@ function App() {
 		dispatch({ type: "addBell", taskId: entry.taskId, reason: entry.message, force: true });
 	}, [dispatch]);
 	const t = useT();
-	const [, setLocale] = useLocale();
+	const [locale, setLocale] = useLocale();
 	const [terminalImmersive, setTerminalImmersive] = useState(false);
-	const terminalImmersiveVisible = terminalImmersive && isTaskTerminalRoute(state.route);
+	const harnessTaskIds = useMemo(
+		() => new Set([state.currentProjectTasks, ...Object.values(state.taskSnapshots)].flat().filter(isDev3Variant).map((task) => task.id)),
+		[state.currentProjectTasks, state.taskSnapshots],
+	);
+	const harnessTaskIdsRef = useRef(harnessTaskIds);
+	harnessTaskIdsRef.current = harnessTaskIds;
+	const terminalImmersiveVisible = terminalImmersive && isTaskTerminalRoute(state.route, harnessTaskIds);
 	const skipNextTerminalCopyResetRef = useRef(false);
 	const skipTerminalCopyReset = terminalImmersiveVisible || skipNextTerminalCopyResetRef.current;
 	const setTerminalImmersiveActive = useCallback((active: boolean) => {
@@ -383,6 +396,7 @@ function App() {
 	// happens when the user confirms via `quitApp`.
 	useEffect(() => {
 		function onShowQuitDialog() {
+			api.request.ackQuitDialog().catch((err) => console.warn("[quit] ackQuitDialog failed; the host quits after its timeout", err));
 			setDontShowAgain(false);
 			setQuitTimerStopped(false);
 			setShowQuitDialog(true);
@@ -419,18 +433,7 @@ function App() {
 		() => localStorage.getItem(TERMINAL_PERF_KEY) === "1",
 	);
 
-	// Silent update indicator
-	const [updateVersion, setUpdateVersion] = useState<string | null>(null);
-	// "What's new" summary for the ready update (features-first), shown in the header popover
-	const [updateChangelog, setUpdateChangelog] = useState<UpdateChangelog | null>(null);
-	// Bumped on every update announcement so a repeat one (same version, user
-	// postponed earlier) re-opens the restart prompt instead of being swallowed
-	// by unchanged `updateVersion` state.
-	const [updateAnnouncement, setUpdateAnnouncement] = useState(0);
-	// Download progress: null = idle, "checking" | "downloading" | "error"
-	const [updateDownloadStatus, setUpdateDownloadStatus] = useState<string | null>(null);
-	const updateStatusShownAtRef = useRef<number>(0);
-	const updateClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const { updateVersion, updateChangelog, updateAnnouncement } = useUpdateAnnouncements();
 
 	// Remote access QR code modal
 	const [remoteQR, setRemoteQR] = useState<RemoteAccessQRData | null>(null);
@@ -553,7 +556,14 @@ function App() {
 	const closeImageViewer = useCallback(() => {
 		const taskId = imageViewerRef.current?.taskId;
 		setImageViewer(null);
-		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId);
+		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId, "image");
+	}, []);
+	const filePreviewRef = useRef(filePreview);
+	filePreviewRef.current = filePreview;
+	const closeFilePreview = useCallback(() => {
+		const preview = filePreviewRef.current;
+		setFilePreview(null);
+		if (preview?.taskId && preview.returnFocus !== "opener") restoreFocusAfterViewer(() => routeRef.current, preview.taskId, "file-preview");
 	}, []);
 	// Live for the app's lifetime: the launch dialog this state feeds outlives
 	// every visit to Settings and every provider connect, so a fetch-once
@@ -979,7 +989,7 @@ function App() {
 	);
 
 	const toggleTerminalImmersive = useCallback(() => {
-		if (!isTaskTerminalRoute(routeRef.current)) return;
+		if (!isTaskTerminalRoute(routeRef.current, harnessTaskIdsRef.current)) return;
 		setTerminalImmersiveActive(!terminalImmersive);
 	}, [setTerminalImmersiveActive, terminalImmersive]);
 
@@ -1040,10 +1050,10 @@ function App() {
 
 
 	useEffect(() => {
-		if (terminalImmersive && !isTaskTerminalRoute(state.route)) {
+		if (terminalImmersive && !isTaskTerminalRoute(state.route, harnessTaskIds)) {
 			setTerminalImmersiveActive(false);
 		}
-	}, [state.route, setTerminalImmersiveActive, terminalImmersive]);
+	}, [state.route, harnessTaskIds, setTerminalImmersiveActive, terminalImmersive]);
 
 	// Deep-link into a Global Settings section (e.g. clicking a proxy-gated
 	// preset in the launch picker dispatches this). Kept as a window event so no
@@ -1401,11 +1411,11 @@ function App() {
 
 	// Run a command from the Cmd+Shift+P action palette against the current route.
 	const runCommand = useCallback(
-		(command: CommandItem) => {
+		(command: PaletteCommand) => {
 			closeNavPalette("command");
-			runCommandSafely(command, { state, dispatch, setLocale, t });
+			runCommandSafely(command, { state, dispatch, setLocale, t }, locale);
 		},
-		[state, dispatch, setLocale, closeNavPalette],
+		[state, dispatch, setLocale, closeNavPalette, locale],
 	);
 
 	// Browser-mode menu bar (`AppMenuBar`) dispatches through the same router as
@@ -1479,7 +1489,7 @@ function App() {
 	useGlobalShortcut(
 		(e) => {
 			if (!e.repeat && matchesShortcut(e, "terminal-fullscreen")) {
-				if (!isTaskTerminalRoute(state.route)) return;
+				if (!isTaskTerminalRoute(state.route, harnessTaskIdsRef.current)) return;
 				e.preventDefault();
 				e.stopPropagation();
 				toggleTerminalImmersive();
@@ -1867,11 +1877,14 @@ function App() {
 
 	// Load projects + restore the last route. Extracted from the mount effect so
 	// the bootstrap "Retry" button can re-run it when a load hangs (remote/mobile).
+	// A failed or hung load must not read as "no project is sensitive" (sensitive-projects.ts).
+	const [projectsFetched, setProjectsFetched] = useState(false);
 	const loadProjects = useCallback(async () => {
 		dispatch({ type: "setLoading", loading: true });
 		try {
 			const projects = await api.request.getProjects();
 			dispatch({ type: "setProjects", projects });
+			setProjectsFetched(true);
 
 			// Restore the last route the user was on (persisted across quit,
 			// reboot, and update restarts). Guard against a stale project route
@@ -1913,6 +1926,7 @@ function App() {
 			try {
 				const projects = await api.request.getProjects();
 				dispatch({ type: "setProjects", projects });
+				setProjectsFetched(true);
 			} catch (err) {
 				console.error("Failed to refresh projects:", err);
 			}
@@ -2044,6 +2058,15 @@ function App() {
 		window.addEventListener("rpc:cliAttention", onCliAttention);
 		return () => window.removeEventListener("rpc:cliAttention", onCliAttention);
 	}, [dispatch, t]);
+
+	useEffect(() => {
+		const notify = () => {
+			const { overview } = getPluginsSnapshot();
+			if (overview) showExtensionTrustNotice(overview, t);
+		};
+		notify();
+		return subscribePlugins(notify);
+	}, [t]);
 
 	useEffect(() => {
 		const onStaleAgentPath = (e: Event) => showStaleAgentPathToast((e as CustomEvent).detail as StaleAgentPathDetail, t);
@@ -2541,6 +2564,8 @@ function App() {
 			noTaskView?: boolean;
 			nothingToDestroy?: boolean;
 		}) {
+			// A startup replay can arrive before the project list: mask against the real verdict.
+			await whenSensitiveProjectsKnown();
 			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy } = maskSilencedRequester(request);
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
@@ -2561,7 +2586,7 @@ function App() {
 				const isNew = !hasCompletionOffer(taskId, "agent");
 				const answer = offerCompletion({
 					taskId, projectId, kind: "agent", ...(reason ? { reason } : {}), ...(requester ? { requester } : {}), ...(nothingToDestroy ? { nothingToDestroy } : {}),
-					dialogInfo: taskDialogInfoFromSubject(taskTitle, subject),
+					dialogInfo: taskDialogInfoFromSubject(taskTitle, projectId, subject),
 					// Without its own worktree nothing is deleted: the folder outlives the task.
 					keepsFolder: keepsTaskFolder(projectId, subject),
 					...(noTaskView ? { noTaskView } : {}),
@@ -2681,6 +2706,7 @@ function App() {
 			notRunning?: boolean;
 			nothingToDestroy?: boolean;
 		}) {
+			await whenSensitiveProjectsKnown();
 			const request = maskSilencedRequester(pushed);
 			const { requestId, taskId, projectId, taskTitle, subject, branchKept } = request;
 			if (showing.has(requestId)) return;
@@ -2702,7 +2728,7 @@ function App() {
 					checkedAttachedRepo = expectedAttachedRepo;
 					return status;
 				});
-				const fromTask = request.requester && kind.fromTaskCopy && subject?.seqLabel ? { copy: kind.fromTaskCopy, ...approvalRequesterVars(request.requester, subject) } : null;
+				const fromTask = request.requester && kind.fromTaskCopy && subject?.seqLabel ? { copy: kind.fromTaskCopy, ...approvalRequesterVars(request.requester, subject, projectId) } : null;
 				const nothingToDestroy = request.nothingToDestroy && kind.fromTaskCopy ? t("app.approvalNothingToDestroy") : "";
 				// Reset copy has its own wording for the task state, so only cancellation adds this line.
 				const notRunning = request.notRunning && kind.fromTaskCopy ? t("app.approvalTargetNotRunning") : "";
@@ -2714,7 +2740,7 @@ function App() {
 							? `${t(kind.fromTaskCopy.ownIntro)}${notRunning && ` ${notRunning}`}\n\n${nothingToDestroy}`
 							: t(branchKept && copy === kind.copy && kind.toStatus === "todo" ? "app.agentResetMessageBranchKept" : copy.message) + (notRunning && `\n\n${notRunning}`))
 						+ (subject?.attachedRepoInFolder ? `\n\n${t("task.attachedWorktreeNote")}` : ""),
-					info: taskDialogInfoFromSubject(taskTitle, subject),
+					info: taskDialogInfoFromSubject(taskTitle, projectId, subject),
 					...(request.reason ? { reason: request.reason } : {}),
 					confirmLabel: t(nothingToDestroy ? kind.folderCopy.confirm : copy.confirm),
 					cancelLabel: t(copy.cancel),
@@ -2868,19 +2894,6 @@ function App() {
 		}).catch((err) => console.error("respondToAgentLaunchRequest failed:", err));
 	}, []);
 
-	// Listen for silent update ready notification
-	useEffect(() => {
-		function onUpdateAvailable(e: Event) {
-			const { version, changelog } = (e as CustomEvent).detail as { version: string; changelog?: UpdateChangelog };
-			setUpdateVersion(version);
-			setUpdateChangelog(changelog ?? null);
-			setUpdateDownloadStatus(null); // clear download indicator once ready
-			setUpdateAnnouncement((n) => n + 1);
-		}
-		window.addEventListener("rpc:updateAvailable", onUpdateAvailable);
-		return () => window.removeEventListener("rpc:updateAvailable", onUpdateAvailable);
-	}, []);
-
 	// Open the in-app About dialog when the native menu's "About" item is clicked.
 	useEffect(() => {
 		function onShowAbout(e: Event) {
@@ -3000,8 +3013,9 @@ function App() {
 	// Publish the sensitive ids so surfaces that only know a projectId (tmux
 	// sessions, notification payloads) can ask for the privacy verdict.
 	useEffect(() => {
-		setSensitiveProjectIds(state.projects.filter((p) => p.sensitive).map((p) => p.id));
-	}, [state.projects]);
+		setSensitiveProjectIds(state.projects.filter((p) => p.sensitive).map((p) => p.id), projectsFetched);
+		if (!state.loading) releaseSensitiveProjectWaiters();
+	}, [state.projects, projectsFetched, state.loading]);
 
 	// Report streamer mode + the sensitive projects so the backend drops the OS
 	// notifications no renderer gate can intercept. Streamer mode is per-client
@@ -3093,37 +3107,6 @@ function App() {
 		}
 		window.addEventListener("rpc:automationRunsMissed", onAutomationRunsMissed);
 		return () => window.removeEventListener("rpc:automationRunsMissed", onAutomationRunsMissed);
-	}, []);
-
-	// Listen for update download progress (minimum 5s display time)
-	useEffect(() => {
-		const MIN_DISPLAY_MS = 5_000;
-		function onDownloadProgress(e: Event) {
-			const { status } = (e as CustomEvent).detail;
-			if (status === "complete" || status === "idle") {
-				// Clear after minimum display time
-				const elapsed = Date.now() - updateStatusShownAtRef.current;
-				const remaining = Math.max(0, MIN_DISPLAY_MS - elapsed);
-				if (updateClearTimerRef.current) clearTimeout(updateClearTimerRef.current);
-				updateClearTimerRef.current = setTimeout(() => {
-					setUpdateDownloadStatus(null);
-					updateClearTimerRef.current = null;
-				}, remaining);
-			} else {
-				// Show immediately, record timestamp
-				if (updateClearTimerRef.current) {
-					clearTimeout(updateClearTimerRef.current);
-					updateClearTimerRef.current = null;
-				}
-				updateStatusShownAtRef.current = Date.now();
-				setUpdateDownloadStatus(status); // "checking", "downloading", "error"
-			}
-		}
-		window.addEventListener("rpc:updateDownloadProgress", onDownloadProgress);
-		return () => {
-			window.removeEventListener("rpc:updateDownloadProgress", onDownloadProgress);
-			if (updateClearTimerRef.current) clearTimeout(updateClearTimerRef.current);
-		};
 	}, []);
 
 	// Listen for Cmd+, (Settings menu item)
@@ -3316,6 +3299,7 @@ function App() {
 	// project or task identifier goes into it (see AnalyticsLocation).
 	useEffect(() => {
 		trackPageView(state.route);
+		pageScreen.name = state.route.screen;
 	}, [state.route]);
 
 	// Escape: close quit dialog or navigate back from settings screens
@@ -3496,7 +3480,6 @@ function App() {
 						updateVersion={updateVersion}
 						updateAnnouncement={updateAnnouncement}
 						updateChangelog={updateChangelog}
-						updateDownloadStatus={updateDownloadStatus}
 						remoteAccessActive={remoteAccessActive}
 						helpDiscovered={globalSettings.helpModeDiscovered}
 						suppressHelpCallout={invitationVisible}
@@ -3578,6 +3561,9 @@ function App() {
 					context={{
 						hasProject: Boolean(getProjectIdForRoute(state.route)),
 						hasTask: Boolean(routeTaskId(state.route)),
+						projectId: getProjectIdForRoute(state.route) ?? null,
+						taskId: routeTaskId(state.route),
+						harnessTask: isHarnessTaskIn(state, routeTaskId(state.route)),
 						isVirtual: state.projects.find((p) => p.id === getProjectIdForRoute(state.route))?.kind === "virtual",
 						gitless: (() => {
 							const project = state.projects.find((p) => p.id === getProjectIdForRoute(state.route));
@@ -4170,7 +4156,7 @@ function App() {
 					taskId={filePreview.taskId}
 					projectId={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)?.projectId}
 					task={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)}
-					onClose={() => setFilePreview(null)}
+					onClose={closeFilePreview}
 				/>
 			)}
 			{/* Transport health is not immersive chrome either — a dropped socket must
@@ -4181,6 +4167,7 @@ function App() {
 			    must remain clickable so their handler can exit fullscreen first. */}
 			<PushEnrollmentInvite t={t} />
 			<ArtifactFreezeNotice t={t} />
+			<RunningPeerNotice t={t} />
 			<ToastHost onTaskOverflow={handleToastOverflow} resolveOrigin={resolveToastOrigin} isTaskInView={isToastTaskInView} />
 		</div>
 	);

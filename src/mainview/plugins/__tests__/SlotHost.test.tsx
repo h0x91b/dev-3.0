@@ -3,8 +3,11 @@ import { Context } from "cordis";
 import { SlotHost, type ReplaceSlotItem } from "../SlotHost";
 import { resetPluginsForTests, setExtensionLoadForTests } from "../runtime";
 import type { SlotEntry } from "../slot-registry";
+import { __resetDiagnosticsForTests, getDiagnostics } from "../../diagnostics";
 
-vi.mock("../../rpc", () => ({ api: { request: {} } }));
+const logRendererError = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock("../../rpc", () => ({ api: { request: { logRendererError } } }));
+
 
 const root = new Context();
 const Fallback = () => <div>built-in</div>;
@@ -26,6 +29,7 @@ function host(props: { requestedId: string; active?: SlotEntry<ReplaceSlotItem>;
 			fallback={<Fallback />}
 			ready={props.ready}
 			crashedMessage="crashed"
+			builtinCrashedMessage="built-in crashed"
 			failedMessage={(name) => `${name} failed`}
 			manageAction={props.onManage && { label: "Manage", onClick: props.onManage }}
 			fill={props.fill}
@@ -89,5 +93,63 @@ describe("SlotHost", () => {
 		render(host({ requestedId: "ext:view", ready: false }));
 		expect(screen.getByRole("alert")).toBeTruthy();
 		expect(screen.queryByText("built-in")).toBeNull();
+	});
+
+	describe("when the built-in itself crashes", () => {
+		function builtinHost(active: SlotEntry<ReplaceSlotItem> | undefined, requestedId = "builtin:x") {
+			return (
+				<SlotHost
+					slot="testSlot"
+					requestedId={requestedId}
+					active={active}
+					fallback={<Boom />}
+					crashedMessage="crashed"
+					builtinCrashedMessage="built-in crashed"
+					failedMessage={(name) => `${name} failed`}
+				/>
+			);
+		}
+		const notices = () => screen.queryAllByRole("alert").map((alert) => alert.textContent);
+
+		beforeEach(() => {
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			__resetDiagnosticsForTests();
+			logRendererError.mockClear();
+		});
+		afterEach(() => vi.mocked(console.error).mockRestore());
+
+		it("stops at the slot with a single notice", () => {
+			render(builtinHost(entry("builtin:x", Boom)));
+			expect(notices()).toEqual(["built-in crashed"]);
+		});
+
+		it("shows a single notice when an extension and then the built-in crash", () => {
+			render(builtinHost(entry("ext:boom", Boom), "ext:boom"));
+			expect(notices()).toEqual(["built-in crashed"]);
+		});
+
+		it("reports the crash to diagnostics and the backend log", () => {
+			render(builtinHost(entry("builtin:x", Boom)));
+			expect(getDiagnostics()).toEqual([expect.objectContaining({ kind: "react", message: "boom" })]);
+			expect(logRendererError).toHaveBeenCalledWith(
+				expect.objectContaining({ source: "error", description: expect.stringContaining("testSlot") }),
+			);
+		});
+
+		it("leaves a crashed extension, whose built-in fallback works, out of diagnostics", () => {
+			render(host({ requestedId: "ext:boom", active: entry("ext:boom", Boom) }));
+			expect(getDiagnostics()).toEqual([]);
+			expect(logRendererError).not.toHaveBeenCalled();
+		});
+
+		it("recovers when another item is picked, and retries the built-in when it comes back", () => {
+			const { rerender } = render(builtinHost(entry("builtin:x", Boom)));
+			rerender(builtinHost(entry("ext:ok", Chosen), "ext:ok"));
+			expect(notices()).toEqual([]);
+			expect(screen.getByText("chosen")).toBeTruthy();
+			rerender(builtinHost(entry("builtin:x", Boom)));
+			expect(notices()).toEqual(["built-in crashed"]);
+			expect(getDiagnostics()[0].count).toBe(2);
+		});
 	});
 });

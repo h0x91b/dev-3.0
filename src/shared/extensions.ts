@@ -3,14 +3,21 @@
  * its validation, and the host-side state. Pure — the bun side does the file I/O and semver.
  */
 
-/** The version of the board-view contract (`ctx.board`, `ctx.boardViews`) an extension's `engines.dev3` is matched against. */
-export const EXTENSION_API_VERSION = "1.1.0";
+/** Marks the error of an install or trust refused because the folder changed after the dialog opened (2593 D1). */
+export const EXTENSION_CHANGED_ERROR = "dev3:extension-changed-while-reviewing";
+
+/** The version of the extension contract (`ctx.board`, `ctx.boardViews`, `ctx.commands`, the `ctx.harness*` slots) an extension's `engines.dev3` is matched against. */
+export const EXTENSION_API_VERSION = "1.4.0";
 
 /** The public author guide; it also tells an agent outside a dev3 clone where the `dev3-extensions` skill comes from. */
 export const EXTENSION_AUTHOR_GUIDE_URL = "https://github.com/h0x91b/dev-3.0/blob/main/docs/extensions.md";
 
 export const EXTENSION_MANIFEST_FILE = "dev3-extension.json";
 export const EXTENSION_MAIN_FILE = "index.js";
+/** The agent part (API 1.4.0): one pi extension module that dev3 turns load with full trust (harness trusted tier). */
+export const EXTENSION_AGENT_FILE = "agent.js";
+/** The API version the `agent` part arrived in. */
+export const EXTENSION_AGENT_SINCE = "1.4.0";
 /** A prebuilt bundle bigger than this is refused before it is ever read into the renderer. */
 export const EXTENSION_MAX_BUNDLE_BYTES = 5 * 1024 * 1024;
 
@@ -27,6 +34,38 @@ export interface ExtensionViewContribution {
 	label: string;
 }
 
+export interface ExtensionCommandContribution {
+	/** Local id; the registered command id is `<extensionId>:<id>`. */
+	id: string;
+}
+
+/** At most this many palette commands per extension. */
+export const EXTENSION_MAX_COMMANDS = 32;
+
+/** The dev3-conversation slots (API 1.3.0): each is a list of `{ id }`, registered as `<extension id>:<id>`. */
+export const HARNESS_SLOT_KINDS = ["harnessMarkdownBlocks", "harnessToolRenderers", "harnessPanels"] as const;
+export type HarnessSlotKind = (typeof HARNESS_SLOT_KINDS)[number];
+
+/** At most this many items per extension in each dev3-conversation slot. */
+export const EXTENSION_MAX_HARNESS_ITEMS = 16;
+
+/**
+ * The API version each manifest kind arrived in. A manifest using a kind must not admit an older API in
+ * `engines.dev3`: on such a host the kind's slot is undeclared and the guard unloads the whole extension.
+ */
+export const MANIFEST_KIND_SINCE: Readonly<Record<"commands" | HarnessSlotKind, string>> = {
+	commands: "1.2.0",
+	harnessMarkdownBlocks: "1.3.0",
+	harnessToolRenderers: "1.3.0",
+	harnessPanels: "1.3.0",
+};
+
+/** What a manifest names in one of the `HARNESS_SLOT_KINDS`. */
+export interface ExtensionItemContribution {
+	/** Local id; the registered id is `<extensionId>:<id>`. */
+	id: string;
+}
+
 export interface ExtensionManifest {
 	id: string;
 	name: string;
@@ -34,11 +73,22 @@ export interface ExtensionManifest {
 	publisher: string;
 	/** A semver range over `EXTENSION_API_VERSION`. */
 	engines: { dev3: string };
-	contributes: { boardViews: ExtensionViewContribution[] };
-	main: typeof EXTENSION_MAIN_FILE;
+	/** At least one contribution in total; a kind the manifest leaves out is empty. `commands` since API 1.2.0, the harness kinds since 1.3.0. */
+	contributes: { boardViews: ExtensionViewContribution[]; commands?: ExtensionCommandContribution[] } & Partial<Record<HarnessSlotKind, ExtensionItemContribution[]>>;
+	/** The UI bundle; absent for an extension that has only an agent part. */
+	main?: typeof EXTENSION_MAIN_FILE;
+	/** The agent part, which runs inside dev3's harness turns with full trust. */
+	agent?: typeof EXTENSION_AGENT_FILE;
 }
 
 export type ExtensionStatus = "active" | "disabled" | "incompatible" | "invalid" | "untrusted";
+
+/**
+ * Why an extension is untrusted. `never-trusted`: dev3 has no consent for this folder. `unverified`: consent exists
+ * but no recorded code hash (the first release that checks, a version that predates it, or an entry deleted by
+ * hand). `changed`: its files or publisher differ from what the user consented to.
+ */
+export type ExtensionTrustReason = "never-trusted" | "unverified" | "changed";
 
 /** One folder under `~/.dev3.0/extensions/`, as the scanner saw it. No field comes from executing its code. */
 export interface InstalledExtension {
@@ -48,6 +98,12 @@ export interface InstalledExtension {
 	status: ExtensionStatus;
 	/** Why it is invalid or incompatible; absent otherwise. */
 	problem?: string;
+	/** Set exactly when `status` is `untrusted`. */
+	trustReason?: ExtensionTrustReason;
+	/** An untrusted folder the user had switched off; it stays off once trusted again. */
+	disabled?: boolean;
+	/** A digest of the code on disk now (every file it names); absent for an invalid folder. */
+	codeHash?: string;
 	consentedAt?: string;
 }
 
@@ -71,8 +127,10 @@ export interface ExtensionInspection {
 	sourcePath: string;
 	compatible: boolean;
 	problem?: string;
-	/** True when this id is already trusted for the same publisher, so no consent is asked (D10: first install only). */
+	/** True only when this exact code (every file) is already trusted, so no consent is asked. Any change asks again. */
 	alreadyTrusted: boolean;
+	/** The digest of the files as inspected: the install carries it back, and is refused if the folder changed since. */
+	codeHash: string;
 }
 
 /** `~/.dev3.0/extensions-state.json` — a new sidecar file, never part of `settings.json`. */
@@ -83,6 +141,81 @@ export interface ExtensionsStateFile {
 	disabledBuiltins: string[];
 	disabledExtensions: string[];
 	trust: Record<string, { publisher: string; consentedAt: string }>;
+}
+
+/** SHA-256 hex of each file dev3 loads, as `shasum -a 256` prints it. */
+export interface ExtensionCodeHashes {
+	manifestSha256: string;
+	/** Absent when the manifest names no UI bundle. */
+	mainSha256?: string;
+	/** Absent when the manifest names no agent part. */
+	agentSha256?: string;
+}
+
+/**
+ * `~/.dev3.0/extensions-trust-hashes.json`: the code each consent was given for. A parallel file, not a field in
+ * `extensions-state.json`, because older versions rewrite that one and strip what they do not know (AGENTS.md
+ * on-disk rule 5). Older versions never read or write this file.
+ */
+export interface ExtensionTrustHashesFile {
+	version: number;
+	extensions: Record<string, ExtensionCodeHashes & { recordedAt: string }>;
+}
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/** Keeps fields it does not know, top-level and per entry, so a newer version's additions survive this one's writes. */
+export function normalizeTrustHashes(raw: unknown): ExtensionTrustHashesFile {
+	const top = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+	const version = typeof top.version === "number" ? top.version : 1;
+	const file = { ...top, version, extensions: {} } as ExtensionTrustHashesFile;
+	const entries = top.extensions;
+	if (!entries || typeof entries !== "object") return file;
+	for (const [id, value] of Object.entries(entries as Record<string, unknown>)) {
+		if (!isValidExtensionId(id) || !value || typeof value !== "object") continue;
+		const rec = value as Record<string, unknown>;
+		const { manifestSha256, mainSha256, agentSha256, recordedAt } = rec;
+		if (typeof manifestSha256 !== "string" || !SHA256_HEX.test(manifestSha256)) continue;
+		const main = optionalHash(mainSha256);
+		const agent = optionalHash(agentSha256);
+		// A malformed hash, or a record pinning no code at all, pins nothing.
+		if (main === null || agent === null || (main === undefined && agent === undefined)) continue;
+		const { mainSha256: _main, agentSha256: _agent, ...rest } = rec;
+		file.extensions[id] = { ...rest, manifestSha256, ...(main ? { mainSha256: main } : {}), ...(agent ? { agentSha256: agent } : {}), recordedAt: typeof recordedAt === "string" ? recordedAt : "" };
+	}
+	return file;
+}
+
+/** A hash field that may be absent: undefined when it is, null when it is there but not a SHA-256 hex. */
+function optionalHash(value: unknown): string | undefined | null {
+	if (value === undefined) return undefined;
+	return typeof value === "string" && SHA256_HEX.test(value) ? value : null;
+}
+
+/**
+ * Trusted only when the consent record names this publisher AND the recorded hashes match the files now on disk.
+ * Every disagreement between the two files resolves to untrusted; nothing adopts the current hash.
+ */
+export function extensionTrustVerdict(
+	state: ExtensionsStateFile,
+	hashes: ExtensionTrustHashesFile,
+	manifest: ExtensionManifest,
+	actual: ExtensionCodeHashes,
+): { trusted: true } | { trusted: false; reason: ExtensionTrustReason } {
+	const consent = state.trust[manifest.id];
+	if (!consent) return { trusted: false, reason: "never-trusted" };
+	const pinned = hashes.extensions[manifest.id];
+	if (!pinned) return { trusted: false, reason: "unverified" };
+	// An absent hash matches only an absent file: consent recorded without the agent part never covers one added later.
+	if (
+		consent.publisher !== manifest.publisher ||
+		pinned.manifestSha256 !== actual.manifestSha256 ||
+		pinned.mainSha256 !== actual.mainSha256 ||
+		pinned.agentSha256 !== actual.agentSha256
+	) {
+		return { trusted: false, reason: "changed" };
+	}
+	return { trusted: true };
 }
 
 export function emptyExtensionsState(): ExtensionsStateFile {
@@ -142,21 +275,36 @@ export function validateExtensionManifest(raw: unknown, folderName?: string): Ma
 	if (!engines || typeof engines !== "object" || !nonEmptyString(engines.dev3, 64)) {
 		return { ok: false, error: "engines.dev3 is required, e.g. \"^1.0.0\"" };
 	}
-	const main = m.main ?? EXTENSION_MAIN_FILE;
-	if (main !== EXTENSION_MAIN_FILE) return { ok: false, error: `main must be "${EXTENSION_MAIN_FILE}"` };
-	const contributes = m.contributes as Record<string, unknown> | undefined;
-	const views = contributes && typeof contributes === "object" ? contributes.boardViews : undefined;
-	if (!Array.isArray(views) || views.length === 0) return { ok: false, error: "contributes.boardViews must list at least one view" };
-	if (views.length > 16) return { ok: false, error: "contributes.boardViews lists more than 16 views" };
-	const seen = new Set<string>();
-	const boardViews: ExtensionViewContribution[] = [];
-	for (const view of views) {
-		const v = view as Record<string, unknown> | null;
-		if (!v || typeof v.id !== "string" || !VIEW_ID_PATTERN.test(v.id)) return { ok: false, error: "each board view needs an id of a-z, 0-9 and '-'" };
-		if (seen.has(v.id)) return { ok: false, error: `board view "${v.id}" is listed twice` };
-		if (!nonEmptyString(v.label, 40)) return { ok: false, error: `board view "${v.id}" needs a label (max 40 chars)` };
-		seen.add(v.id);
-		boardViews.push({ id: v.id, label: v.label.trim() });
+	if (m.main !== undefined && m.main !== EXTENSION_MAIN_FILE) return { ok: false, error: `main must be "${EXTENSION_MAIN_FILE}"` };
+	if (m.agent !== undefined && m.agent !== EXTENSION_AGENT_FILE) return { ok: false, error: `agent must be "${EXTENSION_AGENT_FILE}"` };
+	const agent = m.agent === EXTENSION_AGENT_FILE;
+	const contributes = m.contributes && typeof m.contributes === "object" ? (m.contributes as Record<string, unknown>) : {};
+	const views = validateViews(contributes.boardViews);
+	if (!views.ok) return views;
+	const commands = validateIdList(contributes.commands, "commands", "command", EXTENSION_MAX_COMMANDS);
+	if (!commands.ok) return commands;
+	const harness: Partial<Record<HarnessSlotKind, ExtensionItemContribution[]>> = {};
+	for (const kind of HARNESS_SLOT_KINDS) {
+		const items = validateIdList(contributes[kind], kind, "item", EXTENSION_MAX_HARNESS_ITEMS);
+		if (!items.ok) return items;
+		if (items.list.length > 0) harness[kind] = items.list;
+	}
+	const harnessCount = Object.values(harness).reduce((sum, list) => sum + list.length, 0);
+	const uiCount = views.list.length + commands.list.length + harnessCount;
+	if (uiCount === 0 && !agent) {
+		return { ok: false, error: "contributes must list at least one board view, command or dev3 conversation item, or the manifest must name an agent part" };
+	}
+	// The UI bundle loads when there is UI to contribute, or when the manifest names it.
+	const main = uiCount > 0 || m.main !== undefined;
+	const engineRange = (engines.dev3 as string).trim();
+	if (agent && !rangeStartsAtOrAbove(engineRange, EXTENSION_AGENT_SINCE)) {
+		return { ok: false, error: `agent needs engines.dev3 to start at ${EXTENSION_AGENT_SINCE} or later, e.g. "^${EXTENSION_AGENT_SINCE}"` };
+	}
+	for (const kind of ["commands", ...HARNESS_SLOT_KINDS] as const) {
+		const used = kind === "commands" ? commands.list.length > 0 : harness[kind] !== undefined;
+		if (used && !rangeStartsAtOrAbove(engineRange, MANIFEST_KIND_SINCE[kind])) {
+			return { ok: false, error: `contributes.${kind} needs engines.dev3 to start at ${MANIFEST_KIND_SINCE[kind]} or later, e.g. "^${MANIFEST_KIND_SINCE[kind]}"` };
+		}
 	}
 	return {
 		ok: true,
@@ -166,15 +314,67 @@ export function validateExtensionManifest(raw: unknown, folderName?: string): Ma
 			version: m.version,
 			publisher: (m.publisher as string).trim(),
 			engines: { dev3: (engines.dev3 as string).trim() },
-			contributes: { boardViews },
-			main: EXTENSION_MAIN_FILE,
+			contributes: { boardViews: views.list, commands: commands.list, ...harness },
+			...(main ? { main: EXTENSION_MAIN_FILE } : {}),
+			...(agent ? { agent: EXTENSION_AGENT_FILE } : {}),
 		},
 	};
+}
+
+type ListValidation<T> = { ok: true; list: T[] } | { ok: false; error: string };
+
+function validateViews(views: unknown): ListValidation<ExtensionViewContribution> {
+	if (views === undefined) return { ok: true, list: [] };
+	if (!Array.isArray(views)) return { ok: false, error: "contributes.boardViews must be a list" };
+	if (views.length > 16) return { ok: false, error: "contributes.boardViews lists more than 16 views" };
+	const seen = new Set<string>();
+	const list: ExtensionViewContribution[] = [];
+	for (const view of views) {
+		const v = view as Record<string, unknown> | null;
+		if (!v || typeof v.id !== "string" || !VIEW_ID_PATTERN.test(v.id)) return { ok: false, error: "each board view needs an id of a-z, 0-9 and '-'" };
+		if (seen.has(v.id)) return { ok: false, error: `board view "${v.id}" is listed twice` };
+		if (!nonEmptyString(v.label, 40)) return { ok: false, error: `board view "${v.id}" needs a label (max 40 chars)` };
+		seen.add(v.id);
+		list.push({ id: v.id, label: v.label.trim() });
+	}
+	return { ok: true, list };
+}
+
+/** A list of `{ id }`: the shape of `commands` and of every harness kind. `noun` names one entry in errors. */
+function validateIdList(value: unknown, kind: string, noun: string, max: number): ListValidation<{ id: string }> {
+	if (value === undefined) return { ok: true, list: [] };
+	if (!Array.isArray(value)) return { ok: false, error: `contributes.${kind} must be a list` };
+	if (value.length > max) return { ok: false, error: `contributes.${kind} lists more than ${max} ${noun}s` };
+	const seen = new Set<string>();
+	const list: { id: string }[] = [];
+	for (const raw of value) {
+		const item = raw as Record<string, unknown> | null;
+		if (!item || typeof item.id !== "string" || !VIEW_ID_PATTERN.test(item.id)) return { ok: false, error: `each ${noun} in contributes.${kind} needs an id of a-z, 0-9 and '-'` };
+		if (seen.has(item.id)) return { ok: false, error: `${noun} "${item.id}" is listed twice in contributes.${kind}` };
+		seen.add(item.id);
+		list.push({ id: item.id });
+	}
+	return { ok: true, list };
 }
 
 /** The full registered id of a contributed view. */
 export function extensionViewId(extensionId: string, viewId: string): string {
 	return `${extensionId}:${viewId}`;
+}
+
+/** The full registered id of a contributed palette command. */
+export function extensionCommandId(extensionId: string, commandId: string): string {
+	return `${extensionId}:${commandId}`;
+}
+
+/** The full registered id of an item in one of the `HARNESS_SLOT_KINDS`. */
+export function extensionItemId(extensionId: string, itemId: string): string {
+	return `${extensionId}:${itemId}`;
+}
+
+/** Whether the manifest contributes to any dev3-conversation slot: it then reads the conversations it renders. */
+export function contributesToHarness(manifest: ExtensionManifest): boolean {
+	return HARNESS_SLOT_KINDS.some((kind) => (manifest.contributes[kind]?.length ?? 0) > 0);
 }
 
 /**
@@ -242,6 +442,39 @@ function comparatorMatches(version: Triple, comparator: string): boolean | null 
 		}
 		default: return given === 3 ? c === 0 : c >= 0 && compare(version, bump(parts, given)) < 0;
 	}
+}
+
+/** The lowest version one comparator admits, or null when it is unparsable. `<` / `<=` admit 0.0.0. */
+function comparatorFloor(comparator: string): Triple | null {
+	const match = /^(\^|~|>=|<=|>|<|=)?\s*(.+)$/.exec(comparator);
+	if (!match) return null;
+	const op = match[1] ?? "";
+	const target = parseLoose(match[2]);
+	if (!target) return null;
+	if (op === "<" || op === "<=") return [0, 0, 0];
+	if (op === ">") return target.given < 3 ? bump(target.parts, target.given) : [target.parts[0], target.parts[1], target.parts[2] + 1];
+	return target.parts;
+}
+
+/**
+ * Whether every version `range` admits is at least `floor`: the lowest version of each `||` alternative
+ * (the highest floor among its AND-ed comparators) is compared. An unparsable range never passes.
+ */
+export function rangeStartsAtOrAbove(range: string, floor: string): boolean {
+	const min = parseLoose(floor);
+	if (!min || min.given !== 3) return false;
+	const alternatives = range.split("||").map((alt) => alt.trim());
+	return alternatives.every((alt) => {
+		if (alt === "") return false;
+		const comparators = alt.replace(/(\^|~|>=|<=|>|<|=)\s+/g, "$1").split(/\s+/);
+		let lowest: Triple = [0, 0, 0];
+		for (const comparator of comparators) {
+			const bound = comparatorFloor(comparator);
+			if (!bound) return false;
+			if (compare(bound, lowest) > 0) lowest = bound;
+		}
+		return compare(lowest, min.parts) >= 0;
+	});
 }
 
 /**

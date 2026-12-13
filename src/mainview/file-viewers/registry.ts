@@ -4,6 +4,7 @@ import type { FilePreviewResult } from "../../shared/types";
 import type { SyntaxToken } from "../components/file-preview-syntax";
 import { defineAppSlot } from "../plugins/root";
 import { SlotRegistry, type SlotItem } from "../plugins/slot-registry";
+import { reportSlotItemFailure } from "../plugins/runtime";
 
 // Internal for now: no manifest kind declares `fileViewers`, so the extension guard
 // unloads any extension that registers here (decisions/2026/11/22/file-viewers-slot.md).
@@ -69,6 +70,7 @@ export function viewerMatches(item: FileViewerItem, match: FileViewerMatch): boo
 	try {
 		return item.matches(match);
 	} catch (err) {
+		reportSlotItemFailure("fileViewers", item.id, "callback", "matches() threw", err);
 		if (!reported.has(item.id)) {
 			reported.add(item.id);
 			console.error(`[fileViewers] matches of file viewer ${item.id} threw; skipping it:`, err);

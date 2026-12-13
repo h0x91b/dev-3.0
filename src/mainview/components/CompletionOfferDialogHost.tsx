@@ -55,7 +55,7 @@ function dialogOptions(offer: CompletionOffer, t: TFunction, signal: AbortSignal
 		return { ...buildMergeCompletionDialogOptions(t, offer.branchName ?? ""), info: offer.dialogInfo, signal };
 	}
 	const check = offer.attachedWorktree;
-	const from = offer.requester && offer.dialogInfo?.seqLabel ? approvalRequesterVars(offer.requester, offer.dialogInfo) : null;
+	const from = offer.requester && offer.dialogInfo?.seqLabel ? approvalRequesterVars(offer.requester, offer.dialogInfo, offer.projectId) : null;
 	const notRunning = offer.noTaskView ? t("app.approvalTargetNotRunning") : "";
 	const effect = offer.nothingToDestroy
 		? t("app.approvalNothingToDestroy")

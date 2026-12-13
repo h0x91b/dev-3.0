@@ -50,7 +50,7 @@ describe("electrobun bundled resources", () => {
 		expect(buildCli).toContain('"--outdir", "dist/workers"');
 		const workers: Array<[string, string[], string?]> = [
 			["conversation-handoff-worker", ["../index.ts"]],
-			["clonefile-worker", ["../index.ts", "../headless-entry.ts"]],
+			["clonefile-worker", ["../index.ts"]],
 			["clipboard-image-worker", ["../index.ts"], "cause: Linux clipboard reads fell back to the host thread in packaged builds. fix: configureClipboardImageWorker with the workers/ path"],
 		];
 		for (const [worker, entries, hint] of workers) {
@@ -58,6 +58,12 @@ describe("electrobun bundled resources", () => {
 			if (worker !== "conversation-handoff-worker") expect(buildCli).toContain(`"src/bun/workers/${worker}.ts"`);
 			for (const entry of entries) expect(read(entry), hint ?? `${worker} in ${entry}`).toContain(`"workers", "${worker}.js"`);
 		}
+		// Headless takes the workers/ folder from headless-views.ts, which knows both layouts.
+		for (const worker of ["conversation-handoff-worker", "clonefile-worker", "worktree-cleanup-worker"]) {
+			expect(read("../headless-entry.ts"), `${worker} in headless-entry.ts`).toContain(`resolve(workersDir, "${worker}.js")`);
+		}
+		expect(read("../headless-views.ts")).toContain('workersDir: join(dir, "workers")');
+		expect(read("../headless-views.ts")).toContain('workersDir: resolve(dir, "..", "workers")');
 	});
 
 	// The copy map is an allow-list, so a public asset absent from it is served as

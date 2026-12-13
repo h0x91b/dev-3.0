@@ -13,6 +13,8 @@ import { confirm, type ConfirmOptions } from "../../confirm";
 import { api } from "../../rpc";
 import { _resetCompletionOffersForTests, hasCompletionOffer, offerCompletion, setCompletionOfferStyle, type CompletionOfferAnswer, type CompletionOfferKind } from "../../completion-offers";
 import CompletionOfferDialogHost from "../CompletionOfferDialogHost";
+import { setSensitiveProjectIds } from "../../sensitive-projects";
+import { setStreamerMode } from "../../streamer-mode";
 
 function renderHost(ready = true) {
 	return render(<I18nProvider><CompletionOfferDialogHost ready={ready} /></I18nProvider>);
@@ -156,6 +158,26 @@ describe("CompletionOfferDialogHost", () => {
 		expect(lastConfirm().title).toBe("Website #3 asks to complete dev-3.0 #12");
 		expect(lastConfirm().message).toContain("from task #3 \"Groom\" on the Website board, not from this task's own agent.");
 		expect(lastConfirm().message).toContain("Approving will destroy the worktree and terminal session.");
+	});
+
+	it("masks the target's board in the title when that board is sensitive on camera", async () => {
+		vi.mocked(confirm).mockResolvedValue(false);
+		setSensitiveProjectIds(["p1"], true);
+		setStreamerMode(true);
+		try {
+			renderHost();
+			await act(async () => {
+				void offerCompletion({
+					taskId: "t1", projectId: "p1", kind: "agent",
+					requester: { seq: 3, title: "Groom", projectName: "Website" }, dialogInfo: { title: "Target", seqLabel: "12", projectName: "Secret" },
+				});
+			});
+			await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+			expect(lastConfirm().title).toBe("Website #3 asks to complete •••••• #12");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		}
 	});
 
 	it("keeps the own-agent copy when no other task asks", async () => {

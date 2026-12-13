@@ -1,15 +1,20 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { claudeTranscriptDir } from "../shared/conversation-search-core";
+import { withAbsolutePaths } from "./path-refs-agent";
+import { LAUNCH_ANNOTATION_MAX_ADDED_CHARS } from "../shared/path-refs";
 import { claudeConfigDirHasSession } from "./agent-transcripts";
 import type { AgentConfiguration, AgentFamily, CodingAgent, LlmProvider, Project, ProtocolMode } from "../shared/types";
 import { DEFAULT_AGENTS, DEPRECATED_DEFAULT_CONFIG_REMAP } from "../shared/types";
+import { DEV3_AGENT_ID, withDev3Agent } from "../shared/dev3-agent";
+import { isOwnHarnessEnabled } from "./harness-visibility";
 export { skillInvocationPrefix } from "../shared/types";
 import { bedrockProfileEnv, bedrockProfilesFor, buildProviderEnv, getProviderDefinition, presetModelSlotEnv, providerOmitsModelFlag, providerPinnedModel, resolveBedrockProfile } from "../shared/llm-provider";
 import { createLogger } from "./logger";
 import { backupUnparsableCodexConfig, joinLike as joinLikeHome, detectCodexProfileLaunchFlag, detectCodexVersion, resetCodexVersionProbe, resetCodexHelpProbe, ensureCodexConfig, ensureCodexProfileFiles, getCodexSyntaxForVersion, resolveCodexInstallRoots, type CodexProfileLaunchFlag } from "./codex-config";
+import { syncCodexDev3Rules } from "./codex-rules";
 import { agentBinaryPathOverride, brokenCustomPath, customExecutableMessage, enforcedCustomBinaryPaths } from "./executable";
 import { DEV3_HOME } from "./paths";
 import { atomicWriteFile } from "./atomic-write";
@@ -35,7 +40,7 @@ import { getCodexProfileForCurrentUiTheme, getCodexThemeForCurrentUiTheme } from
 import { ensureClaudeStatusLineSettings } from "./rate-limit-monitor";
 import { ensureAgentSystemPromptFile } from "./agent-system-prompt-file";
 import { leanProtocolReference, leanSkillBodyFor, skillBodyFor, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
-import { claudeAccountDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot } from "./agent-accounts";
+import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, claudeTranscriptConfigDir, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
 import { ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
 import { isAutoAccountDefault, pickAutoAccount, type AutoAccountPick, type AutoRoutingContext } from "./account-router";
 import { hasOmpFlag } from "../shared/agent-adapters/omp-flags";
@@ -55,6 +60,7 @@ import { getAgentAdapter, agentKey } from "../shared/agent-adapters/registry";
 import { autoAgentFamily, isKnownAgentCommand } from "../shared/agent-adapters/families";
 import type { AdapterLaunchOptions, CodexLaunchRuntime } from "../shared/agent-adapters/types";
 import type { TemplateContext } from "../shared/agent-adapters/template";
+import { buildOpenCodeLaunchSpec, type OpenCodeLaunchSpec } from "../shared/agent-adapters/opencode";
 
 // Re-exported for backward compat: these pure helpers now live in the shared
 // adapter layer (src/shared must not import src/bun), but many callers/tests
@@ -460,7 +466,9 @@ async function ensureUnreadableFileBackedUp(): Promise<void> {
 	throw new Error("agents.json is unreadable and dev3 could not back it up, so it was not overwritten. Fix or remove the file, then save again.");
 }
 
-async function saveAgents(agents: CodingAgent[]): Promise<void> {
+/** dev3's own harness is a launch variant, not a stored agent: it never lands in agents.json. */
+async function saveAgents(all: CodingAgent[]): Promise<void> {
+	const agents = all.filter((agent) => agent.id !== DEV3_AGENT_ID);
 	await atomicWriteFile(AGENTS_FILE, JSON.stringify(agents, null, 2));
 	log.info(`Saved ${agents.length} agent(s)`);
 }
@@ -484,12 +492,26 @@ async function resolveAgents() {
 	// updates. Persist it even when no layout resync is due so an older parallel
 	// app instance reads the canonical current data from disk.
 	const persist = stored.writable && (layoutDue || mergedChanged || stored.recovered);
-	return { agents, persist, layoutDue, settings };
+	return { agents, persist, layoutDue, settings, storeUnreadable: !stored.writable };
 }
 
 export async function getAllAgents(): Promise<CodingAgent[]> {
+	return (await getAllAgentsWithStoreState()).agents;
+}
+
+/**
+ * The list the renderer is served: the stored agents, plus dev3's own harness while Own harness is on. Launch paths on
+ * this side keep `getAllAgents`, which never holds dev3: they branch on `isDev3Variant` before resolving a command.
+ */
+export async function getRendererAgents(): Promise<CodingAgent[]> {
+	const all = await getAllAgents();
+	return isOwnHarnessEnabled() ? withDev3Agent(all) : all;
+}
+
+/** The agent list and whether agents.json was unreadable for that very read, so it holds only the builtins. */
+export async function getAllAgentsWithStoreState(): Promise<{ agents: CodingAgent[]; storeUnreadable: boolean }> {
 	const first = await resolveAgents();
-	if (!first.persist) return first.agents;
+	if (!first.persist) return { agents: first.agents, storeUnreadable: first.storeUnreadable };
 	// Read-merge-write must not interleave with another writer: re-resolve under
 	// the lock so the save is computed from what is on disk right now.
 	return withAgentsFileLock(async () => {
@@ -498,7 +520,7 @@ export async function getAllAgents(): Promise<CodingAgent[]> {
 		if (fresh.persist && fresh.layoutDue) {
 			await saveSettings({ ...fresh.settings, agentsLayoutRevision: AGENTS_LAYOUT_REVISION });
 		}
-		return fresh.agents;
+		return { agents: fresh.agents, storeUnreadable: fresh.storeUnreadable };
 	});
 }
 
@@ -578,8 +600,8 @@ async function getCodexProfileLaunchFlag(): Promise<CodexProfileLaunchFlag> {
 }
 
 /** Startup and task restoration share one bounded, asynchronous version probe. */
-export function getCodexVersionCached(): Promise<string | null> {
-	return detectCodexVersion();
+export function getCodexVersionCached(binary?: string): Promise<string | null> {
+	return detectCodexVersion(binary);
 }
 
 /** Reset the shared probe for test isolation. */
@@ -693,14 +715,26 @@ export async function resolveAgentCommand(
 	ctx: TemplateContext,
 	options?: CommandOptions,
 ): Promise<string> {
+	return (await resolveAgentCommandDetails(agent, config, ctx, options)).command;
+}
+
+export async function resolveAgentCommandDetails(
+	agent: CodingAgent,
+	config: AgentConfiguration | undefined,
+	ctx: TemplateContext,
+	options?: CommandOptions,
+): Promise<{ command: string; openCodeLaunch?: OpenCodeLaunchSpec }> {
 	const baseCmd = config?.baseCommandOverride || agent.baseCommand;
 	const adapter = getAgentAdapter(baseCmd, agent.agentFamily);
 
 	const protocol = options?.skipSystemPrompt ? undefined : launchProtocol(adapter, options?.protocolMode ?? "worktree", options?.leanProtocol);
+	// The launch prompt is the first place an agent reads its description: tokens carry their path.
+	const described = { ...ctx, taskDescription: await withAbsolutePaths(ctx.taskDescription, LAUNCH_ANNOTATION_MAX_ADDED_CHARS) };
 	const launchCtx = !options?.skipSystemPrompt && !adapter.skillFamily && options?.protocolMode === "shared-folder"
-		? { ...ctx, taskDescription: withSharedFolderNotice(ctx.taskDescription) }
-		: ctx;
+		? { ...described, taskDescription: withSharedFolderNotice(described.taskDescription) }
+		: described;
 	const adapterOptions: AdapterLaunchOptions = {
+		opencodeProtocol: agent.opencodeProtocol,
 		resume: options?.resume,
 		sessionId: options?.sessionId,
 		skipSystemPrompt: options?.skipSystemPrompt,
@@ -731,7 +765,10 @@ export async function resolveAgentCommand(
 	// command line is about to be re-parsed by a wrapper script, so the binary is
 	// spelled as a command here rather than in six adapters.
 	const [binary, ...args] = adapter.launchArgs(baseCmd, config, launchCtx, adapterOptions);
-	return [commandToken(binary ?? baseCmd), ...args].join(" ");
+	const command = [commandToken(binary ?? baseCmd), ...args].join(" ");
+	return adapter.command === "opencode" && agent.opencodeProtocol === "v2"
+		? { command, openCodeLaunch: buildOpenCodeLaunchSpec(config, launchCtx, adapterOptions) }
+		: { command };
 }
 
 /** The worktree's realpath (`/tmp` → `/private/tmp`), or undefined when it cannot be resolved. */
@@ -998,13 +1035,40 @@ interface LaunchAccount {
 	staleAccountDropped?: true;
 	keepsProjectClaudeConfig?: true;
 	projectLoginKept?: true;
+	/** The account whose own env vars apply while the project's folder stays: the folder is signed in to it. */
+	envAccountId?: string;
 	/** The task names a login: an explicit pick, the router's pick, or the project folder's own login. */
 	namesLogin?: true;
 }
 
+/** Whether a resume on this account finds its conversation: the saved id, or with none (`--continue`) any
+ *  transcript of this worktree. An account that cannot be resolved sees nothing. Accounts sharing one projects
+ *  store give one answer, so `scanned` (keyed by the store's real path) holds it for the rest of the routing call. */
+function claudeAccountSeesConversation(accountId: string | null, sessionId: string | undefined, worktreePath: string, scanned: Map<string, boolean>): boolean {
+	try {
+		const configDir = claudeTranscriptConfigDir(accountId);
+		const store = join(configDir, "projects");
+		let storeKey = store;
+		try {
+			storeKey = realpathSync(store);
+		} catch {
+			// A missing store has nothing to share: the unresolved path keys it.
+		}
+		const known = scanned.get(storeKey);
+		if (known !== undefined) return known;
+		const sees = sessionId ? claudeConfigDirHasSession(configDir, sessionId) : newestWorktreeTranscript(configDir, worktreePath) !== null;
+		scanned.set(storeKey, sees);
+		return sees;
+	} catch {
+		return false;
+	}
+}
+
 /** Which account a launch uses, before any env is built. `"auto"` (or a
- *  default set to Auto, on a fresh launch) goes to the usage-balanced router;
- *  everything explicit passes through untouched. A preset that pins its own
+ *  default set to Auto, with no account named) goes to the usage-balanced router;
+ *  a resume of a conversation routes only Claude, onto an account that sees the
+ *  conversation (`--continue`: one holding a transcript of this worktree).
+ *  Everything explicit passes through untouched. A preset that pins its own
  *  config dir/home bypasses accounts entirely, so it is never routed. Auto with
  *  a project-pinned Claude folder, or no pick at all, keeps that folder: only an
  *  explicit account (or the system login) overrides a project pin, and a fresh
@@ -1038,13 +1102,16 @@ async function resolveLaunchAccount(
 	}
 	const pinnedDir = kind === "claude" && options?.projectEnv ? pinnedClaudeConfigDir(options.projectEnv.CLAUDE_CONFIG_DIR, homedir(), projectPath) : null;
 	if (kind === "claude" && explicit === undefined && (options?.autoRouting?.claudeConfigPinned || pinnedDir != null)) {
+		// The account the folder is signed in to keeps its own env vars: the folder stands in for its login.
+		const folderAccount = pinnedDir ? claudeAccountForConfigDir(pinnedDir) : null;
+		const envAccount = folderAccount ? { envAccountId: folderAccount } : {};
 		// A resumed pane that ran on the folder's own login has no account to re-check it with.
-		if (options?.projectLogin && !staleAccountDropped) return { accountId: undefined, resolvedAccountId: undefined, keepsProjectClaudeConfig: true, projectLoginKept: true, namesLogin: true };
-		return { accountId: undefined, resolvedAccountId: undefined, keepsProjectClaudeConfig: true, ...(staleAccountDropped ? { staleAccountDropped } : {}) };
+		if (options?.projectLogin && !staleAccountDropped) return { accountId: undefined, resolvedAccountId: undefined, keepsProjectClaudeConfig: true, projectLoginKept: true, namesLogin: true, ...envAccount };
+		return { accountId: undefined, resolvedAccountId: undefined, keepsProjectClaudeConfig: true, ...envAccount, ...(staleAccountDropped ? { staleAccountDropped } : {}) };
 	}
 	if (pinnedDir && options?.projectEnv && typeof explicit === "string" && claudeLaunchKeepsProjectFolder(explicit, { projectEnv: options.projectEnv, projectPath, worktreePath, resume: options.resume, sessionId: options.sessionId })) {
 		if (logsLaunch) log.info("Picked Claude account is the project folder's own login — keeping the project folder", { accountId: explicit.slice(0, 8) });
-		return { accountId: undefined, resolvedAccountId: undefined, keepsProjectClaudeConfig: true, projectLoginKept: true, namesLogin: true };
+		return { accountId: undefined, resolvedAccountId: undefined, keepsProjectClaudeConfig: true, projectLoginKept: true, namesLogin: true, envAccountId: explicit };
 	}
 	const settle = (accountId: string | null | undefined): LaunchAccount => {
 		const resolvedAccountId = effectiveAccountId(kind, accountId);
@@ -1056,10 +1123,18 @@ async function resolveLaunchAccount(
 		};
 	};
 	const routing = options?.autoRouting;
-	if (!routing || !isRoutableAccountKind(kind)) return settle(explicit);
+	if (!routing || !isRoutableAccountKind(kind) || (options?.resume && kind !== "claude")) return settle(explicit);
 	const wantsAuto = isAutoAccountId(requested) || ((requested === undefined || staleAccountDropped) && (await isAutoAccountDefault(kind)));
 	if (!wantsAuto) return settle(explicit);
-	const pick = await pickAutoAccount({ kind, exclusions: routing.exclusions, reservationKey: routing.reservationKey });
+	// A Claude resume routes only onto an account whose folder holds its conversation (`--continue`: this worktree's).
+	const resumes = kind === "claude" && !!options?.resume;
+	const scanned = new Map<string, boolean>();
+	const pick = await pickAutoAccount({
+		kind,
+		exclusions: routing.exclusions,
+		reservationKey: routing.reservationKey,
+		...(resumes ? { canUse: (accountId: string | null) => claudeAccountSeesConversation(accountId, options?.sessionId, worktreePath, scanned) } : {}),
+	});
 	return { accountId: pick.accountId, resolvedAccountId: pick.accountId, pick, namesLogin: true, ...(staleAccountDropped ? { staleAccountDropped } : {}) };
 }
 
@@ -1085,14 +1160,41 @@ async function applyClaudeAccountEnv(
 	accountId?: string | null,
 	family?: AgentFamily,
 	keepsProjectClaudeConfig?: boolean,
+	projectEnv?: Record<string, string>,
+	envAccountId?: string,
 ): Promise<void> {
 	if (!isClaudeCommand(baseCmd, family) || extraEnv.CLAUDE_CONFIG_DIR) return;
 	// Not caught: an account that cannot launch must fail the launch, not fall back to the system login.
 	const accountEnv = await getActiveClaudeSessionEnv(keepsProjectClaudeConfig ? null : accountId);
 	// Clear a previous API profile's leftovers, but let the project env's folder through.
 	if (keepsProjectClaudeConfig) delete accountEnv.CLAUDE_CONFIG_DIR;
+	if (envAccountId) Object.assign(accountEnv, getClaudeAccountUserEnv(envAccountId));
+	fillAccountEnv(extraEnv, accountEnv, projectEnv, (key) => key === "CLAUDE_CONFIG_DIR" || isClaudeBackendKey(key));
+}
+
+/** Fill the keys `extraEnv` lacks from the account env. An unset marker never erases a key the
+ *  project env sets, except the keys `unsetsOwn` names: the kind's own variable and credentials. */
+function fillAccountEnv(
+	extraEnv: Record<string, string>,
+	accountEnv: Record<string, string>,
+	projectEnv: Record<string, string> | undefined,
+	unsetsOwn?: (key: string) => boolean,
+): void {
 	for (const [key, value] of Object.entries(accountEnv)) {
-		if (!(key in extraEnv)) extraEnv[key] = value;
+		if (key in extraEnv) continue;
+		if (value === ENV_UNSET && projectEnv && key in projectEnv && !unsetsOwn?.(key)) continue;
+		extraEnv[key] = value;
+	}
+}
+
+/** Clear the other accounts' env keys a tmux session may still hold, on a launch of an account-aware
+ *  agent. A key the launch or the project env sets is left alone. Runs after the launch config is
+ *  resolved: a restored shell value must not read as an explicit override (e.g. `ANTHROPIC_MODEL`). */
+function fillOtherAccountsEnv(baseCmd: string, family: AgentFamily | undefined, extraEnv: Record<string, string>, projectEnv: Record<string, string> | undefined): void {
+	const kind = agentKey(baseCmd, family);
+	if (!isClaudeCommand(baseCmd, family) && kind !== "codex" && kind !== "omp" && kind !== "pi") return;
+	for (const [key, value] of Object.entries(otherAccountsEnvCleanup())) {
+		if (!(key in extraEnv) && !(projectEnv && key in projectEnv)) extraEnv[key] = value;
 	}
 }
 
@@ -1131,18 +1233,25 @@ async function applyCodexAccountEnv(
 	extraEnv: Record<string, string>,
 	accountId?: string | null,
 	family?: AgentFamily,
+	launchDir?: string,
+	projectEnv?: Record<string, string>,
 ): Promise<void> {
 	// Codex account switcher is an orthogonal feature (kept in front of the
 	// adapter seam), but it still keys on which CLI this is, not on the file name.
-	if (agentKey(baseCmd, family) !== "codex" || extraEnv.CODEX_HOME) return;
+	if (agentKey(baseCmd, family) !== "codex") return;
+	// Codex resolves a relative CODEX_HOME from the launch dir, not from this process.
+	const syncHome = (home: string) => syncCodexDev3Rules(launchDir ? resolvePath(launchDir, home) : home, homedir());
+	if (extraEnv.CODEX_HOME) {
+		if (extraEnv.CODEX_HOME !== ENV_UNSET) syncHome(extraEnv.CODEX_HOME);
+		return;
+	}
 	try {
-		const accountEnv = await getActiveCodexSessionEnv(accountId);
-		for (const [key, value] of Object.entries(accountEnv)) {
-			if (!(key in extraEnv)) extraEnv[key] = value;
-		}
+		fillAccountEnv(extraEnv, await getActiveCodexSessionEnv(accountId), projectEnv);
 	} catch (err) {
 		log.warn("Failed to resolve active Codex account env", { error: String(err) });
 	}
+	// Launch env order: project env, then these extras, so an account home above wins over it.
+	if (!extraEnv.CODEX_HOME && projectEnv?.CODEX_HOME && projectEnv.CODEX_HOME !== ENV_UNSET) syncHome(projectEnv.CODEX_HOME);
 }
 
 /** Inject the selected omp or pi account's PI_CODING_AGENT_DIR (its own
@@ -1153,14 +1262,12 @@ async function applyAgentDirAccountEnv(
 	extraEnv: Record<string, string>,
 	accountId?: string | null,
 	family?: AgentFamily,
+	projectEnv?: Record<string, string>,
 ): Promise<void> {
 	const kind = agentKey(baseCmd, family);
 	if ((kind !== "omp" && kind !== "pi") || extraEnv.PI_CODING_AGENT_DIR) return;
 	try {
-		const accountEnv = await getActiveAgentDirSessionEnv(kind, accountId);
-		for (const [key, value] of Object.entries(accountEnv)) {
-			if (!(key in extraEnv)) extraEnv[key] = value;
-		}
+		fillAccountEnv(extraEnv, await getActiveAgentDirSessionEnv(kind, accountId), projectEnv, (key) => key === "PI_CODING_AGENT_DIR");
 	} catch (err) {
 		log.warn("Failed to resolve active agent-dir account env", { kind, error: String(err) });
 	}
@@ -1257,6 +1364,7 @@ export interface ResolvedAgentCommand<A extends CodingAgent | null = CodingAgent
 	 *  model via env, since then the request never reaches the vendor endpoint
 	 *  whose version floor the gate knows about. */
 	launchModel: string | undefined;
+	openCodeLaunch?: OpenCodeLaunchSpec;
 	/** The account the launch really uses (default applied): a managed id, null
 	 *  for the system login, undefined when this harness has no account registry
 	 *  or the preset pins its own config dir. What a pane should record. */
@@ -1308,10 +1416,10 @@ export async function resolveCommandForAgent(
 	}
 	const bedrockProfile = applyBedrockProfileEnv(agentWithPath, config, extraEnv, options);
 	const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, ctx.projectPath, ctx.worktreePath);
-	await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig);
+	await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig, options?.projectEnv, account.envAccountId);
 	applyProjectClaudeEnv(baseCmd, agentWithPath.agentFamily, extraEnv, account, options?.projectEnv);
-	await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily);
-	await applyAgentDirAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily);
+	await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, ctx.worktreePath, options?.projectEnv);
+	await applyAgentDirAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
 	// After the account env: its CLAUDE_CONFIG_DIR names the user settings to check.
 	const providerOpts = withProviderOptions(applyStatusLineOption(options, settings, bedrockProfile, extraEnv, ctx.worktreePath), agentWithPath, config);
 	const routed = await applyModelRoleLaunch(baseCmd, config, extraEnv, providerOpts, agentWithPath.agentFamily);
@@ -1319,7 +1427,8 @@ export async function resolveCommandForAgent(
 		resolveLaunchConfig(routed.config, agentWithPath, baseCmd, extraEnv, routed.pinnedModel),
 		baseCmd, extraEnv, ctx.worktreePath, agentWithPath.agentFamily,
 	);
-	const command = await resolveAgentCommand(agentWithPath, launchConfig, ctx, {
+	fillOtherAccountsEnv(baseCmd, agentWithPath.agentFamily, extraEnv, options?.projectEnv);
+	const commandResolution = await resolveAgentCommandDetails(agentWithPath, launchConfig, ctx, {
 		...routed.options,
 		leanProtocol: settings.leanAgentProtocol === true,
 		rateLimitTracking: settings.agentRateLimitTracking !== false,
@@ -1330,12 +1439,13 @@ export async function resolveCommandForAgent(
 	// record does not carry, and every caller needs the same answer to resume,
 	// trust and hook this launch exactly the way it was built.
 	return {
-		command,
+		command: commandResolution.command,
 		agent,
 		config,
 		extraEnv,
 		agentFamily: agentWithPath.agentFamily,
 		launchModel: nativeLaunchModel(launchConfig, providerOpts, routed.pinnedModel),
+		...(commandResolution.openCodeLaunch ? { openCodeLaunch: commandResolution.openCodeLaunch } : {}),
 		resolvedAccountId: account.resolvedAccountId,
 		...(account.pick ? { accountPick: account.pick } : {}),
 		...(account.staleAccountDropped ? { staleAccountDropped: true as const } : {}),
@@ -1480,28 +1590,30 @@ export async function resolveCommandForProject(
 		};
 		const bedrockProfile = applyBedrockProfileEnv(agentWithPath, config, extraEnv, options);
 		const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, project.path, worktreePath);
-		await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig);
+		await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig, options?.projectEnv, account.envAccountId);
 		applyProjectClaudeEnv(baseCmd, agentWithPath.agentFamily, extraEnv, account, options?.projectEnv);
-		await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily);
-		await applyAgentDirAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily);
+		await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, ctx.worktreePath, options?.projectEnv);
+		await applyAgentDirAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
 		const providerOpts = withProviderOptions(applyStatusLineOption(options, settings, bedrockProfile, extraEnv, ctx.worktreePath), agentWithPath, config);
 		const routed = await applyModelRoleLaunch(baseCmd, config, extraEnv, providerOpts, agentWithPath.agentFamily);
 		const launchConfig = withOmpLaunchDefaults(
 			resolveLaunchConfig(routed.config, agentWithPath, baseCmd, extraEnv, routed.pinnedModel),
 			baseCmd, extraEnv, ctx.worktreePath, agentWithPath.agentFamily,
 		);
-		const command = await resolveAgentCommand(agentWithPath, launchConfig, ctx, {
+		fillOtherAccountsEnv(baseCmd, agentWithPath.agentFamily, extraEnv, options?.projectEnv);
+		const commandResolution = await resolveAgentCommandDetails(agentWithPath, launchConfig, ctx, {
 		...routed.options,
 		leanProtocol: settings.leanAgentProtocol === true,
 		rateLimitTracking: settings.agentRateLimitTracking !== false,
 	});
 		return {
-			command,
+			command: commandResolution.command,
 			agent,
 			config,
 			extraEnv,
 			agentFamily: agentWithPath.agentFamily,
 			launchModel: nativeLaunchModel(launchConfig, providerOpts, routed.pinnedModel),
+			...(commandResolution.openCodeLaunch ? { openCodeLaunch: commandResolution.openCodeLaunch } : {}),
 			resolvedAccountId: account.resolvedAccountId,
 			...(account.pick ? { accountPick: account.pick } : {}),
 			...(account.staleAccountDropped ? { staleAccountDropped: true as const } : {}),

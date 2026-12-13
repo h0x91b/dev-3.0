@@ -79,6 +79,8 @@ export function devPlan(mode: DevMode, execPath: string, shell: DevShell = "desk
 		for (const entry of WORKER_ENTRIES) {
 			steps.push({ label: `worker ${entry}`, command: [execPath, "build", entry, "--target", "bun", "--outdir", "dist/workers"] });
 		}
+		// The own harness loads pi from dist/harness; without it every harness turn is `chunk-missing`.
+		steps.push({ label: "harness pi chunk", command: [execPath, "scripts/build-harness-chunk.ts"] });
 		return steps;
 	}
 	steps.push(

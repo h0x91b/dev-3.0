@@ -197,7 +197,7 @@ async function realRetentionDeps(retentionStartedAt: number): Promise<SharedMedi
 		now: () => Date.now(),
 		retentionStartedAt,
 		loadProjects: async () => [...(await data.loadProjects()), ...(await data.loadVirtualProjects())],
-		loadTasks: data.loadTasks,
+		loadTasks: data.loadTasksUnfiltered,
 		updateTaskWith: data.updateTaskWith,
 		onTaskUpdated: (project, task) => getPushMessage()?.("taskUpdated", { projectId: project.id, task }),
 	};

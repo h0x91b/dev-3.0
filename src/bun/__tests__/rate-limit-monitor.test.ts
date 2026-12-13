@@ -14,6 +14,7 @@ import {
 	readAgySnapshot,
 	readClaudeSnapshot,
 	readCodexSnapshot,
+	shouldReplaceSnapshot,
 } from "../rate-limit-monitor";
 import { isRateLimitSnapshotRecent } from "../../shared/rate-limits";
 
@@ -325,5 +326,22 @@ describe("readAgySnapshot", () => {
 		expect(readAgySnapshot(write("torn.json", '{"capturedAt": 1, "quo'))).toBeNull();
 		expect(readAgySnapshot(write("empty.json", {}))).toBeNull();
 		expect(readAgySnapshot(join(tmp, "missing.json"))).toBeNull();
+	});
+});
+
+describe("shouldReplaceSnapshot", () => {
+	const base = { source: "claude" as const, accountId: "acc-1", creditsBalance: null, monthlyCredits: null, planType: null };
+	const withLimits = { ...base, capturedAt: 1, windows: [{ id: "five_hour", usedPercent: 10, resetsAt: null, windowMinutes: 300 }] };
+	const withoutLimits = { ...base, capturedAt: 2, windows: [] };
+
+	it("never lets a reading without limits displace one with limits, in either arrival order", () => {
+		expect(shouldReplaceSnapshot(withLimits, withoutLimits)).toBe(false);
+		expect(shouldReplaceSnapshot(withoutLimits, withLimits)).toBe(true);
+	});
+
+	it("lets the newer reading win when both or neither have limits", () => {
+		expect(shouldReplaceSnapshot(withLimits, { ...withLimits, capturedAt: 5 })).toBe(true);
+		expect(shouldReplaceSnapshot({ ...withLimits, capturedAt: 5 }, withLimits)).toBe(false);
+		expect(shouldReplaceSnapshot(withoutLimits, { ...withoutLimits, capturedAt: 9 })).toBe(true);
 	});
 });

@@ -11,6 +11,9 @@ import type {
 } from "../../../shared/types";
 import { SCRIPT_PLACEMENTS, scriptStorageKey } from "../../../shared/types";
 import { api } from "../../rpc";
+import { isDev3Variant } from "../../../shared/dev3-agent";
+import { showTaskRunOutput } from "../../task-panels/output-panel";
+import { toast } from "../../toast";
 import { useT } from "../../i18n";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import Tooltip from "../Tooltip";
@@ -101,7 +104,10 @@ export default function TaskScripts({ task, project, isTaskActive }: TaskScripts
 	// row rather than a list entry. It lives here because re-running setup after
 	// dismissing the failure notice is a rare recovery action, and the manifest puts
 	// those in an existing overflow instead of a new always-visible button.
-	const hasSetupScript = !!project.setupScript?.trim();
+	// A dev3 task runs the script headless (no pane to place it in) and shows it in its Output tab.
+	const headless = isDev3Variant(task);
+	// Re-running setup opens a terminal window; a dev3 task's setup ran headless during preparation.
+	const hasSetupScript = !!project.setupScript?.trim() && !headless;
 
 	const refresh = useCallback(async () => {
 		try {
@@ -231,6 +237,12 @@ export default function TaskScripts({ task, project, isTaskActive }: TaskScripts
 		}
 	}
 
+	/** A terminal task asks where to put the pane; a dev3 task has none to place. */
+	function choose(name: string, source: ScriptSource) {
+		if (headless) void launch(name, source, "window");
+		else setPickerFor({ name, source });
+	}
+
 	async function launch(name: string, source: ScriptSource, placement: ScriptPlacement) {
 		setBusy(true);
 		setError(null);
@@ -244,6 +256,10 @@ export default function TaskScripts({ task, project, isTaskActive }: TaskScripts
 				runner: source === "package" ? (runner ?? data?.package.runner) : undefined,
 			});
 			closeDropdown();
+			if (headless) {
+				const runName = source === "make" ? `make ${name}` : name;
+				if (!showTaskRunOutput(task.id, { kind: "script", name: runName })) toast.info(t("taskOutput.runningOffscreen", { name: runName }), { taskId: task.id });
+			}
 		} catch (err) {
 			setError(t("scripts.error.runFailed", { name, error: String(err) }));
 		} finally {
@@ -302,7 +318,7 @@ export default function TaskScripts({ task, project, isTaskActive }: TaskScripts
 		} else if (e.key === "Enter") {
 			e.preventDefault();
 			const picked = filteredScripts[activeIdx];
-			if (picked) setPickerFor({ name: picked.name, source: picked.source });
+			if (picked) choose(picked.name, picked.source);
 		}
 	}
 
@@ -445,7 +461,7 @@ export default function TaskScripts({ task, project, isTaskActive }: TaskScripts
 							{filteredScripts.map((s, idx) => (
 								<button
 									key={`${s.source}:${s.name}`}
-									onClick={() => setPickerFor({ name: s.name, source: s.source })}
+									onClick={() => choose(s.name, s.source)}
 									onMouseEnter={() => setActiveIdx(idx)}
 									disabled={busy}
 									className={`w-full text-left px-3 py-1.5 flex items-center gap-2 transition-colors disabled:opacity-50 ${idx === activeIdx ? "bg-accent/15" : "hover:bg-overlay-hover"}`}
@@ -469,7 +485,7 @@ export default function TaskScripts({ task, project, isTaskActive }: TaskScripts
 
 	return (
 		<>
-			<Tooltip content={knownEmpty ? t("scripts.tooltip.disabled") : t("scripts.tooltip")} detail={t("ttip.scripts.run")}>
+			<Tooltip content={knownEmpty ? t("scripts.tooltip.disabled") : t("scripts.tooltip")} detail={t(headless ? "ttip.scripts.runHeadless" : "ttip.scripts.run")}>
 				<button
 					ref={btnRef}
 					onClick={openDropdown}

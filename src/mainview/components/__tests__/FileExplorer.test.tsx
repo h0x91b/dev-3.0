@@ -163,7 +163,32 @@ describe("FileExplorerFrame", () => {
 		renderFrame();
 		await userEvent.click(await screen.findByRole("treeitem", { name: /README\.md/ }));
 		window.removeEventListener(OPEN_FILE_PREVIEW_EVENT, onPreview);
-		expect((onPreview.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ path: "/wt/README.md", taskId: "task-1" });
+		expect((onPreview.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ path: "/wt/README.md", taskId: "task-1", returnFocus: "opener" });
+	});
+
+	it("hands the preview the pinned tree, not the closing menu, as the place to return focus to", async () => {
+		setFileExplorerMode("pinned");
+		let focusedAtOpen: Element | null = null;
+		const onPreview = () => { focusedAtOpen = document.activeElement; };
+		window.addEventListener(OPEN_FILE_PREVIEW_EVENT, onPreview);
+		renderFrame();
+		fireEvent.contextMenu(await screen.findByRole("treeitem", { name: /README\.md/ }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Open preview" }));
+		window.removeEventListener(OPEN_FILE_PREVIEW_EVENT, onPreview);
+		expect(focusedAtOpen).toBe(screen.getByRole("tree"));
+	});
+
+	it("sends the keyboard to the terminal after a preview opened from the auto-hidden panel", async () => {
+		setFileExplorerMode("autohide");
+		const onPreview = vi.fn();
+		window.addEventListener(OPEN_FILE_PREVIEW_EVENT, onPreview);
+		renderFrame();
+		await userEvent.click(screen.getByRole("button", { name: "Show files" }));
+		await userEvent.click(await screen.findByRole("treeitem", { name: /README\.md/ }));
+		window.removeEventListener(OPEN_FILE_PREVIEW_EVENT, onPreview);
+		const detail = (onPreview.mock.calls[0][0] as CustomEvent).detail;
+		expect(detail).toMatchObject({ path: "/wt/README.md" });
+		expect(detail.returnFocus).toBeUndefined();
 	});
 
 	it("inserts a relative path into the task terminal from the context menu", async () => {

@@ -113,6 +113,7 @@ vi.mock("../rpc-handlers", () => {
 		createTask: vi.fn(),
 		deleteTask: vi.fn(),
 		moveTask: vi.fn(),
+		setTaskStartBranch: vi.fn(),
 		runCleanupScript: vi.fn(),
 		emitTaskSound: vi.fn(),
 		getPushMessage: vi.fn(() => null),
@@ -284,7 +285,7 @@ import * as data from "../data";
 import * as git from "../git";
 import { rememberTaskSession } from "../task-sessions";
 import * as pty from "../pty-server";
-import { activateTask, createTask, deleteTask, moveTask, getPushMessage, notifyFromCliDesktop, isAppForeground, getActiveContext, isNotificationSuppressed, activeNotificationSuppression, isProjectSilenced, pushCliAttention, dropQueuedAttention, pushCliToast, pushCliShowImage, pushCliShowArtifact, setFocusMode, clearMergeNotification } from "../rpc-handlers";
+import { activateTask, createTask, deleteTask, moveTask, setTaskStartBranch, getPushMessage, notifyFromCliDesktop, isAppForeground, getActiveContext, isNotificationSuppressed, activeNotificationSuppression, isProjectSilenced, pushCliAttention, dropQueuedAttention, pushCliToast, pushCliShowImage, pushCliShowArtifact, setFocusMode, clearMergeNotification } from "../rpc-handlers";
 import { appendNotificationLog } from "../notification-log";
 import { loadSettings } from "../settings";
 import { deliverAgentPrompt } from "../agent-prompt-delivery";
@@ -407,7 +408,7 @@ beforeEach(() => {
 		const allowed = params.ifStatus?.split(",").map((value) => value.trim());
 		const blocked = params.ifStatusNot?.split(",").map((value) => value.trim());
 		if ((allowed && !allowed.includes(task.status)) || blocked?.includes(task.status)) return task;
-		if (params.newStatus === task.status && task.customColumnId == null) return task;
+		if (params.newStatus === task.status && (task.customColumnId == null || params.keepCustomColumn)) return task;
 		if (
 			params.enforceAllowedTransition
 			&& params.newStatus
@@ -417,7 +418,7 @@ beforeEach(() => {
 			throw new Error(`Cannot move task from "${task.status}" to "${params.newStatus}". Allowed: ${getAllowedTransitions(task.status).join(", ")}`);
 		}
 		if (params.newStatus) {
-			return { ...task, status: params.newStatus, customColumnId: params.customColumnId ?? null };
+			return { ...task, status: params.newStatus, customColumnId: params.keepCustomColumn ? task.customColumnId : params.customColumnId ?? null };
 		}
 		return {
 			...task,
@@ -449,6 +450,13 @@ describe("message.send / message.schedule — the subject gate", () => {
 		const resp = await send({ text: "ping", subject: "CI green on main" });
 		expect(resp.ok).toBe(true);
 		expect(vi.mocked(sendMessageImmediately).mock.calls[0]?.[4]).toMatchObject({ subject: "CI green on main" });
+	});
+
+	it("tells the CLI when a harness task queued the message for its next turn (H4a-2)", async () => {
+		vi.mocked(sendMessageImmediately).mockResolvedValueOnce({ status: "held", reason: "harness-inbox", messageId: "m1" } as never);
+		const resp = await send({ text: "ping", subject: "queued" });
+		expect(resp.data).toMatchObject({ status: "held", queuedForHarness: true });
+		expect(resp.data).not.toHaveProperty("heldBehindPrompt");
 	});
 
 	it("refuses a missing, blank or over-limit subject, and never reaches the send seam", async () => {
@@ -879,6 +887,50 @@ describe("task.agentHook", () => {
 			expect(storedTask.status).toBe(initialStatus === "review-by-ai" ? "review-by-user" : "review-by-ai");
 		},
 	);
+
+	it("keeps a Codex card in the custom column its agent chose through the turn's Stop, until the next prompt", async () => {
+		const project = makeProject();
+		let storedTask = makeTask({ status: "in-progress", customColumnId: "col-pending-review" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockImplementation(async () => [storedTask]);
+		const move = vi.mocked(moveTask).getMockImplementation()!;
+		vi.mocked(moveTask).mockImplementation(async (params) => (storedTask = await move(params)));
+		const hook = async (event: string) => {
+			const response = await handleRequest(makeRequest("task.agentHook", {
+				taskId: storedTask.id, projectId: project.id, harness: "codex", sessionId: "codex-column", event,
+			}));
+			expect(response.ok).toBe(true);
+		};
+		await hook("PostToolUse");
+		await hook("Stop");
+		expect(storedTask).toMatchObject({ status: "review-by-user", customColumnId: "col-pending-review" });
+		await hook("UserPromptSubmit");
+		expect(storedTask).toMatchObject({ status: "in-progress", customColumnId: null });
+	});
+
+	it("counts only an agy PreInvocation after the pane's Stop as a new turn for the custom column", async () => {
+		const project = makeProject();
+		let storedTask = makeTask({ id: crypto.randomUUID(), status: "review-by-user" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockImplementation(async () => [storedTask]);
+		const move = vi.mocked(moveTask).getMockImplementation()!;
+		vi.mocked(moveTask).mockImplementation(async (params) => (storedTask = await move(params)));
+		// agy reports each model invocation as `UserPromptSubmit` (agy-hook.ts).
+		const hook = async (event: string) => {
+			const response = await handleRequest(makeRequest("task.agentHook", {
+				taskId: storedTask.id, projectId: project.id, harness: "agy", paneId: "%9", sessionId: "agy-conv", event,
+			}));
+			expect(response.ok).toBe(true);
+		};
+		await hook("UserPromptSubmit");
+		storedTask = { ...storedTask, customColumnId: "col-pending-review" };
+		await hook("UserPromptSubmit");
+		expect(storedTask).toMatchObject({ status: "in-progress", customColumnId: "col-pending-review" });
+		await hook("Stop");
+		expect(storedTask).toMatchObject({ status: "review-by-user", customColumnId: "col-pending-review" });
+		await hook("UserPromptSubmit");
+		expect(storedTask).toMatchObject({ status: "in-progress", customColumnId: null });
+	});
 
 	it("moves a Cursor task back to work on the user's reply, and parks it at turn end the way the others do", async () => {
 		const project = makeProject();
@@ -1538,6 +1590,43 @@ describe("task.update — priority", () => {
 		expect(data.setTaskPriority).toHaveBeenCalledWith(project, task.id, "P0");
 		expect(pushFn).toHaveBeenCalledTimes(1);
 		expect((resp.data as { task: Task }).task.priority).toBe("P0");
+	});
+});
+
+describe("task.update: start branch", () => {
+	const project = makeProject();
+	const stranded = makeTask({ id: "stranded-11111111", seq: 21, status: "todo", worktreePath: null, branchName: null, existingBranch: "origin/gone" });
+
+	beforeEach(() => {
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockResolvedValue([stranded]);
+		vi.mocked(setTaskStartBranch).mockReset();
+		vi.mocked(setTaskStartBranch).mockResolvedValue({ ...stranded, existingBranch: null } as Task);
+	});
+
+	it("--no-branch clears the ref and --branch sets it, both through the shared operation", async () => {
+		const cleared = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", noBranch: true }));
+		expect(cleared.ok).toBe(true);
+		expect(setTaskStartBranch).toHaveBeenLastCalledWith(project, stranded.id, null);
+
+		const set = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", branch: " origin/feat/x " }));
+		expect(set.ok).toBe(true);
+		expect(setTaskStartBranch).toHaveBeenLastCalledWith(project, stranded.id, " origin/feat/x ");
+	});
+
+	it("refuses both flags together and an empty ref, and writes nothing", async () => {
+		const both = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", branch: "origin/x", noBranch: true }));
+		expect(both.ok).toBe(false);
+		const empty = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", branch: "  " }));
+		expect(empty.ok).toBe(false);
+		expect(setTaskStartBranch).not.toHaveBeenCalled();
+	});
+
+	it("passes the refusal of the shared operation back to the caller", async () => {
+		vi.mocked(setTaskStartBranch).mockRejectedValue(new Error("A review task starts on its pull request; create a new review task instead."));
+		const resp = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", noBranch: true }));
+		expect(resp.ok).toBe(false);
+		expect(resp.error).toContain("A review task starts on its pull request");
 	});
 });
 
@@ -3444,6 +3533,27 @@ describe("task.update", () => {
 			.toEqual(["blocked on seq:proj-2/60", "blocked on seq:60", "blocked on seq:60"]);
 	});
 
+	it("turns a writer board's existing relative path into a path token", async () => {
+		const writerRoot = "/boards/other";
+		vi.mocked(existsSync).mockImplementation((p) => String(p) === "/boards/other/todo/brief.md");
+		const project = makeProject();
+		const other = makeProject({ id: "proj-2-0000-4000", name: "Other", path: writerRoot });
+		const task = makeTask({ customTitle: "Mine" });
+		const writer = makeTask({ id: "writer-00-1111-2222-333333333333", projectId: other.id, seq: 9 });
+		vi.mocked(data.getProject).mockImplementation(async (id) => (id === other.id ? other : project));
+		vi.mocked(data.loadProjects).mockResolvedValue([project, other]);
+		vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+		vi.mocked(data.loadTasks).mockImplementation(async (p) => (p.id === other.id ? [writer] : [task]));
+		vi.mocked(data.updateTask).mockImplementation(async (_p, _id, change) => ({ ...task, ...change }));
+		vi.mocked(getPushMessage).mockReturnValue(null);
+
+		await handleRequest(makeRequest("task.update", { taskId: task.id, projectId: "proj-1", description: "Brief: todo/brief.md, not todo/none.md", sourceTaskId: writer.id }));
+		await handleRequest(makeRequest("task.update", { taskId: task.id, projectId: "proj-1", description: "Brief: todo/brief.md" }));
+		expect(vi.mocked(data.updateTask).mock.calls.map((c) => c[2].description))
+			.toEqual(["Brief: path:proj-2-0/todo/brief.md, not todo/none.md", "Brief: todo/brief.md"]);
+		vi.mocked(existsSync).mockImplementation(() => false);
+	});
+
 	it("leaves the target board's own refs alone when another board's agent edits its description", async () => {
 		const project = makeProject();
 		const task = makeTask({ customTitle: "Mine", description: "Goal.\nAfter seq:3 lands." });
@@ -3647,6 +3757,94 @@ describe("note.* — the socket adapter", () => {
 		wire(makeTask({ notes: [note("note-abcd-1234-aaaa"), note("note-abcd-1234-bbbb")] }));
 		const ambiguous = await handleRequest(makeRequest("note.delete", { taskId: makeTask().id, projectId: "proj-1", noteId: "note-abcd-1234" }));
 		expect(ambiguous).toMatchObject({ ok: false, error: expect.stringContaining("Ambiguous") });
+	});
+});
+
+describe("cross-board note and overview refs", () => {
+	const writerProject = makeProject({ id: "proj-2", name: "Coordinators" });
+	const writer = makeTask({ id: "writer-0000-1111-2222-333333333333", projectId: "proj-2", seq: 40 });
+
+	function wire(target: Task): void {
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadProjects).mockResolvedValue([project, writerProject]);
+		vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+		vi.mocked(data.loadTasks).mockImplementation(async (p) => (p.id === "proj-2" ? [writer] : [target]));
+		vi.mocked(data.updateTaskWith).mockImplementation(async (_project, _taskId, mutator) => {
+			const { updates, result } = await (mutator as (t: Task) => Promise<{ updates: Partial<Task>; result: unknown }>)(target);
+			return { task: { ...target, ...updates }, result } as never;
+		});
+		vi.mocked(getPushMessage).mockReturnValue(null);
+	}
+
+	it("note.add from another board qualifies its bare refs", async () => {
+		const target = makeTask({ notes: [] });
+		wire(target);
+		const resp = await handleRequest(makeRequest("note.add", { taskId: target.id, projectId: "proj-1", content: "See seq:7 and <pr:3>", sourceTaskId: writer.id }));
+		expect(resp.ok).toBe(true);
+		expect((resp.data as Task).notes?.[0]?.content).toBe("See seq:proj-2/7 and <pr:proj-2/3>");
+	});
+
+	it("note.add from the task itself or with no source keeps refs as written", async () => {
+		const target = makeTask({ notes: [] });
+		wire(target);
+		const own = await handleRequest(makeRequest("note.add", { taskId: target.id, projectId: "proj-1", content: "See seq:7", sourceTaskId: target.id }));
+		expect((own.data as Task).notes?.[0]?.content).toBe("See seq:7");
+		const user = await handleRequest(makeRequest("note.add", { taskId: target.id, projectId: "proj-1", content: "See seq:7" }));
+		expect((user.data as Task).notes?.[0]?.content).toBe("See seq:7");
+	});
+
+	it("keeps refs as written for a same-board writer or a source that cannot be found", async () => {
+		const target = makeTask({ notes: [] });
+		const sibling = makeTask({ id: "sibling-0000-1111-2222-333333333333", seq: 2 });
+		wire(target);
+		vi.mocked(data.loadTasks).mockImplementation(async (p) => (p.id === "proj-2" ? [writer] : [target, sibling]));
+		const same = await handleRequest(makeRequest("note.add", { taskId: target.id, projectId: "proj-1", content: "See seq:7", sourceTaskId: sibling.id }));
+		expect((same.data as Task).notes?.[0]?.content).toBe("See seq:7");
+		const gone = await handleRequest(makeRequest("note.add", { taskId: target.id, projectId: "proj-1", content: "See seq:7", sourceTaskId: "gone-0000-1111" }));
+		expect((gone.data as Task).notes?.[0]?.content).toBe("See seq:7");
+	});
+
+	it("overview.set qualifies only the new line of a mixed overview", async () => {
+		const target = makeTask({ overview: "Old seq:7 line" });
+		wire(target);
+		vi.mocked(data.updateTask).mockImplementation(async (_p, _id, change) => ({ ...target, ...change }) as Task);
+		const resp = await handleRequest(makeRequest("overview.set", { taskId: target.id, projectId: "proj-1", overview: "Old seq:7 line\nNew <pr:8>", sourceTaskId: writer.id }));
+		expect((resp.data as Task).overview).toBe("Old seq:7 line\nNew <pr:proj-2/8>");
+	});
+
+	it("overview.set from another board qualifies refs, and keeps a line already in the old overview", async () => {
+		const target = makeTask({ overview: "Old seq:7 line" });
+		wire(target);
+		vi.mocked(data.updateTask).mockImplementation(async (_p, _id, change) => ({ ...target, ...change }) as Task);
+		const fresh = await handleRequest(makeRequest("overview.set", { taskId: target.id, projectId: "proj-1", overview: "Blocked on seq:9", sourceTaskId: writer.id }));
+		expect(fresh.ok).toBe(true);
+		expect((fresh.data as Task).overview).toBe("Blocked on seq:proj-2/9");
+		const kept = await handleRequest(makeRequest("overview.set", { taskId: target.id, projectId: "proj-1", overview: "Old seq:7 line", sourceTaskId: writer.id }));
+		expect((kept.data as Task).overview).toBe("Old seq:7 line");
+	});
+	it("note.add and overview.set turn a path only the writer's board holds into its path: token", async () => {
+		const target = makeTask({ notes: [], overview: null });
+		wire(target);
+		const writerBoard = { ...writerProject, path: "/boards/other" };
+		vi.mocked(data.getProject).mockImplementation(async (id) => (id === "proj-2" ? writerBoard : makeProject()));
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject(), writerBoard]);
+		vi.mocked(existsSync).mockImplementation((p) => String(p) === "/boards/other/todo/brief.md");
+		vi.mocked(data.updateTask).mockImplementation(async (_p, _id, change) => ({ ...target, ...change }) as Task);
+		try {
+			const note = await handleRequest(makeRequest("note.add", { taskId: target.id, projectId: "proj-1", content: "Read todo/brief.md, not todo/none.md", sourceTaskId: writer.id }));
+			const overview = await handleRequest(makeRequest("overview.set", { taskId: target.id, projectId: "proj-1", overview: "Drafting todo/brief.md", sourceTaskId: writer.id }));
+			expect((note.data as Task).notes?.[0]?.content).toBe("Read path:proj-2/todo/brief.md, not todo/none.md");
+			expect((overview.data as Task).overview).toBe("Drafting path:proj-2/todo/brief.md");
+			// A line already in the old overview stays plain; only the new one is tokenized.
+			const edited = { ...target, overview: "Old todo/brief.md" };
+			vi.mocked(data.loadTasks).mockImplementation(async (p) => (p.id === "proj-2" ? [writer] : [edited]));
+			vi.mocked(data.updateTask).mockImplementation(async (_p, _id, change) => ({ ...edited, ...change }) as Task);
+			const mixed = await handleRequest(makeRequest("overview.set", { taskId: target.id, projectId: "proj-1", overview: "Old todo/brief.md\nNew todo/brief.md", sourceTaskId: writer.id }));
+			expect((mixed.data as Task).overview).toBe("Old todo/brief.md\nNew path:proj-2/todo/brief.md");
+		} finally {
+			vi.mocked(existsSync).mockImplementation(() => false);
+		}
 	});
 });
 
@@ -4579,6 +4777,39 @@ describe("Claude approval ownership", () => {
 		expect(await hook("PreToolUse", "teammate")).toBe("in-progress");
 	});
 
+	describe("a custom column the agent chose during its turn", () => {
+		const column = "col-pending-review";
+		const stop = (stopTarget: string) => handleRequest(makeRequest("task.claudeTurnEnded", {
+			taskId: stored.id, projectId: project.id, sessionId: "session-1", paneId: "%1", stopTarget,
+		}));
+
+		beforeEach(() => {
+			stored = { ...stored, status: "in-progress", customColumnId: column };
+		});
+
+		it("survives the rest of the turn's tool calls and its Stop", async () => {
+			expect(await hook("PostToolUse")).toBe("in-progress");
+			expect(await hook("PreToolUse")).toBe("in-progress");
+			expect(stored.customColumnId).toBe(column);
+			expect((await stop("review-by-user")).ok).toBe(true);
+			expect(stored).toMatchObject({ status: "review-by-user", customColumnId: column });
+		});
+
+		it("is left by the next prompt, as a new turn always did", async () => {
+			await stop("review-by-user");
+			expect(await hook("UserPromptSubmit")).toBe("in-progress");
+			expect(stored.customColumnId).toBeNull();
+		});
+
+		it("is left for a wait on the user and for Automatic AI Review", async () => {
+			expect(await hook("PermissionRequest")).toBe("user-questions");
+			expect(stored.customColumnId).toBeNull();
+			stored = { ...stored, status: "in-progress", customColumnId: column };
+			await stop("review-by-ai");
+			expect(stored).toMatchObject({ status: "review-by-ai", customColumnId: null });
+		});
+	});
+
 	it("returns to the parent's stopped lane on the final SubagentStop or TeammateIdle", async () => {
 		for (const event of ["SubagentStop", "TeammateIdle"]) {
 			stored = { ...stored, status: "review-by-user" };
@@ -4609,6 +4840,28 @@ describe("Claude approval ownership", () => {
 		}));
 		expect(stored.status).toBe("in-progress");
 		expect(await hook("SubagentStop", "reader")).toBe("review-by-user");
+	});
+
+	async function paneStop(extra: Record<string, unknown>) {
+		const response = await handleRequest(makeRequest("task.claudeTurnEnded", {
+			taskId: stored.id, projectId: project.id, sessionId: "bg", stopTarget: "review-by-user", ...extra,
+		}));
+		expect(response.ok).toBe(true);
+		return stored.status;
+	}
+
+	it("applies Stop from a paneless top-level background session", async () => {
+		expect(await paneStop({ paneless: true })).toBe("review-by-user");
+	});
+
+	it("ignores Stop that carries neither a pane nor the paneless marker", async () => {
+		expect(await paneStop({})).toBe("in-progress");
+	});
+
+	it("keeps a paneless parent's Stop behind a child approval until the child stops", async () => {
+		await hook("PermissionRequest", "reader", "bg");
+		expect(await paneStop({ paneless: true })).toBe("user-questions");
+		expect(await hook("SubagentStop", "reader", "bg")).toBe("review-by-user");
 	});
 
 	it("clears a cancelled headless session's approval without a pane", async () => {

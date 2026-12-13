@@ -602,10 +602,10 @@ async function collectDevServers(
 	}
 	if (sessions.length === 0) return;
 
-	const { loadProjects, loadVirtualProjects, loadTasks } = await import("./data");
+	const { loadProjects, loadVirtualProjects, loadTasksUnfiltered } = await import("./data");
 	const known = new Map<string, { project: Project; task: Task }>();
 	for (const project of [...(await loadProjects()), ...(await loadVirtualProjects())]) {
-		for (const task of await loadTasks(project)) {
+		for (const task of await loadTasksUnfiltered(project)) {
 			if (active.has(task.id)) known.set(task.id, { project, task });
 		}
 	}

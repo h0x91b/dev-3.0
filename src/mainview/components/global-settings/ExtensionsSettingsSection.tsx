@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { KANBAN_VIEW_ID } from "../../../shared/board-view-state";
-import { EXTENSION_AUTHOR_GUIDE_URL, type ExtensionsOverview, type InstalledExtension } from "../../../shared/extensions";
+import { contributesToHarness, EXTENSION_AUTHOR_GUIDE_URL, EXTENSION_CHANGED_ERROR, type ExtensionTrustReason, type ExtensionsOverview, type InstalledExtension } from "../../../shared/extensions";
+import type { ExtensionFailureEvent } from "../../../shared/extension-failures";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
 import { confirm } from "../../confirm";
@@ -41,6 +42,17 @@ function statusChip(ext: InstalledExtension, load: ExtensionLoadState | undefine
 	return { key: "extensions.status.active", tone: "accent" };
 }
 
+function untrustedDetail(ext: InstalledExtension, t: TFunction): string {
+	const reason = t(TRUST_REASON_KEYS[ext.trustReason ?? "never-trusted"]);
+	return ext.disabled ? `${reason} ${t("extensions.untrustedStaysOff")}` : reason;
+}
+
+const TRUST_REASON_KEYS: Record<ExtensionTrustReason, TranslationKey> = {
+	"never-trusted": "extensions.trustReason.neverTrusted",
+	unverified: "extensions.trustReason.unverified",
+	changed: "extensions.trustReason.changed",
+};
+
 function errorText(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
 }
@@ -72,7 +84,8 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 		try {
 			await action();
 		} catch (err) {
-			toast.error(t("extensions.actionFailed", { error: errorText(err) }), { source: "settings" });
+			const text = errorText(err);
+			toast.error(text.includes(EXTENSION_CHANGED_ERROR) ? t("extensions.changedWhileReviewing") : t("extensions.actionFailed", { error: text }), { source: "settings" });
 		} finally {
 			setBusy(false);
 			await refresh();
@@ -91,10 +104,10 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 		}
 		const doInstall = (consentGiven: boolean) => run(async () => {
 			clearExtensionFailure(inspection.manifest.id);
-			const installed = await api.request.installExtension({ path, consent: consentGiven });
+			const installed = await api.request.installExtension({ path, consent: consentGiven, codeHash: inspection.codeHash });
 			toast.success(t("extensions.installed", { name: installed.manifest?.name ?? installed.id }), { source: "settings" });
 		});
-		// D10: consent only on first install (and again if the publisher changed).
+		// Consent unless this exact code is already trusted: any change asks again.
 		if (inspection.alreadyTrusted) {
 			await doInstall(false);
 			return;
@@ -190,6 +203,7 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 										t={t}
 										ext={ext}
 										load={runtime.loads[ext.id]}
+										failure={runtime.failures[ext.id]?.current ?? null}
 										extensionsOn={extensionsOn}
 										readOnly={remote || busy}
 										onToggle={(enabled) => run(async () => {
@@ -201,7 +215,8 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 											compatible: ext.status !== "incompatible",
 											apiVersion: overview?.apiVersion ?? "",
 											mode: "trust",
-											onConfirm: () => run(() => api.request.trustExtension({ id: ext.id })),
+											keepsOff: ext.disabled,
+											onConfirm: () => run(() => api.request.trustExtension({ id: ext.id, codeHash: ext.codeHash ?? "" })),
 										})}
 										onRemove={() => void remove(ext)}
 									/>
@@ -251,10 +266,25 @@ export default function ExtensionsSettingsSection({ t }: { t: TFunction }) {
 	);
 }
 
-function ExtensionRow({ t, ext, load, extensionsOn, readOnly, onToggle, onTrust, onRemove }: {
+/** The current failure as one line: what went wrong, where, and the error's own message. */
+function FailureLine({ t, failure }: { t: TFunction; failure: ExtensionFailureEvent }) {
+	const where = failure.itemId ? [failure.slot, failure.itemId].filter(Boolean).join(" · ") : null;
+	return (
+		<p className="text-danger text-xs break-words" data-testid="extension-failure">
+			<span className="font-medium">{t(`extensions.failureKind.${failure.kind}` as TranslationKey)}</span>
+			{where && <span className="text-fg-3"> ({where})</span>}
+			{": "}
+			{failure.message}
+		</p>
+	);
+}
+
+function ExtensionRow({ t, ext, load, failure, extensionsOn, readOnly, onToggle, onTrust, onRemove }: {
 	t: TFunction;
 	ext: InstalledExtension;
 	load: ExtensionLoadState | undefined;
+	/** Bun's current failure for it, from any window; null once it has loaded cleanly since. */
+	failure: ExtensionFailureEvent | null;
 	extensionsOn: boolean;
 	readOnly: boolean;
 	onToggle: (enabled: boolean) => void;
@@ -265,9 +295,11 @@ function ExtensionRow({ t, ext, load, extensionsOn, readOnly, onToggle, onTrust,
 	const manifest = ext.manifest;
 	const name = manifest?.name ?? ext.id;
 	const toggleable = ext.status === "active" || ext.status === "disabled";
+	const running = extensionsOn && ext.status === "active";
 	const detail = ext.problem
-		?? (ext.status === "untrusted" ? t("extensions.untrustedHint") : undefined)
-		?? (load?.state === "failed" && extensionsOn && ext.status === "active" ? load.error : undefined);
+		?? (ext.status === "untrusted" ? untrustedDetail(ext, t) : undefined)
+		// The host's record wins; this window's own load error covers a host it could not reach.
+		?? (running && !failure && load?.state === "failed" ? load.error : undefined);
 	return (
 		<li className="px-4 py-2.5 space-y-1.5" data-testid={`extension-row-${ext.id}`}>
 			<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -280,9 +312,13 @@ function ExtensionRow({ t, ext, load, extensionsOn, readOnly, onToggle, onTrust,
 					</div>
 					{manifest && (
 						<p className="text-fg-3 text-xs truncate mt-0.5">
-							{t("extensions.byPublisher", { publisher: manifest.publisher, version: manifest.version })}
-							{" · "}
-							{t("extensions.views", { views: manifest.contributes.boardViews.map((v) => v.label).join(", ") })}
+							{[
+								t("extensions.byPublisher", { publisher: manifest.publisher, version: manifest.version }),
+								manifest.contributes.boardViews.length > 0 && t("extensions.views", { views: manifest.contributes.boardViews.map((v) => v.label).join(", ") }),
+								(manifest.contributes.commands?.length ?? 0) > 0 && t.plural("extensions.commands", manifest.contributes.commands!.length),
+								contributesToHarness(manifest) && t("extensions.harness"),
+								manifest.agent && t("extensions.agentPart"),
+							].filter(Boolean).join(" · ")}
 						</p>
 					)}
 				</div>
@@ -316,6 +352,7 @@ function ExtensionRow({ t, ext, load, extensionsOn, readOnly, onToggle, onTrust,
 				</div>
 			</div>
 			{detail && <p className="text-fg-3 text-xs break-words">{detail}</p>}
+			{!detail && running && failure && <FailureLine t={t} failure={failure} />}
 		</li>
 	);
 }

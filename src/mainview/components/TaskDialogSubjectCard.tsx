@@ -1,6 +1,7 @@
 import type { Label, TaskPriority } from "../../shared/types";
 import LabelChip from "./LabelChip";
 import PriorityBadge from "./PriorityBadge";
+import { useProjectPrivacy } from "../sensitive-projects";
 
 export interface TaskDialogSubjectCardProps {
 	/** Prominent line — normally the task title. */
@@ -11,6 +12,8 @@ export interface TaskDialogSubjectCardProps {
 	seqLabel?: string;
 	/** Owning project's display name. */
 	projectName?: string;
+	/** Owning project's id: a sensitive board blurs the card's text in streamer mode. */
+	projectId?: string;
 	/** Task importance band, shown as a `P{n}` badge in the identity row. */
 	priority?: TaskPriority;
 	/**
@@ -42,12 +45,14 @@ function TaskDialogSubjectCard({
 	body,
 	seqLabel,
 	projectName,
+	projectId,
 	priority,
 	onPriorityChange,
 	labels,
 	tone = "accent",
 	onTitleClick,
 }: TaskDialogSubjectCardProps) {
+	const mask = useProjectPrivacy().maskClass(projectId);
 	const hasIdentityRow = Boolean(seqLabel || projectName || priority);
 	const iconClass = tone === "neutral" ? "text-fg-3" : tone === "danger" ? "text-danger" : "text-accent";
 	const titleClass = tone === "neutral" ? "text-fg" : tone === "danger" ? "text-danger" : "text-accent";
@@ -65,7 +70,7 @@ function TaskDialogSubjectCard({
 					{projectName && (
 						<>
 							{seqLabel && <span aria-hidden>·</span>}
-							<span className="truncate max-w-[12rem]">{projectName}</span>
+							<span className={`truncate max-w-[12rem] ${mask}`}>{projectName}</span>
 						</>
 					)}
 					{priority && (
@@ -93,19 +98,19 @@ function TaskDialogSubjectCard({
 						type="button"
 						onClick={onTitleClick}
 						aria-label={title}
-						className={`${titleClass} min-w-0 rounded-sm text-left text-base-lg font-semibold leading-snug underline-offset-2 hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}
+						className={`${titleClass} ${mask} min-w-0 rounded-sm text-left text-base-lg font-semibold leading-snug underline-offset-2 hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}
 					>
 						{title}
 					</button>
 				) : (
-					<div className={`${titleClass} text-base-lg font-semibold leading-snug`}>
+					<div className={`${titleClass} ${mask} text-base-lg font-semibold leading-snug`}>
 						{title}
 					</div>
 				)}
 			</div>
-			{body && <div className="text-fg-2 text-sm leading-relaxed mt-1.5 whitespace-pre-line">{body}</div>}
+			{body && <div className={`text-fg-2 text-sm leading-relaxed mt-1.5 whitespace-pre-line ${mask}`}>{body}</div>}
 			{labels && labels.length > 0 && (
-				<div className="flex items-center flex-wrap gap-1 mt-2">
+				<div className={`flex items-center flex-wrap gap-1 mt-2 ${mask}`}>
 					{labels.map((label) => (
 						<LabelChip key={label.id} label={label} size="sm" />
 					))}

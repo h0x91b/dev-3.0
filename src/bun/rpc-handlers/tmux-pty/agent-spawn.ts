@@ -12,6 +12,7 @@ import * as portPool from "../../port-pool";
 import * as repoConfig from "../../repo-config";
 import { recordFavoriteUsages } from "../../settings";
 import { assertLaunchAgentsInstalled } from "../../agent-launch-availability";
+import { assertTerminalAgent } from "../../../shared/dev3-agent";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import { markAgentPane } from "../../agent-prompt";
 import { dev3TaskTempPath } from "../../temp-paths";
@@ -22,13 +23,15 @@ import { type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery"
 import { handoffPrompt, prepareTaskHandoff, previewTaskHandoff } from "../../conversation-handoff";
 import type { HandoffPreview, SpawnAgentResult } from "../../../shared/conversation-handoff-model";
 import { mainPaneEntry } from "../../../shared/main-pane-entry";
-import { openTaskPaneInNamedWindow, AuxPaneUnavailableError, type AuxPaneHandle } from "../../task-aux-panes";
+import { hasStablePaneIdentity, openTaskPaneInNamedWindow, AuxPaneUnavailableError, type AuxPaneHandle } from "../../task-aux-panes";
 import { splitAgentColumnPane } from "../../agent-column";
 import { NATIVE_AGENT_PANE_ID } from "../../agent-prompt-native";
 import { getPushMessage, AGENT_ENV_DEFAULTS, buildAgentEnv, buildCmdScript, generatedScriptLaunch, generatedScriptName, log, writeLaunchScript } from "../shared-pure";
-import { applyAgentHooksToCommand, applyModelVersionNotice, ensureAgentTrust, notifyBedrockProfileMissing } from "./task-launch";
+import { applyAgentHooksToCommand, applyModelVersionNotice, discardOpenCodePane, ensureAgentTrust, notifyBedrockProfileMissing, openCodeServerEnv } from "./task-launch";
 import { rootProjectFor } from "../../ops-worktree";
 import { rememberVariantBedrockProfile } from "../../bedrock-profile-pref";
+import { prepareOpenCodeLaunch, startOpenCodePrompt, writeOpenCodeLaunchScript } from "../../opencode-server";
+import { assertTaskHasTerminal, NO_EXTRA_AGENT_REFUSAL } from "../../dev3-task-terminal";
 
 export async function spawnAgentInTask(params: {
 	prompt?: string;
@@ -51,10 +54,12 @@ export async function spawnAgentInTask(params: {
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
 
+	assertTaskHasTerminal(task, NO_EXTRA_AGENT_REFUSAL);
 	if (!task.worktreePath) {
 		throw new Error("Task has no worktree — cannot spawn agent");
 	}
 	assertTaskWorkspacePresent(project, task.worktreePath, task);
+	assertTerminalAgent(params.agentId);
 	await assertLaunchAgentsInstalled([{ agentId: params.agentId, configId: params.configId }]);
 
 	// Written BEFORE the split on purpose: a conversation that cannot be retold
@@ -89,6 +94,8 @@ export async function spawnAgentInTask(params: {
 	let resolvedBaseCmd = "";
 	let resolvedAgentFamily: AgentFamily | undefined;
 	let resolvedLaunchModel: string | undefined;
+	let openCodeLaunch: agents.ResolvedAgentCommand["openCodeLaunch"];
+	let openCodeSessionId: string | null = null;
 	let launchedAgentId = params.agentId;
 	let launchedConfigId = params.configId;
 
@@ -118,6 +125,7 @@ export async function spawnAgentInTask(params: {
 		resolvedBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || "";
 		resolvedAgentFamily = resolved.agentFamily;
 		resolvedLaunchModel = resolved.launchModel;
+		openCodeLaunch = resolved.openCodeLaunch;
 		if (resolved.resolvedAccountId !== undefined) launchAccountId = resolved.resolvedAccountId;
 		if (resolved.projectLoginKept) launchAccountId = undefined;
 		projectLogin = !!resolved.projectLoginKept;
@@ -141,6 +149,7 @@ export async function spawnAgentInTask(params: {
 		resolvedBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || "";
 		resolvedAgentFamily = resolved.agentFamily;
 		resolvedLaunchModel = resolved.launchModel;
+		openCodeLaunch = resolved.openCodeLaunch;
 		if (resolved.resolvedAccountId !== undefined) launchAccountId = resolved.resolvedAccountId;
 		if (resolved.projectLoginKept) launchAccountId = undefined;
 		projectLogin = !!resolved.projectLoginKept;
@@ -165,6 +174,7 @@ export async function spawnAgentInTask(params: {
 		family: resolvedAgentFamily,
 	});
 	tmuxCmd = await applyModelVersionNotice(task.id, tmuxCmd, {
+		agentId: launchedAgentId,
 		baseCmd: resolvedBaseCmd,
 		family: resolvedAgentFamily,
 		launchModel: resolvedLaunchModel,
@@ -176,14 +186,21 @@ export async function spawnAgentInTask(params: {
 	}
 
 	const scriptPath = dev3TaskTempPath(task.id, generatedScriptName(`spawn-${Date.now()}`));
-	await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env));
-
 	const socket = pty.getSessionSocket(params.taskId);
 
 	// The extra agent joins the column right of the main pane, whatever pane has focus.
 	// Not an auxiliary purpose: "+ Agent" panes coexist by design, a purpose owns one pane.
-	let handle: AuxPaneHandle;
+	let handle: AuxPaneHandle | undefined;
 	try {
+		if (openCodeLaunch) {
+			const prepared = await prepareOpenCodeLaunch({ taskId: task.id, baseCommand: resolvedBaseCmd, cwd: task.worktreePath, env: openCodeServerEnv(project, task, task.worktreePath, env), spec: openCodeLaunch });
+			tmuxCmd = prepared.command;
+			Object.assign(env, prepared.passwordEnv);
+			openCodeSessionId = prepared.sessionId;
+			await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, buildCmdScript(tmuxCmd, env));
+		} else {
+			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env), { private: true });
+		}
 		// A surviving session may not have been reattached since the app restarted: re-point its hooks first.
 		if (params.window && taskTerminalBackendIdentity(task) === "tmux") {
 			const session = pty.getSessionTmuxName(task.id);
@@ -222,7 +239,10 @@ export async function spawnAgentInTask(params: {
 				focus: params.focus === true,
 			});
 		}
+		// A V2 pane must be findable by its id, or closing it could not stop its server.
+		if (openCodeSessionId && !hasStablePaneIdentity(handle)) throw new Error("OpenCode session could not be registered because the new pane has no stable identity.");
 	} catch (err) {
+		if (openCodeSessionId) await discardOpenCodePane(task, handle, socket, openCodeSessionId);
 		log.error("spawnAgentInTask failed", { taskId: params.taskId.slice(0, 8), error: String(err) });
 		throw new Error(
 			err instanceof AuxPaneUnavailableError
@@ -241,7 +261,7 @@ export async function spawnAgentInTask(params: {
 		main: false,
 		paneId: newPaneId,
 		agentCmd: resolvedBaseCmd,
-		sessionId: agents.supportsPreAssignedSessionId(resolvedBaseCmd, resolvedAgentFamily) ? freshSessionId : null,
+		sessionId: openCodeSessionId ?? (agents.supportsPreAssignedSessionId(resolvedBaseCmd, resolvedAgentFamily) ? freshSessionId : null),
 		agentId: launchedAgentId,
 		configId: launchedConfigId,
 		accountId: launchAccountId,
@@ -251,8 +271,8 @@ export async function spawnAgentInTask(params: {
 		...(params.window ? { window: params.window } : {}),
 	};
 	if (handle.backend === "native") {
-		const { sessionId: _sessionId, paneId: _paneId, bedrockProfile: _bedrockProfile, projectLogin: _projectLogin, ...attribution } = paneEntry;
-		await writeNativeAgentAttribution(scriptPath, attribution);
+		const { sessionId, paneId: _paneId, bedrockProfile: _bedrockProfile, projectLogin: _projectLogin, ...attribution } = paneEntry;
+		await writeNativeAgentAttribution(scriptPath, openCodeSessionId ? { ...attribution, sessionId } : attribution, { required: !!openCodeSessionId });
 	}
 	try {
 		const existingPanes = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
@@ -262,12 +282,18 @@ export async function spawnAgentInTask(params: {
 			...(handle.backend === "tmux" ? { sessionState: { panes: [...existingPanes, paneEntry] } } : {}),
 		});
 		getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
+		if (openCodeSessionId && openCodeLaunch?.prompt) await startOpenCodePrompt(task.id, openCodeSessionId, openCodeLaunch.prompt);
 		log.info("Recorded the spawned agent", {
 			taskId: params.taskId.slice(0, 8),
 			backend: handle.backend,
 			paneCount: handle.backend === "tmux" ? existingPanes.length + 1 : existingPanes.length,
 		});
 	} catch (err) {
+		// An unregistered V2 pane would keep a server nobody can stop: undo it instead.
+		if (openCodeSessionId) {
+			await discardOpenCodePane(task, handle, socket, openCodeSessionId);
+			throw new Error(`OpenCode session could not be registered to its pane; the pane was closed: ${String(err)}`);
+		}
 		log.error("Failed to append pane to sessionState (non-fatal)", { error: String(err) });
 	}
 

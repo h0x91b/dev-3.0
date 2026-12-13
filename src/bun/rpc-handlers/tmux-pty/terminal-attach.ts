@@ -14,12 +14,14 @@ import { which } from "../../which";
 import { DEFAULT_TMUX_SOCKET } from "../../tmux";
 import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
 import { nativeTaskPanesAlive } from "../../native-task-panes";
+import { adoptOpenCodeServers } from "../../opencode-server";
 import { auxPaneAlive, auxPaneTitle, closeAuxPane, openAuxPane } from "../../task-aux-panes";
 import { dev3TaskTempPath } from "../../temp-paths";
 import { buildProjectTerminalEnv, buildTaskLifecycleEnv, generatedScriptLaunch, generatedScriptName, isActive, log, writeLaunchScript } from "../shared-pure";
 import { sessionStateOrLostCodexPane } from "./resume";
 import { launchTaskPty } from "./task-launch";
 import { findTaskAcrossProjects, markTerminalAttached } from "./task-state";
+import { isDev3Variant } from "../../../shared/dev3-agent";
 
 export async function openFileBrowser(params: { taskId: string; projectId: string }): Promise<{ notInstalled: true; installCommand: string; linuxHint?: boolean } | void> {
 	log.info("→ openFileBrowser", params);
@@ -128,6 +130,13 @@ export async function getPtyUrl(params: { taskId: string; resume?: boolean }) {
 
 		const { task: foundTask, project: foundProject } = await findTaskAcrossProjects(params.taskId);
 
+		// A view that mounted before it knew the task's host asks for a terminal a harness task never has:
+		// nothing to launch, and nothing to complain about.
+		if (foundTask && isDev3Variant(foundTask)) {
+			log.info("Harness task — no terminal to restore", { taskId: params.taskId.slice(0, 8) });
+			return { url: ptyWsUrl(pty.getPtyPort(), params.taskId) };
+		}
+
 		// A hibernated task is never auto-restored: opening it must not undo the
 		// hibernation. Report the frozen state so the renderer offers an explicit
 		// wake (plain shell or resume the agent's conversation) instead.
@@ -166,6 +175,11 @@ export async function getPtyUrl(params: { taskId: string; resume?: boolean }) {
 				// Tmux session exists — just reconnect (no resume needed).
 				// Skip session persist so we don't overwrite the real session ID.
 				try {
+					try {
+						await adoptOpenCodeServers(params.taskId, foundTask.sessionState?.panes.map((pane) => pane.sessionId));
+					} catch (error) {
+						log.warn("Could not adopt every OpenCode server while reconnecting", { taskId: params.taskId.slice(0, 8), error: String(error) });
+					}
 					const resolvedProject = await resolveLaunchProject(foundProject, foundTask, foundTask.worktreePath);
 					await launchTaskPty(resolvedProject, foundTask, foundTask.worktreePath, foundTask.agentId, foundTask.configId, false, false, { skipSessionPersist: true });
 					log.info("Reconnected to existing tmux session", { taskId: params.taskId.slice(0, 8) });

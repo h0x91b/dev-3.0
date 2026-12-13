@@ -91,7 +91,7 @@ function resolveContext(context: MergeCompletionContext) {
 		projectId: context.projectId,
 		taskTitle: context.taskTitle,
 		branchName: context.branchName,
-		info: taskDialogInfoFromSubject(context.taskTitle, context.subject),
+		info: taskDialogInfoFromSubject(context.taskTitle, context.projectId, context.subject),
 	};
 }
 
