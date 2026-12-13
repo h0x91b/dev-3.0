@@ -13,8 +13,9 @@ function sourceFiles(dir: string): string[] {
 	});
 }
 
-/** The text of each `new Worker(...)` call, from the opening paren to its match. */
-function workerCalls(text: string): string[] {
+/** The text of each `new Worker(...)` call outside comments, from the opening paren to its match. */
+function workerCalls(source: string): string[] {
+	const text = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 	const calls: string[] = [];
 	for (const match of text.matchAll(/new Worker\(/g)) {
 		const start = match.index! + match[0].length;
