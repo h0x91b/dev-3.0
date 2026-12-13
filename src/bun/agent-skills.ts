@@ -610,7 +610,7 @@ name that differs from the id is rejected.
 | \`contributes.commands\` | 0–32 palette commands, each \`{ id }\` (API 1.2.0); the id you register is \`<extension id>:<command id>\` |
 | \`contributes.harnessMarkdownBlocks\` / \`harnessToolRenderers\` / \`harnessPanels\` | 0–16 items each, each \`{ id }\` (API 1.3.0); the id you register is \`<extension id>:<item id>\`. At least one contribution of any kind in total, or an \`agent\` part |
 | \`main\` | Must be \`"index.js"\`; defaults to it with any \`contributes\` item, left out by an agent-only extension |
-| \`agent\` | Optional, must be \`"agent.js"\` (API 1.4.0): a pi extension for dev3 task turns, the trusted tier. Pinned with the rest; this version installs it but does not run it yet |
+| \`agent\` | Optional, must be \`"agent.js"\` (API 1.4.0): a pi extension (default-exported factory) every dev3 task turn loads, except turns on someone else's code. One file: bundle its dependencies, since a static import of anything but node builtins and the pi packages dev3 bundles fails the load. Pinned with the rest; a part that fails to load fails the turn, which offers Disable. Example: \`examples/agent-extension\` |
 
 \`index.js\` — a complete, working starting point:
 

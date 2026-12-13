@@ -1362,3 +1362,91 @@ describe("visibleApprovalText (review 2577 D1)", () => {
 		expect(visibleApprovalText(`x${" \u3000".repeat(30)}y`)).toBe("x⟨60 spaces⟩y");
 	});
 });
+
+describe("the trusted tier in a turn (H5b-2)", () => {
+	const agentExt = { id: "probe", name: "Agent probe", path: "/store/probe/aa.js", agentSha256: "aa" };
+
+	it("hands the turn the agent parts on the worker for that set, and lists models without the store (review 2594 N4)", async () => {
+		const workerFor = vi.fn();
+		const { worker } = fakeWorker();
+		const agentExtensions = vi.fn(async ({ foreignCode }: { foreignCode: boolean }) => (foreignCode ? [] : [agentExt]));
+		const { conversations } = service({ agentExtensions, worker: (account) => (workerFor(account), worker) });
+		await conversations.send(project, task, "hi");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		expect(requests[0].trustedExtensions).toEqual([{ id: "probe", name: "Agent probe", path: "/store/probe/aa.js", sha256: "aa" }]);
+		expect(workerFor).toHaveBeenLastCalledWith(expect.objectContaining({ id: "acc-1", extensionSet: "probe@aa" }));
+		release();
+		await settledPushes();
+		agentExtensions.mockClear();
+		await conversations.models("acc-1");
+		expect(workerFor).toHaveBeenLastCalledWith(expect.objectContaining({ extensionSet: "" }));
+		expect(agentExtensions).not.toHaveBeenCalled();
+	});
+
+	it("gives a turn on someone else's code none of them, on a worker that never loaded them", async () => {
+		const workerFor = vi.fn();
+		const { worker } = fakeWorker();
+		const agentExtensions = vi.fn(async () => [agentExt]);
+		const foreign = { ...task, foreignCode: true };
+		liveTask = foreign;
+		const { conversations } = service({ agentExtensions, worker: (account) => (workerFor(account), worker) });
+		await conversations.send(project, foreign, "review this");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		expect(requests[0].trustedExtensions).toBeUndefined();
+		expect(requests[0].foreignCode).toBe(true);
+		expect(workerFor).toHaveBeenLastCalledWith(expect.objectContaining({ extensionSet: "" }));
+		expect(agentExtensions).not.toHaveBeenCalled();
+		release();
+		await settledPushes();
+	});
+
+	it("fails closed when an agent part does not load: the view gets pi's error raw and the id, and keeps both on reopen (review 2594 W4)", async () => {
+		const agentExtensions = async () => [agentExt];
+		const { conversations } = service({ agentExtensions }, undefined, null, {
+			result: { outcome: "error", error: "extensions failed to load", extensionErrors: ["<inline:dev3-extension:probe>: SyntaxError: Unexpected token"] },
+		});
+		await conversations.send(project, task, "hi");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		release();
+		await settledPushes();
+		const ended = pushes[pushes.length - 1];
+		expect(ended).toMatchObject({
+			kind: "turn-ended",
+			outcome: "error",
+			error: "SyntaxError: Unexpected token",
+			extension: { id: "probe", name: "Agent probe" },
+		});
+		expect(boardChanges[boardChanges.length - 1].change).toMatchObject({ kind: "ended", outcome: "error", error: 'The extension "Agent probe" failed to load its agent part: SyntaxError: Unexpected token' });
+		expect(boardChanges[boardChanges.length - 1].change).not.toHaveProperty("failed");
+		expect((await conversations.conversation(project, task)).extensionFailure).toEqual({
+			runId: (ended as { runId: string }).runId,
+			id: "probe",
+			name: "Agent probe",
+			error: "SyntaxError: Unexpected token",
+		});
+	});
+
+	it("drops the failed extension from the view once a later turn starts", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-start", runId: "failed", at: "x", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "failed", at: "x", outcome: "error", piVersion: "1.7.0", promptSent: false, extension: { id: "probe", name: "Agent probe", error: "boom" } });
+		const { conversations } = service();
+		expect((await conversations.conversation(project, task)).extensionFailure).toMatchObject({ runId: "failed", id: "probe" });
+		appendLedger(taskDir(), { type: "run-start", runId: "next", at: "y", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "next", at: "y", outcome: "settled", piVersion: "1.7.0" });
+		expect((await conversations.conversation(project, task)).extensionFailure).toBeNull();
+	});
+
+	it("names no extension for an error that is not an agent part's", async () => {
+		const { conversations } = service({ agentExtensions: async () => [agentExt] }, undefined, null, {
+			result: { outcome: "error", error: "boom", extensionErrors: ["/dev3/own.ts: boom"] },
+		});
+		await conversations.send(project, task, "hi");
+		await vi.waitFor(() => expect(requests).toHaveLength(1));
+		release();
+		await settledPushes();
+		expect(pushes[pushes.length - 1]).toMatchObject({ kind: "turn-ended", error: "boom" });
+		expect(pushes[pushes.length - 1]).not.toHaveProperty("extension");
+	});
+});
+

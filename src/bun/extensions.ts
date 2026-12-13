@@ -6,6 +6,7 @@ import { withFileLock } from "./file-lock";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import {
+	EXTENSION_CHANGED_ERROR,
 	EXTENSION_AGENT_FILE,
 	EXTENSION_API_VERSION,
 	EXTENSION_MAIN_FILE,
@@ -100,6 +101,14 @@ async function updateTrustHashes(change: (file: ExtensionTrustHashesFile) => voi
 	});
 }
 
+const stateListeners = new Set<() => void>();
+
+/** Called after every write of the store's state (enable, consent, the kill switch, remove); returns the unsubscribe. */
+export function onExtensionsStateChanged(listener: () => void): () => void {
+	stateListeners.add(listener);
+	return () => stateListeners.delete(listener);
+}
+
 /** Read-modify-write under the file lock, so two windows toggling at once never lose a change. */
 export async function updateExtensionsState(change: (state: ExtensionsStateFile) => void): Promise<ExtensionsStateFile> {
 	const filePath = stateFilePath();
@@ -109,6 +118,13 @@ export async function updateExtensionsState(change: (state: ExtensionsStateFile)
 		const normalized = normalizeExtensionsState(state);
 		await mkdir(DEV3_HOME, { recursive: true });
 		await atomicWriteFile(filePath, JSON.stringify(normalized, null, 2));
+		for (const listener of stateListeners) {
+			try {
+				listener();
+			} catch {
+				// A listener's failure never fails the user's toggle.
+			}
+		}
 		return normalized;
 	});
 }
@@ -249,7 +265,7 @@ function inspectionOf(folder: ExtensionFolder, sourcePath: string, records: Trus
 	};
 }
 
-export const EXTENSION_CHANGED_WHILE_REVIEWING = "The extension changed while you were reviewing it: open it again to see what it does now";
+export const EXTENSION_CHANGED_WHILE_REVIEWING = `The extension changed while you were reviewing it: open it again to see what it does now (${EXTENSION_CHANGED_ERROR})`;
 
 /** Consent covers the code the user was shown: a folder whose files changed since then is refused, never pinned. */
 function assertReviewed(folder: ExtensionFolder, reviewedCodeHash: string): void {
@@ -372,6 +388,9 @@ export async function readExtensionSource(id: string): Promise<string> {
 /** An agent part a dev3 turn may load: the copy in the store, and the hash the user consented to. */
 export interface ActiveAgentExtension {
 	id: string;
+	/** The manifest's name, for a turn that names the extension that failed it. */
+	name: string;
+	/** The consented bytes, copied to `<id>/<agentSha256>.js`: what a turn imports, never `agent.js` itself. */
 	path: string;
 	agentSha256: string;
 }
@@ -390,7 +409,28 @@ export async function activeAgentExtensions(turn: { foreignCode: boolean }): Pro
 	for (const ext of overview.extensions) {
 		const agentSha256 = pinned[ext.id]?.agentSha256;
 		if (ext.status !== "active" || !ext.manifest?.agent || !agentSha256) continue;
-		active.push({ id: ext.id, path: join(extensionsDir(), ext.id, EXTENSION_AGENT_FILE), agentSha256 });
+		const path = await consentedAgentCopy(ext.id, agentSha256);
+		if (path) active.push({ id: ext.id, name: ext.manifest.name, path, agentSha256 });
 	}
 	return active;
+}
+
+const AGENT_COPY = /^[0-9a-f]{64}\.js$/;
+
+/**
+ * `agent.js` read once, checked against its pin, and written to a file named by its hash (review 2593 W3): a turn
+ * imports bytes that were checked, the worker checks them again, and a re-consented update is a new path, so pi's
+ * module cache never serves the old one. Older copies go. Null when the file no longer matches the pin.
+ */
+export async function consentedAgentCopy(id: string, agentSha256: string): Promise<string | null> {
+	const dir = join(extensionsDir(), id);
+	const bytes = await readFile(join(dir, EXTENSION_AGENT_FILE)).catch(() => null);
+	if (!bytes || sha256(bytes) !== agentSha256) return null;
+	const target = join(dir, `${agentSha256}.js`);
+	const existing = await readFile(target).catch(() => null);
+	if (!existing || sha256(existing) !== agentSha256) await atomicWriteFile(target, bytes);
+	for (const name of await readdir(dir)) {
+		if (AGENT_COPY.test(name) && name !== `${agentSha256}.js`) await rm(join(dir, name), { force: true });
+	}
+	return target;
 }

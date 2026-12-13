@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { agentImportRefusal } from "../harness/trusted-extensions";
 import {
 	EXTENSION_API_VERSION,
 	contributesToHarness,
@@ -134,6 +135,22 @@ describe("the harness example extension", () => {
 			expect(result.manifest.contributes[kind]?.length, kind).toBeGreaterThan(0);
 			for (const item of result.manifest.contributes[kind] ?? []) expect(code).toContain(`"${extensionItemId("conversation-extras", item.id)}"`);
 		}
+	});
+});
+
+describe("the agent part example extension", () => {
+	it("is a valid agent-only manifest for this API version, and imports only what an agent part may", () => {
+		const dir = join(__dirname, "../../../examples/agent-extension");
+		const result = validateExtensionManifest(JSON.parse(readFileSync(join(dir, "dev3-extension.json"), "utf8")), "todo-count");
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(satisfiesRange(EXTENSION_API_VERSION, result.manifest.engines.dev3)).toBe(true);
+		expect(result.manifest).toMatchObject({ agent: "agent.js" });
+		expect(result.manifest.main).toBeUndefined();
+		const code = readFileSync(join(dir, "agent.js"), "utf8");
+		const literalImports = (text: string) => [...text.matchAll(/(?:from |import\(|require\()"([^"]+)"/g)].map((m) => ({ path: m[1] }));
+		expect(literalImports(code).map((i) => i.path)).toEqual(["node:fs", "node:path"]);
+		expect(agentImportRefusal(code, literalImports)).toBeNull();
 	});
 });
 

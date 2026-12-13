@@ -72,6 +72,7 @@ const defaultDeps: ConversationDeps = {
 	defaultModel: (accountId) => harnessAccountDefaultModel(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	account: (accountId) => harnessAccount(accountId),
 	worker: harnessAccountWorker,
+	agentExtensions: async (turn) => (await import("../extensions")).activeAgentExtensions(turn),
 	push: (event) => getPushMessage()?.("harnessConversationEvent", event),
 	bundledPiVersion: () => {
 		const paths = harnessRuntimePaths();

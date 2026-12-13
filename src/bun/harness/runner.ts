@@ -1,5 +1,5 @@
 /**
- * The only door to the harness: one worker per account, and none at all while
+ * The only door to the harness: one worker per account and agent extension set, and none at all while
  * `experimentalOwnHarness` is off. While off, nothing here spawns a worker, so the pi chunk is
  * never imported and costs only its bytes on disk (design D1, "Packaging and version").
  */
@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessAccountWorker, type HarnessWorkerPolicy } from "./account-worker";
+import { onExtensionsStateChanged } from "../extensions";
 import { markDev3HostThread } from "./lock";
 
 export interface HarnessRuntimePaths {
@@ -19,6 +20,8 @@ export interface HarnessAccount {
 	/** The account's pi config dir (`PI_CODING_AGENT_DIR`). */
 	agentDir: string;
 	env?: Record<string, string>;
+	/** The agent extensions its turns load (`TurnAgentExtensions.set`): each set gets a worker of its own. */
+	extensionSet?: string;
 }
 
 export class HarnessUnavailableError extends Error {
@@ -33,9 +36,35 @@ export class HarnessUnavailableError extends Error {
 
 let paths: HarnessRuntimePaths | null = null;
 let workerPolicy: Partial<HarnessWorkerPolicy> = {};
-const workers = new Map<string, { worker: HarnessAccountWorker; config: string }>();
+/** By account and agent extension set: module state an extension leaves never reaches a turn that did not load it. */
+const workers = new Map<string, { accountId: string; extensionSet: string; worker: HarnessAccountWorker; config: string }>();
+
+function workerKey(account: HarnessAccount): string {
+	return JSON.stringify([account.id, account.extensionSet ?? ""]);
+}
+
+function accountEntries(accountId: string) {
+	return [...workers.entries()].filter(([, entry]) => entry.accountId === accountId);
+}
 /** Replaced after an account change, still finishing their turns. */
 const retired = new Set<HarnessAccountWorker>();
+let stopWatchingExtensions: (() => void) | null = null;
+
+function retireEntry(key: string, reason: string): void {
+	const entry = workers.get(key);
+	if (!entry) return;
+	workers.delete(key);
+	entry.worker.retire(reason);
+	if (entry.worker.isAlive) retired.add(entry.worker);
+}
+
+/**
+ * Every worker that loaded agent extensions: their live turns finish, then they stop, so code the user disabled or
+ * replaced does not idle on (review 2594 W2). The empty-set workers, a foreign turn's included, are not touched.
+ */
+export function retireHarnessExtensionWorkers(reason: string): void {
+	for (const [key, entry] of [...workers]) if (entry.extensionSet) retireEntry(key, reason);
+}
 
 /** What a worker was spawned with: a rotated key or a moved agent dir needs a new worker. */
 function accountConfig(account: HarnessAccount): string {
@@ -48,6 +77,8 @@ export function configureHarnessRuntime(appRoot: string, policy: Partial<Harness
 	// Every dev3 entry (desktop, headless) configures the harness at boot; no harness worker ever does.
 	markDev3HostThread();
 	workerPolicy = policy;
+	stopWatchingExtensions?.();
+	stopWatchingExtensions = onExtensionsStateChanged(() => retireHarnessExtensionWorkers("the installed agent extensions changed"));
 	paths = {
 		workerPath: join(appRoot, "workers", "harness-worker.js"),
 		chunkPath: join(appRoot, "harness", "pi-sdk.js"),
@@ -65,7 +96,9 @@ export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWor
 	}
 	if (!paths) throw new HarnessUnavailableError("not-configured", "The harness runtime paths were never configured");
 	const config = accountConfig(account);
-	const existing = workers.get(account.id);
+	const key = workerKey(account);
+	for (const [other, entry] of [...workers]) if (!entry.worker.isAlive) workers.delete(other);
+	const existing = workers.get(key);
 	if (existing?.worker.isAlive) {
 		if (existing.config === config) return existing.worker;
 		existing.worker.retire("the account's settings changed");
@@ -85,7 +118,14 @@ export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWor
 		quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
 		policy: workerPolicy,
 	});
-	workers.set(account.id, { worker, config });
+	const extensionSet = account.extensionSet ?? "";
+	// One set per account at a time: the old set is what the user disabled or replaced.
+	if (extensionSet) {
+		for (const [other, entry] of [...workers]) {
+			if (entry.accountId === account.id && entry.extensionSet && entry.extensionSet !== extensionSet) retireEntry(other, "the account's agent extensions changed");
+		}
+	}
+	workers.set(key, { accountId: account.id, extensionSet, worker, config });
 	return worker;
 }
 
@@ -115,18 +155,18 @@ export function harnessSignInWorker(account: HarnessAccount): HarnessAccountWork
 
 /** The account's credentials changed on disk: live turns finish, the next turn starts a fresh worker that reads them. */
 export function retireHarnessAccountWorker(accountId: string, reason: string): void {
-	const entry = workers.get(accountId);
-	if (!entry) return;
-	workers.delete(accountId);
-	entry.worker.retire(reason);
-	if (entry.worker.isAlive) retired.add(entry.worker);
+	for (const [key, entry] of accountEntries(accountId)) {
+		workers.delete(key);
+		entry.worker.retire(reason);
+		if (entry.worker.isAlive) retired.add(entry.worker);
+	}
 }
 
 /** The account is gone (removed): its worker stops at once, live turns end `interrupted`. */
 export async function stopHarnessAccountWorker(accountId: string, reason: string): Promise<void> {
-	const entry = workers.get(accountId);
-	workers.delete(accountId);
-	await entry?.worker.terminate(reason);
+	const entries = accountEntries(accountId);
+	for (const [key] of entries) workers.delete(key);
+	await Promise.all(entries.map(([, entry]) => entry.worker.terminate(reason)));
 }
 
 export function liveHarnessWorkerCount(): number {
@@ -144,6 +184,8 @@ export async function stopAllHarnessWorkers(reason: string): Promise<void> {
 
 export function _resetHarnessRuntime(): void {
 	paths = null;
+	stopWatchingExtensions?.();
+	stopWatchingExtensions = null;
 	workers.clear();
 	retired.clear();
 }

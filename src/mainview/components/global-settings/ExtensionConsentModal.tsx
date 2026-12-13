@@ -112,17 +112,20 @@ export default function ExtensionConsentModal({
 				<p id="extension-consent-intro" className="rounded-xl bg-warning/10 px-3.5 py-2.5 text-warning-strong text-sm">
 					{t("extensions.consent.intro", { name: manifest.name, publisher: manifest.publisher })}
 				</p>
-				<div>
-					<p className="text-fg text-sm font-semibold mb-1.5">{t("extensions.consent.canTitle")}</p>
-					<ul className="list-disc pl-5 space-y-1 text-fg-2 text-sm">
-						<li>{t("extensions.consent.canRead")}</li>
-						<li>{t("extensions.consent.canAct")}</li>
-						<li>{t("extensions.consent.canRun")}</li>
-					</ul>
-				</div>
+				{/* What the UI bundle can do: an agent-only extension has none (2593 N3). */}
+				{manifest.main && (
+					<div data-testid="extension-consent-ui-risks">
+						<p className="text-fg text-sm font-semibold mb-1.5">{t("extensions.consent.canTitle")}</p>
+						<ul className="list-disc pl-5 space-y-1 text-fg-2 text-sm">
+							<li>{t("extensions.consent.canRead")}</li>
+							<li>{t("extensions.consent.canAct")}</li>
+							<li>{t("extensions.consent.canRun")}</li>
+						</ul>
+					</div>
+				)}
 				{manifest.agent && (
 					<div data-testid="extension-consent-agent-risks">
-						<p className="text-fg text-sm font-semibold mb-1.5">{t("extensions.consent.agentTitle")}</p>
+						<p className="text-fg text-sm font-semibold mb-1.5">{t(manifest.main ? "extensions.consent.agentTitle" : "extensions.consent.agentOnlyTitle")}</p>
 						<ul className="list-disc pl-5 space-y-1 text-fg-2 text-sm">
 							<li>{t("extensions.consent.agentRuns")}</li>
 							<li>{t("extensions.consent.agentReads")}</li>
