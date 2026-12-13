@@ -7,9 +7,9 @@
  */
 import { heapStats } from "bun:jsc";
 import { createRequire } from "node:module";
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
+import { AccountFilesRefused, createAccountRuntime } from "../harness/account-dir";
 import {
 	HEARTBEAT_INTERVAL_MS,
 	type HarnessModelInfo,
@@ -94,10 +94,7 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 		return { error: String((error as Error)?.message ?? error) };
 	}
 	try {
-		const runtime = await pi.ModelRuntime.create({
-			authPath: join(config.agentDir, "auth.json"),
-			modelsPath: join(config.agentDir, "models.json"),
-		});
+		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
 		const available = await runtime.getAvailable();
 		return { models: available.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id })) };
 	} catch (error) {
@@ -108,11 +105,7 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 /** A runtime over the account's own auth.json, for a sign-in: no catalog refresh, no network until a flow asks. */
 async function signInRuntime(): Promise<SignInRuntime> {
 	const pi = await whileLoadingCode(loadPi);
-	return (await pi.ModelRuntime.create({
-		authPath: join(config.agentDir, "auth.json"),
-		modelsPath: join(config.agentDir, "models.json"),
-		refreshOnCreate: false,
-	})) as unknown as SignInRuntime;
+	return (await createAccountRuntime(pi.ModelRuntime, config.agentDir, { refreshOnCreate: false })) as unknown as SignInRuntime;
 }
 
 const signIns = new Map<string, SignInHandle>();
@@ -134,7 +127,8 @@ async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}
 	try {
 		runtime = await signInRuntime();
 	} catch (error) {
-		piModule = null;
+		// A refused account file leaves the loaded pi alone; only a failed load is retried from scratch.
+		if (!(error instanceof AccountFilesRefused)) piModule = null;
 		const message = String((error as Error)?.message ?? error);
 		if (request.op === "sign-in-providers") post({ type: "sign-in-providers", requestId: request.requestId, error: message });
 		else if (request.op === "sign-out") post({ type: "sign-out", requestId: request.requestId, error: message });

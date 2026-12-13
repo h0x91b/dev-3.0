@@ -6,7 +6,10 @@
  * file never imports pi itself — only types, which the bundler erases.
  */
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { AccountFilesRefused, createAccountRuntime, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
@@ -75,6 +78,29 @@ const TERMINAL_ONLY_SKILLS: ReadonlySet<string> = new Set(["dev3", "dev3-tmux"])
 export function withoutTerminalSkills<T extends { skills: { name: string }[] }>(base: T): T {
 	return { ...base, skills: base.skills.filter((skill) => !TERMINAL_ONLY_SKILLS.has(skill.name)) };
 }
+
+/**
+ * What a turn's loader reads besides dev3's own list. pi auto-loads extensions, packages, skills, prompt
+ * templates, themes and a `SYSTEM.md` from the agent dir, with no consent; the harness turns all of that off.
+ * Skills keep `~/.agents/skills` (HOME as pi reads it), where dev3 installs its own.
+ */
+export function harnessLoaderSources(extensionPaths: string[] = [], home = process.env.HOME || homedir()) {
+	const sharedSkills = join(home, ".agents", "skills");
+	return {
+		noExtensions: true,
+		additionalExtensionPaths: extensionPaths,
+		noSkills: true,
+		additionalSkillPaths: existsSync(sharedSkills) ? [sharedSkills] : [],
+		noPromptTemplates: true,
+		noThemes: true,
+		// A set source is never discovered: `<agentDir>/SYSTEM.md` would replace pi's base prompt. Empty means pi's own.
+		systemPrompt: "",
+		systemPromptOverride: () => undefined,
+	};
+}
+
+/** No `mcp.json` from the account dir or the project: MCP comes back as a list dev3 asks consent for (H5). */
+export const NO_MCP_CONFIG = () => ({ servers: [], errors: [] });
 
 export const ASK_USER_TOOL = "ask_user";
 export const MAX_ASK_USER_OPTIONS = 6;
@@ -381,10 +407,14 @@ export function startHarnessTurn(
 	};
 
 	const run = async (): Promise<void> => {
-		const modelRuntime = await pi.ModelRuntime.create({
-			authPath: join(agentDir, "auth.json"),
-			modelsPath: join(agentDir, "models.json"),
-		});
+		let modelRuntime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>;
+		try {
+			modelRuntime = await createAccountRuntime(pi.ModelRuntime, agentDir);
+		} catch (error) {
+			if (!(error instanceof AccountFilesRefused)) throw error;
+			finish("refused", error.message);
+			return;
+		}
 		const existing = pi.SessionManager.findById(request.cwd, request.sessionId, request.sessionDir);
 		// Before open(): opening migrates an older header in place, and must never touch a newer one.
 		sessionHeaderVersion = existing ? readSessionHeaderVersion(existing) : undefined;
@@ -407,7 +437,8 @@ export function startHarnessTurn(
 
 		// projectTrusted: false at construction, so the project's .pi/settings.json is not even read
 		// before trust is resolved (the SDK default is `?? true`).
-		const settingsManager = pi.SettingsManager.create(request.cwd, agentDir, { projectTrusted: false });
+		// Built over pi's own file storage, without the settings that load or run code (`withoutCodeSettings`).
+		const settingsManager = pi.SettingsManager.fromStorage(withoutCodeSettings(new pi.FileSettingsStorage(request.cwd, agentDir)), { projectTrusted: false });
 		pinSettingsOverrides(settingsManager, {
 			...PI_PRIVACY_SETTINGS,
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
@@ -423,8 +454,9 @@ export function startHarnessTurn(
 			cwd: request.cwd,
 			agentDir,
 			settingsManager,
-			appendSystemPrompt: request.appendSystemPrompt,
-			additionalExtensionPaths: request.extensionPaths ?? [],
+			// Never undefined: pi would then discover an `APPEND_SYSTEM.md` in the agent dir or the project.
+			appendSystemPrompt: request.appendSystemPrompt ?? [],
+			...harnessLoaderSources(request.extensionPaths),
 			agentsFilesOverride: (base) => ({ agentsFiles: contextFilesFor(base.agentsFiles, request.cwd, request.foreignCode) }),
 			// The terminal protocol would contradict the harness body this turn carries (no panes, turns own the status).
 			skillsOverride: withoutTerminalSkills,
@@ -436,7 +468,7 @@ export function startHarnessTurn(
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
-				{ name: "mcp", factory: pi.createMcpExtension(), replaceable: true },
+				{ name: "mcp", factory: pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
 				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
 			],
 		});

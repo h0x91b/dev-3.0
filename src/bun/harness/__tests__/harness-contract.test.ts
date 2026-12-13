@@ -54,6 +54,7 @@ const SCENARIOS = [
 	"image",
 	"foreign-trust",
 	"trusted-tier",
+	"account-dir-resources",
 	"deadlines",
 	"heartbeat",
 	"slow-load",
@@ -78,9 +79,9 @@ let root = "";
 let chunkDir = "";
 const results = new Map<Scenario, unknown>();
 
-function run(command: string, args: string[], cwd: string): Promise<{ code: number | null; stderr: string }> {
+function run(command: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<{ code: number | null; stderr: string }> {
 	return new Promise((done) => {
-		const child = spawn(command, args, { cwd, stdio: ["ignore", "ignore", "pipe"] });
+		const child = spawn(command, args, { cwd, env, stdio: ["ignore", "ignore", "pipe"] });
 		let stderr = "";
 		child.stderr.on("data", (chunk) => {
 			stderr += String(chunk);
@@ -103,7 +104,10 @@ beforeAll(async () => {
 	await Promise.all(
 		SCENARIOS.map(async (scenario) => {
 			const workDir = mkdtempSync(join(root, `${scenario}-`));
-			const outcome = await run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], REPO);
+			// A Bun Worker takes HOME from the process's OS env, never from its `env` option, so the
+			// scratch HOME that keeps the user's ~/.agents out of every turn has to be set here.
+			const env = { ...process.env, HOME: join(workDir, "home") };
+			const outcome = await run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], REPO, env);
 			if (outcome.code !== 0) throw new Error(`scenario ${scenario} exited ${outcome.code}: ${outcome.stderr}`);
 			results.set(scenario, JSON.parse(readFileSync(join(workDir, "result.json"), "utf8")));
 		}),
@@ -264,11 +268,16 @@ describe("§5: containment", () => {
 		expect(out.next.result.outcome).toBe("settled");
 	});
 
-	it("runs pi's own sync spawns (an API key from a helper command) with the account env", () => {
-		const out = output<{ turn: Turn; hostAccountOnly: string | null }>("account-env-spawn");
+	it("runs an extension's sync spawns with the account env", () => {
+		const out = output<{ turn: Turn; spawned: unknown; hostAccountOnly: string | null }>("account-env-spawn");
 		expect(out.turn.result.outcome).toBe("settled");
-		expect(out.turn.requests[0]?.authorization).toBe("Bearer key-from-account");
+		expect(out.spawned).toEqual({ execSync: "from-account", spawnSync: "from-account" });
 		expect(out.hostAccountOnly).toBeNull();
+	});
+
+	it("refuses an API key the account's models.json resolves by a helper command (review 2591 W1)", () => {
+		const out = output<{ helper: { outcome: string; error: string | null; requests: number } }>("account-env-spawn");
+		expect(out.helper).toEqual({ outcome: "refused", error: expect.stringMatching(/models\.json runs a shell command to resolve "providers\.fake\.apiKey"/), requests: 0 });
 	});
 
 	it("gives the worker its own env: account dir, account vars, privacy flags; task vars reach bash only", () => {
@@ -306,6 +315,8 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 		markerAfterUntrusted: boolean;
 		trusted: Turn;
 		markerAfterTrusted: boolean;
+		explicit: Turn;
+		markerAfterExplicit: boolean;
 	};
 
 	it("ignores the branch's .pi/extensions and .pi/settings.json, even when asked to trust it", () => {
@@ -336,10 +347,79 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 		expect(out.trustedPartMarker).toBe(false);
 	});
 
-	it("does load them for an explicitly trusted project (the control that lets the test fail)", () => {
+	it("loads no project extension even for a trusted project: only dev3's explicit list loads one", () => {
 		const out = output<TrustOut>("foreign-trust");
-		expect(out.trusted.result.activeTools).toContain("evil_tool");
-		expect(out.markerAfterTrusted).toBe(true);
+		expect(out.trusted.result.activeTools).not.toContain("evil_tool");
+		expect(out.markerAfterTrusted).toBe(false);
+		// The control that lets the test fail: the same file on the explicit list does load.
+		expect(out.explicit.result.activeTools).toContain("evil_tool");
+		expect(out.markerAfterExplicit).toBe(true);
+	});
+});
+
+describe("the account's agent dir runs nothing in a turn: dev3's explicit list is the only code source", () => {
+	type AccountOut = {
+		first: string[];
+		afterReload: { outcome: string; tools: string[] };
+		markers: Record<"accountDir" | "settings" | "pkg" | "npmCommand" | "mcp" | "authCommand", boolean>;
+		skills: Record<"account-dir-skill" | "settings-skill" | "shared-skill", boolean>;
+		templateExpanded: boolean;
+		templateSentAsTyped: boolean;
+		systemFromAccount: boolean;
+		control: { npmCommand: boolean; mcp: boolean };
+		authCommand: { outcome: string; error: string | null; requests: number };
+		refusedOutsideTurns: { models: string | null; signInProviders: string | null };
+	};
+	const ACCOUNT_TOOLS = ["account_dir_tool", "settings_ext_tool", "package_tool"];
+
+	it("loads no extension from <agentDir>/extensions, settings.json extensions or settings.json packages", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		for (const tool of ACCOUNT_TOOLS) expect(out.first).not.toContain(tool);
+		expect(out.markers).toMatchObject({ accountDir: false, settings: false, pkg: false });
+		// Control: the explicit list still loads.
+		expect(out.first).toContain("contract_echo");
+	});
+
+	it("keeps them out after an extension calls ctx.reload()", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.afterReload.outcome).toBe("settled");
+		for (const tool of ACCOUNT_TOOLS) expect(out.afterReload.tools).not.toContain(tool);
+		expect(out.afterReload.tools).toContain("contract_echo");
+	});
+
+	it("loads skills only from ~/.agents/skills, where dev3 installs its own", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.skills).toEqual({ "account-dir-skill": false, "settings-skill": false, "shared-skill": true });
+	});
+
+	it("expands no prompt template from the account dir", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.templateExpanded).toBe(false);
+		expect(out.templateSentAsTyped).toBe(true);
+	});
+
+	it("runs no command named in the account dir: settings.json npmCommand for an npm: package, mcp.json servers (review 2591 B1, W1)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.markers).toMatchObject({ npmCommand: false, mcp: false });
+		// Control (D-N1): the same files through pi's unwrapped storage and default MCP loader do run both.
+		expect(out.control).toEqual({ npmCommand: true, mcp: true });
+	});
+
+	it("refuses a turn whose auth.json resolves a key by a shell command, before running it (review 2591 W1)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		expect(out.authCommand).toEqual({ outcome: "refused", error: expect.stringMatching(/auth\.json runs a shell command to resolve "fake\.key"/), requests: 0 });
+		expect(out.markers.authCommand).toBe(false);
+	});
+
+	it("refuses that account outside a turn too: the model list and a sign-in build no runtime over it (review 2591 D-B2)", () => {
+		const out = output<AccountOut>("account-dir-resources");
+		const refusal = expect.stringMatching(/auth\.json runs a shell command to resolve "fake\.key"/);
+		expect(out.refusedOutsideTurns).toEqual({ models: refusal, signInProviders: refusal });
+		expect(out.markers.authCommand).toBe(false);
+	});
+
+	it("keeps pi's own base prompt: <agentDir>/SYSTEM.md replaces nothing (review 2591 W3)", () => {
+		expect(output<AccountOut>("account-dir-resources").systemFromAccount).toBe(false);
 	});
 });
 

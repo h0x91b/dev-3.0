@@ -3,6 +3,8 @@
 // `quickjs-wasi/quickjs.wasm` cannot be resolved, so the worker points codemode at the shipped copy.
 export * from "@earendil-works/pi-coding-agent";
 export { setEmbeddedQuickJSWasmPath } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/config.js";
+// The file storage pi's SettingsManager.create() uses, not re-exported: a turn wraps it to drop code settings.
+export { FileSettingsStorage } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/settings-manager.js";
 // Runs a call the user approved through the session's own tools, outside a model turn (H4b-2a).
 export { runToolCall } from "@earendil-works/pi-agent-core";
 // What pi hands `tool_call` handlers: the approval gate hashes it to see that a Run runs what was approved.
