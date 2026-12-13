@@ -7,6 +7,7 @@ import { ToolCard } from "../HarnessBlocks";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta } from "../useHarnessConversation";
+import { _resetComposerMemory } from "../HarnessComposer";
 
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
@@ -51,6 +52,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		queued: 0,
 		question: null,
 		approval: null,
+		unsentTurn: null,
 		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice },
 		...over,
 	};
@@ -77,6 +79,7 @@ const input = () => screen.getByRole("textbox", { name: "Message" }) as HTMLText
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	_resetComposerMemory();
 	request.getHarnessConversation.mockResolvedValue(conversation());
 	request.sendHarnessMessage.mockResolvedValue({ runId: "run-1" });
 	request.abortHarnessTurn.mockResolvedValue({ aborted: true });
@@ -434,6 +437,41 @@ describe("HarnessConversationView", () => {
 			await waitFor(() => expect(input().value).toBe("do not lose me"));
 		});
 
+		it("says why in a conversation with no messages yet, where a refused first message is likeliest (review 2595 W2)", async () => {
+			await sendAndWaitForClear("first ever");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "extensions failed to load", notRun: true });
+			await waitFor(() => expect(input().value).toBe("first ever"));
+			expect(screen.getByRole("heading", { name: "Start the conversation" })).toBeInTheDocument();
+			expect(screen.getByTestId("harness-turn-end")).toHaveTextContent("The turn ended with an error: extensions failed to load");
+		});
+
+		it("gives it back after a Stop pressed before the prompt went out (review 2595 N3)", async () => {
+			await sendAndWaitForClear("stopped early");
+			push({ runId: "run-1", kind: "turn-ended", outcome: "aborted", notRun: true });
+			await waitFor(() => expect(input().value).toBe("stopped early"));
+		});
+
+		it("gives it back after the user switched tasks while the turn ended (review 2595 W1)", async () => {
+			const view = (taskId: string) => (
+				<I18nProvider>
+					<HarnessConversationView projectId={ids.projectId} taskId={taskId} navigate={vi.fn()} />
+				</I18nProvider>
+			);
+			const { rerender } = render(view("t1"));
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			fireEvent.change(input(), { target: { value: "across tasks" } });
+			fireEvent.click(screen.getByRole("button", { name: "Send" }));
+			await waitFor(() => expect(input().value).toBe(""));
+			rerender(view("t2"));
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "extensions failed to load", notRun: true });
+			expect(input().value).toBe("");
+			request.getHarnessConversation.mockResolvedValue(conversation({ unsentTurn: { runId: "run-1", outcome: "error", error: "extensions failed to load" } }));
+			rerender(view("t1"));
+			await waitFor(() => expect(input().value).toBe("across tasks"));
+			expect(screen.getByTestId("harness-turn-end")).toHaveTextContent("extensions failed to load");
+		});
+
 		it("puts it ahead of what the user started typing since", async () => {
 			await sendAndWaitForClear("first");
 			fireEvent.change(input(), { target: { value: "second" } });
@@ -456,8 +494,6 @@ describe("HarnessConversationView", () => {
 
 		it("leaves the composer empty when the prompt was sent, failed or not", async () => {
 			await sendAndWaitForClear("this one ran");
-			// The end line shows under a transcript, which the end reads back.
-			request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", text: "earlier", at: "" }] }));
 			push({ runId: "run-1", kind: "turn-ended", outcome: "error", error: "provider down" });
 			await screen.findByTestId("harness-turn-end");
 			expect(input().value).toBe("");
@@ -465,8 +501,6 @@ describe("HarnessConversationView", () => {
 
 		it("never restores a message this window did not send", async () => {
 			await sendAndWaitForClear("mine");
-			// The end line shows under a transcript, which the end reads back.
-			request.getHarnessConversation.mockResolvedValue(conversation({ messages: [{ id: "u1", role: "user", text: "earlier", at: "" }] }));
 			push({ runId: "run-other", kind: "turn-ended", outcome: "error", notRun: true });
 			await screen.findByTestId("harness-turn-end");
 			expect(input().value).toBe("");

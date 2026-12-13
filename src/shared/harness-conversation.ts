@@ -183,6 +183,8 @@ export interface HarnessConversation {
 	question: HarnessQuestion | null;
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
 	approval: HarnessApproval | null;
+	/** The newest turn ended before its prompt reached the model; null while a turn runs. */
+	unsentTurn: { runId: string; outcome: string; error?: string } | null;
 	composer: HarnessComposerState;
 }
 

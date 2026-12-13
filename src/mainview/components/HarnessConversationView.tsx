@@ -418,6 +418,9 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 
 	const { composer, interrupted, newerVersion, queued } = state.conversation;
 	const running = runningRunIdOf(state.conversation, live);
+	// A turn that never sent its prompt still says why after a reopen, and its window gets the text back (review 2595 W1).
+	const unsent = running === null ? state.conversation.unsentTurn : null;
+	const shownEnd: HarnessTurnEnd | null = ended ?? (unsent ? { runId: unsent.runId, outcome: unsent.outcome, error: unsent.error, notRun: true } : null);
 	// The host's own record of the question, not one read from the transcript; gone once any turn starts.
 	const pendingQuestion = running === null && !newerVersion ? state.conversation.question : null;
 	// The host's record of the parked batch (H4b-2a), with its expiry checked on the host.
@@ -450,6 +453,8 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 						<div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
 							<h2 className="text-sm font-medium text-fg-2 text-balance">{t("harness.emptyTitle")}</h2>
 							{composer.choice && <p className="max-w-sm text-xs text-fg-muted text-pretty">{t("harness.emptyBody", { model })}</p>}
+							{/* The first message is the likeliest to be refused before it runs: its reason shows here too (review 2595 W2). */}
+							{shownEnd && <div className="mt-3"><TurnEndLine end={shownEnd} /></div>}
 						</div>
 					) : (
 						<div ref={followContent} className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-5">
@@ -506,7 +511,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 									{t("harness.interrupted")}
 								</p>
 							)}
-							{!live && ended && !(ended.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && <TurnEndLine end={ended} />}
+							{!live && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && <TurnEndLine end={shownEnd} />}
 						</div>
 					)}
 					</OpenToolsContext.Provider>
@@ -530,7 +535,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
-			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={ended} hibernated={hibernated} onWake={onWake} onModel={setModel} navigate={navigate} />
+			<HarnessComposer projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} navigate={navigate} />
 		</section>
 	);
 }

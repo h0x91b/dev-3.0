@@ -181,6 +181,16 @@ export function pendingApproval(records: LedgerRecord[]): (HarnessParked & { par
 	return end?.parked ? { ...end.parked, parkedAt: end.at } : null;
 }
 
+/** The newest turn, if it ended before its prompt reached the model: the window that sent it gets the text back. */
+export function unsentRun(records: LedgerRecord[]): { runId: string; outcome: HarnessTurnOutcome; error?: string } | null {
+	const current = currentConversation(records);
+	let last: string | null = null;
+	for (const record of current) if (record.type === "run-start") last = record.runId;
+	const end = last ? current.find((record): record is Extract<LedgerRecord, { type: "run-end" }> => record.type === "run-end" && record.runId === last) : undefined;
+	if (!end || end.promptSent !== false) return null;
+	return { runId: end.runId, outcome: end.outcome, ...(end.error ? { error: end.error } : {}) };
+}
+
 /** Turns that started and never ended: they died with the dev3 that ran them. */
 export function unfinishedRuns(records: LedgerRecord[]): string[] {
 	const open = new Set<string>();

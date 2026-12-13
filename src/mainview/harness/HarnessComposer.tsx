@@ -19,6 +19,12 @@ const NO_ACCOUNT_MESSAGE = {
 const drafts = new Map<string, string>();
 /** The message this window last sent per task, until its turn shows whether the prompt reached the model. */
 const sent = new Map<string, { text: string; runId: string | null }>();
+
+/** Tests only: what the composer remembers lives for the app, so each test starts without it. */
+export function _resetComposerMemory(): void {
+	drafts.clear();
+	sent.clear();
+}
 /** Models per account as last listed: shown at once, refreshed each time the list opens. */
 const modelCache = new Map<string, HarnessModelOption[]>();
 

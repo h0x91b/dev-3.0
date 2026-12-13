@@ -399,17 +399,30 @@ describe("harness conversations", () => {
 	});
 
 	it.each([
-		["a prompt that never reached the model", false, true],
-		["one that did", true, false],
-		["a worker that did not say", undefined, false],
-	])("says when a turn ended before its prompt was sent: %s", async (_name, promptSent, notRun) => {
-		const { conversations } = service({}, undefined, null, { result: { outcome: "error", error: "extensions failed to load", promptSent } });
+		["a prompt that never reached the model", "error", false, true],
+		["a Stop pressed before the prompt went out (review 2595 N3)", "aborted", false, true],
+		["one that did", "error", true, false],
+		["a worker that did not say", "error", undefined, false],
+	] as const)("says when a turn ended before its prompt was sent: %s", async (_name, outcome, promptSent, notRun) => {
+		const { conversations } = service({}, undefined, null, { result: { outcome, error: "extensions failed to load", promptSent } });
 		const { runId } = await conversations.send(project, task, "hello");
 		release();
 		await settledPushes();
 		const ended = pushes.find((push) => push.kind === "turn-ended" && push.runId === runId);
-		expect(ended).toMatchObject({ outcome: "error" });
+		expect(ended).toMatchObject({ outcome });
 		expect((ended as { notRun?: true }).notRun).toBe(notRun ? true : undefined);
+		// The view opened later, in this window or after a task switch, still learns it (review 2595 W1).
+		expect((await conversations.conversation(project, task)).unsentTurn).toEqual(notRun ? { runId, outcome, error: "extensions failed to load" } : null);
+	});
+
+	it("forgets an unsent turn once a later turn starts", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-start", runId: "unsent", at: "x", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "unsent", at: "x", outcome: "error", piVersion: "", promptSent: false });
+		const { conversations } = service();
+		expect((await conversations.conversation(project, task)).unsentTurn).toEqual({ runId: "unsent", outcome: "error" });
+		appendLedger(taskDir(), { type: "run-start", runId: "next", at: "y", pid: 1, instance: "gone" });
+		expect((await conversations.conversation(project, task)).unsentTurn).toBeNull();
 	});
 
 	it("stops a task's turn and waits for it to end, and never waits past its bound", async () => {

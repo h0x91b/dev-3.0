@@ -171,9 +171,11 @@ describe("harnessAccountWorker", () => {
 		harnessAccountWorker({ ...account, env: { KEY: "rotated" } });
 		expect(first.isAlive).toBe(true);
 		expect(liveHarnessWorkerCount()).toBe(2);
+		// Never handed to the worker, so the prompt provably did not reach pi (review 2595 N1).
 		await expect(first.runTurn(turn("r2"))).resolves.toMatchObject({
 			outcome: "interrupted",
 			error: "the account's settings changed",
+			promptSent: false,
 		});
 		await expect(live).resolves.toMatchObject({ outcome: "settled" });
 		expect(first.isAlive).toBe(false);
