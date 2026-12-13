@@ -1,5 +1,5 @@
 import { getPrimaryStopTarget } from "../../shared/types";
-import { AGENT_STATUS_HOOK_EVENTS, SELF_PARKING_HARNESSES, getAgentHookTargetStatus, hookMoveKeepsCustomColumn, type AgentStatusHookEvent } from "../../shared/agent-hooks";
+import { AGENT_STATUS_HOOK_EVENTS, SELF_PARKING_HARNESSES, getAgentHookTargetStatus, hookEventStartsTurn, hookMoveKeepsCustomColumn, type AgentStatusHookEvent } from "../../shared/agent-hooks";
 import { CLAUDE_STOP_FAILURE_ERRORS, describeClaudeStopFailure, describeCodexTurnError, type ClaudeStopFailureError } from "../../shared/agent-stop-failure";
 import type { Task } from "../../shared/types";
 import { getPushMessage, moveTask, pushCliAttention } from "../rpc-handlers";
@@ -92,7 +92,7 @@ export const agentHandlers: Record<string, Handler> = {
 						? claudeApprovals.stopBesideBusyMain(task.id, current.status, sessionId)
 						: claudeApprovals.stopParent(task.id, current.status, sessionId, stopTarget);
 				}
-				const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(params.sessionEnded === true ? "SessionEnd" : "Stop", target);
+				const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(false, target);
 				if (target && (target !== current.status || (current.customColumnId != null && !keepCustomColumn))) {
 					await moveTask({ projectId: task.projectId, taskId: task.id, newStatus: target, keepCustomColumn, ifStatus: current.status });
 				}
@@ -362,7 +362,9 @@ export const agentHandlers: Record<string, Handler> = {
 			&& target === rememberedResumeStatus;
 		let updated = task;
 		let moveAccepted = false;
-		const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(event, target);
+		// agy reports every model invocation as a prompt: only the first one after the pane's Stop starts a turn.
+		const agyMidTurn = harness === "agy" && event === "UserPromptSubmit" && (!hookPane || paneTurnOpen(task.id, hookPane));
+		const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(hookEventStartsTurn(event) && !agyMidTurn, target);
 		if (target !== null && (task.status !== target || (task.customColumnId != null && !keepCustomColumn))) {
 			updated = await moveTask({
 				taskId: task.id,

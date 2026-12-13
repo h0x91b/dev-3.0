@@ -23,7 +23,7 @@ async function applyMove(project: Project, task: Task, change: HarnessTurnChange
 	const move = harnessBoardMove(change, task.status);
 	if (!move) return;
 	let updated = task;
-	const keepCustomColumn = hookMoveKeepsCustomColumn(change.kind === "started" ? "UserPromptSubmit" : "Stop", move.status);
+	const keepCustomColumn = hookMoveKeepsCustomColumn(change.kind === "started", move.status);
 	if (task.status !== move.status || (task.customColumnId != null && !keepCustomColumn)) {
 		updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: move.status, keepCustomColumn, ifStatus: task.status, skipQuestionsBadge: true });
 	}

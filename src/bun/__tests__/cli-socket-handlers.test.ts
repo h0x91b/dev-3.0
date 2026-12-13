@@ -908,6 +908,30 @@ describe("task.agentHook", () => {
 		expect(storedTask).toMatchObject({ status: "in-progress", customColumnId: null });
 	});
 
+	it("counts only an agy PreInvocation after the pane's Stop as a new turn for the custom column", async () => {
+		const project = makeProject();
+		let storedTask = makeTask({ id: crypto.randomUUID(), status: "review-by-user" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockImplementation(async () => [storedTask]);
+		const move = vi.mocked(moveTask).getMockImplementation()!;
+		vi.mocked(moveTask).mockImplementation(async (params) => (storedTask = await move(params)));
+		// agy reports each model invocation as `UserPromptSubmit` (agy-hook.ts).
+		const hook = async (event: string) => {
+			const response = await handleRequest(makeRequest("task.agentHook", {
+				taskId: storedTask.id, projectId: project.id, harness: "agy", paneId: "%9", sessionId: "agy-conv", event,
+			}));
+			expect(response.ok).toBe(true);
+		};
+		await hook("UserPromptSubmit");
+		storedTask = { ...storedTask, customColumnId: "col-pending-review" };
+		await hook("UserPromptSubmit");
+		expect(storedTask).toMatchObject({ status: "in-progress", customColumnId: "col-pending-review" });
+		await hook("Stop");
+		expect(storedTask).toMatchObject({ status: "review-by-user", customColumnId: "col-pending-review" });
+		await hook("UserPromptSubmit");
+		expect(storedTask).toMatchObject({ status: "in-progress", customColumnId: null });
+	});
+
 	it("moves a Cursor task back to work on the user's reply, and parks it at turn end the way the others do", async () => {
 		const project = makeProject();
 		let storedTask = makeTask({ status: "user-questions" });

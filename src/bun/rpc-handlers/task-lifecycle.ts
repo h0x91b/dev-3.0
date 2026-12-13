@@ -386,6 +386,9 @@ export async function moveTask(params: {
 	if (params.newStatus === undefined && params.customColumnId === undefined) {
 		throw new Error("A lifecycle move requires a status or custom column");
 	}
+	if (params.keepCustomColumn && params.customColumnId !== undefined) {
+		throw new Error("keepCustomColumn keeps the card's own column: it takes no customColumnId");
+	}
 	return dispatchLifecycleEvent(params.projectId, params.taskId, {
 		type: "moveRequested",
 		target: params.newStatus === undefined

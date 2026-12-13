@@ -15521,6 +15521,20 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 		expect(result.customColumnId).toBe("col-aaa");
 	});
 
+	it("changes only the status of a card kept in its custom column, and clears the column without keepCustomColumn", async () => {
+		const col = { id: "col-aaa", name: "Alpha", color: "#ff0000", llmInstruction: "" };
+		const project = makeProject({ customColumns: [col] });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+
+		mockTaskWrites(makeTask({ status: "in-progress", customColumnId: "col-aaa" }));
+		const kept = await handlers.moveTask({ taskId: "task-1", projectId: "proj-1", newStatus: "review-by-user", keepCustomColumn: true });
+		expect(kept).toMatchObject({ status: "review-by-user", customColumnId: "col-aaa" });
+
+		mockTaskWrites(makeTask({ status: "in-progress", customColumnId: "col-aaa" }));
+		const cleared = await handlers.moveTask({ taskId: "task-1", projectId: "proj-1", newStatus: "review-by-user" });
+		expect(cleared).toMatchObject({ status: "review-by-user", customColumnId: null });
+	});
+
 	it("resumes completed task when moved to custom column", async () => {
 		const col = { id: "col-aaa", name: "Alpha", color: "#ff0000", llmInstruction: "" };
 		const project = makeProject({ customColumns: [col] });
