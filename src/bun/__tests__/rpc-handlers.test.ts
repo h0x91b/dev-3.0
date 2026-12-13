@@ -11633,8 +11633,9 @@ describe("handlers.getProjectPtyUrl", () => {
 		vi.mocked(pty.hasSession).mockReturnValue(false);
 		vi.mocked(pty.hasDeadSession).mockReturnValue(false);
 		vi.mocked(existsSync).mockReturnValue(true);
+		routeProjectTerminalTmux({ hasSessionExits: [1] });
 
-		const url = await handlers.getProjectPtyUrl({ projectId: project.id });
+		const attach = await handlers.getProjectPtyUrl({ projectId: project.id });
 
 		expect(repoConfig.resolveProjectEnv).toHaveBeenCalledWith(project, project.path);
 		expect(pty.createSession).toHaveBeenCalledWith(
@@ -11654,7 +11655,7 @@ describe("handlers.getProjectPtyUrl", () => {
 			"dev3",
 			"project",
 		);
-		expect(url).toBe(ptyWsUrl(9999, `project-${project.id}`));
+		expect(attach).toEqual({ url: ptyWsUrl(9999, `project-${project.id}`), created: true });
 	});
 
 	it("reuses existing session without creating a new one", async () => {
@@ -11662,9 +11663,25 @@ describe("handlers.getProjectPtyUrl", () => {
 		vi.mocked(pty.hasSession).mockReturnValue(true);
 		vi.mocked(pty.hasDeadSession).mockReturnValue(false);
 
-		await handlers.getProjectPtyUrl({ projectId: project.id });
+		const attach = await handlers.getProjectPtyUrl({ projectId: project.id });
 
 		expect(pty.createSession).not.toHaveBeenCalled();
+		expect(attach.created).toBe(false);
+	});
+
+	it("reports an attach, not a start, when tmux still holds the shell the PTY map forgot", async () => {
+		const project = makeProject({ path: "/tmp/proj" });
+		(data.getProject as any).mockResolvedValue(project);
+		vi.mocked(pty.hasSession).mockReturnValue(false);
+		vi.mocked(pty.hasDeadSession).mockReturnValue(false);
+		vi.mocked(existsSync).mockReturnValue(true);
+		routeProjectTerminalTmux({ hasSessionExits: [0] });
+
+		const attach = await handlers.getProjectPtyUrl({ projectId: project.id });
+
+		expect(pty.createSession).toHaveBeenCalled();
+		expect(attach.created).toBe(false);
+		expect(tmuxCallsFor("has-session")).toHaveLength(1);
 	});
 
 	it("destroys dead session before creating a new one", async () => {
@@ -19717,7 +19734,7 @@ describe("handlers.getProjectPtyUrl — virtual board guard", () => {
 	it("opens a project terminal for a normal git project (guard does not over-fire)", async () => {
 		vi.mocked(data.getProject).mockResolvedValue(makeProject({ path: "/tmp/real-repo" }));
 		vi.mocked(existsSync).mockReturnValue(true);
-		const url = await handlers.getProjectPtyUrl({ projectId: "proj-1" });
+		const { url } = await handlers.getProjectPtyUrl({ projectId: "proj-1" });
 		expect(url).toContain("session=project-proj-1");
 	});
 });

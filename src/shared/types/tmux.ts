@@ -73,6 +73,12 @@ export interface ProjectTerminalState {
 	busyCommands: string[] | null;
 }
 
+/** `created` is true only when this call started a new Repo shell, false when it attached to a running one. */
+export interface ProjectPtyAttach {
+	url: string;
+	created: boolean;
+}
+
 export interface TmuxSessionInfo {
 	name: string;
 	cwd: string;

@@ -15,7 +15,7 @@ vi.mock("../../rpc", () => ({
 	isElectrobun: false,
 	api: {
 		request: {
-			getProjectPtyUrl: vi.fn().mockResolvedValue("ws://localhost:1234"),
+			getProjectPtyUrl: vi.fn().mockResolvedValue({ url: "ws://localhost:1234", created: true }),
 			destroyProjectTerminal: vi.fn().mockResolvedValue(undefined),
 			getProjectTerminalState: vi.fn().mockResolvedValue({ running: true, busyCommands: [] }),
 			listExplorerDirectory: vi.fn().mockResolvedValue({ root: "/home/user/project", relPath: "", entries: [] }),
@@ -332,6 +332,29 @@ describe("ProjectTerminal - ending the session", () => {
 		expect(screen.getByText("Could not open the Repo terminal")).toBeInTheDocument();
 		expect(screen.getByText(/exited right after it started/)).not.toHaveClass("streamer-private");
 		expect(warn).toHaveBeenCalled();
+		warn.mockRestore();
+	});
+
+	it("leaves with a notice when a reattached shell exits at once, since it did not just start", async () => {
+		request.getProjectPtyUrl.mockResolvedValueOnce({ url: "ws://localhost:1234", created: false });
+		const { onBack } = renderTerminal();
+		await screen.findByTestId("terminal-view");
+		act(() => { window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "p1" } })); });
+		expect(onBack).toHaveBeenCalledTimes(1);
+		expect(toast.info).toHaveBeenCalledWith("Repo shell exited", { source: "terminal" });
+		expect(screen.queryByText("Could not open the Repo terminal")).not.toBeInTheDocument();
+	});
+
+	it("keeps the error screen when the shell dies before the open request answers", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		let answer!: (value: { url: string; created: boolean }) => void;
+		request.getProjectPtyUrl.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+		const { onBack } = renderTerminal();
+		act(() => { window.dispatchEvent(new CustomEvent("rpc:projectPtyDied", { detail: { projectId: "p1" } })); });
+		await act(async () => { answer({ url: "ws://localhost:1234", created: true }); });
+		expect(onBack).not.toHaveBeenCalled();
+		expect(screen.getByText("Could not open the Repo terminal")).toBeInTheDocument();
+		expect(screen.queryByTestId("terminal-view")).not.toBeInTheDocument();
 		warn.mockRestore();
 	});
 

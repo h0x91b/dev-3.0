@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { assertTaskWorkspacePresent, worktreeAccessState } from "../../task-workspace-guard";
-import type { PortInfo, ProjectTerminalState, PtyThroughputStats, WorktreeAccessState } from "../../../shared/types";
+import type { PortInfo, ProjectPtyAttach, ProjectTerminalState, PtyThroughputStats, WorktreeAccessState } from "../../../shared/types";
 import * as data from "../../data";
 import * as pty from "../../pty-server";
 import { ptyWsUrl } from "../../pty-server-access";
@@ -231,7 +231,7 @@ export async function getPtyUrl(params: { taskId: string; resume?: boolean }) {
 	return { url: ptyWsUrl(pty.getPtyPort(), params.taskId) };
 }
 
-export async function getProjectPtyUrl(params: { projectId: string }): Promise<string> {
+export async function getProjectPtyUrl(params: { projectId: string }): Promise<ProjectPtyAttach> {
 	const sessionKey = `project-${params.projectId}`;
 	log.info("→ getProjectPtyUrl", {
 		projectId: params.projectId.slice(0, 8),
@@ -245,6 +245,7 @@ export async function getProjectPtyUrl(params: { projectId: string }): Promise<s
 		pty.destroySession(sessionKey);
 	}
 
+	let created = false;
 	if (!pty.hasSession(sessionKey)) {
 		const project = await data.getProject(params.projectId);
 		// Virtual ("Operations") boards have no repo and no stable project folder
@@ -259,11 +260,13 @@ export async function getProjectPtyUrl(params: { projectId: string }): Promise<s
 			throw new Error(`Project path does not exist: ${project.path}`);
 		}
 		const env = buildProjectTerminalEnv(project, await repoConfig.resolveProjectEnv(project, project.path));
+		// After an app restart the map is empty but tmux may still hold the shell: attaching to it is not a start.
+		created = !(await isProjectTerminalRunning(params));
 		pty.createSession(sessionKey, params.projectId, project.path, getUserShell(), env, DEFAULT_TMUX_SOCKET, "project");
 	}
 
-	log.info("← getProjectPtyUrl", { sessionKey });
-	return ptyWsUrl(pty.getPtyPort(), sessionKey);
+	log.info("← getProjectPtyUrl", { sessionKey, created });
+	return { url: ptyWsUrl(pty.getPtyPort(), sessionKey), created };
 }
 
 const PROJECT_TERMINAL_GONE_TIMEOUT_MS = 2000;

@@ -18,7 +18,7 @@ import { confirm } from "../confirm";
 import { toast } from "../toast";
 import Tooltip from "./Tooltip";
 
-/** A shell that exits this soon after the view attaches failed to start: show the error, do not leave. */
+/** A shell this view started that exits this soon failed to start: show the error, do not leave. */
 export const PROJECT_SHELL_EARLY_EXIT_MS = 5000;
 
 interface ProjectTerminalProps {
@@ -82,11 +82,11 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessio
 
 	useEffect(() => {
 		let cancelled = false;
+		startedAtRef.current = "pending";
 		(async () => {
 			try {
-				const url = await api.request.getProjectPtyUrl({ projectId });
-				if (cancelled) return;
-				attachedAtRef.current = Date.now();
+				const { url, created } = await api.request.getProjectPtyUrl({ projectId });
+				if (cancelled || !armStart(created)) return;
 				setPtyUrl(url);
 			} catch (err) {
 				if (cancelled) return;
@@ -102,7 +102,14 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessio
 	onGoneRef.current = onSessionGone ?? onBack;
 	const leftRef = useRef(false);
 	const endingRef = useRef(false);
-	const attachedAtRef = useRef<number | null>(null);
+	// "pending" until getProjectPtyUrl answers; a time only if this view started the shell; null once late.
+	const startedAtRef = useRef<number | "pending" | null>("pending");
+	/** False when the shell already died while the request was pending: the error screen stays. */
+	function armStart(created: boolean): boolean {
+		if (startedAtRef.current !== "pending") return false;
+		startedAtRef.current = created ? Date.now() : null;
+		return true;
+	}
 	function leave() {
 		if (leftRef.current) return;
 		leftRef.current = true;
@@ -114,11 +121,11 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessio
 		function onProjectPtyDied(e: Event) {
 			const detail = (e as CustomEvent).detail;
 			if (detail?.projectId !== projectId || endingRef.current || leftRef.current) return;
-			const attachedAt = attachedAtRef.current;
-			// Dying right after attach means the shell or attach failed (bad rc file, bad $SHELL): keep the error screen.
-			if (attachedAt !== null && Date.now() - attachedAt < PROJECT_SHELL_EARLY_EXIT_MS) {
-				console.warn("[ProjectTerminal] Repo shell exited right after it opened", { projectId: projectId.slice(0, 8) });
-				attachedAtRef.current = null;
+			const startedAt = startedAtRef.current;
+			// A shell this view started that dies at once failed (bad rc file, bad $SHELL): keep the error screen.
+			if (startedAt === "pending" || (startedAt !== null && Date.now() - startedAt < PROJECT_SHELL_EARLY_EXIT_MS)) {
+				console.warn("[ProjectTerminal] Repo shell exited right after it started", { projectId: projectId.slice(0, 8) });
+				startedAtRef.current = null;
 				setPtyUrl(null);
 				setError({ text: t("projectTerminal.exitedAtStart"), raw: false });
 				return;
@@ -176,8 +183,9 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessio
 		try {
 			// Destroy old session first, then get a fresh one
 			await api.request.destroyProjectTerminal({ projectId }).catch(() => {});
-			const url = await api.request.getProjectPtyUrl({ projectId });
-			attachedAtRef.current = Date.now();
+			startedAtRef.current = "pending";
+			const { url, created } = await api.request.getProjectPtyUrl({ projectId });
+			if (!armStart(created)) return;
 			setPtyUrl(url);
 			setError(null);
 		} catch (err) {
