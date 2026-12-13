@@ -82,9 +82,10 @@ async function computeLiveDiff(project: Project, task: Task): Promise<RawDiff | 
  * renderer buckets these client-side per the selected time range.
  */
 export async function getProductivityStats(): Promise<ProductivityStats> {
-	const [gitProjects, virtualProjects] = await Promise.all([
+	const [gitProjects, virtualProjects, focusByProject] = await Promise.all([
 		data.loadProjects(),
 		data.loadVirtualProjects(),
+		data.loadProjectFocus(),
 	]);
 	const allProjects = [...gitProjects, ...virtualProjects];
 
@@ -115,7 +116,8 @@ export async function getProductivityStats(): Promise<ProductivityStats> {
 	}
 
 	await Promise.all(liveJobs);
-	return { events, generatedAt: new Date().toISOString() };
+	const projectFocus = allProjects.flatMap((p) => (focusByProject[p.id] ? [{ projectId: p.id, ...focusByProject[p.id] }] : []));
+	return { events, projectFocus, generatedAt: new Date().toISOString() };
 }
 
 export const productivityStatsHandlers = {

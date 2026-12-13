@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { I18nProvider } from "../../i18n";
-import { TaskRefText, splitTaskRefs } from "../TaskRefText";
+import { TaskRefText, splitTaskText } from "../TaskRefText";
 import { CommentMarkdown, TaskDescriptionMarkdown } from "../pr-review/markdown";
 import { clearTaskPrRefPreviewCache, loadTaskPrRefPreview } from "../../task-ref-preview";
 
@@ -59,11 +59,11 @@ describe("GitHub chip: click", () => {
 	});
 });
 
-describe("GitHub chip: splitTaskRefs", () => {
+describe("GitHub chip: splitTaskText", () => {
 	it("cuts a GitHub mention glued to a task ref without losing either", () => {
-		expect(splitTaskRefs("<seq:1>o/r#2")).toEqual([
-			{ ref: { kind: "task", number: 1 }, key: 0 },
-			{ github: { owner: "o", repo: "r", number: 2 }, raw: "o/r#2", key: 7 },
+		expect(splitTaskText("<seq:1>o/r#2")).toEqual([
+			{ kind: "ref", ref: { kind: "task", number: 1 }, key: 0 },
+			{ kind: "github", github: { owner: "o", repo: "r", number: 2 }, raw: "o/r#2", key: 7 },
 		]);
 	});
 });

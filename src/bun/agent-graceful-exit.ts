@@ -145,8 +145,12 @@ export async function resolveAgentExitTargets(task: Task): Promise<AgentExitTarg
 			targets.push({ paneId: agentPane.paneId, rootPid: agentPane.shellPid, entry: entries[0] });
 		}
 		// "+ Agent" and hunter panes live in sidecars, not in sessionState.panes.
+		// An OpenCode V2 launch writes one for the main pane too, so skip what is already a target:
+		// a second entry would type the quit command into the same pane twice.
 		for (const { paneId, shellPid, ...agent } of await listNativeTaskAgents(task)) {
-			if (shellPid > 0) targets.push({ paneId, rootPid: shellPid, entry: { ...agent, sessionId: null } });
+			if (shellPid > 0 && !targets.some((target) => target.paneId === paneId)) {
+				targets.push({ paneId, rootPid: shellPid, entry: { ...agent, sessionId: null } });
+			}
 		}
 		return targets;
 	}

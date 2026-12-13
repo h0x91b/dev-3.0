@@ -31,10 +31,10 @@ export async function scanWorktreeDiskUsage(): Promise<WorktreeDiskUsage[]> {
  * One `du` for all of them; where `du` is missing (Windows) the list is empty.
  */
 async function measureWorktrees(): Promise<WorktreeDiskUsage[]> {
-	const { loadProjects, loadVirtualProjects, loadTasks } = await import("./data");
+	const { loadProjects, loadVirtualProjects, loadTasksUnfiltered } = await import("./data");
 	const byPath = new Map<string, Omit<WorktreeDiskUsage, "bytes">>();
 	for (const project of [...(await loadProjects()), ...(await loadVirtualProjects())]) {
-		for (const task of await loadTasks(project)) {
+		for (const task of await loadTasksUnfiltered(project)) {
 			if (!task.worktreePath) continue;
 			// An Operations task may run in a user-picked folder; dev3 does not own it.
 			if (project.kind === "virtual" && task.opsWorkDir?.trim()) continue;

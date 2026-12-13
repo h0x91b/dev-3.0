@@ -63,6 +63,10 @@ export const WINDOWS_SCOPE_PATHS = [
 	"package.json",
 	"scripts/fixtures/windows-conpty-package/**",
 	"scripts/build-cli.ts",
+	// (1) the own-harness pi chunk: its build and its entry ship into every packaged app as
+	// harness/pi-sdk.js (decisions/2026/12/12/pi-harness-chunk-build.md).
+	"scripts/build-harness-chunk.ts",
+	"src/bun/harness/pi-entry.ts",
 	"scripts/build-native.ts",
 	"scripts/build-terminal-host.ts",
 	"scripts/package-native-host.ts",
@@ -158,6 +162,15 @@ export const WINDOWS_SCOPE_PATHS = [
 	"src/bun/pane-run-store.ts",
 	"src/cli/commands/pane-exec.ts",
 	"src/cli/__tests__/pane-run-exec.bun-e2e.ts",
+	// Headless `dev3 remote` from the app-installed CLI (h0x91b/dev-3.0#2499): Unix `which`
+	// and `tail` killed it on Windows, and only the packaged run there lacks both.
+	"src/bun/headless-entry.ts",
+	"src/bun/headless-views.ts",
+	"src/bun/cloudflare-tunnel.ts",
+	"src/bun/managed-cli-install.ts",
+	"src/cli/commands/remote.ts",
+	"src/cli/log-tail.ts",
+	"src/cli/__tests__/remote-packaged.bun-e2e.ts",
 	// This list and the script reading it decide the whole thing; changing either
 	// has to re-prove Windows rather than judging its own change out of scope.
 	"src/shared/windows-ci-scope.ts",

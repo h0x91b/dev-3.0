@@ -14,7 +14,7 @@ vi.mock("../codex-resume-home", () => ({ isInteractiveCodexConversation: vi.fn(a
 vi.mock("../agent-terminal-prompt-log", () => ({ recordTerminalPromptSubmission: vi.fn(() => "suppressed") }));
 vi.mock("../rate-limit-monitor", () => ({ forgetClaudeSessionDump: vi.fn() }));
 vi.mock("../task-sessions", () => ({ rememberTaskSession: vi.fn() }));
-vi.mock("../extra-agent-exit", () => ({ recordAgentTurnEvent: vi.fn() }));
+vi.mock("../extra-agent-exit", () => ({ recordAgentTurnEvent: vi.fn(), paneTurnOpen: vi.fn(() => false) }));
 vi.mock("../cli-agent-exit", () => ({ exitCliAgent: vi.fn(async () => ({ outcome: "scheduled" })) }));
 
 import { agentHandlers } from "../cli-socket/agent-commands";

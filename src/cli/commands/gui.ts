@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, unlinkSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync, chmodSync, unlinkSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import type { ParsedArgs } from "../args";
 import { rejectUnknownFlags } from "../flag-validation";
@@ -10,6 +10,13 @@ import {
 	CLI_EXIT_CODE_USAGE_ERROR,
 } from "../../shared/cli-exit-codes";
 import { RELEASE_BASE_URL } from "../../shared/release-feed";
+import {
+	buildLinuxDesktopEntry,
+	bundleRootOfLauncher,
+	linuxDesktopEntryPath,
+	readDesktopEntryLauncher,
+	updateLeftoverPrefixes,
+} from "../../shared/linux-desktop-entry";
 
 /**
  * Linux GUI-bundle arch slug. The compiled `dev3` binary reports the arch it was
@@ -38,7 +45,8 @@ What it does:
           ~/Applications) via \`open -a\`. If the app isn't installed,
           prints how to install it via Homebrew Cask.
 
-  Linux — runs the Electrobun launcher from ~/.dev3.0/gui/dev-3.0/.
+  Linux — runs the Electrobun launcher the registered XDG desktop entry
+          points at (~/.dev3.0/gui/dev-3.0/ unless an update moved it).
           On the first run the bundle is downloaded from the release feed (~88 MB),
           extracted, and registered as an XDG desktop entry. The CLI then
           probes runtime libraries (libwebkit2gtk-4.1, libgtk-3, libcairo2,
@@ -46,8 +54,9 @@ What it does:
           the install command for your distro (apt/dnf/pacman) and exits.
           No sudo is invoked from this CLI — the user runs the printed command.
 
-  After the first install the launcher self-updates via Electrobun's built-in
-  patcher; \`dev3 gui\` does NOT re-download on each invocation.
+  After the first install the app updates itself in place, so \`dev3 gui\`
+  and the desktop entry keep starting the updated version; \`dev3 gui\` does
+  NOT re-download on each invocation.
 
 Flags:
   --help, -h    Show this help.
@@ -129,9 +138,50 @@ function guiBundleUrl(): string {
 	return process.env.DEV3_GUI_BUNDLE_URL || defaultBundleUrl();
 }
 
-function guiBundleRoot(): string {
+function defaultGuiBundleRoot(): string {
 	const home = process.env.HOME || "/tmp";
-	return process.env.DEV3_GUI_BUNDLE_PATH || `${home}/.dev3.0/gui/dev-3.0`;
+	return `${home}/.dev3.0/gui/dev-3.0`;
+}
+
+/**
+ * The bundle to launch: an explicit override, else the one the desktop entry runs,
+ * else the default install root. Following the entry keeps `dev3 gui` on the same
+ * bundle as the app menu — the running app re-points the entry when an update by
+ * an older version installed elsewhere (#2553).
+ */
+function guiBundleRoot(): string {
+	if (process.env.DEV3_GUI_BUNDLE_PATH) return process.env.DEV3_GUI_BUNDLE_PATH;
+	const home = process.env.HOME;
+	if (home) {
+		const entryPath = linuxDesktopEntryPath(home);
+		if (existsSync(entryPath)) {
+			let launcher: string | null = null;
+			try {
+				launcher = readDesktopEntryLauncher(readFileSync(entryPath, "utf-8"));
+			} catch { /* unreadable entry — fall back to the default root */ }
+			const root = launcher ? bundleRootOfLauncher(launcher) : null;
+			if (root && (existsSync(launcher as string) || interruptedBundle(root))) return root;
+		}
+	}
+	return defaultGuiBundleRoot();
+}
+
+/** The old bundle an in-place update left beside a missing root when it was interrupted mid-swap. */
+function interruptedBundle(bundleRoot: string): string | null {
+	const { previous } = updateLeftoverPrefixes(bundleRoot);
+	const parent = dirname(bundleRoot);
+	let entries: string[];
+	try {
+		entries = readdirSync(parent);
+	} catch {
+		return null;
+	}
+	const candidates = entries
+		.filter((entry) => entry.startsWith(previous))
+		.map((entry) => join(parent, entry))
+		.filter((dir) => existsSync(resolve(dir, "bin", "launcher")));
+	candidates.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+	return candidates[0] ?? null;
 }
 
 export async function handleGui(subcommand: string | undefined, args: ParsedArgs): Promise<void> {
@@ -208,7 +258,13 @@ async function launchLinuxApp(): Promise<void> {
 	const launcher = resolve(bundleRoot, "bin", "launcher");
 
 	if (!existsSync(launcher)) {
-		await installLinuxBundle(bundleRoot);
+		const previous = interruptedBundle(bundleRoot);
+		if (previous) {
+			renameSync(previous, bundleRoot);
+			process.stdout.write(`Restored the dev-3.0 bundle an interrupted update left at ${previous}\n`);
+		} else {
+			await installLinuxBundle(bundleRoot);
+		}
 	}
 
 	const missing = probeMissingLibs(bundleRoot);
@@ -306,26 +362,13 @@ function registerXdgDesktopEntry(bundleRoot: string): void {
 	const home = process.env.HOME;
 	if (!home) return;
 
-	const launcher = resolve(bundleRoot, "bin", "launcher");
-	const iconPath = resolve(bundleRoot, "Resources", "AppIcon.png");
-	const desktopBody = [
-		"[Desktop Entry]",
-		"Version=1.0",
-		"Type=Application",
-		"Name=dev-3.0",
-		"Comment=Terminal-centric project manager for AI coding agents",
-		`Exec=${launcher}`,
-		existsSync(iconPath) ? `Icon=${iconPath}` : "Icon=dev-3.0",
-		"Terminal=false",
-		"StartupWMClass=dev-3.0",
-		"Categories=Utility;Development;",
-		"",
-	].join("\n");
+	const iconExists = existsSync(resolve(bundleRoot, "Resources", "AppIcon.png"));
+	const desktopBody = buildLinuxDesktopEntry({ bundleRoot, iconExists });
 
-	const xdgDir = `${home}/.local/share/applications`;
+	const entryPath = linuxDesktopEntryPath(home);
 	try {
-		mkdirSync(xdgDir, { recursive: true });
-		writeFileSync(`${xdgDir}/dev-3.0.desktop`, desktopBody);
+		mkdirSync(dirname(entryPath), { recursive: true });
+		writeFileSync(entryPath, desktopBody);
 	} catch (err) {
 		// Non-fatal — the GUI still works, the user just doesn't get a menu entry.
 		process.stderr.write(

@@ -1,4 +1,4 @@
-import { AGENT_PROMPT_HELD_BEHIND_PROMPT } from "../../shared/agent-prompt-delivery";
+import { AGENT_PROMPT_HELD_BEHIND_PROMPT, AGENT_PROMPT_QUEUED_FOR_HARNESS } from "../../shared/agent-prompt-delivery";
 import { requireMessageSubject } from "../../shared/agent-message-subject";
 import { cancelScheduledMessageByRef, scheduleMessage as scheduleMessageCore, sendMessageImmediately } from "../scheduled-message-scheduler";
 import {
@@ -13,6 +13,7 @@ import { LEGACY_AGENT_HANDLE_PREFIX, decodeAgentHandle } from "../../shared/agen
 import type { AgentMessageSource, ScheduledMessageAuthor } from "../../shared/types";
 import { type Handler, withSenderVariant } from "./shared";
 import { messageVariantIndex, resolveAgentMessageSource, resolveTaskFromParams, withSenderAgent } from "./task-resolution";
+import { absolutizeSenderPaths } from "../path-refs-agent";
 
 /**
  * The agent `--agent <handle>` names, or null when the message is task-addressed.
@@ -59,13 +60,14 @@ export const messageHandlers: Record<string, Handler> = {
 		if (externalSender && params.agentHandle != null) throw new Error("--as-sender cannot be combined with --agent: a sender's message goes to the task's main agent.");
 		const author = addressedAgent(params);
 		const source = externalSender ? null : await stampedSource(params, task.id);
-		const delivery = await sendMessageImmediately(task, text, null, source, { subject, author, externalSender });
+		const delivery = await sendMessageImmediately(task, await absolutizeSenderPaths(text, source, project.id), null, source, { subject, author, externalSender });
 		return {
 			delivered: true,
 			status: delivery.status,
 			messageId: delivery.messageId,
 			...(delivery.detail === undefined ? {} : { detail: delivery.detail }),
 			...(delivery.reason === AGENT_PROMPT_HELD_BEHIND_PROMPT ? { heldBehindPrompt: true } : {}),
+			...(delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS ? { queuedForHarness: true } : {}),
 			...(delivery.paneId ? { paneId: delivery.paneId } : {}),
 			...(delivery.agentRole ? { agentRole: delivery.agentRole } : {}),
 			...replyNotice(source),
@@ -100,7 +102,7 @@ export const messageHandlers: Record<string, Handler> = {
 				senderEvidenceOf(params),
 			)
 			: null);
-		const updated = await scheduleMessageCore(project, task, { text, at, source, subject, author });
+		const updated = await scheduleMessageCore(project, task, { text: await absolutizeSenderPaths(text, source, project.id), at, source, subject, author });
 		const queue = updated.scheduledMessages ?? [];
 		// Appended under the tasks-file lock, so the returned queue ends with ours.
 		const messageId = queue[queue.length - 1]?.id;

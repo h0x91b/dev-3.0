@@ -95,6 +95,16 @@ describe("a Claude preset with roles", () => {
 		expect(env.ANTHROPIC_BASE_URL).toBe("http://elsewhere");
 	});
 
+	it("turns off auto mode's server check for a non-Anthropic route, unless the preset sets it itself", async () => {
+		const env: Record<string, string> = {};
+		await applyModelRoleLaunch("claude", config, env, {});
+		expect(env.CLAUDE_CODE_AUTO_MODE_SERVER).toBe("0");
+
+		const ownEnv: Record<string, string> = { CLAUDE_CODE_AUTO_MODE_SERVER: "1" };
+		await applyModelRoleLaunch("claude", preset({ ...config, envVars: { CLAUDE_CODE_AUTO_MODE_SERVER: "1" } }), ownEnv, {});
+		expect(ownEnv.CLAUDE_CODE_AUTO_MODE_SERVER).toBe("1");
+	});
+
 	it("refuses to launch when a role points at a deleted model", async () => {
 		await expect(
 			applyModelRoleLaunch("claude", preset({ modelRoles: { opus: "m-gone" } }), {}, {}),

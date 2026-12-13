@@ -1,6 +1,7 @@
 import { ACTIVE_STATUSES } from "./task-status";
 import { priorityRank } from "./task-priority";
 import type { Task } from "./task";
+import { isDev3Variant } from "../dev3-agent";
 
 // ---- Task type ----
 
@@ -88,6 +89,7 @@ export type TaskSortFields = Partial<
 		| "preparing"
 		| "shuttingDown"
 		| "taskType"
+		| "agentId"
 	>
 >;
 
@@ -96,9 +98,11 @@ export type TaskSortFields = Partial<
  * column with its worktree intact, whose runtime the boot probe found dead —
  * the app was force-quit or the machine restarted, and tmux/the native host did
  * not survive it. Derived, never stored: attaching a terminal writes the runtime
- * hint back to `running` and the task rejoins the live band.
+ * hint back to `running` and the task rejoins the live band. Never true for a
+ * dev3 task: it has no terminal to lose, yet an older build's boot probe marks it idle.
  */
 export function isTaskDisconnected(task: TaskSortFields): boolean {
+	if (isDev3Variant(task)) return false;
 	if (task.hibernated || task.draft || task.preparing || task.shuttingDown) return false;
 	if (!task.worktreePath) return false;
 	if (!task.status || !ACTIVE_STATUSES.includes(task.status)) return false;

@@ -24,6 +24,7 @@ vi.mock("../../port-pool", () => ({ releasePorts: vi.fn(), getPortAssignments: v
 vi.mock("../../preparation-runtime", () => ({
 	assertTaskPreparationActive: vi.fn(),
 	markTaskPreparationCancelled: vi.fn(() => ({ pids: [], settled: Promise.resolve(), trackedProcessesExited: Promise.resolve(), reentrant: false })),
+	markCurrentPreparationTree: vi.fn(),
 	reportCurrentPreparationStage: vi.fn(),
 	withTaskPreparationRunId: vi.fn(),
 }));
@@ -33,7 +34,7 @@ vi.mock("../../worktree-reaper", () => ({ reapWorktreeProcesses: vi.fn(async () 
 vi.mock("../../worktree-trust", () => ({ forgetWorktreeTrust: vi.fn(async () => undefined) }));
 vi.mock("../../settings", () => ({ loadSettings: vi.fn(async () => ({})), loadSettingsSync: vi.fn(() => ({})) }));
 vi.mock("../../shell-env", () => ({ getUserShell: vi.fn(() => "/bin/zsh") }));
-vi.mock("../../temp-paths", () => ({ dev3TaskTempPath: vi.fn(() => "/tmp/dev3-lifecycle-test-task"), dev3TempPath: vi.fn((name: string) => `/tmp/${name}`) }));
+vi.mock("../../temp-paths", () => ({ DEV3_TEMP_ROOT: "/tmp", dev3TaskTempPath: vi.fn(() => "/tmp/dev3-lifecycle-test-task"), dev3TempPath: vi.fn((name: string) => `/tmp/${name}`) }));
 vi.mock("../../tmux", () => ({
 	DEFAULT_TMUX_SOCKET: "dev3",
 	activeTmuxConfigPath: vi.fn(() => "/tmp/dev3.tmux.conf"),

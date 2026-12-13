@@ -24,6 +24,7 @@ export function Sidebar(props: ActiveTasksSidebarProps) {
 				active={active}
 				fallback={<SlotComponent ctx={getAppRoot()} component={ActiveTasksSidebarBody} />}
 				crashedMessage={t("sidebar.crashed")}
+				builtinCrashedMessage={t("sidebar.builtinCrashed")}
 				failedMessage={(name) => t("sidebar.extensionFailed", { name })}
 				fill
 				compactNotice

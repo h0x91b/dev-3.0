@@ -1,4 +1,5 @@
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, type Dirent } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync, type Dirent } from "node:fs";
+import { readTranscriptWindow } from "./transcript-window";
 import { toPosixSeparators } from "../shared/project-storage-key";
 import { resolveUserHome } from "../shared/user-home";
 import { resolveDev3Home } from "../shared/dev3-home";
@@ -583,9 +584,10 @@ function jsonlFilesDeep(dir: string): string[] {
 	return found;
 }
 
+/** Whole up to the read budget, head + tail above it: a multi-GB rollout must not reach `readFileSync`. */
 function readFileSafe(path: string): string | null {
 	try {
-		return readFileSync(path, "utf-8");
+		return readTranscriptWindow(path).text;
 	} catch {
 		return null;
 	}

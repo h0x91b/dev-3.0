@@ -43,6 +43,7 @@ import {
 } from "./terminal-bidi/flag";
 import { installBidiRender, uninstallBidiRender } from "./terminal-bidi/proxy";
 import { installCursorVisibilityGate, type CursorVisibilityGate } from "./terminal-cursor-focus";
+import { installHistoryFrameSkip, type HistoryFrameSkip } from "./terminal-history-frame-skip";
 import { installRenderGuard, type RenderGuard } from "./terminal-render-guard";
 import { session } from "./terminal-session-stats";
 import { createTerminalLatencyProbe, registerLatencyProbe } from "./terminal-latency";
@@ -352,6 +353,8 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 	/** Hides the cursor while input would not reach this terminal. */
 	const cursorGateRef = useRef<CursorVisibilityGate | null>(null);
 	const renderGuardRef = useRef<RenderGuard | null>(null);
+	/** Skips idle frames while the view is scrolled into history. */
+	const historyFrameSkipRef = useRef<HistoryFrameSkip | null>(null);
 	/** Gives the cell the height the font was designed to be set at. */
 	const cellLineBoxRef = useRef<CellLineBox | null>(null);
 	/** Keeps block, box-drawing and powerline glyphs on the cell background's box. */
@@ -897,6 +900,12 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 			if (term.renderer) {
 				cursorGateRef.current = installCursorVisibilityGate(term.renderer);
 				cursorGateRef.current.setCursorVisible(inputReachesTerminal());
+				// The vendor repaints every row each frame while scrolled into history
+				// (issue #2484). Before the bidi wrapper too, so its toggle cannot unhook this.
+				historyFrameSkipRef.current = installHistoryFrameSkip(term.renderer, {
+					isDirty: () => term.wasmTerm?.isDirty() ?? true,
+					scrollbackLength: () => term.getScrollbackLength(),
+				});
 				// BEFORE the glyph fit, which fits glyphs to whatever cell this leaves:
 				// the vendor's cell ignores the font's line metrics entirely, so every
 				// font came out ~17px tall at size 16 (issue #1668).
@@ -2253,6 +2262,9 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 			copyDiagnosticsRef.current = null;
 			renderGuardRef.current?.dispose();
 			renderGuardRef.current = null;
+			// Before the cursor gate it wraps: restoring the gate first would drop it.
+			historyFrameSkipRef.current?.dispose();
+			historyFrameSkipRef.current = null;
 			cursorGateRef.current?.dispose();
 			cursorGateRef.current = null;
 			// Before the cell fit: this wrapper sits on top of it, and restoring the

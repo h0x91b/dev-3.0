@@ -39,6 +39,12 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 /** Live snapshot of the provider's `t`, kept for pure non-React modules that
  *  cannot call a hook (see `translate` below). */
 let activeT: TFunction | null = null;
+let activeLocale: Locale = "en";
+
+/** The provider's locale, for pure modules that hold only a `t` (a slot item's `title(t)`). */
+export function currentLocale(): Locale {
+	return activeLocale;
+}
 
 /** Locale-aware lookup for pure modules (e.g. `utils/agentPicker.ts`) that
  *  produce user-facing labels but hold no React context. Components must keep
@@ -53,6 +59,13 @@ export function translate(
 		warnMissingKey(key, "en", "missing");
 		return markMissingKey(key);
 	}
+	return vars ? interpolate(template, vars) : template;
+}
+
+/** A lookup in one named locale, whatever the UI shows now: for text stored once in every language (a palette title). */
+export function translateIn(locale: Locale, key: TranslationKey, vars?: Record<string, string | number>): string {
+	const template = translationSets[locale][key] ?? (en as Record<string, string>)[key];
+	if (template === undefined) return markMissingKey(key);
 	return vars ? interpolate(template, vars) : template;
 }
 
@@ -151,6 +164,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 	};
 
 	activeT = t;
+	activeLocale = locale;
 	// A fresh object per render would re-render every translated component whenever the provider does.
 	const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
 

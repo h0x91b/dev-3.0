@@ -11,6 +11,7 @@ import { useLocale, useT } from "../i18n";
 import { createProjectLabel } from "../utils/createProjectLabel";
 import { formatBytes } from "../utils/formatBytes";
 import { isKnownPreparationFailure, preparationBannerText } from "../utils/preparationFailureMessage";
+import { classifyPreparationFailure } from "../../shared/preparation-failure";
 import { formatCountdown } from "../../shared/duration";
 import { trackEvent, agentNameFromId } from "../analytics";
 import { useStatusColors } from "../hooks/useStatusColors";
@@ -210,6 +211,24 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 		}
 	}
 
+	async function handleToggleStartWithoutAsking(e: React.MouseEvent) {
+		e.stopPropagation();
+		if (!launchAfter) return;
+		const preApproved = !launchAfter.preApproved;
+		setAfterPopoverOpen(false);
+		if (preApproved && !(await confirm({
+			title: t("task.startWithoutAskingConfirmTitle"),
+			message: t(launchAfter.until === "merged" ? "task.startWithoutAskingConfirmMerged" : "task.startWithoutAskingConfirm", { seq: String(launchAfter.seq), armedSeq: String(launchAfter.armedBy?.seq ?? "") }),
+			confirmLabel: t("task.startWithoutAsking"),
+		}))) return;
+		try {
+			const updated = await api.request.setTaskLaunchAfterPreApproved({ taskId: task.id, projectId: project.id, armedAt: launchAfter.armedAt, preApproved });
+			dispatch({ type: "updateTask", task: updated });
+		} catch (err) {
+			toast.error(t("task.startWithoutAskingFailed", { error: String(err) }), { taskId: task.id });
+		}
+	}
+
 	async function handleRemoveStartAfter(e: React.MouseEvent) {
 		e.stopPropagation();
 		setAfterPopoverOpen(false);
@@ -219,6 +238,29 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 		} catch (err) {
 			toast.error(t("task.startAfterRemoveFailed", { error: String(err) }), { taskId: task.id });
 		}
+	}
+
+	// A deleted start branch strands a To Do task; restarting from the base branch is the way out.
+	const [resettingStartBranch, setResettingStartBranch] = useState(false);
+	const startBranchMissing = isTodo && !isDraft
+		&& classifyPreparationFailure(task.preparationError).kind === "start-branch-missing";
+	const isReviewTask = task.taskType === "pr-review";
+	const startFromBaseText = t("task.startFromBase", { base: project.defaultBaseBranch || "main" });
+
+	async function handleStartFromBase(e: React.MouseEvent) {
+		e.stopPropagation();
+		setResettingStartBranch(true);
+		let updated: Task;
+		try {
+			updated = await api.request.setTaskStartBranch({ taskId: task.id, projectId: project.id, branch: null });
+			dispatch({ type: "updateTask", task: updated });
+		} catch (err) {
+			toast.error(t("task.startFromBaseFailed", { error: String(err) }), { taskId: task.id });
+			return;
+		} finally {
+			setResettingStartBranch(false);
+		}
+		onLaunchVariants(updated, "in-progress");
 	}
 
 	// Scheduled messages ("Send later") — a queue on a live-agent task; the chip
@@ -655,7 +697,12 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 		const AfterIcon = merged ? StartAfterMergedIcon : StartAfterCompletedIcon;
 		timeSignals.push(
 			<div key="after" className="relative flex-shrink-0">
-				<Tooltip content={t(merged ? "task.startsAfterMergedTooltip" : "task.startsAfterCompletedTooltip", { seq: String(launchAfter.seq) })}>
+				<Tooltip
+					content={t(merged ? "task.startsAfterMergedTooltip" : "task.startsAfterCompletedTooltip", { seq: String(launchAfter.seq) })}
+					detail={launchAfter.armedBy
+						? t(launchAfter.preApproved ? "task.startsAfterWithoutAsking" : "task.startsAfterAsksFirst", { armedSeq: String(launchAfter.armedBy.seq) })
+						: undefined}
+				>
 					<button
 						type="button"
 						data-testid="task-card-starts-after-chip"
@@ -672,7 +719,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 				{afterPopoverOpen && (
 					<div
 						role="menu"
-						className="absolute bottom-full left-0 mb-1 z-30 min-w-[10rem] rounded-lg border border-edge bg-elevated shadow-lg py-1"
+						className="absolute bottom-full left-0 mb-1 z-30 min-w-[10rem] whitespace-nowrap rounded-lg border border-edge bg-elevated shadow-lg py-1"
 						onClick={(e) => e.stopPropagation()}
 					>
 						<button
@@ -682,6 +729,22 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 						>
 							{t("task.startNow")}
 						</button>
+						{launchAfter.armedBy && (
+							<button
+								role="menuitemcheckbox"
+								aria-checked={launchAfter.preApproved === true}
+								data-testid="task-card-start-without-asking"
+								onClick={handleToggleStartWithoutAsking}
+								className="flex w-full items-center justify-between gap-3 text-left px-3 py-1.5 text-xs text-fg hover:bg-fg/5 transition-colors"
+							>
+								{t("task.startWithoutAsking")}
+								<span aria-hidden="true" className={`flex h-3 w-3 flex-shrink-0 items-center justify-center rounded-sm border ${launchAfter.preApproved ? "border-accent bg-accent-fill text-white" : "border-edge-active"}`}>
+									{launchAfter.preApproved && (
+										<svg viewBox="0 0 12 12" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="2"><path d="M2.5 6.5l2.5 2.5 4.5-5" /></svg>
+									)}
+								</span>
+							</button>
+						)}
 						<button
 							role="menuitem"
 							onClick={handleRemoveStartAfter}
@@ -1178,14 +1241,30 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 								>
 									{""}
 								</span>
-								{/* A recognized failure is short and ends in the advice to act on, so it is
-								    never clamped; a raw error can be pages of git output. */}
-								<span
-									className={`break-words ${isKnownPreparationFailure(task.preparationError) ? "whitespace-pre-line" : "line-clamp-2"}`}
-									title={launchFailedText}
-								>
-									{launchFailedText}
-								</span>
+								<div className="flex min-w-0 flex-1 flex-col items-start">
+									{/* A recognized failure is short and ends in the advice to act on, so it is
+									    never clamped; a raw error can be pages of git output. */}
+									<span
+										className={`max-w-full break-words ${isKnownPreparationFailure(task.preparationError) ? "whitespace-pre-line" : "line-clamp-2"}`}
+										title={launchFailedText}
+									>
+										{launchFailedText}
+									</span>
+									{startBranchMissing && isReviewTask && (
+										<span className="mt-1 max-w-full break-words">{t("task.startBranchMissingReviewHint")}</span>
+									)}
+									{startBranchMissing && !isReviewTask && (
+										<button
+											type="button"
+											onClick={handleStartFromBase}
+											disabled={isDisabled || resettingStartBranch}
+											title={startFromBaseText}
+											className="mt-1.5 inline-flex max-w-full items-center rounded-md border border-danger/40 px-2 py-0.5 text-xs font-medium text-danger transition-[background-color,transform] duration-150 ease-out hover:bg-danger/15 motion-safe:active:scale-[0.96] disabled:opacity-50"
+										>
+											<span className="truncate">{startFromBaseText}</span>
+										</button>
+									)}
+								</div>
 							</div>
 						)}
 

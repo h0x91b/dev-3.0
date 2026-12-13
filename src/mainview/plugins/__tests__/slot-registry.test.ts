@@ -1,6 +1,11 @@
 import { Context, type Fiber } from "cordis";
 import { SlotRegistry, type SlotItem, type SlotKind } from "../slot-registry";
 import { BoardViewRegistry } from "../../board-views/registry";
+import { getCommandsRegistry } from "../../commands/registry";
+import { getAppRoot } from "../root";
+import { applyBuiltinPlugins, resetPluginsForTests } from "../runtime";
+import { GoToSourceRegistry } from "../../go-to-sources/registry";
+import { SettingsSectionsRegistry } from "../../settings-sections/registry";
 
 interface TestItem extends SlotItem {
 	label?: string;
@@ -20,7 +25,8 @@ interface Case {
 	create(root: Context): SlotRegistry<TestItem>;
 }
 
-const view = { component: () => null, supportsNarrow: true, label: "x" };
+// Also satisfies the public command contract (`title`, `run`).
+const view = { component: () => null, supportsNarrow: true, label: "x", title: "x", run: () => {} };
 
 const CASES: Case[] = [
 	{
@@ -38,6 +44,71 @@ const CASES: Case[] = [
 		create: (root) => new SlotRegistry<TestItem>(root, "testSlot", { kind: "contribute", noun: "header item" }),
 	},
 ];
+
+describe("builtinsFirst", () => {
+	async function registerAll(registry: SlotRegistry<TestItem>, root: Context, items: TestItem[]): Promise<void> {
+		await root.plugin({
+			name: "mixed",
+			inject: [registry.name as "testSlot"],
+			apply(ctx: Context) {
+				for (const item of items) ctx.testSlot.register(item);
+			},
+		});
+	}
+
+	const items: TestItem[] = [{ id: "builtin:b", order: 20 }, { id: "ext:low", order: -1000 }, { id: "builtin:a", order: 10 }, { id: "ext:high", order: 5 }];
+
+	it("puts every built-in before every extension, then sorts each by order", async () => {
+		const root = new Context();
+		const registry = new SlotRegistry<TestItem>(root, "testSlot", { kind: "contribute", noun: "item", builtinsFirst: true });
+		await registerAll(registry, root, items);
+		expect(registry.list().map((entry) => entry.def.id)).toEqual(["builtin:a", "builtin:b", "ext:low", "ext:high"]);
+	});
+
+	// Page- and list-shaped slots, where position is prominence; precedence slots (fileViewers, terminalLinks) stay off.
+	it.each([
+		["boardViews", (root: Context) => new BoardViewRegistry(root)],
+		["goToSources", (root: Context) => new GoToSourceRegistry(root)],
+		["settingsSections", (root: Context) => new SettingsSectionsRegistry(root)],
+	] as const)("%s places built-ins first", async (name, create) => {
+		const root = new Context();
+		const registry = create(root) as unknown as SlotRegistry<TestItem>;
+		await root.plugin({
+			name: "mixed",
+			inject: [name],
+			apply(ctx: Context) {
+				for (const item of items) (ctx[name] as unknown as SlotRegistry<TestItem>).register({ ...view, ...item });
+			},
+		});
+		expect(registry.list().map((entry) => entry.def.id)).toEqual(["builtin:a", "builtin:b", "ext:low", "ext:high"]);
+	});
+
+	// `builtin:` command ids are accepted only from a built-in plugin, so this one runs on the app root.
+	it("commands places built-ins first", async () => {
+		resetPluginsForTests();
+		const builtins = items.filter((item) => item.id.startsWith("builtin:"));
+		applyBuiltinPlugins([], [{
+			id: "builtin:probe",
+			install: (root) => root.plugin({ name: "builtin:probe", inject: ["commands"], apply(ctx: Context) { for (const item of builtins) ctx.commands.register({ ...item, labelKey: "command.newTask", category: "app", scope: "always", run: () => {} } as never); } }),
+		}]);
+		await getAppRoot().plugin({
+			name: "extension-like",
+			inject: ["commands"],
+			apply(ctx: Context) {
+				for (const item of items.filter((i) => !builtins.includes(i))) ctx.commands.register({ ...item, title: "x", run: () => {} });
+			},
+		});
+		expect(getCommandsRegistry().list().map((entry) => entry.def.id)).toEqual(["builtin:a", "builtin:b", "ext:low", "ext:high"]);
+		resetPluginsForTests();
+	});
+
+	it("leaves a precedence slot ordered by order alone", async () => {
+		const root = new Context();
+		const registry = new SlotRegistry<TestItem>(root, "testSlot", { kind: "contribute", noun: "item" });
+		await registerAll(registry, root, items);
+		expect(registry.list().map((entry) => entry.def.id)).toEqual(["ext:low", "ext:high", "builtin:a", "builtin:b"]);
+	});
+});
 
 describe.each(CASES)("SlotRegistry contract: $title", ({ kind, noun, name, create }) => {
 	let root: Context;
@@ -100,6 +171,14 @@ describe.each(CASES)("SlotRegistry contract: $title", ({ kind, noun, name, creat
 		await fiber.dispose();
 		expect(ids()).toEqual(["p2:a"]);
 		expect(registry.get("p1:a")).toBeUndefined();
+	});
+
+	it("tells onRegistered about each new entry once, and nothing about a refused one", async () => {
+		const registered = vi.fn();
+		registry.onRegistered(registered);
+		const owner = await plugin("owner", [{ id: "shared" }, { id: "owner:b" }]);
+		await plugin("thief", [{ id: "shared" }]);
+		expect(registered.mock.calls.map(([entry]) => [entry.def.id, entry.ctx.fiber])).toEqual([["shared", owner], ["owner:b", owner]]);
 	});
 
 	it("lets the first live registration win and tells onRefused who was refused", async () => {

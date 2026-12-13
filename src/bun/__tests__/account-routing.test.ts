@@ -33,6 +33,12 @@ function snap({ s = 0, sResetH = 3, w, wResetH = 96, ageMin = 1, source = "claud
 	return { source, capturedAt: NOW - ageMin * MIN, windows, creditsBalance: null, monthlyCredits: null, planType: null };
 }
 
+/** Claude often reports `seven_day` with no `five_hour` at all. */
+function weeklyOnly({ w, wResetH = 96, ageMin = 1 }: { w: number; wResetH?: number; ageMin?: number }): AgentRateLimitSnapshot {
+	const windows = [{ id: "seven_day", usedPercent: w, resetsAt: NOW + wResetH * H, windowMinutes: 10080 }];
+	return { source: "claude", capturedAt: NOW - ageMin * MIN, windows, creditsBalance: null, monthlyCredits: null, planType: null };
+}
+
 function acc(id: string, reading: Reading | null, extra: Partial<RoutableAccount> = {}): RoutableAccount {
 	return { id, label: id, metered: false, excluded: false, dedupeKey: id, snapshot: reading ? snap(reading) : null, ...extra };
 }
@@ -177,6 +183,48 @@ describe("routeAccount — edges", () => {
 		expect(r.assessed.map((a) => a.pace)).toEqual([1, 1]);
 		expect(r.accountId).toBe("A");
 		expect(r.reason.code).toBe("tie-short");
+	});
+
+	it("never takes a lone weekly window for the short one", () => {
+		const { short, long } = classifyWindows(weeklyOnly({ w: 72 }));
+		expect(short).toBeNull();
+		expect(long?.id).toBe("seven_day");
+		expect(classifyWindows(snap({ s: 40 })).short?.id).toBe("five_hour");
+	});
+
+	it("a weekly-only reading is never hot, however stale, but keeps the weekly floor", () => {
+		const r = routeAccount({
+			accounts: [
+				acc("busy", null, { snapshot: weeklyOnly({ w: 89, ageMin: 9 * 60 }) }),
+				acc("spent", null, { snapshot: weeklyOnly({ w: 97, wResetH: 10 }) }),
+			],
+			now: NOW,
+		});
+		expect(r.assessed.map((a) => a.status)).toEqual(["eligible", "weekly-floor"]);
+		expect(r.assessed[0]).toMatchObject({ shortEff: 35, shortResetsAt: null, shortMissing: true });
+		expect(r.accountId).toBe("busy");
+		expect(r.reason).toEqual({ code: "only", short: null });
+	});
+
+	it("a measured short window beats an assumed one from a weekly-only reading", () => {
+		const r = routeAccount({
+			accounts: [acc("quiet", null, { snapshot: weeklyOnly({ w: 40, ageMin: 120 }) }), acc("read", { s: 3, w: 40 })],
+			now: NOW,
+		});
+		expect(r.accountId).toBe("read");
+		expect(r.reason).toEqual({ code: "lowest-short", short: 3, nextShort: 30 });
+	});
+
+	it("replays the weekly-only incident: logins with room are never reported as none", () => {
+		// Two orgs, both last read as `seven_day` alone; the system login is the second org again.
+		const wix = acc("wix", null, { snapshot: weeklyOnly({ w: 72, wResetH: 40, ageMin: 8.7 * 60 }) });
+		const b44 = acc("b44", null, { snapshot: weeklyOnly({ w: 89, wResetH: 10, ageMin: 5.4 * 60 }) });
+		const system = acc("system", { s: 48, sResetH: -46, w: 49, wResetH: 10, ageMin: 51 * 60 }, { id: null, dedupeKey: "b44" });
+		const r = routeAccount({ accounts: [wix, b44, system], now: NOW });
+		expect(r.picked).toBe(true);
+		expect(r.assessed.map((a) => a.status)).toEqual(["eligible", "eligible", "duplicate"]);
+		const fresh = acc("b44", { s: 2, sResetH: 4.9, w: 89, wResetH: 10 });
+		expect(routeAccount({ accounts: [wix, fresh, system], now: NOW }).accountId).toBe("b44");
 	});
 
 	it("applies hysteresis at the hot edge: out at 90, back only at 85", () => {

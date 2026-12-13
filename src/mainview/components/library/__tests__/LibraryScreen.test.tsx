@@ -66,7 +66,7 @@ beforeEach(() => {
 	confirmMock.confirm.mockReset().mockResolvedValue(true);
 });
 afterEach(() => {
-	setSensitiveProjectIds([]);
+	setSensitiveProjectIds([], true);
 	setStreamerMode(false);
 });
 
@@ -182,7 +182,7 @@ describe("LibraryScreen", () => {
 	});
 
 	it("hides a privacy-locked project's titles in streamer mode and keeps them out of search", async () => {
-		setSensitiveProjectIds(["p2"]);
+		setSensitiveProjectIds(["p2"], true);
 		setStreamerMode(true);
 		const user = userEvent.setup();
 		await renderScreen();

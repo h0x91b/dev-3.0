@@ -37,7 +37,14 @@ interface NativeApi {
 	matrix: number;
 }
 
-const MAX_GLYPH_BYTES = 8 * 1024 * 1024;
+/**
+ * What one glyph canvas costs beyond its pixels (h0x91b/dev-3.0#2370). Measured as the
+ * GPU-process footprint growth for 2,000 live 14x26 canvases in Playwright's WebKit
+ * (build 2248, macOS): ~38 KB each, about 25 times their 1.5 KB of pixels.
+ */
+export const GLYPH_CANVAS_OVERHEAD_BYTES = 38 * 1024;
+/** ~3,300 Retina glyphs. Pixel-only accounting let the old 8 MiB cap hold 180 to 310 MB. */
+export const MAX_GLYPH_BYTES = 128 * 1024 * 1024;
 const MAX_GLYPHS = 8192;
 const families = new Map<string, FontFamily>();
 const pendingFamilies = new Map<string, Promise<void>>();
@@ -46,6 +53,7 @@ const glyphOrder = new Map<Glyph, {
 	owner: Map<string, Glyph>; text: string; style: FontStyle; colour: string;
 }>();
 let glyphBytes = 0;
+let lastGlyph: Glyph | undefined;
 let library: FreeType | undefined;
 let libraryPromise: Promise<FreeType> | undefined;
 let native: NativeApi;
@@ -123,6 +131,7 @@ export function prepareTerminalFontRasterizer(stack: string): Promise<void> {
 			for (const glyph of glyphOrder.keys()) glyph.canvas.width = glyph.canvas.height = 0;
 			glyphOrder.clear();
 			glyphBytes = 0;
+			lastGlyph = undefined;
 			styles.clear();
 		} catch (error) {
 			regular.destroy();
@@ -220,10 +229,16 @@ function rasterize(style: FontStyle, codepoint: number, colour: string): Glyph |
 		canvas.getContext("2d")!.putImageData(new ImageData(rgba, width, height), 0, 0);
 	}
 	return {
-		canvas, bytes: width * height * 4,
+		// A blank glyph's 0x0 canvas allocates no backing store.
+		canvas, bytes: width && height ? width * height * 4 + GLYPH_CANVAS_OVERHEAD_BYTES : 0,
 		left: module.getValue(slot + fields.bitmap_left, "i32"),
 		top: module.getValue(slot + fields.bitmap_top, "i32"),
 	};
+}
+
+/** Live glyph canvases and their budgeted bytes, overhead included; a diagnostics hook. */
+export function nativeGlyphCacheStats(): { glyphs: number; bytes: number } {
+	return { glyphs: glyphOrder.size, bytes: glyphBytes };
 }
 
 export function drawNativeTerminalText(
@@ -253,7 +268,13 @@ export function drawNativeTerminalText(
 			glyphBytes -= old.bytes;
 			old.canvas.width = old.canvas.height = 0;
 		}
+	} else if (glyph !== lastGlyph) {
+		// Least-recently-drawn goes first, so a glyph on screen every frame is never evicted.
+		const entry = glyphOrder.get(glyph)!;
+		glyphOrder.delete(glyph);
+		glyphOrder.set(glyph, entry);
 	}
+	lastGlyph = glyph;
 	if (glyph.canvas.width && glyph.canvas.height) {
 		ctx.drawImage(glyph.canvas,
 			(Math.round(x * ratio) + glyph.left) / ratio,

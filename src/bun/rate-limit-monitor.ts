@@ -28,6 +28,7 @@ import type { AgentRateLimitSnapshot, AgentRateLimitsReport } from "../shared/ra
 import {
 	RATE_LIMIT_ACTIVITY_WINDOW_MS,
 	extractCodexSnapshotFromRolloutLines,
+	hasReportedLimits,
 	isRateLimitSnapshotRecent,
 	mergeCodexRateLimitSnapshots,
 	parseAgyQuotaDump,
@@ -551,6 +552,14 @@ export function attributeManagedConfigDir(
 	return { ...rest, accountId };
 }
 
+/** A reading with limits is never displaced by one without; otherwise the newer reading wins. */
+export function shouldReplaceSnapshot(existing: AgentRateLimitSnapshot, snapshot: AgentRateLimitSnapshot): boolean {
+	const hadLimits = hasReportedLimits(existing);
+	const hasLimits = hasReportedLimits(snapshot);
+	if (hadLimits !== hasLimits) return hasLimits;
+	return rateLimitActivityAt(snapshot) > rateLimitActivityAt(existing) || snapshot.capturedAt > existing.capturedAt;
+}
+
 const SOURCE_ORDER: Record<AgentRateLimitSnapshot["source"], number> = { claude: 0, codex: 1, kimi: 2, agy: 3 };
 
 export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport> {
@@ -566,9 +575,7 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 		snapshot = withElapsedResets(snapshot, now);
 		const key = rateLimitLoginKey(snapshot);
 		const existing = byAccount.get(key);
-		if (!existing || rateLimitActivityAt(snapshot) > rateLimitActivityAt(existing) || snapshot.capturedAt > existing.capturedAt) {
-			byAccount.set(key, snapshot);
-		}
+		if (!existing || shouldReplaceSnapshot(existing, snapshot)) byAccount.set(key, snapshot);
 	};
 
 	// Claude's statusline wrapper writes one legacy/system dump and one additive

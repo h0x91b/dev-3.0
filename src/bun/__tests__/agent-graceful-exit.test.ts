@@ -168,13 +168,26 @@ describe("resolveAgentExitTargets — native extra agents", () => {
 	const hunted = script("bughunt-1-abc");
 	const orphan = script("spawn-2");
 	const dead = script("spawn-3");
+	const mainRun = script("run");
 	const pane = (paneId: string, shellPid: number, alive = true) =>
 		({ paneId, sessionId: paneId, hostPid: 1, shellPid, cols: 80, rows: 24, alive });
 	const command = (paneId: string, path: string, shellPid: number, alive = true) =>
 		({ paneId, sessionId: paneId, command: ["/bin/bash", path], shellPid, alive });
 
 	afterEach(() => {
-		for (const path of [spawned, hunted, orphan, dead]) rmSync(`${path}.json`, { force: true });
+		for (const path of [spawned, hunted, orphan, dead, mainRun]) rmSync(`${path}.json`, { force: true });
+	});
+
+	// An OpenCode V2 main pane has a sidecar of its own, so it is listed twice: once from
+	// sessionState and once from the sidecar. A duplicate would type the quit command twice.
+	it("asks the main pane once when an OpenCode V2 sidecar names it too", async () => {
+		await writeNativeAgentAttribution(mainRun, { agentCmd: "opencode", agentId: "builtin-opencode", configId: null, sessionId: "ses_1" });
+		vi.mocked(nativeTaskPanesState).mockResolvedValue({
+			taskId: "x", layout: "", activePaneId: "pane-1", panes: [pane("pane-1", 555)],
+		});
+		vi.mocked(nativeTaskPaneCommands).mockResolvedValue([command("pane-1", mainRun, 555)]);
+		const targets = await resolveAgentExitTargets(nativeTask());
+		expect(targets.map((t) => [t.paneId, t.rootPid])).toEqual([["pane-1", 555]]);
 	});
 
 	it("targets the main pane, a + Agent pane and a hunter, skipping dead and sidecar-less panes", async () => {

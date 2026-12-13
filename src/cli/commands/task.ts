@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { withAbsolutePaths } from "../path-refs";
 import { formatPrRef, formatTaskRef, formatTaskRefFor } from "../../shared/task-refs";
 import { resolve } from "node:path";
 import { CLI_FAILURE_WORKTREE_HALF_REMOVED, type CliResponse, type Task, type TaskStatus, type TaskType, type TaskHistoryEntry, type TaskNote } from "../../shared/types";
@@ -21,7 +22,7 @@ import { readReasonFlag } from "../approval-reason";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
 import { handleTasks } from "./tasks";
 import { parseResumeAccountFlag, reportResumeOutcome } from "./agent";
-import type { CliHibernateOutcome, CliWakeOutcome } from "../../shared/task-hibernate";
+import { type CliHibernateOutcome, type CliWakeOutcome, WAKE_MODE_REQUIRED_ERROR } from "../../shared/task-hibernate";
 import { SELF_COMPLETION_HINT, buildTaskShowJson, describeTaskEpic, describeTaskOrigin, type ShownTask } from "../task-json";
 import { exitEpicRequestFailed } from "./epic";
 import { withBooleanFlags } from "./spaces";
@@ -188,7 +189,7 @@ function formatDate(iso: string): string {
 /** Print a titled block of indented body lines, preceded by a blank line. */
 function printSection(title: string, body: string): void {
 	process.stdout.write(`\n${title}\n`);
-	for (const line of body.split("\n")) {
+	for (const line of withAbsolutePaths(body).split("\n")) {
 		process.stdout.write(`  ${line}\n`);
 	}
 }
@@ -222,7 +223,7 @@ function printNotes(notes: TaskNote[]): void {
 	process.stdout.write(`\nNotes (${notes.length}):\n`);
 	for (const note of notes) {
 		process.stdout.write(`  [${note.id.slice(0, 8)}] ${note.source} · ${formatDate(note.createdAt)}\n`);
-		for (const line of note.content.split("\n")) {
+		for (const line of withAbsolutePaths(note.content).split("\n")) {
 			process.stdout.write(`    ${line}\n`);
 		}
 	}
@@ -489,11 +490,11 @@ async function createTask(args: ParsedArgs, socketPath: string, context: CliCont
 }
 
 async function updateTask(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
-	args = withBooleanFlags(args, ["no-epic", "no-start-after"]);
-	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "title", "description", "priority", "manual-completion", "self-completion", "type", "force", "print-role", "epic", "no-epic", "start-after", "until", "no-start-after", "agent", "config", "depends-on", "no-depends-on"]);
+	args = withBooleanFlags(args, ["no-epic", "no-start-after", "no-branch"]);
+	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "title", "description", "priority", "manual-completion", "self-completion", "type", "force", "print-role", "epic", "no-epic", "start-after", "until", "no-start-after", "agent", "config", "depends-on", "no-depends-on", "branch", "no-branch"]);
 	const taskId = resolveTaskId(args, context);
 	if (!taskId) {
-		exitUsage("Usage: dev3 task update <id|--task id|--task-id id|--id id> [--title '...'] [--description '...'] [--priority P0..P4] [--manual-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>[,<id>...]]] [--start-after <id> [--until completed|merged] | --no-start-after]");
+		exitUsage("Usage: dev3 task update <id|--task id|--task-id id|--id id> [--title '...'] [--description '...'] [--priority P0..P4] [--manual-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>[,<id>...]]] [--start-after <id> [--until completed|merged] | --no-start-after] [--branch <ref> | --no-branch]");
 	}
 
 	const startAfter = startAfterParams(args);
@@ -502,8 +503,14 @@ async function updateTask(args: ParsedArgs, socketPath: string, context: CliCont
 	if (startAfter.startAfter === undefined && (args.flags.agent !== undefined || args.flags.config !== undefined)) {
 		exitUsage("--agent/--config on task update only apply together with --start-after.");
 	}
+	const rawBranch = args.flags.branch;
+	const noBranch = args.flags["no-branch"] === "true";
+	if (noBranch && rawBranch !== undefined) exitUsage("--branch and --no-branch cannot be combined.");
+	if (rawBranch !== undefined && (!rawBranch.trim() || rawBranch === "true")) exitUsage("--branch needs a ref (for example origin/feat/x).");
 	const params: Record<string, unknown> = { taskId, ...epicParams(args), ...startAfter, ...dependencyParams(args) };
 	if (noStartAfter) params.noStartAfter = true;
+	if (rawBranch !== undefined) params.branch = rawBranch.trim();
+	if (noBranch) params.noBranch = true;
 	// Armed from inside a task, the launch later asks the user the way that agent's own move would.
 	if (startAfter.startAfter !== undefined && context?.taskId) params.sourceTaskId = context.taskId;
 	// Text written from a task on another board gets that board's refs qualified.
@@ -577,14 +584,22 @@ async function updateTask(args: ParsedArgs, socketPath: string, context: CliCont
 		&& params.noEpic === undefined
 		&& params.startAfter === undefined
 		&& !noStartAfter
+		&& rawBranch === undefined
+		&& !noBranch
 		&& params.dependsOn === undefined
 		&& params.noDependsOn === undefined
 	) {
-		exitUsage("Provide --title, --description, --priority, --manual-completion, --self-completion, --type, --epic, --no-epic, --depends-on, --no-depends-on, --start-after or --no-start-after to update");
+		exitUsage("Provide --title, --description, --priority, --manual-completion, --self-completion, --type, --epic, --no-epic, --depends-on, --no-depends-on, --start-after, --no-start-after, --branch or --no-branch to update");
 	}
 
 	const resp = await sendRequest(socketPath, "task.update", params);
-	if (!resp.ok) exitEpicRequestFailed(resp, "Failed to update task");
+	if (!resp.ok) {
+		const marker = resp.error?.indexOf(TASK_REF_UNRESOLVED_PREFIX) ?? -1;
+		if (marker >= 0 && resp.error) {
+			exitError(resp.error.slice(marker + TASK_REF_UNRESOLVED_PREFIX.length), "The start branch was not changed.", CLI_EXIT_CODE_TASK_REF_UNRESOLVED);
+		}
+		exitEpicRequestFailed(resp, "Failed to update task");
+	}
 
 	const result = resp.data as Task | { task: Task; titlePreserved?: boolean; roleDelivery?: string; rolePrompt?: string; rolePromptSource?: string };
 	const task = "task" in result ? result.task : result;
@@ -618,6 +633,8 @@ async function updateTask(args: ParsedArgs, socketPath: string, context: CliCont
 	} else if (noStartAfter) {
 		process.stderr.write("Start-after cleared: this task starts only when someone starts it.\n");
 	}
+	if (params.branch !== undefined) process.stderr.write(`Start branch: ${task.existingBranch}.\n`);
+	else if (noBranch) process.stderr.write(`Start branch cleared: the task starts a new branch from ${task.baseBranch}.\n`);
 	if (params.dependsOn !== undefined || params.noDependsOn !== undefined) {
 		const links = dependencyIds(task).length;
 		process.stderr.write(links ? `Dependencies: ${links}. See them with: dev3 task show seq:${task.seq}\n` : "Dependencies: none.\n");
@@ -1493,25 +1510,29 @@ async function hibernateTaskCommand(args: ParsedArgs, socketPath: string, contex
 /** `dev3 task wake --resume|--shell` — the wake screen's two buttons. */
 async function wakeTaskCommand(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
 	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "resume", "shell", "allow-agent-latest", "account", "json", "reason"]);
-	const usage = "Usage: dev3 task wake [<id>|--task <id>] --resume [--allow-agent-latest] [--account <id|system>] | --shell [--reason <text>] [--json]";
+	const usage = "Usage: dev3 task wake [<id>|--task <id>] --resume [--allow-agent-latest] [--account <id|system>] | --shell [--reason <text>] [--json]\n(a dev3 task takes neither --resume nor --shell)";
 	rejectFlagValues(args, ["resume", "shell", "allow-agent-latest", "json"], usage);
 	const resume = "resume" in args.flags;
 	const shell = "shell" in args.flags;
-	if (resume === shell) exitUsage(`Pass exactly one of --resume or --shell.\n${usage}`);
+	if (resume && shell) exitUsage(`Pass only one of --resume or --shell.\n${usage}`);
 	if (shell && "allow-agent-latest" in args.flags) exitUsage("--allow-agent-latest only applies to --resume.");
 	if (shell && "account" in args.flags) exitUsage("--account only applies to --resume.");
 	const json = "json" in args.flags;
 	const params = sessionActionParams(args, context, usage);
-	params.mode = resume ? "resume" : "shell";
+	if (resume || shell) params.mode = resume ? "resume" : "shell";
 	if (resume) params.allowAgentLatest = "allow-agent-latest" in args.flags;
 	const accountId = resume ? parseResumeAccountFlag(args) : undefined;
 	if (accountId !== undefined) params.accountId = accountId;
 	const resp = await sendSessionAction(socketPath, "task.wake", params, "wake");
+	if (!resp.ok && resp.error === WAKE_MODE_REQUIRED_ERROR) exitUsage(`${resp.error}\n${usage}`);
 	if (!resp.ok) exitError(resp.error || "Failed to wake the task");
 	const result = resp.data as CliWakeOutcome;
 	if (result.outcome === "resume") return reportResumeOutcome(result.resume, json);
 	if (json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 	switch (result.outcome) {
+		case "woke-dev3":
+			if (!json) process.stdout.write(`Woke task ${formatTaskRef(result.seq)}; its agent now answers what waited in its inbox.\n`);
+			return;
 		case "woke-shell":
 			if (!json) process.stdout.write(`Woke task ${formatTaskRef(result.seq)} with a plain shell (${result.backend}); the agent was not started and its saved conversation is kept.\n`);
 			return;

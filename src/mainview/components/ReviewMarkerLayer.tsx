@@ -174,13 +174,23 @@ function badgeStyle(marker: ReviewMarker): React.CSSProperties {
 
 const BADGE = "flex h-5 min-w-5 items-center justify-center rounded-full bg-black/75 px-1 font-mono text-micro font-semibold leading-none text-white tabular-nums";
 
+export interface SavedMarks {
+	commentId: string;
+	points: ReviewMarker[];
+	active: boolean;
+	/** Accessible name of the comment, for its numbers when they open it. */
+	label?: string;
+}
+
 interface ReviewMarkerLayerProps {
 	/** The drawn picture, relative to the stage. */
 	box: StageBox;
 	/** Markers of the comment being written; editable. */
 	draft: ReviewMarker[];
 	/** Markers of stored comments shown on this picture; drawn, not editable. */
-	saved: { commentId: string; points: ReviewMarker[]; active: boolean }[];
+	saved: SavedMarks[];
+	/** Given, a stored comment's numbers become buttons that open that comment. */
+	onActivate?: (commentId: string) => void;
 	/** Marking is on: a gesture on the picture adds a marker of `tool`. */
 	placing: boolean;
 	tool: ReviewMarkerKind;
@@ -197,7 +207,7 @@ interface ReviewMarkerLayerProps {
  * a box or arrow is dragged out. Markers of the comment being written can be
  * selected and removed (click the number, then × or Delete); stored ones are only drawn.
  */
-export default function ReviewMarkerLayer({ box, draft, saved, placing, tool, selected, onSelect, onAdd, onRemove }: ReviewMarkerLayerProps) {
+export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placing, tool, selected, onSelect, onAdd, onRemove }: ReviewMarkerLayerProps) {
 	const t = useT();
 	const selectedRef = useRef<HTMLButtonElement | null>(null);
 	useEffect(() => { selectedRef.current?.focus(); }, [selected]);
@@ -245,12 +255,29 @@ export default function ReviewMarkerLayer({ box, draft, saved, placing, tool, se
 		>
 			<MarkerShapes markers={shapes} box={box} />
 			{preview && markerKind(preview) !== "point" && <MarkerShapes markers={[{ marker: preview, tone: "draft", key: "preview" }]} box={box} dashed />}
-			{saved.flatMap(({ commentId, points, active }) => points.map((marker) => (
-				<span key={`${commentId}:${marker.n}`} data-testid="review-marker-saved" data-kind={markerKind(marker)} className="pointer-events-none">
-					{markerKind(marker) === "point" && <Crosshair marker={marker} tone={active ? "saved" : "quiet"} />}
-					<span aria-hidden="true" className={`absolute ${BADGE} ${active ? "ring-2 ring-warning" : "opacity-70"}`} style={badgeStyle(marker)}>{marker.n}</span>
-				</span>
-			)))}
+			{saved.flatMap(({ commentId, points, active, label }) => points.map((marker) => {
+				const badge = `absolute ${BADGE} ${active ? "ring-2 ring-warning" : "opacity-70"}`;
+				return (
+					<span key={`${commentId}:${marker.n}`} data-testid="review-marker-saved" data-kind={markerKind(marker)} className="pointer-events-none">
+						{markerKind(marker) === "point" && <Crosshair marker={marker} tone={active ? "saved" : "quiet"} />}
+						{onActivate ? (
+							<button
+								type="button"
+								aria-label={label}
+								aria-pressed={active}
+								onPointerDown={(e) => e.stopPropagation()}
+								onClick={(e) => { e.stopPropagation(); onActivate(commentId); }}
+								className={`pointer-events-auto ${badge} outline-none transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] hover:opacity-100 active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-accent`}
+								style={badgeStyle(marker)}
+							>
+								{marker.n}
+							</button>
+						) : (
+							<span aria-hidden="true" className={badge} style={badgeStyle(marker)}>{marker.n}</span>
+						)}
+					</span>
+				);
+			}))}
 			{draft.map((marker) => {
 				const isSelected = marker.n === selected;
 				const kind = markerKind(marker);

@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import type { AgentLaunchRequest, CodingAgent, GlobalSettings } from "../../shared/types";
 import { I18nProvider } from "../i18n";
+import { setSensitiveProjectIds } from "../sensitive-projects";
+import { setStreamerMode } from "../streamer-mode";
 
 // Only the fields the modal's default-resolution reads; the picker is stubbed.
 const AGENTS = [
@@ -54,7 +56,12 @@ vi.mock("../components/AgentConfigPicker", () => ({
 }));
 
 // The account pill has its own suite; this stub shows the value and offers one pick.
+const dev3Blocked = vi.hoisted(() => ({ value: false, rows: [] as unknown[] }));
 vi.mock("../components/AgentAccountIndicator", () => ({
+	useDev3LaunchBlocked: (rows: unknown[]) => {
+		dev3Blocked.rows = rows;
+		return dev3Blocked.value;
+	},
 	default: ({ value, onSelect, allowAuto }: { value?: string | null; onSelect?: (id: string | null) => void; allowAuto?: boolean }) => (
 		<button type="button" data-testid="account-pill" data-allow-auto={String(allowAuto)} onClick={() => onSelect?.("acct-2")}>
 			{value === undefined ? "default" : value === null ? "system" : value}
@@ -310,6 +317,20 @@ describe("AgentLaunchRequestModal", () => {
 		expect(await screen.findByRole("heading", { name: "Agent wants to wake this task with a plain shell" })).toBeInTheDocument();
 		expect(screen.getByTestId("agent-launch-session-action")).toHaveTextContent("no agent");
 		expect(screen.getByTestId("agent-launch-accept")).toHaveTextContent("Wake with a plain shell");
+	});
+
+	it("shows a dev3 task's wake and hibernate without promising a terminal", async () => {
+		const { unmount } = renderModal(makeRequest({ canAddVariants: false, autoApproveAt: Date.now() + 5 * 60_000, sessionAction: { kind: "wake-dev3" } }));
+		expect(await screen.findByRole("heading", { name: "Agent wants to wake this task" })).toBeInTheDocument();
+		expect(screen.getByTestId("agent-launch-session-action")).toHaveTextContent("answers the messages that waited");
+		expect(screen.getByTestId("agent-launch-countdown")).toHaveTextContent(/Wakes on its own in/);
+		expect(screen.getByTestId("agent-launch-accept")).toHaveTextContent(/^Wake$/);
+		unmount();
+		renderModal(makeRequest({ canAddVariants: false, sessionAction: { kind: "hibernate", paneCount: 1, dev3: true } }));
+		await screen.findByRole("heading", { name: "Agent wants to hibernate this task" });
+		const body = screen.getByTestId("agent-launch-session-action");
+		expect(body).toHaveTextContent("messages sent meanwhile wait until you wake it");
+		expect(body).not.toHaveTextContent("terminal");
 	});
 
 	it("shows a close-extra-agent request that names the agent and keeps the conversation", async () => {
@@ -743,4 +764,46 @@ describe("AgentLaunchRequestModal — variants", () => {
 			launch: expect.objectContaining({ variants: [expect.anything(), expect.anything()] }),
 		});
 	});
+
+	it("blurs the subject card for a task on a sensitive board in streamer mode", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["proj-1"], true);
+		try {
+			renderModal();
+			expect((await screen.findByText("Fix the parser")).className).toContain("streamer-private");
+			expect(screen.getByText("Parser drops trailing commas").className).toContain("streamer-private");
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		}
+	});
 });
+
+describe("AgentLaunchRequestModal — dev3", () => {
+	const DEV3 = { id: "builtin-dev3", name: "dev3", baseCommand: "", configurations: [{ id: "dev3-never-ask", name: "Never ask" }], defaultConfigId: "dev3-never-ask" };
+	beforeEach(() => {
+		vi.clearAllMocks();
+		dev3Blocked.value = false;
+		vi.mocked(api.request.getAgents).mockResolvedValueOnce([...AGENTS, DEV3] as never);
+		vi.mocked(api.request.getGlobalSettings).mockResolvedValueOnce({
+			...SETTINGS, experimentalOwnHarness: true, defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes",
+		} as never);
+	});
+
+	it("starts a task launch on the dev3 launch default", async () => {
+		const user = userEvent.setup();
+		const { onRespond } = renderModal();
+		const accept = screen.getByTestId("agent-launch-accept");
+		await waitFor(() => expect(accept).toBeEnabled());
+		await user.click(accept);
+		expect(onRespond).toHaveBeenCalledWith(true, expect.objectContaining({ variants: [{ agentId: "builtin-dev3", configId: "dev3-ask-changes" }] }));
+	});
+
+	it("blocks approval and holds the countdown while a dev3 row has no signed-in account (review-2583 W5)", async () => {
+		dev3Blocked.value = true;
+		renderModal(makeRequest({ autoApproveAt: Date.now() + 60_000 }));
+		await waitFor(() => expect(api.request.holdAgentLaunchAutoApprove).toHaveBeenCalledWith({ requestId: "req-1" }));
+		expect(screen.getByTestId("agent-launch-accept")).toBeDisabled();
+	});
+});
+

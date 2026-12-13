@@ -207,6 +207,19 @@ describe("computePeriodTime — focus", () => {
 		expect(computePeriodTime([t], 0, hourStart, NOW).focusMs).toBe(0);
 	});
 
+	it("adds board time to the total and its project, clipped like task focus", () => {
+		const board = {
+			projectId: "p9",
+			focusMs: 50 * 60_000,
+			focusByHour: { [hourKey(NOW - DAY)]: 30 * 60_000, [hourKey(NOW - 9 * DAY)]: 20 * 60_000 },
+		};
+		const r = computePeriodTime([], NOW - 7 * DAY, NOW, NOW, false, [board]);
+		expect(r.focusMs).toBe(30 * 60_000);
+		expect(r.perProject.get("p9")).toEqual({ inFlightMs: 0, agentMs: 0, focusMs: 30 * 60_000 });
+		expect(r.activeTasks).toBe(0);
+		expect(computePeriodTime([], NOW - 7 * DAY, NOW, NOW, true, [board]).focusMs).toBe(50 * 60_000);
+	});
+
 	it("counts focus on a task that never left To Do", () => {
 		const t = logged([[3 * DAY, "todo"]], { focusMs: 10 * 60_000, focusByHour: { [hourKey(NOW - DAY)]: 10 * 60_000 } });
 		const r = lastWeek([t]);

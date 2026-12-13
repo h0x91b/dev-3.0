@@ -94,6 +94,11 @@ export async function recordAgentTurnEvent(
 	}
 }
 
+/** The pane's agent reported a prompt and no Stop since: by the hooks, its turn is still open. */
+export function paneTurnOpen(taskId: string, paneId: string): boolean {
+	return lastTurn.get(exitKey(taskId, paneId))?.event === "UserPromptSubmit";
+}
+
 export function isExtraAgentExitScheduled(taskId: string, paneId: string): boolean {
 	return pending.has(exitKey(taskId, paneId));
 }

@@ -51,7 +51,8 @@ export async function agentPaneRoles(task: Task): Promise<Map<string, AgentPaneR
 	const roles = new Map<string, AgentPaneRole>();
 	if (taskTerminalBackendIdentity(task) === "native") {
 		roles.set(NATIVE_AGENT_PANE_ID, "main");
-		for (const agent of await listNativeTaskAgents(task)) roles.set(agent.paneId, "agent");
+		// The sidecar also lists the main pane (an OpenCode V2 launch writes one): never demote it.
+		for (const agent of await listNativeTaskAgents(task)) if (!roles.has(agent.paneId)) roles.set(agent.paneId, "agent");
 	} else {
 		const panes = task.sessionState?.panes ?? [];
 		const main = mainPaneEntry(panes);

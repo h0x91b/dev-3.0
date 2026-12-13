@@ -1,6 +1,6 @@
-import type { Dispatch } from "react";
+import { useState, type Dispatch } from "react";
 import { toast } from "../../toast";
-import { NoteItem } from "../NoteItem";
+import { NoteItem, addedNoteId } from "../NoteItem";
 import HelpSpot from "../HelpSpot";
 import type { Project, Task } from "../../../shared/types";
 import type { AppAction } from "../../state";
@@ -23,6 +23,7 @@ interface TaskNotesProps {
 
 export default function TaskNotes({ task, project, dispatch, variant = "preview", onShowAll }: TaskNotesProps) {
 	const t = useT();
+	const [focusNoteId, setFocusNoteId] = useState<string | null>(null);
 
 	async function handleAddNote() {
 		try {
@@ -32,6 +33,7 @@ export default function TaskNotes({ task, project, dispatch, variant = "preview"
 				content: "",
 				source: "user",
 			});
+			setFocusNoteId(addedNoteId(task.notes, updated.notes));
 			dispatch({ type: "updateTask", task: updated });
 		} catch (err) {
 			toast.error(t("notes.failedAdd", { error: String(err) }), { taskId: task.id });
@@ -123,6 +125,7 @@ export default function TaskNotes({ task, project, dispatch, variant = "preview"
 					onDelete={() => handleDeleteNote(note.id)}
 					projectId={project.id}
 					clamp
+					autoFocus={note.id === focusNoteId}
 				/>
 			))}
 		</div>

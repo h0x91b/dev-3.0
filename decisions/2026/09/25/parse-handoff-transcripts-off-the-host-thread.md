@@ -1,5 +1,7 @@
 # Parse handoff transcripts off the host thread
 
+Partly superseded on 2026-12-13 by `decisions/2026/12/13/read-oversized-transcripts-head-and-tail.md`: a worker does not isolate a native crash, and a rollout over 2^31 characters killed the whole app from it. Transcripts above 256 MiB are now read as head + tail.
+
 ## Context
 
 Opening + Agent always asks `previewTaskHandoff` for the "Continue this task's conversation" line. It read and parsed every Claude/Codex transcript of the worktree with `readFileSync` on the Bun host thread, which also serves every RPC and the PTY WebSocket, and kept all of them to use only the newest. Long Codex rollouts reach hundreds of MB, and the parsed model costs roughly 2.5–8× the file size (a 769 MB rollout measured 6.2 GB RSS). Terminals and every request stalled until it finished, and reopening the dialog queued another full parse.

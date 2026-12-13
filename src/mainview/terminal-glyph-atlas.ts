@@ -753,6 +753,25 @@ export function createGlyphAtlas(opts: GlyphAtlasOptions = {}): GlyphAtlas {
 const ORIGINAL_CELL_TEXT = Symbol.for("dev3.glyphAtlas.originalRenderCellText");
 const ATLAS = Symbol.for("dev3.glyphAtlas.instance");
 
+// Weak, so a renderer torn down without `uninstallGlyphAtlas` is still collected with
+// its strips: a memory report must not become the leak it is looking for.
+const liveAtlases = new Set<WeakRef<GlyphAtlas>>();
+const atlasRefs = new WeakMap<GlyphAtlas, WeakRef<GlyphAtlas>>();
+
+/** Strip pages held by every installed atlas in this page. */
+export function liveGlyphAtlasTotals(): { atlases: number; pages: number; pageBytes: number } {
+	let pages = 0;
+	let pageBytes = 0;
+	for (const ref of liveAtlases) {
+		const atlas = ref.deref();
+		if (!atlas) { liveAtlases.delete(ref); continue; }
+		const stats = atlas.stats();
+		pages += stats.pages;
+		pageBytes += stats.pageBytes;
+	}
+	return { atlases: liveAtlases.size, pages, pageBytes };
+}
+
 type PatchedRenderer = AtlasRenderer & {
 	[ORIGINAL_CELL_TEXT]?: AtlasRenderer["renderCellText"];
 	[ATLAS]?: GlyphAtlas;
@@ -775,6 +794,9 @@ export function installGlyphAtlas(renderer: AtlasRenderer, opts: GlyphAtlasOptio
 		const atlas = createGlyphAtlas(opts);
 		target[ORIGINAL_CELL_TEXT] = original;
 		target[ATLAS] = atlas;
+		const ref = new WeakRef(atlas);
+		atlasRefs.set(atlas, ref);
+		liveAtlases.add(ref);
 
 		target.renderCellText = function atlasRenderCellText(cell, col, row) {
 			const self = this as AtlasRenderer;
@@ -799,7 +821,12 @@ export function uninstallGlyphAtlas(renderer: AtlasRenderer): void {
 	// Same reason `reset` zeroes the canvases rather than dropping them: tens of
 	// megabytes of strip canvas would otherwise wait on the collector, and a pane
 	// teardown or a font change is exactly when that memory is wanted back.
-	target[ATLAS]?.reset();
+	const atlas = target[ATLAS];
+	if (atlas) {
+		atlas.reset();
+		const ref = atlasRefs.get(atlas);
+		if (ref) liveAtlases.delete(ref);
+	}
 	delete target[ORIGINAL_CELL_TEXT];
 	delete target[ATLAS];
 }

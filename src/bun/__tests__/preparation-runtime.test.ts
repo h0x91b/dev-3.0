@@ -14,8 +14,11 @@ import {
 	finishTaskPreparation,
 	forgetTaskPreparation,
 	getTaskPreparationSnapshot,
+	markCurrentPreparationTree,
 	markTaskPreparationCancelled,
+	registerCurrentPreparationSpawn,
 	registerPreparationSpawn,
+	withTaskPreparationRunId,
 } from "../preparation-runtime";
 
 const TASK_ID = "late-process-task";
@@ -52,5 +55,16 @@ describe("preparation cancellation barrier", () => {
 		finishProcess(137);
 		await cancellation.settled;
 		expect(getTaskPreparationSnapshot(TASK_ID)).toBeNull();
+	});
+});
+
+describe("a process that leads its own group", () => {
+	it("is named to the cancel as a tree to kill, beside the plain pids", async () => {
+		await withTaskPreparationRunId(TASK_ID, "test", "run-tree", async () => {
+			registerCurrentPreparationSpawn(41, ["git", "fetch"]);
+			registerCurrentPreparationSpawn(42, ["/bin/zsh", "setup.sh"]);
+			markCurrentPreparationTree(42);
+			expect(markTaskPreparationCancelled(TASK_ID)).toMatchObject({ pids: [41, 42], treePids: [42] });
+		});
 	});
 });

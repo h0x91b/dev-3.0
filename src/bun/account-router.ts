@@ -7,6 +7,7 @@
 import {
 	ROUTING_PARAMS,
 	buildRoutableAccounts,
+	coolKey,
 	routeAccount,
 	type AccountPickReason,
 	type AccountReservation,
@@ -27,14 +28,18 @@ const log = createLogger("account-router");
 export class NoEligibleAccountError extends Error {
 	override name = "NoEligibleAccountError";
 
+	/** `conversation`: no routable account can see the conversation being resumed, so waiting for quota will not help. */
 	constructor(
 		readonly kind: RoutableAccountKind,
 		readonly earliestResetAt: number | null,
+		readonly reason: "limits" | "conversation" = "limits",
 	) {
 		super(
-			earliestResetAt
-				? `No ${kind} subscription account has room for Auto until ${new Date(earliestResetAt).toISOString()}`
-				: `No ${kind} subscription account is available for Auto`,
+			reason === "conversation"
+				? `Auto has no ${kind} account that can see this conversation`
+				: earliestResetAt
+					? `No ${kind} subscription account has room for Auto until ${new Date(earliestResetAt).toISOString()}`
+					: `No ${kind} subscription account is available for Auto`,
 		);
 	}
 }
@@ -51,7 +56,10 @@ interface TaggedReservation extends AccountReservation {
 	kind: RoutableAccountKind;
 }
 
-/** What a fresh launch hands the command resolver so Auto can route it. */
+/** Whether a login can serve this launch at all; null is the system login. */
+export type AccountFilter = (accountId: string | null) => boolean | Promise<boolean>;
+
+/** What a launch hands the command resolver so Auto can route it; a resume of a conversation gets Claude only. */
 export interface AutoRoutingContext {
 	exclusions: readonly string[];
 	/** The project's env pins CLAUDE_CONFIG_DIR: Auto and the default account then keep that folder. */
@@ -111,15 +119,28 @@ export async function pickAutoAccount(opts: {
 	exclusions?: readonly string[];
 	/** Tags the reservation so a failed launch can release it. */
 	reservationKey: string;
+	/** Logins it rejects are never ranked or reserved: a resume needs one that can see its conversation. */
+	canUse?: AccountFilter;
 }): Promise<AutoAccountPick> {
-	const accounts = await routingInputs(opts.kind, opts.exclusions ?? []);
+	const all = await routingInputs(opts.kind, opts.exclusions ?? []);
+	const { canUse } = opts;
+	// Metered and excluded logins are dropped by the router anyway, so the filter never reads their folders.
+	const usable = canUse ? await Promise.all(all.map((account) => account.metered || account.excluded || canUse(account.id))) : null;
+	// Dropped before ranking, so a login another account duplicates is judged on its own folder.
+	const accounts = usable ? all.filter((_, i) => usable[i]) : all;
 	const now = Date.now();
 	const result = routeAccount({ accounts, reservations: liveReservations(opts.kind, now), now, cooling: cooling.get(opts.kind) });
-	cooling.set(opts.kind, result.cooling);
+	// A filtered pass says nothing about the logins it left out: their hysteresis stays as it was.
+	const outKeys = new Set(all.filter((_, i) => usable && !usable[i]).flatMap((account) => [coolKey(account.id, "short"), coolKey(account.id, "weekly")]));
+	const kept = [...(cooling.get(opts.kind) ?? [])].filter((key) => outKeys.has(key));
+	cooling.set(opts.kind, new Set([...kept, ...result.cooling]));
 	if (!result.picked) {
 		const earliest = result.reason.code === "none" ? result.reason.earliestResetAt : null;
-		log.info("Auto account: nothing eligible", { kind: opts.kind, earliest });
-		throw new NoEligibleAccountError(opts.kind, earliest);
+		// The filter is to blame only when it left no routable login of a pool that had some: waiting cannot fix that.
+		const routable = (list: typeof all) => list.some((account) => !account.metered && !account.excluded);
+		const blamesFilter = !!canUse && routable(all) && !routable(accounts);
+		log.info("Auto account: nothing eligible", { kind: opts.kind, earliest, blamesFilter });
+		throw new NoEligibleAccountError(opts.kind, earliest, blamesFilter ? "conversation" : "limits");
 	}
 	reservations.push({
 		key: opts.reservationKey,

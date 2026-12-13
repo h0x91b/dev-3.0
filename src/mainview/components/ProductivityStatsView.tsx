@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { AgentUsageDay, CodingAgent, ProductivityStatEvent } from "../../shared/types";
+import type { AgentUsageDay, CodingAgent, ProductivityStatEvent, ProjectFocusStat } from "../../shared/types";
 import { api } from "../rpc";
 import { useT } from "../i18n";
 import type { Route } from "../state";
@@ -65,6 +65,7 @@ function ProductivityStatsView({ navigate, goBack, canGoBack }: ProductivityStat
 	// cards and tighten page padding.
 	const narrow = useNarrowViewport(CAROUSEL_MAX_WIDTH);
 	const [events, setEvents] = useState<ProductivityStatEvent[] | null>(null);
+	const [projectFocus, setProjectFocus] = useState<ProjectFocusStat[]>([]);
 	const [agents, setAgents] = useState<CodingAgent[]>([]);
 	// Agent token/cost usage (supplementary — never blocks the dashboard on failure).
 	const [usage, setUsage] = useState<AgentUsageDay[] | null>(null);
@@ -79,7 +80,10 @@ function ProductivityStatsView({ navigate, goBack, canGoBack }: ProductivityStat
 		setError(false);
 		api.request
 			.getProductivityStats()
-			.then((res) => setEvents(res.events))
+			.then((res) => {
+				setEvents(res.events);
+				setProjectFocus(res.projectFocus ?? []);
+			})
 			.catch(() => setError(true))
 			.finally(() => setLoading(false));
 		// Best-effort: token/cost usage is additive; a failure just hides the two counters.
@@ -117,8 +121,8 @@ function ProductivityStatsView({ navigate, goBack, canGoBack }: ProductivityStat
 	}, [agents]);
 
 	const data = useMemo(
-		() => computeProductivityStats(events ?? [], range, Date.now(), offset, modelConfigurationNames),
-		[events, modelConfigurationNames, range, offset],
+		() => computeProductivityStats(events ?? [], range, Date.now(), offset, modelConfigurationNames, projectFocus),
+		[events, modelConfigurationNames, range, offset, projectFocus],
 	);
 
 	// Token/cost totals for the visible period. "all" sums everything; other ranges

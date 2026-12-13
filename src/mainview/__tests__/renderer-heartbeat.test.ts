@@ -12,7 +12,7 @@ vi.mock("../rpc", () => ({
 
 import { api } from "../rpc";
 import { onScreen, startRendererHeartbeat } from "../renderer-heartbeat";
-import { artifactViewerClosed, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
+import { artifactInputSeen, artifactViewerClosed, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
 import { session } from "../terminal-session-stats";
 
 const heartbeat = api.request.rendererHeartbeat as unknown as ReturnType<typeof vi.fn>;
@@ -103,7 +103,7 @@ describe("startRendererHeartbeat", () => {
 		const open = heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0];
 		expect(open).toMatchObject({ artifactOpen: true });
 		expect(Object.keys(open).sort()).toEqual([
-			"animationFrameAgeMs", "artifactIdleMs", "artifactOpen", "clientId", "desktop", "focused", "frameErrorPanes",
+			"animationFrameAgeMs", "artifactIdleMs", "artifactInputIdleMs", "artifactOpen", "clientId", "desktop", "focused", "frameErrorPanes",
 			"hiddenSinceLastBeat", "inputIdleMs", "projectId", "sinceLastBeatMs", "taskId", "terminals", "viewport", "visible",
 		]);
 
@@ -162,6 +162,33 @@ describe("startRendererHeartbeat", () => {
 		window.dispatchEvent(new Event("input"));
 		vi.advanceTimersByTime(2_000);
 		expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].inputIdleMs).toBe(2_000);
+	});
+
+	it("reports input inside an artifact frame apart from this window's own input", () => {
+		stop = startRendererHeartbeat("win-a");
+		artifactViewerOpened();
+		vi.advanceTimersByTime(4_000);
+		artifactInputSeen();
+		vi.advanceTimersByTime(2_000);
+		const last = heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0];
+		expect(last.artifactInputIdleMs).toBe(2_000);
+		// Forgeable by the artifact, so it never passes for this window's own input.
+		expect(last.inputIdleMs).toBeGreaterThan(60_000);
+	});
+
+	it("ignores artifact input with no viewer open or the page hidden — artifact script can forge it", () => {
+		stop = startRendererHeartbeat("win-a");
+		const lastIdle = () => heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].artifactInputIdleMs;
+		vi.advanceTimersByTime(4_000);
+		artifactInputSeen(); // no viewer open
+		vi.advanceTimersByTime(2_000);
+		expect(lastIdle()).toBeGreaterThan(60_000);
+		artifactViewerOpened();
+		setVisibility("hidden");
+		artifactInputSeen();
+		setVisibility("visible");
+		vi.advanceTimersByTime(2_000);
+		expect(lastIdle()).toBeGreaterThan(60_000);
 	});
 
 	it("stops listening for input once disposed", () => {

@@ -9,10 +9,12 @@
 const START_BRANCH_MISSING = /^The branch "(.+)" this task starts from no longer exists\./;
 
 /** English text for a task whose chosen start branch is gone (typically deleted after its PR merged). */
-export function startBranchMissingMessage(branch: string): string {
-	return `The branch "${branch}" this task starts from no longer exists. `
-		+ "It was probably deleted after its pull request merged. "
-		+ "Start a new task from another branch instead.";
+export function startBranchMissingMessage(branch: string, taskType?: string | null): string {
+	const gone = `The branch "${branch}" this task starts from no longer exists. `
+		+ "It was probably deleted after its pull request merged. ";
+	return taskType === "pr-review"
+		? gone + "Create a new review task for another pull request."
+		: gone + "Run `dev3 task update --no-branch` to start it from the base branch, or `--branch <ref>` to pick another branch.";
 }
 
 /** Why a start-after wait ended without starting anything. Nothing was launched, so it is not a launch failure. */

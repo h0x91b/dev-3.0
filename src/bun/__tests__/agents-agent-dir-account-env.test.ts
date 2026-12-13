@@ -10,17 +10,26 @@ vi.mock("../settings", () => ({
 vi.mock("../agent-accounts", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../agent-accounts")>()),
 	getActiveAgentDirSessionEnv: vi.fn(async () => ({})),
+	getActiveCodexSessionEnv: vi.fn(async () => ({})),
+	otherAccountsEnvCleanup: vi.fn((): Record<string, string> => ({})),
 }));
 
-import { getActiveAgentDirSessionEnv } from "../agent-accounts";
-import { resolveCommandForAgent } from "../agents";
+import { getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, otherAccountsEnvCleanup } from "../agent-accounts";
+import { ENV_UNSET } from "../../shared/agent-accounts";
+import { getAllAgents, resolveCommandForAgent, saveAllAgents } from "../agents";
 import { DEV3_HOME } from "../paths";
 
 const ctx = { taskTitle: "t", taskDescription: "d", projectName: "p", projectPath: "/p", worktreePath: "/w" };
 const mockedOmpEnv = vi.mocked(getActiveAgentDirSessionEnv);
+const mockedCodexEnv = vi.mocked(getActiveCodexSessionEnv);
+const mockedCleanup = vi.mocked(otherAccountsEnvCleanup);
 
 beforeAll(() => mkdirSync(DEV3_HOME, { recursive: true }));
-beforeEach(() => mockedOmpEnv.mockReset());
+beforeEach(() => {
+	mockedOmpEnv.mockReset();
+	mockedCodexEnv.mockReset();
+	mockedCleanup.mockReset().mockReturnValue({});
+});
 
 describe("omp account env at launch", () => {
 	it("hands the selected account's agent dir to omp and to pi", async () => {
@@ -61,6 +70,66 @@ describe("omp account env at launch", () => {
 		expect(resolved.command).toContain("--model openai-codex/gpt-6.1-sol");
 		expect(resolved.command).toContain("--approval-mode yolo");
 		expect(resolved.command).toContain("--thinking high");
+	});
+});
+
+describe("a selected account and the project env", () => {
+	it("keeps a selected account's real value over the project's", async () => {
+		mockedCodexEnv.mockResolvedValue({ CODEX_HOME: "/h", PROJECT_KEY: "account" });
+		const codex = await resolveCommandForAgent("builtin-codex", null, ctx, { projectEnv: { PROJECT_KEY: "p" } });
+		expect(codex.extraEnv.PROJECT_KEY).toBe("account");
+	});
+});
+
+describe("clearing the other accounts' env keys", () => {
+	const cleanup = { ANTHROPIC_BASE_URL: ENV_UNSET, SHELL_KEY: "from-shell", FREE_KEY: ENV_UNSET, ACCOUNT_KEY: ENV_UNSET };
+
+	it("never overrides a project key, a key the selected account sets or one the launch sets", async () => {
+		mockedCleanup.mockReturnValue(cleanup);
+		mockedOmpEnv.mockResolvedValue({ PI_CODING_AGENT_DIR: "/d", ACCOUNT_KEY: "mine" });
+		const omp = await resolveCommandForAgent("builtin-omp", null, ctx, { projectEnv: { ANTHROPIC_BASE_URL: "https://proxy.example.com" } });
+		expect(omp.extraEnv.ANTHROPIC_BASE_URL, "project key").toBeUndefined();
+		expect(omp.extraEnv.ACCOUNT_KEY, "selected account's key").toBe("mine");
+		expect(omp.extraEnv.SHELL_KEY, "restored to the shell value").toBe("from-shell");
+		expect(omp.extraEnv.FREE_KEY, "no shell value").toBe(ENV_UNSET);
+	});
+
+	it("does the same for Codex and for a Claude launch with no named login", async () => {
+		mockedCleanup.mockReturnValue(cleanup);
+		mockedCodexEnv.mockResolvedValue({});
+		const projectEnv = { ANTHROPIC_BASE_URL: "https://proxy.example.com" };
+		const codex = await resolveCommandForAgent("builtin-codex", null, ctx, { projectEnv });
+		expect(codex.extraEnv.ANTHROPIC_BASE_URL, "codex project key").toBeUndefined();
+		expect(codex.extraEnv.FREE_KEY, "codex").toBe(ENV_UNSET);
+
+		const claude = await resolveCommandForAgent("builtin-claude", null, ctx, { projectEnv });
+		expect(claude.extraEnv.ANTHROPIC_BASE_URL, "claude project key").toBeUndefined();
+		expect(claude.extraEnv.SHELL_KEY, "claude").toBe("from-shell");
+		expect(claude.extraEnv.FREE_KEY, "claude").toBe(ENV_UNSET);
+	});
+});
+
+describe("a preset that pins the account directory variable", () => {
+	it("skips the account injection but still clears the other accounts' keys", async () => {
+		mockedCleanup.mockReturnValue({ MY_PROFILE: ENV_UNSET, SHELL_KEY: "from-shell", PROJECT_KEY: ENV_UNSET });
+		const original = await getAllAgents();
+		const pinned = (id: string, envVars: Record<string, string>) =>
+			original.map((agent) => (agent.id === id ? { ...agent, configurations: agent.configurations.map((c) => ({ ...c, envVars })) } : agent));
+		try {
+			for (const [id, envVars] of [["builtin-codex", { CODEX_HOME: "/pinned" }], ["builtin-omp", { PI_CODING_AGENT_DIR: "/pinned-agent" }]] as const) {
+				await saveAllAgents(pinned(id, envVars));
+				const configId = (await getAllAgents()).find((a) => a.id === id)!.configurations[0].id;
+				const resolved = await resolveCommandForAgent(id, configId, ctx, { projectEnv: { PROJECT_KEY: "p" } });
+				expect(resolved.extraEnv, id).toMatchObject(envVars);
+				expect(resolved.extraEnv.MY_PROFILE, id).toBe(ENV_UNSET);
+				expect(resolved.extraEnv.SHELL_KEY, id).toBe("from-shell");
+				expect(resolved.extraEnv.PROJECT_KEY, id).toBeUndefined();
+			}
+			expect(mockedCodexEnv).not.toHaveBeenCalled();
+			expect(mockedOmpEnv).not.toHaveBeenCalled();
+		} finally {
+			await saveAllAgents(original);
+		}
 	});
 });
 

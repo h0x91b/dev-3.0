@@ -87,7 +87,8 @@ export const CLEANUP_LOG_READ_BYTES = 16 * 1024;
 
 export const CLEANUP_LOG_TOO_LONG = "(the last output line is too long to show)";
 
-export async function readCleanupLogTail(files: CleanupScriptFiles): Promise<string> {
+/** Any script run's log: the tmux cleanup run's or a headless run's ({@link CleanupScriptFiles} or `HeadlessScriptFiles`). */
+export async function readCleanupLogTail(files: { log: string }): Promise<string> {
 	try {
 		const handle = await open(files.log, "r");
 		try {
@@ -175,7 +176,8 @@ export function redactSecrets(text: string): string {
 	return SECRET_PATTERNS.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement as string), text);
 }
 
-export function cleanupNoteContent(outcome: Exclude<CleanupOutcome, { kind: "ok" }>, logTail: string): string {
+/** `logPath`: a headless run's log, which outlives the run; the tmux run's is temporary and goes unnamed. */
+export function cleanupNoteContent(outcome: Exclude<CleanupOutcome, { kind: "ok" }>, logTail: string, logPath?: string): string {
 	return [
 		outcome.kind === "failed"
 			? `Cleanup script failed with exit code ${outcome.exitCode}.`
@@ -185,5 +187,6 @@ export function cleanupNoteContent(outcome: Exclude<CleanupOutcome, { kind: "ok"
 		"```",
 		logTail.replaceAll("```", "'''") || "(no output)",
 		"```",
+		...(logPath ? [`Full output: ${logPath}`] : []),
 	].join("\n");
 }

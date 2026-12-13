@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { LiveModel } from "../../shared/agent-live-models";
 import type { CodingAgent } from "../../shared/types";
 import { api } from "../rpc";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 
 /**
  * The models the agent CLI reports for the picker's account (omp, pi), newest
@@ -12,6 +13,14 @@ import { api } from "../rpc";
 export function useLiveModels(agent: CodingAgent | undefined | null, accountId?: string | null): LiveModel[] | null {
 	const [models, setModels] = useState<LiveModel[] | null>(null);
 	const agentId = agent?.id ?? null;
+	// A dev3 harness sign-in changes which models its account serves, with the dialog still open.
+	const [signIns, setSignIns] = useState(0);
+	useEffect(() => {
+		if (agentId !== DEV3_AGENT_ID) return;
+		const bump = () => setSignIns((n) => n + 1);
+		window.addEventListener("rpc:harnessAccountsChanged", bump);
+		return () => window.removeEventListener("rpc:harnessAccountsChanged", bump);
+	}, [agentId]);
 	useEffect(() => {
 		setModels(null);
 		if (!agentId) return;
@@ -29,6 +38,6 @@ export function useLiveModels(agent: CodingAgent | undefined | null, accountId?:
 		return () => {
 			cancelled = true;
 		};
-	}, [agentId, accountId]);
+	}, [agentId, accountId, signIns]);
 	return models;
 }

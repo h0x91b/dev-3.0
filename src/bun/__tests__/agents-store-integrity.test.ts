@@ -29,7 +29,7 @@ vi.mock("../settings", () => ({
 	saveSettings: vi.fn(async () => undefined),
 }));
 
-import { getAgentsStoreNotice, getAllAgents, resetAgentsStoreStateForTests, saveAllAgents } from "../agents";
+import { getAgentsStoreNotice, getAllAgents, getAllAgentsWithStoreState, resetAgentsStoreStateForTests, saveAllAgents } from "../agents";
 import { backupCorruptFile } from "../json-store-guard";
 
 /**
@@ -115,6 +115,15 @@ describe("agents.json integrity (h0x91b/dev-3.0#2434)", () => {
 		writeFileSync(AGENTS_FILE, "");
 		await getAllAgents();
 		expect(readFileSync(AGENTS_FILE, "utf8")).toBe("");
+	});
+
+	it("reports an unreadable store together with the list that read it, and a readable one once fixed", async () => {
+		writeFileSync(AGENTS_FILE, "{ not json");
+		expect((await getAllAgentsWithStoreState()).storeUnreadable).toBe(true);
+		writeFileSync(AGENTS_FILE, JSON.stringify(storedWithCustomPreset()));
+		const fixed = await getAllAgentsWithStoreState();
+		expect(fixed.storeUnreadable).toBe(false);
+		expect(hasCustomPreset(fixed.agents)).toBe(true);
 	});
 
 	it("recovers from the last-known-good copy when agents.json is unparsable", async () => {

@@ -14,7 +14,7 @@ const task = (projectId: string): Task => ({ id: "same", projectId, seq: 1, titl
 const page = { rows: [], oldestDay: null, retentionDays: 30, hasMore: false };
 
 afterEach(() => {
-	act(() => { setStreamerMode(false); setSensitiveProjectIds([]); });
+	act(() => { setStreamerMode(false); setSensitiveProjectIds([], true); });
 	resetTrafficStore();
 	vi.resetAllMocks();
 });
@@ -109,13 +109,13 @@ describe("traffic snapshot loading", () => {
 		const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
 		const { result, unmount } = renderHook(() => useTrafficData(cutoff));
 		await waitFor(() => expect(api.request.readAgentMessageLog).toHaveBeenCalledTimes(1));
-		act(() => setSensitiveProjectIds(["a"]));
+		act(() => setSensitiveProjectIds(["a"], true));
 		const recent = { at: new Date().toISOString(), toProjectId: "a" } as AgentMessageLogRow;
 		await act(async () => resolvePage({ ...page, rows: [recent], hasMore: true }));
 		expect(result.current.rows).toEqual([]);
 		expect(result.current.projects).toEqual([]);
 		expect(api.request.readAgentMessageLog).toHaveBeenCalledTimes(1);
-		act(() => setSensitiveProjectIds([]));
+		act(() => setSensitiveProjectIds([], true));
 		await waitFor(() => expect(api.request.readAgentMessageLog).toHaveBeenCalledTimes(2));
 		unmount();
 		await act(async () => resolvePage({ ...page, rows: [recent], hasMore: true }));
@@ -134,7 +134,7 @@ describe("traffic snapshot loading", () => {
 		await waitFor(() => expect(result.current.tasks).toHaveLength(2));
 		expect(result.current.projects.map(project => project.id)).toEqual(["a", "b"]);
 		vi.mocked(api.request.getProjects).mockRejectedValue(new Error("offline"));
-		act(() => setSensitiveProjectIds(["a"]));
+		act(() => setSensitiveProjectIds(["a"], true));
 		expect(result.current.projects.map(project => project.id)).toEqual(["b"]);
 		expect(result.current.tasks.map(task => task.projectId)).toEqual(["b"]);
 		expect(result.current.rows.map(row => row.toProjectId)).toEqual(["b"]);
