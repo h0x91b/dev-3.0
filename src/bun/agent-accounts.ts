@@ -160,6 +160,11 @@ const CLAUDE_PRIVATE_PATTERNS = [/credential/i, /^auth/i, /token/i, /\.key$/i];
 /** OS junk — no reason to share, just noise in the account dir. */
 const CLAUDE_IGNORED_ENTRIES = [".DS_Store", ".localized"];
 
+/** Whether scaffolding links this ~/.claude entry into every managed account dir. */
+function isSharedClaudeEntry(entry: string): boolean {
+	return !isPrivateClaudeEntry(entry) && !CLAUDE_IGNORED_ENTRIES.includes(entry);
+}
+
 export function isPrivateClaudeEntry(entry: string): boolean {
 	if (CLAUDE_PRIVATE_ENTRIES.includes(entry)) return true;
 	if (CLAUDE_PRIVATE_PREFIXES.some((prefix) => entry.startsWith(prefix))) return true;
@@ -947,10 +952,30 @@ export async function getActiveClaudeConfigDir(
 	accountIdOverride?: string | null,
 	paths: AccountPaths = defaultAccountPaths(),
 ): Promise<string | null> {
-	const selected = selectedClaudeAccount(loadRegistry(paths), accountIdOverride, paths);
-	if (!selected) return null;
-	scaffoldClaudeAccountDir(selected.dir, paths); // backfill entries added since this account was created
-	return selected.dir;
+	const dir = claudeAccountConfigDir(accountIdOverride, paths);
+	if (dir) scaffoldClaudeAccountDir(dir, paths); // backfill entries added since this account was created
+	return dir;
+}
+
+/** The folder `getActiveClaudeConfigDir` would return, resolved without writing anything; null is ~/.claude. */
+export function claudeAccountConfigDir(accountIdOverride?: string | null, paths: AccountPaths = defaultAccountPaths()): string | null {
+	return selectedClaudeAccount(loadRegistry(paths), accountIdOverride, paths)?.dir ?? null;
+}
+
+/** The folder whose `projects` holds the transcripts a launch on this account (null: the system login) reads,
+ *  resolved without writing. A managed dir with no `projects` entry yet reads the store the launch's
+ *  scaffolding would link into it: the system one. */
+export function claudeTranscriptConfigDir(accountId: string | null, paths: AccountPaths = defaultAccountPaths()): string {
+	const dir = claudeAccountConfigDir(accountId, paths);
+	if (!dir) return paths.claudeHome;
+	// The second test guards `projects` ever leaving the shared entries: every managed dir then keeps its own store.
+	if (isLinkedClaudeSlot(dir) || !isSharedClaudeEntry("projects")) return dir;
+	try {
+		lstatSync(join(dir, "projects"));
+		return dir;
+	} catch {
+		return paths.claudeHome;
+	}
 }
 
 /** Fan the profile's model overrides into the four Claude alias slots
@@ -1092,7 +1117,7 @@ function scaffoldClaudeAccountDir(dir: string, paths: AccountPaths): void {
 		log.warn("Cannot read ~/.claude — account dir gets no shared entries", { error: String(err) });
 	}
 	for (const entry of entries) {
-		if (isPrivateClaudeEntry(entry) || CLAUDE_IGNORED_ENTRIES.includes(entry)) continue;
+		if (!isSharedClaudeEntry(entry)) continue;
 		const linkPath = join(dir, entry);
 		try {
 			lstatSync(linkPath);
