@@ -1,5 +1,5 @@
 // CI gate: an external author's PR must add a changelog entry crediting them with this PR.
-// Runs before `bun install`, so import nothing beyond src/shared/changelog-credits.ts and src/shared/update-changelog.ts.
+// Needs the pull_request merge checkout (HEAD^1 is the base tip) and fetch-depth 2.
 // See decisions/2026/12/12/ci-check-external-pr-changelog-credit.md.
 
 import { spawnSync } from "node:child_process";
@@ -79,6 +79,11 @@ function git(args: string[]): string {
 function main(): void {
 	const author = requireEnv("PR_AUTHOR");
 	const prNumber = requireEnv("PR_NUMBER");
+
+	if (spawnSync("git", ["rev-parse", "--verify", "--quiet", "HEAD^2"]).status !== 0) {
+		console.error("::error::This check needs the pull_request merge checkout: HEAD must be a merge commit and HEAD^1 the base tip.");
+		process.exit(1);
+	}
 
 	// On pull_request, checkout is the merge commit: HEAD^1 is the base tip, HEAD is base plus the PR.
 	const added = git(["diff", "--name-only", "--no-renames", "--diff-filter=A", "HEAD^1", "HEAD", "--", "change-logs"])
