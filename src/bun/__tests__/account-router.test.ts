@@ -13,7 +13,9 @@ vi.mock("../rate-limit-monitor", () => ({
 vi.mock("../settings", () => ({ loadSettings: vi.fn(async () => state.settings) }));
 vi.mock("../repo-config", () => ({ resolveProjectEnv: vi.fn(async () => state.env) }));
 
-import {
+// The worker may already hold a router built on another file's mocks; load a fresh one on these.
+vi.resetModules();
+const {
 	NoEligibleAccountError,
 	autoLaunchDeferral,
 	autoRoutingContext,
@@ -22,7 +24,7 @@ import {
 	previewAutoAccount,
 	releaseAccountReservation,
 	resetAccountRouterForTests,
-} from "../account-router";
+} = await import("../account-router");
 
 const H = 3_600_000;
 
@@ -222,7 +224,7 @@ describe("Auto for agy accounts", () => {
 		setupAgy([agyAccount("a")], [agyDump("a", { "gemini-5h": 97, "gemini-weekly": 30 })]);
 		const error = await pickAutoAccount({ kind: "agy", reservationKey: "z" }).catch((e) => e);
 		expect(error).toBeInstanceOf(NoEligibleAccountError);
-		expect((error as NoEligibleAccountError).earliestResetAt).toBeGreaterThan(Date.now());
+		expect((error as InstanceType<typeof NoEligibleAccountError>).earliestResetAt).toBeGreaterThan(Date.now());
 	});
 
 	it("defers a launch until the reset of the family its model uses", async () => {

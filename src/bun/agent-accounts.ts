@@ -2265,7 +2265,7 @@ function planAgyHomeRescue(id: string, paths: AccountPaths): { from: string; to:
 	const taken = found.filter((f) => pathExists(f.to));
 	if (taken.length > 0) {
 		throw new Error(
-			`Cannot remove the account: files created in its home clash with files in your home: ${taken.map((f) => f.shown).join(", ")}. Move or delete either copy (the account's are in ${home}), then try again.`,
+			`Cannot remove the account: files created in its home clash with files in your home: ${taken.map((f) => f.shown).join(", ")}. Move or delete either copy (the account's are in ${home.startsWith(`${realHome}/`) ? `~${home.slice(realHome.length)}` : home}), then try again.`,
 		);
 	}
 	return found;
