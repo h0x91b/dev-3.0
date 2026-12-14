@@ -12046,6 +12046,24 @@ describe("handlers.spawnAgentInTask", () => {
 		expect(write[2].sessionState.panes[0]).toMatchObject({ paneId: "%7", agentId: "builtin-claude", configId: "claude-default" });
 		expect(write[2].sessionState.panes[0]).toHaveProperty("main", false);
 	});
+
+	it("flags the lone agent a closed main pane left behind as main before the new one joins, and splits beside it", async () => {
+		const project = makeProject();
+		const lone = { paneId: "%4", main: false, agentCmd: "claude", sessionId: "s-lone", agentId: "builtin-claude", configId: "claude-default" };
+		const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", sessionState: { panes: [lone] } });
+		(data.getProject as any).mockResolvedValue(project);
+		(data.getTask as any).mockResolvedValue(task);
+		(agents.resolveCommandForAgent as any).mockResolvedValue({ command: "claude", extraEnv: {} });
+		vi.mocked(splitAgentColumnPane).mockResolvedValueOnce({ backend: "tmux", paneId: "%7" });
+		try {
+			await handlers.spawnAgentInTask({ taskId: "abcd1234-full-id", projectId: "proj-1", agentId: "builtin-claude", configId: "claude-default" });
+			expect(splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%4", columnPaneIds: [] }));
+			const write = (data.updateTask as any).mock.calls.find((c: any[]) => c[2]?.sessionState);
+			expect(write[2].sessionState.panes).toEqual([{ ...lone, main: true }, expect.objectContaining({ paneId: "%7", main: false })]);
+		} finally {
+			vi.mocked(splitAgentColumnPane).mockReset();
+		}
+	});
 });
 
 // ================================================================
@@ -14191,15 +14209,45 @@ describe("Codex conversation survives pane-exit reconciliation into a wake", () 
 		expect(agents.resolveCommandForAgent).toHaveBeenLastCalledWith("builtin-codex", "codex-default", expect.anything(), expect.objectContaining({ sessionId }));
 	});
 
-	it("keeps `main: false` on the survivor when the main pane exits, so no extra is promoted to main", async () => {
+	it("makes the one agent left the main when the main pane exits, so task-addressed messages still reach it", async () => {
 		const main = { ...stalePane, paneId: "%1", main: true };
 		const extra = { ...stalePane, paneId: "%2", sessionId: "extra-session", main: false };
 		const { project, task } = arrange([main, extra]);
 		vi.mocked(pty.listPaneIds).mockResolvedValue(["%2"]);
 		await handlePaneExited(task.id, "%1");
 		const panes = (await data.getTask(project, task.id)).sessionState!.panes;
-		expect(panes).toEqual([extra]);
+		expect(panes).toEqual([{ ...extra, main: true }]);
+		expect(mainPaneEntry(panes)?.paneId).toBe("%2");
+	});
+
+	it("promotes no extra when the main pane exits with two agents left beside it", async () => {
+		const main = { ...stalePane, paneId: "%1", main: true };
+		const first = { ...stalePane, paneId: "%2", sessionId: "extra-1", main: false };
+		const second = { ...stalePane, paneId: "%3", sessionId: "extra-2", main: false };
+		const { project, task } = arrange([main, first, second]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%2", "%3"]);
+		await handlePaneExited(task.id, "%1");
+		const panes = (await data.getTask(project, task.id)).sessionState!.panes;
+		expect(panes).toEqual([first, second]);
 		expect(mainPaneEntry(panes)).toBeUndefined();
+	});
+
+	it("heals a task already left with one unflagged agent on the next pane exit, a shell's included", async () => {
+		const lone = { ...stalePane, paneId: "%2", sessionId: "extra-session", main: false };
+		const { project, task } = arrange([lone]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%2"]);
+		await handlePaneExited(task.id, "%9");
+		expect((await data.getTask(project, task.id)).sessionState!.panes).toEqual([{ ...lone, main: true }]);
+	});
+
+	it("parks the main rather than hand the task to a bug hunter or the AI Review agent", async () => {
+		const main = { ...stalePane, paneId: "%1", main: true };
+		const hunter = { ...stalePane, paneId: "%2", sessionId: "hunter", main: false, hunter: true };
+		const reviewer = { ...stalePane, paneId: "%3", sessionId: "review", main: false, columnAgent: true };
+		const { project, task } = arrange([main, hunter, reviewer]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%2", "%3"]);
+		await handlePaneExited(task.id, "%1");
+		expect((await data.getTask(project, task.id)).sessionState!.panes).toEqual([{ ...main, paneId: null, parked: true }, hunter, reviewer]);
 	});
 
 	it("clears the exited pane's `dev3 agent exit` state and no other pane's", async () => {
