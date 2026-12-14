@@ -1102,13 +1102,13 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 			{/* Actions */}
 				<div className="space-y-2.5 pt-1">
 					{confirmDiscard ? (
-						<div className="flex flex-wrap items-center justify-between gap-2 bg-danger/10 border border-danger/30 rounded-xl px-3 py-2.5">
-							<span className="text-fg-2 text-sm">{t("createTask.discardConfirm")}</span>
-							<div className="flex flex-wrap gap-2 shrink-0">
+						<div className="space-y-2.5 bg-danger/10 border border-danger/30 rounded-xl px-3 py-2.5">
+							<p className="text-fg-2 text-sm">{t("createTask.discardConfirm")}</p>
+							<div className="flex flex-wrap justify-end gap-2">
 								<button
 									ref={keepEditingRef}
 									onClick={() => setConfirmDiscard(false)}
-									className="px-3 py-1 text-fg-3 text-sm hover:text-fg transition-colors rounded-lg focus:ring-2 focus:ring-edge-active focus:text-fg"
+									className="grow max-w-full [overflow-wrap:anywhere] px-3 py-1.5 text-center text-fg-3 text-sm hover:text-fg transition-colors rounded-lg focus:ring-2 focus:ring-edge-active focus:text-fg"
 								>
 									{t("createTask.keepEditing")}
 								</button>
@@ -1118,13 +1118,13 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 									onClick={handleSaveAsDraft}
 									disabled={creating || opsInspecting || !(isDraftEdit || hasAnyInput)}
 									data-testid="discard-save-draft"
-									className="px-3 py-1 bg-accent-fill text-white text-sm font-medium rounded-lg hover:bg-accent-fill-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+									className="grow max-w-full [overflow-wrap:anywhere] px-3 py-1.5 text-center bg-accent-fill text-white text-sm font-medium rounded-lg hover:bg-accent-fill-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
 								>
 									{t("createTask.saveAsDraft")}
 								</button>
 								<button
 									onClick={onClose}
-									className="px-3 py-1 bg-danger-fill text-white text-sm font-medium rounded-lg hover:bg-danger-fill-hover transition-colors"
+									className="grow max-w-full [overflow-wrap:anywhere] px-3 py-1.5 text-center bg-danger-fill text-white text-sm font-medium rounded-lg hover:bg-danger-fill-hover transition-colors"
 								>
 									{t("createTask.discard")}
 								</button>
@@ -1217,7 +1217,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 				{pendingBranchChoice && (
 					<div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4">
 						<div className="w-full max-w-md rounded-2xl border border-edge bg-overlay p-5 shadow-2xl space-y-4">
-							<div className="space-y-2">
+							<div className="space-y-2 [overflow-wrap:anywhere]">
 								<h3 className="text-fg text-base font-semibold">
 									{t("createTask.branchChoiceTitle")}
 								</h3>
@@ -1246,21 +1246,21 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 								<button
 									type="button"
 									onClick={dismissBranchChoice}
-									className="px-3 py-1.5 text-fg-3 text-sm hover:text-fg transition-colors rounded-lg"
+									className="max-w-full [overflow-wrap:anywhere] px-3 py-1.5 text-fg-3 text-sm hover:text-fg transition-colors rounded-lg"
 								>
 									{t("createTask.keepEditing")}
 								</button>
 								<button
 									type="button"
 									onClick={() => handleBranchChoice(null)}
-									className="px-3 py-1.5 bg-elevated border border-edge-active text-fg text-sm font-medium rounded-lg hover:bg-elevated-hover transition-colors"
+									className="max-w-full [overflow-wrap:anywhere] px-3 py-1.5 bg-elevated border border-edge-active text-fg text-sm font-medium rounded-lg hover:bg-elevated-hover transition-colors"
 								>
 									{t("createTask.branchChoiceBase", { baseBranch })}
 								</button>
 								<button
 									type="button"
 									onClick={() => handleBranchChoice(pendingBranchChoice)}
-									className="px-3 py-1.5 bg-accent-fill text-white text-sm font-semibold rounded-lg hover:bg-accent-fill-hover transition-colors"
+									className="max-w-full [overflow-wrap:anywhere] px-3 py-1.5 bg-accent-fill text-white text-sm font-semibold rounded-lg hover:bg-accent-fill-hover transition-colors"
 								>
 									{t("createTask.branchChoiceCurrent", { currentBranch: pendingBranchChoice })}
 								</button>
