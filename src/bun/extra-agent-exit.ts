@@ -117,6 +117,8 @@ const pidOf = (agentProcess: string) => agentProcess.split("@")[0];
  * the exit wants, so its pane is still closed.
  */
 export async function exitBindingRefusal(task: Task, paneId: string, binding: ExitBinding): Promise<string | null> {
+	// The main pane closed while the exit waited, and this agent took the task over: it is no extra to close now.
+	if (task.sessionState?.panes.find((pane) => pane.paneId === paneId)?.main === true) return `pane ${paneId} is the task's main agent now`;
 	if (binding.author) {
 		const refusal = await addressedAgentRefusal(task, binding.author, paneId);
 		if (!refusal) return null;
