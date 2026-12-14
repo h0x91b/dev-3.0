@@ -5,7 +5,7 @@ type CreditFields = Pick<
 	"suggestedBy" | "issueUrl" | "issueRef" | "contributedBy" | "prUrl" | "prRef"
 >;
 
-const DEFAULT_REPO = "h0x91b/dev-3.0";
+export const DEFAULT_REPO = "h0x91b/dev-3.0";
 const SUGGESTED = String.raw`Suggested by @\S+\s+\([^)]+\)`;
 const CONTRIBUTED = String.raw`Contributed by @[\w-]+(?:[ \t]*\([^)]+\))?`;
 const SUGGESTED_RE = /Suggested by @(\S+)\s+\(([^)]+)\)/;
