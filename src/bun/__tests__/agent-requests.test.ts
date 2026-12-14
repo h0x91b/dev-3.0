@@ -25,6 +25,10 @@ import {
 	joinAgentRequest,
 	AGENT_REQUEST_OUTCOME_TTL_MS,
 	voidAgentRequestsForTask,
+	recordHeldAgentRequests,
+	forgetHeldAgentRequests,
+	isAgentRequestHeld,
+	AGENT_REQUEST_HOLD_LEASE_MS,
 	_resetAgentRequestsForTests,
 } from "../agent-requests";
 import type { TaskDialogSubject } from "../../shared/types";
@@ -271,6 +275,116 @@ describe("the countdown measures time the user was actually given", () => {
 
 		const { requestId } = createAgentRequest("launch", "task-2", "proj-1");
 		expect(markAgentRequestShown(requestId)).toBeNull();
+	});
+});
+
+// A page holds a dialog off screen while its user types (or behind another
+// dialog). Its deadline must not run out on a request nobody has seen yet.
+describe("a request a client holds off screen", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+
+	/** Renew the hold the way a page's heartbeat does, every 2 s, for `ms`. */
+	function holdFor(clientId: string, ids: string[], ms: number) {
+		for (let t = 0; t < ms; t += 2_000) {
+			recordHeldAgentRequests(clientId, ids);
+			vi.advanceTimersByTime(2_000);
+		}
+	}
+
+	it("does not approve itself at its deadline while held, however long the user stays busy", async () => {
+		const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		let settled = false;
+		void decision.then(() => { settled = true; });
+
+		holdFor("win-a", [requestId], 10 * 60_000);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+	});
+
+	it("gives the full delay once the held dialog finally reaches the screen", async () => {
+		const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		let settled = false;
+		void decision.then(() => { settled = true; });
+
+		holdFor("win-a", [requestId], 3 * 60_000);
+		recordHeldAgentRequests("win-a", []);
+		expect(markAgentRequestShown(requestId)! - Date.now()).toBe(60_000);
+
+		vi.advanceTimersByTime(59_000);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+		vi.advanceTimersByTime(2_000);
+		await Promise.resolve();
+		expect(settled).toBe(true);
+	});
+
+	it("re-arms in full when a dialog another client already showed reaches a client that held it", () => {
+		// A forgotten remote tab drew it first; the desktop window where the user types held it.
+		const { requestId } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		markAgentRequestShown(requestId);
+		holdFor("win-a", [requestId], 50_000);
+		recordHeldAgentRequests("win-a", []);
+		expect(markAgentRequestShown(requestId)! - Date.now()).toBe(60_000);
+	});
+
+	it("approves as before once the holding page is gone — a closed window cannot stall the agent", async () => {
+		const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		let settled = false;
+		void decision.then(() => { settled = true; });
+
+		holdFor("win-a", [requestId], 2 * 60_000);
+		forgetHeldAgentRequests("win-a");
+		vi.advanceTimersByTime(2_000);
+		await Promise.resolve();
+		expect(settled).toBe(true);
+	});
+
+	it("lets a hold lapse when its page stops beating (frozen, offline)", async () => {
+		const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		let settled = false;
+		void decision.then(() => { settled = true; });
+
+		recordHeldAgentRequests("win-a", [requestId]);
+		expect(isAgentRequestHeld(requestId)).toBe(true);
+		vi.advanceTimersByTime(AGENT_REQUEST_HOLD_LEASE_MS + 2_000);
+		expect(isAgentRequestHeld(requestId)).toBe(false);
+		vi.advanceTimersByTime(60_000);
+		await Promise.resolve();
+		expect(settled).toBe(true);
+	});
+
+	it("gives a held request one lease to renew when its check ran late after a sleep", async () => {
+		const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		let settled = false;
+		void decision.then(() => { settled = true; });
+		holdFor("win-a", [requestId], 30_000);
+
+		// The lid closes: the wall clock jumps, no timer and no heartbeat runs meanwhile.
+		vi.setSystemTime(Date.now() + 30 * 60_000);
+		vi.advanceTimersByTime(30_000);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+
+		// The page beats again after the wake: the hold stands.
+		holdFor("win-a", [requestId], 30_000);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+
+		// Only one grace: a page that never comes back no longer stalls the agent.
+		forgetHeldAgentRequests("win-a");
+		vi.setSystemTime(Date.now() + 30 * 60_000);
+		vi.advanceTimersByTime(2_000);
+		await Promise.resolve();
+		expect(settled).toBe(true);
+	});
+
+	it("ignores malformed holds from an untrusted page", () => {
+		recordHeldAgentRequests("win-a", "req-1");
+		recordHeldAgentRequests(42, ["req-1"]);
+		recordHeldAgentRequests("win-b", [7, null, "x".repeat(65)]);
+		expect(isAgentRequestHeld("req-1")).toBe(false);
 	});
 });
 

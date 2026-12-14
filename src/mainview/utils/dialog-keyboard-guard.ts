@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { claimEscape } from "../escape-claims";
+// Evaluated before this module's body, so the input tracker still sees the keys swallowed below.
+import "../user-input-activity";
 
 /**
  * Keeps keystrokes that were meant for something else from answering a dialog.
@@ -17,7 +19,9 @@ import { claimEscape } from "../escape-claims";
  * - **Quiet arming** (`quietMs > 0`, for dialogs nobody asked for): every key is
  *   swallowed until the keyboard has been silent for `quietMs`, measured from
  *   the opening or the last keystroke. A pointer press inside the dialog arms it
- *   at once — the mouse is always deliberate.
+ *   at once — the mouse is always deliberate. A character typed at one of its
+ *   buttons disarms it again: those keys were meant for a terminal behind it, and
+ *   the Tab and Enter that follow (completion, then run) must not answer it.
  * - **Fresh keys only**: Enter/Space/Escape/Tab repeats, and keyup/keypress of a
  *   key that went down before the dialog opened, never reach it.
  * - **Space never presses a button**: Enter and Escape are the answer keys.
@@ -62,6 +66,16 @@ function isPressable(target: EventTarget | null): boolean {
 	return role !== "checkbox" && role !== "switch" && role !== "radio" && role !== "option" && role !== "tab" && role !== "menuitemcheckbox";
 }
 
+/** A character key, as opposed to Enter/Tab/arrows/function keys or a shortcut chord. */
+function isCharacter(e: KeyboardEvent): boolean {
+	return e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey;
+}
+
+function isTextField(target: EventTarget | null): boolean {
+	if (!(target instanceof HTMLElement)) return false;
+	return target.isContentEditable || target.closest("input, textarea, select") !== null;
+}
+
 function block(e: KeyboardEvent): void {
 	e.preventDefault();
 	e.stopImmediatePropagation();
@@ -89,6 +103,11 @@ function onKey(e: KeyboardEvent): void {
 		if (e.repeat) {
 			// A held Space in a text field keeps typing spaces; on a button it is a press.
 			if (isSpace(e) ? isPressable(e.target) : ANSWER_KEYS.has(e.key)) block(e);
+			return;
+		}
+		if (top.quietMs > 0 && isCharacter(e) && !isTextField(e.target)) {
+			top.armed = false;
+			block(e);
 			return;
 		}
 		top.fresh.add(keyId(e));
