@@ -355,6 +355,31 @@ describe("a request a client holds off screen", () => {
 		expect(settled).toBe(true);
 	});
 
+	it("gives a held request one lease to renew when its check ran late after a sleep", async () => {
+		const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		let settled = false;
+		void decision.then(() => { settled = true; });
+		holdFor("win-a", [requestId], 30_000);
+
+		// The lid closes: the wall clock jumps, no timer and no heartbeat runs meanwhile.
+		vi.setSystemTime(Date.now() + 30 * 60_000);
+		vi.advanceTimersByTime(30_000);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+
+		// The page beats again after the wake: the hold stands.
+		holdFor("win-a", [requestId], 30_000);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+
+		// Only one grace: a page that never comes back no longer stalls the agent.
+		forgetHeldAgentRequests("win-a");
+		vi.setSystemTime(Date.now() + 30 * 60_000);
+		vi.advanceTimersByTime(2_000);
+		await Promise.resolve();
+		expect(settled).toBe(true);
+	});
+
 	it("ignores malformed holds from an untrusted page", () => {
 		recordHeldAgentRequests("win-a", "req-1");
 		recordHeldAgentRequests(42, ["req-1"]);

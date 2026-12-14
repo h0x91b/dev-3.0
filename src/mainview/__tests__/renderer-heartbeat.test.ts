@@ -11,8 +11,10 @@ vi.mock("../rpc", () => ({
 }));
 
 import { api } from "../rpc";
-import { heldAgentRequests, onScreen, startRendererHeartbeat } from "../renderer-heartbeat";
+import { renderHook } from "@testing-library/react";
+import { onScreen, startRendererHeartbeat } from "../renderer-heartbeat";
 import { resetUserInputActivity } from "../user-input-activity";
+import { queuedAgentRequests, resetUnsolicitedDialogTurn, UNSOLICITED_DIALOG_IDLE_MS, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 import { artifactInputSeen, artifactViewerClosed, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
 import { session } from "../terminal-session-stats";
 
@@ -35,7 +37,7 @@ beforeEach(() => {
 	heartbeatStop.mockClear();
 	resetArtifactActivity();
 	resetUserInputActivity();
-	heldAgentRequests.ids = [];
+	resetUnsolicitedDialogTurn(UNSOLICITED_DIALOG_IDLE_MS);
 });
 
 afterEach(() => {
@@ -194,12 +196,36 @@ describe("startRendererHeartbeat", () => {
 		expect(lastIdle()).toBeGreaterThan(60_000);
 	});
 
-	it("names the agent requests this page holds off screen, so the host keeps their auto-approval", () => {
-		stop = startRendererHeartbeat("win-a");
-		expect(heartbeat.mock.calls[0][0].heldRequestIds).toEqual([]);
-		heldAgentRequests.ids = ["req-1", "req-2"];
-		vi.advanceTimersByTime(2_000);
-		expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].heldRequestIds).toEqual(["req-1", "req-2"]);
+	describe("agent requests held off screen", () => {
+		const lastHeld = () => heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].heldRequestIds;
+
+		it("names queued requests while the user's typing keeps them off screen, and stops once the user is quiet", () => {
+			queuedAgentRequests.ids = ["req-1", "req-2"];
+			stop = startRendererHeartbeat("win-a");
+			expect(lastHeld()).toEqual([]);
+
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+			vi.advanceTimersByTime(2_000);
+			expect(lastHeld()).toEqual(["req-1", "req-2"]);
+
+			vi.advanceTimersByTime(UNSOLICITED_DIALOG_IDLE_MS);
+			expect(lastHeld()).toEqual([]);
+		});
+
+		it("holds nothing that only waits behind another dialog, so an absent user's launch still approves itself", () => {
+			const onScreenDialog = renderHook(() => useUnsolicitedDialogTurn("confirm:1"));
+			expect(onScreenDialog.result.current).toBe(true);
+			queuedAgentRequests.ids = ["req-1"];
+			stop = startRendererHeartbeat("win-a");
+			vi.advanceTimersByTime(10 * 60_000);
+			expect(lastHeld()).toEqual([]);
+
+			// The user is back and typing in that dialog: still not a reason to hold the queue behind it.
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+			vi.advanceTimersByTime(2_000);
+			expect(lastHeld()).toEqual([]);
+			onScreenDialog.unmount();
+		});
 	});
 
 	it("reports stalled animation frames while JavaScript heartbeats continue", () => {

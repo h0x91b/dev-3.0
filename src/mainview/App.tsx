@@ -7,8 +7,8 @@ import { digitTargets, isDigitTargetOnScreen, mixedEntryId, type MixedEntry } fr
 import { digitCoordinator, hasListedActiveTask } from "./utils/coordinatorFinder";
 import { useDigitSpacesFile } from "./mixed-order-store";
 import { api, isElectrobun, getRpcConnectionState } from "./rpc";
-import { heldAgentRequests, onScreen } from "./renderer-heartbeat";
-import { useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
+import { onScreen } from "./renderer-heartbeat";
+import { queuedAgentRequests, useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
 import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
@@ -394,12 +394,12 @@ function App() {
 	const pendingAgentRequest = agentRequests[0];
 	const agentRequestTurn = useUnsolicitedDialogTurn(pendingAgentRequest?.requestId ?? null, !confirmBusy);
 	const agentRequestOnScreen = !confirmBusy && agentRequestTurn ? pendingAgentRequest : undefined;
-	// Everything queued but not drawn is held: the heartbeat tells the host, which
-	// then keeps its auto-approval from firing on a dialog nobody has seen.
+	// Queued but not drawn: while the user's typing is what keeps them off screen,
+	// the heartbeat tells the host, which then keeps their auto-approval from firing.
 	useEffect(() => {
-		heldAgentRequests.ids = agentRequests.filter((request) => request !== agentRequestOnScreen).map((request) => request.requestId);
+		queuedAgentRequests.ids = agentRequests.filter((request) => request !== agentRequestOnScreen).map((request) => request.requestId);
 	}, [agentRequests, agentRequestOnScreen]);
-	useEffect(() => () => { heldAgentRequests.ids = []; }, []);
+	useEffect(() => () => { queuedAgentRequests.ids = []; }, []);
 
 	// The bun `before-quit` gate asks us to confirm before the app actually quits
 	// (Cmd+Q, menu Quit, dock Quit). We just open the dialog; the real quit

@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { artifactActivity } from "./artifact-activity";
 import { userInput } from "./user-input-activity";
+import { UNSOLICITED_DIALOG_IDLE_MS } from "../shared/agent-approval";
+
+export { UNSOLICITED_DIALOG_IDLE_MS };
 
 /**
  * Dialogs nobody asked for — an agent asking to launch, resume, hibernate, complete
- * or cancel a task, a merged branch offering completion — take focus, so one that
+ * or cancel a task, or for a secret — take focus, so one that
  * opens while the user types steals the next keystrokes. They wait here for a turn:
  * at most one is on screen per page, and a new one opens only after the user has
  * neither typed nor clicked for {@link UNSOLICITED_DIALOG_IDLE_MS}. See
  * `decisions/2026/12/14/hold-unsolicited-dialogs-until-idle.md`.
  */
-export const UNSOLICITED_DIALOG_IDLE_MS = 15_000;
-
 let idleMs = UNSOLICITED_DIALOG_IDLE_MS;
 let owner: string | null = null;
 const releaseListeners = new Set<() => void>();
@@ -25,6 +26,7 @@ export function setUnsolicitedDialogClock(next: (() => number) | null): void {
 /** Test seam: no dialog holds the screen, and the quiet window is `ms` (the shared setup uses 0). */
 export function resetUnsolicitedDialogTurn(ms: number = UNSOLICITED_DIALOG_IDLE_MS): void {
 	owner = null;
+	queuedAgentRequests.ids = [];
 	idleMs = ms;
 }
 
@@ -32,6 +34,20 @@ export function resetUnsolicitedDialogTurn(ms: number = UNSOLICITED_DIALOG_IDLE_
 export function msUntilUserIdle(now: number = clock()): number {
 	const last = Math.max(userInput.lastDeliberateInputAt, artifactActivity.lastInputAt);
 	return last === 0 ? 0 : Math.max(0, last + idleMs - now);
+}
+
+/** Agent launch/secret requests queued on this page but not drawn; `App.tsx` keeps it current. */
+export const queuedAgentRequests: { ids: string[] } = { ids: [] };
+
+/**
+ * The queued requests this page holds for its user's sake, asked at heartbeat time.
+ * Only while the input gate is what keeps them off screen: a request waiting behind
+ * another dialog — one the user may have walked away from — keeps its deadline, so
+ * an absent user's launches still approve themselves.
+ */
+export function agentRequestsHeldForInput(now: number = clock()): string[] {
+	if (owner !== null || msUntilUserIdle(now) === 0) return [];
+	return queuedAgentRequests.ids;
 }
 
 function tryTakeTurn(id: string): boolean {

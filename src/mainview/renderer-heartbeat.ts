@@ -2,6 +2,7 @@ import { api, isElectrobun } from "./rpc";
 import { artifactActivity, artifactIdleMs } from "./artifact-activity";
 import { session } from "./terminal-session-stats";
 import { userInput } from "./user-input-activity";
+import { agentRequestsHeldForInput } from "./unsolicited-dialog-turn";
 
 /**
  * Beat into the backend log so a frozen window leaves a record.
@@ -22,11 +23,6 @@ const INTERVAL_MS = 2_000;
  */
 export const onScreen: { projectId: string | null; taskId: string | null } = { projectId: null, taskId: null };
 
-/**
- * Agent requests this page has queued but is not drawing yet (`unsolicited-dialog-turn.ts`).
- * The beat is their lease: while it names one, the host holds that request's auto-approval.
- */
-export const heldAgentRequests: { ids: string[] } = { ids: [] };
 
 /** Per page load: several windows and remote browsers beat into one backend. */
 function newClientId(): string {
@@ -72,7 +68,8 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 					artifactInputIdleMs: Math.max(0, at - artifactActivity.lastInputAt),
 					projectId: onScreen.projectId,
 					taskId: onScreen.taskId,
-					heldRequestIds: heldAgentRequests.ids,
+					// The beat is the hold's lease (10 s on the host); auto-approval is a minute or more, so 2 s of lag is harmless.
+					heldRequestIds: agentRequestsHeldForInput(),
 				})
 				?.catch(() => {});
 		} catch {
