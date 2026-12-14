@@ -64,13 +64,21 @@ export interface LaunchAfter {
 	/** Prerequisite seq at arm time, for the card chip and CLI output. */
 	seq: number;
 	until: LaunchAfterUntil;
-	/** `--agent`/`--config` given at arm time; absent means the default agent. */
+	/**
+	 * `--agent`/`--config` given at arm time. Absent: the agent, config and
+	 * account the prerequisite ran on, else the default agent.
+	 */
 	variant?: LaunchVariant | null;
 	/**
 	 * The agent that armed it. Absent means a person at a terminal, whose launch
 	 * fires directly; an agent's launch goes through the launch approval dialog.
 	 */
 	armedBy?: AgentMessageSource | null;
+	/**
+	 * A person ticked "Start without asking" on an agent-armed condition: it
+	 * fires without the approval dialog. Only the board sets it; a re-arm drops it.
+	 */
+	preApproved?: boolean;
 	/** ISO timestamp of arming. */
 	armedAt: string;
 }
