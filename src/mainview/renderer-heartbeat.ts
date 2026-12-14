@@ -1,6 +1,7 @@
 import { api, isElectrobun } from "./rpc";
 import { artifactActivity, artifactIdleMs } from "./artifact-activity";
 import { session } from "./terminal-session-stats";
+import { userInput } from "./user-input-activity";
 
 /**
  * Beat into the backend log so a frozen window leaves a record.
@@ -21,8 +22,11 @@ const INTERVAL_MS = 2_000;
  */
 export const onScreen: { projectId: string | null; taskId: string | null } = { projectId: null, taskId: null };
 
-/** User input only: `scroll` fires for terminal output too; `input` catches dictation that skips `keydown`. */
-const INPUT_EVENTS = ["keydown", "input", "pointerdown", "pointermove", "wheel"] as const;
+/**
+ * Agent requests this page has queued but is not drawing yet (`unsolicited-dialog-turn.ts`).
+ * The beat is their lease: while it names one, the host holds that request's auto-approval.
+ */
+export const heldAgentRequests: { ids: string[] } = { ids: [] };
 
 /** Per page load: several windows and remote browsers beat into one backend. */
 function newClientId(): string {
@@ -37,22 +41,6 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 	// spanning a hidden stretch is not a stall. Only this page can tell the two
 	// apart — the backend just sees a big number.
 	let hiddenSinceLastBeat = document.visibilityState !== "visible";
-	// Idle until touched, so a watchdog reload is not attention. Relative ms on the wire: a remote clock may be skewed.
-	let lastInputAt = 0;
-	let pointerX = Number.NaN;
-	let pointerY = Number.NaN;
-	const onInput = (e: Event) => {
-		if (e.type === "pointermove") {
-			// Browsers also fire it when content scrolls under a still cursor — terminal output does that all day.
-			const { screenX, screenY } = e as PointerEvent;
-			if (screenX === pointerX && screenY === pointerY) return;
-			pointerX = screenX;
-			pointerY = screenY;
-		}
-		lastInputAt = Date.now();
-	};
-	for (const type of INPUT_EVENTS) window.addEventListener(type, onInput, { capture: true, passive: true });
-
 	function beat() {
 		const at = Date.now();
 		const sinceLastBeatMs = at - lastBeatAt;
@@ -77,12 +65,14 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 					viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio },
 					focused: document.hasFocus(),
 					animationFrameAgeMs: at - lastFrameAt,
-					inputIdleMs: Math.max(0, at - lastInputAt),
+					// Relative ms on the wire: a remote clock may be skewed.
+					inputIdleMs: Math.max(0, at - userInput.lastInputAt),
 					// Input inside an artifact iframe reaches us only as a message its own script could forge,
 					// so it travels apart and the backend uses it only where host HID idle is unknown.
 					artifactInputIdleMs: Math.max(0, at - artifactActivity.lastInputAt),
 					projectId: onScreen.projectId,
 					taskId: onScreen.taskId,
+					heldRequestIds: heldAgentRequests.ids,
 				})
 				?.catch(() => {});
 		} catch {
@@ -117,6 +107,5 @@ export function startRendererHeartbeat(clientId = newClientId()): () => void {
 		if (frame !== null) cancelAnimationFrame(frame);
 		document.removeEventListener("visibilitychange", onVisibilityChange);
 		window.removeEventListener("pagehide", onPageHide);
-		for (const type of INPUT_EVENTS) window.removeEventListener(type, onInput, { capture: true });
 	};
 }

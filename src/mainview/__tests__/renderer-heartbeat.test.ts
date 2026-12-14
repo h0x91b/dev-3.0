@@ -11,7 +11,8 @@ vi.mock("../rpc", () => ({
 }));
 
 import { api } from "../rpc";
-import { onScreen, startRendererHeartbeat } from "../renderer-heartbeat";
+import { heldAgentRequests, onScreen, startRendererHeartbeat } from "../renderer-heartbeat";
+import { resetUserInputActivity } from "../user-input-activity";
 import { artifactInputSeen, artifactViewerClosed, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
 import { session } from "../terminal-session-stats";
 
@@ -33,6 +34,8 @@ beforeEach(() => {
 	session.frameErrorPanes = 0;
 	heartbeatStop.mockClear();
 	resetArtifactActivity();
+	resetUserInputActivity();
+	heldAgentRequests.ids = [];
 });
 
 afterEach(() => {
@@ -104,7 +107,7 @@ describe("startRendererHeartbeat", () => {
 		expect(open).toMatchObject({ artifactOpen: true });
 		expect(Object.keys(open).sort()).toEqual([
 			"animationFrameAgeMs", "artifactIdleMs", "artifactInputIdleMs", "artifactOpen", "clientId", "desktop", "focused", "frameErrorPanes",
-			"hiddenSinceLastBeat", "inputIdleMs", "projectId", "sinceLastBeatMs", "taskId", "terminals", "viewport", "visible",
+			"heldRequestIds", "hiddenSinceLastBeat", "inputIdleMs", "projectId", "sinceLastBeatMs", "taskId", "terminals", "viewport", "visible",
 		]);
 
 		artifactViewerClosed();
@@ -191,16 +194,12 @@ describe("startRendererHeartbeat", () => {
 		expect(lastIdle()).toBeGreaterThan(60_000);
 	});
 
-	it("stops listening for input once disposed", () => {
-		const remove = vi.spyOn(window, "removeEventListener");
-		try {
-			stop = startRendererHeartbeat("win-a");
-			stop();
-			stop = null;
-			for (const type of ["keydown", "input", "pointerdown", "pointermove", "wheel"]) {
-				expect(remove).toHaveBeenCalledWith(type, expect.any(Function), { capture: true });
-			}
-		} finally { remove.mockRestore(); }
+	it("names the agent requests this page holds off screen, so the host keeps their auto-approval", () => {
+		stop = startRendererHeartbeat("win-a");
+		expect(heartbeat.mock.calls[0][0].heldRequestIds).toEqual([]);
+		heldAgentRequests.ids = ["req-1", "req-2"];
+		vi.advanceTimersByTime(2_000);
+		expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].heldRequestIds).toEqual(["req-1", "req-2"]);
 	});
 
 	it("reports stalled animation frames while JavaScript heartbeats continue", () => {

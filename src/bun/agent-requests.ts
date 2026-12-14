@@ -78,6 +78,10 @@ interface PendingAgentRequest {
 	autoApproveMs: number;
 	/** When a client first drew this dialog. Undefined until one does. */
 	shownAt?: number;
+	/** A client held it off screen since the countdown was last armed: the next display re-arms it in full. */
+	heldSinceArm?: boolean;
+	/** Its deadline came while held; it now waits for the display or the hold to lapse. */
+	deadlineDeferred?: boolean;
 	/** Set once a user touched the dialog: the request then only ever gets an explicit answer. */
 	heldByUser?: boolean;
 	/** Last agent pick reported by a dialog; used when the timer fires. */
@@ -86,6 +90,19 @@ interface PendingAgentRequest {
 
 const pendingByRequestId = new Map<string, PendingAgentRequest>();
 const requestIdByKey = new Map<string, string>();
+
+/**
+ * Requests a client has queued but holds off screen — its user is typing, or another
+ * dialog is up. Renewed by every renderer heartbeat (2 s), so a closed or frozen page
+ * stops holding anything once its lease runs out. See
+ * `decisions/2026/12/14/hold-unsolicited-dialogs-until-idle.md`.
+ */
+export const AGENT_REQUEST_HOLD_LEASE_MS = 10_000;
+/** How often a deadline that arrived while held looks again. */
+export const AGENT_REQUEST_HOLD_RECHECK_MS = 2_000;
+/** A remote tab is untrusted input; nobody queues more than this. */
+const MAX_HELD_IDS_PER_CLIENT = 64;
+const heldByClient = new Map<string, { ids: Set<string>; at: number }>();
 
 /**
  * How long an answer stays readable after it settled a request. A CLI whose
@@ -174,12 +191,7 @@ export function createAgentRequest(
 		// The timer lives here, not in the dialog: the requesting CLI is blocked on
 		// this promise, and a window that closes (or a remote browser that walks
 		// away) must not leave it waiting for the full client-side timeout.
-		entry.autoApproveTimer = setTimeout(() => {
-			log.info("Auto-approving agent request after timeout", {
-				kind, taskId: taskId.slice(0, 8), requestId, afterMs: autoApproveAfterMs,
-			});
-			resolveAgentRequest(requestId, { approved: true, launch: entry.launchChoice });
-		}, autoApproveAfterMs);
+		entry.autoApproveTimer = setTimeout(() => autoApproveWhenUnheld(entry), autoApproveAfterMs);
 	}
 
 	log.info("Created agent request", { kind, taskId: taskId.slice(0, 8), requestId, autoApproveAt });
@@ -201,20 +213,77 @@ export function createAgentRequest(
  */
 export function markAgentRequestShown(requestId: string): number | null {
 	const entry = pendingByRequestId.get(requestId);
-	if (!entry || entry.heldByUser || entry.shownAt !== undefined || !entry.autoApproveTimer || entry.autoApproveMs <= 0) {
+	if (!entry || entry.heldByUser || !entry.autoApproveTimer || entry.autoApproveMs <= 0) {
 		return entry?.autoApproveAt ?? null;
 	}
+	// A client held it off screen since the last arm: that time was not given to anybody either.
+	if (entry.shownAt !== undefined && !entry.heldSinceArm) return entry.autoApproveAt;
 	entry.shownAt = Date.now();
+	entry.heldSinceArm = false;
+	entry.deadlineDeferred = false;
 	clearTimeout(entry.autoApproveTimer);
 	entry.autoApproveAt = Date.now() + entry.autoApproveMs;
-	entry.autoApproveTimer = setTimeout(() => {
-		log.info("Auto-approving agent request after timeout", {
-			kind: entry.kind, taskId: entry.taskId.slice(0, 8), requestId, afterMs: entry.autoApproveMs,
-		});
-		resolveAgentRequest(requestId, { approved: true, launch: entry.launchChoice });
-	}, entry.autoApproveMs);
+	entry.autoApproveTimer = setTimeout(() => autoApproveWhenUnheld(entry), entry.autoApproveMs);
 	log.info("Countdown restarted when the dialog reached the screen", { requestId, autoApproveAt: entry.autoApproveAt });
 	return entry.autoApproveAt;
+}
+
+/**
+ * The deadline arrived. A request some live client still holds off screen has not
+ * been in front of anybody, so it waits — the display re-arms it in full
+ * ({@link markAgentRequestShown}). Once no lease names it (the page closed, froze, or
+ * dropped it) the original rule applies again: nobody can stall the agent.
+ */
+function autoApproveWhenUnheld(entry: PendingAgentRequest): void {
+	if (!pendingByRequestId.has(entry.requestId)) return;
+	if (isAgentRequestHeld(entry.requestId)) {
+		if (!entry.deadlineDeferred) log.info("Auto-approval waits — a client holds the dialog off screen", { requestId: entry.requestId, kind: entry.kind });
+		entry.deadlineDeferred = true;
+		entry.heldSinceArm = true;
+		entry.autoApproveTimer = setTimeout(() => autoApproveWhenUnheld(entry), AGENT_REQUEST_HOLD_RECHECK_MS);
+		return;
+	}
+	log.info("Auto-approving agent request after timeout", {
+		kind: entry.kind, taskId: entry.taskId.slice(0, 8), requestId: entry.requestId, afterMs: entry.autoApproveMs,
+	});
+	resolveAgentRequest(entry.requestId, { approved: true, launch: entry.launchChoice });
+}
+
+/**
+ * A renderer heartbeat's list of requests it holds off screen. Replaces that client's
+ * previous list; an empty or malformed one releases everything it held.
+ */
+export function recordHeldAgentRequests(clientId: unknown, ids: unknown, at: number = Date.now()): void {
+	if (typeof clientId !== "string") return;
+	const held = Array.isArray(ids)
+		? ids.filter((id): id is string => typeof id === "string" && id.length <= 64).slice(0, MAX_HELD_IDS_PER_CLIENT)
+		: [];
+	if (held.length === 0) {
+		heldByClient.delete(clientId);
+		return;
+	}
+	heldByClient.set(clientId, { ids: new Set(held), at });
+	for (const id of held) {
+		const entry = pendingByRequestId.get(id);
+		if (entry) entry.heldSinceArm = true;
+	}
+}
+
+/** The page said goodbye: it holds nothing any more. */
+export function forgetHeldAgentRequests(clientId: unknown): void {
+	if (typeof clientId === "string") heldByClient.delete(clientId);
+}
+
+/** Some client renewed a hold on this request within the lease. */
+export function isAgentRequestHeld(requestId: string, now: number = Date.now()): boolean {
+	for (const [clientId, { ids, at }] of heldByClient) {
+		if (now - at > AGENT_REQUEST_HOLD_LEASE_MS) {
+			heldByClient.delete(clientId);
+			continue;
+		}
+		if (ids.has(requestId)) return true;
+	}
+	return false;
 }
 
 /**
@@ -420,4 +489,5 @@ export function _resetAgentRequestsForTests(): void {
 	pendingByRequestId.clear();
 	requestIdByKey.clear();
 	recentOutcomeByKey.clear();
+	heldByClient.clear();
 }
