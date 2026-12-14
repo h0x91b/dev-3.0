@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ settings: {} as Record<string, unknown>, paths: null as unknown, pickId: null as string | null, pickModels: [] as Array<string | undefined> }));
 type Paths = import("../agent-accounts").AccountPaths;
@@ -27,18 +27,30 @@ vi.mock("../agent-accounts", async (importOriginal) => {
 	};
 });
 
-import { completeAgyLogin, prepareAgyLogin, agyAccountHome, agyAccountDir, setAgentAccountEnvText, setActiveAgyAccount, getActiveAgySessionEnv } from "../agent-accounts";
-import { getAllAgents, resolveCommandForAgent, resolveCommandForProject, saveAllAgents } from "../agents";
 import { AGY_ACCOUNT_ENV_KEYS, ENV_UNSET } from "../../shared/agent-accounts";
-import { DEV3_HOME } from "../paths";
 import type { Project } from "../../shared/types";
+
+type Accounts = typeof import("../agent-accounts");
+type Agents = typeof import("../agents");
+// A neighbour file in the same worker can leave `agents` bound to its own mocks; load fresh ones on this file's.
+let completeAgyLogin: Accounts["completeAgyLogin"], prepareAgyLogin: Accounts["prepareAgyLogin"], agyAccountHome: Accounts["agyAccountHome"], agyAccountDir: Accounts["agyAccountDir"];
+let setAgentAccountEnvText: Accounts["setAgentAccountEnvText"], setActiveAgyAccount: Accounts["setActiveAgyAccount"], getActiveAgySessionEnv: Accounts["getActiveAgySessionEnv"];
+let getAllAgents: Agents["getAllAgents"], resolveCommandForAgent: Agents["resolveCommandForAgent"], resolveCommandForProject: Agents["resolveCommandForProject"], saveAllAgents: Agents["saveAllAgents"];
+let DEV3_HOME: string;
 
 const ctx = { taskTitle: "t", taskDescription: "d", projectName: "p", projectPath: "/p", worktreePath: "/w" };
 let root: string;
 let wrapper: string;
 const paths = () => state.paths as Paths;
 
-beforeAll(() => mkdirSync(DEV3_HOME, { recursive: true }));
+beforeAll(async () => {
+	vi.resetModules();
+	({ completeAgyLogin, prepareAgyLogin, agyAccountHome, agyAccountDir, setAgentAccountEnvText, setActiveAgyAccount, getActiveAgySessionEnv } = await import("../agent-accounts"));
+	({ getAllAgents, resolveCommandForAgent, resolveCommandForProject, saveAllAgents } = await import("../agents"));
+	({ DEV3_HOME } = await import("../paths"));
+	mkdirSync(DEV3_HOME, { recursive: true });
+});
+afterAll(() => vi.resetModules());
 
 beforeEach(() => {
 	root = mkdtempSync(join(tmpdir(), "dev3-agy-env-"));
