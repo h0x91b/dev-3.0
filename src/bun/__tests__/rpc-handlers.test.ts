@@ -14397,6 +14397,15 @@ describe("handlePaneExited restores the task-level agent from the main pane", ()
 		return { project, task };
 	}
 
+	it("hands the task to a lone extra on another preset when the main pane dies, its agent included", async () => {
+		const spawned = { ...extra, main: false };
+		const { project, task } = arrange([main, spawned], "claude-opus", ["%1"]);
+		await handlePaneExited(task.id, "%0");
+		const after = await data.getTask(project, task.id);
+		expect(after.sessionState?.panes).toEqual([{ ...extra, main: true }]);
+		expect(after).toMatchObject({ agentId: "builtin-claude", configId: "claude-kimi" });
+	});
+
 	it("puts the surviving pane's agent back on the task when the extra pane dies", async () => {
 		const { project, task } = arrange([main, extra], "claude-kimi", ["%0"]);
 		await handlePaneExited(task.id, "%1");
