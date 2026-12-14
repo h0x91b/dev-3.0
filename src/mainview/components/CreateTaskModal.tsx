@@ -1108,7 +1108,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 								<button
 									ref={keepEditingRef}
 									onClick={() => setConfirmDiscard(false)}
-									className="grow max-w-full [overflow-wrap:anywhere] px-3 py-1.5 text-center text-fg-3 text-sm hover:text-fg transition-colors rounded-lg focus:ring-2 focus:ring-edge-active focus:text-fg"
+									className="max-w-full [overflow-wrap:anywhere] px-3 py-1.5 text-fg-2 text-sm hover:text-fg hover:bg-overlay-hover transition-colors rounded-lg"
 								>
 									{t("createTask.keepEditing")}
 								</button>
@@ -1118,13 +1118,13 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 									onClick={handleSaveAsDraft}
 									disabled={creating || opsInspecting || !(isDraftEdit || hasAnyInput)}
 									data-testid="discard-save-draft"
-									className="grow max-w-full [overflow-wrap:anywhere] px-3 py-1.5 text-center bg-accent-fill text-white text-sm font-medium rounded-lg hover:bg-accent-fill-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+									className="max-w-full [overflow-wrap:anywhere] px-3 py-1.5 bg-accent-fill text-white text-sm font-medium rounded-lg hover:bg-accent-fill-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
 								>
 									{t("createTask.saveAsDraft")}
 								</button>
 								<button
 									onClick={onClose}
-									className="grow max-w-full [overflow-wrap:anywhere] px-3 py-1.5 text-center bg-danger-fill text-white text-sm font-medium rounded-lg hover:bg-danger-fill-hover transition-colors"
+									className="max-w-full [overflow-wrap:anywhere] px-3 py-1.5 bg-danger-fill text-white text-sm font-medium rounded-lg hover:bg-danger-fill-hover transition-colors"
 								>
 									{t("createTask.discard")}
 								</button>
@@ -1216,7 +1216,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 				</div>
 				{pendingBranchChoice && (
 					<div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4">
-						<div className="w-full max-w-md rounded-2xl border border-edge bg-overlay p-5 shadow-2xl space-y-4">
+						<div className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl border border-edge bg-overlay p-5 shadow-2xl space-y-4">
 							<div className="space-y-2 [overflow-wrap:anywhere]">
 								<h3 className="text-fg text-base font-semibold">
 									{t("createTask.branchChoiceTitle")}
