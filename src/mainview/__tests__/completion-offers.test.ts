@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { _resetCompletionOffersForTests, keepTaskOpen, moveOfferToTask, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
+import { _resetCompletionOffersForTests, keepTaskOpen, moveOffersToTask, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
 import { renderHook, act } from "@testing-library/react";
 
 afterEach(() => _resetCompletionOffersForTests());
@@ -79,20 +79,39 @@ describe("completion offers", () => {
 		expect(offerAsksInDialog(result.current[0]!)).toBe(true);
 	});
 
-	it("moveOfferToTask hands a dialog ask to its task unanswered, but never one with no task view", async () => {
+	it("moveOffersToTask hands every ask on the task to its bar unanswered, but never one with no task view", async () => {
 		const { result } = renderHook(() => useCompletionOffers());
-		let answer!: Promise<unknown>;
+		let settled = false;
 		act(() => {
-			answer = offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" });
-			void offerCompletion({ taskId: "t2", projectId: "p1", kind: "agent", noTaskView: true });
+			void offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge" }).then(() => { settled = true; });
+			void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }).then(() => { settled = true; });
+			void offerCompletion({ taskId: "t2", projectId: "p1", kind: "agent" });
+			void offerCompletion({ taskId: "t3", projectId: "p1", kind: "agent", noTaskView: true });
 		});
 		act(() => {
-			moveOfferToTask(result.current[0]!.id);
-			moveOfferToTask(result.current[1]!.id);
+			moveOffersToTask("t1");
+			moveOffersToTask("t3");
 		});
-		expect(result.current.map((o) => offerAsksInDialog(o))).toEqual([false, true]);
-		const settled = await Promise.race([answer.then(() => "settled"), Promise.resolve("pending")]);
-		expect(settled).toBe("pending");
+		expect(result.current.map((o) => [o.taskId, o.kind, offerAsksInDialog(o)])).toEqual([
+			["t1", "merge", false], ["t1", "agent", false], ["t2", "agent", true], ["t3", "agent", true],
+		]);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(settled).toBe(false);
+	});
+
+	it("keeps a re-asked request on the task's bar until the user answers there", async () => {
+		const { result } = renderHook(() => useCompletionOffers());
+		const first = new AbortController();
+		act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent", signal: first.signal }); });
+		act(() => moveOffersToTask("t1"));
+		// The agent's request timed out and it asked again.
+		act(() => first.abort());
+		act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }); });
+		expect(offerAsksInDialog(result.current[0]!)).toBe(false);
+		// The user's own answer ends it: the next ask opens the dialog again.
+		act(() => result.current[0]!.answer(false));
+		act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }); });
+		expect(offerAsksInDialog(result.current[0]!)).toBe(true);
 	});
 
 	it("keepTaskOpen answers every offer on the task and no other", async () => {

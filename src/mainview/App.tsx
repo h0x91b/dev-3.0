@@ -2446,7 +2446,6 @@ function App() {
 					fingerprint: fingerprint ?? null,
 					shouldPrompt,
 					shouldNotify,
-					onOpenTask: () => openTaskFromNotification(taskId, projectId),
 					onOffered: () => {
 						withdrawBell = announceCompletionOffer({
 							taskId, projectId, taskTitle, subject,

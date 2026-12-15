@@ -39,7 +39,7 @@ export interface CompletionOffer {
 	dialogInfo?: ConfirmOptions["info"];
 	/** Agent offers only: completing keeps the task's folder, so the Dialog style says so. */
 	keepsFolder?: boolean;
-	/** Set when the style switched to Dialog while this offer waited, or the user opened its task from the dialog: it keeps asking on its task. */
+	/** Set when the style switched to Dialog while this offer waited, or the user opened its task from a dialog: it keeps asking on its task. */
 	staysOnTask?: boolean;
 	/** The task has no terminal view to hold a bar (To Do): the offer asks in the dialog in either style. */
 	noTaskView?: boolean;
@@ -71,6 +71,8 @@ export interface OfferCompletionParams {
 let offers: CompletionOffer[] = [];
 const listeners = new Set<() => void>();
 let nextId = 0;
+/** Tasks whose asks the user moved to the bar: a re-asked request waits there too, until the user answers. */
+const answeredOnTask = new Set<string>();
 let style: CompletionOfferStyle = DEFAULT_COMPLETION_OFFER_STYLE;
 
 function emit() {
@@ -106,6 +108,12 @@ export function offerCompletion(params: OfferCompletionParams): Promise<Completi
 			remove(id);
 			resolve(answer);
 		};
+		// An abort (answered elsewhere, or withdrawn for a retry) keeps the task on its bar; the user's own answer ends it.
+		const answer = (value: CompletionOfferAnswer) => {
+			if (settled) return;
+			settle(value);
+			if (!offers.some((o) => o.taskId === params.taskId)) answeredOnTask.delete(params.taskId);
+		};
 		const onAbort = () => settle(false);
 		params.signal?.addEventListener("abort", onAbort);
 		offers = [...offers, {
@@ -120,8 +128,9 @@ export function offerCompletion(params: OfferCompletionParams): Promise<Completi
 			...(params.dialogInfo ? { dialogInfo: params.dialogInfo } : {}),
 			...(params.keepsFolder !== undefined ? { keepsFolder: params.keepsFolder } : {}),
 			...(params.noTaskView ? { noTaskView: true } : {}),
+			...(!params.noTaskView && answeredOnTask.has(params.taskId) ? { staysOnTask: true } : {}),
 			...(params.attachedWorktree ? { attachedWorktree: params.attachedWorktree } : {}),
-			answer: settle,
+			answer,
 		}];
 		emit();
 	});
@@ -164,13 +173,15 @@ export function offerAsksInDialog(offer: Pick<CompletionOffer, "staysOnTask" | "
 }
 
 /**
- * The user opened the task from the dialog: the offer stops asking there and waits,
- * unanswered, on its task's bar. A task with no view has no bar, so it stays put.
+ * The user opened the task from the dialog: every ask on it stops asking there and
+ * waits, unanswered, on the task's bar, and so does a re-ask until the user answers.
+ * A task with no view has no bar, so its asks stay in the dialog.
  */
-export function moveOfferToTask(id: string): void {
-	const offer = offers.find((o) => o.id === id);
-	if (!offer || offer.noTaskView || offer.staysOnTask) return;
-	offers = offers.map((o) => (o.id === id ? { ...o, staysOnTask: true } : o));
+export function moveOffersToTask(taskId: string): void {
+	answeredOnTask.add(taskId);
+	const moves = (o: CompletionOffer) => o.taskId === taskId && !o.noTaskView && !o.staysOnTask;
+	if (!offers.some(moves)) return;
+	offers = offers.map((o) => (moves(o) ? { ...o, staysOnTask: true } : o));
 	emit();
 }
 
@@ -264,6 +275,7 @@ export function isCompletionStripMounted(taskId: string): boolean {
 
 export function _resetCompletionOffersForTests(): void {
 	offers = [];
+	answeredOnTask.clear();
 	style = DEFAULT_COMPLETION_OFFER_STYLE;
 	mountedStrips.clear();
 	overlayHosts.clear();

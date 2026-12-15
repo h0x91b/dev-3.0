@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useT, type TFunction } from "../i18n";
 import { confirm, whenConfirmHostMounted, type ConfirmAlternativeAction, type ConfirmOptions } from "../confirm";
-import { moveOfferToTask, offerAsksInDialog, useCompletionOffers, useCompletionOfferStyle, type CompletionOffer } from "../completion-offers";
+import { moveOffersToTask, offerAsksInDialog, useCompletionOffers, useCompletionOfferStyle, type CompletionOffer } from "../completion-offers";
 import { buildMergeCompletionDialogOptions } from "../utils/mergeCompletionPrompt";
 import { unsavedWorkWarning } from "../utils/confirmTaskCompletion";
 import { api } from "../rpc";
@@ -44,7 +44,7 @@ export default function CompletionOfferDialogHost({ ready, onOpenTask }: {
 			// Opening the task hands the ask to its bar: the modal closes as withdrawn, never as Keep open.
 			const openTask = latestOpenTask.current && !offer.noTaskView
 				? () => {
-					moveOfferToTask(offer.id);
+					moveOffersToTask(offer.taskId);
 					controller.abort();
 					latestOpenTask.current?.(offer.taskId, offer.projectId);
 				}

@@ -332,6 +332,25 @@ describe("confirm service", () => {
 		expect(screen.queryByText("Agent requests completion")).not.toBeInTheDocument();
 	});
 
+	it("still closes when the subject's open action throws", async () => {
+		const user = userEvent.setup();
+		const onError = (e: ErrorEvent) => e.preventDefault();
+		window.addEventListener("error", onError);
+		renderHost();
+		let result!: Promise<boolean>;
+		act(() => {
+			result = confirm({
+				title: "Asks",
+				message: "M",
+				confirmLabel: "Confirm",
+				info: { title: "Broken link", onClick: () => { throw new Error("navigation failed"); } },
+			});
+		});
+		await user.click(await screen.findByRole("button", { name: "Broken link" })).catch(() => {});
+		await expect(result).resolves.toBe(false);
+		window.removeEventListener("error", onError);
+	});
+
 	it("renders the info card without a body when body is omitted", async () => {
 		renderHost();
 		act(() => {

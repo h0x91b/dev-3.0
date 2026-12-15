@@ -120,6 +120,31 @@ describe("CompletionOfferDialogHost", () => {
 		expect(hasCompletionOffer("t1", "merge")).toBe(true);
 	});
 
+	it("moves both asks of a task with an agent and a merge offer, so neither modal pops over the task", async () => {
+		vi.mocked(confirm).mockImplementation((options) => new Promise((resolve) => {
+			options.signal?.addEventListener("abort", () => resolve(false));
+		}));
+		const onOpenTask = vi.fn();
+		renderHost(true, onOpenTask);
+		let merge!: Promise<CompletionOfferAnswer | null>, agent!: Promise<CompletionOfferAnswer | null>;
+		await act(async () => {
+			merge = offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge", branchName: "feat/x", dialogInfo: { title: "Both" } });
+			agent = offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent", dialogInfo: { title: "Both" } });
+		});
+		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+		const [mergeAsk, agentAsk] = vi.mocked(confirm).mock.calls.map(([options]) => options);
+		await act(async () => { mergeAsk!.info!.onClick!(); });
+		expect(mergeAsk!.signal?.aborted).toBe(true);
+		expect(agentAsk!.signal?.aborted).toBe(true);
+		expect(renderHookOffers().map((o) => [o.kind, offerAsksInDialog(o, getCompletionOfferStyle())])).toEqual([["merge", false], ["agent", false]]);
+		let settled = false;
+		void merge.then(() => { settled = true; });
+		void agent.then(() => { settled = true; });
+		await new Promise((r) => setTimeout(r, 20));
+		expect(settled).toBe(false);
+		expect(confirm).toHaveBeenCalledTimes(2);
+	});
+
 	it("passes the agent's --reason to the modal", async () => {
 		vi.mocked(confirm).mockResolvedValue(true);
 		renderHost();

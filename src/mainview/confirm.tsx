@@ -451,8 +451,11 @@ function ConfirmDialog({ pending, close }: { pending: PendingConfirm; close: (re
 						tone={dangerTone ? "danger" : pending.outcomeCards ? "neutral" : "accent"}
 						{...(pending.info.onClick ? {
 							onTitleClick: () => {
-								pending.info?.onClick?.();
-								close(false);
+								try {
+									pending.info?.onClick?.();
+								} finally {
+									close(false);
+								}
 							},
 							titleHint: pending.info.openHint,
 						} : {})}
