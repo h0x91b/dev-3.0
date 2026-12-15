@@ -77,29 +77,39 @@ export function agentPanePlacement(state: TaskPaneState | null): CSSProperties |
 }
 
 /**
- * Focuses `target` once no modal is open, re-focusing while a closing dialog's focus
- * restore takes it back, for at most `frames` frames. Returns the cancel.
+ * Focuses `target` once no modal is open, then for `ms` takes focus back from the page body or a
+ * terminal (a closing dialog's restore, ghostty's own focus on open). Any user click or key ends it.
  */
-export function focusAfterDialogCloses(target: () => HTMLElement | null, onFocused: () => void, frames = 30): () => void {
+export function focusAfterDialogCloses(target: () => HTMLElement | null, onDone: () => void, ms = 1_500): () => void {
 	let raf = 0;
-	let held = 0;
-	let left = frames;
+	let focused = false;
+	const until = Date.now() + ms;
+	const cancel = () => {
+		cancelAnimationFrame(raf);
+		window.removeEventListener("pointerdown", finish, true);
+		window.removeEventListener("keydown", finish, true);
+	};
+	function finish() {
+		cancel();
+		onDone();
+	}
 	const step = () => {
 		const el = target();
-		if (!el?.isConnected || left-- <= 0) return;
-		if (!document.querySelector("[aria-modal='true']")) {
-			if (document.activeElement !== el) {
-				held = 0;
-				el.focus({ preventScroll: true });
-			} else if (++held >= 2) {
-				onFocused();
-				return;
-			}
+		// Gone: a remount of the bar (inline row to overlay) picks the claim up.
+		if (!el?.isConnected) return cancel();
+		if (Date.now() > until) return finish();
+		const active = document.activeElement;
+		const stolen = !active || active === document.body || !!active.closest("[data-terminal]");
+		if (active !== el && (!focused || stolen) && !document.querySelector("[aria-modal='true']")) {
+			el.focus({ preventScroll: true });
+			focused = document.activeElement === el;
 		}
 		raf = requestAnimationFrame(step);
 	};
+	window.addEventListener("pointerdown", finish, true);
+	window.addEventListener("keydown", finish, true);
 	raf = requestAnimationFrame(step);
-	return () => cancelAnimationFrame(raf);
+	return cancel;
 }
 
 /** What completing removes: the worktree and the session, the session, or the session but not the folder. */

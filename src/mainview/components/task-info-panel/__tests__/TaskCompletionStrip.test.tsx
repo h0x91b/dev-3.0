@@ -392,11 +392,30 @@ describe("TaskCompletionStrip", () => {
 			typing.remove();
 		});
 
+		it("takes focus back from the terminal opening behind it, until the user acts", async () => {
+			const terminal = document.createElement("div");
+			terminal.tabIndex = 0;
+			terminal.dataset.terminal = "true";
+			document.body.appendChild(terminal);
+			renderStrip();
+			startCompletionHandOff("t1", null);
+			await offer("agent");
+			await frames();
+			terminal.focus();
+			await frames();
+			expect(document.activeElement).toBe(keepOpen());
+			fireEvent.pointerDown(window);
+			terminal.focus();
+			await frames();
+			expect(document.activeElement).toBe(terminal);
+			terminal.remove();
+		});
+
 		it("takes focus once: a later mount of the bar leaves it alone", async () => {
 			const first = renderStrip();
 			startCompletionHandOff("t1", null);
 			await offer("agent");
-			await frames();
+			await act(async () => { vi.advanceTimersByTime(HAND_OFF_FOCUS_MS); });
 			first.unmount();
 			(document.activeElement as HTMLElement | null)?.blur();
 			renderStrip();
