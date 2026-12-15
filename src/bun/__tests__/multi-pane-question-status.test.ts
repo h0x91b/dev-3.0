@@ -27,6 +27,7 @@ import { claudeApprovals } from "../claude-approval-state";
 import { claudeSessionWatches } from "../claude-session-watch";
 import { forgetApprovalResumeStatus } from "../approval-resume-status";
 import { _resetExtraAgentExitForTests } from "../extra-agent-exit";
+import { addAgyPending, removeAgyPending } from "../agy-session-state";
 
 // The seq:320 incident: a Claude main pane and a Codex extra pane in one task.
 const CLAUDE = { paneId: "%85", sessionId: "claude-session" };
@@ -61,6 +62,8 @@ const codex = {
 	permission: (toolUseId: string) => codexHook("PermissionRequest", { toolName: "Bash", toolUseId }),
 	post: (toolUseId: string) => codexHook("PostToolUse", { toolName: "Bash", toolUseId }),
 	stop: () => codexHook("Stop"),
+	ask: (toolUseId: string) => codexHook("PostToolUse", { toolName: "request_user_input_async", toolUseId, questionIds: ["q"] }),
+	exited: () => agentHandlers["agent.exited"]!({ ...base(), sessionId: "codex-launch", paneId: CODEX.paneId, exitCode: 0 }, ctx),
 };
 
 beforeEach(() => {
@@ -158,5 +161,35 @@ describe("a Codex extra pane's Stop", () => {
 		claudeMainState("idle");
 		await codex.stop();
 		expect(fixtures.task.status).toBe("review-by-user");
+	});
+});
+
+describe("waits that outlive or sit outside the ledger", () => {
+	it("lets the other panes move the card once a Codex pane with an unanswered async question exits", async () => {
+		await claude.prompt();
+		await codex.prompt();
+		await codex.ask("q-1");
+		await codex.stop();
+		expect(fixtures.task.status).toBe("user-questions");
+
+		await claude.pre("c-1");
+		expect(fixtures.task.status).toBe("user-questions");
+		await codex.exited();
+		await claude.post("c-1");
+		expect(fixtures.task.status).toBe("in-progress");
+	});
+
+	it("holds the card for an agy pane's wait and lets it go once that wait ends", async () => {
+		fixtures.task = { ...fixtures.task, status: "user-questions" };
+		addAgyPending("task", "%90", Date.now(), "%90");
+		try {
+			await claude.prompt();
+			await codex.pre("x-1");
+			expect(fixtures.task.status).toBe("user-questions");
+		} finally {
+			removeAgyPending("task", "%90");
+		}
+		await codex.post("x-1");
+		expect(fixtures.task.status).toBe("in-progress");
 	});
 });

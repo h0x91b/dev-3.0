@@ -25,7 +25,8 @@ import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { codexTurnWatches, type CodexTurnFailure } from "../codex-turn-watch";
 import { approvalReasonFromParams } from "../../shared/approval-reason";
 import { normalizeWindowName } from "../../shared/window-name";
-import { applyClaudeHookStatus, heldForOtherPane, scheduleClaudeBackgroundExpiry } from "./claude-hook-status";
+import { applyClaudeHookStatus, scheduleClaudeBackgroundExpiry } from "./claude-hook-status";
+import { heldForOtherPane } from "./held-for-other-pane";
 import { claudeApprovals } from "../claude-approval-state";
 import { recordTaskActivity } from "../task-activity";
 
@@ -159,6 +160,7 @@ export const agentHandlers: Record<string, Handler> = {
 		const promptPane = exitedPane ?? agentSessionRecord(task.id, sessionId)?.paneId ?? null;
 		if (promptPane) {
 			agentPromptLedger.closePane(task.id, promptPane);
+			agentPromptLedger.forgetPaneQuestions(task.id, promptPane);
 			// A turn it left open would hold every other pane's Stop beside a main agent that is gone.
 			forgetPaneTurn(task.id, promptPane);
 		}
@@ -382,6 +384,7 @@ export const agentHandlers: Record<string, Handler> = {
 			&& task.status === "user-questions"
 			&& target === rememberedResumeStatus;
 		// This session's own wait may be over, but the card stays parked for the other pane's.
+		// Own keys: the ledger's session keys, plus the bare pane id an agy wait is filed under.
 		const heldByOtherPane = target !== null && heldForOtherPane(task, target, [sessionId ?? "unknown", gateSessionId, hookPane], event);
 		if (heldByOtherPane) target = null;
 		let updated = task;
@@ -461,7 +464,7 @@ export const agentHandlers: Record<string, Handler> = {
 			moveAccepted,
 			heldByOtherPane,
 		};
-		if (questionState.pending || questionState.resumeStatus || heldByOtherPane || event === "SessionStart" || event === "Stop" || event === "PermissionRequest") {
+		if (questionState.pending || questionState.resumeStatus || event === "SessionStart" || event === "Stop" || event === "PermissionRequest") {
 			log.info("Codex lifecycle hook", hookTrace);
 		} else {
 			log.debug("Codex lifecycle hook", hookTrace);

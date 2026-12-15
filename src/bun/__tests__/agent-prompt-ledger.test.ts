@@ -348,4 +348,21 @@ describe("AgentPromptLedger — waits beside the reporting conversation", () => 
 		expect(ledger.waitingBeside("task", ["codex"])).toBe(false);
 		expect(ledger.waitingBeside("task", ["claude"])).toBe(true);
 	});
+
+	it("drops the queued questions of a pane whose agent exited, and only that pane's", () => {
+		const ledger = new AgentPromptLedger();
+		const queue = (sessionId: string, paneId: string) => ledger.applyStatusHook({ taskId: "task", sessionId, event: "PostToolUse", status: "in-progress", harness: "codex", paneId, toolName: "request_user_input_async", toolUseId: `q-${sessionId}`, questionIds: ["q"] });
+		queue("codex-a", "%2");
+		queue("codex-b", "%3");
+		ledger.applyStatusHook({ taskId: "task", sessionId: "codex-a", event: "Stop", status: "user-questions", harness: "codex" });
+
+		expect(ledger.closePane("task", "%2")).toBe(0);
+		expect(ledger.forgetPaneQuestions("task", "%2")).toBe(1);
+		expect(ledger.waitingBeside("task", ["claude", "codex-b"])).toBe(false);
+		expect(ledger.waitingBeside("task", ["claude"])).toBe(true);
+
+		expect(ledger.forgetPaneQuestions("task", "%3")).toBe(1);
+		expect(ledger.waitingBeside("task", ["claude"])).toBe(false);
+		expect(ledger.applyStatusHook({ taskId: "task", sessionId: "codex-c", event: "PreToolUse", status: "user-questions", harness: "codex", toolName: "Bash", toolUseId: "x" })).toEqual({ pending: false });
+	});
 });
