@@ -21,6 +21,7 @@ import { PANE_ID_PID_FORMAT, SERVER_IDENTITY_FORMAT, tmux } from "../tmux";
 import {
 	captureScheduledMessageAuthor,
 	captureSenderAgent,
+	exitedAgentPaneIds,
 	liveAgentPaneIds,
 	readPaneAgentIdentity,
 	resolveScheduledMessageAuthorPane,
@@ -435,6 +436,24 @@ describe("taskMainAgentLiveness — what the keep-alive watchdog may conclude", 
 		} finally {
 			Object.defineProperty(process, "platform", platform);
 		}
+	});
+});
+
+describe("exitedAgentPaneIds — which agent panes are only a shell now", () => {
+	it("names a pane whose agent exited, not a running agent or one started again by hand", async () => {
+		agentExits(200);
+		expect(await exitedAgentPaneIds(task(), ["%1", "%2"])).toEqual(["%2"]);
+		procs.push({ pid: 270, ppid: 200, args: "/Users/me/.local/bin/claude --resume conv-b" });
+		expect(await exitedAgentPaneIds(task(), ["%1", "%2"])).toEqual([]);
+	});
+
+	it("names nothing it cannot prove: an empty `ps`, an unpinned pane, or Windows", async () => {
+		agentExits(200);
+		vi.mocked(collectProcessInfo).mockResolvedValueOnce({ tree: new Map(), cmdlines: new Map(), resources: new Map() });
+		expect(await exitedAgentPaneIds(task(), ["%2"])).toEqual([]);
+		await onWindows(async () => expect(await exitedAgentPaneIds(task(), ["%2"])).toEqual([]));
+		vi.mocked(pinTaskPane).mockResolvedValue({ ok: false, reason: "pane-absent", detail: "gone" } as never);
+		expect(await exitedAgentPaneIds(task(), ["%2"])).toEqual([]);
 	});
 });
 

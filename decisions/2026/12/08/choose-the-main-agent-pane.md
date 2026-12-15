@@ -9,10 +9,10 @@ The main agent (the `sessionState.panes` entry with `main: true`) gets task-addr
 - `asMain` promotes the new pane in the same write that registers it.
 - `closeSource` schedules the source's exit after its turn, reusing `scheduleExtraAgentExit` (`src/bun/handoff-takeover.ts`).
 
-The exit binding is captured before the split, and the source is never closed while it is still the main agent. Closing the main agent implies `asMain`.
+The exit binding is captured before the split, and the source is never closed while it is still the main agent. Closing the main agent implies `asMain`. The reverse holds too: a pane whose exit is scheduled cannot be made main, and `runExit` drops a pending exit if its pane became main anyway.
 
 ## Risks
-The source closes even if the new agent then crashes on start; its conversation is still on disk and a task note records how to resume it. The extra-agent column layout keeps anchoring new panes right of whichever pane is main, so after a promotion the layout can look unbalanced. `task.accountId` is not moved with the role, which matches what a "+ Agent" launch already does to `agentId`. On the native backend these options are unavailable, and a promoted pane that sits in another tmux window is reachable from the CLI and the palette but not from the Layout menu while the main window holds one pane.
+The source closes even if the new agent then crashes on start; its conversation is still on disk and a task note records how to resume it. The extra-agent column layout keeps anchoring new panes right of whichever pane is main, so after a promotion the layout can look unbalanced. `task.accountId` is not moved with the role, which matches what a "+ Agent" launch already does to `agentId`. On the native backend these options are unavailable, and a promoted pane that sits in another tmux window is reachable from the CLI but not from the Layout menu while the main window holds one pane.
 
 ## Alternatives considered
 Promoting an extra automatically when the main exits: rejected. A silent change of who receives messages is the confusion this fixes, and `extra-agent-exit-after-turn-end.md` deliberately never does it. A per-pane right-click menu: there is no such surface, and adding one is a new pattern; the Layout menu already owns pane-scoped actions (swap). A header button: the Session bar is at its four-control budget.

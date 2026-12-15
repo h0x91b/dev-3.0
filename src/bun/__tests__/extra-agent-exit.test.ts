@@ -271,6 +271,24 @@ describe("running the exit", () => {
 		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
 	});
 
+	it("drops the exit, typing nothing, when the pane became the task's main agent", async () => {
+		const promoted = { ...task, sessionState: { panes: [{ ...task.sessionState!.panes[0], main: true }] } } as Task;
+		vi.mocked(data.getTask).mockResolvedValue(promoted);
+		await runSelfExit();
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
+		expect(vi.mocked(addNote).mock.calls[0]![3]).toContain(`pane ${PANE} became the task's main agent`);
+		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(false);
+	});
+
+	it("does not close a pane promoted to main while it waited for the deadline", async () => {
+		schedule(PANE, true);
+		vi.mocked(data.getTask).mockResolvedValue({ ...task, sessionState: { panes: [{ ...task.sessionState!.panes[0], main: true }] } } as Task);
+		await advance(EXTRA_AGENT_EXIT_DEADLINE_MS);
+		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
+		expect(vi.mocked(addNote).mock.calls[0]![3]).toContain("became the task's main agent");
+	});
+
 	it("does nothing when the pane is already gone", async () => {
 		vi.mocked(resolveAgentExitTargets).mockResolvedValue([]);
 		await runSelfExit();

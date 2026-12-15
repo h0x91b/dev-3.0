@@ -345,6 +345,12 @@ function stopped(exit: PendingExit, where: string): boolean {
 
 const addNote = (project: Project, taskId: string, text: string) => taskNotes.addNote(boardPorts, project, taskId, text, AGENT_ACTOR);
 
+/** An extra agent promoted after its exit was scheduled is the task's main agent now: closing it would leave the task without one. */
+function becameMainRefusal(task: Task, paneId: string): string | null {
+	const promoted = (task.sessionState?.panes ?? []).some((pane) => pane.paneId === paneId && pane.main === true);
+	return promoted ? `pane ${paneId} became the task's main agent` : null;
+}
+
 /** Never throws: the caller is a timer, and every outcome is in the log. */
 async function runExit(exit: PendingExit, trigger: ExitTrigger): Promise<"finished" | "wait-again"> {
 	const taskId = exit.taskId.slice(0, 8);
@@ -373,7 +379,7 @@ async function runExit(exit: PendingExit, trigger: ExitTrigger): Promise<"finish
 		if (trigger === "deadline") {
 			log.warn("no turn end within the deadline, closing the pane without typing", { taskId, paneId: exit.paneId });
 		} else {
-			const refusal = await exitBindingRefusal(task, exit.paneId, exit.binding);
+			const refusal = becameMainRefusal(task, exit.paneId) ?? await exitBindingRefusal(task, exit.paneId, exit.binding);
 			if (stopped(exit, "after the identity check")) return "finished";
 			if (refusal) return await dropped(refusal);
 			const outcome = await typeExitCommand(task, target, exit);
@@ -384,7 +390,8 @@ async function runExit(exit: PendingExit, trigger: ExitTrigger): Promise<"finish
 			if (stopped(exit, "after the quit wait")) return "finished";
 		}
 
-		const refusal = await exitBindingRefusal(await data.getTask(project, exit.taskId), exit.paneId, exit.binding);
+		const current = await data.getTask(project, exit.taskId);
+		const refusal = becameMainRefusal(current, exit.paneId) ?? await exitBindingRefusal(current, exit.paneId, exit.binding);
 		if (stopped(exit, "before the close")) return "finished";
 		if (refusal) return await dropped(refusal);
 		if (trigger !== "deadline" && !typed && lastEventIsPrompt(exit)) return "wait-again";

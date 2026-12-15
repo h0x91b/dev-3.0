@@ -16,16 +16,23 @@ vi.mock("../tmux", () => ({
 	taskSessionName: (id: string) => `dev3-${id}`,
 	tmux: { listPanes: vi.fn() },
 }));
-vi.mock("../scheduled-message-author", () => ({ readPaneAgentIdentity: vi.fn() }));
+vi.mock("../scheduled-message-author", () => ({ readPaneAgentIdentity: vi.fn(), exitedAgentPaneIds: vi.fn(async () => []) }));
+vi.mock("../extra-agent-exit", () => ({
+	agentLabelFrom: vi.fn(() => "Claude"),
+	extraAgentLabel: vi.fn(async () => "Claude"),
+	isExtraAgentExitScheduled: vi.fn(() => false),
+}));
 vi.mock("../agents", () => ({ getAllAgents: vi.fn(async () => []) }));
 vi.mock("../rpc-handlers/shared-pure", () => ({ getPushMessage: vi.fn() }));
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux") }));
 
 import { tmux } from "../tmux";
-import { readPaneAgentIdentity } from "../scheduled-message-author";
+import { exitedAgentPaneIds, readPaneAgentIdentity } from "../scheduled-message-author";
+import { isExtraAgentExitScheduled } from "../extra-agent-exit";
+import { getAllAgents } from "../agents";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
-import { mainAgentChoices, mainAgentRefusal, setMainAgentPane } from "../main-agent";
+import { MAIN_AGENT_CHOICES_TTL_MS, _resetMainAgentChoicesCacheForTests, mainAgentChoices, mainAgentRefusal, setMainAgentPane } from "../main-agent";
 
 const project = { id: "p1", name: "Fixture", path: "/repo" } as Project;
 const pane = (paneId: string, extra: Partial<PaneSessionEntry> = {}): PaneSessionEntry => ({
@@ -36,6 +43,9 @@ const push = vi.fn();
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	_resetMainAgentChoicesCacheForTests();
+	vi.mocked(exitedAgentPaneIds).mockResolvedValue([]);
+	vi.mocked(isExtraAgentExitScheduled).mockReturnValue(false);
 	vi.mocked(getPushMessage).mockReturnValue(push);
 	vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
 	vi.mocked(tmux.listPanes).mockResolvedValue([{ paneId: "%1" }, { paneId: "%4" }, { paneId: "%6" }] as never);
@@ -72,6 +82,21 @@ describe("setMainAgentPane", () => {
 		expect(stored.sessionState?.panes[0].paneId).toBe("%1");
 	});
 
+	it("refuses a pane whose exit is already scheduled", async () => {
+		vi.mocked(isExtraAgentExitScheduled).mockImplementation((_taskId, paneId) => paneId === "%4");
+		expect(await mainAgentRefusal(stored, "%4")).toMatch(/closing after its current turn/);
+		await expect(setMainAgentPane(project, stored, "%4")).resolves.toMatchObject({ outcome: "refused" });
+		expect(stored.sessionState?.panes[0].paneId).toBe("%1");
+	});
+
+	it("re-checks the pane under the update lock", async () => {
+		const read = stored;
+		stored = baseTask([pane("%1", { main: true }), pane("%4", { parked: true }), pane("%6", { hunter: true })]);
+		await expect(setMainAgentPane(project, read, "%4")).resolves.toMatchObject({ outcome: "refused", message: expect.stringMatching(/changed while it was being chosen/) });
+		expect(stored.sessionState?.panes[0].paneId).toBe("%1");
+		expect(push).not.toHaveBeenCalled();
+	});
+
 	it("refuses the AI Review agent and the native backend", async () => {
 		stored = baseTask([pane("%1", { main: true }), pane("%4", { columnAgent: true })]);
 		expect(await mainAgentRefusal(stored, "%4")).toMatch(/AI Review/);
@@ -88,5 +113,32 @@ describe("mainAgentChoices", () => {
 
 	it("offers nothing with a single live agent", async () => {
 		expect(await mainAgentChoices(stored, ["%1", "%6"])).toBeUndefined();
+	});
+
+	it("leaves out an extra whose agent exited, and offers nothing when only the main is left", async () => {
+		vi.mocked(exitedAgentPaneIds).mockResolvedValue(["%4"]);
+		expect(await mainAgentChoices(stored, ["%1", "%4", "%6"])).toBeUndefined();
+		expect(exitedAgentPaneIds).toHaveBeenCalledWith(stored, ["%4"]);
+	});
+
+	it("keeps the answer while the panes stay the same, and asks again when they change or it expires", async () => {
+		vi.useFakeTimers();
+		try {
+			await mainAgentChoices(stored, ["%1", "%4"]);
+			await mainAgentChoices(stored, ["%1", "%4"]);
+			expect(getAllAgents).toHaveBeenCalledTimes(1);
+			expect(exitedAgentPaneIds).toHaveBeenCalledTimes(1);
+
+			const promoted = baseTask([pane("%4", { main: true }), pane("%1"), pane("%6", { hunter: true })]);
+			const choices = await mainAgentChoices(promoted, ["%1", "%4"]);
+			expect(choices?.map((c) => [c.paneId, c.main])).toEqual([["%4", true], ["%1", false]]);
+			expect(getAllAgents).toHaveBeenCalledTimes(2);
+
+			vi.advanceTimersByTime(MAIN_AGENT_CHOICES_TTL_MS);
+			await mainAgentChoices(promoted, ["%1", "%4"]);
+			expect(getAllAgents).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

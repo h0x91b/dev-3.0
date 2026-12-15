@@ -349,6 +349,21 @@ describe("SpawnAgentModal", () => {
 			expect(mockedApi.request.spawnAgentInTask.mock.calls[0][0]).not.toHaveProperty("asMain");
 		});
 
+		it("follows the focused agent even when the pane state answers after the handoff scan", async () => {
+			const user = userEvent.setup();
+			mockedApi.request.previewTaskHandoff.mockResolvedValue(options);
+			renderModal();
+
+			await user.click(await screen.findByTestId("spawn-agent-handoff"));
+			deliverPaneState("tmux", "%1");
+			expect(screen.getByText(/retelling of the Claude Code session so far \(12 turns\)/)).toBeInTheDocument();
+			await user.click(screen.getByTestId("spawn-agent-submit"));
+
+			await vi.waitFor(() => {
+				expect(mockedApi.request.spawnAgentInTask).toHaveBeenCalledWith(expect.objectContaining({ handoff: true, handoffFromPaneId: "%1" }));
+			});
+		});
+
 		it("asks to take over as main only when the box is ticked", async () => {
 			const user = userEvent.setup();
 			mockedApi.request.previewTaskHandoff.mockResolvedValue(options);

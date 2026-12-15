@@ -58,8 +58,8 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 	const [handoff, setHandoff] = useState(false);
 	// The user's next message after the retelling; only ever sent with a handoff.
 	const [instruction, setInstruction] = useState("");
-	// Which agent's conversation to retell; null retells the newest one.
-	const [sourcePaneId, setSourcePaneId] = useState<string | null>(null);
+	// The agent the user picked to retell; null keeps the default below.
+	const [pickedSourcePaneId, setSourcePaneId] = useState<string | null>(null);
 	const [asMain, setAsMain] = useState(false);
 	const [closeSource, setCloseSource] = useState(false);
 	const paneState = useTaskPaneState(task.id);
@@ -73,18 +73,17 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 	}, [task.id, project.id]);
 
 	// Default to the agent the user is looking at, else the one that wrote the newest conversation.
+	// Derived on every render, so a pane state that answers after the handoff scan still counts.
 	const sources = handoffOptions?.sources ?? [];
-	useEffect(() => {
-		if (sources.length < 2) return;
-		const focused = sources.find((source) => source.paneId === paneState?.activePaneId);
-		const newest = sources.find((source) => source.preview.sessionId === handoffOptions?.newest.sessionId);
-		setSourcePaneId((current) => current ?? (focused ?? newest ?? sources[0]).paneId);
-	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [handoffOptions]);
+	const newestSource = sources.find((source) => source.preview.sessionId === handoffOptions?.newest.sessionId);
+	const defaultSource = sources.length > 1
+		? sources.find((source) => source.paneId === paneState?.activePaneId) ?? newestSource ?? sources[0]
+		: undefined;
+	const sourcePaneId = pickedSourcePaneId ?? defaultSource?.paneId ?? null;
 
 	const selectedSource: HandoffSourceOption | undefined = sourcePaneId
 		? sources.find((source) => source.paneId === sourcePaneId)
-		: sources.find((source) => source.preview.sessionId === handoffOptions?.newest.sessionId);
+		: newestSource;
 	const handoffPreview: HandoffPreview | null = selectedSource?.preview ?? handoffOptions?.newest ?? null;
 	// Closing the main agent hands its role to the new one, or the task would have no main agent.
 	const closingMain = closeSource && selectedSource?.main === true;
@@ -308,7 +307,7 @@ function SpawnAgentModal({ task, project, onClose }: SpawnAgentModalProps) {
 								)}
 								{handoff && takeoverSupported && (
 									<div className="ml-[1.625rem] mt-2.5 space-y-1.5">
-										<label className="flex items-start gap-2.5 cursor-pointer">
+										<label className={`flex items-start gap-2.5 ${closingMain ? "cursor-default" : "cursor-pointer"}`}>
 											<input
 												type="checkbox"
 												checked={takesMain}

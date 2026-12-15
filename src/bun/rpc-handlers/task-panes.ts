@@ -759,7 +759,7 @@ async function peekTaskTerminal(params: {
 
 // ── Export ────────────────────────────────────────────────────────────────────
 
-/** The user picked another agent pane as the task's main agent (Layout menu, palette). */
+/** The user picked another agent pane as the task's main agent (Layout menu). */
 async function setMainAgentPane(params: { taskId: string; paneId: string }): Promise<MainAgentOutcome> {
 	const { task, project } = await findTaskAcrossProjects(params.taskId);
 	if (!task || !project) throw new Error(`Task not found: ${params.taskId}`);
