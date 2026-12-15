@@ -37,14 +37,20 @@ export default function TmuxServerPill({ compact, narrow }: { compact: boolean; 
 
 	useEffect(() => {
 		check();
-		const timer = setInterval(check, TMUX_SERVER_CHECK_MS);
+		// A background tab has nobody to warn; it catches up the moment it is shown again.
+		const checkIfShown = () => {
+			if (!document.hidden) check();
+		};
+		const timer = setInterval(checkIfShown, TMUX_SERVER_CHECK_MS);
 		function onRpcStatus(e: Event) {
 			if ((e as CustomEvent<{ state?: string }>).detail?.state === "connected") check();
 		}
 		window.addEventListener(RPC_STATUS_EVENT, onRpcStatus);
+		document.addEventListener("visibilitychange", checkIfShown);
 		return () => {
 			clearInterval(timer);
 			window.removeEventListener(RPC_STATUS_EVENT, onRpcStatus);
+			document.removeEventListener("visibilitychange", checkIfShown);
 		};
 	}, [check]);
 

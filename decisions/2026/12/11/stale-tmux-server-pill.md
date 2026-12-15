@@ -30,8 +30,11 @@ copy's server runs un-mirrored. The restart stays a user click.
 
 ## Risks
 
-- Each check runs `lsof -p` synchronously in the main process (~0.2 s) once per open tab every
-  5 minutes.
+- A reading runs four `spawnSync` probes on the main thread (two tmux `display-message`,
+  `launchctl print`, `lsof -p`; 3 s timeout each). `src/bun/tmux-server-notice.ts` caches it for
+  60 s across every tab and logs only on a change; a restart drops the cache, hidden tabs skip ticks.
+- Stopping the default server forgets a recorded version mismatch (`stopServer`), or an
+  `incompatible` pill would survive its own restart.
 - Two copies installed side by side that mirror the same inode read as `k2` and stay quiet,
   which is right while both bundles exist.
 - The mirror no longer earns its keep for TCC; whether to drop it is left open.

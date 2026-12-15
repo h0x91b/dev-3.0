@@ -102,6 +102,30 @@ describe("TmuxServerPill", () => {
 		expect(pill()).not.toBeNull();
 	});
 
+	it("skips timer checks while the tab is hidden and checks again when it is shown", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		let hidden = true;
+		const hiddenSpy = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+		try {
+			renderPill();
+			await waitFor(() => expect(notice).toHaveBeenCalledTimes(1));
+			notice.mockResolvedValue(DELETED);
+			await act(async () => vi.advanceTimersByTime(TMUX_SERVER_CHECK_MS * 2));
+			expect(notice).toHaveBeenCalledTimes(1);
+			expect(pill()).toBeNull();
+
+			hidden = false;
+			act(() => {
+				document.dispatchEvent(new Event("visibilitychange"));
+			});
+			expect(await screen.findByTestId("tmux-server-pill")).toBeInTheDocument();
+			expect(notice).toHaveBeenCalledTimes(2);
+		} finally {
+			hiddenSpy.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
 	// A remote tab stays open for days; an update can replace the app long after it mounted.
 	it("re-checks on a timer and after the transport reconnects", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
