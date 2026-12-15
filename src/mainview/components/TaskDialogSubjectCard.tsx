@@ -2,6 +2,7 @@ import type { Label, TaskPriority } from "../../shared/types";
 import LabelChip from "./LabelChip";
 import PriorityBadge from "./PriorityBadge";
 import { useProjectPrivacy } from "../sensitive-projects";
+import { useT } from "../i18n";
 
 export interface TaskDialogSubjectCardProps {
 	/** Prominent line — normally the task title. */
@@ -57,10 +58,12 @@ function TaskDialogSubjectCard({
 	onTitleClick,
 	titleHint,
 }: TaskDialogSubjectCardProps) {
+	const t = useT();
 	const mask = useProjectPrivacy().maskClass(projectId);
 	const hasIdentityRow = Boolean(seqLabel || projectName || priority);
 	const iconClass = tone === "neutral" ? "text-fg-3" : tone === "danger" ? "text-danger" : "text-accent";
 	const titleClass = tone === "neutral" ? "text-fg" : tone === "danger" ? "text-danger" : "text-accent";
+	const linkClass = tone === "neutral" ? "decoration-fg-3/60 hover:decoration-accent" : tone === "danger" ? "decoration-danger/40 hover:decoration-accent" : "decoration-accent/40 hover:decoration-accent";
 	const toneClasses = tone === "neutral"
 		? "bg-elevated/70 border-edge"
 		: tone === "danger"
@@ -98,13 +101,14 @@ function TaskDialogSubjectCard({
 				{/* `text-base` is unusable here: the project defines a `base` color
 				    token, so Tailwind also emits text-base as a COLOR utility that
 				    overrides text-accent. Use an arbitrary font-size instead. */}
+				{/* Underlined at rest: every dialog card is accent, so colour alone does not read as a link. */}
 				{onTitleClick ? (
 					<button
 						type="button"
 						onClick={onTitleClick}
-						aria-label={title}
+						aria-label={t("confirmDialog.openTaskLabel", { title })}
 						{...(titleHint ? { title: titleHint, "aria-description": titleHint } : {})}
-						className={`group/open ${titleClass} ${mask} min-w-0 rounded-sm text-left text-base-lg font-semibold leading-snug underline-offset-2 hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}
+						className={`group/open ${titleClass} ${mask} min-w-0 rounded-sm text-left text-base-lg font-semibold leading-snug ${linkClass} underline decoration-1 underline-offset-[3px] hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}
 					>
 						{title}
 						<span

@@ -298,7 +298,7 @@ describe("confirm service", () => {
 			});
 		});
 
-		await user.click(await screen.findByRole("button", { name: "Subtask to inspect" }));
+		await user.click(await screen.findByRole("button", { name: "Open task: Subtask to inspect" }));
 
 		await expect(result!).resolves.toBe(false);
 		expect(onOpen).toHaveBeenCalledTimes(1);
@@ -322,7 +322,7 @@ describe("confirm service", () => {
 			});
 		});
 
-		const title = await screen.findByRole("button", { name: "Task to inspect" });
+		const title = await screen.findByRole("button", { name: "Open task: Task to inspect" });
 		expect(title).toHaveAttribute("title", "Open the task without answering");
 		await user.click(title);
 
@@ -346,7 +346,7 @@ describe("confirm service", () => {
 				info: { title: "Broken link", onClick: () => { throw new Error("navigation failed"); } },
 			});
 		});
-		await user.click(await screen.findByRole("button", { name: "Broken link" })).catch(() => {});
+		await user.click(await screen.findByRole("button", { name: "Open task: Broken link" })).catch(() => {});
 		await expect(result).resolves.toBe(false);
 		window.removeEventListener("error", onError);
 	});

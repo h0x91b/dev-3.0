@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { DEFAULT_COMPLETION_OFFER_STYLE, type ApprovalRequester, type CompletionOfferStyle } from "../shared/types";
 import type { ApprovalReason } from "../shared/approval-reason";
 import type { ConfirmOptions } from "./confirm";
+import type { Route } from "./state";
 import { requesterSeqLabel } from "./utils/approvalRequester";
 
 /**
@@ -212,6 +213,57 @@ export function moveOffersToTask(taskId: string): void {
 }
 
 /**
+ * The last task the user opened from a completion dialog: its bar takes focus on
+ * arrival, and completing it from there returns to `from`. One entry, replaced
+ * by the next hand-off and dropped once the user leaves the task.
+ */
+let handOff: { taskId: string; from: Route | null; focusUntil: number } | null = null;
+
+/** The bar may claim focus only this soon after the click, never once the user moved on. */
+export const HAND_OFF_FOCUS_MS = 2_000;
+
+/** Records a hand-off from the dialog. `from` is the task route the user left, or null. */
+export function startCompletionHandOff(taskId: string, from: Route | null): void {
+	handOff = { taskId, from, focusUntil: Date.now() + HAND_OFF_FOCUS_MS };
+}
+
+/** True while the bar that just received the task's ask still owes the user focus. */
+export function completionHandOffWantsFocus(taskId: string): boolean {
+	return handOff?.taskId === taskId && Date.now() <= handOff.focusUntil;
+}
+
+/** The bar took focus: no later mount of it takes it again. */
+export function completionHandOffFocused(taskId: string): void {
+	if (handOff?.taskId === taskId) handOff.focusUntil = 0;
+}
+
+/** True while the user is on the task they opened from the dialog: its terminal leaves first focus to the bar. */
+export function isCompletionHandOffTarget(taskId: string): boolean {
+	return handOff?.taskId === taskId;
+}
+
+/** Drops the hand-off unless the route still shows its task. */
+export function forgetCompletionHandOffUnlessOn(taskId: string | null): void {
+	if (handOff && handOff.taskId !== taskId) handOff = null;
+}
+
+/**
+ * Where to go after the handed-off task completed: the route the user came from,
+ * if `isOpen` says its task still has a view. Null keeps the caller's fallback.
+ */
+export function takeCompletionReturnRoute(taskId: string, isOpen: (taskId: string, projectId: string) => boolean): Route | null {
+	if (handOff?.taskId !== taskId) return null;
+	const { from } = handOff;
+	handOff = null;
+	if (!from || (from.screen !== "task" && from.screen !== "project")) return null;
+	const fromTaskId = from.screen === "task" ? from.taskId : from.activeTaskId;
+	if (!fromTaskId || !isOpen(fromTaskId, from.projectId)) return null;
+	// A one-shot arrival request already ran when the user was there.
+	const { openUnresolvedComments: _once, ...back } = from;
+	return back;
+}
+
+/**
  * "Keep open" means the task is not done, whichever offer asked: it says no to
  * the agent and dismisses the merge offer too, so a second bar never takes the
  * first one's place under the pointer.
@@ -302,6 +354,7 @@ export function isCompletionStripMounted(taskId: string): boolean {
 export function _resetCompletionOffersForTests(): void {
 	offers = [];
 	answeredOnTask.clear();
+	handOff = null;
 	style = DEFAULT_COMPLETION_OFFER_STYLE;
 	mountedStrips.clear();
 	overlayHosts.clear();

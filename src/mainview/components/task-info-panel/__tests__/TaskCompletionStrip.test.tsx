@@ -7,7 +7,7 @@ vi.mock("../../../rpc", () => ({ api: { request: { getUnsavedWork: vi.fn(), task
 vi.mock("../../../toast", () => ({ toast: { error: vi.fn() } }));
 
 import { api } from "../../../rpc";
-import { _resetCompletionOffersForTests, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle, type CompletionOfferAnswer } from "../../../completion-offers";
+import { _resetCompletionOffersForTests, HAND_OFF_FOCUS_MS, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle, startCompletionHandOff, type CompletionOfferAnswer } from "../../../completion-offers";
 import TaskCompletionStrip, { COMPLETION_BAR_HOVER_OPEN_MS, COMPLETION_STRIP_ARM_MS, agentPanePlacement } from "../TaskCompletionStrip";
 import type { TaskPaneInfo, TaskPaneState } from "../../../../shared/task-panes";
 import { clearanceNodes } from "../../../toast-clearance";
@@ -357,6 +357,68 @@ describe("TaskCompletionStrip", () => {
 		await expect(agent.answer).resolves.toBe(false);
 		await expect(merge.answer).resolves.toBe(false);
 		expect(screen.queryByTestId("task-completion-strip")).not.toBeInTheDocument();
+	});
+
+	describe("after the user opened the task from the dialog", () => {
+		const keepOpen = () => screen.getByRole("button", { name: "Keep open" });
+		const frames = async (n = 10) => { await act(async () => { vi.advanceTimersByTime(n * 20); }); };
+
+		it("moves focus to Keep open and rings the bar once", async () => {
+			renderStrip();
+			startCompletionHandOff("t1", null);
+			await offer("agent");
+			expect(screen.getByTestId("task-completion-strip").className).toContain("animate-[dev3-handoff-ring");
+			await frames();
+			expect(document.activeElement).toBe(keepOpen());
+			fireEvent.animationEnd(screen.getByTestId("task-completion-strip"));
+			expect(screen.getByTestId("task-completion-strip").className).not.toContain("dev3-handoff-ring");
+		});
+
+		it("waits for the closing dialog, then takes focus back from its restore", async () => {
+			const modal = document.createElement("div");
+			modal.setAttribute("aria-modal", "true");
+			document.body.appendChild(modal);
+			const typing = document.createElement("textarea");
+			document.body.appendChild(typing);
+			renderStrip();
+			startCompletionHandOff("t1", null);
+			await offer("agent");
+			await frames();
+			expect(document.activeElement).not.toBe(keepOpen());
+			modal.remove();
+			typing.focus();
+			await frames();
+			expect(document.activeElement).toBe(keepOpen());
+			typing.remove();
+		});
+
+		it("takes focus once: a later mount of the bar leaves it alone", async () => {
+			const first = renderStrip();
+			startCompletionHandOff("t1", null);
+			await offer("agent");
+			await frames();
+			first.unmount();
+			(document.activeElement as HTMLElement | null)?.blur();
+			renderStrip();
+			await frames();
+			expect(document.activeElement).toBe(document.body);
+			expect(screen.getByTestId("task-completion-strip").className).not.toContain("dev3-handoff-ring");
+		});
+
+		it("never takes focus for a hand-off to another task, or one that is too old", async () => {
+			renderStrip();
+			startCompletionHandOff("t2", null);
+			await offer("agent");
+			await frames();
+			expect(document.activeElement).toBe(document.body);
+			_resetCompletionOffersForTests();
+			setCompletionOfferStyle("inline");
+			startCompletionHandOff("t1", null);
+			await act(async () => { vi.advanceTimersByTime(HAND_OFF_FOCUS_MS + 1); });
+			await offer("merge");
+			await frames();
+			expect(document.activeElement).toBe(document.body);
+		});
 	});
 
 	it("announces the offer to a screen reader once it is on screen", async () => {
