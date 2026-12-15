@@ -1,7 +1,9 @@
 # Refuse a bare `bun test` instead of sandboxing it
 
 ## Context
-An agent ran `bun test src/cli` in a worktree. Bun's own runner reads none of the three Vitest configs, so `configureTestIsolation` never ran and `HOME` stayed the developer's real one. Within three seconds the live `~/.dev3.0/projects.json` and `virtual-projects.json` were gone and `settings.json` was deleted; the app showed an empty board and later rewrote settings with defaults.
+An agent ran `bun test src/cli` in a worktree. Bun's own runner reads none of the three Vitest configs, so `configureTestIsolation` never ran and `HOME` stayed the developer's real one. Within three seconds the live `~/.dev3.0/projects.json` and `virtual-projects.json` were gone and `settings.json` was deleted; the app showed an empty board and later rewrote settings with defaults. The hourly `projects-last-known-good.json` copy from #1620 is what restored the board.
+
+#1620 closed the other way past the sandbox, an inherited `DEV3_HOME` (`decisions/2026/08/31/default-deny-dev3-env-in-test-isolation.md`). Both fixes live in the Vitest configs, so neither covers a runner that skips them.
 
 ## Investigation
 Each of the 95 `src/cli` test files was run alone under `bun test` with a throwaway `HOME` seeded with the three store files. Two files touched them: `import-current-session.test.ts` deletes `projects.json` and `virtual-projects.json` in `beforeEach`/`afterEach`, and `context.test.ts` deletes `settings.json` (`rmSync(SETTINGS_FILE, { force: true })`). Both are correct under Vitest, where `HOME` is the run sandbox.
