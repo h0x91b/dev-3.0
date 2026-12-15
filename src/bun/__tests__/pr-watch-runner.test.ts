@@ -237,7 +237,8 @@ describe("runPrWatches", () => {
 		});
 
 		it("promises dev3's own offer when the receiving pane cannot prove the notice arrived", async () => {
-			for (const panes of [[{ paneId: "%1", agentCmd: "gemini", sessionId: null, agentId: null, configId: null }], [{ paneId: "%1", agentCmd: "my-wrapper", agentFamily: "none", sessionId: null, agentId: null, configId: null }]]) {
+			// agy's hook reports a submission without its text, so it proves nothing either.
+			for (const panes of [[{ paneId: "%1", agentCmd: "gemini", sessionId: null, agentId: null, configId: null }], [{ paneId: "%1", agentCmd: "agy", sessionId: null, agentId: null, configId: null }], [{ paneId: "%1", agentCmd: "my-wrapper", agentFamily: "none", sessionId: null, agentId: null, configId: null }]]) {
 				vi.mocked(sendMessageImmediately).mockClear();
 				_resetPrWatchRunnerState();
 				current = task({ sessionState: { panes } } as Partial<Task>);
@@ -688,6 +689,50 @@ describe("the merge-completion offer hold", () => {
 		releaseMergeOfferHoldOnSubmission(project, "t1", "the user typed something else");
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(dispatchLifecycleEvent).not.toHaveBeenCalled();
+	});
+
+	describe("with two watching panes", () => {
+		const a = { paneId: "%1", sessionId: null, paneToken: "t", agentProcess: "1@x" };
+		const b = { paneId: "%2", sessionId: null, paneToken: "t", agentProcess: "2@y" };
+		const pane = (paneId: string, agentCmd: string) => ({ paneId, agentCmd, sessionId: null, agentId: null, configId: null });
+		const sent = () => vi.mocked(sendMessageImmediately).mock.calls.map((call) => call[1]);
+
+		function twoPanes(secondAgent: string) {
+			current = task({
+				prWatches: [watch("merged", { id: "w-a", author: a }), watch("merged", { id: "w-b", author: b })],
+				sessionState: { panes: [pane("%1", "claude"), pane("%2", secondAgent)] },
+			} as Partial<Task>);
+			vi.mocked(resolveScheduledMessageAuthorPane).mockImplementation(async (_t, author) => ({ ok: true, paneId: author.paneId }));
+		}
+
+		it("promises dev3's own offer to both when one cannot prove receipt, and a proof dismisses nothing", async () => {
+			twoPanes("gemini");
+			await runPrWatches(project, "t1", merged, URL, Date.now(), true);
+
+			expect(sent()).toHaveLength(2);
+			for (const text of sent()) expect(text).toContain("dev3 offers the user task completion after your turn ends");
+			expect(getMergeCompletionFingerprint).not.toHaveBeenCalled();
+			releaseMergeOfferHoldOnSubmission(project, "t1", sent()[0]);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(dispatchLifecycleEvent).not.toHaveBeenCalled();
+		});
+
+		it("leaves completion to both when both prove receipt, and the first pane's proof still counts after the second send", async () => {
+			twoPanes("codex");
+			// A watch added during the first send gives the second pane a different last line.
+			vi.mocked(sendMessageImmediately).mockImplementationOnce(async () => {
+				current = { ...current, prWatches: [...(current.prWatches ?? []), watch("ci", { id: "w-new", author: b })] } as Task;
+				return { status: "held", spilledPath: null, messageId: "m" };
+			});
+			await runPrWatches(project, "t1", merged, URL, Date.now(), true);
+
+			const [first, second] = sent();
+			expect(second).not.toBe(first);
+			for (const text of [first, second]) expect(text).toContain("dev3 leaves completing this task to you");
+			expect(getMergeCompletionFingerprint).toHaveBeenCalledTimes(1);
+			releaseMergeOfferHoldOnSubmission(project, "t1", first);
+			await vi.waitFor(() => expect(dispatchLifecycleEvent).toHaveBeenCalledTimes(1));
+		});
 	});
 
 	it("ignores a submission when no merged notice was delivered", () => {

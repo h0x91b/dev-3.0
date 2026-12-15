@@ -180,7 +180,7 @@ describe("per-adapter descriptors", () => {
 		for (const [adapter, kinds] of rows) expect(adapter.trustKinds, adapter.command).toEqual(kinds);
 	});
 
-	it("hooksSpec, hooksReportPermissionWaits and skillBody", () => {
+	it("hooksSpec, hooksReportPermissionWaits, hooksReportPromptSubmissions and skillBody", () => {
 		expect(claudeAdapter.hooksSpec({ stopTarget: "review-by-ai", permissionMode: "bypassPermissions" }))
 			.toEqual({ kind: "claude", stopTarget: "review-by-ai", permissionMode: "bypassPermissions" });
 		expect(claudeAdapter.hooksSpec()).toEqual({ kind: "claude", stopTarget: undefined, permissionMode: undefined });
@@ -198,6 +198,15 @@ describe("per-adapter descriptors", () => {
 		}
 		for (const adapter of [copilotAdapter, cursorAdapter, geminiAdapter, opencodeAdapter, genericAdapter]) {
 			expect(adapter.hooksReportPermissionWaits, adapter.command).toBe(false);
+		}
+
+		// Hooks that hand dev3 the submitted text (`recordTerminalPromptSubmission`). agy's hook reports the
+		// submission without its text (agy-hook.test.ts), so it cannot prove a typed message arrived.
+		for (const adapter of [claudeAdapter, codexAdapter, copilotAdapter, cursorAdapter, ompAdapter, piAdapter]) {
+			expect(adapter.hooksReportPromptSubmissions, adapter.command).toBe(true);
+		}
+		for (const adapter of [agyAdapter, geminiAdapter, opencodeAdapter, genericAdapter]) {
+			expect(adapter.hooksReportPromptSubmissions, adapter.command).toBeFalsy();
 		}
 
 		expect(claudeAdapter.skillBody).toBe(CLAUDE_SKILL_BODY);
