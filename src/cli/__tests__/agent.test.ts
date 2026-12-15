@@ -41,9 +41,9 @@ describe("agent spawn", () => {
 		await spawn({ window: "true" });
 		expect(output).toBe('Spawned agent builtin-codex in pane %12 (tmux, tab "Agents").\n');
 	});
-	it("prints a machine-readable pane identity", async () => {
+	it("prints a machine-readable pane identity marked ok, matching the failure payloads", async () => {
 		await spawn({ json: "true" });
-		expect(JSON.parse(output)).toMatchObject({ paneId: "%9", backend: "tmux" });
+		expect(JSON.parse(output)).toMatchObject({ ok: true, paneId: "%9", backend: "tmux" });
 	});
 	it("reports a launched agent whose pane id is unknown as a success", async () => {
 		vi.mocked(sendRequest).mockImplementation(async (_socket, method) => ({ id: "1", ok: true, data: method === "approval.policy" ? { autoApproveMs: 0 } : { approved: true, spawn: { paneId: "", backend: "tmux", agentId: "builtin-codex", configId: null, handoff: null } } }));

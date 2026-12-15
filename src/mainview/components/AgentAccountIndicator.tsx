@@ -15,6 +15,8 @@ import { AUTO_ACCOUNT_ID, type ProjectClaudeBackend, codexWorkspaceIdNeeded, isA
 import { exclusionKey } from "../../shared/account-routing";
 import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./auto-account-ui";
 import type { CodingAgent } from "../../shared/types";
+import { agentKey } from "../../shared/agent-adapters/families";
+import { findAgentConfig } from "../../shared/agent-live-models";
 import type {
 	AgentRateLimitSnapshot,
 	AgentRateLimitsReport,
@@ -73,6 +75,14 @@ export function agentAccountKindForCommand(baseCommand: string): AgentAccountKin
 	if (name === "omp") return "omp";
 	if (name === "pi") return "pi";
 	return null;
+}
+
+/** The registry a launch of `agent` with `configId` draws from: the config's command override,
+ *  then the declared family — the same resolution `validateChoice` applies on the bun side. */
+export function agentAccountKindFor(agent: CodingAgent | null | undefined, configId?: string | null): AgentAccountKind | null {
+	if (!agent) return null;
+	const override = configId ? findAgentConfig(agent, configId)?.baseCommandOverride : undefined;
+	return agentAccountKindForCommand(agentKey(override || agent.baseCommand, agent.agentFamily));
 }
 
 export function useAgentAccountsState(enabled: boolean): AgentAccountsState | null {
@@ -598,6 +608,7 @@ function SwitcherPopover({
  */
 export default function AgentAccountIndicator({
 	agent,
+	configId,
 	value,
 	onSelect,
 	onAddAccount,
@@ -607,6 +618,8 @@ export default function AgentAccountIndicator({
 	resume,
 }: {
 	agent: CodingAgent | undefined | null;
+	/** The selected preset: its command override can point the launch at another registry. */
+	configId?: string | null;
 	/** Per-launch selection: `undefined` → the registry default (the preselect);
 	 *  `null` → the system login; a string → that managed account. Local mode only. */
 	value?: string | null;
@@ -630,7 +643,7 @@ export default function AgentAccountIndicator({
 	resume?: PickerResume;
 }) {
 	const t = useT();
-	const kind = agent ? agentAccountKindForCommand(agent.baseCommand) : null;
+	const kind = agentAccountKindFor(agent, configId);
 	const state = useAgentAccountsState(kind !== null);
 	const projectLogin = useProjectClaudeLogin(projectId, kind === "claude");
 	const isLocal = !!onSelect;

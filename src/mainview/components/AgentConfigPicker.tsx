@@ -1,12 +1,11 @@
-import { isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
-import { agentKey } from "../../shared/agent-adapters/families";
+import { isAutoAccountId, isRoutableAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentCheckResult, AgentConfiguration, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
 import { isFavorite } from "../../shared/favorites";
 import { useT } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
-import AgentAccountIndicator, { agentAccountKindForCommand } from "./AgentAccountIndicator";
+import AgentAccountIndicator, { agentAccountKindFor } from "./AgentAccountIndicator";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
 import {
@@ -394,18 +393,12 @@ function AgentConfigPicker({
 		revision?.updates.some((update) => update.configId === editablePreset.id)
 	);
 
-	function effectiveAccountKind(agent: CodingAgent | undefined, cfgId: string | null): AgentAccountKind | null {
-		if (!agent) return null;
-		const override = cfgId ? findAgentConfig(agent, cfgId)?.baseCommandOverride : undefined;
-		return agentAccountKindForCommand(agentKey(override || agent.baseCommand, agent.agentFamily));
-	}
-
 	function emitSelection(nextAgentId: string | null, nextConfigId: string | null) {
 		// An account belongs to one registry, so a Claude account cannot travel to a
 		// Codex launch: crossing registries drops back to the new harness's default.
 		const nextAgent = agents.find((a) => a.id === nextAgentId);
-		const prevKind = effectiveAccountKind(selectedAgent, configId);
-		const nextKind = effectiveAccountKind(nextAgent, nextConfigId);
+		const prevKind = agentAccountKindFor(selectedAgent, configId);
+		const nextKind = agentAccountKindFor(nextAgent, nextConfigId);
 		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
 		const autoTravels = isAutoAccountId(accountId) && isRoutableAccountKind(nextKind);
 		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);
@@ -647,6 +640,7 @@ function AgentConfigPicker({
 				<div className="col-span-full min-w-0 empty:hidden">
 					<AgentAccountIndicator
 						agent={selectedAgent}
+						configId={configId}
 						value={accountId}
 						onSelect={onAccountChange}
 						onAddAccount={onAddAccount}
