@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { spawn as defaultSpawn } from "../spawn";
 import {
+	clearTmuxServerVersionMismatch,
 	dereferenceTmuxShim,
 	getTmuxBinary,
 	getTmuxServerVersionMismatch,
@@ -276,6 +277,7 @@ export class TmuxClient {
 			throw new TmuxError(["kill-server"], result.exitCode, result.stderr);
 		}
 		removeTmuxSocketFile(socket);
+		if (socket === DEFAULT_TMUX_SOCKET) clearTmuxServerVersionMismatch();
 	}
 
 	/** `list-sessions -F` parsed through a typed format declaration. */

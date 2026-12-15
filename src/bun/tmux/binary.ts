@@ -56,6 +56,11 @@ export function getTmuxServerVersionMismatch(): TmuxServerVersionMismatch | null
 	return serverVersionMismatch;
 }
 
+/** The mismatch describes the live dev3 server; once that server is stopped, the next one starts from our binary. */
+export function clearTmuxServerVersionMismatch(): void {
+	serverVersionMismatch = null;
+}
+
 function normalizeTmuxVersion(version: string): string {
 	return version.trim().replace(/^tmux\s+/, "");
 }
