@@ -38,6 +38,9 @@ const mocks = vi.hoisted(() => ({
 	getProject: vi.fn(),
 	updateTaskWith: vi.fn(),
 	stopOpenCodeServer: vi.fn(),
+	// main-half-layout: the window the split is told about, and the re-cut after a close.
+	layoutWindow: { mainAlive: true, managed: false, appendTarget: null as string | null, mainWindowActive: true, others: [], nativeGrid: null },
+	reapplyMainHalfLayout: vi.fn(),
 }));
 
 /** Every tmux method the module could possibly reach. */
@@ -83,6 +86,11 @@ vi.mock("../native-task-panes", () => ({
 }));
 vi.mock("../data", () => ({ getProject: mocks.getProject, updateTaskWith: mocks.updateTaskWith }));
 vi.mock("../opencode-server", () => ({ stopOpenCodeServer: mocks.stopOpenCodeServer }));
+vi.mock("../main-half-layout", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../main-half-layout")>()),
+	withMainHalfLayout: (_task: unknown, _socket: string, op: (window: typeof mocks.layoutWindow) => Promise<unknown>) => op(mocks.layoutWindow),
+	reapplyMainHalfLayout: mocks.reapplyMainHalfLayout,
+}));
 
 import {
 	auxPaneAlive,
@@ -163,6 +171,7 @@ function nativeState(paneIds: string[], activePaneId: string | null) {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	Object.assign(mocks.layoutWindow, { managed: false, appendTarget: null, mainWindowActive: true });
 	mocks.nativeTaskPanesState.mockResolvedValue(nativeState(["pane-1"], "pane-1"));
 	mocks.nativeTaskPaneCommands.mockResolvedValue([]);
 	mocks.nativeTaskPaneCommandsStrict.mockImplementation(async () => ({
@@ -626,6 +635,60 @@ describe("openTaskPaneInNamedWindow", () => {
 	it("refuses on native and never reaches tmux", async () => {
 		await expect(openTaskPaneInNamedWindow({ ...spec(nativeTask), windowName: "Agents" })).rejects.toThrow(/no windows/);
 		for (const method of TMUX_METHODS) expect(method).not.toHaveBeenCalled();
+	});
+});
+
+describe("splitTaskPane in the main window", () => {
+	beforeEach(() => {
+		mocks.layoutWindow.managed = true;
+		mocks.layoutWindow.appendTarget = "%7";
+		mocks.layoutWindow.mainWindowActive = true;
+	});
+
+	it("tmux: a split that names no pane lands after the last pane of a managed window", async () => {
+		await splitTaskPane(spec(tmuxTask));
+		expect(mocks.tmuxSplitWindow.mock.calls[0][0].target).toBe("%7");
+	});
+
+	it("native: the same, through the anchor", async () => {
+		mocks.layoutWindow.appendTarget = "pane-4";
+		await splitTaskPane(spec(nativeTask));
+		expect(mocks.splitNativeTaskPane.mock.calls[0][1]).toBe("pane-4");
+	});
+
+	it("keeps a pane the caller named", async () => {
+		await splitTaskPane({ ...spec(tmuxTask), tmuxTarget: "%3" });
+		expect(mocks.tmuxSplitWindow.mock.calls[0][0].target).toBe("%3");
+	});
+
+	it("keeps the old target when the window is not managed or the user looks at another tab", async () => {
+		mocks.layoutWindow.managed = false;
+		await splitTaskPane(spec(tmuxTask));
+		mocks.layoutWindow.managed = true;
+		mocks.layoutWindow.mainWindowActive = false;
+		await splitTaskPane(spec(tmuxTask));
+		expect(mocks.tmuxSplitWindow.mock.calls.map(([call]) => call.target)).toEqual([SESSION, SESSION]);
+	});
+
+	it("re-cuts the window after closing an auxiliary pane, on both backends", async () => {
+		mocks.tmuxListPanes.mockResolvedValue([{ paneId: "%7", startCommand: `bash ${DEV_MARKER}` }]);
+		await closeAuxPane(tmuxTask, "devServer", SOCKET);
+		expect(mocks.reapplyMainHalfLayout).toHaveBeenCalledWith(tmuxTask, SOCKET);
+
+		mocks.nativeTaskPaneCommands.mockResolvedValue([nativePane("pane-9", ["/bin/bash", DEV_MARKER])]);
+		await closeAuxPane(nativeTask, "devServer", SOCKET);
+		expect(mocks.reapplyMainHalfLayout).toHaveBeenCalledWith(nativeTask, SOCKET);
+	});
+
+	it("re-cuts the window once a pane was closed by id, and not when the close failed", async () => {
+		mocks.getProject.mockResolvedValue({ id: "p" });
+		mocks.updateTaskWith.mockResolvedValue({ result: undefined });
+		await closeTaskPane(tmuxTask, { backend: "tmux", paneId: "%9" }, SOCKET);
+		expect(mocks.reapplyMainHalfLayout).toHaveBeenCalledTimes(1);
+
+		mocks.tmuxKillPane.mockRejectedValueOnce(new Error("kill failed"));
+		await expect(closeTaskPane(tmuxTask, { backend: "tmux", paneId: "%9" }, SOCKET)).rejects.toThrow("kill failed");
+		expect(mocks.reapplyMainHalfLayout).toHaveBeenCalledTimes(1);
 	});
 });
 

@@ -1,3 +1,5 @@
+> Superseded on 2026-12-15 by `decisions/2026/12/15/main-agent-keeps-left-half.md`: the whole main window is now re-cut by one `select-layout` (main on the left half, every other pane as even rows in the right half), replacing the column planner and the border-by-border resizes described here.
+
 # Extra agents live in columns right of the main pane
 
 ## Context

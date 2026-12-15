@@ -15,7 +15,7 @@ import {
 	PANE_SPLIT_LAYOUT_FORMAT,
 	WINDOW_NAME_FORMAT,
 	PANE_WINDOW_FORMAT,
-	AGENT_COLUMN_LAYOUT_FORMAT,
+	MAIN_HALF_LAYOUT_FORMAT,
 	WINDOW_SIZE_FORMAT,
 } from "../formats";
 
@@ -74,13 +74,13 @@ describe("format declarations", () => {
 		]);
 	});
 
-	it("AGENT_COLUMN_LAYOUT_FORMAT carries window, position, size, dead, the window's zoom flag and its layout", () => {
-		expect(AGENT_COLUMN_LAYOUT_FORMAT.formatString).toBe(
-			"#{window_id}\t#{pane_id}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{pane_dead}\t#{window_zoomed_flag}\t#{window_layout}",
+	it("MAIN_HALF_LAYOUT_FORMAT carries window, activity, pane order, zoom flag, the stored layout and the current one", () => {
+		expect(MAIN_HALF_LAYOUT_FORMAT.formatString).toBe(
+			"#{window_id}\t#{window_active}\t#{pane_index}\t#{pane_id}\t#{window_zoomed_flag}\t#{@dev3_main_half_layout}\t#{window_layout}",
 		);
-		expect(AGENT_COLUMN_LAYOUT_FORMAT.parse("@1\t%3\t100\t26\t100\t24\t0\t1\tL1\n@1\t%4\t0\t0\t99\t50\t1\t0\tL2\n")).toEqual([
-			{ windowId: "@1", paneId: "%3", left: 100, top: 26, width: 100, height: 24, dead: false, zoomed: true, layout: "L1" },
-			{ windowId: "@1", paneId: "%4", left: 0, top: 0, width: 99, height: 50, dead: true, zoomed: false, layout: "L2" },
+		expect(MAIN_HALF_LAYOUT_FORMAT.parse("@1\t1\t0\t%3\t0\t\tL1\n@2\t0\t2\t%9\t1\tS2\tL2\n")).toEqual([
+			{ windowId: "@1", windowActive: true, paneIndex: 0, paneId: "%3", zoomed: false, stored: "", layout: "L1" },
+			{ windowId: "@2", windowActive: false, paneIndex: 2, paneId: "%9", zoomed: true, stored: "S2", layout: "L2" },
 		]);
 	});
 

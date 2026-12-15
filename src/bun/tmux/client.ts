@@ -591,6 +591,15 @@ export class TmuxClient {
 		return this.runCommand(opts?.socket, ["select-layout", "-t", target, layout], opts);
 	}
 
+	/**
+	 * `select-layout -t <window> <layout>` with a full layout string
+	 * (`checksum,WxH,X,Y…`). tmux maps panes to its cells in pane-index order and
+	 * ignores the pane ids inside the string; focus does not change.
+	 */
+	selectCustomLayout(windowId: string, layout: string, opts?: CommandOpts): Promise<void> {
+		return this.runCommand(opts?.socket, ["select-layout", "-t", windowId, layout], opts);
+	}
+
 	/** `next-layout -t`. */
 	nextLayout(target: string, opts?: CommandOpts): Promise<void> {
 		return this.runCommand(opts?.socket, ["next-layout", "-t", target], opts);

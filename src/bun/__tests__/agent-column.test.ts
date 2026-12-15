@@ -1,49 +1,49 @@
 /**
  * agent-column — where "+ Agent" and a woken task put extra agent panes.
  *
- * What must hold: the anchors come from the given main/column pane ids, never from
- * focus; the first agent splits the main pane to the right; later ones split the
- * bottom pane of the last column and the rows are re-cut equally; a full column
- * opens a new full-height column and restores the widths; panes that are not
- * agents are never split or resized; a missing main pane falls back to the old
- * split of the active pane; a failed resize keeps the pane that opened.
+ * What must hold: the anchors come from the given main pane id, never from focus; a
+ * managed window gets the new agent last in the right half and is re-cut once; a window
+ * the user rearranged gets one plain local split and no re-cut; a missing main pane falls
+ * back to splitting the active pane; a failed managed split falls back to a local one;
+ * wake defers the re-cut.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Task } from "../../shared/types";
-import { createSplitTree, splitCreatedBySplitting, splitPane } from "../../shared/split-tree";
+import { parseLayoutCells, planMainHalfLayout } from "../../shared/main-half-layout";
+import { closePane, createSplitTree, getPaneRects, splitPane } from "../../shared/split-tree";
 
 const mocks = vi.hoisted(() => ({
 	listPanes: vi.fn(),
-	resizePane: vi.fn(),
+	selectCustomLayout: vi.fn(),
+	setWindowOption: vi.fn(),
 	displayMessage: vi.fn(),
 	resizeWindow: vi.fn(),
 	unsetWindowOption: vi.fn(),
-	splitTaskPane: vi.fn(),
+	splitTaskPaneRaw: vi.fn(),
+	getProject: vi.fn(),
+	getTask: vi.fn(),
 	nativeTaskPaneLayout: vi.fn(),
 	nativeTaskPanesState: vi.fn(),
 	setNativeTaskPaneLayout: vi.fn(),
 	backend: vi.fn(() => "tmux"),
 }));
 
-vi.mock("../tmux", async () => ({
-	parseWindowLayout: (await vi.importActual<typeof import("../tmux/formats")>("../tmux/formats")).parseWindowLayout,
-	AGENT_COLUMN_LAYOUT_FORMAT: { formatString: "" },
+vi.mock("../tmux", () => ({
+	MAIN_HALF_LAYOUT_FORMAT: { formatString: "" },
 	WINDOW_SIZE_FORMAT: { formatString: "" },
-	TmuxError: class TmuxError extends Error {
-		constructor(readonly stderr = "") {
-			super("tmux failed");
-		}
-	},
+	TMUX_MAIN_HALF_LAYOUT_OPTION: "@dev3_main_half_layout",
 	taskSessionName: (taskId: string) => `dev3-task-${taskId}`,
 	tmux: {
 		listPanes: mocks.listPanes,
-		resizePane: mocks.resizePane,
+		selectCustomLayout: mocks.selectCustomLayout,
+		setWindowOption: mocks.setWindowOption,
 		displayMessage: mocks.displayMessage,
 		resizeWindow: mocks.resizeWindow,
 		unsetWindowOption: mocks.unsetWindowOption,
 	},
 }));
-vi.mock("../task-aux-panes", () => ({ splitTaskPane: mocks.splitTaskPane }));
+vi.mock("../task-aux-panes", () => ({ splitTaskPaneRaw: mocks.splitTaskPaneRaw }));
+vi.mock("../data", () => ({ getProject: mocks.getProject, getTask: mocks.getTask }));
 vi.mock("../native-task-panes", () => ({
 	nativeTaskPaneLayout: mocks.nativeTaskPaneLayout,
 	nativeTaskPanesState: mocks.nativeTaskPanesState,
@@ -52,9 +52,9 @@ vi.mock("../native-task-panes", () => ({
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: mocks.backend }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
-import { equalizeNativeColumn, giveWindowRoom, nativeColumnRatios, splitAgentColumnPane } from "../agent-column";
+import { giveWindowRoom, splitAgentColumnPane } from "../agent-column";
 
-const TASK = { id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", seq: 7, worktreePath: "/wt" } as unknown as Task;
+const TASK = { id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", seq: 7, projectId: "p1", worktreePath: "/wt" } as unknown as Task;
 const LAUNCH = {
 	task: TASK,
 	cwd: "/wt",
@@ -62,386 +62,231 @@ const LAUNCH = {
 	tmuxCommand: "bash run.sh",
 	nativeLaunch: { executable: "bash", argv: ["run.sh"] },
 };
+const layoutOf = (count: number) => planMainHalfLayout({ width: 332, height: 93, paneIds: Array.from({ length: count }, (_, i) => `%${i}`) }).layout;
 
-function row(paneId: string, left: number, top: number, width: number, height: number, extra: Record<string, unknown> = {}) {
-	return { windowId: "@1", paneId, left, top, width, height, dead: false, zoomed: false, layout: "", ...extra };
-}
-
-/** Main on the left, one column of `ids` on the right of a 200x50 window. */
-function layout(ids: string[], extraRows: ReturnType<typeof row>[] = []) {
-	const each = Math.floor((50 - (ids.length - 1)) / ids.length);
-	return [
-		row("%0", 0, 0, 99, 50),
-		...ids.map((id, i) => row(id, 100, i * (each + 1), 100, i === ids.length - 1 ? 50 - i * (each + 1) : each)),
-		...extraRows,
-	];
+function windowRows(layout: string, stored = "", order?: string[]) {
+	return (order ?? [...parseLayoutCells(layout)!.panes.keys()]).map((paneId, paneIndex) => ({ windowId: "@1", windowActive: true, paneIndex, paneId, zoomed: false, stored, layout }));
 }
 
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.backend.mockReturnValue("tmux");
+	mocks.getProject.mockResolvedValue({ id: "p1" });
+	mocks.getTask.mockResolvedValue({ ...TASK, sessionState: { panes: [{ main: true, paneId: "%0" }] } });
 	mocks.listPanes.mockResolvedValue([]);
-	mocks.resizePane.mockResolvedValue(undefined);
+	mocks.selectCustomLayout.mockResolvedValue(undefined);
+	mocks.setWindowOption.mockResolvedValue(undefined);
 	mocks.resizeWindow.mockResolvedValue(undefined);
 	mocks.unsetWindowOption.mockResolvedValue(undefined);
 	mocks.setNativeTaskPaneLayout.mockResolvedValue(undefined);
-	mocks.nativeTaskPanesState.mockResolvedValue(null);
-	mocks.splitTaskPane.mockResolvedValue({ backend: "tmux", paneId: "%9" });
+	mocks.nativeTaskPanesState.mockResolvedValue({ panes: [{ paneId: "pane-1", cols: 110, rows: 50 }] });
+	mocks.splitTaskPaneRaw.mockResolvedValue({ backend: "tmux", paneId: "%9" });
 });
 
-describe("splitAgentColumnPane on tmux", () => {
-	it("splits the main pane to the right for the first extra agent, with no resize", async () => {
-		mocks.listPanes.mockResolvedValue(layout([]));
+describe("splitAgentColumnPane on tmux, managed window", () => {
+	it("splits the main pane to the right for the first extra agent, then re-cuts the window", async () => {
+		mocks.listPanes.mockResolvedValueOnce(windowRows(layoutOf(1))).mockResolvedValueOnce(windowRows(layoutOf(2)));
 		const handle = await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: [] });
 
 		expect(handle).toEqual({ backend: "tmux", paneId: "%9" });
-		expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ placement: "right", size: "50%", tmuxTarget: "%0", full: false }));
-		expect(mocks.resizePane).not.toHaveBeenCalled();
+		expect(mocks.splitTaskPaneRaw).toHaveBeenCalledWith(expect.objectContaining({ placement: "right", size: "", tmuxTarget: "%0", nativeAnchor: "%0" }));
+		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", layoutOf(2), { socket: "dev3" });
 	});
 
-	it("splits the bottom pane of the column and re-cuts all rows top to bottom", async () => {
-		mocks.listPanes.mockResolvedValue(layout(["%1", "%2"]));
+	it("splits the last pane downwards so the new agent lands at the bottom, then cuts three even rows", async () => {
+		const skewed = "0000,332x93,0,0{166x93,0,0,0,165x93,167,0[165x46,167,0,1,165x23,167,47,2,165x22,167,71,3]}";
+		mocks.listPanes.mockResolvedValueOnce(windowRows(layoutOf(3), layoutOf(3))).mockResolvedValueOnce(windowRows(skewed, layoutOf(3)));
 		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2"] });
 
-		expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ placement: "below", size: "", tmuxTarget: "%2", full: false }));
-		expect(mocks.resizePane.mock.calls.map(([paneId, size]) => [paneId, size])).toEqual([
-			["%1", { height: 16 }],
-			["%2", { height: 16 }],
-		]);
+		expect(mocks.splitTaskPaneRaw).toHaveBeenCalledWith(expect.objectContaining({ placement: "below", size: "", tmuxTarget: "%2" }));
+		expect(mocks.selectCustomLayout).toHaveBeenCalledWith("@1", layoutOf(4), { socket: "dev3" });
 	});
 
-	it("never touches a pane that is not in the column, wherever it sits", async () => {
-		mocks.listPanes.mockResolvedValue(layout(["%1"], [row("%7", 0, 51, 99, 10, { windowId: "@2" }), row("%8", 100, 0, 5, 5, { dead: true })]));
+	it("appends to the end even when a viewer or a shell shares the right half", async () => {
+		// %2 is not an agent: it is still the last pane, so it is what gets split.
+		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3), layoutOf(3)));
 		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1"] });
-
-		const touched = [...mocks.resizePane.mock.calls.map(([paneId]) => paneId), mocks.splitTaskPane.mock.calls[0][0].tmuxTarget];
-		expect(touched.every((paneId) => ["%0", "%1"].includes(paneId))).toBe(true);
+		expect(mocks.splitTaskPaneRaw.mock.calls[0][0].tmuxTarget).toBe("%2");
 	});
 
-	it("opens a full-height column at its final width, then restores the widths without crushing a pane", async () => {
-		const before = layout(["%1", "%2", "%3", "%4", "%5"]);
-		// tmux shrinks the old panes together to make room: main 74, the old column 75.
-		const after = before.map((r) => ({ ...r, width: r.paneId === "%0" ? 74 : 75 })).concat(row("%9", 151, 0, 49, 50));
-		mocks.listPanes.mockResolvedValueOnce(before).mockResolvedValueOnce(after);
-		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2", "%3", "%4", "%5"] });
-
-		expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ placement: "right", size: "49", tmuxTarget: "%5", full: true }));
-		expect(mocks.resizePane.mock.calls.map(([paneId, size]) => [paneId, size])).toEqual([["%0", { width: 99 }]]);
-	});
-
-	it("plans the new column around the main pane's own width, not half the window", async () => {
-		const ids = ["%1", "%2", "%3", "%4", "%5"];
-		const wide = [row("%0", 0, 0, 140, 50), ...ids.map((id, i) => row(id, 141, i * 10, 59, i === 4 ? 10 : 9))];
-		mocks.listPanes.mockResolvedValueOnce(wide).mockResolvedValueOnce([]);
-		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ids });
-
-		// 200 columns, main kept at 140 would leave 58 for two columns: main is bounded to 118, new column 40.
-		expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ size: "40", full: true }));
-	});
-
-	it("keeps the new pane when the widths cannot be read back", async () => {
-		mocks.listPanes.mockResolvedValueOnce(layout(["%1", "%2", "%3", "%4", "%5"])).mockResolvedValueOnce([]);
-		await expect(splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2", "%3", "%4", "%5"] })).resolves.toEqual({ backend: "tmux", paneId: "%9" });
-		expect(mocks.resizePane).not.toHaveBeenCalled();
-	});
-
-	describe("with pane-border-status top, where row 0 is a title bar", () => {
-		/** Same as `layout`, but every pane starts one row lower and the window has 49 usable rows. */
-		function titled(ids: string[]) {
-			const rows = 49;
-			const each = Math.floor((rows - (ids.length - 1)) / ids.length);
-			return [
-				row("%0", 0, 1, 99, rows),
-				...ids.map((id, i) => row(id, 100, 1 + i * (each + 1), 100, i === ids.length - 1 ? rows - i * (each + 1) : each)),
-			];
-		}
-
-		it("still runs the managed stack and re-cuts the rows", async () => {
-			mocks.listPanes.mockResolvedValue(titled(["%1", "%2"]));
-			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2"] });
-
-			expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ placement: "below", tmuxTarget: "%2" }));
-			// 49 rows - 2 dividers = 47 over three rows.
-			expect(mocks.resizePane.mock.calls.map(([paneId, size]) => [paneId, size])).toEqual([
-				["%1", { height: 16 }],
-				["%2", { height: 16 }],
-			]);
-		});
-
-		it("still opens a new full-height column when the rows would be too short", async () => {
-			const before = titled(["%1", "%2", "%3", "%4", "%5"]);
-			const after = before.map((r) => ({ ...r, width: r.paneId === "%0" ? 74 : 75 })).concat(row("%9", 151, 1, 49, 49));
-			mocks.listPanes.mockResolvedValueOnce(before).mockResolvedValueOnce(after);
-			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2", "%3", "%4", "%5"] });
-
-			expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ size: "49", tmuxTarget: "%5", full: true }));
-			expect(mocks.resizePane).toHaveBeenCalledWith("%0", { width: 99 }, expect.anything());
-		});
-	});
-
-	it("halves the biggest agent pane when rows are short and a new column would be too narrow", async () => {
-		const narrow = layout(["%1", "%2", "%3", "%4", "%5"]).map((r) => ({ ...r, width: r.paneId === "%0" ? 59 : 60, left: r.paneId === "%0" ? 0 : 60 }));
-		mocks.listPanes.mockResolvedValue(narrow);
-		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2", "%3", "%4", "%5"] });
-
-		// Not the bottom row again, and nothing resized: the local rule picks the biggest agent pane.
-		expect(["%1", "%2", "%3", "%4", "%5"]).toContain(mocks.splitTaskPane.mock.calls[0][0].tmuxTarget);
-		expect(mocks.splitTaskPane.mock.calls[0][0].full).toBeFalsy();
-		expect(mocks.resizePane).not.toHaveBeenCalled();
-	});
-
-	it("halves the biggest pane, not the last one, once the managed stack is squeezed", async () => {
-		const narrow = [
-			row("%0", 0, 0, 59, 50),
-			row("%1", 60, 0, 60, 20),
-			row("%2", 60, 21, 60, 8),
-			row("%3", 60, 30, 60, 8),
-			row("%4", 60, 39, 60, 8),
-			row("%5", 60, 48, 60, 2),
-		];
-		mocks.listPanes.mockResolvedValue(narrow);
-		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2", "%3", "%4", "%5"] });
-		expect(mocks.splitTaskPane.mock.calls[0][0].tmuxTarget).toBe("%1");
-	});
-
-	it("puts the pane after a closed one at the bottom of the column and re-equalizes it", async () => {
-		// %2 was closed: the column is %1 and %3, each tall.
-		mocks.listPanes.mockResolvedValue(layout(["%1", "%3"]));
-		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2", "%3"] });
-
-		expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ tmuxTarget: "%3" }));
-		expect(mocks.resizePane).toHaveBeenCalledTimes(2);
-	});
-
-	it("keeps the new pane when a resize fails, and stops resizing", async () => {
-		mocks.listPanes.mockResolvedValue(layout(["%1", "%2"]));
-		mocks.resizePane.mockRejectedValue(new Error("no such pane"));
-
-		await expect(splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2"] })).resolves.toEqual({ backend: "tmux", paneId: "%9" });
-		expect(mocks.resizePane).toHaveBeenCalledTimes(1);
-	});
-
-	it.each([
-		["the main pane is gone", layout([]).slice(1), "%0"],
-		["no main pane is known", layout([]), null],
-	])("falls back to splitting the active pane when %s", async (_name, rows, mainPaneId) => {
-		mocks.listPanes.mockResolvedValue(rows);
-		await splitAgentColumnPane({ ...LAUNCH, mainPaneId, columnPaneIds: [] });
-
-		const call = mocks.splitTaskPane.mock.calls[0][0];
-		expect(call).toMatchObject({ placement: "right", size: "" });
-		expect(call.tmuxTarget).toBeUndefined();
-		expect(call.nativeAnchor).toBeUndefined();
-		expect(mocks.resizePane).not.toHaveBeenCalled();
-	});
-
-	describe("a layout the managed resizes cannot handle", () => {
-		const AGENTS = ["%1", "%2", "%3", "%4", "%5"];
-		const untouched = () => {
-			expect(mocks.resizePane).not.toHaveBeenCalled();
-			expect(mocks.splitTaskPane.mock.calls[0][0].full).toBeFalsy();
-		};
-		const cases: [string, ReturnType<typeof row>[]][] = [
-			["a pane run below an agent", [row("%6", 100, 40, 100, 10)]],
-			["a pane run beside the main pane", [row("%6", 0, 40, 99, 10)]],
-			["a full-width pane below everything", [row("%6", 0, 51, 200, 10)]],
-			["a dead pane that still takes space", [row("%6", 0, 51, 200, 10, { dead: true })]],
-		];
-		it.each(cases)("splits an agent pane locally and resizes nothing next to %s", async (_name, extra) => {
-			mocks.listPanes.mockResolvedValue(layout(AGENTS, extra));
-			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: AGENTS });
-
-			expect(AGENTS).toContain(mocks.splitTaskPane.mock.calls[0][0].tmuxTarget);
-			untouched();
-		});
-
-		it("counts a dead agent pane as foreign too", async () => {
-			mocks.listPanes.mockResolvedValue(layout(["%1", "%2"]).map((r) => (r.paneId === "%2" ? { ...r, dead: true } : r)));
-			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2"] });
-
-			expect(mocks.splitTaskPane.mock.calls[0][0].tmuxTarget).toBe("%1");
-			untouched();
-		});
-
-		it("halves the main pane for the first extra agent when the window holds another pane", async () => {
-			mocks.listPanes.mockResolvedValue(layout([], [row("%6", 0, 51, 200, 10)]));
-			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: [] });
-
-			expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ placement: "right", size: "50%", tmuxTarget: "%0" }));
-			untouched();
-		});
-
-		it("splits the biggest agent pane, not the last one", async () => {
-			mocks.listPanes.mockResolvedValue([
-				row("%0", 0, 0, 99, 50),
-				row("%1", 100, 0, 100, 10),
-				row("%2", 100, 11, 100, 30),
-				row("%6", 0, 51, 200, 10),
-			]);
-			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%2", "%1"] });
-			expect(mocks.splitTaskPane.mock.calls[0][0].tmuxTarget).toBe("%2");
-		});
-
-		/** A tmux `window_layout` for these cells; only the leaves matter to the parser. */
-		const windowLayout = (cells: ReturnType<typeof row>[]) =>
-			`abcd,200x50,0,0{${cells.map((c) => `${c.width}x${c.height},${c.left},${c.top},${c.paneId.slice(1)}`).join(",")}}`;
-
-		it("splits locally in a zoomed window and reads the real sizes from window_layout", async () => {
-			const cells = layout(["%1", "%2"]);
-			const text = windowLayout(cells);
-			// Only the zoomed pane reports the whole window; the rest keep their real cells.
-			mocks.listPanes.mockResolvedValue(cells.map((r) => ({ ...r, zoomed: true, layout: text, ...(r.paneId === "%2" ? { left: 0, top: 0, width: 200, height: 50 } : {}) })));
-			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2"] });
-
-			expect(["%1", "%2"]).toContain(mocks.splitTaskPane.mock.calls[0][0].tmuxTarget);
-			untouched();
-		});
-
-		it("does not take a zoomed small agent for the biggest pane", async () => {
-			// %0 99x50; column 1 %1..%5 50x9; column 2 %6 49x50; %1 is zoomed and reports 200x50.
-			const cells = [
-				row("%0", 0, 0, 99, 50),
-				...["%1", "%2", "%3", "%4", "%5"].map((id, i) => row(id, 100, i * 10, 50, 9)),
-				row("%6", 151, 0, 49, 50),
-			];
-			const text = windowLayout(cells);
-			mocks.listPanes.mockResolvedValue(cells.map((r) => ({ ...r, zoomed: true, layout: text, ...(r.paneId === "%1" ? { left: 0, top: 0, width: 200, height: 50 } : {}) })));
-			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2", "%3", "%4", "%5", "%6"] });
-
-			expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ placement: "below", tmuxTarget: "%6" }));
-			untouched();
-		});
-
-		it("splits locally after a Tiled preset, so the main pane keeps its size", async () => {
-			mocks.listPanes.mockResolvedValue([row("%0", 0, 0, 99, 24), row("%1", 100, 0, 100, 24), row("%2", 0, 25, 99, 25), row("%3", 100, 25, 100, 25)]);
-			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2", "%3"] });
-
-			expect(["%1", "%2", "%3"]).toContain(mocks.splitTaskPane.mock.calls[0][0].tmuxTarget);
-			untouched();
-		});
-
-		it("splits locally when the agent column leaves a gap at the bottom", async () => {
-			mocks.listPanes.mockResolvedValue([row("%0", 0, 0, 99, 50), row("%1", 100, 0, 100, 20), row("%2", 100, 21, 100, 20)]);
-			await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2"] });
-			untouched();
-		});
-	});
-
-	it("falls back when tmux cannot list the panes", async () => {
-		const { TmuxError } = await import("../tmux");
-		mocks.listPanes.mockRejectedValue(new (TmuxError as unknown as new (stderr?: string) => Error)("no server"));
+	it("15. passes no focus request, so the split never moves focus", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(2), layoutOf(2)));
 		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: [] });
-		expect(mocks.splitTaskPane.mock.calls[0][0]).toMatchObject({ placement: "right", size: "" });
+		expect(mocks.splitTaskPaneRaw.mock.calls[0][0].focus).toBeUndefined();
+	});
+
+	it("passes an explicit focus request through", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(2), layoutOf(2)));
+		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: [], focus: true });
+		expect(mocks.splitTaskPaneRaw.mock.calls[0][0].focus).toBe(true);
+	});
+
+	it("falls back to a local split when the last pane is too small to split, and keeps the new pane", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3), layoutOf(3)));
+		mocks.splitTaskPaneRaw.mockRejectedValueOnce(new Error("no space for new pane")).mockResolvedValueOnce({ backend: "tmux", paneId: "%8" });
+		const handle = await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2"] });
+
+		expect(handle.paneId).toBe("%8");
+		expect(mocks.splitTaskPaneRaw).toHaveBeenCalledTimes(2);
+		expect(mocks.splitTaskPaneRaw.mock.calls[1][0].tmuxTarget).toMatch(/^%[12]$/);
+	});
+
+	it("lets the error out when even the local split fails", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(2), layoutOf(2)));
+		mocks.splitTaskPaneRaw.mockRejectedValue(new Error("tmux split-window failed"));
+		await expect(splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: [] })).rejects.toThrow("tmux split-window failed");
 	});
 });
 
-/** The layout "+ Agent" builds: main | a column of `extra` panes. */
-function treeWith(extra: number) {
-	let tree = createSplitTree();
-	const ids = ["pane-1"];
-	for (let i = 0; i < extra; i++) {
-		tree = splitPane(tree, ids[ids.length - 1], i === 0 ? "horizontal" : "vertical");
-		ids.push(tree.activePaneId);
+describe("wake: six agents beside the main pane on the default terminal size", () => {
+	/** A tiny tmux: panes in index order with cells; a split halves its target, select-layout deals cells out by index. */
+	function fakeWindow(width: number, height: number) {
+		const rects = new Map<string, { left: number; top: number; width: number; height: number }>([["%0", { left: 0, top: 0, width, height }]]);
+		const order = ["%0"];
+		let stored = "";
+		let next = 1;
+		const layoutText = () => `0000,${width}x${height},0,0{${order.map((id) => { const r = rects.get(id)!; return `${r.width}x${r.height},${r.left},${r.top},${id.slice(1)}`; }).join(",")}}`;
+		mocks.listPanes.mockImplementation(async () => order.map((paneId, paneIndex) => ({ windowId: "@1", windowActive: true, paneIndex, paneId, zoomed: false, stored, layout: layoutText() })));
+		mocks.selectCustomLayout.mockImplementation(async (_window: string, layout: string) => {
+			[...parseLayoutCells(layout)!.panes.values()].forEach((rect, i) => rects.set(order[i], rect));
+		});
+		mocks.setWindowOption.mockImplementation(async (_window: string, _option: string, value: string) => { stored = value; });
+		mocks.splitTaskPaneRaw.mockImplementation(async (spec: { tmuxTarget: string; placement: string }) => {
+			const target = rects.get(spec.tmuxTarget)!;
+			const horizontal = spec.placement === "right";
+			const size = horizontal ? target.width : target.height;
+			if (size < 3) throw new Error("no space for new pane");
+			const added = Math.floor((size - 1) / 2);
+			const kept = size - 1 - added;
+			const paneId = `%${next++}`;
+			rects.set(paneId, horizontal ? { ...target, left: target.left + kept + 1, width: added } : { ...target, top: target.top + kept + 1, height: added });
+			rects.set(spec.tmuxTarget, horizontal ? { ...target, width: kept } : { ...target, height: kept });
+			order.splice(order.indexOf(spec.tmuxTarget) + 1, 0, paneId);
+			return { backend: "tmux", paneId };
+		});
+		return { rects, order };
 	}
-	return { tree, ids };
-}
+
+	it("14. every agent splits the last pane, each split is followed by the layout, and no split falls back to a local one", async () => {
+		const window = fakeWindow(220, 50);
+		const column: string[] = [];
+		for (let i = 0; i < 6; i++) {
+			const handle = await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: [...column] });
+			column.push(handle.paneId);
+		}
+
+		const targets = mocks.splitTaskPaneRaw.mock.calls.map(([spec]) => spec.tmuxTarget);
+		expect(targets).toEqual(["%0", "%1", "%2", "%3", "%4", "%5"]);
+		expect(mocks.setWindowOption).toHaveBeenCalledTimes(6);
+		const expected = planMainHalfLayout({ width: 220, height: 50, paneIds: window.order });
+		expect(mocks.setWindowOption).toHaveBeenLastCalledWith("@1", "@dev3_main_half_layout", expected.layout, { socket: "dev3" });
+		expect(window.rects.get("%0")).toMatchObject({ left: 0, width: 110, height: 50 });
+		for (const id of column) expect(window.rects.get(id)!.height).toBeGreaterThanOrEqual(8);
+	});
+});
+
+describe("splitAgentColumnPane on tmux, window the user rearranged", () => {
+	const dragged = "0000,332x93,0,0{150x93,0,0,0,181x93,151,0[165x46,151,0,1,165x46,151,47,2]}";
+
+	it("9. halves the biggest agent pane and re-cuts nothing", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows(dragged, layoutOf(3)));
+		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2"] });
+
+		expect(mocks.splitTaskPaneRaw).toHaveBeenCalledTimes(1);
+		expect(mocks.splitTaskPaneRaw.mock.calls[0][0].tmuxTarget).toBe("%1");
+		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
+		expect(mocks.setWindowOption).not.toHaveBeenCalled();
+	});
+
+	it("9. halves the main pane for the first agent beside a dragged main", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows("0000,332x93,0,0{150x93,0,0,0,181x93,151,0,9}", layoutOf(2)));
+		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: [] });
+		expect(mocks.splitTaskPaneRaw).toHaveBeenCalledWith(expect.objectContaining({ placement: "right", size: "50%", tmuxTarget: "%0" }));
+	});
+
+	it("11. splits locally in a zoomed window", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3), "").map((row) => ({ ...row, zoomed: true })));
+		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: ["%1", "%2"] });
+		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
+		expect(mocks.splitTaskPaneRaw.mock.calls[0][0].tmuxTarget).toMatch(/^%[12]$/);
+	});
+});
+
+describe("splitAgentColumnPane without a main pane", () => {
+	it("13. splits the active pane when the main pane is not alive", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3)));
+		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%7", columnPaneIds: [] });
+		expect(mocks.splitTaskPaneRaw).toHaveBeenCalledWith(expect.objectContaining({ placement: "right", size: "" }));
+		expect(mocks.splitTaskPaneRaw.mock.calls[0][0].tmuxTarget).toBeUndefined();
+		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
+	});
+
+	it("splits the active pane when the main pane is not known", async () => {
+		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: null, columnPaneIds: [] });
+		expect(mocks.splitTaskPaneRaw.mock.calls[0][0].tmuxTarget).toBeUndefined();
+		expect(mocks.listPanes).not.toHaveBeenCalled();
+	});
+
+	it("splits the active pane when tmux cannot list the panes", async () => {
+		mocks.listPanes.mockRejectedValue(new Error("no server"));
+		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "%0", columnPaneIds: [] });
+		expect(mocks.splitTaskPaneRaw.mock.calls[0][0].tmuxTarget).toBeUndefined();
+	});
+});
 
 describe("splitAgentColumnPane on native", () => {
-	beforeEach(() => mocks.backend.mockReturnValue("native"));
-
-	it("splits the main pane horizontally for the first extra agent", async () => {
-		mocks.nativeTaskPaneLayout.mockResolvedValue(treeWith(0).tree);
-		mocks.splitTaskPane.mockResolvedValue({ backend: "native", paneId: "pane-2" });
-		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "pane-1", columnPaneIds: [] });
-
-		expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ placement: "right", nativeAnchor: "pane-1" }));
-		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
+	// The layout applied last is remembered per task: every test gets its own.
+	let launch = LAUNCH;
+	beforeEach(() => {
+		launch = { ...LAUNCH, task: { ...TASK, id: crypto.randomUUID() } as Task };
+		mocks.backend.mockReturnValue("native");
+		mocks.splitTaskPaneRaw.mockResolvedValue({ backend: "native", paneId: "pane-2" });
 	});
 
-	it("splits the bottom column pane vertically and evens out the column ratios", async () => {
-		const { tree, ids } = treeWith(2);
-		const after = splitPane(tree, ids[2], "vertical");
-		mocks.nativeTaskPaneLayout.mockResolvedValueOnce(tree).mockResolvedValueOnce(after);
-		mocks.splitTaskPane.mockResolvedValue({ backend: "native", paneId: after.activePaneId });
-		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "pane-1", columnPaneIds: [ids[2], ids[1]] });
+	it("splits the main pane for the first agent, then cuts main to the left half", async () => {
+		const before = createSplitTree();
+		const after = splitPane(before, "pane-1", "horizontal");
+		mocks.nativeTaskPaneLayout.mockResolvedValueOnce(before).mockResolvedValue(after);
+		await splitAgentColumnPane({ ...launch, mainPaneId: "pane-1", columnPaneIds: [] });
 
-		expect(mocks.splitTaskPane).toHaveBeenCalledWith(expect.objectContaining({ placement: "below", nativeAnchor: ids[2] }));
+		expect(mocks.splitTaskPaneRaw).toHaveBeenCalledWith(expect.objectContaining({ placement: "right", nativeAnchor: "pane-1" }));
 		const published = mocks.setNativeTaskPaneLayout.mock.calls[0][1];
-		expect(splitCreatedBySplitting(published, ids[1])?.ratio).toBe(1 / 3);
-		expect(splitCreatedBySplitting(published, ids[2])?.ratio).toBe(1 / 2);
+		expect(getPaneRects(published).get("pane-1")).toMatchObject({ x: 0, width: 0.5, height: 1 });
 	});
 
-	it("splits locally and equalizes nothing when a shell was split off an agent", async () => {
-		const { tree, ids } = treeWith(2);
-		mocks.nativeTaskPaneLayout.mockResolvedValue(splitPane(tree, ids[1], "horizontal"));
-		mocks.splitTaskPane.mockResolvedValue({ backend: "native", paneId: "pane-5" });
-		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "pane-1", columnPaneIds: [ids[1], ids[2]] });
-
-		expect([ids[1], ids[2]]).toContain(mocks.splitTaskPane.mock.calls[0][0].nativeAnchor);
-		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
-	});
-
-	it("splits locally after a Main vertical preset, whose balanced subtree the equalizer cannot follow", async () => {
-		// main | V(V(a, c), V(b, d)): the second agent's split holds only c.
-		let tree = createSplitTree();
-		tree = splitPane(tree, "pane-1", "horizontal");
-		const a = tree.activePaneId;
-		tree = splitPane(tree, a, "vertical");
-		const b = tree.activePaneId;
-		tree = splitPane(tree, a, "vertical");
-		const c = tree.activePaneId;
-		tree = splitPane(tree, b, "vertical");
-		const d = tree.activePaneId;
-		mocks.nativeTaskPaneLayout.mockResolvedValue(tree);
-		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "pane-1", columnPaneIds: [a, c, b, d] });
-
-		expect([a, c, b, d]).toContain(mocks.splitTaskPane.mock.calls[0][0].nativeAnchor);
-		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
+	it("splits the last pane downwards for later agents", async () => {
+		const first = splitPane(createSplitTree(), "pane-1", "horizontal");
+		mocks.nativeTaskPaneLayout.mockResolvedValue(first);
+		await splitAgentColumnPane({ ...launch, mainPaneId: "pane-1", columnPaneIds: ["pane-2"] });
+		expect(mocks.splitTaskPaneRaw).toHaveBeenCalledWith(expect.objectContaining({ placement: "below", nativeAnchor: "pane-2" }));
 	});
 
 	it("falls back to the active pane when the main pane is not in the layout", async () => {
-		mocks.nativeTaskPaneLayout.mockResolvedValue(treeWith(0).tree);
-		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "pane-9", columnPaneIds: [] });
-		expect(mocks.splitTaskPane.mock.calls[0][0].nativeAnchor).toBeUndefined();
-	});
-
-	it("does not even out the column when the split returned no pane", async () => {
-		const { tree, ids } = treeWith(1);
-		mocks.nativeTaskPaneLayout.mockResolvedValue(tree);
-		mocks.splitTaskPane.mockResolvedValue({ backend: "native", paneId: "" });
-		await splitAgentColumnPane({ ...LAUNCH, mainPaneId: "pane-1", columnPaneIds: [ids[1]] });
+		mocks.nativeTaskPaneLayout.mockResolvedValue(closePane(splitPane(createSplitTree(), "pane-1", "horizontal"), "pane-1"));
+		await splitAgentColumnPane({ ...launch, mainPaneId: "pane-1", columnPaneIds: [] });
+		expect(mocks.splitTaskPaneRaw.mock.calls[0][0].nativeAnchor).toBeUndefined();
 		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
 	});
 
-	it("keeps the new pane when the ratios cannot be published", async () => {
-		const { tree, ids } = treeWith(1);
-		mocks.nativeTaskPaneLayout.mockResolvedValue(splitPane(tree, ids[1], "vertical"));
+	it("keeps the new pane when the layout cannot be published", async () => {
+		const tree = splitPane(createSplitTree(), "pane-1", "horizontal");
+		mocks.nativeTaskPaneLayout.mockResolvedValue(tree);
 		mocks.setNativeTaskPaneLayout.mockRejectedValue(new Error("gone"));
-		mocks.splitTaskPane.mockResolvedValue({ backend: "native", paneId: "pane-3" });
-		await expect(splitAgentColumnPane({ ...LAUNCH, mainPaneId: "pane-1", columnPaneIds: [ids[1]] })).resolves.toEqual({ backend: "native", paneId: "pane-3" });
-	});
-});
-
-describe("native column ratios", () => {
-	it("computes the ratios that make each pane of a column equal", () => {
-		expect(nativeColumnRatios(1)).toEqual([]);
-		expect(nativeColumnRatios(3)).toEqual([1 / 3, 1 / 2]);
-		expect(nativeColumnRatios(6)).toEqual([1 / 6, 1 / 5, 1 / 4, 1 / 3, 1 / 2]);
+		await expect(splitAgentColumnPane({ ...launch, mainPaneId: "pane-1", columnPaneIds: ["pane-2"] })).resolves.toEqual({ backend: "native", paneId: "pane-2" });
 	});
 
-	it("sets the ratio of the split opened off each anchor and publishes once", async () => {
-		const { tree, ids } = treeWith(2);
-		mocks.nativeTaskPaneLayout.mockResolvedValue(tree);
-		await equalizeNativeColumn(TASK.id, [ids[1]]);
+	it("splits a tree the user rearranged locally and publishes nothing", async () => {
+		const first = splitPane(createSplitTree(), "pane-1", "horizontal");
+		mocks.nativeTaskPaneLayout.mockResolvedValue(first);
+		await splitAgentColumnPane({ ...launch, mainPaneId: "pane-1", columnPaneIds: [] });
+		// The user split pane-2 by hand: the tree is no longer the one dev3 published.
+		mocks.nativeTaskPaneLayout.mockResolvedValue(splitPane(first, "pane-2", "horizontal"));
+		mocks.setNativeTaskPaneLayout.mockClear();
+		mocks.splitTaskPaneRaw.mockClear();
+		await splitAgentColumnPane({ ...launch, mainPaneId: "pane-1", columnPaneIds: ["pane-2", "pane-3"] });
 
-		const published = mocks.setNativeTaskPaneLayout.mock.calls[0][1];
-		expect(splitCreatedBySplitting(published, ids[1])?.ratio).toBe(1 / 2);
-	});
-
-	it("throws when an anchor's split is gone, rather than publishing a guess", async () => {
-		mocks.nativeTaskPaneLayout.mockResolvedValue(createSplitTree());
-		await expect(equalizeNativeColumn(TASK.id, ["pane-7"])).rejects.toThrow("no longer in the layout");
 		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
+		expect(mocks.splitTaskPaneRaw.mock.calls[0][0].nativeAnchor).toMatch(/^pane-[23]$/);
 	});
 });
 

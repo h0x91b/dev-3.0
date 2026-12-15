@@ -50,6 +50,7 @@ import { dev3TaskTempPath } from "./temp-paths";
 import { createLogger } from "./logger";
 import { listNativeTaskAgents } from "./native-agent-attribution";
 import { stopOpenCodeServer } from "./opencode-server";
+import { appendTargetFor, reapplyMainHalfLayout, withMainHalfLayout } from "./main-half-layout";
 
 const log = createLogger("task-aux-panes");
 
@@ -338,6 +339,7 @@ export async function closeAuxPane(
 			paneId: handle.paneId,
 		});
 	}
+	await reapplyMainHalfLayout(task, socket);
 }
 
 /**
@@ -456,14 +458,32 @@ export interface SplitTaskPaneSpec extends TaskPaneLaunch {
 }
 
 /**
- * Open ONE new pane in the task's terminal, on whichever backend that task runs.
+ * Open ONE new pane in the task's terminal and, when it joins the main agent's window,
+ * re-cut that window so the agent keeps its left half. A split that names no pane
+ * lands last in the right half instead of beside whatever pane has focus.
+ */
+export async function splitTaskPane(spec: SplitTaskPaneSpec): Promise<AuxPaneHandle> {
+	return withMainHalfLayout(spec.task, spec.socket, (window) => {
+		const append = appendTargetFor(window);
+		return splitTaskPaneRaw({
+			...spec,
+			tmuxTarget: spec.tmuxTarget ?? append,
+			nativeAnchor: spec.nativeAnchor ?? append,
+		});
+	});
+}
+
+/**
+ * Open ONE new pane in the task's terminal, on whichever backend that task runs,
+ * without touching the layout around it. Only the main-half layout and
+ * {@link splitTaskPane} call it.
  *
  * The native path never calls tmux and never probes a tmux socket; the tmux path
  * is byte-identical to the raw `split-window` it replaces. A backend that has no
  * pane to split off throws {@link AuxPaneUnavailableError} — never a silent no-op
  * and never a tmux fallback.
  */
-export async function splitTaskPane(spec: SplitTaskPaneSpec): Promise<AuxPaneHandle> {
+export async function splitTaskPaneRaw(spec: SplitTaskPaneSpec): Promise<AuxPaneHandle> {
 	const { task, placement, size, cwd, socket, title } = spec;
 	// Every extra pane gets the task number, so a native auxiliary host is as
 	// readable in a process viewer as the agent's own (seq 1383). Set here rather
@@ -630,4 +650,5 @@ export async function closeTaskPane(task: Task, handle: AuxPaneHandle, socket: s
 	} finally {
 		if (paneClosed && sessionId) await stopOpenCodeServer(task.id, sessionId);
 	}
+	await reapplyMainHalfLayout(task, socket);
 }

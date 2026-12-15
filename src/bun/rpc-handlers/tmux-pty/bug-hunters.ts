@@ -17,7 +17,6 @@ import { dev3TaskTempPath } from "../../temp-paths";
 import { writeNativeAgentAttribution } from "../../native-agent-attribution";
 import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
 import { focusNativeTaskPane, nativeTaskPanesState } from "../../native-task-panes";
-import { equalizeNativeColumn } from "../../agent-column";
 import { deliverAgentPrompt } from "../../agent-prompt-delivery";
 import { agentPromptMayHaveLanded, type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery";
 import { closeTaskPane, hasStablePaneIdentity, splitTaskPane, type AuxPaneHandle, type AuxPanePlacement } from "../../task-aux-panes";
@@ -348,15 +347,9 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 	const resolvedBaseCmd = first.baseCmd;
 	const resolvedHunterFamily = first.agentFamily;
 
-	// Subsequent hunters: split the right column vertically off the previous
-	// hunter's pane. tmux needs an explicit -p per split so the whole right column
-	// ends up equal-sized WITHOUT calling select-layout on the window (that command
-	// would also shrink the main left pane to 1/N of the window, which broke the
-	// layout in the first iteration). Formula: at split i (1-indexed, 1..N-1), the
-	// new pane takes (N-i)/(N-i+1) of the target's current size. For N=3 → 67, 50.
-	// For N=6 → 83, 80, 75, 67, 50. The native SplitTree ignores the size and always
-	// halves, which is why the native path re-publishes the column ratios below.
-	const nativeAnchors: string[] = [];
+	// Subsequent hunters split the previous hunter's pane vertically. The sizes make the
+	// column equal on their own when the window is not managed by the main-half layout;
+	// a managed window is re-cut after every split anyway.
 	for (let i = 1; i < requestedCount; i++) {
 		const previous = handles[handles.length - 1] ?? first.handle;
 		if (!previous.paneId) break;
@@ -374,10 +367,7 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 				accountId: params.accountId,
 				split: { placement: "below", size: `${percent}%`, tmuxTarget: previous.paneId, nativeAnchor: previous.paneId },
 			});
-			if (handle.paneId) {
-				nativeAnchors.push(previous.paneId);
-				handles.push(handle);
-			}
+			if (handle.paneId) handles.push(handle);
 		} catch (err) {
 			if (!native) {
 				// tmux: a failed split leaves nothing behind, and the panes that did
@@ -398,28 +388,6 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 				socket,
 				focusedBefore,
 				`Only ${handles.length} of ${requestedCount} bug hunters could be started (${String(err)})`,
-			);
-		}
-	}
-
-	// Native only: the SplitTree halves whatever it splits, so the chain above lands
-	// at 50/25/25 instead of the equal thirds the tmux path produces. Re-publish the
-	// ratios of exactly the splits this launch created — the agent's own pane and
-	// anything that was open before keep their geometry untouched.
-	if (native && nativeAnchors.length > 0) {
-		try {
-			await equalizeNativeColumn(params.taskId, nativeAnchors);
-		} catch (err) {
-			log.error("Could not even out the native bug hunter column — rolling the launch back", {
-				taskId: params.taskId.slice(0, 8),
-				error: String(err),
-			});
-			throw await rollBackHunterLaunch(
-				task,
-				handles,
-				socket,
-				focusedBefore,
-				`All ${handles.length} hunter panes opened, but the column could not be laid out evenly (${String(err)})`,
 			);
 		}
 	}

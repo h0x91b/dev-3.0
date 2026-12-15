@@ -6,6 +6,8 @@ import { applySplitLayout } from "../../../shared/split-tree-layouts";
 // ── Mocks (hoisted so vi.mock factories can reference them) ──────────────────
 
 const mocks = vi.hoisted(() => ({
+	reapplyMainHalfLayout: vi.fn(),
+	forgetMainHalfLayout: vi.fn(),
 	// data
 	loadProjects: vi.fn(),
 	loadVirtualProjects: vi.fn(),
@@ -122,6 +124,7 @@ vi.mock("../../native-task-panes", () => ({
 	setNativeTaskPaneLayout: mocks.setNativeTaskPaneLayout,
 }));
 
+vi.mock("../../main-half-layout", () => ({ reapplyMainHalfLayout: mocks.reapplyMainHalfLayout, forgetMainHalfLayout: mocks.forgetMainHalfLayout }));
 vi.mock("../../native-agent-attribution", () => ({ listNativeTaskAgents: mocks.listNativeTaskAgents }));
 vi.mock("../../opencode-server", () => ({
 	stopOpenCodeServer: mocks.stopOpenCodeServer,
@@ -554,9 +557,12 @@ describe("taskPaneAction (native)", () => {
 	it("close: two panes close freely; the last pane is refused without force and torn down with it", async () => {
 		mocks.listNativeTaskAgents.mockResolvedValue([{ paneId: "pane-2", sessionId: "ses-2" }]);
 		mocks.closeNativeTaskPane.mockResolvedValue({ sessionTornDown: false, state: makeSingleNativeState() });
+		// The state is read again after the layout was re-cut around the closed pane.
+		mocks.nativeTaskPanesState.mockResolvedValueOnce(makeTwoPaneNativeState()).mockResolvedValue(makeSingleNativeState());
 		const two = await act({ kind: "close", paneId: "pane-2" });
 		expect(mocks.closeNativeTaskPane).toHaveBeenCalledWith(TASK_ID, "pane-2");
 		expect(mocks.stopOpenCodeServer).toHaveBeenCalledWith(TASK_ID, "ses-2");
+		expect(mocks.reapplyMainHalfLayout).toHaveBeenCalledTimes(1);
 		expect(two.panes).toHaveLength(1);
 
 		mocks.closeNativeTaskPane.mockClear();
@@ -568,6 +574,7 @@ describe("taskPaneAction (native)", () => {
 		mocks.closeNativeTaskPane.mockResolvedValue({ sessionTornDown: true, state: null });
 		const forced = await act({ kind: "close", force: true });
 		expect(mocks.closeNativeTaskPane).toHaveBeenCalledWith(TASK_ID, "pane-1");
+		expect(mocks.forgetMainHalfLayout).toHaveBeenCalledWith(TASK_ID);
 		expect(forced.panes).toHaveLength(0);
 	});
 

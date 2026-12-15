@@ -36,6 +36,7 @@ import { AGENT_EXITED_METHOD, AGENT_SESSION_STARTED_METHOD, noteAgentLaunched } 
 import { hookCliSupports } from "../../hook-cli-capability";
 import { claudeSessionStartHookInstalled } from "../../../shared/agent-hooks";
 import { closeTaskPane, hasStablePaneIdentity, openAuxPane, type AuxPaneHandle } from "../../task-aux-panes";
+import { reapplyMainHalfLayout } from "../../main-half-layout";
 import { getPushMessage, AGENT_ENV_DEFAULTS, buildAgentEnv, buildAgentRetryWrapper, buildCmdScript, buildModelVersionGateWrapper, buildSetupStartupWrapper, buildScriptRunnerCommand, buildTaskLifecycleEnv, withResolvedCodexBinary, agentExitReportArgv, generatedScriptLaunch, generatedScriptName, log, writeLaunchScript } from "../shared-pure";
 import { launchDialect } from "../../../shared/platform-launch";
 import { devViewerPaneIds, setTmuxSessionPortEnv } from "./dev-servers";
@@ -1327,6 +1328,17 @@ async function inTaskWindows(candidates: string[], recorded: PaneSessionEntry[],
  *    pane's agent back on the task and push the update to the renderer.
  */
 export async function handlePaneExited(taskId: string, exitedPaneId: string): Promise<void> {
+	await reconcileSessionAfterPaneExit(taskId, exitedPaneId);
+	// After the reconcile, so a lone survivor promoted to main counts as the main pane.
+	try {
+		const { task } = await findTaskAcrossProjects(taskId);
+		if (task && taskTerminalBackendIdentity(task) === "tmux") await reapplyMainHalfLayout(task, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
+	} catch (err) {
+		log.warn("Could not re-cut the window after a pane exit (non-fatal)", { taskId: taskId.slice(0, 8), error: String(err) });
+	}
+}
+
+async function reconcileSessionAfterPaneExit(taskId: string, exitedPaneId: string): Promise<void> {
 	forgetPaneExitState(taskId, exitedPaneId);
 	try {
 		const { task: found, project } = await findTaskAcrossProjects(taskId);

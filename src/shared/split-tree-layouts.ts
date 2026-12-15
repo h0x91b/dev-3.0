@@ -9,6 +9,7 @@
  * fraction that would collapse below `MIN_SPLIT_RATIO` on wide fan-outs.
  */
 
+import { planMainHalfGrid } from "./main-half-layout";
 import {
 	listPaneIds,
 	type SplitNode,
@@ -56,21 +57,21 @@ function pane(id: string): SplitNode {
 	return { type: "pane", id };
 }
 
-/** Balanced chain: `ratio = left/total` keeps every produced pane the same size. */
+/** Balanced chain: `ratio = left/total` keeps every produced node the same size. */
 function evenChain(
-	ids: readonly string[],
+	nodes: readonly SplitNode[],
 	orientation: SplitOrientation,
 	minter: SplitIdMinter,
 ): SplitNode {
-	if (ids.length === 1) return pane(ids[0]);
-	const half = Math.floor(ids.length / 2);
+	if (nodes.length === 1) return nodes[0];
+	const half = Math.floor(nodes.length / 2);
 	return {
 		type: "split",
 		id: minter.next(),
 		orientation,
-		ratio: half / ids.length,
-		first: evenChain(ids.slice(0, half), orientation, minter),
-		second: evenChain(ids.slice(half), orientation, minter),
+		ratio: half / nodes.length,
+		first: evenChain(nodes.slice(0, half), orientation, minter),
+		second: evenChain(nodes.slice(half), orientation, minter),
 	};
 }
 
@@ -87,7 +88,7 @@ function mainLayout(
 		orientation: rootOrientation,
 		ratio: 0.5,
 		first: pane(ids[0]),
-		second: evenChain(ids.slice(1), restOrientation, minter),
+		second: evenChain(ids.slice(1).map(pane), restOrientation, minter),
 	};
 }
 
@@ -102,7 +103,7 @@ function tiled(ids: readonly string[], minter: SplitIdMinter): SplitNode {
 }
 
 function stackRows(rows: readonly string[][], minter: SplitIdMinter): SplitNode {
-	if (rows.length === 1) return evenChain(rows[0], "horizontal", minter);
+	if (rows.length === 1) return evenChain(rows[0].map(pane), "horizontal", minter);
 	const half = Math.floor(rows.length / 2);
 	return {
 		type: "split",
@@ -126,10 +127,10 @@ export function applySplitLayout(tree: SplitTree, preset: SplitLayoutPreset): Sp
 	let root: SplitNode;
 	switch (preset) {
 		case "even-horizontal":
-			root = evenChain(ids, "horizontal", minter);
+			root = evenChain(ids.map(pane), "horizontal", minter);
 			break;
 		case "even-vertical":
-			root = evenChain(ids, "vertical", minter);
+			root = evenChain(ids.map(pane), "vertical", minter);
 			break;
 		case "main-horizontal":
 			root = mainLayout(ids, "vertical", minter);
@@ -142,5 +143,28 @@ export function applySplitLayout(tree: SplitTree, preset: SplitLayoutPreset): Sp
 			break;
 	}
 
+	return { ...tree, root, nextSplitOrdinal: minter.nextSplitOrdinal };
+}
+
+/**
+ * The main agent on the left half, the other panes as even rows in as few right-hand
+ * columns as keep every row tall enough. `grid` is the window in cells, scaled from the
+ * main pane's real size, since the tree has none. Panes fill the columns in tree order.
+ */
+export function buildMainHalfTree(tree: SplitTree, mainPaneId: string, grid: { cols: number; rows: number }): SplitTree {
+	const others = listPaneIds(tree).filter((id) => id !== mainPaneId);
+	if (others.length === 0) return tree;
+	const plan = planMainHalfGrid({ cols: grid.cols, rows: grid.rows, others: others.length, separator: 0 });
+	const minter = new SplitIdMinter(tree.nextSplitOrdinal);
+	let next = 0;
+	const columns = plan.columns.map((column) => evenChain(column.rows.map(() => pane(others[next++])), "vertical", minter));
+	const root: SplitNode = {
+		type: "split",
+		id: minter.next(),
+		orientation: "horizontal",
+		ratio: 0.5,
+		first: pane(mainPaneId),
+		second: evenChain(columns, "horizontal", minter),
+	};
 	return { ...tree, root, nextSplitOrdinal: minter.nextSplitOrdinal };
 }

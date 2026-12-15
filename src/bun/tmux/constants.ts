@@ -30,3 +30,10 @@ export const TMUX_TASK_TITLE_OPTION = "@dev3_task_title";
  */
 export const TMUX_WINDOW_NAME_OPTION = "@dev3_window_name";
 
+
+/**
+ * Window-scoped user option holding the main-half layout dev3 last applied to the
+ * window. A window whose current layout no longer matches it was rearranged by the
+ * user, and dev3 stops re-cutting it until only the main pane is left.
+ */
+export const TMUX_MAIN_HALF_LAYOUT_OPTION = "@dev3_main_half_layout";

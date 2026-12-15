@@ -12,6 +12,9 @@
  * one tail field per format, by construction.
  */
 
+import { parseLayoutCells } from "../../shared/main-half-layout";
+import { TMUX_MAIN_HALF_LAYOUT_OPTION } from "./constants";
+
 export const TMUX_FORMAT_SEPARATOR = "\t";
 
 type FieldKind = "string" | "number" | "flag" | "tail";
@@ -239,18 +242,17 @@ export const PANE_SPLIT_LAYOUT_FORMAT = tmuxFormat()
 	.build();
 
 /**
- * Pane geometry with its window — what the extra-agent column needs to find the
- * main pane, the column's bottom pane and its total height.
+ * Every pane of a session with its window's zoom flag, the main-half layout dev3 last
+ * applied to that window and the window's current layout: what the main-half layout
+ * needs to decide whether it may re-cut a window.
  */
-export const AGENT_COLUMN_LAYOUT_FORMAT = tmuxFormat()
+export const MAIN_HALF_LAYOUT_FORMAT = tmuxFormat()
 	.string("windowId", "window_id")
+	.flag("windowActive", "window_active")
+	.number("paneIndex", "pane_index")
 	.string("paneId", "pane_id")
-	.number("left", "pane_left")
-	.number("top", "pane_top")
-	.number("width", "pane_width")
-	.number("height", "pane_height")
-	.flag("dead", "pane_dead")
 	.flag("zoomed", "window_zoomed_flag")
+	.string("stored", TMUX_MAIN_HALF_LAYOUT_OPTION)
 	.string("layout", "window_layout")
 	.build();
 
@@ -411,12 +413,5 @@ export const ALT_CLICK_PANE_FORMAT = tmuxFormat()
  * ids (after a kill-pane). X/Y are absolute window coordinates.
  */
 export function parseWindowLayout(layout: string): Map<string, { left: number; top: number; width: number; height: number }> {
-	const map = new Map<string, { left: number; top: number; width: number; height: number }>();
-	const re = /(\d+)x(\d+),(\d+),(\d+),(\d+)/g;
-	let m: RegExpExecArray | null;
-	while ((m = re.exec(layout)) !== null) {
-		const [, w, h, x, y, id] = m;
-		map.set(`%${id}`, { left: Number(x), top: Number(y), width: Number(w), height: Number(h) });
-	}
-	return map;
+	return new Map(parseLayoutCells(layout)?.panes);
 }

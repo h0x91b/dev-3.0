@@ -1,5 +1,6 @@
 import { lastTurn } from "../extra-agent-exit-state";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
+import { planMainHalfLayout } from "../../shared/main-half-layout";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { mkdir, rm } from "node:fs/promises";
 import type { GlobalSettings, Project, Task, TaskDiffResponse } from "../../shared/types";
@@ -579,6 +580,7 @@ const {
 	launchTaskWithAgentChoice,
 } = await import("../rpc-handlers");
 const { splitAgentColumnPane } = await import("../agent-column");
+const { forgetMainHalfLayout } = await import("../main-half-layout");
 const { beginSetupRestore, setupRestoreIsCurrent } = await import("../rpc-handlers/tmux-pty/setup-restore-gate");
 const {
 	cleanupTaskTmuxState,
@@ -11880,16 +11882,21 @@ describe("handlers.spawnAgentInTask", () => {
 	describe("column placement", () => {
 		const reply = (stdout: string, exitCode = 0) => ({ stderr: new Response(""), stdout: new TextEncoder().encode(stdout), exited: Promise.resolve(exitCode) });
 		const paneEntry = (paneId: string) => ({ paneId, agentCmd: "claude", sessionId: null, agentId: "builtin-claude", configId: "claude-default" });
-		const rowText = (paneId: string, left: number, top: number, width: number, height: number) => ["@1", paneId, left, top, width, height, 0, 0, ""].join("\t");
+		/** One `list-panes` line: window, active, pane index, pane id, zoomed, stored layout, current layout. */
+		const rowText = (paneId: string, index: number, layout: string, stored = "") => ["@1", "1", index, paneId, 0, stored, layout].join("\t");
+		const window200 = (...cells: string[]) => `0000,200x50,0,0${cells.length > 1 ? `{${cells.join(",")}}` : cells[0]}`;
+		const mainHalf = (...ids: string[]) => planMainHalfLayout({ width: 200, height: 50, paneIds: ids }).layout;
 
-		function arrangeSpawn(panes: string[], rows: string[]) {
+		/** `listings` are what successive `list-panes` calls answer; the last one repeats. */
+		function arrangeSpawn(panes: string[], listings: string[][]) {
 			const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", sessionState: { panes: panes.map(paneEntry) } as never });
 			(data.getProject as any).mockResolvedValue(makeProject());
 			(data.getTask as any).mockResolvedValue(task);
 			(data.updateTask as any).mockResolvedValue(task);
 			(agents.resolveCommandForAgent as any).mockResolvedValue({ command: "claude", extraEnv: {} });
+			let call = 0;
 			mockSpawn.mockImplementation((args: string[]) => {
-				if (args.includes("list-panes")) return reply(rows.join("\n"));
+				if (args.includes("list-panes")) return reply(listings[Math.min(call++, listings.length - 1)].join("\n"));
 				if (args.includes("split-window")) return reply("%7");
 				return reply("");
 			});
@@ -11898,32 +11905,42 @@ describe("handlers.spawnAgentInTask", () => {
 		const spawn = () => handlers.spawnAgentInTask({ taskId: "abcd1234-full-id", projectId: "proj-1", agentId: "builtin-claude", configId: "claude-default" });
 
 		it("splits the main agent pane to the right for the first extra agent, never the focused pane", async () => {
-			arrangeSpawn(["%1"], [rowText("%1", 0, 0, 200, 50), rowText("%5", 0, 0, 10, 10).replace("@1", "@2")]);
+			arrangeSpawn(["%1"], [[rowText("%1", 0, window200("200x50,0,0,1"))], [rowText("%1", 0, mainHalf("%1", "%7")), rowText("%7", 1, mainHalf("%1", "%7"))]]);
 			await spawn();
 
 			const split = tmuxCalls("split-window");
 			expect(split).toHaveLength(1);
-			expect(split[0]).toEqual(expect.arrayContaining(["-h", "-l", "50%", "-t", "%1"]));
+			expect(split[0]).toEqual(expect.arrayContaining(["-h", "-t", "%1"]));
+			// tmux's own half split is already the main-half layout: only the remembered layout is written.
 			expect(tmuxCalls("select-layout")).toHaveLength(0);
+			expect(tmuxCalls("set-option").some((argv) => argv.includes("@dev3_main_half_layout") && argv.includes(mainHalf("%1", "%7")))).toBe(true);
 			expect(tmuxCalls("resize-pane")).toHaveLength(0);
 		});
 
-		it("splits locally, without resizing, when a pane run shares the window", async () => {
-			arrangeSpawn(["%1", "%2"], [rowText("%1", 0, 0, 99, 50), rowText("%2", 100, 0, 100, 30), rowText("%6", 100, 31, 100, 19)]);
+		it("splits locally, with no re-cut, when the user rearranged the window", async () => {
+			const dragged = window200("150x50,0,0,1", "49x50,151,0[49x30,151,0,2,49x19,151,31,6]");
+			arrangeSpawn(["%1", "%2"], [[rowText("%1", 0, dragged, mainHalf("%1", "%2", "%6")), rowText("%2", 1, dragged, mainHalf("%1", "%2", "%6")), rowText("%6", 2, dragged, mainHalf("%1", "%2", "%6"))]]);
 			await spawn();
 
 			expect(tmuxCalls("split-window")[0]).toEqual(expect.arrayContaining(["-t", "%2"]));
 			expect(tmuxCalls("split-window")[0]).not.toContain("-f");
+			expect(tmuxCalls("select-layout")).toHaveLength(0);
 			expect(tmuxCalls("resize-pane")).toHaveLength(0);
 		});
 
-		it("splits the bottom pane of the column and evens out its rows for the next one", async () => {
-			arrangeSpawn(["%1", "%2"], [rowText("%1", 0, 0, 99, 50), rowText("%2", 100, 0, 100, 50), rowText("%6", 0, 51, 99, 8).replace("@1", "@2")]);
+		it("splits the last pane of the right half and re-cuts every pane into even rows, a pane run included", async () => {
+			const before = mainHalf("%1", "%2", "%6");
+			const skewed = window200("100x50,0,0,1", "99x50,101,0[99x25,101,0,2,99x12,101,26,7,99x12,101,39,6]");
+			arrangeSpawn(["%1", "%2"], [
+				[rowText("%1", 0, before, before), rowText("%2", 1, before, before), rowText("%6", 2, before, before)],
+				[rowText("%1", 0, skewed, before), rowText("%2", 1, skewed, before), rowText("%6", 2, skewed, before), rowText("%7", 3, skewed, before)],
+			]);
 			await spawn();
 
-			expect(tmuxCalls("split-window")[0]).toEqual(expect.arrayContaining(["-v", "-t", "%2"]));
-			expect(tmuxCalls("resize-pane").map((argv) => argv.slice(-4))).toEqual([["-t", "%2", "-y", "25"]]);
-			expect(tmuxCalls("select-layout")).toHaveLength(0);
+			expect(tmuxCalls("split-window")[0]).toEqual(expect.arrayContaining(["-v", "-t", "%6"]));
+			expect(tmuxCalls("select-layout")).toHaveLength(1);
+			expect(tmuxCalls("select-layout")[0].slice(-3)).toEqual(["-t", "@1", mainHalf("%1", "%2", "%6", "%7")]);
+			expect(tmuxCalls("resize-pane")).toHaveLength(0);
 		});
 	});
 
@@ -12805,6 +12822,7 @@ describe("handlers.spawnBugHuntersInTask on a native task", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		vi.useFakeTimers();
+		forgetMainHalfLayout(TASK_ID);
 		(globalThis as any).Bun.write = vi.fn().mockResolvedValue(undefined);
 		mockSendPromptToNativePane.mockResolvedValue({ status: "unconfirmed", reason: "unacknowledged" } as any);
 		mockNativePanes.focusNativeTaskPane.mockResolvedValue(null as any);
@@ -13018,66 +13036,41 @@ describe("handlers.spawnBugHuntersInTask on a native task", () => {
 		expect(set.activePaneId()).toBe("pane-1");
 	});
 
-	// Geometry is part of the result, not a nice-to-have: reporting a launched
-	// column that is actually drawn 50/25/25 is the silent wrong answer.
-	it("fails the launch when the layout cannot be read back", async () => {
+	// The layout is a courtesy around the launch: the hunters are open and prompted
+	// whether or not it could be applied.
+	it("keeps the hunters when the layout cannot be read back", async () => {
 		arrangeNativeTask();
 		const set = arrangeNativePaneSet({ layoutUnreadable: true });
 
-		await expect(launchHunters(3)).rejects.toThrow(
-			"All 3 hunter panes opened, but the column could not be laid out evenly " +
-				"(Error: the task's native pane layout could not be read back); launch rolled back.",
-		);
-
-		expect(set.paneIds()).toEqual(["pane-1"]);
-		expect(set.activePaneId()).toBe("pane-1");
+		await expect(launchHunters(3)).resolves.toEqual({ spawned: 3 });
+		expect(set.paneIds()).toHaveLength(4);
 	});
 
-	it("fails the launch when the evened-out column cannot be published", async () => {
+	it("keeps the hunters when the layout cannot be published", async () => {
 		arrangeNativeTask();
 		const set = arrangeNativePaneSet({ publishFails: true });
 
-		await expect(launchHunters(3)).rejects.toThrow(
-			/the column could not be laid out evenly \(Error: coordinator refused the geometry\); launch rolled back\./,
-		);
-
-		expect(set.paneIds()).toEqual(["pane-1"]);
-		expect(set.activePaneId()).toBe("pane-1");
+		await expect(launchHunters(3)).resolves.toEqual({ spawned: 3 });
+		expect(set.paneIds()).toHaveLength(4);
 	});
 
-	it("fails the launch when a split it made is gone from the layout", async () => {
+	it("shares the right half with a pane the task already had, as equal rows", async () => {
 		arrangeNativeTask();
-		const set = arrangeNativePaneSet();
-		// The layout read-back no longer contains the hunter panes at all.
-		mockNativePanes.nativeTaskPaneLayout.mockResolvedValue(createSplitTree() as any);
-
-		await expect(launchHunters(3)).rejects.toThrow(/the split opened off pane-2 is no longer in the layout/);
-
-		expect(set.paneIds()).toEqual(["pane-1"]);
-	});
-
-	it("evens out its own column without moving a pane the task already had", async () => {
-		arrangeNativeTask();
-		// The task already runs a dev-server pane below the agent, at a ratio the user
-		// dragged to 70/30 — nothing about this launch may touch it.
+		// A dev-server pane below the agent, at a ratio nobody ever set through dev3.
 		let seed = splitPane(createSplitTree(), "pane-1", "vertical");
-		const existingSplit = (seed.root as { id: string }).id;
-		seed = setSplitRatio(seed, existingSplit, 0.7);
+		seed = setSplitRatio(seed, (seed.root as { id: string }).id, 0.7);
 		seed = activatePane(seed, "pane-1");
-		const before = getPaneRects(seed).get("pane-2");
 		const set = arrangeNativePaneSet({ seed });
 
 		await launchHunters(3);
 
 		const rects = set.rects();
-		// The pre-existing pane and its split ratio are byte-identical.
-		expect(rects.get("pane-2")).toEqual(before);
-		expect((set.tree().root as { ratio: number }).ratio).toBe(0.7);
-		// …while the hunter column this launch opened is exactly equal.
-		const hunterHeights = ["pane-3", "pane-4", "pane-5"].map((id) => rects.get(id)!.height);
-		expect(hunterHeights[0]).toBeCloseTo(hunterHeights[1], 10);
-		expect(hunterHeights[1]).toBeCloseTo(hunterHeights[2], 10);
-		expect(hunterHeights[0] * 3).toBeCloseTo(0.7, 10);
+		expect(rects.get("pane-1")).toEqual({ x: 0, y: 0, width: 0.5, height: 1 });
+		const right = ["pane-2", "pane-3", "pane-4", "pane-5"].map((id) => rects.get(id)!);
+		for (const rect of right) {
+			expect(rect.x).toBe(0.5);
+			expect(rect.height).toBeCloseTo(0.25, 10);
+		}
 	});
 
 	it("reports honestly when the native terminal is not running", async () => {
@@ -14207,6 +14200,31 @@ describe("Codex conversation survives pane-exit reconciliation into a wake", () 
 		expect((await data.getTask(project, task.id)).sessionState?.panes).toEqual([{ ...stalePane, paneId: null, parked: true }]);
 		await handlers.resumeTask({ taskId: task.id });
 		expect(agents.resolveCommandForAgent).toHaveBeenLastCalledWith("builtin-codex", "codex-default", expect.anything(), expect.objectContaining({ sessionId }));
+	});
+
+	it("re-cuts the main window after an extra pane exited, with the surviving panes in the right half", async () => {
+		const main = { ...stalePane, paneId: "%1", main: true };
+		const extra = { ...stalePane, paneId: "%3", sessionId: "extra-session", main: false };
+		const { task } = arrange([main, extra]);
+		vi.mocked(pty.listPaneIds).mockResolvedValue(["%1", "%3"]);
+		const stored = planMainHalfLayout({ width: 200, height: 50, paneIds: ["%1", "%2", "%3"] }).layout;
+		const current = "0000,200x50,0,0{100x50,0,0,1,99x50,101,0,3}";
+		const original = mockSpawn.getMockImplementation();
+		mockSpawn.mockImplementation((args: string[]) => ({
+			stderr: new Response(""),
+			stdout: new TextEncoder().encode(args.includes("list-panes") ? ["@1\t1\t0\t%1\t0\t" + stored + "\t" + current, "@1\t1\t1\t%3\t0\t" + stored + "\t" + current].join("\n") : ""),
+			exited: Promise.resolve(0),
+		}));
+
+		try {
+			await handlePaneExited(task.id, "%2");
+
+			const expected = planMainHalfLayout({ width: 200, height: 50, paneIds: ["%1", "%3"] }).layout;
+			expect(mockSpawn.mock.calls.map((call) => call[0] as string[]).some((argv) => argv.includes("set-option") && argv.includes("@dev3_main_half_layout") && argv.includes(expected))).toBe(true);
+		} finally {
+			if (original) mockSpawn.mockImplementation(original);
+			else mockSpawn.mockReset();
+		}
 	});
 
 	it("makes the one agent left the main when the main pane exits, so task-addressed messages still reach it", async () => {
@@ -18374,6 +18392,7 @@ describe("triggerColumnAgentIfNeeded", () => {
 				activePaneId: "pane-1",
 			} as any);
 			mockNativePanes.nativeTaskPaneCommands.mockResolvedValue([]);
+			mockNativePanes.nativeTaskPaneLayout.mockResolvedValue(createSplitTree() as any);
 			mockNativePanes.splitNativeTaskPane.mockResolvedValue({ paneId: "pane-2", state: null } as any);
 		});
 
@@ -18382,6 +18401,7 @@ describe("triggerColumnAgentIfNeeded", () => {
 		afterEach(() => {
 			mockNativePanes.nativeTaskPanesState.mockReset();
 			mockNativePanes.nativeTaskPaneCommands.mockReset();
+			mockNativePanes.nativeTaskPaneLayout.mockReset();
 			mockNativePanes.splitNativeTaskPane.mockReset();
 			mockNativePanes.closeNativeTaskPane.mockReset();
 		});

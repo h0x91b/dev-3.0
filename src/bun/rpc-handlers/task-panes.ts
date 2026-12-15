@@ -27,6 +27,7 @@ import { normalizeWindowName } from "../../shared/window-name";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { buildTaskLifecycleEnv } from "./shared-pure";
 import { auxPaneTitle, auxPurposeOfCommand } from "../task-aux-panes";
+import { forgetMainHalfLayout, reapplyMainHalfLayout } from "../main-half-layout";
 import { listNativeTaskAgents } from "../native-agent-attribution";
 import { stopOpenCodeServer, stopOpenCodeServers } from "../opencode-server";
 import {
@@ -513,6 +514,7 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 			const openCodeSessionId = (await listNativeTaskAgents(task)).find((pane) => pane.paneId === paneId)?.sessionId;
 			const { state } = await closeNativeTaskPane(taskId, paneId);
 			if (!state) {
+				forgetMainHalfLayout(taskId);
 				await stopOpenCodeServers(taskId);
 				// Session torn down — return empty state
 				return {
@@ -526,7 +528,8 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 				};
 			}
 			if (openCodeSessionId) await stopOpenCodeServer(taskId, openCodeSessionId);
-			updatedState = state;
+			await reapplyMainHalfLayout(task, pty.getSessionSocket(taskId));
+			updatedState = (await nativeTaskPanesState(taskId)) ?? state;
 			break;
 		}
 		case "resize": {
