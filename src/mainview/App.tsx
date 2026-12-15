@@ -4146,7 +4146,7 @@ function App() {
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />
 			<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />
-			<CompletionOfferDialogHost ready={settingsLoaded} />
+			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromNotification} />
 			{agentRequestOnScreen && ("env" in agentRequestOnScreen ? (
 				<SecretRequestModal key={agentRequestOnScreen.requestId} request={agentRequestOnScreen}
 					onDone={() => setAgentRequests((queue) => queue.filter((request) => request.requestId !== agentRequestOnScreen.requestId))} />

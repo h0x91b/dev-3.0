@@ -39,7 +39,7 @@ export interface CompletionOffer {
 	dialogInfo?: ConfirmOptions["info"];
 	/** Agent offers only: completing keeps the task's folder, so the Dialog style says so. */
 	keepsFolder?: boolean;
-	/** Set when the style switched to Dialog while this offer waited: it keeps asking on its task. */
+	/** Set when the style switched to Dialog while this offer waited, or the user opened its task from the dialog: it keeps asking on its task. */
 	staysOnTask?: boolean;
 	/** The task has no terminal view to hold a bar (To Do): the offer asks in the dialog in either style. */
 	noTaskView?: boolean;
@@ -161,6 +161,17 @@ export function completionOfferTitle(offer: Pick<CompletionOffer, "kind" | "requ
 export function offerAsksInDialog(offer: Pick<CompletionOffer, "staysOnTask" | "noTaskView">, current: CompletionOfferStyle = style): boolean {
 	if (offer.noTaskView) return true;
 	return current === "dialog" && !offer.staysOnTask;
+}
+
+/**
+ * The user opened the task from the dialog: the offer stops asking there and waits,
+ * unanswered, on its task's bar. A task with no view has no bar, so it stays put.
+ */
+export function moveOfferToTask(id: string): void {
+	const offer = offers.find((o) => o.id === id);
+	if (!offer || offer.noTaskView || offer.staysOnTask) return;
+	offers = offers.map((o) => (o.id === id ? { ...o, staysOnTask: true } : o));
+	emit();
 }
 
 /**

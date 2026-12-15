@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { _resetCompletionOffersForTests, keepTaskOpen, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
+import { _resetCompletionOffersForTests, keepTaskOpen, moveOfferToTask, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
 import { renderHook, act } from "@testing-library/react";
 
 afterEach(() => _resetCompletionOffersForTests());
@@ -77,6 +77,22 @@ describe("completion offers", () => {
 		expect(offerAsksInDialog(result.current[0]!)).toBe(true);
 		act(() => setCompletionOfferStyle("dialog"));
 		expect(offerAsksInDialog(result.current[0]!)).toBe(true);
+	});
+
+	it("moveOfferToTask hands a dialog ask to its task unanswered, but never one with no task view", async () => {
+		const { result } = renderHook(() => useCompletionOffers());
+		let answer!: Promise<unknown>;
+		act(() => {
+			answer = offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" });
+			void offerCompletion({ taskId: "t2", projectId: "p1", kind: "agent", noTaskView: true });
+		});
+		act(() => {
+			moveOfferToTask(result.current[0]!.id);
+			moveOfferToTask(result.current[1]!.id);
+		});
+		expect(result.current.map((o) => offerAsksInDialog(o))).toEqual([false, true]);
+		const settled = await Promise.race([answer.then(() => "settled"), Promise.resolve("pending")]);
+		expect(settled).toBe("pending");
 	});
 
 	it("keepTaskOpen answers every offer on the task and no other", async () => {

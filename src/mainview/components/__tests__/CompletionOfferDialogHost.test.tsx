@@ -11,13 +11,13 @@ vi.mock("../../rpc", () => ({ api: { request: { getUnsavedWork: vi.fn() } } }));
 
 import { confirm, type ConfirmOptions } from "../../confirm";
 import { api } from "../../rpc";
-import { _resetCompletionOffersForTests, hasCompletionOffer, offerCompletion, setCompletionOfferStyle, type CompletionOfferAnswer, type CompletionOfferKind } from "../../completion-offers";
+import { _resetCompletionOffersForTests, getCompletionOfferStyle, hasCompletionOffer, offerAsksInDialog, offerCompletion, useCompletionOffers, setCompletionOfferStyle, type CompletionOfferAnswer, type CompletionOfferKind } from "../../completion-offers";
 import CompletionOfferDialogHost from "../CompletionOfferDialogHost";
 import { setSensitiveProjectIds } from "../../sensitive-projects";
 import { setStreamerMode } from "../../streamer-mode";
 
-function renderHost(ready = true) {
-	return render(<I18nProvider><CompletionOfferDialogHost ready={ready} /></I18nProvider>);
+function renderHost(ready = true, onOpenTask?: (taskId: string, projectId: string) => void) {
+	return render(<I18nProvider><CompletionOfferDialogHost ready={ready} onOpenTask={onOpenTask} /></I18nProvider>);
 }
 
 /** Wrapped, because an async function would flatten the answer promise and wait on it. */
@@ -25,6 +25,16 @@ async function offer(kind: CompletionOfferKind): Promise<{ answer: Promise<Compl
 	let answer!: Promise<CompletionOfferAnswer | null>;
 	await act(async () => { answer = offerCompletion({ taskId: "t1", projectId: "p1", kind, branchName: "feat/x" }); });
 	return { answer };
+}
+
+function renderHookOffers() {
+	let offers: readonly ReturnType<typeof useCompletionOffers>[number][] = [];
+	function Probe() {
+		offers = useCompletionOffers();
+		return null;
+	}
+	render(<Probe />);
+	return offers;
 }
 
 function lastConfirm(): ConfirmOptions {
@@ -52,9 +62,62 @@ describe("CompletionOfferDialogHost", () => {
 		});
 		expect(lastConfirm().message).toContain("Approving will destroy the worktree");
 		expect(lastConfirm().deferred).toBeUndefined();
-		// Opening the task from the card would decline the agent, so it has no click.
+		// No way to open the task was given, so the card's title stays plain text.
 		expect(lastConfirm().info?.onClick).toBeUndefined();
 		await expect(answer).resolves.toBe(true);
+	});
+
+	it("opens the task from the card without answering: the modal is withdrawn and the ask moves to the task", async () => {
+		// The mocked dialog closes the way ConfirmHost does once its signal aborts.
+		vi.mocked(confirm).mockImplementation((options) => new Promise((resolve) => {
+			options.signal?.addEventListener("abort", () => resolve(false));
+		}));
+		const onOpenTask = vi.fn();
+		renderHost(true, onOpenTask);
+		let answer!: Promise<CompletionOfferAnswer | null>;
+		await act(async () => {
+			answer = offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent", dialogInfo: { title: "Ship it", seqLabel: "104-1" } });
+		});
+		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+		const asked = lastConfirm();
+		expect(asked.info).toMatchObject({ title: "Ship it", openHint: "Open the task without answering. The question waits for you there." });
+
+		await act(async () => { asked.info!.onClick!(); });
+
+		expect(onOpenTask).toHaveBeenCalledWith("t1", "p1");
+		expect(asked.signal?.aborted).toBe(true);
+		expect(hasCompletionOffer("t1", "agent")).toBe(true);
+		const offers = renderHookOffers();
+		expect(offerAsksInDialog(offers[0]!, getCompletionOfferStyle())).toBe(false);
+		const settled = await Promise.race([answer.then(() => "settled"), new Promise((r) => setTimeout(() => r("pending"), 20))]);
+		expect(settled).toBe("pending");
+		// Moved, not re-asked: the host opens no second modal for the same offer.
+		expect(confirm).toHaveBeenCalledTimes(1);
+	});
+
+	it("offers no way to open a task that has no view to hold the ask", async () => {
+		vi.mocked(confirm).mockResolvedValue(false);
+		renderHost(true, vi.fn());
+		await act(async () => {
+			void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent", noTaskView: true, dialogInfo: { title: "Todo task" } });
+		});
+		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+		expect(lastConfirm().info?.onClick).toBeUndefined();
+	});
+
+	it("opens the task from a merge offer's card the same way", async () => {
+		vi.mocked(confirm).mockImplementation((options) => new Promise((resolve) => {
+			options.signal?.addEventListener("abort", () => resolve(false));
+		}));
+		const onOpenTask = vi.fn();
+		renderHost(true, onOpenTask);
+		await act(async () => {
+			void offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge", branchName: "feat/x", dialogInfo: { title: "Merged task" } });
+		});
+		await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+		await act(async () => { lastConfirm().info!.onClick!(); });
+		expect(onOpenTask).toHaveBeenCalledWith("t1", "p1");
+		expect(hasCompletionOffer("t1", "merge")).toBe(true);
 	});
 
 	it("passes the agent's --reason to the modal", async () => {
