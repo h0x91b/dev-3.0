@@ -71,8 +71,31 @@ export interface OfferCompletionParams {
 let offers: CompletionOffer[] = [];
 const listeners = new Set<() => void>();
 let nextId = 0;
-/** Tasks whose asks the user moved to the bar: a re-asked request waits there too, until the user answers. */
-const answeredOnTask = new Set<string>();
+/**
+ * Tasks whose asks the user moved to the bar, so a re-asked request waits there too.
+ * `null` while an ask is on the task; once the last one ended without the user's
+ * answer here (answered elsewhere, or withdrawn), the time it ended. An agent's
+ * retry lands within {@link RETRY_WINDOW_MS}; anything later asks in the dialog again.
+ */
+const answeredOnTask = new Map<string, number | null>();
+export const RETRY_WINDOW_MS = 60_000;
+
+function staysOnTaskFor(taskId: string): boolean {
+	if (!answeredOnTask.has(taskId)) return false;
+	const endedAt = answeredOnTask.get(taskId);
+	if (endedAt != null && Date.now() - endedAt > RETRY_WINDOW_MS) {
+		answeredOnTask.delete(taskId);
+		return false;
+	}
+	answeredOnTask.set(taskId, null);
+	return true;
+}
+
+function offerEnded(taskId: string, byUser: boolean): void {
+	if (!answeredOnTask.has(taskId) || offers.some((o) => o.taskId === taskId)) return;
+	if (byUser) answeredOnTask.delete(taskId);
+	else answeredOnTask.set(taskId, Date.now());
+}
 let style: CompletionOfferStyle = DEFAULT_COMPLETION_OFFER_STYLE;
 
 function emit() {
@@ -108,13 +131,15 @@ export function offerCompletion(params: OfferCompletionParams): Promise<Completi
 			remove(id);
 			resolve(answer);
 		};
-		// An abort (answered elsewhere, or withdrawn for a retry) keeps the task on its bar; the user's own answer ends it.
 		const answer = (value: CompletionOfferAnswer) => {
 			if (settled) return;
 			settle(value);
-			if (!offers.some((o) => o.taskId === params.taskId)) answeredOnTask.delete(params.taskId);
+			offerEnded(params.taskId, true);
 		};
-		const onAbort = () => settle(false);
+		const onAbort = () => {
+			settle(false);
+			offerEnded(params.taskId, false);
+		};
 		params.signal?.addEventListener("abort", onAbort);
 		offers = [...offers, {
 			id,
@@ -128,7 +153,7 @@ export function offerCompletion(params: OfferCompletionParams): Promise<Completi
 			...(params.dialogInfo ? { dialogInfo: params.dialogInfo } : {}),
 			...(params.keepsFolder !== undefined ? { keepsFolder: params.keepsFolder } : {}),
 			...(params.noTaskView ? { noTaskView: true } : {}),
-			...(!params.noTaskView && answeredOnTask.has(params.taskId) ? { staysOnTask: true } : {}),
+			...(!params.noTaskView && staysOnTaskFor(params.taskId) ? { staysOnTask: true } : {}),
 			...(params.attachedWorktree ? { attachedWorktree: params.attachedWorktree } : {}),
 			answer,
 		}];
@@ -178,7 +203,8 @@ export function offerAsksInDialog(offer: Pick<CompletionOffer, "staysOnTask" | "
  * A task with no view has no bar, so its asks stay in the dialog.
  */
 export function moveOffersToTask(taskId: string): void {
-	answeredOnTask.add(taskId);
+	if (!offers.some((o) => o.taskId === taskId && !o.noTaskView)) return;
+	answeredOnTask.set(taskId, null);
 	const moves = (o: CompletionOffer) => o.taskId === taskId && !o.noTaskView && !o.staysOnTask;
 	if (!offers.some(moves)) return;
 	offers = offers.map((o) => (moves(o) ? { ...o, staysOnTask: true } : o));

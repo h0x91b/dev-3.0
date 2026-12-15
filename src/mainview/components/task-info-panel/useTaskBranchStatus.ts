@@ -215,7 +215,6 @@ export function useTaskBranchStatus({
 		});
 	}, [dispatch, navigate, project, task, t]);
 
-
 	// Offers the "Branch Merged → complete the task?" offer when the branch is
 	// fully merged into its base. `force` is set when the user explicitly clicks
 	// the git refresh button: it re-asks even after a prior dismissal or within

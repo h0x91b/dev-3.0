@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { _resetCompletionOffersForTests, keepTaskOpen, moveOffersToTask, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { _resetCompletionOffersForTests, keepTaskOpen, moveOffersToTask, RETRY_WINDOW_MS, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
 import { renderHook, act } from "@testing-library/react";
 
 afterEach(() => _resetCompletionOffersForTests());
@@ -110,6 +110,30 @@ describe("completion offers", () => {
 		expect(offerAsksInDialog(result.current[0]!)).toBe(false);
 		// The user's own answer ends it: the next ask opens the dialog again.
 		act(() => result.current[0]!.answer(false));
+		act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }); });
+		expect(offerAsksInDialog(result.current[0]!)).toBe(true);
+	});
+
+	it("forgets the bar once the last ask ended elsewhere and no retry came within the window", () => {
+		vi.useFakeTimers();
+		try {
+			const { result } = renderHook(() => useCompletionOffers());
+			const first = new AbortController();
+			act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent", signal: first.signal }); });
+			act(() => moveOffersToTask("t1"));
+			// Answered on another client: this one only sees the abort.
+			act(() => first.abort());
+			vi.setSystemTime(Date.now() + RETRY_WINDOW_MS + 1);
+			act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }); });
+			expect(offerAsksInDialog(result.current[0]!)).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("remembers nothing for a task it could not move", () => {
+		const { result } = renderHook(() => useCompletionOffers());
+		act(() => moveOffersToTask("t1"));
 		act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }); });
 		expect(offerAsksInDialog(result.current[0]!)).toBe(true);
 	});
