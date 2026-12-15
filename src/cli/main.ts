@@ -140,11 +140,12 @@ Commands:
   dev3 conversations handoff [--for claude|codex]  Retell this conversation as one message for another agent
   dev3 import [--json]                  Put the Claude Code conversation you are running inside onto the board as a task
                                          (takes nothing: the working directory picks the project, CLAUDE_CODE_SESSION_ID picks the conversation)
-  dev3 dev-server start [task-id] [--env KEY=VALUE ...] [-- <script args>...]  Start a task dev server (--env is repeatable; args after -- are appended to the script)
-  dev3 dev-server stop [task-id]        Stop a task dev server
-  dev3 dev-server restart [task-id]     Restart a task dev server
+  dev3 dev-server start [task-id] [server] [--all] [--wait] [--env KEY=VALUE ...] [-- <script args>...]  Start a task dev server (--wait blocks until it listens; --env is repeatable; args after -- are appended to the script)
+  dev3 dev-server stop [task-id] [server] [--all]  Stop a task dev server
+  dev3 dev-server restart [task-id] [server] [--all] [--wait]  Restart a task dev server (reuses the env and args of the last start)
   dev3 dev-server status [task-id]      Show task dev server status
-  dev3 notify "msg" [--level info|success|error] [--desktop]  Show an in-app toast (or OS notification); clicking opens the task
+  dev3 dev-server logs [task-id] [--lines N]  Print the tail of the dev server's own output
+  dev3 notify "msg" [--level info|success|error] [--duration <seconds>] [--desktop]  Show an in-app toast (or OS notification); clicking opens the task
   dev3 attention "reason" [--task <id>] Light the red attention badge on the task card (reason shows on hover)
   dev3 attention --clear [--task <id>]  Lower the attention badge and drop its accumulated reasons
   dev3 message --subject "<about 6 words>" "text" [--in <dur> | --at <hh:mm[Z|±hh:mm]>] [--task <id>]  Send text to the task's live agent now, or schedule it (Send later); --subject is required and stored with the message
@@ -204,7 +205,7 @@ Commands:
                                           See "dev3 gui --help" for full usage)
 
 Statuses: todo, in-progress, user-questions, review-by-ai, review-by-user
-  ("completed" and "cancelled" are UI-only — they destroy the worktree)
+  ("completed" and "cancelled" ask the user to approve first; see "dev3 task move --help")
 
 @file syntax: any argument starting with @ reads from file (e.g. @plan.md).
   Double @@ for literal @.
