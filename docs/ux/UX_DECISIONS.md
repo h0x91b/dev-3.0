@@ -723,9 +723,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 
 2026-10-04 - Add Project auto-configure is an opt-in switch. Why: `decisions/2026/10/04/opt-in-project-auto-configure.md`.
 
-## 2026-10-12 — The file explorer lives beside a terminal, never on the board
-- **Rule:** yaml `file_explorer`: task terminal or the Repo screen (`project-terminal`, renamed); on a board ⇧⌘E opens Repo; auto-hide overlays, never reflows.
-- **Why:** "insert path" needs a terminal and the board is task triage. Rejected a Board/Files switch (a destination hidden in a toolbar, IDE drift) and a Files destination (budget spent). `decisions/2026/10/02/file-explorer-panel.md`.
+2026-10-12 — File explorer only beside a terminal, never on the board: yaml `file_explorer`. Why: `decisions/2026/10/02/file-explorer-panel.md`.
 
 ## 2026-10-02 — Desktop tmux windows get an in-app navigator: a tab row on top
 - **Rule:** a task terminal always shows a tab row on top instead of the tmux bar; agent ✦ first; new windows open in the background unless the user asked. Bible §12.
