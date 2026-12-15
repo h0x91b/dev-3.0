@@ -269,7 +269,8 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 			<button
 				type="button"
 				data-testid="task-completion-strip-complete"
-				disabled={checking}
+				// Not `disabled`: that drops keyboard focus mid-check; complete() ignores clicks while checking.
+				aria-disabled={checking}
 				onClick={() => void complete()}
 				className={`px-3 ${buttonPad} max-md:min-h-11 text-xs whitespace-nowrap rounded-lg text-white transition-colors ${
 					checking ? "bg-fg-muted/40 cursor-not-allowed" : "bg-danger-fill hover:bg-danger-fill-hover"

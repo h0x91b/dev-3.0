@@ -82,9 +82,12 @@ describe("TaskCompletionStrip", () => {
 		renderStrip();
 		await offer("agent");
 		await arm();
-		expect(screen.getByTestId("task-completion-strip-complete")).toBeDisabled();
+		const complete = screen.getByTestId("task-completion-strip-complete");
+		expect(complete).toHaveAttribute("aria-disabled", "true");
+		fireEvent.click(complete);
 		await act(async () => release({ ...clean, insertions: 3, deletions: 1 }));
-		expect(screen.getByTestId("task-completion-strip-complete")).toBeEnabled();
+		expect(complete).toHaveAttribute("aria-disabled", "false");
+		expect(screen.getByTestId("task-completion-strip")).toBeInTheDocument();
 		expect(screen.getByTestId("task-completion-strip-warning")).toHaveTextContent("3");
 	});
 
@@ -246,6 +249,25 @@ describe("TaskCompletionStrip", () => {
 		expect(screen.getByTestId("task-completion-strip-alert")).not.toHaveTextContent(/3/);
 		expect(screen.getByTestId("task-completion-strip-complete")).toHaveTextContent("Complete anyway");
 		await act(async () => { fireEvent.click(screen.getByTestId("task-completion-strip-complete")); });
+		await expect(answer).resolves.toBe(true);
+	});
+
+	it("keeps keyboard focus on Complete through the re-check, so the next Enter reaches Complete anyway", async () => {
+		vi.mocked(api.request.getUnsavedWork).mockResolvedValue({ ...clean, insertions: 3, deletions: 1 });
+		render(<I18nProvider><TaskCompletionStrip task={worktreeTask} project={project} variant="overlay" /></I18nProvider>);
+		const { answer } = await offer("agent");
+		await arm();
+		const complete = screen.getByTestId("task-completion-strip-complete");
+		complete.focus();
+		let release!: (w: UnsavedWork) => void;
+		vi.mocked(api.request.getUnsavedWork).mockReturnValueOnce(new Promise((r) => { release = r; }) as never);
+		await act(async () => { fireEvent.click(complete); });
+		expect(complete).toHaveAttribute("aria-disabled", "true");
+		expect(document.activeElement).toBe(complete);
+		await act(async () => release({ ...clean, insertions: 3, deletions: 1 }));
+		expect(document.activeElement).toBe(complete);
+		expect(complete).toHaveTextContent("Complete anyway");
+		await act(async () => { fireEvent.click(complete); });
 		await expect(answer).resolves.toBe(true);
 	});
 
