@@ -12,7 +12,7 @@ Bun reads `bunfig.toml` only from the working directory, not from a parent. A pr
 
 ## Decision
 - `test-bun-runner-guard.ts` prints which command to use and exits 1. Four `bunfig.toml` files preload it: the repo root and the three Vitest roots (`src/bun`, `src/cli`, `src/mainview`).
-- `requireTestSandbox()` in `test-isolation.ts` throws unless `DEV3_TEST_ROOT` is set and the dev3 data root resolves inside it. The two suites above call it at module load, and so does `context-virtual.test.ts`, which overwrote the live `virtual-projects.json` when every suite ran in one Bun process. A `bun test` started from a deeper directory (`src/cli/__tests__`) then leaves the three stores as they were.
+- `requireTestSandbox()` in `test-isolation.ts` throws unless `DEV3_TEST_ROOT` is a `dev3-tests` run root and both `HOME` and the dev3 data root resolve inside it. Checking both matters: `context.test.ts` builds its paths from `HOME`, and `resolveDev3Home` reads `DEV3_HOME` first, so a redirected `DEV3_HOME` alone would pass with a real `HOME`. The two suites above call it at module load, and so does `context-virtual.test.ts`, which overwrote the live `virtual-projects.json` when every suite ran in one Bun process. A `bun test` started from a deeper directory (`src/cli/__tests__`) then leaves the three stores as they were.
 - `src/cli/__tests__/bare-bun-test-guard.test.ts` spawns `bun test` from each of the four directories with a seeded fixture `HOME` and asserts the refusal and untouched stores.
 
 ## Alternatives considered
@@ -21,4 +21,4 @@ Bun reads `bunfig.toml` only from the working directory, not from a parent. A pr
 - `requireTestSandbox()` in every suite that deletes under the data root: about a hundred files, most of which save and restore what they touch.
 
 ## Risks
-A bare `bun test` started from a directory with no `bunfig.toml` still loads suites; only the three guarded suites refuse there. A new suite that deletes a store file unconditionally should call `requireTestSandbox()`.
+A bare `bun test` started from a directory with no `bunfig.toml` (`src/cli/__tests__`, `src/bun/__tests__`, any deeper folder) still loads suites; only the three guarded suites refuse there. The `src/bun` suites were not audited under Bun's runner: they depend on `test-setup.ts`, which Bun does not load either. A new suite that deletes a store file unconditionally should call `requireTestSandbox()`.

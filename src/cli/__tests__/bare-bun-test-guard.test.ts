@@ -42,6 +42,21 @@ describe("requireTestSandbox", () => {
 		expect(() => requireTestSandbox({})).toThrow(/DEV3_TEST_ROOT is unset/);
 	});
 
+	it("throws when DEV3_TEST_ROOT is not a dev3-tests run root", () => {
+		expect(() => requireTestSandbox({ DEV3_TEST_ROOT: "/home/me", HOME: "/home/me" })).toThrow(/not a dev3-tests run root/);
+	});
+
+	it("throws when HOME is real even though the dev3 home is redirected into the root", () => {
+		const root = "/tmp/dev3-tests/abc/cli-1";
+		expect(() => requireTestSandbox({ DEV3_TEST_ROOT: root, DEV3_HOME: `${root}/home/.dev3.0`, HOME: "/Users/me" }))
+			.toThrow(/HOME resolved to \/Users\/me/);
+	});
+
+	it("throws for a sibling root that only shares a prefix", () => {
+		const root = "/tmp/dev3-tests/abc/cli-1";
+		expect(() => requireTestSandbox({ DEV3_TEST_ROOT: root, HOME: "/tmp/dev3-tests/abc/cli-12/home" })).toThrow(/outside the run root/);
+	});
+
 	it("returns the run root inside a configured sandbox", () => {
 		expect(requireTestSandbox()).toBe(process.env.DEV3_TEST_ROOT);
 	});
