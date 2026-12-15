@@ -16,6 +16,13 @@ vi.mock("../../rate-limit-monitor", () => ({
 	getAgentRateLimitsReport: vi.fn(),
 }));
 
+vi.mock("../../data", async (importOriginal) => ({
+	...await importOriginal<typeof import("../../data")>(),
+	loadProjects: vi.fn(async () => []),
+	loadVirtualProjects: vi.fn(async () => []),
+	loadTasks: vi.fn(async () => []),
+}));
+
 const testHome = await vi.hoisted(async () => {
 	const { mkdtempSync } = await import("node:fs");
 	const { tmpdir } = await import("node:os");
@@ -32,6 +39,7 @@ vi.mock("node:os", async (importOriginal) => ({
 import { claudeBillingHook, claudeParentTranscript, getAgentUsage, getTaskAgentUsage, isSubagentTranscript, taskStartedAt } from "../agent-usage";
 import { taskDir } from "../../git";
 import { log } from "../shared";
+import { loadProjects, loadTasks, loadVirtualProjects } from "../../data";
 import { atomicWriteFile } from "../../atomic-write";
 import type { Project, Task } from "../../../shared/types";
 import { defaultAccountPaths } from "../../agent-accounts";
@@ -223,6 +231,48 @@ describe("getAgentUsage", () => {
 		expect(stamp(join(store, `${apiSession}.jsonl`), owner)).toBe("subscription");
 		expect(stamp(join(store, otherSession, "subagents", "agent-b.jsonl"))).toBe("subscription");
 		expect(claudeBillingHook()(newUsageState(), join(store, `${apiSession}.jsonl`), "")).toBeUndefined();
+	});
+
+	it("reads the launch record from every board's panes and rereads only the transcripts it reclassifies", async () => {
+		const [apiSession, opsSession, planSession] = [
+			"0c801f3a-6f0f-441c-962e-f7649b4ff0d4", "5d1e3a2b-0c4f-4e8a-9b7d-2f6e1c3a4b5d", "87e221e4-6f34-446f-8a18-fe166cf6e1ed",
+		];
+		const accountsDir = defaultAccountPaths().accountsDir;
+		mkdirSync(accountsDir, { recursive: true });
+		writeFileSync(join(accountsDir, "accounts.json"), JSON.stringify({
+			version: 1,
+			claude: { activeId: null, accounts: [{ id: "key", auth: "api" }, { id: "plan" }] },
+			codex: { activeId: null, accounts: [] },
+		}));
+		const pane = (sessionId: string, accountId: string) => ({ sessionId, accountId });
+		const boards: Record<string, Array<ReturnType<typeof pane>>> = {
+			board: [pane(apiSession, "key"), pane(planSession, "plan")],
+			ops: [pane(opsSession, "key")],
+		};
+		vi.mocked(loadProjects).mockResolvedValue([{ id: "board" } as Project]);
+		vi.mocked(loadVirtualProjects).mockResolvedValue([{ id: "ops" } as Project]);
+		vi.mocked(loadTasks).mockImplementation(async (project) => [{ sessionState: { panes: boards[project.id] } } as unknown as Task]);
+		try {
+			const timestamp = "2026-10-20T12:00:00Z";
+			const claude = (id: string) => ({ type: "assistant", requestId: id, timestamp, message: { id, model: "claude-sonnet-4-6", usage: { input_tokens: 1_000_000 } } });
+			const store = join(tempRoot, "claude", "projects", "repo");
+			writeJsonl(join(store, `${apiSession}.jsonl`), [claude("a1")]);
+			writeJsonl(join(store, apiSession, "subagents", "agent-a.jsonl"), [claude("a2")]);
+			writeJsonl(join(store, `${opsSession}.jsonl`), [claude("o1")]);
+			writeJsonl(join(store, `${planSession}.jsonl`), [claude("p1")]);
+
+			// Sonnet input is $3/M: three responses launched on the key, one with no evidence.
+			expect((await getAgentUsage()).days.find((d) => d.source === "claude")).toMatchObject({ apiCostUsd: 9, unclassifiedCostUsd: 3 });
+
+			boards.board[1] = pane(planSession, "key");
+			vi.mocked(log.info).mockClear();
+			expect((await getAgentUsage()).days.find((d) => d.source === "claude")).toMatchObject({ apiCostUsd: 12, unclassifiedCostUsd: 0 });
+			expect(vi.mocked(log.info).mock.calls.find(([message]) => message === "getAgentUsage computed")?.[1]).toMatchObject({ claudeRead: 1 });
+		} finally {
+			vi.mocked(loadProjects).mockResolvedValue([]);
+			vi.mocked(loadVirtualProjects).mockResolvedValue([]);
+			vi.mocked(loadTasks).mockResolvedValue([]);
+		}
 	});
 
 	it("maps a subagent transcript to its session's own file", () => {

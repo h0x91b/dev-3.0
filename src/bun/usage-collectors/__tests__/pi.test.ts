@@ -129,6 +129,20 @@ describe("collectPiUsage (omp)", () => {
 		expect(unnamed.records.size).toBe(0);
 	});
 
+	it("leaves omp's dual-login providers unknown, since its logins live in agent.db rather than auth.json", () => {
+		write(join(ompSessions(), "a.jsonl"), [
+			assistant("e1", "claude-sonnet-4-6", usage(1, 1)),
+			assistant("e2", "gpt-5.4", usage(1, 1), { provider: "openai" }),
+			assistant("e3", "llama", usage(1, 1), { provider: "groq" }),
+		]);
+		writeFileSync(join(home, ".omp", "agent", "agent.db"), "");
+		const state = newUsageState();
+		collectPiUsage(state, "omp", piSessionRoots("omp", home, [], {}));
+		expect([...state.records.values()].map((r) => [r.model, r.billing])).toEqual([
+			["claude-sonnet-4-6", undefined], ["gpt-5.4", undefined], ["llama", "api"],
+		]);
+	});
+
 	it("deduplicates a copied response across the default, XDG and account stores", () => {
 		const xdg = join(home, "xdg");
 		const account = join(home, "accounts", "omp", "one");

@@ -102,8 +102,10 @@ function collectSessionFiles(state: UsageState, flavor: PiFlavor, dir: string, a
 
 /** Read only the per-response usage of every listed agent dir's `sessions` store. */
 export function collectPiUsage(state: UsageState, flavor: PiFlavor, sessionRoots: string[]): void {
-	// `<agentDir>/sessions` sits beside that agent dir's own auth.json.
-	for (const root of new Set(sessionRoots)) collectSessionFiles(state, flavor, root, readProviderAuthTypes(join(dirname(root), "auth.json")));
+	// pi keeps logins in `<agentDir>/auth.json` beside `sessions`; omp keeps them in agent.db, unread here: no evidence.
+	for (const root of new Set(sessionRoots)) {
+		collectSessionFiles(state, flavor, root, flavor === "pi" ? readProviderAuthTypes(join(dirname(root), "auth.json")) : null);
+	}
 }
 
 /** Default, XDG and managed-account session stores; custom profiles and session-dir overrides are not read. */

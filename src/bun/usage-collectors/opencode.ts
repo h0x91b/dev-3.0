@@ -1,5 +1,5 @@
 import { readdirSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { providerBilling } from "../../shared/agent-billing";
 import { readProviderAuthTypes } from "./provider-auth";
 import { mergeUsageRecord, type UsageState } from "../rpc-handlers/agent-usage-parse";
@@ -47,9 +47,18 @@ export function foldOpenCodeStep(state: UsageState, row: Record<string, unknown>
 	});
 }
 
+function openCodeDataDir(home: string, env: Record<string, string | undefined>): string {
+	return join(env.XDG_DATA_HOME?.trim() || join(home, ".local", "share"), "opencode");
+}
+
+/** OpenCode keeps its logins in its data dir, wherever an `OPENCODE_DB` override puts the database. */
+export function openCodeAuthFile(home: string, env: Record<string, string | undefined> = process.env): string {
+	return join(openCodeDataDir(home, env), "auth.json");
+}
+
 /** `opencode.db` plus per-channel `opencode-<channel>.db` stores, and an `OPENCODE_DB` override. */
 export function openCodeDatabases(home: string, env: Record<string, string | undefined> = process.env): string[] {
-	const dataDir = join(env.XDG_DATA_HOME?.trim() || join(home, ".local", "share"), "opencode");
+	const dataDir = openCodeDataDir(home, env);
 	const files = new Set<string>();
 	try {
 		for (const name of readdirSync(dataDir)) {
@@ -62,13 +71,16 @@ export function openCodeDatabases(home: string, env: Record<string, string | und
 }
 
 /** Read step accounting only; message text, tool output and prompts stay unread. */
-export function collectOpenCodeUsage(state: UsageState, databases: string[], query: ReadonlySqliteQuery, warn: (db: string, error: unknown) => void = () => {}): void {
+export function collectOpenCodeUsage(
+	state: UsageState, databases: string[], query: ReadonlySqliteQuery, authFile: string,
+	warn: (db: string, error: unknown) => void = () => {},
+): void {
+	// auth.json says how today's login pays for an ambiguous provider.
+	const authTypes = readProviderAuthTypes(authFile);
 	for (const db of databases) {
 		let rows: Record<string, unknown>[];
 		try { rows = query(db, STEP_SQL); }
 		catch (error) { warn(db, error); continue; }
-		// The store's sibling auth.json says how today's login pays for an ambiguous provider.
-		const authTypes = readProviderAuthTypes(join(dirname(db), "auth.json"));
 		for (const row of rows) foldOpenCodeStep(state, row, authTypes);
 	}
 }

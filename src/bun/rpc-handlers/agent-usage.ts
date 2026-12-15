@@ -12,7 +12,7 @@ import { catalogProviderForWireName, nativeModelIdForWireName, type ModelCatalog
 import { claudeTranscriptBilling, codexRolloutBilling, type UsageBilling } from "../../shared/agent-billing";
 import { loadModelCatalog } from "../model-catalog-store";
 import { listAgentDirAccountDirs, listClaudeAccountDirs, listClaudeApiProfileIds, listCodexAccountDirs } from "../agent-accounts";
-import { loadProjects, loadTasks } from "../data";
+import { loadProjects, loadTasks, loadVirtualProjects } from "../data";
 import { retainUsageHistory, usageHistoryStamp } from "../agent-usage-history";
 import { getPricingResolver } from "../agent-pricing-refresh";
 import { DEV3_HOME } from "../paths";
@@ -20,7 +20,7 @@ import { resolveCopilotHome } from "../copilot-config";
 import { collectGeminiUsage } from "../usage-collectors/gemini";
 import { collectCursorUsage } from "../usage-collectors/cursor";
 import { collectCopilotUsage } from "../usage-collectors/copilot";
-import { collectOpenCodeUsage, openCodeDatabases } from "../usage-collectors/opencode";
+import { collectOpenCodeUsage, openCodeAuthFile, openCodeDatabases } from "../usage-collectors/opencode";
 import { collectPiUsage, piSessionRoots } from "../usage-collectors/pi";
 import { queryReadonlySqlite } from "../sqlite-readonly";
 import { claudeStoreDir, codexRolloutCwd } from "../conversation-search";
@@ -119,16 +119,19 @@ async function foldJsonlFiles(
  */
 const foldedTranscripts = new Map<string, string>();
 let foldedHistoryStamp: string | null = null;
-let foldedInputsStamp = "";
+let foldedCatalog = "";
 
-/** Stamps every candidate it keeps in `seen`; returns only those not yet in the history. */
-function transcriptsToRead(files: string[], notBefore: number, seen: Map<string, string>): string[] {
+/**
+ * Stamps every candidate it keeps in `seen`; returns only those not yet in the history.
+ * `extraStamp` adds per-file fold inputs, so a change to them rereads only that file.
+ */
+function transcriptsToRead(files: string[], notBefore: number, seen: Map<string, string>, extraStamp: (file: string) => string = () => ""): string[] {
 	return files.filter((file) => {
 		let stat: import("node:fs").Stats;
 		try { stat = statSync(file); } catch { return false; }
 		// A transcript is only ever appended to, so its records are no newer than its mtime.
 		if (stat.mtimeMs < notBefore) return false;
-		const stamp = `${stat.size}:${stat.mtimeMs}`;
+		const stamp = `${stat.size}:${stat.mtimeMs}${extraStamp(file)}`;
 		seen.set(file, stamp);
 		return foldedTranscripts.get(file) !== stamp;
 	});
@@ -158,8 +161,7 @@ export function claudeBillingHook(apiKeySessions: ReadonlySet<string> = new Set(
 	const parents = new Map<string, UsageBilling | undefined>();
 	return (state, file, text) => {
 		const parent = claudeParentTranscript(file);
-		const session = sessionOf(parent ?? file);
-		const launched: UsageBilling | undefined = session && apiKeySessions.has(session) ? "api" : undefined;
+		const launched: UsageBilling | undefined = launchedOnApiKey(file, apiKeySessions) ? "api" : undefined;
 		if (!parent) { state.fileBilling = claudeTranscriptBilling(text) ?? launched; return; }
 		if (!parents.has(parent)) {
 			let billing: UsageBilling | undefined;
@@ -170,13 +172,19 @@ export function claudeBillingHook(apiKeySessions: ReadonlySet<string> = new Set(
 	};
 }
 
+/** Whether a Claude transcript, or the session a subagent belongs to, ran in a dev3 API-profile pane. */
+function launchedOnApiKey(file: string, apiKeySessions: ReadonlySet<string>): boolean {
+	const session = sessionOf(claudeParentTranscript(file) ?? file);
+	return !!session && apiKeySessions.has(session);
+}
+
 /** Claude conversations whose dev3 pane ran on an API-key profile, finished tasks included. */
 async function apiKeyClaudeSessions(): Promise<Set<string>> {
 	const sessions = new Set<string>();
 	const profiles = listClaudeApiProfileIds();
 	if (profiles.size === 0) return sessions;
 	let projects: Project[];
-	try { projects = await loadProjects(); } catch { return sessions; }
+	try { projects = [...await loadProjects(), ...await loadVirtualProjects()]; } catch { return sessions; }
 	for (const project of projects) {
 		let tasks: Task[];
 		try { tasks = await loadTasks(project); } catch { continue; }
@@ -218,18 +226,19 @@ export function getAgentUsage(params?: { since?: string } | void): Promise<Agent
 }
 
 async function scanAgentUsage(notBefore: number): Promise<AgentUsageReport> {
-	// Pricing identity and API-profile billing are stamped only when a file is read, so a change to either rereads everything.
+	// Records get their catalog pricing identity only when read, so a catalog change rereads everything.
 	const catalog = loadModelCatalog();
+	const catalogStamp = JSON.stringify(catalog);
+	if (usageHistoryStamp() !== foldedHistoryStamp || catalogStamp !== foldedCatalog) foldedTranscripts.clear();
 	const apiKeySessions = await apiKeyClaudeSessions();
-	const foldInputsStamp = JSON.stringify([catalog, [...apiKeySessions].sort()]);
-	if (usageHistoryStamp() !== foldedHistoryStamp || foldInputsStamp !== foldedInputsStamp) foldedTranscripts.clear();
 	const trustedStamp = foldedHistoryStamp;
 	const seen = new Map<string, string>();
 	const claudeState = newUsageState();
 	const claudeFiles: string[] = [];
 	// A managed account's store is often a symlink onto the home one; read it once.
 	for (const dir of uniqueRealDirs(claudeProjectRoots())) collectTranscriptFiles(dir, claudeFiles);
-	const claudeToRead = transcriptsToRead(claudeFiles, notBefore, seen);
+	// API-profile billing is stamped when a file is read, so a file entering or leaving that set is reread.
+	const claudeToRead = transcriptsToRead(claudeFiles, notBefore, seen, (file) => launchedOnApiKey(file, apiKeySessions) ? ":api" : "");
 	const unread = await foldJsonlFiles(claudeToRead, claudeState, foldClaudeEntry, claudeBillingHook(apiKeySessions));
 
 	const codexState = newUsageState();
@@ -248,7 +257,7 @@ async function scanAgentUsage(notBefore: number): Promise<AgentUsageReport> {
 		() => collectGeminiUsage(states.gemini, homedir()),
 		() => collectCursorUsage(states.cursor, DEV3_HOME),
 		() => collectCopilotUsage(states.copilot, resolveCopilotHome()),
-		() => collectOpenCodeUsage(states.opencode, openCodeDatabases(homedir()), queryReadonlySqlite,
+		() => collectOpenCodeUsage(states.opencode, openCodeDatabases(homedir()), queryReadonlySqlite, openCodeAuthFile(homedir()),
 			(db, error) => log.warn("OpenCode usage store unreadable (skipped)", { db, error: String(error) })),
 		() => collectPiUsage(states.pi, "pi", piSessionRoots("pi", homedir(), listAgentDirAccountDirs("pi"))),
 		() => collectPiUsage(states.omp, "omp", piSessionRoots("omp", homedir(), listAgentDirAccountDirs("omp"))),
@@ -283,7 +292,7 @@ async function scanAgentUsage(notBefore: number): Promise<AgentUsageReport> {
 		if (notBefore === -Infinity) foldedTranscripts.clear();
 		for (const [file, stamp] of seen) foldedTranscripts.set(file, stamp);
 		foldedHistoryStamp = usageHistoryStamp();
-		foldedInputsStamp = foldInputsStamp;
+		foldedCatalog = catalogStamp;
 	}
 	const resolveRate = await getPricingResolver();
 	const reports = (Object.entries(retained) as [AgentUsageSource, UsageState][])
@@ -470,6 +479,7 @@ export async function getTaskAgentUsage(project: Project, task: Task): Promise<T
 	const workingDir = taskWorkingDir(project, task);
 	const state = newUsageState();
 	const ownClaude = taskClaudeFiles(workingDir);
+	// Task totals carry no billing split, so the API-profile launch record is not loaded here.
 	await foldJsonlFiles(ownClaude, state, foldClaudeEntry, claudeBillingHook());
 	const rollouts = allCodexRollouts();
 	const ownCodex = taskCodexFiles(rollouts, workingDir);
