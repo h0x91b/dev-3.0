@@ -82,6 +82,7 @@ import { resolveResumableSessionIds } from "../agent-transcripts";
 import * as pty from "../pty-server";
 import { giveWindowRoom, splitAgentColumnPane } from "../agent-column";
 import * as agents from "../agents";
+import { exitKey, lastTurn, resetExtraAgentExitStateForTests } from "../extra-agent-exit-state";
 
 const project = { id: "p1", name: "P", path: "/repo" } as Project;
 const mainPane: PaneSessionEntry = { main: true, agentCmd: "claude", agentId: "builtin-claude", configId: "c", sessionId: "never-created", accountId: "acct-old" };
@@ -142,6 +143,23 @@ describe("first launch ended before a conversation was created", () => {
 		expect(splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%1", columnPaneIds: [] }));
 		expect(sessionStateWrites().every(([, , updates]) => updates.sessionState !== null)).toBe(true);
 		expect(outcome).toMatchObject({ result: { panes: [{ mode: "fresh-session" }, { index: 1, mode: "exact", status: "resumed", sessionId: "s-codex" }] } });
+	});
+
+	it("marks a resumed extra pane idle for dev3 agent exit when its agent reports turns", async () => {
+		resetExtraAgentExitStateForTests();
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
+		await resumeTaskSession("t1");
+
+		expect(lastTurn.get(exitKey("t1", "%2"))).toMatchObject({ event: "Stop" });
+	});
+
+	it("leaves a resumed hookless agent unmarked: no prompt report would ever end that idle", async () => {
+		resetExtraAgentExitStateForTests();
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, { ...extraPane, agentCmd: "gemini", agentId: "builtin-gemini" }] } });
+		const outcome = await resumeTaskSession("t1");
+
+		expect(outcome).toMatchObject({ result: { panes: [{}, { index: 1, status: "resumed", paneId: "%2" }] } });
+		expect(lastTurn.has(exitKey("t1", "%2"))).toBe(false);
 	});
 
 	it("rebuilds the extra panes as one column in saved order, each anchored on the main pane and the ones before it", async () => {

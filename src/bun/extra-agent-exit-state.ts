@@ -49,6 +49,15 @@ export const pending = new Map<string, PendingExit>();
 
 export const exitKey = (taskId: string, paneId: string) => `${taskId}:${paneId}`;
 
+const MAX_TRACKED_PANES = 500;
+
+/** Record a pane's latest turn report as the newest entry, evicting the oldest past the cap. */
+export function rememberTurn(key: string, event: AgentTurnEvent): void {
+	lastTurn.delete(key);
+	lastTurn.set(key, { event, at: Date.now() });
+	while (lastTurn.size > MAX_TRACKED_PANES) lastTurn.delete(lastTurn.keys().next().value!);
+}
+
 const paneGeneration = new Map<string, number>();
 const taskGeneration = new Map<string, number>();
 const bump = (counts: Map<string, number>, key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -77,7 +86,7 @@ export function finishPendingExit(exit: PendingExit): void {
  */
 export function notePaneStartedIdle(taskId: string, paneId: string): void {
 	const key = exitKey(taskId, paneId);
-	if (!lastTurn.has(key)) lastTurn.set(key, { event: "Stop", at: Date.now() });
+	if (!lastTurn.has(key)) rememberTurn(key, "Stop");
 }
 
 /** The pane's agent is gone while the pane lives on: its open turn will never see a Stop. */

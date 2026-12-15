@@ -142,10 +142,13 @@ export function describeScheduledExit(result: Extract<CliAgentExitOutcome, { out
 	const head = result.already ? `Exit already scheduled for pane ${result.paneId} (${result.agent}).` : `Exit scheduled for pane ${result.paneId} (${result.agent}).`;
 	if (result.self) return `${head} It closes after your current turn ends. End your turn now.`;
 	if (result.wait === "now") return `${head} Closing it now.`;
-	const minutes = Math.round(result.deadlineSeconds / 60);
-	const force = `Add --now to close it right away.`;
-	if (result.wait === "turn-end") return `${head} It is mid-turn: it closes when that turn ends, or in ${minutes} min at the latest. ${force}`;
-	return `${head} dev3 has no turn report from this agent, so it closes after its next turn ends, or in ${minutes} min at the latest. ${force}`;
+	const latest = `or in ${formatDeadline(result.deadlineSeconds)} at the latest`;
+	if (result.wait === "turn-end") return `${head} It is mid-turn: it closes when that turn ends, ${latest}. --now never cuts a running turn.`;
+	return `${head} dev3 has no turn report from this agent, so it closes once a turn end is reported, ${latest}. Add --now to ask it to quit right away.`;
+}
+
+function formatDeadline(seconds: number): string {
+	return seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
 }
 
 function describePane(pane: ResumePaneReport): string {

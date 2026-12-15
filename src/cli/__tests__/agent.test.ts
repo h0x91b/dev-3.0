@@ -113,7 +113,7 @@ describe("agent exit", () => {
 		expect(sendRequest).toHaveBeenLastCalledWith(expect.anything(), "agent.exit", {
 			taskId: "seq:8", projectId: "project-2", sourceTaskId: context.taskId, selfPaneId: "%2", agentHandle: HANDLE, reason: "Review done",
 		}, expect.anything());
-		expect(output).toBe("Exit scheduled for pane %2 (Codex / High). It is mid-turn: it closes when that turn ends, or in 5 min at the latest. Add --now to close it right away.\n");
+		expect(output).toBe("Exit scheduled for pane %2 (Codex / High). It is mid-turn: it closes when that turn ends, or in 5 min at the latest. --now never cuts a running turn.\n");
 	});
 	it("says plainly what an exit of another agent waits on: nothing, or a turn report it never got", async () => {
 		respond({ ...scheduled, self: false, wait: "now" });
@@ -122,7 +122,12 @@ describe("agent exit", () => {
 		output = "";
 		respond({ ...scheduled, self: false, wait: "unknown" });
 		await exit({ agent: HANDLE });
-		expect(output).toBe("Exit scheduled for pane %2 (Codex / High). dev3 has no turn report from this agent, so it closes after its next turn ends, or in 5 min at the latest. Add --now to close it right away.\n");
+		expect(output).toBe("Exit scheduled for pane %2 (Codex / High). dev3 has no turn report from this agent, so it closes once a turn end is reported, or in 5 min at the latest. Add --now to ask it to quit right away.\n");
+	});
+	it("counts the hard-close deadline in seconds once less than a minute is left", async () => {
+		respond({ ...scheduled, self: false, already: true, wait: "unknown", deadlineSeconds: 42 });
+		await exit({ agent: HANDLE });
+		expect(output).toBe("Exit already scheduled for pane %2 (Codex / High). dev3 has no turn report from this agent, so it closes once a turn end is reported, or in 42 s at the latest. Add --now to ask it to quit right away.\n");
 	});
 	it("sends --now with a handle, and refuses it without one or with a value", async () => {
 		respond({ ...scheduled, self: false, wait: "now" });

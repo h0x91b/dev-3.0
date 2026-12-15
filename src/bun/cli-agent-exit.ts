@@ -1,11 +1,11 @@
 import type { Project, Task } from "../shared/types";
 import type { ApprovalReason } from "../shared/approval-reason";
-import { MAIN_AGENT_EXIT_MESSAGE, type CliAgentExitOutcome } from "../shared/agent-exit";
+import { MAIN_AGENT_EXIT_MESSAGE, type CliAgentExitOutcome, type ExtraAgentExitWait } from "../shared/agent-exit";
 import { LEGACY_AGENT_HANDLE_PREFIX, decodeAgentHandle } from "../shared/agent-handle";
 import { agentPaneRoles } from "./agent-message-target";
 import { resolveAgentExitTargets } from "./agent-graceful-exit";
 import { askSessionApproval, perTaskJoiner, sameRunAfterApproval } from "./cli-session-approval";
-import { EXTRA_AGENT_EXIT_DEADLINE_MS, type ExtraAgentExitWait, captureExitBinding, exitBindingRefusal, extraAgentLabel, scheduleExtraAgentExit, scheduledExtraAgentExitWait } from "./extra-agent-exit";
+import { captureExitBinding, extraAgentExitDeadlineMs, exitBindingRefusal, extraAgentLabel, scheduleExtraAgentExit, scheduledExtraAgentExitWait } from "./extra-agent-exit";
 import { AGENT_IDENTITY_UNSUPPORTED_DETAIL, resolveScheduledMessageAuthorPane } from "./scheduled-message-author";
 import { loadSettings } from "./settings";
 
@@ -62,7 +62,7 @@ async function performExit(opts: AgentExitOptions): Promise<CliAgentExitOutcome>
 	const agent = await extraAgentLabel(target.entry);
 	const outcome = ({ already, wait }: { already: boolean; wait: ExtraAgentExitWait }): CliAgentExitOutcome => ({
 		outcome: "scheduled", taskId: task.id, seq: task.seq, paneId, agent, self, already, wait,
-		deadlineSeconds: Math.round(EXTRA_AGENT_EXIT_DEADLINE_MS / 1000),
+		deadlineSeconds: Math.round(extraAgentExitDeadlineMs(task.id, paneId) / 1000),
 	});
 	// Before any dialog: a repeated call must not ask the user twice; `--now` hurries the one already scheduled.
 	const scheduled = scheduledExtraAgentExitWait(task.id, paneId, { now: opts.now && !self });

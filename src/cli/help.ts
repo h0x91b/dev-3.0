@@ -159,7 +159,7 @@ const COMMANDS: CommandHelp[] = [
 					"Asks the user first; Settings -> Tasks & Board can turn it off for the agent's own task only. Decline exits 10. A pane with no turn end within 5 minutes is closed hard.",
 					`The task's main agent or the AI Review agent cannot be closed: the main agent exits ${CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT}, anything that is not an extra agent exits ${CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA}.`,
 					"Another agent that is idle (or was just resumed) closes at once; the reply says what any wait is for.",
-					"--now (with --agent) Skip the wait: an idle or unknown agent is asked to quit at once, a mid-turn one is closed hard.",
+					"--now (with --agent) Skip the wait for an agent with no reported turn: it is asked to quit at once. A reported turn still runs to its end.",
 					"Asking twice for the same pane is harmless: the second call says the exit is already scheduled; with --now it hurries it.",
 				],
 			},

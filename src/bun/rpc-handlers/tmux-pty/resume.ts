@@ -596,7 +596,8 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 					const resumedSessionId = openCodeSessionId ?? freshSessionId ?? paneResume;
 					if (newPaneId) {
 						paneIdUpdates.push({ index: i, paneId: newPaneId, accountId, sessionId: resumedSessionId, projectLogin, openCodeSessionId });
-						notePaneStartedIdle(task.id, newPaneId);
+						// Only an agent with turn hooks ever reports the prompt that ends this idle; a hookless one would stay "idle" through its turns.
+						if (getAgentAdapter(resumeBaseCmd, resumeAgentFamily).hooksSpec()) notePaneStartedIdle(task.id, newPaneId);
 					}
 					reports[i] = { ...reports[i], status: "resumed", paneId: newPaneId ?? null, accountId: accountId ?? null, sessionId: resumedSessionId };
 					log.info("Resumed extra pane", { taskId: params.taskId.slice(0, 8), paneIndex: i, paneId: newPaneId, command: resumeCmd.slice(0, 100) });

@@ -13,7 +13,7 @@ vi.mock("../scheduled-message-author", () => ({
 	resolveScheduledMessageAuthorPane: vi.fn(),
 }));
 vi.mock("../extra-agent-exit", () => ({
-	EXTRA_AGENT_EXIT_DEADLINE_MS: 300_000,
+	extraAgentExitDeadlineMs: vi.fn(() => 300_000),
 	captureExitBinding: vi.fn(async () => ({ author: null, sessionId: "s-extra", rootPid: 1 })),
 	exitBindingRefusal: vi.fn(async () => null),
 	extraAgentLabel: vi.fn(async () => "Codex / High"),
@@ -26,7 +26,7 @@ import { getPushMessage } from "../rpc-handlers/shared-pure";
 import { agentPaneRoles } from "../agent-message-target";
 import { resolveAgentExitTargets } from "../agent-graceful-exit";
 import { resolveScheduledMessageAuthorPane } from "../scheduled-message-author";
-import { captureExitBinding, exitBindingRefusal, scheduleExtraAgentExit, scheduledExtraAgentExitWait } from "../extra-agent-exit";
+import { captureExitBinding, exitBindingRefusal, extraAgentExitDeadlineMs, scheduleExtraAgentExit, scheduledExtraAgentExitWait } from "../extra-agent-exit";
 import { loadSettings } from "../settings";
 import { _resetAgentRequestsForTests, resolveAgentRequest, voidAgentRequest } from "../agent-requests";
 
@@ -180,7 +180,8 @@ describe("dev3 agent exit — confirmation", () => {
 		vi.mocked(scheduledExtraAgentExitWait).mockReturnValue("now");
 		vi.mocked(resolveScheduledMessageAuthorPane).mockResolvedValue({ ok: true, paneId: "%2" });
 		const handle = encodeAgentHandle({ paneId: "%2", sessionId: null, paneToken: "token", agentProcess: "77@Mon Jan 1 00:00:00 2024" });
-		await expect(exit({ requester: null, selfPaneId: null, agentHandle: handle, now: true })).resolves.toMatchObject({ already: true, wait: "now" });
+		vi.mocked(extraAgentExitDeadlineMs).mockReturnValueOnce(42_400);
+		await expect(exit({ requester: null, selfPaneId: null, agentHandle: handle, now: true })).resolves.toMatchObject({ already: true, wait: "now", deadlineSeconds: 42 });
 		expect(scheduledExtraAgentExitWait).toHaveBeenLastCalledWith(task.id, "%2", { now: true });
 		await exit({ now: true });
 		expect(scheduledExtraAgentExitWait).toHaveBeenLastCalledWith(task.id, "%2", { now: false });
