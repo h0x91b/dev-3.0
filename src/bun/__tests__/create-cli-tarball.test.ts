@@ -58,4 +58,12 @@ describe.skipIf(process.platform === "win32")("CLI release public assets", () =>
 		expect(result.status).not.toBe(0);
 		expect(result.stdout).toContain("dist/sw.js missing");
 	});
+
+	it("treats an absent public directory as an empty inventory, like the desktop bundle", () => {
+		const dir = fixture();
+		rmSync(join(dir, "src/mainview/public"), { recursive: true });
+		const result = pack(dir);
+		expect(result.status, result.stdout + result.stderr).toBe(0);
+		expect(result.stdout).not.toContain("missing");
+	});
 });

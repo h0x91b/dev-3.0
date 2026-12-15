@@ -63,6 +63,8 @@ cp ./dist/index.html "$STAGE_DIR/dist/"
 [ -d ./dist/assets ] && cp -r ./dist/assets "$STAGE_DIR/dist/assets"
 # Use the public directory as the inventory, but ship Vite's built copies.
 # Missing assets must fail packaging instead of becoming the SPA HTML at runtime.
+# Keep in step with publicAssetCopyEntries() in electrobun.config.ts (desktop bundle).
+shopt -s nullglob
 for asset in ./src/mainview/public/*; do
   name="$(basename "$asset")"
   if [ ! -e "./dist/$name" ]; then
@@ -71,6 +73,7 @@ for asset in ./src/mainview/public/*; do
   fi
   cp -R "./dist/$name" "$STAGE_DIR/dist/$name"
 done
+shopt -u nullglob
 cp -r ./dist/workers "$STAGE_DIR/dist/workers"
 cp -r ./src/assets/artifact-template "$STAGE_DIR/artifact-template"
 
