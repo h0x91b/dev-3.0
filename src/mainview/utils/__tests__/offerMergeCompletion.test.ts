@@ -162,14 +162,12 @@ describe("offerMergeCompletion", () => {
 			labels: [],
 			overview: "some overview",
 		};
-		const onOpenTask = vi.fn();
 
 		await offerMergeCompletion({
 			context: { ...wireContext, subject },
 			t,
 			fingerprint: "fp-1",
 			onComplete: vi.fn(),
-			onOpenTask,
 		});
 
 		expect(mockedConfirm).toHaveBeenCalledWith(
@@ -181,7 +179,6 @@ describe("offerMergeCompletion", () => {
 					seqLabel: "99",
 					projectName: "Beta",
 					priority: "P1",
-					onClick: onOpenTask,
 				}),
 			}),
 		);

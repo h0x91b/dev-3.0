@@ -54,8 +54,6 @@ export interface OfferMergeCompletionParams {
 	 * completes the live task through `moveTaskToStatus`).
 	 */
 	onComplete: () => void;
-	/** Opens the task subject from the dialog and intentionally follows the Not now path. */
-	onOpenTask?: () => void;
 	/** Runs once the offer is on its task — the App path uses it to tell a user who is looking elsewhere. */
 	onOffered?: () => void;
 }
@@ -107,7 +105,7 @@ function resolveContext(context: MergeCompletionContext) {
 export async function offerMergeCompletion(
 	params: OfferMergeCompletionParams,
 ): Promise<OfferMergeCompletionOutcome> {
-	const { context, t, reserve = false, force = false, onComplete, onOpenTask, onOffered } = params;
+	const { context, t, reserve = false, force = false, onComplete, onOffered } = params;
 	const { taskId, projectId, taskTitle, branchName, info } = resolveContext(context);
 
 	let fingerprint = params.fingerprint;
@@ -135,7 +133,7 @@ export async function offerMergeCompletion(
 		const isNew = !hasCompletionOffer(taskId, "merge");
 		const answer = offerCompletion({
 			taskId, projectId, kind: "merge", branchName,
-			dialogInfo: onOpenTask ? { ...info, onClick: onOpenTask } : info,
+			dialogInfo: info,
 			signal: abort.signal,
 		});
 		if (isNew) onOffered?.();

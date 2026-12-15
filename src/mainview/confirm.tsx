@@ -70,8 +70,13 @@ export interface ConfirmOptions {
 		priority?: TaskPriority;
 		/** Resolved task labels; shown as read-only chips below the body. */
 		labels?: Label[];
-		/** Optional action for opening the subject task; resolves the dialog as "Not now". */
+		/**
+		 * Makes the card's title open the subject task. It runs before the dialog closes
+		 * as "Not now", so a caller that must not answer aborts `signal` here first.
+		 */
 		onClick?: () => void;
+		/** Tooltip on that title: what opening the task does to the question. */
+		openHint?: string;
 	};
 	/** Why the agent asks (`--reason`), shown under the subject card as plain text. */
 	reason?: ApprovalReason;
@@ -446,9 +451,13 @@ function ConfirmDialog({ pending, close }: { pending: PendingConfirm; close: (re
 						tone={dangerTone ? "danger" : pending.outcomeCards ? "neutral" : "accent"}
 						{...(pending.info.onClick ? {
 							onTitleClick: () => {
-								close(false);
-								pending.info?.onClick?.();
+								try {
+									pending.info?.onClick?.();
+								} finally {
+									close(false);
+								}
 							},
+							titleHint: pending.info.openHint,
 						} : {})}
 					/>
 				)}
