@@ -177,6 +177,23 @@ export function assertDev3HomeIsSandboxed(root: string): void {
 	);
 }
 
+/**
+ * For a suite that deletes a store file under the dev3 data root: throws unless a
+ * Vitest config sandboxed this process. A bare `bun test` started below a
+ * `bunfig.toml` never runs `test-bun-runner-guard.ts`, so this is the last check.
+ */
+export function requireTestSandbox(env: Record<string, string | undefined> = process.env): string {
+	const root = env.DEV3_TEST_ROOT?.trim();
+	if (!root) {
+		throw new Error(
+			"Refusing to run: DEV3_TEST_ROOT is unset, so no Vitest config sandboxed HOME. " +
+				"Run this suite with `bunx vitest run --config <config>`, never a bare `bun test`.",
+		);
+	}
+	assertDev3HomeIsSandboxed(root);
+	return root;
+}
+
 export function cleanupTestIsolation(root: string, socketRoot?: string): void {
 	if (!root.includes(`${join("dev3-tests", "")}`)) {
 		throw new Error(`Refusing to clean a non-test path: ${root}`);

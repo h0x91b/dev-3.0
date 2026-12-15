@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { join, resolve } from "node:path";
+import { requireTestSandbox } from "../../../test-isolation";
+
+const REPO_ROOT = resolve(__dirname, "../../..");
+const STORES = ["projects.json", "virtual-projects.json", "settings.json"];
+const TARGET = "src/cli/__tests__/import-current-session.test.ts";
+
+function seededHome(): string {
+	const home = mkdtempSync(join(requireTestSandbox(), "bare-bun-test-"));
+	mkdirSync(join(home, ".dev3.0"), { recursive: true });
+	for (const store of STORES) writeFileSync(join(home, ".dev3.0", store), `{"seed":"${store}"}`);
+	return home;
+}
+
+describe("bare bun test guard", () => {
+	// Each directory a developer may start `bun test` from has its own bunfig.toml.
+	for (const cwd of [".", "src/bun", "src/cli", "src/mainview"]) {
+		it(`refuses to start from ${cwd} and leaves the stores alone`, () => {
+			const home = seededHome();
+			const target = resolve(REPO_ROOT, TARGET);
+			const result = spawnSync("bun", ["test", target], {
+				cwd: resolve(REPO_ROOT, cwd),
+				env: { PATH: process.env.PATH, HOME: home },
+				encoding: "utf8",
+				timeout: 30_000,
+			});
+
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain("skips the Vitest configs");
+			for (const store of STORES) {
+				expect(readFileSync(join(home, ".dev3.0", store), "utf8")).toBe(`{"seed":"${store}"}`);
+			}
+		});
+	}
+});
+
+describe("requireTestSandbox", () => {
+	it("throws when no Vitest config set up the sandbox", () => {
+		expect(() => requireTestSandbox({})).toThrow(/DEV3_TEST_ROOT is unset/);
+	});
+
+	it("returns the run root inside a configured sandbox", () => {
+		expect(requireTestSandbox()).toBe(process.env.DEV3_TEST_ROOT);
+	});
+});

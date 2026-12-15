@@ -1,0 +1,22 @@
+# Refuse a bare `bun test` instead of sandboxing it
+
+## Context
+An agent ran `bun test src/cli` in a worktree. Bun's own runner reads none of the three Vitest configs, so `configureTestIsolation` never ran and `HOME` stayed the developer's real one. Within three seconds the live `~/.dev3.0/projects.json` and `virtual-projects.json` were gone and `settings.json` was deleted; the app showed an empty board and later rewrote settings with defaults.
+
+## Investigation
+Each of the 95 `src/cli` test files was run alone under `bun test` with a throwaway `HOME` seeded with the three store files. Two files touched them: `import-current-session.test.ts` deletes `projects.json` and `virtual-projects.json` in `beforeEach`/`afterEach`, and `context.test.ts` deletes `settings.json` (`rmSync(SETTINGS_FILE, { force: true })`). Both are correct under Vitest, where `HOME` is the run sandbox.
+
+Bun reads `bunfig.toml` only from the working directory, not from a parent. A preload in the root `bunfig.toml` aborted a run started from the repo root, but a run from `src/cli` loaded every suite.
+
+## Decision
+- `test-bun-runner-guard.ts` prints which command to use and exits 1. Four `bunfig.toml` files preload it: the repo root and the three Vitest roots (`src/bun`, `src/cli`, `src/mainview`).
+- `requireTestSandbox()` in `test-isolation.ts` throws unless `DEV3_TEST_ROOT` is set and the dev3 data root resolves inside it. The two suites above call it at module load, and so does `context-virtual.test.ts`, which overwrote the live `virtual-projects.json` when every suite ran in one Bun process. A `bun test` started from a deeper directory (`src/cli/__tests__`) then leaves the three stores as they were.
+- `src/cli/__tests__/bare-bun-test-guard.test.ts` spawns `bun test` from each of the four directories with a seeded fixture `HOME` and asserts the refusal and untouched stores.
+
+## Alternatives considered
+- Sandbox in the preload (call `configureTestIsolation`) and let the run go on: the suites are written for Vitest (`vi.hoisted`, module mocks, `setupFiles`, `globalSetup`), so a sandboxed Bun run still gives results nobody should trust. No suite in the repo uses `bun:test` any more, so refusing breaks nothing.
+- A `bunfig.toml` in every `__tests__` directory: dozens of files to keep in step for a rare working directory.
+- `requireTestSandbox()` in every suite that deletes under the data root: about a hundred files, most of which save and restore what they touch.
+
+## Risks
+A bare `bun test` started from a directory with no `bunfig.toml` still loads suites; only the three guarded suites refuse there. A new suite that deletes a store file unconditionally should call `requireTestSandbox()`.
