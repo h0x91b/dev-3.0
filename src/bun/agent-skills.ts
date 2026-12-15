@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createLogger } from "./logger";
@@ -2190,6 +2190,14 @@ function installOpenAiMetadata(home: string): void {
 	}
 }
 
+function resolvedPath(path: string): string | null {
+	try {
+		return realpathSync(path);
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Install the dev3 skill into all supported AI agent directories
  * and update ~/.agents/AGENTS.md.
@@ -2211,8 +2219,10 @@ export async function installAgentSkills(options: InstallAgentSkillsOptions = {}
 	installClaudeConfigDir(defaultClaudeDir, home);
 	// A relative pin names a different dir per worktree, so only launches can provision it.
 	const serverClaude = claudeConfigLocation(process.env, home);
+	const claudeConfigDirs = [defaultClaudeDir];
 	if (serverClaude.pinned && isAbsolute(serverClaude.dir) && serverClaude.dir !== defaultClaudeDir) {
 		installClaudeConfigDir(serverClaude.dir, home);
+		claudeConfigDirs.push(serverClaude.dir);
 	}
 
 	// Install Codex-specific skill (hook-aware + shell note)
@@ -2245,10 +2255,22 @@ export async function installAgentSkills(options: InstallAgentSkillsOptions = {}
 		});
 	}
 
+	// A generic dir symlinked onto a hook-aware one must not overwrite its SKILL.md or PROTOCOL.md.
+	const hookAwareSkillDirs = new Set(
+		[...claudeConfigDirs.map((dir) => join(dir, "skills", "dev3")), codexSkillDir, ompSkillDir]
+			.map(resolvedPath)
+			.filter((path): path is string => path !== null),
+	);
+
 	// Install generic skill for all other agents
 	for (const dir of GENERIC_SKILL_DIRS) {
 		const skillDir = `${home}/${dir}`;
 		const skillFile = `${skillDir}/SKILL.md`;
+		const resolvedSkillDir = resolvedPath(skillDir);
+		if (resolvedSkillDir && hookAwareSkillDirs.has(resolvedSkillDir)) {
+			log.info("Agent skill dir aliases a hook-aware skill; skipped", { path: skillDir, target: resolvedSkillDir });
+			continue;
+		}
 		try {
 			mkdirSync(skillDir, { recursive: true });
 			if (compact) writeFileSync(`${skillDir}/PROTOCOL.md`, getGenericSkillContent(), "utf-8");

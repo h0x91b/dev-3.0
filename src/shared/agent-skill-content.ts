@@ -377,23 +377,19 @@ Acting on another task? Pass \`--reason "<why>"\`: its approval dialog shows it.
 - Delivery waits for ~${AGENT_MESSAGE_HOLD_IDLE_SECONDS}s of quiet on that pane (~${AGENT_MESSAGE_HOLD_HUMAN_IDLE_SECONDS}s while the user types, at once on Enter). Messages arriving together become ONE turn and never corrupt a typed line; expect a reply about ${AGENT_MESSAGE_HOLD_IDLE_SECONDS} seconds after the peer writes.
 `;
 
-// Full manual status management — for agents without lifecycle hooks (Gemini, etc.),
-// and Cursor, whose hooks are only a safety net under this protocol.
-const skillStatusManual = (mode: ProtocolMode): string => `
-1. **Start of every turn** — \`~/.dev3.0/bin/dev3 task move --status in-progress --if-status-not review-by-ai\`.
-2. **End of every turn** — before your response you MUST move to **\`user-questions\`** (input needed; default while incomplete) or **\`review-by-user\`** (complete from your side).
-3. **\`in-progress\` is transient** — it MUST NEVER survive your response.
-
-Already in the target status is fine.
-${SKILL_CUSTOM_COLUMNS}${skillCompletionRequest(mode)}`;
-
-// Generic skill directories can be shared with Claude Code. Select the lifecycle
-// owner before falling back to the manual protocol for agents such as Cursor.
+// Manual status management, named per agent so none has to guess whether its hooks
+// own transitions: Copilot's and Cursor's hooks run too, but only as a safety net.
 const skillStatusGeneric = (mode: ProtocolMode): string => `
 ## Task status management (CRITICAL — NON-NEGOTIABLE)
 
-Follow an injected protocol whose hooks own normal transitions; never repeat them with \`dev3 task move\`. Claude Code without one: read \`PROTOCOL.md\` beside this \`SKILL.md\` for hook-aware rules, not manual ones. No hook-owned transitions? Use manual rules, even with safety-net hooks:
-${skillStatusManual(mode)}`;
+Cursor, Copilot, OpenCode, Gemini, any other agent: manual rules below, even with safety-net hooks. A launch-injected protocol saying hooks own status (Claude Code, Codex, omp, pi, agy) wins; don't repeat its moves.
+
+1. **Start of every turn** — \`~/.dev3.0/bin/dev3 task move --status in-progress --if-status-not review-by-ai\`.
+2. **End of every turn** — before your final response you MUST move to **\`user-questions\`** (input needed; default while incomplete; UI: "Has Questions") or **\`review-by-user\`** (complete from your side; UI: "Your Review").
+3. **\`in-progress\` is transient** — it MUST NEVER survive your final response.
+
+A move failing because the task is already there is fine.
+${SKILL_CUSTOM_COLUMNS}${skillCompletionRequest(mode)}`;
 
 // Simplified status management — for Claude Code (hooks handle everything automatically)
 const skillStatusHooks = (mode: ProtocolMode): string => `
