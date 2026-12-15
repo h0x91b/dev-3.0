@@ -1649,12 +1649,17 @@ describe("GlobalHeader — narrow viewport action sheet", () => {
 
 	// A server that lost folder access breaks every terminal; the phone is where the old toast went unseen.
 	it("keeps the stale tmux server warning on the bar, icon-only, instead of folding it into the sheet", async () => {
+		const user = userEvent.setup();
 		mockedApi.request.getTmuxServerNotice.mockResolvedValueOnce({ predatesLaunchd: false, staleBinary: "deleted" });
 		renderHeader({ screen: "project", projectId: "p1" }, [project1, project2], vi.fn());
 		const pill = await screen.findByTestId("tmux-server-pill");
 		expect(pill).toHaveAccessibleName(/^Restart terminals: /);
 		expect(pill).toHaveTextContent("");
-		expect(screen.queryByTestId("header-action-sheet")).not.toBeInTheDocument();
+
+		await user.click(screen.getByLabelText("More"));
+		const sheet = screen.getByTestId("header-action-sheet");
+		expect(within(sheet).queryByTestId("tmux-server-pill")).not.toBeInTheDocument();
+		expect(screen.getAllByTestId("tmux-server-pill")).toEqual([pill]);
 	});
 
 	it("folds the memory readout off the header and into the sheet", async () => {

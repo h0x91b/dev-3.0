@@ -141,7 +141,7 @@ grants keep working after restarts and updates. The job runs a hardlinked copy o
 access, though: once an update or a reinstall replaces the app, macOS stops crediting the running
 server. While the server runs a deleted or replaced copy, a "Restart terminals" warning stays in the
 app header, in the desktop app and in remote and mobile browsers alike. A server started by an older version keeps the old
-behaviour until it exits — dev-3.0 shows a warning toast at launch while one is running. It exits
+behaviour until it exits — dev-3.0 shows the same "Restart terminals" warning in its header while one is running. It exits
 on its own once no task has a terminal open, at your next log-out, or at once if you run
 `tmux -L dev3 kill-server` and accept losing every running task terminal. Homebrew, PATH and custom tmux binaries still start the old way,
 because macOS would judge them as themselves rather than as dev-3.0 — for those, and for an old
