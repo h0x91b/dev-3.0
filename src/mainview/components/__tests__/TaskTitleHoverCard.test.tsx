@@ -135,7 +135,7 @@ describe("TaskTitleHoverCard — agents row", () => {
 		renderCard({ agentId: "builtin-claude", accountId: null, projectId: "p9" });
 		await userEvent.setup().hover(screen.getByText("trigger"));
 		await screen.findByText("Project login");
-		expect(api.request.getProjectClaudeLogin).toHaveBeenCalledWith({ projectId: "p9" });
+		expect(api.request.getProjectClaudeLogin).toHaveBeenCalledWith({ projectId: "p9", purpose: "usage" });
 	});
 
 	it("shows the preset login for an agent whose preset pins the config dir", async () => {

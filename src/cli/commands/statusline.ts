@@ -21,13 +21,12 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { withFileLock } from "../../bun/file-lock";
 import { type AgentAccountIdentity, parseClaudeIdentity } from "../../shared/agent-accounts";
-import { claudeConfigLocation, claudeLoginDigest, launchClaudeConfigLocation, managedClaudeAccountIdForConfigDir } from "../../shared/claude-config-dir";
+import { claudeConfigLocation, claudeDumpFilePath, claudeLoginDigest, explicitClaudeConfigDir, managedClaudeAccountIdForConfigDir } from "../../shared/claude-config-dir";
 import { resolveDev3Home } from "../../shared/dev3-home";
 import {
 	type AgentRateLimitSnapshot,
@@ -40,9 +39,6 @@ import {
 } from "../../shared/rate-limits";
 
 export const RATE_LIMITS_DIR = join(homedir(), ".dev3.0", "data", "rate-limits");
-export const CLAUDE_RATE_LIMIT_DUMP_PATH = join(RATE_LIMITS_DIR, "claude.json");
-export const CLAUDE_ACCOUNT_RATE_LIMITS_DIR = join(RATE_LIMITS_DIR, "claude");
-export const CLAUDE_CONFIG_DIR_RATE_LIMITS_DIR = join(RATE_LIMITS_DIR, "claude-config-dirs");
 
 const SAFE_ACCOUNT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -143,8 +139,8 @@ export function claudeDumpOwner(
 	cwd: string,
 	dev3Home: string,
 ): ClaudeDumpOwner {
-	const { dir, pinned } = launchClaudeConfigLocation(env, {}, home, cwd);
-	if (!pinned) return { accountId: null, configDir: null };
+	const dir = explicitClaudeConfigDir(env.CLAUDE_CONFIG_DIR, home, cwd);
+	if (!dir) return { accountId: null, configDir: null };
 	const accountId = managedClaudeAccountIdForConfigDir(dir, dev3Home);
 	return accountId ? { accountId, configDir: null } : { accountId: null, configDir: dir };
 }
@@ -178,30 +174,6 @@ export function statusLineAccountLabel(
 		: identity?.email;
 	const clean = name?.replace(/[\x00-\x1f\x7f]/g, "").trim();
 	return clean || null;
-}
-
-/**
- * Where a statusLine dump for `accountId` is written. A managed account writes
- * ONLY its own per-account file; a project-pinned `CLAUDE_CONFIG_DIR` writes one
- * file per directory; only an unset config dir writes the shared claude.json. Keeping
- * them apart stops one login from clobbering another's slot - the cause of
- * accounts vanishing from the rate-limit panel the moment another account ran,
- * and of pinned logins' usage showing under the default `~/.claude` login.
- */
-export function claudeDumpFilePath(
-	accountId: string | null,
-	baseDir: string = RATE_LIMITS_DIR,
-	configDir: string | null = null,
-): string {
-	if (accountId) return join(baseDir, "claude", `${accountId}.json`);
-	if (configDir) return join(baseDir, "claude-config-dirs", `${configDirDumpName(configDir)}.json`);
-	return join(baseDir, "claude.json");
-}
-
-/** A filesystem-safe, stable name for a config dir's dump. The dir itself is
- *  stored inside the dump, so the hash never has to be reversed. */
-export function configDirDumpName(configDir: string): string {
-	return createHash("sha256").update(configDir).digest("hex").slice(0, 16);
 }
 
 export async function saveClaudeUsage(
@@ -247,8 +219,8 @@ export async function saveClaudeUsage(
 }
 
 export function readClaudeDumpIdentity(env: Record<string, string | undefined>, home: string, cwd: string): AgentAccountIdentity | null {
-	const { claudeJson } = launchClaudeConfigLocation(env, {}, home, cwd);
-	return parseClaudeIdentity(readJsonFile(claudeJson));
+	const dir = explicitClaudeConfigDir(env.CLAUDE_CONFIG_DIR, home, cwd) ?? home;
+	return parseClaudeIdentity(readJsonFile(join(dir, ".claude.json")));
 }
 
 async function recordClaudeStatusLine(payload: unknown, identity: AgentAccountIdentity | null): Promise<AgentRateLimitSnapshot | null> {

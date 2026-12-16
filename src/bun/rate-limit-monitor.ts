@@ -49,7 +49,7 @@ import { loadProjects, loadTasks, loadVirtualProjects } from "./data";
 import { TERMINAL_STATUSES, getTaskTitle } from "../shared/types";
 import type { Project, Task, TaskStatus } from "../shared/types";
 import { claudeAccountDir, claudeAccountForIdentity, listClaudeAccountDirs, listCodexAccountDirs, readClaudeConfigDirIdentity } from "./agent-accounts";
-import { claudeLoginDigest, managedClaudeAccountIdForConfigDir } from "../shared/claude-config-dir";
+import { CLAUDE_PIN_DUMPS, claudeDumpFilePath, claudeLoginDigest, managedClaudeAccountIdForConfigDir } from "../shared/claude-config-dir";
 import { DEV3_HOME } from "./paths";
 import { createLogger } from "./logger";
 import { loadSettings } from "./settings";
@@ -563,11 +563,11 @@ export function combineLoginSnapshots(existing: AgentRateLimitSnapshot, snapshot
 // An undated reading inherits the last active deadline, so apply readings in capture order.
 export function readClaudeSnapshotsInOrder(root: string, accountIds: ReadonlySet<string>): AgentRateLimitSnapshot[] {
 	// Only the dump owner distinguishes concurrent sessions. Never substitute the registry's active account.
-	const readings = [readClaudeSnapshot(join(root, "claude.json"), { kind: "system" })];
+	const readings = [readClaudeSnapshot(claudeDumpFilePath(null, root), { kind: "system" })];
 	for (const accountId of accountIds) {
-		readings.push(readClaudeSnapshot(join(root, "claude", `${accountId}.json`), { kind: "managed", accountId }));
+		readings.push(readClaudeSnapshot(claudeDumpFilePath(accountId, root), { kind: "managed", accountId }));
 	}
-	const pins = join(root, "claude-config-dirs");
+	const pins = join(root, CLAUDE_PIN_DUMPS);
 	for (const name of listJsonFiles(pins).sort()) {
 		readings.push(readClaudeSnapshot(join(pins, name), { kind: "pinned" }));
 	}

@@ -19,7 +19,7 @@ import { ROUTABLE_ACCOUNT_KINDS, isAgentDirAccountKind, isAutoAccountId, isRouta
 import { autoDefaultApplies, exclusionKey, systemLoginExclusionKey, type AutoAccountPreview } from "../../shared/account-routing";
 import { previewAutoAccount as previewAutoAccountNow } from "../account-router";
 import { loadSettings, saveSettings } from "../settings";
-import { launchClaudeConfigLocation, pinnedClaudeConfigDir } from "../../shared/claude-config-dir";
+import { explicitClaudeConfigDir, pinnedClaudeConfigDir } from "../../shared/claude-config-dir";
 import * as accounts from "../agent-accounts";
 import { ACCOUNT_LOGIN_SESSION_PREFIX, accountLogins } from "../account-login-terminal";
 import { getPtyPort } from "../pty-server";
@@ -271,18 +271,12 @@ function projectClaudeBackend(env: Record<string, string>): ProjectClaudeBackend
 
 /** Which Claude login a project's sessions use. Read on demand so an edit to
  *  `.dev3/config*.json` shows on the next open of the launch dialog. */
-async function getProjectClaudeLogin(params: { projectId: string; purpose?: "usage" }): Promise<ProjectClaudeLogin> {
+async function getProjectClaudeLogin(params: { projectId: string; purpose: "launch" | "usage" }): Promise<ProjectClaudeLogin> {
 	try {
 		const project = await data.getProject(params.projectId);
 		const env = await resolveProjectEnv(project);
-		// The picker follows launch policy. Usage follows the actual .claude.json, even for explicit ~/.claude.
-		let configDir: string | null;
-		if (params.purpose === "usage") {
-			const location = launchClaudeConfigLocation(env, {}, homedir(), project.path);
-			configDir = location.pinned ? location.dir : null;
-		} else {
-			configDir = pinnedClaudeConfigDir(env.CLAUDE_CONFIG_DIR, homedir(), project.path);
-		}
+		const resolveDir = params.purpose === "usage" ? explicitClaudeConfigDir : pinnedClaudeConfigDir;
+		const configDir = resolveDir(env.CLAUDE_CONFIG_DIR, homedir(), project.path);
 		if (!configDir) return { configDir: null, identity: null };
 		return { configDir, identity: accounts.readClaudeConfigDirIdentity(configDir) };
 	} catch (err) {
@@ -332,8 +326,8 @@ async function listPinnedClaudeLogins(): Promise<PinnedClaudeLogin[]> {
 	for (const project of await data.loadProjects()) {
 		try {
 			const env = await resolveProjectEnv(project);
-			const { pinned, dir: configDir } = launchClaudeConfigLocation(env, {}, homedir(), project.path);
-			if (!pinned) continue;
+			const configDir = explicitClaudeConfigDir(env.CLAUDE_CONFIG_DIR, homedir(), project.path);
+			if (!configDir) continue;
 			const entry = byDir.get(configDir);
 			if (entry) entry.projectNames.push(project.name);
 			else

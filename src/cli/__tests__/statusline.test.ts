@@ -4,14 +4,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { withFileLock } from "../../bun/file-lock";
-import { claudeLoginDigest } from "../../shared/claude-config-dir";
+import { claudeDumpFilePath, claudeLoginDigest, configDirDumpName } from "../../shared/claude-config-dir";
 import { ENV_UNSET, parseClaudeIdentity } from "../../shared/agent-accounts";
 import { parseClaudeStatusLinePayload } from "../../shared/rate-limits";
 import {
-	claudeDumpFilePath,
 	readClaudeDumpIdentity,
 	claudeDumpOwner,
-	configDirDumpName,
 	resolveOriginalStatusLine,
 	sessionDumpFilePath,
 	STATUSLINE_NESTED_ENV,

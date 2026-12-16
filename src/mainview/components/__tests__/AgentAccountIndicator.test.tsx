@@ -153,7 +153,7 @@ let projectBackend: ProjectClaudeBackend | null = null;
  *  counting calls: an account signed in to the project's folder runs there, and no pick keeps the env. */
 async function fakePickLaunches(): Promise<ClaudePickLaunches> {
 	const state = (await mockedApi.request.listAgentAccounts.getMockImplementation()?.()) as AgentAccountsState;
-	const login = (await mockedApi.request.getProjectClaudeLogin.getMockImplementation()?.({ projectId: "p1" })) as ProjectClaudeLogin;
+	const login = (await mockedApi.request.getProjectClaudeLogin.getMockImplementation()?.({ projectId: "p1", purpose: "launch" })) as ProjectClaudeLogin;
 	const pinned = !!login?.configDir;
 	const accounts: ClaudePickLaunches["accounts"] = {};
 	for (const account of state.claude.accounts) {
@@ -1045,7 +1045,7 @@ describe("project-pinned CLAUDE_CONFIG_DIR", () => {
 		const trigger = await screen.findByTestId("agent-account-trigger");
 		await waitFor(() => expect(trigger.textContent).toContain("project@example.com"));
 		expect(trigger.textContent).not.toContain("main@example.com");
-		expect(mockedApi.request.getProjectClaudeLogin).toHaveBeenCalledWith({ projectId: "p1" });
+		expect(mockedApi.request.getProjectClaudeLogin).toHaveBeenCalledWith({ projectId: "p1", purpose: "launch" });
 
 		await userEvent.click(trigger);
 		expect(await screen.findByText("Project login (…/thumbs/.claude)")).toBeTruthy();

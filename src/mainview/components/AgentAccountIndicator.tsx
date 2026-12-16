@@ -94,7 +94,7 @@ function useProjectClaudeLogin(projectId: string | undefined, enabled: boolean):
 		}
 		let cancelled = false;
 		api.request
-			.getProjectClaudeLogin({ projectId })
+			.getProjectClaudeLogin({ projectId, purpose: "launch" })
 			.then((res) => {
 				if (!cancelled) setLogin(res.configDir ? res : null);
 			})

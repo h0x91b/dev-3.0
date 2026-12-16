@@ -75,7 +75,7 @@ describe("listPinnedClaudeLogins", () => {
 
 		vi.mocked(data.getProject).mockResolvedValue(project("c"));
 		await expect(agentAccountHandlers.getProjectClaudeLogin({ projectId: "c", purpose: "usage" })).resolves.toEqual(homePin);
-		await expect(agentAccountHandlers.getProjectClaudeLogin({ projectId: "c" })).resolves.toEqual({
+		await expect(agentAccountHandlers.getProjectClaudeLogin({ projectId: "c", purpose: "launch" })).resolves.toEqual({
 			configDir: null,
 			identity: null,
 		});

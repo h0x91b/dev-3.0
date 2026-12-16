@@ -35,7 +35,7 @@ export function TaskAgentAccountsList({ task, agents, frame }: { task: Task; age
 		setProjectLogin("pending");
 		let cancelled = false;
 		api.request
-			.getProjectClaudeLogin({ projectId: task.projectId })
+			.getProjectClaudeLogin({ projectId: task.projectId, purpose: "usage" })
 			.then((res) => { if (!cancelled) setProjectLogin(res); })
 			.catch(() => {});
 		return () => { cancelled = true; };
