@@ -27,6 +27,7 @@ import { addBatchRow, resetAgentBatches, type BatchRow } from "../agent-batch-re
 import { api } from "../rpc";
 import { openTaskBySeq } from "../task-ref-open";
 import { clearTaskPrRefPreviewCache } from "../task-ref-preview";
+import { resetUserInputActivity, userInput } from "../user-input-activity";
 
 const CLEAN: UnsavedWork = { insertions: 0, deletions: 0, ahead: 0, unpushed: 0 } as UnsavedWork;
 const DIRTY: UnsavedWork = { insertions: 12, deletions: 3, ahead: 0, unpushed: 0 } as UnsavedWork;
@@ -58,6 +59,7 @@ beforeEach(() => {
 	vi.mocked(api.request.holdAgentLaunchAutoApprove).mockClear();
 	vi.mocked(openTaskBySeq).mockClear();
 	clearTaskPrRefPreviewCache();
+	resetUserInputActivity();
 });
 
 describe("AgentBatchRequestModal", () => {
@@ -237,6 +239,20 @@ describe("AgentBatchRequestModal", () => {
 		expect(await screen.findByTestId("agent-batch-row-details")).toBeInTheDocument();
 		fireEvent.click(screen.getAllByTestId("agent-batch-row-expand")[0]);
 		expect(screen.queryByTestId("agent-batch-row-details")).toBeNull();
+	});
+
+	it("keeps answering the dialog, and its aside bar, off the work clock", async () => {
+		unsaved.set("task-0", CLEAN).set("task-1", CLEAN);
+		renderHost();
+		act(() => { addBatchRow(row(0, 2)); addBatchRow(row(1, 2)); });
+		const box = await screen.findByRole("checkbox", { name: /Task number 0/ });
+		fireEvent.pointerDown(box);
+		fireEvent.keyDown(box, { key: " " });
+		fireEvent.click(screen.getAllByTestId("agent-batch-row")[1].querySelector("[data-task-title-link]")!);
+		fireEvent.pointerDown(screen.getByTestId("agent-batch-resume"));
+
+		expect(userInput.lastDeliberateInputAt).toBeGreaterThan(0);
+		expect(userInput.lastWorkInputAt).toBe(0);
 	});
 
 	it("hands a row of another action under the same batch id back to its single dialog", () => {

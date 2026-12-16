@@ -8,6 +8,7 @@ import { queuedAgentRequests, useUnsolicitedDialogTurn } from "../unsolicited-di
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { unsavedWorkWarnings } from "../utils/confirmTaskCompletion";
 import { useFocusTrap } from "../utils/useFocusTrap";
+import AgentRequestDialogScope from "./AgentRequestDialogScope";
 import ApprovalReasonNote from "./ApprovalReasonNote";
 import { AgentBatchRowDetails } from "./AgentBatchRowDetails";
 import { TaskSeqLink } from "./TaskSeqLink";
@@ -71,7 +72,12 @@ export function AgentBatchRequestHost({ answer, onApproved }: { answer: BatchAns
 	useEffect(() => () => { queuedAgentRequests.batchIds = []; }, []);
 
 	if (!current || !onScreen) return null;
-	return <AgentBatchRequestModal key={current.id} batch={current} answer={answer} onApproved={onApproved} />;
+	// Answering the batch is not work elsewhere; opening a task from it still is (`openTaskBySeq`).
+	return (
+		<AgentRequestDialogScope>
+			<AgentBatchRequestModal key={current.id} batch={current} answer={answer} onApproved={onApproved} />
+		</AgentRequestDialogScope>
+	);
 }
 
 function checkFor(row: BatchRow, status: UnsavedWork, t: TFunction): CheckState {
@@ -231,7 +237,6 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 				role="region"
 				aria-label={t("agentBatch.asideLabel")}
 				data-testid="agent-batch-aside"
-				data-agent-request-dialog=""
 			>
 				<span className={`h-2 w-2 shrink-0 rounded-full ${danger ? "bg-danger" : "bg-accent"}`} aria-hidden />
 				<span className="min-w-0 truncate text-sm text-fg">{t.plural(copy.title, batch.rows.length)}</span>
@@ -370,7 +375,6 @@ function BatchDialogFrame({ action, danger, onEscape, onActivity, children }: { 
 				aria-describedby="agent-batch-effect"
 				tabIndex={-1}
 				data-testid="agent-batch-dialog"
-				data-agent-request-dialog=""
 				data-batch-action={action}
 				className={`bg-overlay rounded-2xl shadow-2xl border w-[34rem] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden outline-none ${
 					danger ? "border-danger ring-2 ring-danger/30" : "border-accent/40"

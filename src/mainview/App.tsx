@@ -4212,9 +4212,9 @@ function App() {
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />
 			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
+			<AgentBatchRequestHost answer={answerBatchRow} onApproved={leaveApprovedBatchTasks} />
 			{/* Answering these is not the user working elsewhere: the next queued request need not wait. */}
 			<AgentRequestDialogScope>
-				<AgentBatchRequestHost answer={answerBatchRow} onApproved={leaveApprovedBatchTasks} />
 				<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />
 				{agentRequestOnScreen && ("env" in agentRequestOnScreen ? (
 					<SecretRequestModal key={agentRequestOnScreen.requestId} request={agentRequestOnScreen}
