@@ -328,6 +328,46 @@ describe("board copy failures never reach the board", () => {
 	});
 });
 
+describe("board copy and harness tasks", () => {
+	async function setHarness(enabled: boolean): Promise<void> {
+		const { setOwnHarnessEnabled } = await import("../harness-visibility");
+		setOwnHarnessEnabled(enabled);
+	}
+
+	it("keeps a harness task hidden by the beta switch out of the copy", async () => {
+		const { data, copy } = await load();
+		const project = await enabledProject(data);
+		await setHarness(true);
+		await data.saveTasks(project, [
+			makeTask(project, { seq: 1, title: "Board" }),
+			makeTask(project, { seq: 2, title: "Secret harness", agentId: "builtin-dev3" }),
+		]);
+		await setHarness(false);
+		await copy.runBoardCopy(project.id);
+		expect(listDir("tasks")).toEqual(["1-board.json"]);
+		expect(readJson("board.json").taskCount).toBe(1);
+	});
+
+	it("restores a dev3 task as a dev3 task", async () => {
+		const { data, copy } = await load();
+		const project = await enabledProject(data);
+		await setHarness(true);
+		const harness = makeTask(project, { seq: 2, title: "Harness", agentId: "builtin-dev3" });
+		await data.saveTasks(project, [makeTask(project, { seq: 1, title: "Board" }), harness]);
+		await copy.runBoardCopy(project.id);
+
+		freshHome();
+		const fresh = await load();
+		await setHarness(true);
+		const readded = await fresh.data.addProject(projectDir, "Board Copy Project");
+		expect(await fresh.copy.restoreBoardCopy(readded.id)).toEqual({ ok: true, restored: 2, missing: 0 });
+
+		const { projectTasksFile } = await import("../../shared/project-storage");
+		const board = JSON.parse(readFileSync(projectTasksFile(home.current, readded), "utf8")) as Task[];
+		expect(board.map((t) => [t.title, t.agentId])).toEqual([["Board", null], ["Harness", "builtin-dev3"]]);
+	});
+});
+
 describe("board copy restore", () => {
 	async function seedAndExport(): Promise<{ project: Project; tasks: Task[] }> {
 		const { data, copy } = await load();

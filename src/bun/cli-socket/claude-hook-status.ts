@@ -1,4 +1,5 @@
 import { CLAUDE_TOOL_STATUS_EVENTS, type ClaudeToolStatusEvent } from "../../shared/claude-status-hook";
+import { hookEventStartsTurn, hookMoveKeepsCustomColumn } from "../../shared/agent-hooks";
 import { claudeApprovals } from "../claude-approval-state";
 import { heldForOtherPane } from "./held-for-other-pane";
 import { moveTask } from "../rpc-handlers";
@@ -20,7 +21,7 @@ export function scheduleClaudeBackgroundExpiry(taskId: string, projectId: string
 			const { task } = await resolveTaskFromParams({ taskId, projectId });
 			const target = claudeApprovals.expireStale(task.id, task.status);
 			if (target && target !== task.status) {
-				await moveTask({ taskId: task.id, projectId: task.projectId, newStatus: target, ifStatus: task.status });
+				await moveTask({ taskId: task.id, projectId: task.projectId, newStatus: target, keepCustomColumn: hookMoveKeepsCustomColumn(false, target), ifStatus: task.status });
 			}
 		}).then(
 			() => scheduleClaudeBackgroundExpiry(taskId, projectId),
@@ -43,12 +44,15 @@ export const applyClaudeHookStatus: Handler = (params) => claudeApprovals.run(St
 			sessionId,
 			agentId: typeof params.agentId === "string" && params.agentId ? params.agentId : undefined,
 		});
-		if (!target || (target === task.status && task.customColumnId == null)) return task;
+		if (!target) return task;
+		const keepCustomColumn = hookMoveKeepsCustomColumn(hookEventStartsTurn(event), target);
+		if (target === task.status && (keepCustomColumn || task.customColumnId == null)) return task;
 		if (heldForOtherPane(task, target, [sessionId ?? null], event)) return task;
 		return await moveTask({
 			taskId: task.id,
 			projectId: task.projectId,
 			newStatus: target,
+			keepCustomColumn,
 			ifStatus: task.status,
 		});
 	} finally {

@@ -5,10 +5,13 @@ import { ACTIVE_STATUSES, getPrimaryStopTarget, isCoordinatorTask, taskProtocolM
 import { rootProjectFor } from "../../ops-worktree";
 import { coordinatorLaunchDefault } from "../../../shared/coordinator-launch";
 import * as data from "../../data";
+import { isDev3Variant } from "../../../shared/dev3-agent";
+import { withSoleAgentAsMain } from "../../../shared/main-pane-entry";
 import * as git from "../../git";
 import * as pty from "../../pty-server";
 import * as agents from "../../agents";
 import { codexAccountIdForHome } from "../../agent-accounts";
+import { taskSessionEnv } from "../../task-session-env";
 import { autoRoutingContext, releaseAccountReservation } from "../../account-router";
 import { getAgentAdapter } from "../../../shared/agent-adapters/registry";
 import { agentKey } from "../../../shared/agent-adapters/families";
@@ -202,9 +205,11 @@ export async function ensureAgentTrust(
 	// (decision 124). Every adapter includes "claude" first — dev3 has always
 	// registered the worktree in ~/.claude.json (harmless superset + MCP
 	// pre-approval) for every agent — then any agent-native trust (codex/gemini).
+	// A non-Claude launch carries a Codex/agy/... account id; the Claude lookup would throw on it.
+	const claudeAccountId = typeof accountId === "string" && !agents.isClaudeCommand(resolvedBaseCmd, family) ? null : accountId;
 	for (const kind of getAgentAdapter(resolvedBaseCmd, family).trustKinds) {
 		try {
-			if (kind === "claude") await agents.ensureClaudeTrust(worktreePath, projectPath, accountId, launchEnv);
+			if (kind === "claude") await agents.ensureClaudeTrust(worktreePath, projectPath, claudeAccountId, launchEnv);
 			else if (kind === "codex") await agents.ensureCodexTrust(worktreePath);
 			else if (kind === "gemini") await agents.ensureGeminiTrust(worktreePath);
 			else if (kind === "copilot") await agents.ensureCopilotTrust(worktreePath, projectPath);
@@ -412,10 +417,14 @@ async function rollbackOpenCodeLaunch(
 	return errors;
 }
 
+export const HARNESS_TASK_HAS_NO_TERMINAL_ERROR = "A harness task runs in dev3's own harness and has no terminal session";
+
 type LaunchTaskPtyArgs = Parameters<typeof launchTaskPtyOnce> extends [unknown, ...infer Rest] ? Rest : never;
 
 export async function launchTaskPty(...args: LaunchTaskPtyArgs): ReturnType<typeof launchTaskPtyOnce> {
 	const [project, task, worktreePath, , , , , opts] = args;
+	// The one door every terminal launch passes: a harness task's agent runs in dev3, never in a pane.
+	if (isDev3Variant(task)) throw new Error(HARNESS_TASK_HAS_NO_TERMINAL_ERROR);
 	assertTaskWorkspacePresent(project, worktreePath, task);
 	// A launch that replaces the session ends a pending reopen's wait to add its extra agents; a reconnect does not.
 	if (!opts?.skipSessionPersist) cancelSetupRestore(task.id);
@@ -522,8 +531,9 @@ async function launchTaskPtyOnce(
 	clearSetupHandoff(task.id);
 
 	const resumeFresh = resume && !!opts?.freshSessionId;
-	// A never-started relaunch has no conversation to stay with, so it routes its account like a first launch.
-	const routesAccount = !resume || !!opts?.freshWithTaskPrompt;
+	// A resume that reopens its own conversation keeps the pane's saved account unless Auto picks one; a fresh
+	// session (never-started or conversation-less) routes like a first launch.
+	const resumesConversation = resume && !resumeFresh;
 	const ctx: agents.TemplateContext = {
 		taskTitle: task.title,
 		taskDescription: resumeFresh && !opts?.freshWithTaskPrompt ? "" : task.description,
@@ -574,7 +584,7 @@ async function launchTaskPtyOnce(
 		let freshSessionId: string | null = null;
 		// A launch that resolved an agent records the preset it ran; only one that resolved none follows the card's.
 		let presetFollowsTask = true;
-		if (routesAccount && !skipSessionPersist && !opts?.shellNotice) {
+		if (!skipSessionPersist && !opts?.shellNotice) {
 			cmdOptions.autoRouting = await autoRoutingContext(project, reservationKey, projectEnv);
 		}
 
@@ -712,14 +722,17 @@ async function launchTaskPtyOnce(
 				: undefined;
 			// A resume passes the pane's own agent back in, so the default marker rides along with it.
 			const carriedDefault = resume && !!priorMain?.agentFromDefault && agentId === priorMain.agentId;
+			// A resume keeps the pane's saved account unless Auto picked one or the saved one was dropped.
+			const keepsSavedAccount = resumesConversation && !accountPick && !staleAccountDropped && !projectLoginKept;
+			const paneAccountId = keepsSavedAccount ? accountId
+				: (agentKey(resolvedBaseCmd, resolvedAgentFamily) === "codex" ? codexAccountIdForHome(extraEnv.CODEX_HOME) : undefined) ?? launchAccountId;
 			const paneEntry = {
 				main: true,
 				agentCmd: resolvedBaseCmd,
 				sessionId: effectiveSessionId ?? null,
 				agentId: agentId ?? task.agentId,
 				configId: paneConfigId,
-				accountId: !routesAccount && !staleAccountDropped && !projectLoginKept ? accountId : (agentKey(resolvedBaseCmd, resolvedAgentFamily) === "codex"
-					? codexAccountIdForHome(extraEnv.CODEX_HOME) : undefined) ?? launchAccountId,
+				accountId: paneAccountId,
 				agentFamily: resolvedAgentFamily,
 				sessionOriginCwd: carriedOriginCwd,
 				agentFromDefault: agentFromDefault || carriedDefault || undefined,
@@ -783,7 +796,8 @@ async function launchTaskPtyOnce(
 
 	// A fresh Claude session reports SessionStart once it is past its startup
 	// dialogs; remember the spawn so the handoff and the wrapper's exit report can
-	// tell "still at the trust prompt" from "running" (#2034).
+	// tell "still at the trust prompt" from "running" (#2034). A resume sends no
+	// SessionStart (the hook matcher excludes it), so it gets a launch id per spawn.
 	// Never on a reconnect: the agent already running there kept its old session.
 	const trackedSessionId = opts?.shellNotice || skipSessionPersist ? null
 		: resumeFresh ? opts?.freshSessionId ?? null
@@ -958,7 +972,8 @@ async function launchTaskPtyOnce(
 	}
 
 	const runScriptPath = launchRunScriptPath(task.id);
-	const runScript = buildCmdScript(tmuxCmd, env, { keepShell: !isSetupWrapper, shellPath: userShell, exitReport });
+	// A setup script and its fallback shell are not the agent: they keep the user's HOME, while the agent script above keeps the account's.
+	const runScript = buildCmdScript(tmuxCmd, isSetupWrapper ? taskSessionEnv(env) : env, { keepShell: !isSetupWrapper, shellPath: userShell, exitReport });
 	if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, runScriptPath, runScript);
 	else await writeLaunchScript(runScriptPath, runScript, { private: true });
 	if (nativeBackend && openCodeSessionId) {
@@ -985,7 +1000,7 @@ async function launchTaskPtyOnce(
 	// command, hooks, trust, account, env, ports, and wrapper script feed both
 	// backends. Only the session itself differs.
 	if (nativeBackend) {
-		await launchNativeTaskSession(project, task, worktreePath, runScriptPath, env, userShell);
+		await launchNativeTaskSession(project, task, worktreePath, runScriptPath, taskSessionEnv(env), userShell);
 		progress.sessionCreated = true;
 		// Behind a setup wrapper the brief waits for its verdict instead (onSuccess above).
 		if (openCodeSessionId && openCodeLaunch?.prompt && !isSetupWrapper) await startOpenCodePrompt(task.id, openCodeSessionId, openCodeLaunch.prompt);
@@ -1002,7 +1017,7 @@ async function launchTaskPtyOnce(
 		if (project.kind === "virtual") {
 			sessionPreexisted = await tmux.hasSession(taskSessionName(task.id), { socket: sessionSocket });
 		}
-		pty.createSession(task.id, project.id, worktreePath, wrapperCmd, env, sessionSocket);
+		pty.createSession(task.id, project.id, worktreePath, wrapperCmd, taskSessionEnv(env), sessionSocket);
 		// Bun.spawn returning only proves that the client process started. A broken
 		// binary or dynamic-loader failure can still make it exit immediately without
 		// creating a tmux session. Gate preparation on the session itself so those
@@ -1380,12 +1395,15 @@ export async function handlePaneExited(taskId: string, exitedPaneId: string): Pr
 				surviving = panes.flatMap(p => kept.has(p) ? [p] : p.hunter || p.columnAgent ? [] : [{ ...p, paneId: null, parked: true }]);
 			}
 
-			if (surviving.length !== panes.length || surviving.some((p, i) => p.paneId !== panes[i].paneId || p.parked !== panes[i].parked)) {
+			const removed = panes.filter(p => p !== adoptedFrom && !surviving.includes(p));
+			// The main pane left with one agent beside it: that agent is the task's now, or no message could reach it.
+			surviving = withSoleAgentAsMain(surviving);
+
+			if (surviving.length !== panes.length || surviving.some((p, i) => p.paneId !== panes[i].paneId || p.parked !== panes[i].parked || p.main !== panes[i].main)) {
 				// spawnAgentInTask writes the task-level agent. When the pane it points at is gone, restore it
-				// from the surviving main pane (flagged at launch); extra, hunter and legacy unflagged panes never do.
+				// from the surviving main pane (flagged at launch or promoted above); hunter and legacy unflagged panes never do.
 				const sameAgent = (p: { agentId?: string | null; configId?: string | null }) =>
 					(p.agentId ?? null) === (task.agentId ?? null) && (p.configId ?? null) === (task.configId ?? null);
-				const removed = panes.filter(p => p !== adoptedFrom && !surviving.includes(p));
 				const owner = surviving.find(p => p.main && !p.parked);
 				const restoreAgent = !!owner && removed.some(sameAgent) && !surviving.some(p => !p.parked && sameAgent(p));
 				log.info("Reconciled sessionState after pane exit", {

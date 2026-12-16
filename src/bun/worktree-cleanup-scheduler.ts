@@ -120,7 +120,7 @@ function readState(): WorktreeCleanupState {
 
 function runInWorker(path: string): Promise<WorktreeCleanupResult> {
 	return new Promise((resolve, reject) => {
-		const worker = new Worker(path, { workerData: { dev3Home: DEV3_HOME } });
+		const worker = new Worker(path, { name: "dev3-wt-cleanup", workerData: { dev3Home: DEV3_HOME } });
 		let settled = false;
 		const finish = (settle: () => void) => {
 			if (settled) return;
@@ -197,7 +197,7 @@ async function realRetentionDeps(retentionStartedAt: number): Promise<SharedMedi
 		now: () => Date.now(),
 		retentionStartedAt,
 		loadProjects: async () => [...(await data.loadProjects()), ...(await data.loadVirtualProjects())],
-		loadTasks: data.loadTasks,
+		loadTasks: data.loadTasksUnfiltered,
 		updateTaskWith: data.updateTaskWith,
 		onTaskUpdated: (project, task) => getPushMessage()?.("taskUpdated", { projectId: project.id, task }),
 	};

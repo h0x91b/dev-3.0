@@ -8,6 +8,7 @@ import { digitCoordinator, hasListedActiveTask } from "./utils/coordinatorFinder
 import { useDigitSpacesFile } from "./mixed-order-store";
 import { api, isElectrobun, getRpcConnectionState } from "./rpc";
 import { onScreen } from "./renderer-heartbeat";
+import { queuedAgentRequests, useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
 import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
@@ -19,11 +20,13 @@ import { columnAgentFailureCopy } from "./utils/columnAgentFailureToast";
 import { preparationFailureMessage } from "./utils/preparationFailureMessage";
 import { handleMenuAction } from "./menuRouter";
 import { trackPageView, trackEvent, registerAgents } from "./analytics";
-import type { AgentLaunchChoice, ApprovalRequester, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus, UpdateChangelog } from "../shared/types";
+import type { AgentLaunchChoice, ApprovalRequester, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus } from "../shared/types";
+import { isDev3Variant } from "../shared/dev3-agent";
 import { ACTIVE_STATUSES, DEFAULT_COMPLETION_OFFER_STYLE, hasGitWorkflow, orderProjectsForDisplay, getTaskTitle } from "../shared/types";
 import type { DeepLinkNav } from "../shared/deep-link";
 import { useGlobalShortcut } from "./hooks/useGlobalShortcut";
 import { useAgents } from "./hooks/useAgents";
+import { useUpdateAnnouncements } from "./hooks/useUpdateAnnouncements";
 import { isRemote } from "./utils/platform";
 import { isTypingContext } from "./utils/typing-context";
 import { installHorizontalWheelBridge } from "./utils/horizontal-wheel";
@@ -58,6 +61,8 @@ import { completionOfferTitle, getCompletionOfferStyle, hasCompletionOffer, isCo
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
 import { agentMessageToast, type AgentMessageDetail, type AgentToastEnd } from "./agent-message-toast";
 import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agent-path-toast";
+import { getPluginsSnapshot, subscribePlugins } from "./plugins/runtime";
+import { showExtensionTrustNotice } from "./plugins/trust-notice";
 import { showAgentsStoreNoticeToast } from "./agents-store-notice-toast";
 import { useSpaces } from "./useSpaces";
 import { noteTrafficArrival } from "./agent-traffic";
@@ -96,7 +101,7 @@ import LaunchLocationGate from "./components/LaunchLocationGate";
 import { initTaskSoundPlayback, playTaskCompletionSound, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "./task-sounds";
 import { offerMergeCompletion } from "./utils/offerMergeCompletion";
 import { taskDialogInfoFromSubject } from "./utils/taskDialogInfo";
-import { approvalRequesterVars, maskSilencedRequester } from "./utils/approvalRequester";
+import { approvalDialogLinks, approvalRequesterVars, maskSilencedRequester } from "./utils/approvalRequester";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { unsavedWorkWarning } from "./utils/confirmTaskCompletion";
 import { createAgentRequestAbort } from "./utils/agentRequestAbort";
@@ -108,7 +113,8 @@ import { useTaskSwitcher } from "./hooks/useTaskSwitcher";
 import TaskSwitcherOverlay from "./components/TaskSwitcherOverlay";
 import GoToPalette, { type GoToMode } from "./components/GoToPalette";
 import CommandPaletteModal from "./components/CommandPaletteModal";
-import { runCommandSafely, type CommandItem } from "./commands/registry";
+import { runCommandSafely, type PaletteCommand } from "./commands/registry";
+import { isHarnessTaskIn } from "./commands/public";
 import { isBoardMounted, runBoardViewCommand } from "./board-views/view-commands";
 import CoordinatorFinderModal from "./components/CoordinatorFinderModal";
 import OpenInPickerModal from "./components/OpenInPickerModal";
@@ -221,9 +227,15 @@ function App() {
 		dispatch({ type: "addBell", taskId: entry.taskId, reason: entry.message, force: true });
 	}, [dispatch]);
 	const t = useT();
-	const [, setLocale] = useLocale();
+	const [locale, setLocale] = useLocale();
 	const [terminalImmersive, setTerminalImmersive] = useState(false);
-	const terminalImmersiveVisible = terminalImmersive && isTaskTerminalRoute(state.route);
+	const harnessTaskIds = useMemo(
+		() => new Set([state.currentProjectTasks, ...Object.values(state.taskSnapshots)].flat().filter(isDev3Variant).map((task) => task.id)),
+		[state.currentProjectTasks, state.taskSnapshots],
+	);
+	const harnessTaskIdsRef = useRef(harnessTaskIds);
+	harnessTaskIdsRef.current = harnessTaskIds;
+	const terminalImmersiveVisible = terminalImmersive && isTaskTerminalRoute(state.route, harnessTaskIds);
 	const skipNextTerminalCopyResetRef = useRef(false);
 	const skipTerminalCopyReset = terminalImmersiveVisible || skipNextTerminalCopyResetRef.current;
 	const setTerminalImmersiveActive = useCallback((active: boolean) => {
@@ -375,10 +387,19 @@ function App() {
 	const dontShowAgainRef = useRef(dontShowAgain);
 	dontShowAgainRef.current = dontShowAgain;
 
-	// Pending agent requests; only the head is on screen.
+	// Pending agent requests; only the head is ever on screen, and only once the
+	// user has stopped typing and clicking (see unsolicited-dialog-turn.ts).
 	const [agentRequests, setAgentRequests] = useState<(AgentLaunchRequest | SecretRequest)[]>([]);
 	const [confirmBusy, setConfirmBusy] = useState(false);
 	const pendingAgentRequest = agentRequests[0];
+	const agentRequestTurn = useUnsolicitedDialogTurn(pendingAgentRequest?.requestId ?? null, !confirmBusy);
+	const agentRequestOnScreen = !confirmBusy && agentRequestTurn ? pendingAgentRequest : undefined;
+	// Queued but not drawn: while the user's typing is what keeps them off screen,
+	// the heartbeat tells the host, which then keeps their auto-approval from firing.
+	useEffect(() => {
+		queuedAgentRequests.ids = agentRequests.filter((request) => request !== agentRequestOnScreen).map((request) => request.requestId);
+	}, [agentRequests, agentRequestOnScreen]);
+	useEffect(() => () => { queuedAgentRequests.ids = []; }, []);
 
 	// The bun `before-quit` gate asks us to confirm before the app actually quits
 	// (Cmd+Q, menu Quit, dock Quit). We just open the dialog; the real quit
@@ -422,18 +443,7 @@ function App() {
 		() => localStorage.getItem(TERMINAL_PERF_KEY) === "1",
 	);
 
-	// Silent update indicator
-	const [updateVersion, setUpdateVersion] = useState<string | null>(null);
-	// "What's new" summary for the ready update (features-first), shown in the header popover
-	const [updateChangelog, setUpdateChangelog] = useState<UpdateChangelog | null>(null);
-	// Bumped on every update announcement so a repeat one (same version, user
-	// postponed earlier) re-opens the restart prompt instead of being swallowed
-	// by unchanged `updateVersion` state.
-	const [updateAnnouncement, setUpdateAnnouncement] = useState(0);
-	// Download progress: null = idle, "checking" | "downloading" | "error"
-	const [updateDownloadStatus, setUpdateDownloadStatus] = useState<string | null>(null);
-	const updateStatusShownAtRef = useRef<number>(0);
-	const updateClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const { updateVersion, updateChangelog, updateAnnouncement } = useUpdateAnnouncements();
 
 	// Remote access QR code modal
 	const [remoteQR, setRemoteQR] = useState<RemoteAccessQRData | null>(null);
@@ -556,7 +566,14 @@ function App() {
 	const closeImageViewer = useCallback(() => {
 		const taskId = imageViewerRef.current?.taskId;
 		setImageViewer(null);
-		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId);
+		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId, "image");
+	}, []);
+	const filePreviewRef = useRef(filePreview);
+	filePreviewRef.current = filePreview;
+	const closeFilePreview = useCallback(() => {
+		const preview = filePreviewRef.current;
+		setFilePreview(null);
+		if (preview?.taskId && preview.returnFocus !== "opener") restoreFocusAfterViewer(() => routeRef.current, preview.taskId, "file-preview");
 	}, []);
 	// Live for the app's lifetime: the launch dialog this state feeds outlives
 	// every visit to Settings and every provider connect, so a fetch-once
@@ -982,7 +999,7 @@ function App() {
 	);
 
 	const toggleTerminalImmersive = useCallback(() => {
-		if (!isTaskTerminalRoute(routeRef.current)) return;
+		if (!isTaskTerminalRoute(routeRef.current, harnessTaskIdsRef.current)) return;
 		setTerminalImmersiveActive(!terminalImmersive);
 	}, [setTerminalImmersiveActive, terminalImmersive]);
 
@@ -1043,10 +1060,10 @@ function App() {
 
 
 	useEffect(() => {
-		if (terminalImmersive && !isTaskTerminalRoute(state.route)) {
+		if (terminalImmersive && !isTaskTerminalRoute(state.route, harnessTaskIds)) {
 			setTerminalImmersiveActive(false);
 		}
-	}, [state.route, setTerminalImmersiveActive, terminalImmersive]);
+	}, [state.route, harnessTaskIds, setTerminalImmersiveActive, terminalImmersive]);
 
 	// Deep-link into a Global Settings section (e.g. clicking a proxy-gated
 	// preset in the launch picker dispatches this). Kept as a window event so no
@@ -1404,11 +1421,11 @@ function App() {
 
 	// Run a command from the Cmd+Shift+P action palette against the current route.
 	const runCommand = useCallback(
-		(command: CommandItem) => {
+		(command: PaletteCommand) => {
 			closeNavPalette("command");
-			runCommandSafely(command, { state, dispatch, setLocale, t });
+			runCommandSafely(command, { state, dispatch, setLocale, t }, locale);
 		},
-		[state, dispatch, setLocale, closeNavPalette],
+		[state, dispatch, setLocale, closeNavPalette, locale],
 	);
 
 	// Browser-mode menu bar (`AppMenuBar`) dispatches through the same router as
@@ -1482,7 +1499,7 @@ function App() {
 	useGlobalShortcut(
 		(e) => {
 			if (!e.repeat && matchesShortcut(e, "terminal-fullscreen")) {
-				if (!isTaskTerminalRoute(state.route)) return;
+				if (!isTaskTerminalRoute(state.route, harnessTaskIdsRef.current)) return;
 				e.preventDefault();
 				e.stopPropagation();
 				toggleTerminalImmersive();
@@ -2053,6 +2070,15 @@ function App() {
 	}, [dispatch, t]);
 
 	useEffect(() => {
+		const notify = () => {
+			const { overview } = getPluginsSnapshot();
+			if (overview) showExtensionTrustNotice(overview, t);
+		};
+		notify();
+		return subscribePlugins(notify);
+	}, [t]);
+
+	useEffect(() => {
 		const onStaleAgentPath = (e: Event) => showStaleAgentPathToast((e as CustomEvent).detail as StaleAgentPathDetail, t);
 		window.addEventListener("rpc:staleAgentPath", onStaleAgentPath);
 		return () => window.removeEventListener("rpc:staleAgentPath", onStaleAgentPath);
@@ -2420,7 +2446,6 @@ function App() {
 					fingerprint: fingerprint ?? null,
 					shouldPrompt,
 					shouldNotify,
-					onOpenTask: () => openTaskFromNotification(taskId, projectId),
 					onOffered: () => {
 						withdrawBell = announceCompletionOffer({
 							taskId, projectId, taskTitle, subject,
@@ -2570,7 +2595,7 @@ function App() {
 				const isNew = !hasCompletionOffer(taskId, "agent");
 				const answer = offerCompletion({
 					taskId, projectId, kind: "agent", ...(reason ? { reason } : {}), ...(requester ? { requester } : {}), ...(nothingToDestroy ? { nothingToDestroy } : {}),
-					dialogInfo: taskDialogInfoFromSubject(taskTitle, projectId, subject),
+					dialogInfo: taskDialogInfoFromSubject(taskTitle, projectId, subject, taskId),
 					// Without its own worktree nothing is deleted: the folder outlives the task.
 					keepsFolder: keepsTaskFolder(projectId, subject),
 					...(noTaskView ? { noTaskView } : {}),
@@ -2712,7 +2737,9 @@ function App() {
 					checkedAttachedRepo = expectedAttachedRepo;
 					return status;
 				});
-				const fromTask = request.requester && kind.fromTaskCopy && subject?.seqLabel ? { copy: kind.fromTaskCopy, ...approvalRequesterVars(request.requester, subject, projectId) } : null;
+				const fromTask = request.requester && kind.fromTaskCopy && subject?.seqLabel ? { copy: kind.fromTaskCopy, ...approvalRequesterVars(request.requester, { ...subject, taskId }, projectId) } : null;
+				// No bar to wait on: a task link opens behind the dialog, which stays unanswered.
+				const taskLinks = fromTask ? approvalDialogLinks(fromTask.links, t) : undefined;
 				const nothingToDestroy = request.nothingToDestroy && kind.fromTaskCopy ? t("app.approvalNothingToDestroy") : "";
 				// Reset copy has its own wording for the task state, so only cancellation adds this line.
 				const notRunning = request.notRunning && kind.fromTaskCopy ? t("app.approvalTargetNotRunning") : "";
@@ -2724,8 +2751,9 @@ function App() {
 							? `${t(kind.fromTaskCopy.ownIntro)}${notRunning && ` ${notRunning}`}\n\n${nothingToDestroy}`
 							: t(branchKept && copy === kind.copy && kind.toStatus === "todo" ? "app.agentResetMessageBranchKept" : copy.message) + (notRunning && `\n\n${notRunning}`))
 						+ (subject?.attachedRepoInFolder ? `\n\n${t("task.attachedWorktreeNote")}` : ""),
-					info: taskDialogInfoFromSubject(taskTitle, projectId, subject),
+					info: taskDialogInfoFromSubject(taskTitle, projectId, subject, taskId),
 					...(request.reason ? { reason: request.reason } : {}),
+					...(taskLinks ? { taskLinks, ...(request.reason?.from && taskLinks.from ? { reasonFrom: taskLinks.from } : {}) } : {}),
 					confirmLabel: t(nothingToDestroy ? kind.folderCopy.confirm : copy.confirm),
 					cancelLabel: t(copy.cancel),
 					danger: true,
@@ -2876,19 +2904,6 @@ function App() {
 			approved,
 			...(approved && launch ? { launch } : {}),
 		}).catch((err) => console.error("respondToAgentLaunchRequest failed:", err));
-	}, []);
-
-	// Listen for silent update ready notification
-	useEffect(() => {
-		function onUpdateAvailable(e: Event) {
-			const { version, changelog } = (e as CustomEvent).detail as { version: string; changelog?: UpdateChangelog };
-			setUpdateVersion(version);
-			setUpdateChangelog(changelog ?? null);
-			setUpdateDownloadStatus(null); // clear download indicator once ready
-			setUpdateAnnouncement((n) => n + 1);
-		}
-		window.addEventListener("rpc:updateAvailable", onUpdateAvailable);
-		return () => window.removeEventListener("rpc:updateAvailable", onUpdateAvailable);
 	}, []);
 
 	// Open the in-app About dialog when the native menu's "About" item is clicked.
@@ -3104,37 +3119,6 @@ function App() {
 		}
 		window.addEventListener("rpc:automationRunsMissed", onAutomationRunsMissed);
 		return () => window.removeEventListener("rpc:automationRunsMissed", onAutomationRunsMissed);
-	}, []);
-
-	// Listen for update download progress (minimum 5s display time)
-	useEffect(() => {
-		const MIN_DISPLAY_MS = 5_000;
-		function onDownloadProgress(e: Event) {
-			const { status } = (e as CustomEvent).detail;
-			if (status === "complete" || status === "idle") {
-				// Clear after minimum display time
-				const elapsed = Date.now() - updateStatusShownAtRef.current;
-				const remaining = Math.max(0, MIN_DISPLAY_MS - elapsed);
-				if (updateClearTimerRef.current) clearTimeout(updateClearTimerRef.current);
-				updateClearTimerRef.current = setTimeout(() => {
-					setUpdateDownloadStatus(null);
-					updateClearTimerRef.current = null;
-				}, remaining);
-			} else {
-				// Show immediately, record timestamp
-				if (updateClearTimerRef.current) {
-					clearTimeout(updateClearTimerRef.current);
-					updateClearTimerRef.current = null;
-				}
-				updateStatusShownAtRef.current = Date.now();
-				setUpdateDownloadStatus(status); // "checking", "downloading", "error"
-			}
-		}
-		window.addEventListener("rpc:updateDownloadProgress", onDownloadProgress);
-		return () => {
-			window.removeEventListener("rpc:updateDownloadProgress", onDownloadProgress);
-			if (updateClearTimerRef.current) clearTimeout(updateClearTimerRef.current);
-		};
 	}, []);
 
 	// Listen for Cmd+, (Settings menu item)
@@ -3508,7 +3492,6 @@ function App() {
 						updateVersion={updateVersion}
 						updateAnnouncement={updateAnnouncement}
 						updateChangelog={updateChangelog}
-						updateDownloadStatus={updateDownloadStatus}
 						remoteAccessActive={remoteAccessActive}
 						helpDiscovered={globalSettings.helpModeDiscovered}
 						suppressHelpCallout={invitationVisible}
@@ -3590,6 +3573,9 @@ function App() {
 					context={{
 						hasProject: Boolean(getProjectIdForRoute(state.route)),
 						hasTask: Boolean(routeTaskId(state.route)),
+						projectId: getProjectIdForRoute(state.route) ?? null,
+						taskId: routeTaskId(state.route),
+						harnessTask: isHarnessTaskIn(state, routeTaskId(state.route)),
 						isVirtual: state.projects.find((p) => p.id === getProjectIdForRoute(state.route))?.kind === "virtual",
 						gitless: (() => {
 							const project = state.projects.find((p) => p.id === getProjectIdForRoute(state.route));
@@ -4162,15 +4148,15 @@ function App() {
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />
 			<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />
-			<CompletionOfferDialogHost ready={settingsLoaded} />
-			{!confirmBusy && pendingAgentRequest && ("env" in pendingAgentRequest ? (
-				<SecretRequestModal key={pendingAgentRequest.requestId} request={pendingAgentRequest}
-					onDone={() => setAgentRequests((queue) => queue.filter((request) => request.requestId !== pendingAgentRequest.requestId))} />
+			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromNotification} />
+			{agentRequestOnScreen && ("env" in agentRequestOnScreen ? (
+				<SecretRequestModal key={agentRequestOnScreen.requestId} request={agentRequestOnScreen}
+					onDone={() => setAgentRequests((queue) => queue.filter((request) => request.requestId !== agentRequestOnScreen.requestId))} />
 			) : (
 				<AgentLaunchRequestModal
-					key={pendingAgentRequest.requestId}
-					request={pendingAgentRequest}
-					onRespond={(approved, launch) => respondToLaunchRequest(pendingAgentRequest, approved, launch)}
+					key={agentRequestOnScreen.requestId}
+					request={agentRequestOnScreen}
+					onRespond={(approved, launch) => respondToLaunchRequest(agentRequestOnScreen, approved, launch)}
 				/>
 			))}
 			{/* File preview opens from Cmd/Ctrl+Click in ANY terminal, including the
@@ -4182,7 +4168,7 @@ function App() {
 					taskId={filePreview.taskId}
 					projectId={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)?.projectId}
 					task={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)}
-					onClose={() => setFilePreview(null)}
+					onClose={closeFilePreview}
 				/>
 			)}
 			{/* Transport health is not immersive chrome either — a dropped socket must

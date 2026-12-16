@@ -52,7 +52,7 @@ type Resolved =
 	| { target: Extract<TaskPrRefResolution, { kind: "task" }>; project: Project; task: Task }
 	| { target: Extract<TaskPrRefResolution, { kind: "pr" }>; project: Project; owner: Task | undefined };
 
-async function resolve(uri: string, contextProjectId: string | undefined): Promise<Resolved | null> {
+async function resolve(uri: string, contextProjectId: string | undefined, memberId?: string): Promise<Resolved | null> {
 	const ref = parseRefUri(uri);
 	if (!ref) return null;
 	const project = pickProject(await allProjects(), ref, contextProjectId);
@@ -60,10 +60,11 @@ async function resolve(uri: string, contextProjectId: string | undefined): Promi
 	const tasks = await loadTasks(project);
 
 	if (ref.kind === "task") {
-		// A variant group shares one seq; any member opens the same card group.
-		const task = tasks
+		// A variant group shares one seq: the named member when it is in the group, else the first.
+		const group = tasks
 			.filter((t) => t.seq === ref.number)
-			.sort((a, b) => (a.variantIndex ?? 0) - (b.variantIndex ?? 0))[0];
+			.sort((a, b) => (a.variantIndex ?? 0) - (b.variantIndex ?? 0));
+		const task = group.find((t) => t.id === memberId) ?? group[0];
 		if (!task) return null;
 		return {
 			project,
@@ -109,8 +110,8 @@ async function readGitHubPr(project: Project, number: number, force = false): Pr
 	}
 }
 
-export async function resolveTaskPrRef(uri: string, contextProjectId?: string): Promise<TaskPrRefResolution | null> {
-	return (await resolve(uri, contextProjectId))?.target ?? null;
+export async function resolveTaskPrRef(uri: string, contextProjectId?: string, taskId?: string): Promise<TaskPrRefResolution | null> {
+	return (await resolve(uri, contextProjectId, taskId))?.target ?? null;
 }
 
 function clip(text: string): string {

@@ -85,10 +85,9 @@ the assertion was mutation-proved by forcing `publish_version()` to always echo 
 - `bun -e` inside the release script adds a bun invocation on the publish path. It resolves the
   module by an absolute path derived from the script's own location, so it works from the repo
   root (CI) and from a temp dir (tests); a failure is loud, since `set -euo pipefail` is on.
-- `isUpdateAlreadyReady()` compares the remembered ready version with the offered one through
-  `isNewerVersion`, so two different canary builds still read as "already ready". Unchanged by
-  this work — both were bare `1.42.3` before — but the suffix makes it look like it should have
-  been fixed here. It is a separate defect on the download-dedup path, not the ordering path.
+- Superseded on 2026-12-09 by `decisions/2026/12/09/ready-update-keyed-by-build-hash.md`:
+  `isUpdateAlreadyReady()` no longer compares versions through `isNewerVersion`; it compares the
+  build hash, so two different canary builds are no longer both "already ready".
 - The badge is keyed on `channel === "canary"` rather than "not stable", so a future third
   channel renders no badge until it is added.
 

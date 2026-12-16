@@ -139,7 +139,7 @@ function startCollector(options: { workerPath: string; version: string; build: s
 			stop();
 			return;
 		}
-		worker = new Worker(options.workerPath, { workerData: {
+		worker = new Worker(options.workerPath, { name: "dev3-freeze", workerData: {
 			hostPid: process.pid, directory: freezeDiagnosticsDirectory(), version: options.version, build: options.build,
 		} });
 		observer = worker;

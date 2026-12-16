@@ -24,8 +24,14 @@ import {
 	getLocalVersion,
 	downloadUpdateForChannel,
 	isUpdateAlreadyReady,
+	onUpdaterDownloadProgress,
+	attachUpdaterStatusFeed,
+	shouldAnnounceDownload,
+	updatesDisabled,
 } from "./updater";
 import { loadSettings, loadSettingsSync } from "./settings";
+import { setOwnHarnessEnabled } from "./harness-visibility";
+import { configureHarnessRuntime } from "./harness/runner";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
@@ -39,6 +45,7 @@ import { markPendingDeepLinkNav } from "./deep-link-nav";
 import { resolveDeepLink } from "./deep-link";
 import { parseDeepLink } from "../shared/deep-link";
 import { createLogger, getLogPath } from "./logger";
+import { redirectHostStderr, scheduleReportPreviousHostCrashes } from "./host-crash-capture";
 import { dropTaskEnvFromOsLaunch, readParentPid } from "./launch-origin";
 import { writeAppReadyMarker } from "./app-ready-marker";
 import {
@@ -61,8 +68,11 @@ import { killModelSidecarNow } from "./model-sidecar";
 import { installAgentSkills } from "./agent-skills";
 import { retireLowBattery } from "./low-battery";
 import { managedCliWriteAllowed } from "./managed-cli-guard";
+import { syncCodexAccountRules } from "./agent-accounts";
 import { ensureCodexConfigFile } from "./codex-config";
 import { ensureWindowsShortcuts } from "./windows-shortcuts";
+import { reconcileLinuxDesktopEntry } from "./linux-desktop-entry";
+import { runningLinuxBundleRoot } from "./linux-update/apply";
 import { buildSourceLabel, makeTitle } from "./app-utils";
 import { buildApplicationMenu, getMenuContext, MENU_ACTIONS, onMenuContextChange, type MenuContext } from "../shared/application-menu";
 import { openLogsDirectory } from "./menu-actions";
@@ -152,6 +162,10 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 		setRunningPeerNotice(handoff.conflicts);
 	}
 }
+
+// After the handoff: a relaunch that exits there must not add a crash file or prune a real crashed run's.
+await redirectHostStderr({ appBuild: LAUNCH_BUILD });
+scheduleReportPreviousHostCrashes();
 
 // ── Search PATH, before ANY binary lookup ──
 // Windows spells the variable `Path`; a JS env object need not fold the case, and
@@ -289,6 +303,7 @@ if (shellEnv.path) {
 // Codex profile migration depends on `codex --version`. Run it only after the
 // user's shell PATH is available; the app bundle starts with a minimal PATH.
 await ensureCodexConfigFile(homedir());
+syncCodexAccountRules();
 
 // Windows has no other entry point: nothing but the unpublished Setup extractor
 // ever writes a .lnk, so without this a zip user cannot start dev3 after a reboot.
@@ -303,6 +318,24 @@ if (process.platform === "win32") {
 			}),
 		)
 		.catch((err) => log.warn("Skipping Windows shortcuts: the local channel is unknown", { error: String(err) }));
+}
+
+// An updater older than #2553 installed into a second bundle; the entry must follow the one running.
+if (process.platform === "linux") {
+	Promise.all([getLocalVersion(), Updater.appDataFolder()])
+		.then(([{ version, channel }, appDataFolder]) => {
+			if (updatesDisabled(channel)) return;
+			const runningRoot = runningLinuxBundleRoot(PATHS.VIEWS_FOLDER);
+			const result = reconcileLinuxDesktopEntry({
+				home: resolveUserHome(),
+				runningRoot,
+				runningVersion: version,
+				updaterAppRoot: resolve(appDataFolder, "app"),
+				hostTaskId: process.env.DEV3_TASK_ID || null,
+			});
+			log.info("Linux desktop entry reconciled", { result, runningRoot });
+		})
+		.catch((err) => log.warn("Could not reconcile the Linux desktop entry", { error: String(err) }));
 }
 
 if (shellEnv.lang) {
@@ -433,6 +466,7 @@ configureHandoffWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "conversatio
 configureClonefileWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clonefile-worker.js"));
 configureClipboardImageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clipboard-image-worker.js"));
 configureWorktreeCleanupWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "worktree-cleanup-worker.js"));
+configureHarnessRuntime(resolve(PATHS.VIEWS_FOLDER, ".."));
 configureFreezeDiagnostics({
 	workerPath: resolve(PATHS.VIEWS_FOLDER, "..", "freeze-diagnostics", "worker.ts"),
 	version: APP_VERSION, build: lastBuildTime,
@@ -605,6 +639,8 @@ setPushMessage((name, payload) => {
 // Initialize the backend gate before background pollers and CLI requests can
 // raise agent notifications. Queued entries flush when Focus Mode is disabled.
 setFocusMode(loadSettingsSync().focusMode === true);
+// Before any poller or CLI request reads a board: harness tasks stay hidden unless the beta is on.
+setOwnHarnessEnabled(loadSettingsSync().experimentalOwnHarness === true);
 
 applySavedTmuxPanePreferences(loadSettingsSync());
 
@@ -988,6 +1024,9 @@ const sendUpdateProgress = (status: string, progress?: number) => {
 	pushEverywhere("updateDownloadProgress", { status, progress });
 };
 
+onUpdaterDownloadProgress(sendUpdateProgress);
+attachUpdaterStatusFeed();
+
 // --- Menu Event Handlers ---
 
 Electrobun.events.on("application-menu-clicked", async (e) => {
@@ -1043,12 +1082,11 @@ Electrobun.events.on("application-menu-clicked", async (e) => {
 			} else if (result.updateAvailable) {
 				// Already downloaded — answer instantly with the ready prompt instead
 				// of downloading the same tar again (issue #1072).
-				if (isUpdateAlreadyReady(result.version)) {
+				if (isUpdateAlreadyReady(result.hash)) {
 					sendUpdateProgress("idle");
 					pushEverywhere("updateAvailable", {
 						version: result.version,
 						changelog: result.changelog,
-						reminder: true,
 					});
 					return;
 				}
@@ -1119,16 +1157,16 @@ startAutoCheck(
 		const dlResult = await downloadUpdateForChannel(settings.updateChannel, sendUpdateProgress);
 		if (dlResult.ok) {
 			log.info("Auto-download complete, notifying renderer", { version });
-			pushEverywhere("updateAvailable", { version, changelog });
+			const silent = !shouldAnnounceDownload(dlResult.replacedReady);
+			pushEverywhere("updateAvailable", silent ? { version, changelog, silent: true } : { version, changelog });
 		} else {
 			log.error("Auto-download failed", { error: dlResult.error });
 			sendUpdateProgress("error");
 		}
 	},
-	sendUpdateProgress,
 	(version, changelog) => {
 		log.info("Re-prompting for the downloaded update", { version });
-		pushEverywhere("updateAvailable", { version, changelog, reminder: true });
+		pushEverywhere("updateAvailable", { version, changelog });
 	},
 );
 

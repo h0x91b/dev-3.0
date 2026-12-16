@@ -1,0 +1,8 @@
+{
+  "id": "todo-count",
+  "name": "TODO count",
+  "version": "1.0.0",
+  "publisher": "dev3 examples",
+  "engines": { "dev3": "^1.4.0" },
+  "agent": "agent.js"
+}

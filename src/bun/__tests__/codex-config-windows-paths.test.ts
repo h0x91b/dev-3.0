@@ -171,10 +171,49 @@ describe("ensureCodexConfigFile against a real home directory", () => {
 		expect(healedParsed.my_own_section.note).toBe("kept verbatim");
 		expect(readFileSync(`${configPath}.dev3-backup`, "utf-8")).toBe(BROKEN_CONFIG);
 	});
-	it("writes dev3's Codex execpolicy rules next to the config (#2043)", async () => {
-		vi.spyOn(Bun, "spawn").mockReturnValue({ pid: 0, kill() {}, exited: Promise.resolve(0), stdout: new Response("codex-cli 0.163.0").body, stderr: new Response("").body } as never);
-		const home = mkdtempSync(join(tmpdir(), "dev3-codex-home-"));
-		await ensureCodexConfigFile(home);
-		expect(readFileSync(join(home, ".codex", "rules", "dev3.rules"), "utf-8")).toContain('"pane", "run"], decision="prompt"');
+	const RULES_HEADER = "# Managed by dev3 and rewritten on every start. Put your own rules in another file.\n";
+	async function withPlatform(platform: NodeJS.Platform, run: () => Promise<void>) {
+		const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+		Object.defineProperty(process, "platform", { value: platform, configurable: true });
+		try {
+			await run();
+		} finally {
+			Object.defineProperty(process, "platform", original);
+		}
+	}
+	it("writes dev3's Codex execpolicy rules off macOS when ~/.codex exists, even when the Codex version probe fails (#2043)", async () => {
+		await withPlatform("linux", async () => {
+			vi.spyOn(Bun, "spawn").mockImplementation(() => { throw new Error("codex not found"); });
+			const home = mkdtempSync(join(tmpdir(), "dev3-codex-home-"));
+			mkdirSync(join(home, ".codex"), { recursive: true });
+			await ensureCodexConfigFile(home);
+			expect(readFileSync(join(home, ".codex", "rules", "dev3.rules"), "utf-8")).toContain('"pane", "run"], decision="prompt"');
+		});
+	});
+	it("removes dev3's old Codex execpolicy file on macOS, even when the Codex version probe fails", async () => {
+		await withPlatform("darwin", async () => {
+			vi.spyOn(Bun, "spawn").mockImplementation(() => { throw new Error("codex not found"); });
+			const home = mkdtempSync(join(tmpdir(), "dev3-codex-home-"));
+			mkdirSync(join(home, ".codex", "rules"), { recursive: true });
+			writeFileSync(join(home, ".codex", "rules", "dev3.rules"), RULES_HEADER);
+			await ensureCodexConfigFile(home);
+			expect(existsSync(join(home, ".codex", "rules", "dev3.rules"))).toBe(false);
+		});
+	});
+	it("creates nothing when ~/.codex is missing and Codex is not installed", async () => {
+		await withPlatform("linux", async () => {
+			vi.spyOn(Bun, "spawn").mockImplementation(() => { throw new Error("codex not found"); });
+			const home = mkdtempSync(join(tmpdir(), "dev3-codex-home-"));
+			await ensureCodexConfigFile(home);
+			expect(existsSync(join(home, ".codex"))).toBe(false);
+		});
+	});
+	it("writes the rules off macOS on a fresh machine once the Codex version probe succeeds", async () => {
+		await withPlatform("linux", async () => {
+			vi.spyOn(Bun, "spawn").mockReturnValue({ pid: 0, kill() {}, exited: Promise.resolve(0), stdout: new Response("codex-cli 0.154.0").body, stderr: new Response("").body } as never);
+			const home = mkdtempSync(join(tmpdir(), "dev3-codex-home-"));
+			await ensureCodexConfigFile(home);
+			expect(readFileSync(join(home, ".codex", "rules", "dev3.rules"), "utf-8")).toContain('"pane", "run"], decision="prompt"');
+		});
 	});
 });

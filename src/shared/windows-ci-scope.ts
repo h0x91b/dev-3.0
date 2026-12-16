@@ -63,6 +63,10 @@ export const WINDOWS_SCOPE_PATHS = [
 	"package.json",
 	"scripts/fixtures/windows-conpty-package/**",
 	"scripts/build-cli.ts",
+	// (1) the own-harness pi chunk: its build and its entry ship into every packaged app as
+	// harness/pi-sdk.js (decisions/2026/12/12/pi-harness-chunk-build.md).
+	"scripts/build-harness-chunk.ts",
+	"src/bun/harness/pi-entry.ts",
 	"scripts/build-native.ts",
 	"scripts/build-terminal-host.ts",
 	"scripts/package-native-host.ts",

@@ -344,9 +344,11 @@ export default function FileExplorer({
 	}, [expanded, loadDir]);
 
 	const openFile = useCallback((entry: ExplorerEntry) => {
-		openFilePreview(entry.path, undefined, taskId ?? undefined);
+		// The preview gives focus back to whatever held it; from the context menu that is a menu about to unmount.
+		if (pinned) treeRef.current?.focus({ preventScroll: true });
+		openFilePreview(entry.path, undefined, taskId ?? undefined, pinned ? "opener" : undefined);
 		onHandOff?.();
-	}, [taskId, onHandOff]);
+	}, [taskId, onHandOff, pinned]);
 
 	const activate = useCallback((row: VisibleRow) => {
 		setActiveKey(row.key);

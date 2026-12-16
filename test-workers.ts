@@ -49,3 +49,26 @@ export function resolveMaxWorkers(
 	if (Number.isFinite(override) && override > 0) return override;
 	return env.DEV3_TEST_CONCURRENT ? concurrentShare(suite) : undefined;
 }
+
+/**
+ * vm pools recycle a worker once its V8 heap (`heapUsed`, sampled after each test file)
+ * passes this. Unset, vitest allows 1/maxWorkers of the machine's TOTAL RAM per worker.
+ * Measured: `decisions/2026/12/05/absolute-vm-worker-memory-limit.md`.
+ */
+export const DEFAULT_VM_MEMORY_LIMIT = "512MiB";
+
+/** The sizes vitest's `stringToBytes` turns into bytes; anything else it misreads. */
+const VM_MEMORY_LIMIT_PATTERN = /^\d+(\.\d+)?(KiB|MiB|GiB|KB|MB|GB|K|M|G)$/i;
+
+/** `undefined` keeps the vitest default, as in CI, unless the env var overrides it. */
+export function resolveVmMemoryLimit(env: NodeJS.ProcessEnv = process.env): string | undefined {
+	const override = env.DEV3_TEST_VM_MEMORY_LIMIT?.trim();
+	if (!override) return env.DEV3_TEST_CONCURRENT ? DEFAULT_VM_MEMORY_LIMIT : undefined;
+	if (!VM_MEMORY_LIMIT_PATTERN.test(override)) {
+		throw new Error(
+			`DEV3_TEST_VM_MEMORY_LIMIT="${override}" is not a size vitest reads reliably. ` +
+				"Use a number and a unit with no space, such as 512MiB, 1.5GiB or 800MB.",
+		);
+	}
+	return override;
+}

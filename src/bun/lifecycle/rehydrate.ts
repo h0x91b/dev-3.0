@@ -9,12 +9,27 @@ import { log } from "../rpc-handlers/shared";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { nativeTaskPanesAlive } from "../native-task-panes";
 import { dispatchLifecycleEvent } from "./service";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { foreignRunOwner } from "./run-ownership";
+import { recoverHarnessTask } from "../harness-turn-status";
 
 function shouldRehydrate(task: Task): boolean {
 	return (!!task.runtimeState && task.runtimeState.runtime !== "idle")
 		|| task.preparing === true
 		|| (!!task.worktreePath && task.status !== "completed" && task.status !== "cancelled");
+}
+
+/** A dev3 run cut short by a restart: its runtime must be put right like any other task's. */
+function dev3RunInterrupted(task: Task): boolean {
+	const runtime = task.runtimeState?.runtime;
+	return task.preparing === true || runtime === "preparing" || runtime === "tearing-down";
+}
+
+function holdsLiveWorktree(task: Task): boolean {
+	return !!task.worktreePath
+		&& task.status !== "completed"
+		&& task.status !== "cancelled"
+		&& !dev3RunInterrupted(task);
 }
 
 function expectedWorktreePath(project: Project, task: Task): string | null {
@@ -37,6 +52,7 @@ function expectedWorktreePath(project: Project, task: Task): string | null {
  * timer) for a session nobody is looking at.
  */
 async function terminalStillAlive(task: Task): Promise<boolean> {
+	if (isDev3Variant(task)) return false;
 	if (taskTerminalBackendIdentity(task) === "tmux") {
 		return pty.tmuxSessionExists(task.id, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
 	}
@@ -56,6 +72,10 @@ async function rehydrateTask(project: Project, task: Task): Promise<void> {
 	const worktreeExists = worktreePath ? existsSync(worktreePath) : false;
 	const terminalAlive = await terminalStillAlive(task);
 	let branchName = task.branchName ?? null;
+	// Worktrees created before open tasks were locked get their lock here, once per boot.
+	if (taskUsesWorktree(project, task) && worktreeExists && worktreePath && holdsLiveWorktree(task)) {
+		await git.lockTaskWorktree(project, worktreePath);
+	}
 	if (taskUsesWorktree(project, task) && worktreeExists && worktreePath && !branchName) {
 		try {
 			branchName = await git.getCurrentBranch(worktreePath);
@@ -80,7 +100,8 @@ async function rehydrateTask(project: Project, task: Task): Promise<void> {
 function protectedWorktreePaths(project: Project, tasks: Task[]): Set<string> {
 	const paths = new Set<string>();
 	for (const task of tasks) {
-		if (!shouldRehydrate(task)) continue;
+		// A harness task's worktree is never a stale run to recover, whether or not it is hidden.
+		if (!shouldRehydrate(task) && !isDev3Variant(task)) continue;
 		const path = expectedWorktreePath(project, task);
 		if (path) paths.add(path);
 	}
@@ -94,7 +115,11 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 	];
 	const work: Promise<void>[] = [];
 	for (const project of projects) {
-		const tasks = await data.loadTasks(project);
+		await data.importLegacyHarnessTasks(project).catch((error) => {
+			log.warn("Importing legacy harness tasks failed; reads still show them", { projectId: project.id.slice(0, 8), error: String(error) });
+		});
+		// Unfiltered: hidden dev3 tasks still own their worktrees.
+		const tasks = await data.loadTasksUnfiltered(project);
 		if (tasks.some((task) => taskUsesWorktree(project, task))) {
 			try {
 				await git.recoverStaleInitializingWorktrees(
@@ -109,6 +134,12 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 			}
 		}
 		for (const task of tasks) {
+			// No tmux run to lose (design W7): only a card still saying a turn runs is put right.
+			const dev3 = isDev3Variant(task);
+			if (dev3 && !dev3RunInterrupted(task)) {
+				work.push(recoverHarnessTask({ projectId: project.id, taskId: task.id }));
+				continue;
+			}
 			if (!shouldRehydrate(task)) continue;
 			const owner = foreignRunOwner(task);
 			if (owner) {
@@ -120,13 +151,14 @@ export async function rehydrateTaskLifecycles(): Promise<void> {
 				});
 				continue;
 			}
-			work.push(rehydrateTask(project, task).catch((error) => {
+			const rehydrated = rehydrateTask(project, task).catch((error) => {
 				log.warn("Lifecycle boot rehydration failed", {
 					projectId: project.id.slice(0, 8),
 					taskId: task.id.slice(0, 8),
 					error: String(error),
 				});
-			}));
+			});
+			work.push(dev3 ? rehydrated.then(() => recoverHarnessTask({ projectId: project.id, taskId: task.id })) : rehydrated);
 		}
 	}
 	await Promise.all(work);

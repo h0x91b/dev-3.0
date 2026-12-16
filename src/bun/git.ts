@@ -1,19 +1,21 @@
 import type { Project, Task, TaskDiffFile, TaskDiffFileStatus, TaskDiffMode, TaskDiffResponse, TaskDiffSkippedFile, TaskDiffSummary } from "../shared/types";
 export { extractRepoName } from "../shared/types";
 import { createHash } from "node:crypto";
-import { rm } from "node:fs/promises";
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, unlinkSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import {
 	basename as basenamePath,
 	dirname as dirnamePath,
 	isAbsolute,
 	relative as relativePath,
 	resolve as resolvePath,
+	join as joinPath,
 	sep as pathSep,
 } from "node:path";
 import { createLogger } from "./logger";
 import { CloneProgressParser } from "./clone-progress";
-import { reportCurrentPreparationStage } from "./preparation-runtime";
+import { markCurrentPreparationTree, reportCurrentPreparationStage } from "./preparation-runtime";
 import { spawn } from "./spawn";
 import { DEV3_HOME } from "./paths";
 import { listDiffSnapshots, readDiffSnapshot, writeDiffSnapshot } from "./diff-snapshots";
@@ -195,6 +197,8 @@ export async function run(
 		env: opts?.env,
 		detached: OWN_PROCESS_GROUP,
 	});
+	// A cancel kills what git spawned too: a killed `worktree add` alone left its `reset --hard` checking out.
+	markCurrentPreparationTree(proc.pid);
 	const untrackProbe = defaultTimeoutFor(finalCmd) ? trackProbeGroup(proc.pid) : () => {};
 	// Start draining stdout/stderr immediately, BEFORE awaiting exit. Otherwise a
 	// command whose output exceeds the OS pipe buffer (~64KB) blocks on write with
@@ -1007,6 +1011,46 @@ async function listWorktreeRegistrations(projectPath: string): Promise<WorktreeR
 	return result.ok ? parseWorktreeRegistrations(result.stdout) : [];
 }
 
+/**
+ * Git's lock reason on an open task's worktree. Git prints it to whoever runs
+ * `git worktree remove` on it, so it speaks to that person or agent.
+ * See decisions/2026/12/10/lock-open-task-worktrees.md.
+ */
+export const TASK_WORKTREE_LOCK_REASON =
+	"dev3: this worktree belongs to an open dev3 task. Do not remove it by hand; dev3 removes it when the task is completed or cancelled.";
+
+function isTaskWorktreeLock(reason: string | null | undefined): boolean {
+	return !!reason && reason.startsWith("dev3:");
+}
+
+async function findWorktreeRegistration(projectPath: string, path: string): Promise<WorktreeRegistration | undefined> {
+	const target = canonicalWorktreePath(path);
+	return (await listWorktreeRegistrations(projectPath)).find((candidate) => canonicalWorktreePath(candidate.path) === target);
+}
+
+/** Git's own lock reason while `git worktree add` runs; only that process lifts it, once the checkout is written. */
+const GIT_ADD_LOCK_REASON = "initializing";
+
+/**
+ * Lock an open task's worktree so a stray `git worktree remove --force` or
+ * `git worktree prune` — typically an agent in another task cleaning up after
+ * `gh pr merge --delete-branch` — cannot take it. Best effort: never throws.
+ */
+export async function lockTaskWorktree(project: Project, wtPath: string): Promise<boolean> {
+	if (!isManagedTaskWorktreePath(project, wtPath) || !existsSync(wtPath)) return false;
+	try {
+		const registration = await findWorktreeRegistration(project.path, wtPath);
+		if (!registration) return false;
+		if (registration.lockedReason) return isTaskWorktreeLock(registration.lockedReason);
+		const result = await run(["git", "worktree", "lock", "--reason", TASK_WORKTREE_LOCK_REASON, wtPath], project.path);
+		if (!result.ok) log.warn("Could not lock task worktree", { wtPath, stderr: result.stderr });
+		return result.ok;
+	} catch (err) {
+		log.warn("Could not lock task worktree", { wtPath, error: String(err) });
+		return false;
+	}
+}
+
 function canonicalWorktreePath(candidate: string): string {
 	let existingAncestor = resolvePath(candidate);
 	const missingSegments: string[] = [];
@@ -1037,7 +1081,7 @@ export async function recoverStaleInitializingWorktrees(
 	const protectedPaths = new Set([...activePaths].map(canonicalWorktreePath));
 	const recovered: string[] = [];
 	for (const registration of await listWorktreeRegistrations(project.path)) {
-		if (registration.lockedReason !== "initializing") continue;
+		if (registration.lockedReason !== GIT_ADD_LOCK_REASON) continue;
 		if (protectedPaths.has(canonicalWorktreePath(registration.path))) continue;
 		if (!isManagedTaskWorktreePath(project, registration.path)) continue;
 		const result = await run(
@@ -1129,7 +1173,8 @@ export async function commitsReachableOnlyFrom(projectPath: string, tip: string,
 /**
  * Read-only preflight before a task folder is destroyed (the stale-folder reclaim,
  * and the preparation-failure cleanup): allowed only when git shows no dirty or
- * untracked file and no commit its HEAD alone reaches. Ignored files are NOT
+ * untracked file and no commit its HEAD alone reaches (a checkout git never
+ * finished is judged by untracked files alone). Ignored files are NOT
  * checked (decisions/2026/09/27/todo-reset-is-a-consented-teardown.md). Anything
  * it cannot establish is refused.
  */
@@ -1149,14 +1194,81 @@ export async function assertWorkspaceReclaimable(wtPath: string): Promise<void> 
 	} catch {
 		throw new WorkspaceReclaimRefusedError("unknown-dir", { path: wtPath });
 	}
-	const status = await run(["git", "-C", wtPath, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], wtPath);
-	if (!status.ok) throw new WorkspaceReclaimRefusedError("inspect-failed", { path: wtPath });
-	if (status.stdout.trim()) throw new WorkspaceReclaimRefusedError("dirty-dir", { path: wtPath });
+	const adminDir = linkedWorktreeAdminDir(wtPath);
+	if (adminDir && isUnfinishedCheckout(adminDir)) {
+		// No HEAD: killed before the checkout began, so no commit can be reachable from here alone.
+		if (!await assertUnfinishedCheckoutHoldsNoWork(wtPath, adminDir)) return;
+	} else {
+		const status = await run(["git", "-C", wtPath, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], wtPath);
+		if (!status.ok) throw new WorkspaceReclaimRefusedError("inspect-failed", { path: wtPath });
+		if (status.stdout.trim()) throw new WorkspaceReclaimRefusedError("dirty-dir", { path: wtPath });
+	}
 	const head = await run(["git", "-C", wtPath, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], wtPath);
 	if (!head.ok || !head.stdout.trim()) throw new WorkspaceReclaimRefusedError("inspect-failed", { path: wtPath });
 	const onlyHere = await commitsReachableOnlyFrom(wtPath, head.stdout.trim());
 	if (onlyHere === null) throw new WorkspaceReclaimRefusedError("inspect-failed", { path: wtPath });
 	if (onlyHere > 0) throw new WorkspaceReclaimRefusedError("unique-commits", { path: wtPath, sha: head.stdout.trim(), commits: onlyHere });
+}
+
+/** The admin dir a linked worktree's `.git` file names, read directly: git itself refuses a worktree whose HEAD is not written yet. */
+function linkedWorktreeAdminDir(wtPath: string): string | null {
+	try {
+		const link = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(joinPath(wtPath, ".git"), "utf8"));
+		return link ? resolvePath(wtPath, link[1]) : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * A `git worktree add` killed mid-checkout: git's `initializing` lock is still on
+ * it and no index was ever written (git writes it only once every file is out).
+ * Plain `git status` reads such a tree as every file deleted and re-added.
+ * See decisions/2026/12/12/reclaim-unfinished-worktree-checkout.md.
+ */
+function isUnfinishedCheckout(adminDir: string): boolean {
+	try {
+		if (readFileSync(joinPath(adminDir, "locked"), "utf8").trim() !== GIT_ADD_LOCK_REASON) return false;
+	} catch {
+		return false;
+	}
+	return !existsSync(joinPath(adminDir, "index"));
+}
+
+/**
+ * The checkout writes only paths HEAD has, and a killed one leaves some of them
+ * missing or cut short — none of that is work. Anything else is refused: a file
+ * at a path HEAD lacks, anything inside a submodule path (the checkout never
+ * fills one), and, before HEAD exists, anything at all beside `.git`.
+ * Returns whether HEAD could be read.
+ */
+async function assertUnfinishedCheckoutHoldsNoWork(wtPath: string, adminDir: string): Promise<boolean> {
+	const refuse = () => new WorkspaceReclaimRefusedError("dirty-dir", { path: wtPath });
+	const scratch = await mkdtemp(joinPath(tmpdir(), "dev3-reclaim-"));
+	try {
+		const env = { GIT_INDEX_FILE: joinPath(scratch, "index") };
+		const headIndex = existsSync(joinPath(adminDir, "HEAD"))
+			? await run(["git", "-C", wtPath, "read-tree", "HEAD"], wtPath, { env })
+			: null;
+		if (!headIndex?.ok) {
+			if (readdirSync(wtPath).some((name) => name !== ".git")) throw refuse();
+			return false;
+		}
+		const foreign = await run(["git", "-C", wtPath, "ls-files", "--others", "--exclude-standard", "-z"], wtPath, { env });
+		if (!foreign.ok) throw new WorkspaceReclaimRefusedError("inspect-failed", { path: wtPath });
+		if (foreign.stdout.replaceAll("\0", "").trim()) throw refuse();
+		const staged = await run(["git", "-C", wtPath, "ls-files", "--stage", "-z"], wtPath, { env });
+		if (!staged.ok) throw new WorkspaceReclaimRefusedError("inspect-failed", { path: wtPath });
+		for (const entry of staged.stdout.split("\0")) {
+			if (!entry.startsWith("160000 ")) continue;
+			const submodule = joinPath(wtPath, entry.slice(entry.indexOf("\t") + 1));
+			if (!existsSync(submodule)) continue;
+			if (!statSync(submodule).isDirectory() || readdirSync(submodule).length > 0) throw refuse();
+		}
+		return true;
+	} finally {
+		await rm(scratch, { recursive: true, force: true });
+	}
 }
 
 /**
@@ -1166,7 +1278,15 @@ export async function assertWorkspaceReclaimable(wtPath: string): Promise<void> 
  * not work here — a failed add still creates the directory as a side effect.
  */
 async function reclaimStaleWorktreeDir(project: Project, wtPath: string): Promise<void> {
-	if (!existsSync(wtPath)) return;
+	// A killed `worktree add` leaves git's lock behind, and so does an open task's own lock once its
+	// folder is gone; git refuses to add over a locked path either way.
+	const lockedReason = (await findWorktreeRegistration(project.path, wtPath))?.lockedReason;
+	const reclaimableLock = lockedReason === GIT_ADD_LOCK_REASON || isTaskWorktreeLock(lockedReason);
+	if (reclaimableLock) await run(["git", "worktree", "unlock", wtPath], project.path);
+	if (!existsSync(wtPath)) {
+		if (reclaimableLock) await run(["git", "worktree", "prune"], project.path);
+		return;
+	}
 	log.warn("Reclaiming leftover worktree directory", { wtPath, projectPath: project.path });
 	await run(["git", "worktree", "remove", "--force", wtPath], project.path);
 	if (existsSync(wtPath)) {
@@ -1367,12 +1487,26 @@ async function resolveVariantBase(projectPath: string, existingBranch: string): 
 	throw new WorkspaceReclaimRefusedError("base-diverged", { branch: existingBranch, sha: `${localTip.slice(0, 12)} vs ${remoteName}/${remoteBranch} ${remoteTip.slice(0, 12)}` });
 }
 
+type CreatedWorktree = { worktreePath: string; branchName: string; variantBranchesKept?: VariantBranchesKept };
+
+/** Creates the task's worktree and locks it for as long as the task stays open. */
 export async function createWorktree(
 	project: Project,
 	task: Task,
 	existingBranch?: string,
 	variantBranchName?: string,
-): Promise<{ worktreePath: string; branchName: string; variantBranchesKept?: VariantBranchesKept }> {
+): Promise<CreatedWorktree> {
+	const created = await addTaskWorktree(project, task, existingBranch, variantBranchName);
+	await lockTaskWorktree(project, created.worktreePath);
+	return created;
+}
+
+async function addTaskWorktree(
+	project: Project,
+	task: Task,
+	existingBranch?: string,
+	variantBranchName?: string,
+): Promise<CreatedWorktree> {
 	await reportCurrentPreparationStage("creating-worktree");
 	const startedAt = performance.now();
 	const wtPath = worktreePath(project, task);
@@ -1528,7 +1662,7 @@ export async function createWorktree(
 
 			log.error("Failed to create worktree from existing branch", { stderr: result.stderr, taskId: task.id });
 			if (!await resolveRef(project.path, existingBranch)) {
-				throw new Error(startBranchMissingMessage(existingBranch));
+				throw new Error(startBranchMissingMessage(existingBranch, task.taskType));
 			}
 			throw new Error(`Failed to create worktree: ${result.stderr}`);
 		}
@@ -3800,7 +3934,8 @@ export async function removeWorktree(
 	const worktreeDirPresent = existsSync(targetPath);
 	const registration = (await listWorktreeRegistrations(project.path))
 		.find((candidate) => canonicalWorktreePath(candidate.path) === canonicalWorktreePath(targetPath));
-	const lockedInitializing = registration?.lockedReason === "initializing";
+	const lockedInitializing = registration?.lockedReason === GIT_ADD_LOCK_REASON;
+	const doubleForce = lockedInitializing || isTaskWorktreeLock(registration?.lockedReason);
 
 	// Read live branch name before removing — it may differ from task.branchName
 	// if the agent renamed the branch (e.g. `git branch -m dev3/task-xxx dev3/fix-login`).
@@ -3810,7 +3945,7 @@ export async function removeWorktree(
 	const branchToDelete = liveBranch ?? task.branchName;
 
 	if (worktreeDirPresent || lockedInitializing) {
-		const removeArgs = lockedInitializing
+		const removeArgs = doubleForce
 			? ["git", "worktree", "remove", "--force", "--force", targetPath]
 			: ["git", "worktree", "remove", "--force", targetPath];
 		const removeResult = await run(
@@ -3855,6 +3990,8 @@ export async function removeWorktree(
 			path: targetPath,
 			taskId: task.id,
 		});
+		// `prune` skips locked entries, so our own lock goes first.
+		if (doubleForce) await run(["git", "worktree", "unlock", targetPath], project.path);
 		await run(["git", "worktree", "prune"], project.path);
 	}
 

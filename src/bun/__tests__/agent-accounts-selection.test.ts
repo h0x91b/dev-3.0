@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	claudeAccountDir,
+	claudeTranscriptConfigDir,
 	getActiveClaudeConfigDir,
 	getActiveClaudeSessionEnv,
 	importCurrentClaudeAccount,
@@ -21,6 +22,7 @@ import {
 	type AccountPaths,
 } from "../agent-accounts";
 import { ENV_UNSET } from "../../shared/agent-accounts";
+import { claudeConfigDirHasSession } from "../agent-transcripts";
 
 let root: string;
 let paths: AccountPaths;
@@ -292,5 +294,48 @@ describe("unlinkLinkedSlot", () => {
 		expect(existsSync(join(root, "slot"))).toBe(false);
 		expect(existsSync(join(target, "keep"))).toBe(true);
 		rmSync(root, { recursive: true, force: true });
+	});
+});
+
+describe("the Claude folder a resume would read, for an account created before ~/.claude/projects existed", () => {
+	const SESSION = "5e5510a1-0000-4000-8000-000000000002";
+	async function unbackfilledAccount() {
+		const { accountId } = await stagedLogin();
+		const account = registerStagedClaudeAccount(accountId, paths);
+		const dir = claudeAccountDir(account.id, paths);
+		expect(() => lstatSync(join(dir, "projects")), "premise: no projects link yet").toThrow();
+		// Another login ran later and created the store and the conversation.
+		mkdirSync(join(paths.claudeHome, "projects", "-repo"), { recursive: true });
+		writeFileSync(join(paths.claudeHome, "projects", "-repo", `${SESSION}.jsonl`), "{}\n");
+		return { id: account.id, dir };
+	}
+
+	it("is judged by the store a launch would link, and nothing is written to look", async () => {
+		const { id, dir } = await unbackfilledAccount();
+		expect(claudeTranscriptConfigDir(id, paths)).toBe(paths.claudeHome);
+		expect(claudeConfigDirHasSession(claudeTranscriptConfigDir(id, paths), SESSION)).toBe(true);
+		expect(() => lstatSync(join(dir, "projects"))).toThrow();
+	});
+
+	it("is the account's own folder once it has a projects entry, linked or real", async () => {
+		const { id, dir } = await unbackfilledAccount();
+		mkdirSync(join(dir, "projects", "other"), { recursive: true });
+		expect(claudeTranscriptConfigDir(id, paths)).toBe(dir);
+		expect(claudeConfigDirHasSession(claudeTranscriptConfigDir(id, paths), SESSION)).toBe(false);
+	});
+
+	it("is the slot itself for a linked slot with no store of its own, which sees nothing", async () => {
+		const { id, dir } = await unbackfilledAccount();
+		const target = makeDir("their folder");
+		rmSync(dir, { recursive: true });
+		symlinkSync(target, dir, "dir");
+		expect(claudeTranscriptConfigDir(id, paths)).toBe(dir);
+		expect(claudeConfigDirHasSession(claudeTranscriptConfigDir(id, paths), SESSION)).toBe(false);
+	});
+
+	it("an explicit switch backfills the link first, so the account sees the conversation", async () => {
+		const { id } = await unbackfilledAccount();
+		const folder = await getActiveClaudeConfigDir(id, paths);
+		expect(claudeConfigDirHasSession(folder!, SESSION)).toBe(true);
 	});
 });
