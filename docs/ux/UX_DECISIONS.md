@@ -330,11 +330,7 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 - **Rule:** Identity-bearing display values (emails, account labels, orgs, home-dir paths, tunnel URLs, QR) must carry `streamer-private`/`streamer-private-media` — bible §10.
 - **Why:** `decisions/2026/07/23/streamer-mode-css-blur-masking.md`.
 
-## 2026-07-21 — Inline-help coverage floor is a positive manifest (REQUIRED_HELP_SURFACES)
-
-- **Rule:** `help.ts` exports `REQUIRED_HELP_SURFACES`, the curated list of canonical §5 surfaces/sections; `help.test.ts` asserts each resolves to a topic AND mounts a reachable zone, in addition to the existing dangling/orphan checks. Closing the pre-doctrine backlog wired ~20 new topics (viewers, config modals, project-settings tabs, two settings sub-sections, diff files/PR-conversation, inspector notes/metadata).
-- **Why:** The dangling/orphan checks only police *referenced* ids, so a surface with no help id at all was invisible — many pre-§5.4 surfaces carried zero help and read as "fine". A positive floor makes "help is owed" enforceable (keymap.ts-style lockstep). Rejected: a permanent (i) per field (creep — help mode covers dense/headerless zones) and enumerating every sub-zone (floor tracks surfaces, not sub-zones).
-- **Status:** Implemented. Evidence: `help.ts` (`REQUIRED_HELP_SURFACES`), `__tests__/help.test.ts`, bible §5.4 (coverage floor), yaml `surfaces.inline_help.doctrine.coverage_floor`.
+2026-07-21 — Inline-help coverage floor is a positive manifest (`REQUIRED_HELP_SURFACES`); rule now lives in bible §5.4 (coverage floor) and yaml `surfaces.inline_help.doctrine.coverage_floor`.
 
 ## 2026-07-20 — Active-tasks split is gated by viewport width, not browser mode
 
@@ -777,3 +773,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, account row = its own harness accounts, no "Runs in" on New Task. Why: one launch pipeline; `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`.
 2026-12-12 — dev3 variant: account fixed (read-only label); the model is picked like `/model`, saved on the task, divider in the transcript. Rejected: per-message account.
 2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
+2026-12-16 — Agent confirms waiting together share one dialog: pager `N of M`, ‹ › and ←/→, answering shows the next in place. Rejected: a list, a bulk accept. `stack-agent-requests-in-one-dialog`.

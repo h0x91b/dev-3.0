@@ -64,6 +64,8 @@ const keymap = {
 	"keymap.shortcut.mediaMarkerArrow": "Visor de medios: herramienta de marcas — flecha (arrastrar del número al punto)",
 	"keymap.shortcut.mediaSeekStart": "Visor de medios: ir al inicio de un vídeo",
 	"keymap.shortcut.mediaSeekEnd": "Visor de medios: ir al final de un vídeo",
+	"keymap.shortcut.agentRequestPrevious": "Diálogo de solicitudes de agentes: solicitud anterior",
+	"keymap.shortcut.agentRequestNext": "Diálogo de solicitudes de agentes: solicitud siguiente",
 	"keymap.shortcut.toggleProjectTerminal": "Alternar repo (terminal y archivos del proyecto)",
 	"keymap.shortcut.openQuickShell": "Abrir Shell rápido",
 	"keymap.shortcut.terminalSearch": "Buscar en el terminal activo (historial)",
