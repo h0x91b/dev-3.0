@@ -1,0 +1,68 @@
+/**
+ * Shift+select quotes the terminal selection into the agent's prompt (tmux backend).
+ * See `decisions/2026/12/16/shift-select-quotes-into-agent-prompt.md`.
+ */
+
+import type { Task } from "../shared/types";
+import { selectionQuoteLines, type SelectionQuoteResult } from "../shared/selection-quote";
+import { resolveHandoffPane } from "./agent-prompt";
+import { createLogger } from "./logger";
+import { pinTaskPane } from "./pane-input";
+import { taskTerminalBackendIdentity } from "./task-terminal-backend";
+import { DEFAULT_TMUX_SOCKET, tmux } from "./tmux";
+
+const log = createLogger("selection-quote");
+
+/** Pastes per tmux command list, keeping one list far below tmux's 16 KiB command frame. */
+const QUOTE_LINES_PER_SEND = 50;
+const QUOTE_SEND_TIMEOUT_MS = 10_000;
+
+/**
+ * Paste `text` as a Markdown quote into the agent pane a hand-off would reach — the
+ * agent the user last focused, never a shell split while an agent is live. Each line is
+ * its own bracketed paste (see `selectionQuoteLines`), so nothing is submitted. The
+ * pane is focused afterwards so the user types the comment straight under the quote.
+ */
+export async function quoteSelectionIntoAgentPane(task: Task, text: string): Promise<SelectionQuoteResult> {
+	const lines = selectionQuoteLines(text);
+	if (lines.length === 0) return { delivered: false, reason: "empty" };
+	if (taskTerminalBackendIdentity(task) === "native") return { delivered: false, reason: "native-backend" };
+
+	const paneId = await resolveHandoffPane(task);
+	if (!paneId) return { delivered: false, reason: "no-agent-pane" };
+	const pin = await pinTaskPane(task, paneId);
+	if (!pin.ok || pin.incarnation.backend !== "tmux") {
+		log.info("selection quote: agent pane could not be pinned", { taskId: task.id.slice(0, 8), paneId });
+		return { delivered: false, reason: "no-agent-pane" };
+	}
+	const { sessionName, serverToken } = pin.incarnation;
+	const socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
+
+	try {
+		for (let start = 0; start < lines.length; start += QUOTE_LINES_PER_SEND) {
+			const send = () =>
+				tmux.sendKeysGuarded({
+					pane: paneId,
+					serverToken,
+					session: sessionName,
+					socket,
+					chunks: lines.slice(start, start + QUOTE_LINES_PER_SEND).map((literal) => ({ literal })),
+					timeoutMs: QUOTE_SEND_TIMEOUT_MS,
+				});
+			let result = await send();
+			// A scrolled-up pane keeps copy mode after the copy, and copy mode eats input.
+			if (!result.sent && result.inMode) {
+				await tmux.exitCopyMode(paneId, { socket, bestEffort: true });
+				result = await send();
+			}
+			if (!result.sent) return { delivered: false, reason: result.inMode ? "pane-busy" : "no-agent-pane" };
+		}
+	} catch (err) {
+		log.warn("selection quote failed", { taskId: task.id.slice(0, 8), paneId, error: String(err) });
+		return { delivered: false, reason: "failed" };
+	}
+
+	await tmux.selectWindow(paneId, { socket, bestEffort: true });
+	await tmux.selectPane(paneId, { socket, bestEffort: true });
+	return { delivered: true, paneId };
+}

@@ -19,6 +19,7 @@ const terminal = {
 	"terminal.hostGoneRestart": "Reiniciar el terminal",
 	"terminal.resumeAgentSession": "Reanudar sesión",
 	"terminal.copyHint": "¡Copiado! Solo selecciona texto en cualquier panel de terminal — se copia al portapapeles automáticamente, sin ⌘C.",
+	"terminal.quoteUnavailable": "No se pudo citar en el prompt de un agente. La selección está en tu portapapeles.",
 	"terminal.filePreviewCommentSelection": "Añadir comentario",
 	"terminal.filePreviewReviewHint": "Selecciona texto en el archivo para comentarlo.",
 	"terminal.filePreviewReviewEmpty": "Este archivo aún no tiene comentarios.",

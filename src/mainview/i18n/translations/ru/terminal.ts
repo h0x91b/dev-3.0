@@ -19,6 +19,7 @@ const terminal = {
 	"terminal.hostGoneRestart": "Перезапустить терминал",
 	"terminal.resumeAgentSession": "Возобновить сессию",
 	"terminal.copyHint": "Скопировано! Просто выделите текст в любой панели терминала — он автоматически попадает в буфер обмена, ⌘C не нужен.",
+	"terminal.quoteUnavailable": "Не удалось вставить цитату в промпт агента. Выделенный текст скопирован в буфер обмена.",
 	"terminal.filePreviewCommentSelection": "Добавить комментарий",
 	"terminal.filePreviewReviewHint": "Выделите текст в файле, чтобы прокомментировать его.",
 	"terminal.filePreviewReviewEmpty": "К этому файлу пока нет комментариев.",
