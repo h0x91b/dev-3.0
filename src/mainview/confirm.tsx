@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState, type MouseEvent } from "react";
 import type { Label, TaskPriority } from "../shared/types";
 import TaskDialogSubjectCard from "./components/TaskDialogSubjectCard";
 import { useTaskPriorityEditor } from "./hooks/useTaskPriorityEditor";
@@ -143,7 +143,7 @@ export interface ConfirmOptions {
 	 * function it returns runs when the dialog leaves the screen.
 	 */
 	onShown?: () => (() => void) | void;
-	/** Runs when the user picks the cancel button itself, never on Esc, a backdrop click or an abort. */
+	/** Runs when the user clicks the cancel button with a pointer; never on Enter or Space, Esc, a backdrop click or an abort. */
 	onCancelClick?: () => void;
 }
 
@@ -574,9 +574,10 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 
 	const { onShown } = pending;
 	useEffect(() => onShown?.(), [onShown]);
-	const cancelByButton = () => {
+	// Enter or Space on the autofocused Cancel is a click with detail 0: it answers, but is no pick of the button.
+	const cancelByButton = (e: MouseEvent) => {
 		if (!canAnswer()) return;
-		pending.onCancelClick?.();
+		if (e.detail > 0) pending.onCancelClick?.();
 		answer(false);
 	};
 
@@ -813,7 +814,7 @@ function OutcomeAction({
 	label: string;
 	description: string;
 	primary?: boolean;
-	onClick: () => void;
+	onClick: (e: MouseEvent) => void;
 }) {
 	return (
 		<button

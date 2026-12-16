@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { taskLinkSlot } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
@@ -112,6 +112,18 @@ describe("confirm service", () => {
 		await user.click(await screen.findByRole("button", { name: "Keep" }));
 		await expect(result).resolves.toBe(false);
 		expect(onCancelClick).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not run onCancelClick when Enter activates the focused cancel button", async () => {
+		const user = userEvent.setup();
+		renderHost();
+		const onCancelClick = vi.fn();
+		let result!: Promise<boolean>;
+		act(() => { result = confirm({ title: "Ask", message: "m", confirmLabel: "OK", cancelLabel: "Keep", focusCancel: true, onCancelClick }); });
+		await waitFor(() => expect(screen.getByRole("button", { name: "Keep" })).toHaveFocus());
+		await user.keyboard("{Enter}");
+		await expect(result).resolves.toBe(false);
+		expect(onCancelClick).not.toHaveBeenCalled();
 	});
 
 	it("resolves false on cancel", async () => {

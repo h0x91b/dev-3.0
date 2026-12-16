@@ -133,6 +133,6 @@ async function askInDialog(offer: CompletionOffer, signal: AbortSignal, t: TFunc
 	const result = alternativeAction ? await confirm({ ...options, alternativeAction }) : await confirm(options);
 	if (signal.aborted) return;
 	offer.answer(result === "manual" ? "manual" : result === true);
-	// Esc only dismisses: tapping it through a queue of asks must not hop between tasks.
+	// Esc and Enter only dismiss: tapping through a queue of asks must not hop between tasks.
 	if (result === false && keptByButton) goToTask?.();
 }
