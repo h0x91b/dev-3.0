@@ -1,5 +1,7 @@
 # Stack waiting agent requests in one dialog
 
+Partly superseded on 2026-12-16 by `decisions/2026/12/16/batch-agent-approvals.md`: requests that one CLI call bundled (`--task a,b,c`) show as one checklist with per-row exclude; requests that only happen to wait together still page here.
+
 ## Context
 Agent confirms (completion, cancel and reset asks) queued in `ConfirmHost` and each took its own unsolicited turn. Answering one was a click, so the next waited out a fresh 15 s quiet window and popped up as a new modal: five completion asks were five modals, 15 s apart, and the user could not see how many were left.
 
