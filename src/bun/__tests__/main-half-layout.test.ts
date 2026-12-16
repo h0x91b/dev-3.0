@@ -4,18 +4,19 @@
  *
  * What must hold: one `select-layout` per event, and none when the geometry is already
  * right; the layout is remembered per window (tmux) or per task (native); a window the
- * user rearranged, a zoomed window, a window without a live main pane and every other
- * window are never touched; focus never moves; events of one task run one at a time.
+ * user rearranged stays manual until only main is left; a zoomed window is re-cut at the
+ * next event; a window without a live main pane and every other window are never touched;
+ * focus never moves; events of one task run one at a time.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Task } from "../../shared/types";
-import { parseLayoutCells, planMainHalfLayout } from "../../shared/main-half-layout";
+import { MAIN_HALF_MANUAL, MAIN_HALF_PENDING, parseLayoutCells, planMainHalfLayout } from "../../shared/main-half-layout";
 import { buildMainHalfTree } from "../../shared/split-tree-layouts";
 import { closePane, createSplitTree, getPaneRects, listPaneIds, splitPane, type SplitTree } from "../../shared/split-tree";
 
 const mocks = vi.hoisted(() => ({
 	listPanes: vi.fn(),
-	selectCustomLayout: vi.fn(),
+	selectLayout: vi.fn(),
 	setWindowOption: vi.fn(),
 	selectPane: vi.fn(),
 	selectWindow: vi.fn(),
@@ -33,7 +34,7 @@ vi.mock("../tmux", () => ({
 	taskSessionName: (taskId: string) => `dev3-task-${taskId}`,
 	tmux: {
 		listPanes: mocks.listPanes,
-		selectCustomLayout: mocks.selectCustomLayout,
+		selectLayout: mocks.selectLayout,
 		setWindowOption: mocks.setWindowOption,
 		selectPane: mocks.selectPane,
 		selectWindow: mocks.selectWindow,
@@ -48,14 +49,14 @@ vi.mock("../native-task-panes", () => ({
 }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
-import { appendTargetFor, reapplyMainHalfLayout, withMainHalfLayout } from "../main-half-layout";
+import { appendTargetFor, mainWindowId, readMainHalfWindow, reapplyMainHalfLayout, withMainHalfLayout, type MainHalfWindow } from "../main-half-layout";
 
 const TASK = { id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", seq: 7, projectId: "p1" } as unknown as Task;
 const SOCKET = "dev3";
 const W = 332;
 const H = 93;
 const ids = (count: number) => Array.from({ length: count }, (_, i) => `%${i}`);
-const layoutOf = (count: number, width = W, height = H) => planMainHalfLayout({ width, height, paneIds: ids(count) }).layout;
+const layoutOf = (count: number, width = W, height = H) => planMainHalfLayout({ width, height, paneIds: ids(count) })!.layout;
 
 interface WindowOptions {
 	stored?: string;
@@ -82,7 +83,7 @@ function windowRows(layout: string, options: WindowOptions = {}) {
 
 /** The cells of the layout `select-layout` was last given. */
 function appliedCells() {
-	const calls = mocks.selectCustomLayout.mock.calls;
+	const calls = mocks.selectLayout.mock.calls;
 	return parseLayoutCells(calls[calls.length - 1][1] as string)!;
 }
 
@@ -91,29 +92,29 @@ beforeEach(() => {
 	mocks.backend.mockReturnValue("tmux");
 	mocks.getProject.mockResolvedValue({ id: "p1" });
 	mocks.getTask.mockResolvedValue({ ...TASK, sessionState: { panes: [{ main: true, paneId: "%0" }] } });
-	mocks.selectCustomLayout.mockResolvedValue(undefined);
+	mocks.selectLayout.mockResolvedValue(undefined);
 	mocks.setWindowOption.mockResolvedValue(undefined);
 	mocks.setNativeTaskPaneLayout.mockResolvedValue(undefined);
 	mocks.nativeTaskPanesState.mockResolvedValue(null);
 });
 
 describe("withMainHalfLayout on tmux", () => {
-	it("1. main + the first viewer: tmux's own split is already the layout, so only the stored option is written", async () => {
+	it("main + the first viewer: tmux's own split is already the layout, so only the stored option is written", async () => {
 		mocks.listPanes.mockResolvedValueOnce(windowRows(layoutOf(1))).mockResolvedValueOnce(windowRows(layoutOf(2)));
 		await withMainHalfLayout(TASK, SOCKET, async () => ({ paneId: "%1" }));
 
-		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
 		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", layoutOf(2), { socket: SOCKET });
 	});
 
-	it("2. a viewer plus two reviewers: main 166, three rows of 31/30/30, in one select-layout", async () => {
+	it("a viewer plus two reviewers: main 166, three rows of 31/30/30, in one select-layout", async () => {
 		// The third pane was split off the viewer's half, so the window looks nothing like the target.
 		const skewed = "0000,332x93,0,0{166x93,0,0,0,165x93,167,0[165x46,167,0,1,165x23,167,47,3,165x22,167,71,2]}";
 		mocks.listPanes.mockResolvedValueOnce(windowRows(layoutOf(2), { stored: layoutOf(2) })).mockResolvedValueOnce(windowRows(skewed, { stored: layoutOf(2), order: ["%0", "%1", "%2", "%3"] }));
 		await withMainHalfLayout(TASK, SOCKET, async () => ({ paneId: "%3" }));
 
-		expect(mocks.selectCustomLayout).toHaveBeenCalledTimes(1);
-		expect(mocks.selectCustomLayout).toHaveBeenCalledWith("@1", layoutOf(4), { socket: SOCKET });
+		expect(mocks.selectLayout).toHaveBeenCalledTimes(1);
+		expect(mocks.selectLayout).toHaveBeenCalledWith("@1", layoutOf(4), { socket: SOCKET });
 		const cells = appliedCells();
 		expect(cells.panes.get("%0")).toMatchObject({ width: 166, height: 93 });
 		expect(["%1", "%2", "%3"].map((id) => cells.panes.get(id)!.height)).toEqual([31, 30, 30]);
@@ -135,11 +136,11 @@ describe("withMainHalfLayout on tmux", () => {
 	it("does nothing after an operation that opened no pane", async () => {
 		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(2), { stored: layoutOf(2) }));
 		await withMainHalfLayout(TASK, SOCKET, async () => ({ paneId: "" }));
-		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
 		expect(mocks.setWindowOption).not.toHaveBeenCalled();
 	});
 
-	it("9. leaves a window the user rearranged alone, and tells the caller it is not managed", async () => {
+	it("leaves a window the user rearranged alone, and tells the caller it is not managed", async () => {
 		const dragged = "0000,332x93,0,0{150x93,0,0,0,181x93,151,0,1}";
 		mocks.listPanes.mockResolvedValue(windowRows(dragged, { stored: layoutOf(2) }));
 		let managed: boolean | undefined;
@@ -149,17 +150,106 @@ describe("withMainHalfLayout on tmux", () => {
 		});
 
 		expect(managed).toBe(false);
-		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
+		expect(mocks.setWindowOption).toHaveBeenCalledTimes(1);
+		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", MAIN_HALF_MANUAL, { socket: SOCKET });
+	});
+
+	it("remembers a window dev3 never cut, with several panes, as manual and leaves it alone", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3)));
+		let managed: boolean | undefined;
+		await withMainHalfLayout(TASK, SOCKET, async (window) => {
+			managed = window.managed;
+			return { paneId: "%3" };
+		});
+		expect(managed).toBe(false);
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
+		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", MAIN_HALF_MANUAL, { socket: SOCKET });
+	});
+
+	it("keeps a manual window manual even when its panes look exactly as dev3 would cut them", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3), { stored: MAIN_HALF_MANUAL }));
+		await withMainHalfLayout(TASK, SOCKET, async () => ({ paneId: "%3" }));
+		await reapplyMainHalfLayout(TASK, SOCKET);
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
 		expect(mocks.setWindowOption).not.toHaveBeenCalled();
 	});
 
-	it("11. leaves a zoomed window untouched", async () => {
-		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3), { zoomed: true }));
+	it("stays manual through later events once the user split a pane by hand", async () => {
+		// main + A is managed; the user splits A by hand (%2 is unknown to the stored layout).
+		const handSplit = "0000,332x93,0,0{166x93,0,0,0,165x93,167,0[165x46,167,0,1,165x46,167,47,2]}";
+		mocks.listPanes.mockResolvedValue(windowRows(handSplit, { stored: layoutOf(2) }));
 		await withMainHalfLayout(TASK, SOCKET, async () => ({ paneId: "%3" }));
-		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
+		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", MAIN_HALF_MANUAL, { socket: SOCKET });
+
+		// Git opens and closes, the hand split closes: the window now looks like main + A + Git as dev3 would cut it.
+		mocks.setWindowOption.mockClear();
+		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3), { stored: MAIN_HALF_MANUAL }));
+		await withMainHalfLayout(TASK, SOCKET, async () => ({ paneId: "%4" }));
+		await reapplyMainHalfLayout(TASK, SOCKET);
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
+		expect(mocks.setWindowOption).not.toHaveBeenCalled();
 	});
 
-	it("13. does nothing when the main pane is gone, and says so", async () => {
+	it("gives the window back to dev3 once only the main pane is left", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows("0000,332x93,0,0,0", { stored: MAIN_HALF_MANUAL }));
+		await reapplyMainHalfLayout(TASK, SOCKET);
+		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", layoutOf(1), { socket: SOCKET });
+
+		mocks.listPanes.mockResolvedValueOnce(windowRows(layoutOf(1), { stored: layoutOf(1) })).mockResolvedValueOnce(windowRows(layoutOf(2), { stored: layoutOf(1) }));
+		let managed: boolean | undefined;
+		await withMainHalfLayout(TASK, SOCKET, async (window) => {
+			managed = window.managed;
+			return { paneId: "%1" };
+		});
+		expect(managed).toBe(true);
+	});
+
+	it("a pane opened in a zoomed window leaves a pending marker instead of touching the layout", async () => {
+		mocks.listPanes.mockResolvedValueOnce(windowRows(layoutOf(2), { stored: layoutOf(2), zoomed: true })).mockResolvedValueOnce(windowRows(layoutOf(3), { stored: layoutOf(2), zoomed: true }));
+		let seen: MainHalfWindow | undefined;
+		await withMainHalfLayout(TASK, SOCKET, async (window) => {
+			seen = window;
+			return { paneId: "%2" };
+		});
+		expect(seen).toMatchObject({ managed: false, deferred: true });
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
+		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", MAIN_HALF_PENDING, { socket: SOCKET });
+	});
+
+	it("re-cuts a pending window at the next event, whatever its panes look like now", async () => {
+		const afterSplit = "0000,332x93,0,0{166x93,0,0,0,165x93,167,0[165x60,167,0,1,165x32,167,61,2]}";
+		mocks.listPanes.mockResolvedValue(windowRows(afterSplit, { stored: MAIN_HALF_PENDING }));
+		await reapplyMainHalfLayout(TASK, SOCKET);
+		expect(mocks.selectLayout).toHaveBeenCalledWith("@1", layoutOf(3), { socket: SOCKET });
+		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", layoutOf(3), { socket: SOCKET });
+	});
+
+	it("never turns a manual window into a pending one", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3), { stored: MAIN_HALF_MANUAL, zoomed: true }));
+		await withMainHalfLayout(TASK, SOCKET, async () => ({ paneId: "%3" }));
+		expect(mocks.setWindowOption).not.toHaveBeenCalled();
+	});
+
+	it("when the plan cannot fit, keeps the window managed with a pending marker", async () => {
+		// A 120x20 window: 11 right panes leave a row with no cell.
+		const small = (count: number) => layoutOf(count, 120, 40).replace(/x40,/g, "x20,");
+		mocks.listPanes.mockResolvedValueOnce(windowRows(small(11), { stored: small(11) })).mockResolvedValueOnce(windowRows(small(12), { stored: small(11) }));
+		await withMainHalfLayout(TASK, SOCKET, async () => ({ paneId: "%11" }));
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
+		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", MAIN_HALF_PENDING, { socket: SOCKET });
+	});
+
+	it("leaves the layout alone when the new pane landed in another window", async () => {
+		const other = windowRows(layoutOf(2), { windowId: "@2", active: false }).map((row, i) => ({ ...row, paneId: `%${20 + i}` }));
+		const main = windowRows(layoutOf(2), { stored: layoutOf(2) });
+		mocks.listPanes.mockResolvedValue([...main, ...other, { ...other[1], paneId: "%30", paneIndex: 2 }]);
+		await withMainHalfLayout(TASK, SOCKET, async () => ({ paneId: "%30" }));
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
+		expect(mocks.setWindowOption).not.toHaveBeenCalled();
+	});
+
+	it("does nothing when the main pane is gone, and says so", async () => {
 		mocks.getTask.mockResolvedValue({ ...TASK, sessionState: { panes: [{ main: true, paneId: "%9" }] } });
 		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3)));
 		let alive: boolean | undefined;
@@ -168,16 +258,22 @@ describe("withMainHalfLayout on tmux", () => {
 			return { paneId: "%3" };
 		});
 		expect(alive).toBe(false);
-		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
+	});
+
+	it("names the window of the main pane", async () => {
+		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(2), { stored: layoutOf(2), windowId: "@7" }));
+		await expect(mainWindowId(TASK, SOCKET)).resolves.toBe("@7");
+		await expect(readMainHalfWindow(TASK, SOCKET)).resolves.toMatchObject({ managed: true, size: { cols: W, rows: H } });
 	});
 
 	it("treats a main pane that is not the lowest pane index as unmanaged", async () => {
 		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3), { order: ["%1", "%0", "%2"] }));
 		await withMainHalfLayout(TASK, SOCKET, async () => ({ paneId: "%3" }));
-		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
 	});
 
-	it("12. never touches another window of the session", async () => {
+	it("never touches another window of the session", async () => {
 		const other = windowRows(layoutOf(4), { windowId: "@2", active: false }).map((row, i) => ({ ...row, paneId: `%${20 + i}` }));
 		mocks.listPanes.mockResolvedValue([...windowRows(layoutOf(2), { stored: layoutOf(2) }), ...other]);
 		let seen: Parameters<Parameters<typeof withMainHalfLayout>[2]>[0] | undefined;
@@ -186,10 +282,10 @@ describe("withMainHalfLayout on tmux", () => {
 			return { paneId: "" };
 		});
 		expect(seen!.others.map((pane) => pane.paneId)).toEqual(["%1"]);
-		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
 	});
 
-	it("15. never changes focus", async () => {
+	it("never changes focus", async () => {
 		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3), { stored: layoutOf(3) }));
 		await withMainHalfLayout(TASK, SOCKET, async () => ({ paneId: "%3" }));
 		await reapplyMainHalfLayout(TASK, SOCKET);
@@ -204,7 +300,7 @@ describe("withMainHalfLayout on tmux", () => {
 		mocks.listPanes.mockReset();
 		const skewed = "0000,332x93,0,0{166x93,0,0,0,165x93,167,0[165x60,167,0,1,165x32,167,61,2]}";
 		mocks.listPanes.mockResolvedValueOnce(windowRows(layoutOf(2), { stored: layoutOf(2) })).mockResolvedValueOnce(windowRows(skewed, { stored: layoutOf(2) }));
-		mocks.selectCustomLayout.mockRejectedValue(new Error("size mismatch"));
+		mocks.selectLayout.mockRejectedValue(new Error("size mismatch"));
 		await expect(withMainHalfLayout(TASK, SOCKET, async () => ({ paneId: "%2" }))).resolves.toEqual({ paneId: "%2" });
 		expect(mocks.setWindowOption).not.toHaveBeenCalled();
 	});
@@ -234,54 +330,63 @@ describe("withMainHalfLayout on tmux", () => {
 });
 
 describe("reapplyMainHalfLayout on tmux", () => {
-	it("3. after a viewer closed: main 166, two reviewers 46 rows each, never a 249-wide right side", async () => {
+	it("after a viewer closed: main 166, two reviewers 46 rows each, never a 249-wide right side", async () => {
 		const stored = layoutOf(4);
 		// %1 (the viewer) closed; its neighbour grew over its rows but the old split was kept.
 		const after = "0000,332x93,0,0{166x93,0,0,0,165x93,167,0[165x62,167,0,2,165x30,167,63,3]}";
 		mocks.listPanes.mockResolvedValue(windowRows(after, { stored }));
 		await reapplyMainHalfLayout(TASK, SOCKET);
 
-		expect(mocks.selectCustomLayout).toHaveBeenCalledTimes(1);
+		expect(mocks.selectLayout).toHaveBeenCalledTimes(1);
 		const cells = appliedCells();
 		expect(cells.panes.get("%0")).toMatchObject({ width: 166, height: 93 });
 		expect(["%2", "%3"].map((id) => cells.panes.get(id)!)).toMatchObject([{ width: 165, height: 46 }, { width: 165, height: 46 }]);
 	});
 
-	it("9. a main pane dragged wider while every pane stands is manual", async () => {
+	it("a main pane dragged wider while every pane stands is manual", async () => {
 		const dragged = "0000,332x93,0,0{249x93,0,0,0,82x93,250,0[82x46,250,0,1,82x46,250,47,2]}";
 		mocks.listPanes.mockResolvedValue(windowRows(dragged, { stored: layoutOf(3) }));
 		await reapplyMainHalfLayout(TASK, SOCKET);
-		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
 	});
 
-	it("8. only main left: the window is full width already, the stored option is refreshed", async () => {
+	it("only main left: the window is full width already, the stored option is refreshed", async () => {
 		mocks.listPanes.mockResolvedValue(windowRows("0000,332x93,0,0,0", { stored: layoutOf(3) }));
 		await reapplyMainHalfLayout(TASK, SOCKET);
-		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
 		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", layoutOf(1), { socket: SOCKET });
 	});
 
-	it("8. auto layout resumes once only main is left, even after a manual change", async () => {
+	it("auto layout resumes once only main is left, even after a manual change", async () => {
 		mocks.listPanes.mockResolvedValue(windowRows("0000,332x93,0,0,0", { stored: "0000,332x93,0,0{100x93,0,0,0,231x93,101,0,1}" }));
 		await reapplyMainHalfLayout(TASK, SOCKET);
 		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", layoutOf(1), { socket: SOCKET });
 	});
 
-	it("9. a removal in a window the user rearranged moves nothing", async () => {
+	it("a removal in a window the user rearranged moves nothing", async () => {
 		const preset = "0000,332x93,0,0[332x46,0,0,0,332x46,0,47,2]";
 		mocks.listPanes.mockResolvedValue(windowRows(preset, { stored: layoutOf(3) }));
 		await reapplyMainHalfLayout(TASK, SOCKET);
-		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
-		expect(mocks.setWindowOption).not.toHaveBeenCalled();
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
+		expect(mocks.setWindowOption).toHaveBeenCalledTimes(1);
+		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", MAIN_HALF_MANUAL, { socket: SOCKET });
 	});
 
-	it("10. a window resized proportionally is still managed", async () => {
+	it("after a width change that gave one column all the delta (a wake), re-cuts the columns evenly", async () => {
+		const stored = layoutOf(7, 220, 50);
+		const resized = "0000,240x50,0,0{120x50,0,0,0,119x50,121,0{64x50,121,0[64x17,121,0,1,64x16,121,18,2,64x15,121,34,3],54x50,186,0[54x17,186,0,4,54x16,186,18,5,54x15,186,34,6]}}";
+		mocks.listPanes.mockResolvedValue(windowRows(resized, { stored }));
+		await reapplyMainHalfLayout(TASK, SOCKET);
+		expect(mocks.selectLayout).toHaveBeenCalledWith("@1", layoutOf(7, 240, 50), { socket: SOCKET });
+	});
+
+	it("a window resized proportionally is still managed", async () => {
 		const stored = layoutOf(4);
 		const resized = layoutOf(4, 300, 80);
 		mocks.listPanes.mockResolvedValue(windowRows(resized, { stored }));
 		await reapplyMainHalfLayout(TASK, SOCKET);
 		// Already the right shape at the new size: only the stored option moves on.
-		expect(mocks.selectCustomLayout).not.toHaveBeenCalled();
+		expect(mocks.selectLayout).not.toHaveBeenCalled();
 		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", resized, { socket: SOCKET });
 	});
 
@@ -312,11 +417,7 @@ describe("reapplyMainHalfLayout on tmux", () => {
 });
 
 describe("appendTargetFor", () => {
-	const window = { mainAlive: true, managed: true, appendTarget: "%5", mainWindowActive: true, others: [], nativeGrid: null };
-
-	it("keeps a pane the caller named", () => {
-		expect(appendTargetFor(window, "%2")).toBe("%2");
-	});
+	const window: MainHalfWindow = { mainAlive: true, managed: true, deferred: false, appendTarget: "%5", mainWindowActive: true, others: [], size: null, native: null };
 
 	it("aims an unspecific split at the end of a managed window the user is looking at", () => {
 		expect(appendTargetFor(window)).toBe("%5");
@@ -335,26 +436,33 @@ describe("native backend", () => {
 	function applied(count: number): SplitTree {
 		let tree = createSplitTree();
 		for (let i = 1; i < count; i++) tree = splitPane(tree, listPaneIds(tree)[i - 1], "horizontal");
-		return buildMainHalfTree(tree, "pane-1", GRID);
+		return buildMainHalfTree(tree, "pane-1", GRID)!;
+	}
+
+	/** What the main pane reports: the window (cols x rows) scaled by the main pane's share of the tree. */
+	function reportMain(tree: SplitTree, window: { cols: number; rows: number }) {
+		const rect = getPaneRects(tree).get("pane-1")!;
+		mocks.nativeTaskPanesState.mockResolvedValue({ panes: [{ paneId: "pane-1", cols: Math.round(window.cols * rect.width), rows: Math.round(window.rows * rect.height) }] });
 	}
 
 	beforeEach(() => {
 		mocks.backend.mockReturnValue("native");
-		mocks.nativeTaskPanesState.mockResolvedValue({ panes: [{ paneId: "pane-1", cols: 110, rows: 50 }] });
+		mocks.nativeTaskPanesState.mockResolvedValue({ panes: [{ paneId: "pane-1", cols: GRID.cols, rows: GRID.rows }] });
 	});
 
-	/** Run one add event against a tree, returning the tree that was published. */
-	async function addTo(before: SplitTree, after: SplitTree, taskId = TASK.id): Promise<SplitTree | undefined> {
+	/** Run one add event against a tree, returning the tree the window has afterwards. */
+	async function addTo(before: SplitTree, after: SplitTree, taskId: string): Promise<SplitTree> {
 		mocks.nativeTaskPaneLayout.mockResolvedValueOnce(before).mockResolvedValue(after);
 		mocks.setNativeTaskPaneLayout.mockClear();
 		await withMainHalfLayout({ ...TASK, id: taskId }, SOCKET, async () => ({ paneId: "pane-9" }));
-		return mocks.setNativeTaskPaneLayout.mock.calls[0]?.[1];
+		return mocks.setNativeTaskPaneLayout.mock.calls[0]?.[1] ?? after;
 	}
 
 	it("puts main on the left half and the rest as even rows after a split", async () => {
-		const before = splitPane(createSplitTree(), "pane-1", "horizontal");
-		const after = splitPane(before, "pane-2", "horizontal");
-		const published = (await addTo(before, after, "native-1"))!;
+		const single = createSplitTree();
+		const two = await addTo(single, splitPane(single, "pane-1", "horizontal"), "native-1");
+		reportMain(two, GRID);
+		const published = await addTo(two, splitPane(two, "pane-2", "horizontal"), "native-1");
 
 		const rects = getPaneRects(published);
 		expect(rects.get("pane-1")).toMatchObject({ x: 0, width: 0.5, height: 1 });
@@ -362,17 +470,42 @@ describe("native backend", () => {
 		expect(rects.get("pane-3")!.height).toBeCloseTo(0.5, 9);
 	});
 
-	it("scales the window from the main pane before the split, not after", async () => {
-		const before = splitPane(createSplitTree(), "pane-1", "horizontal");
-		const after = [...Array(13).keys()].slice(2).reduce((tree, i) => splitPane(tree, `pane-${i}`, "vertical"), before);
-		mocks.nativeTaskPanesState.mockResolvedValue({ panes: [{ paneId: "pane-1", cols: 110, rows: 50 }] });
-		const published = (await addTo(before, after, "native-2"))!;
+	it("reads the window before the split, from the main pane's share at that time", async () => {
+		const single = createSplitTree();
+		const after = [...Array(13).keys()].slice(2).reduce((tree, i) => splitPane(tree, i === 2 ? "pane-1" : `pane-${i - 1}`, "vertical"), splitPane(single, "pane-1", "horizontal"));
+		const published = await addTo(single, after, "native-2");
 		// 12 right panes on 50 rows would be 4 tall: two columns.
 		const columns = new Set(listPaneIds(published).filter((id) => id !== "pane-1").map((id) => getPaneRects(published).get(id)!.x));
 		expect(columns.size).toBe(2);
 	});
 
-	it("leaves a tree the user rearranged alone", async () => {
+	it("does not publish a tree that already has the right shape", async () => {
+		const single = createSplitTree();
+		const two = await addTo(single, splitPane(single, "pane-1", "horizontal"), "native-8");
+		reportMain(two, GRID);
+		mocks.nativeTaskPaneLayout.mockResolvedValue(two);
+		mocks.setNativeTaskPaneLayout.mockClear();
+		await reapplyMainHalfLayout({ ...TASK, id: "native-8" }, SOCKET);
+		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
+	});
+
+	it("reads a new window size when the main pane reports a different one", async () => {
+		// 180x24 with two right panes: one column.
+		const task = "native-9";
+		const single = createSplitTree();
+		mocks.nativeTaskPanesState.mockResolvedValue({ panes: [{ paneId: "pane-1", cols: 180, rows: 24 }] });
+		const two = await addTo(single, splitPane(single, "pane-1", "horizontal"), task);
+		reportMain(two, { cols: 180, rows: 24 });
+		const three = await addTo(two, splitPane(two, "pane-2", "horizontal"), task);
+		expect(new Set([...getPaneRects(three)].filter(([id]) => id !== "pane-1").map(([, rect]) => rect.x)).size).toBe(1);
+
+		// The window shrinks to 180x20 (PTY resize): three right rows would be 6 tall, so two columns.
+		reportMain(three, { cols: 180, rows: 20 });
+		const four = await addTo(three, splitPane(three, "pane-3", "horizontal"), task);
+		expect(new Set([...getPaneRects(four)].filter(([id]) => id !== "pane-1").map(([, rect]) => rect.x)).size).toBe(2);
+	});
+
+	it("leaves a tree the user rearranged alone, and keeps leaving it alone", async () => {
 		const first = applied(3);
 		await addTo(createSplitTree(), first, "native-3");
 		const dragged = splitPane(first, "pane-2", "horizontal");
@@ -384,6 +517,24 @@ describe("native backend", () => {
 			return { paneId: "pane-9" };
 		});
 		expect(managed).toBe(false);
+
+		// The hand split closes and the tree is again the one dev3 cut: still the user's.
+		mocks.nativeTaskPaneLayout.mockResolvedValue(first);
+		await reapplyMainHalfLayout({ ...TASK, id: "native-3" }, SOCKET);
+		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
+
+		// Back to main alone: dev3 takes the window again.
+		mocks.nativeTaskPaneLayout.mockResolvedValue(createSplitTree());
+		await reapplyMainHalfLayout({ ...TASK, id: "native-3" }, SOCKET);
+		const single = createSplitTree();
+		const sideBySide = splitPane(splitPane(single, "pane-1", "horizontal"), "pane-2", "horizontal");
+		await addTo(single, sideBySide, "native-3");
+		expect(mocks.setNativeTaskPaneLayout).toHaveBeenCalledTimes(1);
+	});
+
+	it("treats several panes with no remembered tree as the user's own", async () => {
+		mocks.nativeTaskPaneLayout.mockResolvedValue(applied(3));
+		await reapplyMainHalfLayout({ ...TASK, id: "native-7" }, SOCKET);
 		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
 	});
 
@@ -398,12 +549,36 @@ describe("native backend", () => {
 		expect(getPaneRects(published).get("pane-2")!.height).toBeCloseTo(0.5, 9);
 	});
 
-	it("does nothing on a zoomed tree or when the main pane is gone", async () => {
-		const zoomed = { ...applied(3), zoomedPaneId: "pane-2" };
-		mocks.nativeTaskPaneLayout.mockResolvedValue(zoomed);
+	it("evens three rows into two when the bottom pane exits", async () => {
+		const first = applied(4);
+		await addTo(createSplitTree(), first, "native-10");
+		// The exited pane's parent split collapsed on read: the row above it took its room.
+		mocks.nativeTaskPaneLayout.mockResolvedValue(closePane(first, "pane-4"));
+		mocks.setNativeTaskPaneLayout.mockClear();
+		await reapplyMainHalfLayout({ ...TASK, id: "native-10" }, SOCKET);
+
+		const published = mocks.setNativeTaskPaneLayout.mock.calls[0][1] as SplitTree;
+		const rects = getPaneRects(published);
+		expect(["pane-2", "pane-3"].map((id) => rects.get(id)!.height)).toEqual([0.5, 0.5]);
+	});
+
+	it("waits with a pending marker while zoomed, then re-cuts at the next event", async () => {
+		const first = applied(3);
+		await addTo(createSplitTree(), first, "native-5");
+		const zoomed = { ...splitPane(first, "pane-3", "horizontal"), zoomedPaneId: "pane-2" };
+		mocks.nativeTaskPaneLayout.mockResolvedValueOnce({ ...first, zoomedPaneId: "pane-2" }).mockResolvedValue(zoomed);
+		mocks.setNativeTaskPaneLayout.mockClear();
+		await withMainHalfLayout({ ...TASK, id: "native-5" }, SOCKET, async () => ({ paneId: "pane-4" }));
+		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
+
+		mocks.nativeTaskPaneLayout.mockResolvedValue({ ...zoomed, zoomedPaneId: null });
 		await reapplyMainHalfLayout({ ...TASK, id: "native-5" }, SOCKET);
+		expect(mocks.setNativeTaskPaneLayout).toHaveBeenCalledTimes(1);
+	});
+
+	it("does nothing when the main pane is gone", async () => {
 		mocks.nativeTaskPaneLayout.mockResolvedValue(closePane(applied(3), "pane-1"));
-		await reapplyMainHalfLayout({ ...TASK, id: "native-5" }, SOCKET);
+		await reapplyMainHalfLayout({ ...TASK, id: "native-11" }, SOCKET);
 		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
 	});
 

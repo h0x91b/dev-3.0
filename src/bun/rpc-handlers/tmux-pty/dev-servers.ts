@@ -226,9 +226,10 @@ async function killDevServerViewerPane(task: Task, taskSession: string, devSessi
 	const viewerPaneId = await findDevServerViewerPaneId(taskId, taskSession, devSession, socket);
 	if (!viewerPaneId) return;
 
-	await tmux.killPane(viewerPaneId, { socket, bestEffort: true });
-	devViewerPaneIds.delete(`${taskId}::${devSession}`);
-	await reapplyMainHalfLayout(task, socket);
+	await reapplyMainHalfLayout(task, socket, async () => {
+		await tmux.killPane(viewerPaneId, { socket, bestEffort: true });
+		devViewerPaneIds.delete(`${taskId}::${devSession}`);
+	});
 	log.info("Killed dev server viewer pane", { taskId: taskId.slice(0, 8), viewerPaneId });
 }
 
@@ -1033,7 +1034,7 @@ async function startOneDevServer(
 	try {
 		const viewer = await withMainHalfLayout(task, socket, async (window) => {
 			const { paneId } = await tmux.splitWindow({
-				target: appendTargetFor(window, anchor.tmuxTarget) ?? taskSession,
+				target: anchor.tmuxTarget ?? appendTargetFor(window) ?? taskSession,
 				// A second server splits the column the first one holds, rather than
 				// halving the agent's pane again.
 				orientation: anchor.tmuxTarget ? "vertical" : "horizontal",

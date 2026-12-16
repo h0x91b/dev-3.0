@@ -10,8 +10,10 @@
  */
 
 import type { Task } from "../shared/types";
-import { createSplitTree, getPaneRects, listPaneIds, restoreSplitTree, type SplitOrientation } from "../shared/split-tree";
-import { planAuxiliarySplit, planPaneSplit, type PaneSplitCandidate, type PaneSplitPlan } from "../shared/pane-split-plan";
+import { NATIVE_FIRST_PANE_ID, getPaneRects, listPaneIds, restoreSplitTree, windowCellsFromPane, type SplitOrientation } from "../shared/split-tree";
+import { PANE_SPLIT_MIN_COLS, PANE_SPLIT_MIN_ROWS, planAuxiliarySplit, planPaneSplit, type PaneSplitCandidate, type PaneSplitPlan } from "../shared/pane-split-plan";
+import { planMainHalfGrid } from "../shared/main-half-layout";
+import { readMainHalfWindow, type MainHalfWindow } from "./main-half-layout";
 import { auxPurposeOfCommand } from "./task-aux-panes";
 import { nativeTaskPaneCommands, nativeTaskPanesState } from "./native-task-panes";
 import { PANE_RUN_VERB } from "./pane-run-store";
@@ -27,6 +29,8 @@ export interface PaneRunSplitTarget {
 
 export type PaneRunSplitDecision =
 	| { kind: "split"; target: PaneRunSplitTarget }
+	/** The main window is laid out by dev3 and has room: the run opens last in the right half. */
+	| { kind: "append" }
 	| { kind: "no-room"; plan: Extract<PaneSplitPlan, { kind: "no-room" }> }
 	/** tmux only: no window has room, so the run gets a window of its own. */
 	| { kind: "new-window"; plan: Extract<PaneSplitPlan, { kind: "no-room" }> }
@@ -53,13 +57,6 @@ export function isAuxiliaryOutputCommand(taskId: string, command: string): boole
 	return purpose !== null && purpose !== "columnAgent" && purpose !== "fileBrowser";
 }
 
-/**
- * The pane a native task's agent runs in: the first pane of its SplitTree
- * (`NATIVE_AGENT_PANE_ID`). Derived here because importing that constant pulls
- * the whole pty-server graph into a module the RPC layer imports.
- */
-const NATIVE_FIRST_PANE_ID = createSplitTree().root.id;
-
 function orientationsFor(below: boolean): SplitOrientation[] {
 	return below ? ["vertical"] : ["horizontal", "vertical"];
 }
@@ -76,7 +73,15 @@ function nativePaneOrdinal(paneId: string): number {
 	return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
 }
 
+/** Whether one more pane keeps every right-half row and column at the usable minimum. */
+function mainHalfHasRoom(window: MainHalfWindow): boolean {
+	if (!window.managed || !window.size) return false;
+	const grid = planMainHalfGrid({ cols: window.size.cols, rows: window.size.rows, others: window.others.length + 1, separator: window.native ? 0 : 1 });
+	return !!grid && grid.columns.every((column) => column.width >= PANE_SPLIT_MIN_COLS && column.rows.every((rows) => rows >= PANE_SPLIT_MIN_ROWS));
+}
+
 export async function decidePaneRunSplit(request: PaneRunPlacementRequest): Promise<PaneRunSplitDecision> {
+	if (mainHalfHasRoom(await readMainHalfWindow(request.task, request.socket))) return { kind: "append" };
 	return taskTerminalBackendIdentity(request.task) === "native"
 		? decideNative(request)
 		: decideTmux(request);
@@ -148,12 +153,10 @@ async function decideNative({ task, selfPaneId, below }: PaneRunPlacementRequest
 	// The SplitTree is the exact geometry; a pane's own cols/rows can be stale (a
 	// pane no view has attached to keeps its spawn size). The grid is scaled from
 	// the main pane, the one the user is actually looking at.
-	const mainRect = rects.get(main.paneId)!;
-	const gridCols = mainRect.width > 0 ? main.cols / mainRect.width : main.cols;
-	const gridRows = mainRect.height > 0 ? main.rows / mainRect.height : main.rows;
+	const grid = windowCellsFromPane(main, rects.get(main.paneId)!);
 	const cellsOf = (paneId: string) => {
 		const rect = rects.get(paneId)!;
-		return { cols: Math.round(rect.width * gridCols), rows: Math.round(rect.height * gridRows) };
+		return { cols: Math.round(rect.width * grid.cols), rows: Math.round(rect.height * grid.rows) };
 	};
 
 	const candidates: PaneSplitCandidate[] = live

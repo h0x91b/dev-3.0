@@ -7,7 +7,7 @@ import { applySplitLayout } from "../../../shared/split-tree-layouts";
 
 const mocks = vi.hoisted(() => ({
 	reapplyMainHalfLayout: vi.fn(),
-	forgetMainHalfLayout: vi.fn(),
+	forgetNativeMainHalf: vi.fn(),
 	// data
 	loadProjects: vi.fn(),
 	loadVirtualProjects: vi.fn(),
@@ -124,7 +124,8 @@ vi.mock("../../native-task-panes", () => ({
 	setNativeTaskPaneLayout: mocks.setNativeTaskPaneLayout,
 }));
 
-vi.mock("../../main-half-layout", () => ({ reapplyMainHalfLayout: mocks.reapplyMainHalfLayout, forgetMainHalfLayout: mocks.forgetMainHalfLayout }));
+vi.mock("../../main-half-layout", () => ({ reapplyMainHalfLayout: mocks.reapplyMainHalfLayout }));
+vi.mock("../../main-half-native-memory", () => ({ forgetNativeMainHalf: mocks.forgetNativeMainHalf }));
 vi.mock("../../native-agent-attribution", () => ({ listNativeTaskAgents: mocks.listNativeTaskAgents }));
 vi.mock("../../opencode-server", () => ({
 	stopOpenCodeServer: mocks.stopOpenCodeServer,
@@ -209,6 +210,8 @@ const threeWindowPanes = [
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	// The close runs inside the re-cut, as it does in main-half-layout.
+	mocks.reapplyMainHalfLayout.mockImplementation(async (_task: unknown, _socket: string, leave?: () => Promise<unknown>) => leave?.());
 	// Default: both paths find the task
 	mocks.loadProjects.mockResolvedValue([{ id: "proj-1" }]);
 	mocks.loadVirtualProjects.mockResolvedValue([]);
@@ -574,7 +577,7 @@ describe("taskPaneAction (native)", () => {
 		mocks.closeNativeTaskPane.mockResolvedValue({ sessionTornDown: true, state: null });
 		const forced = await act({ kind: "close", force: true });
 		expect(mocks.closeNativeTaskPane).toHaveBeenCalledWith(TASK_ID, "pane-1");
-		expect(mocks.forgetMainHalfLayout).toHaveBeenCalledWith(TASK_ID);
+		expect(mocks.forgetNativeMainHalf).toHaveBeenCalledWith(TASK_ID);
 		expect(forced.panes).toHaveLength(0);
 	});
 

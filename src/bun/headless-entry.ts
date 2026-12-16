@@ -26,7 +26,7 @@ import { codexTurnWatches } from "./codex-turn-watch";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
-import { handlers, setPushMessage, getPushMessage, setAppForeground, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, setFocusMode } from "./rpc-handlers";
+import { handlers, setPushMessage, getPushMessage, setAppForeground, handleBellAutoStatus, startMergeDetectionPoller, startPRDetectionPoller, routePaneExited, routePaneKilled, setFocusMode } from "./rpc-handlers";
 import { createLogger, getLogPath } from "./logger";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { DEV3_HOME } from "./paths";
@@ -288,7 +288,7 @@ log.info("CLI socket server ready", { path: cliSocketPath });
 }
 
 // ── PTY / port scanner / resource monitor (dynamic import so PATH is patched first) ──
-const { setOnPtyDied, setOnBell, setOnPaneExited, setOnOsc52Copy, getActiveSessionIds, getPtyPort, registerBackpressureProbe, refreshStalePaneExitedHooks } = await import("./pty-server");
+const { setOnPtyDied, setOnBell, setOnPaneExited, setOnPaneKilled, setOnOsc52Copy, getActiveSessionIds, getPtyPort, registerBackpressureProbe, refreshStalePaneExitedHooks } = await import("./pty-server");
 const { setNativeDevServerProbe, setNativePaneRecordsReader, startPortScanPoller, stopPortScanPoller } = await import("./port-scanner");
 const { startResourceMonitor, stopResourceMonitor } = await import("./resource-monitor");
 const { startRateLimitMonitor, stopRateLimitMonitor } = await import("./rate-limit-monitor");
@@ -601,6 +601,12 @@ setOnOsc52Copy((payload) => {
 setOnPaneExited((taskId, paneId) => {
 	routePaneExited(taskId, paneId).catch((err) => {
 		log.error("routePaneExited failed", { error: String(err) });
+	});
+});
+
+setOnPaneKilled((taskId) => {
+	routePaneKilled(taskId).catch((err) => {
+		log.error("routePaneKilled failed", { error: String(err) });
 	});
 });
 

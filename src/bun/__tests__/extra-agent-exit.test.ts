@@ -17,6 +17,7 @@ vi.mock("../scheduled-message-author", () => ({ readPaneAgentIdentity: vi.fn() }
 vi.mock("../agent-message-target", () => ({ addressedAgentRefusal: vi.fn() }));
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux") }));
 vi.mock("../rpc-handlers/tmux-pty/task-launch", () => ({ handlePaneExited: vi.fn(async () => {}) }));
+vi.mock("../main-half-layout", () => ({ reapplyMainHalfLayout: vi.fn(async () => {}) }));
 vi.mock("../rpc-handlers/task-panes", () => ({ taskPanesHandlers: { taskPaneAction: vi.fn() } }));
 
 import {
@@ -41,6 +42,7 @@ import { addNote } from "../board-operations/task-notes";
 import { deliverPaneInput, pinTaskPane } from "../pane-input";
 import { taskPanesHandlers } from "../rpc-handlers/task-panes";
 import { handlePaneExited } from "../rpc-handlers/tmux-pty/task-launch";
+import { reapplyMainHalfLayout } from "../main-half-layout";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 
 const task = { id: "task-1", projectId: "project-1", sessionState: { panes: [{ paneId: "%5", sessionId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" }] } } as Task;
@@ -259,7 +261,7 @@ describe("running the exit", () => {
 		expect(handlePaneExited).toHaveBeenCalledTimes(1);
 	});
 
-	it("does not reconcile a native task's registry", async () => {
+	it("re-cuts a native task's window instead of reconciling a registry it does not keep", async () => {
 		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
 		vi.mocked(waitForPanesToEmpty).mockImplementation(async () => {
 			vi.mocked(resolveAgentExitTargets).mockResolvedValue([]);
@@ -267,6 +269,7 @@ describe("running the exit", () => {
 		});
 		await runSelfExit();
 		expect(handlePaneExited).not.toHaveBeenCalled();
+		expect(reapplyMainHalfLayout).toHaveBeenCalledTimes(1);
 		expect(addNote).toHaveBeenCalledTimes(1);
 		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
 	});

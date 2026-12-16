@@ -25,6 +25,7 @@ import {
 	selectTmuxBinary,
 } from "./binary";
 import { type BoundedRunResult, type SpawnBounds, runBounded } from "./bounded-spawn";
+import type { TmuxCustomLayout } from "../../shared/main-half-layout";
 import type { StaleTmuxServer } from "../../shared/types";
 import { DEFAULT_TMUX_SOCKET } from "./constants";
 import { withoutLaunchTaskWiring } from "../pane-launch-env";
@@ -586,18 +587,12 @@ export class TmuxClient {
 		return this.runCommand(opts?.socket, ["select-window", "-t", target], opts);
 	}
 
-	/** `select-layout -t <target> <layout>`. */
-	selectLayout(target: string, layout: TmuxLayoutName, opts?: CommandOpts): Promise<void> {
-		return this.runCommand(opts?.socket, ["select-layout", "-t", target, layout], opts);
-	}
-
 	/**
-	 * `select-layout -t <window> <layout>` with a full layout string
-	 * (`checksum,WxH,X,Y…`). tmux maps panes to its cells in pane-index order and
-	 * ignores the pane ids inside the string; focus does not change.
+	 * `select-layout -t <target> <layout>`: a preset name or a full layout string. tmux gives a
+	 * layout string's cells to panes in pane-index order and ignores the ids inside; focus stays.
 	 */
-	selectCustomLayout(windowId: string, layout: string, opts?: CommandOpts): Promise<void> {
-		return this.runCommand(opts?.socket, ["select-layout", "-t", windowId, layout], opts);
+	selectLayout(target: string, layout: TmuxLayoutName | TmuxCustomLayout, opts?: CommandOpts): Promise<void> {
+		return this.runCommand(opts?.socket, ["select-layout", "-t", target, layout], opts);
 	}
 
 	/** `next-layout -t`. */

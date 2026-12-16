@@ -1,29 +1,22 @@
 /**
- * Keeps the main agent on the left half of its window and every other pane of that
- * window on the right half, on both backends (see
- * `decisions/2026/12/15/main-agent-keeps-left-half.md`). The pure planning lives in
- * `src/shared/main-half-layout.ts`.
- *
- * Panes are added through {@link withMainHalfLayout} and removed through
- * {@link reapplyMainHalfLayout}. A window the user rearranged is left alone.
+ * Keeps the main agent on the left half of its window and every other pane on the right half, on both
+ * backends: decisions/2026/12/15/main-agent-keeps-left-half.md. A window the user rearranged is left alone.
  */
 
 import type { Task } from "../shared/types";
 import { mainPaneEntry, withSoleAgentAsMain } from "../shared/main-pane-entry";
-import { mainHalfLayoutManaged, nativeMainHalfManaged, parseLayoutCells, planMainHalfLayout, sameSplitShape, type CellRect } from "../shared/main-half-layout";
+import { MAIN_HALF_MANUAL, MAIN_HALF_PENDING, mainHalfLayoutManaged, nativeMainHalfManaged, parseLayoutCells, planMainHalfLayout, sameSplitShape, type CellRect } from "../shared/main-half-layout";
 import { buildMainHalfTree } from "../shared/split-tree-layouts";
-import { createSplitTree, getPaneRects, listPaneIds, type SplitTree } from "../shared/split-tree";
+import { NATIVE_FIRST_PANE_ID, getPaneRects, listPaneIds, windowCellsFromPane } from "../shared/split-tree";
 import { DEFAULT_PTY_SIZE } from "../shared/terminal-size";
 import * as data from "./data";
+import { forgetNativeMainHalf, nativeMainHalfBaseline, rememberNativeMainHalf } from "./main-half-native-memory";
 import { nativeTaskPaneLayout, nativeTaskPanesState, setNativeTaskPaneLayout } from "./native-task-panes";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { MAIN_HALF_LAYOUT_FORMAT, TMUX_MAIN_HALF_LAYOUT_OPTION, taskSessionName, tmux } from "./tmux";
 import { createLogger } from "./logger";
 
 const log = createLogger("main-half-layout");
-
-/** The first pane of a native task's SplitTree is its agent (importing `NATIVE_AGENT_PANE_ID` pulls in pty-server). */
-const NATIVE_MAIN_PANE_ID = createSplitTree().root.id;
 
 export interface MainHalfPane {
 	paneId: string;
@@ -35,57 +28,50 @@ export interface MainHalfPane {
 export interface MainHalfWindow {
 	/** The main pane exists in a window this module can read. */
 	mainAlive: boolean;
-	/** The window still has the shape dev3 gave it and may be re-cut. */
+	/** The window still has the shape dev3 gave it and may be re-cut now. */
 	managed: boolean;
+	/** The same, but the window is zoomed: the next pane waits as pending until it can be re-cut. */
+	deferred: boolean;
 	/** Splitting this pane puts the new one last in the right half; the main pane itself when it is alone. */
 	appendTarget: string | null;
 	/** tmux only: the user is looking at the main window, so a split aimed at "the session" lands in it. */
 	mainWindowActive: boolean;
 	/** Every pane but main, in the order they fill the right half, with the cells they occupy now. */
 	others: MainHalfPane[];
-	/** Native only: the window in cells, read before the split changes the main pane's share. */
-	nativeGrid: NativeGrid | null;
+	/** The window in cells; native reads it before a split changes the main pane's share. */
+	size: CellSize | null;
+	/** Native only: the main pane's reported size when `size` was read. */
+	native: { reported: CellSize | null } | null;
 }
 
-const UNKNOWN_WINDOW: MainHalfWindow = { mainAlive: false, managed: false, appendTarget: null, mainWindowActive: false, others: [], nativeGrid: null };
+const UNKNOWN_WINDOW: MainHalfWindow = { mainAlive: false, managed: false, deferred: false, appendTarget: null, mainWindowActive: false, others: [], size: null, native: null };
 
 export interface MainHalfOptions {
 	/** The main pane when the caller knows it better than the saved task (wake, a just-written registry). `null` = no main pane. */
 	mainPaneId?: string | null;
 }
 
-/**
- * The tree dev3 last applied per native task, with the window size it was cut for: native has
- * no window option to keep it in, and a pane's reported size lags behind a layout change.
- */
-const nativeApplied = new Map<string, { tree: SplitTree; grid: NativeGrid }>();
-
-interface NativeGrid {
+interface CellSize {
 	cols: number;
 	rows: number;
-}
-
-/** The pane set is gone: a later one starts from a clean slate. */
-export function forgetMainHalfLayout(taskId: string): void {
-	nativeApplied.delete(taskId);
 }
 
 const chains = new Map<string, Promise<unknown>>();
 
 /** One pane event at a time per task: a spawn and a close must not read each other's half-done window. */
-function exclusive<T>(taskId: string, fn: () => Promise<T>): Promise<T> {
-	const run = (chains.get(taskId) ?? Promise.resolve()).then(fn, fn);
-	const tail = run.catch(() => {});
+function exclusive<T>(taskId: string, run: () => Promise<T>): Promise<T> {
+	const queued = (chains.get(taskId) ?? Promise.resolve()).then(run, run);
+	const tail = queued.catch(() => {});
 	chains.set(taskId, tail);
 	void tail.then(() => {
 		if (chains.get(taskId) === tail) chains.delete(taskId);
 	});
-	return run;
+	return queued;
 }
 
 async function resolveMainPaneId(task: Task, override: string | null | undefined): Promise<string | null> {
 	if (override !== undefined) return override;
-	if (taskTerminalBackendIdentity(task) === "native") return NATIVE_MAIN_PANE_ID;
+	if (taskTerminalBackendIdentity(task) === "native") return NATIVE_FIRST_PANE_ID;
 	const project = await data.getProject(task.projectId);
 	const fresh = await data.getTask(project, task.id);
 	return mainPaneEntry(withSoleAgentAsMain(fresh.sessionState?.panes ?? []))?.paneId?.trim() || null;
@@ -120,48 +106,56 @@ async function inspectTmux(task: Task, socket: string, mainPaneId: string): Prom
 	const window = await readTmuxWindow(task, socket, mainPaneId);
 	const parsed = window ? parseLayoutCells(window.layout) : null;
 	if (!window || !parsed) return UNKNOWN_WINDOW;
-	const others = window.paneIds.slice(1).flatMap((paneId) => {
+	const others = window.paneIds.filter((paneId) => paneId !== mainPaneId).flatMap((paneId) => {
 		const rect = parsed.panes.get(paneId);
 		return rect ? [{ paneId, cols: rect.width, rows: rect.height }] : [];
 	});
 	// tmux hands cells out in pane-index order: main has to come first for the layout to put it on the left.
-	const managed = !window.zoomed && window.paneIds[0] === mainPaneId && mainHalfLayoutManaged({ stored: window.stored, current: window.layout });
+	const shape = window.paneIds[0] === mainPaneId && mainHalfLayoutManaged({ stored: window.stored, current: window.layout });
+	if (!shape && window.stored !== MAIN_HALF_MANUAL) {
+		await tmux.setWindowOption(window.windowId, TMUX_MAIN_HALF_LAYOUT_OPTION, MAIN_HALF_MANUAL, { socket }).catch((err) =>
+			log.warn("Could not remember that the window is manual", { taskId: task.id.slice(0, 8), error: String(err) }),
+		);
+	}
 	return {
 		mainAlive: true,
-		managed,
+		managed: shape && !window.zoomed,
+		deferred: shape && window.zoomed,
 		appendTarget: window.paneIds[window.paneIds.length - 1],
 		mainWindowActive: window.windowActive,
 		others,
-		nativeGrid: null,
-	};
-}
-
-/** The window in cells, scaled from the main pane's real size (the tree itself has none). */
-async function nativeWindowGrid(taskId: string, tree: SplitTree): Promise<NativeGrid> {
-	const main = (await nativeTaskPanesState(taskId))?.panes.find((pane) => pane.paneId === NATIVE_MAIN_PANE_ID);
-	const mainRect = getPaneRects(tree).get(NATIVE_MAIN_PANE_ID);
-	return {
-		cols: main && mainRect && mainRect.width > 0 ? Math.round(main.cols / mainRect.width) : DEFAULT_PTY_SIZE.cols,
-		rows: main && mainRect && mainRect.height > 0 ? Math.round(main.rows / mainRect.height) : DEFAULT_PTY_SIZE.rows,
+		size: { cols: parsed.width, rows: parsed.height },
+		native: null,
 	};
 }
 
 async function inspectNative(task: Task): Promise<MainHalfWindow> {
 	const tree = await nativeTaskPaneLayout(task.id);
 	const ids = tree ? listPaneIds(tree) : [];
-	if (!tree || !ids.includes(NATIVE_MAIN_PANE_ID)) return UNKNOWN_WINDOW;
-	const known = nativeApplied.get(task.id);
-	// Untouched since dev3 cut it: the size it was cut for still holds, whatever the panes report by now.
-	const grid = known && sameSplitShape(known.tree, tree) ? known.grid : await nativeWindowGrid(task.id, tree);
+	if (!tree || !ids.includes(NATIVE_FIRST_PANE_ID)) return UNKNOWN_WINDOW;
+	if (ids.length <= 1) forgetNativeMainHalf(task.id);
+	const mainPane = (await nativeTaskPanesState(task.id))?.panes.find((pane) => pane.paneId === NATIVE_FIRST_PANE_ID);
+	const reported = mainPane ? { cols: mainPane.cols, rows: mainPane.rows } : null;
 	const rects = getPaneRects(tree);
+	const baseline = nativeMainHalfBaseline(task.id);
+	const applied = typeof baseline === "object" ? baseline : undefined;
+	// The main pane still reports the size the window was cut for: that cut size holds (a pane reports a resize late).
+	const cutSizeHolds = !!applied && (!reported || (applied.reported?.cols === reported.cols && applied.reported?.rows === reported.rows));
+	const grid = cutSizeHolds ? applied!.grid : mainPane ? roundCells(windowCellsFromPane(mainPane, rects.get(NATIVE_FIRST_PANE_ID)!)) : { ...DEFAULT_PTY_SIZE };
 	const others = ids
-		.filter((paneId) => paneId !== NATIVE_MAIN_PANE_ID)
+		.filter((paneId) => paneId !== NATIVE_FIRST_PANE_ID)
 		.map((paneId) => {
 			const rect = rects.get(paneId)!;
 			return { paneId, cols: Math.round(rect.width * grid.cols), rows: Math.round(rect.height * grid.rows) };
 		});
-	const managed = tree.zoomedPaneId === null && nativeMainHalfManaged({ stored: nativeApplied.get(task.id)?.tree, current: tree });
-	return { mainAlive: true, managed, appendTarget: ids[ids.length - 1], mainWindowActive: true, others, nativeGrid: grid };
+	const shape = nativeMainHalfManaged({ stored: typeof baseline === "object" ? baseline.tree : baseline, current: tree });
+	if (!shape && baseline !== MAIN_HALF_MANUAL) rememberNativeMainHalf(task.id, MAIN_HALF_MANUAL);
+	const zoomed = tree.zoomedPaneId !== null;
+	return { mainAlive: true, managed: shape && !zoomed, deferred: shape && zoomed, appendTarget: ids[ids.length - 1], mainWindowActive: true, others, size: grid, native: { reported } };
+}
+
+function roundCells(cells: CellSize): CellSize {
+	return { cols: Math.round(cells.cols), rows: Math.round(cells.rows) };
 }
 
 /** Never throws: a window that cannot be read is simply not managed. */
@@ -183,66 +177,91 @@ function sameCells(a: ReadonlyMap<string, CellRect>, b: ReadonlyMap<string, Cell
 	});
 }
 
-async function applyTmux(task: Task, socket: string, options: MainHalfOptions): Promise<void> {
+async function markPending(socket: string, window: TmuxWindow): Promise<void> {
+	if (window.stored !== MAIN_HALF_MANUAL && window.stored !== MAIN_HALF_PENDING) {
+		await tmux.setWindowOption(window.windowId, TMUX_MAIN_HALF_LAYOUT_OPTION, MAIN_HALF_PENDING, { socket });
+	}
+}
+
+/** `added` is the pane that was just opened: a pane that landed in another window leaves this one alone. */
+async function applyTmux(task: Task, socket: string, options: MainHalfOptions, added: string | undefined): Promise<void> {
 	const mainPaneId = await resolveMainPaneId(task, options.mainPaneId);
 	const window = mainPaneId ? await readTmuxWindow(task, socket, mainPaneId) : null;
 	const parsed = window ? parseLayoutCells(window.layout) : null;
-	if (!window || !parsed || window.zoomed || window.paneIds[0] !== mainPaneId) return;
-	const plan = planMainHalfLayout({ width: parsed.width, height: parsed.height, paneIds: window.paneIds });
-	if (!sameCells(parsed.panes, plan.rects)) await tmux.selectCustomLayout(window.windowId, plan.layout, { socket });
+	if (!window || !parsed || window.paneIds[0] !== mainPaneId || (added && !window.paneIds.includes(added))) return;
+	const plan = window.zoomed ? null : planMainHalfLayout({ width: parsed.width, height: parsed.height, paneIds: window.paneIds });
+	if (!plan) return markPending(socket, window);
+	if (!sameCells(parsed.panes, plan.rects)) await tmux.selectLayout(window.windowId, plan.layout, { socket });
 	if (window.stored !== plan.layout) await tmux.setWindowOption(window.windowId, TMUX_MAIN_HALF_LAYOUT_OPTION, plan.layout, { socket });
 }
 
-async function applyNative(task: Task, knownGrid: NativeGrid | null): Promise<void> {
+async function applyNative(task: Task, window: MainHalfWindow): Promise<void> {
 	const tree = await nativeTaskPaneLayout(task.id);
-	if (!tree || tree.zoomedPaneId !== null || !listPaneIds(tree).includes(NATIVE_MAIN_PANE_ID)) return;
-	const grid = knownGrid ?? (await nativeWindowGrid(task.id, tree));
-	const next = buildMainHalfTree(tree, NATIVE_MAIN_PANE_ID, grid);
-	if (next !== tree) await setNativeTaskPaneLayout(task.id, next);
-	nativeApplied.set(task.id, { tree: next, grid });
+	if (!tree || !listPaneIds(tree).includes(NATIVE_FIRST_PANE_ID)) return;
+	const next = tree.zoomedPaneId === null ? window.size ? buildMainHalfTree(tree, NATIVE_FIRST_PANE_ID, window.size) : null : null;
+	if (!next) {
+		if (nativeMainHalfBaseline(task.id) !== MAIN_HALF_MANUAL) rememberNativeMainHalf(task.id, MAIN_HALF_PENDING);
+		return;
+	}
+	if (!sameSplitShape(next, tree)) await setNativeTaskPaneLayout(task.id, next);
+	rememberNativeMainHalf(task.id, { tree: next, grid: window.size!, reported: window.native?.reported ?? null });
 }
 
-async function apply(task: Task, socket: string, options: MainHalfOptions, window: MainHalfWindow | null): Promise<void> {
+async function apply(task: Task, socket: string, options: MainHalfOptions, window: MainHalfWindow, added?: string): Promise<void> {
 	try {
-		if (taskTerminalBackendIdentity(task) === "native") await applyNative(task, window?.nativeGrid ?? null);
-		else await applyTmux(task, socket, options);
+		if (window.native) await applyNative(task, window);
+		else await applyTmux(task, socket, options, added);
 	} catch (err) {
 		log.warn("Could not apply the main-half layout", { taskId: task.id.slice(0, 8), error: String(err) });
 	}
 }
 
-/**
- * Run `op`, which opens one pane, and re-cut the window afterwards when it was still
- * the shape dev3 gave it. `op` learns beforehand whether the window is managed and where
- * to split so the new pane lands last.
- */
+/** Runs `operation`, which opens one pane, then re-cuts the window if it still had dev3's shape. It learns where to split. */
 export function withMainHalfLayout<T extends { paneId: string }>(
 	task: Task,
 	socket: string,
-	op: (window: MainHalfWindow) => Promise<T>,
+	operation: (window: MainHalfWindow) => Promise<T>,
 	options: MainHalfOptions = {},
 ): Promise<T> {
 	return exclusive(task.id, async () => {
 		const before = await inspect(task, socket, options);
-		const result = await op(before);
-		if (before.managed && result.paneId) await apply(task, socket, options, before);
+		const result = await operation(before);
+		if ((before.managed || before.deferred) && result.paneId) await apply(task, socket, options, before, result.paneId);
 		return result;
 	});
 }
 
-/** Re-cut the main window after panes left it, unless the user has rearranged it. */
-export function reapplyMainHalfLayout(task: Task, socket: string, options: MainHalfOptions = {}): Promise<void> {
+/**
+ * Re-cut the main window after panes left it, unless the user has rearranged it. `leave` is the
+ * close itself: it runs inside the task's queue so a split never reads the window between the two.
+ */
+export function reapplyMainHalfLayout<T = void>(task: Task, socket: string, leave?: () => Promise<T>): Promise<T | undefined> {
 	return exclusive(task.id, async () => {
-		const window = await inspect(task, socket, options);
-		if (window.managed) await apply(task, socket, options, window);
+		try {
+			return await leave?.();
+		} finally {
+			const window = await inspect(task, socket, {});
+			if (window.managed || window.deferred) await apply(task, socket, {}, window);
+		}
 	});
 }
 
-/**
- * The pane a new one should be split off so it lands last in the right half: `explicit`
- * when the caller named a pane, else the append target of a managed window the user is looking at.
- */
-export function appendTargetFor(window: MainHalfWindow, explicit?: string): string | undefined {
-	if (explicit) return explicit;
+/** The window id of the task's main pane (tmux), or null when it cannot be read. */
+export async function mainWindowId(task: Task, socket: string): Promise<string | null> {
+	try {
+		const mainPaneId = await resolveMainPaneId(task, undefined);
+		return mainPaneId ? ((await readTmuxWindow(task, socket, mainPaneId))?.windowId ?? null) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** What the layout knows about the main window now, read inside the task's queue. */
+export function readMainHalfWindow(task: Task, socket: string): Promise<MainHalfWindow> {
+	return exclusive(task.id, () => inspect(task, socket, {}));
+}
+
+/** Where to split so a new pane lands last in the right half of a managed window the user is looking at. */
+export function appendTargetFor(window: MainHalfWindow): string | undefined {
 	return window.managed && window.mainWindowActive && window.appendTarget ? window.appendTarget : undefined;
 }

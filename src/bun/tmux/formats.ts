@@ -12,7 +12,6 @@
  * one tail field per format, by construction.
  */
 
-import { parseLayoutCells } from "../../shared/main-half-layout";
 import { TMUX_MAIN_HALF_LAYOUT_OPTION } from "./constants";
 
 export const TMUX_FORMAT_SEPARATOR = "\t";
@@ -395,23 +394,3 @@ export const ALT_CLICK_PANE_FORMAT = tmuxFormat()
 	.flag("zoomed", "window_zoomed_flag")
 	.tail("command", "pane_current_command")
 	.build();
-
-// ── window_layout grammar ───────────────────────────────────────────
-
-/**
- * Parse a tmux `window_layout` string into per-pane geometry, keyed by pane id
- * (`%N`). This is the source of truth for spatial layout: it is **zoom
- * independent** — a zoomed window still reports the real split here, whereas the
- * per-pane `pane_left/top/width/height` fields collapse the zoomed pane to the
- * full window and leave the others overlapping it.
- *
- * Layout grammar: `checksum,WxH,X,Y<tree>`, where a leaf cell is `WxH,X,Y,paneId`
- * and a container is `WxH,X,Y{…}` (left/right) or `WxH,X,Y[…]` (top/bottom).
- * Only leaves carry the 5th (paneId) field, so the regex below matches leaves
- * exclusively — a container's `{`/`[` separator stops the 5th group. The trailing
- * integer is the pane id number (the N in `%N`), verified against non-contiguous
- * ids (after a kill-pane). X/Y are absolute window coordinates.
- */
-export function parseWindowLayout(layout: string): Map<string, { left: number; top: number; width: number; height: number }> {
-	return new Map(parseLayoutCells(layout)?.panes);
-}

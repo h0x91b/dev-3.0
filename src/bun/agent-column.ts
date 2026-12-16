@@ -1,15 +1,13 @@
 /**
- * Where an extra agent pane lands: last in the right half beside the main agent,
- * on both backends. The main-half layout then re-cuts the window. A window the
- * user rearranged gets a plain local split instead. Anchors are explicit pane ids,
- * never focus.
+ * Where an extra agent pane lands: last in the right half beside the main agent, then the main-half
+ * layout re-cuts the window; a window the user rearranged gets a plain local split. Anchors are pane ids, never focus.
  */
 
 import { planLocalAgentSplit } from "../shared/local-agent-split";
 import type { PaneSplitCandidate } from "../shared/pane-split-plan";
 import { DEFAULT_PTY_SIZE } from "../shared/terminal-size";
 import { splitTaskPaneRaw, type AuxPaneHandle, type SplitTaskPaneSpec } from "./task-aux-panes";
-import { withMainHalfLayout, type MainHalfWindow } from "./main-half-layout";
+import { withMainHalfLayout } from "./main-half-layout";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { WINDOW_SIZE_FORMAT, taskSessionName, tmux } from "./tmux";
 import { createLogger } from "./logger";
@@ -35,29 +33,23 @@ export function splitAgentColumnPane(spec: AgentColumnSplitSpec): Promise<AuxPan
 			if (!window.mainAlive || !mainPaneId) return splitBesideActivePane(launch, "the main pane is not alive");
 			if (window.managed && window.appendTarget) {
 				try {
-					return await splitAtEnd(launch, window.appendTarget, window.appendTarget === mainPaneId);
+					const target = window.appendTarget;
+					return await splitTaskPaneRaw({ ...launch, placement: target === mainPaneId ? "right" : "below", size: "", tmuxTarget: target, nativeAnchor: target });
 				} catch (err) {
 					log.warn("Could not split the last pane — falling back to a local split", { taskId: launch.task.id.slice(0, 8), error: String(err) });
 				}
 			}
-			return splitLocally(launch, mainPaneId, localCandidates(window, columnPaneIds));
+			const agents = window.others.flatMap((pane) => (columnPaneIds.includes(pane.paneId) ? [{ ...pane, order: columnPaneIds.indexOf(pane.paneId) }] : []));
+			return splitLocally(launch, mainPaneId, agents);
 		},
 		{ mainPaneId },
 	);
-}
-
-function splitAtEnd(launch: PaneLaunch, target: string, alone: boolean): Promise<AuxPaneHandle> {
-	return splitTaskPaneRaw({ ...launch, placement: alone ? "right" : "below", size: "", tmuxTarget: target, nativeAnchor: target });
 }
 
 /** The old placement: split whatever pane is active, on its right. */
 function splitBesideActivePane(launch: PaneLaunch, reason: string): Promise<AuxPaneHandle> {
 	log.warn("Agent column anchor not found — splitting the active pane instead", { taskId: launch.task.id.slice(0, 8), reason });
 	return splitTaskPaneRaw({ ...launch, placement: "right", size: "" });
-}
-
-function localCandidates(window: MainHalfWindow, columnPaneIds: string[]): PaneSplitCandidate[] {
-	return window.others.flatMap((pane) => (columnPaneIds.includes(pane.paneId) ? [{ ...pane, order: columnPaneIds.indexOf(pane.paneId) }] : []));
 }
 
 /**

@@ -226,6 +226,7 @@ async function placePaneRun(
 		selfPaneId: spec.selfPaneId ?? null,
 		below,
 	});
+	if (decision.kind === "append") return { placement: "right" };
 	if (decision.kind === "no-room") throw new PaneRunNoRoomError(describeNoRoom(decision.plan));
 	if (decision.kind === "new-window") {
 		log.info("Pane run placement: no window has room, opening a new one", {

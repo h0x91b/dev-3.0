@@ -35,7 +35,6 @@ export type { SweepResult } from "./socket-sweep";
 export { TmuxError, isTmuxError, TmuxSpawnError, isTmuxSpawnError, TmuxTimeoutError, isTmuxTimeoutError } from "./errors";
 export {
 	tmuxFormat,
-	parseWindowLayout,
 	TMUX_FORMAT_SEPARATOR,
 	PANE_ID_FORMAT,
 	PANE_ID_PID_FORMAT,

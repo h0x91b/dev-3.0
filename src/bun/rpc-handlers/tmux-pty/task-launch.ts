@@ -36,7 +36,7 @@ import { AGENT_EXITED_METHOD, AGENT_SESSION_STARTED_METHOD, noteAgentLaunched } 
 import { hookCliSupports } from "../../hook-cli-capability";
 import { claudeSessionStartHookInstalled } from "../../../shared/agent-hooks";
 import { closeTaskPane, hasStablePaneIdentity, openAuxPane, type AuxPaneHandle } from "../../task-aux-panes";
-import { reapplyMainHalfLayout } from "../../main-half-layout";
+import { reapplyMainHalfLayout, withMainHalfLayout } from "../../main-half-layout";
 import { getPushMessage, AGENT_ENV_DEFAULTS, buildAgentEnv, buildAgentRetryWrapper, buildCmdScript, buildModelVersionGateWrapper, buildSetupStartupWrapper, buildScriptRunnerCommand, buildTaskLifecycleEnv, withResolvedCodexBinary, agentExitReportArgv, generatedScriptLaunch, generatedScriptName, log, writeLaunchScript } from "../shared-pure";
 import { launchDialect } from "../../../shared/platform-launch";
 import { devViewerPaneIds, setTmuxSessionPortEnv } from "./dev-servers";
@@ -1066,16 +1066,25 @@ export async function addVirtualShellPane(task: Task, worktreePath: string, sock
 		}
 		let paneId: string | null = null;
 		try {
-			({ paneId } = await tmux.splitWindow({
-				target: session,
-				orientation: "horizontal",
-				size: "40%",
-				printPaneId: true,
-				env: { DEV3_TASK_ID: task.id, DEV3_WORKTREE_ROOT: worktreePath },
-				cwd: worktreePath,
-				command: userShell,
+			// The session holds only the agent pane here, so it is the main pane even before the registry says so.
+			const mainPaneId = await tmux.activePaneId(session, { socket });
+			({ paneId } = await withMainHalfLayout(
+				task,
 				socket,
-			}));
+				async () => {
+					const split = await tmux.splitWindow({
+						target: session,
+						orientation: "horizontal",
+						printPaneId: true,
+						env: { DEV3_TASK_ID: task.id, DEV3_WORKTREE_ROOT: worktreePath },
+						cwd: worktreePath,
+						command: userShell,
+						socket,
+					});
+					return { paneId: split.paneId ?? "" };
+				},
+				{ mainPaneId },
+			));
 		} catch (err) {
 			if (!(err instanceof TmuxError)) throw err;
 			log.warn("Virtual shell pane split failed (non-fatal)", { taskId: task.id.slice(0, 8), exitCode: err.exitCode });
@@ -1297,6 +1306,12 @@ export async function routePaneExited(sessionTaskId: string | null, paneId: stri
 	await Promise.all([...taskIds].map((id) => handlePaneExited(id, paneId)));
 }
 
+/** A pane was killed from inside tmux (no pane-exited fires): re-cut the task's main window. */
+export async function routePaneKilled(taskId: string): Promise<void> {
+	const { task } = await findTaskAcrossProjects(taskId);
+	if (task && !task.hibernated) await reapplyMainHalfLayout(task, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
+}
+
 /**
  * The panes of `candidates` that sit in a window of this task: one holding a live recorded pane, or the
  * session's first window (where a launch starts, so the main pane lives there). Unknown windows keep every candidate.
@@ -1332,7 +1347,7 @@ export async function handlePaneExited(taskId: string, exitedPaneId: string): Pr
 	// After the reconcile, so a lone survivor promoted to main counts as the main pane.
 	try {
 		const { task } = await findTaskAcrossProjects(taskId);
-		if (task && taskTerminalBackendIdentity(task) === "tmux") await reapplyMainHalfLayout(task, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
+		if (task) await reapplyMainHalfLayout(task, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
 	} catch (err) {
 		log.warn("Could not re-cut the window after a pane exit (non-fatal)", { taskId: taskId.slice(0, 8), error: String(err) });
 	}

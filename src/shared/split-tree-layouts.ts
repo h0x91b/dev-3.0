@@ -151,10 +151,11 @@ export function applySplitLayout(tree: SplitTree, preset: SplitLayoutPreset): Sp
  * columns as keep every row tall enough. `grid` is the window in cells, scaled from the
  * main pane's real size, since the tree has none. Panes fill the columns in tree order.
  */
-export function buildMainHalfTree(tree: SplitTree, mainPaneId: string, grid: { cols: number; rows: number }): SplitTree {
+export function buildMainHalfTree(tree: SplitTree, mainPaneId: string, grid: { cols: number; rows: number }): SplitTree | null {
 	const others = listPaneIds(tree).filter((id) => id !== mainPaneId);
 	if (others.length === 0) return tree;
 	const plan = planMainHalfGrid({ cols: grid.cols, rows: grid.rows, others: others.length, separator: 0 });
+	if (!plan) return null;
 	const minter = new SplitIdMinter(tree.nextSplitOrdinal);
 	let next = 0;
 	const columns = plan.columns.map((column) => evenChain(column.rows.map(() => pane(others[next++])), "vertical", minter));

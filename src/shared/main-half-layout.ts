@@ -1,12 +1,22 @@
 /**
- * The main agent keeps the left half of its window; every other pane shares the
- * right half as equal rows, cut into columns only when the rows would get too
- * short. Pure: the tmux layout string, its checksum, the "did the user rearrange
- * this?" check and the native split-tree helpers. IO lives in `src/bun/main-half-layout.ts`.
+ * The main agent keeps the left half of its window, every other pane shares the right half
+ * as even rows. Pure: layout string, checksum, the managed-or-manual check, native tree helpers.
  */
 
 import { PANE_SPLIT_MIN_COLS, PANE_SPLIT_MIN_ROWS } from "./pane-split-plan";
 import { listPaneIds, type SplitNode, type SplitTree } from "./split-tree";
+
+/** Stored in place of a layout once the user rearranged the window: it stays theirs until only the main pane is left. */
+export const MAIN_HALF_MANUAL = "manual";
+
+/** Stored when a pane joined a zoomed window: it is re-cut at the next event, whatever its geometry. */
+export const MAIN_HALF_PENDING = "pending";
+
+/** What dev3 remembers of a native window: the tree it cut, for what window size, or a marker. */
+export type NativeMainHalfBaseline =
+	| { tree: SplitTree; grid: { cols: number; rows: number }; reported: { cols: number; rows: number } | null }
+	| typeof MAIN_HALF_MANUAL
+	| typeof MAIN_HALF_PENDING;
 
 export interface CellRect {
 	left: number;
@@ -30,12 +40,12 @@ export function evenShares(total: number, count: number): number[] {
 
 /** tmux's `layout_checksum`: a 16-bit rotate-and-add over the layout body. */
 export function layoutChecksum(body: string): string {
-	let csum = 0;
+	let checksum = 0;
 	for (let i = 0; i < body.length; i++) {
-		csum = (csum >> 1) + ((csum & 1) << 15);
-		csum = (csum + body.charCodeAt(i)) & 0xffff;
+		checksum = (checksum >> 1) + ((checksum & 1) << 15);
+		checksum = (checksum + body.charCodeAt(i)) & 0xffff;
 	}
-	return csum.toString(16).padStart(4, "0");
+	return checksum.toString(16).padStart(4, "0");
 }
 
 /** `checksum,WxH,X,Y<tree>` → the window size and the cell of every leaf, keyed by pane id (`%N`). */
@@ -43,8 +53,8 @@ export function parseLayoutCells(layout: string): ParsedLayout | null {
 	const root = /^[0-9a-f]{4},(\d+)x(\d+),/.exec(layout);
 	if (!root) return null;
 	const panes = new Map<string, CellRect>();
-	for (const m of layout.matchAll(/(\d+)x(\d+),(\d+),(\d+),(\d+)/g)) {
-		panes.set(`%${m[5]}`, { left: Number(m[3]), top: Number(m[4]), width: Number(m[1]), height: Number(m[2]) });
+	for (const match of layout.matchAll(/(\d+)x(\d+),(\d+),(\d+),(\d+)/g)) {
+		panes.set(`%${match[5]}`, { left: Number(match[3]), top: Number(match[4]), width: Number(match[1]), height: Number(match[2]) });
 	}
 	return { width: Number(root[1]), height: Number(root[2]), panes };
 }
@@ -67,8 +77,9 @@ export interface MainHalfGrid {
 /**
  * Columns for the right half: the fewest that give every row the minimum height;
  * when even the widest cut cannot, the widest cut (at least one column) with short rows.
+ * `null` when a pane would get less than one cell.
  */
-export function planMainHalfGrid(input: MainHalfGridInput): MainHalfGrid {
+export function planMainHalfGrid(input: MainHalfGridInput): MainHalfGrid | null {
 	const { cols, rows, others, separator } = input;
 	const rightCols = Math.floor((cols - separator) / 2);
 	const maxColumns = Math.max(1, Math.floor((rightCols + separator) / (PANE_SPLIT_MIN_COLS + separator)));
@@ -81,10 +92,10 @@ export function planMainHalfGrid(input: MainHalfGridInput): MainHalfGrid {
 	while (count < widest && !rowsFit(count)) count++;
 	const widths = evenShares(rightCols - (count - 1) * separator, count);
 	const sizes = evenShares(others, count);
-	return {
-		mainCols: cols - separator - rightCols,
-		columns: sizes.map((size, i) => ({ width: widths[i], rows: evenShares(rows - (size - 1) * separator, size) })),
-	};
+	const mainCols = cols - separator - rightCols;
+	const columns = sizes.map((size, i) => ({ width: widths[i], rows: evenShares(rows - (size - 1) * separator, size) }));
+	const smallest = Math.min(mainCols, ...columns.map((column) => Math.min(column.width, ...column.rows)));
+	return smallest >= 1 ? { mainCols, columns } : null;
 }
 
 export interface MainHalfLayoutInput {
@@ -94,30 +105,34 @@ export interface MainHalfLayoutInput {
 	paneIds: readonly string[];
 }
 
+/** A full tmux layout string, `checksum,WxH,X,Y…`. */
+export type TmuxCustomLayout = `${string},${number}x${number},${number},${number}${string}`;
+
 export interface MainHalfLayout {
 	/** The string `select-layout` takes, checksum included. */
-	layout: string;
+	layout: TmuxCustomLayout;
 	rects: Map<string, CellRect>;
 }
 
 const SEPARATOR = 1;
 
-function cell(width: number, height: number, left: number, top: number): string {
+function describeCell(width: number, height: number, left: number, top: number): string {
 	return `${width}x${height},${left},${top}`;
 }
 
-/** The tmux layout for main on the left half and the rest as even rows in as few columns as fit. */
-export function planMainHalfLayout(input: MainHalfLayoutInput): MainHalfLayout {
+/** The tmux layout for main on the left half and the rest as even rows in as few columns as fit; `null` when they do not fit. */
+export function planMainHalfLayout(input: MainHalfLayoutInput): MainHalfLayout | null {
 	const { width, height, paneIds } = input;
 	const [mainId, ...others] = paneIds;
 	const rects = new Map<string, CellRect>();
 	const leaf = (id: string, rect: CellRect) => {
 		rects.set(id, rect);
-		return `${cell(rect.width, rect.height, rect.left, rect.top)},${id.slice(1)}`;
+		return `${describeCell(rect.width, rect.height, rect.left, rect.top)},${id.slice(1)}`;
 	};
 	if (others.length === 0) return { layout: finish(leaf(mainId, { left: 0, top: 0, width, height })), rects };
 
 	const grid = planMainHalfGrid({ cols: width, rows: height, others: others.length, separator: SEPARATOR });
+	if (!grid) return null;
 	const main = leaf(mainId, { left: 0, top: 0, width: grid.mainCols, height });
 	let left = grid.mainCols + SEPARATOR;
 	let next = 0;
@@ -128,61 +143,105 @@ export function planMainHalfLayout(input: MainHalfLayoutInput): MainHalfLayout {
 			cells.push(leaf(others[next++], { left, top, width: column.width, height: rowHeight }));
 			top += rowHeight + SEPARATOR;
 		}
-		const text = cells.length === 1 ? cells[0] : `${cell(column.width, height, left, 0)}[${cells.join(",")}]`;
+		const text = cells.length === 1 ? cells[0] : `${describeCell(column.width, height, left, 0)}[${cells.join(",")}]`;
 		left += column.width + SEPARATOR;
 		return text;
 	});
 	const rightWidth = width - grid.mainCols - SEPARATOR;
-	const right = columns.length === 1 ? columns[0] : `${cell(rightWidth, height, grid.mainCols + SEPARATOR, 0)}{${columns.join(",")}}`;
-	return { layout: finish(`${cell(width, height, 0, 0)}{${main},${right}}`), rects };
+	const right = columns.length === 1 ? columns[0] : `${describeCell(rightWidth, height, grid.mainCols + SEPARATOR, 0)}{${columns.join(",")}}`;
+	return { layout: finish(`${describeCell(width, height, 0, 0)}{${main},${right}}`), rects };
 }
 
-function finish(body: string): string {
-	return `${layoutChecksum(body)},${body}`;
+function finish(body: string): TmuxCustomLayout {
+	return `${layoutChecksum(body)},${body}` as TmuxCustomLayout;
 }
 
-/** Cells of a window that may differ by this much after a proportional resize. */
-const RESIZE_TOLERANCE = 2;
+type LayoutNode = { id: string } | { orientation: "row" | "column"; children: LayoutNode[] };
 
-function scaled(rect: CellRect, sx: number, sy: number): CellRect {
-	return { left: Math.round(rect.left * sx), top: Math.round(rect.top * sy), width: Math.round(rect.width * sx), height: Math.round(rect.height * sy) };
+/** The nesting, orientation and pane order of a tmux layout string; sizes are dropped. */
+function parseLayoutTree(layout: string): LayoutNode | null {
+	let pos = layout.indexOf(",") + 1;
+	const node = (): LayoutNode | null => {
+		const head = /^\d+x\d+,\d+,\d+/.exec(layout.slice(pos));
+		if (!head) return null;
+		pos += head[0].length;
+		const open = layout[pos];
+		if (open === ",") {
+			const id = /^,(\d+)/.exec(layout.slice(pos));
+			if (!id) return null;
+			pos += id[0].length;
+			return { id: `%${id[1]}` };
+		}
+		if (open !== "{" && open !== "[") return null;
+		pos++;
+		const children: LayoutNode[] = [];
+		for (;;) {
+			const child = node();
+			if (!child) return null;
+			children.push(child);
+			const next = layout[pos++];
+			if (next === ",") continue;
+			if (next === (open === "{" ? "}" : "]")) return { orientation: open === "{" ? "row" : "column", children };
+			return null;
+		}
+	};
+	return node();
+}
+
+/** Keeps `keep`, collapses what is left alone and merges same-direction nesting, the way tmux does when panes close. */
+function simplify(node: LayoutNode, keep: ReadonlySet<string>): LayoutNode | null {
+	if ("id" in node) return keep.has(node.id) ? node : null;
+	const children = node.children.flatMap((child) => {
+		const kept = simplify(child, keep);
+		if (!kept) return [];
+		return "orientation" in kept && kept.orientation === node.orientation ? kept.children : [kept];
+	});
+	return children.length > 1 ? { orientation: node.orientation, children } : (children[0] ?? null);
+}
+
+function sameLayoutNode(a: LayoutNode, b: LayoutNode): boolean {
+	if ("id" in a || "id" in b) return "id" in a && "id" in b && a.id === b.id;
+	return a.orientation === b.orientation && a.children.length === b.children.length && a.children.every((child, i) => sameLayoutNode(child, b.children[i]));
+}
+
+/** Whether `current` is `stored` with the closed panes collapsed away, ignoring every size. */
+function sameTopology(stored: string, current: string, ids: ReadonlySet<string>): boolean {
+	const was = parseLayoutTree(stored);
+	const now = parseLayoutTree(current);
+	const wasSimple = was && simplify(was, ids);
+	const nowSimple = now && simplify(now, ids);
+	return !!wasSimple && !!nowSimple && sameLayoutNode(wasSimple, nowSimple);
 }
 
 /**
- * Whether the window still has the shape dev3 gave it, so a pane change may re-cut it.
- * A pane the user dragged, a preset they picked or a pane they split by hand makes it theirs.
+ * Whether the window still has the shape dev3 gave it, so a pane change may re-cut it. Without a
+ * stored layout, or after the user dragged, picked a preset or split by hand, it is theirs. A resized
+ * window is compared by topology: tmux hands the whole delta to one column, so cells say nothing.
  */
 export function mainHalfLayoutManaged(input: { stored: string; current: string }): boolean {
 	const current = parseLayoutCells(input.current);
 	if (!current) return false;
-	if (current.panes.size <= 1 || !input.stored) return true;
-	const stored = parseLayoutCells(input.stored);
-	if (!stored) return true;
+	if (current.panes.size <= 1 || input.stored === MAIN_HALF_PENDING) return true;
+	const stored = input.stored === MAIN_HALF_MANUAL ? null : parseLayoutCells(input.stored);
+	if (!stored) return false;
 
 	for (const id of current.panes.keys()) if (!stored.panes.has(id)) return false;
+	if (stored.width !== current.width || stored.height !== current.height) {
+		return sameTopology(input.stored, input.current, new Set(current.panes.keys()));
+	}
 
-	const resized = stored.width !== current.width || stored.height !== current.height;
-	const tolerance = resized ? RESIZE_TOLERANCE : 0;
-	const sx = current.width / stored.width;
-	const sy = current.height / stored.height;
-	const storedRects = new Map([...stored.panes].map(([id, rect]) => [id, resized ? scaled(rect, sx, sy) : rect]));
-
-	const gone = [...storedRects].filter(([id]) => !current.panes.has(id)).map(([, rect]) => rect);
-	const near = (a: number, b: number) => Math.abs(a - b) <= tolerance;
+	const gone = [...stored.panes].filter(([id]) => !current.panes.has(id)).map(([, rect]) => rect);
 	for (const [id, now] of current.panes) {
-		const was = storedRects.get(id);
-		if (!was) continue;
-		const sameEdges =
-			near(now.left, was.left) && near(now.top, was.top) && near(now.left + now.width, was.left + was.width) && near(now.top + now.height, was.top + was.height);
-		if (sameEdges) continue;
+		const was = stored.panes.get(id)!;
+		if (now.left === was.left && now.top === was.top && now.width === was.width && now.height === was.height) continue;
 		// A survivor may only have grown into the room of panes that left.
 		const area = [was, ...gone];
-		const left = Math.min(...area.map((r) => r.left));
-		const top = Math.min(...area.map((r) => r.top));
-		const right = Math.max(...area.map((r) => r.left + r.width));
-		const bottom = Math.max(...area.map((r) => r.top + r.height));
-		const grew = now.left <= was.left + tolerance && now.top <= was.top + tolerance && now.left + now.width >= was.left + was.width - tolerance && now.top + now.height >= was.top + was.height - tolerance;
-		const inside = now.left >= left - tolerance && now.top >= top - tolerance && now.left + now.width <= right + tolerance && now.top + now.height <= bottom + tolerance;
+		const left = Math.min(...area.map((rect) => rect.left));
+		const top = Math.min(...area.map((rect) => rect.top));
+		const right = Math.max(...area.map((rect) => rect.left + rect.width));
+		const bottom = Math.max(...area.map((rect) => rect.top + rect.height));
+		const grew = now.left <= was.left && now.top <= was.top && now.left + now.width >= was.left + was.width && now.top + now.height >= was.top + was.height;
+		const inside = now.left >= left && now.top >= top && now.left + now.width <= right && now.top + now.height <= bottom;
 		if (gone.length === 0 || !grew || !inside) return false;
 	}
 	return true;
@@ -210,9 +269,10 @@ export function sameSplitShape(a: SplitTree, b: SplitTree): boolean {
  * The native twin of {@link mainHalfLayoutManaged}: the current tree is the stored one
  * with the closed panes collapsed away (closing a pane removes its parent split).
  */
-export function nativeMainHalfManaged(input: { stored: SplitTree | undefined; current: SplitTree }): boolean {
+export function nativeMainHalfManaged(input: { stored: SplitTree | typeof MAIN_HALF_MANUAL | typeof MAIN_HALF_PENDING | undefined; current: SplitTree }): boolean {
 	const ids = listPaneIds(input.current);
-	if (ids.length <= 1 || !input.stored) return true;
+	if (ids.length <= 1 || input.stored === MAIN_HALF_PENDING) return true;
+	if (!input.stored || input.stored === MAIN_HALF_MANUAL) return false;
 	const storedIds = new Set(listPaneIds(input.stored));
 	if (ids.some((id) => !storedIds.has(id))) return false;
 	const was = prune(input.stored.root, new Set(ids));

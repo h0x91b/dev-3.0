@@ -50,7 +50,7 @@ import { dev3TaskTempPath } from "./temp-paths";
 import { createLogger } from "./logger";
 import { listNativeTaskAgents } from "./native-agent-attribution";
 import { stopOpenCodeServer } from "./opencode-server";
-import { appendTargetFor, reapplyMainHalfLayout, withMainHalfLayout } from "./main-half-layout";
+import { appendTargetFor, mainWindowId, reapplyMainHalfLayout, withMainHalfLayout } from "./main-half-layout";
 
 const log = createLogger("task-aux-panes");
 
@@ -323,23 +323,24 @@ export async function closeAuxPane(
 		});
 		return;
 	}
-	for (const handle of handles) {
-		if (handle.backend === "native") {
-			await closeNativeTaskPane(task.id, handle.paneId).catch((err) =>
-				log.warn("closeAuxPane: native pane close failed", { taskId: task.id.slice(0, 8), purpose, error: String(err) }),
-			);
-		} else {
-			await tmux.killPane(handle.paneId, { socket, bestEffort: true });
+	await reapplyMainHalfLayout(task, socket, async () => {
+		for (const handle of handles) {
+			if (handle.backend === "native") {
+				await closeNativeTaskPane(task.id, handle.paneId).catch((err) =>
+					log.warn("closeAuxPane: native pane close failed", { taskId: task.id.slice(0, 8), purpose, error: String(err) }),
+				);
+			} else {
+				await tmux.killPane(handle.paneId, { socket, bestEffort: true });
+			}
+			log.info("Closed auxiliary pane", {
+				taskId: task.id.slice(0, 8),
+				...(opId ? { opId } : {}),
+				purpose,
+				backend: handle.backend,
+				paneId: handle.paneId,
+			});
 		}
-		log.info("Closed auxiliary pane", {
-			taskId: task.id.slice(0, 8),
-			...(opId ? { opId } : {}),
-			purpose,
-			backend: handle.backend,
-			paneId: handle.paneId,
-		});
-	}
-	await reapplyMainHalfLayout(task, socket);
+	});
 }
 
 /**
@@ -475,8 +476,8 @@ export async function splitTaskPane(spec: SplitTaskPaneSpec): Promise<AuxPaneHan
 
 /**
  * Open ONE new pane in the task's terminal, on whichever backend that task runs,
- * without touching the layout around it. Only the main-half layout and
- * {@link splitTaskPane} call it.
+ * without touching the layout around it. Only {@link splitTaskPane} and the
+ * agent column placement (`agent-column.ts`) call it.
  *
  * The native path never calls tmux and never probes a tmux socket; the tmux path
  * is byte-identical to the raw `split-window` it replaces. A backend that has no
@@ -608,8 +609,8 @@ export async function openTaskPaneInNamedWindow(spec: TaskPaneLaunch & { windowN
 		await nameCreatedWindow(handle.paneId, windowName, socket);
 		return handle;
 	}
-	const handle = await splitTaskPane({ ...spec, tmuxTarget: windowId });
-	await tmux.selectLayout(windowId, "tiled", { socket }).catch(() => {});
+	const handle = await splitTaskPaneRaw({ ...spec, tmuxTarget: windowId });
+	if (windowId !== (await mainWindowId(task, socket))) await tmux.selectLayout(windowId, "tiled", { socket }).catch(() => {});
 	return handle;
 }
 
@@ -625,30 +626,31 @@ export async function closeTaskPane(task: Task, handle: AuxPaneHandle, socket: s
 	let sessionId = handle.backend === "native"
 		? (await listNativeTaskAgents(task)).find((pane) => pane.paneId === handle.paneId)?.sessionId
 		: task.sessionState?.panes.find((pane) => pane.paneId === handle.paneId)?.sessionId;
-	let paneClosed = false;
-	try {
-		if (handle.backend === "native") {
-			const { state } = await closeNativeTaskPane(task.id, handle.paneId);
-			if (state?.panes.some((pane) => pane.paneId === handle.paneId)) {
-				throw new Error(`native pane ${handle.paneId} is still in the pane set after closing it`);
+	await reapplyMainHalfLayout(task, socket, async () => {
+		let paneClosed = false;
+		try {
+			if (handle.backend === "native") {
+				const { state } = await closeNativeTaskPane(task.id, handle.paneId);
+				if (state?.panes.some((pane) => pane.paneId === handle.paneId)) {
+					throw new Error(`native pane ${handle.paneId} is still in the pane set after closing it`);
+				}
+				paneClosed = true;
+			} else {
+				await tmux.killPane(handle.paneId, { socket });
+				paneClosed = true;
+				const project = await data.getProject(task.projectId);
+				const removed = await data.updateTaskWith(project, task.id, (current) => {
+					const panes = current.sessionState?.panes ?? [];
+					const entry = panes.find((pane) => pane.paneId === handle.paneId);
+					return {
+						updates: entry ? { sessionState: { panes: panes.filter((pane) => pane.paneId !== handle.paneId) } } : {},
+						result: entry?.sessionId,
+					};
+				});
+				sessionId = removed.result ?? sessionId;
 			}
-			paneClosed = true;
-		} else {
-			await tmux.killPane(handle.paneId, { socket });
-			paneClosed = true;
-			const project = await data.getProject(task.projectId);
-			const removed = await data.updateTaskWith(project, task.id, (current) => {
-				const panes = current.sessionState?.panes ?? [];
-				const entry = panes.find((pane) => pane.paneId === handle.paneId);
-				return {
-					updates: entry ? { sessionState: { panes: panes.filter((pane) => pane.paneId !== handle.paneId) } } : {},
-					result: entry?.sessionId,
-				};
-			});
-			sessionId = removed.result ?? sessionId;
+		} finally {
+			if (paneClosed && sessionId) await stopOpenCodeServer(task.id, sessionId);
 		}
-	} finally {
-		if (paneClosed && sessionId) await stopOpenCodeServer(task.id, sessionId);
-	}
-	await reapplyMainHalfLayout(task, socket);
+	});
 }

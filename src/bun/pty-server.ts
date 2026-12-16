@@ -1,6 +1,7 @@
 import { access } from "node:fs/promises";
 import { getTaskTitle, type TmuxLayout, type TmuxWindowInfo, type TmuxPaneInfo } from "../shared/types";
 import { ENV_UNSET } from "../shared/agent-accounts";
+import { parseLayoutCells } from "../shared/main-half-layout";
 import type { TerminalBackendIdentity } from "../shared/terminal-backend-identity";
 import {
 	encodeSizingNotice,
@@ -60,7 +61,6 @@ import {
 	type TmuxTheme,
 	TMUX_PANE_DIMMING_OPTION,
 	TMUX_PANE_TITLES_OPTION,
-	parseWindowLayout,
 	PANE_ID_FORMAT,
 	WINDOW_OVERVIEW_FORMAT,
 	WINDOW_NAME_FORMAT,
@@ -293,6 +293,7 @@ export function registerBackpressureProbe(sessionKey: string, probe: () => numbe
 let onPtyDiedCallback: ((taskId: string) => void) | null = null;
 let onBellCallback: ((taskId: string) => void) | null = null;
 let onPaneExitedCallback: ((taskId: string | null, paneId: string) => void) | null = null;
+let onPaneKilledCallback: ((taskId: string) => void) | null = null;
 let onOsc52CopyCallback: ((payload: { taskId: string; text: string; len: number }) => void) | null = null;
 
 export function setOnPtyDied(fn: (taskId: string) => void): void {
@@ -305,6 +306,10 @@ export function setOnBell(fn: (taskId: string) => void): void {
 
 export function setOnPaneExited(fn: (taskId: string | null, paneId: string) => void): void {
 	onPaneExitedCallback = fn;
+}
+
+export function setOnPaneKilled(fn: (taskId: string) => void): void {
+	onPaneKilledCallback = fn;
 }
 
 export function setOnOsc52Copy(fn: (payload: { taskId: string; text: string; len: number }) => void): void {
@@ -1082,13 +1087,23 @@ function paneExitedHookCommand(tmuxSessionName: string): string {
 }
 
 /**
- * Give EVERY window of a session the pane-exited hook: tmux resolves it from the CURRENT window,
+ * The after-kill-pane hook command: a pane the user killed inside tmux (prefix + x) fires no pane-exited, so
+ * the app is told over HTTP to re-cut the window. The session name is baked in: the hook formats are empty.
+ */
+function paneKilledHookCommand(tmuxSessionName: string): string {
+	return `run-shell "curl -s '${ptyHttpUrl(ptyWsPort, `/pane-killed?session=${tmuxSessionName}`)}' || true"`;
+}
+
+/**
+ * Give the session its pane hooks. after-kill-pane is a session-scope hook in tmux 3.6, one set call. Then
+ * give EVERY window the pane-exited hook: tmux resolves it from the CURRENT window,
  * so one unhooked tab silences it. `window-linked` covers windows that appear later (any command);
  * the loop covers those that exist. Why: decisions/2026/11/29/tmux-pane-exited-hook-every-window.md
  */
 export async function installPaneExitedHooks(tmuxSessionName: string, socket: string): Promise<void> {
 	const command = paneExitedHookCommand(tmuxSessionName);
 	try {
+		await tmux.setSessionHook(tmuxSessionName, "after-kill-pane", paneKilledHookCommand(tmuxSessionName), { socket, bestEffort: true });
 		await tmux.setSessionHook(tmuxSessionName, "window-linked", `set-hook -w pane-exited "${command.replace(/["\\]/g, "\\$&")}"`, { socket, bestEffort: true });
 		const windows = await tmux.listWindows(WINDOW_NAME_FORMAT, { target: tmuxSessionName, socket });
 		for (const { windowId } of windows) {
@@ -1156,7 +1171,7 @@ export async function refreshStalePaneExitedHooks(socket: string = DEFAULT_TMUX_
  * Snapshot the tmux layout for a task's session: its windows and every pane's
  * geometry/command. Used by `dev3 ui state` to render an ASCII map for agents
  * and by the narrow-viewport pane-map sheet. Pane geometry comes from each
- * window's zoom-independent `window_layout` (see {@link parseWindowLayout}), so
+ * window's zoom-independent `window_layout` (see `parseLayoutCells`), so
  * the map stays correct even while the carousel keeps the window zoomed.
  * Returns `exists: false` (empty windows/panes) when the session is gone.
  */
@@ -1166,12 +1181,12 @@ export async function getTmuxLayout(taskId: string, socket: string = DEFAULT_TMU
 
 	// Per-window true geometry, keyed by pane id — used to override the zoom-
 	// collapsed per-pane fields below.
-	const geomByWindow = new Map<number, ReturnType<typeof parseWindowLayout>>();
+	const geomByWindow = new Map<number, ReadonlyMap<string, { left: number; top: number; width: number; height: number }>>();
 	let windows: TmuxWindowInfo[];
 	try {
 		const windowRows = await tmux.listWindows(WINDOW_OVERVIEW_FORMAT, { target: sessionName, socket });
 		windows = windowRows.map((row) => {
-			geomByWindow.set(row.index, parseWindowLayout(row.layout));
+			geomByWindow.set(row.index, parseLayoutCells(row.layout)?.panes ?? new Map());
 			return {
 				index: row.index,
 				name: row.name,
@@ -2399,6 +2414,14 @@ const ptyServer = Bun.serve({
 					log.info("Pane exited", { taskId: taskId ? shortId(taskId) : null, paneId, sessionName });
 					onPaneExitedCallback?.(taskId, paneId);
 				}
+				return new Response("ok");
+			}
+
+			// A pane killed from inside tmux: the neighbour kept the freed room, so the window is re-cut.
+			if (url.pathname === "/pane-killed") {
+				const sessionName = url.searchParams.get("session");
+				const taskId = sessionName ? findTaskIdByTmuxSession(sessionName) : null;
+				if (taskId) onPaneKilledCallback?.(taskId);
 				return new Response("ok");
 			}
 

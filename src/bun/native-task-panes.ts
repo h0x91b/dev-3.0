@@ -18,6 +18,7 @@
 
 import { createLogger } from "./logger";
 import { forgetPaneExitState, forgetTaskExitState } from "./extra-agent-exit-state";
+import { forgetNativeMainHalf } from "./main-half-native-memory";
 import type { SplitTree } from "../shared/split-tree";
 import { serializeSplitTree } from "../shared/split-tree";
 import { readRecord } from "./native-terminal-registry/record";
@@ -340,6 +341,7 @@ export function captureNativeTaskPane(
 
 export async function stopNativeTaskPanes(taskId: string): Promise<void> {
 	forgetTaskExitState(taskId);
+	forgetNativeMainHalf(taskId);
 	const backend = getBackend();
 	const coordId = coordinatorId(taskId);
 	await backend.cleanupSession(coordId, { ignoreMissing: true });

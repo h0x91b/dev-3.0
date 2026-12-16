@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
 	tmuxFormat,
-	parseWindowLayout,
 	TMUX_FORMAT_SEPARATOR,
 	SERVER_IDENTITY_FORMAT,
 	ALL_PANE_PIDS_FORMAT,
@@ -164,27 +163,5 @@ describe("format declarations", () => {
 		// still parses both; consumers gate the count on `present`.
 		expect(SEARCH_STATE_FORMAT.parse("1\t6\n")).toEqual([{ present: true, count: 6 }]);
 		expect(SEARCH_STATE_FORMAT.parse("0\t6\n")).toEqual([{ present: false, count: 6 }]);
-	});
-});
-
-describe("parseWindowLayout", () => {
-	it("extracts leaf geometry keyed by pane id, ignoring containers", () => {
-		const geom = parseWindowLayout("21be,200x50,0,0{100x50,0,0,0,99x50,101,0[99x25,101,0,1,99x24,101,26,2]}");
-		expect(geom.get("%0")).toEqual({ left: 0, top: 0, width: 100, height: 50 });
-		expect(geom.get("%1")).toEqual({ left: 101, top: 0, width: 99, height: 25 });
-		expect(geom.get("%2")).toEqual({ left: 101, top: 26, width: 99, height: 24 });
-		// The container cell (99x50,101,0) must not be mistaken for a pane.
-		expect(geom.size).toBe(3);
-
-		// The trailing integer is the pane id, not the index: after a kill %0 and %2 survive.
-		const killed = parseWindowLayout("4f3b,200x50,0,0{100x50,0,0,0,99x50,101,0,2}");
-		expect(killed.has("%0")).toBe(true);
-		expect(killed.has("%2")).toBe(true);
-		expect(killed.has("%1")).toBe(false);
-	});
-
-	it("returns an empty map for an empty/garbage layout", () => {
-		expect(parseWindowLayout("").size).toBe(0);
-		expect(parseWindowLayout("not-a-layout").size).toBe(0);
 	});
 });

@@ -24,12 +24,15 @@ const mocks = vi.hoisted(() => ({
 	tmuxListPanes: vi.fn(),
 	nativeTaskPaneCommands: vi.fn(),
 	nativeTaskPanesState: vi.fn(),
+	readMainHalfWindow: vi.fn(),
 }));
 
 vi.mock("../native-task-panes", () => ({
 	nativeTaskPaneCommands: mocks.nativeTaskPaneCommands,
 	nativeTaskPanesState: mocks.nativeTaskPanesState,
 }));
+
+vi.mock("../main-half-layout", () => ({ readMainHalfWindow: mocks.readMainHalfWindow }));
 
 vi.mock("../tmux", () => ({
 	PANE_SPLIT_LAYOUT_FORMAT: { formatString: "", parse: () => [] },
@@ -55,6 +58,18 @@ beforeEach(() => {
 	mocks.tmuxListPanes.mockResolvedValue([]);
 	mocks.nativeTaskPaneCommands.mockResolvedValue([]);
 	mocks.nativeTaskPanesState.mockResolvedValue(null);
+	mocks.readMainHalfWindow.mockResolvedValue(unmanaged);
+});
+
+const unmanaged = { mainAlive: true, managed: false, deferred: false, appendTarget: null, mainWindowActive: true, others: [], size: null, native: null };
+
+/** A managed main window of `size` holding main plus `others` right-hand panes. */
+const managed = (size: { cols: number; rows: number }, others: number) => ({
+	...unmanaged,
+	managed: true,
+	appendTarget: `%${others}`,
+	size,
+	others: Array.from({ length: others }, (_, i) => ({ paneId: `%${i + 1}`, cols: 80, rows: 10 })),
 });
 
 describe("isAuxiliaryOutputCommand", () => {
@@ -66,6 +81,29 @@ describe("isAuxiliaryOutputCommand", () => {
 		expect(isAuxiliaryOutputCommand(TMUX_TASK.id, `bash ${auxPaneMarker(TMUX_TASK.id, "fileBrowser")}.sh`)).toBe(false);
 		expect(isAuxiliaryOutputCommand(TMUX_TASK.id, "claude --session-id x")).toBe(false);
 		expect(isAuxiliaryOutputCommand(TMUX_TASK.id, "zsh")).toBe(false);
+	});
+});
+
+describe("decidePaneRunSplit in a window dev3 lays out", () => {
+	it("appends the run to the right half while another row still fits, whatever the panes are", async () => {
+		// 160x40 with main and three runs: a fourth right pane is still 9 rows tall.
+		mocks.readMainHalfWindow.mockResolvedValue(managed({ cols: 160, rows: 40 }, 3));
+		expect(await decidePaneRunSplit({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%0", below: false })).toEqual({ kind: "append" });
+		expect(mocks.tmuxListPanes).not.toHaveBeenCalled();
+	});
+
+	it("falls back to the usual rules when one more pane would be too short", async () => {
+		mocks.readMainHalfWindow.mockResolvedValue(managed({ cols: 160, rows: 40 }, 4));
+		mocks.tmuxListPanes.mockResolvedValue([row("%0", 80, 40, "claude")]);
+		const decision = await decidePaneRunSplit({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%0", below: false });
+		expect(decision.kind).not.toBe("append");
+		expect(mocks.tmuxListPanes).toHaveBeenCalled();
+	});
+
+	it("keeps the usual rules in a window the user arranged", async () => {
+		mocks.tmuxListPanes.mockResolvedValue([row("%0", 200, 50, "claude")]);
+		const decision = await decidePaneRunSplit({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%0", below: false });
+		expect(decision).toMatchObject({ kind: "split", target: { paneId: "%0" } });
 	});
 });
 

@@ -254,7 +254,7 @@ export async function tmuxAction(params: { taskId: string; action: "splitH" | "s
 
 	// Remove killed pane from sessionState
 	if (params.action === "killPane" && killedPaneId) {
-		handlePaneExited(params.taskId, killedPaneId).catch((err) => {
+		await handlePaneExited(params.taskId, killedPaneId).catch((err) => {
 			log.warn("Failed to clean up killed pane from sessionState", { error: String(err) });
 		});
 	}
@@ -315,7 +315,7 @@ export async function tmuxKillPane(params: { taskId: string; paneId: string; for
 	}
 
 	// kill-pane does NOT trigger tmux's pane-exited hook, so clean up sessionState here.
-	handlePaneExited(params.taskId, params.paneId).catch((err) => {
+	await handlePaneExited(params.taskId, params.paneId).catch((err) => {
 		log.warn("Failed to clean up killed pane from sessionState", { error: String(err) });
 	});
 

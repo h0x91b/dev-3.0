@@ -79,6 +79,9 @@ vi.mock("../agent-column", () => ({
 	splitAgentColumnPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })),
 	giveWindowRoom: vi.fn(async () => restoreWindowSizing),
 }));
+vi.mock("../main-half-layout", () => ({
+	reapplyMainHalfLayout: vi.fn(async (_task: unknown, _socket: string, leave?: () => Promise<unknown>) => leave?.()),
+}));
 vi.mock("../rpc-handlers/shared-pure", () => ({
 	getPushMessage: vi.fn(() => null),
 	buildCmdScript: vi.fn(() => "script"),
@@ -113,6 +116,7 @@ import { ensureAgentTrust } from "../rpc-handlers/tmux-pty/task-launch";
 import { resolveResumableSessionIds } from "../agent-transcripts";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { splitAgentColumnPane } from "../agent-column";
+import { reapplyMainHalfLayout } from "../main-half-layout";
 import * as pty from "../pty-server";
 import { beginSetupRestore, cancelSetupRestore } from "../rpc-handlers/tmux-pty/setup-restore-gate";
 import { tmux } from "../tmux";
@@ -763,6 +767,24 @@ describe("a replaced restore leaves no OpenCode V2 pane or server behind", () =>
 
 		await vi.waitFor(() => expect(stopped()).toEqual(["ses_1", "ses_2"]));
 		expect(vi.mocked(tmux.killPane).mock.calls.map((call) => call[0]).sort()).toEqual(["%11", "%12"]);
+		// The replaced session's window is torn down anyway: no re-cut around its panes.
+		expect(reapplyMainHalfLayout).not.toHaveBeenCalled();
+	});
+
+	it("ownership could not be saved: the unregistered OpenCode pane is closed inside a re-cut of the window", async () => {
+		openCodeAgents();
+		v2Launch();
+		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
+		vi.mocked(splitAgentColumnPane).mockReset().mockResolvedValueOnce({ backend: "tmux", paneId: "%11" } as never);
+		const original = vi.mocked(data.updateTaskWith).getMockImplementation()!;
+		vi.mocked(data.updateTaskWith).mockImplementation(((...args: Parameters<typeof data.updateTaskWith>) => {
+			if (vi.mocked(splitAgentColumnPane).mock.calls.length) throw new Error("disk full");
+			return original(...args);
+		}) as never);
+		await reopenExtras([claudeMain, v2("ses_a")], { waitForSetup: true, setupWait: wait });
+
+		await vi.waitFor(() => expect(tmux.killPane).toHaveBeenCalledWith("%11", expect.objectContaining({ socket: "dev3" })));
+		expect(reapplyMainHalfLayout).toHaveBeenCalledWith(expect.objectContaining({ id: "t1" }), "dev3", expect.any(Function));
 	});
 
 	it("replaced after the second server was prepared, before its pane opens, and it cannot stop: the first pane is still closed", async () => {

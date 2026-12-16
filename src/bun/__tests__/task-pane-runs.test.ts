@@ -160,6 +160,15 @@ describe("startPaneRun", () => {
 		expect(splitSpec()).toMatchObject({ placement: "below", size: "50%", nativeAnchor: "pane-3", tmuxTarget: "pane-3" });
 	});
 
+	it("names no pane when the layout appends the run, so the split lands last in the right half", async () => {
+		mocks.decidePaneRunSplit.mockResolvedValue({ kind: "append" });
+		await startPaneRun({ task: TMUX_TASK, command: "sleep 1", placement: "auto", cwd: "/wt", env: {} });
+		const spec = splitSpec();
+		expect(spec.placement).toBe("right");
+		expect(spec.tmuxTarget).toBeUndefined();
+		expect(spec.nativeAnchor).toBeUndefined();
+	});
+
 	it("opens a new window when no window has room, and never splits for it", async () => {
 		mocks.decidePaneRunSplit.mockResolvedValue({ kind: "new-window", plan: { kind: "no-room", closest: null } });
 		mocks.openTaskPaneWindow.mockResolvedValue({ backend: "tmux", paneId: "%9" });

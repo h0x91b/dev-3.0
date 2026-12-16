@@ -7,6 +7,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const { mockLog } = vi.hoisted(() => ({
 	mockLog: { lines: [] as string[] },
 }));
+// The loopback server's fetch handler, captured so the hook routes can be called directly.
+const served = vi.hoisted(() => ({ fetch: null as null | ((req: Request, server: unknown) => Response | undefined) }));
+vi.hoisted(() => {
+	const bun = globalThis as unknown as { Bun: { serve: (config: { fetch: (req: Request, server: unknown) => Response | undefined }) => unknown } };
+	const original = bun.Bun.serve;
+	bun.Bun.serve = (config) => {
+		served.fetch = served.fetch ?? config.fetch;
+		return original(config);
+	};
+});
+
 vi.mock("../logger", () => {
 	const record = (level: string) => (message: string) => void mockLog.lines.push(`${level}:${message}`);
 	return {
@@ -75,6 +86,7 @@ import {
 	setOnPtyDied,
 	setOnBell,
 	setOnOsc52Copy,
+	setOnPaneKilled,
 	_resetTmuxBinaryLoggedForTests,
 	noteHumanTerminalInput,
 	applyTmuxTheme,
@@ -144,6 +156,7 @@ afterEach(() => {
 	setOnPtyDied(() => {});
 	setOnBell(() => {});
 	setOnOsc52Copy(() => {});
+	setOnPaneKilled(() => {});
 });
 
 // ================================================================
@@ -703,6 +716,44 @@ describe("pty-server", () => {
 			const inner = session[session.length - 1];
 			expect(inner).toMatch(/^set-hook -w pane-exited "run-shell \\"curl -s '.*\/pane-exited\?session=dev3-abc&pane=#\{hook_pane\}' \|\| true\\""$/);
 			expect(inner).not.toContain("##{");
+		});
+
+		it("installPaneExitedHooks also gives the session an after-kill-pane hook that names the session, not a pane", async () => {
+			mockSpawn.mockImplementation((cmd: any) => proc(cmd.includes("list-windows") ? "@1\t0\t1\t\tzsh\n" : "") as any);
+			await installPaneExitedHooks("dev3-abc", "sock");
+			const killHook = mockSpawn.mock.calls.map((c) => c[0] as string[]).find((cmd) => cmd.includes("after-kill-pane"))!;
+			expect(killHook).toEqual(expect.arrayContaining(["-L", "sock", "set-hook", "-t", "dev3-abc", "after-kill-pane"]));
+			expect(killHook).not.toContain("-w");
+			expect(killHook[killHook.length - 1]).toMatch(/^run-shell "curl -s 'http:\/\/127\.0\.0\.1:\d+\/pane-killed\?session=dev3-abc' \|\| true"$/);
+		});
+	});
+
+	describe("the pane-killed route", () => {
+		const call = (path: string, peer: string | null = "127.0.0.1") =>
+			served.fetch!(new Request(`http://127.0.0.1:${getPtyPort()}${path}`), { requestIP: () => (peer ? { address: peer } : null), upgrade: vi.fn() });
+
+		it("tells the app which task's window to re-cut when the hook names a live task session", async () => {
+			const killed = vi.fn();
+			setOnPaneKilled(killed);
+			const id = track("task-kill-001");
+			createSession(id, "proj-1", "/tmp/test-cwd", "bash", {});
+
+			const response = call(`/pane-killed?session=${getSessionTmuxName(id)}`);
+
+			expect(await response?.text()).toBe("ok");
+			expect(killed).toHaveBeenCalledWith(id);
+		});
+
+		it("answers ok and does nothing for a session no task owns", async () => {
+			const killed = vi.fn();
+			setOnPaneKilled(killed);
+			expect(await call("/pane-killed?session=dev3-unknown")?.text()).toBe("ok");
+			expect(await call("/pane-killed")?.text()).toBe("ok");
+			expect(killed).not.toHaveBeenCalled();
+		});
+
+		it("refuses the hook from off this machine", () => {
+			expect(call("/pane-killed?session=dev3-abc", "192.168.0.217")?.status).toBe(403);
 		});
 	});
 

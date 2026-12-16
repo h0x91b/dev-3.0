@@ -31,6 +31,7 @@ import { forgetTaskExitState } from "../../extra-agent-exit-state";
 import { prepareOpenCodeLaunch, stopOpenCodeServer, stopOpenCodeServers, writeOpenCodeLaunchScript } from "../../opencode-server";
 import { getPushMessage, buildCmdScript, generatedScriptLaunch, log, writeLaunchScript } from "../shared-pure";
 import { giveWindowRoom, splitAgentColumnPane } from "../../agent-column";
+import { reapplyMainHalfLayout } from "../../main-half-layout";
 import { applyAgentHooksToCommand, ensureAgentTrust, launchTaskPty, notifyBedrockProfileMissing, launchRunScriptPath, notifyStaleAccountDropped, openCodeServerEnv, setupAgentScriptPath } from "./task-launch";
 import { beginSetupRestore, cancelSetupRestore, endSetupRestore, setupRestoreIsCurrent } from "./setup-restore-gate";
 import { findTaskAcrossProjects, markTerminalAttached, wakeIfHibernated } from "./task-state";
@@ -588,13 +589,17 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 			}
 			await restoreWindowSizing();
 			restored = paneIdUpdates.length;
-			/** Closes panes nobody recorded and stops their OpenCode servers, each guarded so one failure leaves no other behind. */
-			const discard = async (updates: typeof paneIdUpdates, detail: string) => {
+			/**
+			 * Closes panes nobody recorded and stops their OpenCode servers, each guarded so one failure leaves no other behind.
+			 * The window is re-cut around each kill unless the session was replaced, which tears the old window down anyway.
+			 */
+			const discard = async (updates: typeof paneIdUpdates, detail: string, recut: boolean) => {
 				for (const update of updates) {
 					releaseAccountReservation(update.reservationKey);
-					await tmux.killPane(update.paneId, { socket }).catch((closeError) => {
+					const kill = () => tmux.killPane(update.paneId, { socket }).catch((closeError) => {
 						log.warn("Could not close an unregistered resumed pane", { paneId: update.paneId, error: String(closeError) });
 					});
+					await (recut ? reapplyMainHalfLayout(task, socket, kill) : kill());
 					if (update.openCodeSessionId) {
 						await stopServer(update.openCodeSessionId);
 					}
@@ -623,11 +628,11 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 				} catch (err) {
 					log.warn("Failed to update pane IDs after resume (non-fatal)", { error: String(err) });
 					// A resumed V2 pane nobody recorded would keep a server nobody can stop: undo it.
-					await discard(paneIdUpdates.filter((update) => update.openCodeSessionId), `Pane ownership could not be saved: ${String(err)}`);
+					await discard(paneIdUpdates.filter((update) => update.openCodeSessionId), `Pane ownership could not be saved: ${String(err)}`, true);
 				}
 			}
 			// Nothing of a replaced session is recorded, so none of its panes may outlive it.
-			if (sessionReplaced) await discard(paneIdUpdates, "The session was replaced before this agent was restored.");
+			if (sessionReplaced) await discard(paneIdUpdates, "The session was replaced before this agent was restored.", false);
 		}
 	}
 	return restored;

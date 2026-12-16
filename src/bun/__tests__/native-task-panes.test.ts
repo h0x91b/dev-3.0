@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { nativeMainHalfBaseline, rememberNativeMainHalf } from "../main-half-native-memory";
 
 vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
@@ -267,6 +268,15 @@ describe("stopNativeTaskPanes always verifies (fix #3)", () => {
 		// No cached coordinator: stop still runs the backend cleanup and resolves,
 		// because describeSession returns null for a missing session.
 		await expect(stopNativeTaskPanes("fresh-task-no-start")).resolves.toBeUndefined();
+	});
+});
+
+describe("stopNativeTaskPanes forgets what the main-half layout remembered", () => {
+	it("drops the remembered tree, so a later pane set starts from a clean slate", async () => {
+		await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
+		rememberNativeMainHalf(TASK_ID, "manual");
+		await stopNativeTaskPanes(TASK_ID);
+		expect(nativeMainHalfBaseline(TASK_ID)).toBeUndefined();
 	});
 });
 
