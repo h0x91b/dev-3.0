@@ -17,7 +17,7 @@ function seededHome(): string {
 
 describe("bare bun test guard", () => {
 	// Each directory a developer may start `bun test` from has its own bunfig.toml.
-	for (const cwd of [".", "src/bun", "src/cli", "src/mainview"]) {
+	for (const cwd of [".", "src", "src/bun", "src/cli", "src/mainview"]) {
 		it(`refuses to start from ${cwd} and leaves the stores alone`, () => {
 			const home = seededHome();
 			const target = resolve(REPO_ROOT, TARGET);
@@ -35,6 +35,21 @@ describe("bare bun test guard", () => {
 			}
 		});
 	}
+
+	it("still leaves the stores alone from a directory with no bunfig.toml", () => {
+		const home = seededHome();
+		const result = spawnSync("bun", ["test", resolve(REPO_ROOT, TARGET)], {
+			cwd: resolve(REPO_ROOT, "src/cli/__tests__"),
+			env: { PATH: process.env.PATH, HOME: home },
+			encoding: "utf8",
+			timeout: 30_000,
+		});
+
+		expect(result.status).not.toBe(0);
+		for (const store of STORES) {
+			expect(readFileSync(join(home, ".dev3.0", store), "utf8")).toBe(`{"seed":"${store}"}`);
+		}
+	});
 });
 
 describe("requireTestSandbox", () => {
@@ -58,6 +73,6 @@ describe("requireTestSandbox", () => {
 	});
 
 	it("returns the run root inside a configured sandbox", () => {
-		expect(requireTestSandbox()).toBe(process.env.DEV3_TEST_ROOT);
+		expect(requireTestSandbox()).toBe(process.env.DEV3_TEST_ROOT?.trim().replaceAll("\\", "/"));
 	});
 });
