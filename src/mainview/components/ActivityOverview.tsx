@@ -860,7 +860,8 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 							>
 								<PriorityBadge
 									priority={task.priority}
-									onChange={(priority) => void setTaskPriority({ taskId: task.id, projectId: task.projectId }, priority, t, dispatch)}
+									// Same rule as the ✓: a blurred row must not mutate a task the user cannot read.
+									onChange={locked ? undefined : (priority) => void setTaskPriority({ taskId: task.id, projectId: task.projectId }, priority, t, dispatch)}
 									className={narrow ? "mt-0.5" : ""}
 								/>
 							</span>

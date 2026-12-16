@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { DEFAULT_PRIORITY, type Task, type TaskPriority } from "../../shared/types";
 import { useT } from "../i18n";
-import type { AppAction } from "../state";
 import { setTaskPriority } from "../utils/setTaskPriority";
 
 interface PriorityTarget {
@@ -11,7 +10,7 @@ interface PriorityTarget {
 
 /**
  * Priority for a surface that holds a snapshot of the task rather than the live
- * board state — a dialog's subject card, the archived task modal. The value moves
+ * board state — a dialog's subject card or a launch request. The value moves
  * optimistically on a pick, rolls back if the write fails, and follows any
  * `taskUpdated` push for that task while the surface is open. `change` is
  * undefined without a target, which leaves the badge read-only.
@@ -19,7 +18,6 @@ interface PriorityTarget {
 export function useTaskPriorityEditor(
 	target: PriorityTarget | undefined,
 	initial: TaskPriority | undefined,
-	dispatch?: (action: AppAction) => void,
 ): [TaskPriority | undefined, ((priority: TaskPriority) => Promise<void>) | undefined] {
 	const t = useT();
 	const [priority, setPriority] = useState(initial);
@@ -40,7 +38,7 @@ export function useTaskPriorityEditor(
 	const change = async (next: TaskPriority) => {
 		const previous = priority;
 		setPriority(next);
-		if (!await setTaskPriority({ taskId, projectId }, next, t, dispatch)) setPriority(previous);
+		if (!await setTaskPriority({ taskId, projectId }, next, t)) setPriority(previous);
 	};
 	return [priority, change];
 }

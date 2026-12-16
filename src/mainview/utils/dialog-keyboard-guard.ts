@@ -67,7 +67,7 @@ function isPressable(target: EventTarget | null): boolean {
 	const el = target.closest('button, a[href], [role="button"], input[type="button"], input[type="submit"], input[type="reset"], summary');
 	if (!el) return false;
 	const role = el.getAttribute("role");
-	return role !== "checkbox" && role !== "switch" && role !== "radio" && role !== "option" && role !== "tab" && role !== "menuitemcheckbox";
+	return role !== "checkbox" && role !== "switch" && role !== "radio" && role !== "option" && role !== "tab" && role !== "menuitemcheckbox" && role !== "menuitemradio";
 }
 
 /** A character key, as opposed to Enter/Tab/arrows/function keys or a shortcut chord. */

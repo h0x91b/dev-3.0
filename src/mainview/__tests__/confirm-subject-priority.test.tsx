@@ -61,6 +61,19 @@ describe("confirm subject card — priority picker", () => {
 		expect(ask.settled).toBeNull();
 	});
 
+	it("Space picks a level in the picker, as Enter does, without answering the dialog", async () => {
+		const user = userEvent.setup();
+		renderHost();
+		const ask = await agentCompletionAsk();
+
+		await user.click(badge("P3"));
+		await user.keyboard("{ArrowDown}");
+		await user.keyboard(" ");
+
+		expect(setTaskPriority).toHaveBeenCalledWith({ taskId: "t43", projectId: "p1", priority: "P4" });
+		expect(ask.settled).toBeNull();
+	});
+
 	it("Escape closes the open picker first, then declines the dialog", async () => {
 		const user = userEvent.setup();
 		renderHost();

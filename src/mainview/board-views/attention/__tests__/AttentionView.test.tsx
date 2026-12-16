@@ -153,7 +153,10 @@ describe("Attention board view", () => {
 	it("re-prioritises from the row's badge without opening the task", async () => {
 		const navigate = renderAttentionBoard();
 		await screen.findByTestId("attention-view");
-		const row = screen.getAllByTestId("attention-row").find((r) => r.dataset.taskId === "t2")!.closest("li")!;
+		const button = screen.getAllByTestId("attention-row").find((r) => r.dataset.taskId === "t2")!;
+		// The seq sits outside the stretched button for layout; its name still carries it.
+		expect(button).toHaveAccessibleName(expect.stringContaining("#2"));
+		const row = button.closest("li")!;
 		fireEvent.click(within(row).getByRole("button", { name: /Priority P1/ }));
 		fireEvent.click(screen.getByRole("menuitemradio", { name: /P0/ }));
 		await waitFor(() => expect(api.request.setTaskPriority).toHaveBeenCalledWith({ taskId: "t2", projectId: "p1", priority: "P0" }));

@@ -273,7 +273,8 @@ function TaskContent({ node, narrow, nested, project, showProject, projectName, 
 			<span className={narrow ? "flex-shrink-0" : "w-28 flex-shrink-0"}>
 				<StatusMark task={lead} project={project} compact={narrow} />
 			</span>
-			{!narrow && <PriorityBadge priority={lead.priority} onChange={(priority) => onSetPriority(lead.id, priority)} />}
+			{/* The row is the focus stop; keyboard users re-prioritise through its menu (⇧F10). */}
+			{!narrow && <PriorityBadge priority={lead.priority} onChange={(priority) => onSetPriority(lead.id, priority)} tabIndex={-1} />}
 			{!narrow && (
 				<span className="w-10 flex-shrink-0 text-right text-xs tabular-nums text-fg-3" title={activity ? new Date(activity).toLocaleString() : undefined}>
 					{activity ? compactAge(new Date(activity).toISOString()) : ""}

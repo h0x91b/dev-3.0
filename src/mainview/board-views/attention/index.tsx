@@ -54,9 +54,9 @@ function AttentionRow({ task, board, showProject }: { task: Task; board: BoardSe
 	return (
 		<li
 			onContextMenu={onContextMenu}
-			className={`relative min-h-11 sm:min-h-9 flex items-center gap-2 px-2.5 py-1 rounded-lg ${ZEBRA_ROW_EVEN} hover:bg-elevated-hover transition-colors duration-150 ease-out`}
+			className={`relative min-h-11 sm:min-h-9 flex items-center gap-2 px-2.5 py-1 rounded-lg ${ZEBRA_ROW_EVEN} hover:bg-elevated-hover transition-[background-color,transform] duration-150 ease-out motion-safe:has-[>button:last-child:active]:scale-[0.99]`}
 		>
-			<span className="min-w-12 text-fg-3 text-xs tabular-nums flex-shrink-0">#{task.seq}</span>
+			<span aria-hidden className="min-w-12 text-fg-3 text-xs tabular-nums flex-shrink-0">#{task.seq}</span>
 			<PriorityBadge priority={priority} onChange={(next) => void board.setPriority(task.id, next)} className="relative z-10" />
 			<button
 				type="button"
@@ -65,6 +65,7 @@ function AttentionRow({ task, board, showProject }: { task: Task; board: BoardSe
 				data-task-id={task.id}
 				className="flex-1 min-w-0 flex items-center gap-2 text-left focus-visible:outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-accent"
 			>
+				<span className="sr-only">#{task.seq}</span>
 				<span className="flex-1 min-w-0 truncate text-sm text-fg">{getTaskTitle(task)}</span>
 				{projectName && (
 					<span className="hidden sm:inline max-w-28 truncate text-micro text-fg-3 bg-fg/10 px-1.5 py-0.5 rounded flex-shrink-0">

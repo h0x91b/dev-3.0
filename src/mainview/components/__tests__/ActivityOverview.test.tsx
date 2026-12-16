@@ -141,6 +141,22 @@ describe("ActivityOverview — sensitive project in streamer mode", () => {
 		expect(screen.queryByTestId("activity-row-complete")).not.toBeInTheDocument();
 	});
 
+	it("keeps the row's priority badge read-only so a blurred task cannot be re-prioritised", async () => {
+		setStreamerMode(true);
+		renderWithProjects([sensitive]);
+
+		await screen.findByText("My Project");
+		expect(screen.getByText("P3")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Priority P3/ })).not.toBeInTheDocument();
+	});
+
+	it("keeps the badge a picker on the same project with streamer mode off", async () => {
+		renderWithProjects([sensitive]);
+
+		await screen.findByText("My Project");
+		expect(screen.getByRole("button", { name: /^Priority P3/ })).toBeInTheDocument();
+	});
+
 	it("does not blur a project without the flag", async () => {
 		setStreamerMode(true);
 		renderWithProjects([mockProject]);

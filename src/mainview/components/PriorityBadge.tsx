@@ -11,6 +11,8 @@ interface PriorityBadgeProps {
 	/** `xs` = task card, `sm` = modals, `touch` = narrow bars next to the status control. */
 	size?: "xs" | "sm" | "touch";
 	className?: string;
+	/** `-1` inside a host that is itself the focus stop (a tree row), so Tab does not stop twice per row. */
+	tabIndex?: number;
 }
 
 /**
@@ -19,7 +21,7 @@ interface PriorityBadgeProps {
  * static chip. Colors come from semantic tokens ({@link PRIORITY_STYLES}) — never
  * hardcoded — so both themes work. Always visible (no hover-only affordance).
  */
-function PriorityBadge({ priority, onChange, size = "xs", className = "" }: PriorityBadgeProps) {
+function PriorityBadge({ priority, onChange, size = "xs", className = "", tabIndex }: PriorityBadgeProps) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
 	const btnRef = useRef<HTMLButtonElement>(null);
@@ -53,6 +55,7 @@ function PriorityBadge({ priority, onChange, size = "xs", className = "" }: Prio
 			<button
 				ref={btnRef}
 				type="button"
+				tabIndex={tabIndex}
 				aria-label={aria}
 				aria-haspopup="menu"
 				aria-expanded={open}

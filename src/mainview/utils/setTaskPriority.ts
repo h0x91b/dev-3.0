@@ -5,9 +5,9 @@ import type { AppAction } from "../state";
 import { toast } from "../toast";
 
 /**
- * The one write path behind every priority badge. The RPC re-prioritises the whole
- * variant group and broadcasts `taskUpdated`; `dispatch`, when the caller has one,
- * only makes the change land before that push does. Resolves to false on failure,
+ * The one write path behind every priority badge. The RPC changes this one task
+ * (variants keep their own priority) and broadcasts `taskUpdated`; `dispatch`, when
+ * the caller has one, only makes the change land before that push does. Resolves to false on failure,
  * after the error toast, so a caller holding a local copy can roll it back.
  */
 export async function setTaskPriority(

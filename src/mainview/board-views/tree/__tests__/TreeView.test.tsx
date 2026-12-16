@@ -160,6 +160,8 @@ describe("Tree board view", () => {
 		const { actions } = await renderTree({ tasks: family });
 		const row = screen.getByTestId("board-tree-row-p1#4");
 		const badge = within(row).getByRole("button", { name: /Priority P3/ });
+		// The row is the Tab stop; a second stop per row would double the walk.
+		expect(badge).toHaveAttribute("tabindex", "-1");
 		fireEvent.keyDown(badge, { key: "Enter" });
 		fireEvent.click(badge);
 		const menu = screen.getByRole("menu");
