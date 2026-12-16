@@ -235,6 +235,25 @@ export interface SharedImage {
 	removedBytes?: number;
 	/** ms epoch when the user pinned it ("keep"): no automatic cleanup removes a pinned item. */
 	pinnedAt?: number;
+	/** On the B side of `dev3 show-media a --vs b`: the id of A, so the viewer opens the pair compared. */
+	compareWith?: string;
+}
+
+/** One file of a `show-image`/`show-media` call, optionally with the `--vs` version it is compared against. */
+export interface SharedMediaRequestItem {
+	path: string;
+	caption?: string;
+	vs?: { path: string; caption?: string };
+}
+
+/** Why two files cannot be compared, or null when they can: two videos or two images, never audio. */
+export function compareMismatch(aExt: string, bExt: string): string | null {
+	const kind = (ext: string) => (SHARED_VIDEO_EXTS.includes(ext) ? "video" : SHARED_AUDIO_EXTS.includes(ext) ? "audio" : "image");
+	const a = kind(aExt);
+	const b = kind(bExt);
+	if (a === "audio" || b === "audio") return "--vs compares two videos or two images, not audio";
+	if (a !== b) return `--vs compares like with like: ${a} vs ${b}`;
+	return null;
 }
 
 /** One local asset copied beside a task-bound HTML artifact. */

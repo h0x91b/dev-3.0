@@ -2639,6 +2639,49 @@ describe("ui.show-image", () => {
 		expect(updates.sharedAudio?.map((a) => a.originalPath)).toEqual(["/tmp/b.mp3"]);
 	});
 
+	it("ui.show-media stores a --vs pair A then B and points B at A", async () => {
+		const project = makeProject();
+		const task = makeTask({ seq: 8 });
+		const pushFn = vi.fn();
+		wireShowImage(project, task, pushFn);
+		const videoSpy = vi.mocked(saveSharedClips);
+		videoSpy.mockClear();
+
+		const resp = await handleRequest(makeRequest("ui.show-media", {
+			taskId: task.id,
+			projectId: project.id,
+			images: [{ path: "/tmp/v1.mp4", caption: "old", vs: { path: "/tmp/v2.mp4", caption: "new" } }, { path: "/tmp/solo.mp4" }],
+		}));
+
+		expect(resp.ok).toBe(true);
+		expect(resp.data).toMatchObject({ stored: 3 });
+		expect(videoSpy).toHaveBeenCalledWith(project, [
+			{ path: "/tmp/v1.mp4", caption: "old" },
+			{ path: "/tmp/v2.mp4", caption: "new" },
+			{ path: "/tmp/solo.mp4", caption: undefined },
+		]);
+		const images = pushFn.mock.calls.find((c) => c[0] === "cliShowImage")?.[1].images as SharedImage[];
+		expect(images.map((i) => [i.originalPath, i.compareWith])).toEqual([
+			["/tmp/v1.mp4", undefined],
+			["/tmp/v2.mp4", "clip-/tmp/v1.mp4"],
+			["/tmp/solo.mp4", undefined],
+		]);
+	});
+
+	it("ui.show-media refuses to compare audio or unlike files before storing anything", async () => {
+		const project = makeProject();
+		const task = makeTask();
+		wireShowImage(project, task, vi.fn());
+		const videoSpy = vi.mocked(saveSharedClips);
+		videoSpy.mockClear();
+		for (const vs of ["/tmp/b.mp3", "/tmp/b.png"]) {
+			const resp = await handleRequest(makeRequest("ui.show-media", { taskId: task.id, projectId: project.id, images: [{ path: "/tmp/a.mp4", vs: { path: vs } }] }));
+			expect(resp.ok, vs).toBe(false);
+			expect(resp.error).toContain("Cannot compare");
+		}
+		expect(videoSpy).not.toHaveBeenCalled();
+	});
+
 	it("no longer answers ui.show-video", async () => {
 		const resp = await handleRequest(makeRequest("ui.show-video", { taskId: "t", images: [{ path: "/tmp/a.mp4" }] }));
 		expect(resp.ok).toBe(false);
