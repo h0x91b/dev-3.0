@@ -125,6 +125,8 @@ export interface PendingMergeOffer {
 
 /** Another task whose agent asks for this task's approval, with its board (seqs are per board). */
 export interface ApprovalRequester {
+	/** The asking task, so the dialog's `#seq` opens exactly it. */
+	taskId?: string;
 	seq: number;
 	/** Set when another task shares the asker's seq, so the dialog says "#7-2" the way the board does. */
 	variantIndex?: number;
@@ -215,6 +217,8 @@ export interface AgentLaunchRequest {
 	scratch: boolean;
 	requesterSeq: number;
 	requesterTitle: string;
+	/** The asking task, so the dialog's `#requesterSeq` opens exactly it. Absent for a sender. */
+	requesterTaskId?: string;
 	/** The asking task's board id: streamer mode masks its title and reason when that board is sensitive. */
 	requesterProjectId?: string;
 	/**

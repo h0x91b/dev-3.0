@@ -72,7 +72,11 @@ vi.mock("../components/AgentAccountIndicator", () => ({
 import AgentLaunchRequestModal from "../components/AgentLaunchRequestModal";
 import { api } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
+
 import { setDialogKeyboardGuardClock } from "../utils/dialog-keyboard-guard";
+
+/** The asker line; its `#3` is a link, so the text spans elements. */
+const askedByTask3 = (_: string, el: Element | null) => el?.tagName === "P" && /Asked by task #3/.test(el.textContent ?? "");
 
 function makeRequest(overrides?: Partial<AgentLaunchRequest>): AgentLaunchRequest {
 	return {
@@ -357,12 +361,23 @@ describe("AgentLaunchRequestModal", () => {
 	it("names the asking task and the task to be launched", async () => {
 		renderModal();
 
-		expect(await screen.findByText(/Asked by task #3/)).toBeInTheDocument();
+		expect(await screen.findByText(askedByTask3)).toBeInTheDocument();
 		expect(screen.getByText("Fix the parser")).toBeInTheDocument();
 		expect(screen.getByText("Parser drops trailing commas")).toBeInTheDocument();
 		// Identity row: which board this task lives on.
 		expect(screen.getByText("#7")).toBeInTheDocument();
 		expect(screen.getByText("dev-3.0")).toBeInTheDocument();
+	});
+
+	it("links the asking task's number only when its board is known", async () => {
+		const { unmount } = renderModal(makeRequest({ requesterProjectId: "asker-board" }));
+		const asker = (await screen.findByText(askedByTask3)).querySelector("[data-task-seq-link='3']");
+		expect(asker).toHaveTextContent("#3");
+		unmount();
+
+		// No board: `#3` on the target's board is a different task, so it stays plain text.
+		renderModal(makeRequest({ requesterProjectId: undefined }));
+		expect((await screen.findByText(askedByTask3)).querySelector("[data-task-seq-link]")).toBeNull();
 	});
 
 	it("names an external sender instead of a task when one asked", async () => {
@@ -560,7 +575,7 @@ describe("AgentLaunchRequestModal — auto-approve countdown", () => {
 	it("shows nothing when auto-approval is off", async () => {
 		renderModal(makeRequest({ autoApproveAt: null }));
 
-		await screen.findByText(/Asked by task #3/);
+		await screen.findByText(askedByTask3);
 		expect(screen.queryByTestId("agent-launch-countdown")).toBeNull();
 	});
 

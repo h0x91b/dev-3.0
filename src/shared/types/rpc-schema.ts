@@ -1431,9 +1431,9 @@ export type AppRPCSchema = {
 				params: { url: string };
 				response: DeepLinkNav | null;
 			};
-			/** Resolve a `<seq:N>` / `<pr:N>` reference; a bare one uses `contextProjectId`. */
+			/** Resolve a `<seq:N>` / `<pr:N>` reference; a bare one uses `contextProjectId`, `taskId` names a variant. */
 			resolveTaskPrRef: {
-				params: { ref: string; contextProjectId?: string };
+				params: { ref: string; contextProjectId?: string; taskId?: string };
 				response: TaskPrRefResolution | null;
 			};
 			/** Hover preview of a reference; `fresh` re-reads a PR from GitHub. */

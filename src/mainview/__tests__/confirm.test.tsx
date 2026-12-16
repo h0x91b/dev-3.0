@@ -1,4 +1,5 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
+import { taskLinkSlot } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import { ConfirmHost, STACK_ADVANCE_CLICK_GUARD_MS, confirm, placeBesideAnchor, whenConfirmHostMounted } from "../confirm";
@@ -349,6 +350,60 @@ describe("confirm service", () => {
 		await user.click(await screen.findByRole("button", { name: "Broken link" })).catch(() => {});
 		await expect(result).resolves.toBe(false);
 		window.removeEventListener("error", onError);
+	});
+
+	it("turns the task numbers in the title and message into links that leave the dialog open", async () => {
+		const user = userEvent.setup();
+		const openAsker = vi.fn();
+		renderHost();
+		let result!: Promise<boolean>;
+		act(() => {
+			result = confirm({
+				title: `Task #${taskLinkSlot("from", "1")} asks to complete task #${taskLinkSlot("target", "43")} on auto-merchant`,
+				message: `The request comes from task #${taskLinkSlot("from", "1")} "Coordinate".`,
+				confirmLabel: "Complete task",
+				taskLinks: { from: { seq: 1, projectId: "p1", onOpen: openAsker, hint: "Opens behind" }, target: null },
+			});
+		});
+
+		const heading = await screen.findByRole("heading");
+		expect(heading).toHaveTextContent("Task #1 asks to complete task #43 on auto-merchant");
+		// A slot with no link still reads as its number.
+		expect(within(heading).queryByRole("button", { name: "Open task #43" })).not.toBeInTheDocument();
+		const links = screen.getAllByRole("button", { name: "Open task #1" });
+		expect(links).toHaveLength(2);
+		expect(links[0]).toHaveAttribute("title", "Opens behind");
+		await user.click(links[1]!);
+
+		expect(openAsker).toHaveBeenCalledTimes(1);
+		const settled = await Promise.race([result.then(() => "settled"), new Promise((r) => setTimeout(() => r("pending"), 20))]);
+		expect(settled).toBe("pending");
+		expect(heading).toBeInTheDocument();
+	});
+
+	it("opens the subject task from its #seq the same way as from its title", async () => {
+		const user = userEvent.setup();
+		const controller = new AbortController();
+		const onClick = vi.fn(() => controller.abort());
+		renderHost();
+		let result!: Promise<boolean>;
+		act(() => {
+			result = confirm({
+				title: "Agent requests completion",
+				message: "M",
+				confirmLabel: "Complete task",
+				signal: controller.signal,
+				info: { title: "Task to inspect", seqLabel: "43", projectId: "p1", taskId: "t43", openHint: "Open without answering", onClick },
+			});
+		});
+
+		const seq = await screen.findByRole("button", { name: "Open task #43" });
+		expect(seq).toHaveTextContent("#43");
+		expect(seq).toHaveAttribute("title", "Open without answering");
+		await user.click(seq);
+
+		expect(onClick).toHaveBeenCalledTimes(1);
+		await expect(result).resolves.toBe(false);
 	});
 
 	it("renders the info card without a body when body is omitted", async () => {
@@ -1003,6 +1058,25 @@ describe("a stack of agent requests", () => {
 		later();
 		press("Complete");
 		await expect(second).resolves.toBe(true);
+	});
+
+	it("drops a click on the next request's parking task link that lands right after the swap", async () => {
+		renderHost();
+		const park = vi.fn();
+		let first!: Promise<boolean>;
+		act(() => {
+			first = ask("Complete #1");
+			void ask(`Task #${taskLinkSlot("from", "4")} asks`, { taskLinks: { from: { seq: 4, projectId: "p1", onOpen: park } } });
+		});
+
+		press("Complete");
+		await expect(first).resolves.toBe(true);
+		press("Open task #4");
+		expect(park).not.toHaveBeenCalled();
+
+		later();
+		press("Open task #4");
+		expect(park).toHaveBeenCalledTimes(1);
 	});
 
 	it("pages with the arrow buttons and keys, and answers only the request on screen", async () => {
