@@ -61,6 +61,9 @@ import { resolveToastOriginFrom } from "./utils/toastOrigin";
 import { toastClearanceRef } from "./toast-clearance";
 import { completionOfferTitle, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
+import { AgentBatchRequestHost } from "./components/AgentBatchRequestModal";
+import { addBatchRow, type BatchAnswer, type BatchRow } from "./agent-batch-requests";
+import type { ApprovalBatch } from "../shared/approval-batch";
 import { agentMessageToast, type AgentMessageDetail, type AgentToastEnd } from "./agent-message-toast";
 import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agent-path-toast";
 import { getPluginsSnapshot, subscribePlugins } from "./plugins/runtime";
@@ -221,6 +224,16 @@ function findVisibleSearchInput(): HTMLElement | null {
 // Liquid Glass status bar instead of blurring the header. Nothing here scrolls: `sticky`
 // only satisfies WebKit's fixed/sticky heuristic. It also carries the status-bar inset.
 const MOBILE_BROWSER_TOP_BAND = "sticky top-0 z-30 w-full shrink-0 bg-base pt-[env(safe-area-inset-top,0px)]";
+
+
+/** A launch-kind request (start, hibernate, wake) as a row of its batch dialog. */
+function launchBatchRow(request: AgentLaunchRequest, batch: ApprovalBatch): Omit<BatchRow, "arrivedAt"> {
+	return {
+		requestId: request.requestId, kind: "launch", batch, taskId: request.taskId, projectId: request.projectId,
+		taskTitle: request.taskTitle, subject: request.subject, reason: request.reason, launch: request,
+		...(request.requesterTaskId ? { requester: { seq: request.requesterSeq, title: request.requesterTitle, taskId: request.requesterTaskId, ...(request.requesterProjectId ? { projectId: request.requesterProjectId } : {}) } } : {}),
+	};
+}
 
 function App() {
 	const [state, dispatch] = useAppState();
@@ -2585,10 +2598,16 @@ function App() {
 			requester?: ApprovalRequester;
 			noTaskView?: boolean;
 			nothingToDestroy?: boolean;
+			batch?: ApprovalBatch;
 		}) {
 			// A startup replay can arrive before the project list: mask against the real verdict.
 			await whenSensitiveProjectsKnown();
-			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy } = maskSilencedRequester(request);
+			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy, batch } = maskSilencedRequester(request);
+			// Asked together with other tasks by one CLI call: the batch dialog shows it.
+			if (batch) {
+				addBatchRow({ requestId, kind: "complete", batch, taskId, projectId, taskTitle, subject, requester, reason, nothingToDestroy });
+				return;
+			}
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
 			let approved = false;
@@ -2726,10 +2745,18 @@ function App() {
 			requester?: ApprovalRequester;
 			notRunning?: boolean;
 			nothingToDestroy?: boolean;
+			batch?: ApprovalBatch;
 		}) {
 			await whenSensitiveProjectsKnown();
 			const request = maskSilencedRequester(pushed);
 			const { requestId, taskId, projectId, taskTitle, subject, branchKept } = request;
+			if (request.batch) {
+				addBatchRow({
+					requestId, kind: kind.toStatus === "cancelled" ? "cancel" : "reset", batch: request.batch, taskId, projectId, taskTitle, subject,
+					requester: request.requester, reason: request.reason, nothingToDestroy: request.nothingToDestroy,
+				});
+				return;
+			}
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
 			let approved = false;
@@ -2841,6 +2868,10 @@ function App() {
 		function onAgentLaunchRequested(e: Event) {
 			const request = (e as CustomEvent).detail as AgentLaunchRequest;
 			if (resolvedRequestIds.has(request.requestId)) return;
+			if (request.batch) {
+				addBatchRow(launchBatchRow(request, request.batch));
+				return;
+			}
 			setAgentRequests((queue) => (
 				queue.some((r) => r.requestId === request.requestId) ? queue : [...queue, request]
 			));
@@ -2855,7 +2886,10 @@ function App() {
 		let cancelled = false;
 		function restoreLaunchRequests() {
 			startupRead("pending agent launch requests", () => api.request.getPendingAgentLaunchRequests({}), { isCancelled: () => cancelled }).then((requests) => {
-				if (!cancelled) setAgentRequests((queue) => [...queue, ...requests.filter((r) => !resolvedRequestIds.has(r.requestId) && !queue.some((q) => q.requestId === r.requestId))]);
+				if (cancelled) return;
+				const fresh = requests.filter((r) => !resolvedRequestIds.has(r.requestId));
+				for (const r of fresh) if (r.batch) addBatchRow(launchBatchRow(r, r.batch));
+				setAgentRequests((queue) => [...queue, ...fresh.filter((r) => !r.batch && !queue.some((q) => q.requestId === r.requestId))]);
 			}).catch(ignoreStartupReadFailure);
 		}
 		window.addEventListener(RPC_STATUS_EVENT, restoreLaunchRequests);
@@ -2898,6 +2932,34 @@ function App() {
 			window.removeEventListener(RPC_STATUS_EVENT, restore);
 		};
 	}, []);
+
+	// One answer per row of a batch dialog, over the same RPC its single dialog uses.
+	const answerBatchRow = useCallback<BatchAnswer>((row, approved, { attachedRepo, launch }) => {
+		const { requestId } = row;
+		if (row.kind === "launch") {
+			if (approved && !row.launch?.sessionAction && !row.launch?.resume) trackEvent("task_moved", { to_status: "in-progress", agent_requested: true });
+			api.request.respondToAgentLaunchRequest({ requestId, approved, ...(approved && launch ? { launch } : {}) })
+				.catch((err) => console.error("respondToAgentLaunchRequest (batch) failed:", err));
+			return;
+		}
+		const respond = row.kind === "complete" ? api.request.respondToAgentCompletionRequest
+			: row.kind === "cancel" ? api.request.respondToAgentCancellationRequest
+				: api.request.respondToAgentResetRequest;
+		if (approved) trackEvent("task_moved", { to_status: row.kind === "complete" ? "completed" : row.kind === "cancel" ? "cancelled" : "todo", agent_requested: true });
+		respond({ requestId, approved, attachedRepo }).catch((err) => console.error(`answering a batch ${row.kind} request failed:`, err));
+	}, []);
+
+	// Leave a task's view BEFORE its worktree goes, as the single completion and cancel dialogs do.
+	const leaveApprovedBatchTasks = useCallback((rows: BatchRow[]) => {
+		const current = routeTaskId(routeRef.current);
+		for (const row of rows) {
+			if (row.kind === "launch") continue;
+			dispatch({ type: "clearBell", taskId: row.taskId });
+			if (row.taskId !== current) continue;
+			const dest = routeAfterTaskClosed(routeRef.current, row.taskId, getTaskOpenMode());
+			if (dest) navigate(dest);
+		}
+	}, [dispatch, navigate]);
 
 	const respondToLaunchRequest = useCallback((
 		request: AgentLaunchRequest,
@@ -4162,6 +4224,7 @@ function App() {
 			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
 			{/* Answering these is not the user working elsewhere: the next queued request need not wait. */}
 			<AgentRequestDialogScope>
+				<AgentBatchRequestHost answer={answerBatchRow} onApproved={leaveApprovedBatchTasks} />
 				<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />
 				{agentRequestOnScreen && ("env" in agentRequestOnScreen ? (
 					<SecretRequestModal key={agentRequestOnScreen.requestId} request={agentRequestOnScreen}
