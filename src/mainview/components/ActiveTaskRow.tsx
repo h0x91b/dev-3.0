@@ -361,7 +361,7 @@ function ActiveTaskRow({
 				{/* SIGNALS — read-only facts, plus the priority picker. */}
 				<div className="mt-1.5 flex items-center gap-1 min-w-0 flex-wrap">
 					<PriorityBadge priority={task.priority} onChange={(priority) => onSetPriority(task, priority)} />
-					<div className="inline-flex items-center gap-1.5 text-fg-3 font-mono shrink-0 text-[11px] leading-4">
+					<div className="inline-flex items-center gap-1.5 text-fg-3 font-mono shrink-0 text-micro leading-4">
 						#{task.seq}
 						{task.status === "user-questions" && task.turnLimit && <TurnLimitMark limit={task.turnLimit} inline />}
 					</div>
@@ -380,13 +380,9 @@ function ActiveTaskRow({
 						<TaskPrBadges prInfo={prInfo} projectId={task.projectId} taskId={task.id} earlierPullRequests={earlierPullRequests(task)} compact />
 					)}
 					{reviewedPr && <ReviewedPrLink pr={reviewedPr} testId={`sidebar-task-reviewed-pr-${task.id}`} />}
-					{assignedLabels.length > 0 && (
-						<div className="flex flex-wrap gap-0.5 min-w-0">
-							{assignedLabels.map((label) => (
-								<LabelChip key={label.id} label={label} size="xs" />
-							))}
-						</div>
-					)}
+					{assignedLabels.map((label) => (
+						<LabelChip key={label.id} label={label} size="sidebar" />
+					))}
 					<VariantDots
 						groupMembers={groupMembers}
 						currentTaskId={task.id}
