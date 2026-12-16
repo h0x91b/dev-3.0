@@ -7,6 +7,8 @@ import { completionHandOffFocused, completionHandOffWantsFocus, completionOfferT
 import { WorktreeSettingsIcon } from "../TaskIcons";
 import { MergeIcon } from "./GitIcons";
 import ApprovalReasonNote from "../ApprovalReasonNote";
+import { renderTaskLinks } from "../TaskSeqLink";
+import { requesterLink } from "../../utils/approvalRequester";
 import { toastClearanceRef } from "../../toast-clearance";
 import { completionSkipsGitCheck, unsavedWorkWarning } from "../../utils/confirmTaskCompletion";
 import { useTaskPaneState } from "../../hooks/useTaskPaneState";
@@ -212,6 +214,9 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	const isAgent = offer.kind === "agent";
 	const checking = git.state === "checking";
 	const title = completionOfferTitle(offer, t);
+	// The strip sits on the asked-about task, so its asker opens plainly and the ask stays here.
+	const fromLink = offer.requester ? requesterLink(offer.requester, offer.projectId) : null;
+	const linkedTitle = renderTaskLinks(completionOfferTitle(offer, t, true), { from: fromLink });
 	const note = completionOfferNote(task, project, t);
 	const warning = git.state === "done" ? git.warning : null;
 	const buttonPad = bar ? "py-1" : "py-1.5";
@@ -230,7 +235,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	const unknownLine = git.state === "unknown" && <div className="text-xs text-warning-strong">{t("task.branchStateUnknown")}</div>;
 	const warningLine = warning && <div className="text-xs text-danger whitespace-pre-line" data-testid="task-completion-strip-warning">{warning}</div>;
 	const noteLine = <div className="text-xs text-fg-3" data-testid="task-completion-strip-note">{note}</div>;
-	const reasonLine = offer.reason ? <ApprovalReasonNote reason={offer.reason} tone="danger" /> : null;
+	const reasonLine = offer.reason ? <ApprovalReasonNote reason={offer.reason} tone="danger" fromLink={offer.reason.from ? fromLink ?? undefined : undefined} /> : null;
 
 	const mergeControls = offer.kind === "merge" && (
 		<>
@@ -284,7 +289,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	if (bar) {
 		// The line holds what happened and the two answers; the question, the opt-out and the
 		// settings link wait in the panel, so no locale truncates the title.
-		const barTitle = isAgent ? title : t("completionStrip.mergedBarTitle");
+		const barTitle = isAgent ? linkedTitle : t("completionStrip.mergedBarTitle");
 		const alert = warning ? "text-danger" : git.state === "unknown" ? "text-warning-strong" : null;
 		// Opened at rest it would cover the input row, so the warning or the failed-check note opens on the first Complete click.
 		const detailsOpen = lossAcknowledged && (!!warning || git.state === "unknown");
@@ -366,7 +371,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 			<div className="flex items-center basis-full md:basis-[18rem] gap-2 min-w-0 flex-1">
 				{mark}
 				<div className="min-w-0">
-					<div className="font-medium text-fg">{title}</div>
+					<div className="font-medium text-fg">{linkedTitle}</div>
 					{noteLine}
 					{reasonLine && <div className="pt-1">{reasonLine}</div>}
 					{checking && <div className="text-xs text-fg-3" role="status">{t("task.checkingBranchState")}</div>}

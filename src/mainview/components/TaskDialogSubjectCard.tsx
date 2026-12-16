@@ -2,6 +2,7 @@ import type { Label, TaskPriority } from "../../shared/types";
 import LabelChip from "./LabelChip";
 import PriorityBadge from "./PriorityBadge";
 import { useProjectPrivacy } from "../sensitive-projects";
+import { TaskSeqLink } from "./TaskSeqLink";
 import { useT } from "../i18n";
 
 export interface TaskDialogSubjectCardProps {
@@ -15,12 +16,13 @@ export interface TaskDialogSubjectCardProps {
 	projectName?: string;
 	/** Owning project's id: a sensitive board blurs the card's text in streamer mode. */
 	projectId?: string;
+	/** The task itself, so `#seq` opens exactly it rather than its variant group's first member. */
+	taskId?: string;
 	/** Task importance band, shown as a `P{n}` badge in the identity row. */
 	priority?: TaskPriority;
 	/**
-	 * Makes that badge a picker. Only the launch dialog passes it: the priority a
-	 * task starts on is part of the decision being made there, so it is a field,
-	 * not a fact. Everywhere else the badge stays read-only.
+	 * Makes that badge a picker. A launch request holds the pick as part of its
+	 * answer; every other dialog writes the task at once without answering.
 	 */
 	onPriorityChange?: (priority: TaskPriority) => void;
 	/** Resolved task labels; read-only chips under the body. */
@@ -51,6 +53,7 @@ function TaskDialogSubjectCard({
 	seqLabel,
 	projectName,
 	projectId,
+	taskId,
 	priority,
 	onPriorityChange,
 	labels,
@@ -61,6 +64,9 @@ function TaskDialogSubjectCard({
 	const t = useT();
 	const mask = useProjectPrivacy().maskClass(projectId);
 	const hasIdentityRow = Boolean(seqLabel || projectName || priority);
+	// The seq opens the task: the title's own open when the dialog has one, else a plain open behind the dialog.
+	const parsedSeq = seqLabel ? Number.parseInt(seqLabel, 10) : Number.NaN;
+	const seqNumber = Number.isFinite(parsedSeq) ? parsedSeq : null;
 	const iconClass = tone === "neutral" ? "text-fg-3" : tone === "danger" ? "text-danger" : "text-accent";
 	const titleClass = tone === "neutral" ? "text-fg" : tone === "danger" ? "text-danger" : "text-accent";
 	const linkClass = tone === "neutral" ? "decoration-fg-3/60 hover:decoration-accent" : tone === "danger" ? "decoration-danger/40 hover:decoration-accent" : "decoration-accent/40 hover:decoration-accent";
@@ -74,7 +80,9 @@ function TaskDialogSubjectCard({
 		<div className={`rounded-xl border px-4 py-3 ${toneClasses}`}>
 			{hasIdentityRow && (
 				<div className="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-fg-3 text-xs">
-					{seqLabel && <span className="font-mono text-fg-2">{`#${seqLabel}`}</span>}
+					{seqLabel && (seqNumber !== null && projectId
+						? <TaskSeqLink seq={seqNumber} projectId={projectId} taskId={taskId} label={`#${seqLabel}`} onOpen={onTitleClick} hint={onTitleClick ? titleHint : t("taskRef.openBehindDialog")} />
+						: <span className="font-mono text-fg-2">{`#${seqLabel}`}</span>)}
 					{projectName && (
 						<>
 							{seqLabel && <span aria-hidden>·</span>}

@@ -17,6 +17,13 @@ export const CAPTURE_SCROLLBACK_START_LINE = -3000;
 export const TMUX_AGENT_PANE_OPTION = "@dev3_agent";
 
 /**
+ * Pane-scoped user option that is "1" exactly while the launch wrapper's agent process runs:
+ * the wrapper sets it before starting the agent and unsets it the moment the agent exits,
+ * before the pane's shell takes over. Unlike `@dev3_agent` it never outlives the agent.
+ */
+export const TMUX_AGENT_LIVE_OPTION = "@dev3_agent_live";
+
+/**
  * Session-scoped user option holding the dev3 task title. The app writes it when a
  * task terminal attaches and whenever the title changes; the window label shows it
  * on any window that holds an agent pane.
