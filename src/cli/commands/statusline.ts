@@ -27,7 +27,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { withFileLock } from "../../bun/file-lock";
 import { type AgentAccountIdentity, parseClaudeIdentity } from "../../shared/agent-accounts";
-import { claudeConfigLocation, claudeLoginDigest, managedClaudeAccountIdForConfigDir, pinnedClaudeConfigDir } from "../../shared/claude-config-dir";
+import { claudeConfigLocation, claudeLoginDigest, launchClaudeConfigLocation, managedClaudeAccountIdForConfigDir } from "../../shared/claude-config-dir";
 import { resolveDev3Home } from "../../shared/dev3-home";
 import {
 	type AgentRateLimitSnapshot,
@@ -143,8 +143,8 @@ export function claudeDumpOwner(
 	cwd: string,
 	dev3Home: string,
 ): ClaudeDumpOwner {
-	const dir = pinnedClaudeConfigDir(env.CLAUDE_CONFIG_DIR, home, cwd);
-	if (!dir) return { accountId: null, configDir: null };
+	const { dir, pinned } = launchClaudeConfigLocation(env, {}, home, cwd);
+	if (!pinned) return { accountId: null, configDir: null };
 	const accountId = managedClaudeAccountIdForConfigDir(dir, dev3Home);
 	return accountId ? { accountId, configDir: null } : { accountId: null, configDir: dir };
 }
@@ -183,7 +183,7 @@ export function statusLineAccountLabel(
 /**
  * Where a statusLine dump for `accountId` is written. A managed account writes
  * ONLY its own per-account file; a project-pinned `CLAUDE_CONFIG_DIR` writes one
- * file per directory; only `~/.claude` writes the shared claude.json. Keeping
+ * file per directory; only an unset config dir writes the shared claude.json. Keeping
  * them apart stops one login from clobbering another's slot - the cause of
  * accounts vanishing from the rate-limit panel the moment another account ran,
  * and of pinned logins' usage showing under the default `~/.claude` login.
@@ -247,9 +247,8 @@ export async function saveClaudeUsage(
 }
 
 export function readClaudeDumpIdentity(env: Record<string, string | undefined>, home: string, cwd: string): AgentAccountIdentity | null {
-	// Explicit ~/.claude shares the system dump, whose monitor reads ~/.claude.json.
-	const dir = pinnedClaudeConfigDir(env.CLAUDE_CONFIG_DIR, home, cwd) ?? home;
-	return parseClaudeIdentity(readJsonFile(join(dir, ".claude.json")));
+	const { claudeJson } = launchClaudeConfigLocation(env, {}, home, cwd);
+	return parseClaudeIdentity(readJsonFile(claudeJson));
 }
 
 async function recordClaudeStatusLine(payload: unknown, identity: AgentAccountIdentity | null): Promise<AgentRateLimitSnapshot | null> {

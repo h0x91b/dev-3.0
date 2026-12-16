@@ -219,7 +219,7 @@ describe("claudeDumpOwner", () => {
 		});
 	});
 
-	it("treats a session on ~/.claude as the system login even when an account id leaked in", () => {
+	it("uses the system login when the config dir is unset even if an account id leaked in", () => {
 		expect(claudeDumpOwner({ DEV3_AGENT_ACCOUNT_ID: WIX }, "/u", "/w", dev3Home)).toEqual({ accountId: null, configDir: null });
 		expect(claudeDumpOwner({ CLAUDE_CONFIG_DIR: ENV_UNSET, DEV3_AGENT_ACCOUNT_ID: WIX }, "/u", "/w", dev3Home)).toEqual({
 			accountId: null,
@@ -227,15 +227,18 @@ describe("claudeDumpOwner", () => {
 		});
 	});
 
-	it("uses the system dump identity even when ~/.claude is set explicitly", () => {
+	it("keeps an explicit ~/.claude login separate from the system identity", () => {
 		const dir = join(home, ".claude");
 		mkdirSync(dir);
 		const system = { oauthAccount: { accountUuid: "system" } };
 		writeFileSync(join(home, ".claude.json"), JSON.stringify(system));
-		writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "other" } }));
+		const pinned = { oauthAccount: { accountUuid: "other", emailAddress: "pin@example.test" } };
+		writeFileSync(join(dir, ".claude.json"), JSON.stringify(pinned));
 		const env = { CLAUDE_CONFIG_DIR: dir };
-		expect(claudeDumpOwner(env, home, tmp, dev3Home)).toEqual({ accountId: null, configDir: null });
-		expect(readClaudeDumpIdentity(env, home, tmp)).toEqual(parseClaudeIdentity(system));
+		expect(claudeDumpOwner(env, home, tmp, dev3Home)).toEqual({ accountId: null, configDir: dir });
+		expect(claudeLoginDigest(readClaudeDumpIdentity(env, home, tmp))).toBe(claudeLoginDigest(parseClaudeIdentity(pinned)));
+		expect(statusLineAccountLabel(env, home, tmp, dev3Home)).toBe("pin@example.test");
+		expect(readClaudeDumpIdentity({ CLAUDE_CONFIG_DIR: ENV_UNSET }, home, tmp)).toEqual(parseClaudeIdentity(system));
 	});
 
 	it("keeps a project-pinned dir as a config-dir login", () => {

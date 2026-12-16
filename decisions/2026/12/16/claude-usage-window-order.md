@@ -9,6 +9,8 @@ A full five-hour window appeared nearly empty and then full again before the res
 ## Decision
 In `src/cli/commands/statusline.ts`, serialize account writes with `withFileLock`. For each active five-hour and weekly window, prefer the later reset, then the higher usage. The monitor checks the login digest before attribution and applies the same rule in capture order across files for one login. A fully rejected replay keeps the previous timestamp. Task dumps stay raw. Only the account dump carries a local digest of the OAuth account and organization so changing a known login starts fresh.
 
+Explicitly setting `CLAUDE_CONFIG_DIR=~/.claude` selects `~/.claude/.claude.json`. The wrapper keeps this reading separate from the default login in `~/.claude.json`.
+
 ## Risks
 A genuine downward correction with the same reset time stays hidden until rollover. Two unidentified readings still rely on folder identity. A reading with a digest stays hidden while the login cannot be verified. A legacy dump has no identity proof, so its first merge relies on the folder.
 

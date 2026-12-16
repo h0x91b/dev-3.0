@@ -89,7 +89,7 @@ describe("readClaudeSnapshot", () => {
 		const dump = join(tmp, "dir.json");
 		const payload = { rate_limits: { five_hour: { used_percentage: 40 } } };
 		writeFileSync(dump, JSON.stringify({ capturedAt: 1, accountId: null, configDir: tmp, payload }));
-		const snap = readClaudeSnapshot(dump, null);
+		const snap = readClaudeSnapshot(dump, { pinned: true });
 		expect(snap?.configDir).toBe(tmp);
 		expect(snap?.accountId).toBeNull();
 
@@ -102,7 +102,7 @@ describe("readClaudeSnapshot", () => {
 		const configDir = join(DEV3_HOME, "agent-accounts", "claude", "acc-1");
 		const payload = { rate_limits: { five_hour: { used_percentage: 40 } } };
 		writeFileSync(dump, JSON.stringify({ capturedAt: 1, configDir, payload }));
-		const snapshot = readClaudeSnapshot(dump, null);
+		const snapshot = readClaudeSnapshot(dump, { pinned: true });
 		expect(snapshot?.accountId).toBe("acc-1");
 		expect(snapshot?.configDir).toBeUndefined();
 	});
@@ -115,7 +115,7 @@ describe("readClaudeSnapshot", () => {
 		const payload = { rate_limits: { five_hour: { used_percentage: 100, resets_at: 300 } } };
 		writeFileSync(dump, JSON.stringify({ capturedAt: 1, configDir: tmp, loginDigest, payload }));
 		writeFileSync(config, JSON.stringify(login("person-a")));
-		const readPin = () => readClaudeSnapshot(dump, null, (identity) => identity?.accountId ?? null);
+		const readPin = () => readClaudeSnapshot(dump, { pinned: true, accountForIdentity: (identity) => identity?.accountId ?? null });
 		expect(readPin()?.accountId).toBe("person-a");
 		expect(readPin()).not.toHaveProperty("loginDigest");
 		writeFileSync(config, JSON.stringify(login("person-b")));
@@ -126,6 +126,8 @@ describe("readClaudeSnapshot", () => {
 		const dump = join(tmp, "claude.json");
 		writeFileSync(dump, JSON.stringify({ capturedAt: 1, payload: { rate_limits: { five_hour: { used_percentage: 1 } } } }));
 		expect(readClaudeSnapshot(dump)?.configDir).toBeUndefined();
+		expect(readClaudeSnapshot(dump, null)?.accountId).toBeNull();
+		expect(readClaudeSnapshot(dump, { pinned: true })).toBeNull();
 	});
 
 	it("keeps each account's own reading apart when one plan reports no limits (h0x91b/dev-3.0#1948)", () => {
@@ -360,15 +362,22 @@ describe("combineLoginSnapshots", () => {
 	});
 
 	it("applies an undated reading after the latest reset regardless of file order", () => {
-		const reading = (capturedAt: number, usedPercent: number, resetsAt: number | null) => ({
-			...base, capturedAt, windows: [{ id: "five_hour", usedPercent, resetsAt, windowMinutes: 300 }],
+		const pins = join(tmp, "claude-config-dirs");
+		mkdirSync(pins);
+		mkdirSync(join(tmp, "claude"));
+		const configDir = join(DEV3_HOME, "agent-accounts", "claude", "acc-1");
+		const reading = (capturedAt: number, used: number, reset?: number) => JSON.stringify({
+			capturedAt, configDir, payload: { rate_limits: { five_hour: { used_percentage: used, resets_at: reset } } },
 		});
-		const managed = reading(3, 100, null);
-		const first = reading(1, 2, 100);
-		const second = reading(2, 1, 200);
-		for (const files of [[managed, first, second], [managed, second, first]]) {
-			const result = orderedClaudeSnapshots(files).reduce((previous, current) => combineLoginSnapshots(previous, current, 4));
-			expect(result).toEqual(reading(3, 100, 200));
+		writeFileSync(join(tmp, "claude", "acc-1.json"), reading(3, 100));
+		const earlier = reading(1, 2, 100);
+		const later = reading(2, 1, 200);
+		for (const [first, second] of [[earlier, later], [later, earlier]]) {
+			writeFileSync(join(pins, "first.json"), first);
+			writeFileSync(join(pins, "second.json"), second);
+			const readings = orderedClaudeSnapshots(tmp, new Set(["acc-1"]));
+			const result = readings.reduce((previous, current) => combineLoginSnapshots(previous, current, 4));
+			expect(result.windows[0]).toMatchObject({ usedPercent: 100, resetsAt: 200_000 });
 		}
 	});
 
@@ -385,7 +394,7 @@ describe("combineLoginSnapshots", () => {
 		const managed = readClaudeSnapshot(managedPath)!;
 		const readPin = (reset: number) => {
 			writeFileSync(pinPath, JSON.stringify({ capturedAt: 2, configDir: tmp, payload: payload(2, 70, reset) }));
-			return readClaudeSnapshot(pinPath, null, () => "acc-1")!;
+			return readClaudeSnapshot(pinPath, { pinned: true, accountForIdentity: () => "acc-1" })!;
 		};
 		const pin = readPin(100);
 		expect(pin.accountId).toBe(managed.accountId);
