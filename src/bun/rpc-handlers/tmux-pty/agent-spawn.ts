@@ -22,7 +22,7 @@ import type { NativeTaskAgent } from "../../../shared/types/task-lifecycle";
 import { type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery";
 import { handoffPrompt, prepareTaskHandoff, previewTaskHandoff } from "../../conversation-handoff";
 import type { HandoffPreview, SpawnAgentResult } from "../../../shared/conversation-handoff-model";
-import { mainPaneEntry } from "../../../shared/main-pane-entry";
+import { mainPaneEntry, withSoleAgentAsMain } from "../../../shared/main-pane-entry";
 import { hasStablePaneIdentity, openTaskPaneInNamedWindow, AuxPaneUnavailableError, type AuxPaneHandle } from "../../task-aux-panes";
 import { splitAgentColumnPane } from "../../agent-column";
 import { NATIVE_AGENT_PANE_ID } from "../../agent-prompt-native";
@@ -222,8 +222,8 @@ export async function spawnAgentInTask(params: {
 		} else {
 			const native = taskTerminalBackendIdentity(task) === "native";
 			// The handoff and trust steps above are slow: panes may have been registered since `task` was read.
-			const registered = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
-			// A main agent that left takes its entry with it: the extras then have no main pane to anchor on.
+			// A main agent that left takes its entry with it: a lone survivor anchors as main, several extras have none.
+			const registered = withSoleAgentAsMain((await data.getTask(project, task.id)).sessionState?.panes ?? []);
 			const main = mainPaneEntry(registered);
 			handle = await splitAgentColumnPane({
 				task,
@@ -275,7 +275,8 @@ export async function spawnAgentInTask(params: {
 		await writeNativeAgentAttribution(scriptPath, openCodeSessionId ? { ...attribution, sessionId } : attribution, { required: !!openCodeSessionId });
 	}
 	try {
-		const existingPanes = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
+		// A lone agent left behind by a closed main pane is the task's own: flag it before a second one joins.
+		const existingPanes = withSoleAgentAsMain((await data.getTask(project, task.id)).sessionState?.panes ?? []);
 		const updated = await data.updateTask(project, task.id, {
 			agentId: launchedAgentId,
 			configId: launchedConfigId,

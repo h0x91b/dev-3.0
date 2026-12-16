@@ -2037,6 +2037,8 @@ export type AppRPCSchema = {
 					/** On screen, so focus time is credited per window instead of to the last route reported. */
 					projectId?: string | null;
 					taskId?: string | null;
+					/** Agent requests this page queued but holds off screen while its user is busy; holds their auto-approval. */
+					heldRequestIds?: string[];
 				};
 				response: void;
 			};

@@ -6,6 +6,7 @@ import { rootProjectFor } from "../../ops-worktree";
 import { coordinatorLaunchDefault } from "../../../shared/coordinator-launch";
 import * as data from "../../data";
 import { isDev3Variant } from "../../../shared/dev3-agent";
+import { withSoleAgentAsMain } from "../../../shared/main-pane-entry";
 import * as git from "../../git";
 import * as pty from "../../pty-server";
 import * as agents from "../../agents";
@@ -1394,12 +1395,15 @@ export async function handlePaneExited(taskId: string, exitedPaneId: string): Pr
 				surviving = panes.flatMap(p => kept.has(p) ? [p] : p.hunter || p.columnAgent ? [] : [{ ...p, paneId: null, parked: true }]);
 			}
 
-			if (surviving.length !== panes.length || surviving.some((p, i) => p.paneId !== panes[i].paneId || p.parked !== panes[i].parked)) {
+			const removed = panes.filter(p => p !== adoptedFrom && !surviving.includes(p));
+			// The main pane left with one agent beside it: that agent is the task's now, or no message could reach it.
+			surviving = withSoleAgentAsMain(surviving);
+
+			if (surviving.length !== panes.length || surviving.some((p, i) => p.paneId !== panes[i].paneId || p.parked !== panes[i].parked || p.main !== panes[i].main)) {
 				// spawnAgentInTask writes the task-level agent. When the pane it points at is gone, restore it
-				// from the surviving main pane (flagged at launch); extra, hunter and legacy unflagged panes never do.
+				// from the surviving main pane (flagged at launch or promoted above); hunter and legacy unflagged panes never do.
 				const sameAgent = (p: { agentId?: string | null; configId?: string | null }) =>
 					(p.agentId ?? null) === (task.agentId ?? null) && (p.configId ?? null) === (task.configId ?? null);
-				const removed = panes.filter(p => p !== adoptedFrom && !surviving.includes(p));
 				const owner = surviving.find(p => p.main && !p.parked);
 				const restoreAgent = !!owner && removed.some(sameAgent) && !surviving.some(p => !p.parked && sameAgent(p));
 				log.info("Reconciled sessionState after pane exit", {

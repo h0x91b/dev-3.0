@@ -39,7 +39,7 @@ export interface CompletionOffer {
 	dialogInfo?: ConfirmOptions["info"];
 	/** Agent offers only: completing keeps the task's folder, so the Dialog style says so. */
 	keepsFolder?: boolean;
-	/** Set when the style switched to Dialog while this offer waited: it keeps asking on its task. */
+	/** Set when the style switched to Dialog while this offer waited, or the user opened its task from a dialog: it keeps asking on its task. */
 	staysOnTask?: boolean;
 	/** The task has no terminal view to hold a bar (To Do): the offer asks in the dialog in either style. */
 	noTaskView?: boolean;
@@ -71,6 +71,31 @@ export interface OfferCompletionParams {
 let offers: CompletionOffer[] = [];
 const listeners = new Set<() => void>();
 let nextId = 0;
+/**
+ * Tasks whose asks the user moved to the bar, so a re-asked request waits there too.
+ * `null` while an ask is on the task; once the last one ended without the user's
+ * answer here (answered elsewhere, or withdrawn), the time it ended. An agent's
+ * retry lands within {@link RETRY_WINDOW_MS}; anything later asks in the dialog again.
+ */
+const answeredOnTask = new Map<string, number | null>();
+export const RETRY_WINDOW_MS = 60_000;
+
+function staysOnTaskFor(taskId: string): boolean {
+	if (!answeredOnTask.has(taskId)) return false;
+	const endedAt = answeredOnTask.get(taskId);
+	if (endedAt != null && Date.now() - endedAt > RETRY_WINDOW_MS) {
+		answeredOnTask.delete(taskId);
+		return false;
+	}
+	answeredOnTask.set(taskId, null);
+	return true;
+}
+
+function offerEnded(taskId: string, byUser: boolean): void {
+	if (!answeredOnTask.has(taskId) || offers.some((o) => o.taskId === taskId)) return;
+	if (byUser) answeredOnTask.delete(taskId);
+	else answeredOnTask.set(taskId, Date.now());
+}
 let style: CompletionOfferStyle = DEFAULT_COMPLETION_OFFER_STYLE;
 
 function emit() {
@@ -106,7 +131,15 @@ export function offerCompletion(params: OfferCompletionParams): Promise<Completi
 			remove(id);
 			resolve(answer);
 		};
-		const onAbort = () => settle(false);
+		const answer = (value: CompletionOfferAnswer) => {
+			if (settled) return;
+			settle(value);
+			offerEnded(params.taskId, true);
+		};
+		const onAbort = () => {
+			settle(false);
+			offerEnded(params.taskId, false);
+		};
 		params.signal?.addEventListener("abort", onAbort);
 		offers = [...offers, {
 			id,
@@ -120,8 +153,9 @@ export function offerCompletion(params: OfferCompletionParams): Promise<Completi
 			...(params.dialogInfo ? { dialogInfo: params.dialogInfo } : {}),
 			...(params.keepsFolder !== undefined ? { keepsFolder: params.keepsFolder } : {}),
 			...(params.noTaskView ? { noTaskView: true } : {}),
+			...(!params.noTaskView && staysOnTaskFor(params.taskId) ? { staysOnTask: true } : {}),
 			...(params.attachedWorktree ? { attachedWorktree: params.attachedWorktree } : {}),
-			answer: settle,
+			answer,
 		}];
 		emit();
 	});
@@ -161,6 +195,20 @@ export function completionOfferTitle(offer: Pick<CompletionOffer, "kind" | "requ
 export function offerAsksInDialog(offer: Pick<CompletionOffer, "staysOnTask" | "noTaskView">, current: CompletionOfferStyle = style): boolean {
 	if (offer.noTaskView) return true;
 	return current === "dialog" && !offer.staysOnTask;
+}
+
+/**
+ * The user opened the task from the dialog: every ask on it stops asking there and
+ * waits, unanswered, on the task's bar, and so does a re-ask until the user answers.
+ * A task with no view has no bar, so its asks stay in the dialog.
+ */
+export function moveOffersToTask(taskId: string): void {
+	if (!offers.some((o) => o.taskId === taskId && !o.noTaskView)) return;
+	answeredOnTask.set(taskId, null);
+	const moves = (o: CompletionOffer) => o.taskId === taskId && !o.noTaskView && !o.staysOnTask;
+	if (!offers.some(moves)) return;
+	offers = offers.map((o) => (moves(o) ? { ...o, staysOnTask: true } : o));
+	emit();
 }
 
 /**
@@ -253,6 +301,7 @@ export function isCompletionStripMounted(taskId: string): boolean {
 
 export function _resetCompletionOffersForTests(): void {
 	offers = [];
+	answeredOnTask.clear();
 	style = DEFAULT_COMPLETION_OFFER_STYLE;
 	mountedStrips.clear();
 	overlayHosts.clear();

@@ -32,7 +32,11 @@ export interface TaskDialogSubjectCardProps {
 	tone?: "accent" | "neutral" | "danger";
 	/** Makes the title a button — e.g. to open the task. */
 	onTitleClick?: () => void;
+	/** Tooltip on that button. */
+	titleHint?: string;
 }
+
+const OPEN_GLYPH = "\u{F0142}";
 
 /**
  * The "which task is this about" card shared by every dialog that acts on one
@@ -51,6 +55,7 @@ function TaskDialogSubjectCard({
 	labels,
 	tone = "accent",
 	onTitleClick,
+	titleHint,
 }: TaskDialogSubjectCardProps) {
 	const mask = useProjectPrivacy().maskClass(projectId);
 	const hasIdentityRow = Boolean(seqLabel || projectName || priority);
@@ -98,9 +103,17 @@ function TaskDialogSubjectCard({
 						type="button"
 						onClick={onTitleClick}
 						aria-label={title}
-						className={`${titleClass} ${mask} min-w-0 rounded-sm text-left text-base-lg font-semibold leading-snug underline-offset-2 hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}
+						{...(titleHint ? { title: titleHint, "aria-description": titleHint } : {})}
+						className={`group/open ${titleClass} ${mask} min-w-0 rounded-sm text-left text-base-lg font-semibold leading-snug underline-offset-2 hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}
 					>
 						{title}
+						<span
+							aria-hidden
+							className="ml-1 inline-block align-[-0.1em] opacity-60 transition-[opacity,transform] duration-150 group-hover/open:translate-x-0.5 group-hover/open:opacity-100 motion-reduce:transition-none"
+							style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}
+						>
+							{OPEN_GLYPH}
+						</span>
 					</button>
 				) : (
 					<div className={`${titleClass} ${mask} text-base-lg font-semibold leading-snug`}>
