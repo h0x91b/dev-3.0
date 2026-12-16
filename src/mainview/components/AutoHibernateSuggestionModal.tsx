@@ -5,7 +5,6 @@ import { useT } from "../i18n";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import { TaskSeqLink } from "./TaskSeqLink";
-import { openTaskBySeq } from "../task-ref-open";
 
 interface AutoHibernateSuggestionModalProps {
 	suggestion: AutoHibernateSuggestion;
@@ -126,9 +125,8 @@ function SuggestionDialog({ suggestion, onPresent, onHold, onRespond }: AutoHibe
 									<span className="min-w-0 space-y-1">
 										<span className="block text-fg text-sm font-medium break-words">
 											{task.seq != null ? (
-												// The label toggles the row; the link cancels that, and holds the countdown so the opened task is not hibernated under the user.
-												<TaskSeqLink seq={task.seq} projectId={task.projectId} taskId={task.taskId} label={task.title} appearance="title" hint={t("taskRef.openBehindDialog")}
-													onOpen={() => { takeOver(); void openTaskBySeq({ seq: task.seq!, projectId: task.projectId, taskId: task.taskId }, { t }); }} />
+												// The label toggles the row; the link cancels that. The dialog's pointer capture already holds the countdown.
+												<TaskSeqLink seq={task.seq} projectId={task.projectId} taskId={task.taskId} label={task.title} appearance="title" hint={t("taskRef.openBehindDialog")} />
 											) : task.title}
 										</span>
 										<span className="flex flex-wrap gap-x-2 gap-y-0.5 text-fg-3 text-xs">

@@ -48,6 +48,8 @@ export function TaskSeqLink({ seq, projectId, taskId, label, onOpen, hint, previ
 			tabIndex={0}
 			onClick={open}
 			onKeyDown={(event) => {
+				// A dialog's keyboard guard cancels keys a button must not take; a span has no native press to cancel.
+				if (event.defaultPrevented) return;
 				if (event.key === "Enter" || event.key === " ") open(event);
 			}}
 			className={TITLE_LINK_CLASS}

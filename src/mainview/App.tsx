@@ -1136,8 +1136,12 @@ function App() {
 	const currentProjectTasks = state.currentProjectTasks;
 	const projects = state.projects;
 	const resolveToastOrigin = useCallback(
-		(origin: ToastOrigin) => resolveToastOriginFrom(origin, currentProjectTasks, projects, { task: openTaskFromNotification, project: navigateToProject }),
-		[currentProjectTasks, projects, openTaskFromNotification, navigateToProject],
+		(origin: ToastOrigin) => resolveToastOriginFrom(origin, currentProjectTasks, projects, {
+			task: openTaskFromNotification,
+			taskElsewhere: (taskId, projectId) => void openToastTask({ taskId, projectId, seq: "" }),
+			project: navigateToProject,
+		}),
+		[currentProjectTasks, projects, openTaskFromNotification, openToastTask, navigateToProject],
 	);
 
 	const isToastTaskInView = useCallback((taskId: string) => routeShowsTaskWorkspace(routeRef.current, taskId), []);

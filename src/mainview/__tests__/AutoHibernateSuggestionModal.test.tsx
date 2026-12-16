@@ -156,6 +156,7 @@ it("opens a task from its title without toggling its row, and holds the countdow
 	const value = suggestion();
 	const { onHold, onRespond } = setup({ ...value, tasks: value.tasks.map((task, i) => ({ ...task, seq: 10 + i })) });
 	const title = screen.getByRole("button", { name: "Open task Refresh the docs" });
+	fireEvent.pointerDown(title);
 	const click = createEvent.click(title);
 	fireEvent(title, click);
 	// A browser runs the label's toggle after dispatch and skips it for a prevented click;

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TaskRefText } from "../TaskRefText";
-import { TaskSeqLink } from "../TaskSeqLink";
+import { TaskSeqLink, type TaskSeqLinkSpec } from "../TaskSeqLink";
 import { ACTIVE_STATUSES, getTaskOverview } from "../../../shared/types";
 import { markTrafficSeen } from "../../agent-traffic";
 import { useLocale, useT, type TFunction, type TranslationKey } from "../../i18n";
@@ -693,6 +693,13 @@ function TrafficView({ projectId, focus, onOpenTask }: AgentTrafficScreenProps) 
 	}, [allNodes, timeRows, scopeProjects, scopedTasks]);
 	const selectedNode = selected ? nodeMap.get(selected) : undefined;
 	const record = records.find((record) => record.key === recordKey);
+	// A message end links to its task only while that task is still on a board: a removed one promises nothing.
+	const recordFrom: TaskSeqLinkSpec | null = record && record.row.fromSeq !== null && record.row.fromTaskId && record.row.fromProjectId && nodeMap.get(fromKey(record.row) ?? "")?.task
+		? { seq: record.row.fromSeq, projectId: record.row.fromProjectId, taskId: record.row.fromTaskId }
+		: null;
+	const recordTo: TaskSeqLinkSpec | null = record && nodeMap.get(toKey(record.row))?.task
+		? { seq: record.row.toSeq, projectId: record.row.toProjectId, taskId: record.row.toTaskId }
+		: null;
 	const taskList = nodes
 		.filter((node) =>
 			`${nodeSeq(node)} ${node.title}`
@@ -1286,11 +1293,9 @@ function TrafficView({ projectId, focus, onOpenTask }: AgentTrafficScreenProps) 
 							</div>
 							<div className="traffic-detail">
 								<b>
-									{record.row.fromSeq !== null && record.row.fromProjectId
-										? <TaskSeqLink seq={record.row.fromSeq} projectId={record.row.fromProjectId} taskId={record.row.fromTaskId ?? undefined} />
-										: senderLabel(record.row, t("traffic.node.you"))}
+									{recordFrom ? <TaskSeqLink {...recordFrom} /> : senderLabel(record.row, t("traffic.node.you"))}
 									{" → "}
-									<TaskSeqLink seq={record.row.toSeq} projectId={record.row.toProjectId} taskId={record.row.toTaskId} />
+									{recordTo ? <TaskSeqLink {...recordTo} /> : `#${record.row.toSeq}`}
 								</b>
 								<h3 className="streamer-private">
 									{record.row.subject
@@ -1298,11 +1303,13 @@ function TrafficView({ projectId, focus, onOpenTask }: AgentTrafficScreenProps) 
 										: t("traffic.orbit.noSubject")}
 								</h3>
 								<p className="streamer-private">
-									{record.row.fromTitle && (record.row.fromSeq !== null && record.row.fromProjectId
-										? <TaskSeqLink seq={record.row.fromSeq} projectId={record.row.fromProjectId} taskId={record.row.fromTaskId ?? undefined} label={record.row.fromTitle} appearance="title" />
+									{record.row.fromTitle && (recordFrom
+										? <TaskSeqLink {...recordFrom} label={record.row.fromTitle} appearance="title" />
 										: record.row.fromTitle)}
 									{record.row.fromTitle && record.row.toTitle && " → "}
-									{record.row.toTitle && <TaskSeqLink seq={record.row.toSeq} projectId={record.row.toProjectId} taskId={record.row.toTaskId} label={record.row.toTitle} appearance="title" />}
+									{record.row.toTitle && (recordTo
+										? <TaskSeqLink {...recordTo} label={record.row.toTitle} appearance="title" />
+										: record.row.toTitle)}
 								</p>
 								<time>{format(record.row.at)}</time>
 								{record.row.kind === "scheduled" && (

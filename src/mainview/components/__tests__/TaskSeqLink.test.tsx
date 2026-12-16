@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider, type TFunction } from "../../i18n";
@@ -150,6 +150,21 @@ describe("a task named only by its title", () => {
 		await userEvent.keyboard("{Enter}");
 		await userEvent.keyboard(" ");
 		expect(onOpen).toHaveBeenCalledTimes(2);
+	});
+
+	it("leaves a key alone when a dialog's keyboard guard has already cancelled it", () => {
+		const onOpen = vi.fn();
+		render(<I18nProvider><p>{renderTaskLinks(taskTitleSlot("s", "Old importer"), { s: { seq: 5, projectId: "p1", onOpen } })}</p></I18nProvider>);
+		const title = screen.getByRole("button", { name: "Open task Old importer" });
+		const guard = (event: Event) => event.preventDefault();
+		window.addEventListener("keydown", guard, { capture: true });
+		try {
+			fireEvent.keyDown(title, { key: " " });
+			fireEvent.keyDown(title, { key: "Enter" });
+		} finally {
+			window.removeEventListener("keydown", guard, { capture: true });
+		}
+		expect(onOpen).not.toHaveBeenCalled();
 	});
 
 	it("links the title inside a delete confirm's message, which stays unanswered", async () => {

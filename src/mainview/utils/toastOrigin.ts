@@ -3,14 +3,19 @@ import { taskToastContext, type ResolvedToastOrigin, type ToastOrigin } from "..
 
 /**
  * The source line and click of a toast that names a task or a project. A task on the open
- * board reads `#seq · project · title`; a task on another board still opens, named by its board.
+ * board reads `#seq · project · title`. A task on another board is named by its board and
+ * looked up when clicked (`open.taskElsewhere`): it may be finished or deleted by then.
  * An unknown id resolves to nothing rather than to a made-up source line.
  */
 export function resolveToastOriginFrom(
 	{ taskId, projectId }: ToastOrigin,
 	boardTasks: readonly Task[],
 	projects: readonly Project[],
-	open: { task: (taskId: string, projectId: string) => void; project: (projectId: string) => void },
+	open: {
+		task: (taskId: string, projectId: string) => void;
+		taskElsewhere: (taskId: string, projectId: string) => void;
+		project: (projectId: string) => void;
+	},
 ): ResolvedToastOrigin | undefined {
 	const task = taskId ? boardTasks.find((candidate) => candidate.id === taskId) : undefined;
 	if (task) {
@@ -20,6 +25,6 @@ export function resolveToastOriginFrom(
 	}
 	const project = projectId ? projects.find((p) => p.id === projectId) : undefined;
 	if (!project) return undefined;
-	if (taskId) return { context: project.name, onClick: () => open.task(taskId, project.id) };
+	if (taskId) return { context: project.name, onClick: () => open.taskElsewhere(taskId, project.id) };
 	return { context: project.name, onClick: () => open.project(project.id) };
 }
