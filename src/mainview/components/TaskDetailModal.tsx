@@ -4,7 +4,7 @@ import { toast } from "../toast";
 import TaskOriginRow from "./TaskOriginRow";
 import TaskEpicRow from "./TaskEpicRow";
 import { useEscapeKey } from "../hooks/useEscapeKey";
-import type { Project, Task, TaskStatus } from "../../shared/types";
+import type { Project, Task, TaskPriority, TaskStatus } from "../../shared/types";
 import { titleFromDescription, getAllowedTransitions, getTaskTitle, taskOrigin } from "../../shared/types";
 import { useStatusColors } from "../hooks/useStatusColors";
 import LabelChip from "./LabelChip";
@@ -33,6 +33,7 @@ import { useFileDrop } from "../hooks/useFileDrop";
 import { removeImagePath } from "../utils/imageAttachments";
 import { PlayIcon } from "./TaskIcons";
 import { isTouchPrimary, modifierLabel } from "../utils/platform";
+import { setTaskPriority } from "../utils/setTaskPriority";
 
 interface TaskDetailModalProps {
 	task: Task;
@@ -137,14 +138,8 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 	const { handlePaste, isPasting, pasteKind } = useClipboardPaste(project.id, insertPathAtCursor);
 	const { handleDragOver, handleDragEnter, handleDragLeave, handleDrop, isDragging } = useFileDrop(project.id, insertPathAtCursor, task.id);
 
-	async function handleSetPriority(priority: Task["priority"]) {
-		if (!priority) return;
-		try {
-			const changed = await api.request.setTaskPriority({ taskId: task.id, projectId: project.id, priority });
-			for (const t of changed) dispatch({ type: "updateTask", task: t });
-		} catch (err) {
-			toast.error(t("priority.failedSet", { error: String(err) }), { taskId: task.id });
-		}
+	async function handleSetPriority(priority: TaskPriority) {
+		await setTaskPriority({ taskId: task.id, projectId: project.id }, priority, t, dispatch);
 	}
 
 	/** Resolves to the task as persisted after the save, or null when saving failed. */
@@ -431,6 +426,7 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 			task={task}
 			project={project}
 			color={color}
+			onSetPriority={handleSetPriority}
 			statusMenuOpen={statusMenuOpen}
 			setStatusMenuOpen={setStatusMenuOpen}
 			movingStatus={movingStatus}
@@ -738,10 +734,11 @@ interface ArchivedViewProps {
 	focusNoteId: string | null;
 	onClose: () => void;
 	navigate?: (route: Route) => void;
+	onSetPriority: (priority: TaskPriority) => void;
 }
 
 function ArchivedView({
-	task, project, color,
+	task, project, color, onSetPriority,
 	statusMenuOpen, setStatusMenuOpen,
 	movingStatus, onStatusMove, onMoveToCustomColumn,
 	onAddNote, onUpdateNote, onDeleteNote, focusNoteId,
@@ -796,8 +793,7 @@ function ArchivedView({
 				<div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-edge">
 					<div className="flex items-center gap-3">
 						<span className="text-fg-muted text-xs font-mono">#{task.seq}</span>
-						{/* Archived task — priority is read-only (terminal column, no re-sort). */}
-						<PriorityBadge priority={task.priority} size="sm" />
+						<PriorityBadge priority={task.priority} onChange={onSetPriority} size="sm" />
 
 						{/* Status badge with dropdown */}
 						<div className="relative" ref={menuRef}>

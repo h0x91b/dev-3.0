@@ -20,7 +20,7 @@ import { pathLinkLabel, useResolvedTextPath } from "../text-path-links";
  * inline-flex: the chip has to sit on the text's baseline and wrap with it. A PR
  * also gets the card's PR glyph, painted by `.task-ref-pr` so copying skips it.
  */
-const REF_CHIP_CLASS = "inline cursor-pointer select-text rounded-[0.3125rem] border-0 bg-accent/10 px-1 py-px align-baseline font-mono font-semibold text-accent [box-decoration-break:clone] transition-[color,background-color] duration-150 ease-out hover:bg-accent/20 hover:text-accent-emphasis focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent";
+export const REF_CHIP_CLASS = "inline cursor-pointer select-text rounded-[0.3125rem] border-0 bg-accent/10 px-1 py-px align-baseline font-mono font-semibold text-accent [box-decoration-break:clone] transition-[color,background-color] duration-150 ease-out hover:bg-accent/20 hover:text-accent-emphasis focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent";
 
 interface TaskRefScope {
 	/** Project a bare reference belongs to — the project of the surrounding text. */

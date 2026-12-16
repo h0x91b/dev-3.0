@@ -14,6 +14,8 @@ import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } 
 import type {
 	HarnessEvent,
 	HarnessSignInEvent,
+	HarnessConfirmAnswer,
+	HarnessConfirmMessage,
 	HarnessModelInfo,
 	HarnessStopCause,
 	HarnessTurnRequest,
@@ -99,11 +101,13 @@ export function harnessWorkerEnv(
 	let env: Record<string, string> = {};
 	for (const [key, value] of Object.entries(baseEnv)) if (value !== undefined) env[key] = value;
 	if (isolatesUserCredentials(baseEnv)) env = withoutUserCredentials(env);
-	return { ...env, ...accountEnv, PI_CODING_AGENT_DIR: agentDir, ...PI_PRIVACY_ENV };
+	// jiti would otherwise run its transform cache under $TMPDIR, which nothing hashes, instead of an extension's source.
+	return { ...env, ...accountEnv, PI_CODING_AGENT_DIR: agentDir, ...PI_PRIVACY_ENV, JITI_FS_CACHE: "false" };
 }
 
 interface LiveTurn {
 	onEvent?: (event: HarnessEvent) => void;
+	onConfirm?: (message: HarnessConfirmMessage) => void;
 	resolve: (result: HarnessTurnResult) => void;
 	stopCause?: HarnessStopCause;
 	clearDeadlines: () => void;
@@ -176,12 +180,14 @@ export class HarnessAccountWorker {
 			quickjsWasmPath: options.quickjsWasmPath,
 		};
 		this.worker = new Worker(options.workerPath, {
+			name: "dev3-harness",
 			workerData,
 			env: harnessWorkerEnv(options.baseEnv ?? process.env, options.accountEnv, options.agentDir),
 		});
 		this.worker.on("message", (message: WorkerToHost) => {
 			this.beatsSinceCheck += 1;
 			if (message.type === "event") this.onWorkerEvent(message.runId, message.event);
+			else if (message.type === "confirm" || message.type === "confirm-closed") this.live.get(message.runId)?.onConfirm?.(message);
 			else if (message.type === "result") this.settle(message.runId, message.result);
 			else if (message.type === "stats") for (const waiter of this.statsWaiters.splice(0)) waiter(message.stats);
 			else if (message.type === "models") this.settleModels(message.requestId, message.models, message.error);
@@ -225,17 +231,19 @@ export class HarnessAccountWorker {
 		request: HarnessTurnRequest,
 		onEvent?: (event: HarnessEvent) => void,
 		deadlines: Partial<HarnessTurnDeadlines> = {},
+		onConfirm?: (message: HarnessConfirmMessage) => void,
 	): Promise<HarnessTurnResult> {
+		// Never handed to the worker: the prompt provably did not reach pi.
 		if (this.exited || this.stopping) {
-			return Promise.resolve(interruptedResult(request.runId, this.exitReason, this.exitCause));
+			return Promise.resolve({ ...interruptedResult(request.runId, this.exitReason, this.exitCause), promptSent: false });
 		}
-		if (this.retireReason) return Promise.resolve(interruptedResult(request.runId, this.retireReason, "worker-stopped"));
+		if (this.retireReason) return Promise.resolve({ ...interruptedResult(request.runId, this.retireReason, "worker-stopped"), promptSent: false });
 		if (this.live.has(request.runId)) return Promise.reject(new Error(`harness turn ${request.runId} is already running`));
 		this.clearIdleTimer();
 		this.turnsStarted += 1;
 		const limits = { ...DEFAULT_TURN_DEADLINES, ...deadlines };
 		return new Promise((resolve) => {
-			const turn: LiveTurn = { onEvent, resolve, clearDeadlines: () => {} };
+			const turn: LiveTurn = { onEvent, onConfirm, resolve, clearDeadlines: () => {} };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
 			this.send({ op: "turn", request });
@@ -245,6 +253,11 @@ export class HarnessAccountWorker {
 	/** Asks the turn to stop; its result arrives through `runTurn` as `aborted` or `interrupted`. */
 	abort(runId: string, graceMs = DEFAULT_TURN_DEADLINES.abortGraceMs): void {
 		if (this.live.has(runId)) this.send({ op: "abort", runId, graceMs });
+	}
+
+	/** The user's answer to the turn's live confirm; the worker ignores one that does not match what it asked. */
+	answerConfirm(runId: string, answer: HarnessConfirmAnswer): void {
+		if (this.live.has(runId)) this.send({ op: "confirm-answer", runId, ...answer });
 	}
 
 	/** The models this account can run, as the worker's own pi sees them. */
@@ -356,6 +369,8 @@ export class HarnessAccountWorker {
 
 	private armDeadlines(runId: string, turn: LiveTurn, limits: HarnessTurnDeadlines): void {
 		let toolsRunning = 0;
+		// A turn waiting for the user's live answer is not idle: the confirm has its own window (H4b-2b).
+		let confirming = false;
 		let idleTimer: ReturnType<typeof setTimeout> | null = null;
 		const expire = (cause: HarnessStopCause) => {
 			if (turn.stopCause || !this.live.has(runId)) return;
@@ -364,7 +379,7 @@ export class HarnessAccountWorker {
 		};
 		const rearmIdle = () => {
 			if (idleTimer) clearTimeout(idleTimer);
-			idleTimer = toolsRunning > 0 ? null : setTimeout(() => expire("idle-deadline"), limits.idleMs);
+			idleTimer = toolsRunning > 0 || confirming ? null : setTimeout(() => expire("idle-deadline"), limits.idleMs);
 		};
 		const wallTimer = setTimeout(() => expire("wall-deadline"), limits.wallMs);
 		const userOnEvent = turn.onEvent;
@@ -373,6 +388,12 @@ export class HarnessAccountWorker {
 			else if (event.type === "tool_execution_end") toolsRunning = Math.max(0, toolsRunning - 1);
 			rearmIdle();
 			userOnEvent?.(event);
+		};
+		const userOnConfirm = turn.onConfirm;
+		turn.onConfirm = (message) => {
+			confirming = message.type === "confirm";
+			rearmIdle();
+			userOnConfirm?.(message);
 		};
 		turn.clearDeadlines = () => {
 			clearTimeout(wallTimer);

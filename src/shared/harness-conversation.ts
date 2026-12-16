@@ -112,6 +112,8 @@ export interface HarnessApproval {
 	expired: "head" | "age" | "off" | null;
 	/** False when a call could not be shown in full: Run is not offered, the user can still decline or write. */
 	reviewable: boolean;
+	/** Asked inside the running turn (H4b-2b): answered there, or parked once `until` passes unanswered. */
+	live?: { until: string };
 }
 
 /** What a decision names: the batch parked at `parkedAt` with exactly these argument hashes, in order. */
@@ -162,6 +164,13 @@ export interface HarnessComposerState {
 	choice: HarnessComposerChoice | null;
 }
 
+/** An installed extension whose agent part failed to load, and pi's error, raw: the view words it. */
+export interface FailedAgentExtension {
+	id: string;
+	name: string;
+	error: string;
+}
+
 export interface HarnessConversation {
 	/** The newest messages only, oldest first. */
 	messages: HarnessTranscriptMessage[];
@@ -181,6 +190,10 @@ export interface HarnessConversation {
 	question: HarnessQuestion | null;
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
 	approval: HarnessApproval | null;
+	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
+	extensionFailure: (FailedAgentExtension & { runId: string }) | null;
+	/** The newest turn ended before its prompt reached the model; null while a turn runs. */
+	unsentTurn: { runId: string; outcome: string; error?: string } | null;
 	composer: HarnessComposerState;
 }
 
@@ -202,9 +215,15 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		/** The end of the tool's output so far; each one replaces the last. */
 		| { kind: "tool-progress"; toolCallId: string; tail: string }
 		| { kind: "tool-ended"; toolCallId: string; result: HarnessToolResult }
-		| { kind: "turn-ended"; outcome: string; error?: string }
+		/**
+		 * `extension`: the agent extension whose failed load stopped the turn; the view offers to disable it.
+		 * `notRun`: the turn ended before its prompt reached the model, so the message was never sent.
+		 */
+		| { kind: "turn-ended"; outcome: string; error?: string; extension?: { id: string; name: string }; notRun?: true }
 		/** The inbox changed; `runId` is the running turn's, or empty. */
 		| { kind: "queued"; count: number }
 		/** The user restarted the task: what the view shows belongs to the old conversation. */
 		| { kind: "restarted" }
+		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
+		| { kind: "approval"; approval: HarnessApproval | null }
 	);

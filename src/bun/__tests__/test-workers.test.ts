@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { concurrentBudget, concurrentShare, resolveMaxWorkers } from "../../../test-workers";
+import {
+	DEFAULT_VM_MEMORY_LIMIT,
+	concurrentBudget,
+	concurrentShare,
+	resolveMaxWorkers,
+	resolveVmMemoryLimit,
+} from "../../../test-workers";
 
 const repoRoot = join(import.meta.dirname, "..", "..", "..");
 
@@ -66,6 +72,49 @@ describe("concurrent test worker budget", () => {
 		]) {
 			expect(readFileSync(join(repoRoot, config), "utf8"))
 				.toContain(`maxWorkers: resolveMaxWorkers("${suite}")`);
+		}
+	});
+
+	it("gives vm workers an absolute memory ceiling in the concurrent run", () => {
+		expect(DEFAULT_VM_MEMORY_LIMIT).toMatch(/^\d+MiB$/);
+		expect(resolveVmMemoryLimit({ DEV3_TEST_CONCURRENT: "1" })).toBe(DEFAULT_VM_MEMORY_LIMIT);
+		expect(resolveVmMemoryLimit({ DEV3_TEST_CONCURRENT: "1", DEV3_TEST_VM_MEMORY_LIMIT: "" })).toBe(DEFAULT_VM_MEMORY_LIMIT);
+	});
+
+	// CI runs the suites one after another, with no DEV3_TEST_CONCURRENT and no measurement
+	// behind a ceiling there, so it keeps vitest's own default.
+	it("keeps the vitest default outside the concurrent run", () => {
+		expect(resolveVmMemoryLimit({})).toBeUndefined();
+		expect(resolveVmMemoryLimit({ DEV3_TEST_VM_MEMORY_LIMIT: "  " })).toBeUndefined();
+	});
+
+	it("takes a well-formed override anywhere, trimmed", () => {
+		for (const value of ["512MiB", "1.5GiB", "800mb", "2G", "750K"]) {
+			expect(resolveVmMemoryLimit({ DEV3_TEST_VM_MEMORY_LIMIT: ` ${value} ` })).toBe(value);
+			expect(resolveVmMemoryLimit({ DEV3_TEST_CONCURRENT: "1", DEV3_TEST_VM_MEMORY_LIMIT: value })).toBe(value);
+		}
+	});
+
+	// vitest reads "1 GiB" or "abc" as no limit at all, "512" as 512 bytes, and "0.5" or "50%"
+	// as a share of total RAM: each would silently undo the ceiling, so each fails loudly.
+	it("refuses an override vitest would misread", () => {
+		for (const value of ["1 GiB", "abc", "512", "0.5", "50%", "-1MiB", "1e3MiB", "MiB", "1.MiB"]) {
+			expect(() => resolveVmMemoryLimit({ DEV3_TEST_VM_MEMORY_LIMIT: value }), value).toThrow(
+				/DEV3_TEST_VM_MEMORY_LIMIT/,
+			);
+		}
+	});
+
+	// Left unset, vitest sizes each vm worker as 1/maxWorkers of total RAM per process, and the
+	// concurrent run then peaked above 10 GB on a 16 GB box until systemd-oomd killed it.
+	it("keeps every vm-pool config on the absolute ceiling", () => {
+		const vmConfigs = ["vitest.config.ts", "vitest.config.bun.ts", "vitest.config.cli.ts"]
+			.map((config) => [config, readFileSync(join(repoRoot, config), "utf8")] as const)
+			.filter(([, source]) => /pool:\s*"vm(Threads|Forks)"/.test(source));
+
+		expect(vmConfigs.length).toBeGreaterThan(0);
+		for (const [config, source] of vmConfigs) {
+			expect(source, config).toContain("vmMemoryLimit: resolveVmMemoryLimit()");
 		}
 	});
 });

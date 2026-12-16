@@ -24,6 +24,7 @@ vi.mock("../../port-pool", () => ({ releasePorts: vi.fn(), getPortAssignments: v
 vi.mock("../../preparation-runtime", () => ({
 	assertTaskPreparationActive: vi.fn(),
 	markTaskPreparationCancelled: vi.fn(() => ({ pids: [], settled: Promise.resolve(), trackedProcessesExited: Promise.resolve(), reentrant: false })),
+	markCurrentPreparationTree: vi.fn(),
 	reportCurrentPreparationStage: vi.fn(),
 	withTaskPreparationRunId: vi.fn(),
 }));

@@ -2,6 +2,7 @@
  * Hook-building logic shared between the backend (bun/) and CLI.
  */
 
+import type { ClaudeToolStatusEvent } from "./claude-status-hook";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isInProjectTaskPath, parseInProjectTaskPath } from "./project-storage";
@@ -452,6 +453,20 @@ export function getAgentHookTargetStatus(
 			if (currentStatus === "review-by-ai") return "review-by-user";
 			return null;
 	}
+}
+
+/** A hook event that begins a turn: the card goes back to work, out of any custom column. */
+export function hookEventStartsTurn(event: AgentStatusHookEvent | ClaudeToolStatusEvent): boolean {
+	return event === "UserPromptSubmit" || event === "SessionStart";
+}
+
+/**
+ * Whether a hook-driven move to `target` leaves the card in the custom column it sits in.
+ * Work going on or ending keeps it; a new turn, a wait on the user and AI review (whose
+ * reviewer launches only from the built-in column) take the card out, as a board move does.
+ */
+export function hookMoveKeepsCustomColumn(startsTurn: boolean, target: TaskStatus): boolean {
+	return !startsTurn && (target === "in-progress" || target === "review-by-user");
 }
 
 export interface HookEntry {

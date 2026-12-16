@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type MouseEvent as ReactMouseEvent } from "react";
-import type { TaskCompletionOwner, TaskStatus } from "../../shared/types";
+import type { TaskCompletionOwner, TaskPriority, TaskStatus } from "../../shared/types";
 import { ACTIVE_STATUSES, getAllowedTransitions, isCoordinatorTask, resolveTaskCompareBaseBranch, taskCompletionOwner } from "../../shared/types";
 import { isTestFile } from "../../shared/test-files";
 import { getTaskOpenMode, taskClosedHomeRoute } from "../state";
@@ -26,10 +26,11 @@ import TaskArtifacts from "../components/task-info-panel/TaskArtifacts";
 import { IncludeTestsIcon, ShowDiffIcon } from "../components/task-info-panel/GitIcons";
 import { CompletionOwnerIcon, WatchIcon, WatchingIcon } from "../components/TaskIcons";
 import type { SlotItemProps } from "../plugins/SlotItems";
-import type { TaskHeaderItem, TaskHeaderScope } from "./registry";
+import type { TaskHeaderItem } from "./registry";
 import { taskHasGitBar } from "./builtin-git";
 import { TaskHeaderRegionItems, useTaskHeaderInternals, useTaskHeaderScope, useTaskHeaderSurface } from "./scope";
 import { SHEET_ROW_CLASS } from "./sheet-row";
+import { setTaskPriority } from "../utils/setTaskPriority";
 
 /**
  * The Context bar (bible §5.1, panel 1) as built-in items. Each item draws its desktop
@@ -118,16 +119,8 @@ function WatchItem() {
 function useSetPriority() {
 	const t = useT();
 	const { task, project, dispatch } = useTaskHeaderScope();
-	return async (priority: TaskHeaderScope["task"]["priority"]) => {
-		if (!priority) return;
-		try {
-			const changed = await api.request.setTaskPriority({ taskId: task.id, projectId: project.id, priority });
-			for (const changedTask of changed) {
-				dispatch({ type: "updateTask", task: changedTask });
-			}
-		} catch (err) {
-			toast.error(t("priority.failedSet", { error: String(err) }), { taskId: task.id });
-		}
+	return async (priority: TaskPriority) => {
+		await setTaskPriority({ taskId: task.id, projectId: project.id }, priority, t, dispatch);
 	};
 }
 

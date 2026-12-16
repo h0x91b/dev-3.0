@@ -5,7 +5,7 @@ import type { TerminalBackendIdentity } from "../../shared/terminal-backend-iden
 import { isTaskSoundEnabled } from "../../shared/task-sound-statuses";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { ACTIVE_STATUSES, BUILTIN_OPS_BOARD_NAME, TERMINAL_STATUSES, DRAFT_TASK_ACTIVATION_ERROR, LAUNCH_AFTER_UNTIL, hasGitWorkflow, normalizeTaskType, OWN_WORKTREE_NOT_A_REPO_ERROR, reviewTaskTitle, taskUsesWorktree } from "../../shared/types";
-import { armLaunchAfter, clearLaunchAfter, startLaunchAfterNow } from "../launch-after";
+import { armLaunchAfter, clearLaunchAfter, setLaunchAfterPreApproved, startLaunchAfterNow } from "../launch-after";
 import * as data from "../data";
 import { resolveTaskAgentHooks } from "../agent-hooks-refresh";
 import { getAgentAdapter } from "../../shared/agent-adapters/registry";
@@ -27,7 +27,7 @@ import { USER_ACTOR } from "../board-operations/types";
 import { getResourceUsage } from "../resource-monitor";
 import { isInsideOpsDir } from "../ops-worktree";
 import { resolveTaskStartRef } from "../task-start-ref";
-import { assertLaunchAgentsInstalled, routableLaunchKind } from "../agent-launch-availability";
+import { assertLaunchAgentsInstalled, routableLaunch } from "../agent-launch-availability";
 import {
 	nativeTerminalAvailability,
 	readTaskTerminalBackendState,
@@ -369,6 +369,8 @@ export async function moveTask(params: {
 	projectId: string;
 	newStatus?: TaskStatus;
 	customColumnId?: string | null;
+	/** With `newStatus`: change only the status and leave the card in its custom column. */
+	keepCustomColumn?: boolean;
 	force?: boolean;
 	ifStatus?: string;
 	ifStatusNot?: string;
@@ -384,11 +386,16 @@ export async function moveTask(params: {
 	if (params.newStatus === undefined && params.customColumnId === undefined) {
 		throw new Error("A lifecycle move requires a status or custom column");
 	}
+	if (params.keepCustomColumn && params.customColumnId !== undefined) {
+		throw new Error("keepCustomColumn keeps the card's own column: it takes no customColumnId");
+	}
 	return dispatchLifecycleEvent(params.projectId, params.taskId, {
 		type: "moveRequested",
-		target: params.newStatus !== undefined
-			? { status: params.newStatus, customColumnId: params.customColumnId ?? null }
-			: { customColumnId: params.customColumnId },
+		target: params.newStatus === undefined
+			? { customColumnId: params.customColumnId }
+			: params.keepCustomColumn
+				? { status: params.newStatus }
+				: { status: params.newStatus, customColumnId: params.customColumnId ?? null },
 		guards: {
 			...(params.ifStatus ? { ifStatus: params.ifStatus } : {}),
 			...(params.ifStatusNot ? { ifStatusNot: params.ifStatusNot } : {}),
@@ -601,8 +608,8 @@ async function deferAutoLaunchUntilReset(
 	targetStatus: TaskStatus,
 	variants: LaunchVariant[],
 ): Promise<Task | null> {
-	const kinds = await Promise.all(variants.map((v) => routableLaunchKind(v)));
-	const at = await autoLaunchDeferral(project, variants, kinds);
+	const routes = await Promise.all(variants.map((v) => routableLaunch(v)));
+	const at = await autoLaunchDeferral(project, variants, routes);
 	if (at == null) return null;
 	const when = new Date(Math.max(at, Date.now() + 60_000));
 	const updated = await data.updateTask(project, task.id, { scheduledLaunch: { at: when.toISOString(), targetStatus, variants } });
@@ -1150,7 +1157,7 @@ function replayedDialogFacts(dialog: AgentRequestDialog): Pick<AgentCancellation
 	const r = dialog.requester;
 	return {
 		...(dialog.reason ? { reason: dialog.reason } : {}),
-		...(r?.seq != null ? { requester: { seq: r.seq, title: r.title ?? "", ...(r.variantIndex != null ? { variantIndex: r.variantIndex } : {}), ...(r.projectId ? { projectId: r.projectId } : {}), ...(r.projectName ? { projectName: r.projectName } : {}), ...(r.sameBoard ? { sameBoard: true } : {}) } } : {}),
+		...(r?.seq != null ? { requester: { seq: r.seq, title: r.title ?? "", ...(r.taskId ? { taskId: r.taskId } : {}), ...(r.variantIndex != null ? { variantIndex: r.variantIndex } : {}), ...(r.projectId ? { projectId: r.projectId } : {}), ...(r.projectName ? { projectName: r.projectName } : {}), ...(r.sameBoard ? { sameBoard: true } : {}) } } : {}),
 		...(dialog.notRunning ? { notRunning: true } : {}),
 		...(dialog.nothingToDestroy ? { nothingToDestroy: true } : {}),
 	};
@@ -1483,6 +1490,13 @@ async function clearTaskLaunchAfter(params: { taskId: string; projectId: string 
 	return clearLaunchAfter(project, await data.getTask(project, params.taskId));
 }
 
+async function setTaskLaunchAfterPreApproved(params: { taskId: string; projectId: string; armedAt: string; preApproved: boolean }): Promise<Task> {
+	log.info("→ setTaskLaunchAfterPreApproved", { taskId: params.taskId, preApproved: params.preApproved });
+	if (typeof params.armedAt !== "string" || !params.armedAt) throw new Error("armedAt is required");
+	const project = await data.getProject(params.projectId);
+	return setLaunchAfterPreApproved(project, params.taskId, params.armedAt, params.preApproved === true);
+}
+
 async function startTaskLaunchAfterNow(params: { taskId: string; projectId: string }): Promise<void> {
 	log.info("→ startTaskLaunchAfterNow", { taskId: params.taskId });
 	const project = await data.getProject(params.projectId);
@@ -1576,6 +1590,7 @@ export const taskLifecycleHandlers = {
 	startScheduledLaunchNow,
 	setTaskLaunchAfter,
 	clearTaskLaunchAfter,
+	setTaskLaunchAfterPreApproved,
 	startTaskLaunchAfterNow,
 	listPendingCompletionRequests,
 	respondToAgentCompletionRequest,

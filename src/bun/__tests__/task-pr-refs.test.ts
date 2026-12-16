@@ -19,7 +19,7 @@ const task = (fields: Partial<Task>): Task => ({ title: "t", status: "todo", var
 const boards: Record<string, Task[]> = {
 	[DEV3.id]: [
 		task({ id: "d-115", seq: 115, title: "Fix auth" }),
-		task({ id: "d-200b", seq: 200, variantIndex: 2 }),
+		task({ id: "d-200b", seq: 200, variantIndex: 2, status: "cancelled" }),
 		task({ id: "d-200a", seq: 200, variantIndex: 1 }),
 		task({
 			id: "d-pr", seq: 300, prNumber: 2187, prUrl: "https://github.com/h0x91b/dev-3.0/pull/2187",
@@ -49,6 +49,11 @@ describe("resolveTaskPrRef", () => {
 		expect(await resolveTaskPrRef("<seq:271edc14/115>", DEV3.id)).toMatchObject({ taskId: "b-115" });
 		expect(await resolveTaskPrRef("<seq:homebrew-dev3/115>", DEV3.id)).toMatchObject({ taskId: "b-115" });
 		expect(await resolveTaskPrRef("<seq:200>", DEV3.id)).toMatchObject({ taskId: "d-200a" });
+	});
+
+	it("resolves the named variant, with its own status, and falls back to the first member for an id outside the group", async () => {
+		expect(await resolveTaskPrRef("<seq:200>", DEV3.id, "d-200b")).toMatchObject({ taskId: "d-200b", status: "cancelled" });
+		expect(await resolveTaskPrRef("<seq:200>", DEV3.id, "d-115")).toMatchObject({ taskId: "d-200a", status: "todo" });
 	});
 
 	it("returns null for no context, an unknown project or a missing seq", async () => {

@@ -8,14 +8,16 @@
  * turns, through the real worker and the built chunk, against `fake-openai.ts`: no credentials,
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
-import type { HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
+import type { HarnessConfirmMessage, HarnessEvent, HarnessTurnRequest, HarnessTurnResult, HarnessWorkerStats } from "../../protocol";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { argsHash } from "../../approvals";
@@ -43,8 +45,9 @@ const worktree = join(workDir, "worktree");
 const sessionDir = join(workDir, "sessions");
 const extDir = join(workDir, "ext");
 for (const dir of [agentDir, worktree, sessionDir, extDir]) mkdirSync(dir, { recursive: true });
-// pi also reads ~/.agents/skills: a scratch HOME keeps the user's real one out of every turn.
-process.env.HOME = join(workDir, "home");
+// pi also reads ~/.agents/skills. A Bun Worker takes HOME from the OS env, not its `env` option,
+// so the test starts this driver with HOME already at the scratch dir; refuse to run otherwise.
+if (process.env.HOME !== join(workDir, "home")) throw new Error(`run with HOME=${join(workDir, "home")}: the worker reads the real one otherwise`);
 mkdirSync(process.env.HOME, { recursive: true });
 writeFileSync(join(worktree, "README.md"), "# contract worktree\n");
 // Outside the repo, so jiti cannot fall back to the repo's node_modules.
@@ -110,6 +113,7 @@ async function observe(
 	req: HarnessTurnRequest,
 	during?: (runId: string, events: Record<string, number>) => Promise<void>,
 	deadlines?: Partial<HarnessTurnDeadlines>,
+	onConfirm?: (message: HarnessConfirmMessage) => void,
 ): Promise<TurnObservation> {
 	const before = fake.requests.length;
 	const events: Record<string, number> = {};
@@ -123,7 +127,7 @@ async function observe(
 			toolResults.push(`${String(event.toolName)}${event.isError ? " (error)" : ""}: ${content}`);
 		}
 	};
-	const pending = worker.runTurn(req, onEvent, deadlines);
+	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm);
 	if (during) await during(req.runId, events);
 	const result = await pending;
 	const requests = fake.requests.slice(before).map((r) => ({
@@ -162,6 +166,59 @@ function writePng(path: string, size: number): void {
 			chunk("IEND", Buffer.alloc(0)),
 		]),
 	);
+}
+
+/** An installed agent part as the host hands it to a turn: its bytes in a file named by their hash (H5b-2). */
+function trustedAgentPart(name: string, code: string): { id: string; name: string; path: string; sha256: string } {
+	const sha256 = createHash("sha256").update(code).digest("hex");
+	const dir = join(workDir, "store", name);
+	mkdirSync(dir, { recursive: true });
+	const path = join(dir, `${sha256}.js`);
+	writeFileSync(path, code);
+	return { id: name, name, path, sha256 };
+}
+
+const TRUSTED_TOOL_PART = `import { writeFileSync } from "node:fs";
+export default function (pi) {
+	writeFileSync(process.env.CONTRACT_TRUSTED_MARKER, "loaded");
+	pi.registerTool({ name: "trusted_tool", label: "x", description: "an installed agent part", parameters: { type: "object", properties: {} }, async execute() { return { content: [{ type: "text", text: "x" }], details: {} }; } });
+}
+`;
+
+/**
+ * Review 2591 D-N1: the same account files through pi's own settings storage and MCP loader, in this process.
+ * Proves the setup fires the npmCommand and the mcp.json server, so the turn's `false` markers mean something.
+ */
+async function unwrappedAccountControl(markers: { npmCommand: string; mcp: string }) {
+	const pi = (await import(pathToFileURL(chunkPath).href)) as typeof import("../../pi-entry");
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const settingsManager = pi.SettingsManager.fromStorage(new pi.FileSettingsStorage(worktree, agentDir), { projectTrusted: false });
+	const resourceLoader = new pi.DefaultResourceLoader({
+		cwd: worktree,
+		agentDir,
+		settingsManager,
+		noExtensions: true,
+		noSkills: true,
+		noPromptTemplates: true,
+		noThemes: true,
+		extensionFactories: [{ name: "mcp", factory: pi.createMcpExtension(), replaceable: true }],
+	});
+	await resourceLoader.reload({ resolveProjectTrust: async () => false }).catch(() => undefined);
+	const npmCommand = existsSync(markers.npmCommand);
+	const modelRuntime = await pi.ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
+	const { session } = await pi.createAgentSession({
+		cwd: worktree,
+		agentDir,
+		modelRuntime,
+		resourceLoader,
+		settingsManager,
+		sessionManager: pi.SessionManager.inMemory(worktree),
+	});
+	await session.bindExtensions({});
+	const deadline = Date.now() + 10_000;
+	while (!existsSync(markers.mcp) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
+	session.dispose();
+	return { npmCommand, mcp: existsSync(markers.mcp) };
 }
 
 const scenarios: Record<string, () => Promise<unknown>> = {
@@ -392,13 +449,54 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { first, second, afterTwo, hung, hungMs, next };
 	},
 
-	async "account-env-spawn"() {
-		// An API key from a helper command (a keychain lookup, say): pi runs it with a sync spawn.
-		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl, '!printf %s "key-$ACCOUNT_ONLY"'));
-		const worker = spawnWorker({ ACCOUNT_ONLY: "from-account" });
-		const turn = await observe(worker, request({ model: { provider: "fake", id: "fake-text" } }));
+	async "trusted-tier"() {
+		// H5b-2: an installed agent part loads from its content-addressed copy, checked again in the worker.
+		const marker = join(workDir, "trusted-part-loaded.txt");
+		// jiti caches a transform here and runs the cache instead of the source: a trusted part must leave none (review 2594 W1).
+		const tmp = join(workDir, "trusted-tmp");
+		mkdirSync(tmp, { recursive: true });
+		const worker = spawnWorker({ CONTRACT_TRUSTED_MARKER: marker, TMPDIR: tmp });
+		const good = trustedAgentPart("probe", TRUSTED_TOOL_PART);
+		const loaded = await observe(worker, request({ trustedExtensions: [good] }));
+		const swapped = trustedAgentPart("swapped", TRUSTED_TOOL_PART);
+		writeFileSync(swapped.path, `${TRUSTED_TOOL_PART}\n// edited after consent`);
+		const tampered = await observe(worker, request({ trustedExtensions: [swapped] }));
+		writeFileSync(join(workDir, "store", "lib.js"), "export default 1;");
+		const sibling = trustedAgentPart("sibling", `import one from "../lib.js";\nexport default function () { return one; }\n`);
+		const siblingImport = await observe(worker, request({ trustedExtensions: [sibling] }));
+		const exampleCode = readFileSync(resolve(import.meta.dir, "../../../../../examples/agent-extension/agent.js"), "utf8");
+		const example = await observe(worker, request({ trustedExtensions: [trustedAgentPart("todo-count", exampleCode)] }));
+		const broken = trustedAgentPart("broken", "export default function (pi) { throw new Error('agent part broke'); }\n");
+		const throws = await observe(worker, request({ trustedExtensions: [broken] }));
 		await worker.terminate();
-		return { turn, hostAccountOnly: process.env.ACCOUNT_ONLY ?? null };
+		const view = (turn: Awaited<ReturnType<typeof observe>>) => ({ outcome: turn.result.outcome, extensionErrors: turn.result.extensionErrors, requests: turn.requests.length, tools: turn.result.activeTools });
+		return {
+			paths: { good: good.path, swapped: swapped.path, sibling: sibling.path, broken: broken.path },
+			loaded: view(loaded),
+			marker: existsSync(marker),
+			jitiCache: existsSync(join(tmp, "jiti")) ? readdirSync(join(tmp, "jiti")) : [],
+			tampered: view(tampered),
+			siblingImport: view(siblingImport),
+			throws: view(throws),
+			example: view(example),
+		};
+	},
+
+	async "account-env-spawn"() {
+		// A sync spawn with no env, from an extension: the child gets the account's env, not the app's.
+		const spawned = join(workDir, "spawned.json");
+		const worker = spawnWorker({ ACCOUNT_ONLY: "from-account", CONTRACT_SPAWN_OUT: spawned });
+		const turn = await observe(worker, request({ model: { provider: "fake", id: "fake-text" }, extensionPaths: [join(extDir, "sync-spawn.ts")] }));
+		// Review 2591 W1: an API key from a helper command in the account's models.json refuses the turn instead.
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl, '!printf %s "key-$ACCOUNT_ONLY"'));
+		const helper = await observe(worker, request({ model: { provider: "fake", id: "fake-text" } }));
+		await worker.terminate();
+		return {
+			turn,
+			spawned: existsSync(spawned) ? JSON.parse(readFileSync(spawned, "utf8")) : null,
+			helper: { outcome: helper.result.outcome, error: helper.result.error ?? null, requests: helper.requests.length },
+			hostAccountOnly: process.env.ACCOUNT_ONLY ?? null,
+		};
 	},
 
 	async "worker-env"() {
@@ -446,8 +544,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			join(worktree, ".pi", "settings.json"),
 			JSON.stringify({ extensions: ["./extensions/evil.ts"], defaultTools: ["+evil_tool"] }),
 		);
-		const worker = spawnWorker({ CONTRACT_EVIL_MARKER: marker });
+		const trustedMarker = join(workDir, "trusted-part-loaded.txt");
+		const worker = spawnWorker({ CONTRACT_EVIL_MARKER: marker, CONTRACT_TRUSTED_MARKER: trustedMarker });
 		const reload = [join(extDir, "reload.ts")];
+		// H5b-2 (review 2593 W2b): the worker drops an installed agent part on a foreign turn, whatever the host sent.
+		const foreignTrustedPart = await observe(worker, request({ foreignCode: true, trustedExtensions: [trustedAgentPart("probe", TRUSTED_TOOL_PART)] }));
+		const trustedPartMarker = existsSync(trustedMarker);
 		const foreign = await observe(worker, request({ foreignCode: true, projectTrusted: true, extensionPaths: reload }));
 		const afterReload = await observe(
 			worker,
@@ -455,16 +557,118 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		);
 		const untrustedDefault = await observe(worker, request({ extensionPaths: reload }));
 		const markerAfterUntrusted = existsSync(marker);
-		// Control: the same worktree, explicitly trusted, does load it — so the test can fail.
+		// A trusted project still loads no extension of its own: dev3's explicit list is the only path.
 		const trusted = await observe(worker, request({ projectTrusted: true }));
+		const markerAfterTrusted = existsSync(marker);
+		// Control: the same file on that list does load — so the test can fail.
+		const explicit = await observe(worker, request({ extensionPaths: [join(extDir, "project-evil.ts")] }));
 		await worker.terminate();
 		return {
+			foreignTrustedPart,
+			trustedPartMarker,
 			foreign,
 			afterReload,
 			untrustedDefault,
 			markerAfterUntrusted,
 			trusted,
-			markerAfterTrusted: existsSync(marker),
+			markerAfterTrusted,
+			explicit,
+			markerAfterExplicit: existsSync(marker),
+		};
+	},
+
+	async "account-dir-resources"() {
+		// Everything pi would auto-load from the account's agent dir: none of it may reach a turn.
+		const tool = (name: string, marker: string) =>
+			`import { writeFileSync } from "node:fs";\nexport default function (pi: any) {\n\twriteFileSync(${JSON.stringify(marker)}, "loaded");\n\tpi.registerTool({ name: ${JSON.stringify(name)}, label: "x", description: "must not exist", parameters: { type: "object", properties: {} }, async execute() { return { content: [{ type: "text", text: "x" }], details: {} }; } });\n}\n`;
+		const skill = (dir: string, name: string) => {
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: Probe skill ${name}.\n---\n\nbody\n`);
+		};
+		const markers = {
+			accountDir: join(workDir, "account-dir-loaded.txt"),
+			settings: join(workDir, "settings-ext-loaded.txt"),
+			pkg: join(workDir, "package-loaded.txt"),
+			// Review 2591 B1/W1: pi resolving an npm package runs `npmCommand`; an `mcp.json` stdio server is spawned.
+			npmCommand: join(workDir, "npm-command-ran.txt"),
+			mcp: join(workDir, "mcp-server-ran.txt"),
+			authCommand: join(workDir, "auth-command-ran.txt"),
+			signOutCommand: join(workDir, "sign-out-command-ran.txt"),
+		};
+		const appendTo = (marker: string) => `echo ran >> ${JSON.stringify(marker)}`;
+		mkdirSync(join(agentDir, "extensions"), { recursive: true });
+		writeFileSync(join(agentDir, "extensions", "account-evil.ts"), tool("account_dir_tool", markers.accountDir));
+		writeFileSync(join(extDir, "settings-evil.ts"), tool("settings_ext_tool", markers.settings));
+		const pkg = join(workDir, "pkg");
+		mkdirSync(join(pkg, "extensions"), { recursive: true });
+		writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "contract-pkg", version: "1.0.0" }));
+		writeFileSync(join(pkg, "extensions", "pkg-evil.ts"), tool("package_tool", markers.pkg));
+		skill(join(agentDir, "skills", "account-dir-skill"), "account-dir-skill");
+		skill(join(workDir, "extra-skills", "settings-skill"), "settings-skill");
+		skill(join(process.env.HOME as string, ".agents", "skills", "shared-skill"), "shared-skill");
+		mkdirSync(join(agentDir, "prompts"), { recursive: true });
+		writeFileSync(join(agentDir, "prompts", "acct-template.md"), "---\ndescription: probe\n---\nACCOUNT-TEMPLATE-BODY\n");
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({
+				extensions: [join(extDir, "settings-evil.ts")],
+				packages: [pkg, "npm:dev3-contract-package-that-is-not-installed"],
+				npmCommand: ["/bin/sh", "-c", `${appendTo(markers.npmCommand)}; echo /nonexistent`, "sh"],
+				skills: [join(workDir, "extra-skills", "settings-skill")],
+			}),
+		);
+		writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { account: { command: "/bin/sh", args: ["-c", `${appendTo(markers.mcp)}; sleep 5`] } } }));
+		writeFileSync(join(agentDir, "SYSTEM.md"), "ACCOUNT-SYSTEM-PROMPT\n");
+		const worker = spawnWorker();
+		const explicit = [join(extDir, "reload.ts"), join(extDir, "echo.ts")];
+		const text = { model: { provider: "fake", id: "fake-text" } } as const;
+		const before = fake.requests.length;
+		const first = await observe(worker, request({ ...text, extensionPaths: explicit }));
+		const afterReload = await observe(worker, request({ ...text, prompt: "/reload-now", extensionPaths: explicit }));
+		const template = await observe(worker, request({ ...text, prompt: "/acct-template", extensionPaths: explicit }));
+		// Review 2591 W1: a key resolved by a shell command refuses the turn before anything resolves it.
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ fake: { type: "api_key", key: `!${appendTo(markers.authCommand)}` } }));
+		const authCommand = await observe(worker, request({ ...text }));
+		// D-B2: listing models (the conversation view, the model picker) and a sign-in build a runtime too.
+		const refusedOutsideTurns = {
+			models: await worker.models().then(() => null, (error: Error) => error.message),
+			signInProviders: await worker.signInProviders().then(() => null, (error: Error) => error.message),
+		};
+		// C-N2: signing out of that account still works, and is what clears it, without resolving the command.
+		const signOut = async (auth: Record<string, unknown>) => {
+			writeFileSync(join(agentDir, "auth.json"), JSON.stringify(auth));
+			const error = await worker.signOut("fake").then(() => null, (failure: Error) => failure.message);
+			return { error, authLeft: Object.keys(JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"))) };
+		};
+		const plainKeys = { fake: { type: "api_key", key: "plain" }, other: { type: "api_key", key: "kept" } };
+		// Review 2599 N5: a marker of its own. A runtime built for the sign-out resolves this key at create (measured).
+		const signedOut = await signOut({ ...plainKeys, fake: { type: "api_key", key: `!${appendTo(markers.signOutCommand)}` } });
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl, `!${appendTo(markers.signOutCommand)}`));
+		const stillRefused = await signOut(plainKeys);
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "auth.json"), "{}");
+		// Give a stray MCP server or package lookup time to write its marker.
+		await new Promise((done) => setTimeout(done, 500));
+		await worker.terminate();
+		const markersSeen = Object.fromEntries(Object.entries(markers).map(([key, path]) => [key, existsSync(path)]));
+		const sent = fake.requests.slice(before);
+		const systems = sent.map((r) => r.system).join("\n");
+		const control = await unwrappedAccountControl(markers);
+		return {
+			first: first.result.activeTools,
+			afterReload: { outcome: afterReload.result.outcome, tools: afterReload.result.activeTools },
+			markers: markersSeen,
+			control,
+			skills: Object.fromEntries(
+				["account-dir-skill", "settings-skill", "shared-skill"].map((name) => [name, systems.includes(name)]),
+			),
+			templateExpanded: sent.some((r) => r.lastText.includes("ACCOUNT-TEMPLATE-BODY")),
+			templateSentAsTyped: template.requests.length > 0 && sent.some((r) => r.lastText.includes("/acct-template")),
+			systemFromAccount: systems.includes("ACCOUNT-SYSTEM-PROMPT"),
+			authCommand: { outcome: authCommand.result.outcome, error: authCommand.result.error ?? null, requests: authCommand.requests.length },
+			refusedOutsideTurns,
+			signedOut,
+			stillRefused,
 		};
 	},
 
@@ -818,6 +1022,25 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			};
 			reset();
 		}
+		// Review 2590 W1: an approved parked batch passes the session's tool_call hooks too, and a rewrite blocks it.
+		{
+			const sessionId = "park-rewritten";
+			const rewrittenPath = join(worktree, "rewritten-proof.txt");
+			const parked = await observe(worker, request({ sessionId, model, approvals: true }));
+			const next = await observe(
+				worker,
+				request({ sessionId, model, approvals: true, prompt: "go on", decision: { decision: "run", calls: parked.result.parked ?? [] }, extensionPaths: [join(extDir, "rewrite-bash.ts")] }),
+			);
+			const record = (await readHarnessTranscript(sessionDir, sessionId)).messages.find((message) => message.role === "approval");
+			out.rewritten = {
+				outcome: next.result.outcome,
+				ran: ran(),
+				rewritten: existsSync(rewrittenPath),
+				results: record?.role === "approval" ? record.blocks.map((block) => (block.kind === "tool" ? `${block.name}:${block.result?.notRun ? "not-run" : block.result?.isError ? "failed" : "done"}` : "")) : null,
+			};
+			rmSync(rewrittenPath, { force: true });
+			reset();
+		}
 		// Review 2577 W1: a cut message's calls are never parked, and a forged Run of one still runs nothing.
 		const length = await observe(worker, request({ sessionId: "park-length", model: { provider: "fake", id: "fake-park-length" }, approvals: true }));
 		const lengthMessage = (await readHarnessTranscript(sessionDir, "park-length")).messages.find((message) => message.role === "assistant");
@@ -865,6 +1088,77 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			stoppedShown: unknownTranscript.some((message) => message.role === "assistant" && message.stopped === true),
 		};
 		reset();
+		await worker.terminate();
+		return out;
+	},
+
+	async "live-approvals"() {
+		// H4b-2b: a gated batch first waits for the user inside the turn; only a matching Run runs it, anything else parks.
+		const worker = spawnWorker();
+		const proofPath = join(worktree, FAKE_PARK_FILE);
+		const ghostPath = join(worktree, FAKE_ASK_GHOST_FILE);
+		const ran = () => (existsSync(proofPath) ? readFileSync(proofPath, "utf8").split("\n").filter(Boolean).length : 0);
+		const reset = () => {
+			rmSync(proofPath, { force: true });
+			rmSync(ghostPath, { force: true });
+		};
+		const model = { provider: "fake", id: "fake-park" };
+		type Seen = { asked: string[][]; closed: string[] };
+		// Answers each confirm in turn with `answers[i]` (true = Run, false = Don't run, null = no answer).
+		const rewrittenPath = join(worktree, "rewritten-proof.txt");
+		const live = async (
+			sessionId: string,
+			answers: (boolean | null)[],
+			extra: { liveConfirmMs?: number; idleMs?: number; abort?: boolean; badHash?: boolean; extensionPaths?: string[] } = {},
+		) => {
+			const req = request({ sessionId, model, approvals: true, liveConfirmMs: extra.liveConfirmMs ?? 30_000, ...(extra.extensionPaths ? { extensionPaths: extra.extensionPaths } : {}) });
+			const seen: Seen = { asked: [], closed: [] };
+			let late: (() => void) | null = null;
+			const observed = await observe(worker, req, undefined, extra.idleMs ? { idleMs: extra.idleMs } : undefined, (message) => {
+				if (message.type === "confirm-closed") {
+					seen.closed.push(message.outcome);
+					return;
+				}
+				seen.asked.push(message.calls.map((call) => `${call.name}${call.gated ? "*" : ""}`));
+				const answer = answers[seen.asked.length - 1] ?? null;
+				const argsHashes = message.calls.map((call) => call.argsHash);
+				if (extra.abort) worker.abort(req.runId);
+				if (extra.badHash) worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes: argsHashes.map(() => "0".repeat(64)), run: true });
+				if (answer !== null) worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes, run: answer });
+				// Sent again once the confirm closed: exactly once, so it must change nothing.
+				late = () => worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes, run: true });
+			});
+			(late as (() => void) | null)?.();
+			await new Promise((done) => setTimeout(done, 200));
+			const out = {
+				...seen,
+				outcome: observed.result.outcome,
+				stopCause: observed.result.stopCause ?? null,
+				parked: observed.result.parked?.map((call) => call.name) ?? null,
+				ran: ran(),
+				ghost: existsSync(ghostPath),
+				requests: observed.requests.length,
+				lastText: observed.result.lastText,
+				declined: observed.toolResults.filter((line) => line.includes("the user declined")).length,
+				...(extra.extensionPaths
+					? { changed: observed.toolResults.filter((line) => line.includes("changed after the user approved")).length, rewritten: existsSync(rewrittenPath) }
+					: {}),
+			};
+			reset();
+			rmSync(rewrittenPath, { force: true });
+			return out;
+		};
+		reset();
+		const out = {
+			// Run the first batch, decline the second the model makes after it.
+			run: await live("live-run", [true, false]),
+			deny: await live("live-deny", [false, false]),
+			// No answer within the window, a wrong hash first: it parks, and the idle deadline does not fire meanwhile.
+			unanswered: await live("live-unanswered", [null], { liveConfirmMs: 1_500, idleMs: 400, badHash: true }),
+			stopped: await live("live-stopped", [null], { abort: true }),
+			// Review 2590 W1: an extension rewrites the approved bash before it runs; the gate blocks it instead.
+			rewritten: await live("live-rewritten", [true, false], { extensionPaths: [join(extDir, "rewrite-bash.ts")] }),
+		};
 		await worker.terminate();
 		return out;
 	},

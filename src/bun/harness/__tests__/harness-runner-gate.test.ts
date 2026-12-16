@@ -43,14 +43,25 @@ vi.mock("node:worker_threads", () => ({
 	},
 }));
 
+const extensionListeners = vi.hoisted(() => new Set<() => void>());
+vi.mock("../../extensions", () => ({
+	onExtensionsStateChanged: (listener: () => void) => {
+		extensionListeners.add(listener);
+		return () => extensionListeners.delete(listener);
+	},
+}));
+
 import { _resetHarnessVisibility, setOwnHarnessEnabled } from "../../harness-visibility";
 import {
+	_harnessWorkerEntryCount,
 	_resetHarnessRuntime,
 	configureHarnessRuntime,
 	HarnessUnavailableError,
 	harnessAccountWorker,
 	liveHarnessWorkerCount,
+	retireHarnessAccountWorker,
 	stopAllHarnessWorkers,
+	stopHarnessAccountWorker,
 } from "../runner";
 
 const account = { id: "acc-1", agentDir: "/accounts/acc-1" };
@@ -119,7 +130,66 @@ describe("harnessAccountWorker", () => {
 			PI_OFFLINE: "1",
 			PI_TELEMETRY: "0",
 			PI_SKIP_VERSION_CHECK: "1",
+			// jiti would run its transform cache instead of the source (review 2594 W1).
+			JITI_FS_CACHE: "false",
 		});
+	});
+
+	it("gives each agent extension set a worker of its own, and retires or stops all of an account's", async () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		const plain = harnessAccountWorker(account);
+		const withExt = harnessAccountWorker({ ...account, extensionSet: "a@1" });
+		expect(withExt).not.toBe(plain);
+		expect(harnessAccountWorker({ ...account, extensionSet: "" })).toBe(plain);
+		expect(harnessAccountWorker({ ...account, extensionSet: "a@1" })).toBe(withExt);
+		expect(harnessAccountWorker({ ...account, extensionSet: "a@2" })).not.toBe(withExt);
+		const other = harnessAccountWorker({ id: "acc-2", agentDir: "/accounts/acc-2", extensionSet: "a@1" });
+		retireHarnessAccountWorker(account.id, "test");
+		expect(harnessAccountWorker(account)).not.toBe(plain);
+		expect(harnessAccountWorker({ id: "acc-2", agentDir: "/accounts/acc-2", extensionSet: "a@1" })).toBe(other);
+		await stopHarnessAccountWorker(account.id, "test");
+		expect(withExt.isAlive).toBe(false);
+		expect(other.isAlive).toBe(true);
+	});
+
+	it("keeps one agent extension set per account, and retires every set when the store changes (review 2594 W2)", () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		const plain = harnessAccountWorker(account);
+		const a1 = harnessAccountWorker({ ...account, extensionSet: "a@1" });
+		const other = harnessAccountWorker({ id: "acc-2", agentDir: "/accounts/acc-2", extensionSet: "a@1" });
+		const a2 = harnessAccountWorker({ ...account, extensionSet: "a@2" });
+		expect(a1.isAlive).toBe(false);
+		expect([plain.isAlive, other.isAlive, a2.isAlive]).toEqual([true, true, true]);
+		const again = harnessAccountWorker({ ...account, extensionSet: "a@1" });
+		expect(again).not.toBe(a1);
+		expect(a2.isAlive).toBe(false);
+
+		expect(extensionListeners.size).toBe(1);
+		for (const listener of extensionListeners) listener();
+		expect([again.isAlive, other.isAlive]).toEqual([false, false]);
+		// A foreign turn's worker, and any turn without extensions, keeps running.
+		expect(plain.isAlive).toBe(true);
+		expect(harnessAccountWorker(account)).toBe(plain);
+		// Configuring again replaces the subscription instead of stacking a second.
+		configureHarnessRuntime(appRoot);
+		expect(extensionListeners.size).toBe(1);
+	});
+
+	it("forgets a worker that died on its own the next time any worker is asked for (review 2594 D1)", async () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		const a1 = harnessAccountWorker({ ...account, extensionSet: "a@1" });
+		const other = harnessAccountWorker({ id: "acc-2", agentDir: "/accounts/acc-2" });
+		expect(_harnessWorkerEntryCount()).toBe(2);
+		await a1.terminate("crashed");
+		expect(_harnessWorkerEntryCount()).toBe(2);
+		expect(harnessAccountWorker({ id: "acc-2", agentDir: "/accounts/acc-2" })).toBe(other);
+		expect(_harnessWorkerEntryCount()).toBe(1);
 	});
 
 	it("stops every worker, and spawns a fresh one afterwards", async () => {
@@ -171,9 +241,11 @@ describe("harnessAccountWorker", () => {
 		harnessAccountWorker({ ...account, env: { KEY: "rotated" } });
 		expect(first.isAlive).toBe(true);
 		expect(liveHarnessWorkerCount()).toBe(2);
+		// Never handed to the worker, so the prompt provably did not reach pi (review 2595 N1).
 		await expect(first.runTurn(turn("r2"))).resolves.toMatchObject({
 			outcome: "interrupted",
 			error: "the account's settings changed",
+			promptSent: false,
 		});
 		await expect(live).resolves.toMatchObject({ outcome: "settled" });
 		expect(first.isAlive).toBe(false);

@@ -64,6 +64,8 @@ const keymap = {
 	"keymap.shortcut.mediaMarkerArrow": "Просмотр медиа: инструмент меток — стрелка (протянуть от номера к месту)",
 	"keymap.shortcut.mediaSeekStart": "Просмотр медиа: в начало видео",
 	"keymap.shortcut.mediaSeekEnd": "Просмотр медиа: в конец видео",
+	"keymap.shortcut.agentRequestPrevious": "Окно запросов агентов: предыдущий запрос",
+	"keymap.shortcut.agentRequestNext": "Окно запросов агентов: следующий запрос",
 	"keymap.shortcut.toggleProjectTerminal": "Переключить репо (терминал и файлы проекта)",
 	"keymap.shortcut.openQuickShell": "Открыть быструю консоль",
 	"keymap.shortcut.terminalSearch": "Поиск в активном терминале (история)",

@@ -25,6 +25,10 @@ vi.mock("../agents", () => ({
 	claudeLaunchKeepsProjectFolder: vi.fn(() => false),
 	getAllAgentsWithStoreState: vi.fn(),
 }));
+vi.mock("../account-router", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../account-router")>();
+	return { ...actual, releaseAccountReservation: vi.fn(actual.releaseAccountReservation) };
+});
 vi.mock("../agent-accounts", () => ({
 	codexAccountIdForHome: vi.fn(() => "codex-acct"),
 	defaultAccountPaths: vi.fn(() => ({ claudeHome: "/home/u/.claude" })),
@@ -100,6 +104,7 @@ vi.mock("../rpc-handlers/tmux-pty/task-state", () => ({
 
 import * as data from "../data";
 import * as agents from "../agents";
+import { NoEligibleAccountError, releaseAccountReservation } from "../account-router";
 import { chooseTaskCodexConversations, CodexSelectionRefusal } from "../codex-task-selection";
 import { agentOfLegacyPane, resolveResumeTargets, restoreReopenedExtraPanes, savedAgentVerdict } from "../rpc-handlers/tmux-pty/resume";
 import { buildCmdScript, log } from "../rpc-handlers/shared-pure";
@@ -962,5 +967,90 @@ describe("the main pane of a reopen in a shared folder with no conversation id o
 
 	it("leaves a Claude main in its own worktree on the agent's latest", () => {
 		expect(modeOf(project, { ...claudeMain, sessionId: null }, "/wt")).toBe("agent-latest");
+	});
+});
+
+describe("an extra Claude pane restored with no saved account", () => {
+	const claudeExtra: PaneSessionEntry = { main: false, agentCmd: "claude", agentId: "builtin-claude", configId: "opus", sessionId: "s-extra" };
+	const pick = { accountId: "acct-b", label: "B", reason: { code: "lowest-short", short: 20, nextShort: 60 } };
+	const resolveOptions = () => vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3];
+
+	it("is offered to Auto for Claude only, and the pick is stored on the pane, not on the task", async () => {
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({ command: "claude --resume", extraEnv: {}, resolvedAccountId: "acct-b", accountPick: pick } as never);
+		await reopenExtras([claudeMain, claudeExtra]);
+
+		expect(resolveOptions()).toMatchObject({ resume: true, sessionId: "s-extra", accountId: undefined, autoRouting: { reservationKey: expect.stringContaining("t1:resume-pane:") } });
+		expect(savedPanes()[1]).toMatchObject({ agentId: "builtin-claude", accountId: "acct-b" });
+		expect(data.updateTask).not.toHaveBeenCalledWith(expect.anything(), "t1", expect.objectContaining({ accountId: expect.anything() }));
+	});
+
+	it("stays unrestored when Auto finds nothing, without failing the reopen", async () => {
+		vi.mocked(agents.resolveCommandForAgent).mockRejectedValueOnce(new NoEligibleAccountError("claude", null));
+		await expect(reopenExtras([claudeMain, claudeExtra, agyExtra])).resolves.toBeUndefined();
+
+		expect(launchedAgents()).toEqual(["builtin-claude", "builtin-agy"]);
+		expect(splitAgentColumnPane).toHaveBeenCalledTimes(1);
+		expect(log.warn).toHaveBeenCalledWith("Failed to resume extra pane", expect.objectContaining({ paneIndex: 1 }));
+		expect(savedPanes()[1].accountId).toBeUndefined();
+	});
+
+	it("keeps a saved account as it is", async () => {
+		await reopenExtras([claudeMain, { ...claudeExtra, accountId: "acct-saved" }]);
+		expect(resolveOptions()).toMatchObject({ accountId: "acct-saved" });
+		expect(savedPanes()[1].accountId).toBe("acct-saved");
+	});
+});
+
+describe("the Auto reservation of an extra Claude pane", () => {
+	const wait = { timeoutMs: 60_000, pollMs: 5, maxPollMs: 5 };
+	const claudeExtra: PaneSessionEntry = { main: false, agentCmd: "claude", agentId: "builtin-claude", configId: "opus", sessionId: "s-extra" };
+	const pick = { accountId: "acct-b", label: "B", reason: { code: "lowest-short", short: 20, nextShort: 60 } };
+	const routed = (afterResolve?: () => void) => (async () => { afterResolve?.(); return { command: "claude --resume", extraEnv: {}, resolvedAccountId: "acct-b", accountPick: pick }; }) as never;
+	const reservationKeys = () => vi.mocked(agents.resolveCommandForAgent).mock.calls.map((call) => call[3]?.autoRouting?.reservationKey);
+	const released = () => vi.mocked(releaseAccountReservation).mock.calls.map((call) => call[0]);
+
+	it("is kept by a pane that spawned", async () => {
+		vi.mocked(agents.resolveCommandForAgent).mockImplementationOnce(routed());
+		await reopenExtras([claudeMain, claudeExtra]);
+		expect(splitAgentColumnPane).toHaveBeenCalledTimes(1);
+		expect(released()).toEqual([]);
+	});
+
+	it("is given back when the setup restore is cancelled before the pane spawns", async () => {
+		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
+		vi.mocked(agents.resolveCommandForAgent).mockImplementationOnce(routed(() => cancelSetupRestore("t1")));
+		await reopenExtras([claudeMain, claudeExtra], { waitForSetup: true, setupWait: wait });
+
+		await vi.waitFor(() => expect(reservationKeys()).toHaveLength(1));
+		await vi.waitFor(() => expect(released()).toEqual(reservationKeys()));
+		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+	});
+
+	it("is given back when the session is replaced right after the pane was split", async () => {
+		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
+		vi.mocked(agents.resolveCommandForAgent).mockImplementationOnce(routed());
+		vi.mocked(splitAgentColumnPane).mockReset().mockImplementationOnce((async () => { cancelSetupRestore("t1"); return { backend: "tmux", paneId: "%11" }; }) as never);
+		await reopenExtras([claudeMain, claudeExtra], { waitForSetup: true, setupWait: wait });
+
+		await vi.waitFor(() => expect(reservationKeys()).toHaveLength(1));
+		await vi.waitFor(() => expect(released()).toEqual(reservationKeys()));
+		await vi.waitFor(() => expect(tmux.killPane).toHaveBeenCalledWith("%11", expect.objectContaining({ socket: "dev3" })));
+	});
+
+	it("is given back when a spawned pane is discarded because the session was replaced at the lock", async () => {
+		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
+		vi.mocked(agents.resolveCommandForAgent).mockImplementationOnce(routed());
+		vi.mocked(splitAgentColumnPane).mockReset().mockImplementationOnce((async () => {
+			vi.mocked(data.updateTaskWith).mockImplementationOnce((async (_p: unknown, _id: string, mutator: (current: Task) => { updates: Partial<Task>; result: unknown }) => {
+				cancelSetupRestore("t1");
+				return { task, result: mutator({ ...task, sessionState: { panes: saved } } as Task).result };
+			}) as never);
+			return { backend: "tmux", paneId: "%11" };
+		}) as never);
+		await reopenExtras([claudeMain, claudeExtra], { waitForSetup: true, setupWait: wait });
+
+		await vi.waitFor(() => expect(reservationKeys()).toHaveLength(1));
+		await vi.waitFor(() => expect(released()).toEqual(reservationKeys()));
+		await vi.waitFor(() => expect(tmux.killPane).toHaveBeenCalledWith("%11", expect.objectContaining({ socket: "dev3" })));
 	});
 });

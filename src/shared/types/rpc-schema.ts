@@ -12,6 +12,7 @@ import type { Dev3RunKind, Dev3RunLog, Dev3RunView } from "../dev3-task-runs";
 import type { AutoAccountPreview } from "../account-routing";
 import type { AccountLoginState, AgentAccount, AgentAccountKind, AgentAccountsState, ClaudePickLaunches, ClaudeSlotModels, PinnedClaudeLogin, ProjectClaudeLogin } from "../agent-accounts";
 import type { TerminalBackendIdentity } from "../terminal-backend-identity";
+import type { SelectionQuoteResult } from "../selection-quote";
 import type { TaskPaneState, TaskPaneAction, TmuxCloseWindowResult } from "../task-panes";
 import type { DeepLinkNav } from "../deep-link";
 import type { TaskPrRefPreview, TaskPrRefResolution } from "../task-refs";
@@ -209,13 +210,17 @@ export type AppRPCSchema = {
 				params: { path: string };
 				response: ExtensionInspection;
 			};
-			/** Copies the extension in and records trust; `consent` is required unless it is already trusted. Desktop only. */
+			/**
+			 * Copies the extension in and records trust; `consent` is required unless it is already trusted. `codeHash` is
+			 * the inspection's: a folder that changed since is refused. Desktop only.
+			 */
 			installExtension: {
-				params: { path: string; consent: boolean };
+				params: { path: string; consent: boolean; codeHash: string };
 				response: InstalledExtension;
 			};
+			/** `codeHash` is the row's, as the consent dialog showed it: a folder that changed since is refused. */
 			trustExtension: {
-				params: { id: string };
+				params: { id: string; codeHash: string };
 				response: InstalledExtension;
 			};
 			setExtensionEnabled: {
@@ -691,9 +696,10 @@ export type AppRPCSchema = {
 				params: { kind: AgentAccountKind; accountId: string; label?: string; baseUrl?: string; apiKey?: string; model?: string; slotModels?: ClaudeSlotModels; envText?: string };
 				response: AgentAccount;
 			};
-			/** Start or join the in-app sign-in terminal for a managed account (one per CLI). `created`: this call made the record, it did not join one. */
+			/** Start or join the in-app sign-in terminal for a managed account (one per CLI). `created`: this call made the record, it did not join one.
+			 *  `accountId` (agy only): sign an existing account in again instead of staging a new one. */
 			startAccountLogin: {
-				params: { kind: AgentAccountKind; remoteViewer: boolean };
+				params: { kind: AgentAccountKind; remoteViewer: boolean; accountId?: string };
 				response: AccountLoginState & { created: boolean };
 			};
 			/** Run the login command of a sign-in that is still "ready"; nothing starts before this call. */
@@ -723,7 +729,7 @@ export type AppRPCSchema = {
 				params: { loginId: string };
 				response: AccountLoginState;
 			};
-			/** `accountId: "auto"` makes the usage-balanced router the default (claude/codex). */
+			/** `accountId: "auto"` makes the usage-balanced router the default (claude/codex/agy). */
 			setActiveAgentAccount: {
 				params: { kind: AgentAccountKind; accountId: string | null };
 				response: void;
@@ -735,7 +741,7 @@ export type AppRPCSchema = {
 			};
 			/** What Auto would pick for a launch right now; null for a harness Auto cannot route. */
 			previewAutoAccount: {
-				params: { kind: AgentAccountKind; projectId?: string | null };
+				params: { kind: AgentAccountKind; projectId?: string | null; model?: string | null };
 				response: AutoAccountPreview | null;
 			};
 			removeAgentAccount: {
@@ -1425,9 +1431,9 @@ export type AppRPCSchema = {
 				params: { url: string };
 				response: DeepLinkNav | null;
 			};
-			/** Resolve a `<seq:N>` / `<pr:N>` reference; a bare one uses `contextProjectId`. */
+			/** Resolve a `<seq:N>` / `<pr:N>` reference; a bare one uses `contextProjectId`, `taskId` names a variant. */
 			resolveTaskPrRef: {
-				params: { ref: string; contextProjectId?: string };
+				params: { ref: string; contextProjectId?: string; taskId?: string };
 				response: TaskPrRefResolution | null;
 			};
 			/** Hover preview of a reference; `fresh` re-reads a PR from GitHub. */
@@ -1593,6 +1599,12 @@ export type AppRPCSchema = {
 			/** Remove a "start after" condition without starting the task. */
 			clearTaskLaunchAfter: {
 				params: { taskId: string; projectId: string };
+				response: Task;
+			};
+			/** Let an agent-armed condition start without the approval dialog (chip → "Start without asking"). */
+			setTaskLaunchAfterPreApproved: {
+				/** `armedAt` of the condition the user saw: a condition re-armed since is refused. */
+				params: { taskId: string; projectId: string; armedAt: string; preApproved: boolean };
 				response: Task;
 			};
 			/** Start a waiting task now with its condition's agent (chip → "Start now"). */
@@ -1781,6 +1793,10 @@ export type AppRPCSchema = {
 			exitCopyModeAllPanes: {
 				params: { taskId: string; typedKey?: boolean };
 				response: { panesExited: number; panesKept: number };
+			};
+			quoteTerminalSelection: {
+				params: { taskId: string; text: string };
+				response: SelectionQuoteResult;
 			};
 			tmuxPanesInMode: {
 				params: { taskId: string };
@@ -2026,6 +2042,8 @@ export type AppRPCSchema = {
 					/** On screen, so focus time is credited per window instead of to the last route reported. */
 					projectId?: string | null;
 					taskId?: string | null;
+					/** Agent requests this page queued but holds off screen while its user is busy; holds their auto-approval. */
+					heldRequestIds?: string[];
 				};
 				response: void;
 			};
@@ -2459,12 +2477,12 @@ export type AppRPCSchema = {
 			accountLoginChanged: { kind: AgentAccountKind; state: AccountLoginState | null };
 			gitOpCompleted: { taskId: string; projectId: string; operation: string; ok: boolean };
 			/**
-			 * A downloaded update waits for a restart. `reminder` marks a repeat
-			 * announcement of an already-announced version (the user postponed it),
-			 * telling the renderer to re-show the prompt even though the version
-			 * itself did not change.
+			 * A downloaded update waits for a restart. Every push re-shows the prompt,
+			 * a repeat of a postponed version included, except `silent`: a newer build
+			 * that replaced an already-ready one between reminders, which only swaps
+			 * the version.
 			 */
-			updateAvailable: { version: string; changelog?: UpdateChangelog; reminder?: boolean };
+			updateAvailable: { version: string; changelog?: UpdateChangelog; silent?: boolean };
 			branchMerged: { taskId: string; projectId: string; taskTitle: string; branchName: string; fingerprint: string | null; subject: TaskDialogSubject; shouldPrompt?: boolean; shouldNotify?: boolean };
 			manualCompletionChanged: { taskId: string; projectId: string; manualCompletion: boolean; selfCompletion?: boolean; taskSeq?: number; taskTitle?: string; projectName?: string };
 			/**

@@ -1,5 +1,5 @@
 import { getPrimaryStopTarget } from "../../shared/types";
-import { AGENT_STATUS_HOOK_EVENTS, SELF_PARKING_HARNESSES, getAgentHookTargetStatus, type AgentStatusHookEvent } from "../../shared/agent-hooks";
+import { AGENT_STATUS_HOOK_EVENTS, SELF_PARKING_HARNESSES, getAgentHookTargetStatus, hookEventStartsTurn, hookMoveKeepsCustomColumn, type AgentStatusHookEvent } from "../../shared/agent-hooks";
 import { CLAUDE_STOP_FAILURE_ERRORS, describeClaudeStopFailure, describeCodexTurnError, type ClaudeStopFailureError } from "../../shared/agent-stop-failure";
 import type { Task } from "../../shared/types";
 import { getPushMessage, moveTask, pushCliAttention } from "../rpc-handlers";
@@ -92,8 +92,9 @@ export const agentHandlers: Record<string, Handler> = {
 						? claudeApprovals.stopBesideBusyMain(task.id, current.status, sessionId)
 						: claudeApprovals.stopParent(task.id, current.status, sessionId, stopTarget);
 				}
-				if (target && (target !== current.status || current.customColumnId != null)) {
-					await moveTask({ projectId: task.projectId, taskId: task.id, newStatus: target, ifStatus: current.status });
+				const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(false, target);
+				if (target && (target !== current.status || (current.customColumnId != null && !keepCustomColumn))) {
+					await moveTask({ projectId: task.projectId, taskId: task.id, newStatus: target, keepCustomColumn, ifStatus: current.status });
 				}
 			}).finally(() => scheduleClaudeBackgroundExpiry(task.id, task.projectId));
 		}
@@ -143,7 +144,7 @@ export const agentHandlers: Record<string, Handler> = {
 			forgetPaneTurn(task.id, promptPane);
 		}
 		// Its approval waits died with it; left behind, they would pin the next session in Has Questions.
-		// A resumed Claude reports a fresh launch id, so the pane's own conversation id is ended too.
+		// A resume reports a launch id of its own, so the pane's own conversation id is ended too.
 		const paneConversation = answersForTask && promptPane
 			? task.sessionState?.panes.find((pane) => pane.paneId === promptPane)?.sessionId ?? null
 			: null;
@@ -361,17 +362,21 @@ export const agentHandlers: Record<string, Handler> = {
 			&& target === rememberedResumeStatus;
 		let updated = task;
 		let moveAccepted = false;
-		if (target !== null && (task.status !== target || task.customColumnId != null)) {
+		// agy reports every model invocation as a prompt: only the first one after the pane's Stop starts a turn.
+		const agyMidTurn = harness === "agy" && event === "UserPromptSubmit" && (!hookPane || paneTurnOpen(task.id, hookPane));
+		const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(hookEventStartsTurn(event) && !agyMidTurn, target);
+		if (target !== null && (task.status !== target || (task.customColumnId != null && !keepCustomColumn))) {
 			updated = await moveTask({
 				taskId: task.id,
 				projectId: project.id,
 				newStatus: target,
+				keepCustomColumn,
 				ifStatus: event === "Stop" && task.status === "in-progress"
 					? "in-progress,user-questions"
 					: task.status,
 				skipQuestionsBadge: Boolean(approvalHold),
 			});
-			moveAccepted = updated.status === target && updated.customColumnId == null;
+			moveAccepted = updated.status === target && (keepCustomColumn || updated.customColumnId == null);
 		}
 		if (resumeKey && resumeStatus && moveAccepted) {
 			rememberResumeStatus(resumeKey, resumeStatus);

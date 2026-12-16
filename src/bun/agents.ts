@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
@@ -40,8 +40,8 @@ import { getCodexProfileForCurrentUiTheme, getCodexThemeForCurrentUiTheme } from
 import { ensureClaudeStatusLineSettings } from "./rate-limit-monitor";
 import { ensureAgentSystemPromptFile } from "./agent-system-prompt-file";
 import { leanProtocolReference, leanSkillBodyFor, skillBodyFor, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
-import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
-import { ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
+import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, claudeTranscriptConfigDir, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveAgySessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
+import { AGY_ACCOUNT_ENV_KEYS, ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
 import { isAutoAccountDefault, pickAutoAccount, type AutoAccountPick, type AutoRoutingContext } from "./account-router";
 import { hasOmpFlag } from "../shared/agent-adapters/omp-flags";
 import { findAgentConfig } from "../shared/agent-live-models";
@@ -1041,9 +1041,34 @@ interface LaunchAccount {
 	namesLogin?: true;
 }
 
+/** Whether a resume on this account finds its conversation: the saved id, or with none (`--continue`) any
+ *  transcript of this worktree. An account that cannot be resolved sees nothing. Accounts sharing one projects
+ *  store give one answer, so `scanned` (keyed by the store's real path) holds it for the rest of the routing call. */
+function claudeAccountSeesConversation(accountId: string | null, sessionId: string | undefined, worktreePath: string, scanned: Map<string, boolean>): boolean {
+	try {
+		const configDir = claudeTranscriptConfigDir(accountId);
+		const store = join(configDir, "projects");
+		let storeKey = store;
+		try {
+			storeKey = realpathSync(store);
+		} catch {
+			// A missing store has nothing to share: the unresolved path keys it.
+		}
+		const known = scanned.get(storeKey);
+		if (known !== undefined) return known;
+		const sees = sessionId ? claudeConfigDirHasSession(configDir, sessionId) : newestWorktreeTranscript(configDir, worktreePath) !== null;
+		scanned.set(storeKey, sees);
+		return sees;
+	} catch {
+		return false;
+	}
+}
+
 /** Which account a launch uses, before any env is built. `"auto"` (or a
- *  default set to Auto, on a fresh launch) goes to the usage-balanced router;
- *  everything explicit passes through untouched. A preset that pins its own
+ *  default set to Auto, with no account named) goes to the usage-balanced router;
+ *  a resume of a conversation routes only Claude, onto an account that sees the
+ *  conversation (`--continue`: one holding a transcript of this worktree).
+ *  Everything explicit passes through untouched. A preset that pins its own
  *  config dir/home bypasses accounts entirely, so it is never routed. Auto with
  *  a project-pinned Claude folder, or no pick at all, keeps that folder: only an
  *  explicit account (or the system login) overrides a project pin, and a fresh
@@ -1057,6 +1082,8 @@ async function resolveLaunchAccount(
 	worktreePath: string,
 	/** False for a picker's question: no session starts, so the log names no launch. */
 	logsLaunch = true,
+	/** The preset's model: Auto picks the agy limit windows by it. */
+	model?: string,
 ): Promise<LaunchAccount> {
 	const kind: AgentAccountKind | null = isClaudeCommand(baseCmd, family)
 		? "claude"
@@ -1064,10 +1091,12 @@ async function resolveLaunchAccount(
 			? "codex"
 			: agentKey(baseCmd, family) === "omp"
 				? "omp"
-				: null;
+				: agentKey(baseCmd, family) === "agy"
+					? "agy"
+					: null;
 	const requested = options?.accountId;
 	let explicit = isAutoAccountId(requested) ? undefined : requested;
-	const bypassed = kind === "claude" ? !!extraEnv.CLAUDE_CONFIG_DIR : kind === "codex" ? !!extraEnv.CODEX_HOME : kind === "omp" ? !!extraEnv.PI_CODING_AGENT_DIR : true;
+	const bypassed = kind === "claude" ? !!extraEnv.CLAUDE_CONFIG_DIR : kind === "codex" ? !!extraEnv.CODEX_HOME : kind === "omp" ? !!extraEnv.PI_CODING_AGENT_DIR : kind === "agy" ? !!extraEnv.HOME : true;
 	if (!kind || bypassed) return { accountId: explicit, resolvedAccountId: undefined };
 	let staleAccountDropped: true | undefined;
 	if (kind === "claude" && options?.accountFromStore && typeof explicit === "string" && !claudeAccountRegistered(explicit)) {
@@ -1098,10 +1127,19 @@ async function resolveLaunchAccount(
 		};
 	};
 	const routing = options?.autoRouting;
-	if (!routing || !isRoutableAccountKind(kind)) return settle(explicit);
+	if (!routing || !isRoutableAccountKind(kind) || (options?.resume && kind !== "claude")) return settle(explicit);
 	const wantsAuto = isAutoAccountId(requested) || ((requested === undefined || staleAccountDropped) && (await isAutoAccountDefault(kind)));
 	if (!wantsAuto) return settle(explicit);
-	const pick = await pickAutoAccount({ kind, exclusions: routing.exclusions, reservationKey: routing.reservationKey });
+	// A Claude resume routes only onto an account whose folder holds its conversation (`--continue`: this worktree's).
+	const resumes = kind === "claude" && !!options?.resume;
+	const scanned = new Map<string, boolean>();
+	const pick = await pickAutoAccount({
+		kind,
+		exclusions: routing.exclusions,
+		reservationKey: routing.reservationKey,
+		model,
+		...(resumes ? { canUse: (accountId: string | null) => claudeAccountSeesConversation(accountId, options?.sessionId, worktreePath, scanned) } : {}),
+	});
 	return { accountId: pick.accountId, resolvedAccountId: pick.accountId, pick, namesLogin: true, ...(staleAccountDropped ? { staleAccountDropped } : {}) };
 }
 
@@ -1159,7 +1197,7 @@ function fillAccountEnv(
  *  resolved: a restored shell value must not read as an explicit override (e.g. `ANTHROPIC_MODEL`). */
 function fillOtherAccountsEnv(baseCmd: string, family: AgentFamily | undefined, extraEnv: Record<string, string>, projectEnv: Record<string, string> | undefined): void {
 	const kind = agentKey(baseCmd, family);
-	if (!isClaudeCommand(baseCmd, family) && kind !== "codex" && kind !== "omp" && kind !== "pi") return;
+	if (!isClaudeCommand(baseCmd, family) && kind !== "codex" && kind !== "omp" && kind !== "pi" && kind !== "agy") return;
 	for (const [key, value] of Object.entries(otherAccountsEnvCleanup())) {
 		if (!(key in extraEnv) && !(projectEnv && key in projectEnv)) extraEnv[key] = value;
 	}
@@ -1219,6 +1257,21 @@ async function applyCodexAccountEnv(
 	}
 	// Launch env order: project env, then these extras, so an account home above wins over it.
 	if (!extraEnv.CODEX_HOME && projectEnv?.CODEX_HOME && projectEnv.CODEX_HOME !== ENV_UNSET) syncHome(projectEnv.CODEX_HOME);
+}
+
+/** Inject the selected agy account's HOME and markers into an agy launch, whatever binary the preset
+ *  runs. Only new sessions are affected; the system login unsets the markers and keeps its HOME. */
+async function applyAgyAccountEnv(
+	baseCmd: string,
+	extraEnv: Record<string, string>,
+	accountId?: string | null,
+	family?: AgentFamily,
+	projectEnv?: Record<string, string>,
+): Promise<void> {
+	// A preset that sets its own HOME pins its home, as a preset's CODEX_HOME does.
+	if (agentKey(baseCmd, family) !== "agy" || extraEnv.HOME) return;
+	// Not caught: a home that cannot be built must fail the launch, not run agy on the system login.
+	fillAccountEnv(extraEnv, await getActiveAgySessionEnv(accountId), projectEnv, (key) => AGY_ACCOUNT_ENV_KEYS.includes(key));
 }
 
 /** Inject the selected omp or pi account's PI_CODING_AGENT_DIR (its own
@@ -1382,11 +1435,12 @@ export async function resolveCommandForAgent(
 		Object.assign(extraEnv, config.envVars, presetModelSlotEnv(agentProvider(agentWithPath, config), config.model, config.envVars));
 	}
 	const bedrockProfile = applyBedrockProfileEnv(agentWithPath, config, extraEnv, options);
-	const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, ctx.projectPath, ctx.worktreePath);
+	const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, ctx.projectPath, ctx.worktreePath, true, config?.model);
 	await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig, options?.projectEnv, account.envAccountId);
 	applyProjectClaudeEnv(baseCmd, agentWithPath.agentFamily, extraEnv, account, options?.projectEnv);
 	await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, ctx.worktreePath, options?.projectEnv);
 	await applyAgentDirAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
+	await applyAgyAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
 	// After the account env: its CLAUDE_CONFIG_DIR names the user settings to check.
 	const providerOpts = withProviderOptions(applyStatusLineOption(options, settings, bedrockProfile, extraEnv, ctx.worktreePath), agentWithPath, config);
 	const routed = await applyModelRoleLaunch(baseCmd, config, extraEnv, providerOpts, agentWithPath.agentFamily);
@@ -1556,11 +1610,12 @@ export async function resolveCommandForProject(
 			...presetModelSlotEnv(agentProvider(agentWithPath, config), config?.model, config?.envVars),
 		};
 		const bedrockProfile = applyBedrockProfileEnv(agentWithPath, config, extraEnv, options);
-		const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, project.path, worktreePath);
+		const account = await resolveLaunchAccount(baseCmd, agentWithPath.agentFamily, extraEnv, options, project.path, worktreePath, true, config?.model);
 		await applyClaudeAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, account.keepsProjectClaudeConfig, options?.projectEnv, account.envAccountId);
 		applyProjectClaudeEnv(baseCmd, agentWithPath.agentFamily, extraEnv, account, options?.projectEnv);
 		await applyCodexAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, ctx.worktreePath, options?.projectEnv);
 		await applyAgentDirAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
+		await applyAgyAccountEnv(baseCmd, extraEnv, account.accountId, agentWithPath.agentFamily, options?.projectEnv);
 		const providerOpts = withProviderOptions(applyStatusLineOption(options, settings, bedrockProfile, extraEnv, ctx.worktreePath), agentWithPath, config);
 		const routed = await applyModelRoleLaunch(baseCmd, config, extraEnv, providerOpts, agentWithPath.agentFamily);
 		const launchConfig = withOmpLaunchDefaults(

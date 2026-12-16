@@ -1,4 +1,5 @@
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { readTranscriptWindow } from "./transcript-window";
 import { homedir } from "node:os";
 import type { TaskStatus } from "../shared/types";
 import { harnessTaskDataDir, type StorageProject } from "../shared/project-storage";
@@ -82,9 +83,10 @@ function jsonlFilesIn(dir: string): string[] {
 	}
 }
 
+/** Whole up to the read budget, head + tail above it: a multi-GB rollout must not reach `readFileSync`. */
 function readFileSafe(path: string): string | null {
 	try {
-		return readFileSync(path, "utf-8");
+		return readTranscriptWindow(path).text;
 	} catch {
 		return null;
 	}

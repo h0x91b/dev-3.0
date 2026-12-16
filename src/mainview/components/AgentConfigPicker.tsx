@@ -1,11 +1,11 @@
-import { isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
+import { agentAccountKind, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentCheckResult, AgentConfiguration, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
 import { isFavorite } from "../../shared/favorites";
 import { useT } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
-import AgentAccountIndicator, { agentAccountKindForCommand, dev3LaunchAccount, useHarnessAccounts, useHarnessSignIn } from "./AgentAccountIndicator";
+import AgentAccountIndicator, { dev3LaunchAccount, useHarnessAccounts, useHarnessSignIn } from "./AgentAccountIndicator";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
@@ -48,7 +48,7 @@ import RecommendedUpdateModal from "./RecommendedUpdateModal";
 /** Which account registry a pick draws from; dev3 has its own, which no base command names. */
 function accountKindOf(agent: CodingAgent | undefined): AgentAccountKind | "dev3" | null {
 	if (!agent) return null;
-	return agent.id === DEV3_AGENT_ID ? "dev3" : agentAccountKindForCommand(agent.baseCommand);
+	return agent.id === DEV3_AGENT_ID ? "dev3" : agentAccountKind(agent.baseCommand, agent.agentFamily);
 }
 
 export interface AgentConfigSelection {
@@ -134,9 +134,6 @@ interface AgentConfigPickerProps {
 	onChange: (next: AgentConfigSelection) => void;
 	/** Availability results so the Provider dropdown can flag uninstalled agents. */
 	agentAvailability?: AgentCheckResult[];
-	/** List installed agents above the ones that are not (launch surfaces). The
-	 *  Settings pickers keep the configured order. */
-	installedFirst?: boolean;
 	/** Unique prefix for the three control ids (label htmlFor targets):
 	 *  `${idPrefix}-harness` / `-model` / `-mode`. */
 	idPrefix: string;
@@ -205,7 +202,6 @@ function AgentConfigPicker({
 	configId,
 	onChange,
 	agentAvailability = [],
-	installedFirst = false,
 	idPrefix,
 	className = "",
 	showLabels = true,
@@ -510,7 +506,7 @@ function AgentConfigPicker({
 					<Select
 						id={`${idPrefix}-harness`}
 						value={agentId ?? ""}
-						options={(installedFirst ? installedAgentsFirst(agents, agentAvailability) : agents).map((a) => ({ value: a.id, label: a.name }))}
+						options={installedAgentsFirst(agents, agentAvailability).map((a) => ({ value: a.id, label: a.name }))}
 						onChange={(val) => handleProviderChange(val || null)}
 						renderOption={renderAgentOption}
 					/>
@@ -652,6 +648,7 @@ function AgentConfigPicker({
 						onSelect={onAccountChange}
 						onAddAccount={onAddAccount}
 						projectId={projectId}
+						model={selectedAgent && configId ? findAgentConfig(selectedAgent, configId)?.model : undefined}
 					/>
 				</div>
 

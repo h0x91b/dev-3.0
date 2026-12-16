@@ -36,9 +36,9 @@ beforeEach(() => {
 	withStatus("user-questions");
 	vi.mocked(data.getProject).mockResolvedValue(project as never);
 	vi.mocked(data.getTask).mockImplementation(async () => task);
-	vi.mocked(moveTask).mockImplementation(async ({ newStatus }) => {
+	vi.mocked(moveTask).mockImplementation(async ({ newStatus, keepCustomColumn }) => {
 		if (!newStatus) throw new Error("a status move only");
-		task = { ...task, status: newStatus, customColumnId: null };
+		task = { ...task, status: newStatus, customColumnId: keepCustomColumn ? task.customColumnId : null };
 		return task;
 	});
 	setOwnHarnessEnabled(true);
@@ -49,7 +49,7 @@ afterEach(() => setOwnHarnessEnabled(false));
 describe("applyHarnessTurnChange", () => {
 	it("moves the card to Agent is Working on start, guarded by the status it read, with no questions badge", async () => {
 		await applyHarnessTurnChange(ids, { kind: "started" });
-		expect(moveTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", newStatus: "in-progress", ifStatus: "user-questions", skipQuestionsBadge: true });
+		expect(moveTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", newStatus: "in-progress", keepCustomColumn: false, ifStatus: "user-questions", skipQuestionsBadge: true });
 		expect(raiseTurnAttention).not.toHaveBeenCalled();
 	});
 
@@ -58,6 +58,14 @@ describe("applyHarnessTurnChange", () => {
 		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled" });
 		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "review-by-user", ifStatus: "in-progress" }));
 		expect(raiseTurnAttention).not.toHaveBeenCalled();
+	});
+
+	it("leaves a card in the custom column chosen during the turn when the turn ends, and takes it out on the next start", async () => {
+		withStatus("in-progress", { customColumnId: "col-pending-review" });
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled" });
+		expect(task).toMatchObject({ status: "review-by-user", customColumnId: "col-pending-review" });
+		await applyHarnessTurnChange(ids, { kind: "started" });
+		expect(task).toMatchObject({ status: "in-progress", customColumnId: null });
 	});
 
 	it("parks a failed turn in Has Questions and raises attention with the reason", async () => {
