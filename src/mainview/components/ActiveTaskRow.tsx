@@ -270,8 +270,8 @@ function ActiveTaskRow({
 					? "grayscale opacity-40 pointer-events-none"
 					: completionAskOnScreen
 						// Lifted: z-91 clears the confirm backdrop (z-90) only while no ancestor forms a stacking
-						// context; one that did would cap it and leave the row dimmed.
-						? `${lifted ? "z-[91] !cursor-default " : ""}bg-accent/30 ring-[3px] ring-inset ring-accent-emphasis`
+						// context; one that did would cap it and leave the row dimmed. Grayscale on the children keeps the ring in color.
+						? `${lifted ? "z-[91] !cursor-default " : ""}${task.hibernated || agentless ? "[&>*]:grayscale " : ""}bg-accent/30 ring-[3px] ring-inset ring-accent-emphasis`
 						: task.hibernated || agentless
 							? "grayscale opacity-60 hover:bg-elevated-hover"
 							: isActive

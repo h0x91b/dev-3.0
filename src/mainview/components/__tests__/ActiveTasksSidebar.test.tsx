@@ -208,6 +208,20 @@ function makeTask(overrides?: Partial<Task>): Task {
 		panel.remove();
 	});
 
+	it("keeps a hibernated row's grayscale on its content while it is lit", async () => {
+		render(
+			<I18nProvider>
+				<ActiveTasksSidebar project={project} tasks={[makeTask({ hibernated: true })]} dispatch={vi.fn()}
+					navigate={vi.fn()} agents={[claudeAgent]} bellCounts={new Map()} taskPorts={new Map()} />
+			</I18nProvider>,
+		);
+		await userEvent.click(screen.getByTestId("sidebar-show-hidden"));
+		act(() => { showCompletionAskOnScreen({ taskId: "t1", projectId: "p1" }); });
+		const row = document.querySelector("[data-completion-ask-on-screen]") as HTMLElement;
+		expect(row.className).toContain("[&>*]:grayscale");
+		expect(row.className).toContain("ring-accent-emphasis");
+	});
+
 	it("explains how to reveal tasks when every active task is hidden", () => {
 		render(
 			<I18nProvider>
