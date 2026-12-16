@@ -19,7 +19,7 @@ import type { ScriptPlacement } from "./package-scripts";
 import type { MergeCompletionPromptState, PreparingStage, TaskSessionState } from "./task-lifecycle";
 import type { TaskHistoryEntry } from "./task-display";
 import type { TaskMovement, TaskNote } from "./task-notes";
-import type { ReviewedPullRequest, TaskPRStatusCache, TaskPullRequestRecord } from "./pull-requests";
+import type { ReviewedPullRequest, TaskPRStatusCache, TaskPrReviewPickup, TaskPullRequestRecord } from "./pull-requests";
 
 // ---- Task relations ----
 
@@ -549,6 +549,11 @@ export interface Task {
 	prWatches?: PrWatch[] | null;
 	/** Approval requests this task's dev3 conversations asked for and do not wait on; see {@link AwaitedApproval}. */
 	awaitedApprovals?: AwaitedApproval[] | null;
+	/**
+	 * Review threads on the task's own PR already handed to its agent (or old on
+	 * first sight); a thread is told again only once it gets a newer comment.
+	 */
+	prReviewPickup?: TaskPrReviewPickup | null;
 	/**
 	 * Cumulative wall-clock time (ms) the task has spent in each status,
 	 * finalized on every status transition (see `applyTaskUpdate` in data.ts).

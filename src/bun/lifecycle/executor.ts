@@ -240,6 +240,7 @@ function resetTaskUpdates(): Partial<Task> {
 		scheduledMessages: null,
 		prWatches: null,
 		awaitedApprovals: null,
+		prReviewPickup: null,
 		lifecycleStartedAt: undefined,
 	};
 }

@@ -102,6 +102,40 @@ export interface TaskPullRequestRecord {
 }
 
 /**
+ * An unresolved review thread as the background PR poll sees it: just enough to
+ * decide whether it waits on the task's agent. No comment text: reviewers on a
+ * public repository write it, and it must never reach an agent's prompt from here.
+ */
+export interface PROpenReviewThread {
+	id: string;
+	path: string;
+	line: number | null;
+	isOutdated: boolean;
+	/** Comments in the thread, the last one included. */
+	commentCount: number;
+	lastComment: {
+		id: string;
+		/** Deep link to the comment on GitHub. */
+		url: string;
+		createdAt: string;
+		/** GitHub login; null for ghost/deleted accounts. */
+		author: string | null;
+		isBot: boolean;
+		/** GitHub `authorAssociation` (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE, ...). */
+		association: string | null;
+	};
+}
+
+/**
+ * Which threads `Task.prReviewPickup` already handled on one PR: the ids of their
+ * last comments, told to the agent or found already old on first sight.
+ */
+export interface TaskPrReviewPickup {
+	prNumber: number;
+	seen: string[];
+}
+
+/**
  * Per-task PR badge data shown on the Kanban card: PR number/url (from
  * `getProjectPRs` or sticky task fields) plus optional status detail from the
  * background PR poller's `taskPrStatus` push.

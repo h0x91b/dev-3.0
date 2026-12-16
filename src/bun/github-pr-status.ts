@@ -1,4 +1,4 @@
-import type { GitHubAccount, PRInfo, Project } from "../shared/types";
+import type { GitHubAccount, PRInfo, PROpenReviewThread, Project } from "../shared/types";
 import { createLogger } from "./logger";
 import { countUnresolvedReviewThreads } from "./rpc-handlers/pr-status";
 import { GH_TIMEOUT_EXIT_CODE, GitHubGraphQLError, isNotAGitHubRepoError, queryGitHub, runGitHub, type PullRequestSnapshot } from "./github";
@@ -27,14 +27,27 @@ export interface GitHubPullRequestSummary {
 	author: { login: string; name?: string | null } | null;
 	statusCheckRollup: Check[] | null;
 	unresolvedCount: number | null;
+	/** Unresolved review threads; null when they could not all be read (or a metadata-only read). */
+	openThreads?: PROpenReviewThread[] | null;
 	/** Committer date of the head commit; absent from metadata-only reads. */
 	lastCommitAt?: string | null;
 }
 
-type ApiPR = Omit<GitHubPullRequestSummary, "statusCheckRollup" | "unresolvedCount"> & {
+type ApiThread = {
+	id?: string;
+	isResolved: boolean;
+	isOutdated?: boolean;
+	path?: string;
+	line?: number | null;
+	comments?: { totalCount?: number; nodes?: Array<{
+		id?: string; url?: string; createdAt?: string; authorAssociation?: string | null;
+		author?: { login?: string; __typename?: string } | null;
+	}> };
+};
+type ApiPR = Omit<GitHubPullRequestSummary, "statusCheckRollup" | "unresolvedCount" | "openThreads"> & {
 	mergedAt?: string | null;
 	commits?: { nodes: { commit: { oid: string; committedDate?: string | null; statusCheckRollup: { contexts: Page<Check> } | null } }[] };
-	reviewThreads?: Page<{ isResolved: boolean }>;
+	reviewThreads?: Page<ApiThread>;
 };
 type PRResponse = { repository: { open?: { nodes: ApiPR[] }; known?: ApiPR | null } };
 
@@ -67,9 +80,14 @@ const CHECK_FIELDS = `nodes {
 const PR_METADATA_FIELDS = `number url title state mergedAt headRefName headRefOid isDraft
   author { login ... on User { name } }
   autoMergeRequest { enabledAt } mergeable mergeStateStatus reviewDecision`;
+// The last comment's author decides whether a thread waits on the agent (`pr-review-threads.ts`).
+const THREAD_FIELDS = `nodes {
+  id isResolved isOutdated path line
+  comments(last: 1) { totalCount nodes { id url createdAt authorAssociation author { login __typename } } }
+} pageInfo { hasNextPage endCursor }`;
 const PR_FIELDS = `${PR_METADATA_FIELDS}
   commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { ${CHECK_FIELDS} } } } } }
-  reviewThreads(first: 100) { nodes { isResolved } pageInfo { hasNextPage endCursor } }`;
+  reviewThreads(first: 100) { ${THREAD_FIELDS} }`;
 function pullRequestQuery(fields: string): string {
 	return `query($owner: String!, $name: String!, $branch: String!, $number: Int!, $byBranch: Boolean!, $known: Boolean!) {
   repository(owner: $owner, name: $name) {
@@ -87,7 +105,7 @@ const CHECKS_QUERY = `query($owner: String!, $name: String!, $oid: GitObjectID!,
 }`;
 const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    reviewThreads(first: 100, after: $after) { nodes { isResolved } pageInfo { hasNextPage endCursor } }
+    reviewThreads(first: 100, after: $after) { ${THREAD_FIELDS} }
   } }
 }`;
 
@@ -135,6 +153,33 @@ async function resolveRepository(cwd: string, account: GitHubAccount, timeoutMs:
 	}
 }
 
+/** The unresolved threads of one GraphQL page; a node missing its ids or last comment is skipped. */
+export function collectOpenThreads(nodes: readonly ApiThread[]): PROpenReviewThread[] {
+	const open: PROpenReviewThread[] = [];
+	for (const node of nodes) {
+		const comments = node.comments?.nodes ?? [];
+		const last = comments[comments.length - 1];
+		if (node.isResolved !== false || !node.id || typeof node.path !== "string" || !last?.id || !last.url || !last.createdAt) continue;
+		const login = typeof last.author?.login === "string" ? last.author.login : null;
+		open.push({
+			id: node.id,
+			path: node.path,
+			line: typeof node.line === "number" ? node.line : null,
+			isOutdated: node.isOutdated === true,
+			commentCount: node.comments?.totalCount ?? 1,
+			lastComment: {
+				id: last.id,
+				url: last.url,
+				createdAt: last.createdAt,
+				author: login,
+				isBot: last.author?.__typename === "Bot" || (login?.endsWith("[bot]") ?? false),
+				association: typeof last.authorAssociation === "string" ? last.authorAssociation : null,
+			},
+		});
+	}
+	return open;
+}
+
 async function completePR(account: GitHubAccount, repo: Repository, pr: ApiPR, signal: AbortSignal): Promise<GitHubPullRequestSummary> {
 	if (typeof pr.number !== "number" || typeof pr.url !== "string" || typeof pr.headRefName !== "string"
 		|| !["OPEN", "MERGED", "CLOSED"].includes(pr.state)) throw new Error("GitHub returned an invalid PR identity or state");
@@ -156,23 +201,26 @@ async function completePR(account: GitHubAccount, repo: Repository, pr: ApiPR, s
 	}
 	let threads = pr.reviewThreads;
 	let unresolvedCount: number | null = threads ? countUnresolvedReviewThreads(threads.nodes) : null;
+	let openThreads: PROpenReviewThread[] | null = threads ? collectOpenThreads(threads.nodes) : null;
 	try {
 		while (threads?.pageInfo.hasNextPage) {
 			if (!threads.pageInfo.endCursor) throw new Error("GitHub review-thread page is missing its cursor");
-			const data = await queryGitHub<{ repository: { pullRequest: { reviewThreads: Page<{ isResolved: boolean }> } } }>(
+			const data = await queryGitHub<{ repository: { pullRequest: { reviewThreads: Page<ApiThread> } } }>(
 				account, THREADS_QUERY, { ...repo, number: pr.number, after: threads.pageInfo.endCursor }, signal,
 			);
 			threads = data.repository.pullRequest.reviewThreads;
 			unresolvedCount! += countUnresolvedReviewThreads(threads.nodes);
+			openThreads!.push(...collectOpenThreads(threads.nodes));
 		}
 	} catch (error) {
 		log.warn("PR review-thread pagination failed", { pr: pr.number, error: String(error) });
 		unresolvedCount = null;
+		openThreads = null;
 	}
 	signal.throwIfAborted();
 	const { commits: _, reviewThreads: __, mergedAt, ...summary } = pr;
 	// `mergedAt` is the merge itself; a merged PR must never read as CLOSED, whatever `state` says.
-	return { ...summary, state: mergedAt ? "MERGED" : summary.state, statusCheckRollup: checks, unresolvedCount, lastCommitAt: commit?.committedDate ?? null };
+	return { ...summary, state: mergedAt ? "MERGED" : summary.state, statusCheckRollup: checks, unresolvedCount, openThreads, lastCommitAt: commit?.committedDate ?? null };
 }
 
 async function withinDeadline<T>(fn: (signal: AbortSignal, deadline: number) => Promise<T>, timeoutMs: number): Promise<T> {

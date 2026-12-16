@@ -62,6 +62,7 @@ function BuiltinBehaviorSection() {
 			onArtifactTemplateChange={s.handleArtifactTemplateChange}
 			onArtifactTemplatePathChange={s.handleArtifactTemplatePathChange}
 			onSuggestCompletingTasksAfterMergeToggle={s.handleSuggestCompletingTasksAfterMergeToggle}
+			onResumeAgentsOnPrReviewThreadsToggle={s.handleResumeAgentsOnPrReviewThreadsToggle}
 			onCompletionOfferStyleChange={s.handleCompletionOfferStyleChange}
 			onPrOriginTaskLinkToggle={s.handlePrOriginTaskLinkToggle}
 			onAgentLaunchAutoApproveChange={s.handleAgentLaunchAutoApproveChange}

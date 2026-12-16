@@ -55,6 +55,7 @@ import { activitiesFor } from "./machine";
 import { lifecycleStateFromTask } from "./state";
 import { hasMergeOfferHold, mergeOfferHeld, runPrWatches } from "../pr-watch-runner";
 import { completionAskAbsorbsMergeOffer, endDeclineSettling } from "../agent-requests";
+import { runPrReviewThreadPickup } from "../pr-review-thread-runner";
 import { branchPrWatches, pinnedPrNumbers } from "../../shared/pr-watch";
 import { forgetEarlierPrRefreshExcept, refreshEarlierPullRequests } from "./earlier-pr-refresh";
 import { traceJob } from "../stall-breadcrumbs";
@@ -849,6 +850,12 @@ export async function reportTaskPrStatus(
 	if (branchPrWatches(task.prWatches).length > 0) {
 		const headRefOid = typeof pr.headRefOid === "string" ? pr.headRefOid : null;
 		startPrWatchRun(task.id, runPrWatches(project, task.id, { number: prNumber, state: mergeState.state, headRefOid, checks, isDraft, mergeable: mergeState.mergeable }, prUrl ?? "", checkedAt, mergeCoversHead === true));
+	}
+	if (isOpenPr && pr.openThreads) {
+		const sample = { number: prNumber, url: prUrl ?? "", state: "OPEN", authorLogin, openThreads: pr.openThreads };
+		void runPrReviewThreadPickup(project, task.id, sample).catch((err) => {
+			log.warn("PR review pickup failed", { taskId: task.id.slice(0, 8), error: String(err) });
+		});
 	}
 	// Fresh read: the poll's snapshot may predate a watch added since. The reviewed
 	// PR's merge is the merge watcher's to offer, never this own-PR path's.

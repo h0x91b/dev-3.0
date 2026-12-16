@@ -469,6 +469,13 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 		[persistSettingChange],
 	);
 
+	const handleResumeAgentsOnPrReviewThreadsToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange({ resumeAgentsOnPrReviewThreads: enabled });
+		},
+		[persistSettingChange],
+	);
+
 	const handleCompletionOfferStyleChange = useCallback(
 		(style: CompletionOfferStyle) => {
 			persistSettingChange(
@@ -1283,6 +1290,7 @@ export function useGlobalSettingsController(navigation: SettingsNavigation) {
 		handleSoundToggle,
 		handleStaticAccessCodeChange,
 		handleSuggestCompletingTasksAfterMergeToggle,
+		handleResumeAgentsOnPrReviewThreadsToggle,
 		handleTaskOpenModeChange,
 		handleReturnToBoardOnActiveTaskClickToggle,
 		handleTaskSortOrderChange,
