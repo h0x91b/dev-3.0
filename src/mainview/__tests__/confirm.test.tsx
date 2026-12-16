@@ -1073,4 +1073,70 @@ describe("a stack of agent requests", () => {
 		press("Delete");
 		await expect(own).resolves.toBe(true);
 	});
+
+	it("keeps the request the user is reading on screen when an earlier one is resolved elsewhere", async () => {
+		renderHost();
+		const first = new AbortController();
+		const answers: Promise<boolean>[] = [];
+		act(() => {
+			answers.push(ask("Complete #1", { signal: first.signal }));
+			for (const n of [2, 3, 4, 5]) answers.push(ask(`Complete #${n}`));
+		});
+		press("Next request");
+		press("Next request");
+		expect(screen.getByText("Complete #3")).toBeInTheDocument();
+		later();
+		press("Complete");
+		await expect(answers[2]).resolves.toBe(true);
+		expect(screen.getByText("Complete #4")).toBeInTheDocument();
+
+		await act(async () => { first.abort(); });
+		await expect(answers[0]).resolves.toBe(false);
+		expect(screen.getByText("Complete #4")).toBeInTheDocument();
+		expect(screen.getByTestId("confirm-stack-pager")).toHaveTextContent("2 of 3");
+		later();
+		press("Complete");
+		await expect(answers[3]).resolves.toBe(true);
+	});
+
+	it("drops a second Escape on the request that replaced the declined one", async () => {
+		renderHost();
+		let first!: Promise<boolean>;
+		let second!: Promise<boolean>;
+		act(() => { first = ask("Complete #1"); second = ask("Complete #2"); });
+		armKeyboard();
+		const escape = () => act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })); });
+		escape();
+		await expect(first).resolves.toBe(false);
+		escape();
+		expect(screen.getByText("Complete #2")).toBeInTheDocument();
+		let settled = false;
+		void second.then(() => { settled = true; });
+		await act(async () => { await Promise.resolve(); });
+		expect(settled).toBe(false);
+	});
+
+	it("takes ←/→ ahead of a viewer behind the dialog that listens in the capture phase", () => {
+		const viewer = vi.fn((e: KeyboardEvent) => e.stopPropagation());
+		window.addEventListener("keydown", viewer, true);
+		try {
+			renderHost();
+			act(() => { void ask("Complete #1"); void ask("Complete #2"); });
+			armKeyboard();
+			act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", code: "ArrowRight", bubbles: true })); });
+			expect(screen.getByText("Complete #2")).toBeInTheDocument();
+			expect(viewer).not.toHaveBeenCalled();
+		} finally {
+			window.removeEventListener("keydown", viewer, true);
+		}
+	});
+
+	it("holds one width for the whole stack", () => {
+		renderHost();
+		act(() => {
+			void ask("Complete #1");
+			void ask("Merged", { outcomeCards: { kicker: "k", statusLabel: "s", statusValue: "v", confirmDescription: "c", cancelDescription: "x", alternativeDescription: "a" }, alternativeAction: { label: "Manual", value: "manual" } });
+		});
+		expect(screen.getByRole("dialog").className).toContain("w-[34rem]");
+	});
 });

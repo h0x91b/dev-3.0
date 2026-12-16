@@ -4,7 +4,7 @@ import { ConfirmHost, confirm } from "../confirm";
 import { I18nProvider } from "../i18n";
 import { resetUserInputActivity } from "../user-input-activity";
 import { artifactInputSeen, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
-import { UNSOLICITED_DIALOG_IDLE_MS, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
+import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
 function Probe({ id, enabled = true }: { id: string | null; enabled?: boolean }) {
 	const turn = useUnsolicitedDialogTurn(id, enabled);
@@ -106,6 +106,19 @@ describe("useUnsolicitedDialogTurn", () => {
 	});
 });
 
+describe("useUnsolicitedDialogTurn when an id comes back", () => {
+	it("asks for the turn again instead of reusing the earlier grant", () => {
+		const { rerender } = render(<Probe id="a" />);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+		rerender(<Probe id={null} />);
+		typeInTerminal();
+		rerender(<Probe id="a" />);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(UNSOLICITED_DIALOG_IDLE_MS);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+});
+
 describe("ConfirmHost with an agent's dialog", () => {
 	function renderHost() {
 		return render(<I18nProvider><ConfirmHost /></I18nProvider>);
@@ -188,5 +201,48 @@ describe("ConfirmHost with an agent's dialog", () => {
 
 		advance(UNSOLICITED_DIALOG_IDLE_MS);
 		expect(screen.getByText("Complete #2")).toBeInTheDocument();
+	});
+
+	function ask(title: string) {
+		let answer!: Promise<boolean>;
+		act(() => { answer = confirm({ title, message: "M", confirmLabel: "Complete", agentInitiated: true }); });
+		return answer;
+	}
+
+	it("makes a later stack wait for the quiet window again", async () => {
+		renderHost();
+		const first = ask("Complete #1");
+		act(() => { screen.getByRole("button", { name: "Complete" }).click(); });
+		await act(async () => { await first; });
+		typeInTerminal();
+		ask("Complete #2");
+		expect(screen.queryByText("Complete #2")).toBeNull();
+		advance(UNSOLICITED_DIALOG_IDLE_MS);
+		expect(screen.getByText("Complete #2")).toBeInTheDocument();
+	});
+
+	it("gives a later stack no turn while another unsolicited dialog holds it", async () => {
+		const { rerender } = render(<I18nProvider><ConfirmHost /></I18nProvider>);
+		const first = ask("Complete #1");
+		act(() => { screen.getByRole("button", { name: "Complete" }).click(); });
+		await act(async () => { await first; });
+		rerender(<I18nProvider><ConfirmHost /><Probe id="launch" /></I18nProvider>);
+		expect(screen.getByText("launch")).toBeInTheDocument();
+		ask("Complete #2");
+		advance(UNSOLICITED_DIALOG_IDLE_MS);
+		expect(screen.queryByText("Complete #2")).toBeNull();
+		rerender(<I18nProvider><ConfirmHost /><Probe id={null} /></I18nProvider>);
+		expect(screen.getByText("Complete #2")).toBeInTheDocument();
+	});
+
+	it("holds launch requests queued behind a stack while the user is answering it, not once they walk away", () => {
+		renderHost();
+		ask("Complete #1");
+		ask("Complete #2");
+		queuedAgentRequests.ids = ["launch-1"];
+		click();
+		expect(agentRequestsHeldForInput()).toEqual(["launch-1"]);
+		advance(UNSOLICITED_DIALOG_IDLE_MS);
+		expect(agentRequestsHeldForInput()).toEqual([]);
 	});
 });

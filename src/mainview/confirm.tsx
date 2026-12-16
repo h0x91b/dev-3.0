@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import type { Label, TaskPriority } from "../shared/types";
 import TaskDialogSubjectCard from "./components/TaskDialogSubjectCard";
 import { useT } from "./i18n";
 import { useProjectPrivacy } from "./sensitive-projects";
-import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "./utils/dialog-keyboard-guard";
+import { UNSOLICITED_DIALOG_QUIET_MS, isTextField, useDialogKeyboardGuard } from "./utils/dialog-keyboard-guard";
 import { useFocusTrap } from "./utils/useFocusTrap";
 import { matchesShortcut, shortcutById, shortcutKeysFor } from "./keymap";
 import { useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
@@ -213,16 +213,21 @@ export function ConfirmHost({ onBusyChange }: { onBusyChange?: (busy: boolean) =
 	const [queue, setQueue] = useState<PendingConfirm[]>([]);
 	const unsolicited = queue.filter(isUnsolicited);
 	const firstAsked = queue.find((entry) => !isUnsolicited(entry));
-	// Bumped when the user leaves the stack for a task: the turn is handed back and re-earned.
-	const [stackRound, setStackRound] = useState(0);
-	const unsolicitedTurn = useUnsolicitedDialogTurn(unsolicited.length > 0 ? `confirm:stack:${stackRound}` : null, !firstAsked);
-	const [viewedId, setViewedId] = useState<number | null>(null);
-	// Where the viewed request stood, so an answered one hands its place to the next.
-	const viewedIndex = useRef(0);
-	let index = unsolicited.findIndex((entry) => entry.id === viewedId);
-	if (index < 0) index = Math.min(viewedIndex.current, unsolicited.length - 1);
-	viewedIndex.current = Math.max(0, index);
+	// Each stack takes a turn key of its own, so a later stack never inherits an earlier
+	// one's grant. `round` moves when the user leaves for a task: the turn is re-earned.
+	const [stack, setStack] = useState<{ start: number; round: number } | null>(null);
+	if (unsolicited.length === 0 && stack !== null) setStack(null);
+	if (unsolicited.length > 0 && stack === null) setStack({ start: unsolicited[0]!.id, round: 0 });
+	const turnKey = stack && unsolicited.length > 0 ? `confirm:stack:${stack.start}:${stack.round}` : null;
+	const unsolicitedTurn = useUnsolicitedDialogTurn(turnKey, !firstAsked, true);
+	// The request on screen, pinned by id so one resolved elsewhere never swaps it. `index`
+	// is where it last stood: once it is gone, the request that took its place is pinned.
+	const [view, setView] = useState<{ id: number; index: number } | null>(null);
+	let index = view ? unsolicited.findIndex((entry) => entry.id === view.id) : 0;
+	if (index < 0) index = Math.min(view!.index, unsolicited.length - 1);
 	const viewed = index >= 0 ? unsolicited[index] : undefined;
+	if (!viewed && view !== null) setView(null);
+	if (viewed && (view?.id !== viewed.id || view.index !== index)) setView({ id: viewed.id, index });
 	const pending = viewed && unsolicitedTurn ? viewed : firstAsked;
 	const inStack = pending !== undefined && pending === viewed;
 	useEffect(() => { onBusyChange?.(pending !== undefined); }, [pending, onBusyChange]);
@@ -271,21 +276,26 @@ export function ConfirmHost({ onBusyChange }: { onBusyChange?: (busy: boolean) =
 			total: unsolicited.length,
 			show: (next) => {
 				const target = unsolicited[next];
-				if (target) setViewedId(target.id);
+				if (target) setView({ id: target.id, index: next });
 			},
 		}
 		: undefined;
+	// One width for the whole stack, so the buttons never move under the pointer between requests.
+	const stackWidth = !inStack ? undefined
+		: unsolicited.some((entry) => entry.outcomeCards) ? "w-[34rem]"
+			: unsolicited.some((entry) => entry.alternativeAction) ? "w-[30rem]" : "w-[26.25rem]";
 
 	// The dialog is keyed so it genuinely mounts/unmounts per confirm — that's what
 	// lets useFocusTrap capture the right trigger element and restore focus when the
 	// dialog closes. A stack of agent requests is one dialog for as long as it lasts.
 	return (
 		<ConfirmDialog
-			key={inStack ? `stack:${stackRound}` : pending.id}
+			key={inStack && stack ? `stack:${stack.start}:${stack.round}` : pending.id}
 			pending={pending}
 			close={close}
 			pager={pager}
-			onSubjectOpened={inStack ? () => setStackRound((round) => round + 1) : undefined}
+			width={stackWidth}
+			onSubjectOpened={inStack ? () => setStack((current) => current && { ...current, round: current.round + 1 }) : undefined}
 		/>
 	);
 }
@@ -346,6 +356,8 @@ interface ConfirmDialogProps {
 	pending: PendingConfirm;
 	close: (result: boolean | string) => void;
 	pager?: ConfirmPager;
+	/** Panel width class held for a whole stack. */
+	width?: string;
 	/** The user opened the request's task from the subject card. */
 	onSubjectOpened?: () => void;
 }
@@ -356,10 +368,18 @@ interface ConfirmDialogProps {
  * of agent requests never closes between two of them; {@link ConfirmBody} is the
  * part that belongs to one request.
  */
-function ConfirmDialog({ pending, close, pager, onSubjectOpened }: ConfirmDialogProps) {
+function ConfirmDialog({ pending, close, pager, width, onSubjectOpened }: ConfirmDialogProps) {
 	const t = useT();
 	const trapRef = useFocusTrap<HTMLDivElement>();
-	const firstShownId = useRef(pending.id);
+	// When the request on screen took another's place in this frame; null for the first one.
+	const [swap, setSwap] = useState<{ id: number; at: number | null }>({ id: pending.id, at: null });
+	if (swap.id !== pending.id) setSwap({ id: pending.id, at: Date.now() });
+	const swappedAt = swap.id === pending.id ? swap.at : Date.now();
+	// Every answer — click, Enter, Escape — waits out the tail of a double press on a swapped-in request.
+	const canAnswer = () => swappedAt === null || Date.now() - swappedAt >= STACK_ADVANCE_CLICK_GUARD_MS;
+	const answer = (result: boolean | string) => {
+		if (canAnswer()) close(result);
+	};
 	const dangerTone = pending.tone === "danger";
 	// An agent request holds a blocked CLI, so an outside click is far more likely
 	// to be a misclick than an answer — opt those out of backdrop dismissal.
@@ -407,26 +427,20 @@ function ConfirmDialog({ pending, close, pager, onSubjectOpened }: ConfirmDialog
 	// for agent requests are all handled here, ahead of every handler below.
 	useDialogKeyboardGuard(trapRef, {
 		quietMs: isUnsolicited(pending) ? UNSOLICITED_DIALOG_QUIET_MS : 0,
-		onEscape: () => close(false),
-	});
-
-	// ← / → page through a stack of agent requests. Runs after the guard, so an
-	// unarmed dialog never moves either.
-	useEffect(() => {
-		if (!pager) return;
-		const onKey = (e: KeyboardEvent) => {
-			if (isTextEntry(e.target)) return;
+		onEscape: () => answer(false),
+		// ← / → page a stack from the guard's own capture listener, so a viewer behind
+		// the dialog (media, artifact) never gets them, and an unarmed dialog never moves.
+		onKey: pager ? (e) => {
+			if (isTextField(e.target)) return false;
 			// The dialog itself reads as "typing" to the matcher; text fields returned above.
 			const ctx = { typing: false };
 			const step = matchesShortcut(e, "agent-request-previous", ctx) ? -1 : matchesShortcut(e, "agent-request-next", ctx) ? 1 : 0;
-			if (step === 0) return;
-			e.preventDefault();
+			if (step === 0) return false;
 			const next = pager.index + step;
-			if (next >= 0 && next < pager.total) pager.show(next);
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [pager]);
+			if (!e.repeat && next >= 0 && next < pager.total) pager.show(next);
+			return true;
+		} : undefined,
+	});
 
 	return (
 		// Above the artifact popup (z-70) and the help overlay (z-80): a confirmation
@@ -453,7 +467,7 @@ function ConfirmDialog({ pending, close, pager, onSubjectOpened }: ConfirmDialog
 				className={`bg-overlay border shadow-2xl max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] overflow-y-auto outline-none ${
 					anchored
 						? "fixed w-[24rem] rounded-xl p-4 space-y-3"
-						: `rounded-2xl p-6 space-y-4 ${pending.outcomeCards ? "w-[34rem]" : pending.alternativeAction ? "w-[30rem]" : "w-[26.25rem]"}`
+						: `rounded-2xl p-6 space-y-4 ${width ?? (pending.outcomeCards ? "w-[34rem]" : pending.alternativeAction ? "w-[30rem]" : "w-[26.25rem]")}`
 				} ${
 					dangerTone
 						? "border-danger ring-2 ring-danger/30"
@@ -480,8 +494,9 @@ function ConfirmDialog({ pending, close, pager, onSubjectOpened }: ConfirmDialog
 					key={pending.id}
 					pending={pending}
 					close={close}
+					answer={answer}
+					canAnswer={canAnswer}
 					anchored={anchored}
-					clickGuard={pending.id !== firstShownId.current}
 					onSubjectOpened={onSubjectOpened}
 				/>
 			</div>
@@ -516,26 +531,19 @@ function keyedTitle(label: string, shortcutId: string): string {
 	return keys ? `${label} (${keys})` : label;
 }
 
-function isTextEntry(target: EventTarget | null): boolean {
-	return target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select") !== null);
-}
-
 /** One request's content and answers; remounted per request so its check and focus start fresh. */
-function ConfirmBody({ pending, close, anchored, clickGuard, onSubjectOpened }: {
+function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpened }: {
 	pending: PendingConfirm;
+	/** Closes without the double-press guard: for the caller's abort, which is no press. */
 	close: (result: boolean | string) => void;
+	/** The user's answer, dropped while the frame's double-press guard holds. */
+	answer: (result: boolean | string) => void;
+	canAnswer: () => boolean;
 	anchored: boolean;
-	/** The body replaced another request's in a stack: ignore the tail of a double-click. */
-	clickGuard: boolean;
 	onSubjectOpened?: () => void;
 }) {
 	const t = useT();
 	const mask = useProjectPrivacy().maskClass(pending.info?.projectId);
-	const [shownAt] = useState(() => Date.now());
-	const answer = (result: boolean | string) => {
-		if (clickGuard && Date.now() - shownAt < STACK_ADVANCE_CLICK_GUARD_MS) return;
-		close(result);
-	};
 
 	const confirmLabel = pending.confirmLabel;
 	const cancelLabel = pending.cancelLabel ?? t("confirmDialog.cancel");
@@ -552,11 +560,11 @@ function ConfirmBody({ pending, close, anchored, clickGuard, onSubjectOpened }: 
 			if (document.activeElement?.tagName === "BUTTON") return;
 			e.preventDefault();
 			e.stopPropagation();
-			close(true);
+			answer(true);
 		};
 		window.addEventListener("keydown", onKey, { capture: true });
 		return () => window.removeEventListener("keydown", onKey, { capture: true });
-	}, [pending.keyboardChoice, gateActive, close]);
+	}, [pending.keyboardChoice, gateActive, answer]);
 
 	// Auto-close when the caller's signal aborts (task resolved elsewhere).
 	useEffect(() => {
@@ -599,7 +607,7 @@ function ConfirmBody({ pending, close, anchored, clickGuard, onSubjectOpened }: 
 					tone={dangerTone ? "danger" : pending.outcomeCards ? "neutral" : "accent"}
 					{...(pending.info.onClick ? {
 						onTitleClick: () => {
-							if (clickGuard && Date.now() - shownAt < STACK_ADVANCE_CLICK_GUARD_MS) return;
+							if (!canAnswer()) return;
 							try {
 								pending.info?.onClick?.();
 							} finally {
