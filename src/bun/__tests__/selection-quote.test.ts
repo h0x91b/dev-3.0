@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "../../shared/types";
 import {
+	SELECTION_QUOTE_MAX_DRAG_MS,
 	SELECTION_QUOTE_MAX_LINES,
 	SELECTION_QUOTE_WINDOW_MS,
 	createSelectionQuoteGesture,
@@ -53,16 +54,29 @@ describe("selectionQuoteLines", () => {
 		expect(selectionQuoteLines(" \n\t\n")).toEqual([]);
 	});
 
-	it("caps a huge selection", () => {
+	it("caps a huge selection and marks the cut", () => {
 		const text = Array.from({ length: SELECTION_QUOTE_MAX_LINES + 50 }, (_, i) => `line ${i}`).join("\n");
+		const lines = selectionQuoteLines(text);
+		expect(lines).toHaveLength(SELECTION_QUOTE_MAX_LINES + 1);
+		expect(lines[lines.length - 1]).toBe("> …\n");
+	});
+
+	it("does not mark a selection that fits", () => {
+		const text = Array.from({ length: SELECTION_QUOTE_MAX_LINES }, (_, i) => `line ${i}`).join("\n");
 		expect(selectionQuoteLines(text)).toHaveLength(SELECTION_QUOTE_MAX_LINES);
+	});
+
+	// An app's OSC 52 payload could carry `ESC[201~`, which would close the bracketed paste
+	// early and let the rest of the line through as typed input.
+	it("strips control characters but keeps tabs", () => {
+		expect(selectionQuoteLines("a\u001b[201~b\tc\u0007\u009bd\u007f")).toEqual(["> a[201~b\tcd\n"]);
 	});
 });
 
 describe("createSelectionQuoteGesture", () => {
 	it("claims the first copy after a Shift gesture, and only that one", () => {
 		const gesture = createSelectionQuoteGesture();
-		gesture.press(true);
+		gesture.press(true, 0);
 		gesture.release(100);
 		expect(gesture.claim(200)).toBe(true);
 		expect(gesture.claim(210)).toBe(false);
@@ -70,30 +84,58 @@ describe("createSelectionQuoteGesture", () => {
 
 	it("never claims for a plain gesture", () => {
 		const gesture = createSelectionQuoteGesture();
-		gesture.press(false);
+		gesture.press(false, 0);
 		gesture.release(100);
 		expect(gesture.claim(110)).toBe(false);
 	});
 
 	it("claims a copy that lands while the button is still down", () => {
 		const gesture = createSelectionQuoteGesture();
-		gesture.press(true);
+		gesture.press(true, 0);
 		expect(gesture.claim(10_000)).toBe(true);
 	});
 
-	it("expires once the window after the release closes", () => {
+	it("stops claiming after the window that follows the release", () => {
 		const gesture = createSelectionQuoteGesture();
-		gesture.press(true);
+		gesture.press(true, 0);
 		gesture.release(100);
 		expect(gesture.claim(100 + SELECTION_QUOTE_WINDOW_MS + 1)).toBe(false);
 	});
 
+	// A mouseup lost to a focus change must not leave the next unrelated copy claimable.
+	it("stops claiming a press whose release never arrives", () => {
+		const gesture = createSelectionQuoteGesture();
+		gesture.press(true, 0);
+		expect(gesture.claim(SELECTION_QUOTE_MAX_DRAG_MS + 1)).toBe(false);
+	});
+
 	it("a later plain press disarms a pending Shift gesture", () => {
 		const gesture = createSelectionQuoteGesture();
-		gesture.press(true);
+		gesture.press(true, 0);
 		gesture.release(100);
-		gesture.press(false);
+		gesture.press(false, 120);
 		expect(gesture.claim(150)).toBe(false);
+	});
+
+	it("expires once, only for a released Shift gesture whose window closed unclaimed", () => {
+		const gesture = createSelectionQuoteGesture();
+		gesture.press(true, 0);
+		expect(gesture.expire(SELECTION_QUOTE_WINDOW_MS + 1)).toBe(false);
+		gesture.release(100);
+		expect(gesture.expire(100 + SELECTION_QUOTE_WINDOW_MS)).toBe(false);
+		expect(gesture.expire(100 + SELECTION_QUOTE_WINDOW_MS + 1)).toBe(true);
+		expect(gesture.expire(100 + SELECTION_QUOTE_WINDOW_MS + 2)).toBe(false);
+	});
+
+	it("does not expire a claimed or a plain gesture", () => {
+		const gesture = createSelectionQuoteGesture();
+		gesture.press(true, 0);
+		gesture.release(100);
+		gesture.claim(200);
+		expect(gesture.expire(10_000)).toBe(false);
+		gesture.press(false, 20_000);
+		gesture.release(20_100);
+		expect(gesture.expire(30_000)).toBe(false);
 	});
 });
 
@@ -120,6 +162,8 @@ describe("quoteSelectionIntoAgentPane", () => {
 		expect(call).toMatchObject({ pane: "%7", serverToken: "tok-1", session: "dev3-task1234", socket: "dev3" });
 		// Literal pastes only: an Enter key would submit the user's prompt.
 		expect(call.chunks).toEqual([{ literal: "> alpha\n" }, { literal: "> beta\n" }]);
+		// The not-an-app refusal rides the same guard as the paste.
+		expect(call.requireAppTracksMouse).toBe(true);
 		expect(mocks.selectPane).toHaveBeenCalledWith("%7", expect.objectContaining({ socket: "dev3" }));
 	});
 
@@ -153,6 +197,35 @@ describe("quoteSelectionIntoAgentPane", () => {
 		mocks.backend.mockReturnValue("native");
 		expect(await quoteSelectionIntoAgentPane(task, "alpha")).toEqual({ delivered: false, reason: "native-backend" });
 		expect(mocks.sendKeysGuarded).not.toHaveBeenCalled();
+	});
+
+	// The reviewer's repro: the agent exited, its keepShell pane now runs bash without bracketed
+	// paste, and `> victim.txt was changed` + LF would truncate victim.txt.
+	it("refuses a pane whose program is not an app tracking the mouse, and sends nothing more", async () => {
+		mocks.sendKeysGuarded.mockResolvedValue({ sent: false, inMode: false, refusedNoApp: true });
+
+		const result = await quoteSelectionIntoAgentPane(task, "victim.txt was changed\nother.txt too");
+
+		expect(result).toEqual({ delivered: false, reason: "not-an-agent" });
+		expect(mocks.sendKeysGuarded).toHaveBeenCalledTimes(1);
+		expect(mocks.selectPane).not.toHaveBeenCalled();
+	});
+
+	it("reports a partial quote when a later batch is refused", async () => {
+		mocks.sendKeysGuarded
+			.mockResolvedValueOnce({ sent: true, inMode: false })
+			.mockResolvedValueOnce({ sent: false, inMode: false, refusedNoApp: true });
+		const text = Array.from({ length: 120 }, (_, i) => `l${i}`).join("\n");
+
+		expect(await quoteSelectionIntoAgentPane(task, text)).toEqual({ delivered: false, reason: "partial" });
+		expect(mocks.sendKeysGuarded).toHaveBeenCalledTimes(2);
+	});
+
+	it("reports a partial quote when a later batch throws", async () => {
+		mocks.sendKeysGuarded.mockResolvedValueOnce({ sent: true, inMode: false }).mockRejectedValueOnce(new Error("gone"));
+		const text = Array.from({ length: 120 }, (_, i) => `l${i}`).join("\n");
+
+		expect(await quoteSelectionIntoAgentPane(task, text)).toEqual({ delivered: false, reason: "partial" });
 	});
 
 	it("reports a tmux failure instead of throwing", async () => {

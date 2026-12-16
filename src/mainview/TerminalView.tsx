@@ -5,7 +5,7 @@ import { useT } from "./i18n";
 import { toast } from "./toast";
 import { api, isElectrobun } from "./rpc";
 import { getTerminalKeyOverride } from "./terminal-key-overrides";
-import { createSelectionQuoteGesture, selectionQuoteLines } from "../shared/selection-quote";
+import { createSelectionQuoteGesture, SELECTION_QUOTE_WINDOW_MS, selectionQuoteLines } from "../shared/selection-quote";
 import { pasteIntoTerminal, terminalBracketsPaste } from "./terminal-paste";
 import { inputTypesText, keyTypesText } from "./terminal-history-input";
 import { writeHoldingViewport } from "./terminal-scroll-hold";
@@ -510,7 +510,9 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 			const run = () => {
 				api.request.quoteTerminalSelection({ taskId, text })
 					.then((result) => {
-						if (!result.delivered && result.reason !== "empty") unavailable();
+						if (result.delivered || result.reason === "empty") return;
+						if (result.reason === "partial") toast.info(tRef.current("terminal.quotePartial"), { taskId });
+						else unavailable();
 					})
 					.catch(unavailable);
 			};
@@ -1601,7 +1603,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					mouseDownY = e.clientY;
 					mouseGestureDraggedRef.current = false;
 					// Shift is not encoded below, so tmux selects and copies as usual; only the quote is ours.
-					selectionQuoteRef.current.press(e.button === 0 && e.shiftKey);
+					selectionQuoteRef.current.press(e.button === 0 && e.shiftKey, performance.now());
 					const [col, row] = cellCoords(e);
 					lastDragCell = `${col};${row}`;
 					sgrMouse(e.button | altBit(e), col, row, true);
@@ -1617,6 +1619,14 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					const btn = trackedButton;
 					trackedButton = -1;
 					selectionQuoteRef.current.release(performance.now());
+					// An app that owns the mouse may select without copying; say so instead of doing nothing.
+					if (btn === 0 && mouseGestureDraggedRef.current) {
+						setTimeout(() => {
+							if (!disposed && selectionQuoteRef.current.expire(performance.now())) {
+								toast.info(tRef.current("terminal.quoteNothingCopied"), { taskId });
+							}
+						}, SELECTION_QUOTE_WINDOW_MS + 100);
+					}
 					if (!term.hasMouseTracking()) return;
 					const [col, row] = cellCoords(e);
 					sgrMouse(btn | altBit(e), col, row, false);
@@ -1815,7 +1825,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					const shift = event.button === 0 && event.shiftKey;
 					shiftSelectBypassRef.current = inTerminal && shift && !tmuxStreamRef.current && term.hasMouseTracking();
 					selectionGestureActive = inTerminal && (!term.hasMouseTracking() || shiftSelectBypassRef.current);
-					if (selectionGestureActive) selectionQuoteRef.current.press(shift);
+					if (selectionGestureActive) selectionQuoteRef.current.press(shift, performance.now());
 				} catch {
 					selectionGestureActive = false;
 					shiftSelectBypassRef.current = false;

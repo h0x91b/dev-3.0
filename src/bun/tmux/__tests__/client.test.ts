@@ -720,6 +720,43 @@ describe("sendKeysGuarded — one server command list, no check/send window", ()
 		});
 	});
 
+	// tmux brackets a paste only for an app that asked for DEC 2004; measured on 3.6a, a bash
+	// pane given `> victim.txt was changed` + LF truncated victim.txt to 0 bytes. dev3 starts
+	// agents from a wrapper shell, so pane_current_command says zsh for a live agent too; the
+	// mouse flags are what tell an agent TUI from a shell, inside the SAME guard as the paste.
+	it("ANDs an app-tracks-the-mouse condition into the one guard", async () => {
+		const { client, spawnFn } = makeClient({ stdout: "dev3-pane-input-sent\n" });
+		await client.sendKeysGuarded({ ...GUARDED, chunks: [{ literal: "> x\n" }], requireAppTracksMouse: true });
+
+		const argv = guardedArgv(spawnFn);
+		const app =
+			"#{||:#{mouse_any_flag},#{||:#{mouse_button_flag},#{||:#{mouse_standard_flag},#{mouse_all_flag}}}}";
+		expect(argv[7]).toBe(
+			"#{&&:#{&&:#{==:#{@dev3_server_token},srv-token-1}," +
+				"#{&&:#{==:#{session_name},dev3-task-abc12345}," +
+				`#{&&:#{==:#{pane_dead},0},#{==:#{pane_in_mode},0}}}},${app}}`,
+		);
+		expect(argv[9]).toContain(` dev3-pane-input-no-app:#{!:${app}}'`);
+	});
+
+	it("reports refusedNoApp when the else branch says no app tracks the mouse", async () => {
+		const shell = makeClient({ stdout: "dev3-pane-input-in-mode:0 dev3-pane-input-no-app:1\n" });
+		await expect(
+			shell.client.sendKeysGuarded({ ...GUARDED, chunks: [{ literal: "x" }], requireAppTracksMouse: true }),
+		).resolves.toEqual({ sent: false, inMode: false, refusedNoApp: true });
+		const foreign = makeClient({ stdout: "dev3-pane-input-in-mode:0 dev3-pane-input-no-app:0\n" });
+		await expect(
+			foreign.client.sendKeysGuarded({ ...GUARDED, chunks: [{ literal: "x" }], requireAppTracksMouse: true }),
+		).resolves.toEqual({ sent: false, inMode: false });
+	});
+
+	it("leaves the guard untouched without requireAppTracksMouse", async () => {
+		const { client, spawnFn } = makeClient({ stdout: "dev3-pane-input-sent\n" });
+		await client.sendKeysGuarded({ ...GUARDED, chunks: [{ literal: "x" }] });
+		expect(guardedArgv(spawnFn)[7]).not.toContain("mouse_any_flag");
+		expect(guardedArgv(spawnFn)[9]).not.toContain("dev3-pane-input-no-app");
+	});
+
 	// An unknown pane arrives as a false guard, not as an error — proved live. A non-zero
 	// exit is some OTHER tmux failure, and that is what throws.
 	it("throws a TmuxError for a tmux failure that is not a false guard", async () => {

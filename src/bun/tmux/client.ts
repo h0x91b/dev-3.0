@@ -94,6 +94,10 @@ export type TmuxPaneSighting =
 /** Printed by a guarded send if and only if the guard held and the keys went out. */
 const GUARDED_SEND_MARKER = "dev3-pane-input-sent";
 const GUARDED_SEND_IN_MODE_MARKER = "dev3-pane-input-in-mode:";
+const GUARDED_SEND_NO_APP_MARKER = "dev3-pane-input-no-app:";
+/** True while the pane's program tracks the mouse: a full-screen app, never a shell at its prompt. */
+const PANE_APP_TRACKS_MOUSE =
+	"#{||:#{mouse_any_flag},#{||:#{mouse_button_flag},#{||:#{mouse_standard_flag},#{mouse_all_flag}}}}";
 /** The server option holding this server's generation token, for its whole lifetime. */
 const SERVER_TOKEN_OPTION = "@dev3_server_token";
 /** Bound for the token command: a wedged server must not hold a session's setup open. */
@@ -735,8 +739,10 @@ export class TmuxClient {
 			timeoutMs?: number;
 			/** Kill and reap the command when this aborts. */
 			signal?: AbortSignal;
+			/** Refuse unless the pane's program tracks the mouse (see PANE_APP_TRACKS_MOUSE). */
+			requireAppTracksMouse?: boolean;
 		} & SocketOpt,
-	): Promise<{ sent: boolean; inMode: boolean }> {
+	): Promise<{ sent: boolean; inMode: boolean; refusedNoApp?: true }> {
 		if (!/^[A-Za-z0-9_.-]+$/.test(opts.session)) throw new Error(`unsafe tmux session name: ${opts.session}`);
 		if (!/^%\d+$/.test(opts.pane)) throw new Error(`unsafe tmux pane id: ${opts.pane}`);
 		if (!/^[A-Za-z0-9-]{1,64}$/.test(opts.serverToken)) throw new Error(`unsafe tmux server token: ${opts.serverToken}`);
@@ -763,6 +769,12 @@ export class TmuxClient {
 			`#{&&:#{==:#{${SERVER_TOKEN_OPTION}},${opts.serverToken}},` +
 			`#{&&:#{==:#{session_name},${opts.session}},` +
 			`#{&&:#{==:#{pane_dead},0},#{${mode}:#{pane_in_mode},0}}}}`;
+		// Checked in the same server turn as the paste, so the program cannot change in between.
+		const app = opts.requireAppTracksMouse;
+		const guard = app ? `#{&&:${identity("==")},${PANE_APP_TRACKS_MOUSE}}` : identity("==");
+		const elseReport =
+			`${GUARDED_SEND_IN_MODE_MARKER}${identity("!=")}` +
+			(app ? ` ${GUARDED_SEND_NO_APP_MARKER}#{!:${PANE_APP_TRACKS_MOUSE}}` : "");
 		// The else branch tells a scrolled-up pane from a foreign one in the same server
 		// turn: it prints 1 only when identity and liveness held and copy mode alone refused.
 		const args = [
@@ -770,9 +782,9 @@ export class TmuxClient {
 			"-t",
 			opts.pane,
 			"-F",
-			identity("=="),
+			guard,
 			[...commands, `display-message -p ${GUARDED_SEND_MARKER}`].join(" ; "),
-			`display-message -p -t ${opts.pane} '${GUARDED_SEND_IN_MODE_MARKER}${identity("!=")}'`,
+			`display-message -p -t ${opts.pane} '${elseReport}'`,
 		];
 		// One send is now several tmux commands, so `timeoutMs` is the budget for ALL of
 		// them: spending it whole on each would let one stage run past the deadline its
@@ -794,7 +806,9 @@ export class TmuxClient {
 			const result = await this.run(opts.socket, args, bounds());
 			if (result.exitCode !== 0) throw new TmuxError(args, result.exitCode, result.stderr);
 			pasted = result.stdout.includes(GUARDED_SEND_MARKER);
-			return { sent: pasted, inMode: !pasted && result.stdout.includes(`${GUARDED_SEND_IN_MODE_MARKER}1`) };
+			const inMode = !pasted && result.stdout.includes(`${GUARDED_SEND_IN_MODE_MARKER}1`);
+			const refusedNoApp = !pasted && result.stdout.includes(`${GUARDED_SEND_NO_APP_MARKER}1`);
+			return refusedNoApp ? { sent: false, inMode, refusedNoApp } : { sent: pasted, inMode };
 		} finally {
 			// `-d` dropped every buffer that was actually pasted; a refused guard or a failure
 			// leaves one behind, and a message body must not linger in the server's buffer

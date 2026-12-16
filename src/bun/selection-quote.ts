@@ -38,6 +38,7 @@ export async function quoteSelectionIntoAgentPane(task: Task, text: string): Pro
 	const { sessionName, serverToken } = pin.incarnation;
 	const socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
 
+	let deliveredAny = false;
 	try {
 		for (let start = 0; start < lines.length; start += QUOTE_LINES_PER_SEND) {
 			const send = () =>
@@ -48,6 +49,10 @@ export async function quoteSelectionIntoAgentPane(task: Task, text: string): Pro
 					socket,
 					chunks: lines.slice(start, start + QUOTE_LINES_PER_SEND).map((literal) => ({ literal })),
 					timeoutMs: QUOTE_SEND_TIMEOUT_MS,
+					// tmux brackets a paste only for an app that asked, and no format says which did.
+					// A shell that did not runs `> word …` as a redirect and truncates `word`; shells
+					// never track the mouse, every agent TUI does.
+					requireAppTracksMouse: true,
 				});
 			let result = await send();
 			// A scrolled-up pane keeps copy mode after the copy, and copy mode eats input.
@@ -55,11 +60,16 @@ export async function quoteSelectionIntoAgentPane(task: Task, text: string): Pro
 				await tmux.exitCopyMode(paneId, { socket, bestEffort: true });
 				result = await send();
 			}
-			if (!result.sent) return { delivered: false, reason: result.inMode ? "pane-busy" : "no-agent-pane" };
+			if (!result.sent) {
+				if (deliveredAny) return { delivered: false, reason: "partial" };
+				if (result.refusedNoApp) return { delivered: false, reason: "not-an-agent" };
+				return { delivered: false, reason: result.inMode ? "pane-busy" : "no-agent-pane" };
+			}
+			deliveredAny = true;
 		}
 	} catch (err) {
 		log.warn("selection quote failed", { taskId: task.id.slice(0, 8), paneId, error: String(err) });
-		return { delivered: false, reason: "failed" };
+		return { delivered: false, reason: deliveredAny ? "partial" : "failed" };
 	}
 
 	await tmux.selectWindow(paneId, { socket, bestEffort: true });

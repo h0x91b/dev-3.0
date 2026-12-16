@@ -4,7 +4,7 @@ import { checkDevServer, getDevServerStatus, restartDevServer, runDevServer, sto
 import { restartTask, resumeTask, wakeTaskShell } from "./tmux-pty/resume";
 import { dismissCloneFailures, dismissSetupFailure, rerunSetupScript } from "./tmux-pty/setup-rerun";
 import { checkWorktreeState, destroyProjectTerminal, getPortAllocations, getProjectPtyUrl, getPtyUrl, getTaskPorts, getTerminalPreview, openFileBrowser, terminalPtyStats } from "./tmux-pty/terminal-attach";
-import { exitCopyModeAllPanes, killTmuxSession, quoteTerminalSelection, listTmuxSessions, setResourceMonitorBoost, tmuxAltClickMoveCursor, tmuxLayout, tmuxPanesInMode, tmuxSearchCancel, tmuxSearchStep, tmuxSearchUpdate, tmuxWindowNavigate } from "./tmux-pty/tmux-control";
+import { exitCopyModeAllPanes, killTmuxSession, listTmuxSessions, quoteTerminalSelection, setResourceMonitorBoost, tmuxAltClickMoveCursor, tmuxLayout, tmuxPanesInMode, tmuxSearchCancel, tmuxSearchStep, tmuxSearchUpdate, tmuxWindowNavigate } from "./tmux-pty/tmux-control";
 
 export { resolveBugHunterCompareRef, buildBugHunterPrompt } from "./tmux-pty/bug-hunters";
 export { killDevServerSession, runDevServer, stopDevServer, restartDevServer, getDevServerStatus } from "./tmux-pty/dev-servers";

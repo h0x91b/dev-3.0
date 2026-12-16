@@ -20,6 +20,8 @@ const terminal = {
 	"terminal.resumeAgentSession": "Resume Session",
 	"terminal.copyHint": "Copied! Just select text in any terminal pane — it's on your clipboard automatically, no ⌘C needed.",
 	"terminal.quoteUnavailable": "Couldn't quote that into an agent prompt here. The selection is on your clipboard.",
+	"terminal.quotePartial": "Only part of the quote reached the agent prompt. The whole selection is on your clipboard.",
+	"terminal.quoteNothingCopied": "Nothing was copied from that selection, so there was nothing to quote.",
 	"terminal.filePreviewCommentSelection": "Add comment",
 	"terminal.filePreviewReviewHint": "Select text in the file to comment on it.",
 	"terminal.filePreviewReviewEmpty": "No comments on this file yet.",

@@ -944,7 +944,8 @@ export const BUILTIN_TIPS: readonly Tip[] = [
 		icon: "\u{F0B5B}", // nf-md-pencil
 		score: 3,
 		contexts: ["terminal"],
-	},	{
+	},
+	{
 		id: "builtin:tip.shift-select-quotes",
 		titleKey: "tip.shiftSelectQuotes.title",
 		bodyKey: "tip.shiftSelectQuotes.body",
