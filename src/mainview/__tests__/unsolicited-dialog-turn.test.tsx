@@ -147,4 +147,46 @@ describe("ConfirmHost with an agent's dialog", () => {
 		advance(UNSOLICITED_DIALOG_IDLE_MS);
 		expect(screen.getByText("Agent asks")).toBeInTheDocument();
 	});
+
+	it("holds a whole stack of agent requests while the user types, then shows it as one dialog", () => {
+		renderHost();
+		typeInTerminal();
+		act(() => {
+			void confirm({ title: "Complete #1", message: "M", confirmLabel: "Complete", agentInitiated: true });
+			void confirm({ title: "Complete #2", message: "M", confirmLabel: "Complete", agentInitiated: true });
+		});
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(UNSOLICITED_DIALOG_IDLE_MS);
+		expect(screen.getAllByRole("dialog")).toHaveLength(1);
+		expect(screen.getByTestId("confirm-stack-pager")).toHaveTextContent("1 of 2");
+	});
+
+	it("brings up the next request of a stack at once: the user answering is not typing elsewhere", async () => {
+		renderHost();
+		let first!: Promise<boolean>;
+		act(() => {
+			first = confirm({ title: "Complete #1", message: "M", confirmLabel: "Complete", agentInitiated: true });
+			void confirm({ title: "Complete #2", message: "M", confirmLabel: "Complete", agentInitiated: true });
+		});
+		click();
+		act(() => { screen.getByRole("button", { name: "Complete" }).click(); });
+		await act(async () => { await first; });
+		expect(screen.getByText("Complete #2")).toBeInTheDocument();
+	});
+
+	it("hides the rest of the stack when the user opens a request's task, until they are quiet again", () => {
+		renderHost();
+		const opened = vi.fn();
+		act(() => {
+			void confirm({ title: "Complete #1", message: "M", confirmLabel: "Complete", agentInitiated: true, info: { title: "Task one", onClick: opened } });
+			void confirm({ title: "Complete #2", message: "M", confirmLabel: "Complete", agentInitiated: true });
+		});
+		click();
+		act(() => { screen.getByRole("button", { name: /Task one/ }).click(); });
+		expect(opened).toHaveBeenCalledTimes(1);
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		advance(UNSOLICITED_DIALOG_IDLE_MS);
+		expect(screen.getByText("Complete #2")).toBeInTheDocument();
+	});
 });

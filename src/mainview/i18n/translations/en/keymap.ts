@@ -66,6 +66,8 @@ const keymap = {
 	"keymap.shortcut.mediaMarkerBox": "Media viewer: marker tool — box (drag)",
 	"keymap.shortcut.mediaMarkerArrow": "Media viewer: marker tool — arrow (drag from the number to the spot)",
 	"keymap.shortcut.mediaSeekStart": "Media viewer: go to the start of a video",
+	"keymap.shortcut.agentRequestPrevious": "Agent requests dialog: previous request",
+	"keymap.shortcut.agentRequestNext": "Agent requests dialog: next request",
 	"keymap.shortcut.mediaSeekEnd": "Media viewer: go to the end of a video",
 	"keymap.shortcut.toggleProjectTerminal": "Toggle Repo (project terminal and files)",
 	"keymap.shortcut.openQuickShell": "Open Quick Shell",
