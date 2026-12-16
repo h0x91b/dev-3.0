@@ -1,4 +1,3 @@
-import TurnLimitMark from "./TurnLimitMark";
 import { memo, useId, useMemo, useState, type Dispatch } from "react";
 import { COORDINATOR_TITLE, TaskRoleChip } from "./TaskRoleBand";
 import { TaskRefText } from "./TaskRefText";
@@ -17,6 +16,7 @@ import { useReducedMotion } from "../utils/useReducedMotion";
 import type { AppAction, Route } from "../state";
 import AgentLauncherBadge from "./AgentLauncherBadge";
 import LabelChip from "./LabelChip";
+import TurnLimitMark from "./TurnLimitMark";
 import { TaskMarkerItems, useTaskMarkerEntries } from "../task-markers/TaskMarkers";
 import { labelTaskMarkers, placeTaskMarkers } from "../task-markers/registry";
 import PipelineDropdown from "./PipelineDropdown";
@@ -126,7 +126,7 @@ function ActiveTaskRow({
 
 	const displayTitle = getTaskTitle(task);
 	const limitId = useId();
-	const limit = task.status === "user-questions" && task.turnLimit;
+	const limit = task.status === "user-questions" && task.usageLimit;
 	const agentSummary = [agent?.name, configLabel].filter(Boolean).join(" · ");
 	const busy = task.shuttingDown || task.preparing || moving;
 	const disabled = busy || task.hibernated;
@@ -364,9 +364,9 @@ function ActiveTaskRow({
 				{/* SIGNALS — read-only facts, plus the priority picker. */}
 				<div className="mt-1.5 flex items-center gap-1 min-w-0 flex-wrap">
 					<PriorityBadge priority={task.priority} onChange={(priority) => onSetPriority(task, priority)} />
-					<div className="inline-flex items-center gap-1.5 text-fg-3 font-mono shrink-0 text-micro leading-4">
+					<div className={`text-fg-3 font-mono ${limit ? "inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-micro leading-4" : "text-nano shrink-0"}`}>
 						#{task.seq}
-						{limit && <TurnLimitMark limit={limit} inline id={limitId} />}
+						{limit && <TurnLimitMark limit={limit} showLabel id={limitId} />}
 					</div>
 					<CompletionOfferMark task={task} testId={`sidebar-completion-offer-${task.id}`} />
 					{task.hidden && (
@@ -384,7 +384,7 @@ function ActiveTaskRow({
 					)}
 					{reviewedPr && <ReviewedPrLink pr={reviewedPr} testId={`sidebar-task-reviewed-pr-${task.id}`} />}
 					{assignedLabels.map((label) => (
-						<LabelChip key={label.id} label={label} size="sidebar" />
+						<LabelChip key={label.id} label={label} size="compact" />
 					))}
 					<VariantDots
 						groupMembers={groupMembers}

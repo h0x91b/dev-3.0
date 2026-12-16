@@ -2474,9 +2474,18 @@ describe("ActiveTasksSidebar — row context menu", () => {
 	}
 
 	it("shows the limit next to the number without inventing a reset", () => {
-		renderRow(makeTask({ status: "user-questions", turnLimit: {}, seq: 41 }));
-		expect(screen.getByText("#41")).toContainElement(screen.getByRole("img", { name: "Limit" }));
-		expect(screen.getByText("#41").closest('[role="button"]')).toHaveAccessibleDescription("Limit");
+		const row = renderRow(makeTask({ status: "user-questions", usageLimit: {}, seq: 41 }));
+		expect(within(row.container).getByText("#41")).toContainElement(screen.getByRole("img", { name: "Limit" }));
+		expect(within(row.container).getByText("#41").closest('[role="button"]')).toHaveAccessibleDescription("Limit");
+	});
+
+	it("shows the local reset date and time for a later day", () => {
+		const reset = new Date();
+		reset.setDate(reset.getDate() + 2);
+		reset.setHours(15, 40, 0, 0);
+		const row = renderRow(makeTask({ status: "user-questions", usageLimit: { resetsAt: reset.getTime() }, seq: 41 }));
+		const time = new Intl.DateTimeFormat("en", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(reset);
+		expect(within(row.container).getByText("#41").closest('[role="button"]')).toHaveAccessibleDescription(`Limit until ${time}`.replace(/\s+/g, " "));
 	});
 
 	it("opens the task menu on right-click and closes the terminal preview", async () => {

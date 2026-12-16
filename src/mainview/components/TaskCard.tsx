@@ -1,4 +1,3 @@
-import TurnLimitMark from "./TurnLimitMark";
 import { Fragment, memo, useState, useRef, useEffect, useLayoutEffect, type Dispatch } from "react";
 import { toast } from "../toast";
 import { createPortal } from "react-dom";
@@ -23,6 +22,7 @@ import { useLiveSessionStats } from "../hooks/useLiveSessionStats";
 import { launchConfigDrift } from "../../shared/session-stats";
 import { agentKey } from "../../shared/agent-adapters/families";
 import LabelChip from "./LabelChip";
+import TurnLimitMark from "./TurnLimitMark";
 import LabelPicker from "./LabelPicker";
 import PriorityBadge from "./PriorityBadge";
 import VariantDots from "./VariantDots";
@@ -1042,7 +1042,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 						</Tooltip>
 					)}
 				</span>
-				{task.status === "user-questions" && task.turnLimit && <TurnLimitMark limit={task.turnLimit} />}
+				{task.status === "user-questions" && task.usageLimit && <TurnLimitMark limit={task.usageLimit} />}
 				{agent && hasLauncherIcon && <AgentLauncherBadge agent={agent} />}
 				{/* No launcher icon means the agent is unidentifiable from the glyph
 				    alone, so its name has to be spelled out. */}

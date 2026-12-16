@@ -1142,9 +1142,9 @@ describe("task.agentHook", () => {
 			expect(codexTurnWatches.observe).not.toHaveBeenCalled();
 		});
 
-		it("attaches a limit only to the failed interactive task", async () => {
+		it("attaches a usage limit when parking a failed Codex turn", async () => {
 			await armAndFail("limited-turn", true, "You’ve hit your usage limit. Try again later.");
-			expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", turnLimit: {} }));
+			expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", usageLimit: {} }));
 		});
 
 		it("parks the task in user-questions and names the error", async () => {
@@ -1402,9 +1402,20 @@ describe("task.claudeStopFailure", () => {
 		}));
 
 		expect((response.data as { task: Task }).task.status).toBe("user-questions");
-		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", skipQuestionsBadge: true, turnLimit: expect.any(Object) }));
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", skipQuestionsBadge: true, usageLimit: expect.any(Object) }));
 		expect(pushCliAttention).not.toHaveBeenCalled(); // not suppressed → pushed live
 		expect(notifyFromCliDesktop).toHaveBeenCalledWith(expect.objectContaining({ body: LIMIT_MESSAGE }));
+	});
+
+	it("checks the error details when the last reply has no limit sentence", async () => {
+		const project = makeProject();
+		const task = makeTask({ status: "user-questions" });
+		stub(project, task);
+		await handleRequest(makeRequest("task.claudeStopFailure", {
+			taskId: task.id, projectId: project.id, error: "rate_limit",
+			lastAssistantMessage: "Working", errorDetails: LIMIT_MESSAGE,
+		}));
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ ifStatus: "user-questions", usageLimit: expect.any(Object) }));
 	});
 
 	it("raises exactly one badge for a failed turn: its own reason, not the generic questions one", async () => {

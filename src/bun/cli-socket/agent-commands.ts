@@ -1,4 +1,3 @@
-import { turnUsageLimit } from "../turn-limit";
 import { getPrimaryStopTarget } from "../../shared/types";
 import { AGENT_STATUS_HOOK_EVENTS, SELF_PARKING_HARNESSES, getAgentHookTargetStatus, hookEventStartsTurn, hookMoveKeepsCustomColumn, type AgentStatusHookEvent } from "../../shared/agent-hooks";
 import { CLAUDE_STOP_FAILURE_ERRORS, describeClaudeStopFailure, describeCodexTurnError, type ClaudeStopFailureError } from "../../shared/agent-stop-failure";
@@ -29,6 +28,7 @@ import { applyClaudeHookStatus, scheduleClaudeBackgroundExpiry } from "./claude-
 import { claudeApprovals } from "../claude-approval-state";
 import { recordTaskActivity } from "../task-activity";
 import { parkFailedTurn, raiseTurnAttention } from "../turn-attention";
+import { claudeUsageLimit, codexUsageLimit } from "../turn-limit";
 import { assertTaskHasTerminal, NO_RESUME_REFUSAL } from "../dev3-task-terminal";
 
 async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
@@ -65,7 +65,7 @@ async function codexTurnFailed(failure: CodexTurnFailure): Promise<void> {
 		// A subagent's or `codex exec`'s failed turn says nothing about the user's own conversation.
 		if (!(await isInteractiveCodexConversation(failure.sessionId, await taskCodexHomes(project, task)))) return;
 		log.info("Codex turn ended on an error", { taskId: task.id.slice(0, 8), sessionId: failure.sessionId });
-		const updated = await parkFailedTurn(project, task, describeCodexTurnError(failure.message), turnUsageLimit("codex", failure.message));
+		const updated = await parkFailedTurn(project, task, describeCodexTurnError(failure.message), codexUsageLimit(failure.message));
 		if (updated.status === "user-questions") rememberResumeStatus(`${task.id}:${failure.sessionId}`, task.status);
 	});
 }
@@ -508,7 +508,7 @@ export const agentHandlers: Record<string, Handler> = {
 	// Claude Code's StopFailure hook: an API error ended the turn, so the agent is
 	// parked at its prompt with nothing to show for it. Park the task in front of
 	// the user too — the board would otherwise keep claiming the agent is working.
-	"task.claudeStopFailure": async (params) => {
+	"task.claudeStopFailure": (params) => agentPromptLedger.run(String(params.taskId), async () => {
 		const { project, task } = await resolveTaskFromParams(params);
 		const rawError = params.error;
 		const error: ClaudeStopFailureError = CLAUDE_STOP_FAILURE_ERRORS.includes(rawError as ClaudeStopFailureError)
@@ -526,8 +526,10 @@ export const agentHandlers: Record<string, Handler> = {
 			return { task, moved: false, reason };
 		}
 
-		const limit = error === "rate_limit" ? turnUsageLimit("claude", failure.lastAssistantMessage ?? failure.errorDetails ?? "") : undefined;
+		const limit = error === "rate_limit"
+			? claudeUsageLimit(failure.lastAssistantMessage ?? "") ?? claudeUsageLimit(failure.errorDetails ?? "")
+			: undefined;
 		const updated = await parkFailedTurn(project, task, reason, limit);
 		return { task: updated, moved: updated.status === "user-questions", reason };
-	},
+	}),
 };

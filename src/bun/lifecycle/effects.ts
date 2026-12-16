@@ -109,7 +109,7 @@ export type LifecycleEffect =
 	| ({ type: "deleteTaskRecord" } & EffectPolicy)
 	| ({
 		type: "persistColumn";
-		turnLimit?: Task["turnLimit"];
+		usageLimit?: Task["usageLimit"];
 		column: LifecycleColumn;
 		patch: "status" | "statusOnly" | "custom" | "activation" | "preparation";
 		guards?: { ifStatus?: string; ifStatusNot?: string };
