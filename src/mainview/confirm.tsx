@@ -576,7 +576,8 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 	useEffect(() => onShown?.(), [onShown]);
 	// Only a press that started on Cancel picks it; Enter or Space on the autofocused button just answers.
 	const cancelPressed = useRef(false);
-	const cancelPress = { onPointerDown: () => { cancelPressed.current = true; }, onKeyDown: () => { cancelPressed.current = false; } };
+	const clearPress = () => { cancelPressed.current = false; };
+	const cancelPress = { onPointerDown: () => { cancelPressed.current = true; }, onPointerLeave: clearPress, onPointerCancel: clearPress, onBlur: clearPress, onKeyDown: clearPress };
 	const cancelByButton = () => {
 		const pressed = cancelPressed.current;
 		cancelPressed.current = false;
@@ -815,6 +816,9 @@ function OutcomeAction({
 	primary = false,
 	onClick,
 	onPointerDown,
+	onPointerLeave,
+	onPointerCancel,
+	onBlur,
 	onKeyDown,
 }: {
 	id: string;
@@ -824,6 +828,9 @@ function OutcomeAction({
 	primary?: boolean;
 	onClick: () => void;
 	onPointerDown?: () => void;
+	onPointerLeave?: () => void;
+	onPointerCancel?: () => void;
+	onBlur?: () => void;
 	onKeyDown?: () => void;
 }) {
 	return (
@@ -831,6 +838,9 @@ function OutcomeAction({
 			type="button"
 			onClick={onClick}
 			onPointerDown={onPointerDown}
+			onPointerLeave={onPointerLeave}
+			onPointerCancel={onPointerCancel}
+			onBlur={onBlur}
 			onKeyDown={onKeyDown}
 			aria-labelledby={`${id}-label`}
 			aria-describedby={`${id}-description`}
