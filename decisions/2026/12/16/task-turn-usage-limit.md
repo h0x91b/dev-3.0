@@ -10,7 +10,7 @@ An account can run out of usage while a task is idle. Opening a task clears atte
 
 ## Decision
 
-Match the usage message in codexTurnFailed or Claude rate_limit handler before notification truncation. Persist only an optional Task.usageLimit with the move to Has Questions, clearing it on a status change or hibernation because hibernation stops the session. The timestamp only controls the time label. The mark sits beside the number because the agent marker slot belongs to a separate identity line.
+Match the usage message in codexTurnFailed or Claude rate_limit handler before notification truncation. Persist only an optional Task.usageLimit with the move to Has Questions, clearing it on a column or status change or hibernation because hibernation stops the session. A bare Claude clock can roll into tomorrow only within the five-hour session window. A stale clock otherwise looks like a day-long wait. The mark sits beside the number because the agent marker slot belongs to a separate identity line.
 
 ## Risks
 

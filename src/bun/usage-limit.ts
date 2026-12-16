@@ -2,12 +2,17 @@ import { wallClockInZone, zonedTimeToUtc } from "../shared/rrule";
 import type { Task } from "../shared/types";
 import { createLogger } from "./logger";
 
-const log = createLogger("turn-limit");
+const log = createLogger("usage-limit");
 const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+const CLAUDE_SESSION_MS = 5 * 60 * 60 * 1000;
+
+function firstLine(raw: string): string {
+	return raw.trimStart().split(/\r?\n/, 1)[0].trimEnd();
+}
 
 // Codex 0.178 also reports usage_limit_exceeded for billing and unsupported plans.
 export function codexUsageLimit(raw: string, now = new Date()): Task["usageLimit"] {
-	const message = raw.trim();
+	const message = firstLine(raw);
 	if (!/^You['’]ve hit your usage limit(?:\.| for )/i.test(message)) return undefined;
 	const suffix = /try again at (.+?)\.?$/i.exec(message)?.[1];
 	if (!suffix) return {};
@@ -17,7 +22,7 @@ export function codexUsageLimit(raw: string, now = new Date()): Task["usageLimit
 }
 
 export function claudeUsageLimit(raw: string, now = new Date()): Task["usageLimit"] {
-	const message = raw.trimStart().split(/\r?\n/, 1)[0].trimEnd();
+	const message = firstLine(raw);
 	if (!/^You['’]ve hit your (?:[^·]* )?limit\b/i.test(message)
 		&& !/^You['’]re out of extra usage · resets /i.test(message)) return undefined;
 	const retryMatch = /resets (.+?)(?: \(([^)]+)\))?$/i.exec(message);
@@ -39,13 +44,14 @@ function resetTime(agent: "codex" | "claude", now: Date, dateMatch: RegExpExecAr
 	const minute = Number(minutes);
 	try {
 		const today = wallClockInZone(now, zone);
+		const overnight = agent === "claude" && !dateMatch && hour * 60 + minute <= today.hour * 60 + today.minute;
 		let { year, month, day } = today;
 		if (dateMatch) {
 			month = MONTHS.indexOf(dateMatch[1].toLowerCase()) + 1;
 			day = Number(dateMatch[2]);
 			if (dateMatch[3]) year = Number(dateMatch[3]);
 			else if (today.month === 12 && month === 1) year++;
-		} else if (agent === "claude" && hour * 60 + minute <= today.hour * 60 + today.minute) {
+		} else if (overnight) {
 			// Advance the local calendar day even when a DST change shifts the UTC offset.
 			const tomorrow = new Date(Date.UTC(year, month - 1, day + 1));
 			year = tomorrow.getUTCFullYear();
@@ -58,6 +64,7 @@ function resetTime(agent: "codex" | "claude", now: Date, dateMatch: RegExpExecAr
 			log.warn("Invalid usage reset date", { agent });
 			return {};
 		}
+		if (overnight && reset.getTime() - now.getTime() > CLAUDE_SESSION_MS) return {};
 		return reset > now ? { resetsAt: reset.getTime() } : {};
 	} catch {
 		log.warn("Invalid usage reset timezone", { agent });

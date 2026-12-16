@@ -2455,7 +2455,7 @@ describe("ActiveTasksSidebar — revealing the selected task", () => {
 	});
 });
 
-describe("ActiveTasksSidebar — row context menu", () => {
+describe("ActiveTasksSidebar — row signals and context menu", () => {
 	function renderRow(task: Task = makeTask(), navigate = vi.fn()) {
 		return render(
 			<I18nProvider>
@@ -2475,8 +2475,30 @@ describe("ActiveTasksSidebar — row context menu", () => {
 
 	it("shows the limit next to the number without inventing a reset", () => {
 		const row = renderRow(makeTask({ status: "user-questions", usageLimit: {}, seq: 41 }));
-		expect(within(row.container).getByText("#41")).toContainElement(screen.getByRole("img", { name: "Limit" }));
+		expect(within(row.container).getByText("#41").nextElementSibling).toHaveTextContent("Limit");
 		expect(within(row.container).getByText("#41").closest('[role="button"]')).toHaveAccessibleDescription("Limit");
+	});
+
+	it("hides the usage limit after the task resumes", () => {
+		const row = renderRow(makeTask({ status: "in-progress", usageLimit: {} }));
+		expect(within(row.container).queryByText("Limit")).toBeNull();
+	});
+
+	it("keeps the usage limit without an elapsed time", () => {
+		const row = renderRow(makeTask({ status: "user-questions", usageLimit: { resetsAt: 1 } }));
+		expect(within(row.container).getByText("Limit")).toBeInTheDocument();
+	});
+
+	it("shows only the local time for a usage limit resetting today", () => {
+		vi.useFakeTimers();
+		try {
+			vi.setSystemTime(new Date(2026, 11, 16, 10));
+			const reset = new Date(2026, 11, 16, 15, 40);
+			const row = renderRow(makeTask({ status: "user-questions", usageLimit: { resetsAt: reset.getTime() } }));
+			expect(within(row.container).getByText(/Limit until 03:40 PM/)).toBeInTheDocument();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("shows the local reset date and time for a later day", () => {

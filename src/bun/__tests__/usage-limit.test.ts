@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { claudeUsageLimit, codexUsageLimit } from "../turn-limit";
+import { claudeUsageLimit, codexUsageLimit } from "../usage-limit";
 
 const warn = vi.hoisted(() => vi.fn());
 vi.mock("../logger", () => ({ createLogger: () => ({ warn }) }));
@@ -8,7 +8,7 @@ const now = new Date(2026, 11, 16, 10);
 const codex = "You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again";
 
 it("reads the complete Codex 0.178 retry suffix, including a different day", () => {
-	expect(codexUsageLimit(codex + " at 3:40 PM.", now)).toEqual({ resetsAt: new Date(2026, 11, 16, 15, 40).getTime() });
+	expect(codexUsageLimit(codex + " at 3:40 PM.\nMore details", now)).toEqual({ resetsAt: new Date(2026, 11, 16, 15, 40).getTime() });
 	expect(codexUsageLimit(codex + " at 3:40 AM.", now)).toEqual({});
 	expect(codexUsageLimit(codex + " at Dec 21st, 2026 12:05 AM.", now)).toEqual({ resetsAt: new Date(2026, 11, 21, 0, 5).getTime() });
 	expect(codexUsageLimit(codex + " later.", now)).toEqual({});
@@ -23,6 +23,8 @@ it("reads Claude's reset before the usage credits instructions", () => {
 it.each([
 	["12am (Asia/Tokyo)", "2026-12-31T14:00Z", "2026-12-31T15:00Z"],
 	["2am (UTC)", "2026-12-31T23:00Z", "2027-01-01T02:00Z"],
+	["3:40am (UTC)", "2026-12-16T23:00Z", "2026-12-17T03:40Z"],
+	["4am (UTC)", "2026-12-16T23:00Z", "2026-12-17T04:00Z"],
 	["3:40am (Europe/London)", "2026-03-28T23:00Z", "2026-03-29T02:40Z"],
 	["Oct 25 at 4pm (America/Toronto)", "2026-10-24T10:00Z", "2026-10-25T20:00Z"],
 	["Jul 31, 2am (UTC)", "2026-07-30T10:00Z", "2026-07-31T02:00Z"],
@@ -35,6 +37,14 @@ it.each([
 it.each(["Nov 31 at 2am", "Jul 31, 2am", "Oct 25 at 8am"])("ignores impossible or past Claude resets at %s", (suffix) => {
 	const message = "You've hit your weekly limit · resets " + suffix + " (UTC)";
 	expect(claudeUsageLimit(message, new Date("2026-10-25T10:00Z"))).toEqual({});
+});
+
+it.each([
+	["7pm (UTC)", "2026-12-16T19:35Z"],
+	["2am (UTC)", "2026-12-16T10:00Z"],
+	["3:40am (Europe/London)", "2026-10-24T22:00Z"],
+])("does not roll %s beyond the five-hour session window", (suffix, current) => {
+	expect(claudeUsageLimit("You've hit your session limit · resets " + suffix, new Date(current))).toEqual({});
 });
 
 it("recognizes extra usage only with an explicit reset", () => {

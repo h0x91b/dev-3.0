@@ -28,7 +28,7 @@ import { applyClaudeHookStatus, scheduleClaudeBackgroundExpiry } from "./claude-
 import { claudeApprovals } from "../claude-approval-state";
 import { recordTaskActivity } from "../task-activity";
 import { parkFailedTurn, raiseTurnAttention } from "../turn-attention";
-import { claudeUsageLimit, codexUsageLimit } from "../turn-limit";
+import { claudeUsageLimit, codexUsageLimit } from "../usage-limit";
 import { assertTaskHasTerminal, NO_RESUME_REFUSAL } from "../dev3-task-terminal";
 
 async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
@@ -526,9 +526,11 @@ export const agentHandlers: Record<string, Handler> = {
 			return { task, moved: false, reason };
 		}
 
-		const limit = error === "rate_limit"
-			? claudeUsageLimit(failure.lastAssistantMessage ?? "") ?? claudeUsageLimit(failure.errorDetails ?? "")
-			: undefined;
+		let limit: Task["usageLimit"];
+		if (error === "rate_limit") {
+			limit = claudeUsageLimit(failure.lastAssistantMessage ?? "");
+			if (!limit?.resetsAt && failure.errorDetails) limit = claudeUsageLimit(failure.errorDetails) ?? limit;
+		}
 		const updated = await parkFailedTurn(project, task, reason, limit);
 		return { task: updated, moved: updated.status === "user-questions", reason };
 	}),

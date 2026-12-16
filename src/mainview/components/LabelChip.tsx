@@ -9,12 +9,12 @@ interface LabelChipProps {
 }
 
 function LabelChip({ label, size = "xs", active = false, onClick, onRemove }: LabelChipProps) {
-	const isExtraSmall = size !== "sm";
+	const isSmall = size !== "sm";
 
 	return (
 		<span
 			className={`group/chip touch-inline inline-flex items-center justify-center rounded-full transition-colors ${
-				isExtraSmall ? "text-dense" : "text-xs"
+				isSmall ? "text-dense" : "text-xs"
 			}`}
 			style={
 				active
@@ -31,8 +31,8 @@ function LabelChip({ label, size = "xs", active = false, onClick, onRemove }: La
 				type="button"
 				onClick={onClick}
 				className={`touch-inline inline-flex items-center justify-center gap-[3px] rounded-full transition-colors ${
-					size === "compact" ? "pl-1" : isExtraSmall ? "pl-1 py-px" : "pl-2 py-0.5"
-				} ${onRemove ? (isExtraSmall ? "pr-0.5 [@media(hover:none)]:pr-1" : "pr-1 [@media(hover:none)]:pr-2") : (isExtraSmall ? "pr-1" : "pr-2")} ${
+					size === "compact" ? "pl-1" : isSmall ? "pl-1 py-px" : "pl-2 py-0.5"
+				} ${onRemove ? (isSmall ? "pr-0.5 [@media(hover:none)]:pr-1" : "pr-1 [@media(hover:none)]:pr-2") : (isSmall ? "pr-1" : "pr-2")} ${
 					onClick ? "cursor-pointer" : "cursor-default"
 				}`}
 				title={label.name}
@@ -40,8 +40,8 @@ function LabelChip({ label, size = "xs", active = false, onClick, onRemove }: La
 				<span
 					className="rounded-full flex-shrink-0"
 					style={{
-						width: isExtraSmall ? 4 : 6,
-						height: isExtraSmall ? 4 : 6,
+						width: isSmall ? 4 : 6,
+						height: isSmall ? 4 : 6,
 						background: active ? "rgba(255,255,255,0.8)" : label.color,
 					}}
 				/>
@@ -60,7 +60,7 @@ function LabelChip({ label, size = "xs", active = false, onClick, onRemove }: La
 						onRemove(e);
 					}}
 					className={`touch-inline opacity-0 group-hover/chip:opacity-100 [@media(hover:none)]:hidden flex items-center justify-center rounded-full transition-[opacity,background-color,color] flex-shrink-0 ${
-						isExtraSmall ? "w-3 h-3 mr-0.5" : "w-4 h-4 mr-1"
+						isSmall ? "w-3 h-3 mr-0.5" : "w-4 h-4 mr-1"
 					}`}
 					style={{
 						background: active ? "rgba(255,255,255,0.25)" : `${label.color}30`,
@@ -83,7 +83,7 @@ function LabelChip({ label, size = "xs", active = false, onClick, onRemove }: La
 						fill="none"
 						stroke="currentColor"
 						strokeWidth={3}
-						style={{ width: isExtraSmall ? 7 : 8, height: isExtraSmall ? 7 : 8 }}
+						style={{ width: isSmall ? 7 : 8, height: isSmall ? 7 : 8 }}
 					>
 						<path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
 					</svg>

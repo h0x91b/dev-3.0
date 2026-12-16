@@ -16,7 +16,7 @@ import { useReducedMotion } from "../utils/useReducedMotion";
 import type { AppAction, Route } from "../state";
 import AgentLauncherBadge from "./AgentLauncherBadge";
 import LabelChip from "./LabelChip";
-import TurnLimitMark from "./TurnLimitMark";
+import UsageLimitMark, { taskUsageLimit } from "./UsageLimitMark";
 import { TaskMarkerItems, useTaskMarkerEntries } from "../task-markers/TaskMarkers";
 import { labelTaskMarkers, placeTaskMarkers } from "../task-markers/registry";
 import PipelineDropdown from "./PipelineDropdown";
@@ -126,7 +126,7 @@ function ActiveTaskRow({
 
 	const displayTitle = getTaskTitle(task);
 	const limitId = useId();
-	const limit = task.status === "user-questions" && task.usageLimit;
+	const usageLimit = taskUsageLimit(task);
 	const agentSummary = [agent?.name, configLabel].filter(Boolean).join(" · ");
 	const busy = task.shuttingDown || task.preparing || moving;
 	const disabled = busy || task.hibernated;
@@ -212,7 +212,7 @@ function ActiveTaskRow({
 			role="button"
 			tabIndex={task.shuttingDown ? -1 : 0}
 			aria-disabled={task.shuttingDown || undefined}
-			aria-describedby={limit ? limitId : undefined}
+			aria-describedby={usageLimit ? limitId : undefined}
 			// The row's explicit name overrides its descendants, so the role and
 			// the markers only reach assistive tech from here.
 			aria-label={
@@ -364,10 +364,8 @@ function ActiveTaskRow({
 				{/* SIGNALS — read-only facts, plus the priority picker. */}
 				<div className="mt-1.5 flex items-center gap-1 min-w-0 flex-wrap">
 					<PriorityBadge priority={task.priority} onChange={(priority) => onSetPriority(task, priority)} />
-					<div className={`text-fg-3 font-mono ${limit ? "inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-micro leading-4" : "text-nano shrink-0"}`}>
-						#{task.seq}
-						{limit && <TurnLimitMark limit={limit} showLabel id={limitId} />}
-					</div>
+					<div className={usageLimit ? "text-micro leading-4 text-fg-3 font-mono shrink-0" : "text-nano text-fg-3 font-mono shrink-0"}>#{task.seq}</div>
+					{usageLimit && <UsageLimitMark limit={usageLimit} showLabel id={limitId} />}
 					<CompletionOfferMark task={task} testId={`sidebar-completion-offer-${task.id}`} />
 					{task.hidden && (
 						<Tooltip content={t("task.hiddenFromSidebar")}>

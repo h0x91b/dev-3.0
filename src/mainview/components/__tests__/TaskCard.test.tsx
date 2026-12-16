@@ -238,7 +238,7 @@ function renderCard(
 describe("TaskCard", () => {
 	it("keeps the usage limit icon-only on the board", () => {
 		renderCard(makeTask({ status: "user-questions", usageLimit: {} }));
-		const mark = screen.getByRole("img", { name: "Limit" });
+		const mark = screen.getByRole("img", { name: "Usage limit reached" });
 		expect(mark.textContent).toBe("");
 		expect(screen.getByTestId("task-card-identity")).toContainElement(mark);
 	});

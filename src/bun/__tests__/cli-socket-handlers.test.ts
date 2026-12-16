@@ -1418,6 +1418,25 @@ describe("task.claudeStopFailure", () => {
 		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ ifStatus: "user-questions", usageLimit: expect.any(Object) }));
 	});
 
+	it("fills a missing reset from the error details without losing the limit marker", async () => {
+		const project = makeProject();
+		const task = makeTask({ status: "user-questions" });
+		stub(project, task);
+		vi.setSystemTime(new Date("2026-12-16T10:00Z"));
+		try {
+			for (const errorDetails of [LIMIT_MESSAGE, "HTTP 429"]) {
+				await handleRequest(makeRequest("task.claudeStopFailure", {
+					taskId: task.id, projectId: project.id, error: "rate_limit",
+					lastAssistantMessage: "You've hit your session limit", errorDetails,
+				}));
+				const usageLimit = errorDetails === LIMIT_MESSAGE ? { resetsAt: Date.parse("2026-12-16T13:40Z") } : {};
+				expect(moveTask).toHaveBeenLastCalledWith(expect.objectContaining({ usageLimit }));
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("raises exactly one badge for a failed turn: its own reason, not the generic questions one", async () => {
 		const project = makeProject();
 		const task = makeTask({ status: "in-progress" });

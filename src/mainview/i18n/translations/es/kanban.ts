@@ -210,6 +210,7 @@ const kanban = {
 	"task.age.unchangedSinceCreated": "En esta columna desde que se creó",
 	"task.confirmCancel": "¿Cancelar tarea \"{title}\"?",
 	"task.variant": "#{n}",
+	"task.usageLimitReached": "Límite de uso alcanzado",
 	"task.limit": "Límite",
 	"task.limitUntil": "Límite hasta {time}",
 	"task.attempt": "Variante {n}",
