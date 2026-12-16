@@ -20139,3 +20139,16 @@ describe("handlers.rendererHeartbeat", () => {
 		expect(sampleClients(Date.now())).toEqual([]);
 	});
 });
+
+describe("replayed agent-request dialogs", () => {
+	it("keep the asking task's id, so a variant's link opens that variant after a reload", async () => {
+		const { createAgentRequest, resolveAgentRequest, _resetAgentRequestsForTests } = await import("../agent-requests");
+		_resetAgentRequestsForTests();
+		const requester = { taskId: "asker-7-2", seq: 7, title: "Asker", senderId: null, variantIndex: 2, projectId: "proj-1", sameBoard: true };
+		const subject = buildTaskDialogSubject(makeTask({ id: "task-1" }), makeProject());
+		const { requestId } = createAgentRequest("cancel", "task-1", "proj-1", { dialog: { taskTitle: "t", subject, requester } });
+		const [replayed] = await handlers.listPendingCancellationRequests();
+		expect(replayed.requester).toEqual({ seq: 7, title: "Asker", taskId: "asker-7-2", variantIndex: 2, projectId: "proj-1", sameBoard: true });
+		resolveAgentRequest(requestId, { approved: false });
+	});
+});
