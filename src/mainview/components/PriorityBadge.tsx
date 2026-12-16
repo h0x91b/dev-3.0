@@ -61,6 +61,10 @@ function PriorityBadge({ priority, onChange, size = "xs", className = "" }: Prio
 					e.stopPropagation();
 					setOpen((v) => !v);
 				}}
+				// Rows that host the badge open their task on Enter/Space; those keys are the badge's.
+				onKeyDown={(e) => {
+					if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+				}}
 				className={`${baseCls} transition-colors hover:brightness-110 focus-visible:ring-1 focus-visible:ring-accent/60 ${sizeCls} ${style.badge} ${className}`}
 			>
 				{level}

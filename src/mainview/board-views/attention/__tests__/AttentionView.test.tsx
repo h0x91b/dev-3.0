@@ -25,6 +25,7 @@ vi.mock("../../../rpc", () => ({
 			setBoardViewState: vi.fn(async ({ state }) => state),
 			getBoardFilterState: vi.fn().mockResolvedValue({ visibility: "all" }),
 			setBoardFilterState: vi.fn(async ({ state }) => state),
+			setTaskPriority: vi.fn(async () => []),
 		},
 	},
 }));
@@ -147,6 +148,16 @@ describe("Attention board view", () => {
 		fireEvent.click(screen.getAllByTestId("attention-row").find((row) => row.dataset.taskId === "t2")!);
 		expect(navigate).toHaveBeenCalledTimes(1);
 		expect(Object.values(navigate.mock.calls[0][0])).toContain("t2");
+	});
+
+	it("re-prioritises from the row's badge without opening the task", async () => {
+		const navigate = renderAttentionBoard();
+		await screen.findByTestId("attention-view");
+		const row = screen.getAllByTestId("attention-row").find((r) => r.dataset.taskId === "t2")!.closest("li")!;
+		fireEvent.click(within(row).getByRole("button", { name: /Priority P1/ }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /P0/ }));
+		await waitFor(() => expect(api.request.setTaskPriority).toHaveBeenCalledWith({ taskId: "t2", projectId: "p1", priority: "P0" }));
+		expect(navigate).not.toHaveBeenCalled();
 	});
 
 	it("does not open the task on a macOS Ctrl+click, which is a right click", async () => {

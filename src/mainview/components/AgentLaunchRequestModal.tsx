@@ -18,6 +18,7 @@ import ResumeAccountPicker, { isClaudePane, savedResumeAccount } from "./ResumeA
 import AgentPickerSkeleton from "./AgentPickerSkeleton";
 import MemoryPressureBanner from "./MemoryPressureBanner";
 import TaskDialogSubjectCard from "./TaskDialogSubjectCard";
+import { useTaskPriorityEditor } from "../hooks/useTaskPriorityEditor";
 import ApprovalReasonNote from "./ApprovalReasonNote";
 import OpenDependenciesNote from "./OpenDependenciesNote";
 
@@ -265,6 +266,13 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	// neither offers a choice and there is nothing to vet here.
 	const sessionAction = request.sessionAction;
 	const noAgentChoice = request.resume != null || sessionAction != null;
+	// Only a launch decides the priority a task starts on. An extra agent, a resume or a
+	// session action acts on a task that already runs, so its badge edits that task now.
+	const editsLiveTask = request.spawn != null || noAgentChoice;
+	const [livePriority, changeLivePriority] = useTaskPriorityEditor(
+		editsLiveTask ? { taskId: request.taskId, projectId: request.projectId } : undefined,
+		request.subject.priority,
+	);
 	const missing = noAgentChoice ? undefined : variants
 		.map((variant, index) => ({ index, agent: agents.find((a) => a.id === variant.agentId) }))
 		.find(({ agent }) => agent && agentAvailability.some((a) => a.agentId === agent.id && !a.installed));
@@ -365,8 +373,8 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						projectName={request.subject.projectName}
 						projectId={request.projectId}
 						taskId={request.taskId}
-						priority={priority}
-						onPriorityChange={request.spawn || noAgentChoice ? undefined : (next) => {
+						priority={editsLiveTask ? livePriority : priority}
+						onPriorityChange={editsLiveTask ? changeLivePriority : (next) => {
 							setPriority(next);
 							reportChoice({ variants, priority: next });
 						}}

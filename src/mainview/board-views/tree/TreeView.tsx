@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Context } from "cordis";
-import type { Project, Task } from "../../../shared/types";
+import type { Project, Task, TaskPriority } from "../../../shared/types";
 import { getTaskTitle, isCoordinatorTask, taskSeqLabel } from "../../../shared/types";
 import { useT } from "../../i18n";
 import PriorityBadge from "../../components/PriorityBadge";
@@ -161,9 +161,10 @@ interface RowProps {
 	showProject: boolean;
 	projectName(id: string): string;
 	onToggle(row: TreeRow): void;
+	onSetPriority(taskId: string, priority: TaskPriority): void;
 }
 
-function RowBody({ row, narrow, projectById, showProject, projectName, onToggle }: RowProps) {
+function RowBody({ row, narrow, projectById, showProject, projectName, onToggle, onSetPriority }: RowProps) {
 	const t = useT();
 	const { node } = row;
 	const hasChildren = node.children.length > 0;
@@ -211,7 +212,7 @@ function RowBody({ row, narrow, projectById, showProject, projectName, onToggle 
 			</span>
 		</>
 	) : (
-		<TaskContent node={node} narrow={narrow} nested={nested} project={projectById.get(node.tasks[0].projectId)} showProject={showProject} projectName={projectName} />
+		<TaskContent node={node} narrow={narrow} nested={nested} project={projectById.get(node.tasks[0].projectId)} showProject={showProject} projectName={projectName} onSetPriority={onSetPriority} />
 	);
 
 	return (
@@ -245,13 +246,14 @@ function EpicGroupContent({ node }: { node: Extract<TreeNode, { kind: "group" }>
 	);
 }
 
-function TaskContent({ node, narrow, nested, project, showProject, projectName }: {
+function TaskContent({ node, narrow, nested, project, showProject, projectName, onSetPriority }: {
 	node: Extract<TreeNode, { kind: "task" }>;
 	narrow: boolean;
 	nested: ReactNode;
 	project: Project | undefined;
 	showProject: boolean;
 	projectName(id: string): string;
+	onSetPriority(taskId: string, priority: TaskPriority): void;
 }) {
 	const lead = node.tasks[0];
 	const variants = node.tasks.length > 1;
@@ -271,7 +273,7 @@ function TaskContent({ node, narrow, nested, project, showProject, projectName }
 			<span className={narrow ? "flex-shrink-0" : "w-28 flex-shrink-0"}>
 				<StatusMark task={lead} project={project} compact={narrow} />
 			</span>
-			{!narrow && <PriorityBadge priority={lead.priority} />}
+			{!narrow && <PriorityBadge priority={lead.priority} onChange={(priority) => onSetPriority(lead.id, priority)} />}
 			{!narrow && (
 				<span className="w-10 flex-shrink-0 text-right text-xs tabular-nums text-fg-3" title={activity ? new Date(activity).toLocaleString() : undefined}>
 					{activity ? compactAge(new Date(activity).toISOString()) : ""}
@@ -289,6 +291,7 @@ function TaskContent({ node, narrow, nested, project, showProject, projectName }
 export function TreeView(_props: { ctx: Context }) {
 	const t = useT();
 	const board = useBoard();
+	const setPriority = useCallback((taskId: string, priority: TaskPriority) => void board.setPriority(taskId, priority), [board]);
 	const [layout, setLayout] = useTreeLayout(board);
 	const roots = useTaskForest(board, layout);
 	const expanded = openKeys(roots, layout);
@@ -432,7 +435,7 @@ export function TreeView(_props: { ctx: Context }) {
 							className={`absolute left-0 top-0 w-full cursor-pointer rounded-md px-2 outline-none ${isPinnedCoordinatorNode(node) ? COORDINATOR_ROW : item.index % 2 === 1 ? ZEBRA_ROW : ""} hover:bg-raised-hover focus-visible:bg-raised-hover focus-visible:shadow-[inset_2px_0_0_rgb(var(--accent))] ${narrow ? "border-b border-edge/50" : ""}`}
 							style={{ height: rowHeight, transform: `translateY(${item.start}px)` }}
 						>
-							<RowBody row={row} narrow={narrow} projectById={projectById} showProject={showProject} projectName={projectName} onToggle={onToggle} />
+							<RowBody row={row} narrow={narrow} projectById={projectById} showProject={showProject} projectName={projectName} onToggle={onToggle} onSetPriority={setPriority} />
 						</div>
 					);
 				})}
