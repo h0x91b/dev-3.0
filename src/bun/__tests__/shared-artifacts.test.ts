@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -14,6 +14,16 @@ vi.mock("../paths", () => ({
 	DEV3_HOME: TEST_HOME,
 	OPS_DIR: `${TEST_HOME}/ops`,
 }));
+
+const linkState = vi.hoisted(() => ({ error: null as NodeJS.ErrnoException | null }));
+vi.mock("node:fs", async (importOriginal) => {
+	const fs = await importOriginal<typeof import("node:fs")>();
+	const linkSync: typeof fs.linkSync = (existing, target) => {
+		if (linkState.error) throw linkState.error;
+		return fs.linkSync(existing, target);
+	};
+	return { ...fs, default: { ...fs, linkSync }, linkSync };
+});
 
 const SRC_DIR = mkdtempSync(join(tmpdir(), "dev3-artifact-src-"));
 
@@ -833,6 +843,42 @@ describe("large assets shared across versions", () => {
 		const fake = [{ name: "hero.png", storedPath: outside.clip, originalPath: outside.clip, mime: "image/png", bytes: 2 * MB }];
 		const linked = saveSharedArtifact({ path: "/my/project" }, outside.html, [outside.clip], "Outside", { reuseFrom: () => fake });
 		expect(statSync(linked.assets[0].storedPath).ino).not.toBe(statSync(outside.clip).ino);
+	});
+
+	it("dates the shared file to the newest publish, so a cleanup by age never takes it early", () => {
+		const { html, clip } = publishPair("age", Buffer.alloc(2 * MB, 6));
+		const first = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck");
+		const old = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+		utimesSync(first.assets[0].storedPath, old, old);
+		const second = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck", { reuseFrom: () => first.assets });
+		expect(statSync(second.assets[0].storedPath).nlink).toBe(2);
+		expect(Date.now() - statSync(second.assets[0].storedPath).mtimeMs).toBeLessThan(60_000);
+	});
+
+	it("copies when the filesystem refuses the hard link (another volume, FAT, a share)", () => {
+		const { html, clip } = publishPair("exdev", Buffer.alloc(2 * MB, 8));
+		const first = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck");
+		const reused: string[] = [];
+		linkState.error = Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" });
+		try {
+			const second = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck", { reuseFrom: () => first.assets, onReuse: (asset) => reused.push(asset.name) });
+			expect(reused).toEqual([]);
+			expect(statSync(second.assets[0].storedPath).nlink).toBe(1);
+			expect(readFileSync(second.assets[0].storedPath).equals(Buffer.alloc(2 * MB, 8))).toBe(true);
+		} finally {
+			linkState.error = null;
+		}
+	});
+
+	it("never links to a folder that is merely named shared-artifacts, such as one inside a task worktree", () => {
+		const { html, clip } = publishPair("lookalike", Buffer.alloc(2 * MB, 9));
+		const lookalike = join(TEST_HOME, "worktrees", "some-slug", "abcd1234", "worktree", "shared-artifacts", "00000000-0000-4000-8000-000000000000", "hero.png");
+		mkdirSync(dirname(lookalike), { recursive: true });
+		writeFileSync(lookalike, Buffer.alloc(2 * MB, 9));
+		const fake = [{ name: "hero.png", storedPath: lookalike, originalPath: clip, mime: "image/png", bytes: 2 * MB }];
+		const saved = saveSharedArtifact({ path: "/my/project" }, html, [clip], "Deck", { reuseFrom: () => fake });
+		expect(statSync(saved.assets[0].storedPath).ino).not.toBe(statSync(lookalike).ino);
+		expect(statSync(lookalike).nlink).toBe(1);
 	});
 
 	it("falls back to a copy when the earlier version's file has gone", () => {

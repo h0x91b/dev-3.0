@@ -1,10 +1,13 @@
 import {
 	copyFileSync,
 	existsSync,
+	closeSync,
 	linkSync,
 	lstatSync,
 	mkdirSync,
+	openSync,
 	readFileSync,
+	readSync,
 	realpathSync,
 	rmSync,
 	statSync,
@@ -32,6 +35,9 @@ const ASSET_EXTS = new Set(SHARED_ARTIFACT_ASSET_EXTS);
 const MEDIA_EXTS = new Set(SHARED_MEDIA_EXTS);
 /** Below this an asset is copied without hashing: a link would save almost nothing. */
 export const ARTIFACT_ASSET_REUSE_MIN_BYTES = 1024 * 1024;
+const ARTIFACT_DIR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Distinct earlier copies hashed per asset, newest first: bounds the main-thread cost of a miss. */
+const MAX_REUSE_CANDIDATES = 3;
 const MIME_BY_EXT: Record<string, string> = {
 	css: "text/css",
 	js: "text/javascript",
@@ -118,7 +124,40 @@ export interface SaveSharedArtifactOptions {
 }
 
 function sha256File(path: string): string {
-	return createHash("sha256").update(readFileSync(path)).digest("hex");
+	const hash = createHash("sha256");
+	const chunk = Buffer.allocUnsafe(1024 * 1024);
+	const fd = openSync(path, "r");
+	try {
+		for (let read = readSync(fd, chunk); read > 0; read = readSync(fd, chunk)) hash.update(chunk.subarray(0, read));
+	} finally {
+		closeSync(fd);
+	}
+	return hash.digest("hex");
+}
+
+/**
+ * The real path of a file inside one artifact folder of THIS project's own stores
+ * (`<root>/shared-artifacts/<uuid>/…`, home or in-project), else null. A folder that
+ * merely has that name — inside a task worktree, say — never qualifies.
+ */
+function ownArtifactStoreFile(project: StorageProject, path: string): string | null {
+	let real: string;
+	try {
+		real = realpathSync.native(path);
+	} catch {
+		return null;
+	}
+	for (const location of [undefined, "project"] as const) {
+		let store: string;
+		try {
+			store = realpathSync.native(`${projectWorktreesRoot(DEV3_HOME, project.path, location)}/shared-artifacts`);
+		} catch {
+			continue;
+		}
+		const parts = relative(store, real).split(sep);
+		if (parts.length >= 2 && ARTIFACT_DIR_ID.test(parts[0]) && !parts.includes("..")) return real;
+	}
+	return null;
 }
 
 /**
@@ -128,8 +167,14 @@ function sha256File(path: string): string {
  * file, and deleting either version leaves the other intact.
  * decisions/2026/12/16/dedupe-artifact-assets-with-hard-links.md
  */
-function storeArtifactAsset(source: string, target: string, bytes: number, candidates: readonly SharedArtifactAsset[]): boolean {
-	const prior = bytes >= ARTIFACT_ASSET_REUSE_MIN_BYTES ? identicalStoredAsset(source, bytes, candidates) : null;
+function storeArtifactAsset(
+	project: StorageProject,
+	source: string,
+	target: string,
+	bytes: number,
+	candidates: readonly SharedArtifactAsset[],
+): boolean {
+	const prior = bytes >= ARTIFACT_ASSET_REUSE_MIN_BYTES ? identicalStoredAsset(project, source, bytes, candidates) : null;
 	if (prior) {
 		try {
 			linkSync(prior, target);
@@ -139,7 +184,7 @@ function storeArtifactAsset(source: string, target: string, bytes: number, candi
 			utimesSync(target, now, now);
 			return true;
 		} catch {
-			// A filesystem without hard links, or the earlier copy just went away.
+			// A filesystem without hard links (EXDEV, FAT, a share), or the copy just went away.
 			rmSync(target, { force: true });
 		}
 	}
@@ -148,12 +193,14 @@ function storeArtifactAsset(source: string, target: string, bytes: number, candi
 }
 
 /** An earlier version's stored copy with the same bytes as `source`, if any; each inode is hashed once. */
-function identicalStoredAsset(source: string, bytes: number, candidates: readonly SharedArtifactAsset[]): string | null {
+function identicalStoredAsset(project: StorageProject, source: string, bytes: number, candidates: readonly SharedArtifactAsset[]): string | null {
 	let sourceHash: string | null = null;
 	const tried = new Set<string>();
 	for (const candidate of candidates) {
-		if (candidate.bytes !== bytes || !isStoredArtifactPath(candidate.storedPath)) continue;
-		const prior = resolvePath(candidate.storedPath);
+		if (tried.size >= MAX_REUSE_CANDIDATES) break;
+		if (candidate.bytes !== bytes || !isAbsolute(candidate.storedPath)) continue;
+		const prior = ownArtifactStoreFile(project, candidate.storedPath);
+		if (!prior) continue;
 		try {
 			const stat = lstatSync(prior);
 			const inode = `${stat.dev}:${stat.ino}`;
@@ -243,7 +290,7 @@ export function saveSharedArtifact(
 		const assets: SharedArtifactAsset[] = validatedAssets.map(({ path, name, ext, stat }) => {
 			const assetPath = resolvePath(dir, name);
 			mkdirSync(dirname(assetPath), { recursive: true });
-			if (storeArtifactAsset(path, assetPath, stat.size, candidates)) options?.onReuse?.({ name, bytes: stat.size });
+			if (storeArtifactAsset(project, path, assetPath, stat.size, candidates)) options?.onReuse?.({ name, bytes: stat.size });
 			return { name, storedPath: assetPath, originalPath: path, mime: MIME_BY_EXT[ext], bytes: stat.size };
 		});
 		const record: SharedArtifact = {
@@ -307,8 +354,6 @@ export function sharedArtifactHtmlPath(artifact: SharedArtifact): string {
 	if (!existsSync(artifact.storedPath)) throw new SharedArtifactError("Artifact file is missing");
 	return artifact.storedPath;
 }
-
-const ARTIFACT_DIR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * The remote tab link's scope: the artifact's own stored folder, so the page's

@@ -224,6 +224,15 @@ describe("show-artifact", () => {
 		expect(mockSend).not.toHaveBeenCalled();
 	});
 
+	it("names a directory's index.html, not the directory, when the page itself is too large", async () => {
+		const report = join(DIR, "big-page-dir");
+		mkdirSync(report, { recursive: true });
+		writeFileSync(join(report, "index.html"), Buffer.alloc(51 * 1024 * 1024));
+		await expect(handleShowArtifact([report], SOCKET, CTX)).rejects.toThrow("EXIT_55");
+		expect(stderrSpy.mock.calls.join("")).toMatch(/big-page-dir\/index\.html is 51 MB \(max 50 MB for the page itself\)/);
+		expect(stderrSpy.mock.calls.join("")).not.toContain("move unused sources");
+	});
+
 	it("refuses assets that each fit but together pass the 100 MB cap", async () => {
 		const images = ["a", "b", "c", "d", "e"].map((name) => {
 			const path = join(DIR, `big-${name}.png`);

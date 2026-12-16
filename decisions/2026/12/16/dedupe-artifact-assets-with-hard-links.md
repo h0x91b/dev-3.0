@@ -29,8 +29,11 @@ asset of at least 1 MB (`ARTIFACT_ASSET_REUSE_MIN_BYTES`), looks for an earlier 
 with the same size and SHA-256 (`identicalStoredAsset`). On a match it `linkSync`s that copy to
 the new path inside the new dir, then touches the inode's mtime; on any failure it copies.
 Candidates come from the same artifact's retained versions, newest first (`ui.show-artifact`),
-or from the current live page (`live.publish`). Only paths inside dev3's own artifact stores
-qualify. The record format and the directory layout are unchanged, so older versions see
+or from the current live page (`live.publish`), and at most three distinct inodes are hashed
+per asset, streamed in 1 MB chunks, to bound the synchronous cost of a miss. A candidate
+qualifies only after symlinks are resolved and only if it sits in `<root>/shared-artifacts/<uuid>/`
+of this project's own home or in-project store (`ownArtifactStoreFile`). A folder that merely
+has that name, such as one inside a task worktree, never qualifies. The record format and the directory layout are unchanged, so older versions see
 ordinary files. The CLI prints how many files were reused.
 
 ## Risks
@@ -39,7 +42,10 @@ ordinary files. The CLI prints how many files were reused.
   something ever does, it changes every version that shares the file.
 - **Doctor numbers.** `dev3 doctor --worktrees` adds up file sizes per path, so shared files
   count once per version (APFS clones already skew it the same way), and pruning one name
-  frees nothing while another remains.
+  frees nothing while another remains. The media prune used to hold only an open task's
+  newest artifact dir. With shared files, pruning an older version freed nothing and broke
+  that version, so `openTaskHolds` (`src/cli/commands/doctor-media.ts`) now also holds every
+  retained version and the live page.
 - **Age.** The mtime touch makes an older version's copy look as new as the newest one. That
   can only delay a cleanup by age, never bring one forward.
 

@@ -86,7 +86,8 @@ dev3 show-artifact ./dev3-artifact-report/index.html --assets ./dev3-artifact-re
 | All clips together | 48 MB |
 | All bundled files together | 100 MB |
 | The page itself (`index.html`, `.md`, `.txt`) | 50 MB |
-| Number of bundled files | 40 |
+
+More than 40 bundled files is refused too, as a usage error (exit 3): name the files you need with `--assets`.
 
 A directory publish bundles **every** matching file under it, so a raw render or a source photo left in the folder counts: move it out, or name the files with `--assets`. A new version of the same artifact stores a large file (1 MB and up) that has not changed as a link to the earlier version's copy, not a second copy — re-publishing a report with heavy media costs no extra disk.
 

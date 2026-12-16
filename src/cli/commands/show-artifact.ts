@@ -50,6 +50,7 @@ function collectDirectoryAssets(dir: string, htmlPath: string): string[] {
 export function resolveArtifactSource(html: string, assets: string[]): { htmlPath: string; assetPaths: string[] } {
 	let htmlPath = resolvePath(process.cwd(), html);
 	let walkedDir: string | null = null;
+	let pageFromDir = false;
 	if (existsSync(htmlPath) && statSync(htmlPath).isDirectory()) {
 		const indexPath = join(htmlPath, "index.html");
 		if (!existsSync(indexPath) || !statSync(indexPath).isFile()) exitUsage(`No index.html in ${html} — pass the .html file directly.`);
@@ -58,6 +59,7 @@ export function resolveArtifactSource(html: string, assets: string[]): { htmlPat
 			walkedDir = html;
 		}
 		htmlPath = indexPath;
+		pageFromDir = true;
 	}
 	if (!existsSync(htmlPath) || !statSync(htmlPath).isFile()) exitUsage(`Artifact file not found: ${html}`);
 	const sourceExt = extname(htmlPath).toLowerCase();
@@ -73,7 +75,8 @@ export function resolveArtifactSource(html: string, assets: string[]): { htmlPat
 		const label = walkedDir ? relative(process.cwd(), absolute) || absolute : path;
 		return { absolute, label, bytes: statSync(absolute).size, media: MEDIA_EXTS.has(ext) };
 	});
-	const problems = artifactSizeProblems({ page: { label: html, bytes: statSync(htmlPath).size }, assets: sized });
+	const pageLabel = pageFromDir ? relative(process.cwd(), htmlPath) || htmlPath : html;
+	const problems = artifactSizeProblems({ page: { label: pageLabel, bytes: statSync(htmlPath).size }, assets: sized });
 	if (problems.length) {
 		const { headline, lines } = formatArtifactSizeProblems(problems);
 		if (walkedDir && problems.some((problem) => problem.scope !== "page")) {
