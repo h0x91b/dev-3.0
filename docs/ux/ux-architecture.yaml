@@ -508,7 +508,7 @@ ux_architecture:
       queue_policy: "Tiers: headerless coordinators (non-hibernated) → NEEDS YOU (review-by-user, user-questions, review-by-colleague) → project custom columns → WAITING (in-progress, review-by-ai). Per-task bells are visual notifications and never alter tier membership."
       evidence: ["src/mainview/components/ActiveTasksSidebar.tsx"]
     identity_markers:
-      native_backend_mark: "One shared non-interactive glyph (bolt in a rounded frame): before the title on task_card, between the #seq badge and the title in the breadcrumb task segment, and between the priority and agent badges in the sidebar row's top badge row. It states only the task's PERSISTED terminal-backend identity (explicit `native`): never liveness, health, focus or writer lease. Explicit tmux and legacy records without the field render nothing; an unknown value never guesses. Read only through the shared terminal-backend-identity codec. Accent-toned, no new token, no action slot, no shortcut/setting/tip. Localized tooltip + accessible name (en/ru/es); the sidebar row is role=button with its own aria-label, so the backend label is appended to THAT name."
+      native_backend_mark: "One shared non-interactive glyph (bolt in a rounded frame): before the title on task_card, between the #seq badge and the title in the breadcrumb task segment, and between the priority and agent badges in the sidebar row's top badge row. It states only the task's PERSISTED terminal-backend identity (explicit `native`): never liveness, health, focus or writer lease. Explicit tmux and legacy records without the field render nothing; an unknown value never guesses. Read only through the shared terminal-backend-identity codec. Accent-toned, no new token, no action slot, no shortcut/setting/tip. Localized tooltip + accessible name (every locale); the sidebar row is role=button with its own aria-label, so the backend label is appended to THAT name."
       status: "observed"
       evidence: ["src/mainview/components/NativeBackendMark.tsx", "src/mainview/components/TaskCard.tsx", "src/mainview/components/ActiveTasksSidebar.tsx", "src/mainview/components/GlobalHeader.tsx"]
     stats_dashboard:
@@ -534,7 +534,7 @@ ux_architecture:
         dismiss: "swipe right (pointer+touch) AND the X button AND auto-timeout — swipe is never the only way (mobile_doctrine.gesture law)."
         stack_dismiss: "ONE ghost `Clear all (n)` under the stack, only at 2+ visible toasts (n counts cards; a burst is one) — a stack-level dismiss that arrives and leaves with the pile. Hover/focus pauses every timer. The sweep skips onTaskOverflow: badges for toasts just swept would defeat the button."
       identity_resolution: "CENTRAL. A call site passes ONE token - `taskId`, `projectId` or `source` - and ToastHost composes the line plus the default click target through the `resolveOrigin` prop injected by App.tsx; app areas need no state and are localized in the host (`toast.source.<id>`). Resolution happens ONCE when the toast is raised, never per render: the resolver reads the current project's tasks, so a live toast would otherwise lose its line and its click target the moment the user navigates away. toast.tsx imports no app state. ~180 call sites stay one field long and future toasts are correct by default; explicitly passed context/onClick always win (e.g. cliShowImage opens the lightbox, not the task). An app area gets NO click target - a label is not a destination."
-      a11y: "The clickable overlay's accessible name is `context — message`, not the message alone: a screen reader must hear WHICH task it navigates to. Dismiss button label localized (en/ru/es)."
+      a11y: "The clickable overlay's accessible name is `context — message`, not the message alone: a screen reader must hear WHICH task it navigates to. Dismiss button label localized in every locale."
       narrow: "max-w-[calc(100vw-2rem)] + NARROW_MAX_VISIBLE_TOASTS=1 bound total height; the source line adds one truncated line, not a wrap."
       evidence: ["src/mainview/toast.tsx", "src/mainview/App.tsx (ToastHost mount, openTaskFromNotification)", "PRODUCT_UX_BIBLE §5.7"]
     inline_help:
@@ -563,7 +563,7 @@ ux_architecture:
         responsive: "clamps to max-w-[calc(100vw-2rem)]; prefers-reduced-motion honoured; HelpSpot is a focusable button (Enter pins, Esc closes); aria-describedby / role=dialog when pinned"
       registry:
         file: "src/mainview/help.ts (HELP_TOPICS: id, titleKey, bodyKey, bullets?, shortcutIds?, link?)"
-        i18n_domain: "help.ts in en/ru/es"
+        i18n_domain: "help.ts in every locale"
         rule: "help copy is never hardcoded in components; topics may crosslink tips instead of duplicating text; field.* namespace for form-field topics"
       evidence: ["docs/ux/PRODUCT_UX_BIBLE.md §5.4", "UX_DECISIONS 2026-07-03 (inline help)", "UX_DECISIONS 2026-07-17 (coverage law + correlation invariant)"]
     guided_tour:
@@ -992,7 +992,7 @@ ux_architecture:
     - id: "hardcoded-colors"
       description: "Using raw hex/rgb in components instead of semantic Tailwind tokens. Forbidden by AGENTS.md except STATUS_COLORS."
     - id: "untranslated-strings"
-      description: "Hardcoding user-facing strings instead of using t() from useT(). All UI strings must exist in en/ru/es."
+      description: "Hardcoding user-facing strings instead of using t() from useT(). All UI strings must exist in every locale."
     - id: "actions-in-breadcrumbs"
       description: "Putting task/project commands into the GlobalHeader breadcrumb area, which is for location + switching only."
     - id: "debug-surface-leak"

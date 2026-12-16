@@ -23,6 +23,7 @@ export const MENU_ACTIONS = {
 	setLocaleEn: "set-locale-en",
 	setLocaleRu: "set-locale-ru",
 	setLocaleEs: "set-locale-es",
+	setLocalePtBR: "set-locale-pt-br",
 
 	// ── File ──
 	newWindow: "new-window",
@@ -559,6 +560,7 @@ function appMenu(): ApplicationMenuItemConfig {
 					item({ label: "English", action: MENU_ACTIONS.setLocaleEn }),
 					item({ label: "Русский", action: MENU_ACTIONS.setLocaleRu }),
 					item({ label: "Español", action: MENU_ACTIONS.setLocaleEs }),
+					item({ label: "Português (Brasil)", action: MENU_ACTIONS.setLocalePtBR }),
 				],
 			},
 			SEP,
