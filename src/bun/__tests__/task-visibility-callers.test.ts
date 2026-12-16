@@ -19,6 +19,7 @@ const CALLERS: Record<string, Classification> = {
 		unfiltered: "restore: an empty-board check and id clashes must count hidden tasks too",
 	},
 	"src/bun/board-operations/labels.ts": { filtered: "label edits on the visible board; a hidden task keeps its ids" },
+	"src/bun/claude-folder-notice.ts": { filtered: "the folder-switch warning counts active tasks; a hidden one runs no agent" },
 	"src/bun/cli-socket/approvals.ts": { filtered: "approval dialogs name visible tasks only" },
 	"src/bun/cli-socket/board-metadata-commands.ts": { filtered: "CLI surface: hidden means hidden from the CLI" },
 	"src/bun/cli-socket/system-commands.ts": { filtered: "CLI surface: hidden means hidden from the CLI" },
