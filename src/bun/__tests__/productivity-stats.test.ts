@@ -7,6 +7,7 @@ vi.mock("../data", () => ({
 	loadProjects: vi.fn(),
 	loadVirtualProjects: vi.fn(),
 	loadTasks: vi.fn(),
+	loadProjectFocus: vi.fn(async () => ({})),
 }));
 
 vi.mock("../git", () => ({
@@ -26,6 +27,7 @@ const mockData = data as unknown as {
 	loadProjects: ReturnType<typeof vi.fn>;
 	loadVirtualProjects: ReturnType<typeof vi.fn>;
 	loadTasks: ReturnType<typeof vi.fn>;
+	loadProjectFocus: ReturnType<typeof vi.fn>;
 };
 const mockGit = git as unknown as { getBranchDiffStats: ReturnType<typeof vi.fn> };
 
@@ -189,5 +191,16 @@ describe("getProductivityStats", () => {
 		const res = await getProductivityStats();
 		expect(res.events).toHaveLength(1);
 		expect(res.events[0].taskId).toBe("ok1");
+	});
+
+	it("returns board time for known projects only", async () => {
+		mockData.loadProjects.mockResolvedValue([makeProject({ id: "g1" })]);
+		mockData.loadVirtualProjects.mockResolvedValue([makeProject({ id: "v1", kind: "virtual" })]);
+		mockData.loadTasks.mockResolvedValue([]);
+		const v1 = { focusMs: 2_000, focusByHour: { "1": 2_000 } };
+		mockData.loadProjectFocus.mockResolvedValueOnce({ v1, gone: { focusMs: 9_000, focusByHour: {} } });
+
+		const res = await getProductivityStats();
+		expect(res.projectFocus).toEqual([{ projectId: "v1", ...v1 }]);
 	});
 });

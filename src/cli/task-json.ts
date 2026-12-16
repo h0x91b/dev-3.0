@@ -58,6 +58,7 @@ export interface TaskShowJson {
 		isDraft: boolean | null;
 		autoMergeEnabled: boolean | null;
 		unresolvedCount: number | null;
+		/** When GitHub last confirmed this state; may lag the latest poll by up to 15 minutes. */
 		cachedAt: string;
 	} | null;
 	/**

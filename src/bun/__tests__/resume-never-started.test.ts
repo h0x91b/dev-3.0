@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneSessionEntry, Project, Task } from "../../shared/types";
 
+const restoreWindowSizing = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../data", () => ({ updateTask: vi.fn(), getTask: vi.fn(), updateTaskWith: vi.fn() }));
 vi.mock("../pty-server", () => ({
 	hasSession: vi.fn(() => false),
 	destroySessionAwaited: vi.fn(),
 	tmuxSessionExists: vi.fn(async () => true),
-	splitAndRunCommand: vi.fn(async () => "%2"),
+	listPaneIds: vi.fn(async () => ["%1"]),
 	getPtyPort: vi.fn(() => 9999),
 }));
 vi.mock("../agents", () => ({
@@ -30,14 +31,30 @@ vi.mock("../agent-transcripts", () => ({
 vi.mock("../codex-task-selection", () => ({ chooseTaskCodexConversations: vi.fn(async () => new Map()), claimCodexChoices: vi.fn(async () => undefined) }));
 vi.mock("../repo-config", () => ({ resolveProjectEnv: vi.fn(async () => ({})) }));
 vi.mock("../ops-worktree", () => ({ resolveLaunchProject: vi.fn(async (p: Project) => p), rootProjectFor: vi.fn((p: Project) => p) }));
-vi.mock("../tmux", () => ({ DEFAULT_TMUX_SOCKET: "dev3", taskSessionName: (id: string) => `dev3-${id}`, tmux: { killSession: vi.fn() } }));
+const resumeOpenCode = vi.hoisted(() => ({
+	prepare: vi.fn(async () => ({ command: "opencode --server http://127.0.0.1 --session ses-extra", sessionId: "ses-extra", passwordEnv: { OPENCODE_PASSWORD: "private", OPENCODE_SERVER_PASSWORD: "private" } })),
+	stop: vi.fn(async () => undefined),
+	killPane: vi.fn(async () => undefined),
+}));
+vi.mock("../tmux", () => ({ DEFAULT_TMUX_SOCKET: "dev3", taskSessionName: (id: string) => `dev3-${id}`, tmux: { killSession: vi.fn(), killPane: resumeOpenCode.killPane } }));
+vi.mock("../opencode-server", () => ({
+	prepareOpenCodeLaunch: resumeOpenCode.prepare,
+	stopOpenCodeServer: resumeOpenCode.stop,
+	stopOpenCodeServers: vi.fn(),
+	writeOpenCodeLaunchScript: vi.fn(async () => undefined),
+}));
 vi.mock("../temp-paths", () => ({ dev3TaskTempPath: (_id: string, name: string) => `/tmp/${name}` }));
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux") }));
 vi.mock("../native-task-panes", () => ({ nativeTaskPaneCommandsStrict: vi.fn(), nativeTaskPanesAlive: vi.fn(), stopNativeTaskPanes: vi.fn() }));
 vi.mock("../task-workspace-guard", () => ({ assertTaskWorkspacePresent: vi.fn() }));
 vi.mock("../scheduled-message-author", () => ({ taskMainAgentLiveness: vi.fn() }));
 vi.mock("../agent-prompt-native", () => ({ NATIVE_AGENT_PANE_ID: "agent" }));
+vi.mock("../agent-column", () => ({
+	splitAgentColumnPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })),
+	giveWindowRoom: vi.fn(async () => restoreWindowSizing),
+}));
 vi.mock("../rpc-handlers/shared-pure", () => ({
+	generatedScriptLaunch: vi.fn(() => ({ executable: "bash", argv: [] })),
 	getPushMessage: vi.fn(() => null),
 	buildCmdScript: vi.fn(() => "script"),
 	writeLaunchScript: vi.fn(),
@@ -48,6 +65,7 @@ vi.mock("../rpc-handlers/tmux-pty/task-launch", () => ({
 	ensureAgentTrust: vi.fn(),
 	applyAgentHooksToCommand: vi.fn(async (_wt: string, _base: string, cmd: string) => cmd),
 	notifyStaleAccountDropped: vi.fn(),
+	openCodeServerEnv: vi.fn((_project: unknown, _task: unknown, _worktree: string, env: Record<string, string>) => env),
 }));
 vi.mock("../rpc-handlers/tmux-pty/task-state", () => ({
 	findTaskAcrossProjects: vi.fn(),
@@ -62,6 +80,8 @@ import { findTaskAcrossProjects } from "../rpc-handlers/tmux-pty/task-state";
 import { ResumeUnavailableError, resumeTaskSession } from "../rpc-handlers/tmux-pty/resume";
 import { resolveResumableSessionIds } from "../agent-transcripts";
 import * as pty from "../pty-server";
+import { giveWindowRoom, splitAgentColumnPane } from "../agent-column";
+import * as agents from "../agents";
 
 const project = { id: "p1", name: "P", path: "/repo" } as Project;
 const mainPane: PaneSessionEntry = { main: true, agentCmd: "claude", agentId: "builtin-claude", configId: "c", sessionId: "never-created", accountId: "acct-old" };
@@ -83,6 +103,9 @@ const sessionStateWrites = () => vi.mocked(data.updateTask).mock.calls.filter(([
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.mocked(pty.tmuxSessionExists).mockResolvedValue(true);
+	resumeOpenCode.prepare.mockClear();
+	resumeOpenCode.stop.mockClear();
+	resumeOpenCode.killPane.mockClear();
 });
 
 describe("first launch ended before a conversation was created", () => {
@@ -115,9 +138,149 @@ describe("first launch ended before a conversation was created", () => {
 		const outcome = await resumeTaskSession("t1");
 
 		expect(launchOpts().freshWithTaskPrompt).toBe(true);
-		expect(pty.splitAndRunCommand).toHaveBeenCalledTimes(1);
+		expect(splitAgentColumnPane).toHaveBeenCalledTimes(1);
+		expect(splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%1", columnPaneIds: [] }));
 		expect(sessionStateWrites().every(([, , updates]) => updates.sessionState !== null)).toBe(true);
 		expect(outcome).toMatchObject({ result: { panes: [{ mode: "fresh-session" }, { index: 1, mode: "exact", status: "resumed", sessionId: "s-codex" }] } });
+	});
+
+	it("rebuilds the extra panes as one column in saved order, each anchored on the main pane and the ones before it", async () => {
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane, { ...extraPane, sessionId: "s-codex-2" }] } });
+		vi.mocked(splitAgentColumnPane)
+			.mockResolvedValueOnce({ backend: "tmux", paneId: "%2" })
+			.mockResolvedValueOnce({ backend: "tmux", paneId: "%3" });
+		await resumeTaskSession("t1");
+
+		const specs = vi.mocked(splitAgentColumnPane).mock.calls.map(([spec]) => [spec.mainPaneId, spec.columnPaneIds]);
+		expect(specs).toEqual([["%1", []], ["%1", ["%2"]]]);
+	});
+
+	it("reports an extra pane whose split was rejected as failed, even without a restart", async () => {
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
+		vi.mocked(splitAgentColumnPane).mockRejectedValueOnce(new Error("no space for a new pane"));
+		const outcome = await resumeTaskSession("t1");
+
+		expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { index: 1, status: "failed", detail: expect.stringContaining("no space for a new pane") }] } });
+	});
+
+	it("reports an extra pane as failed when the split returns no pane id, even without a restart", async () => {
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
+		vi.mocked(splitAgentColumnPane).mockResolvedValueOnce({ backend: "tmux", paneId: "" });
+		const outcome = await resumeTaskSession("t1");
+
+		expect(outcome).toMatchObject({ result: { panes: [{ status: "resumed" }, { index: 1, status: "failed", paneId: null }] } });
+	});
+
+	it("anchors on the lowest pane id of the current server when the new session holds more than one pane", async () => {
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane] } });
+		// A virtual task's shell comes after the main pane; the saved id "%9" belongs to the previous server.
+		vi.mocked(pty.listPaneIds).mockResolvedValueOnce(["%10", "%3"]);
+		await resumeTaskSession("t1");
+
+		expect(splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%3" }));
+	});
+
+	it("still restores window sizing when an extra pane's split throws", async () => {
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane, { ...extraPane, sessionId: "s-codex-2" }] } });
+		vi.mocked(splitAgentColumnPane)
+			.mockRejectedValueOnce(new Error("no space for new pane"))
+			.mockResolvedValueOnce({ backend: "tmux", paneId: "%3" });
+		await resumeTaskSession("t1");
+
+		const splits = vi.mocked(splitAgentColumnPane).mock.invocationCallOrder;
+		expect(splits).toHaveLength(2);
+		expect(restoreWindowSizing).toHaveBeenCalledTimes(1);
+		expect(restoreWindowSizing.mock.invocationCallOrder[0]).toBeGreaterThan(splits[1]);
+	});
+
+	it("gives the window room before the first split and restores sizing after the last one", async () => {
+		arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, extraPane, { ...extraPane, sessionId: "s-codex-2" }] } });
+		await resumeTaskSession("t1");
+
+		const [room] = vi.mocked(giveWindowRoom).mock.invocationCallOrder;
+		const splits = vi.mocked(splitAgentColumnPane).mock.invocationCallOrder;
+		const [restore] = restoreWindowSizing.mock.invocationCallOrder;
+		expect(splits).toHaveLength(2);
+		expect(room).toBeLessThan(splits[0]);
+		expect(restore).toBeGreaterThan(splits[1]);
+	});
+
+	it("rolls back a V2 extra pane when its resumed owner cannot be persisted", async () => {
+		const savedExtra: PaneSessionEntry = {
+			agentCmd: "opencode",
+			agentId: "builtin-opencode",
+			configId: "v2",
+			agentFamily: "opencode",
+			sessionId: "ses-extra",
+		};
+		const task = arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, savedExtra] } });
+		vi.mocked(data.getTask).mockResolvedValue({ ...task, sessionState: { panes: [mainPane, savedExtra] } });
+		vi.mocked(data.updateTaskWith).mockRejectedValueOnce(new Error("disk write failed"));
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValue({
+			command: "opencode",
+			extraEnv: {},
+			agent: { id: "builtin-opencode", baseCommand: "opencode" },
+			agentFamily: "opencode",
+			openCodeLaunch: { sessionId: "ses-extra", additionalArgs: [] },
+		} as never);
+
+		const outcome = await resumeTaskSession("t1");
+
+		expect(resumeOpenCode.prepare).toHaveBeenCalledTimes(1);
+		expect(resumeOpenCode.killPane).toHaveBeenCalledWith("%2", { socket: "dev3" });
+		expect(resumeOpenCode.stop).toHaveBeenCalledWith("t1", "ses-extra");
+		expect(outcome.kind).toBe("resumed");
+		if (outcome.kind !== "resumed") throw new Error("Expected the saved task to resume.");
+		expect(outcome.result.panes[1]).toMatchObject({ index: 1, status: "failed", detail: expect.stringContaining("disk write failed") });
+	});
+
+	it("rolls back a V2 extra pane whose saved entry disappeared during registration", async () => {
+		const savedExtra: PaneSessionEntry = { agentCmd: "opencode", agentId: "builtin-opencode", configId: "v2", agentFamily: "opencode", sessionId: "ses-extra" };
+		const task = arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, savedExtra] } });
+		vi.mocked(data.getTask).mockResolvedValue({ ...task, sessionState: { panes: [mainPane, savedExtra] } });
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValue({
+			command: "opencode",
+			extraEnv: {},
+			agent: { id: "builtin-opencode", baseCommand: "opencode" },
+			agentFamily: "opencode",
+			openCodeLaunch: { sessionId: "ses-extra", additionalArgs: [] },
+		} as never);
+		// The stored list lost the extra between the launch and the registration.
+		vi.mocked(data.updateTaskWith).mockImplementationOnce((async (_p: unknown, _id: string, mutator: (t: Task) => { updates: Partial<Task>; result: unknown }) => {
+			const { updates, result } = mutator({ ...task, sessionState: { panes: [mainPane] } } as Task);
+			return { task, result, updates };
+		}) as never);
+
+		const outcome = await resumeTaskSession("t1");
+
+		expect(resumeOpenCode.killPane).toHaveBeenCalledWith("%2", { socket: "dev3" });
+		expect(resumeOpenCode.stop).toHaveBeenCalledWith("t1", "ses-extra");
+		if (outcome.kind !== "resumed") throw new Error("Expected the saved task to resume.");
+		expect(outcome.result.panes[1]).toMatchObject({ status: "failed", detail: expect.stringContaining("Saved pane 2 disappeared during resume registration.") });
+	});
+
+	it("rolls back a V2 extra pane when the saved list was cleared during registration", async () => {
+		const savedExtra: PaneSessionEntry = { agentCmd: "opencode", agentId: "builtin-opencode", configId: "v2", agentFamily: "opencode", sessionId: "ses-extra" };
+		const task = arrange({ launchFailure: failure(), sessionState: { panes: [mainPane, savedExtra] } });
+		vi.mocked(data.getTask).mockResolvedValue({ ...task, sessionState: { panes: [mainPane, savedExtra] } });
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValue({
+			command: "opencode",
+			extraEnv: {},
+			agent: { id: "builtin-opencode", baseCommand: "opencode" },
+			agentFamily: "opencode",
+			openCodeLaunch: { sessionId: "ses-extra", additionalArgs: [] },
+		} as never);
+		vi.mocked(data.updateTaskWith).mockImplementationOnce((async (_p: unknown, _id: string, mutator: (t: Task) => { updates: Partial<Task>; result: unknown }) => {
+			const { updates, result } = mutator({ ...task, sessionState: null } as Task);
+			return { task, result, updates };
+		}) as never);
+
+		const outcome = await resumeTaskSession("t1");
+
+		expect(resumeOpenCode.killPane).toHaveBeenCalledWith("%2", { socket: "dev3" });
+		expect(resumeOpenCode.stop).toHaveBeenCalledWith("t1", "ses-extra");
+		if (outcome.kind !== "resumed") throw new Error("Expected the saved task to resume.");
+		expect(outcome.result.panes[1]).toMatchObject({ status: "failed", detail: expect.stringContaining("Saved pane 2 disappeared during resume registration.") });
 	});
 
 	it("works as a user restart, which otherwise refuses unless every conversation is restored", async () => {
@@ -197,7 +360,7 @@ describe("conversation history that cannot be read", () => {
 			"Cannot read this task's conversation history (/home/u/.claude/projects/-wt: EACCES). The task stays bound to conversation never-cr. Restore access and resume again, or choose Start fresh for a new conversation.",
 		);
 		expect(launchTaskPty).not.toHaveBeenCalled();
-		expect(pty.splitAndRunCommand).not.toHaveBeenCalled();
+		expect(splitAgentColumnPane).not.toHaveBeenCalled();
 		expect(data.updateTask).not.toHaveBeenCalled();
 	});
 });

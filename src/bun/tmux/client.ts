@@ -53,6 +53,20 @@ interface SocketOpt {
 	socket?: string;
 }
 
+/**
+ * Process env of an attached tmux client. The packaged app has no TERM, and a
+ * client without one exits at once. No session env goes here: the client that
+ * starts the server makes its env the server-global one every session inherits.
+ */
+function attachedClientEnv(): Record<string, string> {
+	return {
+		TERM: "xterm-256color",
+		// macOS .app bundles have no LANG; without it tmux turns non-ASCII into "_".
+		LANG: process.env.LANG || "en_US.UTF-8",
+		HOME: process.env.HOME || "/",
+	};
+}
+
 /** Options common to fire-and-forget commands. */
 interface CommandOpts extends SocketOpt {
 	/** Swallow a non-zero tmux exit (TmuxError) — launch failures still throw. */
@@ -80,6 +94,7 @@ export type TmuxPaneSighting =
 /** Printed by a guarded send if and only if the guard held and the keys went out. */
 const GUARDED_SEND_MARKER = "dev3-pane-input-sent";
 const GUARDED_SEND_IN_MODE_MARKER = "dev3-pane-input-in-mode:";
+const GUARDED_SEND_NO_FLAG_MARKER = "dev3-pane-input-no-flag:";
 /** The server option holding this server's generation token, for its whole lifetime. */
 const SERVER_TOKEN_OPTION = "@dev3_server_token";
 /** Bound for the token command: a wedged server must not hold a session's setup open. */
@@ -345,11 +360,10 @@ export class TmuxClient {
 		envFlags?: Record<string, string>;
 		command?: string;
 		terminal: { cols: number; rows: number; data: (terminal: unknown, data: string | Uint8Array) => void };
-		/** Environment for the client PROCESS itself (not the session env). */
-		processEnv?: Record<string, string>;
 	} & SocketOpt): SpawnedProcess {
 		this.assertPaneCwd(opts.cwd);
-		this.startServerIfMissing(opts.socket, opts.configFile, { ...process.env, ...opts.processEnv });
+		const clientEnv = attachedClientEnv();
+		this.startServerIfMissing(opts.socket, opts.configFile, { ...process.env, ...clientEnv });
 		const args = ["-f", opts.configFile, "new-session"];
 		if (opts.attachIfExists) args.push("-A");
 		args.push("-c", opts.cwd);
@@ -362,7 +376,7 @@ export class TmuxClient {
 		try {
 			return this.spawnFn(argv, {
 				terminal: opts.terminal,
-				env: withoutLaunchTaskWiring(opts.processEnv ?? process.env),
+				env: withoutLaunchTaskWiring(clientEnv),
 				cwd: tmuxClientCwd(),
 			});
 		} catch (err) {
@@ -424,6 +438,8 @@ export class TmuxClient {
 		orientation: SplitOrientation;
 		/** `-b`: place the new pane before (above/left of) the target. */
 		before?: boolean;
+		/** `-f`: the new pane spans the full window height (horizontal) or width (vertical). */
+		full?: boolean;
 		/** `-l`: size of the new pane, e.g. "40%" or "20". */
 		size?: string;
 		/** `-P -F #{pane_id}`: print the new pane id. */
@@ -439,6 +455,7 @@ export class TmuxClient {
 		this.assertPaneCwd(opts.cwd);
 		const args = ["split-window", "-d", opts.orientation === "vertical" ? "-v" : "-h"];
 		if (opts.before) args.push("-b");
+		if (opts.full) args.push("-f");
 		if (opts.size) args.push("-l", opts.size);
 		if (opts.printPaneId || opts.focus) args.push("-P", "-F", PANE_ID_FORMAT.formatString);
 		for (const [key, value] of Object.entries(opts.env ?? {})) {
@@ -580,6 +597,14 @@ export class TmuxClient {
 		return this.runCommand(opts?.socket, ["next-layout", "-t", target], opts);
 	}
 
+	/** `resize-pane -t <pane> [-x W] [-y H]` — set a pane's size in cells. */
+	resizePane(paneId: string, size: { width?: number; height?: number }, opts?: CommandOpts): Promise<void> {
+		const args = ["resize-pane", "-t", paneId];
+		if (size.width !== undefined) args.push("-x", String(size.width));
+		if (size.height !== undefined) args.push("-y", String(size.height));
+		return this.runCommand(opts?.socket, args, opts);
+	}
+
 	/** `resize-pane -Z -t` — toggle zoom on the target's window. */
 	toggleZoom(target: string, opts?: CommandOpts): Promise<void> {
 		return this.runCommand(opts?.socket, ["resize-pane", "-Z", "-t", target], opts);
@@ -711,11 +736,16 @@ export class TmuxClient {
 			timeoutMs?: number;
 			/** Kill and reap the command when this aborts. */
 			signal?: AbortSignal;
+			/** Refuse unless this pane-scoped user option is "1" at the moment of the send. */
+			requirePaneFlag?: string;
 		} & SocketOpt,
-	): Promise<{ sent: boolean; inMode: boolean }> {
+	): Promise<{ sent: boolean; inMode: boolean; refusedNoFlag?: true }> {
 		if (!/^[A-Za-z0-9_.-]+$/.test(opts.session)) throw new Error(`unsafe tmux session name: ${opts.session}`);
 		if (!/^%\d+$/.test(opts.pane)) throw new Error(`unsafe tmux pane id: ${opts.pane}`);
 		if (!/^[A-Za-z0-9-]{1,64}$/.test(opts.serverToken)) throw new Error(`unsafe tmux server token: ${opts.serverToken}`);
+		if (opts.requirePaneFlag !== undefined && !/^@[a-z0-9_]+$/.test(opts.requirePaneFlag)) {
+			throw new Error(`unsafe tmux pane flag: ${opts.requirePaneFlag}`);
+		}
 
 		// One buffer per literal chunk, named per send: tmux buffers are server-wide, so a
 		// fixed name would let two concurrent messages paste each other's text.
@@ -739,6 +769,11 @@ export class TmuxClient {
 			`#{&&:#{==:#{${SERVER_TOKEN_OPTION}},${opts.serverToken}},` +
 			`#{&&:#{==:#{session_name},${opts.session}},` +
 			`#{&&:#{==:#{pane_dead},0},#{${mode}:#{pane_in_mode},0}}}}`;
+		// Checked in the same server turn as the paste, so the flag cannot change in between.
+		const flag = opts.requirePaneFlag ? `#{==:#{${opts.requirePaneFlag}},1}` : undefined;
+		const guard = flag ? `#{&&:${identity("==")},${flag}}` : identity("==");
+		const elseReport =
+			`${GUARDED_SEND_IN_MODE_MARKER}${identity("!=")}` + (flag ? ` ${GUARDED_SEND_NO_FLAG_MARKER}#{!:${flag}}` : "");
 		// The else branch tells a scrolled-up pane from a foreign one in the same server
 		// turn: it prints 1 only when identity and liveness held and copy mode alone refused.
 		const args = [
@@ -746,9 +781,9 @@ export class TmuxClient {
 			"-t",
 			opts.pane,
 			"-F",
-			identity("=="),
+			guard,
 			[...commands, `display-message -p ${GUARDED_SEND_MARKER}`].join(" ; "),
-			`display-message -p -t ${opts.pane} '${GUARDED_SEND_IN_MODE_MARKER}${identity("!=")}'`,
+			`display-message -p -t ${opts.pane} '${elseReport}'`,
 		];
 		// One send is now several tmux commands, so `timeoutMs` is the budget for ALL of
 		// them: spending it whole on each would let one stage run past the deadline its
@@ -770,7 +805,9 @@ export class TmuxClient {
 			const result = await this.run(opts.socket, args, bounds());
 			if (result.exitCode !== 0) throw new TmuxError(args, result.exitCode, result.stderr);
 			pasted = result.stdout.includes(GUARDED_SEND_MARKER);
-			return { sent: pasted, inMode: !pasted && result.stdout.includes(`${GUARDED_SEND_IN_MODE_MARKER}1`) };
+			const inMode = !pasted && result.stdout.includes(`${GUARDED_SEND_IN_MODE_MARKER}1`);
+			const refusedNoFlag = !pasted && result.stdout.includes(`${GUARDED_SEND_NO_FLAG_MARKER}1`);
+			return refusedNoFlag ? { sent: false, inMode, refusedNoFlag } : { sent: pasted, inMode };
 		} finally {
 			// `-d` dropped every buffer that was actually pasted; a refused guard or a failure
 			// leaves one behind, and a message body must not linger in the server's buffer
@@ -871,6 +908,17 @@ export class TmuxClient {
 	async showOption(target: string, option: string, opts?: SocketOpt): Promise<string> {
 		const { stdout } = await this.runChecked(opts?.socket, ["show-options", "-v", "-q", "-t", target, option]);
 		return stdout.trim();
+	}
+
+	/** `show-hooks [-w] -t <target>` — a session's (or, with `window`, a window's) hooks, one `name[i] command` line each. */
+	async showHooks(target: string, opts?: SocketOpt & { window?: boolean }): Promise<string> {
+		const { stdout } = await this.runChecked(opts?.socket, ["show-hooks", ...(opts?.window ? ["-w"] : []), "-t", target]);
+		return stdout;
+	}
+
+	/** `set-hook -t <target> <hook> <command>` — a hook of the target's session (replaces index 0). */
+	setSessionHook(target: string, hook: string, command: string, opts?: CommandOpts): Promise<void> {
+		return this.runCommand(opts?.socket, ["set-hook", "-t", target, hook, command], opts);
 	}
 
 	/** `set-hook -wt <target> <hook> <command>` — window-scoped hook. */

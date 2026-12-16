@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync, rmSync } from "node:fs";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import type { DevServerEntry, DevServerStatus, PortInfo, Project, Task } from "../../../shared/types";
 import * as data from "../../data";
@@ -25,8 +25,19 @@ import { devServerLogPath, DEV_SERVER_LOG_SINK_VERB } from "../../../shared/dev-
 import { dev3CliExecutable } from "../../task-pane-runs";
 import { resolveOperationalProjectConfig } from "../settings-config";
 import { rootProjectFor } from "../../ops-worktree";
+import { isDev3Variant } from "../../../shared/dev3-agent";
+import { dev3RunPid, dev3RunRunning, listDev3Runs, startDev3Run, stopDev3Run } from "../../dev3-task-runs";
 
 export const devViewerPaneIds = new Map<string, string>();
+
+/** A dev3 task has no terminal: its dev servers run headless (`dev3-task-runs.ts`), whatever backend it is stamped with. */
+function hostedInNativePane(task: Task): boolean {
+	return !isDev3Variant(task) && taskTerminalBackendIdentity(task) === "native";
+}
+
+async function dev3TaskRoot(task: Task): Promise<string> {
+	return git.taskDir(await data.getProject(task.projectId), task);
+}
 
 // True when THIS app process was launched from inside the given dev server's
 // context. dev-3.0 dogfooding: the devScript (`bun run dev`) boots a dev3 app
@@ -60,6 +71,8 @@ interface DevServerContext {
 	resolution: DevServerResolution;
 	socket: string;
 	native: boolean;
+	/** A dev3 task: no terminal, no tmux server; each server is a headless run. */
+	headless: boolean;
 }
 
 async function loadDevServerContext(projectId: string, taskId: string): Promise<DevServerContext> {
@@ -74,7 +87,8 @@ async function loadDevServerContext(projectId: string, taskId: string): Promise<
 		resolved,
 		resolution: resolveDevServers(resolved),
 		socket: task.tmuxSocket ?? DEFAULT_TMUX_SOCKET,
-		native: taskTerminalBackendIdentity(task) === "native",
+		native: hostedInNativePane(task),
+		headless: isDev3Variant(task),
 	};
 }
 
@@ -102,12 +116,28 @@ function devServerScriptPath(taskId: string, serverName: string): string {
 	return dev3TaskTempPath(taskId, generatedScriptName(devServerScriptBase(serverName)));
 }
 
+/** Where the wrapper leaves the script's exit code for status to read. */
+function devServerExitCodePath(taskId: string, serverName: string): string {
+	return dev3TaskTempPath(taskId, `${devServerScriptBase(serverName)}.exit`);
+}
+
+/** The recorded exit code, or null when the script has not ended (or the file is unreadable). */
+function readDevServerExitCode(taskId: string, serverName: string): number | null {
+	try {
+		const text = readFileSync(devServerExitCodePath(taskId, serverName), "utf8").trim();
+		return /^-?\d+$/.test(text) ? Number(text) : null;
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Is this server up? A tmux task hosts it in its own nested session; a native
  * task runs it directly in an auxiliary pane, so the pane being alive IS the
  * server being alive.
  */
 async function isDevServerRunning(task: Task, socket: string, serverName: string): Promise<boolean> {
+	if (isDev3Variant(task)) return dev3RunRunning(await dev3TaskRoot(task), "dev-server", serverName);
 	if (taskTerminalBackendIdentity(task) === "native") {
 		return auxPaneAlive(task, "devServer", socket, devServerScriptBase(serverName));
 	}
@@ -134,6 +164,7 @@ async function liveDevServerNames(task: Task, socket: string): Promise<string[]>
 
 /** Strict discovery for callers that must treat unreadable state as unknown. */
 export async function readLiveDevServerNames(task: Task, socket: string): Promise<string[]> {
+	if (isDev3Variant(task)) return (await listDev3Runs(await dev3TaskRoot(task), "dev-server")).filter((run) => run.running).map((run) => run.name);
 	if (taskTerminalBackendIdentity(task) === "native") return nativeDevServerPaneNames(task);
 	const rows = await tmux.listSessions(SESSION_OVERVIEW_FORMAT, { socket });
 	return rows
@@ -231,6 +262,22 @@ async function collectNativeDevServerTreePids(task: Task, serverName: string): P
 	return [rootPid, ...collectDescendants(rootPid, processTree)];
 }
 
+/** A dev3 task's server: the run's process group leader and every descendant. */
+/**
+ * What a dev3 task's dev server stop must spare: its scripts and its agent's tool calls run as this app's children
+ * (the harness runs in worker threads), unlike a terminal task's, which live in its tmux session. The server being
+ * stopped is a child too, but its group is stopped on its own; only what daemonized out of it is an orphan.
+ */
+async function appChildPids(): Promise<Set<number>> {
+	return new Set(collectDescendants(process.pid, await buildProcessTree()));
+}
+
+async function collectHeadlessDevServerTreePids(task: Task, serverName: string): Promise<number[]> {
+	const rootPid = await dev3RunPid(await dev3TaskRoot(task), "dev-server", serverName);
+	if (rootPid === null) return [];
+	return [rootPid, ...collectDescendants(rootPid, await buildProcessTree())];
+}
+
 export async function collectDevServerTreePids(devSession: string, socket: string): Promise<number[]> {
 	const panePids = await getSessionPanePids(socket, devSession);
 	if (panePids.length === 0) return [];
@@ -254,6 +301,7 @@ export async function collectDevServerTreePids(devSession: string, socket: strin
 
 /** Every pid belonging to one server, on whichever backend hosts it. */
 async function collectOneDevServerPids(task: Task, socket: string, serverName: string): Promise<number[]> {
+	if (isDev3Variant(task)) return collectHeadlessDevServerTreePids(task, serverName);
 	return taskTerminalBackendIdentity(task) === "native"
 		? collectNativeDevServerTreePids(task, serverName)
 		: collectDevServerTreePids(devServerSessionName(task.id, serverName), socket);
@@ -343,7 +391,8 @@ export async function killDevServerSession(
 	servers?: string[],
 ): Promise<void> {
 	const taskId = task.id;
-	const native = taskTerminalBackendIdentity(task) === "native";
+	const native = hostedInNativePane(task);
+	const headless = isDev3Variant(task);
 	const taskSession = taskSessionName(taskId);
 	const live = await liveDevServerNames(task, socket);
 	// A teardown names no server, so it takes whatever is live — plus the default
@@ -369,7 +418,7 @@ export async function killDevServerSession(
 	for (const name of targets) treePids.push(...(await collectOneDevServerPids(task, socket, name)));
 	// A sibling server that keeps running owns its own listeners: they must never
 	// look like orphans of the server being stopped.
-	const protectedPids = native ? new Set<number>() : await collectTaskPids(socket, taskSession);
+	const protectedPids = headless ? await appChildPids() : native ? new Set<number>() : await collectTaskPids(socket, taskSession);
 	for (const name of survivors) {
 		for (const pid of await collectOneDevServerPids(task, socket, name)) protectedPids.add(pid);
 	}
@@ -394,7 +443,10 @@ export async function killDevServerSession(
 
 	for (const name of targets) {
 		const devSession = devServerSessionName(taskId, name);
-		if (native) {
+		if (headless) {
+			// The run's group is killed outright; the verified reap below finishes what left it.
+			await stopDev3Run(await dev3TaskRoot(task), "dev-server", name);
+		} else if (native) {
 			// The pane IS the dev server: closing it kills the script, and the reap
 			// below finishes off anything it left behind. No tmux is touched.
 			await closeAuxPane(task, "devServer", socket, opId, devServerScriptBase(name));
@@ -492,7 +544,7 @@ function taskPortLayout(ctx: DevServerContext): { assigned: number[]; positional
  * facts that belong to the task itself.
  */
 async function buildDevServerStatus(ctx: DevServerContext): Promise<DevServerStatus> {
-	const { task, resolution, socket, native } = ctx;
+	const { task, resolution, socket, native, headless } = ctx;
 	const taskSession = taskSessionName(task.id);
 	// `assignedPorts` comes from the in-memory port pool — no tmux — so it stays
 	// available as "last-known state" even when tmux can't be reached.
@@ -503,8 +555,8 @@ async function buildDevServerStatus(ctx: DevServerContext): Promise<DevServerSta
 		hasDevScript: resolution.servers.length > 0,
 		worktreePath: task.worktreePath ?? null,
 		tmuxSocket: socket,
-		taskSessionName: native ? "" : taskSession,
-		backend: (native ? "native" : "tmux") as DevServerStatus["backend"],
+		taskSessionName: native || headless ? "" : taskSession,
+		backend: (headless ? "headless" : native ? "native" : "tmux") as DevServerStatus["backend"],
 		assignedPorts: assigned,
 		namedPorts: named,
 		configErrors: resolution.errors,
@@ -553,7 +605,7 @@ async function buildDevServerStatus(ctx: DevServerContext): Promise<DevServerSta
 			if (cached.length > 0) return mergePortInfos(cached, published);
 			// The fallback scan walks a tmux session; a native task has none, so the
 			// per-server dev-port scans above are already the whole answer.
-			const scanned = native
+			const scanned = native || headless
 				? servers.flatMap((entry) => entry.devPorts)
 				: await scanTaskPorts(socket, taskSession, lsofOutput);
 			return mergePortInfos(scanned, published);
@@ -571,7 +623,8 @@ function emptyEntry(ctx: DevServerContext, server: ResolvedDevServer): DevServer
 		title: server.title,
 		isDefault: server.isDefault,
 		running: false,
-		devSessionName: ctx.native ? "" : devServerSessionName(ctx.task.id, server.name),
+		exitCode: null,
+		devSessionName: ctx.native || ctx.headless ? "" : devServerSessionName(ctx.task.id, server.name),
 		viewerPaneId: null,
 		panePids: [],
 		namedPorts: Object.fromEntries(server.ports.filter((port) => named[port] !== undefined).map((port) => [port, named[port]])),
@@ -590,7 +643,7 @@ async function buildDevServerEntry(
 	running: boolean,
 	lsofOutput: string,
 ): Promise<DevServerEntry> {
-	const { task, socket, native } = ctx;
+	const { task, socket, native, headless } = ctx;
 	const taskSession = taskSessionName(task.id);
 	const devSession = devServerSessionName(task.id, server.name);
 	const slot = devServerScriptBase(server.name);
@@ -602,16 +655,23 @@ async function buildDevServerEntry(
 		return { ...base, portConflicts: classifyAgainstStartSnapshot(task.id, server.name, holders, false).conflicts };
 	}
 
-	const viewerPaneId = native
-		? (await findAuxPane(task, "devServer", socket, slot))?.paneId ?? null
-		: await findDevServerViewerPaneId(task.id, taskSession, devSession, socket);
+	const viewerPaneId = headless
+		? null
+		: native
+			? (await findAuxPane(task, "devServer", socket, slot))?.paneId ?? null
+			: await findDevServerViewerPaneId(task.id, taskSession, devSession, socket);
+	const headlessTree = headless ? await collectHeadlessDevServerTreePids(task, server.name) : [];
 	const nativeRootPid = native ? await nativeAuxPaneShellPid(task, "devServer", slot) : null;
-	const panePids = native
-		? (nativeRootPid ? [nativeRootPid] : [])
-		: await getSessionPanePids(socket, devSession);
-	const devTreePids = native
-		? new Set(await collectNativeDevServerTreePids(task, server.name))
-		: await collectTaskPids(socket, devSession);
+	const panePids = headless
+		? headlessTree.slice(0, 1)
+		: native
+			? (nativeRootPid ? [nativeRootPid] : [])
+			: await getSessionPanePids(socket, devSession);
+	const devTreePids = headless
+		? new Set(headlessTree)
+		: native
+			? new Set(await collectNativeDevServerTreePids(task, server.name))
+			: await collectTaskPids(socket, devSession);
 	const devPorts = lsofOutput ? parseLsofOutput(lsofOutput, devTreePids) : [];
 	// An assigned pool port bound by a PID outside the dev-server tree is either
 	// the dev server's port published on its behalf (a container runtime daemon
@@ -626,6 +686,7 @@ async function buildDevServerEntry(
 	return {
 		...base,
 		running: true,
+		exitCode: readDevServerExitCode(task.id, server.name),
 		viewerPaneId,
 		panePids,
 		devPorts,
@@ -771,7 +832,7 @@ async function startOneDevServer(
 	args: string[] | undefined,
 	{ opId, focus = false }: { opId?: string; focus?: boolean } = {},
 ): Promise<void> {
-	const { task, project, native, socket } = ctx;
+	const { task, project, native, headless, socket } = ctx;
 	const worktreePath = assertTaskWorkspacePresent(project, task.worktreePath, task);
 	// Never trust the caller: `devServer.start` is reachable from the CLI, the
 	// renderer, and any other socket client, and only the CLI validates.
@@ -784,6 +845,7 @@ async function startOneDevServer(
 
 	const devSession = devServerSessionName(task.id, server.name);
 	const devScriptPath = devServerScriptPath(task.id, server.name);
+	const exitCodePath = devServerExitCodePath(task.id, server.name);
 
 	if (await isDevServerRunning(task, socket, server.name)) {
 		if (isSelfHostedByTask(task.id, server.name)) {
@@ -824,7 +886,7 @@ async function startOneDevServer(
 	// the outer tmux. A native pane has no nesting and no tmux binary to call, so
 	// the line is tmux-only. Use the app-resolved binary: a PATH tmux of a
 	// different version cannot talk to this server ("server exited unexpectedly").
-	const tmuxDetachCommand = native ? null : `"${tmux.binaryPath()}" detach-client 2>/dev/null || true`;
+	const tmuxDetachCommand = native || headless ? null : `"${tmux.binaryPath()}" detach-client 2>/dev/null || true`;
 	// One run's log is that run's output: an appended-to file would show a
 	// previous crash as if it had just happened. Cleared before anything can
 	// capture, so the file the status reports is never a stale one.
@@ -855,12 +917,30 @@ async function startOneDevServer(
 			{ DEV3_DEV_SERVER: server.name },
 		],
 		tmuxDetachCommand,
+		exitCodePath,
+		headless: ctx.headless,
 	});
+	// A restart must never see the previous run's code.
+	rmSync(exitCodePath, { force: true });
 	// Private: the wrapper exports the caller's `--env` values verbatim.
 	await writeLaunchScript(devScriptPath, wrappedScript, { private: true });
 
 	const cwd = server.cwd ? `${worktreePath}/${server.cwd}` : worktreePath;
 	const paneEnv = { DEV3_TASK_ID: task.id, DEV3_WORKTREE_ROOT: worktreePath, DEV3_DEV_SERVER: server.name };
+	if (headless) {
+		// Written by the run itself: the log sink strips and caps it like the tmux pipe does.
+		await startDev3Run({
+			taskRoot: git.taskDir(project, task),
+			kind: "dev-server",
+			name: server.name,
+			command: `bash ${shellQuote(devScriptPath)}`,
+			cwd,
+			env: paneEnv,
+			logPath: logPath ?? devServerLogPath(git.taskDir(project, task), server.name),
+		});
+		log.info("← startOneDevServer done (headless)", { taskId: task.id.slice(0, 8), server: server.name, ...(opId ? { opId } : {}) });
+		return;
+	}
 	const anchor = await devServerViewerTarget(ctx, server.name);
 
 	// A native task has no tmux anything. The dev script runs directly in a
@@ -1018,7 +1098,7 @@ export async function stopDevServer(params: { taskId: string; projectId: string;
 	log.info("→ stopDevServer", { ...params, opId });
 	try {
 		const ctx = await loadDevServerContext(params.projectId, params.taskId);
-		const { task, socket, native } = ctx;
+		const { task, socket, native, headless } = ctx;
 		const targets = params.all
 			? await allDevServerNames(ctx)
 			: [pickServerToStop(ctx, params.server)];
@@ -1030,7 +1110,7 @@ export async function stopDevServer(params: { taskId: string; projectId: string;
 		}
 		// The pane border only exists to title the tmux viewer splits.
 		const clearPaneBorder = async () => {
-			if (native) return;
+			if (native || headless) return;
 			// A server still running keeps its own titled viewer pane, so the border
 			// stays. A listing that cannot be read counts as "nothing left": leaving
 			// the border on costs a stray title, leaving it off costs nothing.
@@ -1074,7 +1154,7 @@ export async function stopDevServer(params: { taskId: string; projectId: string;
 /** The status a self-hosted stop replies with: the named servers, already down. */
 function projectStopped(status: DevServerStatus, stopped: string[]): DevServerStatus {
 	const servers = status.servers.map((entry) => stopped.includes(entry.name)
-		? { ...entry, running: false, viewerPaneId: null, panePids: [], devPorts: [], publishedPorts: [], resourceUsage: undefined }
+		? { ...entry, running: false, exitCode: null, viewerPaneId: null, panePids: [], devPorts: [], publishedPorts: [], resourceUsage: undefined }
 		: entry);
 	return { ...status, servers, running: servers.some((entry) => entry.running) };
 }

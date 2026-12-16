@@ -119,6 +119,27 @@ describe("dialog keyboard guard — agent request arriving mid-typing", () => {
 		await expect(req.result).resolves.toBe(true);
 	});
 
+	it("letters typed at a dialog already on screen disarm it: the Tab and Enter right after them answer nothing", async () => {
+		// The dialog waited for a quiet keyboard and opened; the user, not looking, typed a command and ran it.
+		const user = setup();
+		renderHost();
+		const req = await agentRequest();
+		advance(5_000);
+		await user.keyboard("git ch");
+		advance(100);
+		await user.keyboard("{Tab}");
+		advance(100);
+		await user.keyboard("{Enter}");
+		await flush();
+		expect(req.settled).toBeNull();
+		expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep the task" }));
+
+		// A deliberate answer after a pause still works.
+		advance(UNSOLICITED_DIALOG_QUIET_MS);
+		await user.keyboard("{Escape}");
+		await expect(req.result).resolves.toBe(false);
+	});
+
 	it("Escape declines once quiet", async () => {
 		const user = setup();
 		renderHost();

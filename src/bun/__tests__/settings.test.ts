@@ -13,6 +13,7 @@ vi.mock("../paths", () => ({
 }));
 
 import { saveSettings, loadSettings, loadSettingsSync, LogRetentionChangedError, readLogRetentionForPrune, readSettingsFileStrict, type GlobalSettings } from "../settings";
+import { legacyHarnessApprovalsOn } from "../harness-approvals-setting";
 
 function makeSettings(overrides: Partial<GlobalSettings> = {}): GlobalSettings {
 	return {
@@ -159,6 +160,7 @@ describe("saveSettings", () => {
 			// Default-on: consumers gate with `!== false`; explicit true normalizes back to absent.
 			["importShellEnv", undefined, false, undefined],
 			["prOriginTaskLink", undefined, false, undefined],
+			["confirmExtraAgentClose", undefined, false, undefined],
 			// Legacy key of the removed low-battery feature: `true` is the proof startup needs
 			// to delete dev3's files, and the `false` it stores afterwards must survive.
 			["lowBatteryEnabled", undefined, false, true],
@@ -304,6 +306,15 @@ describe("saveSettings", () => {
 		}
 	});
 
+	it("keeps defaultAgentId a terminal agent: a stored dev3 default moves to the launch default, garbage there is dropped", async () => {
+		writeFileSync(settingsPath, JSON.stringify(makeSettings({ defaultAgentId: "builtin-dev3", defaultConfigId: "dev3-ask-changes" }), null, 2), "utf-8");
+		expect(await loadSettings()).toMatchObject({ defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes" });
+		writeFileSync(settingsPath, JSON.stringify(makeSettings({ defaultLaunchAgentId: "builtin-codex", defaultLaunchConfigId: "codex-default" }), null, 2), "utf-8");
+		const loaded = await loadSettings();
+		expect(loaded.defaultLaunchAgentId).toBeUndefined();
+		expect(loaded.defaultLaunchConfigId).toBeUndefined();
+	});
+
 	it("keeps only string-or-null shortcut slots and drops garbage from untrusted input", async () => {
 		// The renderer (or a hand-edited file) can put anything here; a slot is a
 		// serialized combo or an explicit null, everything else is discarded.
@@ -353,6 +364,8 @@ describe("saveSettings", () => {
 			return 0;
 		});
 		const full: Required<GlobalSettings> = {
+			defaultLaunchAgentId: "builtin-dev3",
+			defaultLaunchConfigId: "dev3-ask-changes|model=anthropic/fable-5",
 			coordinatorPrompt: "Coordinate, do not code.",
 			coordinatorAgentId: "builtin-codex",
 			coordinatorConfigId: "codex-default",
@@ -360,6 +373,7 @@ describe("saveSettings", () => {
 			remoteTunnel: { provider: "custom", command: "ngrok http {port} --log stdout", urlPattern: "https://\\S+" },
 			remotePort: 41234,
 			agentLaunchAutoApproveMinutes: 2,
+			confirmExtraAgentClose: false,
 			resourceLevels: { cpuBusyWarnPercent: 70, diskCriticalGb: 10 },
 			autoHibernateMinutes: 60,
 			autoHibernateConfirmMinutes: 45,
@@ -402,6 +416,7 @@ describe("saveSettings", () => {
 			taskHeaderLayout: { order: { git: ["builtin:git.push", "builtin:git.commit"] }, overflow: ["builtin:runtime.ports"], pinned: ["ext:item"] },
 			experimentalAgentTraffic: true,
 			freezeDiagnosticsEnabled: true,
+			experimentalOwnHarness: true,
 			autoCleanupTaskHistory: false,
 			logRetentionDays: 730,
 			leanAgentProtocol: true,
@@ -431,7 +446,7 @@ describe("saveSettings", () => {
 			focusMode: true,
 			agentRateLimitTracking: false,
 			statusLineShowAccount: true,
-			autoAccountDefault: { claude: true },
+			autoAccountDefault: { claude: true, agy: true },
 			autoAccountExclusions: ["system:claude"],
 			watchByDefault: true,
 			suggestCompletingTasksAfterMerge: false,
@@ -639,5 +654,41 @@ describe("app-wide Auto exclusions survive an older build's save", () => {
 	it("keeps the settings.json copy for builds that read it but predate the sidecar", async () => {
 		await saveSettings(makeSettings({ autoAccountExclusions: ["cl-1"] }));
 		expect(JSON.parse(readFileSync(settingsPath, "utf-8")).autoAccountExclusions).toEqual(["cl-1"]);
+	});
+});
+
+describe("the retired global approvals toggle (read once by the legacy import)", () => {
+	const settingsPath = join(TEST_HOME, "settings.json");
+	const sidecarPath = join(TEST_HOME, "harness-approvals.json");
+
+	beforeEach(() => {
+		rmSync(TEST_HOME, { recursive: true, force: true });
+		mkdirSync(TEST_HOME, { recursive: true });
+		vi.spyOn(Bun, "write").mockImplementation(async (target, data) => {
+			writeFileSync(String(target), String(data), "utf-8");
+			return 0;
+		});
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+		rmSync(TEST_HOME, { recursive: true, force: true });
+	});
+
+	it("is neither stored nor written any more: modes live on each variant", async () => {
+		writeFileSync(settingsPath, JSON.stringify({ ...makeSettings(), harnessApprovals: true }));
+		await saveSettings(await loadSettings());
+		expect(JSON.parse(readFileSync(settingsPath, "utf-8")).harnessApprovals).toBeUndefined();
+		expect(existsSync(sidecarPath)).toBe(false);
+	});
+
+	it("reads the sidecar first, as the toggle did, then the settings.json copy", () => {
+		expect(legacyHarnessApprovalsOn(TEST_HOME)).toBe(false);
+		writeFileSync(settingsPath, JSON.stringify({ harnessApprovals: true }));
+		expect(legacyHarnessApprovalsOn(TEST_HOME)).toBe(true);
+		writeFileSync(sidecarPath, JSON.stringify({ version: 1, enabled: false }));
+		expect(legacyHarnessApprovalsOn(TEST_HOME)).toBe(false);
+		writeFileSync(sidecarPath, JSON.stringify({ version: 2, enabled: false }));
+		expect(legacyHarnessApprovalsOn(TEST_HOME)).toBe(true);
 	});
 });

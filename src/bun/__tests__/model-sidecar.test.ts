@@ -180,7 +180,8 @@ describe("credentials", () => {
 		expect(env.DEV3_LLM_KEY_OPENROUTER).toBe("sk-or-live");
 		expect(env.DEV3_BIFROST_VIRTUAL_KEY).toBe("sk-bf-1");
 		expect(env.DEV3_LLM_KEY_OPENAI).toBeUndefined();
-		expect(env.DEV3_LLM_BASE_URL_CUSTOM_MY_BOX).toBe("https://llm.example.com/v1");
+		// The base URL goes into the config file, never through the environment.
+		expect(Object.keys(env).some((k) => k.startsWith("DEV3_LLM_BASE_URL_"))).toBe(false);
 
 		// A keyless custom endpoint gets a stand-in key: without a value the sidecar
 		// refuses every request against that provider locally ("no keys found that

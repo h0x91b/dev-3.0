@@ -1,5 +1,7 @@
 # Numbered frame spots and a held frame step in the video review bar
 
+Extended on 2026-12-01 by `decisions/2026/12/01/review-markers-point-box-arrow.md`: spots are now typed markers (point, box, arrow) and work on still images too.
+
 ## Context
 Reviewers wanted to point at things on a paused video frame ("#1 is cut off") and to scan a clip frame by frame without tapping a key thirty times a second.
 

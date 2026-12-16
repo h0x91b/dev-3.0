@@ -32,12 +32,16 @@ export interface AgentRequestDialog {
 	subject: TaskDialogSubject;
 	/** `reset` only: the task's branch survives the reset. */
 	branchKept?: boolean;
-	/** `launch` only: who asked, for `dev3 approvals list`. */
+	/** The task or sender that asked, when it is not the target's own agent; `dev3 approvals list` shows it. */
 	requester?: AgentRequestRequester;
 	/** Why the agent asks (`--reason`); replayed with the dialog. */
 	reason?: ApprovalReason;
 	/** `complete` only: the task has no terminal view (To Do), so its ask can only be a dialog. */
 	noTaskView?: boolean;
+	/** The task is not running (To Do and the like): the dialog says so. */
+	notRunning?: boolean;
+	/** Not running and no worktree: approving deletes nothing. */
+	nothingToDestroy?: boolean;
 }
 
 /** A task asked (`taskId` set) or a registered external sender did (`senderId` set). */
@@ -46,6 +50,12 @@ export interface AgentRequestRequester {
 	seq: number | null;
 	title: string | null;
 	senderId: string | null;
+	/** The asking task's variant index, only when another task shares its seq. */
+	variantIndex?: number;
+	/** The asking task's board, and whether it is the target's board too. */
+	projectId?: string;
+	projectName?: string;
+	sameBoard?: boolean;
 }
 
 interface PendingAgentRequest {
@@ -68,6 +78,14 @@ interface PendingAgentRequest {
 	autoApproveMs: number;
 	/** When a client first drew this dialog. Undefined until one does. */
 	shownAt?: number;
+	/** A client held it off screen since the countdown was last armed: the next display re-arms it in full. */
+	heldSinceArm?: boolean;
+	/** Its deadline came while held; it now waits for the display or the hold to lapse. */
+	deadlineDeferred?: boolean;
+	/** When the pending auto-approval check is due; a check far later than this ran after a sleep. */
+	checkDueAt?: number;
+	/** The one extra look a held request gets when its check ran late (wake from sleep). */
+	wakeGraceUsed?: boolean;
 	/** Set once a user touched the dialog: the request then only ever gets an explicit answer. */
 	heldByUser?: boolean;
 	/** Last agent pick reported by a dialog; used when the timer fires. */
@@ -76,6 +94,19 @@ interface PendingAgentRequest {
 
 const pendingByRequestId = new Map<string, PendingAgentRequest>();
 const requestIdByKey = new Map<string, string>();
+
+/**
+ * Requests a client has queued but holds off screen — its user is typing, or another
+ * dialog is up. Renewed by every renderer heartbeat (2 s), so a closed or frozen page
+ * stops holding anything once its lease runs out. See
+ * `decisions/2026/12/14/hold-unsolicited-dialogs-until-idle.md`.
+ */
+export const AGENT_REQUEST_HOLD_LEASE_MS = 10_000;
+/** How often a deadline that arrived while held looks again. */
+export const AGENT_REQUEST_HOLD_RECHECK_MS = 2_000;
+/** A remote tab is untrusted input; nobody queues more than this. */
+const MAX_HELD_IDS_PER_CLIENT = 64;
+const heldByClient = new Map<string, { ids: Set<string>; at: number }>();
 
 /**
  * How long an answer stays readable after it settled a request. A CLI whose
@@ -164,12 +195,7 @@ export function createAgentRequest(
 		// The timer lives here, not in the dialog: the requesting CLI is blocked on
 		// this promise, and a window that closes (or a remote browser that walks
 		// away) must not leave it waiting for the full client-side timeout.
-		entry.autoApproveTimer = setTimeout(() => {
-			log.info("Auto-approving agent request after timeout", {
-				kind, taskId: taskId.slice(0, 8), requestId, afterMs: autoApproveAfterMs,
-			});
-			resolveAgentRequest(requestId, { approved: true, launch: entry.launchChoice });
-		}, autoApproveAfterMs);
+		scheduleAutoApproveCheck(entry, autoApproveAfterMs);
 	}
 
 	log.info("Created agent request", { kind, taskId: taskId.slice(0, 8), requestId, autoApproveAt });
@@ -191,20 +217,96 @@ export function createAgentRequest(
  */
 export function markAgentRequestShown(requestId: string): number | null {
 	const entry = pendingByRequestId.get(requestId);
-	if (!entry || entry.heldByUser || entry.shownAt !== undefined || !entry.autoApproveTimer || entry.autoApproveMs <= 0) {
+	if (!entry || entry.heldByUser || !entry.autoApproveTimer || entry.autoApproveMs <= 0) {
 		return entry?.autoApproveAt ?? null;
 	}
+	// A client held it off screen since the last arm: that time was not given to anybody either.
+	if (entry.shownAt !== undefined && !entry.heldSinceArm) return entry.autoApproveAt;
 	entry.shownAt = Date.now();
+	entry.heldSinceArm = false;
+	entry.deadlineDeferred = false;
 	clearTimeout(entry.autoApproveTimer);
 	entry.autoApproveAt = Date.now() + entry.autoApproveMs;
-	entry.autoApproveTimer = setTimeout(() => {
-		log.info("Auto-approving agent request after timeout", {
-			kind: entry.kind, taskId: entry.taskId.slice(0, 8), requestId, afterMs: entry.autoApproveMs,
-		});
-		resolveAgentRequest(requestId, { approved: true, launch: entry.launchChoice });
-	}, entry.autoApproveMs);
+	scheduleAutoApproveCheck(entry, entry.autoApproveMs);
 	log.info("Countdown restarted when the dialog reached the screen", { requestId, autoApproveAt: entry.autoApproveAt });
 	return entry.autoApproveAt;
+}
+
+/**
+ * The deadline arrived. A request some live client still holds off screen has not
+ * been in front of anybody, so it waits — the display re-arms it in full
+ * ({@link markAgentRequestShown}). Once no lease names it (the page closed, froze, or
+ * dropped it) the original rule applies again: nobody can stall the agent.
+ */
+function scheduleAutoApproveCheck(entry: PendingAgentRequest, delayMs: number): void {
+	entry.checkDueAt = Date.now() + delayMs;
+	entry.autoApproveTimer = setTimeout(() => autoApproveWhenUnheld(entry), delayMs);
+}
+
+function autoApproveWhenUnheld(entry: PendingAgentRequest): void {
+	if (!pendingByRequestId.has(entry.requestId)) return;
+	if (isAgentRequestHeld(entry.requestId)) {
+		if (!entry.deadlineDeferred) log.info("Auto-approval waits — a client holds the dialog off screen", { requestId: entry.requestId, kind: entry.kind });
+		entry.deadlineDeferred = true;
+		entry.heldSinceArm = true;
+		scheduleAutoApproveCheck(entry, AGENT_REQUEST_HOLD_RECHECK_MS);
+		return;
+	}
+	// A check that ran a lease late slept with the machine: the holding page has not
+	// beaten since the wake yet, so its lease only looks lapsed. Give it one lease to renew.
+	const late = Date.now() - (entry.checkDueAt ?? Date.now());
+	if (entry.heldSinceArm && !entry.wakeGraceUsed && late > AGENT_REQUEST_HOLD_LEASE_MS) {
+		entry.wakeGraceUsed = true;
+		log.info("Auto-approval check ran late (sleep?) — one lease for the holding page to renew", { requestId: entry.requestId, lateMs: late });
+		scheduleAutoApproveCheck(entry, AGENT_REQUEST_HOLD_LEASE_MS);
+		return;
+	}
+	log.info("Auto-approving agent request after timeout", {
+		kind: entry.kind, taskId: entry.taskId.slice(0, 8), requestId: entry.requestId, afterMs: entry.autoApproveMs,
+	});
+	resolveAgentRequest(entry.requestId, { approved: true, launch: entry.launchChoice });
+}
+
+/**
+ * A renderer heartbeat's list of requests it holds off screen. Replaces that client's
+ * previous list; an empty or malformed one releases everything it held.
+ */
+export function recordHeldAgentRequests(clientId: unknown, ids: unknown, at: number = Date.now()): void {
+	if (typeof clientId !== "string") return;
+	const held = Array.isArray(ids)
+		? ids.filter((id): id is string => typeof id === "string" && id.length <= 64).slice(0, MAX_HELD_IDS_PER_CLIENT)
+		: [];
+	pruneLapsedHolds(at);
+	if (held.length === 0) {
+		heldByClient.delete(clientId);
+		return;
+	}
+	heldByClient.set(clientId, { ids: new Set(held), at });
+	for (const id of held) {
+		const entry = pendingByRequestId.get(id);
+		if (entry) entry.heldSinceArm = true;
+	}
+}
+
+/** The page said goodbye: it holds nothing any more. */
+export function forgetHeldAgentRequests(clientId: unknown): void {
+	if (typeof clientId === "string") heldByClient.delete(clientId);
+}
+
+/** Drop holds from pages that died without saying goodbye. */
+function pruneLapsedHolds(now: number): void {
+	for (const [clientId, { at }] of heldByClient) {
+		if (now - at > AGENT_REQUEST_HOLD_LEASE_MS) heldByClient.delete(clientId);
+	}
+}
+
+/** Some client renewed a hold on this request within the lease. */
+export function isAgentRequestHeld(requestId: string, now: number = Date.now()): boolean {
+	pruneLapsedHolds(now);
+	for (const { ids } of heldByClient.values()) {
+		if (ids.has(requestId)) return true;
+	}
+	return false;
 }
 
 /**
@@ -410,4 +512,5 @@ export function _resetAgentRequestsForTests(): void {
 	pendingByRequestId.clear();
 	requestIdByKey.clear();
 	recentOutcomeByKey.clear();
+	heldByClient.clear();
 }

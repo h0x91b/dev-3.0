@@ -63,7 +63,7 @@ describe("worktree deletes stay off the host thread", () => {
 		const p = project(repo.local);
 		const t = task("66666666-7777-8888-9999-aaaaaaaaaaaa");
 		const first = await createWorktree(p, t);
-		g(`git worktree remove --force "${first.worktreePath}"`, repo.local);
+		g(`git worktree remove --force --force "${first.worktreePath}"`, repo.local);
 		fs.mkdirSync(first.worktreePath, { recursive: true });
 
 		await expect(createWorktree(p, t)).resolves.toMatchObject({ worktreePath: first.worktreePath });

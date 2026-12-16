@@ -71,7 +71,7 @@ describe("review comment handlers", () => {
 		expect(task.review?.map((c) => c.id)).toEqual(["c1", "c2"]);
 	});
 
-	it("patches the frame still onto a video comment only, keeping its spots", async () => {
+	it("patches the marked still onto a video comment, keeping its markers, and never onto other kinds", async () => {
 		const video: ReviewComment = {
 			id: "v1", body: "#1 here", createdAt: "2026-11-28T10:00:00.000Z",
 			anchor: { kind: "video-time", imageId: "m", name: "demo.mp4", path: "/wt/demo.mp4", caption: null, time: 4.5, frame: 135, fps: 30, excerpt: "demo.mp4 @ 0:04.500, frame 135", points: [{ n: 1, x: 0.5, y: 0.5 }] },

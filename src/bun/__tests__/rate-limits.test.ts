@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	kimiUsageUrl,
 	extractCodexSnapshotFromRolloutLines,
+	findAgySnapshotByEmail,
 	findRateLimitSnapshot,
 	rateLimitLoginKey,
 	formatResetDelta,
@@ -365,6 +366,24 @@ describe("findRateLimitSnapshot / rateLimitLoginKey", () => {
 	});
 });
 
+describe("findAgySnapshotByEmail", () => {
+	const base = { capturedAt: 1, windows: [], creditsBalance: null, monthlyCredits: null, planType: null };
+	const agy = { ...base, source: "agy" as const, accountId: "hash-of-email", accountLabel: "Mixed@Example.com" };
+	const claudeSameLabel = { ...base, source: "claude" as const, accountId: null, accountLabel: "mixed@example.com" };
+	const report = { snapshots: [claudeSameLabel, agy], generatedAt: 1 };
+
+	it("matches the agy reading by email, case-insensitively, and only among agy readings", () => {
+		expect(findAgySnapshotByEmail(report, "mixed@example.com")).toBe(agy);
+		expect(findAgySnapshotByEmail(report, "other@example.com")).toBeNull();
+	});
+
+	it("returns null without a report or an email", () => {
+		expect(findAgySnapshotByEmail(null, "mixed@example.com")).toBeNull();
+		expect(findAgySnapshotByEmail(report, null)).toBeNull();
+		expect(findAgySnapshotByEmail(report, "")).toBeNull();
+	});
+});
+
 describe("scopeRateLimitSnapshots", () => {
 	const reading = (source: "claude" | "codex", configDir?: string) => ({
 		source,
@@ -406,7 +425,7 @@ describe("headerPillWindows", () => {
 
 describe("kimiUsageUrl", () => {
 	it("appends v1/usages with or without a trailing slash or v1, and gives nothing for an unparseable base", () => {
-		for (const base of ["https://api.example.test/coding/", "https://api.example.test/coding", "https://api.example.test/coding/v1/"]) {
+		for (const base of ["https://api.example.test/coding/", "https://api.example.test/coding", "https://api.example.test/coding/v1/", "https://api.example.test/coding/V1"]) {
 			expect(kimiUsageUrl(base)?.href, base).toBe("https://api.example.test/coding/v1/usages");
 		}
 		expect(kimiUsageUrl("not a url")).toBeNull();

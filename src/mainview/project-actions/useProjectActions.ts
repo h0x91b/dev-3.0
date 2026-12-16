@@ -1,7 +1,7 @@
 import { useMenuSlotEntries } from "../plugins/menu-rows";
-import { isBuiltinItem } from "../plugins/SlotItems";
 import { BUILTIN_PROJECT_ACTIONS } from "./builtins";
 import { getProjectActionRegistry } from "./registry";
+import { isBuiltinItem } from "../plugins/slot-registry";
 
 const COLD_START = BUILTIN_PROJECT_ACTIONS.map((def) => ({ def }));
 

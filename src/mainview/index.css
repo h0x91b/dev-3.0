@@ -523,14 +523,18 @@ body, #root {
 	box-shadow: var(--shadow-column);
 }
 
-/* A <pr:N> reference chip leads with the card's PR glyph; a pseudo-element, so a
-   copied sentence carries the token and not a private-use character. */
-.task-ref-pr::before {
+/* A <pr:N> reference chip leads with the card's PR glyph, an owner/repo#N chip with
+   GitHub's; a pseudo-element, so a copied sentence carries the token, not a private-use character. */
+.task-ref-pr::before,
+.task-ref-gh::before {
 	content: "\F0401";
 	margin-right: 0.25em;
 	font-family: "JetBrainsMono Nerd Font Mono";
 	font-size: 0.85em;
 	font-weight: 400;
+}
+.task-ref-gh::before {
+	content: "\F02A4";
 }
 .glass-card {
 	background: rgb(var(--glass-card-rgb) / var(--glass-card-alpha));
@@ -799,6 +803,13 @@ button {
 @keyframes dev3-icon-swap {
 	from { transform: scale(0.25); opacity: 0; filter: blur(4px); }
 	to { transform: scale(1); opacity: 1; filter: blur(0); }
+}
+
+/* One accent ring on the completion bar after a dialog handed its ask over (motion-safe only). */
+@keyframes dev3-handoff-ring {
+	0% { outline: 2px solid rgb(var(--accent) / 0); outline-offset: 8px; }
+	25%, 70% { outline: 2px solid rgb(var(--accent) / 0.9); outline-offset: 2px; }
+	100% { outline: 2px solid rgb(var(--accent) / 0); outline-offset: 2px; }
 }
 
 /* ---- Bottom sheet (narrow-viewport primitive) ---- */

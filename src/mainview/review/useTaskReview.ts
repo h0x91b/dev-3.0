@@ -7,7 +7,7 @@ import {
 	reopenReviewComment,
 	replyToReviewComment,
 	resolveReviewComment,
-	setVideoCommentStill,
+	setReviewCommentStill,
 	updateReviewCommentBody,
 	type ReviewComment,
 	type ReviewReplyAuthor,
@@ -27,7 +27,7 @@ export interface TaskReviewApi {
 	comments: ReviewComment[];
 	add(comment: ReviewComment): ReviewMutation;
 	update(commentId: string, body: string): ReviewMutation;
-	/** Attaches a video comment's frame still, saved after the comment itself. */
+	/** Attaches the marked still of an image or video comment, saved after the comment itself. */
 	setStill(commentId: string, still: string): ReviewMutation;
 	remove(commentId: string): ReviewMutation;
 	markSent(commentIds: Iterable<string>): ReviewMutation;
@@ -75,7 +75,7 @@ export function useTaskReview(task: Pick<Task, "id" | "review">, projectId: stri
 	}, [projectId, run, taskId]);
 
 	const setStill = useCallback((commentId: string, still: string) => {
-		setComments((current) => setVideoCommentStill(current, commentId, still));
+		setComments((current) => setReviewCommentStill(current, commentId, still));
 		return run(api.request.setReviewCommentStill({ taskId, projectId, commentId, still }));
 	}, [run, taskId, projectId]);
 

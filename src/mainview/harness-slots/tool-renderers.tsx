@@ -1,0 +1,60 @@
+import { memo, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useLocale } from "../i18n";
+import { ToolCard, type ToolCardProps } from "../harness/HarnessBlocks";
+import { CordisContext } from "../plugins/react";
+import { SlotErrorBoundary } from "../plugins/SlotHost";
+import type { SlotEntry } from "../plugins/slot-registry";
+import { frozenCopy, NEVER_RENDERED_TOOLS, type HarnessToolCall, type HarnessToolRendererDef } from "./public";
+import { getHarnessToolRenderersRegistry, reportItemThrow } from "./registry";
+
+const SLOT = "harnessToolRenderers";
+
+type Chain = readonly SlotEntry<HarnessToolRendererDef>[];
+
+/**
+ * One renderer of the chain. A throw, a nullish result or a render crash hands the call to `next()`: an
+ * extension can wrap or replace dev3's card, never make a call vanish.
+ */
+function ChainStep({ chain, from, call, host }: { chain: Chain; from: number; call: HarnessToolCall; host: ToolCardProps }): ReactNode {
+	if (from >= chain.length) return <ToolCard {...host} />;
+	const entry = chain[from];
+	const next = () => <ChainStep chain={chain} from={from + 1} call={call} host={host} />;
+	let drawn: unknown;
+	try {
+		drawn = entry.def.render(call, next);
+	} catch (err) {
+		reportItemThrow(SLOT, entry.def, "render() threw", err);
+		return next();
+	}
+	if (drawn === null || drawn === undefined || drawn === false) return next();
+	return (
+		<SlotErrorBoundary slot={SLOT} itemId={entry.def.id} resetKey={`${entry.def.id}#${call.state}`} fallback={next}>
+			<CordisContext.Provider value={entry.ctx}>
+				<div data-harness-tool-renderer={entry.def.id} className="min-w-0">{drawn as never}</div>
+			</CordisContext.Provider>
+		</SlotErrorBoundary>
+	);
+}
+
+/** dev3's tool card, through the renderers extensions registered for this tool: in replies and in approval records, never in the approval control. */
+export const ToolCardChain = memo(function ToolCardChain(props: ToolCardProps) {
+	const registry = getHarnessToolRenderersRegistry();
+	const entries = useSyncExternalStore(registry.subscribe, registry.list);
+	const [locale] = useLocale();
+	const { id, name, args, result, tail, state, projectId, taskId } = props;
+	const chain = useMemo(() => (NEVER_RENDERED_TOOLS.has(name) ? [] : entries.filter((entry) => entry.def.tools.includes(name))), [entries, name]);
+	const frozenArgs = useMemo(() => (chain.length > 0 ? frozenCopy(args) : null), [chain.length > 0, args]);
+	const call = useMemo((): HarnessToolCall | null => frozenArgs && Object.freeze({
+		id,
+		name,
+		args: frozenArgs,
+		state,
+		output: result?.text ?? null,
+		isError: result?.isError === true,
+		patch: result?.patch ?? null,
+		tail: tail ?? null,
+		scope: Object.freeze({ projectId, taskId, locale }),
+	}), [frozenArgs, id, name, state, result, tail, projectId, taskId, locale]);
+	if (!call) return <ToolCard {...props} />;
+	return <ChainStep chain={chain} from={0} call={call} host={props} />;
+});

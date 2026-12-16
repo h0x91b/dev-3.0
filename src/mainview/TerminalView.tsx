@@ -5,6 +5,7 @@ import { useT } from "./i18n";
 import { toast } from "./toast";
 import { api, isElectrobun } from "./rpc";
 import { getTerminalKeyOverride } from "./terminal-key-overrides";
+import { createSelectionQuoteGesture, SELECTION_QUOTE_WINDOW_MS, selectionQuoteLines } from "../shared/selection-quote";
 import { pasteIntoTerminal, terminalBracketsPaste } from "./terminal-paste";
 import { inputTypesText, keyTypesText } from "./terminal-history-input";
 import { writeHoldingViewport } from "./terminal-scroll-hold";
@@ -43,6 +44,7 @@ import {
 } from "./terminal-bidi/flag";
 import { installBidiRender, uninstallBidiRender } from "./terminal-bidi/proxy";
 import { installCursorVisibilityGate, type CursorVisibilityGate } from "./terminal-cursor-focus";
+import { installHistoryFrameSkip, type HistoryFrameSkip } from "./terminal-history-frame-skip";
 import { installRenderGuard, type RenderGuard } from "./terminal-render-guard";
 import { session } from "./terminal-session-stats";
 import { createTerminalLatencyProbe, registerLatencyProbe } from "./terminal-latency";
@@ -80,6 +82,10 @@ import { terminalThemeFor } from "./terminal-themes";
 import { installTerminalRefHover, type TerminalRefHover } from "./terminal-ref-hover";
 import { TaskRefFloatingPreview } from "./components/TaskRefPreviewCard";
 import { reloadPage } from "./tab-close-guard";
+import { isCompletionHandOffTarget } from "./completion-offers";
+
+/** How long past the claim window a Shift drag may still produce its copy before "nothing was copied" shows. */
+const QUOTE_NOTHING_COPIED_GRACE_MS = 2_500;
 
 /**
  * What ghostty is told: the user's size, narrowed to the reference font's cell if
@@ -352,6 +358,8 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 	/** Hides the cursor while input would not reach this terminal. */
 	const cursorGateRef = useRef<CursorVisibilityGate | null>(null);
 	const renderGuardRef = useRef<RenderGuard | null>(null);
+	/** Skips idle frames while the view is scrolled into history. */
+	const historyFrameSkipRef = useRef<HistoryFrameSkip | null>(null);
 	/** Gives the cell the height the font was designed to be set at. */
 	const cellLineBoxRef = useRef<CellLineBox | null>(null);
 	/** Keeps block, box-drawing and powerline glyphs on the cell background's box. */
@@ -496,6 +504,41 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 		else send();
 	}, [copyModePending, exitCopyModeIfNeeded, followLiveOutput]);
 	const mouseGestureDraggedRef = useRef(false);
+	// Shift held when a selection starts: its copy is also quoted into the agent prompt.
+	const selectionQuoteRef = useRef(createSelectionQuoteGesture());
+	// A native Shift drag selects in ghostty even when the app tracks the mouse; app repaints must not clear it mid-drag.
+	const shiftSelectBypassRef = useRef(false);
+	const quoteSelection = useCallback((text: string) => {
+		const unavailable = () => toast.info(tRef.current("terminal.quoteUnavailable"), { taskId });
+		if (tmuxStreamRef.current) {
+			const run = () => {
+				api.request.quoteTerminalSelection({ taskId, text })
+					.then((result) => {
+						if (result.delivered || result.reason === "empty") return;
+						if (result.reason === "partial") toast.info(tRef.current("terminal.quotePartial"), { taskId });
+						else if (result.reason === "not-an-agent") toast.info(tRef.current("terminal.quoteNoAgent"), { taskId });
+						else unavailable();
+					})
+					.catch(unavailable);
+			};
+			if (copyModePending()) void exitCopyModeIfNeeded().then(run);
+			else run();
+			return;
+		}
+		// A native view IS one pane. Without bracketed paste every newline would run as a command.
+		const term = termRef.current;
+		const lines = selectionQuoteLines(text);
+		if (!term || lines.length === 0) return;
+		try {
+			if (!term.hasBracketedPaste()) {
+				unavailable();
+				return;
+			}
+			followLiveOutput();
+			for (const line of lines) term.paste(line);
+			term.focus();
+		} catch { /* disposed */ }
+	}, [copyModePending, exitCopyModeIfNeeded, followLiveOutput, taskId]);
 	// A double- or triple-click selects in tmux history, so none of its clicks may leave it.
 	const lastPressAtRef = useRef(Number.NEGATIVE_INFINITY);
 	const pressContinuesMultiClickRef = useRef(false);
@@ -737,11 +780,12 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					{ method, len: text.length },
 				);
 			});
+			if (selectionQuoteRef.current.claim(performance.now())) quoteSelection(text);
 		}
 
 		window.addEventListener("rpc:osc52Clipboard", handleOsc52Clipboard);
 		return () => window.removeEventListener("rpc:osc52Clipboard", handleOsc52Clipboard);
-	}, [taskId]);
+	}, [taskId, quoteSelection]);
 
 	useEffect(() => {
 		let disposed = false;
@@ -897,6 +941,12 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 			if (term.renderer) {
 				cursorGateRef.current = installCursorVisibilityGate(term.renderer);
 				cursorGateRef.current.setCursorVisible(inputReachesTerminal());
+				// The vendor repaints every row each frame while scrolled into history
+				// (issue #2484). Before the bidi wrapper too, so its toggle cannot unhook this.
+				historyFrameSkipRef.current = installHistoryFrameSkip(term.renderer, {
+					isDirty: () => term.wasmTerm?.isDirty() ?? true,
+					scrollbackLength: () => term.getScrollbackLength(),
+				});
 				// BEFORE the glyph fit, which fits glyphs to whatever cell this leaves:
 				// the vendor's cell ignores the font's line metrics entirely, so every
 				// font came out ~17px tall at size 16 (issue #1668).
@@ -1381,7 +1431,8 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 							// Touch compose mode: never grab focus on entry — opening a
 							// task must not summon the on-screen keyboard. The composer
 							// (or the ⌨ raw toggle) asks for the keyboard explicitly.
-							if (!touchComposeModeRef.current) term.focus();
+							// A task opened from a completion dialog leaves first focus to its completion bar.
+							if (!touchComposeModeRef.current && !isCompletionHandOffTarget(taskId)) term.focus();
 							mouseCleanup = setupMouseTracking(term);
 							nativeSelectionClipboardCleanup = setupNativeSelectionClipboardBridge(term);
 
@@ -1548,12 +1599,17 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 				if (disposed) return;
 				try {
 					if (!term.hasMouseTracking() || e.button > 2) return;
+					// Native: Shift bypasses the app's mouse reporting, as in most terminals. An app that
+					// copies its own selection straight to the OS clipboard would leave nothing to quote.
+					if (e.button === 0 && e.shiftKey && !tmuxStreamRef.current) return;
 					// TEMP DIAGNOSTIC: flag mouse-mode interception because it may block normal selection copy.
 					copyDiagnosticsRef.current?.markMouseTrackingIntercept(e.button);
 					trackedButton = e.button;
 					mouseDownX = e.clientX;
 					mouseDownY = e.clientY;
 					mouseGestureDraggedRef.current = false;
+					// Shift is not encoded below, so tmux selects and copies as usual; only the quote is ours.
+					selectionQuoteRef.current.press(e.button === 0 && e.shiftKey, performance.now());
 					const [col, row] = cellCoords(e);
 					lastDragCell = `${col};${row}`;
 					sgrMouse(e.button | altBit(e), col, row, true);
@@ -1568,6 +1624,16 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					if (trackedButton < 0) return;
 					const btn = trackedButton;
 					trackedButton = -1;
+					selectionQuoteRef.current.release(performance.now());
+					// An app that owns the mouse may select without copying; say so instead of doing nothing.
+					// Checked well after the claim window, so a copy that is merely late cancels it.
+					if (btn === 0 && mouseGestureDraggedRef.current) {
+						setTimeout(() => {
+							if (!disposed && selectionQuoteRef.current.expire(performance.now())) {
+								toast.info(tRef.current("terminal.quoteNothingCopied"), { taskId });
+							}
+						}, SELECTION_QUOTE_WINDOW_MS + QUOTE_NOTHING_COPIED_GRACE_MS);
+					}
 					if (!term.hasMouseTracking()) return;
 					const [col, row] = cellCoords(e);
 					sgrMouse(btn | altBit(e), col, row, false);
@@ -1762,13 +1828,14 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 				if (disposed) return;
 				try {
 					const container = containerRef.current;
-					selectionGestureActive =
-						!!container &&
-						event.target instanceof Node &&
-						container.contains(event.target) &&
-						!term.hasMouseTracking();
+					const inTerminal = !!container && event.target instanceof Node && container.contains(event.target);
+					const shift = event.button === 0 && event.shiftKey;
+					shiftSelectBypassRef.current = inTerminal && shift && !tmuxStreamRef.current && term.hasMouseTracking();
+					selectionGestureActive = inTerminal && (!term.hasMouseTracking() || shiftSelectBypassRef.current);
+					if (selectionGestureActive) selectionQuoteRef.current.press(shift, performance.now());
 				} catch {
 					selectionGestureActive = false;
+					shiftSelectBypassRef.current = false;
 				}
 			}
 
@@ -1776,14 +1843,18 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 				if (disposed) return;
 				if (!selectionGestureActive) return;
 				selectionGestureActive = false;
+				const bypass = shiftSelectBypassRef.current;
+				shiftSelectBypassRef.current = false;
+				selectionQuoteRef.current.release(performance.now());
 				queueMicrotask(() => {
 					if (disposed) return;
 					try {
 						const mouseTracking = term.hasMouseTracking();
-						if (mouseTracking || !term.hasSelection()) return;
+						if ((mouseTracking && !bypass) || !term.hasSelection()) return;
 						const text = term.getSelection();
 						if (!text) return;
 						copyDiagnosticsRef.current?.markSelection(text.length, mouseTracking);
+						if (selectionQuoteRef.current.claim(performance.now())) quoteSelection(text);
 						api.request.copyTerminalSelection({
 							taskId,
 							text,
@@ -1882,7 +1953,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 				// just-repainted cells when the app owns the screen
 				// (alt-screen or primary+mouse-tracking); ghostty-web
 				// won't do it on its own.
-				if (!searchOwnsSelectionRef.current) clearStaleSelectionOnWrite(batchTerm);
+				if (!searchOwnsSelectionRef.current && !shiftSelectBypassRef.current) clearStaleSelectionOnWrite(batchTerm);
 				// ghostty-web never fires onRender, so the write is
 				// the "content changed" signal for the link underlines.
 				linkUnderlines?.requestRedraw();
@@ -2253,6 +2324,9 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 			copyDiagnosticsRef.current = null;
 			renderGuardRef.current?.dispose();
 			renderGuardRef.current = null;
+			// Before the cursor gate it wraps: restoring the gate first would drop it.
+			historyFrameSkipRef.current?.dispose();
+			historyFrameSkipRef.current = null;
 			cursorGateRef.current?.dispose();
 			cursorGateRef.current = null;
 			// Before the cell fit: this wrapper sits on top of it, and restoring the

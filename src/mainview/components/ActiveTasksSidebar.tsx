@@ -32,6 +32,7 @@ import { useRevealSelectedRow } from "../hooks/useRevealSelectedRow";
 import { useSpaces } from "../useSpaces";
 import SpaceIcon from "./SpaceIcon";
 import { spaceScopeProjectIds } from "../utils/spaceScope";
+import { setTaskPriority } from "../utils/setTaskPriority";
 
 type SidebarScope = "project" | "global" | "space";
 /** Shared so a project without labels hands every row the same array. */
@@ -192,7 +193,7 @@ function ActiveTasksSidebar({
 }: ActiveTasksSidebarProps) {
 	const t = useT();
 	const statusColors = useStatusColors();
-	const preview = useTerminalPreview();
+	const preview = useTerminalPreview({ canOpen: (taskId) => tasks.find((task) => task.id === taskId)?.shuttingDown !== true });
 	// Feature-discovery tips in the task view (terminal context leads the rotation).
 	const { tip: currentTip, tipState, applyTipState } = useTipRotation("terminal");
 	// One filter for the whole sidebar, like its scope: it follows the user across tasks and projects.
@@ -325,11 +326,18 @@ function ActiveTasksSidebar({
 		};
 	}, [effectiveScope]);
 
-	const sourceTasks = effectiveScope === "project" ? tasks : globalTasks;
+	// On a space board the task store also holds sibling and foreign-project tasks.
+	const projectTasks = useMemo(
+		() => tasks.filter((task) => task.projectId === project?.id),
+		[tasks, project?.id],
+	);
+	const sourceTasks = effectiveScope === "project" ? projectTasks : globalTasks;
+	// A space scope with unresolved spaces has no pool yet — it must not fall back to every project.
+	const spacePoolPending = effectiveScope === "space" && siblingIds === null;
 
 	let activeTasks = sourceTasks.filter((task) => ACTIVE_STATUSES.includes(task.status));
-	if (effectiveScope === "space" && siblingIds) {
-		activeTasks = activeTasks.filter((task) => siblingIds.has(task.projectId));
+	if (effectiveScope === "space") {
+		activeTasks = siblingIds ? activeTasks.filter((task) => siblingIds.has(task.projectId)) : [];
 	}
 	// `is:hidden` / `is:hibernated` reveal on their own: a token that selects those tasks must not
 	// search a pool they were already filtered out of.
@@ -530,14 +538,8 @@ function ActiveTasksSidebar({
 
 	const handleSetPriority = useCallback(
 		async (task: Task, priority: TaskPriority) => {
-			try {
-				// Group-wide: the RPC returns every changed task in the variant group.
-				// Use the task's OWN project so it works in cross-project scopes too.
-				const changed = await api.request.setTaskPriority({ taskId: task.id, projectId: task.projectId, priority });
-				for (const changedTask of changed) dispatch({ type: "updateTask", task: changedTask });
-			} catch (err) {
-				toast.error(t("priority.failedSet", { error: String(err) }), { taskId: task.id });
-			}
+			// The task's OWN project, so it works in cross-project scopes too.
+			await setTaskPriority({ taskId: task.id, projectId: task.projectId }, priority, t, dispatch);
 		},
 		[dispatch, t],
 	);
@@ -801,7 +803,7 @@ function ActiveTasksSidebar({
 
 			{/* Task list */}
 			<div ref={listRef} className="flex-1 overflow-y-auto overflow-x-hidden" data-help-id="sidebar.active-tasks">
-				{effectiveScope !== "project" && globalLoading && grouped.length === 0 ? (
+				{effectiveScope !== "project" && (globalLoading || spacePoolPending) && grouped.length === 0 ? (
 					<div className="px-3 py-6 text-center text-xs text-fg-muted">
 						{t("sidebar.globalLoading")}
 					</div>

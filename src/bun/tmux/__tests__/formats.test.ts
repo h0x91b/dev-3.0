@@ -13,6 +13,10 @@ import {
 	ALT_CLICK_PANE_FORMAT,
 	SEARCH_STATE_FORMAT,
 	PANE_SPLIT_LAYOUT_FORMAT,
+	WINDOW_NAME_FORMAT,
+	PANE_WINDOW_FORMAT,
+	AGENT_COLUMN_LAYOUT_FORMAT,
+	WINDOW_SIZE_FORMAT,
 } from "../formats";
 
 describe("tmuxFormat builder", () => {
@@ -48,6 +52,19 @@ describe("tmuxFormat builder", () => {
 });
 
 describe("format declarations", () => {
+	it("PANE_WINDOW_FORMAT pairs each pane with its window", () => {
+		expect(PANE_WINDOW_FORMAT.formatString).toBe("#{pane_id}\t#{window_id}");
+		expect(PANE_WINDOW_FORMAT.parse("%1\t@1\n%9\t@4\n")).toEqual([{ paneId: "%1", windowId: "@1" }, { paneId: "%9", windowId: "@4" }]);
+	});
+
+	it("WINDOW_NAME_FORMAT carries the automatic-rename flag, the custom name, and the window name as the tail", () => {
+		expect(WINDOW_NAME_FORMAT.formatString).toBe("#{window_id}\t#{window_index}\t#{automatic-rename}\t#{@dev3_window_name}\t#{window_name}");
+		expect(WINDOW_NAME_FORMAT.parse("@1\t0\t1\t\tzsh\n@4\t2\t0\tReview\tAgents\n")).toEqual([
+			{ windowId: "@1", index: 0, autoRename: true, customName: "", name: "zsh" },
+			{ windowId: "@4", index: 2, autoRename: false, customName: "Review", name: "Agents" },
+		]);
+	});
+
 	it("PANE_SPLIT_LAYOUT_FORMAT carries window, cells, agent tag and a tab-safe launch command", () => {
 		expect(PANE_SPLIT_LAYOUT_FORMAT.formatString).toBe(
 			"#{window_id}\t#{pane_id}\t#{pane_width}\t#{pane_height}\t#{pane_dead}\t#{@dev3_agent}\t#{pane_start_command}",
@@ -55,6 +72,21 @@ describe("format declarations", () => {
 		expect(PANE_SPLIT_LAYOUT_FORMAT.parse("@1\t%3\t150\t40\t0\t\t'dev3' 'a\tb'\n")).toEqual([
 			{ windowId: "@1", paneId: "%3", width: 150, height: 40, dead: false, agentTag: "", startCommand: "'dev3' 'a\tb'" },
 		]);
+	});
+
+	it("AGENT_COLUMN_LAYOUT_FORMAT carries window, position, size, dead, the window's zoom flag and its layout", () => {
+		expect(AGENT_COLUMN_LAYOUT_FORMAT.formatString).toBe(
+			"#{window_id}\t#{pane_id}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{pane_dead}\t#{window_zoomed_flag}\t#{window_layout}",
+		);
+		expect(AGENT_COLUMN_LAYOUT_FORMAT.parse("@1\t%3\t100\t26\t100\t24\t0\t1\tL1\n@1\t%4\t0\t0\t99\t50\t1\t0\tL2\n")).toEqual([
+			{ windowId: "@1", paneId: "%3", left: 100, top: 26, width: 100, height: 24, dead: false, zoomed: true, layout: "L1" },
+			{ windowId: "@1", paneId: "%4", left: 0, top: 0, width: 99, height: 50, dead: true, zoomed: false, layout: "L2" },
+		]);
+	});
+
+	it("WINDOW_SIZE_FORMAT carries the window id and its size", () => {
+		expect(WINDOW_SIZE_FORMAT.formatString).toBe("#{window_id}\t#{window_width}\t#{window_height}");
+		expect(WINDOW_SIZE_FORMAT.parse("@3\t80\t24\n")).toEqual([{ windowId: "@3", width: 80, height: 24 }]);
 	});
 
 	it("free-text columns (session name, cwd, title) ride last as the tail; ids and numbers parse typed", () => {

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { TaskStatus, TmuxWindowEntry } from "../../shared/types";
+import type { TmuxWindowEntry } from "../../shared/types";
 import { useT, type TFunction } from "../i18n";
 import { useTmuxWindows } from "../hooks/useTmuxWindows";
 import { requestTaskTerminalFocus } from "../terminal-focus-request";
@@ -23,13 +23,17 @@ import { getTerminalWindowMenuRegistry, TERMINAL_WINDOW_MENU_GROUPS, type Termin
  */
 export default function TerminalWindowNav({
 	taskId,
-	taskStatus,
+	agentWorking = false,
+	agentWaiting = false,
 	taskTitle,
 	enabled = true,
 	children,
 }: {
 	taskId: string;
-	taskStatus?: TaskStatus;
+	/** An agent is working on the task right now (see `isTaskWorking`). */
+	agentWorking?: boolean;
+	/** The task waits on the user and an agent is there to wait. */
+	agentWaiting?: boolean;
 	taskTitle?: string;
 	/** False while the terminal has no session yet — nothing to list, no polling. */
 	enabled?: boolean;
@@ -61,8 +65,8 @@ export default function TerminalWindowNav({
 					taskId={taskId}
 					windows={windows}
 					unseen={unseen}
-					agentWorking={taskStatus === "in-progress"}
-					agentWaiting={taskStatus === "user-questions"}
+					agentWorking={agentWorking}
+					agentWaiting={agentWaiting}
 					onSelect={select}
 					onClose={close}
 					onRename={rename}
@@ -365,7 +369,7 @@ function WindowMenu({
 	return createPortal(
 		<>
 			<div
-				className="fixed inset-0 z-[200]"
+				className="fixed inset-0 z-[10000]"
 				onClick={() => dismiss(false)}
 				onContextMenu={(e) => {
 					e.preventDefault();
@@ -377,7 +381,7 @@ function WindowMenu({
 				role="menu"
 				aria-label={windowName(w, t)}
 				onKeyDown={onKeyDown}
-				className="fixed z-[201] min-w-[10rem] rounded-lg border border-edge bg-overlay py-1 shadow-2xl"
+				className="fixed z-[10001] min-w-[10rem] rounded-lg border border-edge bg-overlay py-1 shadow-2xl"
 				style={{ top: state.y, left: state.x }}
 			>
 				{groupMenuRows("terminalWindowMenu", entries, scope, TERMINAL_WINDOW_MENU_GROUPS).map((group, groupIndex) => (

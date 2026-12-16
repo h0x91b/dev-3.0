@@ -30,11 +30,13 @@
 
 import type { Task } from "../shared/types";
 import { taskSeqLabel } from "../shared/types";
+import * as data from "./data";
 import type { TaskPaneBackendKind } from "../shared/task-panes";
 import type { SplitOrientation } from "../shared/split-tree";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import type { TerminalLaunchSpec } from "./task-terminal-backend";
-import { tmux, taskSessionName, TmuxError, PANE_START_COMMAND_FORMAT } from "./tmux";
+import { tmux, taskSessionName, TmuxError, PANE_START_COMMAND_FORMAT, TMUX_WINDOW_NAME_OPTION, WINDOW_NAME_FORMAT, WINDOW_PANE_FORMAT } from "./tmux";
+import { normalizeWindowName } from "../shared/window-name";
 import {
 	closeNativeTaskPane,
 	nativeTaskPaneCommands,
@@ -46,6 +48,8 @@ import {
 import { TASK_SEQ_ENV } from "./native-terminal-registry/process-naming";
 import { dev3TaskTempPath } from "./temp-paths";
 import { createLogger } from "./logger";
+import { listNativeTaskAgents } from "./native-agent-attribution";
+import { stopOpenCodeServer } from "./opencode-server";
 
 const log = createLogger("task-aux-panes");
 
@@ -58,6 +62,12 @@ export type AuxPanePlacement = "right" | "below";
 export interface AuxPaneHandle {
 	backend: TaskPaneBackendKind;
 	paneId: string;
+}
+
+/** Whether the handle names one exact pane: an OpenCode V2 session is only ever bound to such a pane. */
+export function hasStablePaneIdentity(handle: AuxPaneHandle): boolean {
+	const paneId = handle.paneId.trim();
+	return handle.backend === "tmux" ? /^%\d+$/.test(paneId) : paneId.length > 0;
 }
 
 /** What a new pane runs and where — shared by every way of opening one. */
@@ -436,6 +446,8 @@ export interface SplitTaskPaneSpec extends TaskPaneLaunch {
 	tmuxTarget?: string;
 	/** Native pane to split off. Defaults to the pane that currently has focus. */
 	nativeAnchor?: string;
+	/** tmux only: the new pane spans the full window height (placement "right") or width ("below"). */
+	full?: boolean;
 	/**
 	 * Focus the new pane (an explicit user action). Default: the pane opens in the
 	 * background and the active pane never changes, on both backends.
@@ -478,6 +490,7 @@ export async function splitTaskPane(spec: SplitTaskPaneSpec): Promise<AuxPaneHan
 		const { paneId, stderr } = await tmux.splitWindow({
 			target: spec.tmuxTarget || taskSessionName(task.id),
 			orientation: orientationFor(placement),
+			full: spec.full,
 			size,
 			printPaneId: true,
 			env,
@@ -532,6 +545,55 @@ export async function openTaskPaneWindow(spec: TaskPaneLaunch & { windowName: st
 }
 
 /**
+ * The first window (lowest index) of the task session this name belongs to: its
+ * `@dev3_window_name`, or `window_name` while automatic-rename is off. An unnamed
+ * window's `window_name` is its running command, so it never matches.
+ */
+async function findTaskWindowByName(task: Task, name: string, socket: string): Promise<string | null> {
+	const rows = await tmux.listWindows(WINDOW_NAME_FORMAT, { target: taskSessionName(task.id), socket });
+	const effective = (row: (typeof rows)[number]) => row.customName.trim() || (row.autoRename ? "" : row.name);
+	return rows.filter((row) => effective(row) === name).sort((a, b) => a.index - b.index)[0]?.windowId ?? null;
+}
+
+/** Give a window dev3 just created its sticky name, so the tab reads it instead of the host title. Best-effort. */
+async function nameCreatedWindow(paneId: string, name: string, socket: string): Promise<void> {
+	if (!paneId) return;
+	try {
+		const row = await tmux.displayMessage(WINDOW_PANE_FORMAT, { target: paneId, socket });
+		if (row?.windowId) await tmux.setWindowOption(row.windowId, TMUX_WINDOW_NAME_OPTION, name, { socket });
+	} catch (err) {
+		log.warn("Could not name the new task window", { paneId, error: String(err) });
+	}
+}
+
+/**
+ * tmux only: open the pane in the task session's window called `windowName`.
+ * Found, the pane splits into that window (then only that window is tiled);
+ * missing, a new background window with that name is created and named.
+ */
+export async function openTaskPaneInNamedWindow(spec: TaskPaneLaunch & { windowName: string }): Promise<AuxPaneHandle> {
+	const { task, socket } = spec;
+	if (backendOf(task) === "native") throw new Error("the native terminal backend has no windows to open");
+	const windowName = normalizeWindowName(spec.windowName);
+	if (!windowName) throw new Error("the window name is empty");
+	let windowId: string | null;
+	try {
+		windowId = await findTaskWindowByName(task, windowName, socket);
+	} catch (err) {
+		if (!(err instanceof TmuxError)) throw err;
+		throw new Error(`tmux list-windows failed (exit ${err.exitCode}): ${err.stderr || "unknown error"}`);
+	}
+	if (!windowId) {
+		const handle = await openTaskPaneWindow({ ...spec, windowName });
+		await nameCreatedWindow(handle.paneId, windowName, socket);
+		return handle;
+	}
+	const handle = await splitTaskPane({ ...spec, tmuxTarget: windowId });
+	await tmux.selectLayout(windowId, "tiled", { socket }).catch(() => {});
+	return handle;
+}
+
+/**
  * Close one pane the caller opened, on whichever backend it lives, and PROVE it
  * is gone. Deliberately not best-effort: the caller undoing a half-finished
  * launch has to be able to say whether the panes really went away, and a
@@ -539,12 +601,33 @@ export async function openTaskPaneWindow(spec: TaskPaneLaunch & { windowName: st
  * two panes are still on screen).
  */
 export async function closeTaskPane(task: Task, handle: AuxPaneHandle, socket: string): Promise<void> {
-	if (handle.backend === "native") {
-		const { state } = await closeNativeTaskPane(task.id, handle.paneId);
-		if (state?.panes.some((pane) => pane.paneId === handle.paneId)) {
-			throw new Error(`native pane ${handle.paneId} is still in the pane set after closing it`);
+	// kill-pane fires no pane-exited hook, so an OpenCode V2 pane's server is stopped here.
+	let sessionId = handle.backend === "native"
+		? (await listNativeTaskAgents(task)).find((pane) => pane.paneId === handle.paneId)?.sessionId
+		: task.sessionState?.panes.find((pane) => pane.paneId === handle.paneId)?.sessionId;
+	let paneClosed = false;
+	try {
+		if (handle.backend === "native") {
+			const { state } = await closeNativeTaskPane(task.id, handle.paneId);
+			if (state?.panes.some((pane) => pane.paneId === handle.paneId)) {
+				throw new Error(`native pane ${handle.paneId} is still in the pane set after closing it`);
+			}
+			paneClosed = true;
+		} else {
+			await tmux.killPane(handle.paneId, { socket });
+			paneClosed = true;
+			const project = await data.getProject(task.projectId);
+			const removed = await data.updateTaskWith(project, task.id, (current) => {
+				const panes = current.sessionState?.panes ?? [];
+				const entry = panes.find((pane) => pane.paneId === handle.paneId);
+				return {
+					updates: entry ? { sessionState: { panes: panes.filter((pane) => pane.paneId !== handle.paneId) } } : {},
+					result: entry?.sessionId,
+				};
+			});
+			sessionId = removed.result ?? sessionId;
 		}
-		return;
+	} finally {
+		if (paneClosed && sessionId) await stopOpenCodeServer(task.id, sessionId);
 	}
-	await tmux.killPane(handle.paneId, { socket });
 }

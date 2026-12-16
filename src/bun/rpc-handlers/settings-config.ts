@@ -10,6 +10,7 @@ import type { AgentCheckResult, AgentModelAvailability, CodingAgent, ConfigSourc
 import { SHELL_FALLBACK_ORDER, type ShellFlavor, shellCandidatePaths } from "../../shared/posix-shell";
 import { getUserShell, resolveUserShell, setShellPreference } from "../shell-env";
 import * as data from "../data";
+import { projectConfigDir } from "../project-config-dir";
 import * as git from "../git";
 import * as agents from "../agents";
 import { resolveModelAvailability } from "../agent-available-models";
@@ -31,10 +32,12 @@ import { collectLogRetentionUsage, pruneAllLogs } from "../log-retention";
 import { isRetentionDayCount, isShorterRetention, resolveLogRetentionDays, storedLogRetention, type LogRetentionUsage, type LogRetentionValue } from "../../shared/log-retention";
 import { resolveNeedsYouSoundToggles } from "../../shared/task-sound-statuses";
 import { toggleFavorite } from "../../shared/favorites";
+import { launchableExternalApps } from "../../shared/external-apps";
 import { DEV3_HOME } from "../paths";
 import { writeDev3SelfShim } from "../cli-self-install";
 import { isFreshStartMode } from "../fresh-start";
 import { spawn } from "../spawn";
+import { getRuntimeVersions } from "../runtime-versions";
 import { getCurrentUiTheme, setCurrentUiTheme } from "../theme-state";
 import { getAllFeatureFlags, setFeatureFlags as cacheFeatureFlags } from "../feature-flags";
 import { resolveAnalyticsDistinctId as resolveDistinctId } from "../analytics-identity";
@@ -51,10 +54,12 @@ import { agentBinaryPathOverride, brokenCustomPath, enforcedCustomBinaryPaths, i
 import { agentAlternativeInstallCommand, agentInstallCommand } from "../../shared/agent-install";
 import { harnessReadinessFrom } from "../harness-readiness";
 import { validateEnvMap } from "../../shared/env-text";
-import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow, normalizeProjectName, PROJECT_NAME_MAX_LENGTH, repoConfigEnabled, STORAGE_TRACKED_CONFLICT_ERROR, storageSwitchBlocker } from "../../shared/types";
+import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow, isTaskWorking, normalizeProjectName, PROJECT_NAME_MAX_LENGTH, repoConfigEnabled, STORAGE_TRACKED_CONFLICT_ERROR, storageSwitchBlocker } from "../../shared/types";
 
 import { writeShellInit } from "../shell-init";
 import { previewShellPrompt } from "../shell-prompt-preview";
+import { applyOwnHarnessSetting, countHarnessTasks } from "../harness-visibility-switch";
+import { DEV3_AGENT_ID, withoutDev3Agent } from "../../shared/dev3-agent";
 
 /** Reject malformed env maps at the RPC boundary — the UI validates too, but
  *  saves must not depend on the client being well-behaved. */
@@ -108,7 +113,7 @@ async function getResolvedProject(params: { projectId: string; taskId: string })
 async function getProjectConfigs(params: { projectId: string; worktreePath?: string }): Promise<{ repo: Dev3RepoConfig; local: Dev3RepoConfig }> {
 	log.info("→ getProjectConfigs", { projectId: params.projectId, worktreePath: params.worktreePath });
 	const project = await data.getProject(params.projectId);
-	const configPath = params.worktreePath || project.path;
+	const configPath = await projectConfigDir(project, params.worktreePath);
 	// Repo config off: the files are not read, so the editor gets nothing to show
 	// or to save back. The UI replaces the Worktree tab with an explanation.
 	if (!repoConfigEnabled(project)) {
@@ -130,7 +135,7 @@ async function getProjectConfigFiles(params: { projectId: string }): Promise<{ h
 }
 
 async function assertGitWorkflowSwitchAllowed(project: Project, next: boolean): Promise<void> {
-	const blocker = gitWorkflowSwitchBlocker(project, await data.loadTasks(project));
+	const blocker = gitWorkflowSwitchBlocker(project, await data.loadTasksUnfiltered(project));
 	if (blocker?.reason === "virtual") throw new Error("Operations boards have no git workflow to switch on");
 	if (blocker?.reason === "live-tasks") {
 		throw new Error(`Finish ${blocker.count} running task(s) or move them back to To Do before switching the git workflow`);
@@ -149,7 +154,7 @@ async function hasTrackedInProjectData(projectPath: string): Promise<boolean> {
 }
 
 async function assertStorageSwitchAllowed(project: Project, next: "project" | "home"): Promise<void> {
-	const blocker = storageSwitchBlocker(project, await data.loadTasks(project));
+	const blocker = storageSwitchBlocker(project, await data.loadTasksUnfiltered(project));
 	if (blocker?.reason === "virtual") throw new Error("Operations boards have no project folder to keep data in");
 	if (blocker?.reason === "live-tasks") {
 		throw new Error(`Finish ${blocker.count} running task(s) before switching where dev3 keeps this project's data`);
@@ -165,6 +170,7 @@ async function assertStorageSwitchAllowed(project: Project, next: "project" | "h
 async function switchProjectStorage(project: Project, next: "project" | "home"): Promise<"project" | undefined> {
 	await assertStorageSwitchAllowed(project, next);
 	const storageRoot = next === "project" ? "project" as const : undefined;
+	// The board file's lock is the one every task write takes.
 	const [from, to] = [projectTasksFile(DEV3_HOME, project), projectTasksFile(DEV3_HOME, { ...project, storageRoot })];
 	await Promise.all([from, to].map((file) => mkdir(dirname(file), { recursive: true })));
 	// Sorted like moveTaskToProject's locks, so the two can never deadlock.
@@ -261,19 +267,19 @@ async function saveRepoConfig(params: { projectId: string; worktreePath?: string
 	assertValidEnvParam(params.env);
 	const project = await data.getProject(params.projectId);
 	assertRepoConfigEnabled(project);
-	const configPath = params.worktreePath || project.path;
+	const configPath = await projectConfigDir(project, params.worktreePath);
 	const config = extractConfigFromParams(params) as Dev3RepoConfig;
 	await repoConfig.saveRepoConfig(configPath, config);
 	clearProjectFoldersCache(project.id);
 	if (params.autoCommit && params.worktreePath) {
 		try {
-			const proc = spawn(["git", "-C", params.worktreePath, "add", ".dev3/config.json"]);
+			const proc = spawn(["git", "-C", configPath, "add", ".dev3/config.json"]);
 			const addCode = await proc.exited;
 			if (addCode !== 0) throw new Error(`git add exited with code ${addCode}`);
-			const commitProc = spawn(["git", "-C", params.worktreePath, "commit", "-m", "chore: update dev3 config"]);
+			const commitProc = spawn(["git", "-C", configPath, "commit", "-m", "chore: update dev3 config"]);
 			const commitCode = await commitProc.exited;
 			if (commitCode !== 0) throw new Error(`git commit exited with code ${commitCode}`);
-			log.info("Auto-committed .dev3/config.json", { worktreePath: params.worktreePath });
+			log.info("Auto-committed .dev3/config.json", { worktreePath: configPath });
 		} catch (err) {
 			log.warn("Auto-commit failed (non-fatal)", { error: String(err) });
 		}
@@ -286,7 +292,7 @@ async function saveLocalConfig(params: { projectId: string; worktreePath?: strin
 	assertValidEnvParam(params.env);
 	const project = await data.getProject(params.projectId);
 	assertRepoConfigEnabled(project);
-	const configPath = params.worktreePath || project.path;
+	const configPath = await projectConfigDir(project, params.worktreePath);
 	const config = extractConfigFromParams(params) as Dev3RepoConfig;
 	await repoConfig.saveRepoLocalConfig(configPath, config);
 	clearProjectFoldersCache(project.id);
@@ -296,7 +302,7 @@ async function saveLocalConfig(params: { projectId: string; worktreePath?: strin
 async function getRepoConfigSources(params: { projectId: string; worktreePath?: string }): Promise<ConfigSourceEntry[]> {
 	log.info("→ getRepoConfigSources", { projectId: params.projectId, worktreePath: params.worktreePath });
 	const project = await data.getProject(params.projectId);
-	const configPath = params.worktreePath || project.path;
+	const configPath = await projectConfigDir(project, params.worktreePath);
 	// No file is read, so no field can be attributed to one.
 	const sources = repoConfigEnabled(project) ? await repoConfig.getConfigSources(configPath) : [];
 	log.info("← getRepoConfigSources", { count: sources.length });
@@ -386,6 +392,17 @@ function serializeSettingsWrite<T>(run: () => Promise<T>): Promise<T> {
 	return result;
 }
 
+/**
+ * `openInApp` launches these by id, so only launchable entries reach the file. Dropped, not refused:
+ * every renderer save sends its whole snapshot, and a half-filled row must not fail an unrelated toggle.
+ */
+function externalAppsToStore(apps: unknown): GlobalSettings["externalApps"] {
+	const kept = launchableExternalApps(apps);
+	const sent = Array.isArray(apps) ? apps.length : 0;
+	if (kept.length < sent) log.warn("saveGlobalSettings: dropped external apps that cannot be launched", { sent, kept: kept.length });
+	return kept.length > 0 ? kept : undefined;
+}
+
 function saveGlobalSettings(params: GlobalSettings): Promise<void> {
 	return serializeSettingsWrite(() => saveGlobalSettingsNow(params));
 }
@@ -426,6 +443,7 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 			simplifiedMode: params.simplifiedMode ?? stored.simplifiedMode,
 			personalHiddenControls: params.personalHiddenControls ?? stored.personalHiddenControls,
 		}),
+		externalApps: externalAppsToStore(params.externalApps),
 		simplifiedModeSource: stored.simplifiedModeSource,
 		analyticsDistinctId: stored.analyticsDistinctId ?? params.analyticsDistinctId,
 		// The payload's own toggles win; a snapshot from before the split carries only the
@@ -443,8 +461,14 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		// Written only by setTmuxTheme (the Beige sliders), after the snapshot was taken.
 		beigeDepth: stored.beigeDepth,
 		beigeWarmth: stored.beigeWarmth,
+		// A payload without the key (a partial patch, a snapshot older than the switch) must not
+		// turn the beta off and hide every harness task: only an explicit value changes it.
+		experimentalOwnHarness: Object.prototype.hasOwnProperty.call(params, "experimentalOwnHarness")
+			? params.experimentalOwnHarness
+			: stored.experimentalOwnHarness,
 	};
 	await saveSettings(next);
+	await applyOwnHarnessSetting(next.experimentalOwnHarness === true, getPushMessage());
 	await noteInterfaceModeChange(stored.simplifiedMode === true, next.simplifiedMode === true, stored.simplifiedModeSource === "fresh");
 	// Turning the artifact popup off after a freeze recovery turned it on is the
 	// user overruling us; the recovery stands down for good rather than switching
@@ -595,7 +619,7 @@ async function installDev3Cli(): Promise<{ installedFrom: string; selfShimPath: 
 
 async function getAgents(): Promise<CodingAgent[]> {
 	log.info("→ getAgents");
-	const all = await agents.getAllAgents();
+	const all = await agents.getRendererAgents();
 	log.info(`← getAgents: ${all.length} agent(s)`);
 	return all;
 }
@@ -606,10 +630,11 @@ async function getAgentsStoreNotice() {
 
 async function saveAgents(params: { agents: CodingAgent[] }): Promise<void> {
 	log.info("→ saveAgents", { count: params.agents.length });
-	await agents.saveAllAgents(params.agents);
+	// The renderer lists the virtual dev3 agent; it is never a stored preset.
+	await agents.saveAllAgents(withoutDev3Agent(params.agents));
 	// The merged list, not what the caller sent: built-in presets and user
 	// overrides only exist merged, and every listener renders that view.
-	getPushMessage()?.("agentsUpdated", await agents.getAllAgents());
+	getPushMessage()?.("agentsUpdated", await agents.getRendererAgents());
 	log.info("← saveAgents done");
 }
 
@@ -629,6 +654,7 @@ async function getAgentLiveModels(params: {
 	accountId?: string | null;
 	refresh?: boolean;
 }): Promise<AgentLiveModels> {
+	if (params.agentId === DEV3_AGENT_ID) return (await import("./harness-conversation")).dev3LaunchModels(params.accountId);
 	const all = await agents.getAllAgents();
 	const agent = all.find((a) => a.id === params.agentId);
 	const kind = agent ? agentKey(agent.baseCommand, agent.agentFamily) : null;
@@ -671,7 +697,7 @@ async function downloadUpdate(): Promise<{ ok: boolean; error?: string }> {
 		},
 	);
 	log.info("<- downloadUpdate", result);
-	return result;
+	return { ok: result.ok, error: result.error };
 }
 
 async function applyUpdate(): Promise<{ restarting: boolean; message?: string }> {
@@ -689,7 +715,13 @@ async function applyUpdate(): Promise<{ restarting: boolean; message?: string }>
 		// with the sentence explaining the manual restart going nowhere.
 		return { restarting: outcome.restarting, message: outcome.message };
 	}
-	await updater.applyUpdate();
+	try {
+		await updater.applyUpdate();
+	} catch (err) {
+		// A click-time download may have left a progress indicator behind.
+		getPushMessage()?.("updateDownloadProgress", { status: "idle" });
+		throw err;
+	}
 	return { restarting: true };
 }
 
@@ -706,21 +738,21 @@ async function applyUpdate(): Promise<{ restarting: boolean; message?: string }>
  * browser can see a timer running on the desktop, so it must not fire under them.
  * The manual restart stays available in every state.
  */
-async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteActive: boolean; tasksInProgress: number }> {
+async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteActive: boolean; workingTasks: number }> {
 	const headless = isHeadless();
 	const { isRemoteAccessActive } = await import("../remote-access-server");
 	const remoteActive = isRemoteAccessActive();
-	let tasksInProgress = 0;
+	let workingTasks = 0;
 	try {
 		const projects = [...await data.loadProjects(), ...await data.loadVirtualProjects()];
 		for (const project of projects) {
 			const tasks = await data.loadTasks(project);
-			tasksInProgress += tasks.filter((task) => task.status === "in-progress").length;
+			workingTasks += tasks.filter(isTaskWorking).length;
 		}
 	} catch (err) {
-		log.warn("getUpdateRestartContext: could not count in-progress tasks", { error: String(err) });
+		log.warn("getUpdateRestartContext: could not count working tasks", { error: String(err) });
 	}
-	return { headless, remoteActive, tasksInProgress };
+	return { headless, remoteActive, workingTasks };
 }
 
 async function saveLastRoute({ route }: { route: string }): Promise<void> {
@@ -1038,7 +1070,12 @@ async function resolveAnalyticsDistinctId(params: { seed?: string; authoritative
 	return { distinctId: await resolveDistinctId(params?.seed, { authoritative: params?.authoritative }) };
 }
 
+async function getHarnessTaskCount(): Promise<{ count: number }> {
+	return { count: await countHarnessTasks() };
+}
+
 export const settingsConfigHandlers = {
+	getHarnessTaskCount,
 	getResolvedProject,
 	setFeatureFlags,
 	getFeatureFlags,
@@ -1071,6 +1108,7 @@ export const settingsConfigHandlers = {
 	saveLastRoute,
 	getLastRoute,
 	getAppVersion,
+	getRuntimeVersions,
 	getTelemetryProfile,
 	checkSystemRequirements,
 	getRosettaWarning,

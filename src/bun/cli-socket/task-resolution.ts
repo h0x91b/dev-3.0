@@ -2,13 +2,15 @@ import type { AgentMessageSource, Project, Task, TaskEpicRef, TaskOriginParent }
 import { getEpicById } from "../epics-data";
 import { seqIsShared } from "../../shared/agent-message-envelope";
 import { parseTaskHandle, projectMatchesQualifier } from "../../shared/task-refs";
-import { ID_PREFIX_MIN_LENGTH, getTaskTitle, isCoordinatorTask, parentTaskIdOf } from "../../shared/types";
+import { HARNESS_TASK_HIDDEN_PREFIX, ID_PREFIX_MIN_LENGTH, getTaskTitle, isCoordinatorTask, parentTaskIdOf } from "../../shared/types";
+import { isOwnHarnessEnabled } from "../harness-visibility";
 import * as data from "../data";
 import { loadEffectiveTaskHistory } from "../task-blobs";
 import { captureSenderAgent } from "../scheduled-message-author";
 import { senderEvidenceOf } from "../sender-evidence";
 import { requireExternalSender } from "../external-senders";
 import type { ExternalSenderRequester } from "../../shared/external-senders";
+import { log } from "./shared";
 
 const MIN_PREFIX_LENGTH = ID_PREFIX_MIN_LENGTH;
 
@@ -147,6 +149,8 @@ export function taskNotFoundError(ref: string, scopedProject?: Project): Error {
  * plain message rather than swallowing the real error.
  */
 export async function scopedTaskNotFoundError(ref: string, scopedProject: Project): Promise<Error> {
+	const hidden = await hiddenHarnessTaskError(ref, [scopedProject]);
+	if (hidden) return hidden;
 	const base = taskNotFoundError(ref, scopedProject);
 	try {
 		const elsewhere: string[] = [];
@@ -172,6 +176,38 @@ export async function scopedTaskNotFoundError(ref: string, scopedProject: Projec
 	} catch {
 		return base;
 	}
+}
+
+/**
+ * The refusal for a ref that names a harness task hidden by the setting, or null.
+ * A hidden task answers "not found" everywhere; this tells a caller WHY, with its
+ * own exit code, so nothing aimed at it is queued silently (design D5, W10).
+ */
+export async function hiddenHarnessTaskError(ref: string, projects: Project[]): Promise<Error | null> {
+	if (isOwnHarnessEnabled()) return null;
+	const seqRef = parseSeqRef(ref);
+	const boardRef = seqRef ? `seq:${seqRef.seq}` : ref;
+	for (const project of projects) {
+		let hidden: Task[];
+		try {
+			hidden = await data.loadHiddenHarnessTasks(project);
+		} catch {
+			continue;
+		}
+		if (hidden.length === 0) continue;
+		let match: Task | null;
+		try {
+			match = findTaskByRef(hidden, boardRef);
+		} catch {
+			match = hidden[0];
+		}
+		if (!match) continue;
+		return new Error(
+			`${HARNESS_TASK_HIDDEN_PREFIX}Task ${ref} is run by dev3's own harness, which is off ` +
+			"(Settings → Advanced Experience). Nothing was sent or changed.",
+		);
+	}
+	return null;
 }
 
 /**
@@ -268,7 +304,7 @@ export async function resolveReviewTask(taskId: string, projectId: string | unde
 		const project = await data.getProject(projectId);
 		const tasks = await data.loadTasks(project);
 		const found = findTaskByRef(tasks, taskId);
-		if (!found) throw taskNotFoundError(taskId, project);
+		if (!found) throw await scopedTaskNotFoundError(taskId, project);
 		return { project, task: found };
 	}
 	const found = await resolveTaskAcrossProjects(taskId);
@@ -320,6 +356,10 @@ export async function resolveTaskAcrossProjects(taskId: string, variantIndex?: n
 			const shown = matches.map((m) => `${m.task.id.slice(0, 8)} (${m.project.name})`).join(", ");
 			throw new Error(`Task ref "${taskId}" matches ${matches.length} tasks across projects (${shown}). Pass --project to disambiguate.`);
 		}
+		if (matches.length === 0) {
+			const hidden = await hiddenHarnessTaskError(taskId, projects);
+			if (hidden) throw hidden;
+		}
 		return matches[0] ?? null;
 	}
 
@@ -333,6 +373,8 @@ export async function resolveTaskAcrossProjects(taskId: string, variantIndex?: n
 			if (err instanceof Error && err.message.startsWith("Ambiguous")) throw err;
 		}
 	}
+	const hidden = await hiddenHarnessTaskError(taskId, projects);
+	if (hidden) throw hidden;
 	return null;
 }
 
@@ -444,7 +486,7 @@ export async function withSenderAgent(source: AgentMessageSource, params: Record
 }
 
 /** {@link seqIsShared} against a project's live task list; pessimistic if it cannot be read. */
-async function isSeqSharedOnBoard(project: Project, task: Task): Promise<boolean> {
+export async function isSeqSharedOnBoard(project: Project, task: Task): Promise<boolean> {
 	try {
 		return seqIsShared(task, await data.loadTasks(project));
 	} catch {
@@ -468,4 +510,23 @@ export function resumeAccountParam(params: Record<string, unknown>): string | nu
 		throw new Error("accountId must be an account id, or null for the system login.");
 	}
 	return params.accountId as string | null;
+}
+
+/** The project of the task the CLI ran in, when it can be found. */
+export async function sourceTaskProjectId(params: Record<string, unknown>): Promise<string | undefined> {
+	const sourceId = typeof params.sourceTaskId === "string" ? params.sourceTaskId.trim() : "";
+	if (!sourceId) return undefined;
+	try {
+		return (await resolveTaskAcrossProjects(sourceId))?.project.id;
+	} catch (err) {
+		log.warn("Source task lookup failed; refs stay as written", { sourceId, error: String(err) });
+		return undefined;
+	}
+}
+
+/** {@link sourceTaskProjectId}, skipping the board scan when the writer is the task or on `boardTasks`. */
+export async function writerProjectIdFor(params: Record<string, unknown>, project: Project, task: Task, boardTasks?: readonly Task[]): Promise<string | undefined> {
+	const sourceId = params.sourceTaskId;
+	if (sourceId === task.id || (typeof sourceId === "string" && boardTasks?.some((t) => t.id === sourceId))) return project.id;
+	return sourceTaskProjectId(params);
 }

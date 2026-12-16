@@ -20,6 +20,23 @@ describe("tmuxRestartImpact", () => {
 		expect(impact).toEqual({ taskTerminals: 2, otherSessions: 4, working: [] });
 	});
 
+	it("skips a task whose agent exited but whose shell is still there, and keeps one with a stale idle runtime", () => {
+		const exited = task("eeeeeeee-5555", "in-progress", {
+			worktreePath: "/wt",
+			runtimeState: { runtime: "running", updatedAt: 1 },
+			agentExitedAt: "2026-11-13T10:00:00.000Z",
+		});
+		const staleIdle = task("ffffffff-6666", "in-progress", {
+			worktreePath: "/wt",
+			runtimeState: { runtime: "idle", updatedAt: 1 },
+		});
+		const impact = tmuxRestartImpact(
+			["dev3-eeeeeeee", "dev3-ffffffff"],
+			[{ project: { name: "dev-3.0" }, tasks: [exited, staleIdle] }],
+		);
+		expect(impact.working.map((w) => w.taskId)).toEqual([staleIdle.id]);
+	});
+
 	it("lists only agents that are mid-turn in a live terminal", () => {
 		const impact = tmuxRestartImpact(
 			["dev3-aaaaaaaa", "dev3-bbbbbbbb", "dev3-cccccccc"],

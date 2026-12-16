@@ -156,6 +156,21 @@ describe("Tree board view", () => {
 		expect(actions.openContextMenu).toHaveBeenCalledWith("solo", { x: 5, y: 6 });
 	});
 
+	it("re-prioritises from the row's badge: neither the click nor the picker's keys reach the row", async () => {
+		const { actions } = await renderTree({ tasks: family });
+		const row = screen.getByTestId("board-tree-row-p1#4");
+		const badge = within(row).getByRole("button", { name: /Priority P3/ });
+		// The row is the Tab stop; a second stop per row would double the walk.
+		expect(badge).toHaveAttribute("tabindex", "-1");
+		fireEvent.keyDown(badge, { key: "Enter" });
+		fireEvent.click(badge);
+		const menu = screen.getByRole("menu");
+		fireEvent.keyDown(within(menu).getAllByRole("menuitemradio")[0], { key: "ArrowDown" });
+		fireEvent.click(within(menu).getByRole("menuitemradio", { name: /P1/ }));
+		expect(actions.setPriority).toHaveBeenCalledWith("solo", "P1");
+		expect(actions.openTask).not.toHaveBeenCalled();
+	});
+
 	it("treats a macOS Ctrl+click as a right click: menu only, task stays closed", async () => {
 		const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
 		onTestFinished(() => platform.mockRestore());

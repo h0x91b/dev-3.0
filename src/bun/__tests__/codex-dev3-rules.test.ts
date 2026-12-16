@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { cliCommandSpecs } from "../../cli/help";
 import { DEV3_AUTO_APPROVED_SUBCOMMANDS } from "../../shared/agent-hooks";
 import { buildCodexDev3Rules, CODEX_DEV3_RULES_HEADER, dev3PromptPrefixes } from "../../shared/codex-exec-policy";
-import { codexDev3RulesContent, ensureCodexDev3Rules } from "../codex-rules";
+import { codexDev3RulesContent, ensureCodexDev3Rules, removeCodexDev3Rules, syncCodexDev3Rules } from "../codex-rules";
 
 const srcRoot = join(__dirname, "..", "..");
 
@@ -89,7 +89,7 @@ describe("ensureCodexDev3Rules", () => {
 		dir = mkdtempSync(join(tmpdir(), "codex-rules-"));
 		mkdirSync(join(dir, "rules"));
 		writeFileSync(join(dir, "rules", "default.rules"), "user's own\n");
-		writeFileSync(join(dir, "rules", "dev3.rules"), "stale\n");
+		writeFileSync(join(dir, "rules", "dev3.rules"), `${CODEX_DEV3_RULES_HEADER}stale\n`);
 
 		ensureCodexDev3Rules(dir, "/Users/x");
 
@@ -97,5 +97,83 @@ describe("ensureCodexDev3Rules", () => {
 		expect(written).toBe(codexDev3RulesContent("/Users/x"));
 		expect(written).toContain('"pane", "run"]');
 		expect(readFileSync(join(dir, "rules", "default.rules"), "utf-8")).toBe("user's own\n");
+	});
+
+	it("does not overwrite a dev3.rules that lacks dev3's header", () => {
+		dir = mkdtempSync(join(tmpdir(), "codex-rules-"));
+		mkdirSync(join(dir, "rules"));
+		const own = "# my own rules\nprefix_rule(pattern=[\"ls\"], decision=\"allow\")\n";
+		writeFileSync(join(dir, "rules", "dev3.rules"), own);
+
+		ensureCodexDev3Rules(dir, "/Users/x");
+
+		expect(readFileSync(join(dir, "rules", "dev3.rules"), "utf-8")).toBe(own);
+	});
+
+	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("does not overwrite a dev3.rules it cannot read", () => {
+		dir = mkdtempSync(join(tmpdir(), "codex-rules-"));
+		mkdirSync(join(dir, "rules"));
+		const path = join(dir, "rules", "dev3.rules");
+		writeFileSync(path, "# my own rules\n");
+		chmodSync(path, 0o200);
+
+		ensureCodexDev3Rules(dir, "/Users/x");
+
+		chmodSync(path, 0o600);
+		expect(readFileSync(path, "utf-8")).toBe("# my own rules\n");
+	});
+});
+
+describe("removeCodexDev3Rules and syncCodexDev3Rules", () => {
+	let dir: string;
+	afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+	function home(): string {
+		dir = mkdtempSync(join(tmpdir(), "codex-rules-"));
+		mkdirSync(join(dir, "rules"));
+		return join(dir, "rules", "dev3.rules");
+	}
+
+	it("deletes dev3.rules that carries dev3's header and leaves other rule files alone", () => {
+		const file = home();
+		writeFileSync(file, codexDev3RulesContent("/Users/x"));
+		writeFileSync(join(dir, "rules", "default.rules"), "mine\n");
+		removeCodexDev3Rules(dir);
+		expect(existsSync(file)).toBe(false);
+		expect(readFileSync(join(dir, "rules", "default.rules"), "utf-8")).toBe("mine\n");
+	});
+
+	it("keeps a dev3.rules file without dev3's header", () => {
+		const file = home();
+		writeFileSync(file, "# my own rules\n");
+		removeCodexDev3Rules(dir);
+		expect(readFileSync(file, "utf-8")).toBe("# my own rules\n");
+	});
+
+	it("does nothing when the file or the rules folder is missing", () => {
+		dir = mkdtempSync(join(tmpdir(), "codex-rules-"));
+		expect(() => removeCodexDev3Rules(dir)).not.toThrow();
+		mkdirSync(join(dir, "rules"));
+		expect(() => removeCodexDev3Rules(dir)).not.toThrow();
+	});
+
+	it("removes the file on macOS and writes it on Linux and Windows", () => {
+		const file = home();
+		writeFileSync(file, "# Managed by dev3 and rewritten on every start. Put your own rules in another file.\n");
+		syncCodexDev3Rules(dir, "/Users/x", "darwin");
+		expect(existsSync(file)).toBe(false);
+		for (const platform of ["linux", "win32"] as const) {
+			syncCodexDev3Rules(dir, "/Users/x", platform);
+			const written = readFileSync(file, "utf-8");
+			expect(written, platform).toContain('"pane", "run"]');
+			expect(written.includes("dev3.exe"), platform).toBe(platform === "win32");
+			rmSync(file);
+		}
+	});
+
+	it("leaves the new read-only stats and approvals subcommands unprompted in the written rules", () => {
+		const text = codexDev3RulesContent("/Users/x");
+		expect(text).not.toContain('"stats", "limits"');
+		expect(text).not.toContain('"approvals", "list"');
 	});
 });

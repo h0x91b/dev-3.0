@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import {
 	detectConversationSource,
@@ -9,6 +9,7 @@ import type { ConversationSource, ParsedConversation } from "../shared/conversat
 import { DEFAULT_DUMP_BUDGET, projectConversationForDump, type DumpBudget } from "../shared/conversation-dump";
 import { atomicWriteFile } from "./atomic-write";
 import { transcriptFilesForWorktree } from "./conversation-search";
+import { readTranscriptWindow, transcriptWindowWarning, TRANSCRIPT_READ_BUDGET_BYTES } from "./transcript-window";
 
 /**
  * Filesystem layer over the pure transcript parsers: find a worktree's native
@@ -37,16 +38,20 @@ export function parseTranscriptFile(
 	path: string,
 	source?: ConversationSource,
 	options?: ParseConversationOptions,
+	readBudgetBytes: number = TRANSCRIPT_READ_BUDGET_BYTES,
 ): ParsedConversation | null {
-	let body: string;
+	let window: ReturnType<typeof readTranscriptWindow>;
 	try {
-		body = readFileSync(path, "utf-8");
+		window = readTranscriptWindow(path, readBudgetBytes);
 	} catch {
 		return null;
 	}
-	const resolved = source ?? detectConversationSource(body);
+	const resolved = source ?? detectConversationSource(window.text);
 	if (!resolved) return null;
-	return parseConversation(resolved, body, path, options);
+	const parsed = parseConversation(resolved, window.text, path, options);
+	const warning = transcriptWindowWarning(window);
+	if (!warning) return parsed;
+	return { ...parsed, fidelity: { level: "partial", warnings: [warning, ...parsed.fidelity.warnings] } };
 }
 
 const SESSION_UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -131,9 +136,9 @@ export function newestWorktreeConversation(
 	return null;
 }
 
-/** The task container directory that holds `worktree/`, `logs/`, `diffs/`. */
-export function taskContainerDir(dev3Home: string, projectSlug: string, taskShortId: string): string {
-	return `${dev3Home}/worktrees/${projectSlug}/${taskShortId}`;
+/** The task container directory that holds `worktree/`, `logs/`, `diffs/`; harness tasks sit under `harness-worktrees`. */
+export function taskContainerDir(dev3Home: string, projectSlug: string, taskShortId: string, rootName: "worktrees" | "harness-worktrees" = "worktrees"): string {
+	return `${dev3Home}/${rootName}/${projectSlug}/${taskShortId}`;
 }
 
 /** Where one task's parsed conversations are kept. */

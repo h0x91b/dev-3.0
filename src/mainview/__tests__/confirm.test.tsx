@@ -1,9 +1,12 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
+import { taskLinkSlot } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
-import { afterEach, vi } from "vitest";
-import { ConfirmHost, confirm, placeBesideAnchor, whenConfirmHostMounted } from "../confirm";
+import { afterEach, beforeEach, vi } from "vitest";
+import { ConfirmHost, STACK_ADVANCE_CLICK_GUARD_MS, confirm, placeBesideAnchor, whenConfirmHostMounted } from "../confirm";
 import { I18nProvider } from "../i18n";
 import { hasEscapeClaims } from "../escape-claims";
+import { setSensitiveProjectIds } from "../sensitive-projects";
+import { setStreamerMode } from "../streamer-mode";
 
 function renderHost() {
 	return render(
@@ -296,11 +299,111 @@ describe("confirm service", () => {
 			});
 		});
 
-		await user.click(await screen.findByRole("button", { name: "Subtask to inspect" }));
+		await user.click(await screen.findByRole("button", { name: "Open task: Subtask to inspect" }));
 
 		await expect(result!).resolves.toBe(false);
 		expect(onOpen).toHaveBeenCalledTimes(1);
 		expect(screen.queryByText("Branch merged")).not.toBeInTheDocument();
+	});
+
+	it("runs the subject's open action before closing, so a caller can withdraw its ask first", async () => {
+		const user = userEvent.setup();
+		const controller = new AbortController();
+		const order: string[] = [];
+		renderHost();
+		let result!: Promise<boolean>;
+		act(() => {
+			result = confirm({
+				title: "Agent requests completion",
+				message: "M",
+				confirmLabel: "Complete task",
+				agentInitiated: true,
+				signal: controller.signal,
+				info: { title: "Task to inspect", openHint: "Open the task without answering", onClick: () => { order.push("open"); controller.abort(); } },
+			});
+		});
+
+		const title = await screen.findByRole("button", { name: "Open task: Task to inspect" });
+		expect(title).toHaveAttribute("title", "Open the task without answering");
+		await user.click(title);
+
+		await expect(result.then((value) => { order.push("closed"); return value; })).resolves.toBe(false);
+		expect(order).toEqual(["open", "closed"]);
+		expect(controller.signal.aborted).toBe(true);
+		expect(screen.queryByText("Agent requests completion")).not.toBeInTheDocument();
+	});
+
+	it("still closes when the subject's open action throws", async () => {
+		const user = userEvent.setup();
+		const onError = (e: ErrorEvent) => e.preventDefault();
+		window.addEventListener("error", onError);
+		renderHost();
+		let result!: Promise<boolean>;
+		act(() => {
+			result = confirm({
+				title: "Asks",
+				message: "M",
+				confirmLabel: "Confirm",
+				info: { title: "Broken link", onClick: () => { throw new Error("navigation failed"); } },
+			});
+		});
+		await user.click(await screen.findByRole("button", { name: "Open task: Broken link" })).catch(() => {});
+		await expect(result).resolves.toBe(false);
+		window.removeEventListener("error", onError);
+	});
+
+	it("turns the task numbers in the title and message into links that leave the dialog open", async () => {
+		const user = userEvent.setup();
+		const openAsker = vi.fn();
+		renderHost();
+		let result!: Promise<boolean>;
+		act(() => {
+			result = confirm({
+				title: `Task #${taskLinkSlot("from", "1")} asks to complete task #${taskLinkSlot("target", "43")} on auto-merchant`,
+				message: `The request comes from task #${taskLinkSlot("from", "1")} "Coordinate".`,
+				confirmLabel: "Complete task",
+				taskLinks: { from: { seq: 1, projectId: "p1", onOpen: openAsker, hint: "Opens behind" }, target: null },
+			});
+		});
+
+		const heading = await screen.findByRole("heading");
+		expect(heading).toHaveTextContent("Task #1 asks to complete task #43 on auto-merchant");
+		// A slot with no link still reads as its number.
+		expect(within(heading).queryByRole("button", { name: "Open task #43" })).not.toBeInTheDocument();
+		const links = screen.getAllByRole("button", { name: "Open task #1" });
+		expect(links).toHaveLength(2);
+		expect(links[0]).toHaveAttribute("title", "Opens behind");
+		await user.click(links[1]!);
+
+		expect(openAsker).toHaveBeenCalledTimes(1);
+		const settled = await Promise.race([result.then(() => "settled"), new Promise((r) => setTimeout(() => r("pending"), 20))]);
+		expect(settled).toBe("pending");
+		expect(heading).toBeInTheDocument();
+	});
+
+	it("opens the subject task from its #seq the same way as from its title", async () => {
+		const user = userEvent.setup();
+		const controller = new AbortController();
+		const onClick = vi.fn(() => controller.abort());
+		renderHost();
+		let result!: Promise<boolean>;
+		act(() => {
+			result = confirm({
+				title: "Agent requests completion",
+				message: "M",
+				confirmLabel: "Complete task",
+				signal: controller.signal,
+				info: { title: "Task to inspect", seqLabel: "43", projectId: "p1", taskId: "t43", openHint: "Open without answering", onClick },
+			});
+		});
+
+		const seq = await screen.findByRole("button", { name: "Open task #43" });
+		expect(seq).toHaveTextContent("#43");
+		expect(seq).toHaveAttribute("title", "Open without answering");
+		await user.click(seq);
+
+		expect(onClick).toHaveBeenCalledTimes(1);
+		await expect(result).resolves.toBe(false);
 	});
 
 	it("renders the info card without a body when body is omitted", async () => {
@@ -349,6 +452,125 @@ describe("confirm service", () => {
 		await screen.findByText("Just a title");
 		// No seq badge means no leading-# metadata line rendered.
 		expect(screen.queryByText(/^#/)).not.toBeInTheDocument();
+	});
+
+	describe("a sensitive target board in streamer mode", () => {
+		afterEach(() => {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		});
+
+		function confirmAbout(projectId: string) {
+			act(() => {
+				void confirm({
+					title: "Agent asks",
+					message: "M",
+					confirmLabel: "Confirm",
+					info: {
+						title: "Secret task",
+						body: "Secret overview",
+						seqLabel: "7",
+						projectName: "secret-board",
+						projectId,
+						priority: "P2",
+						labels: [{ id: "l1", name: "Secret label", color: "#84cc16" }],
+					},
+				});
+			});
+		}
+
+		it("blurs the card's board name, title, overview and labels", async () => {
+			setStreamerMode(true);
+			setSensitiveProjectIds(["p-secret"], true);
+			renderHost();
+			confirmAbout("p-secret");
+
+			expect((await screen.findByText("Secret task")).className).toContain("streamer-private");
+			expect(screen.getByText("secret-board").className).toContain("streamer-private");
+			expect(screen.getByText("Secret overview").className).toContain("streamer-private");
+			expect(screen.getByText("Secret label").closest(".streamer-private")).not.toBeNull();
+			// The seq and priority say nothing about the board, so they stay readable.
+			expect(screen.getByText("#7").closest(".streamer-private")).toBeNull();
+		});
+
+		it("leaves the card readable for a board that is not sensitive", async () => {
+			setStreamerMode(true);
+			setSensitiveProjectIds(["p-secret"], true);
+			renderHost();
+			confirmAbout("p-open");
+			expect((await screen.findByText("Secret task")).className).not.toContain("streamer-private");
+			expect(screen.getByText("secret-board").className).not.toContain("streamer-private");
+		});
+
+		it("follows a streamer-mode toggle while the dialog is open", async () => {
+			setSensitiveProjectIds(["p-secret"], true);
+			renderHost();
+			confirmAbout("p-secret");
+			const title = await screen.findByText("Secret task");
+			expect(title.className).not.toContain("streamer-private");
+			act(() => setStreamerMode(true));
+			expect(screen.getByText("Secret task").className).toContain("streamer-private");
+			act(() => setStreamerMode(false));
+			expect(screen.getByText("Secret task").className).not.toContain("streamer-private");
+		});
+
+		it("blurs the agent's reason note", async () => {
+			setStreamerMode(true);
+			setSensitiveProjectIds(["p-secret"], true);
+			renderHost();
+			act(() => {
+				void confirm({
+					title: "Agent asks", message: "M", confirmLabel: "Confirm",
+					info: { title: "Secret task", projectId: "p-secret" },
+					reason: { text: "Secret reason" },
+				});
+			});
+			expect((await screen.findByText("Secret reason")).className).toContain("streamer-private");
+		});
+
+		it("blurs the merge dialog's branch name", async () => {
+			setStreamerMode(true);
+			setSensitiveProjectIds(["p-secret"], true);
+			renderHost();
+			act(() => {
+				void confirm({
+					title: "Merged", message: "M", confirmLabel: "Complete",
+					info: { title: "Secret task", projectId: "p-secret" },
+					outcomeCards: {
+						kicker: "K", statusLabel: "Branch", statusValue: "fix/secret-branch",
+						confirmDescription: "C", cancelDescription: "N", alternativeDescription: "A",
+					},
+				});
+			});
+			expect((await screen.findByText("fix/secret-branch")).className).toContain("streamer-private");
+		});
+
+		it("leaves the reason note and branch name readable for a board that is not sensitive", async () => {
+			setStreamerMode(true);
+			setSensitiveProjectIds(["p-secret"], true);
+			renderHost();
+			act(() => {
+				void confirm({
+					title: "Merged", message: "M", confirmLabel: "Complete",
+					info: { title: "Open task", projectId: "p-open" },
+					reason: { text: "Open reason" },
+					outcomeCards: {
+						kicker: "K", statusLabel: "Branch", statusValue: "fix/open-branch",
+						confirmDescription: "C", cancelDescription: "N", alternativeDescription: "A",
+					},
+				});
+			});
+			expect((await screen.findByText("Open reason")).className).not.toContain("streamer-private");
+			expect(screen.getByText("fix/open-branch").className).not.toContain("streamer-private");
+		});
+
+		it("does not blur anything while streamer mode is off", async () => {
+			setSensitiveProjectIds(["p-secret"], true);
+			renderHost();
+			confirmAbout("p-secret");
+			expect((await screen.findByText("Secret task")).className).not.toContain("streamer-private");
+			expect(screen.getByText("Secret overview").className).not.toContain("streamer-private");
+		});
 	});
 
 	it("traps focus inside the dialog (Tab does not escape)", async () => {
@@ -765,4 +987,255 @@ describe("confirm anchored to the clicked control", () => {
 		expect(placeBesideAnchor(at(100, 380), short)).toEqual({ top: 40, left: 126 });
 		expect(placeBesideAnchor(at(900, 380), short).left).toBe(594);
 	});
+});
+
+describe("a stack of agent requests", () => {
+	const ask = (title: string, extra: Partial<Parameters<typeof confirm>[0]> = {}) =>
+		confirm({ title, message: "M", confirmLabel: "Complete", cancelLabel: "Keep open", agentInitiated: true, ...extra });
+
+	beforeEach(() => {
+		// Only the clock is fake, and it starts now: input seen by earlier tests stays in the past.
+		const start = Date.now();
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(start);
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	function later(ms = STACK_ADVANCE_CLICK_GUARD_MS) {
+		vi.setSystemTime(Date.now() + ms);
+	}
+
+	function press(name: string) {
+		act(() => { screen.getByRole("button", { name }).click(); });
+	}
+
+	function armKeyboard() {
+		act(() => { screen.getByRole("dialog").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+	}
+
+	it("shows every waiting request in one dialog, and answering one brings up the next in place", async () => {
+		renderHost();
+		const answers: Promise<boolean>[] = [];
+		act(() => { answers.push(ask("Complete #1"), ask("Complete #2"), ask("Complete #3")); });
+
+		const dialog = screen.getByRole("dialog");
+		expect(screen.getByText("Complete #1")).toBeInTheDocument();
+		expect(screen.getByTestId("confirm-stack-pager")).toHaveTextContent("1 of 3");
+
+		press("Keep open");
+		await expect(answers[0]).resolves.toBe(false);
+		// Same dialog element: the stack never closed between two requests.
+		expect(screen.getByRole("dialog")).toBe(dialog);
+		expect(screen.getByText("Complete #2")).toBeInTheDocument();
+		expect(screen.getByTestId("confirm-stack-pager")).toHaveTextContent("1 of 2");
+		expect(screen.getByRole("button", { name: "Keep open" })).toHaveFocus();
+
+		later();
+		press("Complete");
+		await expect(answers[1]).resolves.toBe(true);
+		// One request left: no pager.
+		expect(screen.getByText("Complete #3")).toBeInTheDocument();
+		expect(screen.queryByTestId("confirm-stack-pager")).toBeNull();
+		later();
+		press("Keep open");
+		await expect(answers[2]).resolves.toBe(false);
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("ignores the second click of a double-click on the request that replaced the answered one", async () => {
+		renderHost();
+		let first!: Promise<boolean>;
+		let second!: Promise<boolean>;
+		act(() => { first = ask("Complete #1"); second = ask("Complete #2"); });
+
+		press("Complete");
+		await expect(first).resolves.toBe(true);
+		press("Complete");
+		expect(screen.getByText("Complete #2")).toBeInTheDocument();
+
+		later();
+		press("Complete");
+		await expect(second).resolves.toBe(true);
+	});
+
+	it("drops a click on the next request's parking task link that lands right after the swap", async () => {
+		renderHost();
+		const park = vi.fn();
+		let first!: Promise<boolean>;
+		act(() => {
+			first = ask("Complete #1");
+			void ask(`Task #${taskLinkSlot("from", "4")} asks`, { taskLinks: { from: { seq: 4, projectId: "p1", onOpen: park } } });
+		});
+
+		press("Complete");
+		await expect(first).resolves.toBe(true);
+		press("Open task #4");
+		expect(park).not.toHaveBeenCalled();
+
+		later();
+		press("Open task #4");
+		expect(park).toHaveBeenCalledTimes(1);
+	});
+
+	it("pages with the arrow buttons and keys, and answers only the request on screen", async () => {
+		renderHost();
+		const answers: Promise<boolean>[] = [];
+		act(() => { answers.push(ask("Complete #1"), ask("Complete #2"), ask("Complete #3")); });
+		let settled = 0;
+		for (const answer of answers) void answer.then(() => { settled++; });
+
+		expect(screen.getByRole("button", { name: "Previous request" })).toBeDisabled();
+		press("Next request");
+		expect(screen.getByText("Complete #2")).toBeInTheDocument();
+		expect(screen.getByTestId("confirm-stack-pager")).toHaveTextContent("2 of 3");
+
+		armKeyboard();
+		act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+		expect(screen.getByText("Complete #3")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Next request" })).toBeDisabled();
+		act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+		expect(screen.getByText("Complete #3")).toBeInTheDocument();
+		act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); });
+		expect(screen.getByText("Complete #2")).toBeInTheDocument();
+
+		later();
+		press("Complete");
+		await expect(answers[1]).resolves.toBe(true);
+		await act(async () => { await Promise.resolve(); });
+		expect(settled).toBe(1);
+		// The answered request's place goes to the one after it.
+		expect(screen.getByText("Complete #3")).toBeInTheDocument();
+		expect(screen.getByTestId("confirm-stack-pager")).toHaveTextContent("2 of 2");
+	});
+
+	it("drops a request answered elsewhere from the count, and moves on when it was the one on screen", async () => {
+		renderHost();
+		const shown = new AbortController();
+		const waiting = new AbortController();
+		let a!: Promise<boolean>;
+		let b!: Promise<boolean>;
+		act(() => {
+			a = ask("Complete #1", { signal: shown.signal });
+			b = ask("Complete #2", { signal: waiting.signal });
+			void ask("Complete #3");
+		});
+
+		await act(async () => { waiting.abort(); });
+		await expect(b).resolves.toBe(false);
+		expect(screen.getByTestId("confirm-stack-pager")).toHaveTextContent("1 of 2");
+
+		await act(async () => { shown.abort(); });
+		await expect(a).resolves.toBe(false);
+		expect(screen.getByText("Complete #3")).toBeInTheDocument();
+		expect(screen.queryByTestId("confirm-stack-pager")).toBeNull();
+	});
+
+	it("keeps a dialog the user asked for out of the stack: it waits for the stack to end", async () => {
+		renderHost();
+		let own!: Promise<boolean>;
+		act(() => { void ask("Complete #1"); void ask("Complete #2"); });
+		act(() => { own = confirm({ title: "Delete task", message: "Sure?", confirmLabel: "Delete" }); });
+		expect(screen.getByTestId("confirm-stack-pager")).toHaveTextContent("1 of 2");
+		expect(screen.queryByText("Delete task")).toBeNull();
+
+		press("Keep open");
+		later();
+		press("Keep open");
+		expect(screen.getByText("Delete task")).toBeInTheDocument();
+		press("Delete");
+		await expect(own).resolves.toBe(true);
+	});
+
+	it("keeps the request the user is reading on screen when an earlier one is resolved elsewhere", async () => {
+		renderHost();
+		const first = new AbortController();
+		const answers: Promise<boolean>[] = [];
+		act(() => {
+			answers.push(ask("Complete #1", { signal: first.signal }));
+			for (const n of [2, 3, 4, 5]) answers.push(ask(`Complete #${n}`));
+		});
+		press("Next request");
+		press("Next request");
+		expect(screen.getByText("Complete #3")).toBeInTheDocument();
+		later();
+		press("Complete");
+		await expect(answers[2]).resolves.toBe(true);
+		expect(screen.getByText("Complete #4")).toBeInTheDocument();
+
+		await act(async () => { first.abort(); });
+		await expect(answers[0]).resolves.toBe(false);
+		expect(screen.getByText("Complete #4")).toBeInTheDocument();
+		expect(screen.getByTestId("confirm-stack-pager")).toHaveTextContent("2 of 3");
+		later();
+		press("Complete");
+		await expect(answers[3]).resolves.toBe(true);
+	});
+
+	it("drops a second Escape on the request that replaced the declined one", async () => {
+		renderHost();
+		let first!: Promise<boolean>;
+		let second!: Promise<boolean>;
+		act(() => { first = ask("Complete #1"); second = ask("Complete #2"); });
+		armKeyboard();
+		const escape = () => act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })); });
+		escape();
+		await expect(first).resolves.toBe(false);
+		escape();
+		expect(screen.getByText("Complete #2")).toBeInTheDocument();
+		let settled = false;
+		void second.then(() => { settled = true; });
+		await act(async () => { await Promise.resolve(); });
+		expect(settled).toBe(false);
+	});
+
+	it("takes ←/→ ahead of a viewer behind the dialog that listens in the capture phase", () => {
+		const viewer = vi.fn((e: KeyboardEvent) => e.stopPropagation());
+		window.addEventListener("keydown", viewer, true);
+		try {
+			renderHost();
+			act(() => { void ask("Complete #1"); void ask("Complete #2"); });
+			armKeyboard();
+			act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", code: "ArrowRight", bubbles: true })); });
+			expect(screen.getByText("Complete #2")).toBeInTheDocument();
+			expect(viewer).not.toHaveBeenCalled();
+		} finally {
+			window.removeEventListener("keydown", viewer, true);
+		}
+	});
+
+	it("never narrows the panel under the request being read when a wider one leaves the stack", async () => {
+		renderHost();
+		const merge = new AbortController();
+		let first!: Promise<boolean>;
+		act(() => {
+			first = ask("Complete #1");
+			void ask("Merged", { signal: merge.signal, outcomeCards: { kicker: "k", statusLabel: "s", statusValue: "v", confirmDescription: "c", cancelDescription: "x", alternativeDescription: "a" }, alternativeAction: { label: "Manual", value: "manual" } });
+		});
+		press("Next request");
+		press("Previous request");
+		expect(screen.getByRole("dialog").className).toContain("w-[34rem]");
+		await act(async () => { merge.abort(); });
+		expect(screen.getByText("Complete #1")).toBeInTheDocument();
+		expect(screen.getByRole("dialog").className).toContain("w-[34rem]");
+		later();
+		press("Complete");
+		await expect(first).resolves.toBe(true);
+	});
+
+	it("keeps the panel's width while a request is read: it widens only for the request it shows", () => {
+		renderHost();
+		act(() => { void ask("Complete #1"); });
+		act(() => {
+			void ask("Merged", { outcomeCards: { kicker: "k", statusLabel: "s", statusValue: "v", confirmDescription: "c", cancelDescription: "x", alternativeDescription: "a" }, alternativeAction: { label: "Manual", value: "manual" } });
+		});
+		expect(screen.getByRole("dialog").className).toContain("w-[26.25rem]");
+		press("Next request");
+		expect(screen.getByRole("dialog").className).toContain("w-[34rem]");
+		press("Previous request");
+		expect(screen.getByText("Complete #1")).toBeInTheDocument();
+		expect(screen.getByRole("dialog").className).toContain("w-[34rem]");
+	});
+
 });

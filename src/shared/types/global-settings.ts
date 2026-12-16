@@ -88,8 +88,15 @@ export interface TaskHeaderUserLayout {
 }
 
 export interface GlobalSettings {
+	/** Always a terminal agent: CLI spawns, automations on "default", older builds and every terminal path read it. */
 	defaultAgentId: string;
 	defaultConfigId: string;
+	/**
+	 * The Launch dialog's default when it is dev3 (own harness), which `defaultAgentId` must never name. Read only while
+	 * Own harness is on; otherwise the launch default is `defaultAgentId`. See `launchDefault` in shared/dev3-agent.ts.
+	 */
+	defaultLaunchAgentId?: string;
+	defaultLaunchConfigId?: string;
 	/**
 	 * Secondary order inside a priority band, shared by the Kanban board and the
 	 * Active Tasks sidebar. `oldest-first` floats the task whose status changed
@@ -162,6 +169,12 @@ export interface GlobalSettings {
 	 * too, not only for the next launch.
 	 */
 	freezeDiagnosticsEnabled?: boolean;
+	/**
+	 * Beta: dev3's own agent harness. Off unless the key is an explicit `true`.
+	 * While off, harness tasks are hidden everywhere — board, search, CLI,
+	 * notifications — and nothing runs for them; their data stays on disk.
+	 */
+	experimentalOwnHarness?: boolean;
 	/** Effective hidden ids, retained for older installed versions. */
 	hiddenControls?: string[];
 	/** Personal choices survive applying and removing the Simplified Mode preset. */
@@ -347,7 +360,7 @@ export interface GlobalSettings {
 	 * router — instead of the registry's specific default account. The registry
 	 * `activeId` stays untouched so older builds keep a valid default.
 	 */
-	autoAccountDefault?: { claude?: true; codex?: true };
+	autoAccountDefault?: { claude?: true; codex?: true; agy?: true };
 	/**
 	 * Logins Auto never picks, in any project — e.g. a personal account kept out
 	 * of a work pool. Same keys as `Project.autoAccountExclusions`.
@@ -375,6 +388,8 @@ export interface GlobalSettings {
 	 * applied to the completion dialog: that one destroys a worktree.
 	 */
 	agentLaunchAutoApproveMinutes?: number;
+	/** When false, a same-task request closes without asking; a request from another task always asks. Undefined ⇒ ask. */
+	confirmExtraAgentClose?: boolean;
 	/** Where the CPU and disk readouts turn yellow / red. Sparse: absent keys use the defaults. */
 	resourceLevels?: Partial<ResourceLevels>;
 	/** Inactivity before a hibernation suggestion; absent uses 24 hours, 0 disables. */

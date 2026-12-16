@@ -42,3 +42,23 @@ bun src/bun/__tests__/freeze-diagnostics.bun-e2e.ts
 ```
 
 The fixture copies the packaged worker resources into a temporary directory, blocks its own host loop for nine seconds, and requires a detection timestamp inside that interval plus a real native stack sample.
+
+## Page memory log (macOS)
+
+The desktop app writes a `[page-memory]` line to the daily log every five minutes, starting a minute after launch. It exists to find what makes the app's page grow to gigabytes ([h0x91b/dev-3.0#2370](https://github.com/h0x91b/dev-3.0/issues/2370)). It is always on, costs a few system calls, and does nothing on Linux, on Windows or in remote/browser mode.
+
+Each `sample` line has two parts:
+
+- `processes`: this app's WebKit page (`kind: "page"`) and GPU (`kind: "gpu"`) processes, with their current physical footprint (`mb`) and lifetime peak (`peakMb`). This is the number Activity Monitor shows as Memory, and it includes the GPU memory a page owns. Other apps are not included. macOS groups processes by the app responsible for them, so a dev3 build started from a terminal inside dev3 belongs to that terminal's tmux server, and two such builds may see each other's processes.
+- `pages`: what each window's page reports about itself: the screen it shows, mounted terminals, glyph atlas pages, native glyph canvases, canvases, images, videos, iframes, DOM nodes and the image cache, as counts and megabytes.
+
+When a page or GPU process disappears between two samples, a `WebKit process gone` warning gives its last size and peak. That is what WebKit killing an oversized page looks like.
+
+The lines hold counts, sizes, process ids and a screen name such as `task` or `project`. They contain no project, task, path or account. To share them, collect the lines from the days the memory grew and attach the file to the issue:
+
+```sh
+grep -h '\[page-memory\]' ~/.dev3.0/logs/*/*/*.log > page-memory.txt
+# Older days are archived: for f in ~/.dev3.0/logs/*/*/*.log.tgz; do tar -xOzf "$f" | grep '\[page-memory\]'; done >> page-memory.txt
+```
+
+Look the file over before you attach it. Nothing in it is sent anywhere by dev3.

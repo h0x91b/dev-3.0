@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { _resetCompletionOffersForTests, keepTaskOpen, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { _resetCompletionOffersForTests, completionHandOffFocused, completionHandOffWantsFocus, isCompletionHandOffTarget, forgetCompletionHandOffUnlessOn, keepTaskOpen, startCompletionHandOff, takeCompletionReturnRoute, moveOffersToTask, RETRY_WINDOW_MS, offerAsksInDialog, offerCompletion, pickCompletionOffer, setCompletionOfferStyle, useCompletionOffers } from "../completion-offers";
 import { renderHook, act } from "@testing-library/react";
 
 afterEach(() => _resetCompletionOffersForTests());
@@ -79,6 +79,65 @@ describe("completion offers", () => {
 		expect(offerAsksInDialog(result.current[0]!)).toBe(true);
 	});
 
+	it("moveOffersToTask hands every ask on the task to its bar unanswered, but never one with no task view", async () => {
+		const { result } = renderHook(() => useCompletionOffers());
+		let settled = false;
+		act(() => {
+			void offerCompletion({ taskId: "t1", projectId: "p1", kind: "merge" }).then(() => { settled = true; });
+			void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }).then(() => { settled = true; });
+			void offerCompletion({ taskId: "t2", projectId: "p1", kind: "agent" });
+			void offerCompletion({ taskId: "t3", projectId: "p1", kind: "agent", noTaskView: true });
+		});
+		act(() => {
+			moveOffersToTask("t1");
+			moveOffersToTask("t3");
+		});
+		expect(result.current.map((o) => [o.taskId, o.kind, offerAsksInDialog(o)])).toEqual([
+			["t1", "merge", false], ["t1", "agent", false], ["t2", "agent", true], ["t3", "agent", true],
+		]);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(settled).toBe(false);
+	});
+
+	it("keeps a re-asked request on the task's bar until the user answers there", async () => {
+		const { result } = renderHook(() => useCompletionOffers());
+		const first = new AbortController();
+		act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent", signal: first.signal }); });
+		act(() => moveOffersToTask("t1"));
+		// The agent's request timed out and it asked again.
+		act(() => first.abort());
+		act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }); });
+		expect(offerAsksInDialog(result.current[0]!)).toBe(false);
+		// The user's own answer ends it: the next ask opens the dialog again.
+		act(() => result.current[0]!.answer(false));
+		act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }); });
+		expect(offerAsksInDialog(result.current[0]!)).toBe(true);
+	});
+
+	it("forgets the bar once the last ask ended elsewhere and no retry came within the window", () => {
+		vi.useFakeTimers();
+		try {
+			const { result } = renderHook(() => useCompletionOffers());
+			const first = new AbortController();
+			act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent", signal: first.signal }); });
+			act(() => moveOffersToTask("t1"));
+			// Answered on another client: this one only sees the abort.
+			act(() => first.abort());
+			vi.setSystemTime(Date.now() + RETRY_WINDOW_MS + 1);
+			act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }); });
+			expect(offerAsksInDialog(result.current[0]!)).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("remembers nothing for a task it could not move", () => {
+		const { result } = renderHook(() => useCompletionOffers());
+		act(() => moveOffersToTask("t1"));
+		act(() => { void offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent" }); });
+		expect(offerAsksInDialog(result.current[0]!)).toBe(true);
+	});
+
 	it("keepTaskOpen answers every offer on the task and no other", async () => {
 		let merge!: Promise<unknown>, agent!: Promise<unknown>, other!: Promise<unknown>;
 		act(() => {
@@ -92,5 +151,46 @@ describe("completion offers", () => {
 		const { result } = renderHook(() => useCompletionOffers());
 		expect(result.current.map((o) => o.taskId)).toEqual(["t2"]);
 		void other;
+	});
+
+	describe("the dialog hand-off", () => {
+		const fromB = { screen: "project" as const, projectId: "p1", activeTaskId: "tB", openUnresolvedComments: true };
+		const open = () => true;
+
+		it("returns to the task the user came from, once, without replaying its arrival request", () => {
+			startCompletionHandOff("tA", fromB);
+			expect(takeCompletionReturnRoute("tA", open)).toEqual({ screen: "project", projectId: "p1", activeTaskId: "tB" });
+			expect(takeCompletionReturnRoute("tA", open)).toBeNull();
+		});
+
+		it("falls back when the task the user came from is gone or finished", () => {
+			const isOpen = vi.fn(() => false);
+			startCompletionHandOff("tA", { screen: "task", projectId: "p2", taskId: "tB" });
+			expect(takeCompletionReturnRoute("tA", isOpen)).toBeNull();
+			expect(isOpen).toHaveBeenCalledWith("tB", "p2");
+		});
+
+		it("keeps the terminal off first focus for as long as the user stays on the task, after the bar took it", () => {
+			startCompletionHandOff("tA", fromB);
+			completionHandOffFocused("tA");
+			expect(completionHandOffWantsFocus("tA")).toBe(false);
+			expect(isCompletionHandOffTarget("tA")).toBe(true);
+			expect(isCompletionHandOffTarget("tB")).toBe(false);
+			forgetCompletionHandOffUnlessOn("tB");
+			expect(isCompletionHandOffTarget("tA")).toBe(false);
+		});
+
+		it("returns nowhere for another task, a hand-off with no origin, or one the user left", () => {
+			startCompletionHandOff("tA", fromB);
+			expect(takeCompletionReturnRoute("tC", open)).toBeNull();
+			startCompletionHandOff("tA", null);
+			expect(takeCompletionReturnRoute("tA", open)).toBeNull();
+			startCompletionHandOff("tA", fromB);
+			forgetCompletionHandOffUnlessOn("tA");
+			expect(completionHandOffWantsFocus("tA")).toBe(true);
+			forgetCompletionHandOffUnlessOn("tC");
+			expect(completionHandOffWantsFocus("tA")).toBe(false);
+			expect(takeCompletionReturnRoute("tA", open)).toBeNull();
+		});
 	});
 });

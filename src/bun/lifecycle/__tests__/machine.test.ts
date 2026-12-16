@@ -281,6 +281,18 @@ describe("task lifecycle transition table", () => {
 		expect(lateSuccess.effects).toEqual([]);
 	});
 
+	it("changes only the status of a card kept in its custom column, without relaunching that column's agent", () => {
+		const inColumn = state("in-progress", { column: { status: "in-progress", customColumnId: "col-1" } });
+		const stopped = transition(inColumn, { type: "moveRequested", target: { status: "review-by-user" } });
+
+		expect(stopped.next.column).toEqual({ status: "review-by-user", customColumnId: "col-1" });
+		expect(stopped.effects).toContainEqual(expect.objectContaining({ type: "persistColumn", patch: "statusOnly" }));
+		expect(stopped.effects.some((effect) => effect.type === "launchColumnAgent")).toBe(false);
+
+		const entered = transition(state("in-progress"), { type: "moveRequested", target: { customColumnId: "col-1" } });
+		expect(entered.effects.some((effect) => effect.type === "launchColumnAgent")).toBe(true);
+	});
+
 	it("keeps a manual column move when background preparation finishes", () => {
 		const preparing = state("in-progress", {
 			runtime: {
@@ -351,6 +363,25 @@ describe("task lifecycle transition table", () => {
 		expect(dismisses("completed", "review-by-user", "fix/thing"), "reopen").toBe(true);
 		expect(dismisses("todo", "in-progress", "feat/thing"), "first start").toBe(false);
 		expect(dismisses("completed", "review-by-user", null, false), "virtual project, no branch").toBe(false);
+	});
+
+	it("queues the launch prompt only on a first start from To Do, never on a reopen", () => {
+		const queues = (origin: "completed" | "todo") => {
+			const preparing = state("in-progress", {
+				runtime: { phase: "preparing", stage: "creating-worktree", runId: "run", origin: { status: origin, customColumnId: null } },
+			});
+			return transition(preparing, {
+				type: "preparationSucceeded",
+				runId: "run",
+				worktreePath: "/tmp/wt",
+				branchName: "b",
+				origin: { status: origin, customColumnId: null },
+				target: { status: "in-progress", customColumnId: null },
+				mode: "activation",
+			}).effects.some((effect) => effect.type === "queueLaunchPrompt");
+		};
+		expect(queues("todo"), "first start").toBe(true);
+		expect(queues("completed"), "reopen").toBe(false);
 	});
 
 	it("clears a deleted custom column without launching the built-in agent, and on a terminal task without repeating teardown", () => {
@@ -1266,6 +1297,66 @@ describe("hibernation", () => {
 
 			expect(transition(active(), { type: "wakeRequested" }).effects).toEqual([]);
 		}
+	});
+
+	describe("working status", () => {
+		const column = (status: TaskStatus, customColumnId: string | null = null) => ({ status, customColumnId });
+		const persisted = (result: ReturnType<typeof transition>) =>
+			result.effects.find((e) => e.type === "persistRuntime");
+
+		it.each(["in-progress", "review-by-ai"] as const)("parks a task hibernated in %s in User questions in the same transition", (status) => {
+			const result = transition(state(status), { type: "hibernateRequested" });
+			expect(result.next.column).toEqual(column("user-questions"));
+			expect(result.next.facts.hibernated).toBe(true);
+			expect(persisted(result)).toMatchObject({
+				runtime: { phase: "idle" },
+				column: column("user-questions"),
+				taskPatch: { hibernated: true },
+			});
+		});
+
+		it.each(["user-questions", "review-by-user", "review-by-colleague"] as const)("leaves %s where it is", (status) => {
+			const result = transition(state(status), { type: "hibernateRequested" });
+			expect(result.next.column).toEqual(column(status));
+			expect(persisted(result)).toMatchObject({ taskPatch: { hibernated: true } });
+			expect(persisted(result)).not.toHaveProperty("column");
+		});
+
+		it("leaves a custom column alone even when its status is a working one", () => {
+			const result = transition(
+				state("in-progress", { column: column("in-progress", "col-1") }),
+				{ type: "hibernateRequested" },
+			);
+			expect(result.next.column).toEqual(column("in-progress", "col-1"));
+			expect(persisted(result)).not.toHaveProperty("column");
+		});
+
+		it.each(["in-progress", "review-by-ai"] as const)("wakes a legacy task stored hibernated in %s into User questions", (status) => {
+			const legacy = state(status, { runtime: { phase: "idle" } });
+			legacy.facts.hibernated = true;
+			const result = transition(legacy, { type: "wakeRequested" });
+			expect(result.next.column).toEqual(column("user-questions"));
+			expect(result.next.facts.hibernated).toBe(false);
+			expect(result.effects).toMatchObject([
+				{ type: "persistRuntime", column: column("user-questions"), taskPatch: { hibernated: false }, onError: "abort" },
+				{ type: "push" },
+			]);
+		});
+
+		it("wakes a custom-column task without touching its column", () => {
+			const legacy = state("in-progress", { column: column("in-progress", "col-1"), runtime: { phase: "idle" } });
+			legacy.facts.hibernated = true;
+			const result = transition(legacy, { type: "wakeRequested" });
+			expect(result.next.column).toEqual(column("in-progress", "col-1"));
+			expect(result.effects).toMatchObject([{ type: "persistTaskPatch", taskPatch: { hibernated: false } }, { type: "push" }]);
+		});
+
+		it("round-trips: hibernate in in-progress, wake stays in User questions", () => {
+			const asleep = transition(state("in-progress"), { type: "hibernateRequested" }).next;
+			const awake = transition(asleep, { type: "wakeRequested" });
+			expect(awake.next.column).toEqual(column("user-questions"));
+			expect(awake.effects.map((e) => e.type)).toEqual(["persistTaskPatch", "push"]);
+		});
 	});
 
 	it("defers PR promotion while hibernated, keeps watching, and promotes on the first poll after wake", () => {

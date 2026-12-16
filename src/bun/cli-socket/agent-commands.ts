@@ -1,11 +1,10 @@
 import { getPrimaryStopTarget } from "../../shared/types";
-import { AGENT_STATUS_HOOK_EVENTS, SELF_PARKING_HARNESSES, getAgentHookTargetStatus, type AgentStatusHookEvent } from "../../shared/agent-hooks";
+import { AGENT_STATUS_HOOK_EVENTS, SELF_PARKING_HARNESSES, getAgentHookTargetStatus, hookEventStartsTurn, hookMoveKeepsCustomColumn, type AgentStatusHookEvent } from "../../shared/agent-hooks";
 import { CLAUDE_STOP_FAILURE_ERRORS, describeClaudeStopFailure, describeCodexTurnError, type ClaudeStopFailureError } from "../../shared/agent-stop-failure";
-import type { Project, Task } from "../../shared/types";
-import { getPushMessage, moveTask, notifyFromCliDesktop, isNotificationSuppressed, pushCliAttention, setFocusMode } from "../rpc-handlers";
+import type { Task } from "../../shared/types";
+import { getPushMessage, moveTask, pushCliAttention } from "../rpc-handlers";
 import { recordTerminalPromptSubmission } from "../agent-terminal-prompt-log";
 import type { PromptSubmitHarness } from "../../shared/agent-terminal-prompt";
-import { loadSettings } from "../settings";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import { capturePaneSession, taskCodexHomes } from "./pane-sessions";
 import { isInteractiveCodexConversation } from "../codex-resume-home";
@@ -19,11 +18,17 @@ import { requirePaneTask, resolveRequesterTask, resolveTaskFromParams, resumeAcc
 import { claudeSessionWatches, type ClaudeIdleEvent } from "../claude-session-watch";
 import { rememberTaskSession } from "../task-sessions";
 import { claimFileForTask } from "../file-leases";
+import { paneTurnOpen, recordAgentTurnEvent } from "../extra-agent-exit";
+import { forgetPaneTurn } from "../extra-agent-exit-state";
+import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { codexTurnWatches, type CodexTurnFailure } from "../codex-turn-watch";
 import { approvalReasonFromParams } from "../../shared/approval-reason";
+import { normalizeWindowName } from "../../shared/window-name";
 import { applyClaudeHookStatus, scheduleClaudeBackgroundExpiry } from "./claude-hook-status";
 import { claudeApprovals } from "../claude-approval-state";
 import { recordTaskActivity } from "../task-activity";
+import { parkFailedTurn, raiseTurnAttention } from "../turn-attention";
+import { assertTaskHasTerminal, NO_RESUME_REFUSAL } from "../dev3-task-terminal";
 
 async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
 	await agentPromptLedger.run(event.taskId, async () => {
@@ -40,24 +45,15 @@ async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
 	});
 }
 
-/** A turn that stopped on the user: badge it and tell the OS, since they have likely walked away. */
-async function raiseTurnAttention(project: Project, task: Task, reason: string): Promise<void> {
-	if ((await loadSettings()).focusMode) setFocusMode(true);
-	if (isNotificationSuppressed()) {
-		pushCliAttention({ taskId: task.id, projectId: task.projectId, reason });
-	} else {
-		getPushMessage()?.("cliAttention", { taskId: task.id, reason });
-	}
-	notifyFromCliDesktop({ task, body: reason, projectName: project.name });
-}
-
-async function parkFailedTurn(project: Project, task: Task, reason: string): Promise<Task> {
-	let updated = task;
-	if (task.status !== "user-questions" || task.customColumnId != null) {
-		updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true });
-	}
-	await raiseTurnAttention(project, updated, reason);
-	return updated;
+/**
+ * The task's own agent is mid-turn, so a Stop from any other conversation (an extra pane,
+ * a paneless session) must not end the run. A main agent back at its input without a
+ * Stop (Escape) is not busy, or nothing would ever move the card.
+ */
+function mainAgentBusyBeside(task: Task, stoppingPaneId: string | null): boolean {
+	const main = mainPaneEntry(task.sessionState?.panes ?? []);
+	if (!main?.paneId || main.paneId === stoppingPaneId) return false;
+	return paneTurnOpen(task.id, main.paneId) && !claudeSessionWatches.isIdle(task.id, main.paneId, main.sessionId);
 }
 
 async function codexTurnFailed(failure: CodexTurnFailure): Promise<void> {
@@ -89,15 +85,21 @@ export const agentHandlers: Record<string, Handler> = {
 					const resumed = claudeApprovals.endSession(task.id, sessionId);
 					// A nested SDK session can finish while the pane's own agent is still working.
 					if (!params.paneId && current.status === "user-questions") target = resumed;
-				} else if (params.paneId && (
+				} else if ((params.paneId || params.paneless === true) && (
 					stopTarget === "review-by-user" || stopTarget === "review-by-ai" || stopTarget === "user-questions" || stopTarget === "in-progress"
 				)) {
-					target = claudeApprovals.stopParent(task.id, current.status, sessionId, stopTarget);
+					target = mainAgentBusyBeside(current, typeof params.paneId === "string" ? params.paneId : null)
+						? claudeApprovals.stopBesideBusyMain(task.id, current.status, sessionId)
+						: claudeApprovals.stopParent(task.id, current.status, sessionId, stopTarget);
 				}
-				if (target && (target !== current.status || current.customColumnId != null)) {
-					await moveTask({ projectId: task.projectId, taskId: task.id, newStatus: target, ifStatus: current.status });
+				const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(false, target);
+				if (target && (target !== current.status || (current.customColumnId != null && !keepCustomColumn))) {
+					await moveTask({ projectId: task.projectId, taskId: task.id, newStatus: target, keepCustomColumn, ifStatus: current.status });
 				}
 			}).finally(() => scheduleClaudeBackgroundExpiry(task.id, task.projectId));
+		}
+		if (typeof params.paneId === "string" && params.paneId && params.sessionEnded !== true) {
+			await recordAgentTurnEvent(task, params.paneId, "Stop", typeof params.sessionId === "string" ? params.sessionId : null);
 		}
 		if (typeof params.paneId === "string" && typeof params.sessionId === "string") {
 			claudeSessionWatches.endTurn(task.id, params.paneId, params.sessionId);
@@ -136,9 +138,13 @@ export const agentHandlers: Record<string, Handler> = {
 		}
 		// The agent is gone, and so is any menu it showed: nothing is left to answer.
 		const promptPane = exitedPane ?? agentSessionRecord(task.id, sessionId)?.paneId ?? null;
-		if (promptPane) agentPromptLedger.closePane(task.id, promptPane);
+		if (promptPane) {
+			agentPromptLedger.closePane(task.id, promptPane);
+			// A turn it left open would hold every other pane's Stop beside a main agent that is gone.
+			forgetPaneTurn(task.id, promptPane);
+		}
 		// Its approval waits died with it; left behind, they would pin the next session in Has Questions.
-		// A resumed Claude reports a fresh launch id, so the pane's own conversation id is ended too.
+		// A resume reports a launch id of its own, so the pane's own conversation id is ended too.
 		const paneConversation = answersForTask && promptPane
 			? task.sessionState?.panes.find((pane) => pane.paneId === promptPane)?.sessionId ?? null
 			: null;
@@ -173,7 +179,7 @@ export const agentHandlers: Record<string, Handler> = {
 	"agent.awsProfiles.set": async (params) => {
 		if (typeof params.agentId !== "string" || !params.agentId) throw new Error("agentId is required.");
 		const result = await (await import("../agent-aws-profiles")).setAgentAwsProfiles(params.agentId, params.profiles, params.defaultProfile);
-		getPushMessage()?.("agentsUpdated", await (await import("../agents")).getAllAgents());
+		getPushMessage()?.("agentsUpdated", await (await import("../agents")).getRendererAgents());
 		// Any agent can call this, and it moves every later launch to another AWS account: say so on screen.
 		(await import("../rpc-handlers/shared")).pushCliToast({
 			taskId: null,
@@ -186,6 +192,8 @@ export const agentHandlers: Record<string, Handler> = {
 	},
 	"agent.spawn": async (params) => {
 		if ("accountId" in params) throw new Error("Account selection is not supported by agent.spawn — the default account is used unless the user changes it in the approval dialog.");
+		const window = params.window === undefined ? undefined : typeof params.window === "string" ? normalizeWindowName(params.window) : "";
+		if (window === "") throw new Error("window must be a non-empty string.");
 		const { project, task } = await requirePaneTask(params);
 		const requester = await resolveRequesterTask(params, "launch request");
 		for (const key of ["agentId", "configId", "prompt"]) {
@@ -198,6 +206,24 @@ export const agentHandlers: Record<string, Handler> = {
 			project, task, requester,
 			choice: { agentId: (params.agentId as string | null) ?? null, configId: (params.configId as string | null) ?? null },
 			prompt: typeof params.prompt === "string" ? params.prompt : undefined, handoff: params.handoff === true,
+			...(window ? { window } : {}),
+			...approvalReasonFromParams(params),
+		});
+	},
+	// An extra agent ends its own session, or another extra agent is closed by handle.
+	// Only schedules: the pane closes once its turn is over (extra-agent-exit.ts).
+	"agent.exit": async (params) => {
+		const requestedAt = Date.now();
+		for (const key of ["selfPaneId", "agentHandle"]) {
+			if (params[key] !== undefined && params[key] !== null && typeof params[key] !== "string") throw new Error(`${key} must be a string.`);
+		}
+		const { project, task } = await requirePaneTask(params);
+		const requester = await resolveRequesterTask(params, "exit request");
+		const { exitCliAgent } = await import("../cli-agent-exit");
+		return exitCliAgent({
+			project, task, requester, requestedAt,
+			selfPaneId: typeof params.selfPaneId === "string" && params.selfPaneId.trim() ? params.selfPaneId.trim() : null,
+			agentHandle: typeof params.agentHandle === "string" && params.agentHandle.trim() ? params.agentHandle.trim() : null,
 			...approvalReasonFromParams(params),
 		});
 	},
@@ -207,6 +233,7 @@ export const agentHandlers: Record<string, Handler> = {
 		}
 		const accountId = resumeAccountParam(params);
 		const { project, task } = await requirePaneTask(params);
+		assertTaskHasTerminal(task, NO_RESUME_REFUSAL);
 		const requester = senderRequester(params) ?? await resolveRequesterTask(params, "resume request");
 		const { resumeCliAgent } = await import("../cli-agent-resume");
 		return resumeCliAgent({ project, task, requester, allowAgentLatest: params.allowAgentLatest === true, ...(accountId !== undefined ? { accountId } : {}), ...approvalReasonFromParams(params) });
@@ -335,17 +362,21 @@ export const agentHandlers: Record<string, Handler> = {
 			&& target === rememberedResumeStatus;
 		let updated = task;
 		let moveAccepted = false;
-		if (target !== null && (task.status !== target || task.customColumnId != null)) {
+		// agy reports every model invocation as a prompt: only the first one after the pane's Stop starts a turn.
+		const agyMidTurn = harness === "agy" && event === "UserPromptSubmit" && (!hookPane || paneTurnOpen(task.id, hookPane));
+		const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(hookEventStartsTurn(event) && !agyMidTurn, target);
+		if (target !== null && (task.status !== target || (task.customColumnId != null && !keepCustomColumn))) {
 			updated = await moveTask({
 				taskId: task.id,
 				projectId: project.id,
 				newStatus: target,
+				keepCustomColumn,
 				ifStatus: event === "Stop" && task.status === "in-progress"
 					? "in-progress,user-questions"
 					: task.status,
 				skipQuestionsBadge: Boolean(approvalHold),
 			});
-			moveAccepted = updated.status === target && updated.customColumnId == null;
+			moveAccepted = updated.status === target && (keepCustomColumn || updated.customColumnId == null);
 		}
 		if (resumeKey && resumeStatus && moveAccepted) {
 			rememberResumeStatus(resumeKey, resumeStatus);
@@ -375,6 +406,13 @@ export const agentHandlers: Record<string, Handler> = {
 			await capturePaneSession(project, task.id, paneId, sessionId, harness);
 		}
 		rememberTaskSession(project, task, sessionId);
+		// After the capture, so a Stop that starts an exit sees the pane's session id.
+		if (paneId && (event === "Stop" || event === "UserPromptSubmit")) {
+			const current = (await resolveTaskFromParams(params)).task;
+			await recordAgentTurnEvent(current, paneId, event, sessionId, harness === "codex"
+				? async () => !!sessionId && isInteractiveCodexConversation(sessionId, await taskCodexHomes(project, current))
+				: undefined);
+		}
 
 		// The submitted text rides on the same payload, so recording costs the
 		// pane no second dev3 process.
@@ -427,6 +465,7 @@ export const agentHandlers: Record<string, Handler> = {
 			: "claude";
 		const sessionId = typeof params.sessionId === "string" ? params.sessionId : null;
 		rememberTaskSession(project, task, sessionId);
+		if (typeof params.paneId === "string" && params.paneId) await recordAgentTurnEvent(task, params.paneId, "UserPromptSubmit", sessionId);
 
 		// Claude starts a new conversation on `/clear` and switches on `/resume`;
 		// the pane's resume pointer follows whichever one this prompt went to.

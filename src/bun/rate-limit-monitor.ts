@@ -28,6 +28,7 @@ import type { AgentRateLimitSnapshot, AgentRateLimitsReport } from "../shared/ra
 import {
 	RATE_LIMIT_ACTIVITY_WINDOW_MS,
 	extractCodexSnapshotFromRolloutLines,
+	hasReportedLimits,
 	isRateLimitSnapshotRecent,
 	mergeCodexRateLimitSnapshots,
 	parseAgyQuotaDump,
@@ -251,7 +252,7 @@ export function readClaudeSessionDumps(dir: string = CLAUDE_SESSION_STATS_DIR, n
 	return sessions.sort((a, b) => b.capturedAt - a.capturedAt);
 }
 
-/** Statuses in which the task waits on the user, so an expiring cache is theirs to save. */
+/** Statuses in which the task waits on the user, so an expiring cache is theirs to save. A hibernated task has no live cache. */
 const AWAITING_USER_STATUSES: readonly TaskStatus[] = ["user-questions", "review-by-user"];
 
 /** Attach board identity and drop sessions whose task is gone or finished. No cap:
@@ -286,7 +287,7 @@ export async function attachTaskIdentity(
 					seq: task.seq,
 					projectName: project.name,
 					projectId: project.id,
-					awaitingUser: AWAITING_USER_STATUSES.includes(task.status),
+					awaitingUser: !task.hibernated && AWAITING_USER_STATUSES.includes(task.status),
 				});
 			}
 		} catch (err) {
@@ -551,6 +552,14 @@ export function attributeManagedConfigDir(
 	return { ...rest, accountId };
 }
 
+/** A reading with limits is never displaced by one without; otherwise the newer reading wins. */
+export function shouldReplaceSnapshot(existing: AgentRateLimitSnapshot, snapshot: AgentRateLimitSnapshot): boolean {
+	const hadLimits = hasReportedLimits(existing);
+	const hasLimits = hasReportedLimits(snapshot);
+	if (hadLimits !== hasLimits) return hasLimits;
+	return rateLimitActivityAt(snapshot) > rateLimitActivityAt(existing) || snapshot.capturedAt > existing.capturedAt;
+}
+
 const SOURCE_ORDER: Record<AgentRateLimitSnapshot["source"], number> = { claude: 0, codex: 1, kimi: 2, agy: 3 };
 
 export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport> {
@@ -566,9 +575,7 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 		snapshot = withElapsedResets(snapshot, now);
 		const key = rateLimitLoginKey(snapshot);
 		const existing = byAccount.get(key);
-		if (!existing || rateLimitActivityAt(snapshot) > rateLimitActivityAt(existing) || snapshot.capturedAt > existing.capturedAt) {
-			byAccount.set(key, snapshot);
-		}
+		if (!existing || shouldReplaceSnapshot(existing, snapshot)) byAccount.set(key, snapshot);
 	};
 
 	// Claude's statusline wrapper writes one legacy/system dump and one additive

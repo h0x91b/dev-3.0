@@ -43,6 +43,13 @@ describe("managed CLI agent spawning", () => {
 		expect(push).not.toHaveBeenCalled();
 		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
 	});
+	it("refuses a dev3 task in plain words before asking anybody, never pointing at agent resume", async () => {
+		const error = await spawnCliAgent({ ...options(), task: { ...task, agentId: "builtin-dev3" } }).catch((e: Error) => e);
+		expect(String(error)).toContain("dev3's own harness and has no terminal");
+		expect(String(error)).not.toContain("agent resume");
+		expect(push).not.toHaveBeenCalled();
+		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
+	});
 	it("uses the global preset and default account rather than the target task's account", async () => {
 		const pending = spawnCliAgent({ ...options(), task: { ...task, accountId: "task-account" }, choice: { agentId: null, configId: null } });
 		await answer(true);
@@ -50,6 +57,27 @@ describe("managed CLI agent spawning", () => {
 		expect(tmuxPtyHandlers.spawnAgentInTask).toHaveBeenCalledWith({
 			taskId: task.id, projectId: project.id, agentId: "agent-1", configId: "config-1", prompt: "Review only", handoff: false,
 		});
+	});
+	it("shows the tab in the dialog, passes it to the launch, and keeps it in the retry signature", async () => {
+		const pending = spawnCliAgent({ ...options(), window: "review" });
+		await expect(spawnCliAgent({ ...options(), window: "Agents" })).rejects.toThrow("Another agent spawn");
+		await answer(true);
+		await pending;
+		expect(push.mock.calls[0][1].spawn).toMatchObject({ window: "review" });
+		expect(tmuxPtyHandlers.spawnAgentInTask).toHaveBeenCalledWith(expect.objectContaining({ window: "review" }));
+		expect(push.mock.calls[0][1].spawn.choice).not.toHaveProperty("window");
+	});
+	it("refuses --window on a native-backend task before the approval dialog, launching nothing", async () => {
+		await expect(spawnCliAgent({ ...options(), task: { ...task, terminalBackend: "native" } as Task, window: "Agents" })).rejects.toThrow("--window needs a tmux task terminal: the native terminal backend has no tabs. Run without --window to split the current tab.");
+		expect(push).not.toHaveBeenCalled();
+		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
+	});
+	it("sends no window field to the dialog or the launch without --window", async () => {
+		const pending = spawnCliAgent(options());
+		await answer(true);
+		await pending;
+		expect(push.mock.calls[0][1].spawn).not.toHaveProperty("window");
+		expect(vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mock.calls[0][0]).not.toHaveProperty("window");
 	});
 	it("drops a caller-supplied account field and never asks for focus (CLI spawn opens in the background)", async () => {
 		const choice = { agentId: "agent-1", configId: "config-1", accountId: "slot-1" };
@@ -81,6 +109,11 @@ describe("managed CLI agent spawning", () => {
 		expect(await pending).toEqual({ approved: false });
 		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
 	});
+	it("names the asker's own board so streamer mode masks it, even when the target sits on another board", async () => {
+		const asker = { ...task, id: "task-asker", seq: 4, title: "Asker", projectId: "project-sensitive" } as Task;
+		const pending = spawnCliAgent(options(asker)); await answer(false); await pending;
+		expect(push.mock.calls[0][1]).toMatchObject({ requesterSeq: 4, requesterTitle: "Asker", requesterProjectId: "project-sensitive", projectId: project.id });
+	});
 	it("uses the user's selected account (a slot, none, or Auto for Claude/Codex) and returns the pane identity", async () => {
 		for (const accountId of ["slot-1", null, "auto"]) {
 			push.mockClear();
@@ -101,6 +134,23 @@ describe("managed CLI agent spawning", () => {
 		await answer(true, { variants: [{ agentId: "agent-1", configId: "config-1", accountId: "slot-1" }] });
 		await pending;
 		expect(tmuxPtyHandlers.spawnAgentInTask).toHaveBeenCalledWith(expect.objectContaining({ accountId: "slot-1" }));
+	});
+	it("takes an agy account, none, and Auto for an agy preset", async () => {
+		vi.mocked(getAllAgents).mockResolvedValue([{ id: "agent-1", baseCommand: "agy", configurations: [{ id: "config-1" }] }] as any);
+		vi.mocked(listAgentAccounts).mockResolvedValue({ agy: { accounts: [{ id: "agy-slot" }] } } as any);
+		for (const accountId of ["agy-slot", null, "auto"]) {
+			vi.mocked(tmuxPtyHandlers.spawnAgentInTask).mockClear();
+			push.mockClear();
+			const pending = spawnCliAgent(options());
+			await answer(true, { variants: [{ agentId: "agent-1", configId: "config-1", accountId }] });
+			await pending;
+			expect(tmuxPtyHandlers.spawnAgentInTask, String(accountId)).toHaveBeenCalledWith(expect.objectContaining({ accountId }));
+		}
+		push.mockClear();
+		const unknown = spawnCliAgent(options());
+		const assertion = expect(unknown).rejects.toThrow("Unknown agy account");
+		await answer(true, { variants: [{ agentId: "agent-1", configId: "config-1", accountId: "someone-else" }] });
+		await assertion;
 	});
 	it("refuses Auto for omp, whose limits dev3 cannot read", async () => {
 		vi.mocked(getAllAgents).mockResolvedValue([{ id: "agent-1", baseCommand: "omp", configurations: [{ id: "config-1" }] }] as any);

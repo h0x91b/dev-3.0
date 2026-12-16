@@ -33,10 +33,10 @@ export interface BoardViewDef {
 /** A registered view and the context of the plugin that registered it — the one its component receives. */
 export type RegisteredBoardView = SlotEntry<BoardViewDef>;
 
-/** The board views currently registered, in registration order: built-ins first, extensions after. */
+/** The board views currently registered: built-ins first, extensions after, whatever their `order`. */
 export class BoardViewRegistry extends SlotRegistry<BoardViewDef> {
 	constructor(ctx: Context) {
-		super(ctx, "boardViews", { kind: "replace", noun: "board view" });
+		super(ctx, "boardViews", { kind: "replace", noun: "board view", builtinsFirst: true });
 	}
 }
 

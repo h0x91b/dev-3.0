@@ -1,16 +1,19 @@
 import { Fragment, memo, useState, useRef, useEffect, useLayoutEffect, type Dispatch } from "react";
 import { toast } from "../toast";
 import { createPortal } from "react-dom";
-import type { CodingAgent, DevServerSummary, Epic, PortInfo, Project, ResourceUsage, Task, TaskPRBadgeInfo, TaskStatus } from "../../shared/types";
+import type { CodingAgent, DevServerSummary, Epic, PortInfo, Project, ResourceUsage, Task, TaskPRBadgeInfo, TaskPriority, TaskStatus } from "../../shared/types";
 import { ACTIVE_STATUSES, getAllowedTransitions, getPreparingStageProgress, getTaskTitle, isCoordinatorTask, isTaskAgentless, isTaskDisconnected, projectDisplayName } from "../../shared/types";
 import { earlierPullRequests } from "../../shared/task-pull-requests";
 import { getTaskOpenMode, type AppAction, type Route } from "../state";
 import { api } from "../rpc";
 import { confirm } from "../confirm";
+import { renderTaskLinks, taskLinkSlot } from "./TaskSeqLink";
+import { openTaskBySeq } from "../task-ref-open";
 import { useLocale, useT } from "../i18n";
 import { createProjectLabel } from "../utils/createProjectLabel";
 import { formatBytes } from "../utils/formatBytes";
 import { isKnownPreparationFailure, preparationBannerText } from "../utils/preparationFailureMessage";
+import { classifyPreparationFailure } from "../../shared/preparation-failure";
 import { formatCountdown } from "../../shared/duration";
 import { trackEvent, agentNameFromId } from "../analytics";
 import { useStatusColors } from "../hooks/useStatusColors";
@@ -60,6 +63,7 @@ import Tooltip from "./Tooltip";
 import TaskShutdownOverlay from "./TaskShutdownOverlay";
 import TaskPrBadges from "./TaskPrBadges";
 import ReviewedPrLink from "./ReviewedPrLink";
+import { setTaskPriority } from "../utils/setTaskPriority";
 
 /** Deferred-time glyph for the scheduled-launch countdown badge. */
 function ClockIcon({ className }: { className?: string }) {
@@ -133,7 +137,8 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 
 	const groupMembers = task.groupId ? (groupMembersProp ?? EMPTY_GROUP) : EMPTY_GROUP;
 
-	const preview = useTerminalPreview();
+	// Read at every open, the reopen after a seq/pr chip yields included.
+	const preview = useTerminalPreview({ canOpen: () => isActive && !menuOpen && !isShuttingDown });
 	const cardRef = useRef<HTMLDivElement>(null);
 
 	// Ports popover state
@@ -198,6 +203,33 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 	// "Start after" — a todo task waiting on another one; same slot, same popover as "Start in".
 	const launchAfter = isTodo ? task.launchAfter : null;
 	const [afterPopoverOpen, setAfterPopoverOpen] = useState(false);
+	// Portaled above the chip: inside the card its overflow clipped every item but the first.
+	const [afterMenuPos, setAfterMenuPos] = useState<{ left: number; bottom: number } | null>(null);
+	const afterChipRef = useRef<HTMLButtonElement>(null);
+	const afterMenuRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (!afterPopoverOpen) return;
+		const onPointer = (e: MouseEvent) => {
+			const target = e.target as Node;
+			if (afterMenuRef.current?.contains(target) || afterChipRef.current?.contains(target)) return;
+			setAfterPopoverOpen(false);
+		};
+		const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setAfterPopoverOpen(false); };
+		// Fixed to where the chip was: only a scroll that moves the chip would leave it floating.
+		const onScroll = (e: Event) => {
+			const scrolled = e.target;
+			const chip = afterChipRef.current;
+			if (scrolled === document || (scrolled instanceof Node && chip && scrolled.contains(chip))) setAfterPopoverOpen(false);
+		};
+		document.addEventListener("mousedown", onPointer);
+		document.addEventListener("keydown", onKey);
+		window.addEventListener("scroll", onScroll, true);
+		return () => {
+			document.removeEventListener("mousedown", onPointer);
+			document.removeEventListener("keydown", onKey);
+			window.removeEventListener("scroll", onScroll, true);
+		};
+	}, [afterPopoverOpen]);
 
 	async function handleStartAfterNow(e: React.MouseEvent) {
 		e.stopPropagation();
@@ -206,6 +238,33 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 			await api.request.startTaskLaunchAfterNow({ taskId: task.id, projectId: project.id });
 		} catch (err) {
 			toast.error(t("launch.failedLaunch", { error: String(err) }), { taskId: task.id });
+		}
+	}
+
+	async function handleToggleStartWithoutAsking(e: React.MouseEvent) {
+		e.stopPropagation();
+		if (!launchAfter) return;
+		const preApproved = !launchAfter.preApproved;
+		setAfterPopoverOpen(false);
+		if (preApproved && !(await confirm({
+			title: t("task.startWithoutAskingConfirmTitle"),
+			message: t(launchAfter.until === "merged" ? "task.startWithoutAskingConfirmMerged" : "task.startWithoutAskingConfirm", {
+				seq: taskLinkSlot("after", String(launchAfter.seq)),
+				armedSeq: launchAfter.armedBy ? taskLinkSlot("armed", String(launchAfter.armedBy.seq)) : "",
+			}),
+			taskLinks: {
+				after: { seq: launchAfter.seq, projectId: task.projectId, taskId: launchAfter.taskId, hint: t("taskRef.openBehindDialog") },
+				armed: launchAfter.armedBy?.projectId
+					? { seq: launchAfter.armedBy.seq, projectId: launchAfter.armedBy.projectId, taskId: launchAfter.armedBy.taskId, hint: t("taskRef.openBehindDialog") }
+					: null,
+			},
+			confirmLabel: t("task.startWithoutAsking"),
+		}))) return;
+		try {
+			const updated = await api.request.setTaskLaunchAfterPreApproved({ taskId: task.id, projectId: project.id, armedAt: launchAfter.armedAt, preApproved });
+			dispatch({ type: "updateTask", task: updated });
+		} catch (err) {
+			toast.error(t("task.startWithoutAskingFailed", { error: String(err) }), { taskId: task.id });
 		}
 	}
 
@@ -220,21 +279,37 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 		}
 	}
 
+	// A deleted start branch strands a To Do task; restarting from the base branch is the way out.
+	const [resettingStartBranch, setResettingStartBranch] = useState(false);
+	const startBranchMissing = isTodo && !isDraft
+		&& classifyPreparationFailure(task.preparationError).kind === "start-branch-missing";
+	const isReviewTask = task.taskType === "pr-review";
+	const startFromBaseText = t("task.startFromBase", { base: project.defaultBaseBranch || "main" });
+
+	async function handleStartFromBase(e: React.MouseEvent) {
+		e.stopPropagation();
+		setResettingStartBranch(true);
+		let updated: Task;
+		try {
+			updated = await api.request.setTaskStartBranch({ taskId: task.id, projectId: project.id, branch: null });
+			dispatch({ type: "updateTask", task: updated });
+		} catch (err) {
+			toast.error(t("task.startFromBaseFailed", { error: String(err) }), { taskId: task.id });
+			return;
+		} finally {
+			setResettingStartBranch(false);
+		}
+		onLaunchVariants(updated, "in-progress");
+	}
+
 	// Scheduled messages ("Send later") — a queue on a live-agent task; the chip
 	// shares the deferred-timer slot with `scheduledLaunch` (never coexist: todo
 	// vs live). Rendering + queue controls live in ScheduledMessagesChip.
 	const hasLiveAgent = isActive && !!task.worktreePath;
 	const [scheduleMsgOpen, setScheduleMsgOpen] = useState(false);
 
-	async function handleSetPriority(priority: Task["priority"]) {
-		if (!priority) return;
-		try {
-			// Group-wide: the RPC returns every changed task in the variant group.
-			const changed = await api.request.setTaskPriority({ taskId: task.id, projectId: project.id, priority });
-			for (const t of changed) dispatch({ type: "updateTask", task: t });
-		} catch (err) {
-			toast.error(t("priority.failedSet", { error: String(err) }), { taskId: task.id });
-		}
+	async function handleSetPriority(priority: TaskPriority) {
+		await setTaskPriority({ taskId: task.id, projectId: project.id }, priority, t, dispatch);
 	}
 
 	async function handleStartScheduledNow(e: React.MouseEvent) {
@@ -513,7 +588,6 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 	}
 
 	function handleCardMouseEnter(e: React.MouseEvent) {
-		if (!isActive || menuOpen || isShuttingDown) return;
 		if (!cardRef.current) return;
 		preview.handlers.onMouseEnter(task.id, cardRef.current, e.target);
 	}
@@ -655,26 +729,53 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 		const AfterIcon = merged ? StartAfterMergedIcon : StartAfterCompletedIcon;
 		timeSignals.push(
 			<div key="after" className="relative flex-shrink-0">
-				<Tooltip content={t(merged ? "task.startsAfterMergedTooltip" : "task.startsAfterCompletedTooltip", { seq: String(launchAfter.seq) })}>
+				<Tooltip
+					content={t(merged ? "task.startsAfterMergedTooltip" : "task.startsAfterCompletedTooltip", { seq: String(launchAfter.seq) })}
+					detail={launchAfter.armedBy
+						? t(launchAfter.preApproved ? "task.startsAfterWithoutAsking" : "task.startsAfterAsksFirst", { armedSeq: String(launchAfter.armedBy.seq) })
+						: undefined}
+				>
 					<button
 						type="button"
 						data-testid="task-card-starts-after-chip"
 						data-until={launchAfter.until}
 						aria-haspopup="menu"
 						aria-expanded={afterPopoverOpen}
-						onClick={(e) => { e.stopPropagation(); setAfterPopoverOpen(!afterPopoverOpen); }}
+						ref={afterChipRef}
+						onClick={(e) => {
+							e.stopPropagation();
+							const rect = e.currentTarget.getBoundingClientRect();
+							setAfterMenuPos({ left: rect.left, bottom: window.innerHeight - rect.top + 4 });
+							setAfterPopoverOpen(!afterPopoverOpen);
+						}}
 						className="flex h-5 items-center gap-1 rounded px-1.5 text-micro text-accent transition-colors hover:bg-fg/5"
 					>
 						<AfterIcon className="w-3 h-3" />
 						{t(merged ? "task.startsAfterMerge" : "task.startsAfter", { seq: String(launchAfter.seq) })}
 					</button>
 				</Tooltip>
-				{afterPopoverOpen && (
+				{afterPopoverOpen && createPortal(
 					<div
+						ref={afterMenuRef}
 						role="menu"
-						className="absolute bottom-full left-0 mb-1 z-30 min-w-[10rem] rounded-lg border border-edge bg-elevated shadow-lg py-1"
+						className="fixed z-50 flex min-w-[10rem] flex-col whitespace-nowrap rounded-lg border border-edge bg-elevated shadow-lg py-1"
+						style={afterMenuPos ? { left: afterMenuPos.left, bottom: afterMenuPos.bottom } : undefined}
 						onClick={(e) => e.stopPropagation()}
+						onMouseDown={(e) => e.stopPropagation()}
+						onPointerDown={(e) => e.stopPropagation()}
 					>
+						<button
+							role="menuitem"
+							data-testid="task-card-open-start-after-task"
+							onClick={(e) => {
+								e.stopPropagation();
+								setAfterPopoverOpen(false);
+								void openTaskBySeq({ seq: launchAfter.seq, projectId: task.projectId, taskId: launchAfter.taskId }, { t, taskId: task.id });
+							}}
+							className="w-full text-left px-3 py-1.5 text-xs text-fg hover:bg-fg/5 transition-colors"
+						>
+							{t("taskRef.openTask", { ref: `#${launchAfter.seq}` })}
+						</button>
 						<button
 							role="menuitem"
 							onClick={handleStartAfterNow}
@@ -682,6 +783,22 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 						>
 							{t("task.startNow")}
 						</button>
+						{launchAfter.armedBy && (
+							<button
+								role="menuitemcheckbox"
+								aria-checked={launchAfter.preApproved === true}
+								data-testid="task-card-start-without-asking"
+								onClick={handleToggleStartWithoutAsking}
+								className="flex w-full items-center justify-between gap-3 text-left px-3 py-1.5 text-xs text-fg hover:bg-fg/5 transition-colors"
+							>
+								{t("task.startWithoutAsking")}
+								<span aria-hidden="true" className={`flex h-3 w-3 flex-shrink-0 items-center justify-center rounded-sm border ${launchAfter.preApproved ? "border-accent bg-accent-fill text-white" : "border-edge-active"}`}>
+									{launchAfter.preApproved && (
+										<svg viewBox="0 0 12 12" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="2"><path d="M2.5 6.5l2.5 2.5 4.5-5" /></svg>
+									)}
+								</span>
+							</button>
+						)}
 						<button
 							role="menuitem"
 							onClick={handleRemoveStartAfter}
@@ -689,7 +806,8 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 						>
 							{t("task.removeStartAfter")}
 						</button>
-					</div>
+					</div>,
+					document.body,
 				)}
 			</div>,
 		);
@@ -698,12 +816,14 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 	// The start-after prerequisite already has its own chip above.
 	const openDeps = task.status === "completed" || task.status === "cancelled" ? [] : (dependency?.open ?? []).filter((d) => d.taskId !== launchAfter?.taskId);
 	if (openDeps.length > 0) {
-		const shown = formatDependencyRefs(openDeps.slice(0, 3)) + (openDeps.length > 3 ? ", …" : "");
+		// Each shown seq opens its task; the tooltip keeps the full plain list.
+		const shown = openDeps.slice(0, 3).map((d, i) => `#${taskLinkSlot(`d${i}`, String(d.seq))}`).join(", ") + (openDeps.length > 3 ? ", …" : "");
+		const depLinks = Object.fromEntries(openDeps.slice(0, 3).map((d, i) => [`d${i}`, { seq: d.seq, projectId: task.projectId, taskId: d.taskId }]));
 		timeSignals.push(
 			<Tooltip key="blocked" content={t(isTodo ? "task.blockedByTooltip" : "task.blockedByTooltipStarted", { refs: formatDependencyRefs(openDeps) })}>
 				<span data-testid="task-card-blocked-chip" className="flex h-5 flex-shrink-0 items-center gap-1 rounded px-1.5 text-micro text-fg-3">
 					<DependencyBlockedIcon className="w-3 h-3" />
-					{t("task.blockedBy", { refs: shown })}
+					<span>{renderTaskLinks(t("task.blockedBy", { refs: shown }), depLinks)}</span>
 				</span>
 			</Tooltip>,
 		);
@@ -1130,6 +1250,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 					onCancel={handleQuickCancel}
 					menuTriggerRef={statusMenu.triggerRef}
 					touch={narrow}
+					parked={isHibernated || isAgentless}
 				/>
 
 				<div className="flex min-w-0 flex-1 flex-col px-3 pt-2.5">
@@ -1177,14 +1298,30 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 								>
 									{""}
 								</span>
-								{/* A recognized failure is short and ends in the advice to act on, so it is
-								    never clamped; a raw error can be pages of git output. */}
-								<span
-									className={`break-words ${isKnownPreparationFailure(task.preparationError) ? "whitespace-pre-line" : "line-clamp-2"}`}
-									title={launchFailedText}
-								>
-									{launchFailedText}
-								</span>
+								<div className="flex min-w-0 flex-1 flex-col items-start">
+									{/* A recognized failure is short and ends in the advice to act on, so it is
+									    never clamped; a raw error can be pages of git output. */}
+									<span
+										className={`max-w-full break-words ${isKnownPreparationFailure(task.preparationError) ? "whitespace-pre-line" : "line-clamp-2"}`}
+										title={launchFailedText}
+									>
+										{launchFailedText}
+									</span>
+									{startBranchMissing && isReviewTask && (
+										<span className="mt-1 max-w-full break-words">{t("task.startBranchMissingReviewHint")}</span>
+									)}
+									{startBranchMissing && !isReviewTask && (
+										<button
+											type="button"
+											onClick={handleStartFromBase}
+											disabled={isDisabled || resettingStartBranch}
+											title={startFromBaseText}
+											className="mt-1.5 inline-flex max-w-full items-center rounded-md border border-danger/40 px-2 py-0.5 text-xs font-medium text-danger transition-[background-color,transform] duration-150 ease-out hover:bg-danger/15 motion-safe:active:scale-[0.96] disabled:opacity-50"
+										>
+											<span className="truncate">{startFromBaseText}</span>
+										</button>
+									)}
+								</div>
 							</div>
 						)}
 

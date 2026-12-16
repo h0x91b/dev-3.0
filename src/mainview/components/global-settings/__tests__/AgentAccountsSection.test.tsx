@@ -25,7 +25,10 @@ vi.mock("../../../rpc", () => ({
 			setAutoAccountExcluded: vi.fn(),
 			removeAgentAccount: vi.fn(),
 			renameAgentAccount: vi.fn(),
+			getAgentAccountEnv: vi.fn(),
+			setAgentAccountEnv: vi.fn(),
 			listPinnedClaudeLogins: vi.fn().mockResolvedValue([]),
+			listHarnessAccounts: vi.fn().mockResolvedValue({ accounts: [], defaultId: null }),
 		},
 	},
 }));
@@ -77,19 +80,20 @@ function makeState(overrides?: Partial<AgentAccountsState>): AgentAccountsState 
 		codex: { accounts: [], activeId: null, currentIdentity: null },
 		omp: { accounts: [], activeId: null },
 		pi: { accounts: [], activeId: null },
+		agy: { supported: true, accounts: [], activeId: null },
 		...overrides,
 	};
 }
 
-function Harness() {
+function Harness({ ownHarness }: { ownHarness?: boolean }) {
 	const t = useT();
-	return <AgentAccountsSection t={t} />;
+	return <AgentAccountsSection t={t} ownHarness={ownHarness} />;
 }
 
-function renderSection() {
+function renderSection(ownHarness?: boolean) {
 	return render(
 		<I18nProvider>
-			<Harness />
+			<Harness ownHarness={ownHarness} />
 		</I18nProvider>,
 	);
 }
@@ -107,6 +111,24 @@ beforeEach(() => {
 	mockedConfirm.mockResolvedValue(true);
 });
 
+describe("AgentAccountsSection: the dev3 harness block", () => {
+	it("is hidden, and never asked for, while the own harness is off", async () => {
+		renderSection(false);
+		await screen.findByText("Default login (/home/me/.claude)");
+		expect(screen.queryByTestId("harness-accounts-block")).toBeNull();
+		expect(mockedApi.request.listHarnessAccounts).not.toHaveBeenCalled();
+	});
+
+	it("shows above the terminal agents' blocks while it is on, and names no other harness", async () => {
+		mockedApi.request.listHarnessAccounts.mockResolvedValue({ accounts: [], defaultId: null });
+		renderSection(true);
+		const block = await screen.findByTestId("harness-accounts-block");
+		expect(within(block).getByText("dev3 harness")).toBeTruthy();
+		expect(await within(block).findByText(/No account yet/)).toBeTruthy();
+		expect(block.textContent).not.toMatch(/\bpi\b/i);
+	});
+});
+
 describe("AgentAccountsSection", () => {
 	it("renders the system login row, accounts, and plan badges", async () => {
 		renderSection();
@@ -114,8 +136,8 @@ describe("AgentAccountsSection", () => {
 		expect(screen.getByText("work@example.com")).toBeTruthy();
 		expect(screen.getByText("main@example.com")).toBeTruthy();
 		expect(screen.getByText("Max 5x")).toBeTruthy();
-		// Claude's, omp's and pi's system logins are each their block's default (activeId=null).
-		expect(screen.getAllByText("Default")).toHaveLength(3);
+		// Claude's, omp's, pi's and agy's system logins are each their block's default (activeId=null).
+		expect(screen.getAllByText("Default")).toHaveLength(4);
 	});
 
 	it("activates an account on row click", async () => {
@@ -213,12 +235,128 @@ describe("AgentAccountsSection", () => {
 		expect(screen.getAllByText("Import current login")).toHaveLength(2);
 
 		const addButtons = screen.getAllByText("Add account");
-		expect(addButtons).toHaveLength(4);
+		expect(addButtons).toHaveLength(5);
 		await user.click(addButtons[3]);
 		expect(mockedApi.request.startAccountLogin).toHaveBeenCalledWith({ kind: "pi", remoteViewer: true });
 		expect(await screen.findByText("Sign in to Pi")).toBeTruthy();
 		expect(await screen.findByTestId("terminal-view")).toBeTruthy();
 		expect(screen.getByText(/Press Enter to run the \/login already typed in/)).toBeTruthy();
+	});
+
+	describe("agy", () => {
+		const agyAccount = (id: string, email: string | null) => ({
+			id,
+			kind: "agy" as const,
+			label: email ?? "Unsigned",
+			identity: email ? { email, organization: null, plan: null, planLabel: null, accountId: null } : null,
+			auth: "oauth" as const,
+			api: null,
+			createdAt: 1,
+		});
+		const agyLogin = (overrides?: Partial<AccountLoginState>): AccountLoginState & { created: boolean } => ({
+			created: true,
+			loginId: "g1",
+			kind: "agy",
+			phase: "running",
+			sessionKey: "account-login-g1",
+			deviceAuth: false,
+			manualCommand: "HOME='/x/home' agy",
+			executable: "agy",
+			installUrl: null,
+			exitCode: null,
+			error: null,
+			pending: null,
+			account: null,
+			startedAt: 0,
+			expiresAt: 1,
+			...overrides,
+		});
+
+		it("has its own block with no import, listing its accounts and the system login", async () => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { supported: true, accounts: [agyAccount("g-1", "me@example.com")], activeId: null } }));
+			renderSection();
+			expect(await screen.findByText("Antigravity (agy)")).toBeTruthy();
+			expect(screen.getByText("me@example.com")).toBeTruthy();
+			expect(screen.getByText("agy default (system login)")).toBeTruthy();
+			expect(screen.getAllByText("Import current login")).toHaveLength(2);
+		});
+
+		it("Add account opens agy's sign-in", async () => {
+			mockedApi.request.startAccountLogin.mockResolvedValue(agyLogin());
+			const user = userEvent.setup();
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			await user.click(screen.getAllByText("Add account")[4]);
+			expect(mockedApi.request.startAccountLogin).toHaveBeenCalledWith({ kind: "agy", remoteViewer: true });
+			expect(await screen.findByText("Sign in to Antigravity")).toBeTruthy();
+			expect(screen.getByText(/Sign in when agy asks/)).toBeTruthy();
+		});
+
+		it("signs an existing account in again by naming it, and marks an unsigned one", async () => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { supported: true, accounts: [agyAccount("g-1", null)], activeId: null } }));
+			mockedApi.request.startAccountLogin.mockResolvedValue(agyLogin());
+			const user = userEvent.setup();
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			expect(screen.getByText("Not signed in")).toBeTruthy();
+			await user.click(screen.getByRole("button", { name: "Sign Unsigned in again" }));
+			expect(mockedApi.request.startAccountLogin).toHaveBeenCalledWith({ kind: "agy", remoteViewer: true, accountId: "g-1" });
+			expect(mockedConfirm).not.toHaveBeenCalled();
+		});
+
+		it("while a sign-in runs, names the renewed account, blocks every other agy sign-in button and reopens its own", async () => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(
+				makeState({ agy: { supported: true, accounts: [agyAccount("g-1", "me@example.com"), agyAccount("g-2", "you@example.com")], activeId: null } }),
+			);
+			mockedApi.request.startAccountLogin.mockResolvedValueOnce(agyLogin({ reloginOf: "g-1" }));
+			const user = userEvent.setup();
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			await user.click(screen.getByRole("button", { name: "Sign me@example.com in again" }));
+			await user.click(await screen.findByRole("button", { name: "Hide; sign-in keeps running" }));
+			expect(mockedApi.request.startAccountLogin).toHaveBeenCalledTimes(1);
+
+			expect(screen.getByTestId("account-login-row-agy").textContent).toContain("Signing in again: me@example.com");
+			expect((screen.getAllByText("Add account")[4] as HTMLButtonElement).closest("button")!.disabled).toBe(true);
+			expect((screen.getByRole("button", { name: "Sign you@example.com in again" }) as HTMLButtonElement).disabled).toBe(true);
+
+			await user.click(screen.getByRole("button", { name: "Sign me@example.com in again" }));
+			expect(mockedApi.request.startAccountLogin).toHaveBeenCalledTimes(1);
+			expect(await screen.findByText("Sign in to Antigravity")).toBeTruthy();
+		});
+
+		it("offers no Add account and no Sign in again when the host does not support managed agy accounts", async () => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { accounts: [agyAccount("g-1", "me@example.com")], activeId: null, supported: false } }));
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			expect(screen.getAllByText("Add account")).toHaveLength(4);
+			expect(screen.queryByRole("button", { name: /Sign .* in again/ })).toBeNull();
+		});
+
+		it("offers Auto once two accounts are signed in, with a switch per account and none for an unsigned one", async () => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(
+				makeState({ agy: { supported: true, accounts: [agyAccount("g-1", "a@example.com"), agyAccount("g-2", "b@example.com"), agyAccount("g-3", null)], activeId: null } }),
+			);
+			const user = userEvent.setup();
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			const block = within(screen.getByText("Antigravity (agy)").parentElement!.parentElement!);
+			expect(block.getByText("Auto (balanced)")).toBeTruthy();
+			expect(block.getByRole("switch", { name: "Let Auto use a@example.com" })).toBeTruthy();
+			expect(block.queryByRole("switch", { name: "Let Auto use Unsigned" })).toBeNull();
+			await user.click(block.getByRole("switch", { name: "Let Auto use a@example.com" }));
+			expect(mockedApi.request.setAutoAccountExcluded).toHaveBeenCalledWith({ kind: "agy", accountId: "g-1", excluded: true });
+			await user.click(block.getByText("Auto (balanced)"));
+			expect(mockedApi.request.setActiveAgentAccount).toHaveBeenCalledWith({ kind: "agy", accountId: "auto" });
+		});
+
+		it("offers no Auto for one account", async () => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(makeState({ agy: { supported: true, accounts: [agyAccount("g-1", "a@example.com")], activeId: null } }));
+			renderSection();
+			await screen.findByText("agy default (system login)");
+			const block = within(screen.getByText("Antigravity (agy)").parentElement!.parentElement!);
+			expect(block.queryByText("Auto (balanced)")).toBeNull();
+		});
 	});
 
 	it("imports the current login", async () => {
@@ -1135,6 +1273,240 @@ describe("AgentAccountsSection", () => {
 			renderSection();
 			expect(await screen.findByText("work@example.com")).toBeTruthy();
 			expect(screen.queryByRole("switch")).toBeNull();
+		});
+	});
+
+	describe("per-account environment variables", () => {
+		const codexAccount = {
+			id: "cx-1",
+			kind: "codex" as const,
+			label: "Dana",
+			identity: null,
+			auth: "oauth" as const,
+			api: null,
+			envKeys: ["MY_PROFILE", "OTHER"],
+			createdAt: 1,
+		};
+		const apiAccount = {
+			id: "api-1",
+			kind: "claude" as const,
+			label: "OpenRouter",
+			identity: null,
+			auth: "api" as const,
+			api: { baseUrl: "https://openrouter.ai/api", model: "", slotModels: {}, hasApiKey: true, envKeys: [] },
+			createdAt: 2,
+		};
+		const withCodexAndApi = () => {
+			const base = makeState();
+			return makeState({
+				claude: { ...base.claude, accounts: [...base.claude.accounts, apiAccount] },
+				codex: { accounts: [codexAccount], activeId: null, currentIdentity: null },
+			});
+		};
+
+		beforeEach(() => {
+			mockedApi.request.listAgentAccounts.mockResolvedValue(withCodexAndApi());
+			mockedApi.request.getAgentAccountEnv.mockResolvedValue({ envText: "MY_PROFILE=work" });
+			mockedApi.request.setAgentAccountEnv.mockResolvedValue(undefined as any);
+		});
+
+		it("puts an Env button on managed OAuth rows only, not on the system, Auto or API profile rows", async () => {
+			renderSection();
+			expect(await screen.findByRole("button", { name: "Environment variables for Dana" })).toBeTruthy();
+			expect(screen.getByRole("button", { name: "Environment variables for work@example.com" })).toBeTruthy();
+			expect(screen.getAllByRole("button", { name: /^Environment variables for / })).toHaveLength(2);
+			expect(screen.queryByRole("button", { name: "Environment variables for OpenRouter" })).toBeNull();
+		});
+
+		it("shows the key names of an account, never values", async () => {
+			renderSection();
+			const badge = await screen.findByText("MY_PROFILE, OTHER");
+			expect(badge.getAttribute("title")).toBe("MY_PROFILE, OTHER");
+		});
+
+		it("loads the text on open and saves it through setAgentAccountEnv", async () => {
+			const user = userEvent.setup();
+			renderSection();
+			const button = await screen.findByRole("button", { name: "Environment variables for Dana" });
+			expect(button.getAttribute("aria-expanded")).toBe("false");
+			await user.click(button);
+			const area = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(area.value).toBe("MY_PROFILE=work"));
+			expect(mockedApi.request.getAgentAccountEnv).toHaveBeenCalledWith({ kind: "codex", accountId: "cx-1" });
+			expect(button.getAttribute("aria-expanded")).toBe("true");
+			expect(button.getAttribute("aria-controls")).toBe(area.closest("[id]")!.id);
+			const save = screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
+			expect(save.disabled, "unchanged text").toBe(true);
+			await user.type(area, "\nB=2");
+			await user.click(save);
+			await waitFor(() =>
+				expect(mockedApi.request.setAgentAccountEnv).toHaveBeenCalledWith({ kind: "codex", accountId: "cx-1", envText: "MY_PROFILE=work\nB=2" }),
+			);
+			await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+			expect(mockedApi.request.listAgentAccounts.mock.calls.length, "list refreshed after save").toBeGreaterThan(1);
+			expect(document.activeElement, "focus returns to the Env button").toBe(button);
+		});
+
+		it("shows a rejected save inline and keeps the editor and the text", async () => {
+			mockedApi.request.setAgentAccountEnv.mockRejectedValue(new Error("Variable HOME is reserved"));
+			const user = userEvent.setup();
+			renderSection();
+			await user.click(await screen.findByRole("button", { name: "Environment variables for Dana" }));
+			const area = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(area.value).toBe("MY_PROFILE=work"));
+			await user.type(area, "\nHOME=/x");
+			await user.click(screen.getByRole("button", { name: "Save changes" }));
+			expect((await screen.findByRole("alert")).textContent).toBe("Variable HOME is reserved");
+			expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("MY_PROFILE=work\nHOME=/x");
+			await user.type(screen.getByRole("textbox"), "y");
+			expect(screen.queryByRole("alert"), "error clears on edit").toBeNull();
+		});
+
+		it("returns focus to the field after each rejected save", async () => {
+			mockedApi.request.setAgentAccountEnv.mockRejectedValue(new Error("Variable HOME is reserved"));
+			const user = userEvent.setup();
+			renderSection();
+			await user.click(await screen.findByRole("button", { name: "Environment variables for Dana" }));
+			const area = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(area.value).toBe("MY_PROFILE=work"));
+			await user.type(area, "\nHOME=/x");
+			await user.click(screen.getByRole("button", { name: "Save changes" }));
+			await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox")));
+			await user.click(screen.getByRole("button", { name: "Save changes" }));
+			await waitFor(() => expect(mockedApi.request.setAgentAccountEnv).toHaveBeenCalledTimes(2));
+			await waitFor(() => expect(document.activeElement, "same error twice").toBe(screen.getByRole("textbox")));
+		});
+
+		it("cancels on Escape, and keeps one editor open at a time", async () => {
+			const user = userEvent.setup();
+			renderSection();
+			await user.click(await screen.findByRole("button", { name: "Environment variables for Dana" }));
+			await screen.findByRole("textbox");
+			await user.click(screen.getByRole("button", { name: "Environment variables for work@example.com" }));
+			await waitFor(() => expect(screen.getAllByRole("textbox")).toHaveLength(1));
+			expect(mockedApi.request.getAgentAccountEnv).toHaveBeenLastCalledWith({ kind: "claude", accountId: "cl-1" });
+			await user.keyboard("{Escape}");
+			await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+			expect(mockedApi.request.setAgentAccountEnv).not.toHaveBeenCalled();
+		});
+
+		it("saves on Cmd+Enter", async () => {
+			const user = userEvent.setup();
+			renderSection();
+			await user.click(await screen.findByRole("button", { name: "Environment variables for Dana" }));
+			const area = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(area.value).toBe("MY_PROFILE=work"));
+			await user.type(area, "\nB=2");
+			await user.keyboard("{Meta>}{Enter}{/Meta}");
+			await waitFor(() =>
+				expect(mockedApi.request.setAgentAccountEnv).toHaveBeenCalledWith({ kind: "codex", accountId: "cx-1", envText: "MY_PROFILE=work\nB=2" }),
+			);
+		});
+
+		it("returns focus to the Env button after Escape", async () => {
+			const user = userEvent.setup();
+			renderSection();
+			const button = await screen.findByRole("button", { name: "Environment variables for Dana" });
+			await user.click(button);
+			await screen.findByRole("textbox");
+			await user.keyboard("{Escape}");
+			await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+			expect(document.activeElement).toBe(button);
+		});
+
+		it("closes on Escape while the values are still loading, without reaching the window", async () => {
+			mockedApi.request.getAgentAccountEnv.mockReturnValue(new Promise(() => {}));
+			const outside = vi.fn();
+			document.addEventListener("keydown", outside);
+			const user = userEvent.setup();
+			renderSection();
+			await user.click(await screen.findByRole("button", { name: "Environment variables for Dana" }));
+			expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(true);
+			await user.keyboard("{Escape}");
+			document.removeEventListener("keydown", outside);
+			expect(screen.queryByRole("textbox")).toBeNull();
+			expect(outside).not.toHaveBeenCalled();
+		});
+
+		it("lets a slow save finish without closing the editor of another account", async () => {
+			let resolveSave: () => void = () => {};
+			mockedApi.request.setAgentAccountEnv.mockReturnValue(new Promise<void>((resolve) => (resolveSave = resolve)));
+			const successSpy = vi.spyOn(toast, "success");
+			const user = userEvent.setup();
+			renderSection();
+			const dana = await screen.findByRole("button", { name: "Environment variables for Dana" });
+			await user.click(dana);
+			const area = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(area.value).toBe("MY_PROFILE=work"));
+			await user.type(area, "\nB=2");
+			await user.click(screen.getByRole("button", { name: "Save changes" }));
+			const other = screen.getByRole("button", { name: "Environment variables for work@example.com" });
+			await user.click(other);
+			await waitFor(() => expect(mockedApi.request.getAgentAccountEnv).toHaveBeenLastCalledWith({ kind: "claude", accountId: "cl-1" }));
+			const listCalls = mockedApi.request.listAgentAccounts.mock.calls.length;
+			resolveSave();
+			await waitFor(() => expect(successSpy).toHaveBeenCalled());
+			expect(mockedApi.request.listAgentAccounts.mock.calls.length, "list still refreshed").toBeGreaterThan(listCalls);
+			expect(screen.getAllByRole("textbox"), "the other editor stays open").toHaveLength(1);
+			expect(other.getAttribute("aria-expanded")).toBe("true");
+			expect(document.activeElement, "focus is not pulled back to the saved account").not.toBe(dana);
+		});
+
+		it("reports a save that fails after its editor closed as a toast", async () => {
+			let rejectSave: (err: Error) => void = () => {};
+			mockedApi.request.setAgentAccountEnv.mockReturnValue(new Promise<void>((_, reject) => (rejectSave = reject)));
+			const errorSpy = vi.spyOn(toast, "error").mockImplementation(() => "test-toast");
+			const user = userEvent.setup();
+			renderSection();
+			await user.click(await screen.findByRole("button", { name: "Environment variables for Dana" }));
+			const area = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(area.value).toBe("MY_PROFILE=work"));
+			await user.type(area, "\nHOME=/x");
+			await user.click(screen.getByRole("button", { name: "Save changes" }));
+			await user.click(screen.getByRole("button", { name: "Environment variables for work@example.com" }));
+			await waitFor(() => expect(mockedApi.request.getAgentAccountEnv).toHaveBeenLastCalledWith({ kind: "claude", accountId: "cl-1" }));
+			rejectSave(new Error("Variable HOME is reserved"));
+			await waitFor(() => expect(errorSpy).toHaveBeenCalledWith("Couldn't save environment variables for Dana: Variable HOME is reserved", { source: "settings" }));
+		});
+
+		it("masks the env textarea in streamer mode", async () => {
+			const user = userEvent.setup();
+			renderSection();
+			await user.click(await screen.findByRole("button", { name: "Environment variables for Dana" }));
+			expect((await screen.findByRole("textbox")).classList.contains("streamer-private")).toBe(true);
+		});
+
+		it("lets a slow save finish without closing the same account's reopened editor", async () => {
+			let resolveSave: () => void = () => {};
+			mockedApi.request.setAgentAccountEnv.mockReturnValue(new Promise<void>((resolve) => (resolveSave = resolve)));
+			const successSpy = vi.spyOn(toast, "success");
+			const user = userEvent.setup();
+			renderSection();
+			const button = await screen.findByRole("button", { name: "Environment variables for Dana" });
+			await user.click(button);
+			const area = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(area.value).toBe("MY_PROFILE=work"));
+			await user.type(area, "\nB=2");
+			await user.click(screen.getByRole("button", { name: "Save changes" }));
+			await user.click(button);
+			await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+			await user.click(button);
+			const reopened = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+			await waitFor(() => expect(reopened.value).toBe("MY_PROFILE=work"));
+			resolveSave();
+			await waitFor(() => expect(successSpy).toHaveBeenCalled());
+			expect(screen.getByRole("textbox"), "the reopened editor stays open").toBe(reopened);
+			expect(button.getAttribute("aria-expanded")).toBe("true");
+		});
+
+		it("closes the editor and reports the error when loading fails", async () => {
+			mockedApi.request.getAgentAccountEnv.mockRejectedValue(new Error("boom"));
+			const errorSpy = vi.spyOn(toast, "error");
+			const user = userEvent.setup();
+			renderSection();
+			await user.click(await screen.findByRole("button", { name: "Environment variables for Dana" }));
+			await waitFor(() => expect(errorSpy).toHaveBeenCalledWith("boom", expect.anything()));
+			expect(screen.queryByRole("textbox")).toBeNull();
 		});
 	});
 });

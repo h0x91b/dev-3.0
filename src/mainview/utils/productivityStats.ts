@@ -2,6 +2,7 @@ import {
 	DEFAULT_AGENTS,
 	DEPRECATED_DEFAULT_CONFIG_REMAP,
 	type ProductivityStatEvent,
+	type ProjectFocusStat,
 } from "../../shared/types";
 import { computePeriodTime } from "./periodTime";
 
@@ -542,6 +543,7 @@ export function computeProductivityStats(
 	nowMs: number,
 	offset = 0,
 	modelConfigurationNames?: ReadonlyMap<string, string>,
+	projectFocus: ProjectFocusStat[] = [],
 ): ProductivityDashboardData {
 	// Earliest event (creation or completion) — anchors the "all" window and
 	// gates how far back navigation can go.
@@ -707,7 +709,7 @@ export function computeProductivityStats(
 	if (perModelConfiguration.length > 0 && perModelConfiguration[0].completed > 0) perModelConfiguration[0].busiest = true;
 
 	// --- Time invested (period-clipped, open tasks included) ---
-	const periodTime = computePeriodTime(events, win.from, win.to, nowMs, range === "all");
+	const periodTime = computePeriodTime(events, win.from, win.to, nowMs, range === "all", projectFocus);
 	for (const pp of perProject) {
 		const pt = periodTime.perProject.get(pp.projectId);
 		if (!pt) continue;

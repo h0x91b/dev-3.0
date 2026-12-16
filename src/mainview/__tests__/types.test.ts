@@ -1,3 +1,4 @@
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import {
 	compareTaskSortRank,
 	isLiftedCoordinator,
@@ -5,6 +6,7 @@ import {
 	isTaskAgentExited,
 	isTaskAgentless,
 	isTaskDisconnected,
+	isTaskWorking,
 	taskAgentSessionLooksLive,
 	taskSortRank,
 	hexToRgb,
@@ -522,19 +524,19 @@ describe("DEFAULT_AGENTS", () => {
 		expect(cfg!.additionalArgs).not.toContain('default_permissions="dev3"');
 	});
 
-	it("leads with the newest generation, GPT-6.1 Sol, then the GPT-6 tiers ahead of GPT-5.x", () => {
+	it("leads with the newest generation, GPT-6.3 Astra, then the GPT-6 tiers ahead of GPT-5.x", () => {
 		const codex = DEFAULT_AGENTS.find((a) => a.id === "builtin-codex");
 		expect(codex).toBeDefined();
 
 		const modelOrder = codex!.configurations
 			.map((config) => config.model)
 			.filter((model, index, models) => model != null && models.indexOf(model) === index);
-		expect(modelOrder).toEqual(["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.5"]);
+		expect(modelOrder).toEqual(["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.5"]);
 
 		const modesFor = (model: string) => codex!.configurations
 			.filter((config) => config.model === model)
 			.map((config) => config.modeLabel);
-		for (const model of ["gpt-6.2-astra", "gpt-6.2-sol"]) {
+		for (const model of ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"]) {
 			expect(modesFor(model)).toEqual([
 				"Bypass [Medium]", "Bypass [Low]", "Bypass [High]", "Bypass [X-High]", "Bypass [Max]", "Bypass [Ultra]",
 				"Standard [Medium]", "Standard [Low]", "Standard [High]", "Standard [X-High]", "Standard [Max]", "Standard [Ultra]",
@@ -1015,6 +1017,11 @@ describe("isTaskDisconnected — a session that died with the app", () => {
 		expect(isTaskDisconnected(dead({ worktreePath: null }))).toBe(false);
 	});
 
+	it("never calls a dev3 task disconnected, even after an older build's boot marked it idle", () => {
+		expect(isTaskDisconnected(dead({ agentId: DEV3_AGENT_ID }))).toBe(false);
+		expect(isTaskDisconnected(dead({ agentId: "builtin-claude" }))).toBe(true);
+	});
+
 	it("sinks a disconnected P0 below a live P4, but keeps it above hibernation", () => {
 		const disconnectedP0 = dead({ priority: "P0" });
 		expect(compareTaskSortRank(disconnectedP0, { priority: "P4" })).toBeGreaterThan(0);
@@ -1139,5 +1146,40 @@ describe("isSpaceSensitive", () => {
 	// is marked, so the space carries its own flag.
 	it("is true from the space's own flag, with no sensitive member at all", () => {
 		expect(isSpaceSensitive({ ...sp("sp_a", ["p1"]), sensitive: true }, new Set())).toBe(true);
+	});
+});
+
+describe("isTaskWorking — an agent is working on the task right now", () => {
+	const working = (over: Partial<Task> = {}): Partial<Task> => ({
+		status: "in-progress",
+		worktreePath: "/wt",
+		runtimeState: { runtime: "running", updatedAt: 1 },
+		...over,
+	});
+
+	it("is true for a live agent in a working column", () => {
+		expect(isTaskWorking(working())).toBe(true);
+		expect(isTaskWorking(working({ status: "review-by-ai" }))).toBe(true);
+	});
+
+	it("is false for a hibernated task still stored in a working column", () => {
+		expect(isTaskWorking(working({ hibernated: true }))).toBe(false);
+		expect(isTaskWorking(working({ status: "review-by-ai", hibernated: true }))).toBe(false);
+	});
+
+	it("is false while the task is shutting down", () => {
+		expect(isTaskWorking(working({ shuttingDown: true }))).toBe(false);
+	});
+
+	it("is false when the agent exited or the terminal disconnected", () => {
+		expect(isTaskWorking(working({ agentExitedAt: "2026-11-13T10:00:00.000Z" }))).toBe(false);
+		expect(isTaskWorking(working({ runtimeState: { runtime: "idle", updatedAt: 1 } }))).toBe(false);
+	});
+
+	it("is false for a draft and for a waiting, review or finished status", () => {
+		expect(isTaskWorking(working({ draft: true }))).toBe(false);
+		for (const status of ["todo", "user-questions", "review-by-user", "review-by-colleague", "completed", "cancelled"] as const) {
+			expect(isTaskWorking(working({ status }))).toBe(false);
+		}
 	});
 });

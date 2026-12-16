@@ -21,11 +21,18 @@
  *   ~/.dev3.0/agent-accounts/pi/<id>/              — PI_CODING_AGENT_DIR per account: its own
  *                                                    auth.json + sessions, the rest symlinked
  *                                                    from ~/.pi/agent
+ *   ~/.dev3.0/agent-accounts/agy-accounts.json     — agy registry (own file, same reason)
+ *   ~/.dev3.0/agent-accounts/agy/<id>/home/        — HOME per account: links to every entry of the real
+ *                                                    home, `.gemini` a real dir linking the real
+ *                                                    ~/.gemini except its own antigravity-cli
+ *   ~/.dev3.0/agent-accounts/env/<kind>/<id>.json  — extra env vars of one account ({ env }, 0600);
+ *                                                    its own file: older builds rewrite the registries
  *
  * Swap semantics:
  * - Claude: the active account's dir is injected as CLAUDE_CONFIG_DIR into newly
  *   launched agent sessions (agents.ts). activeId=null → no injection (~/.claude).
  *   The user's ~/.claude is never mutated beyond the pre-existing trust writes.
+ * - agy: HOME is the only isolation lever, so a launch gets HOME=<account dir>/home (agents.ts).
  * - Codex: the CLI reads exactly ~/.codex/auth.json, so activation copies the
  *   snapshot into place (after syncing refreshed tokens back into the snapshot
  *   that matches the outgoing login). Running sessions keep their in-memory
@@ -67,6 +74,12 @@ import type {
 } from "../shared/agent-accounts";
 import {
 	ACCOUNT_LOGIN_ENDED_MESSAGE,
+	AGY_ACCOUNT_DIR_ENV,
+	AGY_ACCOUNT_ENV_KEYS,
+	AGY_ACCOUNT_HOME_DIR,
+	AGY_ACCOUNT_ID_ENV,
+	AGY_ACCOUNT_LOGIN_ENV,
+	AGY_FILE_TOKEN_ENV,
 	CLAUDE_MODEL_SLOTS,
 	ENV_UNSET,
 	claudeApiProfileEnvKeys,
@@ -74,7 +87,9 @@ import {
 	defaultApiProfileLabel,
 	AGENT_DIR_ACCOUNT_KINDS,
 	isAgentDirAccountKind,
+	parseAgyIdentity,
 	parseClaudeIdentity,
+	parseEnvLines,
 	sameClaudeLogin,
 	parseCodexIdentity,
 	parseOmpAccounts,
@@ -82,8 +97,10 @@ import {
 	providerLoginsIdentity,
 	shortCodexWorkspaceId,
 } from "../shared/agent-accounts";
+import { ENV_KEY_RE } from "../shared/env-text";
+import { posixShellQuote } from "../shared/platform-launch";
 import { writePiLoginExtension } from "../shared/pi-login-extension";
-import { ensureCodexDev3Rules } from "./codex-rules";
+import { syncCodexDev3Rules } from "./codex-rules";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { spawn } from "./spawn";
@@ -103,6 +120,8 @@ export interface AccountPaths {
 	ompAgentHome?: string;
 	/** ~/.pi/agent — pi's default agent dir, the source of shared entries. */
 	piAgentHome?: string;
+	/** The user's real home: the source of an agy account home's links. Defaults to os.homedir(). */
+	userHome?: string;
 }
 
 export function defaultAccountPaths(): AccountPaths {
@@ -113,7 +132,8 @@ export function defaultAccountPaths(): AccountPaths {
 		claudeJson: join(home, ".claude.json"),
 		codexHome: join(home, ".codex"),
 		ompAgentHome: join(home, ".omp", "agent"),
-		piAgentHome: join(home, ".pi", "agent"),
+		// A scoped QA instance points this at an empty dir: its accounts must not link the user's real pi config.
+		piAgentHome: process.env.DEV3_PI_AGENT_HOME || join(home, ".pi", "agent"),
 	};
 }
 
@@ -154,6 +174,11 @@ const CLAUDE_PRIVATE_PATTERNS = [/credential/i, /^auth/i, /token/i, /\.key$/i];
 
 /** OS junk — no reason to share, just noise in the account dir. */
 const CLAUDE_IGNORED_ENTRIES = [".DS_Store", ".localized"];
+
+/** Whether scaffolding links this ~/.claude entry into every managed account dir. */
+function isSharedClaudeEntry(entry: string): boolean {
+	return !isPrivateClaudeEntry(entry) && !CLAUDE_IGNORED_ENTRIES.includes(entry);
+}
 
 export function isPrivateClaudeEntry(entry: string): boolean {
 	if (CLAUDE_PRIVATE_ENTRIES.includes(entry)) return true;
@@ -207,8 +232,8 @@ interface RegistryEntry {
 	createdAt: number;
 }
 
-/** Kinds kept in accounts.json; omp and pi have their own registry files. */
-type RegistryKind = Exclude<AgentAccountKind, AgentDirAccountKind>;
+/** Kinds kept in accounts.json; omp, pi and agy have their own registry files. */
+type RegistryKind = Exclude<AgentAccountKind, AgentDirAccountKind | "agy">;
 
 interface Registry {
 	version: 1;
@@ -383,7 +408,7 @@ function saveAgentDirRegistry(kind: AgentDirAccountKind, registry: AgentDirRegis
 	renameSync(tmp, target);
 }
 
-function agentDirToAccount(kind: AgentDirAccountKind, entry: AgentDirRegistryEntry): AgentAccount {
+function agentDirToAccount(kind: AgentDirAccountKind, entry: AgentDirRegistryEntry, paths: AccountPaths): AgentAccount {
 	return {
 		id: entry.id,
 		kind,
@@ -392,6 +417,7 @@ function agentDirToAccount(kind: AgentDirAccountKind, entry: AgentDirRegistryEnt
 		auth: "oauth",
 		api: null,
 		providerLogins: entry.logins,
+		envKeys: Object.keys(readAccountEnv(kind, entry.id, paths)),
 		createdAt: entry.createdAt,
 	};
 }
@@ -498,9 +524,7 @@ function ensureCodexAccountHome(id: string, paths: AccountPaths): string {
 			log.warn("Failed to symlink shared codex entry", { entry, error: String(err) });
 		}
 	}
-	// `rules/` is per CODEX_HOME and stays unshared: Codex saves the user's
-	// approvals there, so each account gets its own copy of dev3's file instead.
-	ensureCodexDev3Rules(dir, dirname(paths.codexHome));
+	syncCodexDev3Rules(dir, dirname(paths.codexHome));
 	return dir;
 }
 
@@ -663,6 +687,94 @@ function apiProfileInfo(profile: ApiProfileFile | null): AgentApiProfileInfo | n
 	};
 }
 
+function accountEnvFile(kind: AgentAccountKind, id: string, paths: AccountPaths): string {
+	assertSafeAccountId(id);
+	return join(paths.accountsDir, "env", kind, `${id}.json`);
+}
+
+function accountEnvKeyProblem(key: string): string | null {
+	if (!ENV_KEY_RE.test(key)) return "is not a valid variable name";
+	const upper = key.toUpperCase();
+	if (upper === "CLAUDE_CONFIG_DIR" || upper === "CODEX_HOME" || upper === "PI_CODING_AGENT_DIR" || upper === AGY_FILE_TOKEN_ENV) return "is set by dev3 for agent accounts";
+	if (upper === "HOME" || upper === "PATH" || upper.startsWith("DEV3_")) return "is reserved";
+	return null;
+}
+
+function readAccountEnv(kind: AgentAccountKind, id: string, paths: AccountPaths): Record<string, string> {
+	const file = accountEnvFile(kind, id, paths);
+	const raw = safeReadJson(file) as { env?: unknown } | null;
+	const env: Record<string, string> = {};
+	if (!raw && existsSync(file)) log.warn("Account env file is unreadable", { kind, accountId: id.slice(0, 8) });
+	if (!raw?.env || typeof raw.env !== "object" || Array.isArray(raw.env)) return env;
+	for (const [key, value] of Object.entries(raw.env)) {
+		if (typeof value === "string" && !accountEnvKeyProblem(key)) env[key] = value;
+	}
+	return env;
+}
+
+/** Ids of the accounts of `kind` that can carry an env file. A Claude API profile keeps its env in api-profile.json. */
+function accountEnvAccountIds(kind: AgentAccountKind, paths: AccountPaths): string[] {
+	if (isAgentDirAccountKind(kind)) return loadAgentDirRegistry(kind, paths).accounts.map((e) => e.id);
+	if (kind === "agy") return loadAgyRegistry(paths).accounts.map((e) => e.id);
+	return loadRegistry(paths)[kind].accounts.filter((e) => e.auth !== "api").map((e) => e.id);
+}
+
+/** A tmux server keeps the env of earlier launches. Every key any account sets maps to the shell
+ *  value dev3 inherited, or to ENV_UNSET when there is none; the caller adds only keys nothing else claimed. */
+export function otherAccountsEnvCleanup(paths: AccountPaths = defaultAccountPaths()): Record<string, string> {
+	const cleanup: Record<string, string> = {};
+	for (const kind of ["claude", "codex", "agy", ...AGENT_DIR_ACCOUNT_KINDS] as const) {
+		for (const id of accountEnvAccountIds(kind, paths)) {
+			for (const key of Object.keys(readAccountEnv(kind, id, paths))) {
+				cleanup[key] = process.env[key] ?? ENV_UNSET;
+			}
+		}
+	}
+	return cleanup;
+}
+
+function assertAccountEnvEditable(kind: AgentAccountKind, accountId: string, paths: AccountPaths): void {
+	assertSafeAccountId(accountId);
+	if (accountEnvAccountIds(kind, paths).includes(accountId)) return;
+	const isApi = kind === "claude" && loadRegistry(paths).claude.accounts.some((e) => e.id === accountId && e.auth === "api");
+	throw new Error(isApi ? "An API profile's variables are edited in the API profile form" : `Unknown ${kind} account: ${accountId}`);
+}
+
+/** The extra env vars of a Claude OAuth account; empty for an unknown id or an API profile. */
+export function getClaudeAccountUserEnv(accountId: string, paths: AccountPaths = defaultAccountPaths()): Record<string, string> {
+	return accountEnvAccountIds("claude", paths).includes(accountId) ? readAccountEnv("claude", accountId, paths) : {};
+}
+
+/** The account's extra env vars as KEY=value lines (empty when none). */
+export function getAgentAccountEnvText(kind: AgentAccountKind, accountId: string, paths: AccountPaths = defaultAccountPaths()): string {
+	assertAccountEnvEditable(kind, accountId, paths);
+	return Object.entries(readAccountEnv(kind, accountId, paths)).map(([k, v]) => `${k}=${v}`).join("\n");
+}
+
+/** Replace the account's extra env vars. Empty text removes the file. Throws on a refused key. */
+export function setAgentAccountEnvText(kind: AgentAccountKind, accountId: string, envText: string, paths: AccountPaths = defaultAccountPaths()): void {
+	assertAccountEnvEditable(kind, accountId, paths);
+	const env = parseEnvLines(envText);
+	for (const key of Object.keys(env)) {
+		const problem = accountEnvKeyProblem(key);
+		if (problem) throw new Error(`Variable ${key} ${problem}`);
+	}
+	const file = accountEnvFile(kind, accountId, paths);
+	if (Object.keys(env).length === 0) {
+		rmSync(file, { force: true });
+		return;
+	}
+	for (const dir of [join(paths.accountsDir, "env"), dirname(file)]) {
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		chmodSync(dir, 0o700);
+	}
+	const tmp = `${file}.tmp`;
+	writeFileSync(tmp, JSON.stringify({ env }, null, 2), { mode: 0o600 });
+	chmodSync(tmp, 0o600);
+	renameSync(tmp, file);
+	log.info("Account env saved", { kind, accountId: accountId.slice(0, 8), keys: Object.keys(env).length });
+}
+
 function toAccount(entry: RegistryEntry, kind: RegistryKind, paths: AccountPaths): AgentAccount {
 	const isApi = kind === "claude" && entry.auth === "api";
 	return {
@@ -676,6 +788,7 @@ function toAccount(entry: RegistryEntry, kind: RegistryKind, paths: AccountPaths
 				: codexAccountIdentity(entry.id, paths, entry.workspaceName),
 		auth: isApi ? "api" : "oauth",
 		api: isApi ? apiProfileInfo(readApiProfile(entry.id, paths)) : null,
+		...(isApi ? {} : { envKeys: Object.keys(readAccountEnv(kind, entry.id, paths)) }),
 		createdAt: entry.createdAt,
 	};
 }
@@ -687,6 +800,12 @@ function currentCodexIdentity(paths: AccountPaths, registry: Registry): AgentAcc
 		return codexAccountIdentity(entry.id, paths)?.accountId === identity.accountId;
 	});
 	return withCodexWorkspaceName(identity, matchingEntry?.workspaceName);
+}
+
+/** Sync dev3's Codex rules into every existing managed account home at startup; a
+ *  resumed pane can start in one without going through `ensureCodexAccountHome`. */
+export function syncCodexAccountRules(paths: AccountPaths = defaultAccountPaths()): void {
+	for (const dir of listCodexAccountDirs(paths)) syncCodexDev3Rules(dir, dirname(paths.codexHome));
 }
 
 /** Absolute dirs of every managed codex account (each a per-account CODEX_HOME).
@@ -748,13 +867,14 @@ export async function listAgentAccounts(paths: AccountPaths = defaultAccountPath
 		},
 		omp: agentDirAccountsState("omp", paths),
 		pi: agentDirAccountsState("pi", paths),
+		agy: agyAccountsState(paths),
 	};
 }
 
 function agentDirAccountsState(kind: AgentDirAccountKind, paths: AccountPaths): AgentAccountsState[AgentDirAccountKind] {
 	const registry = loadAgentDirRegistry(kind, paths);
 	return {
-		accounts: registry.accounts.map((entry) => agentDirToAccount(kind, entry)),
+		accounts: registry.accounts.map((entry) => agentDirToAccount(kind, entry, paths)),
 		activeId: registry.accounts.some((e) => e.id === registry.activeId) ? registry.activeId : null,
 	};
 }
@@ -775,7 +895,7 @@ export function effectiveAccountId(
 	accountIdOverride: string | null | undefined,
 	paths: AccountPaths = defaultAccountPaths(),
 ): string | null {
-	const r = isAgentDirAccountKind(kind) ? loadAgentDirRegistry(kind, paths) : loadRegistry(paths)[kind];
+	const r = isAgentDirAccountKind(kind) ? loadAgentDirRegistry(kind, paths) : kind === "agy" ? loadAgyRegistry(paths) : loadRegistry(paths)[kind];
 	const activeId = r.activeId;
 	const ids = r.accounts.map((e) => e.id);
 	const id = resolveAccountIdOverride(activeId, accountIdOverride);
@@ -849,10 +969,30 @@ export async function getActiveClaudeConfigDir(
 	accountIdOverride?: string | null,
 	paths: AccountPaths = defaultAccountPaths(),
 ): Promise<string | null> {
-	const selected = selectedClaudeAccount(loadRegistry(paths), accountIdOverride, paths);
-	if (!selected) return null;
-	scaffoldClaudeAccountDir(selected.dir, paths); // backfill entries added since this account was created
-	return selected.dir;
+	const dir = claudeAccountConfigDir(accountIdOverride, paths);
+	if (dir) scaffoldClaudeAccountDir(dir, paths); // backfill entries added since this account was created
+	return dir;
+}
+
+/** The folder `getActiveClaudeConfigDir` would return, resolved without writing anything; null is ~/.claude. */
+export function claudeAccountConfigDir(accountIdOverride?: string | null, paths: AccountPaths = defaultAccountPaths()): string | null {
+	return selectedClaudeAccount(loadRegistry(paths), accountIdOverride, paths)?.dir ?? null;
+}
+
+/** The folder whose `projects` holds the transcripts a launch on this account (null: the system login) reads,
+ *  resolved without writing. A managed dir with no `projects` entry yet reads the store the launch's
+ *  scaffolding would link into it: the system one. */
+export function claudeTranscriptConfigDir(accountId: string | null, paths: AccountPaths = defaultAccountPaths()): string {
+	const dir = claudeAccountConfigDir(accountId, paths);
+	if (!dir) return paths.claudeHome;
+	// The second test guards `projects` ever leaving the shared entries: every managed dir then keeps its own store.
+	if (isLinkedClaudeSlot(dir) || !isSharedClaudeEntry("projects")) return dir;
+	try {
+		lstatSync(join(dir, "projects"));
+		return dir;
+	} catch {
+		return paths.claudeHome;
+	}
 }
 
 /** Fan the profile's model overrides into the four Claude alias slots
@@ -909,13 +1049,13 @@ export async function getActiveClaudeSessionEnv(
 ): Promise<Record<string, string>> {
 	const registry = loadRegistry(paths);
 	const selected = selectedClaudeAccount(registry, accountIdOverride, paths);
-	if (registry.claude.accounts.length === 0) return {};
-
 	const env: Record<string, string> = {};
+	if (registry.claude.accounts.length === 0) return env;
 	if (selected) {
 		const { entry, dir } = selected;
 		scaffoldClaudeAccountDir(dir, paths); // foreign-code launches skip getActiveClaudeConfigDir, so converge here too
 		env.CLAUDE_CONFIG_DIR = dir;
+		if (entry.auth !== "api") Object.assign(env, readAccountEnv("claude", entry.id, paths));
 		if (entry.auth === "api") {
 			const profile = readApiProfile(entry.id, paths);
 			if (profile) {
@@ -947,10 +1087,13 @@ export async function getActiveCodexSessionEnv(
 ): Promise<Record<string, string>> {
 	const registry = loadRegistry(paths);
 	const id = resolveAccountIdOverride(registry.codex.activeId, accountIdOverride);
-	if (!id || !registry.codex.accounts.some((e) => e.id === id)) return {};
-	// Missing snapshot (account added but creds gone) → fall back to system login.
-	if (!existsSync(codexAccountAuthFile(id, paths))) return {};
-	return { CODEX_HOME: ensureCodexAccountHome(id, paths) };
+	const env: Record<string, string> = {};
+	// A missing snapshot (account added but creds gone) falls back to the system login.
+	if (id && registry.codex.accounts.some((e) => e.id === id) && existsSync(codexAccountAuthFile(id, paths))) {
+		env.CODEX_HOME = ensureCodexAccountHome(id, paths);
+		Object.assign(env, readAccountEnv("codex", id, paths));
+	}
+	return env;
 }
 
 /** PI_CODING_AGENT_DIR for a new omp or pi session. Same override semantics as
@@ -965,9 +1108,14 @@ export async function getActiveAgentDirSessionEnv(
 ): Promise<Record<string, string>> {
 	const registry = loadAgentDirRegistry(kind, paths);
 	const id = resolveAccountIdOverride(registry.activeId, accountIdOverride);
-	if (id && registry.accounts.some((e) => e.id === id)) return { PI_CODING_AGENT_DIR: scaffoldAgentDirAccount(kind, id, paths) };
-	const anyAccount = AGENT_DIR_ACCOUNT_KINDS.some((k) => (k === kind ? registry : loadAgentDirRegistry(k, paths)).accounts.length > 0);
-	return anyAccount ? { PI_CODING_AGENT_DIR: ENV_UNSET } : {};
+	const env: Record<string, string> = {};
+	if (id && registry.accounts.some((e) => e.id === id)) {
+		env.PI_CODING_AGENT_DIR = scaffoldAgentDirAccount(kind, id, paths);
+		Object.assign(env, readAccountEnv(kind, id, paths));
+	} else if (AGENT_DIR_ACCOUNT_KINDS.some((k) => (k === kind ? registry : loadAgentDirRegistry(k, paths)).accounts.length > 0)) {
+		env.PI_CODING_AGENT_DIR = ENV_UNSET;
+	}
+	return env;
 }
 
 /** Create the per-account config dir, symlinking every non-private entry of
@@ -986,7 +1134,7 @@ function scaffoldClaudeAccountDir(dir: string, paths: AccountPaths): void {
 		log.warn("Cannot read ~/.claude — account dir gets no shared entries", { error: String(err) });
 	}
 	for (const entry of entries) {
-		if (isPrivateClaudeEntry(entry) || CLAUDE_IGNORED_ENTRIES.includes(entry)) continue;
+		if (!isSharedClaudeEntry(entry)) continue;
 		const linkPath = join(dir, entry);
 		try {
 			lstatSync(linkPath);
@@ -1283,8 +1431,10 @@ function derivedAccountLabel(
 			const workspaceId = shortCodexWorkspaceId(identity);
 			const workspace = identity.organization ?? (workspaceId ? `Workspace ${workspaceId}` : null);
 			if (workspace) label = `${identity.email} (${workspace})`;
-		} else if (emailTaken && identity.organization) {
-			label = `${identity.email} (${identity.organization})`;
+		} else if (emailTaken) {
+			// A personal org has no name (parseClaudeIdentity drops it), so its id marks it apart.
+			const org = identity.organization ?? (identity.organizationId ? "Personal" : null);
+			if (org) label = `${identity.email} (${org})`;
 		}
 	}
 	return label;
@@ -1706,16 +1856,20 @@ export function stagedLoginHasIdentity(kind: AgentAccountKind, accountId: string
 	if (isAgentDirAccountKind(kind)) {
 		return authStoreFingerprint(kind, agentDirAccountDir(kind, accountId, paths)) !== checkedAuthFingerprints.get(accountId);
 	}
+	if (kind === "agy") return readAgyAccountIdentity(accountId, paths) !== null;
 	return Boolean(parseCodexIdentity(safeReadJson(codexAccountAuthFile(accountId, paths)))?.accountId);
 }
 
 function registeredAccountIds(kind: AgentAccountKind, paths: AccountPaths): Set<string> {
-	const accounts = isAgentDirAccountKind(kind) ? loadAgentDirRegistry(kind, paths).accounts : loadRegistry(paths)[kind].accounts;
+	const accounts = isAgentDirAccountKind(kind)
+		? loadAgentDirRegistry(kind, paths).accounts
+		: kind === "agy" ? loadAgyRegistry(paths).accounts : loadRegistry(paths)[kind].accounts;
 	return new Set(accounts.map((e) => e.id));
 }
 
 function stagedAccountDir(kind: AgentAccountKind, accountId: string, paths: AccountPaths): string {
 	if (kind === "claude") return claudeAccountDir(accountId, paths);
+	if (kind === "agy") return agyAccountDir(accountId, paths);
 	return isAgentDirAccountKind(kind) ? agentDirAccountDir(kind, accountId, paths) : codexAccountDir(accountId, paths);
 }
 
@@ -1725,6 +1879,7 @@ export function discardStagedLogin(kind: AgentAccountKind, accountId: string, pa
 	if (registeredAccountIds(kind, paths).has(accountId)) return false;
 	removeAccountSlot(stagedAccountDir(kind, accountId, paths));
 	checkedAuthFingerprints.delete(accountId);
+	agyReloginTargets.delete(accountId);
 	return true;
 }
 
@@ -1885,7 +2040,7 @@ export async function completeAgentDirLogin(
 	saveAgentDirRegistry(kind, registry, paths);
 	unmarkStagedLogin(dir);
 	log.info("Agent-dir account verified", { kind, accountId: accountId.slice(0, 8), providers: logins.map((l) => l.provider) });
-	return agentDirToAccount(kind, entry);
+	return agentDirToAccount(kind, entry, paths);
 }
 
 export async function setActiveAgentDirAccount(
@@ -1936,6 +2091,20 @@ export async function removeAgentAccount(kind: AgentAccountKind, accountId: stri
 		if (registry.activeId === accountId) registry.activeId = null;
 		saveAgentDirRegistry(kind, registry, paths);
 		rmSync(dir, { recursive: true, force: true }); // symlinks only — their targets stay
+		rmSync(accountEnvFile(kind, accountId, paths), { force: true });
+		return;
+	}
+	if (kind === "agy") {
+		for (const { from, to } of planAgyHomeRescue(accountId, paths)) {
+			mkdirSync(dirname(to), { recursive: true });
+			renameSync(from, to); // before the registry drops the account, so a failure leaves it listed for a retry
+		}
+		const agyRegistry = loadAgyRegistry(paths);
+		agyRegistry.accounts = agyRegistry.accounts.filter((e) => e.id !== accountId);
+		if (agyRegistry.activeId === accountId) agyRegistry.activeId = null;
+		saveAgyRegistry(agyRegistry, paths);
+		rmSync(agyAccountDir(accountId, paths), { recursive: true, force: true }); // links inside, never their targets
+		rmSync(accountEnvFile(kind, accountId, paths), { force: true });
 		return;
 	}
 	const registry = loadRegistry(paths);
@@ -1944,6 +2113,7 @@ export async function removeAgentAccount(kind: AgentAccountKind, accountId: stri
 	saveRegistry(registry, paths);
 	const dir = kind === "claude" ? claudeAccountDir(accountId, paths) : codexAccountDir(accountId, paths);
 	removeAccountSlot(dir);
+	rmSync(accountEnvFile(kind, accountId, paths), { force: true });
 }
 
 export async function renameAgentAccount(kind: AgentAccountKind, accountId: string, label: string, paths: AccountPaths = defaultAccountPaths()): Promise<void> {
@@ -1957,10 +2127,303 @@ export async function renameAgentAccount(kind: AgentAccountKind, accountId: stri
 		saveAgentDirRegistry(kind, registry, paths);
 		return;
 	}
+	if (kind === "agy") {
+		const agyRegistry = loadAgyRegistry(paths);
+		const agyEntry = agyRegistry.accounts.find((e) => e.id === accountId);
+		if (!agyEntry) throw new Error(`Unknown agy account: ${accountId}`);
+		agyEntry.label = trimmed;
+		saveAgyRegistry(agyRegistry, paths);
+		return;
+	}
 	const registry = loadRegistry(paths);
 	const entry = registry[kind].accounts.find((e) => e.id === accountId);
 	if (!entry) throw new Error(`Unknown ${kind} account: ${accountId}`);
 	entry.label = trimmed;
 	delete entry.autoLabel;
 	saveRegistry(registry, paths);
+}
+
+// ───────────────────────── agy (Antigravity) ─────────────────────────
+// agy has no config-dir variable: everything it keeps lives under $HOME/.gemini/antigravity-cli,
+// so an account is a HOME of its own. See decisions/2026/12/10/agy-accounts-home-override.md.
+
+const AGY_STATE_DIR = ".gemini";
+const AGY_CLI_DIR = "antigravity-cli";
+const AGY_TOKEN_FILE = "antigravity-oauth-token";
+
+interface AgyRegistryEntry {
+	id: string;
+	label: string;
+	createdAt: number;
+}
+
+interface AgyRegistry {
+	version: 1;
+	activeId: string | null;
+	accounts: AgyRegistryEntry[];
+}
+
+function agyRegistryFile(paths: AccountPaths): string {
+	return join(paths.accountsDir, "agy-accounts.json");
+}
+
+function loadAgyRegistry(paths: AccountPaths): AgyRegistry {
+	const data = safeReadJson(agyRegistryFile(paths)) as { activeId?: unknown; accounts?: unknown } | null;
+	const accounts = Array.isArray(data?.accounts)
+		? (data.accounts as any[])
+				.filter((a) => typeof a?.id === "string" && isSafeAccountId(a.id))
+				.map((a) => ({
+					id: a.id as string,
+					label: typeof a.label === "string" ? a.label : a.id,
+					createdAt: typeof a.createdAt === "number" ? a.createdAt : 0,
+				}))
+		: [];
+	return { version: 1, activeId: typeof data?.activeId === "string" ? data.activeId : null, accounts };
+}
+
+function saveAgyRegistry(registry: AgyRegistry, paths: AccountPaths): void {
+	mkdirSync(paths.accountsDir, { recursive: true });
+	const target = agyRegistryFile(paths);
+	const tmp = `${target}.tmp`;
+	writeFileSync(tmp, JSON.stringify(registry, null, 2));
+	renameSync(tmp, target);
+}
+
+export function agyAccountDir(id: string, paths: AccountPaths = defaultAccountPaths()): string {
+	assertSafeAccountId(id);
+	return join(paths.accountsDir, "agy", id);
+}
+
+/** The HOME an agy launch on this account gets. */
+export function agyAccountHome(id: string, paths: AccountPaths = defaultAccountPaths()): string {
+	return join(agyAccountDir(id, paths), AGY_ACCOUNT_HOME_DIR);
+}
+
+function agyTokenFile(id: string, paths: AccountPaths): string {
+	return join(agyAccountHome(id, paths), AGY_STATE_DIR, AGY_CLI_DIR, AGY_TOKEN_FILE);
+}
+
+/** The account's sign-in email, from `id_token_email` only; null when not signed in. */
+export function readAgyAccountIdentity(id: string, paths: AccountPaths = defaultAccountPaths()): AgentAccountIdentity | null {
+	return parseAgyIdentity(safeReadJson(agyTokenFile(id, paths)));
+}
+
+function agyToAccount(entry: AgyRegistryEntry, paths: AccountPaths): AgentAccount {
+	return {
+		id: entry.id,
+		kind: "agy",
+		label: entry.label,
+		identity: readAgyAccountIdentity(entry.id, paths),
+		auth: "oauth",
+		api: null,
+		envKeys: Object.keys(readAccountEnv("agy", entry.id, paths)),
+		createdAt: entry.createdAt,
+	};
+}
+
+function agyAccountsState(paths: AccountPaths): AgentAccountsState["agy"] {
+	const registry = loadAgyRegistry(paths);
+	return {
+		accounts: registry.accounts.map((entry) => agyToAccount(entry, paths)),
+		activeId: registry.accounts.some((e) => e.id === registry.activeId) ? registry.activeId : null,
+		supported: process.platform !== "win32",
+	};
+}
+
+/** A directory of ours, owner-only. A link or a file in its place is refused: the HOME of a launch must be a real dir. */
+function ensurePrivateRealDir(dir: string): void {
+	try {
+		if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} is not a directory`);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+	}
+	chmodSync(dir, 0o700);
+}
+
+/** Add the links a target dir lacks, one per entry of `source` outside `skip`. A real file or dir
+ *  already there is never replaced, and a link is never removed. */
+function linkMissingEntries(source: string, target: string, skip: ReadonlySet<string>): void {
+	let entries: string[];
+	try {
+		entries = readdirSync(source);
+	} catch {
+		return; // nothing to share yet
+	}
+	for (const entry of entries) {
+		if (skip.has(entry)) continue;
+		const linkPath = join(target, entry);
+		try {
+			lstatSync(linkPath);
+			continue;
+		} catch {
+			// missing — create below
+		}
+		try {
+			symlinkSync(join(source, entry), linkPath);
+		} catch (err) {
+			log.warn("Failed to link entry into an agy account home", { entry, error: String(err) });
+		}
+	}
+}
+
+/** The levels of an account home that link the real home, each with the one entry the account owns. */
+const AGY_HOME_LEVELS = [
+	{ sub: "", owned: AGY_STATE_DIR },
+	{ sub: AGY_STATE_DIR, owned: AGY_CLI_DIR },
+] as const;
+
+/** Real (non-link) entries a tool created in an account home, each with its path in the real home.
+ *  Throws when any of those paths is taken, so a removal moves nothing until every name is free. */
+function planAgyHomeRescue(id: string, paths: AccountPaths): { from: string; to: string }[] {
+	const realHome = paths.userHome ?? homedir();
+	const home = agyAccountHome(id, paths);
+	const found: { from: string; to: string; shown: string }[] = [];
+	for (const { sub, owned } of AGY_HOME_LEVELS) {
+		const fromDir = join(home, sub);
+		if (!pathExists(fromDir) || !lstatSync(fromDir).isDirectory()) break; // never walk through a link to someone else's files
+		for (const name of readdirSync(fromDir)) {
+			if (name === owned || lstatSync(join(fromDir, name)).isSymbolicLink()) continue;
+			found.push({ from: join(fromDir, name), to: join(realHome, sub, name), shown: join("~", sub, name) });
+		}
+	}
+	const taken = found.filter((f) => pathExists(f.to));
+	if (taken.length > 0) {
+		throw new Error(
+			`Cannot remove the account: files created in its home clash with files in your home: ${taken.map((f) => f.shown).join(", ")}. Move or delete either copy (the account's are in ${home.startsWith(`${realHome}/`) ? `~${home.slice(realHome.length)}` : home}), then try again.`,
+		);
+	}
+	return found;
+}
+
+function pathExists(path: string): boolean {
+	try {
+		lstatSync(path);
+		return true;
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+		throw err;
+	}
+}
+
+/** Make `<account dir>/home` a usable HOME: every entry of the real home linked in, except `.gemini`,
+ *  which is a real dir linking the real `~/.gemini` except `antigravity-cli` (owned by the account).
+ *  Idempotent and run on every launch and sign-in, so an entry that appeared later gets linked. */
+function scaffoldAgyAccountHome(id: string, paths: AccountPaths): string {
+	const dir = agyAccountDir(id, paths);
+	ensurePrivateRealDir(join(paths.accountsDir, "agy"));
+	ensurePrivateRealDir(dir);
+	const home = join(dir, AGY_ACCOUNT_HOME_DIR);
+	ensurePrivateRealDir(home);
+	const realHome = paths.userHome ?? homedir();
+	const state = join(home, AGY_STATE_DIR);
+	ensurePrivateRealDir(state);
+	ensurePrivateRealDir(join(state, AGY_CLI_DIR));
+	for (const { sub, owned } of AGY_HOME_LEVELS) linkMissingEntries(join(realHome, sub), join(home, sub), new Set([owned]));
+	return home;
+}
+
+/** The env of an agy launch on a managed account: its own HOME, the file token store, and the markers
+ *  a wrapper reads. Sign-in adds DEV3_AGY_ACCOUNT_LOGIN. */
+function agyAccountLaunchEnv(id: string, paths: AccountPaths): Record<string, string> {
+	return {
+		HOME: join(agyAccountDir(id, paths), AGY_ACCOUNT_HOME_DIR),
+		[AGY_FILE_TOKEN_ENV]: "1",
+		[AGY_ACCOUNT_DIR_ENV]: agyAccountDir(id, paths),
+		[AGY_ACCOUNT_ID_ENV]: id,
+	};
+}
+
+/** Env for a new agy launch. `accountIdOverride`: undefined → the registry default; null → the system
+ *  login; a string → that account. A launch on the system login unsets the markers (the tmux server keeps
+ *  earlier launches' env) and leaves HOME alone. Empty while no account exists (feature unused). */
+export async function getActiveAgySessionEnv(
+	accountIdOverride?: string | null,
+	paths: AccountPaths = defaultAccountPaths(),
+): Promise<Record<string, string>> {
+	if (process.platform === "win32") return {};
+	const registry = loadAgyRegistry(paths);
+	const id = resolveAccountIdOverride(registry.activeId, accountIdOverride);
+	if (id && registry.accounts.some((e) => e.id === id)) {
+		scaffoldAgyAccountHome(id, paths);
+		return { ...agyAccountLaunchEnv(id, paths), [AGY_ACCOUNT_LOGIN_ENV]: ENV_UNSET, ...readAccountEnv("agy", id, paths) };
+	}
+	if (registry.accounts.length === 0) return {};
+	return Object.fromEntries(AGY_ACCOUNT_ENV_KEYS.map((key) => [key, ENV_UNSET]));
+}
+
+/** A re-login signs in inside a fresh staging dir, so the account's own token stays untouched
+ *  until the new one is verified. Maps the staging id to the account it renews. */
+const agyReloginTargets = new Map<string, string>();
+
+/** Stage a sign-in in a fresh account dir. With `accountId` it renews that account: the staged token
+ *  replaces the account's own only once verified. Nothing is registered until completeAgyLogin finds
+ *  the token file. Runs agy bare: it asks to sign in on its first run. */
+export async function prepareAgyLogin(
+	paths: AccountPaths = defaultAccountPaths(),
+	opts: { accountId?: string } = {},
+): Promise<PreparedAccountLogin> {
+	if (process.platform === "win32") throw new Error("Managed Antigravity accounts are not supported on Windows");
+	if (opts.accountId !== undefined && !loadAgyRegistry(paths).accounts.some((e) => e.id === opts.accountId)) {
+		throw new Error(`Unknown agy account: ${opts.accountId}`);
+	}
+	const id = crypto.randomUUID();
+	const home = scaffoldAgyAccountHome(id, paths);
+	markStagedLogin(agyAccountDir(id, paths));
+	if (opts.accountId !== undefined) agyReloginTargets.set(id, opts.accountId);
+	const env = { ...agyAccountLaunchEnv(id, paths), [AGY_ACCOUNT_LOGIN_ENV]: "1" };
+	const assignments = Object.entries(env).map(([key, value]) => `${key}=${posixShellQuote(value)}`).join(" ");
+	const accountEnv = opts.accountId !== undefined ? readAccountEnv("agy", opts.accountId, paths) : {};
+	return { accountId: id, loginCommand: `${assignments} agy`, launch: { command: "agy", args: [], env: { ...env, ...accountEnv }, cwd: home } };
+}
+
+/** Register the staged account once its token file names an email. A re-login instead moves the
+ *  verified token into the account it renews and drops the staging dir. */
+export async function completeAgyLogin(
+	accountId: string,
+	paths: AccountPaths = defaultAccountPaths(),
+	opts: { stillWanted?: () => boolean } = {},
+): Promise<AgentAccount> {
+	const identity = readAgyAccountIdentity(accountId, paths);
+	if (!identity?.email) throw new LoginNotReadyError("Login not detected yet. Finish the sign-in in the terminal.");
+	const registry = loadAgyRegistry(paths);
+	const targetId = agyReloginTargets.get(accountId);
+	const ownId = targetId ?? accountId;
+	const email = identity.email.toLowerCase();
+	const twin = registry.accounts.find((e) => e.id !== ownId && readAgyAccountIdentity(e.id, paths)?.email?.toLowerCase() === email);
+	if (twin) throw new Error(`This Antigravity account is already added ("${twin.label}")`);
+	if (opts.stillWanted && !opts.stillWanted()) throw new LoginNotReadyError("This sign-in was closed.");
+	chmodSync(agyTokenFile(accountId, paths), 0o600);
+	if (targetId !== undefined) {
+		const target = registry.accounts.find((e) => e.id === targetId);
+		if (!target) throw new Error(`Unknown agy account: ${targetId}`);
+		const currentEmail = readAgyAccountIdentity(targetId, paths)?.email;
+		if (currentEmail && currentEmail.toLowerCase() !== email) {
+			throw new Error(`This sign-in is for ${identity.email}, but the account is ${currentEmail}. Sign in with the same Google account, or add it as a new account.`);
+		}
+		scaffoldAgyAccountHome(targetId, paths);
+		const tokenFile = agyTokenFile(targetId, paths);
+		copyFileSync(agyTokenFile(accountId, paths), `${tokenFile}.tmp`);
+		chmodSync(`${tokenFile}.tmp`, 0o600);
+		renameSync(`${tokenFile}.tmp`, tokenFile);
+		agyReloginTargets.delete(accountId);
+		rmSync(agyAccountDir(accountId, paths), { recursive: true, force: true });
+		return agyToAccount(target, paths);
+	}
+	const entry: AgyRegistryEntry = { id: accountId, label: identity.email, createdAt: Date.now() };
+	registry.accounts.push(entry);
+	registry.activeId = accountId; // newly added becomes the default preselect
+	saveAgyRegistry(registry, paths);
+	unmarkStagedLogin(agyAccountDir(accountId, paths));
+	log.info("agy account added", { accountId: accountId.slice(0, 8) });
+	return agyToAccount(entry, paths);
+}
+
+export async function setActiveAgyAccount(accountId: string | null, paths: AccountPaths = defaultAccountPaths()): Promise<void> {
+	const registry = loadAgyRegistry(paths);
+	if (accountId !== null && !registry.accounts.some((e) => e.id === accountId)) {
+		throw new Error(`Unknown agy account: ${accountId}`);
+	}
+	registry.activeId = accountId;
+	saveAgyRegistry(registry, paths);
 }

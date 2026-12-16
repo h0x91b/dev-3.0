@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { qaFixtureProject, qaScopeEnv, qaScopeResetHint, qaScopeRoot, qaTmuxSocketDir, seedQaScope, stopQaScopeTmux } from "../../../scripts/qa-scope";
+import { defaultAccountPaths } from "../agent-accounts";
 import { DEFAULT_TMUX_SOCKET } from "../tmux/constants";
 import { devRunEnv, qaScopeMode } from "../../../scripts/dev";
 import { testScopedPath } from "../../../test-scoped-path";
@@ -29,9 +30,18 @@ describe("QA scope selection", () => {
 		expect(qaScopeRoot("/repo/worktree", "seeded", "/tmp")).toBe(seeded);
 	});
 
-	it("redirects the data root, logs and its own tmux server, and nothing else", () => {
+	it("redirects the data root, logs, its own tmux server and pi's shared config, and nothing else", () => {
 		const scope = qaScopeEnv("/tmp/scope");
-		expect(Object.keys(scope).sort()).toEqual(["DEV3_HOME", "DEV3_LOG_DIR", "TMUX_TMPDIR"]);
+		expect(Object.keys(scope).sort()).toEqual(["DEV3_HOME", "DEV3_LOG_DIR", "DEV3_PI_AGENT_HOME", "TMUX_TMPDIR"]);
+		// A pi account made or used on the scoped board links nothing from the user's ~/.pi/agent.
+		expect(scope.DEV3_PI_AGENT_HOME).toBe("/tmp/scope/pi-agent");
+		vi.stubEnv("DEV3_PI_AGENT_HOME", scope.DEV3_PI_AGENT_HOME);
+		try {
+			expect(defaultAccountPaths().piAgentHome).toBe("/tmp/scope/pi-agent");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+		expect(defaultAccountPaths().piAgentHome).toMatch(/[\\/]\.pi[\\/]agent$/);
 		// HOME staying real is load-bearing: the agent's dev3 CLI and git read it.
 		expect(scope).not.toHaveProperty("HOME");
 		// Its own tmux server, so its panes never join the real app's.
@@ -63,6 +73,9 @@ describe("QA scope seeding", () => {
 		const root = testScopedPath("qa-virgin");
 		const env = seedQaScope(root, "virgin");
 		expect(existsSync(env.DEV3_HOME)).toBe(true);
+		// The app learns it runs scoped even when `--qa` asked for it, not the env var.
+		expect(env.DEV3_QA_SCOPE).toBe("virgin");
+		expect(devRunEnv("dev", { staticCode: null, port0: undefined, qaScope: env }).DEV3_QA_SCOPE).toBe("virgin");
 		// tmux creates only its own `tmux-<uid>` dir and needs TMUX_TMPDIR to exist.
 		expect(existsSync(env.TMUX_TMPDIR)).toBe(true);
 		expect(existsSync(join(env.DEV3_HOME, "projects.json"))).toBe(false);

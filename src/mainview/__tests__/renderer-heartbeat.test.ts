@@ -11,8 +11,11 @@ vi.mock("../rpc", () => ({
 }));
 
 import { api } from "../rpc";
-import { startRendererHeartbeat } from "../renderer-heartbeat";
-import { artifactViewerClosed, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
+import { renderHook } from "@testing-library/react";
+import { onScreen, startRendererHeartbeat } from "../renderer-heartbeat";
+import { resetUserInputActivity } from "../user-input-activity";
+import { queuedAgentRequests, resetUnsolicitedDialogTurn, UNSOLICITED_DIALOG_IDLE_MS, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
+import { artifactInputSeen, artifactViewerClosed, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
 import { session } from "../terminal-session-stats";
 
 const heartbeat = api.request.rendererHeartbeat as unknown as ReturnType<typeof vi.fn>;
@@ -33,6 +36,8 @@ beforeEach(() => {
 	session.frameErrorPanes = 0;
 	heartbeatStop.mockClear();
 	resetArtifactActivity();
+	resetUserInputActivity();
+	resetUnsolicitedDialogTurn(UNSOLICITED_DIALOG_IDLE_MS);
 });
 
 afterEach(() => {
@@ -103,8 +108,8 @@ describe("startRendererHeartbeat", () => {
 		const open = heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0];
 		expect(open).toMatchObject({ artifactOpen: true });
 		expect(Object.keys(open).sort()).toEqual([
-			"animationFrameAgeMs", "artifactIdleMs", "artifactOpen", "clientId", "desktop", "focused", "frameErrorPanes",
-			"hiddenSinceLastBeat", "sinceLastBeatMs", "terminals", "viewport", "visible",
+			"animationFrameAgeMs", "artifactIdleMs", "artifactInputIdleMs", "artifactOpen", "clientId", "desktop", "focused", "frameErrorPanes",
+			"heldRequestIds", "hiddenSinceLastBeat", "inputIdleMs", "projectId", "sinceLastBeatMs", "taskId", "terminals", "viewport", "visible",
 		]);
 
 		artifactViewerClosed();
@@ -113,6 +118,114 @@ describe("startRendererHeartbeat", () => {
 		expect(closed).toMatchObject({ artifactOpen: false });
 		// Still recently an artifact window: the age is what says how recently.
 		expect(closed.artifactIdleMs).not.toBeNull();
+	});
+
+	it("carries how long since this page saw input, and the task on screen", () => {
+		onScreen.projectId = "p1";
+		onScreen.taskId = "t1";
+		try {
+			stop = startRendererHeartbeat("win-a");
+			// Untouched since load — a reload by the watchdog is not attention.
+			expect(heartbeat.mock.calls[0][0]).toMatchObject({ projectId: "p1", taskId: "t1" });
+			expect(heartbeat.mock.calls[0][0].inputIdleMs).toBeGreaterThan(60_000);
+
+			// Captured even when the target stops propagation (a terminal eating its keys).
+			const target = document.createElement("div");
+			document.body.appendChild(target);
+			target.addEventListener("keydown", (e) => e.stopPropagation());
+			target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true }));
+			vi.advanceTimersByTime(2_000);
+			expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0]).toMatchObject({ inputIdleMs: 2_000 });
+
+			window.dispatchEvent(new Event("wheel"));
+			vi.advanceTimersByTime(2_000);
+			expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0]).toMatchObject({ inputIdleMs: 2_000 });
+			target.remove();
+		} finally {
+			onScreen.projectId = null;
+			onScreen.taskId = null;
+		}
+	});
+
+	it("ignores a pointermove whose cursor did not move — content scrolling under it", () => {
+		const move = (x: number, y: number) => window.dispatchEvent(new MouseEvent("pointermove", { screenX: x, screenY: y }));
+		const lastIdle = () => heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].inputIdleMs;
+		stop = startRendererHeartbeat("win-a");
+		move(10, 10);
+		vi.advanceTimersByTime(4_000);
+		move(10, 10); // terminal output scrolled beneath a parked cursor
+		vi.advanceTimersByTime(2_000);
+		expect(lastIdle()).toBe(6_000);
+		move(11, 10);
+		vi.advanceTimersByTime(2_000);
+		expect(lastIdle()).toBe(2_000);
+	});
+
+	it("counts text input that never sent a keydown (dictation, autocorrect)", () => {
+		stop = startRendererHeartbeat("win-a");
+		vi.advanceTimersByTime(4_000);
+		window.dispatchEvent(new Event("input"));
+		vi.advanceTimersByTime(2_000);
+		expect(heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].inputIdleMs).toBe(2_000);
+	});
+
+	it("reports input inside an artifact frame apart from this window's own input", () => {
+		stop = startRendererHeartbeat("win-a");
+		artifactViewerOpened();
+		vi.advanceTimersByTime(4_000);
+		artifactInputSeen();
+		vi.advanceTimersByTime(2_000);
+		const last = heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0];
+		expect(last.artifactInputIdleMs).toBe(2_000);
+		// Forgeable by the artifact, so it never passes for this window's own input.
+		expect(last.inputIdleMs).toBeGreaterThan(60_000);
+	});
+
+	it("ignores artifact input with no viewer open or the page hidden — artifact script can forge it", () => {
+		stop = startRendererHeartbeat("win-a");
+		const lastIdle = () => heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].artifactInputIdleMs;
+		vi.advanceTimersByTime(4_000);
+		artifactInputSeen(); // no viewer open
+		vi.advanceTimersByTime(2_000);
+		expect(lastIdle()).toBeGreaterThan(60_000);
+		artifactViewerOpened();
+		setVisibility("hidden");
+		artifactInputSeen();
+		setVisibility("visible");
+		vi.advanceTimersByTime(2_000);
+		expect(lastIdle()).toBeGreaterThan(60_000);
+	});
+
+	describe("agent requests held off screen", () => {
+		const lastHeld = () => heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].heldRequestIds;
+
+		it("names queued requests while the user's typing keeps them off screen, and stops once the user is quiet", () => {
+			queuedAgentRequests.ids = ["req-1", "req-2"];
+			stop = startRendererHeartbeat("win-a");
+			expect(lastHeld()).toEqual([]);
+
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+			vi.advanceTimersByTime(2_000);
+			expect(lastHeld()).toEqual(["req-1", "req-2"]);
+
+			vi.advanceTimersByTime(UNSOLICITED_DIALOG_IDLE_MS);
+			expect(lastHeld()).toEqual([]);
+		});
+
+		it("holds nothing that only waits behind another dialog, so an absent user's launch still approves itself", () => {
+			const onScreenDialog = renderHook(() => useUnsolicitedDialogTurn("confirm:1"));
+			expect(onScreenDialog.result.current).toBe(true);
+			queuedAgentRequests.ids = ["req-1"];
+			stop = startRendererHeartbeat("win-a");
+			vi.advanceTimersByTime(10 * 60_000);
+			expect(lastHeld()).toEqual([]);
+
+			// The user is back and typing in that dialog: still not a reason to hold the queue behind it.
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+			vi.advanceTimersByTime(2_000);
+			expect(lastHeld()).toEqual([]);
+			onScreenDialog.unmount();
+		});
 	});
 
 	it("reports stalled animation frames while JavaScript heartbeats continue", () => {

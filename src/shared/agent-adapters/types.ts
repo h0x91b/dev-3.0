@@ -11,7 +11,7 @@
  */
 
 import type { PaneInputStage } from "../pane-input";
-import type { AgentConfiguration, PermissionMode, TaskStatus } from "../types";
+import type { AgentConfiguration, OpenCodeProtocol, PermissionMode, TaskStatus } from "../types";
 import type { TemplateContext } from "./template";
 import type { SkillFamily } from "../agent-skill-content";
 
@@ -62,6 +62,8 @@ export interface AgyLaunchRuntime {
 /** Pure inputs to `launchArgs`. The backend maps its public CommandOptions
  *  (plus the resolved provider / codex runtime) into this shape. */
 export interface AdapterLaunchOptions {
+	/** OpenCode CLI protocol selected for the whole agent. Unset means legacy v1. */
+	opencodeProtocol?: OpenCodeProtocol;
 	/** Resume the previous session instead of starting fresh (ignored if the
 	 *  adapter does not support resume). */
 	resume?: boolean;
@@ -170,6 +172,9 @@ export interface AgentAdapter {
 
 	/** Whether its hooks move the task to user-questions on a tool-approval wait, so a BEL adds nothing. */
 	readonly hooksReportPermissionWaits: boolean;
+
+	/** Whether its prompt-submit hook hands dev3 the submitted text, which proves a typed message reached the agent. */
+	readonly hooksReportPromptSubmissions?: boolean;
 
 	/**
 	 * What shows the agent has booted far enough to take typed input. Absent: the pane existing is enough.

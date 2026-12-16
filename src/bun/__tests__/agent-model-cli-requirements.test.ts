@@ -53,6 +53,16 @@ describe("evaluateCodexModelSupport", () => {
 		expect(evaluateCodexModelSupport("gpt-6-astra", "codex-cli 0.153.0").status).toBe("too-old");
 	});
 
+	it("flags a Codex CLI older than the floor GPT-6.3 Astra declares", () => {
+		expect(evaluateCodexModelSupport("gpt-6.3-astra", "codex-cli 0.176.1")).toEqual({
+			status: "too-old",
+			model: "gpt-6.3-astra",
+			installed: "0.176.1",
+			required: "0.177.0",
+		});
+		expect(evaluateCodexModelSupport("gpt-6.3-astra", "codex-cli 0.177.0").status).toBe("ok");
+	});
+
 	it("says nothing about a model with no known floor", () => {
 		expect(evaluateCodexModelSupport("gpt-5.6-sol", "codex-cli 0.100.0").status).toBe("unknown");
 	});
