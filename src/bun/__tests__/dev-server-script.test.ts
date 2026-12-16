@@ -233,3 +233,34 @@ describe("dev-server script args", () => {
 		}
 	});
 });
+
+describe.skipIf(realPlatform === "win32")("headless dev-server wrapper (dev3 tasks)", () => {
+	function run(devScript: string): { status: number; output: string; recorded: string | null } {
+		const dir = mkdtempSync(join(tmpdir(), "dev3-headless-wrapper-"));
+		try {
+			const exitCodePath = join(dir, "dev.exit");
+			const file = join(dir, "dev.sh");
+			writeFileSync(file, buildDevServerScript({ devScript, envGroups: [], exitCodePath, headless: true }));
+			let status = 0;
+			let output = "";
+			try {
+				output = execFileSync("bash", [file], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+			} catch (error) {
+				const failed = error as { status: number; stdout: string };
+				status = failed.status;
+				output = failed.stdout;
+			}
+			return { status, output, recorded: existsSync(exitCodePath) ? readFileSync(exitCodePath, "utf8").trim() : null };
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}
+
+	it("exits with the script's own code and records it, with no key prompt", () => {
+		expect(run("echo up; sh -c 'exit 2'")).toEqual({ status: 2, output: "up\n", recorded: "2" });
+	});
+
+	it("exits 0 and records nothing when the script succeeds", () => {
+		expect(run("echo up")).toEqual({ status: 0, output: "up\n", recorded: null });
+	});
+});

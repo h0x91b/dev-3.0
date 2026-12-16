@@ -55,15 +55,10 @@ export function wrapAgentMessage(
 	subject?: string,
 	senderAlone = false,
 ): string {
-	// A record queued before `seqShared` existed only knows it was a variant, so it
-	// keeps the old pessimistic address rather than risking an ambiguous seq.
 	const seqShared = source.seqShared ?? source.variantIndex != null;
-	// `<from-task>` is an address, not a command, so it cannot carry the
-	// `--variant` flag — it keeps the id whenever the seq alone is ambiguous.
-	const ref = seqShared ? source.taskId : formatTaskRefFor(source.seq, source.projectId ?? receiverProjectId, receiverProjectId);
-	// The sender's `<seq:N>` names its own board; the receiver resolves a bare one on its own.
-	const body = qualifyRefsFor(text, source.projectId, receiverProjectId);
-	const shownSubject = subject && qualifyRefsFor(subject, source.projectId, receiverProjectId);
+	const { ref, body: plainBody, subject: shownSubject } = agentMessageView(text, source, receiverProjectId, subject);
+	// A body that closed the envelope early could forge a second sender after it (review 2575 B1).
+	const body = neutralizeEnvelopeTags(plainBody);
 	const lines = [
 		"<dev3-ai-message>",
 		`<from-task>${ref}</from-task>`,
@@ -95,6 +90,28 @@ export function wrapAgentMessage(
 		"</dev3-ai-message>",
 	);
 	return lines.join("\n");
+}
+
+/**
+ * What the receiver is told about a task's message: the sender's address and the body and subject with
+ * `<seq:N>` refs resolved on the receiver's board. The envelope and the harness view's card share it.
+ */
+export function agentMessageView(
+	text: string,
+	source: AgentMessageSource,
+	receiverProjectId: string,
+	subject?: string,
+): { ref: string; body: string; subject?: string } {
+	// A record queued before `seqShared` existed only knows it was a variant, so it
+	// keeps the old pessimistic address rather than risking an ambiguous seq.
+	const seqShared = source.seqShared ?? source.variantIndex != null;
+	// `<from-task>` is an address, not a command, so it cannot carry the
+	// `--variant` flag — it keeps the id whenever the seq alone is ambiguous.
+	const ref = seqShared ? source.taskId : formatTaskRefFor(source.seq, source.projectId ?? receiverProjectId, receiverProjectId);
+	// The sender's `<seq:N>` names its own board; the receiver resolves a bare one on its own.
+	const body = qualifyRefsFor(text, source.projectId, receiverProjectId);
+	const shownSubject = subject ? qualifyRefsFor(subject, source.projectId, receiverProjectId) : undefined;
+	return { ref, body, ...(shownSubject ? { subject: shownSubject } : {}) };
 }
 
 /** An external sender's message as it reaches the envelope: who, and the id to reply to. */

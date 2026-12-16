@@ -118,7 +118,7 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(COORDINATOR_PROMPT).toMatch(/no whole-board recap unless asked/);
 		expect(COORDINATOR_PROMPT).not.toMatch(/End every message with the board/);
 
-		expect(COORDINATOR_PROMPT).toContain("NAME TASKS AS <seq:N> (<seq:proj/N> off-board), PRs as <pr:N>");
+		expect(COORDINATOR_PROMPT).toContain("NAME TASKS AS <seq:N> (<seq:proj/N> off-board), PRs as <pr:N> (other repos: owner/repo#N)");
 		expect(COORDINATOR_PROMPT).toContain("Shared seq: <seq:N> v<i> (id): use that id.");
 
 		expect(COORDINATOR_PROMPT).toContain("NEVER REPEAT A STATUS THE USER ALREADY HAS");

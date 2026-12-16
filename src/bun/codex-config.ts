@@ -6,7 +6,7 @@ import { load } from "js-toml";
 import { buildCodexHooks, AGENT_STATUS_HOOK_EVENTS, mentionsDev3Cli } from "../shared/agent-hooks";
 import { type CliVersion, isCliVersionAtLeast, parseCliVersion } from "../shared/agent-model-cli-requirements";
 import type { HookCliDialect } from "../shared/dev3-cli-path";
-import { ensureCodexDev3Rules } from "./codex-rules";
+import { syncCodexDev3Rules } from "./codex-rules";
 import { createLogger } from "./logger";
 import { spawn } from "./spawn";
 import { agentBinaryPathOverride, enforcedCustomBinaryPaths } from "./executable";
@@ -671,7 +671,7 @@ export function pruneOrphanedMcpServers(
 }
 
 /**
- * Whether a trusted path lives inside a dev3-owned root (`worktrees` or `ops`).
+ * Whether a trusted path lives inside a dev3-owned root (`worktrees`, `harness-worktrees` or `ops`).
  * Separators are normalized because dev3 writes both dialects on Windows: trust
  * entries come from `realpath` (backslashes) while `DEV3_HOME` is built with
  * forward slashes. The roots themselves are NOT dev3 trust paths — dev3 trusts
@@ -681,7 +681,7 @@ export function isDev3TrustPath(projectPath: string, dev3Home: string): boolean 
 	const normalize = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "");
 	const root = normalize(dev3Home);
 	const target = normalize(projectPath);
-	return [`${root}/worktrees/`, `${root}/ops/`].some((prefix) => target.startsWith(prefix)) || isInProjectTaskPath(target);
+	return [`${root}/worktrees/`, `${root}/harness-worktrees/`, `${root}/ops/`].some((prefix) => target.startsWith(prefix)) || isInProjectTaskPath(target);
 }
 
 /**
@@ -1715,10 +1715,13 @@ export async function ensureCodexConfigFile(homePath: string): Promise<void> {
 	const configPath = join(homePath, ".codex", "config.toml");
 	const worktreesPath = joinLike(homePath, ".dev3.0", "worktrees");
 	const socketsPath = joinLike(homePath, ".dev3.0", "sockets");
+	const codexHome = join(homePath, ".codex");
+	const codexHomeExists = existsSync(codexHome);
+	if (codexHomeExists) syncCodexDev3Rules(codexHome, homePath);
 	const codexVersion = await detectCodexVersion();
 	if (codexVersion === null) return;
+	if (!codexHomeExists) syncCodexDev3Rules(codexHome, homePath);
 	const syntax = getCodexSyntaxForVersion(codexVersion);
-	ensureCodexDev3Rules(join(homePath, ".codex"), homePath);
 
 	try {
 		let content: string | null = null;

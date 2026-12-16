@@ -7,6 +7,8 @@ type FakeWindow = {
 		rpc: { send: Record<string, ReturnType<typeof vi.fn>> };
 		openDevTools: ReturnType<typeof vi.fn>;
 		on: ReturnType<typeof vi.fn>;
+		/** Every listener the code under test attached to a webview event, by name. */
+		listeners: Record<string, Array<() => void>>;
 	};
 	getSize: ReturnType<typeof vi.fn>;
 	setSize: ReturnType<typeof vi.fn>;
@@ -58,6 +60,7 @@ vi.mock("electrobun/bun", () => {
 			this.rpcRequests = opts?.rpc?.__requests ?? {};
 			const fakeSend: Record<string, ReturnType<typeof vi.fn>> = {};
 			const handlers: Record<string, () => void> = {};
+			const listeners: Record<string, Array<() => void>> = {};
 			this.webview = {
 				rpc: {
 					send: new Proxy(fakeSend, {
@@ -68,7 +71,10 @@ vi.mock("electrobun/bun", () => {
 					}),
 				},
 				openDevTools: vi.fn(),
-				on: vi.fn(),
+				on: vi.fn((name: string, fn: () => void) => {
+					(listeners[name] ??= []).push(fn);
+				}),
+				listeners,
 			};
 			this.getSize = vi.fn(() => ({ width: 800, height: 600 }));
 			this.setSize = vi.fn();
@@ -309,6 +315,148 @@ describe("window-manager", () => {
 
 		expect(onClosed).toHaveBeenCalledTimes(1);
 		expect(onClosed.mock.calls[0][1]).toBe(1);
+	});
+});
+
+describe("restoring a saved fullscreen window", () => {
+	const fullscreenSlot = {
+		frame: { x: 100, y: 100, width: 1200, height: 800 },
+		fullscreen: true,
+		displayId: 1,
+		displayBounds: { x: 0, y: 0, width: 1920, height: 1080 },
+	};
+	const beat = { clientId: "c1", sinceLastBeatMs: 0, visible: true, hiddenSinceLastBeat: false, terminals: 0, frameErrorPanes: 0 };
+
+	function spawnRestored(fullscreen = true) {
+		createAppWindow({
+			title: "dev-3.0",
+			url: "views://mainview/index.html",
+			handlers: {},
+			restore: { ...fullscreenSlot, fullscreen },
+		});
+		const win = createdWindows[createdWindows.length - 1];
+		// The fake stays windowed until asked, like a real NSWindow.
+		win.setFullScreen.mockImplementation((on: boolean) => win.isFullScreen.mockReturnValue(on));
+		return win;
+	}
+
+	function fireDomReady(win: FakeWindow) {
+		for (const fn of win.webview.listeners["dom-ready"] ?? []) fn();
+	}
+
+	// The regression: on macOS Electrobun's dom-ready (the page's load event) never
+	// arrived on about a third of launches, so the window came back windowed.
+	it("re-enters fullscreen on the first heartbeat when dom-ready never arrives", () => {
+		const win = spawnRestored();
+
+		win.rpcRequests.rendererHeartbeat(beat);
+		vi.advanceTimersByTime(100);
+
+		expect(win.setFullScreen).toHaveBeenCalledTimes(1);
+		expect(win.setFullScreen).toHaveBeenCalledWith(true);
+	});
+
+	it("re-enters fullscreen on dom-ready, and a later heartbeat does not start a second restore", () => {
+		const win = spawnRestored();
+
+		fireDomReady(win);
+		win.rpcRequests.rendererHeartbeat(beat);
+		fireDomReady(win); // a reload re-fires dom-ready
+		vi.advanceTimersByTime(10_000);
+
+		expect(win.setFullScreen).toHaveBeenCalledTimes(1);
+	});
+
+	it("asks again when the first toggle is dropped", () => {
+		const win = spawnRestored();
+		win.setFullScreen.mockImplementationOnce(() => {});
+
+		win.rpcRequests.rendererHeartbeat(beat);
+		vi.advanceTimersByTime(100 + 1500);
+
+		expect(win.setFullScreen).toHaveBeenCalledTimes(2);
+		expect((win.isFullScreen as unknown as () => boolean)()).toBe(true);
+	});
+
+	it("stops trying once the window is closed", () => {
+		const win = spawnRestored();
+		win.setFullScreen.mockImplementation(() => {});
+
+		win.rpcRequests.rendererHeartbeat(beat);
+		vi.advanceTimersByTime(100);
+		win.handlers.close?.();
+		vi.advanceTimersByTime(60_000);
+
+		expect(win.setFullScreen).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not touch fullscreen for a windowed restore", () => {
+		const win = spawnRestored(false);
+
+		win.rpcRequests.rendererHeartbeat(beat);
+		fireDomReady(win);
+		vi.advanceTimersByTime(60_000);
+
+		expect(win.setFullScreen).not.toHaveBeenCalled();
+	});
+});
+
+// The nudge exists to fix the FIRST PAINT, and the first heartbeat is sent before
+// React paints — so these wait for dom-ready, and use the heartbeat only as a late fallback.
+describe("first-paint steps of a windowed launch", () => {
+	const beat = { clientId: "c1", sinceLastBeatMs: 0, visible: true, hiddenSinceLastBeat: false, terminals: 0, frameErrorPanes: 0 };
+
+	function spawn() {
+		createAppWindow({ title: "dev-3.0", url: "views://mainview/index.html", handlers: {} });
+		return createdWindows[createdWindows.length - 1];
+	}
+
+	function fireDomReady(win: FakeWindow) {
+		for (const fn of win.webview.listeners["dom-ready"] ?? []) fn();
+	}
+
+	it("nudges after dom-ready, not on the earlier first heartbeat", () => {
+		const win = spawn();
+
+		win.rpcRequests.rendererHeartbeat(beat);
+		vi.advanceTimersByTime(1000);
+		expect(win.setSize).not.toHaveBeenCalled();
+
+		fireDomReady(win);
+		vi.advanceTimersByTime(1000);
+		expect(win.setSize).toHaveBeenCalledTimes(2);
+	});
+
+	it("still nudges when dom-ready never arrives, once the heartbeat fallback runs out", () => {
+		const win = spawn();
+
+		win.rpcRequests.rendererHeartbeat(beat);
+		vi.advanceTimersByTime(7999);
+		expect(win.setSize).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(1 + 1000);
+		expect(win.setSize).toHaveBeenCalledTimes(2);
+	});
+
+	it("re-applies a second window's frame on the heartbeat fallback when its dom-ready is lost", () => {
+		spawn();
+		const second = spawn();
+		const asked = { ...second.frame! };
+		second.setFrame.mockClear();
+
+		second.rpcRequests.rendererHeartbeat(beat);
+		vi.advanceTimersByTime(7999);
+		expect(second.setFrame).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(1);
+		expect(second.setFrame).toHaveBeenCalledWith(asked.x, asked.y, asked.width, asked.height);
+	});
+
+	it("never nudges a window whose renderer never came up", () => {
+		const win = spawn();
+		vi.advanceTimersByTime(60_000);
+		expect(win.setSize).not.toHaveBeenCalled();
+		expect(win.setFrame).not.toHaveBeenCalled();
 	});
 });
 

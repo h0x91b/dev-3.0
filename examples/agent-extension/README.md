@@ -1,0 +1,8 @@
+# TODO count — a sample dev3 agent part
+
+An agent-only extension: it adds a `count_todos` tool to the agent of every dev3 task (the ones that show a
+conversation instead of a terminal), except tasks on someone else's code, such as PR reviews.
+
+An agent part runs inside dev3 with no sandbox, so the consent dialog lists what it can do before you install it.
+Install: Settings → Extensions → **Install from folder…** → pick this folder (desktop app only).
+How it works and how to write your own: [`docs/extensions.md`](../../docs/extensions.md#the-agent-part-api-140).

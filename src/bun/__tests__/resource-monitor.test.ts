@@ -38,7 +38,7 @@ vi.mock("../system-memory-probe", () => ({
 vi.mock("../data", () => ({
 	loadProjects: vi.fn(async () => []),
 	loadVirtualProjects: vi.fn(async () => []),
-	loadTasks: vi.fn(async () => []),
+	loadTasksUnfiltered: vi.fn(async () => []),
 }));
 
 // Frozen core times by default: no elapsed time means no busy reading, so the
@@ -75,7 +75,7 @@ import { startResourceMonitor, stopResourceMonitor, getResourceUsage, aggregateR
 import { spawn } from "../spawn";
 import { getAllSessionPanePids, clearProcessInfoCache, setNativePaneRecordsReader } from "../port-scanner";
 import { probeMemoryFacts } from "../system-memory-probe";
-import { loadProjects, loadTasks } from "../data";
+import { loadProjects, loadTasksUnfiltered } from "../data";
 import { startSleepInhibitWatch, stopSleepInhibitWatch } from "../caffeinate";
 import type { MemoryFacts } from "../system-memory";
 
@@ -83,7 +83,7 @@ const mockSpawn = spawn as unknown as ReturnType<typeof vi.fn>;
 const mockGetAllSessionPanePids = getAllSessionPanePids as unknown as ReturnType<typeof vi.fn>;
 const mockProbe = probeMemoryFacts as unknown as ReturnType<typeof vi.fn>;
 const mockLoadProjects = loadProjects as unknown as ReturnType<typeof vi.fn>;
-const mockLoadTasks = loadTasks as unknown as ReturnType<typeof vi.fn>;
+const mockLoadTasks = loadTasksUnfiltered as unknown as ReturnType<typeof vi.fn>;
 
 const GIB = 1024 ** 3;
 

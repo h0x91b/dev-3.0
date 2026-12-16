@@ -21,6 +21,7 @@ vi.mock("../../rpc", () => ({
 			setDigitSlots: vi.fn(),
 			createSandboxProject: vi.fn(),
 			checkHarnessReadiness: vi.fn(() => Promise.resolve({ harnesses: [], usable: ["builtin-claude"], noneInstalled: false })),
+			setTaskPriority: vi.fn(async () => []),
 		},
 	},
 }));
@@ -138,6 +139,22 @@ describe("ActivityOverview — sensitive project in streamer mode", () => {
 
 		await screen.findByText("My Project");
 		expect(screen.queryByTestId("activity-row-complete")).not.toBeInTheDocument();
+	});
+
+	it("keeps the row's priority badge read-only so a blurred task cannot be re-prioritised", async () => {
+		setStreamerMode(true);
+		renderWithProjects([sensitive]);
+
+		await screen.findByText("My Project");
+		expect(screen.getByText("P3")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Priority P3/ })).not.toBeInTheDocument();
+	});
+
+	it("keeps the badge a picker on the same project with streamer mode off", async () => {
+		renderWithProjects([sensitive]);
+
+		await screen.findByText("My Project");
+		expect(screen.getByRole("button", { name: /^Priority P3/ })).toBeInTheDocument();
 	});
 
 	it("does not blur a project without the flag", async () => {
@@ -380,7 +397,8 @@ describe("ActivityOverview", () => {
 		const high = await screen.findByText("High priority");
 		const normal = screen.getByText("Normal priority");
 		const low = screen.getByText("Low priority");
-		const highRow = high.closest("button");
+		// The badge is the row's picker, so it sits beside the row button, not inside it.
+		const highRow = high.closest("button")?.parentElement;
 		if (!highRow) throw new Error("Expected high-priority task row");
 
 		expect(screen.getByText("P1")).toBeInTheDocument();
@@ -390,6 +408,22 @@ describe("ActivityOverview", () => {
 		expect(within(highRow).getAllByText("P1")).toHaveLength(1);
 		expect(high.compareDocumentPosition(normal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(normal.compareDocumentPosition(low) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("re-prioritises a row from its badge without opening the task", async () => {
+		mockedApi.request.getAllProjectTasks.mockResolvedValue([
+			{ projectId: "p1", todoCount: 0, tasks: [{ ...mockTask, id: "high", title: "High priority", priority: "P1" }] },
+		]);
+		const navigate = vi.fn();
+		const user = userEvent.setup();
+		renderActivityOverview(navigate);
+		await screen.findByText("High priority");
+
+		await user.click(screen.getByRole("button", { name: /P1/ }));
+		await user.click(screen.getByRole("menuitemradio", { name: /P0/ }));
+
+		expect(mockedApi.request.setTaskPriority).toHaveBeenCalledWith({ taskId: "high", projectId: "p1", priority: "P0" });
+		expect(navigate).not.toHaveBeenCalled();
 	});
 
 	it("sinks a hibernated task below every live one and labels it", async () => {

@@ -53,7 +53,7 @@ export default {
 	app: {
 		name: "dev-3.0",
 		identifier: "dev3.electrobun.dev",
-		version: "1.66.0",
+		version: "1.66.1",
 		// Inbound deep links: `dev3://task/<id>`, `dev3://project/<id>`,
 		// `dev3://new-task?project=<id>&text=<…>`. Electrobun writes CFBundleURLTypes
 		// into Info.plist; macOS only registers it when the app lives in
@@ -113,6 +113,9 @@ export default {
 			// dir when scripts/fetch-bifrost.ts never ran — the app then says the
 			// catalog is unavailable instead of crashing).
 			"dist/bifrost": "bifrost",
+			// The pi SDK chunk for the own harness, imported only by workers/harness-worker.js
+			// (empty dir when pi is not installed) — see scripts/build-harness-chunk.ts.
+			"dist/harness": "harness",
 		},
 		linux: {
 			bundleCEF: false,

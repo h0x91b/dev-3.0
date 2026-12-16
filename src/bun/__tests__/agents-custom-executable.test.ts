@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,11 @@ vi.mock("../account-router", () => ({
 	pickAutoAccount: vi.fn(async () => ({ accountId: state.pickId, reason: { code: "test" } })),
 }));
 
+vi.mock("../agent-transcripts", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../agent-transcripts")>();
+	return { ...actual, claudeConfigDirHasSession: vi.fn(actual.claudeConfigDirHasSession) };
+});
+
 vi.mock("../settings", () => ({
 	loadSettings: vi.fn(async () => state.settings),
 	saveSettings: vi.fn(async () => undefined),
@@ -18,13 +23,17 @@ vi.mock("../agent-accounts", async (importOriginal) => {
 	return {
 		...actual,
 		getActiveClaudeSessionEnv: (id?: string | null) => actual.getActiveClaudeSessionEnv(id, state.paths as import("../agent-accounts").AccountPaths),
+		getClaudeAccountUserEnv: (id: string) => actual.getClaudeAccountUserEnv(id, state.paths as import("../agent-accounts").AccountPaths),
+		claudeAccountForConfigDir: (dir: string) => actual.claudeAccountForConfigDir(dir, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountRegistered: (id: string) => actual.claudeAccountRegistered(id, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountSignedIntoDir: (id: string, dir: string) => actual.claudeAccountSignedIntoDir(id, dir, state.paths as import("../agent-accounts").AccountPaths),
+		otherAccountsEnvCleanup: () => actual.otherAccountsEnvCleanup(state.paths as import("../agent-accounts").AccountPaths),
+		claudeTranscriptConfigDir: (id: string | null) => actual.claudeTranscriptConfigDir(id, state.paths as import("../agent-accounts").AccountPaths),
 		claudeAccountDir: (id: string, paths?: import("../agent-accounts").AccountPaths) => actual.claudeAccountDir(id, paths ?? (state.paths as import("../agent-accounts").AccountPaths)),
 	};
 });
 
-import { claudeAccountDir, prepareClaudeLogin, registerStagedClaudeAccount, importCurrentClaudeAccount, setActiveClaudeAccount, type AccountPaths } from "../agent-accounts";
+import { addClaudeApiProfile, claudeAccountDir, completeAgentDirLogin, prepareAgentDirLogin, prepareClaudeLogin, registerStagedClaudeAccount, importCurrentClaudeAccount, setActiveClaudeAccount, setAgentAccountEnvText, type AccountPaths } from "../agent-accounts";
 import { claudeLaunchKeepsProjectFolder, resolveClaudePickLaunch, resolveCommandForAgent, resolveCommandForProject } from "../agents";
 import type { Project } from "../../shared/types";
 import { ENV_UNSET } from "../../shared/agent-accounts";
@@ -32,6 +41,8 @@ import { DEV3_HOME } from "../paths";
 import { claudeTranscriptDir } from "../../shared/conversation-search-core";
 import { resetStaleAgentPathNoticesForTests } from "../stale-agent-path";
 import { setPushMessage } from "../rpc-handlers/shared-pure";
+import { isAutoAccountDefault, pickAutoAccount } from "../account-router";
+import { claudeConfigDirHasSession } from "../agent-transcripts";
 
 const ctx = { taskTitle: "t", taskDescription: "d", projectName: "p", projectPath: "/p", worktreePath: "/w" };
 let root: string;
@@ -211,6 +222,83 @@ describe("a project that pins its own Claude folder", () => {
 	});
 });
 
+describe("another account's env markers under a picked Claude login", () => {
+	it("never erases a non-backend key the project env sets, while backend keys stay unset", async () => {
+		const paths = state.paths as AccountPaths;
+		mkdirSync(paths.claudeHome, { recursive: true });
+		const add = async () => {
+			const account = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+			writeFileSync(join(claudeAccountDir(account.id, paths), ".claude.json"), "{}");
+			return account;
+		};
+		const [a, b] = [await add(), await add()];
+		setAgentAccountEnvText("claude", a.id, "MY_KEY=a", paths);
+		const projectEnv = { MY_KEY: "project", ANTHROPIC_MODEL: "project-model" };
+		const withProject = await resolveCommandForAgent("builtin-claude", null, ctx, { accountId: b.id, projectEnv });
+		expect(withProject.extraEnv.MY_KEY, "project value reaches the session").toBeUndefined();
+		expect(withProject.extraEnv.ANTHROPIC_MODEL, "project backend key stays unset").toBe(ENV_UNSET);
+		const without = await resolveCommandForAgent("builtin-claude", null, ctx, { accountId: b.id, projectEnv: {} });
+		expect(without.extraEnv.MY_KEY, "no project value: the other account's key is cleared").toBe(ENV_UNSET);
+	});
+});
+
+describe("an API profile's cleared env key and the project env", () => {
+	it("keeps a non-backend key the project env sets, and clears it otherwise", async () => {
+		const paths = state.paths as AccountPaths;
+		mkdirSync(paths.claudeHome, { recursive: true });
+		await addClaudeApiProfile({ apiKey: "sk-test", env: { PROFILE_KEY: "1" } }, paths);
+		const account = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+		writeFileSync(join(claudeAccountDir(account.id, paths), ".claude.json"), "{}");
+		const kept = await resolveCommandForAgent("builtin-claude", null, ctx, { accountId: account.id, projectEnv: { PROFILE_KEY: "project" } });
+		expect(kept.extraEnv.PROFILE_KEY, "project value reaches the session").toBeUndefined();
+		const cleared = await resolveCommandForAgent("builtin-claude", null, ctx, { accountId: account.id, projectEnv: {} });
+		expect(cleared.extraEnv.PROFILE_KEY, "no project value: the profile's key is cleared").toBe(ENV_UNSET);
+	});
+});
+
+describe("another kind's account env on a Claude launch with no Claude account", () => {
+	async function addOmpAccountWithBaseUrl(): Promise<void> {
+		const paths = { ...(state.paths as AccountPaths), ompAgentHome: join(root, ".omp", "agent"), piAgentHome: join(root, ".pi", "agent") };
+		state.paths = paths;
+		const { accountId } = await prepareAgentDirLogin("omp", paths);
+		const omp = await completeAgentDirLogin("omp", accountId, paths, async () => [{ provider: "openai-codex", identityKey: "email:a@example.com", orgName: null }]);
+		setAgentAccountEnvText("omp", omp.id, "ANTHROPIC_BASE_URL=https://omp.example.com", paths);
+	}
+
+	afterEach(() => vi.unstubAllEnvs());
+
+	it("keeps the project's value of the key", async () => {
+		await addOmpAccountWithBaseUrl();
+		const resolved = await resolveCommandForAgent("builtin-claude", null, ctx, { projectEnv: { ANTHROPIC_BASE_URL: "https://proxy.example.com" } });
+		expect(resolved.extraEnv.ANTHROPIC_BASE_URL).toBeUndefined();
+	});
+
+	it("restores a shell ANTHROPIC_MODEL without reading it as an override of the preset's --model", async () => {
+		const paths = { ...(state.paths as AccountPaths), ompAgentHome: join(root, ".omp", "agent"), piAgentHome: join(root, ".pi", "agent") };
+		state.paths = paths;
+		const { accountId } = await prepareAgentDirLogin("omp", paths);
+		const omp = await completeAgentDirLogin("omp", accountId, paths, async () => [{ provider: "openai-codex", identityKey: "email:a@example.com", orgName: null }]);
+		setAgentAccountEnvText("omp", omp.id, "ANTHROPIC_MODEL=account-model", paths);
+		vi.stubEnv("ANTHROPIC_MODEL", "shell-default");
+		const withShell = await resolveCommandForAgent("builtin-claude", null, ctx, {});
+		vi.stubEnv("ANTHROPIC_MODEL", undefined);
+		const without = await resolveCommandForAgent("builtin-claude", null, ctx, {});
+		expect(withShell.extraEnv.ANTHROPIC_MODEL, "restored for the session").toBe("shell-default");
+		expect(withShell.command).not.toContain("shell-default");
+		expect(withShell.command, "same command as without the shell value").toBe(without.command);
+	});
+
+	it("clears the key without a project value, or restores the shell's", async () => {
+		await addOmpAccountWithBaseUrl();
+		vi.stubEnv("ANTHROPIC_BASE_URL", undefined);
+		const cleared = await resolveCommandForAgent("builtin-claude", null, ctx, { projectEnv: {} });
+		expect(cleared.extraEnv.ANTHROPIC_BASE_URL).toBe(ENV_UNSET);
+		vi.stubEnv("ANTHROPIC_BASE_URL", "https://shell.example.com");
+		const restored = await resolveCommandForAgent("builtin-claude", null, ctx, { projectEnv: {} });
+		expect(restored.extraEnv.ANTHROPIC_BASE_URL).toBe("https://shell.example.com");
+	});
+});
+
 describe("an account the project's own Claude folder is signed in to", () => {
 	const login = (accountUuid: string, organizationUuid = "org-1") =>
 		JSON.stringify({ oauthAccount: { emailAddress: "me@example.com", accountUuid, organizationUuid } });
@@ -288,6 +376,40 @@ describe("an account the project's own Claude folder is signed in to", () => {
 		expect(fromProject.extraEnv.CLAUDE_CODE_USE_BEDROCK, "project default").toBe(ENV_UNSET);
 	});
 
+	it("applies the picked account's own env vars while keeping the project folder, over another account's markers", async () => {
+		const paths = state.paths as AccountPaths;
+		const { account } = await accountSignedInAs("person-1");
+		const { account: other } = await accountSignedInAs("person-2");
+		setAgentAccountEnvText("claude", account.id, "MY_PROFILE=a", paths);
+		setAgentAccountEnvText("claude", other.id, "OTHER_PROFILE=b", paths);
+		const kept = await resolveCommandForAgent("builtin-claude", null, ctx, { accountId: account.id, projectEnv });
+		expect(kept.projectLoginKept).toBe(true);
+		expect(kept.extraEnv.CLAUDE_CONFIG_DIR).toBe(projectDir);
+		expect(kept.extraEnv.MY_PROFILE, "the picked account's var").toBe("a");
+		expect(kept.extraEnv.OTHER_PROFILE, "another account's var").toBe(ENV_UNSET);
+	});
+
+	it("applies the folder's account env on a resume with no account and on a fresh launch with no pick", async () => {
+		const paths = state.paths as AccountPaths;
+		const { account } = await accountSignedInAs("person-1");
+		setAgentAccountEnvText("claude", account.id, "MY_PROFILE=a", paths);
+		const resumed = await resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, accountFromStore: true, projectLogin: true, projectEnv });
+		expect(resumed.projectLoginKept).toBe(true);
+		expect(resumed.extraEnv.MY_PROFILE, "resume").toBe("a");
+		const fresh = await resolveCommandForAgent("builtin-claude", null, ctx, { projectEnv });
+		expect(fresh.extraEnv.CLAUDE_CONFIG_DIR).toBe(projectDir);
+		expect(fresh.extraEnv.MY_PROFILE, "fresh launch, no pick").toBe("a");
+	});
+
+	it("leaves a pinned folder that is no account's login as it was", async () => {
+		const paths = state.paths as AccountPaths;
+		const { account } = await accountSignedInAs("person-2");
+		setAgentAccountEnvText("claude", account.id, "MY_PROFILE=a", paths);
+		const fresh = await resolveCommandForAgent("builtin-claude", null, ctx, { projectEnv });
+		expect(fresh.extraEnv.CLAUDE_CONFIG_DIR).toBe(projectDir);
+		expect(fresh.extraEnv.MY_PROFILE, "another account's var stays unset").toBe(ENV_UNSET);
+	});
+
 	it("uses the account's own folder when the project folder is signed in to someone else, or the same person in another org", async () => {
 		const { account, dir } = await accountSignedInAs("person-2");
 		const resolved = await resolveCommandForAgent("builtin-claude", null, ctx, { accountId: account.id, projectEnv });
@@ -359,5 +481,175 @@ describe("an account the project's own Claude folder is signed in to", () => {
 		await expect(resolveClaudePickLaunch(other.id, where)).resolves.toEqual({ projectFolder: false, keepsProjectBackend: false });
 		await expect(resolveClaudePickLaunch(account.id, { ...where, resume: true, sessionId: "elsewhere" })).resolves.toMatchObject({ projectFolder: false });
 		await expect(resolveClaudePickLaunch(account.id, { ...where, resume: true, sessionId: "s-4" })).resolves.toMatchObject({ projectFolder: true });
+	});
+});
+
+describe("a resume that has no saved account", () => {
+	const routing = { exclusions: [], reservationKey: "k", claudeConfigPinned: false };
+	async function twoAccounts() {
+		const paths = state.paths as AccountPaths;
+		mkdirSync(paths.claudeHome, { recursive: true });
+		const picked = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+		const saved = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+		state.pickId = picked.id;
+		vi.mocked(pickAutoAccount).mockClear();
+		return { paths, picked, saved };
+	}
+
+	it("routes a Claude resume through Auto, not through the registry default", async () => {
+		const { paths, picked } = await twoAccounts();
+		const resolved = await resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, sessionId: "s-1", autoRouting: routing });
+		expect(resolved.accountPick?.accountId).toBe(picked.id);
+		expect(resolved.resolvedAccountId).toBe(picked.id);
+		expect(resolved.extraEnv.CLAUDE_CONFIG_DIR).toBe(claudeAccountDir(picked.id, paths));
+	});
+
+	it("fails the launch when Auto has nothing eligible, with no fallback to the default", async () => {
+		await twoAccounts();
+		vi.mocked(pickAutoAccount).mockRejectedValueOnce(new Error("nothing eligible"));
+		await expect(resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, sessionId: "s-1", autoRouting: routing })).rejects.toThrow("nothing eligible");
+	});
+
+	it("keeps the default when Auto is off", async () => {
+		await twoAccounts();
+		vi.mocked(isAutoAccountDefault).mockResolvedValueOnce(false);
+		const resolved = await resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, sessionId: "s-1", autoRouting: routing });
+		expect(pickAutoAccount).not.toHaveBeenCalled();
+		expect(resolved.accountPick).toBeUndefined();
+	});
+
+	it("keeps a saved Claude account as it is", async () => {
+		const { paths, saved } = await twoAccounts();
+		const resolved = await resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, sessionId: "s-1", accountId: saved.id, accountFromStore: true, autoRouting: routing });
+		expect(pickAutoAccount).not.toHaveBeenCalled();
+		expect(resolved.accountPick).toBeUndefined();
+		expect(resolved.extraEnv.CLAUDE_CONFIG_DIR).toBe(claudeAccountDir(saved.id, paths));
+	});
+
+	describe("that Auto routes", () => {
+		const SESSION = "5e5510a1-0000-4000-8000-000000000001";
+		/** Auto's candidates in rank order: the pick is the first one the launch's filter accepts. */
+		async function pickFirstUsable(candidates: Array<string | null>, opts: Parameters<typeof pickAutoAccount>[0]) {
+			for (const accountId of candidates) {
+				if (!opts.canUse || (await opts.canUse(accountId))) return { accountId, label: "", reason: { code: "test" } } as never;
+			}
+			throw new Error("nothing eligible");
+		}
+		function makeEmptyFolder(): string {
+			const own = join(root, "bare-folder");
+			mkdirSync(own, { recursive: true });
+			return own;
+		}
+		/** A slot the user's own tool relinked to a folder that keeps its own, empty history. */
+		async function linkedSlot(paths: AccountPaths) {
+			const slot = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+			const own = join(root, "their-folder");
+			mkdirSync(join(own, "projects", "other"), { recursive: true });
+			rmSync(claudeAccountDir(slot.id, paths), { recursive: true });
+			symlinkSync(own, claudeAccountDir(slot.id, paths), "dir");
+			return slot;
+		}
+		async function arrange() {
+			const paths = state.paths as AccountPaths;
+			mkdirSync(join(paths.claudeHome, "projects", "-repo"), { recursive: true });
+			writeFileSync(join(paths.claudeHome, "projects", "-repo", `${SESSION}.jsonl`), "{}\n");
+			const { picked } = await twoAccounts();
+			return { paths, shared: picked, linked: await linkedSlot(paths) };
+		}
+		const resume = (sessionId?: string) => resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, ...(sessionId ? { sessionId } : {}), autoRouting: routing });
+
+		it("skips a linked slot with its own history and picks one that shares the store", async () => {
+			const { paths, shared, linked } = await arrange();
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([linked.id, shared.id], opts));
+			const resolved = await resume(SESSION);
+			expect(resolved.accountPick?.accountId).toBe(shared.id);
+			expect(resolved.extraEnv.CLAUDE_CONFIG_DIR).toBe(claudeAccountDir(shared.id, paths));
+		});
+
+		it("accepts the system login when its own folder holds the conversation", async () => {
+			const { linked } = await arrange();
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([linked.id, null], opts));
+			expect((await resume(SESSION)).accountPick?.accountId).toBeNull();
+		});
+
+		it("picks a managed account whose projects link was never backfilled, judged by the system store", async () => {
+			const paths = state.paths as AccountPaths;
+			mkdirSync(paths.claudeHome, { recursive: true });
+			const account = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+			mkdirSync(join(paths.claudeHome, "projects", "-repo"), { recursive: true });
+			writeFileSync(join(paths.claudeHome, "projects", "-repo", `${SESSION}.jsonl`), "{}\n");
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([account.id], opts));
+			expect((await resume(SESSION)).accountPick?.accountId).toBe(account.id);
+		});
+
+		it("still rejects a linked slot with no store of its own", async () => {
+			const paths = state.paths as AccountPaths;
+			mkdirSync(join(paths.claudeHome, "projects", "-repo"), { recursive: true });
+			writeFileSync(join(paths.claudeHome, "projects", "-repo", `${SESSION}.jsonl`), "{}\n");
+			const slot = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+			rmSync(claudeAccountDir(slot.id, paths), { recursive: true });
+			symlinkSync(makeEmptyFolder(), claudeAccountDir(slot.id, paths), "dir");
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([slot.id], opts));
+			await expect(resume(SESSION)).rejects.toThrow("nothing eligible");
+		});
+
+		it("scans a projects store shared by several accounts once per routing call", async () => {
+			const { paths, shared } = await arrange();
+			const second = registerStagedClaudeAccount((await prepareClaudeLogin(paths)).accountId, paths);
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => {
+				expect(await opts.canUse?.(shared.id)).toBe(true);
+				expect(await opts.canUse?.(second.id)).toBe(true);
+				return { accountId: second.id, label: "", reason: { code: "test" } } as never;
+			});
+			vi.mocked(claudeConfigDirHasSession).mockClear();
+			await resume(SESSION);
+			expect(claudeConfigDirHasSession).toHaveBeenCalledTimes(1);
+		});
+
+		it("fails when no login can see it", async () => {
+			const { linked } = await arrange();
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([linked.id], opts));
+			await expect(resume(SESSION)).rejects.toThrow("nothing eligible");
+		});
+
+		it("routes a resume with no conversation id only onto an account that holds a transcript of this worktree", async () => {
+			const { paths, shared, linked } = await arrange();
+			mkdirSync(claudeTranscriptDir(paths.claudeHome, ctx.worktreePath), { recursive: true });
+			writeFileSync(join(claudeTranscriptDir(paths.claudeHome, ctx.worktreePath), "older.jsonl"), "{}\n");
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([linked.id, shared.id], opts));
+			expect((await resume()).accountPick?.accountId).toBe(shared.id);
+
+			vi.mocked(pickAutoAccount).mockImplementationOnce(async (opts) => pickFirstUsable([linked.id], opts));
+			await expect(resume()).rejects.toThrow("nothing eligible");
+		});
+
+		it("puts no filter on a new conversation started under a resume", async () => {
+			await arrange();
+			await resolveCommandForAgent("builtin-claude", null, ctx, { sessionId: "brand-new", autoRouting: routing });
+			expect(vi.mocked(pickAutoAccount).mock.calls[0][0]).not.toHaveProperty("canUse");
+		});
+	});
+
+	it("keeps the system login when the resume names it", async () => {
+		await twoAccounts();
+		const resolved = await resolveCommandForAgent("builtin-claude", null, ctx, { resume: true, sessionId: "s-1", accountId: null, autoRouting: routing });
+		expect(pickAutoAccount).not.toHaveBeenCalled();
+		expect(resolved.accountPick).toBeUndefined();
+		expect(resolved.resolvedAccountId).toBeNull();
+	});
+
+	it("routes a Codex session that starts a new conversation under a resume", async () => {
+		await twoAccounts();
+		state.pickId = null;
+		const resolved = await resolveCommandForAgent("builtin-codex", null, ctx, { sessionId: "new-conversation", autoRouting: routing });
+		expect(pickAutoAccount).toHaveBeenCalledTimes(1);
+		expect(resolved.accountPick?.accountId).toBeNull();
+	});
+
+	it("never routes a Codex resume, since its conversation lives in the account's home", async () => {
+		await twoAccounts();
+		const resolved = await resolveCommandForAgent("builtin-codex", null, ctx, { resume: true, sessionId: "s-1", autoRouting: routing });
+		expect(pickAutoAccount).not.toHaveBeenCalled();
+		expect(resolved.accountPick).toBeUndefined();
 	});
 });

@@ -281,6 +281,18 @@ describe("task lifecycle transition table", () => {
 		expect(lateSuccess.effects).toEqual([]);
 	});
 
+	it("changes only the status of a card kept in its custom column, without relaunching that column's agent", () => {
+		const inColumn = state("in-progress", { column: { status: "in-progress", customColumnId: "col-1" } });
+		const stopped = transition(inColumn, { type: "moveRequested", target: { status: "review-by-user" } });
+
+		expect(stopped.next.column).toEqual({ status: "review-by-user", customColumnId: "col-1" });
+		expect(stopped.effects).toContainEqual(expect.objectContaining({ type: "persistColumn", patch: "statusOnly" }));
+		expect(stopped.effects.some((effect) => effect.type === "launchColumnAgent")).toBe(false);
+
+		const entered = transition(state("in-progress"), { type: "moveRequested", target: { customColumnId: "col-1" } });
+		expect(entered.effects.some((effect) => effect.type === "launchColumnAgent")).toBe(true);
+	});
+
 	it("keeps a manual column move when background preparation finishes", () => {
 		const preparing = state("in-progress", {
 			runtime: {
@@ -351,6 +363,25 @@ describe("task lifecycle transition table", () => {
 		expect(dismisses("completed", "review-by-user", "fix/thing"), "reopen").toBe(true);
 		expect(dismisses("todo", "in-progress", "feat/thing"), "first start").toBe(false);
 		expect(dismisses("completed", "review-by-user", null, false), "virtual project, no branch").toBe(false);
+	});
+
+	it("queues the launch prompt only on a first start from To Do, never on a reopen", () => {
+		const queues = (origin: "completed" | "todo") => {
+			const preparing = state("in-progress", {
+				runtime: { phase: "preparing", stage: "creating-worktree", runId: "run", origin: { status: origin, customColumnId: null } },
+			});
+			return transition(preparing, {
+				type: "preparationSucceeded",
+				runId: "run",
+				worktreePath: "/tmp/wt",
+				branchName: "b",
+				origin: { status: origin, customColumnId: null },
+				target: { status: "in-progress", customColumnId: null },
+				mode: "activation",
+			}).effects.some((effect) => effect.type === "queueLaunchPrompt");
+		};
+		expect(queues("todo"), "first start").toBe(true);
+		expect(queues("completed"), "reopen").toBe(false);
 	});
 
 	it("clears a deleted custom column without launching the built-in agent, and on a terminal task without repeating teardown", () => {

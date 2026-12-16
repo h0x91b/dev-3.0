@@ -1,4 +1,5 @@
 import type { ExternalApp, GlobalSettings } from "../../../shared/types";
+import { isPlainAppName } from "../../../shared/external-apps";
 import type { TFunction } from "../../i18n";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
@@ -80,6 +81,8 @@ export default function WorkspaceSettingsSection({
 								/>
 								<input
 									type="text"
+									aria-invalid={!isPlainAppName(app.macAppName) || undefined}
+									aria-describedby={!isPlainAppName(app.macAppName) ? `external-app-name-problem-${app.id}` : undefined}
 									value={app.macAppName}
 									onChange={(event) =>
 										onUpdateExternalApp(app.id, {
@@ -92,6 +95,11 @@ export default function WorkspaceSettingsSection({
 									spellCheck={false}
 									className="w-full px-3 py-1.5 bg-elevated border border-edge rounded-lg text-fg text-sm font-mono placeholder-fg-muted outline-none focus:border-accent/40 transition-colors"
 								/>
+								{!isPlainAppName(app.macAppName) && (
+									<p id={`external-app-name-problem-${app.id}`} className="text-danger text-xs" data-testid="external-app-name-problem">
+										{t("settings.externalAppMacNameInvalid")}
+									</p>
+								)}
 							</div>
 							<button
 								onClick={() => onDeleteExternalApp(app.id)}

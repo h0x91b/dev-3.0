@@ -240,6 +240,9 @@ const COMMANDS: CommandHelp[] = [
 					"                      the approval dialog (ids from `dev3 agent list`). The user",
 					"                      can still pick another; unknown/mismatched ids fail.",
 					"                      With --start-after: the agent the delayed launch uses.",
+					"                      Omitted, it reuses the awaited task's agent (and its account",
+					"                      when set outside a task, or once the user pre-approves),",
+					"                      unless this task has its own agent or is a coordinator.",
 					"--depends-on <id>[,<id>...]  Tasks on the same board this one depends on (seq:3,seq:5).",
 					"                      It only orders and warns: the card shows \"Blocked by\" until all",
 					"                      are done, and `tasks list` says blocked or ready. Nothing starts by itself,",
@@ -251,12 +254,13 @@ const COMMANDS: CommandHelp[] = [
 					"                      deleted prerequisite starts nothing and flags the card.",
 					"                      Run inside a task, the start asks the user first, like",
 					"                      `task move --status in-progress` does; outside one it starts directly.",
+					"                      Only the user can switch that question off, on the card.",
 				],
 			},
 			{
 				name: "update",
-				usage: 'dev3 task update [<id>] [--title "..."] [--description "..." | --description -] [--priority P0..P4] [--manual-completion on|off] [--self-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>[,<id>...]]] [--start-after <id> [--until completed|merged] [--agent <id> [--config <id>]] | --no-start-after]',
-				summary: "Update a task's title, description, priority, completion policy, type, epic, dependencies, or start-after condition.",
+				usage: 'dev3 task update [<id>] [--title "..."] [--description "..." | --description -] [--priority P0..P4] [--manual-completion on|off] [--self-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>[,<id>...]]] [--start-after <id> [--until completed|merged] [--agent <id> [--config <id>]] | --no-start-after] [--branch <ref> | --no-branch]',
+				summary: "Update a task's title, description, priority, completion policy, type, epic, dependencies, start-after condition, or start branch.",
 				details: [
 					"--title <text>        New title (cannot be empty).",
 					'--description <text>  New description ("" clears it); use - to read it from stdin.',
@@ -286,6 +290,10 @@ const COMMANDS: CommandHelp[] = [
 					"                      as `task create --start-after`, --agent/--config included.",
 					"                      The awaited task also counts as a dependency while the condition is set.",
 					"--no-start-after      Drop the condition; the task waits for a manual start again.",
+					"--branch <ref>        Change the ref a To Do task starts on (`origin/feat/x`, a fork's",
+					"                      `owner/feat/x`, a local branch); it must exist locally. Use it when",
+					"                      the old start branch was deleted. Exit 18 if the ref does not resolve.",
+					"--no-branch           Clear the start ref: the task starts a new branch from the base branch.",
 					"--force               Overwrite a user-edited title (diagnostics only — avoid).",
 				],
 			},
@@ -356,7 +364,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "wake",
-				usage: "dev3 task wake [<id>] [--task <id>] --resume [--allow-agent-latest] [--account <id|system>] | --shell [--reason <text>] [--json]",
+				usage: "dev3 task wake [<id>] [--task <id>] --resume [--allow-agent-latest] [--account <id|system>] | --shell [--reason <text>] [--json]   (a dev3 task: no flag)",
 				summary: "Wake a hibernated task — the wake screen's two buttons.",
 				details: [
 					"--resume        Wake and resume the agent's saved conversation; same outcome, output",
@@ -935,8 +943,14 @@ const COMMANDS: CommandHelp[] = [
 			"             it is reclaimable: orphaned directories with no",
 			"             task record, worktrees whose teardown never finished, and",
 			"             old diffs/logs of finished tasks. Report-only by default.",
+			"             Also lists dev3 conversation folders",
+			"             (<project data>/harness/<task id>), kept until the",
+			"             task is deleted.",
 			"  --prune-orphans       Delete orphaned directories and finish the",
-			"                        abandoned teardowns.",
+			"                        abandoned teardowns. Also deletes dev3",
+			"                        conversation folders no task record names,",
+			"                        unchanged for a day; none while any task",
+			"                        file is unreadable. Never by age or daily.",
 			"  --prune-older-than D  Delete what no open task owns and was last",
 			"                        touched over D ago (30d, 2w, 6m, 1y): orphans,",
 			"                        unfinished teardowns, old diffs/logs. dev3 runs",
@@ -1465,6 +1479,7 @@ const COMMANDS: CommandHelp[] = [
 					"                 watch, so subscribe after the push you wait for (the message names the SHA).",
 					"                 Its merge offers no completion of your task. Your own branch's PR behaves as",
 					"                 without --pr. No such PR exits 38; already merged or closed exits 43.",
+					"                 A PR in another repository cannot be watched: a URL or owner/repo#N is refused.",
 					"--off [--pr <N>] Remove every watch of the task, or only those on PR N. --list prints them.",
 					"The command stores the subscription in the app and exits; dev3 types the message into",
 					"this agent when it is quiet. Never poll `gh` or set a timer for it.",
@@ -1594,7 +1609,7 @@ export function renderHelp(command: string, subcommand?: string): string | null 
 }
 
 /** Commands that render their own (richer) --help inside their handlers. */
-const OWNS_HELP = new Set(["remote", "gui", "update"]);
+export const OWNS_HELP = new Set(["remote", "gui", "update"]);
 
 /**
  * What `main()` should do about `--help` for a given argv (minus the leading

@@ -2,8 +2,7 @@ import { useSyncExternalStore } from "react";
 import { useT } from "../i18n";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
-import { isBuiltinItem } from "../plugins/SlotItems";
-import type { SlotEntry } from "../plugins/slot-registry";
+import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
 import { getSettingsSectionsRegistry, type SettingsSectionItem, type SettingsSectionRegion } from "./registry";
 
 /** Every registered settings section, all categories, in page order. */

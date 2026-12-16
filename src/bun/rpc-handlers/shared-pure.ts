@@ -21,6 +21,7 @@ import { closeSync, constants as fsConstants, fchmodSync, ftruncateSync, openSyn
 import { delimiter, dirname, join, resolve } from "node:path";
 import { whichSync } from "../which";
 import { isExecutableFile } from "../executable";
+import { pushNamesHiddenHarnessTask } from "../harness-visibility";
 
 export const log = createLogger("rpc");
 
@@ -145,6 +146,8 @@ export function buildCmdScript(
 		shellPath?: string;
 		/** argv run on every exit with the exit code appended — `agentExitReportArgv`. */
 		exitReport?: string[];
+		/** Hold `option` at "1" in this tmux pane exactly while the agent process runs. */
+		agentLiveFlag?: { tmuxBinary: string; option: string };
 	},
 ): string {
 	const d = launchDialect();
@@ -157,13 +160,18 @@ export function buildCmdScript(
 		blankBefore: true,
 		args: [d.exitCodeArg("__EC")],
 	});
+	const live = options?.agentLiveFlag;
 	const preamble = [
 		...d.header(),
 		...(titleLine ? [titleLine] : []),
 		...exportLines,
 		...d.saveTerminalState(),
+		...(live ? d.markAgentLive(live.tmuxBinary, live.option, true) : []),
 		...d.announceAndRun(`Starting: ${tmuxCmd}`, tmuxCmd),
 		d.captureExitCode("__EC"),
+		// Unset first, then drain: a quote refused after the unset never arrives, and one that
+		// slipped in while the agent was exiting is thrown away instead of reaching the shell.
+		...(live ? [...d.markAgentLive(live.tmuxBinary, live.option, false), ...d.discardPendingInput()] : []),
 		...d.restoreTerminalState(),
 		...(options?.exitReport ? [`${d.runCommand(options.exitReport)} ${d.exitCodeArg("__EC")}`] : []),
 	];
@@ -536,6 +544,8 @@ let pushMessage: ((name: string, payload: any) => void) | null = null;
 export function setPushMessage(fn: (name: string, payload: any) => void): void {
 	pushMessageRaw = fn;
 	pushMessage = (name, payload) => {
+		// The push seam of the own-harness filter: a hidden harness task leaves no trace in any window, browser or peer.
+		if (pushNamesHiddenHarnessTask(payload)) return;
 		fn(name, payload);
 		if (name === "taskUpdated" || name === "projectUpdated" || name === "projectAdded" || name === "taskRemoved" || name === "spacesUpdated" || name === "agentMessageLogChanged") {
 			const params: Record<string, string> = { event: name };

@@ -11,6 +11,7 @@ import { ToggleSwitch } from "./fields";
 const KINDS: { kind: RoutableAccountKind; name: string }[] = [
 	{ kind: "claude", name: "Claude Code" },
 	{ kind: "codex", name: "Codex" },
+	{ kind: "agy", name: "Antigravity" },
 ];
 
 interface Login {
@@ -21,9 +22,11 @@ interface Login {
 
 function subscriptionLogins(state: AgentAccountsState, kind: RoutableAccountKind, systemLabel: string): Login[] {
 	const managed = state[kind].accounts
-		.filter((a) => a.auth !== "api")
+		// An agy account that is not signed in is never routed, so it gets no switch.
+		.filter((a) => a.auth !== "api" && (kind !== "agy" || a.identity))
 		.map((a) => ({ key: exclusionKey(kind, a.id), label: a.label, sub: a.identity?.email ?? null }));
-	const identity = kind === "claude" ? state.claude.systemIdentity : state.codex.currentIdentity;
+	// agy's system login is not routed: its email is not readable.
+	const identity = kind === "claude" ? state.claude.systemIdentity : kind === "codex" ? state.codex.currentIdentity : null;
 	// Auto never picks a default login that is a managed account's identity, so it gets no switch.
 	if (!identity || (kind === "codex" && managedCodexTwin(state))) return managed;
 	return [...managed, { key: exclusionKey(kind, null), label: systemLabel, sub: identity.email }];
@@ -68,7 +71,7 @@ export function AutoAccountExclusions({
 	if (groups.length === 0) return null;
 
 	const excluded = new Set(project.autoAccountExclusions ?? []);
-	const excludedEverywhere = new Set([...(state.claude.autoExcluded ?? []), ...(state.codex.autoExcluded ?? [])]);
+	const excludedEverywhere = new Set([...(state.claude.autoExcluded ?? []), ...(state.codex.autoExcluded ?? []), ...(state.agy.autoExcluded ?? [])]);
 	const toggle = (key: string) => {
 		const next = new Set(excluded);
 		if (next.has(key)) next.delete(key);

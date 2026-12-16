@@ -10,6 +10,8 @@ reasoning (48 of 50 dates), so the record wins and this file stays an index. Wri
 in full only while no record exists — the case for 84 below, whose reasoning lives nowhere
 else, so never compact them by deleting it.
 
+2026-12-16 - A task's priority badge is its picker everywhere but the `#ref` preview (yaml `priority_badge_picker`). Why: decisions/2026/12/16/priority-badge-is-a-picker-everywhere.md.
+
 2026-11-21 - Named saved views are presets atop the board view `Select` (bible §5.11, yaml `board_view_host`). Why: decisions/2026/11/21/named-saved-views-are-presets.md.
 
 ## 2026-11-09 — Completion asks: dialog by default, a bar in the agent's pane on request
@@ -264,9 +266,7 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 - **Why:** reviewers want a comment delivered as soon as it is written, and a batch that still carries already-sent comments makes the agent re-handle them. Rejected: keeping send batch-only (the reported pain) and hiding sent comments from the card (they must stay visible and re-readable).
 - **Status:** Decided. Evidence: `src/mainview/components/TaskDiffViewer.tsx`, `src/mainview/components/pr-review/GithubThreadView.tsx`.
 
-## 2026-08-03 — A shortcut has a primary slot and an alias slot; presets are not a way to turn shortcuts off
-- **Rule:** every shortcut carries two independently-editable slots (primary + optional alias) rather than a flat binding list, and a per-shortcut editor replaces any "compatibility preset" toggle — the iTerm2 preset and its three checkboxes (Settings, ⓘ popover, native Terminal ▸ Keyboard Mode) are deleted, it.
-- **Why:** `decisions/2026/08/03/shortcut-slots-and-no-iterm2-preset.md`.
+2026-08-03 - Every shortcut has a primary + an alias slot; no compatibility presets (bible §5.2). Why: decisions/2026/08/03/shortcut-slots-and-no-iterm2-preset.md.
 
 2026-08-02 — `keymap.ts` dispatches (`matchesShortcut`); rebinding lives in Settings → Keyboard, the ⌘/ overlay stays read-only. Bible §5.2, yaml `surfaces.keyboard_shortcuts_editor`. Supersedes the dispatch half of 2026-06-19.
 
@@ -282,11 +282,7 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 - **Why:** the 2026-06-10 completion rule bundled identity and severity, so a second instance (an agent asking to *start* a task, reversible and creating state) would have shipped a red button for a safe action, wasting the danger token. Rejected: extending `confirm()` to host the agent picker — a boolean service turned form host.
 - **Status:** Implemented. Evidence: `AgentLaunchRequestModal.tsx`, `TaskDialogSubjectCard.tsx`, `confirm.tsx`, `agent-requests.ts`, `cli-socket/approvals.ts`. Extends the 2026-06-10 entry.
 
-## 2026-07-30 — Capacity telemetry is permanent header chrome; faults are not
-
-- **Rule:** Host-machine capacity (memory headroom) gets **one** permanent global-header readout at every width — framed as headroom *left*, coloured by the OS's own pressure verdict — plus a non-blocking banner at the launch decision point. Capped at one; a second ambient readout folds into the narrow sheet. Bible §5, §10 row `ambient resource telemetry`, §12.6.
-- **Why:** §5.5 keeps *faults* (transport health, diagnostics) as conditional chrome for a clean happy path, which reads as forbidding this widget — but capacity is a continuous decision input: the user learns *normal* only by seeing it while nothing is wrong, even with zero tasks running. Same class as the always-on prevent-sleep toggle, not an error indicator. Rejected: a pressure-only conditional pill (too late to inform a launch), folding it into the narrow kebab (kills the signal when screen is scarce and load high), and colouring by an invented percentage threshold (meaningless from 8 GB to 512 GB).
-- **Status:** Proposed. Evidence: `GlobalHeader.tsx`, `PreventSleepToggle.tsx` (`--awake` precedent), `BottomSheet.tsx`, `SiblingPopover.tsx` (popover row → navigate precedent).
+2026-07-30 — Capacity telemetry is permanent header chrome; faults are not (bible §5, §10 `ambient resource telemetry`, §12.6).
 
 ## 2026-07-30 — Hibernated is a card state, not a column or a card action
 - **Why:** `decisions/2026/07/31/task-hibernation-property-not-runtime-phase.md`.
@@ -306,11 +302,7 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 
 - Rule lives in yaml `surfaces.task_artifact_viewer.security`; why in `decisions/2026/07/30/multifile-artifact-bundles.md`. Supersedes the 2026-07-09 entry's security/export details.
 
-## 2026-07-28 — A lifecycle split-control counts as ONE task-card inline action
-
-- **Rule:** The card's status control may carry a second half that commits the pipeline's own terminal move (today: a ✓ straight to Completed) and still spends one slot of the §9 `max_inline_actions: 2` budget — but only when it is glued to the status trigger, shares its hover surface, is desktop-only (the narrow path stays the BottomSheet's promoted Completed row, ≥44px), and hides whenever `getAllowedTransitions` forbids the target. Anything not on the object's own lifecycle is a normal action and costs its own slot.
-- **Why:** Completing was two clicks on the densest surface, and a standalone card button is exactly the toolbar-button-creep the budget exists to stop; scoping the exception to the control's own lifecycle move keeps it from becoming the loophole. A duplicate "Complete task" CTA under the menu was rejected — the Completed row is promoted (success role + ✓) instead of doubled. Confirmation is unchanged: `moveTaskToStatus` → `confirmTaskCompletion`.
-- **Status:** Observed. Evidence: `PipelineRing.tsx`, `PipelineDropdown.tsx`, `TaskCard.tsx`, `TaskHeader.tsx`, bible §9/§11.
+2026-07-28 — A lifecycle split-control counts as ONE task-card inline action (bible §9/§11).
 
 ## 2026-07-25 — Transport health is a docked pill + per-screen fetch states, not a banner
 
@@ -330,11 +322,7 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 - **Rule:** Identity-bearing display values (emails, account labels, orgs, home-dir paths, tunnel URLs, QR) must carry `streamer-private`/`streamer-private-media` — bible §10.
 - **Why:** `decisions/2026/07/23/streamer-mode-css-blur-masking.md`.
 
-## 2026-07-21 — Inline-help coverage floor is a positive manifest (REQUIRED_HELP_SURFACES)
-
-- **Rule:** `help.ts` exports `REQUIRED_HELP_SURFACES`, the curated list of canonical §5 surfaces/sections; `help.test.ts` asserts each resolves to a topic AND mounts a reachable zone, in addition to the existing dangling/orphan checks. Closing the pre-doctrine backlog wired ~20 new topics (viewers, config modals, project-settings tabs, two settings sub-sections, diff files/PR-conversation, inspector notes/metadata).
-- **Why:** The dangling/orphan checks only police *referenced* ids, so a surface with no help id at all was invisible — many pre-§5.4 surfaces carried zero help and read as "fine". A positive floor makes "help is owed" enforceable (keymap.ts-style lockstep). Rejected: a permanent (i) per field (creep — help mode covers dense/headerless zones) and enumerating every sub-zone (floor tracks surfaces, not sub-zones).
-- **Status:** Implemented. Evidence: `help.ts` (`REQUIRED_HELP_SURFACES`), `__tests__/help.test.ts`, bible §5.4 (coverage floor), yaml `surfaces.inline_help.doctrine.coverage_floor`.
+2026-07-21 — Inline-help coverage floor is a positive manifest (`REQUIRED_HELP_SURFACES`); rule now lives in bible §5.4 (coverage floor) and yaml `surfaces.inline_help.doctrine.coverage_floor`.
 
 ## 2026-07-20 — Active-tasks split is gated by viewport width, not browser mode
 
@@ -746,21 +734,15 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 - **Rule:** `<seq:N>` / `<pr:N>` become inline links in description, notes, overview, traffic detail, transcripts and the terminal; toasts and clickable list rows stay plain. Bible §10.
 - **Why:** one token beats four prose forms and `#N` collides with GitHub. Rejected chips under the text (loses the sentence). `decisions/2026/11/05/canonical-task-pr-reference-tokens.md`.
 
-## 2026-11-07 — Start after lives in Launch later, shown in the timer slot
-- **Rule:** "After task" is a third mode of the launch modal's Launch later panel (task picker + completed/merged, agent from the variant row); the card chip shares the deferred-timer slot with a Start now / Remove popover, and the To Do context menu opens that panel ("Start after…") or removes it. Yaml `deferred_timer_chip`.
-- **Why:** it is a deferred launch like Start in. The context menu only opens the same panel, never a second picker; rejected an × on the chip (the card strip is full). `decisions/2026/11/05/start-after-conditional-launch.md`.
+2026-11-07 - Start after is a Launch later mode, shown in the deferred-timer slot (yaml `deferred_timer_chip`). Why: decisions/2026/11/05/start-after-conditional-launch.md.
 
-## 2026-11-09 — Number keys can follow spaces
-- **Rule:** an opt-in Keyboard setting interleaves spaces with standalone projects in one draggable dashboard order; ⌘1–9 follow it, a space opens its board, ⌘0 stays Operations. Bible §10 space order.
-- **Why:** digits by project skipped past grouped work. Rejected per-key pinning (manual, user-rejected) and slot-of-first-member (not movable). Off = unchanged.
+2026-11-09 — Number keys can follow spaces (opt-in): now bible §10 space order. Why: digits by project skipped grouped work. Rejected per-key pinning and slot-of-first-member.
 
 ## 2026-11-16 — The phone actions sheet is the complete inventory
 - **Rule:** Full screen (first) and Hibernate (last) are narrow sheet rows; narrow offers no hiding and ignores personal hiding (Simplified Mode still trims). Card long-press stays the drag; move = status-rail tap. Bible §12.3, §5.10.
 - **Why:** no touch path existed and hidden rows had no restore on a phone. Rejected a restore row and a per-user mobile button setting. `decisions/2026/11/16/phone-task-actions-sheet-is-the-complete-inventory.md`.
 
-## 2026-11-21 — Surfaces become plugin slots, internal first
-- **Rule:** two slot kinds, replace (chooser + built-in fallback) and contribution (host owns order and budget); extensions are add-only and get slots only after every surface has moved internally. Bible §5.12, yaml `plugin_slots`.
-- **Why:** no sandbox, so replacing Push or Accounts is a phishing surface; rejected opening each slot as soon as it landed. `decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`.
+2026-11-21 — Surfaces become plugin slots, internal first: now bible §5.12, yaml `plugin_slots`. Why: `decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`.
 
 ## 2026-11-22 — Finished-task detail is a contribution slot; the draft editor is not
 - **Rule:** `taskDetailSections` covers the archived view's body (`main`, `meta`), built-ins first; extensions read-only, 2 sections then `More from extensions (N)`, 3 meta rows. Bible §5.12, §9.
@@ -775,3 +757,11 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-11-24 - A file path in task text, or a `path:<proj>/<path>` token, is a chip only if the file exists; click opens the preview at its line; list rows stay plain (bible §10). Why: decisions/2026/11/24/file-path-links-in-task-text.md.
 
 2026-12-02 - `owner/repo#N` in task text is the same chip, opening on GitHub; hover reads it through gh as the board's account. Bare `#N` stays text (bible §10). Why: decisions/2026/12/02/github-issue-refs-in-task-text.md.
+
+2026-12-12 — Harness conversation replaces the terminal slot; one docked composer (bible §5).
+2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
+2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, account row = its own harness accounts, no "Runs in" on New Task. Why: one launch pipeline; `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`.
+2026-12-12 — dev3 variant: account fixed (read-only label); the model is picked like `/model`, saved on the task, divider in the transcript. Rejected: per-message account.
+2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
+2026-12-16 — Agent confirms waiting together share one dialog: pager `N of M`, ‹ › and ←/→, answering shows the next in place. Rejected: a list, a bulk accept. `stack-agent-requests-in-one-dialog`.
+2026-12-16 — A `#N` naming another task in app copy is a link; following it never answers an agent ask (bible §10). Why: `decisions/2026/12/16/task-numbers-in-app-copy-are-links.md`.

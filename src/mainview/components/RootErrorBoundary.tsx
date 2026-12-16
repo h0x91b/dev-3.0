@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { getDiagnostics, formatDiagnosticsForCopy, recordDiagnostic } from "../diagnostics";
-import { api } from "../rpc";
+import { getDiagnostics, formatDiagnosticsForCopy } from "../diagnostics";
+import { reportRenderCrash } from "../report-render-crash";
 import { hasLoadedExtensions, restartWithExtensionsOff } from "../plugins/runtime";
 import { reloadPage } from "../tab-close-guard";
 
@@ -36,24 +36,7 @@ export class RootErrorBoundary extends Component<Props, State> {
 	componentDidCatch(error: Error, info: ErrorInfo): void {
 		const componentStack = info.componentStack ?? null;
 		this.setState({ componentStack });
-		recordDiagnostic({
-			kind: "react",
-			level: "error",
-			message: error.message || String(error),
-			detail: [error.stack, componentStack].filter(Boolean).join("\n\n") || undefined,
-			source: "react-render",
-		});
-		// Best-effort backend log (works in desktop; no-op/timeout-safe in remote).
-		try {
-			api.request
-				.logRendererError({
-					description: `React render crash: ${error.message || String(error)}`,
-					source: "error",
-				})
-				.catch(() => {});
-		} catch {
-			/* api may be unavailable — the in-UI diagnostics already captured it */
-		}
+		reportRenderCrash(error, componentStack, `React render crash: ${error.message || String(error)}`);
 	}
 
 	private handleReload = (): void => {

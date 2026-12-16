@@ -220,7 +220,7 @@ const tips = {
 	"tip.terminalPathLinks.title": "Открывайте файлы из вывода агента",
 	"tip.terminalPathLinks.body": "⌘-клик (Ctrl в Linux) по пути к файлу в терминале откроет предпросмотр в dev3 — в настройке можно выбрать открытие или показ в Finder.",
 	"tip.cliDoctorWorktrees.title": "Верните гигабайты с диска",
-	"tip.cliDoctorWorktrees.body": "`dev3 doctor --worktrees` покажет, что лежит в ~/.dev3.0; добавьте --prune-orphans, чтобы удалить папки, не принадлежащие ни одной задаче.",
+	"tip.cliDoctorWorktrees.body": "`dev3 doctor --worktrees` покажет, что лежит в ~/.dev3.0; добавьте --prune-orphans, чтобы удалить папки, не принадлежащие ни одной задаче, включая разговоры dev3.",
 	"tip.shareArtifactLink.title": "Отчёт — одной ссылкой",
 	"tip.shareArtifactLink.body": "Попросите агента поделиться артефактом: он выложит отчёт секретным гистом и вернёт ссылку, которую можно открыть с телефона.",
 	"tip.modelCatalogRoles.title": "Смешивай модели в одном агенте",
@@ -235,6 +235,8 @@ const tips = {
 	"tip.remoteSelfUpdate.body": "Сервер `dev3 remote` ставит обновления сам, когда машина затихла, и сохраняет публичную ссылку — или запустите `dev3 update` вручную.",
 	"tip.renameTerminalWindow.title": "Свои имена для вкладок",
 	"tip.renameTerminalWindow.body": "Дважды кликните вкладку над терминалом (или F2 на ней), чтобы переименовать — имя держится, пока его не очистите.",
+	"tip.shiftSelectQuotes.title": "Цитата через Shift",
+	"tip.shiftSelectQuotes.body": "Зажмите Shift и выделите текст в терминале: он попадёт в промпт агента цитатой > — останется дописать комментарий.",
 };
 
 export default tips;

@@ -1,10 +1,13 @@
 import { useEffect, useRef } from "react";
 import type { Dispatch, MutableRefObject } from "react";
 import type { Project, Task } from "../../shared/types";
-import type { AppAction, Route } from "../state";
+import { isDev3Variant } from "../../shared/dev3-agent";
+import { getTaskOpenMode, taskClosedHomeRoute, type AppAction, type Route } from "../state";
 import type { NavigationGuard } from "../navigation-guard";
 import { api } from "../rpc";
 import TaskTerminal from "./TaskTerminal";
+import HarnessConversationView from "./HarnessConversationView";
+import TaskPreparingView from "./TaskPreparingView";
 import TaskDiffViewer from "./TaskDiffViewer";
 import type { TaskInlineDiffRequest } from "./task-inline-diff";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
@@ -79,7 +82,9 @@ function TaskWorkspacePane({
 	// live pane — silently swallows keystrokes until cleared. Reset on ordinary
 	// terminal re-entry, but never as a side effect of the app-only fullscreen
 	// remount because that would mutate user-owned tmux state.
-	const terminalVisible = !inlineDiffRequest;
+	// A dev3 task has no terminal: its agent runs inside dev3.
+	const harness = isDev3Variant(task);
+	const terminalVisible = !inlineDiffRequest && !harness;
 	useEffect(() => {
 		if (!terminalVisible || skipCopyModeReset) return;
 		api.request.exitCopyModeAllPanes({ taskId }).catch(() => {
@@ -112,29 +117,53 @@ function TaskWorkspacePane({
 				   leaving task's content in the freshly re-created canvas,
 				   then remounts again once the new url arrives — producing
 				   the "clean of screen of the task we leave" flicker. */}
-				<div className="flex min-w-0 min-h-0 flex-1 flex-col">
-					<TerminalCompanion
-						projectId={projectId}
-						taskId={taskId}
-						rootLabel={task?.branchName ?? task?.title ?? ""}
-						enabled={!immersive && !isNarrow && !!task?.worktreePath}
-						onOpenYazi={task ? yazi.launch : undefined}
-						rootSectionLabel={task?.branchName ?? undefined}
-						onEditFolders={() => navigate({ screen: "project-settings", projectId, tab: "project" })}
-					>
-						<TaskTerminal
-							key={taskId}
+				{harness ? (
+					<div className="flex min-w-0 min-h-0 flex-1 flex-col">
+						{/* Preparing (its setup script can run for minutes): progress and Cancel, like a terminal task's. */}
+						{task?.preparing && project ? (
+							<TaskPreparingView
+								task={task}
+								project={project}
+								onCancelled={(updated) => {
+									dispatch({ type: "updateTask", task: updated });
+									navigate(taskClosedHomeRoute(projectId, getTaskOpenMode()));
+								}}
+							/>
+						) : (
+							<HarnessConversationView
+								projectId={projectId}
+								taskId={taskId}
+								navigate={navigate}
+								hibernated={task?.hibernated === true}
+								onWake={async () => dispatch({ type: "updateTask", task: await api.request.wakeDev3Task({ projectId, taskId }) })}
+							/>
+						)}
+					</div>
+				) : (
+					<div className="flex min-w-0 min-h-0 flex-1 flex-col">
+						<TerminalCompanion
 							projectId={projectId}
 							taskId={taskId}
-							tasks={tasks}
-							projects={projects}
-							navigate={navigate}
-							dispatch={dispatch}
-							hideInfoPanel
-						/>
-					</TerminalCompanion>
-					{yazi.dialog}
-				</div>
+							rootLabel={task?.branchName ?? task?.title ?? ""}
+							enabled={!immersive && !isNarrow && !!task?.worktreePath}
+							onOpenYazi={task ? yazi.launch : undefined}
+							rootSectionLabel={task?.branchName ?? undefined}
+							onEditFolders={() => navigate({ screen: "project-settings", projectId, tab: "project" })}
+						>
+							<TaskTerminal
+								key={taskId}
+								projectId={projectId}
+								taskId={taskId}
+								tasks={tasks}
+								projects={projects}
+								navigate={navigate}
+								dispatch={dispatch}
+								hideInfoPanel
+							/>
+						</TerminalCompanion>
+						{yazi.dialog}
+					</div>
+				)}
 				<TaskDock taskId={taskId} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} />
 			</div>
 

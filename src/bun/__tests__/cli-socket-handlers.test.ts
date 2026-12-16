@@ -113,6 +113,7 @@ vi.mock("../rpc-handlers", () => {
 		createTask: vi.fn(),
 		deleteTask: vi.fn(),
 		moveTask: vi.fn(),
+		setTaskStartBranch: vi.fn(),
 		runCleanupScript: vi.fn(),
 		emitTaskSound: vi.fn(),
 		getPushMessage: vi.fn(() => null),
@@ -284,7 +285,7 @@ import * as data from "../data";
 import * as git from "../git";
 import { rememberTaskSession } from "../task-sessions";
 import * as pty from "../pty-server";
-import { activateTask, createTask, deleteTask, moveTask, getPushMessage, notifyFromCliDesktop, isAppForeground, getActiveContext, isNotificationSuppressed, activeNotificationSuppression, isProjectSilenced, pushCliAttention, dropQueuedAttention, pushCliToast, pushCliShowImage, pushCliShowArtifact, setFocusMode, clearMergeNotification } from "../rpc-handlers";
+import { activateTask, createTask, deleteTask, moveTask, setTaskStartBranch, getPushMessage, notifyFromCliDesktop, isAppForeground, getActiveContext, isNotificationSuppressed, activeNotificationSuppression, isProjectSilenced, pushCliAttention, dropQueuedAttention, pushCliToast, pushCliShowImage, pushCliShowArtifact, setFocusMode, clearMergeNotification } from "../rpc-handlers";
 import { appendNotificationLog } from "../notification-log";
 import { loadSettings } from "../settings";
 import { deliverAgentPrompt } from "../agent-prompt-delivery";
@@ -407,7 +408,7 @@ beforeEach(() => {
 		const allowed = params.ifStatus?.split(",").map((value) => value.trim());
 		const blocked = params.ifStatusNot?.split(",").map((value) => value.trim());
 		if ((allowed && !allowed.includes(task.status)) || blocked?.includes(task.status)) return task;
-		if (params.newStatus === task.status && task.customColumnId == null) return task;
+		if (params.newStatus === task.status && (task.customColumnId == null || params.keepCustomColumn)) return task;
 		if (
 			params.enforceAllowedTransition
 			&& params.newStatus
@@ -417,7 +418,7 @@ beforeEach(() => {
 			throw new Error(`Cannot move task from "${task.status}" to "${params.newStatus}". Allowed: ${getAllowedTransitions(task.status).join(", ")}`);
 		}
 		if (params.newStatus) {
-			return { ...task, status: params.newStatus, customColumnId: params.customColumnId ?? null };
+			return { ...task, status: params.newStatus, customColumnId: params.keepCustomColumn ? task.customColumnId : params.customColumnId ?? null };
 		}
 		return {
 			...task,
@@ -449,6 +450,13 @@ describe("message.send / message.schedule — the subject gate", () => {
 		const resp = await send({ text: "ping", subject: "CI green on main" });
 		expect(resp.ok).toBe(true);
 		expect(vi.mocked(sendMessageImmediately).mock.calls[0]?.[4]).toMatchObject({ subject: "CI green on main" });
+	});
+
+	it("tells the CLI when a harness task queued the message for its next turn (H4a-2)", async () => {
+		vi.mocked(sendMessageImmediately).mockResolvedValueOnce({ status: "held", reason: "harness-inbox", messageId: "m1" } as never);
+		const resp = await send({ text: "ping", subject: "queued" });
+		expect(resp.data).toMatchObject({ status: "held", queuedForHarness: true });
+		expect(resp.data).not.toHaveProperty("heldBehindPrompt");
 	});
 
 	it("refuses a missing, blank or over-limit subject, and never reaches the send seam", async () => {
@@ -879,6 +887,50 @@ describe("task.agentHook", () => {
 			expect(storedTask.status).toBe(initialStatus === "review-by-ai" ? "review-by-user" : "review-by-ai");
 		},
 	);
+
+	it("keeps a Codex card in the custom column its agent chose through the turn's Stop, until the next prompt", async () => {
+		const project = makeProject();
+		let storedTask = makeTask({ status: "in-progress", customColumnId: "col-pending-review" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockImplementation(async () => [storedTask]);
+		const move = vi.mocked(moveTask).getMockImplementation()!;
+		vi.mocked(moveTask).mockImplementation(async (params) => (storedTask = await move(params)));
+		const hook = async (event: string) => {
+			const response = await handleRequest(makeRequest("task.agentHook", {
+				taskId: storedTask.id, projectId: project.id, harness: "codex", sessionId: "codex-column", event,
+			}));
+			expect(response.ok).toBe(true);
+		};
+		await hook("PostToolUse");
+		await hook("Stop");
+		expect(storedTask).toMatchObject({ status: "review-by-user", customColumnId: "col-pending-review" });
+		await hook("UserPromptSubmit");
+		expect(storedTask).toMatchObject({ status: "in-progress", customColumnId: null });
+	});
+
+	it("counts only an agy PreInvocation after the pane's Stop as a new turn for the custom column", async () => {
+		const project = makeProject();
+		let storedTask = makeTask({ id: crypto.randomUUID(), status: "review-by-user" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockImplementation(async () => [storedTask]);
+		const move = vi.mocked(moveTask).getMockImplementation()!;
+		vi.mocked(moveTask).mockImplementation(async (params) => (storedTask = await move(params)));
+		// agy reports each model invocation as `UserPromptSubmit` (agy-hook.ts).
+		const hook = async (event: string) => {
+			const response = await handleRequest(makeRequest("task.agentHook", {
+				taskId: storedTask.id, projectId: project.id, harness: "agy", paneId: "%9", sessionId: "agy-conv", event,
+			}));
+			expect(response.ok).toBe(true);
+		};
+		await hook("UserPromptSubmit");
+		storedTask = { ...storedTask, customColumnId: "col-pending-review" };
+		await hook("UserPromptSubmit");
+		expect(storedTask).toMatchObject({ status: "in-progress", customColumnId: "col-pending-review" });
+		await hook("Stop");
+		expect(storedTask).toMatchObject({ status: "review-by-user", customColumnId: "col-pending-review" });
+		await hook("UserPromptSubmit");
+		expect(storedTask).toMatchObject({ status: "in-progress", customColumnId: null });
+	});
 
 	it("moves a Cursor task back to work on the user's reply, and parks it at turn end the way the others do", async () => {
 		const project = makeProject();
@@ -1538,6 +1590,43 @@ describe("task.update — priority", () => {
 		expect(data.setTaskPriority).toHaveBeenCalledWith(project, task.id, "P0");
 		expect(pushFn).toHaveBeenCalledTimes(1);
 		expect((resp.data as { task: Task }).task.priority).toBe("P0");
+	});
+});
+
+describe("task.update: start branch", () => {
+	const project = makeProject();
+	const stranded = makeTask({ id: "stranded-11111111", seq: 21, status: "todo", worktreePath: null, branchName: null, existingBranch: "origin/gone" });
+
+	beforeEach(() => {
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockResolvedValue([stranded]);
+		vi.mocked(setTaskStartBranch).mockReset();
+		vi.mocked(setTaskStartBranch).mockResolvedValue({ ...stranded, existingBranch: null } as Task);
+	});
+
+	it("--no-branch clears the ref and --branch sets it, both through the shared operation", async () => {
+		const cleared = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", noBranch: true }));
+		expect(cleared.ok).toBe(true);
+		expect(setTaskStartBranch).toHaveBeenLastCalledWith(project, stranded.id, null);
+
+		const set = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", branch: " origin/feat/x " }));
+		expect(set.ok).toBe(true);
+		expect(setTaskStartBranch).toHaveBeenLastCalledWith(project, stranded.id, " origin/feat/x ");
+	});
+
+	it("refuses both flags together and an empty ref, and writes nothing", async () => {
+		const both = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", branch: "origin/x", noBranch: true }));
+		expect(both.ok).toBe(false);
+		const empty = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", branch: "  " }));
+		expect(empty.ok).toBe(false);
+		expect(setTaskStartBranch).not.toHaveBeenCalled();
+	});
+
+	it("passes the refusal of the shared operation back to the caller", async () => {
+		vi.mocked(setTaskStartBranch).mockRejectedValue(new Error("A review task starts on its pull request; create a new review task instead."));
+		const resp = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", noBranch: true }));
+		expect(resp.ok).toBe(false);
+		expect(resp.error).toContain("A review task starts on its pull request");
 	});
 });
 
@@ -4686,6 +4775,39 @@ describe("Claude approval ownership", () => {
 	it("reports continued teammate work after the parent has stopped", async () => {
 		stored = { ...stored, status: "review-by-user" };
 		expect(await hook("PreToolUse", "teammate")).toBe("in-progress");
+	});
+
+	describe("a custom column the agent chose during its turn", () => {
+		const column = "col-pending-review";
+		const stop = (stopTarget: string) => handleRequest(makeRequest("task.claudeTurnEnded", {
+			taskId: stored.id, projectId: project.id, sessionId: "session-1", paneId: "%1", stopTarget,
+		}));
+
+		beforeEach(() => {
+			stored = { ...stored, status: "in-progress", customColumnId: column };
+		});
+
+		it("survives the rest of the turn's tool calls and its Stop", async () => {
+			expect(await hook("PostToolUse")).toBe("in-progress");
+			expect(await hook("PreToolUse")).toBe("in-progress");
+			expect(stored.customColumnId).toBe(column);
+			expect((await stop("review-by-user")).ok).toBe(true);
+			expect(stored).toMatchObject({ status: "review-by-user", customColumnId: column });
+		});
+
+		it("is left by the next prompt, as a new turn always did", async () => {
+			await stop("review-by-user");
+			expect(await hook("UserPromptSubmit")).toBe("in-progress");
+			expect(stored.customColumnId).toBeNull();
+		});
+
+		it("is left for a wait on the user and for Automatic AI Review", async () => {
+			expect(await hook("PermissionRequest")).toBe("user-questions");
+			expect(stored.customColumnId).toBeNull();
+			stored = { ...stored, status: "in-progress", customColumnId: column };
+			await stop("review-by-ai");
+			expect(stored).toMatchObject({ status: "review-by-ai", customColumnId: null });
+		});
 	});
 
 	it("returns to the parent's stopped lane on the final SubagentStop or TeammateIdle", async () => {
