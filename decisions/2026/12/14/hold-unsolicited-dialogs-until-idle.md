@@ -1,5 +1,7 @@
 # Hold unsolicited dialogs until the user is idle
 
+Partly superseded on 2026-12-16 by `decisions/2026/12/16/stack-agent-requests-in-one-dialog.md`: agent confirms waiting at once share one dialog and one turn, so the next one shows in place without its own 15 s window. Launch/secret requests still wait their own.
+
 ## Context
 Agent approval modals (launch, resume/wake, hibernate, start-after, completion, cancel, reset, secrets) opened the moment the request arrived, taking focus mid-typing. The keyboard guard (`decisions/2026/10/16/dialog-keyboard-guard.md`) swallowed keys for 700 ms, so typed characters were lost, and after any pause a shell completion `Tab` moved focus from the safe button to Approve and the next `Enter` answered it: reproduced in a real browser, where Tab+Enter on an armed agent cancel dialog cancelled the task.
 

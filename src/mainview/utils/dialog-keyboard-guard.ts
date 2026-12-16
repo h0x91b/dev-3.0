@@ -39,6 +39,7 @@ interface GuardEntry {
 	fresh: Set<string>;
 	onEscape?: () => void;
 	onKeyActivity?: () => void;
+	onKey?: (e: KeyboardEvent) => boolean;
 }
 
 const stack: GuardEntry[] = [];
@@ -71,7 +72,7 @@ function isCharacter(e: KeyboardEvent): boolean {
 	return e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey;
 }
 
-function isTextField(target: EventTarget | null): boolean {
+export function isTextField(target: EventTarget | null): boolean {
 	if (!(target instanceof HTMLElement)) return false;
 	return target.isContentEditable || target.closest("input, textarea, select") !== null;
 }
@@ -98,6 +99,11 @@ function onKey(e: KeyboardEvent): void {
 		if (!top.armed) {
 			// System combos (⌘Q, ⌘W) are not typing and do not answer the dialog.
 			if (!e.metaKey && !e.ctrlKey) block(e);
+			return;
+		}
+		// Ahead of every other window listener, so a viewer behind the dialog never sees the key (repeats included).
+		if (top.onKey?.(e)) {
+			block(e);
 			return;
 		}
 		if (e.repeat) {
@@ -149,6 +155,8 @@ export interface DialogKeyboardGuardOptions {
 	onEscape?: () => void;
 	/** Every keydown while this dialog is on top, swallowed ones included: someone is at the keyboard. */
 	onKeyActivity?: () => void;
+	/** A fresh keydown on the armed dialog, before any other listener; `true` consumes it. */
+	onKey?: (e: KeyboardEvent) => boolean;
 }
 
 /** Recommended quiet window for dialogs that open without a user gesture. */
@@ -160,6 +168,8 @@ export function useDialogKeyboardGuard(ref: RefObject<HTMLElement | null>, optio
 	onEscape.current = options.onEscape;
 	const onKeyActivity = useRef(options.onKeyActivity);
 	onKeyActivity.current = options.onKeyActivity;
+	const onKey = useRef(options.onKey);
+	onKey.current = options.onKey;
 	const quietMs = options.quietMs ?? 0;
 	const hasEscape = Boolean(options.onEscape);
 
@@ -174,6 +184,7 @@ export function useDialogKeyboardGuard(ref: RefObject<HTMLElement | null>, optio
 			fresh: new Set(),
 			...(hasEscape ? { onEscape: () => onEscape.current?.() } : {}),
 			onKeyActivity: () => onKeyActivity.current?.(),
+			onKey: (e) => onKey.current?.(e) ?? false,
 		};
 		stack.push(entry);
 		const release = hasEscape ? claimEscape() : null;
