@@ -65,6 +65,20 @@ describe("TaskCompletionStrip", () => {
 		expect(screen.getByTestId("approval-reason")).toHaveTextContent("<b>PR merged</b>");
 	});
 
+	it("links the asking task where its title and reason name it, leaving the ask on this task", async () => {
+		renderStrip();
+		await act(async () => {
+			void offerCompletion({
+				taskId: "t1", projectId: "p1", kind: "agent",
+				requester: { taskId: "t7", seq: 7, title: "Coordinate", sameBoard: true },
+				reason: { text: "merged", from: { seq: 7, title: "Coordinate" } },
+			});
+		});
+		const strip = screen.getByTestId("task-completion-strip");
+		expect(strip).toHaveAccessibleName("Task #7 reports this task is done");
+		expect(within(strip).getAllByRole("button", { name: "Open task #7" })).toHaveLength(2);
+	});
+
 	it("ignores a click that lands before the strip arms", async () => {
 		renderStrip();
 		const { answer } = await offer("merge");

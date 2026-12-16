@@ -45,6 +45,7 @@ import { forgetRendererClient, recordRendererHeartbeat, type RendererBeat } from
 import { recordPageMemoryCounters } from "../page-memory";
 import { sanitizePageMemoryCounters } from "../../shared/page-memory";
 import { forgetClientBeat, recordClientBeat } from "../focus-tracker";
+import { forgetHeldAgentRequests, recordHeldAgentRequests } from "../agent-requests";
 import { consumeArtifactFreezeNotice } from "../artifact-freeze-recovery";
 import { consumeRunningPeerNotice } from "../launch-handoff";
 import { applyMenuContext, type MenuContext } from "../../shared/application-menu";
@@ -141,9 +142,9 @@ async function resolveDeepLinkNav(params: { url: string }): Promise<DeepLinkNav 
 }
 
 // A `<seq:N>` / `<pr:N>` reference clicked or hovered in agent-written text.
-// A bare reference resolves on `contextProjectId`, the project of the text.
-async function resolveTaskPrRef(params: { ref: string; contextProjectId?: string }): Promise<TaskPrRefResolution | null> {
-	return resolveTaskPrRefTarget(params.ref ?? "", params.contextProjectId);
+// A bare reference resolves on `contextProjectId`, the project of the text; `taskId` picks a variant.
+async function resolveTaskPrRef(params: { ref: string; contextProjectId?: string; taskId?: string }): Promise<TaskPrRefResolution | null> {
+	return resolveTaskPrRefTarget(params.ref ?? "", params.contextProjectId, params.taskId);
 }
 
 async function previewGitHubRef(params: { ref: string; contextProjectId?: string }): Promise<GitHubRefPreview | null> {
@@ -1224,10 +1225,12 @@ export const appHandlers = {
 	rendererHeartbeat: (beat: RendererBeat) => {
 		recordRendererHeartbeat(beat);
 		recordClientBeat(beat);
+		recordHeldAgentRequests(beat.clientId, beat.heldRequestIds);
 	},
 	rendererHeartbeatStop: ({ clientId }: { clientId: string }) => {
 		forgetRendererClient(clientId);
 		forgetClientBeat(clientId);
+		forgetHeldAgentRequests(clientId);
 	},
 	reportPageMemoryCounters: ({ clientId, counters }: { clientId: string; counters: unknown }) => {
 		const clean = sanitizePageMemoryCounters(counters);

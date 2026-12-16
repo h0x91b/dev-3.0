@@ -461,7 +461,7 @@ function LaunchVariantsModal({
 				</div>
 				{!scheduleOpen && openDependencies.length > 0 && (
 					<div className="px-6 pt-3">
-						<OpenDependenciesNote seqs={openDependencies} />
+						<OpenDependenciesNote seqs={openDependencies} projectId={project.id} />
 					</div>
 				)}
 
@@ -512,7 +512,6 @@ function LaunchVariantsModal({
 									agentId={variant.agentId}
 									configId={variant.configId}
 									agentAvailability={agentAvailability}
-									installedFirst
 									onChange={(next) => updateVariant(index, next)}
 									accountId={variant.accountId}
 									onAccountChange={(accountId) => updateVariant(index, { accountId })}

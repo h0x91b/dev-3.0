@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { renderTaskLinks, taskLinkSlot } from "./TaskSeqLink";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, withoutDev3Agent } from "../../shared/dev3-agent";
 import { useDev3LaunchBlocked } from "./AgentAccountIndicator";
@@ -8,6 +9,7 @@ import { RPC_STATUS_EVENT } from "../diagnostics";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import { useT } from "../i18n";
+import { useProjectPrivacy } from "../sensitive-projects";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import { useReducedMotion } from "../utils/useReducedMotion";
@@ -92,6 +94,10 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	const t = useT();
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	const reducedMotion = useReducedMotion();
+	const { maskClass } = useProjectPrivacy();
+	const mask = maskClass(request.projectId);
+	// The asker's text blurs when either board is sensitive.
+	const requesterMask = mask || maskClass(request.requesterProjectId);
 	const [agents, setAgents] = useState<CodingAgent[]>([]);
 	const [globalSettings, setGlobalSettings] = useState<GlobalSettings | null>(null);
 	// One row per variant the launch will start. Exactly one until the user adds
@@ -331,20 +337,26 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							: request.resume ? t("agentLaunch.titleResume") : request.spawn ? t("agentLaunch.titleSpawn") : request.scratch ? t("agentLaunch.titleScratch") : t("agentLaunch.title")}
 					</h2>
 
-					<p className="text-fg-2 text-sm leading-relaxed">
+					<p className={`text-fg-2 text-sm leading-relaxed ${requesterMask}`}>
 						{request.requesterSender
 							? t("agentLaunch.requestedBySender", {
 								label: request.requesterSender.label,
 								id: request.requesterSender.senderId,
 							})
-							: t("agentLaunch.requestedBy", {
-								seq: String(request.requesterSeq),
+							: renderTaskLinks(t("agentLaunch.requestedBy", {
+								seq: taskLinkSlot("from", String(request.requesterSeq)),
 								title: request.requesterTitle,
+							}), {
+								// The dialog stays: a launch has no bar to wait on, so the asker opens behind it.
+								// An asker whose board is unknown stays plain text: its seq means nothing on the target's board.
+								from: request.requesterProjectId
+									? { seq: request.requesterSeq, projectId: request.requesterProjectId, taskId: request.requesterTaskId, hint: t("taskRef.openBehindDialog") }
+									: null,
 							})}
 					</p>
 
-					{request.reason && <ApprovalReasonNote reason={request.reason} />}
-					{request.openDependencies && <OpenDependenciesNote seqs={request.openDependencies} />}
+					{request.reason && <ApprovalReasonNote reason={request.reason} projectId={request.projectId} requesterProjectId={request.requesterProjectId} />}
+					{request.openDependencies && <OpenDependenciesNote seqs={request.openDependencies} projectId={request.projectId} />}
 
 					<TaskDialogSubjectCard
 						title={request.taskTitle}
@@ -352,6 +364,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						seqLabel={request.subject.seqLabel}
 						projectName={request.subject.projectName}
 						projectId={request.projectId}
+						taskId={request.taskId}
 						priority={priority}
 						onPriorityChange={request.spawn || noAgentChoice ? undefined : (next) => {
 							setPriority(next);
@@ -363,11 +376,11 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 					{request.spawn?.prompt && (
 						<div className="space-y-1">
 							<p className="text-fg-3 text-xs">{t("agentLaunch.initialPrompt")}</p>
-							<pre className="text-fg-2 text-sm whitespace-pre-wrap break-words max-h-40 overflow-y-auto">{request.spawn.prompt}</pre>
+							<pre className={`text-fg-2 text-sm whitespace-pre-wrap break-words max-h-40 overflow-y-auto ${mask}`}>{request.spawn.prompt}</pre>
 						</div>
 					)}
 					{request.spawn?.handoff && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnHandoff")}</p>}
-					{request.spawn?.window && <p className="text-fg-3 text-xs">{t("agentLaunch.spawnWindow", { name: request.spawn.window })}</p>}
+					{request.spawn?.window && <p className={`text-fg-3 text-xs ${mask}`}>{t("agentLaunch.spawnWindow", { name: request.spawn.window })}</p>}
 
 					{/* Only speaks up under real pressure, and the forecast scales with
 					    the variant count — same banner the Launch modal shows. A session
@@ -454,7 +467,6 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 										agentId={variant.agentId}
 										configId={variant.configId}
 										agentAvailability={agentAvailability}
-										installedFirst
 										onChange={(next) => updateVariants(
 											variants.map((v, i) => (i === index ? { ...v, ...next } : v)),
 										)}

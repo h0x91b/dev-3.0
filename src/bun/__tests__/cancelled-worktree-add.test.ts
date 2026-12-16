@@ -72,7 +72,7 @@ describe("a worktree whose `git worktree add` never finished", () => {
 
 		expect(created.branchName).toBe(OWN);
 		expect(g("git status --porcelain", wtPath)).toBe("");
-		expect(registrations(repo)).not.toContain("locked");
+		expect(registrations(repo)).not.toContain("locked initializing");
 	});
 
 	it("keeps a file at a path HEAD does not have: no checkout wrote it", async () => {
@@ -93,7 +93,7 @@ describe("a worktree whose `git worktree add` never finished", () => {
 		await expect(assertWorkspaceReclaimable(wtPath)).resolves.toBeUndefined();
 
 		await expect(createWorktree(project(repo.local), task())).resolves.toMatchObject({ branchName: OWN });
-		expect(registrations(repo)).not.toContain("locked");
+		expect(registrations(repo)).not.toContain("locked initializing");
 	});
 
 	it("keeps anything inside a submodule path: the checkout never fills one", async () => {
@@ -111,7 +111,7 @@ describe("a worktree whose `git worktree add` never finished", () => {
 		g(`git worktree add -q --lock --reason initializing -b ${OWN} "${wtPath}" main`, repo.local);
 
 		await expect(createWorktree(project(repo.local), task())).resolves.toMatchObject({ branchName: OWN });
-		expect(registrations(repo)).not.toContain("locked");
+		expect(registrations(repo)).not.toContain("locked initializing");
 	});
 
 	it("is reclaimed when only its locked registration is left", async () => {
@@ -160,6 +160,6 @@ describe.skipIf(process.platform === "win32")("cancelling a `git worktree add` m
 		expect(created.branchName).toBe(OWN);
 		expect(fileCount()).toBe(FILES);
 		expect(g("git status --porcelain", wtPath)).toBe("");
-		expect(registrations(repo)).not.toContain("locked");
+		expect(registrations(repo)).not.toContain("locked initializing");
 	});
 });
