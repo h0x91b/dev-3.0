@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Label, TaskPriority } from "../shared/types";
 import TaskDialogSubjectCard from "./components/TaskDialogSubjectCard";
 import { useTaskPriorityEditor } from "./hooks/useTaskPriorityEditor";
@@ -143,7 +143,7 @@ export interface ConfirmOptions {
 	 * function it returns runs when the dialog leaves the screen.
 	 */
 	onShown?: () => (() => void) | void;
-	/** Runs when the user clicks the cancel button with a pointer; never on Enter or Space, Esc, a backdrop click or an abort. */
+	/** Runs when the user presses the cancel button with a pointer; never on Enter or Space, Esc, a backdrop click or an abort. */
 	onCancelClick?: () => void;
 }
 
@@ -574,10 +574,14 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 
 	const { onShown } = pending;
 	useEffect(() => onShown?.(), [onShown]);
-	// Enter or Space on the autofocused Cancel is a click with detail 0: it answers, but is no pick of the button.
-	const cancelByButton = (e: MouseEvent) => {
+	// Only a press that started on Cancel picks it; Enter or Space on the autofocused button just answers.
+	const cancelPressed = useRef(false);
+	const cancelPress = { onPointerDown: () => { cancelPressed.current = true; }, onKeyDown: () => { cancelPressed.current = false; } };
+	const cancelByButton = () => {
+		const pressed = cancelPressed.current;
+		cancelPressed.current = false;
 		if (!canAnswer()) return;
-		if (e.detail > 0) pending.onCancelClick?.();
+		if (pressed) pending.onCancelClick?.();
 		answer(false);
 	};
 
@@ -709,6 +713,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 						icon="↻"
 						label={cancelLabel}
 						description={pending.outcomeCards.cancelDescription}
+						{...cancelPress}
 						onClick={cancelByButton}
 					/>
 					<OutcomeAction
@@ -725,6 +730,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 						type="button"
 						autoFocus={pending.agentInitiated || pending.focusCancel || anchored}
 						data-confirm-cancel
+						{...cancelPress}
 						onClick={cancelByButton}
 						className={`${anchored ? "px-3 py-1.5 text-xs" : "px-4 py-2 text-sm"} whitespace-nowrap rounded-lg text-fg-2 hover:text-fg hover:bg-overlay-hover transition-colors`}
 					>
@@ -808,18 +814,24 @@ function OutcomeAction({
 	description,
 	primary = false,
 	onClick,
+	onPointerDown,
+	onKeyDown,
 }: {
 	id: string;
 	icon: string;
 	label: string;
 	description: string;
 	primary?: boolean;
-	onClick: (e: MouseEvent) => void;
+	onClick: () => void;
+	onPointerDown?: () => void;
+	onKeyDown?: () => void;
 }) {
 	return (
 		<button
 			type="button"
 			onClick={onClick}
+			onPointerDown={onPointerDown}
+			onKeyDown={onKeyDown}
 			aria-labelledby={`${id}-label`}
 			aria-describedby={`${id}-description`}
 			className={`group flex w-full items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-colors ${
