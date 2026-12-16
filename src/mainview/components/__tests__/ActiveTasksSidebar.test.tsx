@@ -2476,6 +2476,7 @@ describe("ActiveTasksSidebar — row context menu", () => {
 	it("shows the limit next to the number without inventing a reset", () => {
 		renderRow(makeTask({ status: "user-questions", turnLimit: {}, seq: 41 }));
 		expect(screen.getByText("#41")).toContainElement(screen.getByRole("img", { name: "Limit" }));
+		expect(screen.getByText("#41").closest('[role="button"]')).toHaveAccessibleDescription("Limit");
 	});
 
 	it("opens the task menu on right-click and closes the terminal preview", async () => {

@@ -1,5 +1,5 @@
 import TurnLimitMark from "./TurnLimitMark";
-import { memo, useMemo, useState, type Dispatch } from "react";
+import { memo, useId, useMemo, useState, type Dispatch } from "react";
 import { COORDINATOR_TITLE, TaskRoleChip } from "./TaskRoleBand";
 import { TaskRefText } from "./TaskRefText";
 import type { CodingAgent, Label, PortInfo, Project, Task, TaskPRBadgeInfo, TaskPriority, TaskStatus } from "../../shared/types";
@@ -125,6 +125,8 @@ function ActiveTaskRow({
 	const openTask = () => onOpen(task);
 
 	const displayTitle = getTaskTitle(task);
+	const limitId = useId();
+	const limit = task.status === "user-questions" && task.turnLimit;
 	const agentSummary = [agent?.name, configLabel].filter(Boolean).join(" · ");
 	const busy = task.shuttingDown || task.preparing || moving;
 	const disabled = busy || task.hibernated;
@@ -210,6 +212,7 @@ function ActiveTaskRow({
 			role="button"
 			tabIndex={task.shuttingDown ? -1 : 0}
 			aria-disabled={task.shuttingDown || undefined}
+			aria-describedby={limit ? limitId : undefined}
 			// The row's explicit name overrides its descendants, so the role and
 			// the markers only reach assistive tech from here.
 			aria-label={
@@ -363,7 +366,7 @@ function ActiveTaskRow({
 					<PriorityBadge priority={task.priority} onChange={(priority) => onSetPriority(task, priority)} />
 					<div className="inline-flex items-center gap-1.5 text-fg-3 font-mono shrink-0 text-micro leading-4">
 						#{task.seq}
-						{task.status === "user-questions" && task.turnLimit && <TurnLimitMark limit={task.turnLimit} inline />}
+						{limit && <TurnLimitMark limit={limit} inline id={limitId} />}
 					</div>
 					<CompletionOfferMark task={task} testId={`sidebar-completion-offer-${task.id}`} />
 					{task.hidden && (

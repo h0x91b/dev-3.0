@@ -11,6 +11,34 @@ it("reads the complete Codex 0.178 retry suffix, including a different day", () 
 	expect(turnUsageLimit("codex", "You've hit your usage limit for GPT. Switch to another model now, or try again later.", now)).toEqual({});
 });
 
+it("reads Claude's reset before the usage credits instructions", () => {
+	const message = "You've hit your session limit · resets 3:40pm (Asia/Jerusalem)\n/usage-credits to request more usage from your admin.";
+	expect(turnUsageLimit("claude", message, new Date("2026-12-16T10:00Z"))).toEqual({ resetsAt: Date.parse("2026-12-16T13:40Z") });
+});
+
+it.each([
+	["12am (Asia/Tokyo)", "2026-12-31T14:00Z", "2026-12-31T15:00Z"],
+	["Oct 25 at 4pm (America/Toronto)", "2026-10-24T10:00Z", "2026-10-25T20:00Z"],
+	["Jul 31, 2am (UTC)", "2026-07-30T10:00Z", "2026-07-31T02:00Z"],
+	["Jan 1 at 2:30am (America/Toronto)", "2027-01-01T04:30Z", "2027-01-01T07:30Z"],
+])("reads Claude's reset at %s", (suffix, current, expected) => {
+	const message = "You've hit your weekly limit · resets " + suffix;
+	expect(turnUsageLimit("claude", message, new Date(current))).toEqual({ resetsAt: Date.parse(expected) });
+});
+
+it.each(["Feb 30 at 2am", "Jul 31, 2am", "2am", "Oct 25 at 8am"])("ignores impossible or past Claude resets at %s", (suffix) => {
+	const message = "You've hit your weekly limit · resets " + suffix + " (UTC)";
+	expect(turnUsageLimit("claude", message, new Date("2026-10-25T10:00Z"))).toEqual({});
+});
+
+it("recognizes extra usage only with an explicit reset", () => {
+	const message = "You're out of extra usage";
+	const current = new Date("2026-10-25T10:00Z");
+	expect(turnUsageLimit("claude", message, current)).toBeUndefined();
+	expect(turnUsageLimit("claude", message + " · resets 6:40pm (America/New_York)", current))
+		.toEqual({ resetsAt: Date.parse("2026-10-25T22:40Z") });
+});
+
 it("respects Claude's timezone and never guesses a missing or invalid reset", () => {
 	const message = "You've hit your session limit · resets 3:40pm";
 	expect(turnUsageLimit("claude", message + " (Asia/Jerusalem)", new Date("2026-12-16T10:00Z"))).toEqual({ resetsAt: Date.parse("2026-12-16T13:40Z") });
