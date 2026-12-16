@@ -702,6 +702,7 @@ const common = {
 	"imageViewer.compareResetZoom": "Redefinir zoom",
 	"imageViewer.compareToolbar": "Controles de comparação",
 	"imageViewer.compareLengths": "A dura {a} e B {b}: a reprodução segue A",
+	"imageViewer.compareCommentHint": "Marque A e B onde diferem: cada marcador pertence à versão em que você o coloca, e a numeração é comum. O agente recebe as duas versões, cada uma com seus marcadores.",
 	"imageViewer.commentModeHint": "Clique, ou arraste uma caixa ou uma seta, para colocar marcadores numerados na imagem e escreva o comentário referindo-se a eles como #1, #2. Clique em um número e depois em Delete para removê-lo. Esc sai do modo de comentário.",
 	"imageViewer.reviewEmpty": "Ainda não há comentários nesta imagem.",
 	"imageViewer.videoPlay": "Reproduzir",

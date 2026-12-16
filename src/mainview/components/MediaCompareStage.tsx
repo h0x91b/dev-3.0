@@ -5,6 +5,8 @@ import { paletteShortcutKeys } from "../keymap";
 import { isMac, isRemote } from "../utils/platform";
 import { usePinchZoom, type SharedZoom } from "../hooks/usePinchZoom";
 import { primeFirstFrame } from "../utils/video-first-frame";
+import type { ReviewMarker, ReviewMarkerKind } from "../../shared/review";
+import ReviewMarkerLayer, { containedPictureBox, type MarkerShape, type SavedMarks, type StageBox } from "./ReviewMarkerLayer";
 import {
 	formatCompareTime,
 	isInsideLoop,
@@ -12,6 +14,7 @@ import {
 	stepWipe,
 	syncStep,
 	wipeClipPath,
+	wipeClipPathA,
 	wipeFractionAt,
 	type CompareLayout,
 	type CompareSide,
@@ -131,6 +134,45 @@ interface MediaCompareStageProps {
 	resumeMaster: (video: HTMLVideoElement) => void;
 	zoom: SharedZoom;
 	onDurations: (durations: { a: number; b: number } | null) => void;
+	/** Review markers over each version; absent where comments cannot be stored. */
+	marking?: CompareMarking;
+	/** The wipe divider as 0..1 of the frame, for a comment that records where it stood. */
+	onWipe?: (fraction: number) => void;
+}
+
+/** What the viewer hands the stage to draw and place review markers on A and B. */
+export interface CompareMarking {
+	/** Draw the layers at all: marking is on, or stored markers belong to this moment. */
+	visible: boolean;
+	/** A gesture on a version adds a marker of `tool` to it. */
+	placing: boolean;
+	tool: ReviewMarkerKind;
+	/** The comment being written, split by the version each marker sits on. */
+	draft: Record<CompareSide, ReviewMarker[]>;
+	saved: Record<CompareSide, SavedMarks[]>;
+	selected: number | null;
+	onSelect: (n: number | null) => void;
+	onAdd: (side: CompareSide, marker: MarkerShape) => void;
+	onRemove: (n: number) => void;
+	onActivate?: (commentId: string) => void;
+}
+
+/** Tracks an element's size, so a picture box follows the pane through resizes and fullscreen. */
+function useElementSize(): [(node: HTMLElement | null) => void, { width: number; height: number }] {
+	const [node, setNode] = useState<HTMLElement | null>(null);
+	const [size, setSize] = useState({ width: 0, height: 0 });
+	useEffect(() => {
+		if (!node) return;
+		const measure = () => {
+			const rect = node.getBoundingClientRect();
+			setSize((prev) => (prev.width === rect.width && prev.height === rect.height ? prev : { width: rect.width, height: rect.height }));
+		};
+		measure();
+		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+		observer?.observe(node);
+		return () => observer?.disconnect();
+	}, [node]);
+	return [setNode, size];
 }
 
 /**
@@ -138,15 +180,28 @@ interface MediaCompareStageProps {
  * zoom and pan as one, or stacked in one frame with B clipped right of a
  * draggable divider. Videos follow A's clock (see {@link useCompareSync}).
  */
-export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audible, muted, loop, onLoopEnd, attachMaster, resumeMaster, zoom, onDurations }: MediaCompareStageProps) {
+export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audible, muted, loop, onLoopEnd, attachMaster, resumeMaster, zoom, onDurations, marking, onWipe }: MediaCompareStageProps) {
 	const t = useT();
 	const [master, setMaster] = useState<HTMLVideoElement | null>(null);
 	const [follower, setFollower] = useState<HTMLVideoElement | null>(null);
 	const [wipe, setWipe] = useState(0.5);
+	const onWipeRef = useRef(onWipe);
+	onWipeRef.current = onWipe;
+	useEffect(() => { onWipeRef.current?.(wipe); }, [wipe]);
+	// Natural picture size per version: markers are normalised to the picture, not the pane.
+	const [natural, setNatural] = useState<Partial<Record<CompareSide, { w: number; h: number }>>>({});
+	const noteNatural = (side: CompareSide, w: number, h: number) => {
+		if (w > 0 && h > 0) setNatural((prev) => (prev[side]?.w === w && prev[side]?.h === h ? prev : { ...prev, [side]: { w, h } }));
+	};
+	const [paneARef, paneA] = useElementSize();
+	const [paneBRef, paneB] = useElementSize();
+	const [frameRef, frame] = useElementSize();
 	// Clips the engine could not decode, by item id: a black pane would read as a black frame.
 	const [undecodable, setUndecodable] = useState<ReadonlySet<string>>(() => new Set());
-	const zoomA = usePinchZoom(true, zoom);
-	const zoomB = usePinchZoom(true, zoom);
+	// Markers are drawn on the unzoomed picture, so zoom is off while any are shown.
+	const markersShown = Boolean(marking?.visible);
+	const zoomA = usePinchZoom(!markersShown, zoom);
+	const zoomB = usePinchZoom(!markersShown, zoom);
 	const bindMaster = useCallback((node: HTMLVideoElement | null) => {
 		setMaster(node);
 		attachMaster(node);
@@ -182,7 +237,7 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 		}
 		if (!url) return <div className="absolute inset-0 flex items-center justify-center text-sm text-fg-3">{t("imageViewer.loading")}</div>;
 		if (kind === "image") {
-			return <img src={url} alt={item.name} data-testid={`compare-${side}-image`} draggable={false} style={mediaStyle} className={mediaClass} />;
+			return <img src={url} alt={item.name} data-testid={`compare-${side}-image`} draggable={false} onLoad={(e) => noteNatural(side, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)} style={mediaStyle} className={mediaClass} />;
 		}
 		return (
 			<video
@@ -193,7 +248,11 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 				preload="auto"
 				aria-label={item.name}
 				data-testid={`compare-${side}-video`}
-				onLoadedMetadata={(e) => (side === "a" ? resumeMaster(e.currentTarget) : primeFirstFrame(e.currentTarget))}
+				onLoadedMetadata={(e) => {
+					noteNatural(side, e.currentTarget.videoWidth, e.currentTarget.videoHeight);
+					if (side === "a") resumeMaster(e.currentTarget);
+					else primeFirstFrame(e.currentTarget);
+				}}
 				onError={() => setUndecodable((prev) => new Set(prev).add(item.id))}
 				style={mediaStyle}
 				className={mediaClass}
@@ -215,18 +274,47 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 		);
 	};
 
+	const markerLayer = (side: CompareSide, size: { width: number; height: number }, clipPath?: string) => {
+		if (!marking?.visible) return null;
+		const box: StageBox = containedPictureBox({ left: 0, top: 0, width: size.width, height: size.height }, natural[side] ?? null);
+		return (
+			<div
+				data-compare-markers={side}
+				className={`absolute inset-0 ${marking.placing ? "" : "pointer-events-none"}`}
+				style={clipPath ? { clipPath } : undefined}
+			>
+				<ReviewMarkerLayer
+					box={box}
+					draft={marking.draft[side]}
+					saved={marking.saved[side]}
+					onActivate={marking.onActivate}
+					placing={marking.placing}
+					tool={marking.tool}
+					selected={marking.selected}
+					onSelect={marking.onSelect}
+					onAdd={(shape) => marking.onAdd(side, shape)}
+					onRemove={marking.onRemove}
+				/>
+			</div>
+		);
+	};
+
 	if (layout === "side") {
 		return (
 			<div data-testid="compare-stage" data-layout="side" className="absolute inset-0 flex gap-1 p-2">
 				{(["a", "b"] as const).map((side) => (
 					<div
 						key={side}
-						ref={side === "a" ? zoomA.setNode : zoomB.setNode}
+						ref={(node) => {
+							(side === "a" ? zoomA.setNode : zoomB.setNode)(node);
+							(side === "a" ? paneARef : paneBRef)(node);
+						}}
 						data-testid={`compare-pane-${side}`}
 						style={{ touchAction: "none" }}
 						className={`relative min-w-0 flex-1 overflow-hidden rounded-lg bg-black ${zoomA.zoomed ? "cursor-grab" : "cursor-zoom-in"}`}
 					>
 						{renderMedia(side)}
+						{markerLayer(side, side === "a" ? paneA : paneB)}
 						{label(side, "left")}
 					</div>
 				))}
@@ -236,7 +324,19 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 
 	return (
 		<div data-testid="compare-stage" data-layout="wipe" className="absolute inset-0 p-2">
-			<WipeFrame fraction={wipe} onFraction={setWipe} zoomed={zoomA.zoomed} setNode={zoomA.setNode} label={t("imageViewer.compareDivider")}>
+			<WipeFrame
+				fraction={wipe}
+				onFraction={setWipe}
+				zoomed={zoomA.zoomed}
+				frameDrag={!marking?.placing}
+				setNode={zoomA.setNode}
+				onFrameNode={frameRef}
+				label={t("imageViewer.compareDivider")}
+				overlay={<>
+					{markerLayer("a", frame, wipeClipPathA(wipe))}
+					{markerLayer("b", frame, wipeClipPath(wipe))}
+				</>}
+			>
 				{renderMedia("a")}
 				<div data-testid="compare-wipe-b" className="absolute inset-0" style={{ clipPath: wipeClipPath(wipe) }}>
 					{renderMedia("b")}
@@ -248,12 +348,17 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 	);
 }
 
-function WipeFrame({ fraction, onFraction, zoomed, setNode, label, children }: {
+function WipeFrame({ fraction, onFraction, zoomed, frameDrag, setNode, onFrameNode, label, overlay, children }: {
 	fraction: number;
 	onFraction: React.Dispatch<React.SetStateAction<number>>;
 	zoomed: boolean;
+	/** Off while markers are being placed: a press on the frame is a marker, not a divider move. */
+	frameDrag: boolean;
 	setNode: (node: HTMLElement | null) => void;
+	onFrameNode: (node: HTMLElement | null) => void;
 	label: string;
+	/** Drawn over both versions, under the divider: the review markers. */
+	overlay?: React.ReactNode;
 	children: React.ReactNode;
 }) {
 	const frameRef = useRef<HTMLDivElement | null>(null);
@@ -265,7 +370,7 @@ function WipeFrame({ fraction, onFraction, zoomed, setNode, label, children }: {
 	// Unzoomed, a drag anywhere on the frame moves the divider; zoomed, it pans.
 	const dragHandlers = (always: boolean) => ({
 		onPointerDown: (e: React.PointerEvent) => {
-			if (e.button !== 0 || (!always && zoomed)) return;
+			if (e.button !== 0 || (!always && (zoomed || !frameDrag))) return;
 			dragging.current = true;
 			e.currentTarget.setPointerCapture?.(e.pointerId);
 			moveTo(e.clientX);
@@ -276,15 +381,16 @@ function WipeFrame({ fraction, onFraction, zoomed, setNode, label, children }: {
 	});
 	const pct = Math.round(fraction * 100);
 	return (
-		<div ref={frameRef} className="relative h-full w-full overflow-hidden rounded-lg bg-black">
+		<div ref={(node) => { frameRef.current = node; onFrameNode(node); }} className="relative h-full w-full overflow-hidden rounded-lg bg-black">
 			<div
 				ref={setNode}
 				style={{ touchAction: "none" }}
-				className={`absolute inset-0 ${zoomed ? "cursor-grab" : "cursor-ew-resize"}`}
+				className={`absolute inset-0 ${zoomed ? "cursor-grab" : frameDrag ? "cursor-ew-resize" : ""}`}
 				{...dragHandlers(false)}
 			>
 				{children}
 			</div>
+			{overlay}
 			<div
 				role="slider"
 				tabIndex={0}
