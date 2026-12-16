@@ -540,7 +540,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					}
 					const scriptPath = dev3TaskTempPath(task.id, `resume-pane-${i}.sh`);
 					// Export the project env too, like a fresh spawn: a split pane otherwise inherits the main pane's.
-					const resumeScript = buildCmdScript(resumeCmd, paneEnv, { keepShell: true, agentLiveFlag: agentLiveFlag(resumeBaseCmd) });
+					const resumeScript = buildCmdScript(resumeCmd, paneEnv, { keepShell: true, agentLiveFlag: agentLiveFlag({ baseCommand: resumeBaseCmd, family: resumeAgentFamily, tmuxBackend: taskTerminalBackendIdentity(task) === "tmux" }) });
 					if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, resumeScript);
 					else await writeLaunchScript(scriptPath, resumeScript, { private: true });
 					const wrappedCmd = `bash "${scriptPath}"`;

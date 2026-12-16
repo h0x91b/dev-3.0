@@ -845,7 +845,7 @@ async function launchTaskPtyOnce(
 			log.warn("Agent binary not found, creating retry wrapper", { binaryName, installCmd });
 
 			const originalCmdPath = dev3TaskTempPath(task.id, `original-cmd${dialect.scriptExtension}`);
-			const originalCmd = buildCmdScript(tmuxCmd, env, { keepShell: true, shellPath: userShell, exitReport, agentLiveFlag: agentLiveFlag(resolvedBaseCmd) });
+			const originalCmd = buildCmdScript(tmuxCmd, env, { keepShell: true, shellPath: userShell, exitReport, agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: !nativeBackend }) });
 			if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, originalCmdPath, originalCmd);
 			else await writeLaunchScript(originalCmdPath, originalCmd, { private: true });
 			// The retry wrapper hands over to that script; nothing outside it may report again.
@@ -882,7 +882,7 @@ async function launchTaskPtyOnce(
 		const startupPath = `${prefix}-startup${ext}`;
 
 		await writeLaunchScript(setupPath, project.setupScript + "\n");
-		const commandScript = buildCmdScript(tmuxCmd, env, { keepShell: true, shellPath: userShell, exitReport, agentLiveFlag: agentLiveFlag(resolvedBaseCmd) });
+		const commandScript = buildCmdScript(tmuxCmd, env, { keepShell: true, shellPath: userShell, exitReport, agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: !nativeBackend }) });
 		if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, cmdPath, commandScript);
 		else await writeLaunchScript(cmdPath, commandScript, { private: true });
 		exitReport = undefined;
@@ -978,7 +978,7 @@ async function launchTaskPtyOnce(
 		keepShell: !isSetupWrapper,
 		shellPath: userShell,
 		exitReport,
-		agentLiveFlag: isSetupWrapper ? undefined : agentLiveFlag(resolvedBaseCmd),
+		agentLiveFlag: isSetupWrapper ? undefined : agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: !nativeBackend }),
 	});
 	if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, runScriptPath, runScript);
 	else await writeLaunchScript(runScriptPath, runScript, { private: true });
@@ -1207,7 +1207,7 @@ export async function launchColumnAgent(
 		const script = buildCmdScript(tmuxCmd, env, {
 			paneTitle: options.paneTitle,
 			onExitCommand: options.onExitCommand,
-			agentLiveFlag: agentLiveFlag(resolvedBaseCmd),
+			agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: taskTerminalBackendIdentity(task) === "tmux" }),
 		});
 		if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, script);
 		else await writeLaunchScript(scriptPath, script, { private: true });

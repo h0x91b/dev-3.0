@@ -212,6 +212,26 @@ describe("quoteSelectionIntoAgentPane", () => {
 		expect(mocks.selectPane).not.toHaveBeenCalled();
 	});
 
+	// The last-focused agent pane exited, another agent of the task still runs.
+	it("falls back to another registered agent pane whose agent is live", async () => {
+		const twoAgents = { ...task, sessionState: { panes: [{ paneId: "%7" }, { paneId: "%9" }] } } as unknown as Task;
+		mocks.sendKeysGuarded.mockImplementation(async ({ pane }: { pane: string }) =>
+			pane === "%7" ? { sent: false, inMode: false, refusedNoFlag: true } : { sent: true, inMode: false },
+		);
+
+		expect(await quoteSelectionIntoAgentPane(twoAgents, "alpha")).toEqual({ delivered: true, paneId: "%9" });
+		expect(mocks.sendKeysGuarded.mock.calls.map((call) => call[0].pane)).toEqual(["%7", "%9"]);
+		expect(mocks.selectPane).toHaveBeenCalledWith("%9", expect.anything());
+	});
+
+	it("reports not-an-agent when no registered pane runs an agent", async () => {
+		const twoAgents = { ...task, sessionState: { panes: [{ paneId: "%7" }, { paneId: "%9" }] } } as unknown as Task;
+		mocks.sendKeysGuarded.mockResolvedValue({ sent: false, inMode: false, refusedNoFlag: true });
+
+		expect(await quoteSelectionIntoAgentPane(twoAgents, "alpha")).toEqual({ delivered: false, reason: "not-an-agent" });
+		expect(mocks.sendKeysGuarded).toHaveBeenCalledTimes(2);
+	});
+
 	// A scrolled-up shell left after the agent exited must not be kicked out of copy mode
 	// only to be refused anyway.
 	it("does not leave copy mode on a pane it refuses", async () => {

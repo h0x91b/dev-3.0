@@ -1097,6 +1097,14 @@ describe("TerminalView – Shift+select quotes into the agent prompt", () => {
 		expect(vi.mocked(toast.info)).toHaveBeenCalledWith(expect.stringContaining("clipboard"), { taskId: "t1" });
 	});
 
+	it("says no agent is running when the target pane's agent exited", async () => {
+		const { toast } = await import("../toast");
+		mockedQuote.mockResolvedValueOnce({ delivered: false, reason: "not-an-agent" });
+		await tmuxDrag(true);
+		await tmuxCopies("for an exited agent");
+		expect(vi.mocked(toast.info)).toHaveBeenCalledWith(expect.stringContaining("No running agent here"), { taskId: "t1" });
+	});
+
 	it("says only part of the quote landed when a later batch was refused", async () => {
 		const { toast } = await import("../toast");
 		mockedQuote.mockResolvedValueOnce({ delivered: false, reason: "partial" });

@@ -6,9 +6,6 @@ import { toast } from "./toast";
 import { api, isElectrobun } from "./rpc";
 import { getTerminalKeyOverride } from "./terminal-key-overrides";
 import { createSelectionQuoteGesture, SELECTION_QUOTE_WINDOW_MS, selectionQuoteLines } from "../shared/selection-quote";
-
-/** How long past the claim window a Shift drag may still produce its copy before "nothing was copied" shows. */
-const QUOTE_NOTHING_COPIED_GRACE_MS = 2_500;
 import { pasteIntoTerminal, terminalBracketsPaste } from "./terminal-paste";
 import { inputTypesText, keyTypesText } from "./terminal-history-input";
 import { writeHoldingViewport } from "./terminal-scroll-hold";
@@ -85,6 +82,9 @@ import { terminalThemeFor } from "./terminal-themes";
 import { installTerminalRefHover, type TerminalRefHover } from "./terminal-ref-hover";
 import { TaskRefFloatingPreview } from "./components/TaskRefPreviewCard";
 import { reloadPage } from "./tab-close-guard";
+
+/** How long past the claim window a Shift drag may still produce its copy before "nothing was copied" shows. */
+const QUOTE_NOTHING_COPIED_GRACE_MS = 2_500;
 
 /**
  * What ghostty is told: the user's size, narrowed to the reference font's cell if
@@ -515,6 +515,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					.then((result) => {
 						if (result.delivered || result.reason === "empty") return;
 						if (result.reason === "partial") toast.info(tRef.current("terminal.quotePartial"), { taskId });
+						else if (result.reason === "not-an-agent") toast.info(tRef.current("terminal.quoteNoAgent"), { taskId });
 						else unavailable();
 					})
 					.catch(unavailable);

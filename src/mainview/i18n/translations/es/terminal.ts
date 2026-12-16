@@ -20,6 +20,7 @@ const terminal = {
 	"terminal.resumeAgentSession": "Reanudar sesión",
 	"terminal.copyHint": "¡Copiado! Solo selecciona texto en cualquier panel de terminal — se copia al portapapeles automáticamente, sin ⌘C.",
 	"terminal.quoteUnavailable": "No se pudo citar en el prompt de un agente. La selección está en tu portapapeles.",
+	"terminal.quoteNoAgent": "Aquí no hay ningún agente en ejecución donde citar. Reinicia un agente iniciado antes de esta actualización; para un agente propio, indica «Qué CLI es este». La selección está en tu portapapeles.",
 	"terminal.quotePartial": "Solo una parte de la cita llegó al prompt del agente. Toda la selección está en tu portapapeles.",
 	"terminal.quoteNothingCopied": "No se copió nada de esa selección, así que no hay nada que citar.",
 	"terminal.filePreviewCommentSelection": "Añadir comentario",

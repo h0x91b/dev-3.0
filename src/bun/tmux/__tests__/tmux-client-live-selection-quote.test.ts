@@ -12,6 +12,7 @@ import { Readable } from "node:stream";
 import { buildCmdScript } from "../../rpc-handlers/shared-pure";
 import { TmuxClient } from "../client";
 import { TMUX_AGENT_LIVE_OPTION } from "../constants";
+import { agentLiveFlag } from "../../agent-live-flag";
 
 function tmuxOnPath(): boolean {
 	try {
@@ -57,6 +58,7 @@ async function until(check: () => boolean, what: string, ms = 8_000): Promise<vo
 }
 
 let dir = "";
+const DEFAULT_FLAG = () => ({ tmuxBinary: client.binaryPath(), option: TMUX_AGENT_LIVE_OPTION });
 
 function write(name: string, body: string): string {
 	const path = join(dir, name);
@@ -70,14 +72,11 @@ function evalShell(): string {
 }
 
 /** Start the production run wrapper around `agent` in a fresh pane, with `evalShell` as the hand-over shell. */
-function launch(agent: string): string {
+/** `liveFlag: null` launches without the flag, as the launch decision does for a non-agent. */
+function launch(agent: string, liveFlag: ReturnType<typeof agentLiveFlag> | null = DEFAULT_FLAG()): string {
 	const wrapper = write(
 		"run.sh",
-		buildCmdScript(`bash ${agent}`, undefined, {
-			keepShell: true,
-			shellPath: evalShell(),
-			agentLiveFlag: { tmuxBinary: client.binaryPath(), option: TMUX_AGENT_LIVE_OPTION },
-		}),
+		buildCmdScript(`bash ${agent}`, undefined, { keepShell: true, shellPath: evalShell(), agentLiveFlag: liveFlag ?? undefined }),
 	);
 	execFileSync("tmux", ["-L", SOCKET, "-f", "/dev/null", "new-session", "-d", "-s", SESSION, "-c", dir, "-x", "120", "-y", "30", `bash ${wrapper}`]);
 	tmux("set-option", "-g", "@dev3_server_token", TOKEN);
@@ -111,7 +110,12 @@ describe.skipIf(!runnable)("Shift-select quote guard against a live tmux server"
 			} catch { /* already gone */ }
 		}
 	});
-	afterAll(() => rmSync(root, { recursive: true, force: true }));
+	afterAll(() => {
+		rmSync(root, { recursive: true, force: true });
+		// kill-server leaves the socket files behind; tmux keeps them under $TMUX_TMPDIR (default /tmp).
+		const socketDir = join(process.env.TMUX_TMPDIR ?? "/tmp", `tmux-${process.getuid?.() ?? 0}`);
+		for (const socket of [SOCKET, INNER_SOCKET]) rmSync(join(socketDir, socket), { force: true });
+	});
 
 	// Codex under dev3's presets runs with --no-alt-screen and tracks no mouse.
 	it("pastes, bracketed, into a live agent that tracks no mouse", async () => {
@@ -167,6 +171,23 @@ describe.skipIf(!runnable)("Shift-select quote guard against a live tmux server"
 		await settle(300);
 		expect(victim()).toBe("precious\n");
 	}, 30_000);
+
+	// A generic harness may be a shell under another name (`env bash`, a script that execs one):
+	// the launch decision gives it no flag, so the shell it really is never receives a quote.
+	it("refuses a generic custom harness that is a shell in disguise", async () => {
+		const liveFlag = agentLiveFlag({ baseCommand: "env bash --norc -i", family: undefined, tmuxBackend: true });
+		expect(liveFlag).toBeUndefined();
+		const pane = launch(evalShell(), liveFlag ?? null);
+		await until(shellReady, "the disguised shell");
+		expect(agentLive(pane)).toBe("");
+
+		expect(await guarded(pane, true)).toMatchObject({ sent: false, refusedNoFlag: true });
+		await settle(300);
+		expect(victim()).toBe("precious\n");
+
+		expect((await guarded(pane, false)).sent).toBe(true);
+		await until(() => victim() === "", "the unguarded paste to truncate victim.txt");
+	}, 20_000);
 
 	// The agent never reads its input, so a quote pasted while it runs is still queued on the
 	// tty when it exits. The wrapper drops it instead of handing it to the shell.

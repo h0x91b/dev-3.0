@@ -198,9 +198,9 @@ export async function spawnAgentInTask(params: {
 			tmuxCmd = prepared.command;
 			Object.assign(env, prepared.passwordEnv);
 			openCodeSessionId = prepared.sessionId;
-			await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag(resolvedBaseCmd) }));
+			await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: taskTerminalBackendIdentity(task) === "tmux" }) }));
 		} else {
-			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag(resolvedBaseCmd) }), { private: true });
+			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: taskTerminalBackendIdentity(task) === "tmux" }) }), { private: true });
 		}
 		// A surviving session may not have been reattached since the app restarted: re-point its hooks first.
 		if (params.window && taskTerminalBackendIdentity(task) === "tmux") {

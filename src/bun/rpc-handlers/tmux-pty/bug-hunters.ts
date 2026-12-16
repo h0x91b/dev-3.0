@@ -182,9 +182,9 @@ async function spawnSingleBugHunterPane(opts: {
 			tmuxCmd = prepared.command;
 			Object.assign(env, prepared.passwordEnv);
 			openCodeSessionId = prepared.sessionId;
-			await writeOpenCodeLaunchScript(opts.task.id, openCodeSessionId, scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag(resolvedBaseCmd) }));
+			await writeOpenCodeLaunchScript(opts.task.id, openCodeSessionId, scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: taskTerminalBackendIdentity(opts.task) === "tmux" }) }));
 		} else {
-			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag(resolvedBaseCmd) }), { private: true });
+			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: taskTerminalBackendIdentity(opts.task) === "tmux" }) }), { private: true });
 		}
 
 		handle = await splitTaskPane({
