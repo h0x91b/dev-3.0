@@ -67,6 +67,18 @@ export interface TmuxLayout {
 
 // ---- Tmux sessions ----
 
+/** A project's Repo terminal in tmux. `busyCommands` is null when the panes could not be read. */
+export interface ProjectTerminalState {
+	running: boolean;
+	busyCommands: string[] | null;
+}
+
+/** `created` is true only when this call started a new Repo shell, false when it attached to a running one. */
+export interface ProjectPtyAttach {
+	url: string;
+	created: boolean;
+}
+
 export interface TmuxSessionInfo {
 	name: string;
 	cwd: string;
