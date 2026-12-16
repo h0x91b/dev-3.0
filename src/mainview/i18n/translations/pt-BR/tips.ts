@@ -235,6 +235,8 @@ const tips = {
 	"tip.remoteSelfUpdate.body": "Um servidor `dev3 remote` instala atualizações sozinho quando fica ocioso, mantendo o link público. Ou execute `dev3 update` você mesmo.",
 	"tip.renameTerminalWindow.title": "Dê nome às abas do terminal",
 	"tip.renameTerminalWindow.body": "Dê um clique duplo em uma aba acima do terminal (ou pressione F2 nela) para renomeá-la. O nome fica até você limpá-lo.",
+	"tip.shiftSelectQuotes.title": "Shift + seleção para citar",
+	"tip.shiftSelectQuotes.body": "Segure Shift e selecione texto no terminal: ele entra no prompt do agente como citação >, pronto para o seu comentário.",
 } as const;
 
 export default tips;
