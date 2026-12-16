@@ -56,6 +56,7 @@ import { DestinationBody } from "./destination-bodies/DestinationBody";
 import ViewportLab from "./components/ViewportLab";
 import NativePaneLayoutLab from "./labs/native-pane/NativePaneLayoutLab";
 import { setToastSuppressed, taskToastContext, ToastHost, toast, type ToastEntry, type ToastOrigin } from "./toast";
+import { resolveToastOriginFrom } from "./utils/toastOrigin";
 import { toastClearanceRef } from "./toast-clearance";
 import { completionOfferTitle, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
@@ -1130,30 +1131,17 @@ function App() {
 		[navigate, state.route],
 	);
 
-	// Every toast has the same anatomy, so a call site only names where it came from
-	// — a task, a project, or an app area — and the source line plus the default
-	// click target are composed here. Task beats project; an app area needs no state
-	// and is localized by the host itself. An unknown id resolves to nothing rather
-	// than to a made-up source line.
+	// A call site only names where a toast came from; the source line and the default
+	// click are composed centrally. An app area is localized by the host itself.
 	const currentProjectTasks = state.currentProjectTasks;
 	const projects = state.projects;
 	const resolveToastOrigin = useCallback(
-		({ taskId, projectId }: ToastOrigin) => {
-			const task = taskId ? currentProjectTasks.find((candidate) => candidate.id === taskId) : undefined;
-			if (task) {
-				const projectName = projects.find((p) => p.id === task.projectId)?.name;
-				return {
-					// getTaskTitle, not task.title — the push path composes the same line
-					// through it, and the two must not disagree for the same task.
-					context: taskToastContext(task.seq, projectName, getTaskTitle(task)),
-					onClick: () => openTaskFromNotification(task.id, task.projectId),
-				};
-			}
-			const project = projectId ? projects.find((p) => p.id === projectId) : undefined;
-			if (project) return { context: project.name, onClick: () => navigateToProject(project.id) };
-			return undefined;
-		},
-		[currentProjectTasks, projects, openTaskFromNotification, navigateToProject],
+		(origin: ToastOrigin) => resolveToastOriginFrom(origin, currentProjectTasks, projects, {
+			task: openTaskFromNotification,
+			taskElsewhere: (taskId, projectId) => void openToastTask({ taskId, projectId, seq: "" }),
+			project: navigateToProject,
+		}),
+		[currentProjectTasks, projects, openTaskFromNotification, openToastTask, navigateToProject],
 	);
 
 	const isToastTaskInView = useCallback((taskId: string) => routeShowsTaskWorkspace(routeRef.current, taskId), []);
@@ -3082,7 +3070,7 @@ function App() {
 			// where the task ended up is what stops a card moving on its own from
 			// reading as "the action did nothing".
 			const copy = columnAgentFailureCopy(payload, (status) => t(statusKey(status)));
-			toast.error(t(copy.key, copy.params), { taskId: payload.taskId });
+			toast.error(t(copy.key, copy.params), { taskId: payload.taskId, projectId: payload.projectId });
 		}
 		window.addEventListener("rpc:columnAgentFailed", onColumnAgentFailed);
 		return () => window.removeEventListener("rpc:columnAgentFailed", onColumnAgentFailed);
@@ -3112,13 +3100,13 @@ function App() {
 	// the real error so the user isn't left with a misleading "[session ended]".
 	useEffect(() => {
 		function onTaskPreparationFailed(e: Event) {
-			const { taskId, taskTitle, error } = (e as CustomEvent).detail as {
+			const { taskId, projectId, taskTitle, error } = (e as CustomEvent).detail as {
 				taskId: string;
 				projectId: string;
 				taskTitle: string;
 				error: string;
 			};
-			toast.error(t("kanban.taskPreparationFailed", { taskTitle, error: preparationFailureMessage(error, t) }), { taskId });
+			toast.error(t("kanban.taskPreparationFailed", { taskTitle, error: preparationFailureMessage(error, t) }), { taskId, projectId });
 		}
 		window.addEventListener("rpc:taskPreparationFailed", onTaskPreparationFailed);
 		return () => window.removeEventListener("rpc:taskPreparationFailed", onTaskPreparationFailed);
