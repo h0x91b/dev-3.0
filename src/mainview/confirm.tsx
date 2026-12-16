@@ -215,9 +215,9 @@ export function ConfirmHost({ onBusyChange }: { onBusyChange?: (busy: boolean) =
 	const firstAsked = queue.find((entry) => !isUnsolicited(entry));
 	// Each stack takes a turn key of its own, so a later stack never inherits an earlier
 	// one's grant. `round` moves when the user leaves for a task: the turn is re-earned.
-	const [stack, setStack] = useState<{ start: number; round: number } | null>(null);
+	const [stack, setStack] = useState<{ start: number; round: number; width: number } | null>(null);
 	if (unsolicited.length === 0 && stack !== null) setStack(null);
-	if (unsolicited.length > 0 && stack === null) setStack({ start: unsolicited[0]!.id, round: 0 });
+	if (unsolicited.length > 0 && stack === null) setStack({ start: unsolicited[0]!.id, round: 0, width: 0 });
 	const turnKey = stack && unsolicited.length > 0 ? `confirm:stack:${stack.start}:${stack.round}` : null;
 	const unsolicitedTurn = useUnsolicitedDialogTurn(turnKey, !firstAsked, true);
 	// The request on screen, pinned by id so one resolved elsewhere never swaps it. `index`
@@ -228,6 +228,9 @@ export function ConfirmHost({ onBusyChange }: { onBusyChange?: (busy: boolean) =
 	const viewed = index >= 0 ? unsolicited[index] : undefined;
 	if (!viewed && view !== null) setView(null);
 	if (viewed && (view?.id !== viewed.id || view.index !== index)) setView({ id: viewed.id, index });
+	// The panel widens only for the request it shows, so only when that request changes (the
+	// double-press guard is running then), and never narrows: a shrink would slide buttons under the pointer.
+	if (stack !== null && viewed && panelWidthRank(viewed) > stack.width) setStack({ ...stack, width: panelWidthRank(viewed) });
 	const pending = viewed && unsolicitedTurn ? viewed : firstAsked;
 	const inStack = pending !== undefined && pending === viewed;
 	useEffect(() => { onBusyChange?.(pending !== undefined); }, [pending, onBusyChange]);
@@ -281,9 +284,7 @@ export function ConfirmHost({ onBusyChange }: { onBusyChange?: (busy: boolean) =
 		}
 		: undefined;
 	// One width for the whole stack, so the buttons never move under the pointer between requests.
-	const stackWidth = !inStack ? undefined
-		: unsolicited.some((entry) => entry.outcomeCards) ? "w-[34rem]"
-			: unsolicited.some((entry) => entry.alternativeAction) ? "w-[30rem]" : "w-[26.25rem]";
+	const stackWidth = inStack && stack ? PANEL_WIDTHS[stack.width] : undefined;
 
 	// The dialog is keyed so it genuinely mounts/unmounts per confirm — that's what
 	// lets useFocusTrap capture the right trigger element and restore focus when the
@@ -298,6 +299,13 @@ export function ConfirmHost({ onBusyChange }: { onBusyChange?: (busy: boolean) =
 			onSubjectOpened={inStack ? () => setStack((current) => current && { ...current, round: current.round + 1 }) : undefined}
 		/>
 	);
+}
+
+/** Panel widths by the actions a request shows: plain, an alternative action, outcome cards. */
+const PANEL_WIDTHS = ["w-[26.25rem]", "w-[30rem]", "w-[34rem]"] as const;
+
+function panelWidthRank(entry: ConfirmOptions): number {
+	return entry.outcomeCards ? 2 : entry.alternativeAction ? 1 : 0;
 }
 
 /** Position in a stack of agent requests, and the way to show another one. */
@@ -467,7 +475,7 @@ function ConfirmDialog({ pending, close, pager, width, onSubjectOpened }: Confir
 				className={`bg-overlay border shadow-2xl max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] overflow-y-auto outline-none ${
 					anchored
 						? "fixed w-[24rem] rounded-xl p-4 space-y-3"
-						: `rounded-2xl p-6 space-y-4 ${width ?? (pending.outcomeCards ? "w-[34rem]" : pending.alternativeAction ? "w-[30rem]" : "w-[26.25rem]")}`
+						: `rounded-2xl p-6 space-y-4 ${width ?? PANEL_WIDTHS[panelWidthRank(pending)]}`
 				} ${
 					dangerTone
 						? "border-danger ring-2 ring-danger/30"

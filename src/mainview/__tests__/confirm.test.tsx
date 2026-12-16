@@ -1131,12 +1131,37 @@ describe("a stack of agent requests", () => {
 		}
 	});
 
-	it("holds one width for the whole stack", () => {
+	it("never narrows the panel under the request being read when a wider one leaves the stack", async () => {
 		renderHost();
+		const merge = new AbortController();
+		let first!: Promise<boolean>;
 		act(() => {
-			void ask("Complete #1");
+			first = ask("Complete #1");
+			void ask("Merged", { signal: merge.signal, outcomeCards: { kicker: "k", statusLabel: "s", statusValue: "v", confirmDescription: "c", cancelDescription: "x", alternativeDescription: "a" }, alternativeAction: { label: "Manual", value: "manual" } });
+		});
+		press("Next request");
+		press("Previous request");
+		expect(screen.getByRole("dialog").className).toContain("w-[34rem]");
+		await act(async () => { merge.abort(); });
+		expect(screen.getByText("Complete #1")).toBeInTheDocument();
+		expect(screen.getByRole("dialog").className).toContain("w-[34rem]");
+		later();
+		press("Complete");
+		await expect(first).resolves.toBe(true);
+	});
+
+	it("keeps the panel's width while a request is read: it widens only for the request it shows", () => {
+		renderHost();
+		act(() => { void ask("Complete #1"); });
+		act(() => {
 			void ask("Merged", { outcomeCards: { kicker: "k", statusLabel: "s", statusValue: "v", confirmDescription: "c", cancelDescription: "x", alternativeDescription: "a" }, alternativeAction: { label: "Manual", value: "manual" } });
 		});
+		expect(screen.getByRole("dialog").className).toContain("w-[26.25rem]");
+		press("Next request");
+		expect(screen.getByRole("dialog").className).toContain("w-[34rem]");
+		press("Previous request");
+		expect(screen.getByText("Complete #1")).toBeInTheDocument();
 		expect(screen.getByRole("dialog").className).toContain("w-[34rem]");
 	});
+
 });
