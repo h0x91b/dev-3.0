@@ -56,7 +56,8 @@ export function useRevealRowWhile(
 		return () => {
 			if (frame !== null) cancelAnimationFrame(frame);
 			container.scrollTop = before;
-			release();
+			// The restore's scroll event fires in the next frame's scroll steps, before rAF callbacks: release after it.
+			requestAnimationFrame(release);
 		};
 		// containerRef is a stable ref; the dialog and the row's place are the triggers.
 		// eslint-disable-next-line react-hooks/exhaustive-deps

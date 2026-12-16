@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 
 export interface RevealGeometry {
 	/** Scroll container's viewport edges, in client coordinates. */
@@ -169,7 +169,8 @@ export function useRevealSelectedRow(
 
 	// Manual scrolling is what tells us the user left the selected row behind;
 	// a held list's scroll is not the user's. On release, replay a deferred move.
-	useEffect(() => {
+	// Layout phase, so on unmount this goes before the hold's own cleanup releases.
+	useLayoutEffect(() => {
 		const container = containerRef.current;
 		if (!container) return;
 		function onScroll() {
