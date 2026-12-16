@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { withFileLock } from "../../bun/file-lock";
-import { ENV_UNSET } from "../../shared/agent-accounts";
+import { claudeLoginDigest } from "../../shared/claude-config-dir";
+import { ENV_UNSET, parseClaudeIdentity } from "../../shared/agent-accounts";
 import { parseClaudeStatusLinePayload } from "../../shared/rate-limits";
 import {
 	claudeDumpFilePath,
-	claudeLoginDigest,
 	claudeDumpOwner,
 	configDirDumpName,
 	resolveOriginalStatusLine,
@@ -329,7 +329,7 @@ describe("writeStatusLineDumps", () => {
 
 	it("starts fresh after an OAuth account or organization changes in the same folder", async () => {
 		const digest = (accountUuid: string, organizationUuid: string) =>
-			claudeLoginDigest({ oauthAccount: { accountUuid, organizationUuid } });
+			claudeLoginDigest(parseClaudeIdentity({ oauthAccount: { accountUuid, organizationUuid } }));
 		const previous = digest("person-a", "org-a");
 		expect(previous).toMatch(/^[a-f0-9]{64}$/);
 		for (const login of [digest("person-b", "org-a"), digest("person-a", "org-b")]) {

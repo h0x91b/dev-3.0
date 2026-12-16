@@ -5,8 +5,15 @@
  * Anything dev3 writes for Claude must follow the same rule, or it lands in a
  * directory the agent never reads (`decisions/2026/10/01/claude-config-dir-everywhere.md`).
  */
+import { createHash } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
-import { ENV_UNSET } from "./agent-accounts";
+import { type AgentAccountIdentity, ENV_UNSET } from "./agent-accounts";
+
+// A folder can change logins. Keep provider identifiers out of the account dump.
+export function claudeLoginDigest(identity: AgentAccountIdentity | null): string | undefined {
+	if (!identity?.accountId) return undefined;
+	return createHash("sha256").update(JSON.stringify([identity.accountId, identity.organizationId])).digest("hex");
+}
 
 export interface ClaudeConfigLocation {
 	/** The user-level config dir: skills/, settings.json, output-styles/. */

@@ -48,8 +48,8 @@ import { loadModelCatalog, loadProviderKeys } from "./model-catalog-store";
 import { loadProjects, loadTasks, loadVirtualProjects } from "./data";
 import { TERMINAL_STATUSES, getTaskTitle } from "../shared/types";
 import type { Project, Task, TaskStatus } from "../shared/types";
-import { claudeAccountForConfigDir, listClaudeAccountDirs, listCodexAccountDirs } from "./agent-accounts";
-import { managedClaudeAccountIdForConfigDir } from "../shared/claude-config-dir";
+import { claudeAccountDir, claudeAccountForIdentity, listClaudeAccountDirs, listCodexAccountDirs, readClaudeConfigDirIdentity } from "./agent-accounts";
+import { claudeLoginDigest, managedClaudeAccountIdForConfigDir } from "../shared/claude-config-dir";
 import { DEV3_HOME } from "./paths";
 import { createLogger } from "./logger";
 import { loadSettings } from "./settings";
@@ -166,13 +166,18 @@ function listJsonFiles(dir: string): string[] {
 }
 
 /** Parse the dump written by `dev3 statusline`. Null when absent/corrupt. */
-export function readClaudeSnapshot(dumpPath: string = CLAUDE_RATE_LIMIT_DUMP_PATH, accountId?: string | null): AgentRateLimitSnapshot | null {
+export function readClaudeSnapshot(
+	dumpPath: string = CLAUDE_RATE_LIMIT_DUMP_PATH,
+	accountId?: string | null,
+	accountForIdentity = claudeAccountForIdentity,
+): AgentRateLimitSnapshot | null {
 	try {
 		if (!existsSync(dumpPath)) return null;
 		const parsed = JSON.parse(readFileSync(dumpPath, "utf-8")) as {
 			capturedAt?: number;
 			accountId?: unknown;
 			configDir?: unknown;
+			loginDigest?: unknown;
 			payload?: unknown;
 		};
 		const capturedAt = typeof parsed.capturedAt === "number" ? parsed.capturedAt : statSync(dumpPath).mtimeMs;
@@ -183,7 +188,21 @@ export function readClaudeSnapshot(dumpPath: string = CLAUDE_RATE_LIMIT_DUMP_PAT
 		const resolvedAccountId = accountId !== undefined ? accountId : dumpAccountId;
 		const attributed = resolvedAccountId === undefined ? snapshot : { ...snapshot, accountId: resolvedAccountId };
 		const configDir = typeof parsed.configDir === "string" && parsed.configDir.trim() ? parsed.configDir : null;
-		return configDir && !resolvedAccountId ? { ...attributed, configDir } : attributed;
+		if (accountId === null && !configDir) return null;
+		if (configDir && !resolvedAccountId) {
+			// Older wrappers wrote managed folders as pins. Other pins share a quota by login.
+			const managed = managedClaudeAccountIdForConfigDir(configDir, DEV3_HOME);
+			if (managed && !parsed.loginDigest) return { ...snapshot, accountId: managed };
+			const identity = readClaudeConfigDirIdentity(configDir);
+			if (parsed.loginDigest && parsed.loginDigest !== claudeLoginDigest(identity)) return null;
+			const owner = managed ?? accountForIdentity(identity);
+			return owner ? { ...snapshot, accountId: owner } : { ...attributed, configDir };
+		}
+		if (parsed.loginDigest) {
+			const dir = resolvedAccountId ? claudeAccountDir(resolvedAccountId) : homedir();
+			if (parsed.loginDigest !== claudeLoginDigest(readClaudeConfigDirIdentity(dir))) return null;
+		}
+		return attributed;
 	} catch {
 		return null; // torn write or corrupt file — keep whatever we knew before
 	}
@@ -538,21 +557,6 @@ async function trackingEnabled(): Promise<boolean> {
 	}
 }
 
-/** A config-dir dump is a managed account's quota when the dir is that account's own
- *  (an older `dev3 statusline` wrote those as plain pins) or is signed in to it (a
- *  project folder an account's launch kept), so the account's row shows it. */
-export function attributeManagedConfigDir(
-	snapshot: AgentRateLimitSnapshot,
-	dev3Home: string = DEV3_HOME,
-	accountForDir: (configDir: string) => string | null = claudeAccountForConfigDir,
-): AgentRateLimitSnapshot {
-	const dir = snapshot.configDir;
-	const accountId = dir ? (managedClaudeAccountIdForConfigDir(dir, dev3Home) ?? accountForDir(dir)) : null;
-	if (!accountId) return snapshot;
-	const { configDir: _configDir, ...rest } = snapshot;
-	return { ...rest, accountId };
-}
-
 /** Same login, possibly reported by both a managed folder and a project pin. */
 export function combineLoginSnapshots(existing: AgentRateLimitSnapshot, snapshot: AgentRateLimitSnapshot, now: number): AgentRateLimitSnapshot {
 	const hadLimits = hasReportedLimits(existing);
@@ -561,6 +565,11 @@ export function combineLoginSnapshots(existing: AgentRateLimitSnapshot, snapshot
 	const newer = rateLimitActivityAt(snapshot) > rateLimitActivityAt(existing) || snapshot.capturedAt > existing.capturedAt;
 	const current = newer ? snapshot : existing;
 	return current.source === "claude" ? mergeClaudeWindows(current, newer ? existing : snapshot, now) : current;
+}
+
+// An undated reading inherits the last active deadline, so apply readings in capture order.
+export function orderedClaudeSnapshots(readings: (AgentRateLimitSnapshot | null)[]): AgentRateLimitSnapshot[] {
+	return readings.filter((s) => s !== null).sort((a, b) => a.capturedAt - b.capturedAt);
 }
 
 const SOURCE_ORDER: Record<AgentRateLimitSnapshot["source"], number> = { claude: 0, codex: 1, kimi: 2, agy: 3 };
@@ -585,15 +594,14 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 	// dump per managed account. The account id in the wrapper is the only source
 	// that can distinguish concurrent Claude sessions, so never collapse these to
 	// the active/default registry account.
-	addSnapshot(readClaudeSnapshot());
-	for (const dir of listClaudeAccountDirs()) {
-		const accountId = basename(dir);
-		addSnapshot(readClaudeSnapshot(join(CLAUDE_ACCOUNT_RATE_LIMITS_DIR, `${accountId}.json`), accountId));
+	const claude = [readClaudeSnapshot()];
+	for (const accountId of knownClaudeAccountIds) {
+		claude.push(readClaudeSnapshot(join(CLAUDE_ACCOUNT_RATE_LIMITS_DIR, `${accountId}.json`), accountId));
 	}
-	for (const name of listJsonFiles(CLAUDE_CONFIG_DIR_RATE_LIMITS_DIR)) {
-		const snapshot = readClaudeSnapshot(join(CLAUDE_CONFIG_DIR_RATE_LIMITS_DIR, name), null);
-		if (snapshot?.configDir) addSnapshot(attributeManagedConfigDir(snapshot));
+	for (const name of listJsonFiles(CLAUDE_CONFIG_DIR_RATE_LIMITS_DIR).sort()) {
+		claude.push(readClaudeSnapshot(join(CLAUDE_CONFIG_DIR_RATE_LIMITS_DIR, name), null));
 	}
+	orderedClaudeSnapshots(claude).forEach(addSnapshot);
 
 	for (const name of listJsonFiles(AGY_RATE_LIMITS_DIR)) addSnapshot(readAgySnapshot(join(AGY_RATE_LIMITS_DIR, name)));
 

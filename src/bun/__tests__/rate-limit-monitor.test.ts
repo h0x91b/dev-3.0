@@ -2,20 +2,23 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parseClaudeIdentity } from "../../shared/agent-accounts";
+import { claudeLoginDigest } from "../../shared/claude-config-dir";
 import type { Project, Task, TaskStatus } from "../../shared/types";
 import { parseClaudeSessionStats } from "../../shared/session-stats";
 import {
 	attachTaskIdentity,
-	attributeManagedConfigDir,
 	buildClaudeManagedSettings,
 	findLatestCodexRollout,
 	forgetClaudeSessionDump,
 	readClaudeSessionDumps,
 	readAgySnapshot,
 	readClaudeSnapshot,
+	orderedClaudeSnapshots,
 	readCodexSnapshot,
 	combineLoginSnapshots,
 } from "../rate-limit-monitor";
+import { DEV3_HOME } from "../paths";
 import { isRateLimitSnapshotRecent } from "../../shared/rate-limits";
 
 let tmp: string;
@@ -85,13 +88,38 @@ describe("readClaudeSnapshot", () => {
 	it("tags a pinned config dir's dump with that dir, and never a managed account's", () => {
 		const dump = join(tmp, "dir.json");
 		const payload = { rate_limits: { five_hour: { used_percentage: 40 } } };
-		writeFileSync(dump, JSON.stringify({ capturedAt: 1, accountId: null, configDir: "/p/.claude", payload }));
+		writeFileSync(dump, JSON.stringify({ capturedAt: 1, accountId: null, configDir: tmp, payload }));
 		const snap = readClaudeSnapshot(dump, null);
-		expect(snap?.configDir).toBe("/p/.claude");
+		expect(snap?.configDir).toBe(tmp);
 		expect(snap?.accountId).toBeNull();
 
-		writeFileSync(dump, JSON.stringify({ capturedAt: 1, accountId: "acc", configDir: "/p/.claude", payload }));
+		writeFileSync(dump, JSON.stringify({ capturedAt: 1, accountId: "acc", configDir: tmp, payload }));
 		expect(readClaudeSnapshot(dump)?.configDir).toBeUndefined();
+	});
+
+	it("attributes a legacy pin for a managed account's own folder to that account", () => {
+		const dump = join(tmp, "pin.json");
+		const configDir = join(DEV3_HOME, "agent-accounts", "claude", "acc-1");
+		const payload = { rate_limits: { five_hour: { used_percentage: 40 } } };
+		writeFileSync(dump, JSON.stringify({ capturedAt: 1, configDir, payload }));
+		const snapshot = readClaudeSnapshot(dump, null);
+		expect(snapshot?.accountId).toBe("acc-1");
+		expect(snapshot?.configDir).toBeUndefined();
+	});
+
+	it("drops a pinned dump before attributing it to a new login in the same folder", () => {
+		const dump = join(tmp, "pin.json");
+		const config = join(tmp, ".claude.json");
+		const login = (accountUuid: string) => ({ oauthAccount: { accountUuid, organizationUuid: "org" } });
+		const loginDigest = claudeLoginDigest(parseClaudeIdentity(login("person-a")));
+		const payload = { rate_limits: { five_hour: { used_percentage: 100, resets_at: 300 } } };
+		writeFileSync(dump, JSON.stringify({ capturedAt: 1, configDir: tmp, loginDigest, payload }));
+		writeFileSync(config, JSON.stringify(login("person-a")));
+		const readPin = () => readClaudeSnapshot(dump, null, (identity) => identity?.accountId ?? null);
+		expect(readPin()?.accountId).toBe("person-a");
+		expect(readPin()).not.toHaveProperty("loginDigest");
+		writeFileSync(config, JSON.stringify(login("person-b")));
+		expect(readPin()).toBeNull();
 	});
 
 	it("leaves a legacy system dump without a config dir", () => {
@@ -280,27 +308,6 @@ describe("attachTaskIdentity", () => {
 	});
 });
 
-describe("attributeManagedConfigDir", () => {
-	const dev3Home = "/u/.dev3.0";
-	const base = { source: "claude" as const, capturedAt: 1, windows: [], creditsBalance: null, monthlyCredits: null, planType: null };
-
-	it("turns a config-dir dump of a managed account's own dir into that account's reading", () => {
-		const snap = { ...base, accountId: null, configDir: `${dev3Home}/agent-accounts/claude/acc-1` };
-		expect(attributeManagedConfigDir(snap, dev3Home)).toEqual({ ...base, accountId: "acc-1" });
-	});
-
-	it("leaves a real project pin alone", () => {
-		const snap = { ...base, accountId: null, configDir: "/work/proj/.claude" };
-		expect(attributeManagedConfigDir(snap, dev3Home, () => null)).toBe(snap);
-	});
-
-	it("gives a project folder signed in to a managed account to that account", () => {
-		const snap = { ...base, accountId: null, configDir: "/work/proj/.claude" };
-		const accountForDir = (dir: string) => (dir === "/work/proj/.claude" ? "acc-2" : null);
-		expect(attributeManagedConfigDir(snap, dev3Home, accountForDir)).toEqual({ ...base, accountId: "acc-2" });
-	});
-});
-
 describe("readAgySnapshot", () => {
 	const write = (name: string, body: unknown) => {
 		const path = join(tmp, name);
@@ -346,6 +353,19 @@ describe("combineLoginSnapshots", () => {
 		expect(combineLoginSnapshots(withoutLimits, { ...withoutLimits, capturedAt: 9 }, 10).capturedAt).toBe(9);
 	});
 
+	it("applies an undated reading after the latest reset regardless of file order", () => {
+		const reading = (capturedAt: number, usedPercent: number, resetsAt: number | null) => ({
+			...base, capturedAt, windows: [{ id: "five_hour", usedPercent, resetsAt, windowMinutes: 300 }],
+		});
+		const managed = reading(3, 100, null);
+		const first = reading(1, 2, 100);
+		const second = reading(2, 1, 200);
+		for (const files of [[managed, first, second], [managed, second, first]]) {
+			const result = orderedClaudeSnapshots(files).reduce((a, b) => combineLoginSnapshots(a, b, 4));
+			expect(result).toEqual(reading(3, 100, 200));
+		}
+	});
+
 	it("combines managed and attributed project files per window in either order", () => {
 		const managedPath = join(tmp, "managed.json");
 		const pinPath = join(tmp, "pin.json");
@@ -358,8 +378,8 @@ describe("combineLoginSnapshots", () => {
 		writeFileSync(managedPath, JSON.stringify({ capturedAt: 1, accountId: "acc-1", payload: payload(100, 50, 100) }));
 		const managed = readClaudeSnapshot(managedPath)!;
 		const readPin = (reset: number) => {
-			writeFileSync(pinPath, JSON.stringify({ capturedAt: 2, configDir: "/project/.claude", payload: payload(2, 70, reset) }));
-			return attributeManagedConfigDir(readClaudeSnapshot(pinPath)!, tmp, () => "acc-1");
+			writeFileSync(pinPath, JSON.stringify({ capturedAt: 2, configDir: tmp, payload: payload(2, 70, reset) }));
+			return readClaudeSnapshot(pinPath, null, () => "acc-1")!;
 		};
 		const pin = readPin(100);
 		expect(pin.accountId).toBe(managed.accountId);

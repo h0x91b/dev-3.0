@@ -27,7 +27,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { withFileLock } from "../../bun/file-lock";
 import { parseClaudeIdentity } from "../../shared/agent-accounts";
-import { claudeConfigLocation, managedClaudeAccountIdForConfigDir, pinnedClaudeConfigDir } from "../../shared/claude-config-dir";
+import { claudeConfigLocation, claudeLoginDigest, managedClaudeAccountIdForConfigDir, pinnedClaudeConfigDir } from "../../shared/claude-config-dir";
 import { resolveDev3Home } from "../../shared/dev3-home";
 import {
 	type AgentRateLimitSnapshot,
@@ -202,13 +202,6 @@ export function configDirDumpName(configDir: string): string {
 	return createHash("sha256").update(configDir).digest("hex").slice(0, 16);
 }
 
-// A folder can change logins. Keep provider identifiers out of the account dump.
-export function claudeLoginDigest(claudeJson: unknown): string | undefined {
-	const identity = parseClaudeIdentity(claudeJson);
-	if (!identity?.accountId) return undefined;
-	return createHash("sha256").update(JSON.stringify([identity.accountId, identity.organizationId])).digest("hex");
-}
-
 function readDumpSnapshot(path: string, loginDigest?: string): AgentRateLimitSnapshot | null {
 	const dump = readJsonFile(path) as { capturedAt?: unknown; payload?: unknown; loginDigest?: unknown } | null;
 	if (dump?.loginDigest !== loginDigest) return null;
@@ -258,7 +251,7 @@ async function dumpPayload(payload: unknown, snapshot: AgentRateLimitSnapshot | 
 			snapshot,
 			claudeDumpFilePath(accountId, RATE_LIMITS_DIR, configDir),
 			sessionDumpFilePath(process.env.DEV3_TASK_ID),
-			claudeLoginDigest(readJsonFile(claudeConfigLocation(process.env, homedir(), process.cwd()).claudeJson)),
+			claudeLoginDigest(parseClaudeIdentity(readJsonFile(claudeConfigLocation(process.env, homedir(), process.cwd()).claudeJson))),
 		);
 	} catch {
 		// Disk trouble must never break the visible statusLine.
