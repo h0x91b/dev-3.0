@@ -3,7 +3,7 @@ import type { Context, Fiber } from "cordis";
 import { DEFAULT_PRIORITY, STATUS_COLORS, getTaskTitle, type Task } from "../../../shared/types";
 import { ATTENTION_VIEW_ID } from "../../../shared/board-view-state";
 import { statusKey, useT } from "../../i18n";
-import { PRIORITY_STYLES } from "../../components/priorityStyles";
+import PriorityBadge from "../../components/PriorityBadge";
 import { taskActivityTime } from "../../components/sortTasks";
 import { isMacSecondaryClick } from "../../utils/platform";
 import { useBoard } from "../react";
@@ -49,20 +49,23 @@ function AttentionRow({ task, board, showProject }: { task: Task; board: BoardSe
 		e.preventDefault();
 		board.openContextMenu(task.id, { x: e.clientX, y: e.clientY });
 	};
+	// The row button stretches over the whole row (`after:inset-0`) so the
+	// priority picker can sit beside it instead of nesting a button in a button.
 	return (
-		<li className={`rounded-lg ${ZEBRA_ROW_EVEN}`}>
+		<li
+			onContextMenu={onContextMenu}
+			className={`relative min-h-11 sm:min-h-9 flex items-center gap-2 px-2.5 py-1 rounded-lg ${ZEBRA_ROW_EVEN} hover:bg-elevated-hover transition-[background-color,transform] duration-150 ease-out motion-safe:has-[>button:last-child:active]:scale-[0.99]`}
+		>
+			<span aria-hidden className="min-w-12 text-fg-3 text-xs tabular-nums flex-shrink-0">#{task.seq}</span>
+			<PriorityBadge priority={priority} onChange={(next) => void board.setPriority(task.id, next)} className="relative z-10" />
 			<button
 				type="button"
 				onClick={(e) => { if (!isMacSecondaryClick(e)) board.openTask(task.id); }}
-				onContextMenu={onContextMenu}
 				data-testid="attention-row"
 				data-task-id={task.id}
-				className="w-full min-h-11 sm:min-h-9 flex items-center gap-2 px-2.5 py-1 rounded-lg text-left hover:bg-elevated-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition-[background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.99]"
+				className="flex-1 min-w-0 flex items-center gap-2 text-left focus-visible:outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-accent"
 			>
-				<span className="min-w-12 text-fg-3 text-xs tabular-nums flex-shrink-0">#{task.seq}</span>
-				<span className={`text-dense leading-none font-semibold px-1 py-0.5 rounded flex-shrink-0 ${PRIORITY_STYLES[priority].badge}`}>
-					{priority}
-				</span>
+				<span className="sr-only">#{task.seq}</span>
 				<span className="flex-1 min-w-0 truncate text-sm text-fg">{getTaskTitle(task)}</span>
 				{projectName && (
 					<span className="hidden sm:inline max-w-28 truncate text-micro text-fg-3 bg-fg/10 px-1.5 py-0.5 rounded flex-shrink-0">

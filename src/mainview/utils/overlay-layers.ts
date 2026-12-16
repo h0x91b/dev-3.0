@@ -24,10 +24,13 @@ interface OverlayLayer {
 	el: HTMLElement;
 	onDismiss: () => void;
 	release: () => void;
+	/** Opening order, shared with nothing else: a later layer has a larger stamp. */
+	stamp: number;
 }
 
 const layers: OverlayLayer[] = [];
 let listening = false;
+let lastStamp = 0;
 
 function handleKey(e: KeyboardEvent) {
 	if (e.key !== "Escape" || layers.length === 0) return;
@@ -48,7 +51,7 @@ function syncListener() {
 
 /** Push a panel onto the stack. Returns the unregister function. */
 export function registerOverlayLayer(el: HTMLElement, onDismiss: () => void): () => void {
-	const layer: OverlayLayer = { el, onDismiss, release: claimEscape() };
+	const layer: OverlayLayer = { el, onDismiss, release: claimEscape(), stamp: ++lastStamp };
 	layers.push(layer);
 	syncListener();
 	return () => {
@@ -62,6 +65,17 @@ export function registerOverlayLayer(el: HTMLElement, onDismiss: () => void): ()
 /** Every currently-open panel, outermost first. Read by `useFocusTrap`. */
 export function getOverlayLayerElements(): HTMLElement[] {
 	return layers.map((l) => l.el);
+}
+
+/** The stamp the next layer must beat to count as opened after this moment. */
+export function overlayLayerClock(): number {
+	return lastStamp;
+}
+
+/** Whether the innermost open panel was opened after `clock` (from {@link overlayLayerClock}). */
+export function hasOverlayLayerSince(clock: number): boolean {
+	const top = layers[layers.length - 1];
+	return top !== undefined && top.stamp > clock;
 }
 
 /** Dismiss the innermost open panel. Returns false when the stack is empty, so

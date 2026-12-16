@@ -9,6 +9,9 @@ import { buildWindowEntries } from "../../tmux/window-nav";
 import { log } from "../shared-pure";
 import { collectDevServerTreePids, reapDevServerTree } from "./dev-servers";
 import { handlePaneExited } from "./task-launch";
+import { findTaskAcrossProjects } from "./task-state";
+import { quoteSelectionIntoAgentPane } from "../../selection-quote";
+import type { SelectionQuoteResult } from "../../../shared/selection-quote";
 
 export async function listTmuxSessions(): Promise<TmuxSessionInfo[]> {
 	log.debug("→ listTmuxSessions");
@@ -641,6 +644,15 @@ export async function exitCopyModeAllPanes(params: { taskId: string; typedKey?: 
 		log.info("Exited copy-mode in panes", { taskId: params.taskId.slice(0, 8), count: total, sessions });
 	}
 	return { panesExited: total, panesKept: kept };
+}
+
+/** Shift+select: paste the selection as a Markdown quote into the task's agent prompt. */
+export async function quoteTerminalSelection(params: { taskId: string; text: string }): Promise<SelectionQuoteResult> {
+	const { task } = await findTaskAcrossProjects(params.taskId);
+	if (!task) return { delivered: false, reason: "no-agent-pane" };
+	const result = await quoteSelectionIntoAgentPane(task, params.text);
+	log.info("Quoted terminal selection", { taskId: params.taskId.slice(0, 8), len: params.text.length, ...result });
+	return result;
 }
 
 // ── Terminal ⌘F search (tmux copy-mode search) ─────────────────────────

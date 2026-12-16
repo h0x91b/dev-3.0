@@ -20,6 +20,7 @@ import PriorityPicker, { PriorityList } from "../components/PriorityPicker";
 // Defines the slot before the plugin injects it.
 import "./registry";
 import type { TaskMenuItem, TaskMenuScope } from "./registry";
+import { setTaskPriority } from "../utils/setTaskPriority";
 
 export const TASK_MENU_BUILTIN_ID = "builtin:task-menu";
 
@@ -52,12 +53,7 @@ async function toggleLabel({ task, project, dispatch, t }: TaskMenuScope, labelI
 }
 
 async function setPriority({ task, project, dispatch, t }: TaskMenuScope, priority: TaskPriority) {
-	try {
-		const changed = await api.request.setTaskPriority({ taskId: task.id, projectId: project.id, priority });
-		for (const changedTask of changed) dispatch({ type: "updateTask", task: changedTask });
-	} catch (err) {
-		toast.error(t("priority.failedSet", { error: String(err) }), { taskId: task.id });
-	}
+	await setTaskPriority({ taskId: task.id, projectId: project.id }, priority, t, dispatch);
 }
 
 async function moveToCustomColumn({ task, project, dispatch, t }: TaskMenuScope, customColumnId: string) {
