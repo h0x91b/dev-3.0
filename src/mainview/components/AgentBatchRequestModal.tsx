@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CodingAgent, UnsavedWork } from "../../shared/types";
 import { type Batch, type BatchAction, type BatchAnswer, type BatchRow, removeBatchRows, useAgentBatches } from "../agent-batch-requests";
 import { api } from "../rpc";
@@ -9,6 +9,9 @@ import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/di
 import { unsavedWorkWarnings } from "../utils/confirmTaskCompletion";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import ApprovalReasonNote from "./ApprovalReasonNote";
+import { AgentBatchRowDetails } from "./AgentBatchRowDetails";
+import { TaskSeqLink } from "./TaskSeqLink";
+import { openTaskBySeq, type TaskSeqTarget } from "../task-ref-open";
 
 /** How long the first rows of a batch wait for the rest of the CLI call before the dialog may open. */
 export const BATCH_SETTLE_MS = 1_200;
@@ -79,9 +82,11 @@ function checkFor(row: BatchRow, status: UnsavedWork, t: TFunction): CheckState 
 
 export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: Batch; answer: BatchAnswer; onApproved?: (rows: BatchRow[]) => void }) {
 	const t = useT();
-	const trapRef = useFocusTrap<HTMLDivElement>();
 	const { maskClass } = useProjectPrivacy();
 	const [shownAt] = useState(() => Date.now());
+	// The user opened one of the tasks: the dialog steps aside into a bar until they come back.
+	const [aside, setAside] = useState(false);
+	const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
 	const destructive = DESTRUCTIVE.includes(batch.action);
 	const danger = batch.action === "cancel" || batch.action === "reset";
 	const copy = COPY[batch.action];
@@ -173,7 +178,17 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 		if (approvedRows.length > 0) onApproved?.(approvedRows);
 	}
 
-	useDialogKeyboardGuard(trapRef, { quietMs: UNSOLICITED_DIALOG_QUIET_MS, onEscape: () => finish(false), onKeyActivity: takeOver });
+	const openTask = (target: TaskSeqTarget) => {
+		takeOver();
+		setAside(true);
+		void openTaskBySeq(target, { t });
+	};
+	const toggleExpanded = (requestId: string) => setExpandedIds((prev) => {
+		const next = new Set(prev);
+		if (next.has(requestId)) next.delete(requestId);
+		else next.add(requestId);
+		return next;
+	});
 
 	const toggle = (requestId: string) => {
 		takeOver();
@@ -207,28 +222,33 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 	const selectAllRef = useRef<HTMLInputElement>(null);
 	useEffect(() => {
 		if (selectAllRef.current) selectAllRef.current.indeterminate = selected > 0 && !allSelected;
-	}, [selected, allSelected]);
+	}, [selected, allSelected, aside]);
+
+	if (aside) {
+		return (
+			<div
+				className="fixed bottom-4 left-1/2 z-[90] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-xl bg-overlay py-2 pl-4 pr-2 shadow-2xl"
+				role="region"
+				aria-label={t("agentBatch.asideLabel")}
+				data-testid="agent-batch-aside"
+				data-agent-request-dialog=""
+			>
+				<span className={`h-2 w-2 shrink-0 rounded-full ${danger ? "bg-danger" : "bg-accent"}`} aria-hidden />
+				<span className="min-w-0 truncate text-sm text-fg">{t.plural(copy.title, batch.rows.length)}</span>
+				<button
+					type="button"
+					onClick={() => setAside(false)}
+					className="shrink-0 rounded-lg bg-accent-fill px-3 py-1.5 text-sm text-white transition-[background-color,transform] duration-150 hover:bg-accent-fill-hover active:scale-[0.96]"
+					data-testid="agent-batch-resume"
+				>
+					{t("agentBatch.backToRequest")}
+				</button>
+			</div>
+		);
+	}
 
 	return (
-		<div
-			className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50"
-			onMouseDown={(e) => { if (e.target === e.currentTarget) e.preventDefault(); }}
-			onPointerDownCapture={takeOver}
-		>
-			<div
-				ref={trapRef}
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="agent-batch-title"
-				aria-describedby="agent-batch-effect"
-				tabIndex={-1}
-				data-testid="agent-batch-dialog"
-				data-agent-request-dialog=""
-				data-batch-action={batch.action}
-				className={`bg-overlay rounded-2xl shadow-2xl border w-[34rem] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden outline-none ${
-					danger ? "border-danger ring-2 ring-danger/30" : "border-accent/40"
-				}`}
-			>
+		<BatchDialogFrame action={batch.action} danger={danger} onEscape={() => finish(false)} onActivity={takeOver}>
 				<div className="px-6 pt-6 pb-3 space-y-3 shrink-0">
 					<div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${danger ? "bg-danger/15 text-danger" : "bg-accent/15 text-accent"}`}>
 						<span className="text-sm leading-none" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }} aria-hidden>{"\u{F06A9}"}</span>
@@ -271,6 +291,9 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 							late={row.arrivedAt > shownAt}
 							agentNames={agentNames}
 							onToggle={() => toggle(row.requestId)}
+							expanded={expandedIds.has(row.requestId)}
+							onToggleExpanded={() => toggleExpanded(row.requestId)}
+							onOpenTask={openTask}
 						/>
 					))}
 				</ul>
@@ -312,8 +335,7 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 						</button>
 					</div>
 				</div>
-			</div>
-		</div>
+		</BatchDialogFrame>
 	);
 }
 
@@ -330,13 +352,60 @@ function useAgentNames(enabled: boolean): Map<string, string> {
 	return names;
 }
 
-function BatchRowItem({ row, check, checked, late, agentNames, onToggle }: { row: BatchRow; check: CheckState | undefined; checked: boolean; late: boolean; agentNames: Map<string, string>; onToggle: () => void }) {
+/** The modal chrome. Its focus trap and keyboard guard exist only while it is on screen, never behind the aside bar. */
+function BatchDialogFrame({ action, danger, onEscape, onActivity, children }: { action: BatchAction; danger: boolean; onEscape: () => void; onActivity: () => void; children: ReactNode }) {
+	const trapRef = useFocusTrap<HTMLDivElement>();
+	useDialogKeyboardGuard(trapRef, { quietMs: UNSOLICITED_DIALOG_QUIET_MS, onEscape, onKeyActivity: onActivity });
+	return (
+		<div
+			className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50"
+			onMouseDown={(e) => { if (e.target === e.currentTarget) e.preventDefault(); }}
+			onPointerDownCapture={onActivity}
+		>
+			<div
+				ref={trapRef}
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="agent-batch-title"
+				aria-describedby="agent-batch-effect"
+				tabIndex={-1}
+				data-testid="agent-batch-dialog"
+				data-agent-request-dialog=""
+				data-batch-action={action}
+				className={`bg-overlay rounded-2xl shadow-2xl border w-[34rem] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden outline-none ${
+					danger ? "border-danger ring-2 ring-danger/30" : "border-accent/40"
+				}`}
+			>
+				{children}
+			</div>
+		</div>
+	);
+}
+
+function BatchRowItem({ row, check, checked, late, agentNames, onToggle, expanded, onToggleExpanded, onOpenTask }: {
+	row: BatchRow;
+	check: CheckState | undefined;
+	checked: boolean;
+	late: boolean;
+	agentNames: Map<string, string>;
+	onToggle: () => void;
+	expanded: boolean;
+	onToggleExpanded: () => void;
+	onOpenTask: (target: TaskSeqTarget) => void;
+}) {
 	const t = useT();
 	const { maskClass } = useProjectPrivacy();
 	const mask = maskClass(row.projectId);
 	const isLaunch = row.kind === "launch" && !row.launch?.sessionAction && !row.launch?.resume;
 	const inputId = `agent-batch-row-${row.requestId}`;
+	const detailsId = `${inputId}-details`;
+	const titleId = `${inputId}-title`;
 	const seq = row.subject?.seqLabel;
+	const parsedSeq = seq ? Number.parseInt(seq, 10) : Number.NaN;
+	const seqNumber = Number.isFinite(parsedSeq) ? parsedSeq : null;
+	const target: TaskSeqTarget | null = seqNumber !== null ? { seq: seqNumber, projectId: row.projectId, taskId: row.taskId } : null;
+	const open = () => { if (target) onOpenTask(target); };
+	const link = target ? { ...target, onOpen: open, hint: t("agentBatch.openTaskHint") } : null;
 
 	let detail: { text: string; tone: string } | null = null;
 	if (check?.state === "pending") detail = { text: t("task.checkingBranchState"), tone: "text-fg-3" };
@@ -351,17 +420,45 @@ function BatchRowItem({ row, check, checked, late, agentNames, onToggle }: { row
 
 	return (
 		<li data-testid="agent-batch-row" data-request-id={row.requestId} data-checked={checked || undefined}>
-			<label htmlFor={inputId} className="flex items-start gap-3 rounded-lg px-3 py-2 hover:bg-overlay-hover cursor-pointer">
-				<input id={inputId} type="checkbox" checked={checked} onChange={onToggle} className="mt-0.5 h-4 w-4 shrink-0 rounded accent-accent" />
-				<span className="min-w-0 flex-1">
-					<span className="flex min-w-0 items-baseline gap-2">
-						{seq && <span className="shrink-0 font-mono text-xs text-fg-3 tabular-nums">#{seq}</span>}
-						<span className={`min-w-0 truncate text-sm text-fg ${mask}`}>{row.taskTitle}</span>
+			<div className="flex items-start rounded-lg hover:bg-overlay-hover">
+				{/* The title is a link, so it sits outside the label: one click must not both open and toggle. */}
+				<label htmlFor={inputId} className="shrink-0 cursor-pointer py-2 pl-3 pr-3">
+					<input id={inputId} type="checkbox" checked={checked} onChange={onToggle} aria-labelledby={titleId} className="mt-0.5 h-4 w-4 rounded accent-accent" />
+				</label>
+				<div className="min-w-0 flex-1 py-2">
+					<div className="flex min-w-0 items-baseline gap-2">
+						{seq && (link ? <span className="shrink-0"><TaskSeqLink {...link} label={`#${seq}`} /></span> : <span className="shrink-0 font-mono text-xs text-fg-3 tabular-nums">#{seq}</span>)}
+						<span id={titleId} className={`min-w-0 truncate text-sm text-fg ${mask}`}>
+							{link ? <TaskSeqLink {...link} label={row.taskTitle} appearance="title" /> : row.taskTitle}
+						</span>
 						{late && <span className="shrink-0 rounded-full bg-accent/15 px-1.5 text-[10px] font-medium text-accent">{t("agentBatch.newRow")}</span>}
-					</span>
-					{detail && <span className={`mt-0.5 block text-xs leading-snug ${detail.tone} ${check?.state === "warn" ? mask : ""}`}>{detail.text}</span>}
-				</span>
-			</label>
+					</div>
+					{detail && (
+						<label htmlFor={inputId} className={`mt-0.5 block cursor-pointer text-xs leading-snug ${detail.tone} ${check?.state === "warn" ? mask : ""}`}>{detail.text}</label>
+					)}
+				</div>
+				{link && (
+					<button
+						type="button"
+						onClick={onToggleExpanded}
+						aria-expanded={expanded}
+						aria-controls={expanded ? detailsId : undefined}
+						aria-label={t(expanded ? "agentBatch.hideDetails" : "agentBatch.showDetails", { seq: seq ?? "" })}
+						title={t(expanded ? "agentBatch.hideDetails" : "agentBatch.showDetails", { seq: seq ?? "" })}
+						className="m-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-fg-3 transition-[color,background-color,transform] duration-150 hover:bg-overlay-hover hover:text-fg motion-safe:active:scale-[0.96] focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent"
+						data-testid="agent-batch-row-expand"
+					>
+						<span
+							aria-hidden
+							className={`text-sm leading-none transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}
+							style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}
+						>
+							{"\u{F0142}"}
+						</span>
+					</button>
+				)}
+			</div>
+			{expanded && seqNumber !== null && <AgentBatchRowDetails id={detailsId} seq={seqNumber} projectId={row.projectId} onOpen={open} />}
 		</li>
 	);
 }

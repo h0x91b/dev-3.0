@@ -15,13 +15,18 @@ vi.mock("../rpc", () => ({
 			getAgents: vi.fn(() => Promise.resolve([{ id: "builtin-codex", name: "Codex" }])),
 			markAgentRequestShown: vi.fn(() => Promise.resolve({ autoApproveAt: Date.now() + 60_000 })),
 			holdAgentLaunchAutoApprove: vi.fn(() => Promise.resolve(undefined)),
+			previewTaskPrRef: vi.fn(() => Promise.resolve(null)),
 		},
 	},
 }));
 
+vi.mock("../task-ref-open", () => ({ openTaskBySeq: vi.fn(() => Promise.resolve(true)) }));
+
 import { AgentBatchRequestHost, BATCH_SETTLE_MS } from "../components/AgentBatchRequestModal";
 import { addBatchRow, resetAgentBatches, type BatchRow } from "../agent-batch-requests";
 import { api } from "../rpc";
+import { openTaskBySeq } from "../task-ref-open";
+import { clearTaskPrRefPreviewCache } from "../task-ref-preview";
 
 const CLEAN: UnsavedWork = { insertions: 0, deletions: 0, ahead: 0, unpushed: 0 } as UnsavedWork;
 const DIRTY: UnsavedWork = { insertions: 12, deletions: 3, ahead: 0, unpushed: 0 } as UnsavedWork;
@@ -51,6 +56,8 @@ beforeEach(() => {
 	unsaved.clear();
 	vi.mocked(api.request.getUnsavedWork).mockClear();
 	vi.mocked(api.request.holdAgentLaunchAutoApprove).mockClear();
+	vi.mocked(openTaskBySeq).mockClear();
+	clearTaskPrRefPreviewCache();
 });
 
 describe("AgentBatchRequestModal", () => {
@@ -87,7 +94,7 @@ describe("AgentBatchRequestModal", () => {
 		act(() => { for (const i of [0, 1, 2]) addBatchRow(row(i, 3)); });
 		await waitFor(() => expect(screen.getByTestId("agent-batch-approve")).toHaveTextContent("Cancel 3 tasks"));
 
-		fireEvent.click(screen.getByLabelText(/Task number 1/));
+		fireEvent.click(screen.getByRole("checkbox", { name: /Task number 1/ }));
 		expect(screen.getByTestId("agent-batch-approve")).toHaveTextContent("Cancel 2 tasks");
 		expect(screen.getByText("2 of 3 selected")).toBeInTheDocument();
 		fireEvent.click(screen.getByTestId("agent-batch-approve"));
@@ -175,5 +182,60 @@ describe("AgentBatchRequestModal", () => {
 		fireEvent.click(screen.getByTestId("agent-batch-approve"));
 		expect(answer.mock.calls[0][2]).toEqual({ attachedRepo: null, launch: { variants: [{ agentId: "builtin-codex", configId: "fast" }] } });
 		expect(answer.mock.calls[1][2]).toEqual({ attachedRepo: null, launch: { variants: [{ agentId: null, configId: null }] } });
+	});
+
+	it("opens a row's task from its title and steps aside into a bar, keeping the answer pending", async () => {
+		unsaved.set("task-0", CLEAN).set("task-1", CLEAN);
+		const { answer } = renderHost();
+		act(() => { addBatchRow(row(0, 2)); addBatchRow(row(1, 2)); });
+		await waitFor(() => expect(screen.getByTestId("agent-batch-approve")).toHaveTextContent("Cancel 2 tasks"));
+		fireEvent.click(screen.getByRole("checkbox", { name: /Task number 0/ }));
+
+		fireEvent.click(screen.getAllByTestId("agent-batch-row")[1].querySelector("[data-task-title-link]")!);
+		expect(openTaskBySeq).toHaveBeenCalledWith(expect.objectContaining({ seq: 101, projectId: "proj-1", taskId: "task-1" }), expect.anything());
+		expect(screen.queryByTestId("agent-batch-dialog")).toBeNull();
+		expect(screen.getByTestId("agent-batch-aside")).toHaveTextContent("An agent asks to cancel 2 tasks");
+		expect(answer).not.toHaveBeenCalled();
+
+		fireEvent.click(screen.getByTestId("agent-batch-resume"));
+		expect(screen.queryByTestId("agent-batch-aside")).toBeNull();
+		expect(screen.getByTestId("agent-batch-approve")).toHaveTextContent("Cancel 1 task");
+		fireEvent.click(screen.getByTestId("agent-batch-approve"));
+		expect(answered(answer)).toEqual({ "req-0": false, "req-1": true });
+	});
+
+	it("unfolds a row into its overview, description and latest notes", async () => {
+		unsaved.set("task-0", CLEAN).set("task-1", CLEAN);
+		vi.mocked(api.request.previewTaskPrRef).mockResolvedValue({
+			kind: "task",
+			target: { kind: "task", taskId: "task-0", projectId: "proj-1", projectName: "dev-3.0", seq: 100, title: "Task number 0", status: "todo" },
+			task: { id: "task-0", seq: 100, title: "Task number 0", description: "Full brief of the task", status: "todo" },
+			labels: [], customColumn: null, overview: "Halfway through the fix",
+			notes: [{ id: "n1", content: "Older note", createdAt: "2026-12-15" }, { id: "n2", content: "Newest note", createdAt: "2026-12-16" }],
+			images: [], imageCount: 0, artifacts: [], artifactCount: 0,
+		} as never);
+		renderHost();
+		act(() => { addBatchRow(row(0, 2)); addBatchRow(row(1, 2)); });
+		await waitFor(() => expect(screen.getByTestId("agent-batch-approve")).toHaveTextContent("Cancel 2 tasks"));
+
+		const toggle = screen.getAllByTestId("agent-batch-row-expand")[0];
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		fireEvent.click(toggle);
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		const details = await screen.findByTestId("agent-batch-row-details");
+		await waitFor(() => expect(details).toHaveTextContent("Halfway through the fix"));
+		expect(details).toHaveTextContent("To Do");
+		expect(screen.getByTestId("agent-batch-row-description")).toHaveTextContent("Full brief of the task");
+		expect(details.textContent!.indexOf("Newest note")).toBeLessThan(details.textContent!.indexOf("Older note"));
+		expect(api.request.previewTaskPrRef).toHaveBeenCalledWith(expect.objectContaining({ ref: "seq:100", contextProjectId: "proj-1" }));
+		expect(screen.getByTestId("agent-batch-approve")).toHaveTextContent("Cancel 2 tasks");
+
+		fireEvent.click(screen.getByTestId("agent-batch-row-open"));
+		expect(openTaskBySeq).toHaveBeenCalledWith(expect.objectContaining({ seq: 100, taskId: "task-0" }), expect.anything());
+		fireEvent.click(screen.getByTestId("agent-batch-resume"));
+		// Coming back restores the row as it was left: still unfolded.
+		expect(await screen.findByTestId("agent-batch-row-details")).toBeInTheDocument();
+		fireEvent.click(screen.getAllByTestId("agent-batch-row-expand")[0]);
+		expect(screen.queryByTestId("agent-batch-row-details")).toBeNull();
 	});
 });
