@@ -212,6 +212,8 @@ function makeTask(overrides?: Partial<Task>): Task {
 			expect(wheel.defaultPrevented).toBe(true);
 			fireEvent.click(row);
 			fireEvent.contextMenu(row);
+			expect(row.tabIndex).toBe(-1);
+			fireEvent.keyDown(row, { key: "Enter" });
 			fireEvent.click(screen.getByTestId("sidebar-task-hidden-toggle-t2"));
 			expect(navigate).not.toHaveBeenCalled();
 			expect(api.request.setTaskHidden).not.toHaveBeenCalled();

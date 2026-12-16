@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type Dispatch, type SyntheticEvent } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SyntheticEvent } from "react";
 import { COORDINATOR_TITLE, TaskRoleChip } from "./TaskRoleBand";
 import { TaskRefText } from "./TaskRefText";
 import type { CodingAgent, Label, PortInfo, Project, Task, TaskPRBadgeInfo, TaskPriority, TaskStatus } from "../../shared/types";
@@ -217,7 +217,7 @@ function ActiveTaskRow({
 	const swallowQuietly = lifted ? (e: SyntheticEvent) => e.stopPropagation() : undefined;
 	// React's wheel and touchmove listeners are passive, so the list would scroll under the modal.
 	const rowRef = useRef<HTMLDivElement>(null);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const row = rowRef.current;
 		if (!lifted || !row) return;
 		const block = (e: Event) => e.preventDefault();
@@ -239,8 +239,9 @@ function ActiveTaskRow({
 			onContextMenuCapture={swallow}
 			onPointerDownCapture={swallowQuietly}
 			onTouchStartCapture={swallowQuietly}
+			onKeyDownCapture={swallowQuietly}
 			role="button"
-			tabIndex={task.shuttingDown ? -1 : 0}
+			tabIndex={task.shuttingDown || lifted ? -1 : 0}
 			aria-disabled={task.shuttingDown || undefined}
 			// The row's explicit name overrides its descendants, so the role and
 			// the markers only reach assistive tech from here.
