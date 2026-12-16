@@ -145,6 +145,26 @@ export function findAgySnapshotByEmail(
 	return report.snapshots.find((s) => s.source === "agy" && s.accountLabel?.toLowerCase() === wanted) ?? null;
 }
 
+// Claude timestamps the reset, not the measurement. Other sessions can replay an older reading.
+export function mergeClaudeWindows(current: AgentRateLimitSnapshot, previous: AgentRateLimitSnapshot, now = current.capturedAt): AgentRateLimitSnapshot {
+	const timed = ["five_hour", "seven_day"];
+	if (!current.windows.some((w) => timed.includes(w.id))) return current;
+	const windows: RateLimitWindow[] = [];
+	for (const id of timed) {
+		const next = current.windows.find((w) => w.id === id);
+		const old = previous.windows.find((w) => w.id === id);
+		if (old?.resetsAt == null || old.resetsAt <= now || (next?.resetsAt != null && next.resetsAt > old.resetsAt)) {
+			if (next) windows.push(next);
+		} else if (!next || (next.resetsAt != null && next.resetsAt < old.resetsAt) || next.usedPercent < old.usedPercent) {
+			windows.push(old);
+		} else {
+			windows.push(next.resetsAt == null ? { ...next, resetsAt: old.resetsAt } : next);
+		}
+	}
+	windows.push(...current.windows.filter((w) => !timed.includes(w.id)));
+	return { ...current, windows };
+}
+
 /** The fresher of two readings of one quota (e.g. a managed account and the
  *  default login signed into the same identity). */
 export function newerRateLimitSnapshot(

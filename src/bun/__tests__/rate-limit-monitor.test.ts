@@ -14,7 +14,7 @@ import {
 	readAgySnapshot,
 	readClaudeSnapshot,
 	readCodexSnapshot,
-	shouldReplaceSnapshot,
+	combineLoginSnapshots,
 } from "../rate-limit-monitor";
 import { isRateLimitSnapshotRecent } from "../../shared/rate-limits";
 
@@ -329,19 +329,44 @@ describe("readAgySnapshot", () => {
 	});
 });
 
-describe("shouldReplaceSnapshot", () => {
+describe("combineLoginSnapshots", () => {
 	const base = { source: "claude" as const, accountId: "acc-1", creditsBalance: null, monthlyCredits: null, planType: null };
 	const withLimits = { ...base, capturedAt: 1, windows: [{ id: "five_hour", usedPercent: 10, resetsAt: null, windowMinutes: 300 }] };
 	const withoutLimits = { ...base, capturedAt: 2, windows: [] };
 
 	it("never lets a reading without limits displace one with limits, in either arrival order", () => {
-		expect(shouldReplaceSnapshot(withLimits, withoutLimits)).toBe(false);
-		expect(shouldReplaceSnapshot(withoutLimits, withLimits)).toBe(true);
+		expect(combineLoginSnapshots(withLimits, withoutLimits, 3)).toBe(withLimits);
+		expect(combineLoginSnapshots(withoutLimits, withLimits, 3)).toBe(withLimits);
 	});
 
-	it("lets the newer reading win when both or neither have limits", () => {
-		expect(shouldReplaceSnapshot(withLimits, { ...withLimits, capturedAt: 5 })).toBe(true);
-		expect(shouldReplaceSnapshot({ ...withLimits, capturedAt: 5 }, withLimits)).toBe(false);
-		expect(shouldReplaceSnapshot(withoutLimits, { ...withoutLimits, capturedAt: 9 })).toBe(true);
+	it("lets the newer reading win when resets are unknown or neither has limits", () => {
+		const newer = { ...withLimits, capturedAt: 5 };
+		expect(combineLoginSnapshots(withLimits, newer, 6)).toEqual(newer);
+		expect(combineLoginSnapshots(newer, withLimits, 6)).toEqual(newer);
+		expect(combineLoginSnapshots(withoutLimits, { ...withoutLimits, capturedAt: 9 }, 10).capturedAt).toBe(9);
+	});
+
+	it("combines managed and attributed project files per window in either order", () => {
+		const managedPath = join(tmp, "managed.json");
+		const pinPath = join(tmp, "pin.json");
+		const payload = (short: number, weekly: number, reset: number) => ({
+			rate_limits: {
+				five_hour: { used_percentage: short, resets_at: reset },
+				seven_day: { used_percentage: weekly, resets_at: 300 },
+			},
+		});
+		writeFileSync(managedPath, JSON.stringify({ capturedAt: 1, accountId: "acc-1", payload: payload(100, 50, 100) }));
+		const managed = readClaudeSnapshot(managedPath)!;
+		const readPin = (reset: number) => {
+			writeFileSync(pinPath, JSON.stringify({ capturedAt: 2, configDir: "/project/.claude", payload: payload(2, 70, reset) }));
+			return attributeManagedConfigDir(readClaudeSnapshot(pinPath)!, tmp, () => "acc-1");
+		};
+		const pin = readPin(100);
+		expect(pin.accountId).toBe(managed.accountId);
+		for (const [a, b] of [[managed, pin], [pin, managed]]) {
+			expect(combineLoginSnapshots(a, b, 3).windows.map((w) => w.usedPercent)).toEqual([100, 70]);
+		}
+		const manualReset = readPin(200);
+		expect(combineLoginSnapshots(managed, manualReset, 3)).toEqual(manualReset);
 	});
 });

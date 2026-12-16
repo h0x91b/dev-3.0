@@ -7,10 +7,10 @@ Claude sessions can report different usage for the same login. Auto and the usag
 A full five-hour window appeared nearly empty and then full again before the reset. Claude supplies the reset time but no measurement timestamp. The wrapper timestamps receipt.
 
 ## Decision
-In `src/cli/commands/statusline.ts`, serialize account writes with `withFileLock`. For each active five-hour and weekly window, prefer the later reset, then the higher usage. Keep task dumps raw and use the merged reading for the dev3 segment.
+In `src/cli/commands/statusline.ts`, serialize account writes with `withFileLock`. For each active five-hour and weekly window, prefer the later reset, then the higher usage. The monitor applies the same rule across files attributed to one login. Task dumps stay raw. Only the account dump carries a local digest of the OAuth account and organization so changing a known login starts fresh.
 
 ## Risks
-A genuine downward correction with the same reset time stays hidden until rollover. A different login reused in the same config directory can inherit the previous reading.
+A genuine downward correction with the same reset time stays hidden until rollover. Two unidentified readings still rely on folder identity. A change in digest availability starts a new baseline, including the first identified reading after upgrade.
 
 ## Alternatives considered
 Receipt order lets a stale session reopen an exhausted account. Holding a full account until wall-clock expiry misses manual resets that move the deadline forward.

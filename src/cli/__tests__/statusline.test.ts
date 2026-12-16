@@ -3,10 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { withFileLock } from "../../bun/file-lock";
 import { ENV_UNSET } from "../../shared/agent-accounts";
 import { parseClaudeStatusLinePayload } from "../../shared/rate-limits";
 import {
-	claudeDumpFilePaths,
+	claudeDumpFilePath,
+	claudeLoginDigest,
 	claudeDumpOwner,
 	configDirDumpName,
 	resolveOriginalStatusLine,
@@ -158,18 +160,18 @@ describe("handleStatusLine nesting guard (subprocess)", () => {
 	}, 20_000);
 });
 
-describe("claudeDumpFilePaths", () => {
+describe("claudeDumpFilePath", () => {
 	const base = "/base";
 
 	it("routes the system login to claude.json and managed accounts / pinned dirs to their own files", () => {
-		expect(claudeDumpFilePaths(null, base)).toEqual([join(base, "claude.json")]);
-		expect(claudeDumpFilePaths("acc-123", base)).toEqual([join(base, "claude", "acc-123.json")]);
-		expect(claudeDumpFilePaths(null, base, "/work/proj/.claude")).toEqual([
+		expect(claudeDumpFilePath(null, base)).toBe(join(base, "claude.json"));
+		expect(claudeDumpFilePath("acc-123", base)).toBe(join(base, "claude", "acc-123.json"));
+		expect(claudeDumpFilePath(null, base, "/work/proj/.claude")).toBe(
 			join(base, "claude-config-dirs", `${configDirDumpName("/work/proj/.claude")}.json`),
-		]);
-		expect(claudeDumpFilePaths("acc-123", base, "/work/proj/.claude"), "account id wins over config dir").toEqual([
+		);
+		expect(claudeDumpFilePath("acc-123", base, "/work/proj/.claude"), "account id wins over config dir").toBe(
 			join(base, "claude", "acc-123.json"),
-		]);
+		);
 	});
 
 	it("names each config dir stably and distinctly", () => {
@@ -270,8 +272,8 @@ describe("writeStatusLineDumps", () => {
 	const now = Date.now();
 	const dump = (payload: unknown, capturedAt = now) => ({ capturedAt, accountId: "acc-1", payload });
 
-	const write = (d: ReturnType<typeof dump>, accounts: string[], sessionTarget: string | null) =>
-		writeStatusLineDumps(d, parseClaudeStatusLinePayload(d.payload, d.capturedAt), accounts, sessionTarget);
+	const write = (d: ReturnType<typeof dump>, accountTarget: string, sessionTarget: string | null) =>
+		writeStatusLineDumps(d, parseClaudeStatusLinePayload(d.payload, d.capturedAt), accountTarget, sessionTarget);
 
 	let account: string;
 	let session: string;
@@ -289,31 +291,31 @@ describe("writeStatusLineDumps", () => {
 		const good = JSON.stringify(dump(withWindows));
 		seed(good);
 		const fresh = dump(windowless, now + 1000);
-		await write(fresh, [account], session);
+		await write(fresh, account, session);
 		expect(readFileSync(account, "utf-8")).toBe(good);
 		expect(readFileSync(session, "utf-8")).toBe(JSON.stringify(fresh));
 	});
 
 	it("writes a windowless payload when no usable dump exists yet", async () => {
 		const fresh = dump(windowless);
-		await write(fresh, [account], null);
+		await write(fresh, account, null);
 		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
 	});
 
 	it("replaces a windowless or unreadable dump with a windowless payload", async () => {
 		seed(JSON.stringify(dump(windowless)));
 		const fresh = dump(windowless, now + 1000);
-		await write(fresh, [account], null);
+		await write(fresh, account, null);
 		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
 		writeFileSync(account, "{ torn");
-		await write(fresh, [account], null);
+		await write(fresh, account, null);
 		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
 	});
 
 	it("overwrites a dump that has windows with a payload that has them", async () => {
 		seed(JSON.stringify(dump(withWindows)));
 		const fresh = dump({ rate_limits: { five_hour: { used_percentage: 55, resets_at: 1_900_000_100 } } }, now + 1000);
-		await write(fresh, [account], null);
+		await write(fresh, account, null);
 		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
 	});
 
@@ -325,27 +327,49 @@ describe("writeStatusLineDumps", () => {
 		},
 	});
 
+	it("starts fresh after an OAuth account or organization changes in the same folder", async () => {
+		const digest = (accountUuid: string, organizationUuid: string) =>
+			claudeLoginDigest({ oauthAccount: { accountUuid, organizationUuid } });
+		const previous = digest("person-a", "org-a");
+		expect(previous).toMatch(/^[a-f0-9]{64}$/);
+		for (const login of [digest("person-b", "org-a"), digest("person-a", "org-b")]) {
+			seed(JSON.stringify({ ...dump(limits(100, 72)), loginDigest: previous }));
+			const fresh = dump(limits(2, 5));
+			await writeStatusLineDumps(fresh, parseClaudeStatusLinePayload(fresh.payload, now), account, session, login);
+			expect(JSON.parse(readFileSync(account, "utf8"))).toEqual({ ...fresh, loginDigest: login });
+			expect(JSON.parse(readFileSync(session, "utf8"))).toEqual(fresh);
+		}
+	});
+
 	it("keeps the account high water marks but saves the raw session reading", async () => {
 		seed(JSON.stringify(dump(limits(100, 72))));
 		const late = dump(limits(2, 56), now + 1000);
-		const displayed = await write(late, [account], session);
+		const displayed = await write(late, account, session);
 		expect(displayed?.windows.map((w) => w.usedPercent)).toEqual([100, 72]);
 		expect(JSON.parse(readFileSync(account, "utf8")).payload).toEqual(limits(100, 72));
 		expect(JSON.parse(readFileSync(session, "utf8"))).toEqual(late);
 	});
 
+	it("keeps active deadlines and the higher usage when readings omit reset times", async () => {
+		seed(JSON.stringify(dump(limits(40, 72))));
+		const fresh = dump({ rate_limits: { five_hour: { used_percentage: 85 }, seven_day: { used_percentage: 56 } } });
+		const displayed = await write(fresh, account, null);
+		expect(displayed?.windows.map((w) => w.usedPercent)).toEqual([85, 72]);
+		expect(JSON.parse(readFileSync(account, "utf8")).payload).toEqual(limits(85, 72));
+	});
+
 	it("accepts an early reset and ignores a late prior window while weekly usage advances", async () => {
 		seed(JSON.stringify(dump(limits(100, 72))));
-		await write(dump(limits(1, 56, reset + 3600)), [account], null);
+		await write(dump(limits(1, 56, reset + 3600)), account, null);
 		expect(JSON.parse(readFileSync(account, "utf8")).payload).toEqual(limits(1, 72, reset + 3600));
-		await write(dump(limits(100, 73)), [account], null);
+		await write(dump(limits(100, 73)), account, null);
 		expect(JSON.parse(readFileSync(account, "utf8")).payload).toEqual(limits(1, 73, reset + 3600));
 	});
 
 	it("accepts a weekly reset independently and keeps the missing active five-hour window", async () => {
 		seed(JSON.stringify(dump(limits(90, 100))));
 		const weekly = { used_percentage: 0, resets_at: reset + 604800 };
-		await write(dump({ rate_limits: { seven_day: weekly } }), [account], null);
+		await write(dump({ rate_limits: { seven_day: weekly } }), account, null);
 		expect(JSON.parse(readFileSync(account, "utf8")).payload.rate_limits).toEqual({
 			five_hour: limits(90, 100).rate_limits.five_hour,
 			seven_day: weekly,
@@ -353,7 +377,12 @@ describe("writeStatusLineDumps", () => {
 	});
 
 	it("serializes concurrent sessions for the same account", async () => {
-		await Promise.all([write(dump(limits(82, 60)), [account], null), write(dump(limits(20, 70)), [account], null)]);
+		let writer!: ReturnType<typeof write>;
+		await withFileLock(account, async () => {
+			writer = write(dump(limits(20, 70)), account, null);
+			seed(JSON.stringify(dump(limits(82, 60))));
+		});
+		await writer;
 		expect(JSON.parse(readFileSync(account, "utf8")).payload).toEqual(limits(82, 70));
 	});
 
@@ -361,7 +390,7 @@ describe("writeStatusLineDumps", () => {
 		const eightDaysMs = 8 * 24 * 60 * 60 * 1000;
 		seed(JSON.stringify(dump(withWindows, now - eightDaysMs)));
 		const fresh = dump(windowless);
-		await write(fresh, [account], null);
+		await write(fresh, account, null);
 		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
 	});
 });

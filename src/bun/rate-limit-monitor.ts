@@ -30,6 +30,7 @@ import {
 	extractCodexSnapshotFromRolloutLines,
 	hasReportedLimits,
 	isRateLimitSnapshotRecent,
+	mergeClaudeWindows,
 	mergeCodexRateLimitSnapshots,
 	parseAgyQuotaDump,
 	parseClaudeStatusLinePayload,
@@ -552,12 +553,14 @@ export function attributeManagedConfigDir(
 	return { ...rest, accountId };
 }
 
-/** A reading with limits is never displaced by one without; otherwise the newer reading wins. */
-export function shouldReplaceSnapshot(existing: AgentRateLimitSnapshot, snapshot: AgentRateLimitSnapshot): boolean {
+/** Same login, possibly reported by both a managed folder and a project pin. */
+export function combineLoginSnapshots(existing: AgentRateLimitSnapshot, snapshot: AgentRateLimitSnapshot, now: number): AgentRateLimitSnapshot {
 	const hadLimits = hasReportedLimits(existing);
 	const hasLimits = hasReportedLimits(snapshot);
-	if (hadLimits !== hasLimits) return hasLimits;
-	return rateLimitActivityAt(snapshot) > rateLimitActivityAt(existing) || snapshot.capturedAt > existing.capturedAt;
+	if (hadLimits !== hasLimits) return hasLimits ? snapshot : existing;
+	const newer = rateLimitActivityAt(snapshot) > rateLimitActivityAt(existing) || snapshot.capturedAt > existing.capturedAt;
+	const current = newer ? snapshot : existing;
+	return current.source === "claude" ? mergeClaudeWindows(current, newer ? existing : snapshot, now) : current;
 }
 
 const SOURCE_ORDER: Record<AgentRateLimitSnapshot["source"], number> = { claude: 0, codex: 1, kimi: 2, agy: 3 };
@@ -575,7 +578,7 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 		snapshot = withElapsedResets(snapshot, now);
 		const key = rateLimitLoginKey(snapshot);
 		const existing = byAccount.get(key);
-		if (!existing || shouldReplaceSnapshot(existing, snapshot)) byAccount.set(key, snapshot);
+		byAccount.set(key, existing ? combineLoginSnapshots(existing, snapshot, now) : snapshot);
 	};
 
 	// Claude's statusline wrapper writes one legacy/system dump and one additive

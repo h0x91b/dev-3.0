@@ -34,6 +34,7 @@ import {
 	formatStatusLineSegment,
 	hasReportedLimits,
 	isRateLimitSnapshotRecent,
+	mergeClaudeWindows,
 	parseClaudeStatusLinePayload,
 } from "../../shared/rate-limits";
 
@@ -185,14 +186,14 @@ export function statusLineAccountLabel(
  * accounts vanishing from the rate-limit panel the moment another account ran,
  * and of pinned logins' usage showing under the default `~/.claude` login.
  */
-export function claudeDumpFilePaths(
+export function claudeDumpFilePath(
 	accountId: string | null,
 	baseDir: string = RATE_LIMITS_DIR,
 	configDir: string | null = null,
-): string[] {
-	if (accountId) return [join(baseDir, "claude", `${accountId}.json`)];
-	if (configDir) return [join(baseDir, "claude-config-dirs", `${configDirDumpName(configDir)}.json`)];
-	return [join(baseDir, "claude.json")];
+): string {
+	if (accountId) return join(baseDir, "claude", `${accountId}.json`);
+	if (configDir) return join(baseDir, "claude-config-dirs", `${configDirDumpName(configDir)}.json`);
+	return join(baseDir, "claude.json");
 }
 
 /** A filesystem-safe, stable name for a config dir's dump. The dir itself is
@@ -201,32 +202,25 @@ export function configDirDumpName(configDir: string): string {
 	return createHash("sha256").update(configDir).digest("hex").slice(0, 16);
 }
 
-/** The existing account dump's reading, null when it is missing, unreadable or has no response yet. */
-function readDumpSnapshot(path: string): AgentRateLimitSnapshot | null {
-	const dump = readJsonFile(path) as { capturedAt?: unknown; payload?: unknown } | null;
-	return typeof dump?.capturedAt === "number" ? parseClaudeStatusLinePayload(dump.payload, dump.capturedAt) : null;
+// A folder can change logins. Keep provider identifiers out of the account dump.
+export function claudeLoginDigest(claudeJson: unknown): string | undefined {
+	const identity = parseClaudeIdentity(claudeJson);
+	if (!identity?.accountId) return undefined;
+	return createHash("sha256").update(JSON.stringify([identity.accountId, identity.organizationId])).digest("hex");
 }
 
-// Claude timestamps the reset, not the measurement. A different session can replay an older reading.
-function mergeClaudeWindows(payload: unknown, current: AgentRateLimitSnapshot, previous: AgentRateLimitSnapshot) {
-	const root = payload as { rate_limits: Record<string, unknown> };
-	const limits = { ...root.rate_limits };
-	for (const old of previous.windows) {
-		if (old.id !== "five_hour" && old.id !== "seven_day") continue;
-		if (old.resetsAt == null || old.resetsAt <= current.capturedAt) continue;
-		const next = current.windows.find((w) => w.id === old.id);
-		if (next?.resetsAt != null && next.resetsAt > old.resetsAt) continue;
-		if (next?.resetsAt === old.resetsAt && next.usedPercent >= old.usedPercent) continue;
-		limits[old.id] = { used_percentage: old.usedPercent, resets_at: old.resetsAt / 1000 };
-	}
-	return { ...root, rate_limits: limits };
+function readDumpSnapshot(path: string, loginDigest?: string): AgentRateLimitSnapshot | null {
+	const dump = readJsonFile(path) as { capturedAt?: unknown; payload?: unknown; loginDigest?: unknown } | null;
+	if (dump?.loginDigest !== loginDigest) return null;
+	return typeof dump?.capturedAt === "number" ? parseClaudeStatusLinePayload(dump.payload, dump.capturedAt) : null;
 }
 
 export async function writeStatusLineDumps(
 	dump: { capturedAt: number; accountId: string | null; configDir?: string; payload: unknown },
 	snapshot: AgentRateLimitSnapshot | null,
-	accountTargets: string[],
+	accountTarget: string,
 	sessionTarget: string | null,
+	loginDigest?: string,
 ): Promise<AgentRateLimitSnapshot | null> {
 	if (sessionTarget) {
 		try {
@@ -236,22 +230,24 @@ export async function writeStatusLineDumps(
 			// A failed task dump must not block the account update.
 		}
 	}
-	let displayed = snapshot;
-	for (const target of accountTargets) {
-		await withFileLock(target, async () => {
-			const existing = readDumpSnapshot(target);
-			let payload = dump.payload;
-			if (existing && hasReportedLimits(existing) && isRateLimitSnapshotRecent(existing, dump.capturedAt)) {
-				if (!snapshot || !hasReportedLimits(snapshot)) return;
-				if (snapshot.windows.some((w) => w.id === "five_hour" || w.id === "seven_day")) {
-					payload = mergeClaudeWindows(payload, snapshot, existing);
-					displayed = parseClaudeStatusLinePayload(payload, dump.capturedAt);
-				}
+	return withFileLock(accountTarget, async () => {
+		const existing = readDumpSnapshot(accountTarget, loginDigest);
+		let displayed = snapshot;
+		let payload = dump.payload;
+		if (existing && hasReportedLimits(existing) && isRateLimitSnapshotRecent(existing, dump.capturedAt)) {
+			if (!snapshot || !hasReportedLimits(snapshot)) return snapshot;
+			displayed = mergeClaudeWindows(snapshot, existing);
+			const root = payload as { rate_limits: Record<string, unknown> };
+			const limits = { ...root.rate_limits };
+			for (const w of displayed.windows) {
+				if (snapshot.windows.includes(w) || w.resetsAt == null) continue;
+				limits[w.id] = { used_percentage: w.usedPercent, resets_at: w.resetsAt / 1000 };
 			}
-			writeFileSync(target, JSON.stringify({ ...dump, payload }));
-		}, { timeout: 250, retries: 0 });
-	}
-	return displayed;
+			payload = { ...root, rate_limits: limits };
+		}
+		writeFileSync(accountTarget, JSON.stringify({ ...dump, loginDigest, payload }));
+		return displayed;
+	}, { timeout: 250, retries: 0 });
 }
 
 async function dumpPayload(payload: unknown, snapshot: AgentRateLimitSnapshot | null) {
@@ -260,8 +256,9 @@ async function dumpPayload(payload: unknown, snapshot: AgentRateLimitSnapshot | 
 		return await writeStatusLineDumps(
 			{ capturedAt: Date.now(), accountId, ...(configDir ? { configDir } : {}), payload },
 			snapshot,
-			claudeDumpFilePaths(accountId, RATE_LIMITS_DIR, configDir),
+			claudeDumpFilePath(accountId, RATE_LIMITS_DIR, configDir),
 			sessionDumpFilePath(process.env.DEV3_TASK_ID),
+			claudeLoginDigest(readJsonFile(claudeConfigLocation(process.env, homedir(), process.cwd()).claudeJson)),
 		);
 	} catch {
 		// Disk trouble must never break the visible statusLine.
