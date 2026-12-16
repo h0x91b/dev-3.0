@@ -28,7 +28,8 @@ import { getTaskAgentMeta } from "../utils/taskAgentMeta";
 import Tooltip from "./Tooltip";
 import { EyeIcon, PanelLeftIcon } from "./TaskIcons";
 import ActiveTaskRow from "./ActiveTaskRow";
-import { useRevealSelectedRow } from "../hooks/useRevealSelectedRow";
+import { useRevealRowWhile, useRevealSelectedRow } from "../hooks/useRevealSelectedRow";
+import { useCompletionAskOnScreen } from "../completion-offers";
 import { useSpaces } from "../useSpaces";
 import SpaceIcon from "./SpaceIcon";
 import { spaceScopeProjectIds } from "../utils/spaceScope";
@@ -535,6 +536,22 @@ function ActiveTasksSidebar({
 	}
 	useRevealSelectedRow(listRef, activeTaskId ?? null, selectedPositionKey);
 
+	// The task whose completion ask is the dialog on screen: scrolled into view and lit.
+	const askOnScreen = useCompletionAskOnScreen();
+	let askPositionKey: string | null = null;
+	if (askOnScreen) {
+		let index = 0;
+		for (const group of grouped) {
+			for (const task of group.tasks) {
+				if (task.id === askOnScreen.taskId && task.projectId === askOnScreen.projectId) {
+					askPositionKey = `${task.id}:${group.key}:${index}`;
+				}
+				index++;
+			}
+		}
+	}
+	const askRowClearOfDialog = useRevealRowWhile(listRef, askOnScreen?.taskId ?? null, askOnScreen, askPositionKey);
+
 	const handleSetPriority = useCallback(
 		async (task: Task, priority: TaskPriority) => {
 			try {
@@ -877,6 +894,9 @@ function ActiveTasksSidebar({
 											task={task}
 											taskProject={taskProject}
 											isActive={isActive}
+											completionAskOnScreen={askOnScreen?.taskId === task.id && askOnScreen.projectId === task.projectId
+												? (askRowClearOfDialog ? "lifted" : "lit")
+												: undefined}
 											bellCount={bellCount}
 											agent={agent}
 											agents={agents}

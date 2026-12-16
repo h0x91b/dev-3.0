@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "../../i18n";
 import ActiveTasksSidebar from "../ActiveTasksSidebar";
+import { _resetCompletionOffersForTests, showCompletionAskOnScreen } from "../../completion-offers";
 import { COORDINATOR_TITLE } from "../TaskRoleBand";
 import type { CodingAgent, Project, Task } from "../../../shared/types";
 import { installTaskMenuBuiltins } from "../../task-menu/__tests__/install-builtins";
@@ -75,6 +76,10 @@ vi.mock("../../rpc", () => ({
 		},
 	},
 }));
+
+afterEach(() => {
+	_resetCompletionOffersForTests();
+});
 
 beforeEach(() => {
 	localStorage.removeItem("dev3-sidebar-scope");
@@ -154,6 +159,25 @@ function makeTask(overrides?: Partial<Task>): Task {
 		expect(api.request.setTaskHidden).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", hidden: true });
 		await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: changed[0] }));
 		expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: changed[1] });
+	});
+
+	it("lights up the row whose completion ask is the dialog on screen, and only while it is", () => {
+		render(
+			<I18nProvider>
+				<ActiveTasksSidebar project={project} tasks={[makeTask(), makeTask({ id: "t2", seq: 495 })]} dispatch={vi.fn()}
+					navigate={vi.fn()} agents={[claudeAgent]} bellCounts={new Map()} taskPorts={new Map()} />
+			</I18nProvider>,
+		);
+		const lit = () => [...document.querySelectorAll("[data-completion-ask-on-screen]")].map((row) => row.closest("[data-task-id]")?.getAttribute("data-task-id"));
+		expect(lit()).toEqual([]);
+		let release!: () => void;
+		act(() => { release = showCompletionAskOnScreen({ taskId: "t2", projectId: "p1" }); });
+		expect(lit()).toEqual(["t2"]);
+		act(() => { release(); });
+		expect(lit()).toEqual([]);
+		// Same task id on another board: not this row.
+		act(() => { showCompletionAskOnScreen({ taskId: "t2", projectId: "other" }); });
+		expect(lit()).toEqual([]);
 	});
 
 	it("explains how to reveal tasks when every active task is hidden", () => {

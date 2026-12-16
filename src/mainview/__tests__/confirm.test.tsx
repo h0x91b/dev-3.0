@@ -78,6 +78,41 @@ describe("confirm service", () => {
 		expect(screen.queryByTestId("approval-reason")).not.toBeInTheDocument();
 	});
 
+	it("runs onShown when a dialog reaches the screen, not while it waits in the queue", async () => {
+		const user = userEvent.setup();
+		renderHost();
+		const events: string[] = [];
+		const track = (name: string) => () => {
+			events.push(`${name} shown`);
+			return () => events.push(`${name} gone`);
+		};
+		act(() => {
+			void confirm({ title: "First", message: "m", confirmLabel: "OK", onShown: track("first") });
+			void confirm({ title: "Second", message: "m", confirmLabel: "OK", onShown: track("second") });
+		});
+		expect(await screen.findByText("First")).toBeInTheDocument();
+		expect(events).toEqual(["first shown"]);
+		await user.click(screen.getByRole("button", { name: "OK" }));
+		expect(await screen.findByText("Second")).toBeInTheDocument();
+		expect(events).toEqual(["first shown", "first gone", "second shown"]);
+	});
+
+	it("runs onCancelClick for the cancel button, not for Esc", async () => {
+		const user = userEvent.setup();
+		renderHost();
+		const onCancelClick = vi.fn();
+		let result!: Promise<boolean>;
+		act(() => { result = confirm({ title: "Ask", message: "m", confirmLabel: "OK", cancelLabel: "Keep", onCancelClick }); });
+		await screen.findByText("Ask");
+		await user.keyboard("{Escape}");
+		await expect(result).resolves.toBe(false);
+		expect(onCancelClick).not.toHaveBeenCalled();
+		act(() => { result = confirm({ title: "Ask", message: "m", confirmLabel: "OK", cancelLabel: "Keep", onCancelClick }); });
+		await user.click(await screen.findByRole("button", { name: "Keep" }));
+		await expect(result).resolves.toBe(false);
+		expect(onCancelClick).toHaveBeenCalledTimes(1);
+	});
+
 	it("resolves false on cancel", async () => {
 		const user = userEvent.setup();
 		renderHost();

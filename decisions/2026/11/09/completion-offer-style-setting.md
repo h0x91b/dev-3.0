@@ -1,3 +1,5 @@
+> Superseded in part on 2026-12-15 by `decisions/2026/12/15/completion-ask-locates-task.md`: in Dialog style the asking task's Active Tasks row is lit and revealed while its dialog is on screen, and Keep session on an agent's ask opens the task.
+
 # Completion asks: a dialog by default, a bar in the agent's pane on request
 
 ## Context

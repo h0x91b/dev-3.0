@@ -299,7 +299,37 @@ export function isCompletionStripMounted(taskId: string): boolean {
 	return mountedStrips.has(taskId);
 }
 
+export interface CompletionAskTarget {
+	taskId: string;
+	projectId: string;
+}
+
+let askOnScreen: CompletionAskTarget | null = null;
+
+/**
+ * Marks the task whose ask is the dialog on screen, so its sidebar row can light up.
+ * Returns the release; a release for a task no longer on screen does nothing.
+ */
+export function showCompletionAskOnScreen(target: CompletionAskTarget): () => void {
+	askOnScreen = target;
+	emit();
+	return () => {
+		if (askOnScreen !== target) return;
+		askOnScreen = null;
+		emit();
+	};
+}
+
+function askOnScreenSnapshot() {
+	return askOnScreen;
+}
+
+export function useCompletionAskOnScreen(): CompletionAskTarget | null {
+	return useSyncExternalStore(subscribe, askOnScreenSnapshot, askOnScreenSnapshot);
+}
+
 export function _resetCompletionOffersForTests(): void {
+	askOnScreen = null;
 	offers = [];
 	answeredOnTask.clear();
 	style = DEFAULT_COMPLETION_OFFER_STYLE;

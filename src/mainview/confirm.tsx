@@ -128,6 +128,13 @@ export interface ConfirmOptions {
 	 * Ignored when the element is no longer on screen.
 	 */
 	anchor?: HTMLElement | null;
+	/**
+	 * Runs when the dialog reaches the screen, not when it joins the queue; the
+	 * function it returns runs when the dialog leaves the screen.
+	 */
+	onShown?: () => (() => void) | void;
+	/** Runs when the user picks the cancel button itself, never on Esc, a backdrop click or an abort. */
+	onCancelClick?: () => void;
 }
 
 interface PendingConfirm extends ConfirmOptions {
@@ -297,6 +304,8 @@ function useDeferredBlock(deferred: ConfirmOptions["deferred"]): DeferredState {
 function ConfirmDialog({ pending, close }: { pending: PendingConfirm; close: (result: boolean | string) => void }) {
 	const t = useT();
 	const trapRef = useFocusTrap<HTMLDivElement>();
+	const { onShown } = pending;
+	useEffect(() => onShown?.(), [onShown]);
 
 	const confirmLabel = pending.confirmLabel;
 	const cancelLabel = pending.cancelLabel ?? t("confirmDialog.cancel");
@@ -498,7 +507,10 @@ function ConfirmDialog({ pending, close }: { pending: PendingConfirm; close: (re
 							icon="↻"
 							label={cancelLabel}
 							description={pending.outcomeCards.cancelDescription}
-							onClick={() => close(false)}
+							onClick={() => {
+								pending.onCancelClick?.();
+								close(false);
+							}}
 						/>
 						<OutcomeAction
 							id={`confirm-${pending.id}-manual`}
@@ -514,7 +526,10 @@ function ConfirmDialog({ pending, close }: { pending: PendingConfirm; close: (re
 							type="button"
 							autoFocus={pending.agentInitiated || pending.focusCancel || anchored}
 							data-confirm-cancel
-							onClick={() => close(false)}
+							onClick={() => {
+								pending.onCancelClick?.();
+								close(false);
+							}}
 							className={`${anchored ? "px-3 py-1.5 text-xs" : "px-4 py-2 text-sm"} whitespace-nowrap rounded-lg text-fg-2 hover:text-fg hover:bg-overlay-hover transition-colors`}
 						>
 							{cancelLabel}
