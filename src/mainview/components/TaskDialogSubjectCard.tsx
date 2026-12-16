@@ -3,6 +3,7 @@ import LabelChip from "./LabelChip";
 import PriorityBadge from "./PriorityBadge";
 import { useProjectPrivacy } from "../sensitive-projects";
 import { TaskSeqLink } from "./TaskSeqLink";
+import { openTaskBySeq } from "../task-ref-open";
 import { useT } from "../i18n";
 
 export interface TaskDialogSubjectCardProps {
@@ -33,7 +34,10 @@ export interface TaskDialogSubjectCardProps {
 	 * `danger` marks the task the dialog is about to destroy.
 	 */
 	tone?: "accent" | "neutral" | "danger";
-	/** Makes the title a button — e.g. to open the task. */
+	/**
+	 * Replaces what the title and `#seq` do: a dialog that can park its question passes
+	 * one that parks, then opens. Without it both open the task behind the dialog.
+	 */
 	onTitleClick?: () => void;
 	/** Tooltip on that button. */
 	titleHint?: string;
@@ -67,6 +71,11 @@ function TaskDialogSubjectCard({
 	// The seq opens the task: the title's own open when the dialog has one, else a plain open behind the dialog.
 	const parsedSeq = seqLabel ? Number.parseInt(seqLabel, 10) : Number.NaN;
 	const seqNumber = Number.isFinite(parsedSeq) ? parsedSeq : null;
+	const openBehind = seqNumber !== null && projectId
+		? () => void openTaskBySeq({ seq: seqNumber, projectId, ...(taskId ? { taskId } : {}) }, { t })
+		: undefined;
+	const openTitle = onTitleClick ?? openBehind;
+	const openHint = onTitleClick ? titleHint : t("taskRef.openBehindDialog");
 	const iconClass = tone === "neutral" ? "text-fg-3" : tone === "danger" ? "text-danger" : "text-accent";
 	const titleClass = tone === "neutral" ? "text-fg" : tone === "danger" ? "text-danger" : "text-accent";
 	const linkClass = tone === "neutral" ? "decoration-fg-3/60 hover:decoration-accent" : tone === "danger" ? "decoration-danger/40 hover:decoration-accent" : "decoration-accent/40 hover:decoration-accent";
@@ -81,7 +90,7 @@ function TaskDialogSubjectCard({
 			{hasIdentityRow && (
 				<div className="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-fg-3 text-xs">
 					{seqLabel && (seqNumber !== null && projectId
-						? <TaskSeqLink seq={seqNumber} projectId={projectId} taskId={taskId} label={`#${seqLabel}`} onOpen={onTitleClick} hint={onTitleClick ? titleHint : t("taskRef.openBehindDialog")} />
+						? <TaskSeqLink seq={seqNumber} projectId={projectId} taskId={taskId} label={`#${seqLabel}`} onOpen={onTitleClick} hint={openHint} />
 						: <span className="font-mono text-fg-2">{`#${seqLabel}`}</span>)}
 					{projectName && (
 						<>
@@ -110,12 +119,12 @@ function TaskDialogSubjectCard({
 				    token, so Tailwind also emits text-base as a COLOR utility that
 				    overrides text-accent. Use an arbitrary font-size instead. */}
 				{/* Underlined at rest: every dialog card is accent, so colour alone does not read as a link. */}
-				{onTitleClick ? (
+				{openTitle ? (
 					<button
 						type="button"
-						onClick={onTitleClick}
+						onClick={openTitle}
 						aria-label={t("confirmDialog.openTaskLabel", { title })}
-						{...(titleHint ? { title: titleHint, "aria-description": titleHint } : {})}
+						{...(openHint ? { title: openHint, "aria-description": openHint } : {})}
 						className={`group/open ${titleClass} ${mask} min-w-0 rounded-sm text-left text-base-lg font-semibold leading-snug ${linkClass} underline decoration-1 underline-offset-[3px] hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}
 					>
 						{title}

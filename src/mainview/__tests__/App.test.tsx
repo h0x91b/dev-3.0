@@ -22,6 +22,8 @@ vi.mock("../rpc", () => ({
 			getSystemMemory: vi.fn().mockResolvedValue(null),
 			getAllProjectTasks: vi.fn().mockResolvedValue([]),
 			getSystemLoad: vi.fn().mockResolvedValue(null),
+			getProjectTerminalState: vi.fn().mockResolvedValue({ running: false, busyCommands: [] }),
+			isProjectTerminalRunning: vi.fn().mockResolvedValue(false),
 			checkSystemRequirements: vi.fn().mockResolvedValue([]),
 			getRosettaWarning: vi.fn().mockResolvedValue(null),
 			getLaunchLocationIssue: vi.fn().mockResolvedValue(null),
@@ -3005,6 +3007,37 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			await userEvent.click(await screen.findByRole("button", { name: /Build finished/ }));
 
 			expect(await screen.findByText("This task no longer exists")).toBeInTheDocument();
+		});
+
+		/** A preparation-failed toast about a task on the other board (p2) while p1 is open. */
+		function failPreparationOffBoard() {
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:taskPreparationFailed", {
+					detail: { taskId: "t-far", projectId: "p2", taskTitle: "Far task", error: "boom" },
+				}));
+			});
+			return screen.findByRole("button", { name: /Couldn't prepare "Far task"/ });
+		}
+
+		it("says an off-board toast's task is gone when it was deleted before the click", async () => {
+			mockBoards({ p2: [] });
+			await renderWithBoard();
+			await userEvent.click(await failPreparationOffBoard());
+
+			expect(await screen.findByText("This task no longer exists")).toBeInTheDocument();
+			expect(api.request.getTasks).toHaveBeenCalledWith({ projectId: "p2" });
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-active-task-id", "");
+		});
+
+		it("opens an off-board toast's finished task as its card, not as a live task", async () => {
+			mockBoards({ p2: [{ id: "t-far", status: "completed" }] });
+			await renderWithBoard();
+			await userEvent.click(await failPreparationOffBoard());
+
+			await waitFor(() => {
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-task-detail-id", "t-far");
+			});
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-active-task-id", "");
 		});
 
 		it("opens a CLI toast's task as its board card while it is still tearing down", async () => {

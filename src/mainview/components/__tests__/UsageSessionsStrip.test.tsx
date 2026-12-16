@@ -61,10 +61,18 @@ describe("UsageSessionsStrip", () => {
 			session("a", { taskTitle: "Open task", contextPercent: 90 }),
 			session("b", { taskTitle: "Secret task", contextPercent: 95, projectId: "p2" }),
 		]);
-		const secret = screen.getByText("Secret task");
+		// The title is a link inside its row's cell; the cell carries the mask and the tooltip.
+		const secret = screen.getByText("Secret task").closest(".truncate")!;
 		expect(secret.className).toContain("streamer-private");
 		expect(secret.getAttribute("title")).toBeNull();
-		expect(screen.getByText("Open task").className).not.toContain("streamer-private");
+		expect(screen.getByText("Open task").closest(".truncate")!.className).not.toContain("streamer-private");
+	});
+
+	it("links each listed task's title as well as its number", () => {
+		renderStrip([session("a", { taskTitle: "Full context", contextPercent: 91, taskSeq: 7 })]);
+		const title = screen.getByRole("button", { name: "Open task Full context" });
+		expect(title).toHaveAttribute("data-task-seq-link", "7");
+		expect(screen.getByRole("button", { name: "Open task #7" })).toBeInTheDocument();
 	});
 
 	it("lets a cache go cold while the panel stays open, with no push", () => {
