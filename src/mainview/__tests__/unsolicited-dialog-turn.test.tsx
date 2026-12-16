@@ -1,8 +1,12 @@
 import { act, render, screen } from "@testing-library/react";
+import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost, confirm } from "../confirm";
 import { I18nProvider } from "../i18n";
 import { resetUserInputActivity } from "../user-input-activity";
+import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
+import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { artifactInputSeen, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
 import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
@@ -22,6 +26,33 @@ function typeInTerminal(key = "a") {
 
 function click() {
 	act(() => { document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+}
+
+/** A press on `el` as a person makes it: pointerdown first, then the click that answers. */
+function press(el: HTMLElement) {
+	act(() => {
+		el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+		el.click();
+	});
+}
+
+/** The launch/secret queue as `App.tsx` drives it: the head takes a turn, answering drops it. */
+function AgentRequestQueue({ ids }: { ids: string[] }) {
+	const [queue, setQueue] = useState(ids);
+	const head = queue[0] ?? null;
+	const turn = useUnsolicitedDialogTurn(head);
+	return turn && head ? <AgentRequestDialog key={head} id={head} onAnswer={() => setQueue((current) => current.slice(1))} /> : null;
+}
+
+function AgentRequestDialog({ id, onAnswer }: { id: string; onAnswer: () => void }) {
+	const ref = useRef<HTMLDivElement>(null);
+	useDialogKeyboardGuard(ref, { quietMs: UNSOLICITED_DIALOG_QUIET_MS });
+	return (
+		<AgentRequestDialogScope>
+			<div ref={ref} role="dialog">{id}<button type="button" onClick={onAnswer}>Approve</button></div>
+			{createPortal(<button type="button">Pick agent</button>, document.body)}
+		</AgentRequestDialogScope>
+	);
 }
 
 function advance(ms: number) {
@@ -88,7 +119,7 @@ describe("useUnsolicitedDialogTurn", () => {
 		const { rerender } = render(<><Probe id="a" /><Probe id="b" /></>);
 		expect(screen.getAllByRole("dialog").map((el) => el.textContent)).toEqual(["a"]);
 
-		// Answering the first is a click; the second waits out a fresh quiet window.
+		// A click elsewhere is work; the second waits out a fresh quiet window.
 		click();
 		rerender(<><Probe id={null} /><Probe id="b" /></>);
 		expect(screen.queryByRole("dialog")).toBeNull();
@@ -103,6 +134,78 @@ describe("useUnsolicitedDialogTurn", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 		rerender(<Probe id="a" enabled={false} />);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+});
+
+describe("answering agent requests", () => {
+	function dialogText() {
+		return screen.queryByRole("dialog")?.firstChild?.textContent ?? null;
+	}
+
+	it("brings up five queued launch requests back to back as the user answers them", () => {
+		typeInTerminal();
+		render(<AgentRequestQueue ids={["launch-1", "launch-2", "launch-3", "launch-4", "launch-5"]} />);
+		expect(dialogText()).toBeNull();
+		advance(UNSOLICITED_DIALOG_IDLE_MS);
+
+		for (const id of ["launch-1", "launch-2", "launch-3", "launch-4", "launch-5"]) {
+			expect(dialogText()).toBe(id);
+			advance(UNSOLICITED_DIALOG_QUIET_MS);
+			press(screen.getByRole("button", { name: "Approve" }));
+		}
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("answers by Enter count as answering too, not as typing", () => {
+		render(<AgentRequestQueue ids={["launch-1", "launch-2"]} />);
+		advance(UNSOLICITED_DIALOG_QUIET_MS);
+		const approve = screen.getByRole("button", { name: "Approve" });
+		approve.focus();
+		act(() => { approve.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+		act(() => { approve.click(); });
+		expect(dialogText()).toBe("launch-2");
+	});
+
+	it("counts a pick in a picker the dialog portals out to body as answering too", () => {
+		render(<AgentRequestQueue ids={["launch-1", "launch-2"]} />);
+		advance(UNSOLICITED_DIALOG_QUIET_MS);
+		press(screen.getByRole("button", { name: "Pick agent" }));
+		press(screen.getByRole("button", { name: "Approve" }));
+		expect(dialogText()).toBe("launch-2");
+	});
+
+	it("still holds the next request when the user typed elsewhere before answering", () => {
+		render(<AgentRequestQueue ids={["launch-1", "launch-2"]} />);
+		advance(UNSOLICITED_DIALOG_QUIET_MS);
+		typeInTerminal();
+		press(screen.getByRole("button", { name: "Approve" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(UNSOLICITED_DIALOG_IDLE_MS);
+		expect(dialogText()).toBe("launch-2");
+	});
+
+	it("counts keys typed blind at a dialog as typing elsewhere: the guard swallows them, the next request waits", () => {
+		render(<AgentRequestQueue ids={["launch-1", "launch-2"]} />);
+		const approve = screen.getByRole("button", { name: "Approve" });
+		approve.focus();
+		// Within the guard's quiet window: these keys were meant for the terminal behind it.
+		act(() => { approve.dispatchEvent(new KeyboardEvent("keydown", { key: "l", bubbles: true })); });
+		act(() => { approve.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true })); });
+		advance(UNSOLICITED_DIALOG_QUIET_MS);
+		press(approve);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(UNSOLICITED_DIALOG_IDLE_MS);
+		expect(dialogText()).toBe("launch-2");
+	});
+
+	it("holds a request that arrives after the queue emptied while the user types in a task", () => {
+		const { rerender } = render(<><AgentRequestQueue ids={["launch-1"]} /><Probe id={null} /></>);
+		press(screen.getByRole("button", { name: "Approve" }));
+		typeInTerminal();
+		rerender(<><AgentRequestQueue ids={["launch-1"]} /><Probe id="launch-2" /></>);
+		expect(screen.queryByText("launch-2")).toBeNull();
+		advance(UNSOLICITED_DIALOG_IDLE_MS);
+		expect(screen.getByText("launch-2")).toBeInTheDocument();
 	});
 });
 
@@ -194,8 +297,8 @@ describe("ConfirmHost with an agent's dialog", () => {
 			void confirm({ title: "Complete #1", message: "M", confirmLabel: "Complete", agentInitiated: true, info: { title: "Task one", onClick: opened } });
 			void confirm({ title: "Complete #2", message: "M", confirmLabel: "Complete", agentInitiated: true });
 		});
-		click();
-		act(() => { screen.getByRole("button", { name: /Task one/ }).click(); });
+		advance(UNSOLICITED_DIALOG_QUIET_MS);
+		press(screen.getByRole("button", { name: /Task one/ }));
 		expect(opened).toHaveBeenCalledTimes(1);
 		expect(screen.queryByRole("dialog")).toBeNull();
 
@@ -240,9 +343,20 @@ describe("ConfirmHost with an agent's dialog", () => {
 		ask("Complete #1");
 		ask("Complete #2");
 		queuedAgentRequests.ids = ["launch-1"];
-		click();
+		act(() => { screen.getByRole("dialog").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
 		expect(agentRequestsHeldForInput()).toEqual(["launch-1"]);
 		advance(UNSOLICITED_DIALOG_IDLE_MS);
 		expect(agentRequestsHeldForInput()).toEqual([]);
+	});
+
+	it("shows a launch request queued behind an agent's ask as soon as the user answers it", async () => {
+		const { rerender } = renderHost();
+		const answer = ask("Complete #1");
+		rerender(<I18nProvider><ConfirmHost /><Probe id="launch" /></I18nProvider>);
+		expect(screen.queryByText("launch")).toBeNull();
+		advance(UNSOLICITED_DIALOG_QUIET_MS);
+		press(screen.getByRole("button", { name: "Complete" }));
+		await act(async () => { await answer; });
+		expect(screen.getByText("launch")).toBeInTheDocument();
 	});
 });

@@ -9,6 +9,7 @@ import { useDigitSpacesFile } from "./mixed-order-store";
 import { api, isElectrobun, getRpcConnectionState } from "./rpc";
 import { onScreen } from "./renderer-heartbeat";
 import { queuedAgentRequests, useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
+import AgentRequestDialogScope from "./components/AgentRequestDialogScope";
 import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
@@ -4158,18 +4159,21 @@ function App() {
 			{/* Agents block on these answers, and confirm() declines when no host is
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />
-			<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />
-			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
-			{agentRequestOnScreen && ("env" in agentRequestOnScreen ? (
-				<SecretRequestModal key={agentRequestOnScreen.requestId} request={agentRequestOnScreen}
-					onDone={() => setAgentRequests((queue) => queue.filter((request) => request.requestId !== agentRequestOnScreen.requestId))} />
-			) : (
-				<AgentLaunchRequestModal
-					key={agentRequestOnScreen.requestId}
-					request={agentRequestOnScreen}
-					onRespond={(approved, launch) => respondToLaunchRequest(agentRequestOnScreen, approved, launch)}
-				/>
-			))}
+			{/* Answering these is not the user working elsewhere: the next queued request need not wait. */}
+			<AgentRequestDialogScope>
+				<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />
+				<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
+				{agentRequestOnScreen && ("env" in agentRequestOnScreen ? (
+					<SecretRequestModal key={agentRequestOnScreen.requestId} request={agentRequestOnScreen}
+						onDone={() => setAgentRequests((queue) => queue.filter((request) => request.requestId !== agentRequestOnScreen.requestId))} />
+				) : (
+					<AgentLaunchRequestModal
+						key={agentRequestOnScreen.requestId}
+						request={agentRequestOnScreen}
+						onRespond={(approved, launch) => respondToLaunchRequest(agentRequestOnScreen, approved, launch)}
+					/>
+				))}
+			</AgentRequestDialogScope>
 			{/* File preview opens from Cmd/Ctrl+Click in ANY terminal, including the
 			    immersive fullscreen one, so it lives outside the chrome conditional. */}
 			{filePreview && (
