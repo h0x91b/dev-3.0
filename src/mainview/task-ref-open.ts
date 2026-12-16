@@ -1,6 +1,7 @@
 import type { TFunction } from "./i18n";
 import { api } from "./rpc";
 import { toast } from "./toast";
+import { noteWorkInput } from "./user-input-activity";
 import { formatRef, parseRefUri } from "../shared/task-refs";
 import { taskDeepLinkNav } from "../shared/deep-link";
 
@@ -60,6 +61,8 @@ export interface TaskSeqTarget {
  * a finished task lands on its card); a known id names the variant, its status included.
  */
 export async function openTaskBySeq(target: TaskSeqTarget, ctx: Omit<TaskRefActivateContext, "contextProjectId">): Promise<void> {
+	// Going to a task is work, even from a link inside an agent's dialog: queued requests wait for quiet again.
+	noteWorkInput();
 	const { t, taskId: errorTaskId } = ctx;
 	const label = `#${target.seq}`;
 	try {
