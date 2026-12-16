@@ -57,7 +57,7 @@ import ViewportLab from "./components/ViewportLab";
 import NativePaneLayoutLab from "./labs/native-pane/NativePaneLayoutLab";
 import { setToastSuppressed, taskToastContext, ToastHost, toast, type ToastEntry, type ToastOrigin } from "./toast";
 import { toastClearanceRef } from "./toast-clearance";
-import { completionOfferTitle, getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle } from "./completion-offers";
+import { completionOfferTitle, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
 import { agentMessageToast, type AgentMessageDetail, type AgentToastEnd } from "./agent-message-toast";
 import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agent-path-toast";
@@ -101,7 +101,7 @@ import LaunchLocationGate from "./components/LaunchLocationGate";
 import { initTaskSoundPlayback, playTaskCompletionSound, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "./task-sounds";
 import { offerMergeCompletion } from "./utils/offerMergeCompletion";
 import { taskDialogInfoFromSubject } from "./utils/taskDialogInfo";
-import { approvalRequesterVars, maskSilencedRequester } from "./utils/approvalRequester";
+import { approvalDialogLinks, approvalRequesterVars, maskSilencedRequester } from "./utils/approvalRequester";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { unsavedWorkWarning } from "./utils/confirmTaskCompletion";
 import { createAgentRequestAbort } from "./utils/agentRequestAbort";
@@ -859,6 +859,7 @@ function App() {
 	const routeRef = useRef<Route>(state.route);
 	useEffect(() => {
 		routeRef.current = state.route;
+		forgetCompletionHandOffUnlessOn(routeTaskId(state.route));
 	}, [state.route]);
 
 	// On the task, an offer waits on its task's strip. Where no strip is on screen
@@ -976,7 +977,7 @@ function App() {
 		(route: Route, options?: NavigateOptions) => {
 			const projectId = projectIdForRoute(route);
 			if (projectId) recordProjectJump(projectId);
-			dispatch({ type: "navigate", route, inheritSpace: options?.inheritSpace });
+			dispatch({ type: "navigate", route, inheritSpace: options?.inheritSpace, replace: options?.replace });
 		},
 		[dispatch],
 	);
@@ -1019,6 +1020,30 @@ function App() {
 
 	const projectsRef = useRef(state.projects);
 	projectsRef.current = state.projects;
+	const taskSnapshotsRef = useRef(state.taskSnapshots);
+	taskSnapshotsRef.current = state.taskSnapshots;
+
+	// A completion dialog's title hands its ask to the task's bar; remember the task the user left.
+	const openTaskFromCompletionAsk = useCallback((taskId: string, projectId: string) => {
+		const fromTaskId = routeTaskId(routeRef.current);
+		startCompletionHandOff(taskId, fromTaskId && fromTaskId !== taskId ? routeRef.current : null);
+		openTaskFromNotification(taskId, projectId);
+	}, [openTaskFromNotification]);
+
+	/**
+	 * Where to go once the user completed `taskId` while viewing it: back to the task
+	 * they left for it through a completion dialog, else their configured home.
+	 */
+	const routeAfterCompletedHere = useCallback((taskId: string): Route | null => {
+		const home = routeAfterTaskClosed(routeRef.current, taskId, getTaskOpenMode());
+		if (!home) return null;
+		const back = takeCompletionReturnRoute(taskId, (id, projectId) => {
+			const task = taskSnapshotsRef.current[projectId]?.find((candidate) => candidate.id === id);
+			return !!task && ACTIVE_STATUSES.includes(task.status) && task.runtimeState?.runtime !== "tearing-down";
+		});
+		return back ?? home;
+	}, []);
+
 	/** True when finishing this task keeps its folder: it has no worktree of its own to destroy. */
 	const keepsTaskFolder = useCallback((projectId: string | undefined, subject: TaskDialogSubject | undefined) => {
 		if (subject?.keepsFolder !== undefined) return subject.keepsFolder;
@@ -2464,8 +2489,7 @@ function App() {
 						// configured home surface: fullscreen open-mode → the board, split
 						// open-mode → the split task view (task deselected). A Kanban board is
 						// left untouched.
-						const openMode = getTaskOpenMode();
-						const dest = routeAfterTaskClosed(routeRef.current, taskId, openMode);
+						const dest = routeAfterCompletedHere(taskId);
 						if (dest) navigate(dest);
 						dispatch({
 							type: "updateTask",
@@ -2520,7 +2544,7 @@ function App() {
 			window.removeEventListener("rpc:branchMerged", onBranchMerged);
 			window.removeEventListener(RPC_STATUS_EVENT, onRpcStatus);
 		};
-	}, [dispatch, navigate, openTaskFromNotification, t, settingsLoaded, completionOfferStyle]);
+	}, [dispatch, navigate, openTaskFromNotification, routeAfterCompletedHere, t, settingsLoaded, completionOfferStyle]);
 
 	// Agent-initiated changes are intentionally visible because they change how
 	// future merge events behave; user toggles in the inspector stay silent.
@@ -2595,7 +2619,7 @@ function App() {
 				const isNew = !hasCompletionOffer(taskId, "agent");
 				const answer = offerCompletion({
 					taskId, projectId, kind: "agent", ...(reason ? { reason } : {}), ...(requester ? { requester } : {}), ...(nothingToDestroy ? { nothingToDestroy } : {}),
-					dialogInfo: taskDialogInfoFromSubject(taskTitle, projectId, subject),
+					dialogInfo: taskDialogInfoFromSubject(taskTitle, projectId, subject, taskId),
 					// Without its own worktree nothing is deleted: the folder outlives the task.
 					keepsFolder: keepsTaskFolder(projectId, subject),
 					...(noTaskView ? { noTaskView } : {}),
@@ -2630,9 +2654,8 @@ function App() {
 				// Leave the task's view BEFORE the worktree is destroyed (same
 				// reasoning as the branch-merged flow above). routeAfterTaskClosed sends
 				// the user to their configured home (fullscreen → board, split → split
-				// task view, deselected).
-				const openMode = getTaskOpenMode();
-				const dest = routeAfterTaskClosed(routeRef.current, taskId, openMode);
+				// task view, deselected), or back to the task they opened this one from.
+				const dest = routeAfterCompletedHere(taskId);
 				if (dest) navigate(dest);
 				dispatch({ type: "clearBell", taskId });
 				trackEvent("task_moved", { to_status: "completed", agent_requested: true });
@@ -2668,7 +2691,7 @@ function App() {
 			window.removeEventListener("rpc:agentCompletionRequested", onAgentCompletionRequested);
 			window.removeEventListener(RPC_STATUS_EVENT, onRpcStatus);
 		};
-	}, [dispatch, navigate, t, keepsTaskFolder]);
+	}, [dispatch, navigate, t, keepsTaskFolder, routeAfterCompletedHere]);
 
 	// Agent-initiated CANCELLATION and RESET requests. Same blocked-CLI contract as the
 	// completion effect above, deliberately its own dialog: cancelling throws the
@@ -2737,7 +2760,9 @@ function App() {
 					checkedAttachedRepo = expectedAttachedRepo;
 					return status;
 				});
-				const fromTask = request.requester && kind.fromTaskCopy && subject?.seqLabel ? { copy: kind.fromTaskCopy, ...approvalRequesterVars(request.requester, subject, projectId) } : null;
+				const fromTask = request.requester && kind.fromTaskCopy && subject?.seqLabel ? { copy: kind.fromTaskCopy, ...approvalRequesterVars(request.requester, { ...subject, taskId }, projectId) } : null;
+				// No bar to wait on: a task link opens behind the dialog, which stays unanswered.
+				const taskLinks = fromTask ? approvalDialogLinks(fromTask.links, t) : undefined;
 				const nothingToDestroy = request.nothingToDestroy && kind.fromTaskCopy ? t("app.approvalNothingToDestroy") : "";
 				// Reset copy has its own wording for the task state, so only cancellation adds this line.
 				const notRunning = request.notRunning && kind.fromTaskCopy ? t("app.approvalTargetNotRunning") : "";
@@ -2749,8 +2774,9 @@ function App() {
 							? `${t(kind.fromTaskCopy.ownIntro)}${notRunning && ` ${notRunning}`}\n\n${nothingToDestroy}`
 							: t(branchKept && copy === kind.copy && kind.toStatus === "todo" ? "app.agentResetMessageBranchKept" : copy.message) + (notRunning && `\n\n${notRunning}`))
 						+ (subject?.attachedRepoInFolder ? `\n\n${t("task.attachedWorktreeNote")}` : ""),
-					info: taskDialogInfoFromSubject(taskTitle, projectId, subject),
+					info: taskDialogInfoFromSubject(taskTitle, projectId, subject, taskId),
 					...(request.reason ? { reason: request.reason } : {}),
+					...(taskLinks ? { taskLinks, ...(request.reason?.from && taskLinks.from ? { reasonFrom: taskLinks.from } : {}) } : {}),
 					confirmLabel: t(nothingToDestroy ? kind.folderCopy.confirm : copy.confirm),
 					cancelLabel: t(copy.cancel),
 					danger: true,
@@ -4145,7 +4171,7 @@ function App() {
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />
 			<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />
-			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromNotification} />
+			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
 			{agentRequestOnScreen && ("env" in agentRequestOnScreen ? (
 				<SecretRequestModal key={agentRequestOnScreen.requestId} request={agentRequestOnScreen}
 					onDone={() => setAgentRequests((queue) => queue.filter((request) => request.requestId !== agentRequestOnScreen.requestId))} />
@@ -4258,6 +4284,7 @@ function App() {
 							projectPath={proj.path}
 							projectName={proj.name}
 							onBack={() => navigate({ screen: "project", projectId: route.projectId })}
+							onSessionGone={() => navigate({ screen: "project", projectId: route.projectId }, { replace: true })}
 							onEditFolders={() => navigate({ screen: "project-settings", projectId: route.projectId, tab: "project" })}
 						/>
 					</div>

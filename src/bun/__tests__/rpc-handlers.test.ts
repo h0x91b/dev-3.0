@@ -11665,8 +11665,9 @@ describe("handlers.getProjectPtyUrl", () => {
 		vi.mocked(pty.hasSession).mockReturnValue(false);
 		vi.mocked(pty.hasDeadSession).mockReturnValue(false);
 		vi.mocked(existsSync).mockReturnValue(true);
+		routeProjectTerminalTmux({ hasSessionExits: [1] });
 
-		const url = await handlers.getProjectPtyUrl({ projectId: project.id });
+		const attach = await handlers.getProjectPtyUrl({ projectId: project.id });
 
 		expect(repoConfig.resolveProjectEnv).toHaveBeenCalledWith(project, project.path);
 		expect(pty.createSession).toHaveBeenCalledWith(
@@ -11686,7 +11687,7 @@ describe("handlers.getProjectPtyUrl", () => {
 			"dev3",
 			"project",
 		);
-		expect(url).toBe(ptyWsUrl(9999, `project-${project.id}`));
+		expect(attach).toEqual({ url: ptyWsUrl(9999, `project-${project.id}`), created: true });
 	});
 
 	it("reuses existing session without creating a new one", async () => {
@@ -11694,9 +11695,25 @@ describe("handlers.getProjectPtyUrl", () => {
 		vi.mocked(pty.hasSession).mockReturnValue(true);
 		vi.mocked(pty.hasDeadSession).mockReturnValue(false);
 
-		await handlers.getProjectPtyUrl({ projectId: project.id });
+		const attach = await handlers.getProjectPtyUrl({ projectId: project.id });
 
 		expect(pty.createSession).not.toHaveBeenCalled();
+		expect(attach.created).toBe(false);
+	});
+
+	it("reports an attach, not a start, when tmux still holds the shell the PTY map forgot", async () => {
+		const project = makeProject({ path: "/tmp/proj" });
+		(data.getProject as any).mockResolvedValue(project);
+		vi.mocked(pty.hasSession).mockReturnValue(false);
+		vi.mocked(pty.hasDeadSession).mockReturnValue(false);
+		vi.mocked(existsSync).mockReturnValue(true);
+		routeProjectTerminalTmux({ hasSessionExits: [0] });
+
+		const attach = await handlers.getProjectPtyUrl({ projectId: project.id });
+
+		expect(pty.createSession).toHaveBeenCalled();
+		expect(attach.created).toBe(false);
+		expect(tmuxCallsFor("has-session")).toHaveLength(1);
 	});
 
 	it("destroys dead session before creating a new one", async () => {
@@ -11714,12 +11731,90 @@ describe("handlers.getProjectPtyUrl", () => {
 	});
 });
 
+/** Answers `has-session` from a queue of exit codes, `list-panes` and `ps` with fixed output. */
+function routeProjectTerminalTmux(opts: { hasSessionExits: number[]; listPanes?: { exit: number; out: string }; ps?: string }) {
+	const exits = [...opts.hasSessionExits];
+	mockSpawn.mockImplementation((args: string[]) => {
+		const sub = args[3];
+		let exit = 0;
+		let out = "";
+		if (args[0] === "ps") out = opts.ps ?? "";
+		else if (sub === "has-session") exit = exits.length > 1 ? exits.shift()! : (exits[0] ?? 1);
+		else if (sub === "list-panes") ({ exit, out } = opts.listPanes ?? { exit: 0, out: "" });
+		return { stderr: new Response("").body, stdout: new Response(out).body, exited: Promise.resolve(exit) };
+	});
+}
+
+function tmuxCallsFor(sub: string): string[][] {
+	return mockSpawn.mock.calls.map((call) => call[0] as string[]).filter((args) => args[3] === sub);
+}
+
 describe("handlers.destroyProjectTerminal", () => {
 	beforeEach(() => vi.clearAllMocks());
 
 	it("destroys the project terminal session", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [1] });
 		await handlers.destroyProjectTerminal({ projectId: "proj-123" });
 		expect(pty.destroySession).toHaveBeenCalledWith("project-proj-123");
+	});
+
+	it("resolves only after tmux stops listing the dev3-pt session", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [0, 0, 1] });
+		await handlers.destroyProjectTerminal({ projectId: "abcdef12-3456" });
+		const probes = tmuxCallsFor("has-session");
+		expect(probes).toHaveLength(3);
+		expect(probes[0]).toContain("=dev3-pt-abcdef12");
+	});
+});
+
+describe("handlers.isProjectTerminalRunning", () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it("answers from one exact has-session probe, with no pane or process read", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [0] });
+		expect(await handlers.isProjectTerminalRunning({ projectId: "abcdef12-3456" })).toBe(true);
+		expect(tmuxCallsFor("has-session")[0]).toContain("=dev3-pt-abcdef12");
+		expect(tmuxCallsFor("list-panes")).toHaveLength(0);
+		expect(mockSpawn.mock.calls.some((call) => (call[0] as string[])[0] === "ps")).toBe(false);
+	});
+
+	it("is false when tmux has no session", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [1] });
+		expect(await handlers.isProjectTerminalRunning({ projectId: "abcdef12-3456" })).toBe(false);
+	});
+});
+
+describe("handlers.getProjectTerminalState", () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it("reports no session when tmux has none", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [1] });
+		expect(await handlers.getProjectTerminalState({ projectId: "abcdef12-3456" })).toEqual({ running: false, busyCommands: [] });
+		expect(tmuxCallsFor("list-panes")).toHaveLength(0);
+	});
+
+	it("names each busy pane: a non-shell command, or a shell that gave up the foreground", async () => {
+		routeProjectTerminalTmux({
+			hasSessionExits: [0],
+			listPanes: { exit: 0, out: "11\tzsh\n12\t-zsh\n13\tvim\n14\tbash\n" },
+			ps: "11 11 11\n12 12 12\n14 14 99\n",
+		});
+		expect(await handlers.getProjectTerminalState({ projectId: "abcdef12-3456" })).toEqual({ running: true, busyCommands: ["vim", "bash"] });
+		const listArgs = tmuxCallsFor("list-panes")[0];
+		expect(listArgs).toContain("-s");
+		expect(listArgs).toContain("=dev3-pt-abcdef12");
+		const psCall = mockSpawn.mock.calls.map((call) => call[0] as string[]).find((args) => args[0] === "ps");
+		expect(psCall).toEqual(["ps", "-o", "pid=,pgid=,tpgid=", "-p", "11,12,13,14"]);
+	});
+
+	it("reports an unknown pane state when ps returns nothing for a shell pane", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [0], listPanes: { exit: 0, out: "11\tzsh\n" }, ps: "" });
+		expect(await handlers.getProjectTerminalState({ projectId: "abcdef12-3456" })).toEqual({ running: true, busyCommands: null });
+	});
+
+	it("reports an unknown pane state when list-panes fails", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [0], listPanes: { exit: 1, out: "" } });
+		expect(await handlers.getProjectTerminalState({ projectId: "abcdef12-3456" })).toEqual({ running: true, busyCommands: null });
 	});
 });
 
@@ -19716,7 +19811,7 @@ describe("handlers.getProjectPtyUrl — virtual board guard", () => {
 	it("opens a project terminal for a normal git project (guard does not over-fire)", async () => {
 		vi.mocked(data.getProject).mockResolvedValue(makeProject({ path: "/tmp/real-repo" }));
 		vi.mocked(existsSync).mockReturnValue(true);
-		const url = await handlers.getProjectPtyUrl({ projectId: "proj-1" });
+		const { url } = await handlers.getProjectPtyUrl({ projectId: "proj-1" });
 		expect(url).toContain("session=project-proj-1");
 	});
 });
@@ -20137,5 +20232,18 @@ describe("handlers.rendererHeartbeat", () => {
 
 		await handlers.rendererHeartbeatStop({ clientId: "remote-tab" });
 		expect(sampleClients(Date.now())).toEqual([]);
+	});
+});
+
+describe("replayed agent-request dialogs", () => {
+	it("keep the asking task's id, so a variant's link opens that variant after a reload", async () => {
+		const { createAgentRequest, resolveAgentRequest, _resetAgentRequestsForTests } = await import("../agent-requests");
+		_resetAgentRequestsForTests();
+		const requester = { taskId: "asker-7-2", seq: 7, title: "Asker", senderId: null, variantIndex: 2, projectId: "proj-1", sameBoard: true };
+		const subject = buildTaskDialogSubject(makeTask({ id: "task-1" }), makeProject());
+		const { requestId } = createAgentRequest("cancel", "task-1", "proj-1", { dialog: { taskTitle: "t", subject, requester } });
+		const [replayed] = await handlers.listPendingCancellationRequests();
+		expect(replayed.requester).toEqual({ seq: 7, title: "Asker", taskId: "asker-7-2", variantIndex: 2, projectId: "proj-1", sameBoard: true });
+		resolveAgentRequest(requestId, { approved: false });
 	});
 });

@@ -1,5 +1,7 @@
 # Completion asks: a dialog by default, a bar in the agent's pane on request
 
+Superseded in part on 2026-12-15 by `decisions/2026/12/15/completion-handoff-focus-and-return.md`: after the user opens the task from the dialog's title, the bar takes focus once; it still never takes focus for an offer that just arrives.
+
 ## Context
 
 `completion-offers-render-inline-not-modal` (#2215) moved merge and agent completion asks from the modal to a card at the top-right of the task's terminal, and `revert-inline-completion-offers-to-modal` (#2256) took it back out: the objection was the card's placement. The maintainer then asked for both styles behind a setting. Every open task holds an agent, a tmux session and memory, so the default must be the style that gets an answer soonest, and the inline style must sit where the eye already is: the agent's prompt at the bottom.

@@ -11,11 +11,11 @@ import { getPushMessage } from "./rpc-handlers/shared-pure";
 export type LaunchRequester = Task | ExternalSenderRequester;
 
 /** The dialog's "asked by" fields. A sender has no seq or board, so the dialog names it instead. */
-export function launchRequesterFields(requester: LaunchRequester): Pick<AgentLaunchRequest, "requesterSeq" | "requesterTitle" | "requesterSender" | "requesterProjectId"> {
+export function launchRequesterFields(requester: LaunchRequester): Pick<AgentLaunchRequest, "requesterSeq" | "requesterTitle" | "requesterSender" | "requesterTaskId" | "requesterProjectId"> {
 	if (isExternalSenderRequester(requester)) {
 		return { requesterSeq: 0, requesterTitle: requester.label, requesterSender: requester };
 	}
-	return { requesterSeq: requester.seq, requesterTitle: getTaskTitle(requester), requesterProjectId: requester.projectId };
+	return { requesterSeq: requester.seq, requesterTitle: getTaskTitle(requester), requesterTaskId: requester.id, requesterProjectId: requester.projectId };
 }
 
 /** Who asked, as `dev3 approvals list` reports it. */

@@ -173,6 +173,9 @@ export interface AgentAdapter {
 	/** Whether its hooks move the task to user-questions on a tool-approval wait, so a BEL adds nothing. */
 	readonly hooksReportPermissionWaits: boolean;
 
+	/** Whether its prompt-submit hook hands dev3 the submitted text, which proves a typed message reached the agent. */
+	readonly hooksReportPromptSubmissions?: boolean;
+
 	/**
 	 * What shows the agent has booted far enough to take typed input. Absent: the pane existing is enough.
 	 * `session-capture`: the session id its own hook wrote onto the pane - for an agent that cannot

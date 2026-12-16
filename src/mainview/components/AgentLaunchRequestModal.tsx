@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { renderTaskLinks, taskLinkSlot } from "./TaskSeqLink";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, withoutDev3Agent } from "../../shared/dev3-agent";
 import { useDev3LaunchBlocked } from "./AgentAccountIndicator";
@@ -17,6 +18,7 @@ import ResumeAccountPicker, { isClaudePane, savedResumeAccount } from "./ResumeA
 import AgentPickerSkeleton from "./AgentPickerSkeleton";
 import MemoryPressureBanner from "./MemoryPressureBanner";
 import TaskDialogSubjectCard from "./TaskDialogSubjectCard";
+import { useTaskPriorityEditor } from "../hooks/useTaskPriorityEditor";
 import ApprovalReasonNote from "./ApprovalReasonNote";
 import OpenDependenciesNote from "./OpenDependenciesNote";
 
@@ -264,6 +266,13 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	// neither offers a choice and there is nothing to vet here.
 	const sessionAction = request.sessionAction;
 	const noAgentChoice = request.resume != null || sessionAction != null;
+	// Only a launch decides the priority a task starts on. An extra agent, a resume or a
+	// session action acts on a task that already runs, so its badge edits that task now.
+	const editsLiveTask = request.spawn != null || noAgentChoice;
+	const [livePriority, changeLivePriority] = useTaskPriorityEditor(
+		editsLiveTask ? { taskId: request.taskId, projectId: request.projectId } : undefined,
+		request.subject.priority,
+	);
 	const missing = noAgentChoice ? undefined : variants
 		.map((variant, index) => ({ index, agent: agents.find((a) => a.id === variant.agentId) }))
 		.find(({ agent }) => agent && agentAvailability.some((a) => a.agentId === agent.id && !a.installed));
@@ -342,14 +351,20 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 								label: request.requesterSender.label,
 								id: request.requesterSender.senderId,
 							})
-							: t("agentLaunch.requestedBy", {
-								seq: String(request.requesterSeq),
+							: renderTaskLinks(t("agentLaunch.requestedBy", {
+								seq: taskLinkSlot("from", String(request.requesterSeq)),
 								title: request.requesterTitle,
+							}), {
+								// The dialog stays: a launch has no bar to wait on, so the asker opens behind it.
+								// An asker whose board is unknown stays plain text: its seq means nothing on the target's board.
+								from: request.requesterProjectId
+									? { seq: request.requesterSeq, projectId: request.requesterProjectId, taskId: request.requesterTaskId, hint: t("taskRef.openBehindDialog") }
+									: null,
 							})}
 					</p>
 
 					{request.reason && <ApprovalReasonNote reason={request.reason} projectId={request.projectId} requesterProjectId={request.requesterProjectId} />}
-					{request.openDependencies && <OpenDependenciesNote seqs={request.openDependencies} />}
+					{request.openDependencies && <OpenDependenciesNote seqs={request.openDependencies} projectId={request.projectId} />}
 
 					<TaskDialogSubjectCard
 						title={request.taskTitle}
@@ -357,8 +372,9 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						seqLabel={request.subject.seqLabel}
 						projectName={request.subject.projectName}
 						projectId={request.projectId}
-						priority={priority}
-						onPriorityChange={request.spawn || noAgentChoice ? undefined : (next) => {
+						taskId={request.taskId}
+						priority={editsLiveTask ? livePriority : priority}
+						onPriorityChange={editsLiveTask ? changeLivePriority : (next) => {
 							setPriority(next);
 							reportChoice({ variants, priority: next });
 						}}

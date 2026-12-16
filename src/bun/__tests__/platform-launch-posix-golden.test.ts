@@ -207,6 +207,37 @@ describe("POSIX run wrapper (buildCmdScript)", () => {
 		}
 	});
 
+	// Shift-select quoting pastes only while this flag is "1". It must go up before the agent
+	// starts and come down right after it exits, then pending input is drained before the
+	// shell (which may run `> word` as a redirect) can read it. The live test proves the effect.
+	it("holds the agent-live flag exactly around the agent and drains input after it", () => {
+		const script = buildCmdScript("claude", undefined, {
+			keepShell: true,
+			shellPath: SHELL,
+			agentLiveFlag: { tmuxBinary: "/opt/tmux bin/tmux", option: "@dev3_agent_live" },
+		});
+		const set = script.indexOf(`then '/opt/tmux bin/tmux' set-option -p -t "$TMUX_PANE" @dev3_agent_live 1 2>/dev/null; fi`);
+		const agent = script.indexOf('echo "Starting: claude"');
+		const capture = script.indexOf("__EC=$?");
+		const unset = script.indexOf(`then '/opt/tmux bin/tmux' set-option -p -t "$TMUX_PANE" -u @dev3_agent_live 2>/dev/null; fi`);
+		const drain = script.indexOf("if [ -t 0 ] && stty -icanon min 0 time 0 2>/dev/null; then cat >/dev/null 2>&1; fi");
+		const restore = script.indexOf('stty "$__TTY"');
+		const shell = script.lastIndexOf("exec ");
+		expect(set).toBeGreaterThan(-1);
+		expect(set).toBeLessThan(agent);
+		expect(capture).toBeLessThan(unset);
+		expect(unset).toBeLessThan(drain);
+		expect(drain).toBeLessThan(restore);
+		expect(restore).toBeLessThan(shell);
+		expect(script).toContain('if [ -n "$TMUX_PANE" ]; then');
+	});
+
+	it("touches no tmux flag and drains nothing without agentLiveFlag", () => {
+		const script = buildCmdScript("claude", undefined, { keepShell: true, shellPath: SHELL });
+		expect(script).not.toContain("@dev3_agent_live");
+		expect(script).not.toContain("min 0 time 0");
+	});
+
 	it.skipIf(process.platform === "win32")("runs the report with the real exit code and still hands over to the shell", () => {
 		const dir = mkdtempSync(join(tmpdir(), "dev3-exit-report-"));
 		try {

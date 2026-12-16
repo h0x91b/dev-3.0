@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import App from "../App";
 import { registerBoardViewCommandHandler, resetBoardViewCommandsForTests } from "../board-views/view-commands";
@@ -21,6 +22,8 @@ vi.mock("../rpc", () => ({
 			getSystemMemory: vi.fn().mockResolvedValue(null),
 			getAllProjectTasks: vi.fn().mockResolvedValue([]),
 			getSystemLoad: vi.fn().mockResolvedValue(null),
+			getProjectTerminalState: vi.fn().mockResolvedValue({ running: false, busyCommands: [] }),
+			isProjectTerminalRunning: vi.fn().mockResolvedValue(false),
 			checkSystemRequirements: vi.fn().mockResolvedValue([]),
 			getRosettaWarning: vi.fn().mockResolvedValue(null),
 			getLaunchLocationIssue: vi.fn().mockResolvedValue(null),
@@ -4901,7 +4904,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
 				const opts = vi.mocked(confirm).mock.calls[0][0];
-				expect(opts.title).toBe("•••••• #3 asks to cancel Alpha #12");
+				expect(plainTaskLinks(opts.title)).toBe("•••••• #3 asks to cancel Alpha #12");
 				expect(JSON.stringify(opts)).not.toMatch(/Secret|Groom/);
 				expect(opts.reason).toEqual({ text: "••••••", from: { seq: 3, title: "••••••" } });
 			});
@@ -4945,7 +4948,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
 				const opts = vi.mocked(confirm).mock.calls[0][0];
-				expect(opts.title).toBe("Alpha #3 asks to cancel •••••• #12");
+				expect(plainTaskLinks(opts.title)).toBe("Alpha #3 asks to cancel •••••• #12");
 				expect(`${opts.title} ${opts.message}`).not.toMatch(/Secret/);
 			});
 
@@ -5000,7 +5003,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
 				const opts = vi.mocked(confirm).mock.calls[0][0];
-				expect(opts.title).toBe("•••••• #3 asks to cancel Alpha #12");
+				expect(plainTaskLinks(opts.title)).toBe("•••••• #3 asks to cancel Alpha #12");
 				expect(JSON.stringify(opts)).not.toMatch(/Secret|Groom/);
 			});
 
@@ -5015,7 +5018,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				});
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
-				expect(vi.mocked(confirm).mock.calls[0][0].title).toBe("Secret #3 asks to cancel Alpha #12");
+				expect(plainTaskLinks(vi.mocked(confirm).mock.calls[0][0].title)).toBe("Secret #3 asks to cancel Alpha #12");
 			});
 		});
 
