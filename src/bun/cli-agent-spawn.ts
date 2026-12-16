@@ -3,7 +3,7 @@ import { findAgentConfig } from "../shared/agent-live-models";
 import { ACTIVE_STATUSES, agentLaunchAutoApproveMs, buildTaskDialogSubject, DEFAULT_PRIORITY, getTaskTitle } from "../shared/types";
 import type { SpawnAgentResult } from "../shared/conversation-handoff-model";
 import { createAgentRequest, getAgentRequestState, setAgentRequestLaunchChoice, setAgentLaunchDialog } from "./agent-requests";
-import { launchRequesterSummary } from "./cli-session-approval";
+import { launchRequesterFields, launchRequesterSummary } from "./cli-session-approval";
 import { listAgentAccounts } from "./agent-accounts";
 import { agentAccountKind, isAutoAccountId, isRoutableAccountKind } from "../shared/agent-accounts";
 import { applyBinaryPathOverride, getAllAgents } from "./agents";
@@ -111,7 +111,7 @@ async function performSpawn(opts: SpawnOptions): Promise<SpawnOutcome> {
 		setAgentRequestLaunchChoice(requestId, { variants: [choice] });
 		const request: AgentLaunchRequest = {
 			requestId, taskId: task.id, projectId: project.id, taskTitle: getTaskTitle(task), targetStatus: task.status,
-			scratch: false, requesterSeq: requester.seq, requesterTitle: getTaskTitle(requester),
+			scratch: false, ...launchRequesterFields(requester),
 			subject, defaultPriority: task.priority ?? DEFAULT_PRIORITY,
 			canAddVariants: false, autoApproveAt, spawn: { choice, prompt, handoff, ...(window ? { window } : {}) },
 			...(opts.reason ? { reason: opts.reason } : {}),
