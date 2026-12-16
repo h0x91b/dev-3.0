@@ -169,7 +169,7 @@ export function useRevealSelectedRow(
 
 	// Manual scrolling is what tells us the user left the selected row behind;
 	// a held list's scroll is not the user's. On release, replay a deferred move.
-	// Layout phase, so on unmount this goes before the hold's own cleanup releases.
+	// Layout phase: a listener for a new selection is in place before any pending release frame runs.
 	useLayoutEffect(() => {
 		const container = containerRef.current;
 		if (!container) return;
