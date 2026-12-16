@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
+import { I18nProvider, type TFunction } from "../../i18n";
 
 vi.mock("../../rpc", () => ({ api: { request: { resolveTaskPrRef: vi.fn(), previewTaskPrRef: vi.fn() } }, isElectrobun: true }));
 vi.mock("../../toast", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
@@ -13,6 +13,8 @@ import OpenDependenciesNote from "../OpenDependenciesNote";
 import ApprovalReasonNote from "../ApprovalReasonNote";
 import TaskDialogSubjectCard from "../TaskDialogSubjectCard";
 import { ConfirmHost, confirm } from "../../confirm";
+import { messageNamingTask, taskIdentityInfo } from "../../utils/taskDialogInfo";
+import type { Task } from "../../../shared/types";
 
 function captureDeepLinks() {
 	const seen: unknown[] = [];
@@ -86,7 +88,7 @@ describe("TaskDialogSubjectCard title", () => {
 		vi.mocked(api.request.resolveTaskPrRef).mockResolvedValue({ kind: "task", taskId: "t2766", projectId: "p1", projectName: "dev-3.0", seq: 2766, title: "Cancel me", status: "in-progress" });
 		const links = captureDeepLinks();
 		render(<I18nProvider><TaskDialogSubjectCard title="Cancel me" seqLabel="2766" projectId="p1" taskId="t2766" /></I18nProvider>);
-		const title = screen.getByRole("button", { name: "Cancel me" });
+		const title = screen.getByRole("button", { name: "Open task: Cancel me" });
 		expect(title).toHaveAttribute("title", "Opens the task behind this dialog, which stays open.");
 		await userEvent.click(title);
 		expect(api.request.resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:2766", contextProjectId: "p1", taskId: "t2766" });
@@ -98,7 +100,7 @@ describe("TaskDialogSubjectCard title", () => {
 	it("runs the dialog's own open for both the title and the seq", async () => {
 		const onTitleClick = vi.fn();
 		render(<I18nProvider><TaskDialogSubjectCard title="Park me" seqLabel="9" projectId="p1" onTitleClick={onTitleClick} titleHint="Waits on the bar" /></I18nProvider>);
-		await userEvent.click(screen.getByRole("button", { name: "Park me" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open task: Park me" }));
 		await userEvent.click(screen.getByRole("button", { name: "Open task #9" }));
 		expect(onTitleClick).toHaveBeenCalledTimes(2);
 		expect(api.request.resolveTaskPrRef).not.toHaveBeenCalled();
@@ -126,13 +128,46 @@ describe("TaskDialogSubjectCard title", () => {
 				taskLinks: { from: { seq: 1801, projectId: "p1" }, target: { seq: 2766, projectId: "p1", taskId: "t2766" } },
 			});
 		});
-		await userEvent.click(await screen.findByRole("button", { name: "Cancel me" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Open task: Cancel me" }));
 		await waitFor(() => expect(links.seen).toHaveLength(1));
 		expect(screen.getByRole("button", { name: "Open task Coordinate" })).toBeInTheDocument();
 		const settled = await Promise.race([result.then(() => "settled"), new Promise((r) => setTimeout(() => r("pending"), 20))]);
 		expect(settled).toBe("pending");
 		expect(screen.getByRole("heading")).toBeInTheDocument();
 		links.stop();
+	});
+});
+
+describe("a task named only by its title", () => {
+	const task = { id: "t5", seq: 5, variantIndex: null, projectId: "p1", title: "Old importer" } as unknown as Task;
+
+	it("opens from the keyboard too, and wraps with its sentence as inline text", async () => {
+		const onOpen = vi.fn();
+		render(<I18nProvider><p>{renderTaskLinks(`Delete task "${taskTitleSlot("s", "Old importer")}"?`, { s: { seq: 5, projectId: "p1", onOpen } })}</p></I18nProvider>);
+		const title = screen.getByRole("button", { name: "Open task Old importer" });
+		expect(title.tagName).toBe("SPAN");
+		title.focus();
+		await userEvent.keyboard("{Enter}");
+		await userEvent.keyboard(" ");
+		expect(onOpen).toHaveBeenCalledTimes(2);
+	});
+
+	it("links the title inside a delete confirm's message, which stays unanswered", async () => {
+		render(<I18nProvider><ConfirmHost /></I18nProvider>);
+		let result!: Promise<boolean>;
+		act(() => {
+			result = confirm({ title: "Delete task", confirmLabel: "Delete", danger: true, ...messageNamingTask(task, "Old importer", ((key: string) => key) as unknown as TFunction, (title) => `Delete task "${title}"?`) });
+		});
+		const title = await screen.findByRole("button", { name: "Open task Old importer" });
+		expect(title.closest("p")).toHaveTextContent('Delete task "Old importer"?');
+		await userEvent.click(title);
+		expect(api.request.resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:5", contextProjectId: "p1", taskId: "t5" });
+		const settled = await Promise.race([result.then(() => "settled"), new Promise((r) => setTimeout(() => r("pending"), 20))]);
+		expect(settled).toBe("pending");
+	});
+
+	it("gives a session prompt's slim card a #seq, so its title opens the task", () => {
+		expect(taskIdentityInfo(task)).toEqual({ title: "Old importer", projectId: "p1", taskId: "t5", seqLabel: "5" });
 	});
 });
 

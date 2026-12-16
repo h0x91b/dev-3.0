@@ -120,10 +120,10 @@ describe("AgentLaunchRequestModal", () => {
 	it("opens the task to launch from its title behind the dialog, without answering", async () => {
 		const user = userEvent.setup();
 		const { onRespond } = renderModal();
-		await user.click(await screen.findByRole("button", { name: "Fix the parser" }));
+		await user.click(await screen.findByRole("button", { name: "Open task: Fix the parser" }));
 		expect(api.request.resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:7", contextProjectId: "proj-1", taskId: "task-1" });
 		expect(onRespond).not.toHaveBeenCalled();
-		expect(screen.getByRole("button", { name: "Fix the parser" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Open task: Fix the parser" })).toBeInTheDocument();
 	});
 
 	it("lets an extra-agent request re-prioritise the running task in place, outside the answer", async () => {

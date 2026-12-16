@@ -1,4 +1,4 @@
-import { Fragment, type MouseEvent, type ReactNode } from "react";
+import { Fragment, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { openTaskBySeq, type TaskSeqTarget } from "../task-ref-open";
 import { REF_CHIP_CLASS, TaskRefScopeContext } from "./TaskRefText";
@@ -20,7 +20,7 @@ export interface TaskSeqLinkSpec extends TaskSeqTarget {
 	appearance?: "chip" | "title";
 }
 
-const TITLE_LINK_CLASS = "inline cursor-pointer select-text rounded-sm border-0 bg-transparent p-0 text-left align-baseline underline decoration-dotted underline-offset-2 transition-colors duration-150 hover:text-accent hover:decoration-solid focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent";
+const TITLE_LINK_CLASS = "cursor-pointer select-text rounded-sm underline decoration-dotted underline-offset-2 transition-colors duration-150 hover:text-accent hover:decoration-solid focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent";
 
 /**
  * A task number the app itself prints (`#43`, `task #1`) as the same chip a
@@ -29,23 +29,35 @@ const TITLE_LINK_CLASS = "inline cursor-pointer select-text rounded-sm border-0 
 export function TaskSeqLink({ seq, projectId, taskId, label, onOpen, hint, preview = false, appearance = "chip" }: TaskSeqLinkSpec) {
 	const t = useT();
 	const text = label ?? `#${seq}`;
-	const onClick = (event: MouseEvent) => {
+	const open = (event: MouseEvent | KeyboardEvent) => {
 		// These sit inside clickable rows, cards and dialog titles; the link wins the click.
 		event.preventDefault();
 		event.stopPropagation();
 		if (onOpen) onOpen();
 		else void openTaskBySeq({ seq, projectId, taskId }, { t });
 	};
-	const link = (
-		<button
-			type="button"
-			onClick={onClick}
-			className={appearance === "title" ? TITLE_LINK_CLASS : REF_CHIP_CLASS}
-			aria-label={t("taskRef.openTask", { ref: text })}
-			{...(hint ? { title: hint, "aria-description": hint } : {})}
-			data-task-seq-link={seq}
-			{...(appearance === "title" ? { "data-task-title-link": "" } : {})}
+	const shared = {
+		"aria-label": t("taskRef.openTask", { ref: text }),
+		...(hint ? { title: hint, "aria-description": hint } : {}),
+		"data-task-seq-link": seq,
+	};
+	// A title runs inside a sentence and must wrap with it, which a <button> never does in Chromium.
+	const link = appearance === "title" ? (
+		<span
+			role="button"
+			tabIndex={0}
+			onClick={open}
+			onKeyDown={(event) => {
+				if (event.key === "Enter" || event.key === " ") open(event);
+			}}
+			className={TITLE_LINK_CLASS}
+			data-task-title-link=""
+			{...shared}
 		>
+			{text}
+		</span>
+	) : (
+		<button type="button" onClick={open} className={REF_CHIP_CLASS} {...shared}>
 			{text}
 		</button>
 	);

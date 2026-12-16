@@ -1,8 +1,11 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import type { AutoHibernateSuggestion } from "../../shared/auto-hibernate";
 import AutoHibernateSuggestionModal from "../components/AutoHibernateSuggestionModal";
 import { I18nProvider } from "../i18n";
 import { setDialogKeyboardGuardClock } from "../utils/dialog-keyboard-guard";
+import { api } from "../rpc";
+
+vi.mock("../rpc", () => ({ api: { request: { resolveTaskPrRef: vi.fn(async () => null) } } }));
 
 const now = new Date("2026-11-01T10:00:00Z").getTime();
 function suggestion(overrides: Partial<AutoHibernateSuggestion> = {}): AutoHibernateSuggestion {
@@ -147,4 +150,18 @@ it("resets the selection and presents again when a new suggestion replaces the o
 	expect(onHold).toHaveBeenCalledTimes(1);
 	expect(screen.getByRole("checkbox", { name: /Fix the parser/ })).toBeChecked();
 	expect(screen.getByTestId("auto-hibernate-countdown")).toBeInTheDocument();
+});
+
+it("opens a task from its title without toggling its row, and holds the countdown first", () => {
+	const value = suggestion();
+	const { onHold, onRespond } = setup({ ...value, tasks: value.tasks.map((task, i) => ({ ...task, seq: 10 + i })) });
+	const title = screen.getByRole("button", { name: "Open task Refresh the docs" });
+	const click = createEvent.click(title);
+	fireEvent(title, click);
+	// A browser runs the label's toggle after dispatch and skips it for a prevented click;
+	// happy-dom toggles mid-bubble, so the prevented flag is what this can check.
+	expect(click.defaultPrevented).toBe(true);
+	expect(onHold).toHaveBeenCalledTimes(1);
+	expect(api.request.resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:11", contextProjectId: "project-2", taskId: "task-2" });
+	expect(onRespond).not.toHaveBeenCalled();
 });
