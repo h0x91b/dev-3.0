@@ -4,6 +4,8 @@ import { printTable, exitError, exitUsage } from "../output";
 import type { ParsedArgs } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
+import { BULK_FLAGS, readBulkTaskRefs, runBulk } from "../bulk";
+import { describeDryRunTask, dryRunResolver } from "../bulk-resolve";
 
 async function listLabels(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
 	rejectUnknownFlags(args, ["project"]);
@@ -85,7 +87,19 @@ async function changeTaskLabels(
 	socketPath: string,
 	context: CliContext | null,
 ): Promise<void> {
-	rejectUnknownFlags(args, ["task", "task-id", "project"]);
+	rejectUnknownFlags(args, ["task", "task-id", "project", ...BULK_FLAGS, "json"]);
+	const bulkRefs = await readBulkTaskRefs(args);
+	if (bulkRefs) {
+		if (args.positional.length === 0) exitUsage(`Usage: dev3 label ${change} <label-id> [<label-id> ...] --task <id>,<id>`);
+		return runBulk({
+			command: `label ${change}`,
+			args, refs: bulkRefs,
+			run: (rowArgs) => changeTaskLabels(change, rowArgs, socketPath, context),
+			resolve: dryRunResolver(socketPath, args, context),
+			describe: (task) => `would ${change} ${args.positional.join(", ")} on ${describeDryRunTask(task)}`,
+		});
+	}
+	if ("json" in args.flags) exitUsage(`--json applies to a bulk label ${change} (several --task ids).`);
 	const projectId = resolveProjectId(args.flags.project, context);
 	if (!projectId) {
 		exitUsage("--project <id> is required (or run from the project's worktree or checkout)");

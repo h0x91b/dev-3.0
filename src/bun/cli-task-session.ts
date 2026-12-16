@@ -1,4 +1,5 @@
 import type { Project, Task } from "../shared/types";
+import type { ApprovalBatch } from "../shared/approval-batch";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { ACTIVE_STATUSES } from "../shared/types";
 import type { AgentSessionAction, CliHibernateOutcome, CliWakeOutcome, HibernateRefusalReason } from "../shared/task-hibernate";
@@ -17,6 +18,8 @@ interface SessionActionOptions {
 	requester: Task | null;
 	/** Why the agent asks (`--reason`), shown in the dialog. */
 	reason?: ApprovalReason;
+	/** One CLI call asked for several tasks: the dialog groups them. */
+	batch?: ApprovalBatch;
 }
 
 function refused(task: Task, reason: HibernateRefusalReason, message: string): CliHibernateOutcome {
@@ -35,9 +38,9 @@ async function hibernatePreflight(task: Task): Promise<CliHibernateOutcome | nul
 }
 
 /** Same dialog, queue and countdown as an agent asking to launch or resume another task. */
-function askUser(project: Project, task: Task, requester: Task, action: AgentSessionAction, reason: ApprovalReason | undefined) {
+function askUser(project: Project, task: Task, requester: Task, action: AgentSessionAction, { reason, batch }: Pick<SessionActionOptions, "reason" | "batch">) {
 	return askSessionApproval({
-		project, task, requester, reason,
+		project, task, requester, reason, batch,
 		subject: { sessionAction: action },
 		alreadyPending: "Another approval is pending for this task — answer it first.",
 	});
@@ -45,12 +48,13 @@ function askUser(project: Project, task: Task, requester: Task, action: AgentSes
 
 const RUN_CHANGED = "The target task's run changed while waiting — nothing was done.";
 
-async function performHibernate({ project, task, requester, reason }: SessionActionOptions): Promise<CliHibernateOutcome> {
+async function performHibernate(opts: SessionActionOptions): Promise<CliHibernateOutcome> {
+	const { project, task, requester } = opts;
 	const early = await hibernatePreflight(task);
 	if (early) return early;
 	let current = task;
 	if (requester) {
-		const answer = await askUser(project, task, requester, { kind: "hibernate", paneCount: task.sessionState?.panes?.length ?? 1, ...(isDev3Variant(task) ? { dev3: true as const } : {}) }, reason);
+		const answer = await askUser(project, task, requester, { kind: "hibernate", paneCount: task.sessionState?.panes?.length ?? 1, ...(isDev3Variant(task) ? { dev3: true as const } : {}) }, opts);
 		if (!answer.approved) return { outcome: "declined", taskId: task.id, seq: task.seq, ...(answer.stale ? { stale: true } : {}) };
 		current = await sameRunAfterApproval(project, task, RUN_CHANGED);
 		const again = await hibernatePreflight(current);
@@ -60,13 +64,14 @@ async function performHibernate({ project, task, requester, reason }: SessionAct
 	return { outcome: "hibernated", taskId: updated.id, seq: updated.seq, freedRssBytes };
 }
 
-async function performWakeShell({ project, task, requester, reason }: SessionActionOptions): Promise<CliWakeOutcome> {
+async function performWakeShell(opts: SessionActionOptions): Promise<CliWakeOutcome> {
+	const { project, task, requester } = opts;
 	if (!task.hibernated) return { outcome: "not-hibernated", taskId: task.id, seq: task.seq };
 	// Refused before the dialog: an approval that ends in "worktree is missing" asked for nothing.
 	assertTaskWorkspacePresent(project, task.worktreePath, task);
 	let current = task;
 	if (requester) {
-		const answer = await askUser(project, task, requester, { kind: "wake-shell" }, reason);
+		const answer = await askUser(project, task, requester, { kind: "wake-shell" }, opts);
 		if (!answer.approved) return { outcome: "declined", taskId: task.id, seq: task.seq, ...(answer.stale ? { stale: true } : {}) };
 		current = await sameRunAfterApproval(project, task, RUN_CHANGED);
 		if (!current.hibernated) return { outcome: "not-hibernated", taskId: current.id, seq: current.seq };
@@ -76,12 +81,13 @@ async function performWakeShell({ project, task, requester, reason }: SessionAct
 }
 
 /** A dev3 task has no shell and no session to resume: waking it sends what waited in its inbox. */
-async function performWakeDev3({ project, task, requester, reason }: SessionActionOptions): Promise<CliWakeOutcome> {
+async function performWakeDev3(opts: SessionActionOptions): Promise<CliWakeOutcome> {
+	const { project, task, requester } = opts;
 	if (!task.hibernated) return { outcome: "not-hibernated", taskId: task.id, seq: task.seq };
 	assertTaskWorkspacePresent(project, task.worktreePath, task);
 	let current = task;
 	if (requester) {
-		const answer = await askUser(project, task, requester, { kind: "wake-dev3" }, reason);
+		const answer = await askUser(project, task, requester, { kind: "wake-dev3" }, opts);
 		if (!answer.approved) return { outcome: "declined", taskId: task.id, seq: task.seq, ...(answer.stale ? { stale: true } : {}) };
 		current = await sameRunAfterApproval(project, task, RUN_CHANGED);
 		if (!current.hibernated) return { outcome: "not-hibernated", taskId: current.id, seq: current.seq };
@@ -104,5 +110,5 @@ export async function wakeCliTask(opts: SessionActionOptions & { mode: "shell" |
 	if (isDev3Variant(opts.task)) return joinOrRun(opts.task.id, `wake:${opts.requester?.id ?? ""}`, () => performWakeDev3(opts));
 	if (opts.mode === "shell") return joinOrRun(opts.task.id, `wake-shell:${opts.requester?.id ?? ""}`, () => performWakeShell(opts));
 	if (!opts.task.hibernated) return { outcome: "not-hibernated", taskId: opts.task.id, seq: opts.task.seq };
-	return { outcome: "resume", resume: await resumeCliAgent({ project: opts.project, task: opts.task, requester: opts.requester, allowAgentLatest: opts.allowAgentLatest, accountId: opts.accountId, reason: opts.reason }) };
+	return { outcome: "resume", resume: await resumeCliAgent({ project: opts.project, task: opts.task, requester: opts.requester, allowAgentLatest: opts.allowAgentLatest, accountId: opts.accountId, reason: opts.reason, batch: opts.batch }) };
 }
