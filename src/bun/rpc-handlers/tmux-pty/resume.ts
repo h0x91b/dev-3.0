@@ -4,6 +4,7 @@ import * as data from "../../data";
 import * as pty from "../../pty-server";
 import { ptyWsUrl } from "../../pty-server-access";
 import * as agents from "../../agents";
+import { autoRoutingContext, releaseAccountReservation } from "../../account-router";
 import { codexAccountIdForHome, defaultAccountPaths, getActiveClaudeConfigDir } from "../../agent-accounts";
 import { AUTO_ACCOUNT_ID, isAutoAccountId } from "../../../shared/agent-accounts";
 import { chooseTaskCodexConversations, claimCodexChoices, CodexSelectionRefusal, isCodexPane } from "../../codex-task-selection";
@@ -29,6 +30,7 @@ import { forgetAgyTask } from "../../agy-session-state";
 import { forgetTaskExitState } from "../../extra-agent-exit-state";
 import { prepareOpenCodeLaunch, stopOpenCodeServer, stopOpenCodeServers, writeOpenCodeLaunchScript } from "../../opencode-server";
 import { getPushMessage, buildCmdScript, generatedScriptLaunch, log, writeLaunchScript } from "../shared-pure";
+import { agentLiveFlag } from "../../agent-live-flag";
 import { giveWindowRoom, splitAgentColumnPane } from "../../agent-column";
 import { applyAgentHooksToCommand, ensureAgentTrust, launchTaskPty, notifyBedrockProfileMissing, launchRunScriptPath, notifyStaleAccountDropped, openCodeServerEnv, setupAgentScriptPath } from "./task-launch";
 import { beginSetupRestore, cancelSetupRestore, endSetupRestore, setupRestoreIsCurrent } from "./setup-restore-gate";
@@ -456,7 +458,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 			const livePaneIds = (await pty.listPaneIds(task.id, socket)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
 			const mainPaneId = anchorPaneId && livePaneIds.includes(anchorPaneId) ? anchorPaneId : livePaneIds[0] ?? null;
 			const restoreWindowSizing = await giveWindowRoom(task.id, socket);
-			const paneIdUpdates: Array<{ index: number; paneId: string; accountId: string | null | undefined; sessionId: string | null; projectLogin: boolean; openCodeSessionId: string | null }> = [];
+			const paneIdUpdates: Array<{ index: number; paneId: string; accountId: string | null | undefined; sessionId: string | null; projectLogin: boolean; openCodeSessionId: string | null; reservationKey: string }> = [];
 			// A surviving session may not have been reattached since the app restarted: refresh once, before any tab opens.
 			if (panes.some((pane, i) => i > 0 && !skip?.has(i) && pane.window)) {
 				const session = taskSessionName(task.id);
@@ -473,6 +475,9 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 				if (replaced()) break;
 				const pane = panes[i];
 				let openCodeSessionId: string | null = null;
+				const reservationKey = `${task.id}:resume-pane:${crypto.randomUUID()}`;
+				// A pane that never spawned gives its Auto reservation back, whichever way the iteration ends.
+				let spawned = false;
 				try {
 					const paneResume = targets[i].sessionId;
 					const codexHome = codexHomes.get(i);
@@ -485,6 +490,8 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 						? { sessionId: freshSessionId, accountId, accountFromStore: true, protocolMode }
 						: { resume: true, accountId, accountFromStore: true, protocolMode };
 					cmdOpts.projectEnv = projectEnv;
+					// Like the main pane: with no saved account Auto picks one that sees the conversation, for Claude only.
+					cmdOpts.autoRouting = await autoRoutingContext(project, reservationKey, projectEnv);
 					if (task.foreignCode) cmdOpts.foreignCode = true;
 					if (pane.projectLogin) cmdOpts.projectLogin = true;
 					cmdOpts.bedrockProfile = pane.bedrockProfile !== undefined ? pane.bedrockProfile : task.bedrockProfile;
@@ -506,6 +513,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 						resumeBaseCmd = resolved.config?.baseCommandOverride || resolved.agent?.baseCommand || pane.agentCmd;
 						resumeAgentFamily = resolved.agentFamily ?? resumeAgentFamily;
 						if (resolved.bedrockProfileMissing) await notifyBedrockProfileMissing(task);
+						if (resolved.accountPick) accountId = resolved.resolvedAccountId;
 						if (resolved.projectLoginKept) accountId = undefined;
 						projectLogin = !!resolved.projectLoginKept;
 						if (resolved.staleAccountDropped) {
@@ -532,7 +540,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					}
 					const scriptPath = dev3TaskTempPath(task.id, `resume-pane-${i}.sh`);
 					// Export the project env too, like a fresh spawn: a split pane otherwise inherits the main pane's.
-					const resumeScript = buildCmdScript(resumeCmd, paneEnv, { keepShell: true });
+					const resumeScript = buildCmdScript(resumeCmd, paneEnv, { keepShell: true, agentLiveFlag: agentLiveFlag({ baseCommand: resumeBaseCmd, family: resumeAgentFamily, tmuxBackend: taskTerminalBackendIdentity(task) === "tmux" }) });
 					if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, resumeScript);
 					else await writeLaunchScript(scriptPath, resumeScript, { private: true });
 					const wrappedCmd = `bash "${scriptPath}"`;
@@ -565,13 +573,18 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 						break;
 					}
 					const resumedSessionId = openCodeSessionId ?? freshSessionId ?? paneResume;
-					if (newPaneId) paneIdUpdates.push({ index: i, paneId: newPaneId, accountId, sessionId: resumedSessionId, projectLogin, openCodeSessionId });
+					if (newPaneId) {
+						spawned = true;
+						paneIdUpdates.push({ index: i, paneId: newPaneId, accountId, sessionId: resumedSessionId, projectLogin, openCodeSessionId, reservationKey });
+					}
 					if (reports) reports[i] = { ...reports[i], status: "resumed", paneId: newPaneId ?? null, accountId: accountId ?? null, sessionId: resumedSessionId };
 					log.info("Resumed extra pane", { taskId: task.id.slice(0, 8), paneIndex: i, paneId: newPaneId, command: resumeCmd.slice(0, 100) });
 				} catch (err) {
 					if (openCodeSessionId) await stopServer(openCodeSessionId);
 					log.warn("Failed to resume extra pane", { taskId: task.id.slice(0, 8), paneIndex: i, error: String(err) });
 					if (reports) reports[i] = { ...reports[i], status: "failed", detail: String(err) };
+				} finally {
+					if (!spawned) releaseAccountReservation(reservationKey);
 				}
 			}
 			await restoreWindowSizing();
@@ -579,6 +592,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 			/** Closes panes nobody recorded and stops their OpenCode servers, each guarded so one failure leaves no other behind. */
 			const discard = async (updates: typeof paneIdUpdates, detail: string) => {
 				for (const update of updates) {
+					releaseAccountReservation(update.reservationKey);
 					await tmux.killPane(update.paneId, { socket }).catch((closeError) => {
 						log.warn("Could not close an unregistered resumed pane", { paneId: update.paneId, error: String(closeError) });
 					});

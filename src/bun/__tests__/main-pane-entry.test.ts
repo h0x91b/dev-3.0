@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mainPaneEntry } from "../../shared/main-pane-entry";
+import { mainPaneEntry, withSoleAgentAsMain } from "../../shared/main-pane-entry";
 
 type Entry = { main?: boolean; id?: string };
 
@@ -22,5 +22,40 @@ describe("mainPaneEntry", () => {
 
 	it("never promotes an entry marked `main: false`", () => {
 		expect(mainPaneEntry<Entry>([{ main: false }])).toBeUndefined();
+	});
+});
+
+type Saved = Entry & { paneId?: string | null; parked?: boolean; hunter?: boolean; columnAgent?: boolean };
+
+describe("withSoleAgentAsMain", () => {
+	it("flags the one agent left once the main entry is gone, and moves it to index 0", () => {
+		const hunter = { main: false, hunter: true, id: "h", paneId: "%2" };
+		const extra = { main: false, id: "x", paneId: "%3" };
+		expect(withSoleAgentAsMain<Saved>([hunter, extra])).toEqual([{ main: true, id: "x", paneId: "%3" }, hunter]);
+	});
+
+	it("leaves a list that still has a main alone, a parked main included", () => {
+		const flagged: Saved[] = [{ main: false, id: "x" }, { main: true, id: "m" }];
+		expect(withSoleAgentAsMain(flagged)).toEqual(flagged);
+		const legacy: Saved[] = [{ id: "a" }, { main: false, id: "x" }];
+		expect(withSoleAgentAsMain(legacy)).toEqual(legacy);
+		const parkedMain: Saved[] = [{ main: true, parked: true, id: "m" }, { main: false, id: "x" }];
+		expect(withSoleAgentAsMain(parkedMain)).toEqual(parkedMain);
+	});
+
+	it("promotes nobody when two or more agents are left: which one is the task's own cannot be told", () => {
+		const extras: Saved[] = [{ main: false, id: "x", paneId: "%2" }, { main: false, id: "y", paneId: "%3" }];
+		expect(withSoleAgentAsMain(extras)).toEqual(extras);
+	});
+
+	it("never promotes a bug hunter, the AI Review agent or a parked conversation", () => {
+		for (const lone of [{ main: false, hunter: true, paneId: "%2" }, { main: false, columnAgent: true, paneId: "%2" }, { main: false, parked: true }]) {
+			expect(withSoleAgentAsMain<Saved>([lone])).toEqual([lone]);
+		}
+	});
+
+	it("never promotes an entry with no pane yet: a message to it would fall back to the oldest live pane", () => {
+		const paneless: Saved[] = [{ main: false, id: "x", paneId: null }, { main: false, hunter: true, paneId: "%2" }];
+		expect(withSoleAgentAsMain(paneless)).toEqual(paneless);
 	});
 });

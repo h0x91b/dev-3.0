@@ -343,6 +343,17 @@ async function resolveLaunchPriority(task: Task, requester: AgentMessageSource |
 	}
 }
 
+/** The asker's own board. A start-after `armedBy` stored before the field existed has none: read it from the task. */
+async function resolveRequesterProjectId(requester: AgentMessageSource): Promise<string | undefined> {
+	if (requester.projectId) return requester.projectId;
+	try {
+		return (await resolveTaskAcrossProjects(requester.taskId))?.project.id;
+	} catch (err) {
+		log.warn("Could not resolve the launch requester's board", { taskId: requester.taskId, error: String(err) });
+		return undefined;
+	}
+}
+
 /**
  * Ask the user to approve an agent-initiated launch, then perform it with the
  * agent/config/account/priority they picked in the dialog. Blocks until the user
@@ -368,8 +379,12 @@ export async function requestAgentLaunchApproval(opts: {
 	reason?: ApprovalReason;
 	/** The target's open dependencies: the dialog names them, the start is still the user's call. */
 	openDependencies?: ResolvedDependency[];
+	/** The user approved this start ahead of time (a start-after "Start without asking"): no dialog, `suggested` launches. */
+	preApproved?: boolean;
 }): Promise<LaunchApprovalOutcome> {
-	const { project, task, targetStatus, requester } = opts;
+	const { task, requester } = opts;
+	// Read before any await. A dialog already open for this task is joined: launching beside it would ignore its answer.
+	const skipDialog = opts.preApproved === true && getAgentRequestState("launch", task.id).state !== "pending";
 	// A coordinator's own preset preselects the dialog and is what an unwatched auto-approval launches.
 	const suggested = opts.suggested ?? (isCoordinatorTask(task)
 		? coordinatorLaunchDefault(await getAllAgents(), await loadSettings())
@@ -377,6 +392,33 @@ export async function requestAgentLaunchApproval(opts: {
 	if (isExternalSenderRequester(requester) && opts.launcherNote) {
 		throw new Error("--handoff-file does not apply with --as-sender: a sender's launch gets no handoff note.");
 	}
+	const defaultPriority = await resolveLaunchPriority(task, requester);
+	let choice: AgentLaunchChoice;
+	if (skipDialog) {
+		choice = { variants: [suggested ?? { agentId: null, configId: null }] };
+	} else {
+		const answer = await askLaunchApproval({ ...opts, suggested, defaultPriority });
+		if (!answer.approved) return answer.stale ? { approved: false, stale: true } : { approved: false };
+		// An auto-approval with no client watching carries no launch choice at all —
+		// one default variant, and the inherited priority must still apply, so it is
+		// resolved here, not in the dialog.
+		choice = answer.launch ?? { variants: [{ agentId: null, configId: null }] };
+	}
+	return performApprovedLaunch(opts, choice, defaultPriority);
+}
+
+/** Show the launch dialog and wait for the user's answer (or the unwatched auto-approval). */
+async function askLaunchApproval(opts: {
+	project: Project;
+	task: Task;
+	targetStatus: TaskStatus;
+	requester: AgentMessageSource | ExternalSenderRequester;
+	suggested: LaunchVariant | null;
+	defaultPriority: TaskPriority;
+	reason?: ApprovalReason;
+	openDependencies?: ResolvedDependency[];
+}) {
+	const { project, task, targetStatus, requester, suggested, defaultPriority } = opts;
 	const push = getPushMessage();
 	if (!push) {
 		throw new Error("No app window is connected — cannot ask the user for approval");
@@ -385,7 +427,7 @@ export async function requestAgentLaunchApproval(opts: {
 	// A launch is reversible, so an unanswered dialog approves itself rather than
 	// pinning the requesting agent to a dead socket. The completion dialog
 	// deliberately does not do this — it destroys a worktree.
-	const defaultPriority = await resolveLaunchPriority(task, requester);
+	const askerProjectId = isExternalSenderRequester(requester) ? undefined : await resolveRequesterProjectId(requester);
 	const autoApproveAfterMs = agentLaunchAutoApproveMs(await loadSettings());
 	const joining = getAgentRequestState("launch", task.id).state === "pending";
 	const subject = buildTaskDialogSubject(task, project);
@@ -414,7 +456,7 @@ export async function requestAgentLaunchApproval(opts: {
 		scratch: task.scratch === true,
 		...(isExternalSenderRequester(requester)
 			? { requesterSeq: 0, requesterTitle: requester.label, requesterSender: requester }
-			: { requesterSeq: requester.seq, requesterTitle: requester.title }),
+			: { requesterSeq: requester.seq, requesterTitle: requester.title, requesterTaskId: requester.taskId, requesterProjectId: askerProjectId }),
 		// Same read-only context card as the completion dialog, so the user
 		// recognizes which task an agent wants to set running.
 		subject,
@@ -426,13 +468,16 @@ export async function requestAgentLaunchApproval(opts: {
 		...(opts.openDependencies?.length ? { openDependencies: opts.openDependencies.map((d) => d.seq) } : {}),
 	});
 
-	const answer = await decision;
-	if (!answer.approved) return answer.stale ? { approved: false, stale: true } : { approved: false };
+	return decision;
+}
 
-	// An auto-approval with no client watching carries no launch choice at all —
-	// one default variant, and the inherited priority must still apply, so it is
-	// resolved here, not in the dialog.
-	const choice: AgentLaunchChoice = answer.launch ?? { variants: [{ agentId: null, configId: null }] };
+/** Start an approved launch, then hand each new agent its "who started you" note. */
+async function performApprovedLaunch(
+	opts: Parameters<typeof requestAgentLaunchApproval>[0],
+	choice: AgentLaunchChoice,
+	defaultPriority: TaskPriority,
+): Promise<LaunchApprovalOutcome> {
+	const { project, task, targetStatus, requester } = opts;
 	// The dialog only offers the control when the target can take it, but the
 	// choice arrives over RPC from any connected client — clamp rather than let
 	// spawnVariants throw and strand the requester.

@@ -3,6 +3,7 @@ import { guardSharedRealm } from "../../test-realm-guard";
 import { _resetPendingToastsForTests, _setToastArmDelayForTests } from "./toast";
 import { storageIsWritable } from "./utils/storage";
 import { resetRememberedFiltersForTests } from "./hooks/useRememberedFilter";
+import { resetUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
 
 // Registered first so it runs last: the vm pool shares one window between files.
 afterAll(guardSharedRealm());
@@ -15,8 +16,10 @@ afterEach(() => {
 });
 
 // Tests click a toast the instant it mounts; the arming guard is covered in toast.test.tsx.
+// Likewise an agent's dialog opens right after a click: the quiet window is covered in unsolicited-dialog-turn.test.tsx.
 beforeEach(() => {
 	_setToastArmDelayForTests(0);
+	resetUnsolicitedDialogTurn(0);
 });
 
 // NOTE on transport detection in tests: happy-dom has no `__electrobunWebviewId`,

@@ -1,3 +1,5 @@
+Superseded in part on 2026-12-12 by `decisions/2026/12/12/reclaim-unfinished-worktree-checkout.md`: cancellation now kills each tracked process with its whole tree, not the tracked pid alone.
+
 ## Context
 
 Tasks in `Preparing...` could hang for a long time with no reliable way to abort them. The expensive part spans multiple modules (`task-lifecycle`, `git`, `cow-clone`, `tmux-pty`) and each one spawns its own subprocesses through `src/bun/spawn.ts`.

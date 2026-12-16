@@ -10,6 +10,7 @@ import { resolveDroppedFilePath as resolveDragPath, type DroppedFile } from "../
 import type { AgentSkillInfo, LaunchLocationIssue, AutoConfigureResult, BoardCopyOffer, ChangelogEntry, ExternalApp, FolderEntry, FolderListing, GitInitOffer, Project, SharedArtifact, TipState, UpdatePopoverPreview } from "../../shared/types";
 import { BUILTIN_OPS_BOARD_NAME, DEFAULT_EXTERNAL_APPS, STUCK_PREPARATION_FETCH_THRESHOLD_MS, extractRepoName } from "../../shared/types";
 import { parseChangelogCredits } from "../../shared/changelog-credits";
+import { launchableExternalApps } from "../../shared/external-apps";
 import { buildUpdateChangelog, changedKeysFromPaths, changelogEntryKey, countMergedPrs, resolvePrevTag, selectReleaseWindow } from "../../shared/update-changelog";
 import * as data from "../data";
 import * as spacesData from "../spaces-data";
@@ -44,6 +45,7 @@ import { forgetRendererClient, recordRendererHeartbeat, type RendererBeat } from
 import { recordPageMemoryCounters } from "../page-memory";
 import { sanitizePageMemoryCounters } from "../../shared/page-memory";
 import { forgetClientBeat, recordClientBeat } from "../focus-tracker";
+import { forgetHeldAgentRequests, recordHeldAgentRequests } from "../agent-requests";
 import { consumeArtifactFreezeNotice } from "../artifact-freeze-recovery";
 import { consumeRunningPeerNotice } from "../launch-handoff";
 import { applyMenuContext, type MenuContext } from "../../shared/application-menu";
@@ -140,9 +142,9 @@ async function resolveDeepLinkNav(params: { url: string }): Promise<DeepLinkNav 
 }
 
 // A `<seq:N>` / `<pr:N>` reference clicked or hovered in agent-written text.
-// A bare reference resolves on `contextProjectId`, the project of the text.
-async function resolveTaskPrRef(params: { ref: string; contextProjectId?: string }): Promise<TaskPrRefResolution | null> {
-	return resolveTaskPrRefTarget(params.ref ?? "", params.contextProjectId);
+// A bare reference resolves on `contextProjectId`, the project of the text; `taskId` picks a variant.
+async function resolveTaskPrRef(params: { ref: string; contextProjectId?: string; taskId?: string }): Promise<TaskPrRefResolution | null> {
+	return resolveTaskPrRefTarget(params.ref ?? "", params.contextProjectId, params.taskId);
 }
 
 async function previewGitHubRef(params: { ref: string; contextProjectId?: string }): Promise<GitHubRefPreview | null> {
@@ -1079,10 +1081,13 @@ function resolveZedCli(): string | null {
 	return null;
 }
 
-/** The apps a path may open in: the built-in defaults, then the user's own from Settings. */
+/**
+ * The apps a path may open in: the built-in defaults, then the user's own from Settings. The user's are
+ * filtered again here, because an older dev3 on the machine writes the same file without checking them.
+ */
 async function knownExternalApps(): Promise<ExternalApp[]> {
 	const settings = await loadSettings();
-	return [...DEFAULT_EXTERNAL_APPS, ...(settings.externalApps ?? [])];
+	return [...DEFAULT_EXTERNAL_APPS, ...launchableExternalApps(settings.externalApps ?? [])];
 }
 
 /**
@@ -1099,9 +1104,6 @@ async function openInApp(params: { appId: string; path: string }): Promise<void>
 		throw new Error("Unknown app");
 	}
 	const appName = app.macAppName;
-	if (!appName || appName.includes("/")) {
-		throw new Error("Invalid app name");
-	}
 	if (appName === "Finder") {
 		spawn(["open", params.path], { stdout: "ignore", stderr: "ignore" });
 		return;
@@ -1223,10 +1225,12 @@ export const appHandlers = {
 	rendererHeartbeat: (beat: RendererBeat) => {
 		recordRendererHeartbeat(beat);
 		recordClientBeat(beat);
+		recordHeldAgentRequests(beat.clientId, beat.heldRequestIds);
 	},
 	rendererHeartbeatStop: ({ clientId }: { clientId: string }) => {
 		forgetRendererClient(clientId);
 		forgetClientBeat(clientId);
+		forgetHeldAgentRequests(clientId);
 	},
 	reportPageMemoryCounters: ({ clientId, counters }: { clientId: string; counters: unknown }) => {
 		const clean = sanitizePageMemoryCounters(counters);

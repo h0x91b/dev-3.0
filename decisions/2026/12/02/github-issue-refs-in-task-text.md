@@ -1,5 +1,7 @@
 # GitHub issue mentions in task text: `owner/repo#N`
 
+> Superseded in part on 2026-12-10 by `decisions/2026/12/10/cross-repo-prs-use-github-mention-form.md`: the agent protocol now teaches `owner/repo#N` for a PR in another repo, so agents write the form on purpose. dev3 code still emits none.
+
 ## 1. Context
 
 Task text links `<seq:N>` and `<pr:N>` (`decisions/2026/11/05/canonical-task-pr-reference-tokens.md`), but a GitHub issue mention stays plain text. Task briefs cite issues often, and agents already write them in GitHub's own cross-repo form, `owner/repo#N`. dev3 itself reads and writes that form in changelog credits (`Suggested by @x (h0x91b/dev-3.0#N)`, `src/shared/changelog-credits.ts`).

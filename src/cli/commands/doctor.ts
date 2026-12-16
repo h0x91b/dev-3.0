@@ -577,7 +577,7 @@ function handleWorktrees(args: ParsedArgs, scanDeps: WorktreeScanDeps): never {
 		olderThanDays,
 		forceUnmerged: args.flags?.["force-unmerged"] === "true",
 	};
-	const report = collectWorktreeReport(scanDeps);
+	const report = collectWorktreeReport(scanDeps, { conversations: true });
 	const pruning = options.orphans || options.olderThanDays !== null;
 	const outcomes = pruning ? prune(report, options, scanDeps) : [];
 	// After the worktree prune, so media of a just-deleted orphan is not walked twice.
@@ -599,8 +599,12 @@ function handleWorktrees(args: ParsedArgs, scanDeps: WorktreeScanDeps): never {
 		process.stdout.write(`\n${renderDiffSnapshots(diffs)}`);
 		process.stdout.write(`\n${renderMedia(media, mediaPruned)}`);
 	}
+	// Conversation folders nobody could classify were not even considered: the prune asked for did not finish.
+	const unclassified = options.orphans && report.conversationRecordsUnreadable.length > 0;
 	const incomplete =
-		outcomes.some((o) => o.action === "skipped" || o.action === "failed") || (mediaPruned ?? []).some((o) => o.action === "failed");
+		unclassified ||
+		outcomes.some((o) => o.action === "skipped" || o.action === "failed") ||
+		(mediaPruned ?? []).some((o) => o.action === "failed");
 	process.exit(incomplete ? CLI_EXIT_CODE_PRUNE_INCOMPLETE : CLI_EXIT_CODE_SUCCESS);
 }
 

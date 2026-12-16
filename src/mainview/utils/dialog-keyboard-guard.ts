@@ -1,5 +1,8 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { claimEscape } from "../escape-claims";
+import { dismissTopOverlayLayer, hasOverlayLayerSince, overlayLayerClock } from "./overlay-layers";
+// Evaluated before this module's body, so the input tracker still sees the keys swallowed below.
+import "../user-input-activity";
 
 /**
  * Keeps keystrokes that were meant for something else from answering a dialog.
@@ -17,7 +20,9 @@ import { claimEscape } from "../escape-claims";
  * - **Quiet arming** (`quietMs > 0`, for dialogs nobody asked for): every key is
  *   swallowed until the keyboard has been silent for `quietMs`, measured from
  *   the opening or the last keystroke. A pointer press inside the dialog arms it
- *   at once — the mouse is always deliberate.
+ *   at once — the mouse is always deliberate. A character typed at one of its
+ *   buttons disarms it again: those keys were meant for a terminal behind it, and
+ *   the Tab and Enter that follow (completion, then run) must not answer it.
  * - **Fresh keys only**: Enter/Space/Escape/Tab repeats, and keyup/keypress of a
  *   key that went down before the dialog opened, never reach it.
  * - **Space never presses a button**: Enter and Escape are the answer keys.
@@ -34,7 +39,10 @@ interface GuardEntry {
 	/** Keys pressed while this dialog was armed; only their keyup/keypress may pass. */
 	fresh: Set<string>;
 	onEscape?: () => void;
+	/** {@link overlayLayerClock} when the dialog opened: only a panel opened later sits on top of it. */
+	overlayClock: number;
 	onKeyActivity?: () => void;
+	onKey?: (e: KeyboardEvent) => boolean;
 }
 
 const stack: GuardEntry[] = [];
@@ -59,7 +67,17 @@ function isPressable(target: EventTarget | null): boolean {
 	const el = target.closest('button, a[href], [role="button"], input[type="button"], input[type="submit"], input[type="reset"], summary');
 	if (!el) return false;
 	const role = el.getAttribute("role");
-	return role !== "checkbox" && role !== "switch" && role !== "radio" && role !== "option" && role !== "tab" && role !== "menuitemcheckbox";
+	return role !== "checkbox" && role !== "switch" && role !== "radio" && role !== "option" && role !== "tab" && role !== "menuitemcheckbox" && role !== "menuitemradio";
+}
+
+/** A character key, as opposed to Enter/Tab/arrows/function keys or a shortcut chord. */
+function isCharacter(e: KeyboardEvent): boolean {
+	return e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey;
+}
+
+export function isTextField(target: EventTarget | null): boolean {
+	if (!(target instanceof HTMLElement)) return false;
+	return target.isContentEditable || target.closest("input, textarea, select") !== null;
 }
 
 function block(e: KeyboardEvent): void {
@@ -86,15 +104,28 @@ function onKey(e: KeyboardEvent): void {
 			if (!e.metaKey && !e.ctrlKey) block(e);
 			return;
 		}
+		// Ahead of every other window listener, so a viewer behind the dialog never sees the key (repeats included).
+		if (top.onKey?.(e)) {
+			block(e);
+			return;
+		}
 		if (e.repeat) {
 			// A held Space in a text field keeps typing spaces; on a button it is a press.
 			if (isSpace(e) ? isPressable(e.target) : ANSWER_KEYS.has(e.key)) block(e);
 			return;
 		}
+		if (top.quietMs > 0 && isCharacter(e) && !isTextField(e.target)) {
+			top.armed = false;
+			block(e);
+			return;
+		}
 		top.fresh.add(keyId(e));
 		if (e.key === "Escape" && top.onEscape) {
 			block(e);
-			top.onEscape();
+			// A popover opened from inside the dialog (a priority picker) closes first;
+			// otherwise Esc meant for it would answer the dialog.
+			if (hasOverlayLayerSince(top.overlayClock)) dismissTopOverlayLayer();
+			else top.onEscape();
 			return;
 		}
 		if (isSpace(e) && isPressable(e.target)) e.preventDefault();
@@ -130,6 +161,8 @@ export interface DialogKeyboardGuardOptions {
 	onEscape?: () => void;
 	/** Every keydown while this dialog is on top, swallowed ones included: someone is at the keyboard. */
 	onKeyActivity?: () => void;
+	/** A fresh keydown on the armed dialog, before any other listener; `true` consumes it. */
+	onKey?: (e: KeyboardEvent) => boolean;
 }
 
 /** Recommended quiet window for dialogs that open without a user gesture. */
@@ -141,6 +174,8 @@ export function useDialogKeyboardGuard(ref: RefObject<HTMLElement | null>, optio
 	onEscape.current = options.onEscape;
 	const onKeyActivity = useRef(options.onKeyActivity);
 	onKeyActivity.current = options.onKeyActivity;
+	const onKey = useRef(options.onKey);
+	onKey.current = options.onKey;
 	const quietMs = options.quietMs ?? 0;
 	const hasEscape = Boolean(options.onEscape);
 
@@ -153,8 +188,10 @@ export function useDialogKeyboardGuard(ref: RefObject<HTMLElement | null>, optio
 			armed: quietMs <= 0,
 			lastKeyAt: now(),
 			fresh: new Set(),
+			overlayClock: overlayLayerClock(),
 			...(hasEscape ? { onEscape: () => onEscape.current?.() } : {}),
 			onKeyActivity: () => onKeyActivity.current?.(),
+			onKey: (e) => onKey.current?.(e) ?? false,
 		};
 		stack.push(entry);
 		const release = hasEscape ? claimEscape() : null;

@@ -183,14 +183,20 @@ ${skillPrLinkInstruction()}`,
 	},
 };
 
-function skillCompletionRequest(mode: ProtocolMode): string {
+// A harness agent has no CLI process or terminal session of its own: its conversation just ends.
+const HARNESS_COMPLETION_APPROVED: Record<ProtocolMode, string> = {
+	worktree: "your conversation ends, then this worktree is destroyed.",
+	"shared-folder": "your conversation ends. The folder keeps every file.",
+};
+
+function skillCompletionRequest(mode: ProtocolMode, harness = false): string {
 	const { approved, rest } = SKILL_COMPLETION_BY_MODE[mode];
 	return `
 ### Completing a task
 
 \`dev3 task move --status completed\` asks the user to approve and **blocks up to 10 minutes**:
 
-- **Approved** → your CLI quits first (exit hooks run, 30 s bound), ${approved}
+- **Approved** → ${harness ? HARNESS_COMPLETION_APPROVED[mode] : `your CLI quits first (exit hooks run, 30 s bound), ${approved}`}
 - **Declined** → exit code 6, session alive: keep working or ask what to change.
 - **Timeout** → a later approval still completes it.
 
@@ -347,7 +353,8 @@ Peek INSTEAD of messaging a quiet worker "are you alive?".
 Read the tail yourself; peek does not classify state. \`last output unknown\` means the backend cannot say — never assume silence; on tmux ages are per WINDOW. No live terminal is an answer naming the reason (draft, hibernated, not running); \`could not read the terminal\` is a failed read and says NOTHING about progress. Native-backend tasks answer that today (\`not-enabled\`).
 `;
 
-const SKILL_ASK_TO_LAUNCH = `
+// A harness agent has no panes: the extra-agent and pane-handle advice is terminal-only.
+const askToLaunchHead = `
 ## Asking to start another task (user approval required)
 
 You may ask the user to start another task; you never launch anything yourself. A move or \`--run\` **blocks up to 10 minutes** while they pick an agent and approve or decline:
@@ -362,20 +369,34 @@ Use it only for work that needs its own session — never to escape your scope, 
 
 Acting on another task? Pass \`--reason "<why>"\`: its approval dialog shows it.
 
-**Extra agent in an existing task** → \`dev3 agent spawn --task seq:<N> --prompt "brief"\`: new pane, same folder, user-approved, default account. \`--handoff\` retells the conversation; \`--window [name]\` = own tab (default \`Agents\`), tmux only. Messages reach the task's main agent, not this pane. Terminal gone → \`dev3 agent resume\` first. Idle → \`dev3 task hibernate --task seq:<N>\` frees memory (declined: exit 36); \`dev3 task wake\` resumes it. An extra agent ends itself with \`dev3 agent exit\` (after your turn), another via \`--agent <handle>\`; a main agent completes the task.
+`;
 
-**Naming tasks and PRs** — a task is \`<seq:N>\` (\`<seq:proj/N>\` off-board, proj = its project id's first 8 chars), a PR \`<pr:N>\`, in messages, notes, overviews and reports; never \`#N\` or "seq N".
+const SKILL_EXTRA_AGENT = `**Extra agent in an existing task** → \`dev3 agent spawn --task seq:<N> --prompt "brief"\`: new pane, same folder, user-approved, default account. \`--handoff\` retells the conversation; \`--window [name]\` = own tab (default \`Agents\`), tmux only. Messages reach the task's main agent, not this pane. Terminal gone → \`dev3 agent resume\` first. Idle → \`dev3 task hibernate --task seq:<N>\` frees memory (declined: exit 36); \`dev3 task wake\` resumes it. An extra agent ends itself with \`dev3 agent exit\` (after your turn), another via \`--agent <handle>\`; a main agent completes the task.
+
+`;
+
+const askToLaunchMessaging = (lands: string, delivery: string): string => `**Naming tasks and PRs** — a task is \`<seq:N>\` (\`<seq:proj/N>\` off-board, proj = its project id's first 8 chars), a PR \`<pr:N>\` (this repo; other repos: \`owner/repo#N\`), in messages, notes, overviews and reports; never \`#N\` or "seq N".
 
 **Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types straight into any live task's agent, not only one you started; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up).
 
 - **\`--subject\` is mandatory** — the row's line in the agent-traffic view (\`⇧⌘M\`); missing → exit 17. About 6 words, 80 characters max, never naming who is talking. Example: \`"<pr:1577> merged, main green"\`.
 - For real dependencies only — hand over an interface, ask for a result, report back when yours is ready. Never chatter or nag.
-- It lands in the main agent, never a shell or the focused pane. One agent only: \`--agent <handle>\` from \`dev3 pane list --task seq:<N>\`, refused once it exits or is replaced. \`<reply-unavailable>\` means the sender is unproven: no reply command.
+${lands}
 - A peer on ANOTHER project needs \`--project <id>\`, else a bare \`--task seq:<N>\` is looked up on your own board and reported as "task not found". An incoming message's reply command already includes it when needed.
 - A live variant group shares one seq — name the member with \`--variant <i>\` (the card's \`N-i\` suffix).
 - **A long message arrives as a file path, not as text.** Anything over ~1 KB typed is written next to the receiving task and the envelope carries only \`Read it in full and act on it: <path>\` — read that file first. A \`</dev3-ai-message>\` with no \`<dev3-ai-message>\` line above it lost its head: do not act on the tail; say it arrived truncated and ask for a resend.
-- Delivery waits for ~${AGENT_MESSAGE_HOLD_IDLE_SECONDS}s of quiet on that pane (~${AGENT_MESSAGE_HOLD_HUMAN_IDLE_SECONDS}s while the user types, at once on Enter). Messages arriving together become ONE turn and never corrupt a typed line; expect a reply about ${AGENT_MESSAGE_HOLD_IDLE_SECONDS} seconds after the peer writes.
+${delivery}
 `;
+
+const SKILL_ASK_TO_LAUNCH = askToLaunchHead + SKILL_EXTRA_AGENT + askToLaunchMessaging(
+	"- It lands in the main agent, never a shell or the focused pane. One agent only: \`--agent <handle>\` from \`dev3 pane list --task seq:<N>\`, refused once it exits or is replaced. \`<reply-unavailable>\` means the sender is unproven: no reply command.",
+	`- Delivery waits for ~${AGENT_MESSAGE_HOLD_IDLE_SECONDS}s of quiet on that pane (~${AGENT_MESSAGE_HOLD_HUMAN_IDLE_SECONDS}s while the user types, at once on Enter), so a reply takes about ${AGENT_MESSAGE_HOLD_IDLE_SECONDS} seconds. Messages arriving together become ONE turn and never corrupt a typed line.`,
+);
+
+const SKILL_ASK_TO_LAUNCH_HARNESS = askToLaunchHead + askToLaunchMessaging(
+	"- It lands in that task's main agent. \`<reply-unavailable>\` means the sender is unproven: no reply command.",
+	"- A dev3 task like yours gets a message as its next turn once the current one ends; a terminal agent gets it after a short quiet spell. Messages arriving together become ONE turn.",
+);
 
 // Manual status management, named per agent so none has to guess whether its hooks
 // own transitions: Copilot's and Cursor's hooks run too, but only as a safety net.
@@ -385,10 +406,10 @@ const skillStatusGeneric = (mode: ProtocolMode): string => `
 Cursor, Copilot, OpenCode, Gemini, any other agent: manual rules below, even with safety-net hooks. A launch-injected protocol saying hooks own status (Claude Code, Codex, omp, pi, agy) wins; don't repeat its moves.
 
 1. **Start of every turn** — \`~/.dev3.0/bin/dev3 task move --status in-progress --if-status-not review-by-ai\`.
-2. **End of every turn** — before your final response you MUST move to **\`user-questions\`** (input needed; default while incomplete; UI: "Has Questions") or **\`review-by-user\`** (complete from your side; UI: "Your Review").
-3. **\`in-progress\` is transient** — it MUST NEVER survive your final response.
+2. **End of every turn** — before your final response you MUST move to **\`user-questions\`** (input needed; default while incomplete; UI: "Has Questions") or **\`review-by-user\`** (done from your side; UI: "Your Review").
+3. **\`in-progress\` is transient** — it MUST NEVER outlive your turn.
 
-A move failing because the task is already there is fine.
+Already in that status? A failed move is fine.
 ${SKILL_CUSTOM_COLUMNS}${skillCompletionRequest(mode)}`;
 
 // Simplified status management — for Claude Code (hooks handle everything automatically)
@@ -492,6 +513,24 @@ const renderFull = (family: SkillFamily, mode: ProtocolMode): string =>
 const renderLean = (family: SkillFamily, mode: ProtocolMode): string =>
 	skillCore(mode) + SKILL_STATUS[family](mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_GET_ATTENTION + shellNote(family);
 
+// dev3's own harness: no terminal, so no panes or peek, and its turns move the card.
+function skillStatusHarness(mode: ProtocolMode): string {
+	return `
+## Task status management
+
+You run in dev3's own harness, not a terminal. dev3 moves this task's card from your turns: a turn that starts → \`in-progress\`, one that ends → review, one that ends on an \`ask_user\` question or a failure → \`user-questions\`. **Never call \`dev3 task move\` for these.** To ask the user something, use \`ask_user\`. Custom-column moves and the \`completed\` request below stay yours.
+${SKILL_CUSTOM_COLUMNS}${skillCompletionRequest(mode, true)}`;
+}
+
+const SKILL_LONG_WAIT_HARNESS = `
+## Long waits
+
+A command that waits for the user's approval can block 13+ minutes: run it with no \`timeout\`, or one of at least 900 seconds.
+`;
+
+const renderHarness = (mode: ProtocolMode): string =>
+	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_ARTIFACTS + SKILL_GET_ATTENTION + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + SKILL_LONG_WAIT_HARNESS + SKILL_MANUAL_COMPLETION;
+
 // Rendered once at module load, like the constants below always were: the PR
 // section reads `process.platform`, and a launch must not see a different body.
 type Rendered = Record<SkillFamily, Record<ProtocolMode, string>>;
@@ -508,6 +547,10 @@ const LEAN_BODIES = renderAll(renderLean);
 export const skillBodyFor = (family: SkillFamily, mode: ProtocolMode = "worktree"): string => FULL_BODIES[family][mode];
 /** The lean protocol for one agent family and mode. */
 export const leanSkillBodyFor = (family: SkillFamily, mode: ProtocolMode = "worktree"): string => LEAN_BODIES[family][mode];
+
+const HARNESS_BODIES: Record<ProtocolMode, string> = { worktree: renderHarness("worktree"), "shared-folder": renderHarness("shared-folder") };
+/** The protocol a dev3 harness turn gets in its system prompt (H4c). */
+export const harnessSkillBodyFor = (mode: ProtocolMode = "worktree"): string => HARNESS_BODIES[mode];
 
 export const CLAUDE_SKILL_BODY = skillBodyFor("claude");
 export const CODEX_SKILL_BODY = skillBodyFor("codex");

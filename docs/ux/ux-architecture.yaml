@@ -283,12 +283,12 @@ ux_architecture:
       evidence: ["board-views/table/"]
     board_view_tree:
       purpose: "builtin:tree — lineage forest; variants one node, off-board parent a ghost root, collapsed by default; optional epic groups on top (archived closed, No epic last)."
-      allowed: ["expand_collapse", "open_task", "context_menu", "group_by_epic_lineage_only_and_expand_all_in_view_options"]
+      allowed: ["expand_collapse", "open_task", "context_menu", "priority_badge_picker", "group_by_epic_lineage_only_and_expand_all_in_view_options"]
       forbidden: ["reparenting", "durable_global_configuration"]
       evidence: ["board-views/tree/"]
     board_view_attention:
       purpose: "builtin:attention — buckets of named token queries; a task lands in the first match; capped rows."
-      allowed: ["open_task", "context_menu", "show_more", "bucket_editor_in_view_options"]
+      allowed: ["open_task", "context_menu", "priority_badge_picker", "show_more", "bucket_editor_in_view_options"]
       forbidden: ["durable_global_configuration"]
       evidence: ["board-views/attention/"]
     task_card:
@@ -338,7 +338,7 @@ ux_architecture:
       note: "This panel is the densest surface (34K). It is the main complexity-budget risk in the app."
       evidence: ["src/mainview/components/TaskHeader.tsx", "src/mainview/components/task-info-panel/*"]
       completion_strip:
-        rule: "Merge/agent completion asks follow completionOfferStyle: 'dialog' (default) asks via confirm() with the pre-setting dialogs (CompletionOfferDialogHost); 'inline' floats a one-line bar at the bottom-right of the agent's pane (+ Show agent if hidden; an inspector row without a live terminal), two rows max, note/git warning open upward on hover, terminal never resized. No focus, 600 ms arming, Complete gated on the unsaved-work check. Inline only: marker, bell, toast, merge replay. To Dialog keeps waiting offers on their task; to inline closes the modal; Keep open settles all the task's offers. The user's own Complete/Cancel is not an offer (popover.own_click_confirm)."
+        rule: "Merge/agent completion asks follow completionOfferStyle: 'dialog' (default) asks via confirm() with the pre-setting dialogs (CompletionOfferDialogHost); 'inline' floats a one-line bar at the bottom-right of the agent's pane (+ Show agent if hidden; an inspector row without a live terminal), two rows max, note/git warning open upward on hover, terminal never resized. No focus, 600 ms arming, Complete gated on the unsaved-work check. Inline only: marker, bell, toast, merge replay. To Dialog keeps waiting offers on their task; to inline closes the modal; its card title moves all the task's asks (and a retry) to the bar unanswered; Keep open settles all the task's offers. The user's own Complete/Cancel is not an offer (popover.own_click_confirm)."
         actions: { complete: "destructive", keep_open: "secondary", manual_completion: "ghost (merge)", settings: "icon (merge)" }
         evidence: ["src/mainview/completion-offers.ts", "src/mainview/components/task-info-panel/TaskCompletionStrip.tsx", "src/mainview/components/CompletionOfferDialogHost.tsx"]
       bar_model:
@@ -402,6 +402,14 @@ ux_architecture:
       responsive: "The terminal keeps its existing tmux window/pane controls and touch behavior; the only app chrome is the thin top strip."
       status: "agreed"
       evidence: ["src/mainview/App.tsx", "src/mainview/components/TaskHeader.tsx"]
+    harness_conversation:
+      purpose: "A harness task's agent (experimentalOwnHarness), in the slot a terminal task's terminal takes: the transcript and one host-owned composer."
+      allowed: ["markdown_reply_streamed", "user_bubble", "composer_text", "account_label", "model_select", "model_divider", "send_primary", "stop_secondary", "inline_turn_status", "jump_to_latest", "tool_card_disclosure", "copy_tool_output", "thinking_disclosure", "image_click_to_load", "answer_question_option"]
+      forbidden: ["tmux_controls", "agent_html_iframe", "second_composer", "status_move", "native_dialog", "slot_in_send_path", "remote_image_autoload"]
+      states: "loading; load failed + Retry; empty (names the model); account: read-only label; model pick saved on the task, "Now on <model>" divider at the switch; running (Send -> Stop); turn failed/stopped: inline under the reply, not a toast; send refused: draft kept, inline error; no dev3 harness account, its account signed out or removed: composer disabled, says which, link to Settings -> Accounts; tools/thinking collapsed in reading order, a running tool shows its tail; interrupted run: muted note; newer session: composer disabled, says update dev3; ask_user question: inline card where it was asked, options are one-click answers (secondary) only while the host says it waits, earlier questions read-only, composer placeholder asks for the answer; parked calls (ask-changes mode): inline card, Run secondary, Don't run ghost, no auto-focus or always-allow; expired: no Run; typing declines."
+      responsive: "Narrow: full width; touch: Enter = newline, only Send sends."
+      status: "proposed"
+      evidence: ["src/mainview/components/HarnessConversationView.tsx", "decisions/2026/12/09/own-harness-design.md"]
     diff_review_viewer:
       purpose: "Full-screen read + inline-review of a task's diff; export comments as an XML review prompt for the agent."
       reached_from: ["inspector:diff_summary_badge", "inspector:changes_summary"]
@@ -450,9 +458,9 @@ ux_architecture:
       purpose: "Focused create/confirm flows."
       allowed: ["create_flow", "confirm", "destructive_confirm", "focused_config", "agent_request", "onboarding_invitation (§5.10)"]
       forbidden: ["primary_navigation", "persistent_dashboard"]
-      observed: ["CreateTaskModal", "AddProjectModal", "TaskDetailModal", "LaunchVariantsModal", "SpawnAgentModal", "AgentLaunchRequestModal", "SecretRequestModal", "GitPullErrorModal", "FolderPickerModal", "AccountLoginModal"]
+      observed: ["CreateTaskModal", "AddProjectModal", "TaskDetailModal", "LaunchVariantsModal", "SpawnAgentModal", "AgentLaunchRequestModal", "SecretRequestModal", "GitPullErrorModal", "FolderPickerModal", "AccountLoginModal", "HarnessSignInModal"]
       agent_request:
-        rule: "Agent requests share an accent border, AI badge and autofocused decline. Severity follows the action: destructive only for destroying state. Input beyond yes/no uses its own modal; confirm() stays boolean. Requests queue, one dialog at a time. Completion asks: task_info_panel.completion_strip."
+        rule: "Agent requests share an accent border, AI badge and autofocused decline. Severity follows the action: destructive only for destroying state. Input beyond yes/no uses its own modal; confirm() stays boolean. Requests queue, one dialog at a time; agent confirms waiting together page in it (N of M, ‹ ›/←→), no bulk accept. Completion asks: task_info_panel.completion_strip."
         identity: ["accent border", "AI agent request badge", "autofocused decline"]
         severity_by_action: { destroys_state: "destructive", creates_state: "primary" }
         observed: ["agentCompletionRequested → confirm() (destructive)", "agentLaunchRequested → AgentLaunchRequestModal (primary)", "secretRequested → SecretRequestModal (primary; explicit approval only, masked input, no output)"]

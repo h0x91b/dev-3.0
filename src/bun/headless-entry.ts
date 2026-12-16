@@ -49,6 +49,8 @@ import { configureClonefileWorker } from "./cow-clone";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { startBackgroundSchedulers, stopBackgroundSchedulers } from "./background-schedulers";
 import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
+import { setOwnHarnessEnabled } from "./harness-visibility";
+import { configureHarnessRuntime } from "./harness/runner";
 
 const log = createLogger("headless");
 
@@ -190,6 +192,7 @@ if (headlessViews) {
 	configureHandoffWorker(resolve(workersDir, "conversation-handoff-worker.js"));
 	configureClonefileWorker(resolve(workersDir, "clonefile-worker.js"));
 	configureWorktreeCleanupWorker(resolve(workersDir, "worktree-cleanup-worker.js"));
+	configureHarnessRuntime(resolve(workersDir, ".."));
 }
 
 // ── Ensure ~/.dev3.0/bin/dev3 resolves to this binary ──
@@ -261,6 +264,12 @@ applyFullShellEnvToProcess(shellEnv, (await loadSettings()).importShellEnv !== f
 	} catch (err) {
 		console.error("[headless] dev3 skill install failed (non-fatal):", err);
 	}
+	try {
+		const { syncCodexAccountRules } = await import("./agent-accounts");
+		syncCodexAccountRules();
+	} catch (err) {
+		console.error("[headless] Codex account rules sync failed (non-fatal):", err);
+	}
 }
 
 // ── CLI socket server (required — CLI tool talks to the app over this) ──
@@ -307,6 +316,7 @@ setPushMessage((name, payload) => {
 // agent notifications for a browser session.
 const startupSettings = await loadSettings();
 setFocusMode(startupSettings.focusMode === true);
+setOwnHarnessEnabled(startupSettings.experimentalOwnHarness === true);
 applySavedTmuxPanePreferences(startupSettings);
 
 // Port-tunnels module needs the same broadcast hook for `exposedPortsChanged`

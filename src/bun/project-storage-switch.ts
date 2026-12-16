@@ -1,7 +1,7 @@
 import { copyFile, mkdir, readdir, readFile, rename, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { atomicWriteFile } from "./atomic-write";
-import { inProjectDataDir, legacyProjectDataDir } from "../shared/project-storage";
+import { TASKS_FILE_NAME, inProjectDataDir, legacyProjectDataDir } from "../shared/project-storage";
 
 async function copyFileAtomic(source: string, target: string): Promise<void> {
 	const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
@@ -83,10 +83,14 @@ export async function restampUnstartedTasks(tasksFile: string, location: "projec
 	return changed;
 }
 
+async function restampAllTaskFiles(dataDir: string, location: "project" | undefined): Promise<void> {
+	await restampUnstartedTasks(`${dataDir}/${TASKS_FILE_NAME}`, location);
+}
+
 /** Copy the home board data into `<project>/.dev3/data` (the dirs and ignore files come from `ensureInProjectStorageDirs`). */
 export async function copyHomeDataIntoProject(dev3Home: string, projectPath: string): Promise<number> {
 	const copied = await copyDataTree(legacyProjectDataDir(dev3Home, projectPath), inProjectDataDir(projectPath));
-	await restampUnstartedTasks(`${inProjectDataDir(projectPath)}/tasks.json`, "project");
+	await restampAllTaskFiles(inProjectDataDir(projectPath), "project");
 	return copied;
 }
 
@@ -95,6 +99,6 @@ export async function copyProjectDataToHome(dev3Home: string, projectPath: strin
 	const target = legacyProjectDataDir(dev3Home, projectPath);
 	await mkdir(dirname(target), { recursive: true });
 	const copied = await copyDataTree(inProjectDataDir(projectPath), target);
-	await restampUnstartedTasks(`${target}/tasks.json`, undefined);
+	await restampAllTaskFiles(target, undefined);
 	return copied;
 }
