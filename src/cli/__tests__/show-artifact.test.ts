@@ -3,9 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CliResponse } from "../../shared/types";
-import { MAX_SHARED_ARTIFACT_MEDIA_BYTES } from "../../shared/types";
+import { MAX_SHARED_ARTIFACT_ASSET_BYTES, MAX_SHARED_ARTIFACT_MEDIA_BYTES } from "../../shared/types";
+import { ARTIFACT_TOO_LARGE_PREFIX } from "../../shared/artifact-size-limits";
 import type { CliContext } from "../context";
-import { handleShowArtifact } from "../commands/show-artifact";
+import { artifactReuseLine, handleShowArtifact } from "../commands/show-artifact";
 
 vi.mock("../socket-client", () => ({ sendRequest: vi.fn() }));
 import { sendRequest } from "../socket-client";
@@ -158,22 +159,22 @@ describe("show-artifact", () => {
 
 		const long = join(report, "audio", "long.wav");
 		writeFileSync(long, Buffer.alloc(MAX_SHARED_ARTIFACT_MEDIA_BYTES + 1));
-		await expect(handleShowArtifact([join(report, "index.html"), "--assets", long], SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(stderrSpy.mock.calls.join("")).toMatch(/long\.wav is 16 MB \(max 16 MB per clip\)/);
+		await expect(handleShowArtifact([join(report, "index.html"), "--assets", long], SOCKET, CTX)).rejects.toThrow("EXIT_55");
+		expect(stderrSpy.mock.calls.join("")).toMatch(/long\.wav is 16,777,217 bytes \(max 16 MB per clip\)/);
 	});
 
 	it("refuses an oversize clip, an oversize set and an unplayable container before sending anything", async () => {
 		const over = join(DIR, "over.mp4");
 		writeFileSync(over, Buffer.alloc(MAX_SHARED_ARTIFACT_MEDIA_BYTES + 1));
-		await expect(handleShowArtifact([HTML, "--assets", over], SOCKET, CTX)).rejects.toThrow("EXIT_3");
-		expect(stderrSpy.mock.calls.join("")).toMatch(/over\.mp4 is 16 MB \(max 16 MB per clip\)/);
+		await expect(handleShowArtifact([HTML, "--assets", over], SOCKET, CTX)).rejects.toThrow("EXIT_55");
+		expect(stderrSpy.mock.calls.join("")).toMatch(/over\.mp4 is 16,777,217 bytes \(max 16 MB per clip\)/);
 
 		const clips = ["v1", "v2", "v3", "v4"].map((name) => {
 			const path = join(DIR, `${name}.webm`);
 			writeFileSync(path, Buffer.alloc(MAX_SHARED_ARTIFACT_MEDIA_BYTES - 1));
 			return path;
 		});
-		await expect(handleShowArtifact([HTML, "--assets", ...clips], SOCKET, CTX)).rejects.toThrow("EXIT_3");
+		await expect(handleShowArtifact([HTML, "--assets", ...clips], SOCKET, CTX)).rejects.toThrow("EXIT_55");
 		expect(stderrSpy.mock.calls.join("")).toMatch(/max 48 MB combined/);
 
 		const mov = join(DIR, "clip.mov");
@@ -203,5 +204,47 @@ describe("show-artifact", () => {
 		writeFileSync(txt, "x");
 		await expect(handleShowArtifact([HTML, "--assets", txt], SOCKET, CTX)).rejects.toThrow("EXIT_3");
 		expect(mockSend).not.toHaveBeenCalled();
+	});
+
+	it("checks every file before sending and names each oversized one with its size and cap (exit 55)", async () => {
+		const report = join(DIR, "too-big-dir");
+		mkdirSync(join(report, "raw"), { recursive: true });
+		writeFileSync(join(report, "index.html"), "<!doctype html>");
+		writeFileSync(join(report, "hero.png"), Buffer.alloc(30 * 1024 * 1024));
+		writeFileSync(join(report, "raw", "render.mp4"), Buffer.alloc(20 * 1024 * 1024));
+		writeFileSync(join(report, "ok.css"), "body{}");
+		await expect(handleShowArtifact([report], SOCKET, CTX)).rejects.toThrow("EXIT_55");
+		const err = stderrSpy.mock.calls.join("");
+		expect(err).toContain("Artifact is over the size limit, so nothing was published:");
+		expect(err).toMatch(/hero\.png is 30 MB \(max 25 MB per file\)/);
+		expect(err).toMatch(/render\.mp4 is 20 MB \(max 16 MB per clip\)/);
+		expect(err).not.toContain("ok.css");
+		// A directory walk bundled the raw render: the fix names the walk.
+		expect(err).toContain("move unused sources out of it, or name the files with --assets");
+		expect(mockSend).not.toHaveBeenCalled();
+	});
+
+	it("refuses assets that each fit but together pass the 100 MB cap", async () => {
+		const images = ["a", "b", "c", "d", "e"].map((name) => {
+			const path = join(DIR, `big-${name}.png`);
+			writeFileSync(path, Buffer.alloc(MAX_SHARED_ARTIFACT_ASSET_BYTES - 1));
+			return path;
+		});
+		await expect(handleShowArtifact([HTML, "--assets", ...images], SOCKET, CTX)).rejects.toThrow("EXIT_55");
+		expect(stderrSpy.mock.calls.join("")).toMatch(/all bundled files total 125 MB \(max 100 MB combined\)/);
+		expect(stderrSpy.mock.calls.join("")).not.toContain("--assets\n");
+		expect(mockSend).not.toHaveBeenCalled();
+	});
+
+	it("keeps exit 55 when the app itself refuses the size, and reports reused files after a publish", async () => {
+		mockSend.mockResolvedValue({ id: "t", ok: false, error: `${ARTIFACT_TOO_LARGE_PREFIX}Artifact is over the size limit, so nothing was published:` });
+		await expect(handleShowArtifact([HTML], SOCKET, CTX)).rejects.toThrow("EXIT_55");
+		expect(stderrSpy.mock.calls.join("")).not.toContain(ARTIFACT_TOO_LARGE_PREFIX);
+
+		mockSend.mockResolvedValue(okResp({ delivered: true, stored: 1, taskId: CTX.taskId, version: 2, reusedAssets: 2, reusedBytes: 34 * 1024 * 1024 }));
+		await handleShowArtifact([HTML], SOCKET, CTX);
+		expect(stdoutSpy).toHaveBeenCalledWith("Reused 2 unchanged files (34 MB) from an earlier version instead of storing a new copy.\n");
+		expect(artifactReuseLine({ reusedAssets: 0, reusedBytes: 0 })).toBe("");
+		expect(artifactReuseLine({ reusedAssets: 1, reusedBytes: 1.5 * 1024 * 1024 })).toBe("Reused 1 unchanged file (1.5 MB) from an earlier version instead of storing a new copy.\n");
 	});
 });

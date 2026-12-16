@@ -1,14 +1,8 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { extname, join, resolve as resolvePath } from "node:path";
-import {
-	MAX_SHARED_ARTIFACT_ASSET_BYTES,
-	MAX_SHARED_ARTIFACT_ASSETS,
-	MAX_SHARED_ARTIFACT_HTML_BYTES,
-	MAX_SHARED_ARTIFACT_MEDIA_BYTES,
-	MAX_SHARED_ARTIFACT_MEDIA_TOTAL_BYTES,
-	SHARED_ARTIFACT_ASSET_EXTS,
-	SHARED_MEDIA_EXTS,
-} from "../../shared/types";
+import { extname, join, relative, resolve as resolvePath } from "node:path";
+import { artifactSizeProblems, formatArtifactMegabytes, formatArtifactSizeProblems } from "../../shared/artifact-size-limits";
+import { CLI_EXIT_CODE_ARTIFACT_TOO_LARGE } from "../../shared/cli-exit-codes";
+import { MAX_SHARED_ARTIFACT_ASSETS, SHARED_ARTIFACT_ASSET_EXTS, SHARED_MEDIA_EXTS } from "../../shared/types";
 import { resolveValue } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { exitError, exitUsage } from "../output";
@@ -19,12 +13,6 @@ const MEDIA_EXTS = new Set(SHARED_MEDIA_EXTS);
 const VALUE_FLAGS = new Set(["title", "task", "task-id", "project", "artifact-id"]);
 const BOOL_FLAGS = new Set(["new"]);
 const TEXT_EXTS = new Set([".md", ".markdown", ".txt"]);
-
-/** "16 MB" / "2.7 MB" — the unit a size error has to speak to be actionable. */
-function mb(bytes: number): string {
-	const value = bytes / 1024 / 1024;
-	return `${value >= 10 || Number.isInteger(value) ? Math.round(value) : value.toFixed(1)} MB`;
-}
 
 function nextValue(argv: string[], index: number, flag: string): { value: string; index: number } {
 	const next = argv[index + 1];
@@ -55,45 +43,45 @@ function collectDirectoryAssets(dir: string, htmlPath: string): string[] {
 /**
  * Resolve what a publish names — a report directory, an `.html` (+ `--assets`) or
  * a `.md`/`.txt` — into absolute paths, refusing early what the app would refuse.
- * Shared by `dev3 show-artifact` and `dev3 live publish`.
+ * Every size cap is checked over ALL files before anything is sent, and a refusal
+ * names each offending file at once (exit 55). Shared by `dev3 show-artifact` and
+ * `dev3 live publish`.
  */
 export function resolveArtifactSource(html: string, assets: string[]): { htmlPath: string; assetPaths: string[] } {
 	let htmlPath = resolvePath(process.cwd(), html);
+	let walkedDir: string | null = null;
 	if (existsSync(htmlPath) && statSync(htmlPath).isDirectory()) {
 		const indexPath = join(htmlPath, "index.html");
 		if (!existsSync(indexPath) || !statSync(indexPath).isFile()) exitUsage(`No index.html in ${html} — pass the .html file directly.`);
-		if (!assets.length) assets.push(...collectDirectoryAssets(htmlPath, indexPath));
+		if (!assets.length) {
+			assets.push(...collectDirectoryAssets(htmlPath, indexPath));
+			walkedDir = html;
+		}
 		htmlPath = indexPath;
 	}
 	if (!existsSync(htmlPath) || !statSync(htmlPath).isFile()) exitUsage(`Artifact file not found: ${html}`);
 	const sourceExt = extname(htmlPath).toLowerCase();
 	if (sourceExt !== ".html" && !TEXT_EXTS.has(sourceExt)) exitUsage(`Artifact must be an .html, .md or .txt file: ${html}`);
 	if (TEXT_EXTS.has(sourceExt) && assets.length) exitUsage("A Markdown or text artifact takes no --assets — publish an .html report to bundle files.");
-	const htmlBytes = statSync(htmlPath).size;
-	if (htmlBytes > MAX_SHARED_ARTIFACT_HTML_BYTES) exitUsage(`Artifact file is too large: ${html} is ${mb(htmlBytes)} (max ${mb(MAX_SHARED_ARTIFACT_HTML_BYTES)})`);
 	if (assets.length > MAX_SHARED_ARTIFACT_ASSETS) exitUsage(`Too many assets: ${assets.length} (max ${MAX_SHARED_ARTIFACT_ASSETS}). Publish the .html file with an explicit --assets list.`);
 
-	let mediaBytes = 0;
-	const assetPaths = assets.map((path) => {
+	const sized = assets.map((path) => {
 		const absolute = resolvePath(process.cwd(), path);
 		if (!existsSync(absolute) || !statSync(absolute).isFile()) exitUsage(`Asset file not found: ${path}`);
 		const ext = extname(absolute).replace(/^\./, "").toLowerCase();
 		if (!ASSET_EXTS.has(ext)) exitUsage(`Unsupported artifact asset type "${ext || "(none)"}": ${path}`);
-		const size = statSync(absolute).size;
-		if (MEDIA_EXTS.has(ext)) {
-			mediaBytes += size;
-			if (size > MAX_SHARED_ARTIFACT_MEDIA_BYTES) {
-				exitUsage(`Artifact media file is too large: ${path} is ${mb(size)} (max ${mb(MAX_SHARED_ARTIFACT_MEDIA_BYTES)} per clip). Shorten it, or re-encode it at a lower bitrate or resolution.`);
-			}
-		} else if (size > MAX_SHARED_ARTIFACT_ASSET_BYTES) {
-			exitUsage(`Artifact asset is too large: ${path} is ${mb(size)} (max ${mb(MAX_SHARED_ARTIFACT_ASSET_BYTES)})`);
-		}
-		return absolute;
+		const label = walkedDir ? relative(process.cwd(), absolute) || absolute : path;
+		return { absolute, label, bytes: statSync(absolute).size, media: MEDIA_EXTS.has(ext) };
 	});
-	if (mediaBytes > MAX_SHARED_ARTIFACT_MEDIA_TOTAL_BYTES) {
-		exitUsage(`Artifact video and audio total ${mb(mediaBytes)} (max ${mb(MAX_SHARED_ARTIFACT_MEDIA_TOTAL_BYTES)} combined). Publish fewer clips, or keep one format per clip instead of several.`);
+	const problems = artifactSizeProblems({ page: { label: html, bytes: statSync(htmlPath).size }, assets: sized });
+	if (problems.length) {
+		const { headline, lines } = formatArtifactSizeProblems(problems);
+		if (walkedDir && problems.some((problem) => problem.scope !== "page")) {
+			lines.push(`Every CSS, JS, image, video and audio file under ${walkedDir} is bundled: move unused sources out of it, or name the files with --assets.`);
+		}
+		exitError(headline, lines.join("\n"), CLI_EXIT_CODE_ARTIFACT_TOO_LARGE);
 	}
-	return { htmlPath, assetPaths };
+	return { htmlPath, assetPaths: sized.map((asset) => asset.absolute) };
 }
 
 /**
@@ -164,7 +152,10 @@ export async function handleShowArtifact(argv: string[], socketPath: string, con
 
 	const response = await sendRequest(socketPath, "ui.show-artifact", params);
 	if (!response.ok) exitError(response.error || "Failed to show artifact");
-	const data = response.data as { delivered: boolean; stored: number; taskId: string; queued?: boolean; suppressed?: boolean; version?: number };
+	const data = response.data as {
+		delivered: boolean; stored: number; taskId: string; queued?: boolean; suppressed?: boolean; version?: number;
+		reusedAssets?: number; reusedBytes?: number;
+	};
 	// Naming the version is how an agent that just re-ran the same command learns
 	// it updated an artifact instead of adding one.
 	const version = typeof data.version === "number" && data.version > 1 ? ` (version ${data.version})` : "";
@@ -172,4 +163,14 @@ export async function handleShowArtifact(argv: string[], socketPath: string, con
 	else if (data.suppressed) process.stdout.write(`Stored artifact${version} — focus mode is on, viewer not opened.\n`);
 	else if (!data.delivered) process.stdout.write(`Stored artifact${version}, but the app has no open window — nothing was shown.\n`);
 	else process.stdout.write(`Shared artifact${version} to task ${data.taskId.slice(0, 8)}.\n`);
+	const reusedLine = artifactReuseLine(data);
+	if (reusedLine) process.stdout.write(reusedLine);
+}
+
+/** Said only when a publish stored nothing new for some large files: they are shared with an earlier version. */
+export function artifactReuseLine(data: { reusedAssets?: number; reusedBytes?: number }): string {
+	const count = data.reusedAssets ?? 0;
+	if (count <= 0) return "";
+	const files = count === 1 ? "1 unchanged file" : `${count} unchanged files`;
+	return `Reused ${files} (${formatArtifactMegabytes(data.reusedBytes ?? 0)}) from an earlier version instead of storing a new copy.\n`;
 }

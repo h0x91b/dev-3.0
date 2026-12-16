@@ -3,7 +3,7 @@ import { isValidNotificationDurationMs, NOTIFICATION_MAX_DURATION_MS, NOTIFICATI
 import { getTaskTitle, isSharedAudio, taskSharedMedia } from "../../shared/types";
 import { SharedImageError, saveSharedClips, saveSharedImage } from "../shared-images";
 import { SharedArtifactError, saveSharedArtifact } from "../shared-artifacts";
-import { appendArtifactVersion, latestArtifactVersion } from "../../shared/artifact-versions";
+import { appendArtifactVersion, artifactVersions, latestArtifactVersion, recordGroupKey } from "../../shared/artifact-versions";
 import * as data from "../data";
 import { getPushMessage, notifyFromCliDesktop, isAppForeground, getActiveContext, isNotificationSuppressed, isProjectSilenced, dropQueuedAttention, pushCliAttention, pushCliToast, pushCliShowImage, pushCliShowArtifact, setFocusMode } from "../rpc-handlers";
 import { getTmuxLayout } from "../pty-server";
@@ -225,8 +225,20 @@ export const uiHandlers: Record<string, Handler> = {
 		const forceNew = params.forceNew === true;
 
 		let incoming: SharedArtifact;
+		const reused = { assets: 0, bytes: 0 };
 		try {
-			incoming = saveSharedArtifact(project, htmlPath, assetPaths, title, { artifactId, forceNew });
+			incoming = saveSharedArtifact(project, htmlPath, assetPaths, title, {
+				artifactId,
+				forceNew,
+				// Newest first: the last version is the likeliest to hold the same file.
+				reuseFrom: (groupKey) => (task.sharedArtifacts ?? [])
+					.filter((artifact) => recordGroupKey(artifact) === groupKey)
+					.flatMap((artifact) => artifactVersions(artifact).reverse().flatMap((version) => version.assets)),
+				onReuse: ({ bytes }) => {
+					reused.assets += 1;
+					reused.bytes += bytes;
+				},
+			});
 		} catch (error) {
 			if (error instanceof SharedArtifactError) throw error;
 			throw new Error(`Failed to store artifact: ${error instanceof Error ? error.message : String(error)}`);
@@ -253,12 +265,12 @@ export const uiHandlers: Record<string, Handler> = {
 		};
 		if (isNotificationSuppressed()) {
 			pushCliShowArtifact(payload);
-			return { delivered: true, queued: true, stored: 1, taskId: task.id, version };
+			return { delivered: true, queued: true, stored: 1, taskId: task.id, version, reusedAssets: reused.assets, reusedBytes: reused.bytes };
 		}
 		const push = getPushMessage();
-		if (!push) return { delivered: false, stored: 1, taskId: task.id, version };
+		if (!push) return { delivered: false, stored: 1, taskId: task.id, version, reusedAssets: reused.assets, reusedBytes: reused.bytes };
 		push("cliShowArtifact", payload);
-		return { delivered: true, stored: 1, taskId: task.id, version };
+		return { delivered: true, stored: 1, taskId: task.id, version, reusedAssets: reused.assets, reusedBytes: reused.bytes };
 	},
 
 	/**

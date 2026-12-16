@@ -77,6 +77,19 @@ dev3 show-artifact ./dev3-artifact-report --title "Report title"
 dev3 show-artifact ./dev3-artifact-report/index.html --assets ./dev3-artifact-report/app.css ./dev3-artifact-report/app.js ./dev3-artifact-report/report.js ./dev3-artifact-report/dev3-icon.png ../shared/chart.png --title "Report title"
 ```
 
+**Size limits, checked before anything is stored.** `show-artifact` and `live publish` measure every file first and, if any is over, publish nothing and exit **55**, listing each offending file with its size and its cap:
+
+| What | Cap |
+|---|---|
+| One image, stylesheet or script | 25 MB |
+| One video or audio clip | 16 MB |
+| All clips together | 48 MB |
+| All bundled files together | 100 MB |
+| The page itself (`index.html`, `.md`, `.txt`) | 50 MB |
+| Number of bundled files | 40 |
+
+A directory publish bundles **every** matching file under it, so a raw render or a source photo left in the folder counts: move it out, or name the files with `--assets`. A new version of the same artifact stores a large file (1 MB and up) that has not changed as a link to the earlier version's copy, not a second copy — re-publishing a report with heavy media costs no extra disk.
+
 Keep assets beside or below `index.html` and reference them with relative paths. dev3 rewrites local CSS, classic JavaScript, raster references, and CSS `@import` chains for its sandboxed viewer, then includes the original paths in the downloadable ZIP.
 
 **A path your report code builds at runtime needs `dev3Artifact.asset()`.** The rewriting above scans the stored HTML text, so an `src` that only exists after `report.js` runs is never in it — and the viewer's iframe has an opaque origin where a relative path resolves to nothing. Resolve it through the shell instead:
@@ -101,7 +114,7 @@ MP4 and WebM files publish like any other asset — nested paths and spaces incl
 ```
 
 - **Always `controls` and `playsinline`**, and `preload="metadata"` so opening the report does not decode every clip. `muted` + `autoplay` is the only autoplay a browser allows; a clip with sound plays on a click, never on load, on every engine.
-- **Limits:** 16 MB per clip, 48 MB for all clips in one artifact, 40 assets total. Past them `show-artifact` fails and names the file — nothing is silently dropped or re-encoded.
+- **Limits:** 16 MB per clip, 48 MB for all clips in one artifact, 40 assets total (the full table is in § Publishing and assets). Past them `show-artifact` exits 55 and names every file over — nothing is silently dropped or re-encoded.
 - **Keep clips small anyway.** Every asset reaches the viewer inline in the document, so bytes are paid on each open, not on first play: aim for a few MB per clip (a 10 s 1080p screen capture lands around 1–3 MB).
 - Give both formats only when the codec matters; two encodes of the same clip double the budget. MP4/H.264 plays everywhere dev3 renders.
 - A clip whose `src` your report code builds at runtime goes through `dev3Artifact.asset("clips/tour.mp4")`, exactly like an image.

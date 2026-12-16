@@ -1,25 +1,22 @@
 import {
 	copyFileSync,
 	existsSync,
+	linkSync,
+	lstatSync,
 	mkdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
 	statSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { basename, dirname, extname, isAbsolute, posix, relative, resolve as resolvePath, sep } from "node:path";
 import type { SharedArtifact, SharedArtifactAsset } from "../shared/types";
-import {
-	MAX_SHARED_ARTIFACT_HTML_BYTES,
-	MAX_SHARED_ARTIFACT_ASSET_BYTES,
-	MAX_SHARED_ARTIFACT_ASSETS,
-	MAX_SHARED_ARTIFACT_MEDIA_BYTES,
-	MAX_SHARED_ARTIFACT_MEDIA_TOTAL_BYTES,
-	SHARED_ARTIFACT_ASSET_EXTS,
-	SHARED_MEDIA_EXTS,
-} from "../shared/types";
+import { MAX_SHARED_ARTIFACT_ASSETS, SHARED_ARTIFACT_ASSET_EXTS, SHARED_MEDIA_EXTS } from "../shared/types";
+import { ARTIFACT_TOO_LARGE_PREFIX, artifactSizeProblems, formatArtifactSizeProblems } from "../shared/artifact-size-limits";
 import { unplayableMediaReferences } from "./artifact-media-references";
 import { artifactGroupKey } from "../shared/artifact-versions";
 import { DEV3_HOME } from "./paths";
@@ -33,7 +30,8 @@ import { FILE_LINK_PAGE_EXTS, fileLinkExt } from "../shared/file-link-types";
 
 const ASSET_EXTS = new Set(SHARED_ARTIFACT_ASSET_EXTS);
 const MEDIA_EXTS = new Set(SHARED_MEDIA_EXTS);
-const MAX_TOTAL_ASSET_BYTES = 100 * 1024 * 1024;
+/** Below this an asset is copied without hashing: a link would save almost nothing. */
+export const ARTIFACT_ASSET_REUSE_MIN_BYTES = 1024 * 1024;
 const MIME_BY_EXT: Record<string, string> = {
 	css: "text/css",
 	js: "text/javascript",
@@ -50,12 +48,6 @@ const MIME_BY_EXT: Record<string, string> = {
 	wav: "audio/wav",
 	ogg: "audio/ogg",
 };
-
-/** "16 MB" / "2.7 MB" — the unit a size error has to speak to be actionable. */
-function megabytes(bytes: number): string {
-	const mb = bytes / 1024 / 1024;
-	return `${mb >= 10 || Number.isInteger(mb) ? Math.round(mb) : mb.toFixed(1)} MB`;
-}
 
 // Every selector sits in :where() so it is a fallback only: it lands after the
 // page's own <style>, and a free-form page's CSS must still win over it.
@@ -113,19 +105,83 @@ export function injectArtifactThemeContract(source: string): string {
 	return `${ARTIFACT_THEME_CONTRACT}${source}`;
 }
 
+export interface SaveSharedArtifactOptions {
+	artifactId?: string;
+	forceNew?: boolean;
+	/**
+	 * Stored assets of earlier versions this publish may share instead of copying
+	 * again, asked for with the group key the publish lands under.
+	 */
+	reuseFrom?: (groupKey: string) => readonly SharedArtifactAsset[];
+	/** Called once per asset stored as a link to an earlier version. */
+	onReuse?: (asset: { name: string; bytes: number }) => void;
+}
+
+function sha256File(path: string): string {
+	return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+/**
+ * Store one asset: a hard link to an earlier version's identical copy when there
+ * is one, else a fresh copy. The link keeps the file at its own path inside this
+ * version's dir, so every reader — older app versions included — sees an ordinary
+ * file, and deleting either version leaves the other intact.
+ * decisions/2026/12/16/dedupe-artifact-assets-with-hard-links.md
+ */
+function storeArtifactAsset(source: string, target: string, bytes: number, candidates: readonly SharedArtifactAsset[]): boolean {
+	const prior = bytes >= ARTIFACT_ASSET_REUSE_MIN_BYTES ? identicalStoredAsset(source, bytes, candidates) : null;
+	if (prior) {
+		try {
+			linkSync(prior, target);
+			// One inode now: its age has to be this publish's, or a cleanup by age
+			// would take the newest version's file as early as the oldest's.
+			const now = new Date();
+			utimesSync(target, now, now);
+			return true;
+		} catch {
+			// A filesystem without hard links, or the earlier copy just went away.
+			rmSync(target, { force: true });
+		}
+	}
+	copyFileSync(source, target);
+	return false;
+}
+
+/** An earlier version's stored copy with the same bytes as `source`, if any; each inode is hashed once. */
+function identicalStoredAsset(source: string, bytes: number, candidates: readonly SharedArtifactAsset[]): string | null {
+	let sourceHash: string | null = null;
+	const tried = new Set<string>();
+	for (const candidate of candidates) {
+		if (candidate.bytes !== bytes || !isStoredArtifactPath(candidate.storedPath)) continue;
+		const prior = resolvePath(candidate.storedPath);
+		try {
+			const stat = lstatSync(prior);
+			const inode = `${stat.dev}:${stat.ino}`;
+			if (!stat.isFile() || stat.size !== bytes || tried.has(inode)) continue;
+			tried.add(inode);
+			sourceHash ??= sha256File(source);
+			if (sha256File(prior) === sourceHash) return prior;
+		} catch {
+			// Pruned or unreadable: try the next one.
+		}
+	}
+	return null;
+}
+
 /**
  * Copy one HTML artifact plus optional local assets. The download ZIP is built on
  * demand (`loadSharedArtifactDownload`), never stored: it would repeat every asset.
  *
  * One publish = one `shared-artifacts/<uuid>/` dir, unchanged by versioning:
- * grouping happens in the task record, never by reshaping the directory.
+ * grouping happens in the task record, never by reshaping the directory. A large
+ * asset identical to one an earlier version stored is hard-linked, not copied.
  */
 export function saveSharedArtifact(
 	project: StorageProject,
 	htmlPath: string,
 	assetPaths: string[],
 	title?: string,
-	keyOptions?: { artifactId?: string; forceNew?: boolean },
+	options?: SaveSharedArtifactOptions,
 ): SharedArtifact {
 	const htmlStat = assertSourceFile(htmlPath);
 	const sourceExt = extname(htmlPath).toLowerCase();
@@ -136,44 +192,27 @@ export function saveSharedArtifact(
 	if (isText && assetPaths.length > 0) {
 		throw new SharedArtifactError("A Markdown or text artifact takes no --assets — publish an .html report to bundle files");
 	}
-	if (htmlStat.size > MAX_SHARED_ARTIFACT_HTML_BYTES) {
-		throw new SharedArtifactError(`HTML artifact is too large (max ${MAX_SHARED_ARTIFACT_HTML_BYTES / 1024 / 1024} MB)`);
-	}
 	if (assetPaths.length > MAX_SHARED_ARTIFACT_ASSETS) {
 		throw new SharedArtifactError(`Too many artifact assets (max ${MAX_SHARED_ARTIFACT_ASSETS})`);
 	}
 	const seenNames = new Set<string>();
-	let totalAssetBytes = 0;
-	let totalMediaBytes = 0;
 	const validatedAssets = assetPaths.map((path) => {
 		const stat = assertSourceFile(path);
 		const name = assetNameFor(htmlPath, path);
 		const ext = extname(name).replace(/^\./, "").toLowerCase();
 		if (!ASSET_EXTS.has(ext)) throw new SharedArtifactError(`Unsupported artifact asset type "${ext || "(none)"}": ${path}`);
-		const isMedia = MEDIA_EXTS.has(ext);
-		// A clip or a track pays its bytes on every open of the artifact, so it
-		// answers to a tighter cap than a stylesheet — and the error says what to do.
-		if (isMedia && stat.size > MAX_SHARED_ARTIFACT_MEDIA_BYTES) {
-			throw new SharedArtifactError(
-				`Artifact media file is too large: ${path} is ${megabytes(stat.size)} (max ${megabytes(MAX_SHARED_ARTIFACT_MEDIA_BYTES)} per clip). Shorten it, or re-encode it at a lower bitrate or resolution.`,
-			);
-		}
-		if (!isMedia && stat.size > MAX_SHARED_ARTIFACT_ASSET_BYTES) {
-			throw new SharedArtifactError(`Artifact asset is too large: ${path} is ${megabytes(stat.size)} (max ${megabytes(MAX_SHARED_ARTIFACT_ASSET_BYTES)})`);
-		}
 		if (seenNames.has(name)) throw new SharedArtifactError(`Duplicate artifact asset name: ${name}`);
 		seenNames.add(name);
-		totalAssetBytes += stat.size;
-		if (isMedia) totalMediaBytes += stat.size;
 		return { path, name, ext, stat };
 	});
-	if (totalMediaBytes > MAX_SHARED_ARTIFACT_MEDIA_TOTAL_BYTES) {
-		throw new SharedArtifactError(
-			`Artifact video and audio total ${megabytes(totalMediaBytes)} (max ${megabytes(MAX_SHARED_ARTIFACT_MEDIA_TOTAL_BYTES)} combined). Publish fewer clips, or keep one format per clip instead of several.`,
-		);
-	}
-	if (totalAssetBytes > MAX_TOTAL_ASSET_BYTES) {
-		throw new SharedArtifactError(`Artifact assets total ${megabytes(totalAssetBytes)} (max ${megabytes(MAX_TOTAL_ASSET_BYTES)} combined)`);
+	// Every cap over every file before a single byte is copied, all violations in one message.
+	const problems = artifactSizeProblems({
+		page: { label: htmlPath, bytes: htmlStat.size },
+		assets: validatedAssets.map(({ path, ext, stat }) => ({ label: path, bytes: stat.size, media: MEDIA_EXTS.has(ext) })),
+	});
+	if (problems.length) {
+		const { headline, lines } = formatArtifactSizeProblems(problems);
+		throw new SharedArtifactError(`${ARTIFACT_TOO_LARGE_PREFIX}${headline}\n  ${lines.join("\n  ")}`);
 	}
 
 	const source = readFileSync(htmlPath, "utf8");
@@ -189,23 +228,24 @@ export function saveSharedArtifact(
 	const sourceName = safeBasename(htmlPath);
 	const htmlName = isText ? `${sourceName.slice(0, -sourceExt.length) || "artifact"}.html` : sourceName;
 	const storedPath = `${dir}/${htmlName}`;
+	const baseTitle = htmlName.replace(/\.html$/i, "");
+	const resolvedTitle = title?.trim() || baseTitle;
+	// `--new` mints a key nothing can ever match, so the publish stands alone
+	// while later plain publishes of the same title still group with each other.
+	const groupKey = options?.forceNew
+		? `new:${id}`
+		: artifactGroupKey({ artifactId: options?.artifactId, title: resolvedTitle });
 	try {
 		mkdirSync(dir, { recursive: true });
-		const baseTitle = htmlName.replace(/\.html$/i, "");
-		const resolvedTitle = title?.trim() || baseTitle;
 		const html = injectArtifactThemeContract(isText ? textArtifactHtml(source, sourceExt, resolvedTitle) : source);
 		writeFileSync(storedPath, html, "utf8");
+		const candidates = validatedAssets.length && options?.reuseFrom ? options.reuseFrom(groupKey) : [];
 		const assets: SharedArtifactAsset[] = validatedAssets.map(({ path, name, ext, stat }) => {
 			const assetPath = resolvePath(dir, name);
 			mkdirSync(dirname(assetPath), { recursive: true });
-			copyFileSync(path, assetPath);
+			if (storeArtifactAsset(path, assetPath, stat.size, candidates)) options?.onReuse?.({ name, bytes: stat.size });
 			return { name, storedPath: assetPath, originalPath: path, mime: MIME_BY_EXT[ext], bytes: stat.size };
 		});
-		// `--new` mints a key nothing can ever match, so the publish stands alone
-		// while later plain publishes of the same title still group with each other.
-		const groupKey = keyOptions?.forceNew
-			? `new:${id}`
-			: artifactGroupKey({ artifactId: keyOptions?.artifactId, title: resolvedTitle });
 		const record: SharedArtifact = {
 			id,
 			groupKey,
@@ -235,13 +275,18 @@ function inProjectArtifactPath(path: string): boolean {
 	return IN_PROJECT_ARTIFACT_RE.test(toPosixSeparators(path));
 }
 
-function assertStoredArtifactRecord(artifact: SharedArtifact): string {
+/** A path inside one of dev3's own `shared-artifacts/` stores, home or in-project. */
+function isStoredArtifactPath(path: string): boolean {
+	if (!isAbsolute(path)) return false;
+	const storedPath = resolvePath(path);
 	const worktreesRoot = `${resolvePath(DEV3_HOME, "worktrees")}${sep}`;
-	const storedPath = resolvePath(artifact.storedPath);
 	const homeStored = storedPath.startsWith(worktreesRoot) && storedPath.includes(`${sep}shared-artifacts${sep}`);
-	if (!isAbsolute(artifact.storedPath) || !(homeStored || inProjectArtifactPath(storedPath))) {
-		throw new SharedArtifactError("Invalid stored artifact path");
-	}
+	return homeStored || inProjectArtifactPath(storedPath);
+}
+
+function assertStoredArtifactRecord(artifact: SharedArtifact): string {
+	const storedPath = resolvePath(artifact.storedPath);
+	if (!isStoredArtifactPath(artifact.storedPath)) throw new SharedArtifactError("Invalid stored artifact path");
 	const dir = dirname(storedPath);
 	const artifactRoot = `${dir}${sep}`;
 	for (const asset of artifact.assets) {

@@ -53,6 +53,7 @@ export const CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT = 51;
 export const CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA = 52;
 export const CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED = 53;
 export const CLI_EXIT_CODE_HARNESS_TASK_HIDDEN = 54;
+export const CLI_EXIT_CODE_ARTIFACT_TOO_LARGE = 55;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -379,5 +380,11 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_HARNESS_TASK_HIDDEN,
 		description:
 			"The command named a task run by dev3's own harness while Settings → Advanced Experience → Own harness is off, so **nothing** was sent, queued or changed: `dev3 message` (now or `--in`/`--at`), `--start-after`, `pr watch` and every other command treat such a task as hidden. Nothing is queued silently, because nobody could see the queue. Turning the setting on makes the task addressable again. Distinct from exit 1 so an agent stops instead of retrying.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_ARTIFACT_TOO_LARGE",
+		code: CLI_EXIT_CODE_ARTIFACT_TOO_LARGE,
+		description:
+			"`dev3 show-artifact` or `dev3 live publish` named files over the artifact size limits, so **nothing** was sent, stored or copied. Every file is checked before anything moves, and the message lists each offending file with its size and its cap: 25 MB per image, stylesheet or script, 16 MB per video or audio clip (48 MB for all clips together), 100 MB for all bundled files together, and 50 MB for the page itself. A report directory bundles every CSS, JS, image, video and audio file under it, so a raw render left in the folder counts too: move it out or name the files with `--assets`. Distinct from exit 3 so an agent shrinks the files instead of fixing the command line.",
 	},
 ] as const;

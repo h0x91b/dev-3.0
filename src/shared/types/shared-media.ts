@@ -184,6 +184,9 @@ export const MAX_SHARED_ARTIFACT_ASSETS = 40;
 /** Per-file size cap for a local HTML artifact asset (bytes). */
 export const MAX_SHARED_ARTIFACT_ASSET_BYTES = 25 * 1024 * 1024;
 
+/** Combined cap for every bundled asset of one artifact (bytes). */
+export const MAX_SHARED_ARTIFACT_ASSETS_TOTAL_BYTES = 100 * 1024 * 1024;
+
 /**
  * Per-file cap for a bundled artifact video or audio track (bytes), tighter than
  * the generic asset cap. Every asset reaches the viewer as one base64 data URL
