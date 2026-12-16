@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type Dispatch, type SyntheticEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type Dispatch, type SyntheticEvent } from "react";
 import { COORDINATOR_TITLE, TaskRoleChip } from "./TaskRoleBand";
 import { TaskRefText } from "./TaskRefText";
 import type { CodingAgent, Label, PortInfo, Project, Task, TaskPRBadgeInfo, TaskPriority, TaskStatus } from "../../shared/types";
@@ -215,9 +215,23 @@ function ActiveTaskRow({
 		e.stopPropagation();
 	} : undefined;
 	const swallowQuietly = lifted ? (e: SyntheticEvent) => e.stopPropagation() : undefined;
+	// React's wheel and touchmove listeners are passive, so the list would scroll under the modal.
+	const rowRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const row = rowRef.current;
+		if (!lifted || !row) return;
+		const block = (e: Event) => e.preventDefault();
+		row.addEventListener("wheel", block, { passive: false });
+		row.addEventListener("touchmove", block, { passive: false });
+		return () => {
+			row.removeEventListener("wheel", block);
+			row.removeEventListener("touchmove", block);
+		};
+	}, [lifted]);
 
 	return (
 		<div
+			ref={rowRef}
 			data-hint-id={`task:${task.id}`}
 			onMouseDownCapture={swallow}
 			onClickCapture={swallow}
@@ -270,14 +284,14 @@ function ActiveTaskRow({
 					? "grayscale opacity-40 pointer-events-none"
 					: completionAskOnScreen
 						// Lifted: z-91 clears the confirm backdrop (z-90) only while no ancestor forms a stacking
-						// context; one that did would cap it and leave the row dimmed. Grayscale on the children keeps the ring in color.
-						? `${lifted ? "z-[91] !cursor-default " : ""}${task.hibernated || agentless ? "[&>*]:grayscale " : ""}bg-accent/30 ring-[3px] ring-inset ring-accent-emphasis`
+						// context; one that did would cap it and leave the row dimmed. Child styles keep the ring live.
+						? `${lifted ? "z-[91] !cursor-default [&_*]:pointer-events-none " : ""}${task.hibernated || agentless ? "[&>*]:grayscale " : ""}bg-accent/30 ring-[3px] ring-inset ring-accent-emphasis`
 						: task.hibernated || agentless
 							? "grayscale opacity-60 hover:bg-elevated-hover"
 							: isActive
 								? "bg-accent/20 ring-1 ring-inset ring-accent/50"
 								: "hover:bg-elevated-hover"
-			} ${hiding ? "pointer-events-none !opacity-0 motion-safe:-translate-x-4 motion-safe:scale-[0.98]" : task.hidden && !task.shuttingDown ? "opacity-60" : ""}`}
+			} ${hiding ? "pointer-events-none !opacity-0 motion-safe:-translate-x-4 motion-safe:scale-[0.98]" : task.hidden && !task.shuttingDown && !completionAskOnScreen ? "opacity-60" : ""}`}
 		>
 			{/* Faint status wash so the whole row carries its column color
 			    (non-active rows only; active keeps its accent tint). */}

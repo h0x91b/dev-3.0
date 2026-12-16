@@ -180,7 +180,7 @@ function makeTask(overrides?: Partial<Task>): Task {
 		expect(lit()).toEqual([]);
 	});
 
-	it("a lifted row swallows presses, so they answer neither the dialog nor the row", async () => {
+	it("a lifted row swallows presses and scrolling, so they answer neither the dialog nor the row", async () => {
 		const { api } = await import("../../rpc");
 		vi.mocked(api.request.setTaskHidden).mockClear();
 		const navigate = vi.fn();
@@ -188,25 +188,37 @@ function makeTask(overrides?: Partial<Task>): Task {
 		const panel = document.createElement("div");
 		panel.setAttribute("data-confirm-panel", "");
 		document.body.appendChild(panel);
-		render(
-			<I18nProvider>
-				<ActiveTasksSidebar project={project} tasks={[makeTask(), makeTask({ id: "t2", seq: 495 })]} dispatch={vi.fn()}
-					navigate={navigate} agents={[claudeAgent]} bellCounts={new Map()} taskPorts={new Map()} />
-			</I18nProvider>,
-		);
-		act(() => { showCompletionAskOnScreen({ taskId: "t2", projectId: "p1" }); });
-		const row = document.querySelector("[data-completion-ask-on-screen]") as HTMLElement;
-		expect(row.getAttribute("data-completion-ask-on-screen")).toBe("lifted");
-		expect(row.className).not.toContain("pointer-events-none");
+		try {
+			render(
+				<I18nProvider>
+					<ActiveTasksSidebar project={project} tasks={[makeTask(), makeTask({ id: "t2", seq: 495, hidden: true })]} dispatch={vi.fn()}
+						navigate={navigate} agents={[claudeAgent]} bellCounts={new Map()} taskPorts={new Map()} />
+				</I18nProvider>,
+			);
+			await userEvent.click(screen.getByTestId("sidebar-show-hidden"));
+			act(() => { showCompletionAskOnScreen({ taskId: "t2", projectId: "p1" }); });
+			const row = document.querySelector("[data-completion-ask-on-screen]") as HTMLElement;
+			expect(row.getAttribute("data-completion-ask-on-screen")).toBe("lifted");
+			// The row itself takes the press (its children do not), and a lit hidden row is not dimmed.
+			expect(row.className.split(/\s+/)).not.toContain("pointer-events-none");
+			expect(row.className).toContain("[&_*]:pointer-events-none");
+			expect(row.className.split(/\s+/)).not.toContain("opacity-60");
 
-		const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
-		row.dispatchEvent(press);
-		expect(press.defaultPrevented).toBe(true);
-		fireEvent.click(row);
-		fireEvent.click(screen.getByTestId("sidebar-task-hidden-toggle-t2"));
-		expect(navigate).not.toHaveBeenCalled();
-		expect(api.request.setTaskHidden).not.toHaveBeenCalled();
-		panel.remove();
+			const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+			row.dispatchEvent(press);
+			expect(press.defaultPrevented).toBe(true);
+			const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 120 });
+			row.dispatchEvent(wheel);
+			expect(wheel.defaultPrevented).toBe(true);
+			fireEvent.click(row);
+			fireEvent.contextMenu(row);
+			fireEvent.click(screen.getByTestId("sidebar-task-hidden-toggle-t2"));
+			expect(navigate).not.toHaveBeenCalled();
+			expect(api.request.setTaskHidden).not.toHaveBeenCalled();
+			expect(screen.queryByRole("menu")).toBeNull();
+		} finally {
+			panel.remove();
+		}
 	});
 
 	it("keeps a hibernated row's grayscale on its content while it is lit", async () => {
