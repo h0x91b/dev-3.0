@@ -5,6 +5,7 @@ import { useT } from "./i18n";
 import { toast } from "./toast";
 import { api, isElectrobun } from "./rpc";
 import { getTerminalKeyOverride } from "./terminal-key-overrides";
+import { getOptionCharacter } from "./option-key-characters";
 import { createSelectionQuoteGesture, SELECTION_QUOTE_WINDOW_MS, selectionQuoteLines } from "../shared/selection-quote";
 import { pasteIntoTerminal, terminalBracketsPaste } from "./terminal-paste";
 import { inputTypesText, keyTypesText } from "./terminal-history-input";
@@ -1439,13 +1440,17 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 							// Replace sequences ghostty-web encodes wrongly or unhelpfully
 							// (see terminal-key-overrides.ts); onData keeps the latency probe fed.
 							term.attachCustomKeyEventHandler((event: KeyboardEvent) => {
+								const optionChar = getOptionCharacter(event);
 								// Let tmux consume history cancel/navigation keys before they can reach the agent.
+								// An Option layout character is typed text, not a history command: keyTypesText
+								// reads altKey and would hand it to tmux, so route it as text and let onData
+								// hold the character until a copy-mode exit has reached tmux.
 								if (tmuxStreamRef.current && !event.metaKey &&
 									!["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key) &&
 									!(event.ctrlKey && event.shiftKey && event.code === "KeyC")) {
-									prepareInputForHistory(keyTypesText(event));
+									prepareInputForHistory(optionChar !== null ? true : keyTypesText(event));
 								}
-								const seq = getTerminalKeyOverride(event, tmuxStreamRef.current);
+								const seq = optionChar ?? getTerminalKeyOverride(event, tmuxStreamRef.current);
 								if (!seq) return false;
 								const hex = Array.from(seq, c => c.charCodeAt(0).toString(16).padStart(2, "0")).join(" ");
 								debugLog("terminal", `[KeyFix] intercepted ${event.code} → sending ${seq.length}B: ${hex}`);
