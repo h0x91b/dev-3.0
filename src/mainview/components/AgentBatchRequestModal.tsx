@@ -227,7 +227,7 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 	if (aside) {
 		return (
 			<div
-				className="fixed bottom-4 left-1/2 z-[90] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-xl bg-overlay py-2 pl-4 pr-2 shadow-2xl"
+				className="fixed inset-x-0 bottom-4 z-[90] mx-auto flex w-fit max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl bg-overlay py-2 pl-4 pr-2 shadow-2xl"
 				role="region"
 				aria-label={t("agentBatch.asideLabel")}
 				data-testid="agent-batch-aside"
@@ -431,7 +431,7 @@ function BatchRowItem({ row, check, checked, late, agentNames, onToggle, expande
 						<span id={titleId} className={`min-w-0 truncate text-sm text-fg ${mask}`}>
 							{link ? <TaskSeqLink {...link} label={row.taskTitle} appearance="title" /> : row.taskTitle}
 						</span>
-						{late && <span className="shrink-0 rounded-full bg-accent/15 px-1.5 text-[10px] font-medium text-accent">{t("agentBatch.newRow")}</span>}
+						{late && <span className="shrink-0 rounded-full bg-accent/15 px-1.5 text-dense font-medium text-accent">{t("agentBatch.newRow")}</span>}
 					</div>
 					{detail && (
 						<label htmlFor={inputId} className={`mt-0.5 block cursor-pointer text-xs leading-snug ${detail.tone} ${check?.state === "warn" ? mask : ""}`}>{detail.text}</label>
