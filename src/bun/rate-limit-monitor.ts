@@ -261,7 +261,7 @@ export function readClaudeSessionDumps(dir: string = CLAUDE_SESSION_STATS_DIR, n
 			if (capturedAt < now - SESSION_STATS_RECENT_MS) continue;
 			const stats = parseClaudeSessionStats(parsed.payload, basename(file, ".json"), capturedAt);
 			if (!stats) continue;
-			// The envelope, not the payload, names the login that wrote it (dumpPayload in statusline.ts).
+			// The envelope identifies the login that wrote this session.
 			if (typeof parsed.accountId === "string" && parsed.accountId) stats.accountId = parsed.accountId;
 			if (typeof parsed.configDir === "string" && parsed.configDir) stats.configDir = parsed.configDir;
 			sessions.push(stats);
@@ -557,19 +557,19 @@ async function trackingEnabled(): Promise<boolean> {
 	}
 }
 
-/** Same login, possibly reported by both a managed folder and a project pin. */
+/** Prefer reported limits, then recency. Claude also reconciles active windows across folders. */
 export function combineLoginSnapshots(existing: AgentRateLimitSnapshot, snapshot: AgentRateLimitSnapshot, now: number): AgentRateLimitSnapshot {
 	const hadLimits = hasReportedLimits(existing);
 	const hasLimits = hasReportedLimits(snapshot);
 	if (hadLimits !== hasLimits) return hasLimits ? snapshot : existing;
-	const newer = rateLimitActivityAt(snapshot) > rateLimitActivityAt(existing) || snapshot.capturedAt > existing.capturedAt;
-	const current = newer ? snapshot : existing;
-	return current.source === "claude" ? mergeClaudeWindows(current, newer ? existing : snapshot, now) : current;
+	const incomingIsNewer = rateLimitActivityAt(snapshot) > rateLimitActivityAt(existing) || snapshot.capturedAt > existing.capturedAt;
+	const current = incomingIsNewer ? snapshot : existing;
+	return current.source === "claude" ? mergeClaudeWindows(current, incomingIsNewer ? existing : snapshot, now).snapshot : current;
 }
 
 // An undated reading inherits the last active deadline, so apply readings in capture order.
 export function orderedClaudeSnapshots(readings: (AgentRateLimitSnapshot | null)[]): AgentRateLimitSnapshot[] {
-	return readings.filter((s) => s !== null).sort((a, b) => a.capturedAt - b.capturedAt);
+	return readings.filter((reading) => reading !== null).sort((first, second) => first.capturedAt - second.capturedAt);
 }
 
 const SOURCE_ORDER: Record<AgentRateLimitSnapshot["source"], number> = { claude: 0, codex: 1, kimi: 2, agy: 3 };

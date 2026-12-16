@@ -1,5 +1,3 @@
-> Superseded in part on 2026-12-16 by `decisions/2026/12/16/claude-usage-window-order.md`. Concurrent sessions now merge active quota windows in the account dump.
-
 # Per-task Claude session stats: an attention strip in the usage panel, the full list on its own screen
 
 ## Context
@@ -8,7 +6,7 @@ The header usage panel showed only account-wide limit windows (5h, 7d). Users wa
 
 ## Investigation
 
-The account dumps (`rate-limits/claude.json`, `rate-limits/claude/<accountId>.json`) are last-writer-wins, so per-session values from them belong to an arbitrary task. Every dev3-launched agent has `DEV3_TASK_ID` in its environment. `prompt_cache.hit_ratio` is a token share, not a request share: a live payload had 22 requests, 0 misses and a 0.96 ratio. A 5m cache is warm only within 5 minutes of the last request, so "expires in under 5 minutes" is true of every warm 5m cache.
+Except for quota windows, the account dumps (`rate-limits/claude.json`, `rate-limits/claude/<accountId>.json`) are last-writer-wins, so per-session values from them belong to an arbitrary task. Every dev3-launched agent has `DEV3_TASK_ID` in its environment. `prompt_cache.hit_ratio` is a token share, not a request share: a live payload had 22 requests, 0 misses and a 0.96 ratio. A 5m cache is warm only within 5 minutes of the last request, so "expires in under 5 minutes" is true of every warm 5m cache.
 
 ## Decision
 

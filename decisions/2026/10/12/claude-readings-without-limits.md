@@ -1,4 +1,4 @@
-> Superseded in part on 2026-12-16 by `decisions/2026/12/16/claude-usage-window-order.md`. Concurrent sessions now merge active quota windows in the account dump.
+> Superseded on 2026-12-16 by `decisions/2026/12/16/claude-usage-window-order.md`: concurrent sessions now merge active quota windows in the account dump.
 
 # Claude readings without limits, and the gateway spend limit
 

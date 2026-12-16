@@ -22,7 +22,7 @@ recently-used accounts had no surviving record.
 
 ## Decision
 
-- `claudeDumpFilePaths(accountId)` (exported, unit-tested) now routes writes:
+- `claudeDumpFilePath(accountId)` (exported, unit-tested) now routes writes:
   a managed account writes **only** its per-account file
   (`rate-limits/claude/<id>.json`); the system login (no managed id) writes
   **only** `claude.json`. No session clobbers another's slot.

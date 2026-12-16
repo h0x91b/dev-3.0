@@ -353,6 +353,12 @@ describe("combineLoginSnapshots", () => {
 		expect(combineLoginSnapshots(withoutLimits, { ...withoutLimits, capturedAt: 9 }, 10).capturedAt).toBe(9);
 	});
 
+	it("keeps the original age when a second folder replays lower usage", () => {
+		const previous = { ...base, capturedAt: 1, activeAt: 1, windows: [{ ...withLimits.windows[0], resetsAt: 100 }] };
+		const stale = { ...previous, capturedAt: 2, activeAt: 2, windows: [{ ...previous.windows[0], usedPercent: 2 }] };
+		expect(combineLoginSnapshots(previous, stale, 3)).toEqual(previous);
+	});
+
 	it("applies an undated reading after the latest reset regardless of file order", () => {
 		const reading = (capturedAt: number, usedPercent: number, resetsAt: number | null) => ({
 			...base, capturedAt, windows: [{ id: "five_hour", usedPercent, resetsAt, windowMinutes: 300 }],
@@ -361,7 +367,7 @@ describe("combineLoginSnapshots", () => {
 		const first = reading(1, 2, 100);
 		const second = reading(2, 1, 200);
 		for (const files of [[managed, first, second], [managed, second, first]]) {
-			const result = orderedClaudeSnapshots(files).reduce((a, b) => combineLoginSnapshots(a, b, 4));
+			const result = orderedClaudeSnapshots(files).reduce((previous, current) => combineLoginSnapshots(previous, current, 4));
 			expect(result).toEqual(reading(3, 100, 200));
 		}
 	});
@@ -383,8 +389,8 @@ describe("combineLoginSnapshots", () => {
 		};
 		const pin = readPin(100);
 		expect(pin.accountId).toBe(managed.accountId);
-		for (const [a, b] of [[managed, pin], [pin, managed]]) {
-			expect(combineLoginSnapshots(a, b, 3).windows.map((w) => w.usedPercent)).toEqual([100, 70]);
+		for (const [first, second] of [[managed, pin], [pin, managed]]) {
+			expect(combineLoginSnapshots(first, second, 3).windows.map((window) => window.usedPercent)).toEqual([100, 70]);
 		}
 		const manualReset = readPin(200);
 		expect(combineLoginSnapshots(managed, manualReset, 3)).toEqual(manualReset);
