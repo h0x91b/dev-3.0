@@ -772,6 +772,17 @@ describe("FilePreviewModal audio and video", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't play this file");
 	});
 
+	it("does not re-mint for a file the engine failed to decode", async () => {
+		readFilePreview.mockResolvedValue({ kind: "media", media: "video", mime: "video/mp4", size: 3 * MB });
+		renderModal("/cache/garbled.mp4");
+		const video = await screen.findByTestId("file-preview-video");
+		getFileMediaUrl.mockClear();
+		Object.defineProperty(video, "error", { configurable: true, get: () => ({ code: 3 }) });
+		fireEvent.error(video);
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't play this file");
+		expect(getFileMediaUrl).not.toHaveBeenCalled();
+	});
+
 	it("reports a damaged file or a refused stream instead of a silent player", async () => {
 		readFilePreview.mockResolvedValue({ kind: "media", media: "audio", mime: "audio/mpeg", size: MB });
 		const { unmount } = renderModal("/cache/broken.mp3");

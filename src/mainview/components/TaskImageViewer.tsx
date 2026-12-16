@@ -558,13 +558,18 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	urlsRef.current = urls;
 	const imagesRef = useRef(images);
 	imagesRef.current = images;
+	const stageIdsRef = useRef<string[]>([]);
+	stageIdsRef.current = [current?.id, compareB?.id].filter((id): id is string => Boolean(id));
+	// `current` and `compareB` are read through a ref: the watcher outlives their changes.
+	const hasStage = Boolean(current);
 	useEffect(() => {
 		const root = containerRef.current;
 		if (!root) return;
 		const asking = new Set<string>();
 		return watchMediaUrls(root, async (el) => {
 			const src = el.getAttribute("src");
-			const id = Object.keys(urlsRef.current).find((key) => urlsRef.current[key] === src);
+			// Only a clip on stage plays; checking those first keeps two items with one file apart.
+			const id = [...stageIdsRef.current, ...Object.keys(urlsRef.current)].find((key) => urlsRef.current[key] === src);
 			const img = id ? imagesRef.current.find((im) => im.id === id) : undefined;
 			if (!img || !isSharedClip(img) || asking.has(img.id)) return;
 			asking.add(img.id);
@@ -583,9 +588,9 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				asking.delete(img.id);
 			}
 		});
-	// The container element identity is stable for the lightbox's lifetime.
+	// The dialog element mounts only once there is an item to show.
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
+	}, [hasStage]);
 
 	// Priority: the active image and its immediate neighbours load first so
 	// stepping through the rail feels instant.

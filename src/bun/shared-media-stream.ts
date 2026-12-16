@@ -56,6 +56,14 @@ export function sharedMediaUrlPath(storedPath: string): string | null {
 	return `${SHARED_MEDIA_ROUTE}${token}`;
 }
 
+/** Drops a deleted clip's token, so its pair does not outlive the file. */
+export function forgetSharedMediaToken(storedPath: string): void {
+	const token = tokenByPath.get(storedPath);
+	if (!token) return;
+	tokenByPath.delete(storedPath);
+	pathByToken.delete(token);
+}
+
 type ByteRange = { start: number; end: number };
 
 /** `bytes=a-b` / `bytes=a-` / `bytes=-n` → inclusive range; "invalid" when unsatisfiable; null when absent or multi-range. */

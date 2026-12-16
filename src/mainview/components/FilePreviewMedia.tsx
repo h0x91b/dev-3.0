@@ -24,6 +24,8 @@ type Playback =
 	| { phase: "unsupported" }
 	| { phase: "failed"; error?: string };
 
+const MEDIA_ERR_DECODE = 3;
+
 /** Whether this engine claims it can decode `mime` at all; "maybe" still has to survive the element's own error. */
 export function enginePlays(media: "audio" | "video", mime: string): boolean {
 	return document.createElement(media).canPlayType(mime) !== "";
@@ -82,7 +84,9 @@ export default function FilePreviewMedia({ path, fileName, media, mime, size, ex
 	}, [src]);
 
 	const onMediaError = (element: HTMLMediaElement) => {
-		if (remintedRef.current || !src) return setPlayback({ phase: "failed" });
+		// A decode failure is the file itself; a dead link reports a network or source error.
+		const decodeFailed = element.error?.code === MEDIA_ERR_DECODE;
+		if (remintedRef.current || !src || decodeFailed) return setPlayback({ phase: "failed" });
 		remintedRef.current = true;
 		const playhead = { time: element.currentTime, playing: !element.paused };
 		const asked = path;
