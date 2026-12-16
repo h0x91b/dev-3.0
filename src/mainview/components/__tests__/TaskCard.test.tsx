@@ -1,4 +1,5 @@
 import { render, screen, waitFor, fireEvent, act, within, cleanup } from "@testing-library/react";
+import { plainTaskLinks } from "../TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import type { DependencySummary } from "../../../shared/task-dependencies";
 import TaskCard from "../TaskCard";
@@ -36,6 +37,7 @@ vi.mock("../../rpc", () => ({
 			sendScheduledMessageNow: vi.fn().mockResolvedValue({ id: "t1", scheduledMessages: [] }),
 			stopDevServer: vi.fn().mockResolvedValue({}),
 			cancelScheduledLaunch: vi.fn(),
+			resolveTaskPrRef: vi.fn(),
 			startScheduledLaunchNow: vi.fn(),
 			startTaskLaunchAfterNow: vi.fn(),
 			clearTaskLaunchAfter: vi.fn(),
@@ -236,6 +238,13 @@ function renderCard(
 }
 
 describe("TaskCard", () => {
+	it("keeps the usage limit icon-only on the board", () => {
+		renderCard(makeTask({ status: "user-questions", usageLimit: {} }));
+		const mark = screen.getByRole("img", { name: "Usage limit reached" });
+		expect(mark.textContent).toBe("");
+		expect(screen.getByTestId("task-card-identity")).toContainElement(mark);
+	});
+
 	it("keeps the last preparation failure visible after a task returns to To Do", () => {
 		renderCard(makeTask({ preparationError: "tmux failed to spawn" }));
 
@@ -365,6 +374,18 @@ describe("TaskCard", () => {
 			expect(chip.tagName).toBe("SPAN");
 		});
 
+		it("opens each named dependency from its number without opening the card", async () => {
+			const dependencies = [dep(3, "open"), dep(7, "open")];
+			mockedApi.request.resolveTaskPrRef.mockResolvedValue({ kind: "task", taskId: "t7", projectId: "p1", projectName: "P", seq: 7, title: "Task 7", status: "todo" });
+			const seen: unknown[] = [];
+			const listener = (event: Event) => seen.push((event as CustomEvent).detail);
+			window.addEventListener("rpc:openDeepLink", listener);
+			renderCard(makeTask({ status: "todo" }), { dependency: { verdict: "blocked", dependencies, open: dependencies, cancelled: [] } });
+			await userEvent.click(within(screen.getByTestId("task-card-blocked-chip")).getByRole("button", { name: "Open task #7" }));
+			await waitFor(() => expect(seen).toEqual([{ kind: "task", taskId: "t7", projectId: "p1", archived: true }]));
+			window.removeEventListener("rpc:openDeepLink", listener);
+		});
+
 		it("shows nothing once every dependency is done, with no dependencies, or on a completed card", () => {
 			renderCard(makeTask({ status: "todo" }), { dependency: { verdict: "ready", dependencies: [dep(3, "done")], open: [], cancelled: [] } });
 			expect(screen.queryByTestId("task-card-blocked-chip")).toBeNull();
@@ -395,6 +416,41 @@ describe("TaskCard", () => {
 			expect(chip.tagName).toBe("BUTTON");
 			chip.focus();
 			expect(chip).toHaveFocus();
+		});
+
+		it("floats its menu outside the card, so no item is clipped, and closes it on Escape", async () => {
+			const { container } = renderCard(makeTask({ status: "todo", launchAfter: { ...launchAfter, armedBy: { taskId: "t4", seq: 4 } } }));
+			await userEvent.click(screen.getByTestId("task-card-starts-after-chip"));
+			const menu = screen.getByRole("menu");
+			expect(container.contains(menu)).toBe(false);
+			expect(within(menu).getAllByRole("menuitem")).toHaveLength(3);
+			expect(within(menu).getByRole("menuitemcheckbox", { name: "Start without asking" })).toBeInTheDocument();
+			await userEvent.keyboard("{Escape}");
+			expect(screen.queryByRole("menu")).toBeNull();
+		});
+
+		it("keeps its menu open while an unrelated panel scrolls, and closes it when the card's own list scrolls", async () => {
+			const { container } = renderCard(makeTask({ status: "todo", launchAfter }));
+			const elsewhere = document.body.appendChild(document.createElement("div"));
+			await userEvent.click(screen.getByTestId("task-card-starts-after-chip"));
+			fireEvent.scroll(elsewhere);
+			expect(screen.getByRole("menu")).toBeInTheDocument();
+			fireEvent.scroll(container);
+			expect(screen.queryByRole("menu")).toBeNull();
+			elsewhere.remove();
+		});
+
+		it("opens the task it waits for from its menu", async () => {
+			mockedApi.request.resolveTaskPrRef.mockResolvedValue({ kind: "task", taskId: "t9", projectId: "p1", projectName: "P", seq: 9, title: "Prereq", status: "in-progress" });
+			const seen: unknown[] = [];
+			const listener = (event: Event) => seen.push((event as CustomEvent).detail);
+			window.addEventListener("rpc:openDeepLink", listener);
+			renderCard(makeTask({ status: "todo", launchAfter }));
+			await userEvent.click(screen.getByTestId("task-card-starts-after-chip"));
+			await userEvent.click(screen.getByRole("menuitem", { name: "Open task #9" }));
+			await waitFor(() => expect(seen).toEqual([{ kind: "task", taskId: "t9", projectId: "p1" }]));
+			expect(screen.queryByRole("menu")).toBeNull();
+			window.removeEventListener("rpc:openDeepLink", listener);
 		});
 
 		it("says when it waits for a merge rather than a completion", () => {
@@ -429,7 +485,7 @@ describe("TaskCard", () => {
 		});
 
 		it("turns Start without asking on only after the warning is confirmed", async () => {
-			const armed = { ...launchAfter, armedBy: { taskId: "t4", seq: 4 } };
+			const armed = { ...launchAfter, armedBy: { taskId: "t4", seq: 4, projectId: "p-coord" } };
 			const dispatch = vi.fn();
 			const approved = makeTask({ status: "todo", launchAfter: { ...armed, preApproved: true } });
 			mockedApi.request.setTaskLaunchAfterPreApproved.mockResolvedValueOnce(approved);
@@ -439,7 +495,9 @@ describe("TaskCard", () => {
 			const item = screen.getByRole("menuitemcheckbox", { name: "Start without asking" });
 			expect(item).toHaveAttribute("aria-checked", "false");
 			await userEvent.click(item);
-			expect(vi.mocked(confirm)).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("task #4") }));
+			expect(plainTaskLinks(vi.mocked(confirm).mock.calls[0]![0].message)).toContain("task #4");
+			// Both tasks the warning names open from it.
+			expect(vi.mocked(confirm).mock.calls[0]![0].taskLinks).toMatchObject({ after: { seq: 9, taskId: "t9" }, armed: { seq: 4, taskId: "t4", projectId: "p-coord" } });
 			expect(mockedApi.request.setTaskLaunchAfterPreApproved).not.toHaveBeenCalled();
 
 			vi.mocked(confirm).mockResolvedValueOnce(true);
@@ -447,6 +505,14 @@ describe("TaskCard", () => {
 			await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Start without asking" }));
 			expect(mockedApi.request.setTaskLaunchAfterPreApproved).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", armedAt: "2026-11-04T10:00:00Z", preApproved: true });
 			expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: approved });
+		});
+
+		it("leaves the arming task's number plain in that warning when its board is unknown", async () => {
+			vi.mocked(confirm).mockResolvedValueOnce(false);
+			renderCard(makeTask({ status: "todo", launchAfter: { ...launchAfter, armedBy: { taskId: "t4", seq: 4 } } }));
+			await userEvent.click(screen.getByTestId("task-card-starts-after-chip"));
+			await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Start without asking" }));
+			expect(vi.mocked(confirm).mock.calls[0]![0].taskLinks?.armed).toBeNull();
 		});
 
 		it("turns Start without asking off with no warning", async () => {

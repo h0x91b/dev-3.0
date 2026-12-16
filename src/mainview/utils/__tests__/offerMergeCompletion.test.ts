@@ -24,6 +24,8 @@ import { api } from "../../rpc";
 import { offerCompletion } from "../../completion-offers";
 import { toast } from "../../toast";
 import type { TFunction } from "../../i18n";
+import { setSensitiveProjectIds } from "../../sensitive-projects";
+import { setStreamerMode } from "../../streamer-mode";
 
 const mockedPrepare = vi.mocked(api.request.prepareMergeCompletionPrompt);
 const mockedDismiss = vi.mocked(api.request.dismissMergeCompletionPrompt);
@@ -162,14 +164,12 @@ describe("offerMergeCompletion", () => {
 			labels: [],
 			overview: "some overview",
 		};
-		const onOpenTask = vi.fn();
 
 		await offerMergeCompletion({
 			context: { ...wireContext, subject },
 			t,
 			fingerprint: "fp-1",
 			onComplete: vi.fn(),
-			onOpenTask,
 		});
 
 		expect(mockedConfirm).toHaveBeenCalledWith(
@@ -181,7 +181,6 @@ describe("offerMergeCompletion", () => {
 					seqLabel: "99",
 					projectName: "Beta",
 					priority: "P1",
-					onClick: onOpenTask,
 				}),
 			}),
 		);
@@ -215,8 +214,28 @@ describe("offerMergeCompletion", () => {
 		});
 
 		expect(outcome).toBe("notified");
-		expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("app.branchMergedToast"), { taskId: "t1" });
+		expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("app.branchMergedToast"), { taskId: "t1", projectId: "p1" });
 		expect(mockedConfirm).not.toHaveBeenCalled();
+	});
+
+	it("drops the notify-only toast for a sensitive board in streamer mode", async () => {
+		setStreamerMode(true);
+		setSensitiveProjectIds(["p1"], true);
+		try {
+			const outcome = await offerMergeCompletion({
+				context: wireContext,
+				t,
+				fingerprint: "fp-1",
+				shouldPrompt: false,
+				shouldNotify: true,
+				onComplete: vi.fn(),
+			});
+			expect(outcome).toBe("suppressed");
+			expect(toast.info).not.toHaveBeenCalled();
+		} finally {
+			setStreamerMode(false);
+			setSensitiveProjectIds([], true);
+		}
 	});
 
 	it("suppresses silently when shouldPrompt is false without notify", async () => {
@@ -280,7 +299,7 @@ describe("offerMergeCompletion", () => {
 		});
 
 		expect(outcome).toBe("notified");
-		expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("app.branchMergedToast"), { taskId: "t1" });
+		expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("app.branchMergedToast"), { taskId: "t1", projectId: "p1" });
 	});
 
 	it("dismisses with the server fingerprint returned by prepare (reserve path)", async () => {

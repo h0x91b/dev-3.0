@@ -270,7 +270,7 @@ vi.mock("../codex-task-selection", () => ({ chooseTaskCodexConversations: vi.fn(
 // Unit-tested on its own; here only its place in each handler matters.
 vi.mock("../agent-launch-availability", () => ({
 	assertLaunchAgentsInstalled: vi.fn(async () => undefined),
-	routableLaunchKind: vi.fn(async () => null),
+	routableLaunch: vi.fn(async () => null),
 	resolveAgentLaunchBinary: vi.fn(() => ({ binaryName: "claude", resolvedPath: "/usr/local/bin/claude" })),
 	launchBinaryFor: vi.fn((_agentId: string, baseCmd: string) => baseCmd),
 	AgentNotInstalledError: class extends Error {},
@@ -597,6 +597,7 @@ const { PR_POLLER_HEARTBEAT_MS, PR_TASK_POLL_TIMEOUT_MS, PR_TICK_STALL_MS, runPR
 const { log: pollerLog } = await import("../rpc-handlers/shared-pure");
 const { AuxPaneUnavailableError } = await import("../task-aux-panes");
 const { placePaneSession } = await import("../pane-session-capture");
+const { ensureAgentTrust } = await import("../rpc-handlers/tmux-pty/task-launch");
 const { dev3TaskTempPath } = await import("../temp-paths");
 const { _resetLifecycleActorsForTest } = await import("../lifecycle/service");
 
@@ -2762,6 +2763,12 @@ describe("handlers.saveGlobalSettings", () => {
 		await expect(handlers.setAutoAccountExcluded({ kind: "omp", accountId: "o-1", excluded: true })).rejects.toThrow();
 	});
 
+	it("takes an agy account out of Auto in every project by its id", async () => {
+		vi.mocked(loadSettings).mockResolvedValue({} as GlobalSettings);
+		await handlers.setAutoAccountExcluded({ kind: "agy", accountId: "agy-1", excluded: true });
+		expect(vi.mocked(saveSettings).mock.lastCall?.[0].autoAccountExclusions).toEqual(["agy-1"]);
+	});
+
 	// The switch has to reach the collector in this session: a diagnostic that
 	// only starts at the next launch is useless while the app is misbehaving.
 	it("starts and stops the freeze collector when the stored switch changes", async () => {
@@ -4402,6 +4409,30 @@ describe("virtual task lifecycle", () => {
 		expect(result.branchName).toBeNull();
 	});
 
+	it("an agy account launch exports its HOME in the pane script but keeps it out of the tmux session env", async () => {
+		const project = vproject();
+		const task = makeTask({ projectId: "vp1", status: "todo", worktreePath: null });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.getTask).mockResolvedValue(task);
+		mockTaskWrites(task);
+		const home = "/accounts/agy/acc-1/home";
+		const extraEnv = { HOME: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1", DEV3_AGY_ACCOUNT_DIR: "/accounts/agy/acc-1", DEV3_AGY_ACCOUNT_ID: "acc-1", DEV3_AGY_ACCOUNT_LOGIN: ENV_UNSET };
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({ command: "agy", agent: { id: "builtin-agy", baseCommand: "agy" }, extraEnv } as never);
+		vi.mocked(agents.resolveCommandForProject).mockResolvedValueOnce({ command: "agy", agent: { id: "builtin-agy", baseCommand: "agy" }, extraEnv } as never);
+
+		await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "vp1", newStatus: "in-progress" });
+
+		const sessionEnv = vi.mocked(pty.createSession).mock.calls[0][4] as Record<string, string>;
+		expect(sessionEnv.HOME).toBeUndefined();
+		expect(sessionEnv.DEV3_AGY_ACCOUNT_ID).toBeUndefined();
+		expect(sessionEnv.DEV3_AGY_ACCOUNT_LOGIN).toBe(ENV_UNSET);
+		expect(sessionEnv.DEV3_TASK_ID).toBe("task-1");
+		const scripts = privateScriptWrites().map(([, body]) => body).join("\n");
+		expect(scripts).toContain(`export HOME='${home}'`);
+		expect(scripts).toContain("export DEV3_AGY_ACCOUNT_ID='acc-1'");
+		expect(scripts).toContain("unset DEV3_AGY_ACCOUNT_LOGIN");
+	});
+
 	it("uses a chosen fixed folder (opsWorkDir) instead of a managed dir", async () => {
 		const project = vproject();
 		const task = makeTask({ projectId: "vp1", status: "todo", worktreePath: null, opsWorkDir: "/Users/me/Downloads" });
@@ -5721,13 +5752,14 @@ describe("handlers.spawnVariants", () => {
 		const resetAt = Date.now() + 2 * 60 * 60 * 1000;
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		vi.mocked(data.getTask).mockResolvedValue(sourceTask);
-		vi.mocked(launchAvailability.routableLaunchKind).mockResolvedValueOnce("claude");
+		vi.mocked(launchAvailability.routableLaunch).mockResolvedValueOnce({ kind: "claude", model: undefined });
 		vi.mocked(accountRouter.autoLaunchDeferral).mockResolvedValueOnce(resetAt);
 		vi.mocked(data.updateTask).mockImplementation(async (_p, _id, updates) => ({ ...sourceTask, ...updates }) as never);
 
 		const variants = [{ agentId: "agent-1", configId: null, accountId: "auto" }];
 		const result = await handlers.spawnVariants({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", variants });
 
+		expect(accountRouter.autoLaunchDeferral).toHaveBeenCalledWith(project, variants, [{ kind: "claude", model: undefined }]);
 		expect(result).toHaveLength(1);
 		expect(result[0].status).toBe("todo");
 		expect(data.updateTask).toHaveBeenCalledWith(project, "task-1", {
@@ -11636,8 +11668,9 @@ describe("handlers.getProjectPtyUrl", () => {
 		vi.mocked(pty.hasSession).mockReturnValue(false);
 		vi.mocked(pty.hasDeadSession).mockReturnValue(false);
 		vi.mocked(existsSync).mockReturnValue(true);
+		routeProjectTerminalTmux({ hasSessionExits: [1] });
 
-		const url = await handlers.getProjectPtyUrl({ projectId: project.id });
+		const attach = await handlers.getProjectPtyUrl({ projectId: project.id });
 
 		expect(repoConfig.resolveProjectEnv).toHaveBeenCalledWith(project, project.path);
 		expect(pty.createSession).toHaveBeenCalledWith(
@@ -11657,7 +11690,7 @@ describe("handlers.getProjectPtyUrl", () => {
 			"dev3",
 			"project",
 		);
-		expect(url).toBe(ptyWsUrl(9999, `project-${project.id}`));
+		expect(attach).toEqual({ url: ptyWsUrl(9999, `project-${project.id}`), created: true });
 	});
 
 	it("reuses existing session without creating a new one", async () => {
@@ -11665,9 +11698,25 @@ describe("handlers.getProjectPtyUrl", () => {
 		vi.mocked(pty.hasSession).mockReturnValue(true);
 		vi.mocked(pty.hasDeadSession).mockReturnValue(false);
 
-		await handlers.getProjectPtyUrl({ projectId: project.id });
+		const attach = await handlers.getProjectPtyUrl({ projectId: project.id });
 
 		expect(pty.createSession).not.toHaveBeenCalled();
+		expect(attach.created).toBe(false);
+	});
+
+	it("reports an attach, not a start, when tmux still holds the shell the PTY map forgot", async () => {
+		const project = makeProject({ path: "/tmp/proj" });
+		(data.getProject as any).mockResolvedValue(project);
+		vi.mocked(pty.hasSession).mockReturnValue(false);
+		vi.mocked(pty.hasDeadSession).mockReturnValue(false);
+		vi.mocked(existsSync).mockReturnValue(true);
+		routeProjectTerminalTmux({ hasSessionExits: [0] });
+
+		const attach = await handlers.getProjectPtyUrl({ projectId: project.id });
+
+		expect(pty.createSession).toHaveBeenCalled();
+		expect(attach.created).toBe(false);
+		expect(tmuxCallsFor("has-session")).toHaveLength(1);
 	});
 
 	it("destroys dead session before creating a new one", async () => {
@@ -11685,12 +11734,90 @@ describe("handlers.getProjectPtyUrl", () => {
 	});
 });
 
+/** Answers `has-session` from a queue of exit codes, `list-panes` and `ps` with fixed output. */
+function routeProjectTerminalTmux(opts: { hasSessionExits: number[]; listPanes?: { exit: number; out: string }; ps?: string }) {
+	const exits = [...opts.hasSessionExits];
+	mockSpawn.mockImplementation((args: string[]) => {
+		const sub = args[3];
+		let exit = 0;
+		let out = "";
+		if (args[0] === "ps") out = opts.ps ?? "";
+		else if (sub === "has-session") exit = exits.length > 1 ? exits.shift()! : (exits[0] ?? 1);
+		else if (sub === "list-panes") ({ exit, out } = opts.listPanes ?? { exit: 0, out: "" });
+		return { stderr: new Response("").body, stdout: new Response(out).body, exited: Promise.resolve(exit) };
+	});
+}
+
+function tmuxCallsFor(sub: string): string[][] {
+	return mockSpawn.mock.calls.map((call) => call[0] as string[]).filter((args) => args[3] === sub);
+}
+
 describe("handlers.destroyProjectTerminal", () => {
 	beforeEach(() => vi.clearAllMocks());
 
 	it("destroys the project terminal session", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [1] });
 		await handlers.destroyProjectTerminal({ projectId: "proj-123" });
 		expect(pty.destroySession).toHaveBeenCalledWith("project-proj-123");
+	});
+
+	it("resolves only after tmux stops listing the dev3-pt session", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [0, 0, 1] });
+		await handlers.destroyProjectTerminal({ projectId: "abcdef12-3456" });
+		const probes = tmuxCallsFor("has-session");
+		expect(probes).toHaveLength(3);
+		expect(probes[0]).toContain("=dev3-pt-abcdef12");
+	});
+});
+
+describe("handlers.isProjectTerminalRunning", () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it("answers from one exact has-session probe, with no pane or process read", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [0] });
+		expect(await handlers.isProjectTerminalRunning({ projectId: "abcdef12-3456" })).toBe(true);
+		expect(tmuxCallsFor("has-session")[0]).toContain("=dev3-pt-abcdef12");
+		expect(tmuxCallsFor("list-panes")).toHaveLength(0);
+		expect(mockSpawn.mock.calls.some((call) => (call[0] as string[])[0] === "ps")).toBe(false);
+	});
+
+	it("is false when tmux has no session", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [1] });
+		expect(await handlers.isProjectTerminalRunning({ projectId: "abcdef12-3456" })).toBe(false);
+	});
+});
+
+describe("handlers.getProjectTerminalState", () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it("reports no session when tmux has none", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [1] });
+		expect(await handlers.getProjectTerminalState({ projectId: "abcdef12-3456" })).toEqual({ running: false, busyCommands: [] });
+		expect(tmuxCallsFor("list-panes")).toHaveLength(0);
+	});
+
+	it("names each busy pane: a non-shell command, or a shell that gave up the foreground", async () => {
+		routeProjectTerminalTmux({
+			hasSessionExits: [0],
+			listPanes: { exit: 0, out: "11\tzsh\n12\t-zsh\n13\tvim\n14\tbash\n" },
+			ps: "11 11 11\n12 12 12\n14 14 99\n",
+		});
+		expect(await handlers.getProjectTerminalState({ projectId: "abcdef12-3456" })).toEqual({ running: true, busyCommands: ["vim", "bash"] });
+		const listArgs = tmuxCallsFor("list-panes")[0];
+		expect(listArgs).toContain("-s");
+		expect(listArgs).toContain("=dev3-pt-abcdef12");
+		const psCall = mockSpawn.mock.calls.map((call) => call[0] as string[]).find((args) => args[0] === "ps");
+		expect(psCall).toEqual(["ps", "-o", "pid=,pgid=,tpgid=", "-p", "11,12,13,14"]);
+	});
+
+	it("reports an unknown pane state when ps returns nothing for a shell pane", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [0], listPanes: { exit: 0, out: "11\tzsh\n" }, ps: "" });
+		expect(await handlers.getProjectTerminalState({ projectId: "abcdef12-3456" })).toEqual({ running: true, busyCommands: null });
+	});
+
+	it("reports an unknown pane state when list-panes fails", async () => {
+		routeProjectTerminalTmux({ hasSessionExits: [0], listPanes: { exit: 1, out: "" } });
+		expect(await handlers.getProjectTerminalState({ projectId: "abcdef12-3456" })).toEqual({ running: true, busyCommands: null });
 	});
 });
 
@@ -12083,6 +12210,30 @@ describe("handlers.spawnAgentInTask", () => {
 		// 3rd arg is the per-launch accountId (undefined here → registry default);
 		// 4th is the launch env, which decides the Claude config dir the trust lands in.
 		expect(agents.ensureClaudeTrust).toHaveBeenCalledWith("/tmp/wt", project.path, undefined, expect.any(Object));
+	});
+
+	describe("ensureAgentTrust account id", () => {
+		const TRUST_ARGS = ["/tmp/wt", "/tmp/proj"] as const;
+
+		it("does not hand a non-Claude account id to the Claude trust lookup", async () => {
+			await ensureAgentTrust(...TRUST_ARGS, "agy", "agy-account-1", false, "agy");
+			expect(agents.ensureClaudeTrust).toHaveBeenCalledWith("/tmp/wt", "/tmp/proj", null, undefined);
+		});
+
+		it("keeps the account id for a Claude launch", async () => {
+			vi.mocked(agents.isClaudeCommand).mockImplementation(((cmd: string) => cmd === "claude") as never);
+			try {
+				await ensureAgentTrust(...TRUST_ARGS, "claude", "claude-account-1", false, "claude");
+				expect(agents.ensureClaudeTrust).toHaveBeenCalledWith("/tmp/wt", "/tmp/proj", "claude-account-1", undefined);
+			} finally {
+				vi.mocked(agents.isClaudeCommand).mockImplementation((() => false) as never);
+			}
+		});
+
+		it("leaves an unset account id unset for any agent", async () => {
+			await ensureAgentTrust(...TRUST_ARGS, "agy", undefined, false, "agy");
+			expect(agents.ensureClaudeTrust).toHaveBeenCalledWith("/tmp/wt", "/tmp/proj", undefined, undefined);
+		});
 	});
 
 	// The tmux pane registry is what recovery reconciles against live tmux panes,
@@ -15390,6 +15541,27 @@ describe("launchTaskPty", () => {
 			expect(setupIndex).toBeGreaterThanOrEqual(0);
 			expect(splitIndex).toBeGreaterThanOrEqual(0);
 			expect(setupIndex).toBeLessThan(splitIndex);
+		} finally {
+			writeSpy.mockRestore();
+		}
+	});
+
+	it("behind a setup script, only the agent script exports the agy account HOME", async () => {
+		const project = makeProject({ setupScript: "bun install" });
+		const task = makeTask();
+		const home = "/accounts/agy/acc-1/home";
+		const extraEnv = { HOME: home, DEV3_AGY_ACCOUNT_DIR: "/accounts/agy/acc-1", DEV3_AGY_ACCOUNT_ID: "acc-1" };
+		vi.mocked(agents.resolveCommandForAgent).mockResolvedValueOnce({ command: "agy", agent: { id: "builtin-agy", baseCommand: "agy" }, extraEnv } as never);
+		const writeSpy = vi.spyOn(Bun, "write").mockResolvedValue(undefined as never);
+
+		try {
+			await launchTaskPty(project, task, "/tmp/wt", "builtin-agy", null, true);
+
+			const bodies = [...privateScriptWrites().map(([, body]) => body), ...writeSpy.mock.calls.map(([, body]) => String(body))];
+			const withHome = bodies.filter((body) => body.includes(`export HOME='${home}'`));
+			expect(withHome).toHaveLength(1);
+			expect(withHome[0]).toContain("agy");
+			expect(bodies.some((body) => body.includes("export DEV3_TASK_ID") && !body.includes("DEV3_AGY_ACCOUNT_ID"))).toBe(true);
 		} finally {
 			writeSpy.mockRestore();
 		}
@@ -19751,7 +19923,7 @@ describe("handlers.getProjectPtyUrl — virtual board guard", () => {
 	it("opens a project terminal for a normal git project (guard does not over-fire)", async () => {
 		vi.mocked(data.getProject).mockResolvedValue(makeProject({ path: "/tmp/real-repo" }));
 		vi.mocked(existsSync).mockReturnValue(true);
-		const url = await handlers.getProjectPtyUrl({ projectId: "proj-1" });
+		const { url } = await handlers.getProjectPtyUrl({ projectId: "proj-1" });
 		expect(url).toContain("session=project-proj-1");
 	});
 });
@@ -20172,5 +20344,18 @@ describe("handlers.rendererHeartbeat", () => {
 
 		await handlers.rendererHeartbeatStop({ clientId: "remote-tab" });
 		expect(sampleClients(Date.now())).toEqual([]);
+	});
+});
+
+describe("replayed agent-request dialogs", () => {
+	it("keep the asking task's id, so a variant's link opens that variant after a reload", async () => {
+		const { createAgentRequest, resolveAgentRequest, _resetAgentRequestsForTests } = await import("../agent-requests");
+		_resetAgentRequestsForTests();
+		const requester = { taskId: "asker-7-2", seq: 7, title: "Asker", senderId: null, variantIndex: 2, projectId: "proj-1", sameBoard: true };
+		const subject = buildTaskDialogSubject(makeTask({ id: "task-1" }), makeProject());
+		const { requestId } = createAgentRequest("cancel", "task-1", "proj-1", { dialog: { taskTitle: "t", subject, requester } });
+		const [replayed] = await handlers.listPendingCancellationRequests();
+		expect(replayed.requester).toEqual({ seq: 7, title: "Asker", taskId: "asker-7-2", variantIndex: 2, projectId: "proj-1", sameBoard: true });
+		resolveAgentRequest(requestId, { approved: false });
 	});
 });

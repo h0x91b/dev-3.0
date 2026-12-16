@@ -12,6 +12,7 @@ import type { Dev3RunKind, Dev3RunLog, Dev3RunView } from "../dev3-task-runs";
 import type { AutoAccountPreview } from "../account-routing";
 import type { AccountLoginState, AgentAccount, AgentAccountKind, AgentAccountsState, ClaudePickLaunches, ClaudeSlotModels, PinnedClaudeLogin, ProjectClaudeLogin } from "../agent-accounts";
 import type { TerminalBackendIdentity } from "../terminal-backend-identity";
+import type { SelectionQuoteResult } from "../selection-quote";
 import type { TaskPaneState, TaskPaneAction, TmuxCloseWindowResult } from "../task-panes";
 import type { DeepLinkNav } from "../deep-link";
 import type { TaskPrRefPreview, TaskPrRefResolution } from "../task-refs";
@@ -58,7 +59,7 @@ import type { NoteSource } from "./task-notes";
 import type { BranchStatus, MergeRoute, TaskDiffMode, TaskDiffResponse, UnsavedWork } from "./git-status";
 import type { PRCheckInfo, PRCIStatus, PRInfo, PRMergeState, PRReviewDecision, PRReviewState, RefreshTaskPrStatusResult, ReviewedPullRequest, TaskPRCommentsPayload } from "./pull-requests";
 import type { ExposedPort, PortInfo, ResourceUsage, SystemLoadSnapshot, SystemMemorySnapshot, WorktreeDiskUsage, WorktreeOrphanGroup } from "./system-resources";
-import type { PtyThroughputStats, TmuxLayout, TmuxSessionInfo, TmuxWindowEntry } from "./tmux";
+import type { ProjectPtyAttach, ProjectTerminalState, PtyThroughputStats, TmuxLayout, TmuxSessionInfo, TmuxWindowEntry } from "./tmux";
 import type { DevServerStatus, DevServerSummary } from "./dev-server";
 import type { RemoteAccessStatus, RemoteNetInterface } from "./remote";
 import type { AgentCheckResult, AgentSkillInfo, HarnessReadinessReport, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, RuntimeVersions, TmuxRestartImpact, TmuxServerNotice } from "./environment";
@@ -695,9 +696,10 @@ export type AppRPCSchema = {
 				params: { kind: AgentAccountKind; accountId: string; label?: string; baseUrl?: string; apiKey?: string; model?: string; slotModels?: ClaudeSlotModels; envText?: string };
 				response: AgentAccount;
 			};
-			/** Start or join the in-app sign-in terminal for a managed account (one per CLI). `created`: this call made the record, it did not join one. */
+			/** Start or join the in-app sign-in terminal for a managed account (one per CLI). `created`: this call made the record, it did not join one.
+			 *  `accountId` (agy only): sign an existing account in again instead of staging a new one. */
 			startAccountLogin: {
-				params: { kind: AgentAccountKind; remoteViewer: boolean };
+				params: { kind: AgentAccountKind; remoteViewer: boolean; accountId?: string };
 				response: AccountLoginState & { created: boolean };
 			};
 			/** Run the login command of a sign-in that is still "ready"; nothing starts before this call. */
@@ -727,7 +729,7 @@ export type AppRPCSchema = {
 				params: { loginId: string };
 				response: AccountLoginState;
 			};
-			/** `accountId: "auto"` makes the usage-balanced router the default (claude/codex). */
+			/** `accountId: "auto"` makes the usage-balanced router the default (claude/codex/agy). */
 			setActiveAgentAccount: {
 				params: { kind: AgentAccountKind; accountId: string | null };
 				response: void;
@@ -739,7 +741,7 @@ export type AppRPCSchema = {
 			};
 			/** What Auto would pick for a launch right now; null for a harness Auto cannot route. */
 			previewAutoAccount: {
-				params: { kind: AgentAccountKind; projectId?: string | null };
+				params: { kind: AgentAccountKind; projectId?: string | null; model?: string | null };
 				response: AutoAccountPreview | null;
 			};
 			removeAgentAccount: {
@@ -1129,11 +1131,22 @@ export type AppRPCSchema = {
 			};
 			getProjectPtyUrl: {
 				params: { projectId: string };
-				response: string;
+				response: ProjectPtyAttach;
 			};
+			/** Ends the Repo terminal's tmux session and resolves once tmux no longer lists it. */
 			destroyProjectTerminal: {
 				params: { projectId: string };
 				response: void;
+			};
+			/** Whether the Repo terminal still runs, and which panes run something other than a shell. */
+			getProjectTerminalState: {
+				params: { projectId: string };
+				response: ProjectTerminalState;
+			};
+			/** Whether the Repo terminal's tmux session exists; the header dot's cheap read. */
+			isProjectTerminalRunning: {
+				params: { projectId: string };
+				response: boolean;
 			};
 			/** Spawn a fresh scratch op in the built-in Operations board, launched with the default agent. */
 			openQuickShell: {
@@ -1429,9 +1442,9 @@ export type AppRPCSchema = {
 				params: { url: string };
 				response: DeepLinkNav | null;
 			};
-			/** Resolve a `<seq:N>` / `<pr:N>` reference; a bare one uses `contextProjectId`. */
+			/** Resolve a `<seq:N>` / `<pr:N>` reference; a bare one uses `contextProjectId`, `taskId` names a variant. */
 			resolveTaskPrRef: {
-				params: { ref: string; contextProjectId?: string };
+				params: { ref: string; contextProjectId?: string; taskId?: string };
 				response: TaskPrRefResolution | null;
 			};
 			/** Hover preview of a reference; `fresh` re-reads a PR from GitHub. */
@@ -1791,6 +1804,10 @@ export type AppRPCSchema = {
 			exitCopyModeAllPanes: {
 				params: { taskId: string; typedKey?: boolean };
 				response: { panesExited: number; panesKept: number };
+			};
+			quoteTerminalSelection: {
+				params: { taskId: string; text: string };
+				response: SelectionQuoteResult;
 			};
 			tmuxPanesInMode: {
 				params: { taskId: string };

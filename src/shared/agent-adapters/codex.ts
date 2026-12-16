@@ -185,6 +185,7 @@ export const codexAdapter: AgentAdapter = {
 	},
 
 	hooksReportPermissionWaits: true,
+	hooksReportPromptSubmissions: true,
 
 	hooksSpec() {
 		return { kind: "codex" };

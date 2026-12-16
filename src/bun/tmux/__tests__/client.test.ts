@@ -721,6 +721,50 @@ describe("sendKeysGuarded — one server command list, no check/send window", ()
 		});
 	});
 
+	// tmux brackets a paste only for an app that asked for DEC 2004; measured on 3.6a, a bash
+	// pane given `> victim.txt was changed` + LF truncated victim.txt to 0 bytes. Neither the
+	// program name (dev3 agents report the wrapper's `zsh`) nor the mouse flags (Codex under
+	// `--no-alt-screen` tracks no mouse; nested tmux and stuck modes do) tell an agent from a
+	// shell, so the guard checks the wrapper's agent-live flag, in the SAME guard as the paste.
+	it("ANDs a pane-flag condition into the one guard", async () => {
+		const { client, spawnFn } = makeClient({ stdout: "dev3-pane-input-sent\n" });
+		await client.sendKeysGuarded({ ...GUARDED, chunks: [{ literal: "> x\n" }], requirePaneFlag: "@dev3_agent_live" });
+
+		const argv = guardedArgv(spawnFn);
+		const flag = "#{==:#{@dev3_agent_live},1}";
+		expect(argv[7]).toBe(
+			"#{&&:#{&&:#{==:#{@dev3_server_token},srv-token-1}," +
+				"#{&&:#{==:#{session_name},dev3-task-abc12345}," +
+				`#{&&:#{==:#{pane_dead},0},#{==:#{pane_in_mode},0}}}},${flag}}`,
+		);
+		expect(argv[9]).toContain(` dev3-pane-input-no-flag:#{!:${flag}}'`);
+	});
+
+	it("reports refusedNoFlag when the else branch says the flag was not set", async () => {
+		const shell = makeClient({ stdout: "dev3-pane-input-in-mode:1 dev3-pane-input-no-flag:1\n" });
+		await expect(
+			shell.client.sendKeysGuarded({ ...GUARDED, chunks: [{ literal: "x" }], requirePaneFlag: "@dev3_agent_live" }),
+		).resolves.toEqual({ sent: false, inMode: true, refusedNoFlag: true });
+		const foreign = makeClient({ stdout: "dev3-pane-input-in-mode:0 dev3-pane-input-no-flag:0\n" });
+		await expect(
+			foreign.client.sendKeysGuarded({ ...GUARDED, chunks: [{ literal: "x" }], requirePaneFlag: "@dev3_agent_live" }),
+		).resolves.toEqual({ sent: false, inMode: false });
+	});
+
+	it("leaves the guard untouched without requirePaneFlag", async () => {
+		const { client, spawnFn } = makeClient({ stdout: "dev3-pane-input-sent\n" });
+		await client.sendKeysGuarded({ ...GUARDED, chunks: [{ literal: "x" }] });
+		expect(guardedArgv(spawnFn)[7]).not.toContain("@dev3_agent_live");
+		expect(guardedArgv(spawnFn)[9]).not.toContain("dev3-pane-input-no-flag");
+	});
+
+	it("refuses a pane flag that is not a plain user option", async () => {
+		const { client } = makeClient({ stdout: "dev3-pane-input-sent" });
+		await expect(
+			client.sendKeysGuarded({ ...GUARDED, chunks: [{ literal: "x" }], requirePaneFlag: "@x},#{1" }),
+		).rejects.toThrow("unsafe tmux pane flag");
+	});
+
 	// An unknown pane arrives as a false guard, not as an error — proved live. A non-zero
 	// exit is some OTHER tmux failure, and that is what throws.
 	it("throws a TmuxError for a tmux failure that is not a false guard", async () => {

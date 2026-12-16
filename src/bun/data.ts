@@ -1700,6 +1700,7 @@ function applyTaskUpdate(
 	// A finished task has nobody left to message: its `dev3 pr watch` subscriptions end with it.
 	const endsTask = statusChanged && (updates.status === "completed" || updates.status === "cancelled");
 	const updatesWithLifecycle: Partial<Task> = {
+		...(currentTask.usageLimit && (renderedColumnChanged || updates.hibernated) ? { usageLimit: undefined } : {}),
 		...updates,
 		...(lifecycleStartedAt ? { lifecycleStartedAt } : {}),
 		...(endsTask ? { prWatches: null } : {}),

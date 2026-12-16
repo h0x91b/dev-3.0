@@ -30,6 +30,7 @@ import { forgetAgyTask } from "../../agy-session-state";
 import { forgetTaskExitState } from "../../extra-agent-exit-state";
 import { prepareOpenCodeLaunch, stopOpenCodeServer, stopOpenCodeServers, writeOpenCodeLaunchScript } from "../../opencode-server";
 import { getPushMessage, buildCmdScript, generatedScriptLaunch, log, writeLaunchScript } from "../shared-pure";
+import { agentLiveFlag } from "../../agent-live-flag";
 import { giveWindowRoom, splitAgentColumnPane } from "../../agent-column";
 import { reapplyMainHalfLayout } from "../../main-half-layout";
 import { applyAgentHooksToCommand, ensureAgentTrust, launchTaskPty, notifyBedrockProfileMissing, launchRunScriptPath, notifyStaleAccountDropped, openCodeServerEnv, setupAgentScriptPath } from "./task-launch";
@@ -540,7 +541,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					}
 					const scriptPath = dev3TaskTempPath(task.id, `resume-pane-${i}.sh`);
 					// Export the project env too, like a fresh spawn: a split pane otherwise inherits the main pane's.
-					const resumeScript = buildCmdScript(resumeCmd, paneEnv, { keepShell: true });
+					const resumeScript = buildCmdScript(resumeCmd, paneEnv, { keepShell: true, agentLiveFlag: agentLiveFlag({ baseCommand: resumeBaseCmd, family: resumeAgentFamily, tmuxBackend: taskTerminalBackendIdentity(task) === "tmux" }) });
 					if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, resumeScript);
 					else await writeLaunchScript(scriptPath, resumeScript, { private: true });
 					const wrappedCmd = `bash "${scriptPath}"`;

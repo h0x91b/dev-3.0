@@ -77,7 +77,10 @@ function PriorityPicker({ selected, onSelect, onClose, anchorEl }: PriorityPicke
 			// a popover behind the modal that opened it is simply invisible.
 			className="fixed z-[9999] bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active overflow-hidden py-1 max-w-[calc(100vw-1rem)]"
 			style={{ top: pos.top, left: pos.left, width: 200, visibility: visible ? "visible" : "hidden" }}
+			// A portal still bubbles through the React tree: without this, the arrows that
+			// move between levels would also walk the tree/table row that hosts the badge.
 			onClick={(e) => e.stopPropagation()}
+			onKeyDown={(e) => e.stopPropagation()}
 		>
 			<PriorityList selected={selected} onSelect={onSelect} />
 		</div>,

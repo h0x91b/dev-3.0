@@ -99,7 +99,7 @@ export function recordTerminalPromptSubmission(
 	// Before every filter: a stranded peer message is an envelope, and the agent
 	// reporting it submitted is the only proof that box is free again.
 	releaseStrandedAgentMessagesOnSubmission(task.id, prompt);
-	releaseMergeOfferHoldOnSubmission(task.id, prompt);
+	releaseMergeOfferHoldOnSubmission(project, task.id, prompt);
 	const text = normalizeSubmittedPrompt(prompt);
 	if (!text) return "empty";
 	if (isDev3EnvelopeText(text)) return "envelope";

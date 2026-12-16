@@ -64,18 +64,39 @@ export interface PinchZoom {
 	animated: boolean;
 }
 
+/** One zoom shared by several {@link usePinchZoom} surfaces — the compare panes, which must move as one. */
+export interface SharedZoom {
+	t: ZoomTransform;
+	setT: (t: ZoomTransform) => void;
+	animated: boolean;
+	setAnimated: (on: boolean) => void;
+}
+
+export function useSharedZoom(): SharedZoom {
+	const [t, setT] = useState<ZoomTransform>(IDENTITY);
+	const [animated, setAnimated] = useState(true);
+	return { t, setT, animated, setAnimated };
+}
+
 /**
  * Pinch-to-zoom + drag-to-pan + double-tap gesture handling via Pointer Events,
  * so it works identically for touch (mobile / remote browser) and mouse/trackpad
  * (desktop). Two pointers pinch-zoom around their midpoint; a single pointer pans
  * once zoomed; a double-tap toggles between fit and DOUBLE_TAP_SCALE; ctrl-wheel
  * (trackpad pinch) zooms toward the cursor. When `enabled` is false the hook is
- * inert and the transform stays at identity.
+ * inert and the transform stays at identity. Given `shared`, the transform is that
+ * state instead of the hook's own, so same-sized surfaces zoom and pan together.
  */
-export function usePinchZoom(enabled: boolean): PinchZoom {
-	const [t, setT] = useState<ZoomTransform>(IDENTITY);
-	const [animated, setAnimated] = useState(true);
+export function usePinchZoom(enabled: boolean, shared?: SharedZoom): PinchZoom {
+	const [ownT, setOwnT] = useState<ZoomTransform>(IDENTITY);
+	const [ownAnimated, setOwnAnimated] = useState(true);
+	const t = shared ? shared.t : ownT;
+	const animated = shared ? shared.animated : ownAnimated;
+	const setT = shared ? shared.setT : setOwnT;
+	const setAnimated = shared ? shared.setAnimated : setOwnAnimated;
 	const [node, setNode] = useState<HTMLElement | null>(null);
+	const settersRef = useRef({ setT, setAnimated });
+	settersRef.current = { setT, setAnimated };
 
 	const tRef = useRef(t);
 	tRef.current = t;
@@ -83,17 +104,19 @@ export function usePinchZoom(enabled: boolean): PinchZoom {
 	enabledRef.current = enabled;
 
 	const reset = useCallback(() => {
-		setAnimated(true);
-		setT(IDENTITY);
+		settersRef.current.setAnimated(true);
+		settersRef.current.setT(IDENTITY);
 	}, []);
 
 	// Snap back to identity whenever gestures get disabled (e.g. leaving fit mode).
 	useEffect(() => {
-		if (!enabled) setT(IDENTITY);
+		if (!enabled) settersRef.current.setT(IDENTITY);
 	}, [enabled]);
 
 	useEffect(() => {
 		if (!node) return;
+		const setT = (next: ZoomTransform) => settersRef.current.setT(next);
+		const setAnimated = (on: boolean) => settersRef.current.setAnimated(on);
 
 		const pointers = new Map<number, { x: number; y: number }>();
 		let pinch: { dist: number; t: ZoomTransform; midX: number; midY: number } | null = null;

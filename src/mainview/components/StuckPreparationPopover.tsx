@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { STUCK_PREPARATION_FETCH_THRESHOLD_MS, type Task } from "../../shared/types";
 import { useT } from "../i18n";
+import { TaskSeqLink } from "./TaskSeqLink";
 import { api } from "../rpc";
 
 const TICK_INTERVAL_MS = 5_000;
@@ -227,8 +228,8 @@ function StuckPreparationPopover({ tasks, thresholdMsOverride, forcePlatformMac 
 					<div id="stuck-prep-popover-title" className="text-sm font-semibold text-fg truncate">
 						{t("stuckPrep.popoverTitle")}
 					</div>
-					<div className="text-xs text-fg-3 truncate mt-0.5" title={taskTitle}>
-						{taskTitle}
+					<div className="text-xs text-fg-3 truncate mt-0.5">
+						<TaskSeqLink seq={stuck.seq} projectId={stuck.projectId} taskId={stuck.id} label={taskTitle} appearance="title" hint={taskTitle} />
 					</div>
 				</div>
 			</div>

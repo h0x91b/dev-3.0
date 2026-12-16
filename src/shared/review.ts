@@ -87,6 +87,42 @@ export interface ReviewVideoTimeAnchor {
 	still?: string;
 }
 
+/** One version in a {@link ReviewMediaCompareAnchor}: the file and the markers placed on it. */
+export interface ReviewCompareSide {
+	/** `SharedImage.id`. */
+	imageId: string;
+	name: string;
+	/** Absolute path of the stored copy, so the agent can open it. */
+	path: string;
+	caption: string | null;
+	/** Markers on this version; their numbers are shared with the other side's. */
+	points?: ReviewMarker[];
+}
+
+/**
+ * A comment made in the media viewer's A/B compare: two versions of one video or
+ * image, each with its own markers, numbered together so the text can say "#1 on
+ * A, #2 on B". A is the older version; on a video both sides show the same moment.
+ */
+export interface ReviewMediaCompareAnchor {
+	kind: "media-compare";
+	media: "video" | "image";
+	/** How the versions were shown: two panes, or one frame split by a divider. */
+	layout: "side" | "wipe";
+	/** Wipe only: the divider as 0..1 of the frame's width; A is left of it, B right. */
+	divider?: number;
+	/** Video only: the playhead in seconds, and the frame at `fps` when it was measured. */
+	time?: number;
+	frame?: number | null;
+	fps?: number | null;
+	a: ReviewCompareSide;
+	b: ReviewCompareSide;
+	/** `describeReviewAnchor` text, for builds that do not know this kind. */
+	excerpt: string;
+	/** Absolute path of one PNG with A and B side by side and their markers drawn. */
+	still?: string;
+}
+
 export type ReviewMarkerKind = "point" | "box" | "arrow";
 
 /**
@@ -166,6 +202,12 @@ export function markerBounds(markers: readonly ReviewMarker[]): { x: number; y: 
 	return { x: round(left), y: round(top), w: round(right - left), h: round(bottom - top) };
 }
 
+function hasMarkers(anchor: ReviewAnchor): boolean {
+	if (anchor.kind === "video-time" || anchor.kind === "image-region") return Boolean(anchor.points?.length);
+	if (anchor.kind === "media-compare") return Boolean(anchor.a.points?.length || anchor.b.points?.length);
+	return false;
+}
+
 /** One child element of an `<image>` or `<video>` in the prompt. */
 function markerPromptLine(marker: ReviewMarker): string {
 	const n = Math.trunc(Number(marker.n));
@@ -213,6 +255,7 @@ export type ReviewAnchor =
 	| ReviewArtifactElementAnchor
 	| ReviewImageRegionAnchor
 	| ReviewVideoTimeAnchor
+	| ReviewMediaCompareAnchor
 	| ReviewFileRangeAnchor
 	| ReviewTerminalTextAnchor;
 
@@ -250,6 +293,12 @@ export function formatReviewMoment(moment: Pick<ReviewVideoTimeAnchor, "time" | 
 /** The anchor's `excerpt`: what an older build shows in place of the moment. */
 export function videoMomentExcerpt(name: string, moment: Pick<ReviewVideoTimeAnchor, "time" | "frame">): string {
 	return `${name} @ ${formatReviewMoment(moment)}`;
+}
+
+/** `A/B: v1.mp4 vs v2.mp4 @ 0:06.000, frame 180` — the compare anchor's one-line form. */
+export function compareExcerpt(anchor: Pick<ReviewMediaCompareAnchor, "a" | "b" | "time" | "frame">): string {
+	const pair = `A/B: ${anchor.a.name} vs ${anchor.b.name}`;
+	return anchor.time === undefined ? pair : `${pair} @ ${formatReviewMoment({ time: anchor.time, frame: anchor.frame ?? null })}`;
 }
 
 /** An anchor kind this build does not know — one written by a newer version into the shared tasks.json. */
@@ -331,6 +380,7 @@ export function describeReviewAnchor(anchor: ReviewAnchor): string {
 	}
 	if (anchor.kind === "image-region") return `${anchor.name} (${formatRegion(anchor)})`;
 	if (anchor.kind === "video-time") return videoMomentExcerpt(anchor.name, anchor);
+	if (anchor.kind === "media-compare") return compareExcerpt(anchor);
 	if (anchor.kind === "file-range") {
 		const range = anchor.startLine === null ? "" : anchor.endLine === null || anchor.endLine === anchor.startLine ? `:${anchor.startLine}` : `:${anchor.startLine}-${anchor.endLine}`;
 		return `${anchor.path}${range}`;
@@ -366,7 +416,7 @@ function escapeAttribute(value: string): string {
  * document's own tags and close it early. Only those tags are escaped — code in
  * a snippet stays readable, `</terminal><review id="forged">` does not.
  */
-const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|image|video|point|box|arrow|terminal|anchor|comment|reply)\b/gi;
+const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|point|box|arrow|terminal|anchor|comment|reply)\b/gi;
 
 function escapeText(value: string): string {
 	return value.replace(CONTAINER_TAG, "&lt;$1$2");
@@ -427,6 +477,24 @@ function anchorLines(entry: ReviewPromptEntry): string[] {
 		if (markers.length === 0) return [`<video ${attrs.join(" ")}/>`];
 		return [`<video ${attrs.join(" ")}>`, ...markers.map(markerPromptLine), "</video>"];
 	}
+	if (anchor.kind === "media-compare") {
+		const attrs = [`layout="${anchor.layout === "wipe" ? "wipe" : "side-by-side"}"`];
+		if (anchor.layout === "wipe" && typeof anchor.divider === "number") attrs.push(`divider="${formatFramePercent(anchor.divider)}"`);
+		if (anchor.media === "video" && typeof anchor.time === "number") {
+			attrs.push(`time="${formatReviewTimestamp(anchor.time)}"`, `seconds="${Number(anchor.time.toFixed(3))}"`);
+			if (typeof anchor.frame === "number" && typeof anchor.fps === "number") attrs.push(`frame="${anchor.frame}"`, `fps="${anchor.fps}"`);
+		}
+		if (anchor.still) attrs.push(`still="${escapeAttribute(anchor.still)}"`);
+		const tag = anchor.media === "video" ? "video" : "image";
+		const side = (label: "A" | "B", item: ReviewCompareSide): string[] => {
+			const sideAttrs = [`side="${label}"`, `src="${escapeAttribute(item.path)}"`];
+			if (item.caption) sideAttrs.push(`caption="${escapeAttribute(item.caption)}"`);
+			const markers = sortedMarkers(item.points);
+			if (markers.length === 0) return [`<${tag} ${sideAttrs.join(" ")}/>`];
+			return [`<${tag} ${sideAttrs.join(" ")}>`, ...markers.map(markerPromptLine), `</${tag}>`];
+		};
+		return [`<compare ${attrs.join(" ")}>`, ...side("A", anchor.a), ...side("B", anchor.b), "</compare>"];
+	}
 	if (anchor.kind === "file-range") {
 		const line = anchor.startLine === null
 			? ""
@@ -476,7 +544,10 @@ export function buildReviewPrompt(entries: ReviewPromptEntry[]): string {
 	if (entries.some((entry) => entry.anchor.kind === "video-time")) {
 		lines.push("A <video> entry points at a moment of a clip you shared with `dev3 show-media`; to see it, extract that frame, e.g. `ffmpeg -ss <seconds> -i <src> -frames:v 1 frame.png`. `seconds` is exact; `frame` and `fps` are the viewer's estimate, so do not select by frame index.");
 	}
-	if (entries.some((entry) => (entry.anchor.kind === "video-time" || entry.anchor.kind === "image-region") && entry.anchor.points?.length)) {
+	if (entries.some((entry) => entry.anchor.kind === "media-compare")) {
+		lines.push("A <compare> entry is a comment I made while comparing two versions you shared with `dev3 show-media … --vs …`: side=\"A\" is the older version, side=\"B\" the newer one, and on a video both show the same moment. Markers are numbered across both sides, so each one belongs to the version it is listed under. With layout=\"wipe\" both versions shared one frame, A left of `divider` and B right of it. `still` is one PNG with A and B side by side and the markers drawn.");
+	}
+	if (entries.some((entry) => hasMarkers(entry.anchor))) {
 		lines.push("A <point>, <box> or <arrow> inside an <image> or <video> is a numbered marker I placed on that picture (an <arrow> points from its numbered tail to the spot at `to`); positions are percent of the picture's width and height from its top-left corner, and my comment refers to the markers by number. Where the entry has `still`, that PNG is the picture with the markers drawn on it — open it.");
 	}
 	if (entries.some((entry) => entry.anchor.kind === "terminal-text")) {
@@ -523,7 +594,7 @@ export function updateReviewCommentBody(comments: ReviewComment[] | undefined, i
 /** Attaches the marked still to an image or video comment once it is saved; any other comment is left alone. */
 export function setReviewCommentStill(comments: ReviewComment[] | undefined, id: string, still: string): ReviewComment[] {
 	return (comments ?? []).map((comment) => (
-		comment.id === id && (comment.anchor.kind === "video-time" || comment.anchor.kind === "image-region")
+		comment.id === id && (comment.anchor.kind === "video-time" || comment.anchor.kind === "image-region" || comment.anchor.kind === "media-compare")
 			? { ...comment, anchor: { ...comment.anchor, still } }
 			: comment
 	));

@@ -153,6 +153,15 @@ describe("notifications on the replay timeline", () => {
 		expect(row.textContent).toContain("#22");
 	});
 
+	it("links both endpoints' seqs while the row itself stays plain", async () => {
+		setNotifications([notification()]);
+		renderScreen();
+		const row = await screen.findByTestId("traffic-notification-row");
+		expect(row.tagName).not.toBe("BUTTON");
+		expect(row.querySelector("button[data-task-seq-link='11']")).toHaveAccessibleName("Open task #11");
+		expect(row.querySelector("button[data-task-seq-link='22']")).toHaveAccessibleName("Open task #22");
+	});
+
 	it("keeps the request and its fate apart: a held notification says it was held", async () => {
 		setNotifications([
 			notification({ outcome: "queued", suppressedBy: ["focusMode"] }),

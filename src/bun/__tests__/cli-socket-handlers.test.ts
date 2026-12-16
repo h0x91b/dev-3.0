@@ -1116,7 +1116,7 @@ describe("task.agentHook", () => {
 	describe("a Codex turn that ends on an API error", () => {
 		const ERROR = "unexpected status 403 Forbidden: This reasoning level isn't available for the selected model.";
 
-		async function armAndFail(sessionId: string, interactive = true): Promise<Task> {
+		async function armAndFail(sessionId: string, interactive = true, message = ERROR): Promise<Task> {
 			const project = makeProject();
 			const task = makeTask({ status: "in-progress" });
 			mockAtomicHookUpdate(project, task);
@@ -1127,7 +1127,7 @@ describe("task.agentHook", () => {
 			const [input, onFailure] = calls[calls.length - 1]!;
 			expect(input).toMatchObject({ taskId: task.id, sessionId, transcriptPath: `/tmp/rollout-${sessionId}.jsonl` });
 			vi.mocked(isInteractiveCodexConversation).mockResolvedValueOnce(interactive);
-			await onFailure({ ...input, message: ERROR });
+			await onFailure({ ...input, message });
 			return task;
 		}
 
@@ -1140,6 +1140,11 @@ describe("task.agentHook", () => {
 				taskId: task.id, projectId: project.id, sessionId: "own-session", event: "UserPromptSubmit", transcriptPath: "/etc/hosts",
 			}));
 			expect(codexTurnWatches.observe).not.toHaveBeenCalled();
+		});
+
+		it("attaches a usage limit when parking a failed Codex turn", async () => {
+			await armAndFail("limited-turn", true, "You’ve hit your usage limit. Try again later.");
+			expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", usageLimit: {} }));
 		});
 
 		it("parks the task in user-questions and names the error", async () => {
@@ -1397,9 +1402,39 @@ describe("task.claudeStopFailure", () => {
 		}));
 
 		expect((response.data as { task: Task }).task.status).toBe("user-questions");
-		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", skipQuestionsBadge: true }));
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", skipQuestionsBadge: true, usageLimit: expect.any(Object) }));
 		expect(pushCliAttention).not.toHaveBeenCalled(); // not suppressed → pushed live
 		expect(notifyFromCliDesktop).toHaveBeenCalledWith(expect.objectContaining({ body: LIMIT_MESSAGE }));
+	});
+
+	it("checks the error details when the last reply has no limit sentence", async () => {
+		const project = makeProject();
+		const task = makeTask({ status: "user-questions" });
+		stub(project, task);
+		await handleRequest(makeRequest("task.claudeStopFailure", {
+			taskId: task.id, projectId: project.id, error: "rate_limit",
+			lastAssistantMessage: "Working", errorDetails: LIMIT_MESSAGE,
+		}));
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ ifStatus: "user-questions", usageLimit: expect.any(Object) }));
+	});
+
+	it("fills a missing reset from the error details without losing the limit marker", async () => {
+		const project = makeProject();
+		const task = makeTask({ status: "user-questions" });
+		stub(project, task);
+		vi.setSystemTime(new Date("2026-12-16T10:00Z"));
+		try {
+			for (const errorDetails of [LIMIT_MESSAGE, "HTTP 429"]) {
+				await handleRequest(makeRequest("task.claudeStopFailure", {
+					taskId: task.id, projectId: project.id, error: "rate_limit",
+					lastAssistantMessage: "You've hit your session limit", errorDetails,
+				}));
+				const usageLimit = errorDetails === LIMIT_MESSAGE ? { resetsAt: Date.parse("2026-12-16T13:40Z") } : {};
+				expect(moveTask).toHaveBeenLastCalledWith(expect.objectContaining({ usageLimit }));
+			}
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("raises exactly one badge for a failed turn: its own reason, not the generic questions one", async () => {
@@ -2602,6 +2637,49 @@ describe("ui.show-image", () => {
 		const { updates } = update(task);
 		expect(updates.sharedVideos?.map((v) => v.originalPath)).toEqual(["/tmp/a.mp4"]);
 		expect(updates.sharedAudio?.map((a) => a.originalPath)).toEqual(["/tmp/b.mp3"]);
+	});
+
+	it("ui.show-media stores a --vs pair A then B and points B at A", async () => {
+		const project = makeProject();
+		const task = makeTask({ seq: 8 });
+		const pushFn = vi.fn();
+		wireShowImage(project, task, pushFn);
+		const videoSpy = vi.mocked(saveSharedClips);
+		videoSpy.mockClear();
+
+		const resp = await handleRequest(makeRequest("ui.show-media", {
+			taskId: task.id,
+			projectId: project.id,
+			images: [{ path: "/tmp/v1.mp4", caption: "old", vs: { path: "/tmp/v2.mp4", caption: "new" } }, { path: "/tmp/solo.mp4" }],
+		}));
+
+		expect(resp.ok).toBe(true);
+		expect(resp.data).toMatchObject({ stored: 3 });
+		expect(videoSpy).toHaveBeenCalledWith(project, [
+			{ path: "/tmp/v1.mp4", caption: "old" },
+			{ path: "/tmp/v2.mp4", caption: "new" },
+			{ path: "/tmp/solo.mp4", caption: undefined },
+		]);
+		const images = pushFn.mock.calls.find((c) => c[0] === "cliShowImage")?.[1].images as SharedImage[];
+		expect(images.map((i) => [i.originalPath, i.compareWith])).toEqual([
+			["/tmp/v1.mp4", undefined],
+			["/tmp/v2.mp4", "clip-/tmp/v1.mp4"],
+			["/tmp/solo.mp4", undefined],
+		]);
+	});
+
+	it("ui.show-media refuses to compare audio or unlike files before storing anything", async () => {
+		const project = makeProject();
+		const task = makeTask();
+		wireShowImage(project, task, vi.fn());
+		const videoSpy = vi.mocked(saveSharedClips);
+		videoSpy.mockClear();
+		for (const vs of ["/tmp/b.mp3", "/tmp/b.png"]) {
+			const resp = await handleRequest(makeRequest("ui.show-media", { taskId: task.id, projectId: project.id, images: [{ path: "/tmp/a.mp4", vs: { path: vs } }] }));
+			expect(resp.ok, vs).toBe(false);
+			expect(resp.error).toContain("Cannot compare");
+		}
+		expect(videoSpy).not.toHaveBeenCalled();
 	});
 
 	it("no longer answers ui.show-video", async () => {

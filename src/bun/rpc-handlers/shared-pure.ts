@@ -146,6 +146,8 @@ export function buildCmdScript(
 		shellPath?: string;
 		/** argv run on every exit with the exit code appended — `agentExitReportArgv`. */
 		exitReport?: string[];
+		/** Hold `option` at "1" in this tmux pane exactly while the agent process runs. */
+		agentLiveFlag?: { tmuxBinary: string; option: string };
 	},
 ): string {
 	const d = launchDialect();
@@ -158,13 +160,18 @@ export function buildCmdScript(
 		blankBefore: true,
 		args: [d.exitCodeArg("__EC")],
 	});
+	const live = options?.agentLiveFlag;
 	const preamble = [
 		...d.header(),
 		...(titleLine ? [titleLine] : []),
 		...exportLines,
 		...d.saveTerminalState(),
+		...(live ? d.markAgentLive(live.tmuxBinary, live.option, true) : []),
 		...d.announceAndRun(`Starting: ${tmuxCmd}`, tmuxCmd),
 		d.captureExitCode("__EC"),
+		// Unset first, then drain: a quote refused after the unset never arrives, and one that
+		// slipped in while the agent was exiting is thrown away instead of reaching the shell.
+		...(live ? [...d.markAgentLive(live.tmuxBinary, live.option, false), ...d.discardPendingInput()] : []),
 		...d.restoreTerminalState(),
 		...(options?.exitReport ? [`${d.runCommand(options.exitReport)} ${d.exitCodeArg("__EC")}`] : []),
 	];

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import en from "../i18n/translations/en";
+import { ALL_LOCALES } from "../i18n";
+import { LOCALE_DICTIONARIES } from "../i18n/dictionaries";
 import es from "../i18n/translations/es";
 import ru from "../i18n/translations/ru";
 import {
@@ -60,12 +61,11 @@ describe("settings registry", () => {
 
 	it("has translated metadata for every entry in every locale", () => {
 		for (const entry of SETTINGS_ENTRIES) {
-			expect(en, `missing English title for ${entry.id}`).toHaveProperty(entry.titleKey);
-			expect(en, `missing English description for ${entry.id}`).toHaveProperty(entry.descriptionKey);
-			expect(ru, `missing Russian title for ${entry.id}`).toHaveProperty(entry.titleKey);
-			expect(ru, `missing Russian description for ${entry.id}`).toHaveProperty(entry.descriptionKey);
-			expect(es, `missing Spanish title for ${entry.id}`).toHaveProperty(entry.titleKey);
-			expect(es, `missing Spanish description for ${entry.id}`).toHaveProperty(entry.descriptionKey);
+			for (const name of ALL_LOCALES) {
+				const locale = LOCALE_DICTIONARIES[name];
+				expect(locale[entry.titleKey], `missing ${name} title for ${entry.id}`).toBeTruthy();
+				expect(locale[entry.descriptionKey], `missing ${name} description for ${entry.id}`).toBeTruthy();
+			}
 			expect(SETTINGS_CATEGORIES.map((category) => category.id)).toContain(entry.category);
 		}
 	});

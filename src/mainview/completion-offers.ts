@@ -2,7 +2,9 @@ import { useSyncExternalStore } from "react";
 import { DEFAULT_COMPLETION_OFFER_STYLE, type ApprovalRequester, type CompletionOfferStyle } from "../shared/types";
 import type { ApprovalReason } from "../shared/approval-reason";
 import type { ConfirmOptions } from "./confirm";
+import type { Route } from "./state";
 import { requesterSeqLabel } from "./utils/approvalRequester";
+import { taskLinkSlot } from "./components/TaskSeqLink";
 
 /**
  * Completion offers the user has not answered yet: "the branch merged" and "the
@@ -39,7 +41,7 @@ export interface CompletionOffer {
 	dialogInfo?: ConfirmOptions["info"];
 	/** Agent offers only: completing keeps the task's folder, so the Dialog style says so. */
 	keepsFolder?: boolean;
-	/** Set when the style switched to Dialog while this offer waited: it keeps asking on its task. */
+	/** Set when the style switched to Dialog while this offer waited, or the user opened its task from a dialog: it keeps asking on its task. */
 	staysOnTask?: boolean;
 	/** The task has no terminal view to hold a bar (To Do): the offer asks in the dialog in either style. */
 	noTaskView?: boolean;
@@ -71,6 +73,31 @@ export interface OfferCompletionParams {
 let offers: CompletionOffer[] = [];
 const listeners = new Set<() => void>();
 let nextId = 0;
+/**
+ * Tasks whose asks the user moved to the bar, so a re-asked request waits there too.
+ * `null` while an ask is on the task; once the last one ended without the user's
+ * answer here (answered elsewhere, or withdrawn), the time it ended. An agent's
+ * retry lands within {@link RETRY_WINDOW_MS}; anything later asks in the dialog again.
+ */
+const answeredOnTask = new Map<string, number | null>();
+export const RETRY_WINDOW_MS = 60_000;
+
+function staysOnTaskFor(taskId: string): boolean {
+	if (!answeredOnTask.has(taskId)) return false;
+	const endedAt = answeredOnTask.get(taskId);
+	if (endedAt != null && Date.now() - endedAt > RETRY_WINDOW_MS) {
+		answeredOnTask.delete(taskId);
+		return false;
+	}
+	answeredOnTask.set(taskId, null);
+	return true;
+}
+
+function offerEnded(taskId: string, byUser: boolean): void {
+	if (!answeredOnTask.has(taskId) || offers.some((o) => o.taskId === taskId)) return;
+	if (byUser) answeredOnTask.delete(taskId);
+	else answeredOnTask.set(taskId, Date.now());
+}
 let style: CompletionOfferStyle = DEFAULT_COMPLETION_OFFER_STYLE;
 
 function emit() {
@@ -106,7 +133,15 @@ export function offerCompletion(params: OfferCompletionParams): Promise<Completi
 			remove(id);
 			resolve(answer);
 		};
-		const onAbort = () => settle(false);
+		const answer = (value: CompletionOfferAnswer) => {
+			if (settled) return;
+			settle(value);
+			offerEnded(params.taskId, true);
+		};
+		const onAbort = () => {
+			settle(false);
+			offerEnded(params.taskId, false);
+		};
 		params.signal?.addEventListener("abort", onAbort);
 		offers = [...offers, {
 			id,
@@ -120,8 +155,9 @@ export function offerCompletion(params: OfferCompletionParams): Promise<Completi
 			...(params.dialogInfo ? { dialogInfo: params.dialogInfo } : {}),
 			...(params.keepsFolder !== undefined ? { keepsFolder: params.keepsFolder } : {}),
 			...(params.noTaskView ? { noTaskView: true } : {}),
+			...(!params.noTaskView && staysOnTaskFor(params.taskId) ? { staysOnTask: true } : {}),
 			...(params.attachedWorktree ? { attachedWorktree: params.attachedWorktree } : {}),
-			answer: settle,
+			answer,
 		}];
 		emit();
 	});
@@ -143,11 +179,15 @@ export function getCompletionOfferStyle(): CompletionOfferStyle {
 	return style;
 }
 
-/** The strip, bell and screen-reader title for an offer: names the asking task when another one asked. */
-export function completionOfferTitle(offer: Pick<CompletionOffer, "kind" | "requester">, t: (key: "completionStrip.agentTitle" | "completionStrip.agentTitleFromTask" | "completionStrip.agentTitleFromBoard" | "completionStrip.mergedTitle", vars?: Record<string, string>) => string): string {
+/**
+ * The strip, bell and screen-reader title for an offer: names the asking task when another one asked.
+ * `linked` puts its seq in as the `from` `taskLinkSlot`, for a surface that renders it as a link.
+ */
+export function completionOfferTitle(offer: Pick<CompletionOffer, "kind" | "requester">, t: (key: "completionStrip.agentTitle" | "completionStrip.agentTitleFromTask" | "completionStrip.agentTitleFromBoard" | "completionStrip.mergedTitle", vars?: Record<string, string>) => string, linked = false): string {
 	if (offer.kind !== "agent") return t("completionStrip.mergedTitle");
 	if (!offer.requester) return t("completionStrip.agentTitle");
-	const seq = requesterSeqLabel(offer.requester);
+	const seqLabel = requesterSeqLabel(offer.requester);
+	const seq = linked ? taskLinkSlot("from", seqLabel) : seqLabel;
 	// The strip sits on the target task, so only another board needs naming there.
 	return offer.requester.projectName && !offer.requester.sameBoard
 		? t("completionStrip.agentTitleFromBoard", { seq, board: offer.requester.projectName })
@@ -161,6 +201,71 @@ export function completionOfferTitle(offer: Pick<CompletionOffer, "kind" | "requ
 export function offerAsksInDialog(offer: Pick<CompletionOffer, "staysOnTask" | "noTaskView">, current: CompletionOfferStyle = style): boolean {
 	if (offer.noTaskView) return true;
 	return current === "dialog" && !offer.staysOnTask;
+}
+
+/**
+ * The user opened the task from the dialog: every ask on it stops asking there and
+ * waits, unanswered, on the task's bar, and so does a re-ask until the user answers.
+ * A task with no view has no bar, so its asks stay in the dialog.
+ */
+export function moveOffersToTask(taskId: string): void {
+	if (!offers.some((o) => o.taskId === taskId && !o.noTaskView)) return;
+	answeredOnTask.set(taskId, null);
+	const moves = (o: CompletionOffer) => o.taskId === taskId && !o.noTaskView && !o.staysOnTask;
+	if (!offers.some(moves)) return;
+	offers = offers.map((o) => (moves(o) ? { ...o, staysOnTask: true } : o));
+	emit();
+}
+
+/**
+ * The last task the user opened from a completion dialog: its bar takes focus on
+ * arrival, and completing it from there returns to `from`. One entry, replaced
+ * by the next hand-off and dropped once the user leaves the task.
+ */
+let handOff: { taskId: string; from: Route | null; focusUntil: number } | null = null;
+
+/** The bar may claim focus only this soon after the click, never once the user moved on. */
+export const HAND_OFF_FOCUS_MS = 2_000;
+
+/** Records a hand-off from the dialog. `from` is the task route the user left, or null. */
+export function startCompletionHandOff(taskId: string, from: Route | null): void {
+	handOff = { taskId, from, focusUntil: Date.now() + HAND_OFF_FOCUS_MS };
+}
+
+/** True while the bar that just received the task's ask still owes the user focus. */
+export function completionHandOffWantsFocus(taskId: string): boolean {
+	return handOff?.taskId === taskId && Date.now() <= handOff.focusUntil;
+}
+
+/** The bar took focus: no later mount of it takes it again. */
+export function completionHandOffFocused(taskId: string): void {
+	if (handOff?.taskId === taskId) handOff.focusUntil = 0;
+}
+
+/** True while the user is on the task they opened from the dialog: its terminal leaves first focus to the bar. */
+export function isCompletionHandOffTarget(taskId: string): boolean {
+	return handOff?.taskId === taskId;
+}
+
+/** Drops the hand-off unless the route still shows its task. */
+export function forgetCompletionHandOffUnlessOn(taskId: string | null): void {
+	if (handOff && handOff.taskId !== taskId) handOff = null;
+}
+
+/**
+ * Where to go after the handed-off task completed: the route the user came from,
+ * if `isOpen` says its task still has a view. Null keeps the caller's fallback.
+ */
+export function takeCompletionReturnRoute(taskId: string, isOpen: (taskId: string, projectId: string) => boolean): Route | null {
+	if (handOff?.taskId !== taskId) return null;
+	const { from } = handOff;
+	handOff = null;
+	if (!from || (from.screen !== "task" && from.screen !== "project")) return null;
+	const fromTaskId = from.screen === "task" ? from.taskId : from.activeTaskId;
+	if (!fromTaskId || !isOpen(fromTaskId, from.projectId)) return null;
+	// A one-shot arrival request already ran when the user was there.
+	const { openUnresolvedComments: _once, ...back } = from;
+	return back;
 }
 
 /**
@@ -253,6 +358,8 @@ export function isCompletionStripMounted(taskId: string): boolean {
 
 export function _resetCompletionOffersForTests(): void {
 	offers = [];
+	answeredOnTask.clear();
+	handOff = null;
 	style = DEFAULT_COMPLETION_OFFER_STYLE;
 	mountedStrips.clear();
 	overlayHosts.clear();

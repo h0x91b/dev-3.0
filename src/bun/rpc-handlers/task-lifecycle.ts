@@ -27,7 +27,7 @@ import { USER_ACTOR } from "../board-operations/types";
 import { getResourceUsage } from "../resource-monitor";
 import { isInsideOpsDir } from "../ops-worktree";
 import { resolveTaskStartRef } from "../task-start-ref";
-import { assertLaunchAgentsInstalled, routableLaunchKind } from "../agent-launch-availability";
+import { assertLaunchAgentsInstalled, routableLaunch } from "../agent-launch-availability";
 import {
 	nativeTerminalAvailability,
 	readTaskTerminalBackendState,
@@ -379,6 +379,7 @@ export async function moveTask(params: {
 	approvedAttachedRepo?: string | null;
 	/** The move raises no questions badge: the caller raises its own, or the user just acted. */
 	skipQuestionsBadge?: boolean;
+	usageLimit?: Task["usageLimit"];
 	enforceAllowedTransition?: boolean;
 	/** A deliberate start from outside the task — see `explicitLaunch` on the event. */
 	explicitLaunch?: boolean;
@@ -404,6 +405,7 @@ export async function moveTask(params: {
 		approvedAttachedRepo: params.approvedAttachedRepo,
 		clientPlayedSound: params.clientPlayedSound,
 		skipQuestionsBadge: params.skipQuestionsBadge,
+		usageLimit: params.usageLimit,
 		enforceAllowedTransition: params.enforceAllowedTransition,
 		explicitLaunch: params.explicitLaunch,
 	});
@@ -608,8 +610,8 @@ async function deferAutoLaunchUntilReset(
 	targetStatus: TaskStatus,
 	variants: LaunchVariant[],
 ): Promise<Task | null> {
-	const kinds = await Promise.all(variants.map((v) => routableLaunchKind(v)));
-	const at = await autoLaunchDeferral(project, variants, kinds);
+	const routes = await Promise.all(variants.map((v) => routableLaunch(v)));
+	const at = await autoLaunchDeferral(project, variants, routes);
 	if (at == null) return null;
 	const when = new Date(Math.max(at, Date.now() + 60_000));
 	const updated = await data.updateTask(project, task.id, { scheduledLaunch: { at: when.toISOString(), targetStatus, variants } });
@@ -1157,7 +1159,7 @@ function replayedDialogFacts(dialog: AgentRequestDialog): Pick<AgentCancellation
 	const r = dialog.requester;
 	return {
 		...(dialog.reason ? { reason: dialog.reason } : {}),
-		...(r?.seq != null ? { requester: { seq: r.seq, title: r.title ?? "", ...(r.variantIndex != null ? { variantIndex: r.variantIndex } : {}), ...(r.projectId ? { projectId: r.projectId } : {}), ...(r.projectName ? { projectName: r.projectName } : {}), ...(r.sameBoard ? { sameBoard: true } : {}) } } : {}),
+		...(r?.seq != null ? { requester: { seq: r.seq, title: r.title ?? "", ...(r.taskId ? { taskId: r.taskId } : {}), ...(r.variantIndex != null ? { variantIndex: r.variantIndex } : {}), ...(r.projectId ? { projectId: r.projectId } : {}), ...(r.projectName ? { projectName: r.projectName } : {}), ...(r.sameBoard ? { sameBoard: true } : {}) } } : {}),
 		...(dialog.notRunning ? { notRunning: true } : {}),
 		...(dialog.nothingToDestroy ? { nothingToDestroy: true } : {}),
 	};

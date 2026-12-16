@@ -3,8 +3,8 @@ import { spawnBugHuntersInTask } from "./tmux-pty/bug-hunters";
 import { checkDevServer, getDevServerStatus, restartDevServer, runDevServer, stopDevServer } from "./tmux-pty/dev-servers";
 import { restartTask, resumeTask, wakeTaskShell } from "./tmux-pty/resume";
 import { dismissCloneFailures, dismissSetupFailure, rerunSetupScript } from "./tmux-pty/setup-rerun";
-import { checkWorktreeState, destroyProjectTerminal, getPortAllocations, getProjectPtyUrl, getPtyUrl, getTaskPorts, getTerminalPreview, openFileBrowser, terminalPtyStats } from "./tmux-pty/terminal-attach";
-import { exitCopyModeAllPanes, killTmuxSession, listTmuxSessions, setResourceMonitorBoost, tmuxAltClickMoveCursor, tmuxLayout, tmuxPanesInMode, tmuxSearchCancel, tmuxSearchStep, tmuxSearchUpdate, tmuxWindowNavigate } from "./tmux-pty/tmux-control";
+import { checkWorktreeState, destroyProjectTerminal, getPortAllocations, getProjectPtyUrl, getProjectTerminalState, getPtyUrl, isProjectTerminalRunning, getTaskPorts, getTerminalPreview, openFileBrowser, terminalPtyStats } from "./tmux-pty/terminal-attach";
+import { exitCopyModeAllPanes, killTmuxSession, listTmuxSessions, quoteTerminalSelection, setResourceMonitorBoost, tmuxAltClickMoveCursor, tmuxLayout, tmuxPanesInMode, tmuxSearchCancel, tmuxSearchStep, tmuxSearchUpdate, tmuxWindowNavigate } from "./tmux-pty/tmux-control";
 
 export { resolveBugHunterCompareRef, buildBugHunterPrompt } from "./tmux-pty/bug-hunters";
 export { killDevServerSession, runDevServer, stopDevServer, restartDevServer, getDevServerStatus } from "./tmux-pty/dev-servers";
@@ -27,6 +27,8 @@ export const tmuxPtyHandlers = {
 	getPtyUrl,
 	getProjectPtyUrl,
 	destroyProjectTerminal,
+	getProjectTerminalState,
+	isProjectTerminalRunning,
 	getTaskPorts,
 	getPortAllocations,
 	listTmuxSessions,
@@ -36,6 +38,7 @@ export const tmuxPtyHandlers = {
 	tmuxWindowNavigate,
 	tmuxAltClickMoveCursor,
 	exitCopyModeAllPanes,
+	quoteTerminalSelection,
 	tmuxPanesInMode,
 	tmuxSearchUpdate,
 	tmuxSearchStep,

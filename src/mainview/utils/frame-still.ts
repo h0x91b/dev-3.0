@@ -172,3 +172,52 @@ export function captureFrameStill(url: string, time: number, markers: readonly R
 		video.src = url;
 	});
 }
+
+function decodePng(base64: string): Promise<HTMLImageElement | null> {
+	return new Promise((resolve) => {
+		const img = new Image();
+		img.onload = () => resolve(img);
+		img.onerror = () => resolve(null);
+		img.src = `data:image/png;base64,${base64}`;
+	});
+}
+
+/**
+ * Two marked stills — A and B of a compare — as one PNG: side by side at a common
+ * height, each tagged with its letter, so the agent sees both versions at once.
+ * A side that could not be captured leaves the other alone; neither gives null.
+ */
+export async function composeCompareStill(a: string | null, b: string | null): Promise<string | null> {
+	if (typeof document === "undefined") return null;
+	const [imgA, imgB] = await Promise.all([a ? decodePng(a) : null, b ? decodePng(b) : null]);
+	const sides = ([["A", imgA], ["B", imgB]] as const).filter((side): side is readonly ["A" | "B", HTMLImageElement] => side[1] !== null);
+	if (sides.length === 0) return null;
+	const height = Math.min(...sides.map(([, img]) => img.naturalHeight));
+	const widths = sides.map(([, img]) => Math.round(img.naturalWidth * (height / Math.max(1, img.naturalHeight))));
+	const gap = sides.length > 1 ? Math.max(4, Math.round(height / 120)) : 0;
+	const canvas = document.createElement("canvas");
+	const ctx = canvas.getContext("2d");
+	if (!ctx) return null;
+	canvas.width = Math.max(1, widths.reduce((sum, w) => sum + w, 0) + gap);
+	canvas.height = Math.max(1, height);
+	ctx.fillStyle = "#000000";
+	ctx.fillRect(0, 0, canvas.width, canvas.height);
+	const unit = Math.max(12, height / 30);
+	let left = 0;
+	try {
+		sides.forEach(([letter, img], i) => {
+			ctx.drawImage(img, left, 0, widths[i], height);
+			ctx.fillStyle = "rgba(0,0,0,0.75)";
+			ctx.fillRect(left + unit * 0.5, unit * 0.5, unit * 1.8, unit * 1.8);
+			ctx.fillStyle = "#ffffff";
+			ctx.font = `bold ${Math.round(unit * 1.3)}px sans-serif`;
+			ctx.textAlign = "center";
+			ctx.textBaseline = "middle";
+			ctx.fillText(letter, left + unit * 1.4, unit * 1.45);
+			left += widths[i] + gap;
+		});
+		return canvas.toDataURL("image/png").replace(/^data:image\/png;base64,/, "");
+	} catch {
+		return null;
+	}
+}

@@ -9,6 +9,7 @@ import { confirm } from "../confirm";
 import { toast } from "../toast";
 import { trackEvent, agentNameFromId } from "../analytics";
 import { createProjectLabel } from "../utils/createProjectLabel";
+import { messageNamingTask, taskIdentityInfo } from "../utils/taskDialogInfo";
 import { formatBytes } from "../utils/formatBytes";
 import { LAUNCH_REQUESTED_EVENT, moveTaskToStatus, type LaunchRequestedDetail } from "../utils/moveTaskToStatus";
 import BottomSheet from "../components/BottomSheet";
@@ -20,6 +21,7 @@ import PriorityPicker, { PriorityList } from "../components/PriorityPicker";
 // Defines the slot before the plugin injects it.
 import "./registry";
 import type { TaskMenuItem, TaskMenuScope } from "./registry";
+import { setTaskPriority } from "../utils/setTaskPriority";
 
 export const TASK_MENU_BUILTIN_ID = "builtin:task-menu";
 
@@ -52,12 +54,7 @@ async function toggleLabel({ task, project, dispatch, t }: TaskMenuScope, labelI
 }
 
 async function setPriority({ task, project, dispatch, t }: TaskMenuScope, priority: TaskPriority) {
-	try {
-		const changed = await api.request.setTaskPriority({ taskId: task.id, projectId: project.id, priority });
-		for (const changedTask of changed) dispatch({ type: "updateTask", task: changedTask });
-	} catch (err) {
-		toast.error(t("priority.failedSet", { error: String(err) }), { taskId: task.id });
-	}
+	await setTaskPriority({ taskId: task.id, projectId: project.id }, priority, t, dispatch);
 }
 
 async function moveToCustomColumn({ task, project, dispatch, t }: TaskMenuScope, customColumnId: string) {
@@ -319,7 +316,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 					message: t("task.restartConversationConfirm"),
 					confirmLabel: t("task.restartConversationCta"),
 					danger: true,
-					info: { title: getTaskTitle(task), projectId: task.projectId },
+					info: taskIdentityInfo(task),
 				})) return;
 				try {
 					dispatch({ type: "updateTask", task: await api.request.restartDev3Task({ taskId: task.id, projectId: project.id }) });
@@ -334,7 +331,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 				message: t("task.restartSessionConfirm"),
 				confirmLabel: t("task.restartSessionCta"),
 				danger: true,
-				info: { title: getTaskTitle(task), projectId: task.projectId },
+				info: taskIdentityInfo(task),
 			})) return;
 			try {
 				await api.request.resumeTask({ taskId: task.id, restart: true });
@@ -360,7 +357,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 						: t("task.hibernateConfirmBody"),
 				confirmLabel: t("task.hibernateConfirmCta"),
 				danger: true,
-				info: { title: getTaskTitle(task), projectId: task.projectId },
+				info: taskIdentityInfo(task),
 			});
 			if (!confirmed) return;
 			try {
@@ -385,7 +382,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 		run: async ({ task, project, dispatch, t }) => {
 			const confirmed = await confirm({
 				title: t("task.delete"),
-				message: t("task.confirmDelete", { title: getTaskTitle(task) }),
+				...messageNamingTask(task, getTaskTitle(task), t, (title) => t("task.confirmDelete", { title })),
 				confirmLabel: t("task.deleteConfirmLabel"),
 				danger: true,
 			});
