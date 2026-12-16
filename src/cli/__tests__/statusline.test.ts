@@ -285,43 +285,83 @@ describe("writeStatusLineDumps", () => {
 		writeFileSync(account, contents);
 	}
 
-	it("keeps an account dump that has windows when the payload has none, but still writes the session dump", () => {
+	it("keeps an account dump that has windows when the payload has none, but still writes the session dump", async () => {
 		const good = JSON.stringify(dump(withWindows));
 		seed(good);
 		const fresh = dump(windowless, now + 1000);
-		write(fresh, [account], session);
+		await write(fresh, [account], session);
 		expect(readFileSync(account, "utf-8")).toBe(good);
 		expect(readFileSync(session, "utf-8")).toBe(JSON.stringify(fresh));
 	});
 
-	it("writes a windowless payload when no usable dump exists yet", () => {
+	it("writes a windowless payload when no usable dump exists yet", async () => {
 		const fresh = dump(windowless);
-		write(fresh, [account], null);
+		await write(fresh, [account], null);
 		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
 	});
 
-	it("replaces a windowless or unreadable dump with a windowless payload", () => {
+	it("replaces a windowless or unreadable dump with a windowless payload", async () => {
 		seed(JSON.stringify(dump(windowless)));
 		const fresh = dump(windowless, now + 1000);
-		write(fresh, [account], null);
+		await write(fresh, [account], null);
 		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
 		writeFileSync(account, "{ torn");
-		write(fresh, [account], null);
+		await write(fresh, [account], null);
 		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
 	});
 
-	it("overwrites a dump that has windows with a payload that has them", () => {
+	it("overwrites a dump that has windows with a payload that has them", async () => {
 		seed(JSON.stringify(dump(withWindows)));
 		const fresh = dump({ rate_limits: { five_hour: { used_percentage: 55, resets_at: 1_900_000_100 } } }, now + 1000);
-		write(fresh, [account], null);
+		await write(fresh, [account], null);
 		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
 	});
 
-	it("overwrites a stale dump that has windows with a windowless payload", () => {
+	const reset = Math.floor(now / 1000) + 600;
+	const limits = (short: number, weekly: number, end = reset) => ({
+		rate_limits: {
+			five_hour: { used_percentage: short, resets_at: end },
+			seven_day: { used_percentage: weekly, resets_at: reset + 86400 },
+		},
+	});
+
+	it("keeps the account high water marks but saves the raw session reading", async () => {
+		seed(JSON.stringify(dump(limits(100, 72))));
+		const late = dump(limits(2, 56), now + 1000);
+		const displayed = await write(late, [account], session);
+		expect(displayed?.windows.map((w) => w.usedPercent)).toEqual([100, 72]);
+		expect(JSON.parse(readFileSync(account, "utf8")).payload).toEqual(limits(100, 72));
+		expect(JSON.parse(readFileSync(session, "utf8"))).toEqual(late);
+	});
+
+	it("accepts an early reset and ignores a late prior window while weekly usage advances", async () => {
+		seed(JSON.stringify(dump(limits(100, 72))));
+		await write(dump(limits(1, 56, reset + 3600)), [account], null);
+		expect(JSON.parse(readFileSync(account, "utf8")).payload).toEqual(limits(1, 72, reset + 3600));
+		await write(dump(limits(100, 73)), [account], null);
+		expect(JSON.parse(readFileSync(account, "utf8")).payload).toEqual(limits(1, 73, reset + 3600));
+	});
+
+	it("accepts a weekly reset independently and keeps the missing active five-hour window", async () => {
+		seed(JSON.stringify(dump(limits(90, 100))));
+		const weekly = { used_percentage: 0, resets_at: reset + 604800 };
+		await write(dump({ rate_limits: { seven_day: weekly } }), [account], null);
+		expect(JSON.parse(readFileSync(account, "utf8")).payload.rate_limits).toEqual({
+			five_hour: limits(90, 100).rate_limits.five_hour,
+			seven_day: weekly,
+		});
+	});
+
+	it("serializes concurrent sessions for the same account", async () => {
+		await Promise.all([write(dump(limits(82, 60)), [account], null), write(dump(limits(20, 70)), [account], null)]);
+		expect(JSON.parse(readFileSync(account, "utf8")).payload).toEqual(limits(82, 70));
+	});
+
+	it("overwrites a stale dump that has windows with a windowless payload", async () => {
 		const eightDaysMs = 8 * 24 * 60 * 60 * 1000;
 		seed(JSON.stringify(dump(withWindows, now - eightDaysMs)));
 		const fresh = dump(windowless);
-		write(fresh, [account], null);
+		await write(fresh, [account], null);
 		expect(readFileSync(account, "utf-8")).toBe(JSON.stringify(fresh));
 	});
 });

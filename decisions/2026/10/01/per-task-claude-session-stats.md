@@ -1,3 +1,5 @@
+> Superseded in part on 2026-12-16 by `decisions/2026/12/16/claude-usage-window-order.md`. Concurrent sessions now merge active quota windows in the account dump.
+
 # Per-task Claude session stats: an attention strip in the usage panel, the full list on its own screen
 
 ## Context

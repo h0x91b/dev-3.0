@@ -25,6 +25,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { withFileLock } from "../../bun/file-lock";
 import { parseClaudeIdentity } from "../../shared/agent-accounts";
 import { claudeConfigLocation, managedClaudeAccountIdForConfigDir, pinnedClaudeConfigDir } from "../../shared/claude-config-dir";
 import { resolveDev3Home } from "../../shared/dev3-home";
@@ -206,49 +207,65 @@ function readDumpSnapshot(path: string): AgentRateLimitSnapshot | null {
 	return typeof dump?.capturedAt === "number" ? parseClaudeStatusLinePayload(dump.payload, dump.capturedAt) : null;
 }
 
-/**
- * Writes one statusLine dump to the account file(s) and the task's session file. A reading
- * without limits (a gateway model, a fresh session) never replaces a recent account dump
- * that has them, or the UI reports "limits not reported".
- */
-export function writeStatusLineDumps(
+// Claude timestamps the reset, not the measurement. A different session can replay an older reading.
+function mergeClaudeWindows(payload: unknown, current: AgentRateLimitSnapshot, previous: AgentRateLimitSnapshot) {
+	const root = payload as { rate_limits: Record<string, unknown> };
+	const limits = { ...root.rate_limits };
+	for (const old of previous.windows) {
+		if (old.id !== "five_hour" && old.id !== "seven_day") continue;
+		if (old.resetsAt == null || old.resetsAt <= current.capturedAt) continue;
+		const next = current.windows.find((w) => w.id === old.id);
+		if (next?.resetsAt != null && next.resetsAt > old.resetsAt) continue;
+		if (next?.resetsAt === old.resetsAt && next.usedPercent >= old.usedPercent) continue;
+		limits[old.id] = { used_percentage: old.usedPercent, resets_at: old.resetsAt / 1000 };
+	}
+	return { ...root, rate_limits: limits };
+}
+
+export async function writeStatusLineDumps(
 	dump: { capturedAt: number; accountId: string | null; configDir?: string; payload: unknown },
 	snapshot: AgentRateLimitSnapshot | null,
 	accountTargets: string[],
 	sessionTarget: string | null,
-): void {
-	const serialized = JSON.stringify(dump);
-	const reportsLimits = !!snapshot && hasReportedLimits(snapshot);
-	for (const target of accountTargets) {
-		if (!reportsLimits) {
-			const existing = readDumpSnapshot(target);
-			if (existing && hasReportedLimits(existing) && isRateLimitSnapshotRecent(existing, dump.capturedAt)) continue;
-		}
-		// Single small write; the monitor tolerates a torn read by keeping the
-		// previous snapshot (deliberately no tmp+rename — see the on-disk layout
-		// invariants about renames under ~/.dev3.0/).
-		mkdirSync(dirname(target), { recursive: true });
-		writeFileSync(target, serialized);
-	}
-	// One file per task feeds the usage panel's Sessions block; the account dumps
-	// above are last-writer-wins, so they cannot tell concurrent tasks apart.
+): Promise<AgentRateLimitSnapshot | null> {
 	if (sessionTarget) {
-		mkdirSync(dirname(sessionTarget), { recursive: true });
-		writeFileSync(sessionTarget, serialized);
+		try {
+			mkdirSync(dirname(sessionTarget), { recursive: true });
+			writeFileSync(sessionTarget, JSON.stringify(dump));
+		} catch {
+			// A failed task dump must not block the account update.
+		}
 	}
+	let displayed = snapshot;
+	for (const target of accountTargets) {
+		await withFileLock(target, async () => {
+			const existing = readDumpSnapshot(target);
+			let payload = dump.payload;
+			if (existing && hasReportedLimits(existing) && isRateLimitSnapshotRecent(existing, dump.capturedAt)) {
+				if (!snapshot || !hasReportedLimits(snapshot)) return;
+				if (snapshot.windows.some((w) => w.id === "five_hour" || w.id === "seven_day")) {
+					payload = mergeClaudeWindows(payload, snapshot, existing);
+					displayed = parseClaudeStatusLinePayload(payload, dump.capturedAt);
+				}
+			}
+			writeFileSync(target, JSON.stringify({ ...dump, payload }));
+		}, { timeout: 250, retries: 0 });
+	}
+	return displayed;
 }
 
-function dumpPayload(payload: unknown, snapshot: AgentRateLimitSnapshot | null): void {
+async function dumpPayload(payload: unknown, snapshot: AgentRateLimitSnapshot | null) {
 	try {
 		const { accountId, configDir } = claudeDumpOwner(process.env, homedir(), process.cwd(), resolveDev3Home());
-		writeStatusLineDumps(
+		return await writeStatusLineDumps(
 			{ capturedAt: Date.now(), accountId, ...(configDir ? { configDir } : {}), payload },
 			snapshot,
 			claudeDumpFilePaths(accountId, RATE_LIMITS_DIR, configDir),
 			sessionDumpFilePath(process.env.DEV3_TASK_ID),
 		);
 	} catch {
-		// disk/parse trouble must never break the visible statusLine
+		// Disk trouble must never break the visible statusLine.
+		return snapshot;
 	}
 }
 
@@ -266,7 +283,7 @@ export async function handleStatusLine(options: { account?: boolean } = {}): Pro
 		return; // not JSON — nothing useful to dump or render
 	}
 	const snapshot = parseClaudeStatusLinePayload(payload, Date.now());
-	dumpPayload(payload, snapshot);
+	const displayed = await dumpPayload(payload, snapshot);
 
 	const root = payload as { workspace?: { project_dir?: string; current_dir?: string } };
 	const projectDir = root?.workspace?.project_dir ?? root?.workspace?.current_dir ?? null;
@@ -274,7 +291,7 @@ export async function handleStatusLine(options: { account?: boolean } = {}): Pro
 	const original = process.env[STATUSLINE_NESTED_ENV] ? null : resolveOriginalStatusLine(projectDir);
 	const originalOut = original ? runOriginalStatusLine(original, raw, root?.workspace?.current_dir ?? projectDir) : "";
 
-	const usage = formatStatusLineSegment(snapshot, Date.now());
+	const usage = formatStatusLineSegment(displayed, Date.now());
 	const account = options.account ? statusLineAccountLabel(process.env, homedir(), process.cwd(), resolveDev3Home()) : null;
 	const segment = [account, usage].filter(Boolean).join(" · ");
 
