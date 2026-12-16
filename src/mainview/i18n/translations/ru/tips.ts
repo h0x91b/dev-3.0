@@ -235,6 +235,8 @@ const tips = {
 	"tip.remoteSelfUpdate.body": "Сервер `dev3 remote` ставит обновления сам, когда машина затихла, и сохраняет публичную ссылку — или запустите `dev3 update` вручную.",
 	"tip.renameTerminalWindow.title": "Свои имена для вкладок",
 	"tip.renameTerminalWindow.body": "Дважды кликните вкладку над терминалом (или F2 на ней), чтобы переименовать — имя держится, пока его не очистите.",
+	"tip.shiftSelectQuotes.title": "Цитата через Shift",
+	"tip.shiftSelectQuotes.body": "Зажмите Shift и выделите текст в терминале: он попадёт в промпт агента цитатой > — останется дописать комментарий.",
 };
 
 export default tips;

@@ -1,4 +1,5 @@
 import { act, render, waitFor } from "@testing-library/react";
+import { plainTaskLinks } from "../TaskSeqLink";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 
@@ -7,7 +8,7 @@ vi.mock("../../confirm", () => ({
 	whenConfirmHostMounted: vi.fn().mockResolvedValue(true),
 }));
 
-vi.mock("../../rpc", () => ({ api: { request: { getUnsavedWork: vi.fn() } } }));
+vi.mock("../../rpc", () => ({ api: { request: { getUnsavedWork: vi.fn(), resolveTaskPrRef: vi.fn() } } }));
 
 import { confirm, type ConfirmOptions } from "../../confirm";
 import { api } from "../../rpc";
@@ -37,7 +38,14 @@ function renderHookOffers() {
 	return offers;
 }
 
+/** The last dialog, its title and message as the user reads them (task links folded back to `#N`). */
 function lastConfirm(): ConfirmOptions {
+	const calls = vi.mocked(confirm).mock.calls;
+	const options = calls[calls.length - 1]![0];
+	return { ...options, title: plainTaskLinks(options.title), message: plainTaskLinks(options.message) };
+}
+
+function lastConfirmRaw(): ConfirmOptions {
 	const calls = vi.mocked(confirm).mock.calls;
 	return calls[calls.length - 1]![0];
 }
@@ -492,6 +500,84 @@ describe("CompletionOfferDialogHost", () => {
 			await act(async () => { controller.abort(); });
 			await expect(answer).resolves.toBe(false);
 			expect(onOpenTask).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("task numbers in the dialog", () => {
+		const withdrawnOnAbort = () => vi.mocked(confirm).mockImplementation((options) => new Promise((resolve) => {
+			options.signal?.addEventListener("abort", () => resolve(false));
+		}));
+		/** Wrapped, because an async function would flatten the answer promise and wait on it. */
+		const askFromTask = async (extra: Partial<Parameters<typeof offerCompletion>[0]> = {}): Promise<{ answer: Promise<CompletionOfferAnswer | null> }> => {
+			let answer!: Promise<CompletionOfferAnswer | null>;
+			await act(async () => {
+				answer = offerCompletion({
+					taskId: "t43", projectId: "p1", kind: "agent",
+					requester: { taskId: "t1", seq: 1, title: "Coordinate", projectId: "p9", projectName: "Ops" },
+					reason: { text: "merged", from: { seq: 1, title: "Coordinate" } },
+					dialogInfo: { title: "Review", seqLabel: "43", projectName: "auto-merchant", taskId: "t43" },
+					...extra,
+				});
+			});
+			return { answer };
+		};
+
+		it("links the asking task and the asked-about one, each to its own board", async () => {
+			withdrawnOnAbort();
+			renderHost(true, vi.fn());
+			await askFromTask();
+			await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+			const { taskLinks, reasonFrom } = lastConfirmRaw();
+			expect(taskLinks?.from).toMatchObject({ seq: 1, projectId: "p9", taskId: "t1" });
+			expect(taskLinks?.target).toMatchObject({ seq: 43, projectId: "p1", taskId: "t43" });
+			// The reason names the same asker, so its "from task #1" opens it too.
+			expect(reasonFrom).toBe(taskLinks?.from);
+		});
+
+		it("opens the asking task without answering: the ask waits on its own task's bar", async () => {
+			withdrawnOnAbort();
+			const listener = vi.fn();
+			window.addEventListener("rpc:openDeepLink", listener);
+			vi.mocked(api.request.resolveTaskPrRef).mockResolvedValue({ kind: "task", taskId: "t1", projectId: "p9", projectName: "Ops", seq: 1, title: "Coordinate", status: "in-progress" });
+			const onOpenTask = vi.fn();
+			renderHost(true, onOpenTask);
+			const { answer } = await askFromTask();
+			await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+			const asked = lastConfirmRaw();
+
+			await act(async () => { asked.taskLinks!.from!.onOpen!(); });
+
+			expect(asked.signal?.aborted).toBe(true);
+			expect(api.request.resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:1", contextProjectId: "p9", taskId: "t1" });
+			await waitFor(() => expect(listener).toHaveBeenCalledTimes(1));
+			expect((listener.mock.calls[0]![0] as CustomEvent).detail).toEqual({ kind: "task", taskId: "t1", projectId: "p9" });
+			expect(onOpenTask).not.toHaveBeenCalled();
+			expect(offerAsksInDialog(renderHookOffers()[0]!, getCompletionOfferStyle())).toBe(false);
+			const settled = await Promise.race([answer.then(() => "settled"), new Promise((r) => setTimeout(() => r("pending"), 20))]);
+			expect(settled).toBe("pending");
+			window.removeEventListener("rpc:openDeepLink", listener);
+		});
+
+		it("opens the asked-about task the way its card title does", async () => {
+			withdrawnOnAbort();
+			const onOpenTask = vi.fn();
+			renderHost(true, onOpenTask);
+			await askFromTask();
+			await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+			await act(async () => { lastConfirmRaw().taskLinks!.target!.onOpen!(); });
+			expect(onOpenTask).toHaveBeenCalledWith("t43", "p1");
+			expect(hasCompletionOffer("t43", "agent")).toBe(true);
+		});
+
+		it("opens tasks behind the dialog when the ask has no bar to wait on", async () => {
+			withdrawnOnAbort();
+			renderHost(true, vi.fn());
+			await askFromTask({ noTaskView: true });
+			await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+			const { taskLinks } = lastConfirmRaw();
+			expect(taskLinks?.from?.onOpen).toBeUndefined();
+			expect(taskLinks?.target?.onOpen).toBeUndefined();
+			expect(taskLinks?.from?.hint).toBe("Opens the task behind this dialog, which stays open.");
 		});
 	});
 });

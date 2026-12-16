@@ -152,6 +152,7 @@ function normalizeAutoAccountDefault(raw: unknown): GlobalSettings["autoAccountD
 	const out: NonNullable<GlobalSettings["autoAccountDefault"]> = {
 		...(r.claude === true ? { claude: true as const } : {}),
 		...(r.codex === true ? { codex: true as const } : {}),
+		...(r.agy === true ? { agy: true as const } : {}),
 	};
 	return Object.keys(out).length ? out : undefined;
 }

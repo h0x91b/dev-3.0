@@ -11,6 +11,7 @@ vi.mock("../spawn", () => ({
 // test controls which CODEX_HOME each account maps to.
 vi.mock("../agent-accounts", () => ({
 	getActiveCodexSessionEnv: vi.fn(async () => ({})),
+	getActiveAgySessionEnv: vi.fn(async () => ({})),
 }));
 
 // The probe resolves the launch binary via these; stub them so no settings file
@@ -33,13 +34,15 @@ import { resolveModelAvailability, clearAvailableModelsCache } from "../agent-av
 import { codexAdapter } from "../../shared/agent-adapters/codex";
 import { cursorAdapter } from "../../shared/agent-adapters/cursor";
 import { spawn } from "../spawn";
-import { getActiveCodexSessionEnv } from "../agent-accounts";
+import { getActiveAgySessionEnv, getActiveCodexSessionEnv } from "../agent-accounts";
+import { ENV_UNSET } from "../../shared/agent-accounts";
 import { applyBinaryPathOverride, getCodexVersionCached } from "../agents";
 import { codexHomeSignedIn } from "../harness-readiness";
 import type { CodingAgent } from "../../shared/types";
 
 const mockSpawn = spawn as unknown as ReturnType<typeof vi.fn>;
 const mockCodexSessionEnv = getActiveCodexSessionEnv as unknown as ReturnType<typeof vi.fn>;
+const mockAgySessionEnv = getActiveAgySessionEnv as unknown as ReturnType<typeof vi.fn>;
 const mockApplyBinaryPathOverride = applyBinaryPathOverride as unknown as ReturnType<typeof vi.fn>;
 const mockCodexHomeSignedIn = codexHomeSignedIn as unknown as ReturnType<typeof vi.fn>;
 const mockCodexVersion = getCodexVersionCached as unknown as ReturnType<typeof vi.fn>;
@@ -71,6 +74,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	clearAvailableModelsCache();
 	mockCodexSessionEnv.mockResolvedValue({});
+	mockAgySessionEnv.mockResolvedValue({});
 	mockApplyBinaryPathOverride.mockImplementation((agent: CodingAgent) => agent);
 	mockCodexHomeSignedIn.mockReturnValue(true); // codex home is logged in by default
 	delete process.env.OPENAI_API_KEY;
@@ -348,5 +352,61 @@ describe("resolveModelAvailability", () => {
 		expect(result).toEqual({ status: "resolved", unavailable: ["gpt-6.2-sol"] });
 		expect(result.status === "resolved" && result.cliTooOld).toBeUndefined();
 		expect(mockCodexVersion).not.toHaveBeenCalled();
+	});
+});
+
+describe("agy model listing runs under the launch's account env", () => {
+	const AGY_OUT = "gemini-3-pro  Gemini 3 Pro\nclaude-sonnet-4  Claude Sonnet 4\n";
+
+	function agyAgent(models: string[], envVars?: Record<string, string>): CodingAgent {
+		return {
+			id: "builtin-agy",
+			name: "Antigravity",
+			baseCommand: "agy",
+			defaultConfigId: "p0",
+			configurations: models.map((model, i) => ({ id: `p${i}`, name: model, model, ...(envVars ? { envVars } : {}) })),
+		};
+	}
+
+	it("passes the managed account's HOME and markers to `agy models`, dropping unset markers", async () => {
+		mockAgySessionEnv.mockResolvedValue({
+			HOME: "/acc/a/home",
+			AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+			DEV3_AGY_ACCOUNT_LOGIN: ENV_UNSET,
+		});
+		mockSpawn.mockReturnValue(fakeProc(AGY_OUT));
+		const result = await resolveModelAvailability(agyAgent(["gemini-3-pro", "gone-model"]), { accountId: "a" });
+		expect(mockAgySessionEnv).toHaveBeenCalledWith("a");
+		expect(mockSpawn.mock.calls[0][0]).toEqual(["agy", "models"]);
+		expect(mockSpawn.mock.calls[0][1].env).toEqual({ HOME: "/acc/a/home", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" });
+		expect(result).toEqual({ status: "resolved", unavailable: ["gone-model"] });
+	});
+
+	it("keeps the system login untouched: no env for the probe", async () => {
+		mockAgySessionEnv.mockResolvedValue({ HOME: ENV_UNSET, DEV3_AGY_ACCOUNT_DIR: ENV_UNSET });
+		mockSpawn.mockReturnValue(fakeProc(AGY_OUT));
+		await resolveModelAvailability(agyAgent(["gemini-3-pro"]), { accountId: null });
+		expect(mockSpawn.mock.calls[0][1].env).toBeUndefined();
+	});
+
+	it("probes each account separately", async () => {
+		mockAgySessionEnv.mockImplementation(async (id: string | null | undefined) => ({ HOME: `/acc/${id}/home` }));
+		mockSpawn.mockImplementation((_cmd: string[], opts: { env?: Record<string, string> }) =>
+			fakeProc(opts?.env?.HOME === "/acc/b/home" ? "gemini-3-pro  G\n" : AGY_OUT),
+		);
+		const agent = agyAgent(["claude-sonnet-4"]);
+		const a = await resolveModelAvailability(agent, { accountId: "a" });
+		const b = await resolveModelAvailability(agent, { accountId: "b" });
+		expect(a).toEqual({ status: "resolved", unavailable: [] });
+		expect(b).toEqual({ status: "resolved", unavailable: ["claude-sonnet-4"] });
+		expect(mockSpawn).toHaveBeenCalledTimes(2);
+	});
+
+	it("honors a preset HOME as a pin over the account", async () => {
+		mockAgySessionEnv.mockResolvedValue({ HOME: "/acc/a/home" });
+		mockSpawn.mockReturnValue(fakeProc(AGY_OUT));
+		await resolveModelAvailability(agyAgent(["gemini-3-pro"], { HOME: "/pinned" }), { accountId: "a" });
+		expect(mockSpawn.mock.calls[0][1].env).toEqual({ HOME: "/pinned" });
+		expect(mockAgySessionEnv).not.toHaveBeenCalled();
 	});
 });

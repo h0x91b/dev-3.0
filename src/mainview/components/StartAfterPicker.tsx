@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { renderTaskLinks, taskLinkSlot } from "./TaskSeqLink";
 import type { LaunchAfterUntil, Project, Task } from "../../shared/types";
 import { getTaskTitle, TERMINAL_STATUSES } from "../../shared/types";
 import { api } from "../rpc";
@@ -63,7 +64,9 @@ function StartAfterPicker({ task, project, value, disabled = false, onChange }: 
 			: candidates.length === 0
 				? t("launch.afterNoTasks")
 				: chosen
-					? t(value.until === "merged" ? "launch.afterHintMerged" : "launch.afterHintCompleted", { seq: String(chosen.seq) })
+					? renderTaskLinks(t(value.until === "merged" ? "launch.afterHintMerged" : "launch.afterHintCompleted", { seq: taskLinkSlot("after", String(chosen.seq)) }), {
+						after: { seq: chosen.seq, projectId: chosen.projectId, taskId: chosen.id, hint: t("taskRef.openBehindDialog") },
+					})
 					: t("launch.afterPickHint");
 
 	return (

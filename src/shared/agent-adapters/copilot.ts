@@ -77,6 +77,7 @@ export const copilotAdapter: AgentAdapter = {
 	},
 
 	hooksReportPermissionWaits: false,
+	hooksReportPromptSubmissions: true,
 
 	hooksSpec() {
 		return { kind: "copilot" };

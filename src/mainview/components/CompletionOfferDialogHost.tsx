@@ -5,7 +5,7 @@ import { moveOffersToTask, offerAsksInDialog, showCompletionAskOnScreen, useComp
 import { buildMergeCompletionDialogOptions } from "../utils/mergeCompletionPrompt";
 import { unsavedWorkWarning } from "../utils/confirmTaskCompletion";
 import { api } from "../rpc";
-import { approvalRequesterVars } from "../utils/approvalRequester";
+import { approvalDialogLinks, approvalRequesterVars } from "../utils/approvalRequester";
 
 /**
  * Asks merge and agent completion offers in the shared `confirm()` modal when the
@@ -41,11 +41,16 @@ export default function CompletionOfferDialogHost({ ready, onOpenTask }: {
 			if (!offerAsksInDialog(offer, style) || asked.current.has(offer.id)) continue;
 			const controller = new AbortController();
 			asked.current.set(offer.id, controller);
-			// Opening the task hands the ask to its bar: the modal closes as withdrawn, never as Keep open.
-			const openTask = latestOpenTask.current && !offer.noTaskView
+			// Opening a task the ask names hands the ask to its bar: the modal closes as withdrawn, never as Keep open.
+			const park = latestOpenTask.current && !offer.noTaskView
 				? () => {
 					moveOffersToTask(offer.taskId);
 					controller.abort();
+				}
+				: undefined;
+			const openTask = park
+				? () => {
+					park();
 					latestOpenTask.current?.(offer.taskId, offer.projectId);
 				}
 				: undefined;
@@ -53,7 +58,7 @@ export default function CompletionOfferDialogHost({ ready, onOpenTask }: {
 			const goToTask = latestOpenTask.current && !offer.noTaskView && offer.kind === "agent"
 				? () => latestOpenTask.current?.(offer.taskId, offer.projectId)
 				: undefined;
-			void askInDialog(offer, controller.signal, latestT.current, openTask, goToTask);
+			void askInDialog(offer, controller.signal, latestT.current, openTask, park, goToTask);
 		}
 	}, [offers, style, ready]);
 
@@ -66,7 +71,7 @@ export default function CompletionOfferDialogHost({ ready, onOpenTask }: {
 }
 
 /** The dialogs these asks opened before the setting existed, so the default style behaves exactly as it did. */
-function dialogOptions(offer: CompletionOffer, t: TFunction, signal: AbortSignal, openTask?: () => void): ConfirmOptions & { alternativeAction?: ConfirmAlternativeAction } {
+function dialogOptions(offer: CompletionOffer, t: TFunction, signal: AbortSignal, openTask?: () => void, park?: () => void): ConfirmOptions & { alternativeAction?: ConfirmAlternativeAction } {
 	const info = offer.dialogInfo && openTask
 		? { ...offer.dialogInfo, onClick: openTask, openHint: t("completionStrip.openTaskHint") }
 		: offer.dialogInfo;
@@ -75,6 +80,7 @@ function dialogOptions(offer: CompletionOffer, t: TFunction, signal: AbortSignal
 	}
 	const check = offer.attachedWorktree;
 	const from = offer.requester && offer.dialogInfo?.seqLabel ? approvalRequesterVars(offer.requester, offer.dialogInfo, offer.projectId) : null;
+	const taskLinks = from ? approvalDialogLinks(from.links, t, openTask, park) : undefined;
 	const notRunning = offer.noTaskView ? t("app.approvalTargetNotRunning") : "";
 	const effect = offer.nothingToDestroy
 		? t("app.approvalNothingToDestroy")
@@ -90,6 +96,7 @@ function dialogOptions(offer: CompletionOffer, t: TFunction, signal: AbortSignal
 		message: message + (check ? `\n\n${t("task.attachedWorktreeNote")}` : ""),
 		info,
 		...(offer.reason ? { reason: offer.reason } : {}),
+		...(taskLinks ? { taskLinks, ...(offer.reason?.from && taskLinks.from ? { reasonFrom: taskLinks.from } : {}) } : {}),
 		confirmLabel: t("app.agentCompletionConfirm"),
 		// "Keep session" makes no sense for a task that has none.
 		cancelLabel: t(offer.noTaskView ? "app.agentCancellationCancel" : "app.agentCompletionCancel"),
@@ -110,7 +117,7 @@ function dialogOptions(offer: CompletionOffer, t: TFunction, signal: AbortSignal
 	};
 }
 
-async function askInDialog(offer: CompletionOffer, signal: AbortSignal, t: TFunction, openTask?: () => void, goToTask?: () => void): Promise<void> {
+async function askInDialog(offer: CompletionOffer, signal: AbortSignal, t: TFunction, openTask?: () => void, park?: () => void, goToTask?: () => void): Promise<void> {
 	if (!await whenConfirmHostMounted()) {
 		console.error("[CompletionOfferDialogHost] ConfirmHost never mounted; the offer stays pending");
 		return;
@@ -118,7 +125,7 @@ async function askInDialog(offer: CompletionOffer, signal: AbortSignal, t: TFunc
 	if (signal.aborted) return;
 	let keptByButton = false;
 	const options = {
-		...dialogOptions(offer, t, signal, openTask),
+		...dialogOptions(offer, t, signal, openTask, park),
 		onShown: () => showCompletionAskOnScreen({ taskId: offer.taskId, projectId: offer.projectId }),
 		onCancelClick: () => { keptByButton = true; },
 	};

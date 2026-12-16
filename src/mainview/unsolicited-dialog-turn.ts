@@ -15,6 +15,8 @@ export { UNSOLICITED_DIALOG_IDLE_MS };
  */
 let idleMs = UNSOLICITED_DIALOG_IDLE_MS;
 let owner: string | null = null;
+/** The owner is a stack the user works through: requests queued behind it stay held while they are active. */
+let ownerHoldsQueue = false;
 const releaseListeners = new Set<() => void>();
 let clock: () => number = () => Date.now();
 
@@ -26,6 +28,7 @@ export function setUnsolicitedDialogClock(next: (() => number) | null): void {
 /** Test seam: no dialog holds the screen, and the quiet window is `ms` (the shared setup uses 0). */
 export function resetUnsolicitedDialogTurn(ms: number = UNSOLICITED_DIALOG_IDLE_MS): void {
 	owner = null;
+	ownerHoldsQueue = false;
 	queuedAgentRequests.ids = [];
 	idleMs = ms;
 }
@@ -41,25 +44,29 @@ export const queuedAgentRequests: { ids: string[] } = { ids: [] };
 
 /**
  * The queued requests this page holds for its user's sake, asked at heartbeat time.
- * Only while the input gate is what keeps them off screen: a request waiting behind
- * another dialog — one the user may have walked away from — keeps its deadline, so
- * an absent user's launches still approve themselves.
+ * Only while the user is active and either nothing is on screen (the input gate keeps
+ * them off) or a stack of agent requests is, which the user is answering one by one.
+ * A request waiting behind another dialog — one the user may have walked away from —
+ * keeps its deadline, so an absent user's launches still approve themselves.
  */
 export function agentRequestsHeldForInput(now: number = clock()): string[] {
-	if (owner !== null || msUntilUserIdle(now) === 0) return [];
+	if (msUntilUserIdle(now) === 0) return [];
+	if (owner !== null && !ownerHoldsQueue) return [];
 	return queuedAgentRequests.ids;
 }
 
-function tryTakeTurn(id: string): boolean {
+function tryTakeTurn(id: string, holdsQueue: boolean): boolean {
 	if (owner === id) return true;
 	if (owner !== null || msUntilUserIdle() > 0) return false;
 	owner = id;
+	ownerHoldsQueue = holdsQueue;
 	return true;
 }
 
 function releaseTurn(id: string): void {
 	if (owner !== id) return;
 	owner = null;
+	ownerHoldsQueue = false;
 	for (const listener of [...releaseListeners]) listener();
 }
 
@@ -69,12 +76,15 @@ function releaseTurn(id: string): void {
  * dialog never vanishes from under the person reading it.
  *
  * `enabled: false` (the host is busy with a dialog the user asked for) stops a NEW
- * grant without taking back one already given.
+ * grant without taking back one already given. `holdsQueue` marks a stack the user
+ * answers in place: see {@link agentRequestsHeldForInput}.
  */
-export function useUnsolicitedDialogTurn(id: string | null, enabled = true): boolean {
+export function useUnsolicitedDialogTurn(id: string | null, enabled = true, holdsQueue = false): boolean {
 	const [granted, setGranted] = useState<string | null>(null);
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
+	const holdsQueueRef = useRef(holdsQueue);
+	holdsQueueRef.current = holdsQueue;
 
 	useEffect(() => {
 		if (id === null) return;
@@ -82,7 +92,7 @@ export function useUnsolicitedDialogTurn(id: string | null, enabled = true): boo
 		const attempt = () => {
 			clearTimeout(timer);
 			timer = undefined;
-			if (owner === id || (enabledRef.current && tryTakeTurn(id))) {
+			if (owner === id || (enabledRef.current && tryTakeTurn(id, holdsQueueRef.current))) {
 				setGranted(id);
 				return;
 			}
@@ -99,9 +109,13 @@ export function useUnsolicitedDialogTurn(id: string | null, enabled = true): boo
 
 	// Declared after the effect above so its listener is gone before the release
 	// notifies: an outgoing id must not grab the turn it is giving back.
+	// A grant belongs to one showing of `id`: an id that comes back later asks again.
 	useEffect(() => {
 		if (id === null) return;
-		return () => releaseTurn(id);
+		return () => {
+			releaseTurn(id);
+			setGranted(null);
+		};
 	}, [id]);
 
 	return id !== null && granted === id;

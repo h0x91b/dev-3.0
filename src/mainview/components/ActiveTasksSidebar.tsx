@@ -33,6 +33,7 @@ import { useCompletionAskOnScreen } from "../completion-offers";
 import { useSpaces } from "../useSpaces";
 import SpaceIcon from "./SpaceIcon";
 import { spaceScopeProjectIds } from "../utils/spaceScope";
+import { setTaskPriority } from "../utils/setTaskPriority";
 
 type SidebarScope = "project" | "global" | "space";
 /** Shared so a project without labels hands every row the same array. */
@@ -554,14 +555,8 @@ function ActiveTasksSidebar({
 
 	const handleSetPriority = useCallback(
 		async (task: Task, priority: TaskPriority) => {
-			try {
-				// Group-wide: the RPC returns every changed task in the variant group.
-				// Use the task's OWN project so it works in cross-project scopes too.
-				const changed = await api.request.setTaskPriority({ taskId: task.id, projectId: task.projectId, priority });
-				for (const changedTask of changed) dispatch({ type: "updateTask", task: changedTask });
-			} catch (err) {
-				toast.error(t("priority.failedSet", { error: String(err) }), { taskId: task.id });
-			}
+			// The task's OWN project, so it works in cross-project scopes too.
+			await setTaskPriority({ taskId: task.id, projectId: task.projectId }, priority, t, dispatch);
 		},
 		[dispatch, t],
 	);

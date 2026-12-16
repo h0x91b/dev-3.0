@@ -38,6 +38,7 @@ const common = {
 	"completionStrip.showAgent": "Show agent",
 	"completionStrip.showAgentHint": "Bring the agent's pane into view to read what it reports",
 	"completionStrip.openTaskHint": "Open the task without answering. The question waits for you there.",
+	"completionStrip.openRequesterHint": "Open the asking task without answering. The question waits on the bar of the task it is about.",
 	"completionStrip.showAgentFailed": "Could not show the agent: {error}",
 	"completionStrip.keepOpenMergeHint": "Keep it open and ask again after the next merge.",
 	"completionStrip.keepOpenAgentHint": "Say no to the agent. It keeps working in this session.",
@@ -149,6 +150,11 @@ const common = {
 	// Generic confirmation dialog (imperative confirm() service)
 	"confirmDialog.cancel": "Cancel",
 	"confirmDialog.agentBadge": "AI agent request",
+	"confirmDialog.openTaskLabel": "Open task: {title}",
+	"confirmDialog.stackLabel": "Pending agent requests",
+	"confirmDialog.stackPrevious": "Previous request",
+	"confirmDialog.stackNext": "Next request",
+	"confirmDialog.stackPosition": "{index} of {total}",
 	"approvalReason.label": "Agent's reason",
 	"approvalReason.fromTask": "Reason from task #{seq} — {title}",
 
@@ -867,6 +873,7 @@ const common = {
 	"taskRef.prUnknownRepo": "Couldn't find the GitHub repo for {ref}.",
 	"taskRef.openFailed": "Couldn't open {ref}: {error}",
 	"taskRef.openTask": "Open task {ref}",
+	"taskRef.openBehindDialog": "Opens the task behind this dialog, which stays open.",
 	"taskRef.openPr": "Open PR {ref}",
 	"pathLink.openFile": "Click to preview the file",
 	"pathLink.openFolder": "Click to open the folder",
