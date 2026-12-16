@@ -272,8 +272,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			))
 			.sort((x, y) => (x.anchor.time ?? 0) - (y.anchor.time ?? 0));
 	}, [comparing, current, compareB, review.comments]);
-	// The wipe divider as the stage last reported it; read when a comment is saved.
-	const compareWipeRef = useRef(0.5);
+	// The wipe divider: a comment records it, and opening that comment puts it back.
+	const [compareWipe, setCompareWipe] = useState(0.5);
 	const enterCompare = useCallback((item: SharedImage) => {
 		const pair = defaultComparePair(media, item);
 		if (!pair) return;
@@ -344,9 +344,21 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		return null;
 	};
 	const timelineComments = comparing ? (clip === "video" ? compareComments : NO_COMMENTS) : videoComments;
+	// Opening a compare comment brings back the view it was written in: layout and divider.
+	const restoreCompareView = useCallback((comment: ReviewComment | undefined) => {
+		const anchor = comment?.anchor;
+		if (anchor?.kind !== "media-compare") return;
+		setCompare((c) => (c && c.layout !== anchor.layout ? { ...c, layout: anchor.layout } : c));
+		if (anchor.layout === "wipe" && typeof anchor.divider === "number") setCompareWipe(anchor.divider);
+	}, []);
+	const activateCompareComment = (id: string) => {
+		setActiveCommentId(id);
+		restoreCompareView(compareComments.find((item) => item.id === id));
+	};
 	const seekToComment = useCallback((id: string) => {
 		setActiveCommentId(id);
 		const comment = timelineComments.find((item) => item.id === id);
+		restoreCompareView(comment);
 		const video = playerRef.current;
 		const moment = comment ? momentOf(comment) : null;
 		if (!moment || !(video instanceof HTMLVideoElement)) return;
@@ -354,7 +366,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		video.currentTime = moment.frame !== null && moment.fps ? frameSeekTime(moment.frame, moment.fps, video.duration) : moment.time;
 	// momentOf is pure.
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [timelineComments]);
+	}, [timelineComments, restoreCompareView]);
 	const markers = useMemo<VideoMarker[]>(() => timelineComments.flatMap((comment, i) => {
 		const moment = momentOf(comment);
 		if (!moment) return [];
@@ -490,7 +502,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		onSelect: setSelectedMark,
 		onAdd: (side, shape) => (clip === "video" ? addFrameMark({ ...shape, side }) : addImageMark({ ...shape, side })),
 		onRemove: removeMark,
-		onActivate: (id) => { setActiveCommentId(id); setCommentMode(true); },
+		onActivate: (id) => { activateCompareComment(id); setCommentMode(true); },
 	} : undefined;
 
 	const measurePicture = useCallback(() => {
@@ -888,7 +900,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			kind: "media-compare",
 			media: video ? "video" : "image",
 			layout: compare.layout,
-			...(compare.layout === "wipe" ? { divider: Math.round(compareWipeRef.current * 1000) / 1000 } : {}),
+			...(compare.layout === "wipe" ? { divider: Math.round(compareWipe * 1000) / 1000 } : {}),
 			...at,
 			...pair,
 			excerpt: compareExcerpt({ ...pair, time: moment?.time, frame: moment?.frame }),
@@ -1146,7 +1158,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							zoom={compareZoom}
 							onDurations={setCompareDurations}
 							marking={compareMarking}
-							onWipe={(fraction) => { compareWipeRef.current = fraction; }}
+							wipe={compareWipe}
+							onWipe={setCompareWipe}
 						/>
 						{compareMarking?.placing && <MarkerToolPicker tool={markTool} onTool={setMarkTool} placement="bottom-center" />}
 					</>) : (<>
@@ -1319,7 +1332,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						send={heldSend}
 						sendAllHeldLabel={stillsInFlight.length > 0 ? savingLabel : null}
 						activeCommentId={activeCommentId}
-						onActivate={clip === "video" ? seekToComment : setActiveCommentId}
+						onActivate={clip === "video" ? seekToComment : activateCompareComment}
 						labelFor={(comment, i) => {
 							const anchor = comment.anchor as ReviewMediaCompareAnchor;
 							const count = (anchor.a.points?.length ?? 0) + (anchor.b.points?.length ?? 0);

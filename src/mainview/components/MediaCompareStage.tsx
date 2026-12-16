@@ -136,7 +136,8 @@ interface MediaCompareStageProps {
 	onDurations: (durations: { a: number; b: number } | null) => void;
 	/** Review markers over each version; absent where comments cannot be stored. */
 	marking?: CompareMarking;
-	/** The wipe divider as 0..1 of the frame, for a comment that records where it stood. */
+	/** The wipe divider as 0..1 of the frame; given, the divider is controlled (a comment restores it). */
+	wipe?: number;
 	onWipe?: (fraction: number) => void;
 }
 
@@ -180,14 +181,21 @@ function useElementSize(): [(node: HTMLElement | null) => void, { width: number;
  * zoom and pan as one, or stacked in one frame with B clipped right of a
  * draggable divider. Videos follow A's clock (see {@link useCompareSync}).
  */
-export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audible, muted, loop, onLoopEnd, attachMaster, resumeMaster, zoom, onDurations, marking, onWipe }: MediaCompareStageProps) {
+export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audible, muted, loop, onLoopEnd, attachMaster, resumeMaster, zoom, onDurations, marking, wipe: wipeProp, onWipe }: MediaCompareStageProps) {
 	const t = useT();
 	const [master, setMaster] = useState<HTMLVideoElement | null>(null);
 	const [follower, setFollower] = useState<HTMLVideoElement | null>(null);
-	const [wipe, setWipe] = useState(0.5);
-	const onWipeRef = useRef(onWipe);
-	onWipeRef.current = onWipe;
-	useEffect(() => { onWipeRef.current?.(wipe); }, [wipe]);
+	const [ownWipe, setOwnWipe] = useState(0.5);
+	const wipe = wipeProp ?? ownWipe;
+	// Key repeats land before a re-render, so each step reads the latest value, not this render's.
+	const wipeRef = useRef(wipe);
+	wipeRef.current = wipe;
+	const setWipe = (next: React.SetStateAction<number>) => {
+		const fraction = typeof next === "function" ? next(wipeRef.current) : next;
+		wipeRef.current = fraction;
+		setOwnWipe(fraction);
+		onWipe?.(fraction);
+	};
 	// Natural picture size per version: markers are normalised to the picture, not the pane.
 	const [natural, setNatural] = useState<Partial<Record<CompareSide, { w: number; h: number }>>>({});
 	const noteNatural = (side: CompareSide, w: number, h: number) => {

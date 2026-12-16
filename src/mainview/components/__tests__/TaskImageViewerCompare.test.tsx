@@ -201,6 +201,34 @@ describe("TaskImageViewer A/B compare — comments on images", () => {
 		await waitFor(() => expect(sideLayer("a").querySelectorAll("[data-testid='review-marker-saved']")).toHaveLength(1));
 		expect(sideLayer("b").querySelectorAll("[data-testid='review-marker-saved']")).toHaveLength(0);
 	});
+
+	it("opening a wipe comment brings back its layout and divider, so B's markers show where they were placed", async () => {
+		layoutAt400x300();
+		const stored: ReviewComment = {
+			id: "c1",
+			body: "B's new badge",
+			createdAt: "2026-12-16T00:00:00Z",
+			anchor: {
+				kind: "media-compare",
+				media: "image",
+				layout: "wipe",
+				divider: 0.3,
+				a: { imageId: "one", name: "v1.png", path: "/wt/shared-images/one.png", caption: null },
+				b: { imageId: "two", name: "v2.png", path: "/wt/shared-images/two.png", caption: null, points: [{ n: 1, x: 0.4, y: 0.5 }] },
+				excerpt: "A/B: v1.png vs v2.png",
+			},
+		};
+		renderViewer(IMAGES, 1, { taskId: "t1", projectId: "p1", task: { id: "t1", review: [stored] } });
+		key("v", "KeyV");
+		await screen.findByTestId("compare-stage");
+		expect(screen.getByTestId("compare-stage").dataset.layout).toBe("side");
+		await userEvent.click(screen.getByTestId("image-viewer-comment"));
+		await userEvent.click(screen.getByTestId("compare-review-thread"));
+		await waitFor(() => expect(screen.getByTestId("compare-stage").dataset.layout).toBe("wipe"));
+		expect(screen.getByTestId("compare-wipe-b").style.clipPath).toBe("inset(0 0 0 30%)");
+		expect(sideLayerWrapper("b").style.clipPath).toBe("inset(0 0 0 30%)");
+		expect(sideLayer("b").querySelectorAll("[data-testid='review-marker-saved']")).toHaveLength(1);
+	});
 });
 
 describe("TaskImageViewer A/B compare — video", () => {
