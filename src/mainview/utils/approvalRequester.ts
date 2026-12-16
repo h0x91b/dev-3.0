@@ -1,7 +1,7 @@
 import type { ApprovalReason } from "../../shared/approval-reason";
 import { taskSeqLabel, type ApprovalRequester } from "../../shared/types";
 import { isProjectMaskedForDisplay } from "../sensitive-projects";
-import { taskLinkSlot, type TaskLinkSlots, type TaskSeqLinkSpec } from "../components/TaskSeqLink";
+import { taskLinkSlot, taskTitleSlot, type TaskLinkSlots, type TaskSeqLinkSpec } from "../components/TaskSeqLink";
 import { openTaskBySeq } from "../task-ref-open";
 import type { TFunction } from "../i18n";
 
@@ -20,7 +20,8 @@ export function requesterLink(requester: ApprovalRequester, targetProjectId: str
  * Interpolation values for the "another task asks" dialog copy. Seqs are per board,
  * so the copy always names a board; `crossBoard` picks the strings that name both.
  * The target's board is masked here, the asker's by `maskSilencedRequester`.
- * Both seqs go in as `taskLinkSlot`s, `from` and `target`, with the links that open them.
+ * Both seqs go in as `taskLinkSlot`s, `from` and `target`, with the links that open them;
+ * the asker's title is a `taskTitleSlot` on `from`, so it opens the asker too.
  */
 export function approvalRequesterVars(requester: ApprovalRequester, target: { seqLabel?: string; projectName?: string; taskId?: string } | undefined, targetProjectId: string) {
 	const targetName = target?.projectName && isProjectMaskedForDisplay(targetProjectId) ? PRIVATE_REQUESTER_MASK : target?.projectName;
@@ -31,7 +32,7 @@ export function approvalRequesterVars(requester: ApprovalRequester, target: { se
 	};
 	const vars = {
 		seq: taskLinkSlot("from", requesterSeqLabel(requester)),
-		title: requester.title,
+		title: taskTitleSlot("from", requester.title),
 		target: target?.seqLabel ? taskLinkSlot("target", target.seqLabel) : "",
 		board: requester.projectName ?? targetName ?? "",
 		targetBoard: targetName ?? "",

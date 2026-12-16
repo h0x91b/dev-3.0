@@ -4,6 +4,7 @@ import { ACTIVE_STATUSES, getTaskTitle } from "../../shared/types";
 import { getTaskOpenMode, taskOpenRoute, type AppAction, type Route } from "../state";
 import { api } from "../rpc";
 import { confirm } from "../confirm";
+import { messageNamingTask } from "../utils/taskDialogInfo";
 import { toast } from "../toast";
 import { useT } from "../i18n";
 import { trackEvent } from "../analytics";
@@ -125,7 +126,7 @@ export function useBoardActions({ tasks, projects, projectOf, dispatch, navigate
 				const { task, project, dispatch, t } = require(id);
 				const confirmed = await confirm({
 					title: t("task.delete"),
-					message: t("task.confirmDelete", { title: getTaskTitle(task) }),
+					...messageNamingTask(task, getTaskTitle(task), t, (title) => t("task.confirmDelete", { title })),
 					confirmLabel: t("task.deleteConfirmLabel"),
 					danger: true,
 				});
