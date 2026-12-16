@@ -239,8 +239,9 @@ describe("task.move — agent-initiated launch approval", () => {
 		// The dialog names who is asking, so the user is not guessing.
 		expect(payload.requesterSeq).toBe(3);
 		expect(payload.requesterTitle).toBe("Asking task");
-		// Streamer mode masks the asker's text by its own board.
+		// Streamer mode masks the asker's text by its own board, and the dialog's #3 opens it there.
 		expect(payload.requesterProjectId).toBe("proj-asker");
+		expect(payload.requesterTaskId).toBe(REQUESTER_ID);
 
 		const launch = { variants: [{ agentId: "builtin-claude", configId: "claude-auto", accountId: null }] };
 		resolveAgentRequest(payload.requestId as string, { approved: true, launch });

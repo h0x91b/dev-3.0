@@ -3,6 +3,7 @@ import { DEFAULT_COMPLETION_OFFER_STYLE, type ApprovalRequester, type Completion
 import type { ApprovalReason } from "../shared/approval-reason";
 import type { ConfirmOptions } from "./confirm";
 import { requesterSeqLabel } from "./utils/approvalRequester";
+import { taskLinkSlot } from "./components/TaskSeqLink";
 
 /**
  * Completion offers the user has not answered yet: "the branch merged" and "the
@@ -177,11 +178,15 @@ export function getCompletionOfferStyle(): CompletionOfferStyle {
 	return style;
 }
 
-/** The strip, bell and screen-reader title for an offer: names the asking task when another one asked. */
-export function completionOfferTitle(offer: Pick<CompletionOffer, "kind" | "requester">, t: (key: "completionStrip.agentTitle" | "completionStrip.agentTitleFromTask" | "completionStrip.agentTitleFromBoard" | "completionStrip.mergedTitle", vars?: Record<string, string>) => string): string {
+/**
+ * The strip, bell and screen-reader title for an offer: names the asking task when another one asked.
+ * `linked` puts its seq in as the `from` `taskLinkSlot`, for a surface that renders it as a link.
+ */
+export function completionOfferTitle(offer: Pick<CompletionOffer, "kind" | "requester">, t: (key: "completionStrip.agentTitle" | "completionStrip.agentTitleFromTask" | "completionStrip.agentTitleFromBoard" | "completionStrip.mergedTitle", vars?: Record<string, string>) => string, linked = false): string {
 	if (offer.kind !== "agent") return t("completionStrip.mergedTitle");
 	if (!offer.requester) return t("completionStrip.agentTitle");
-	const seq = requesterSeqLabel(offer.requester);
+	const seqLabel = requesterSeqLabel(offer.requester);
+	const seq = linked ? taskLinkSlot("from", seqLabel) : seqLabel;
 	// The strip sits on the target task, so only another board needs naming there.
 	return offer.requester.projectName && !offer.requester.sameBoard
 		? t("completionStrip.agentTitleFromBoard", { seq, board: offer.requester.projectName })

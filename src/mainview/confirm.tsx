@@ -9,6 +9,7 @@ import { matchesShortcut, shortcutById, shortcutKeysFor } from "./keymap";
 import { useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
 import type { ApprovalReason } from "../shared/approval-reason";
 import ApprovalReasonNote from "./components/ApprovalReasonNote";
+import { renderTaskLinks, type TaskLinkSlots, type TaskSeqLinkSpec } from "./components/TaskSeqLink";
 
 export interface ConfirmAlternativeAction {
 	label: string;
@@ -68,6 +69,8 @@ export interface ConfirmOptions {
 		projectName?: string;
 		/** Owning project's id: a sensitive board blurs the card in streamer mode. */
 		projectId?: string;
+		/** The subject task, so its `#seq` opens exactly it (a variant group shares one seq). */
+		taskId?: string;
 		/** Task importance band, shown as a static `P{n}` badge. */
 		priority?: TaskPriority;
 		/** Resolved task labels; shown as read-only chips below the body. */
@@ -82,6 +85,10 @@ export interface ConfirmOptions {
 	};
 	/** Why the agent asks (`--reason`), shown under the subject card as plain text. */
 	reason?: ApprovalReason;
+	/** Task links for the `taskLinkSlot` placeholders in `title` and `message`. */
+	taskLinks?: TaskLinkSlots;
+	/** Where the reason's "from task #N" points, when another task gave it. */
+	reasonFrom?: TaskSeqLinkSpec;
 	/**
 	 * Close the dialog externally, without a user choice — e.g. the underlying
 	 * task was resolved on another window or on the remote browser. When the
@@ -598,10 +605,10 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 				</div>
 			)}
 			<h2 id="confirm-dialog-title" className={`font-semibold ${dangerTone ? "text-danger" : "text-fg"} ${pending.outcomeCards ? "text-xl tracking-[-0.015em]" : anchored ? "text-sm" : "text-lg"}`}>
-				{pending.title}
+				{renderTaskLinks(pending.title, pending.taskLinks)}
 			</h2>
 			{pending.outcomeCards && (
-				<p className="text-fg-2 text-sm leading-relaxed whitespace-pre-line">{pending.message}</p>
+				<p className="text-fg-2 text-sm leading-relaxed whitespace-pre-line">{renderTaskLinks(pending.message, pending.taskLinks)}</p>
 			)}
 			{pending.info && (
 				<TaskDialogSubjectCard
@@ -610,6 +617,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 					seqLabel={pending.info.seqLabel}
 					projectName={pending.info.projectName}
 					projectId={pending.info.projectId}
+					taskId={pending.info.taskId}
 					priority={pending.info.priority}
 					labels={pending.info.labels}
 					tone={dangerTone ? "danger" : pending.outcomeCards ? "neutral" : "accent"}
@@ -627,7 +635,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 					} : {})}
 				/>
 			)}
-			{pending.reason && <ApprovalReasonNote reason={pending.reason} tone={dangerTone ? "danger" : "accent"} projectId={pending.info?.projectId} />}
+			{pending.reason && <ApprovalReasonNote reason={pending.reason} tone={dangerTone ? "danger" : "accent"} projectId={pending.info?.projectId} fromLink={pending.reasonFrom} />}
 			{pending.outcomeCards && (
 				<div className="flex min-w-0 items-center gap-2 rounded-lg border border-success/25 bg-success/10 px-3 py-2 text-xs">
 					<span className="text-success" aria-hidden>✓</span>
@@ -635,7 +643,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 					<span className={`min-w-0 truncate font-mono text-fg-3 ${mask}`}>{pending.outcomeCards.statusValue}</span>
 				</div>
 			)}
-			{!pending.outcomeCards && <p className={`text-fg-2 leading-relaxed whitespace-pre-line ${anchored ? "text-xs" : "text-sm"}`}>{pending.message}</p>}
+			{!pending.outcomeCards && <p className={`text-fg-2 leading-relaxed whitespace-pre-line ${anchored ? "text-xs" : "text-sm"}`}>{renderTaskLinks(pending.message, pending.taskLinks)}</p>}
 			{deferredState.text !== null && (
 				<p
 					data-testid="confirm-deferred"

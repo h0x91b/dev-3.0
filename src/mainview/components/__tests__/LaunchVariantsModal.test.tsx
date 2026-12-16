@@ -1161,7 +1161,9 @@ describe("LaunchVariantsModal — Launch later → After task", () => {
 		expect(screen.queryByRole("option", { name: /Test task title/ })).toBeNull();
 		await user.click(await screen.findByRole("option", { name: "#2 Part one" }));
 		await user.click(screen.getByRole("button", { name: "PR merges" }));
-		expect(screen.getByText("Will launch when the pull request of task #2 merges.")).toBeInTheDocument();
+		// The hint's #2 is a link to the picked task, so the sentence spans elements.
+		expect(screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "Will launch when the pull request of task #2 merges.")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Open task #2" })).toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: "Schedule" }));
 		await waitFor(() => expect(mockedApi.request.setTaskLaunchAfter).toHaveBeenCalledWith({

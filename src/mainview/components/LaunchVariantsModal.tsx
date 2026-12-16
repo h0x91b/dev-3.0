@@ -461,7 +461,7 @@ function LaunchVariantsModal({
 				</div>
 				{!scheduleOpen && openDependencies.length > 0 && (
 					<div className="px-6 pt-3">
-						<OpenDependenciesNote seqs={openDependencies} />
+						<OpenDependenciesNote seqs={openDependencies} projectId={project.id} />
 					</div>
 				)}
 

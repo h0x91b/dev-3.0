@@ -72,7 +72,11 @@ vi.mock("../components/AgentAccountIndicator", () => ({
 import AgentLaunchRequestModal from "../components/AgentLaunchRequestModal";
 import { api } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
+
 import { setDialogKeyboardGuardClock } from "../utils/dialog-keyboard-guard";
+
+/** The asker line; its `#3` is a link, so the text spans elements. */
+const askedByTask3 = (_: string, el: Element | null) => el?.tagName === "P" && /Asked by task #3/.test(el.textContent ?? "");
 
 function makeRequest(overrides?: Partial<AgentLaunchRequest>): AgentLaunchRequest {
 	return {
@@ -357,7 +361,7 @@ describe("AgentLaunchRequestModal", () => {
 	it("names the asking task and the task to be launched", async () => {
 		renderModal();
 
-		expect(await screen.findByText(/Asked by task #3/)).toBeInTheDocument();
+		expect(await screen.findByText(askedByTask3)).toBeInTheDocument();
 		expect(screen.getByText("Fix the parser")).toBeInTheDocument();
 		expect(screen.getByText("Parser drops trailing commas")).toBeInTheDocument();
 		// Identity row: which board this task lives on.
@@ -560,7 +564,7 @@ describe("AgentLaunchRequestModal — auto-approve countdown", () => {
 	it("shows nothing when auto-approval is off", async () => {
 		renderModal(makeRequest({ autoApproveAt: null }));
 
-		await screen.findByText(/Asked by task #3/);
+		await screen.findByText(askedByTask3);
 		expect(screen.queryByTestId("agent-launch-countdown")).toBeNull();
 	});
 

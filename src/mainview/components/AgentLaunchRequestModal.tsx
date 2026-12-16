@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { renderTaskLinks, taskLinkSlot } from "./TaskSeqLink";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, withoutDev3Agent } from "../../shared/dev3-agent";
 import { useDev3LaunchBlocked } from "./AgentAccountIndicator";
@@ -342,14 +343,17 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 								label: request.requesterSender.label,
 								id: request.requesterSender.senderId,
 							})
-							: t("agentLaunch.requestedBy", {
-								seq: String(request.requesterSeq),
+							: renderTaskLinks(t("agentLaunch.requestedBy", {
+								seq: taskLinkSlot("from", String(request.requesterSeq)),
 								title: request.requesterTitle,
+							}), {
+								// The dialog stays: a launch has no bar to wait on, so the asker opens behind it.
+								from: { seq: request.requesterSeq, projectId: request.requesterProjectId ?? request.projectId, taskId: request.requesterTaskId, hint: t("taskRef.openBehindDialog") },
 							})}
 					</p>
 
 					{request.reason && <ApprovalReasonNote reason={request.reason} projectId={request.projectId} requesterProjectId={request.requesterProjectId} />}
-					{request.openDependencies && <OpenDependenciesNote seqs={request.openDependencies} />}
+					{request.openDependencies && <OpenDependenciesNote seqs={request.openDependencies} projectId={request.projectId} />}
 
 					<TaskDialogSubjectCard
 						title={request.taskTitle}
@@ -357,6 +361,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						seqLabel={request.subject.seqLabel}
 						projectName={request.subject.projectName}
 						projectId={request.projectId}
+						taskId={request.taskId}
 						priority={priority}
 						onPriorityChange={request.spawn || noAgentChoice ? undefined : (next) => {
 							setPriority(next);
