@@ -897,6 +897,59 @@ describe("TaskImageViewer with a shared video", () => {
 		expect(await screen.findByTestId("viewer-media-error")).toHaveTextContent(/doesn't support its format or codec/);
 	});
 
+	it("asks the host again when the clip's URL fails, and plays the fresh one instead of an error", async () => {
+		renderMixed(1);
+		const video = await screen.findByTestId("viewer-main-video");
+		const FRESH = "http://127.0.0.1:4242/shared-media/fresh";
+		(mockedApi.request.getSharedMediaUrl as ReturnType<typeof vi.fn>).mockResolvedValue({ url: FRESH, path: "/shared-media/fresh" });
+		fireEvent.error(video);
+		await waitFor(() => expect(screen.getByTestId("viewer-main-video")).toHaveAttribute("src", FRESH));
+		expect(screen.queryByTestId("viewer-media-error")).toBeNull();
+		expect(mockedApi.request.getSharedMediaUrl).toHaveBeenLastCalledWith({ path: "/wt/shared-images/v.mp4" });
+	});
+
+	it("re-mints a URL that died under a paused seek and resumes on the frame it was seeking to", async () => {
+		renderMixed(1);
+		const video = (await screen.findByTestId("viewer-main-video")) as HTMLVideoElement;
+		let time = 0;
+		Object.defineProperty(video, "currentTime", { configurable: true, get: () => time, set: (v: number) => { time = v; } });
+		Object.defineProperty(video, "duration", { configurable: true, get: () => 10 });
+		// A dead URL: WebKit finishes the seek but never presents its frame.
+		Object.assign(video, { requestVideoFrameCallback: vi.fn(() => 1), cancelVideoFrameCallback: vi.fn() });
+		const FRESH = "http://127.0.0.1:4242/shared-media/fresh";
+		(mockedApi.request.getSharedMediaUrl as ReturnType<typeof vi.fn>).mockResolvedValue({ url: FRESH, path: "/shared-media/fresh" });
+		vi.useFakeTimers();
+		try {
+			time = 4.25;
+			fireEvent(video, new Event("seeking"));
+			fireEvent(video, new Event("seeked"));
+			await act(async () => { vi.advanceTimersByTime(2000); });
+		} finally {
+			vi.useRealTimers();
+		}
+		await waitFor(() => expect(video).toHaveAttribute("src", FRESH));
+		time = 0;
+		fireEvent.loadedMetadata(video);
+		expect(video.currentTime).toBe(4.25);
+	});
+
+	it("keeps a live URL when a seek merely looks slow", async () => {
+		renderMixed(1);
+		const video = (await screen.findByTestId("viewer-main-video")) as HTMLVideoElement;
+		Object.assign(video, { requestVideoFrameCallback: vi.fn(() => 1), cancelVideoFrameCallback: vi.fn() });
+		(mockedApi.request.getSharedMediaUrl as ReturnType<typeof vi.fn>).mockClear();
+		vi.useFakeTimers();
+		try {
+			fireEvent(video, new Event("seeking"));
+			fireEvent(video, new Event("seeked"));
+			await act(async () => { vi.advanceTimersByTime(2000); });
+		} finally {
+			vi.useRealTimers();
+		}
+		await waitFor(() => expect(mockedApi.request.getSharedMediaUrl).toHaveBeenCalledTimes(1));
+		expect(video).toHaveAttribute("src", STREAM_URL);
+	});
+
 	it("fetches the clip only on Download, saves it under its own name and frees the blob", async () => {
 		const names: string[] = [];
 		const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {

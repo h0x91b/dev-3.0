@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { SHARED_MEDIA_EXTS } from "../shared/types";
 import { isFullyQualifiedPath } from "../shared/absolute-path";
+import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { imageExt, sharedMediaMime } from "./shared-images";
 
@@ -18,8 +19,13 @@ export const SHARED_MEDIA_ROUTE = "/shared-media/";
 const READ_CHUNK = 1024 * 1024;
 /** Most bytes one 206 carries; the player asks again for the rest, as it does when seeking. */
 export const MAX_RANGE_RESPONSE_BYTES = 8 * 1024 * 1024;
-const MAX_TOKENS = 256;
+const log = createLogger("shared-media");
 
+/**
+ * One token per stored clip for the host's lifetime, never evicted while the clip exists: a
+ * viewer keeps a clip's URL as long as it is open, and a dead URL freezes a paused `<video>`
+ * silently (decisions/2026/12/16/shared-media-tokens-live-with-the-clip.md).
+ */
 const pathByToken = new Map<string, string>();
 const tokenByPath = new Map<string, string>();
 
@@ -46,11 +52,6 @@ export function sharedMediaUrlPath(storedPath: string): string | null {
 		token = randomBytes(24).toString("base64url");
 		pathByToken.set(token, storedPath);
 		tokenByPath.set(storedPath, token);
-		if (pathByToken.size > MAX_TOKENS) {
-			const [oldToken, oldPath] = pathByToken.entries().next().value as [string, string];
-			pathByToken.delete(oldToken);
-			tokenByPath.delete(oldPath);
-		}
 	}
 	return `${SHARED_MEDIA_ROUTE}${token}`;
 }
@@ -155,10 +156,27 @@ async function readRange(handle: FileHandle, start: number, end: number): Promis
 export async function serveSharedMedia(req: Request, pathname: string, extraHeaders: Record<string, string> = {}): Promise<Response> {
 	const token = pathname.slice(SHARED_MEDIA_ROUTE.length);
 	const path = pathByToken.get(token);
-	if (!path || !existsSync(path)) return new Response("Not Found", { status: 404, headers: extraHeaders });
+	if (!path || !existsSync(path)) {
+		if (path) {
+			pathByToken.delete(token);
+			tokenByPath.delete(path);
+		}
+		logMiss(token, path ? "clip gone" : "unknown token");
+		return new Response("Not Found", { status: 404, headers: extraHeaders });
+	}
 	if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method Not Allowed", { status: 405, headers: extraHeaders });
 
 	return serveFileBytes(req, path, { ...extraHeaders, "Content-Type": sharedMediaMime(imageExt(path)) }, { signal: req.signal });
+}
+
+const loggedMisses = new Set<string>();
+
+/** A 404 here leaves a player frozen without an error, so say so in the log, once per token. */
+function logMiss(token: string, reason: string): void {
+	if (loggedMisses.has(token)) return;
+	if (loggedMisses.size >= 256) loggedMisses.clear();
+	loggedMisses.add(token);
+	log.warn("shared-media 404", { reason, token: token.slice(0, 6) });
 }
 
 export interface ServeFileBytesOptions {
@@ -222,4 +240,5 @@ export async function serveFileBytes(req: Request, source: string | FileHandle, 
 export function resetSharedMediaTokens(): void {
 	pathByToken.clear();
 	tokenByPath.clear();
+	loggedMisses.clear();
 }

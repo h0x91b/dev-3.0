@@ -22,6 +22,7 @@ import { copyImageDataUrl } from "../utils/copyImage";
 import Tooltip from "./Tooltip";
 import VideoFrameThumb, { ClipPlayBadge } from "./VideoFrameThumb";
 import { primeFirstFrame } from "../utils/video-first-frame";
+import { watchMediaUrls } from "../utils/media-url-watch";
 import VideoReviewBar, { SEEK_STEP_SECONDS, jumpVideo, seekVideoBy, seekVideoToEdge, stepVideoFrame, stepVideoRate, useFrameStepHold, useVideoFrameRate, type VideoMarker } from "./VideoReviewBar";
 import ReviewMarkerLayer, { MARKER_TOOLS, MarkerToolPicker, containedPictureBox, type MarkerShape, type SavedMarks, type StageBox } from "./ReviewMarkerLayer";
 import { frameAt, frameSeekTime, isAtMoment } from "../utils/video-playback";
@@ -549,6 +550,41 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			dataUrl = "__error__";
 		}
 		if (mountedRef.current) setUrls((prev) => ({ ...prev, [img.id]: dataUrl }));
+	}, []);
+
+	// A clip's URL can die under an open viewer (the host restarted under a remote tab): ask the
+	// host again, and if the URL changed, swap it in and keep the playhead where it was.
+	const urlsRef = useRef(urls);
+	urlsRef.current = urls;
+	const imagesRef = useRef(images);
+	imagesRef.current = images;
+	useEffect(() => {
+		const root = containerRef.current;
+		if (!root) return;
+		const asking = new Set<string>();
+		return watchMediaUrls(root, async (el) => {
+			const src = el.getAttribute("src");
+			const id = Object.keys(urlsRef.current).find((key) => urlsRef.current[key] === src);
+			const img = id ? imagesRef.current.find((im) => im.id === id) : undefined;
+			if (!img || !isSharedClip(img) || asking.has(img.id)) return;
+			asking.add(img.id);
+			// Read before the await: an `error` unmounts the stage player before the host answers.
+			const onStage = el === playerRef.current;
+			const playhead = { time: el.currentTime, playing: !el.paused };
+			try {
+				const fresh = await api.request.getSharedMediaUrl({ path: img.storedPath });
+				if (!fresh || fresh.url === src || !mountedRef.current) return;
+				if (onStage) handoffRef.current = { src: fresh.url, ...playhead };
+				setUrls((prev) => ({ ...prev, [img.id]: fresh.url }));
+				setClipError(false);
+			} catch {
+				// The host is unreachable; the player keeps its own error state.
+			} finally {
+				asking.delete(img.id);
+			}
+		});
+	// The container element identity is stable for the lightbox's lifetime.
+	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
 	// Priority: the active image and its immediate neighbours load first so
