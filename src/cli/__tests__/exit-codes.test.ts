@@ -48,7 +48,7 @@ describe("CLI exit code registry", () => {
 
 	it("gives a command naming a hidden harness task its own code", () => {
 		expect(exitCodes.CLI_EXIT_CODE_HARNESS_TASK_HIDDEN).toBe(54);
-		expect(exitCodes.CLI_EXIT_CODE_BULK_PARTIAL_FAILURE).toBe(55);
+		expect(exitCodes.CLI_EXIT_CODE_BULK_PARTIAL_FAILURE).toBe(56);
 	});
 
 	it("documents every registered exit code in docs/cli-exit-codes.md", () => {

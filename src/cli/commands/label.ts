@@ -4,7 +4,7 @@ import { printTable, exitError, exitUsage } from "../output";
 import type { ParsedArgs } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
-import { BULK_FLAGS, readBulkTaskRefs, runBulk } from "../bulk";
+import { BULK_FLAGS, readBulkTaskRefs, implicitTaskRef, runBulk } from "../bulk";
 import { describeDryRunTask, dryRunResolver } from "../bulk-resolve";
 
 async function listLabels(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
@@ -88,7 +88,7 @@ async function changeTaskLabels(
 	context: CliContext | null,
 ): Promise<void> {
 	rejectUnknownFlags(args, ["task", "task-id", "project", ...BULK_FLAGS, "json"]);
-	const bulkRefs = await readBulkTaskRefs(args);
+	const bulkRefs = await readBulkTaskRefs(args, undefined, implicitTaskRef(args, context, false));
 	if (bulkRefs) {
 		if (args.positional.length === 0) exitUsage(`Usage: dev3 label ${change} <label-id> [<label-id> ...] --task <id>,<id>`);
 		return runBulk({

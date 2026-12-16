@@ -143,7 +143,7 @@ describe("AgentBatchRequestModal", () => {
 			expect(screen.queryByTestId("agent-batch-dialog")).toBeNull();
 			await act(async () => { vi.advanceTimersByTime(BATCH_SETTLE_MS + 50); });
 			const dialog = await screen.findByTestId("agent-batch-dialog");
-			expect(dialog).toHaveTextContent("2 more tasks from this request could not be asked");
+			expect(dialog).toHaveTextContent("2 more tasks from this call are not listed: they needed no approval, or could not be asked.");
 
 			await act(async () => { addBatchRow(row(1, 3), Date.now() + 10); });
 			await waitFor(() => expect(screen.getAllByTestId("agent-batch-row")).toHaveLength(2));
@@ -237,5 +237,11 @@ describe("AgentBatchRequestModal", () => {
 		expect(await screen.findByTestId("agent-batch-row-details")).toBeInTheDocument();
 		fireEvent.click(screen.getAllByTestId("agent-batch-row-expand")[0]);
 		expect(screen.queryByTestId("agent-batch-row-details")).toBeNull();
+	});
+
+	it("hands a row of another action under the same batch id back to its single dialog", () => {
+		expect(addBatchRow(row(0, 2, "cancel"))).toBe(true);
+		expect(addBatchRow(row(1, 2, "complete"))).toBe(false);
+		expect(addBatchRow(row(0, 2, "cancel"))).toBe(true);
 	});
 });

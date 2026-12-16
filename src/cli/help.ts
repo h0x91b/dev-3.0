@@ -12,17 +12,17 @@ import { MAX_MESSAGE_SUBJECT_LENGTH, MESSAGE_SUBJECT_WORD_GUIDANCE } from "../sh
 import type { CliCommandSpec } from "../shared/codex-exec-policy";
 import { PANE_RUN_VERB } from "../bun/pane-run-store";
 import { DEV_SERVER_LOG_SINK_VERB } from "../shared/dev-server-log";
-import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_BULK_PARTIAL_FAILURE, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
 
-/** One subcommand of a command group (e.g. `task create`). */
 /** The bulk selectors every multi-task command shares (`src/cli/bulk.ts`). */
 const BULK_HELP = [
 	"Several tasks: --task a,b,c (repeatable) or --tasks-from <file|-> (one per line).",
 	"  Each runs exactly like the single command; one failing never stops the rest.",
 	"  Approval moves land in ONE dialog. --dry-run previews, --json prints a row",
-	"  per task. Exit 0 = all ok; a uniform failure keeps its code; mixed = 55.",
+	`  per task. Exit 0 = all ok; a uniform failure keeps its code; mixed = ${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE}.`,
 ];
 
+/** One subcommand of a command group (e.g. `task create`). */
 export interface SubcommandHelp {
 	/** Subcommand keyword, e.g. "create". */
 	name: string;

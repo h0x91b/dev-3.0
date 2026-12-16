@@ -225,7 +225,6 @@ function findVisibleSearchInput(): HTMLElement | null {
 // only satisfies WebKit's fixed/sticky heuristic. It also carries the status-bar inset.
 const MOBILE_BROWSER_TOP_BAND = "sticky top-0 z-30 w-full shrink-0 bg-base pt-[env(safe-area-inset-top,0px)]";
 
-
 /** A launch-kind request (start, hibernate, wake) as a row of its batch dialog. */
 function launchBatchRow(request: AgentLaunchRequest, batch: ApprovalBatch): Omit<BatchRow, "arrivedAt"> {
 	return {
@@ -2604,10 +2603,7 @@ function App() {
 			await whenSensitiveProjectsKnown();
 			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy, batch } = maskSilencedRequester(request);
 			// Asked together with other tasks by one CLI call: the batch dialog shows it.
-			if (batch) {
-				addBatchRow({ requestId, kind: "complete", batch, taskId, projectId, taskTitle, subject, requester, reason, nothingToDestroy });
-				return;
-			}
+			if (batch && addBatchRow({ requestId, kind: "complete", batch, taskId, projectId, taskTitle, subject, requester, reason, nothingToDestroy })) return;
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
 			let approved = false;
@@ -2750,13 +2746,10 @@ function App() {
 			await whenSensitiveProjectsKnown();
 			const request = maskSilencedRequester(pushed);
 			const { requestId, taskId, projectId, taskTitle, subject, branchKept } = request;
-			if (request.batch) {
-				addBatchRow({
-					requestId, kind: kind.toStatus === "cancelled" ? "cancel" : "reset", batch: request.batch, taskId, projectId, taskTitle, subject,
-					requester: request.requester, reason: request.reason, nothingToDestroy: request.nothingToDestroy,
-				});
-				return;
-			}
+			if (request.batch && addBatchRow({
+				requestId, kind: kind.toStatus === "cancelled" ? "cancel" : "reset", batch: request.batch, taskId, projectId, taskTitle, subject,
+				requester: request.requester, reason: request.reason, nothingToDestroy: request.nothingToDestroy,
+			})) return;
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
 			let approved = false;
@@ -2868,10 +2861,7 @@ function App() {
 		function onAgentLaunchRequested(e: Event) {
 			const request = (e as CustomEvent).detail as AgentLaunchRequest;
 			if (resolvedRequestIds.has(request.requestId)) return;
-			if (request.batch) {
-				addBatchRow(launchBatchRow(request, request.batch));
-				return;
-			}
+			if (request.batch && addBatchRow(launchBatchRow(request, request.batch))) return;
 			setAgentRequests((queue) => (
 				queue.some((r) => r.requestId === request.requestId) ? queue : [...queue, request]
 			));
@@ -2888,8 +2878,8 @@ function App() {
 			startupRead("pending agent launch requests", () => api.request.getPendingAgentLaunchRequests({}), { isCancelled: () => cancelled }).then((requests) => {
 				if (cancelled) return;
 				const fresh = requests.filter((r) => !resolvedRequestIds.has(r.requestId));
-				for (const r of fresh) if (r.batch) addBatchRow(launchBatchRow(r, r.batch));
-				setAgentRequests((queue) => [...queue, ...fresh.filter((r) => !r.batch && !queue.some((q) => q.requestId === r.requestId))]);
+				const single = fresh.filter((r) => !r.batch || !addBatchRow(launchBatchRow(r, r.batch)));
+				setAgentRequests((queue) => [...queue, ...single.filter((r) => !queue.some((q) => q.requestId === r.requestId))]);
 			}).catch(ignoreStartupReadFailure);
 		}
 		window.addEventListener(RPC_STATUS_EVENT, restoreLaunchRequests);

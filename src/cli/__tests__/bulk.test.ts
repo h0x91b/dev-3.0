@@ -235,4 +235,26 @@ describe("note add / label add with several tasks", () => {
 		await expect(handleLabel("add", cli(["lab12345", "--task", "aaaaaaaa,bbbbbbbb", "--project", "proj-001"]), SOCKET, null)).rejects.toThrow("EXIT_0");
 		expect(callsOf("task.addLabels").map((c) => c[2].taskId)).toEqual(["aaaaaaaa", "bbbbbbbb"]);
 	});
+
+	it("refuses a bulk completion or hibernate that names the calling task, before anything moves", async () => {
+		mockSend.mockImplementation(async (_s, method, params) => {
+			if (method !== "task.show") throw new Error(`sent ${method}`);
+			const id = (params as { taskId: string }).taskId;
+			return ok(task(id.startsWith("cccccccc") ? CTX.taskId! : `${id}-1`, id.startsWith("cccccccc") ? 77 : 12));
+		});
+		await expect(handleTask("move", cli(["--task", "aaaaaaaa,cccccccc", "--status", "completed"]), SOCKET, CTX)).rejects.toThrow("EXIT_3");
+		expect(stderr).toContain("cannot include this task itself (<seq:77>)");
+		await expect(handleTask("hibernate", cli(["--task", "cccccccc,aaaaaaaa"]), SOCKET, CTX)).rejects.toThrow("EXIT_3");
+		expect(callsOf("task.show").length).toBeGreaterThan(0);
+		expect(mockSend.mock.calls.every((c) => c[1] === "task.show")).toBe(true);
+	});
+
+	it("previews the caller's own task with a bare --dry-run", async () => {
+		mockSend.mockImplementation(async (_s, method, params) => {
+			if (method !== "task.show") throw new Error(`dry run sent ${method}`);
+			return ok(task((params as { taskId: string }).taskId, 77));
+		});
+		await expect(handleTask("move", cli(["--status", "completed", "--dry-run"]), SOCKET, CTX)).rejects.toThrow("EXIT_0");
+		expect(stdout).toContain('would move <seq:77> "Task 77"');
+	});
 });

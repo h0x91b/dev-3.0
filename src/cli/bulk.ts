@@ -63,12 +63,23 @@ export function parseTaskRefList(values: readonly string[]): string[] {
 	return out;
 }
 
+/** The one task a single command acts on when no list is given: a positional id, `--task-id`, or the caller. */
+export function implicitTaskRef(args: ParsedArgs, context: { taskId?: string } | null, positionalIsId: boolean): string | null {
+	const taskId = args.flags["task-id"];
+	return (positionalIsId ? args.positional[0] : undefined) ?? (taskId && taskId !== "true" ? taskId : undefined) ?? context?.taskId ?? null;
+}
+
 /**
  * Every task a command names: each `--task` (repeatable, comma-separated) plus
  * `--tasks-from <file|->` (one per line, `#` comments). Null when the command
  * names at most one task and no list file — the single-task path, unchanged.
  */
-export async function readBulkTaskRefs(args: ParsedArgs, readInput: () => Promise<string> = readStdin): Promise<string[] | null> {
+export async function readBulkTaskRefs(
+	args: ParsedArgs,
+	readInput: () => Promise<string> = readStdin,
+	/** The task the single command would act on (positional id or the caller's own): what a bare `--dry-run` previews. */
+	implicit?: string | null,
+): Promise<string[] | null> {
 	const flagValues = (args.repeated?.task ?? (args.flags.task !== undefined ? [args.flags.task] : []))
 		.filter((v) => v !== "true");
 	const from = args.flags[TASKS_FROM_FLAG];
@@ -84,6 +95,7 @@ export async function readBulkTaskRefs(args: ParsedArgs, readInput: () => Promis
 		}
 	}
 	const refs = parseTaskRefList([...flagValues, listed]);
+	if (refs.length === 0 && from === undefined && implicit) return [implicit];
 	if (refs.length === 0) exitUsage(`No tasks named: pass --task <id> (repeatable, or a,b,c) or --${TASKS_FROM_FLAG} <file|->.`);
 	if (refs.length > MAX_APPROVAL_BATCH_SIZE) exitUsage(`A bulk command takes at most ${MAX_APPROVAL_BATCH_SIZE} tasks (got ${refs.length}).`);
 	return refs;
@@ -305,7 +317,9 @@ function printResults(command: string, results: BulkRowResult[], json: boolean, 
  */
 export async function runBulk(opts: BulkOptions): Promise<never> {
 	const { args } = opts;
-	if (opts.positionalIsId && args.positional.length > 0) {
+	// A bare `--dry-run` on a positional id previews that one id; anything else next to a list is ambiguous.
+	const previewsPositional = opts.refs.length === 1 && opts.refs[0] === args.positional[0];
+	if (opts.positionalIsId && args.positional.length > 0 && !previewsPositional) {
 		exitUsage(`dev3 ${opts.command} with several tasks takes the ids through --task (repeatable or a,b,c) or --${TASKS_FROM_FLAG}, not as a positional ("${args.positional[0]}").`);
 	}
 	const json = "json" in args.flags;

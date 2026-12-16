@@ -24,3 +24,19 @@ export function dryRunResolver(socketPath: string, args: ParsedArgs, context: Cl
 export function describeDryRunTask(task: DryRunTask): string {
 	return `${formatTaskRef(task.seq)} "${task.title}" (${task.status})`;
 }
+
+/**
+ * The calling task, if the list names it. A bulk move or hibernate that includes it would
+ * end this CLI's own session before the other rows are answered, so their results never
+ * print. Refs that do not resolve are left to their own row to report.
+ */
+export async function findCallerAmong(socketPath: string, args: ParsedArgs, context: CliContext | null, refs: string[]): Promise<DryRunTask | null> {
+	if (!context?.taskId) return null;
+	const projectId = resolveProjectId(args.flags.project, context);
+	const shown = await Promise.all(refs.map(async (ref) => {
+		const resp = await sendRequest(socketPath, "task.show", { taskId: expandShortId(ref, context), ...(projectId ? { projectId } : {}) }).catch(() => null);
+		return resp?.ok ? resp.data as Task : null;
+	}));
+	const own = shown.find((task) => task?.id === context.taskId);
+	return own ? { id: own.id, seq: own.seq, title: getTaskTitle(own), status: STATUS_LABELS[own.status] || own.status } : null;
+}

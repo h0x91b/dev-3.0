@@ -47,6 +47,7 @@ let batches: Batch[] = [];
 const listeners = new Set<() => void>();
 /** Rows answered or resolved here: a late replay of one must not bring it back. */
 const settled = new Set<string>();
+const SETTLED_LIMIT = 500;
 
 function emit(): void {
 	for (const listener of [...listeners]) listener();
@@ -60,16 +61,20 @@ export function batchActionOf(row: Pick<BatchRow, "kind" | "launch">): BatchActi
 	return "start";
 }
 
-/** Add a request to its batch; a request already listed or already answered is ignored. */
-export function addBatchRow(row: Omit<BatchRow, "arrivedAt">, now: number = Date.now()): void {
-	if (settled.has(row.requestId)) return;
-	if (batches.some((b) => b.rows.some((r) => r.requestId === row.requestId))) return;
+/**
+ * Add a request to its batch; a request already listed or already answered is ignored.
+ * False when it does not belong to that batch (another action under the same id): the
+ * caller must show it in its own single dialog, or it would wait out its timeout unseen.
+ */
+export function addBatchRow(row: Omit<BatchRow, "arrivedAt">, now: number = Date.now()): boolean {
+	if (settled.has(row.requestId)) return true;
+	if (batches.some((b) => b.rows.some((r) => r.requestId === row.requestId))) return true;
 	const action = batchActionOf(row);
 	const existing = batches.find((b) => b.id === row.batch.id);
 	const entry: BatchRow = { ...row, arrivedAt: now };
 	if (existing) {
 		// One CLI call asks one thing; a row of another kind under the same id is not part of it.
-		if (existing.action !== action) return;
+		if (existing.action !== action) return false;
 		batches = batches.map((b) => b === existing
 			? { ...b, rows: [...b.rows, entry].sort((x, y) => x.batch.index - y.batch.index) }
 			: b);
@@ -77,12 +82,18 @@ export function addBatchRow(row: Omit<BatchRow, "arrivedAt">, now: number = Date
 		batches = [...batches, { id: row.batch.id, size: row.batch.size, action, rows: [entry] }];
 	}
 	emit();
+	return true;
 }
 
 /** Drop rows that were answered (here or on another client); a batch with no rows left closes. */
 export function removeBatchRows(requestIds: readonly string[]): void {
 	if (requestIds.length === 0) return;
 	for (const id of requestIds) settled.add(id);
+	// Only a late replay needs these, and it comes within seconds: keep the newest few hundred.
+	for (const old of settled) {
+		if (settled.size <= SETTLED_LIMIT) break;
+		settled.delete(old);
+	}
 	const next = batches
 		.map((b) => ({ ...b, rows: b.rows.filter((r) => !requestIds.includes(r.requestId)) }))
 		.filter((b) => b.rows.length > 0);

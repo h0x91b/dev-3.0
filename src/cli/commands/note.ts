@@ -7,7 +7,7 @@ import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
 import { readStdin } from "../stdin";
 import { singleTextInput } from "../text-input";
-import { BULK_FLAGS, readBulkTaskRefs, runBulk } from "../bulk";
+import { BULK_FLAGS, readBulkTaskRefs, implicitTaskRef, runBulk } from "../bulk";
 import { describeDryRunTask, dryRunResolver } from "../bulk-resolve";
 
 const VALID_SOURCES: NoteSource[] = ["user", "ai"];
@@ -31,7 +31,7 @@ function truncate(text: string, maxLen: number): string {
 
 async function addNote(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
 	rejectUnknownFlags(args, ["task", "task-id", "project", "content", "source", ...BULK_FLAGS, "json"]);
-	const bulkRefs = await readBulkTaskRefs(args);
+	const bulkRefs = await readBulkTaskRefs(args, undefined, implicitTaskRef(args, context, false));
 	if (bulkRefs) return addNoteInBulk(bulkRefs, args, socketPath, context);
 	if ("json" in args.flags) exitUsage("--json applies to a bulk note add (several --task ids).");
 	const rawTaskId = args.flags.task || args.flags["task-id"] || context?.taskId;

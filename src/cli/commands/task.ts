@@ -19,8 +19,8 @@ import { readStdin } from "../stdin";
 import { singleTextInput } from "../text-input";
 import { launchAndPrepareTimeoutMs, launchApprovalTimeoutMs, withWaitHeartbeat } from "../launch-approval";
 import { readReasonFlag } from "../approval-reason";
-import { BULK_FLAGS, currentApprovalBatch, readBulkTaskRefs, runBulk } from "../bulk";
-import { describeDryRunTask, dryRunResolver } from "../bulk-resolve";
+import { BULK_FLAGS, currentApprovalBatch, readBulkTaskRefs, implicitTaskRef, runBulk } from "../bulk";
+import { describeDryRunTask, dryRunResolver, findCallerAmong } from "../bulk-resolve";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
 import { handleTasks } from "./tasks";
 import { parseResumeAccountFlag, reportResumeOutcome } from "./agent";
@@ -494,7 +494,7 @@ async function createTask(args: ParsedArgs, socketPath: string, context: CliCont
 async function updateTask(args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
 	args = withBooleanFlags(args, ["no-epic", "no-start-after", "no-branch"]);
 	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "title", "description", "priority", "manual-completion", "self-completion", "type", "force", "print-role", "epic", "no-epic", "start-after", "until", "no-start-after", "agent", "config", "depends-on", "no-depends-on", "branch", "no-branch", ...BULK_FLAGS, "json"]);
-	const bulkRefs = await readBulkTaskRefs(args);
+	const bulkRefs = await readBulkTaskRefs(args, undefined, implicitTaskRef(args, context, false));
 	if (bulkRefs) return updateTasksInBulk(bulkRefs, args, socketPath, context);
 	if ("json" in args.flags) exitUsage("--json applies to a bulk update (several --task ids); a single update prints its own lines.");
 	const taskId = resolveTaskId(args, context);
@@ -1238,7 +1238,7 @@ async function moveTask(args: ParsedArgs, socketPath: string, context: CliContex
 		"id", "task", "task-id", "project", "status", "if-status", "if-status-not", "handoff-file", "agent", "config", "as-sender", "reason", "force",
 		CODEX_STOP_HOOK_FLAG.slice(2), TOLERATE_APP_OFFLINE_FLAG.slice(2), ...BULK_FLAGS, "json",
 	]);
-	const bulkRefs = await readBulkTaskRefs(args);
+	const bulkRefs = await readBulkTaskRefs(args, undefined, implicitTaskRef(args, context, true));
 	if (bulkRefs) return moveTasksInBulk(bulkRefs, args, socketPath, context);
 	if ("json" in args.flags) exitUsage("--json applies to a bulk move (several --task ids); a single move prints one line.");
 	// An external sender starting a task gets the launch dialog, like an agent does.
@@ -1492,7 +1492,7 @@ async function hibernateTaskCommand(args: ParsedArgs, socketPath: string, contex
 	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "json", "reason", ...BULK_FLAGS]);
 	const usage = "Usage: dev3 task hibernate [<id>|--task <id>[,<id>...]|--tasks-from <file|->] [--reason <text>] [--dry-run] [--json]";
 	rejectFlagValues(args, ["json", "dry-run"], usage);
-	const bulkRefs = await readBulkTaskRefs(args);
+	const bulkRefs = await readBulkTaskRefs(args, undefined, implicitTaskRef(args, context, true));
 	if (bulkRefs) return sessionActionInBulk("task hibernate", "hibernate", bulkRefs, args, socketPath, context, hibernateTaskCommand);
 	const json = "json" in args.flags;
 	const params = sessionActionParams(args, context, usage);
@@ -1522,7 +1522,7 @@ async function wakeTaskCommand(args: ParsedArgs, socketPath: string, context: Cl
 	rejectUnknownFlags(args, ["id", "task", "task-id", "project", "resume", "shell", "allow-agent-latest", "account", "json", "reason", ...BULK_FLAGS]);
 	const usage = "Usage: dev3 task wake [<id>|--task <id>[,<id>...]|--tasks-from <file|->] --resume [--allow-agent-latest] [--account <id|system>] | --shell [--reason <text>] [--dry-run] [--json]\n(a dev3 task takes neither --resume nor --shell)";
 	rejectFlagValues(args, ["resume", "shell", "allow-agent-latest", "json", "dry-run"], usage);
-	const bulkRefs = await readBulkTaskRefs(args);
+	const bulkRefs = await readBulkTaskRefs(args, undefined, implicitTaskRef(args, context, true));
 	if (bulkRefs) return sessionActionInBulk("task wake", "wake", bulkRefs, args, socketPath, context, wakeTaskCommand);
 	const resume = "resume" in args.flags;
 	const shell = "shell" in args.flags;
@@ -1575,6 +1575,7 @@ async function moveTasksInBulk(refs: string[], args: ParsedArgs, socketPath: str
 	const activation = ACTIVE_STATUSES.includes(status as TaskStatus);
 	const asks = !force && (status in BULK_MOVE_ASKS || (activation && !!context?.taskId));
 	const label = STATUS_LABELS[status as TaskStatus] || `custom column ${status.slice(0, 8)}`;
+	if (status in BULK_MOVE_ASKS) await refuseCallerInBulk(`task move --status ${status}`, refs, args, socketPath, context);
 	return runBulk({
 		command: "task move",
 		args, refs,
@@ -1587,8 +1588,16 @@ async function moveTasksInBulk(refs: string[], args: ParsedArgs, socketPath: str
 	});
 }
 
+/** A bulk call that would end the calling task's own session is refused before any row runs. */
+async function refuseCallerInBulk(command: string, refs: string[], args: ParsedArgs, socketPath: string, context: CliContext | null): Promise<void> {
+	if (refs.length < 2) return;
+	const own = await findCallerAmong(socketPath, args, context, refs);
+	if (!own) return;
+	exitUsage(`dev3 ${command} with several tasks cannot include this task itself (${formatTaskRef(own.seq)}): approving it would end this session before the other results print. Leave it out, then run the single command for it last.`);
+}
+
 /** `dev3 task hibernate|wake --task a,b,c`. From inside a task each may ask the user: those share one dialog. */
-function sessionActionInBulk(
+async function sessionActionInBulk(
 	command: string,
 	verb: "hibernate" | "wake",
 	refs: string[],
@@ -1597,6 +1606,7 @@ function sessionActionInBulk(
 	context: CliContext | null,
 	single: (args: ParsedArgs, socketPath: string, context: CliContext | null) => Promise<void>,
 ): Promise<never> {
+	if (verb === "hibernate") await refuseCallerInBulk(command, refs, args, socketPath, context);
 	return runBulk({
 		command,
 		args, refs,
