@@ -4,7 +4,7 @@ import { sendRequest } from "../socket-client";
 import { exitError, exitUsage } from "../output";
 import { resolveValue } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
-import { MAX_SHARED_IMAGE_BYTES, MAX_SHARED_IMAGES_PER_CALL, MAX_SHARED_MEDIA_BYTES, SHARED_IMAGE_EXTS, SHARED_MEDIA_EXTS, mediaTooLargeDetail } from "../../shared/types";
+import { MAX_SHARED_IMAGE_BYTES, MAX_SHARED_IMAGES_PER_CALL, MAX_SHARED_MEDIA_BYTES, SHARED_IMAGE_EXTS, SHARED_MEDIA_EXTS, compareMismatch, mediaTooLargeDetail, type SharedMediaRequestItem } from "../../shared/types";
 
 interface MediaKind {
 	command: string;
@@ -13,6 +13,7 @@ interface MediaKind {
 	exts: readonly string[];
 	maxBytes: number;
 	example: string;
+	vsExample: string;
 }
 
 const IMAGE: MediaKind = {
@@ -22,6 +23,7 @@ const IMAGE: MediaKind = {
 	exts: SHARED_IMAGE_EXTS,
 	maxBytes: MAX_SHARED_IMAGE_BYTES,
 	example: "a.png",
+	vsExample: "before.png --vs after.png",
 };
 
 const MEDIA: MediaKind = {
@@ -31,6 +33,7 @@ const MEDIA: MediaKind = {
 	exts: SHARED_MEDIA_EXTS,
 	maxBytes: MAX_SHARED_MEDIA_BYTES,
 	example: "demo.mp4",
+	vsExample: "v1.mp4 --vs v2.mp4",
 };
 
 const CLIP_COPY_TIMEOUT_MS = 5 * 60_000;
@@ -63,6 +66,10 @@ export function handleShowImage(argv: string[], socketPath: string, context: Cli
  * {@link handleShowImage}, for video (MP4/WebM) and audio (MP3/M4A/WAV/OGG) clips:
  * a QA recording, a demo, a generated voice-over. The viewer plays them in place
  * and never autoplays.
+ *
+ * `--vs <path>` after a file shares a second version of it and opens the two
+ * compared (side by side or wipe); a `--caption` after the `--vs` path describes
+ * that version. Two videos or two images only.
  */
 export function handleShowMedia(argv: string[], socketPath: string, context: CliContext | null): Promise<void> {
 	return showFiles(MEDIA, argv, socketPath, context);
@@ -70,8 +77,11 @@ export function handleShowMedia(argv: string[], socketPath: string, context: Cli
 
 async function showFiles(kind: MediaKind, argv: string[], socketPath: string, context: CliContext | null): Promise<void> {
 	const supported = new Set(kind.exts);
-	const items: { path: string; caption?: string }[] = [];
+	const items: SharedMediaRequestItem[] = [];
+	// What the next `--caption` describes: the last path, or the `--vs` version that followed it.
+	let captionTarget: { caption?: string } | null = null;
 	const flags: Record<string, string> = {};
+	const article = kind === IMAGE ? "an" : "a";
 
 	for (let i = 0; i < argv.length; i++) {
 		let tok = argv[i];
@@ -96,50 +106,71 @@ async function showFiles(kind: MediaKind, argv: string[], socketPath: string, co
 			}
 
 			if (key === "caption") {
-				if (items.length === 0) {
-					exitUsage(`\`--caption\` must follow ${kind === IMAGE ? "an" : "a"} ${kind.noun} path, e.g. \`dev3 ${kind.command} ${kind.example} --caption "..."\`.`);
+				if (!captionTarget) {
+					exitUsage(`\`--caption\` must follow ${article} ${kind.noun} path, e.g. \`dev3 ${kind.command} ${kind.example} --caption "..."\`.`);
 				}
 				const caption = value.trim();
-				if (caption) items[items.length - 1].caption = caption;
+				if (caption) captionTarget.caption = caption;
+			} else if (key === "vs") {
+				const a = items[items.length - 1];
+				if (!a) exitUsage(`\`--vs\` must follow ${article} ${kind.noun} path, e.g. \`dev3 ${kind.command} ${kind.vsExample}\`.`);
+				if (a.vs) exitUsage(`Only one \`--vs\` per ${kind.noun}: ${a.path} is already compared with ${a.vs.path}.`);
+				if (!value) exitUsage(`\`--vs\` needs the path of the version to compare with, e.g. \`dev3 ${kind.command} ${kind.vsExample}\`.`);
+				a.vs = { path: value };
+				captionTarget = a.vs;
 			} else if (GLOBAL_VALUE_FLAGS.has(key)) {
 				flags[key] = value;
 			} else {
 				exitUsage(`Unknown flag: --${key}`);
 			}
 		} else {
-			items.push({ path: resolveValue(tok) });
+			const item: SharedMediaRequestItem = { path: resolveValue(tok) };
+			items.push(item);
+			captionTarget = item;
 		}
 	}
 
 	if (items.length === 0) {
-		exitUsage(`Usage: dev3 ${kind.command} <path> [--caption "..."] [<path> ...] [--task <id>]`);
+		exitUsage(`Usage: dev3 ${kind.command} <path> [--caption "..."] [--vs <path> [--caption "..."]] [<path> ...] [--task <id>]`);
 	}
-	if (items.length > MAX_SHARED_IMAGES_PER_CALL) {
-		exitUsage(`Too many ${kind.noun}s (${items.length}). Show at most ${MAX_SHARED_IMAGES_PER_CALL} per call.`);
+	const fileCount = items.reduce((n, it) => n + (it.vs ? 2 : 1), 0);
+	if (fileCount > MAX_SHARED_IMAGES_PER_CALL) {
+		exitUsage(`Too many ${kind.noun}s (${fileCount}). Show at most ${MAX_SHARED_IMAGES_PER_CALL} per call.`);
 	}
 
 	// Resolve every path to absolute and validate up front — fail fast on the
 	// first bad one so the agent gets a clear signal and nothing half-lands.
-	const images: { path: string; caption?: string }[] = [];
-	for (const it of items) {
-		const abs = resolvePath(process.cwd(), it.path);
+	const checkFile = (path: string): string => {
+		const abs = resolvePath(process.cwd(), path);
 		if (!existsSync(abs)) {
-			exitUsage(`File not found: ${it.path}`);
+			exitUsage(`File not found: ${path}`);
 		}
 		if (!statSync(abs).isFile()) {
-			exitUsage(`Not a file: ${it.path}`);
+			exitUsage(`Not a file: ${path}`);
 		}
 		const e = ext(abs);
 		if (!supported.has(e)) {
 			const hint = kind === IMAGE && SHARED_MEDIA_EXTS.includes(e) ? " For video or audio, use `dev3 show-media`." : "";
-			exitUsage(`Unsupported ${kind.noun} type "${e || "(none)"}" for ${it.path}. Use: ${kind.exts.join(", ")}.${hint}`);
+			exitUsage(`Unsupported ${kind.noun} type "${e || "(none)"}" for ${path}. Use: ${kind.exts.join(", ")}.${hint}`);
 		}
 		const size = statSync(abs).size;
 		if (size > kind.maxBytes) {
 			const noun = kind.noun[0].toUpperCase() + kind.noun.slice(1);
-			exitUsage(`${noun} too large: ${it.path} (${mediaTooLargeDetail(size, kind.maxBytes)}).${kind === MEDIA ? " Trim or re-encode it smaller." : ""}`);
+			exitUsage(`${noun} too large: ${path} (${mediaTooLargeDetail(size, kind.maxBytes)}).${kind === MEDIA ? " Trim or re-encode it smaller." : ""}`);
 		}
-		images.push(it.caption ? { path: abs, caption: it.caption } : { path: abs });
+		return abs;
+	};
+	const withCaption = (path: string, caption?: string) => (caption ? { path, caption } : { path });
+	const images: SharedMediaRequestItem[] = [];
+	for (const it of items) {
+		const resolved: SharedMediaRequestItem = withCaption(checkFile(it.path), it.caption);
+		if (it.vs) {
+			const vsPath = checkFile(it.vs.path);
+			const mismatch = compareMismatch(ext(resolved.path), ext(vsPath));
+			if (mismatch) exitUsage(`Cannot compare ${it.path} with ${it.vs.path}: ${mismatch}.`);
+			resolved.vs = withCaption(vsPath, it.vs.caption);
+		}
+		images.push(resolved);
 	}
 
 	const rawTaskId = flags.task || flags["task-id"] || context?.taskId;
