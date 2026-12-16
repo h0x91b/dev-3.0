@@ -1,3 +1,5 @@
+Superseded on 2026-12-04 by `decisions/2026/12/04/reopen-restores-extras-after-setup.md`: `reopenClaudeLaunch` is gone and a saved main keeps its own agent over the launch or default agent; the shared-folder rules below still hold through `resolveResumeTargets`.
+
 # Claude reopen and resume never take a sibling task's conversation
 
 ## Context

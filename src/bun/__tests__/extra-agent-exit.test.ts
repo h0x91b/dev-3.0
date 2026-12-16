@@ -277,7 +277,7 @@ describe("running the exit", () => {
 		await runSelfExit();
 		expect(deliverPaneInput).not.toHaveBeenCalled();
 		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
-		expect(vi.mocked(addNote).mock.calls[0]![3]).toContain(`pane ${PANE} became the task's main agent`);
+		expect(vi.mocked(addNote).mock.calls[0]![3]).toContain(`pane ${PANE} is the task's main agent now`);
 		expect(isExtraAgentExitScheduled(task.id, PANE)).toBe(false);
 	});
 
@@ -286,7 +286,7 @@ describe("running the exit", () => {
 		vi.mocked(data.getTask).mockResolvedValue({ ...task, sessionState: { panes: [{ ...task.sessionState!.panes[0], main: true }] } } as Task);
 		await advance(EXTRA_AGENT_EXIT_DEADLINE_MS);
 		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
-		expect(vi.mocked(addNote).mock.calls[0]![3]).toContain("became the task's main agent");
+		expect(vi.mocked(addNote).mock.calls[0]![3]).toContain("is the task's main agent now");
 	});
 
 	it("does nothing when the pane is already gone", async () => {
@@ -396,6 +396,17 @@ describe("the exit belongs to the agent it was asked for (B)", () => {
 		expect(deliverPaneInput).not.toHaveBeenCalled();
 		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
 		expect(vi.mocked(addNote).mock.calls[0]![3]).toBe(`Exit of extra agent Claude / Opus · auto in pane ${PANE} was dropped: the addressed agent is no longer running in this task`);
+	});
+
+	it("drops it, closing nothing, when the main pane left meanwhile and this agent became the task's main", async () => {
+		const promoted = { ...task, sessionState: { panes: [{ ...entry, main: true }] } } as Task;
+		vi.mocked(data.getTask).mockResolvedValue(promoted);
+		schedule(PANE, false);
+		await report("Stop");
+		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
+		expect(addNote).toHaveBeenCalledWith(expect.anything(), project, task.id, expect.stringContaining("is the task's main agent now"), expect.anything());
 	});
 
 	it("does not let the old deadline close a replacement", async () => {

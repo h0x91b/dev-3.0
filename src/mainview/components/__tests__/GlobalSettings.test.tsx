@@ -50,6 +50,7 @@ vi.mock("../../rpc", () => ({
 				.fn()
 				.mockResolvedValue({ available: true, tmuxSupported: true, diagnostics: [] }),
 			getNewTaskTerminalBackend: vi.fn().mockResolvedValue({ backend: null }),
+			getHarnessTaskCount: vi.fn().mockResolvedValue({ count: 0 }),
 			getAppVersion: vi.fn().mockResolvedValue({ version: "0.0.0", channel: "stable", leanProtocolForcedByEnv: false }),
 			getShellAvailability: vi.fn().mockResolvedValue({
 				resolved: { path: "/bin/zsh", flavor: "zsh", requested: "auto", fellBack: false },
@@ -1190,6 +1191,20 @@ describe("GlobalSettings", () => {
 				if (original) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", original);
 				else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
 			}
+		});
+	});
+
+	describe("own harness", () => {
+		it("re-counts the dev3 tasks it will hide when the switch turns off", async () => {
+			setupMocks(mockAgents, { ...mockGlobalSettings, experimentalOwnHarness: true });
+			mockedApi.request.getHarnessTaskCount.mockResolvedValueOnce({ count: 0 }).mockResolvedValue({ count: 2 });
+			const user = userEvent.setup();
+			renderGlobalSettings("system");
+			await waitForLoad();
+
+			await user.click(await screen.findByLabelText("Own harness (beta)"));
+
+			expect(await screen.findByText("2 harness tasks are kept on disk and hidden.")).toBeInTheDocument();
 		});
 	});
 

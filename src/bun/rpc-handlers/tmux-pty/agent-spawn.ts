@@ -11,6 +11,7 @@ import * as portPool from "../../port-pool";
 import * as repoConfig from "../../repo-config";
 import { recordFavoriteUsages } from "../../settings";
 import { assertLaunchAgentsInstalled } from "../../agent-launch-availability";
+import { assertTerminalAgent } from "../../../shared/dev3-agent";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import { markAgentPane } from "../../agent-prompt";
 import { dev3TaskTempPath } from "../../temp-paths";
@@ -20,7 +21,7 @@ import type { NativeTaskAgent } from "../../../shared/types/task-lifecycle";
 import { type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery";
 import { handoffPrompt, prepareTaskHandoff, previewTaskHandoff } from "../../conversation-handoff";
 import type { HandoffSourceOption, SpawnAgentResult, TaskHandoffOptions } from "../../../shared/conversation-handoff-model";
-import { mainPaneEntry, withMainPane } from "../../../shared/main-pane-entry";
+import { mainPaneEntry, withMainPane, withSoleAgentAsMain } from "../../../shared/main-pane-entry";
 import type { AgentFamily, Task } from "../../../shared/types";
 import { canBeMainAgent, liveTmuxPaneIds } from "../../main-agent";
 import { agentLabelFrom } from "../../extra-agent-exit";
@@ -33,6 +34,7 @@ import { applyAgentHooksToCommand, applyModelVersionNotice, discardOpenCodePane,
 import { rootProjectFor } from "../../ops-worktree";
 import { rememberVariantBedrockProfile } from "../../bedrock-profile-pref";
 import { prepareOpenCodeLaunch, startOpenCodePrompt, writeOpenCodeLaunchScript } from "../../opencode-server";
+import { assertTaskHasTerminal, NO_EXTRA_AGENT_REFUSAL } from "../../dev3-task-terminal";
 
 export async function spawnAgentInTask(params: {
 	prompt?: string;
@@ -64,10 +66,12 @@ export async function spawnAgentInTask(params: {
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
 
+	assertTaskHasTerminal(task, NO_EXTRA_AGENT_REFUSAL);
 	if (!task.worktreePath) {
 		throw new Error("Task has no worktree — cannot spawn agent");
 	}
 	assertTaskWorkspacePresent(project, task.worktreePath, task);
+	assertTerminalAgent(params.agentId);
 	await assertLaunchAgentsInstalled([{ agentId: params.agentId, configId: params.configId }]);
 
 	if ((params.handoffFromPaneId || params.closeSource) && !params.handoff) {
@@ -227,7 +231,7 @@ export async function spawnAgentInTask(params: {
 			openCodeSessionId = prepared.sessionId;
 			await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, buildCmdScript(tmuxCmd, env));
 		} else {
-			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env));
+			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env), { private: true });
 		}
 		// A surviving session may not have been reattached since the app restarted: re-point its hooks first.
 		if (params.window && taskTerminalBackendIdentity(task) === "tmux") {
@@ -250,8 +254,8 @@ export async function spawnAgentInTask(params: {
 		} else {
 			const native = taskTerminalBackendIdentity(task) === "native";
 			// The handoff and trust steps above are slow: panes may have been registered since `task` was read.
-			const registered = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
-			// A main agent that left takes its entry with it: the extras then have no main pane to anchor on.
+			// A main agent that left takes its entry with it: a lone survivor anchors as main, several extras have none.
+			const registered = withSoleAgentAsMain((await data.getTask(project, task.id)).sessionState?.panes ?? []);
 			const main = mainPaneEntry(registered);
 			handle = await splitAgentColumnPane({
 				task,
@@ -304,7 +308,8 @@ export async function spawnAgentInTask(params: {
 	}
 	let tookMain = false;
 	try {
-		const existingPanes = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
+		// A lone agent left behind by a closed main pane is the task's own: flag it before a second one joins.
+		const existingPanes = withSoleAgentAsMain((await data.getTask(project, task.id)).sessionState?.panes ?? []);
 		const appended = [...existingPanes, paneEntry];
 		const promoted = asMain && newPaneId && handle.backend === "tmux" ? withMainPane(appended, newPaneId) : null;
 		tookMain = !!promoted;

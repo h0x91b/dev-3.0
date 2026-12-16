@@ -134,6 +134,17 @@ export function findRateLimitSnapshot(
 	);
 }
 
+/** The reading of one agy login. The dump's file name is a hash of the email and the snapshot
+ *  carries the email, so a login is matched by email (case-insensitive), never by its account id. */
+export function findAgySnapshotByEmail(
+	report: AgentRateLimitsReport | null,
+	email: string | null | undefined,
+): AgentRateLimitSnapshot | null {
+	if (!report || !email) return null;
+	const wanted = email.toLowerCase();
+	return report.snapshots.find((s) => s.source === "agy" && s.accountLabel?.toLowerCase() === wanted) ?? null;
+}
+
 /** The fresher of two readings of one quota (e.g. a managed account and the
  *  default login signed into the same identity). */
 export function newerRateLimitSnapshot(

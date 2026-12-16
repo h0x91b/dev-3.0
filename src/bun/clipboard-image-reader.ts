@@ -59,7 +59,7 @@ function readInWorker(path: string, timeoutMs: number): Promise<HostClipboardIma
 	return new Promise((resolve, reject) => {
 		let worker: Worker;
 		try {
-			worker = new Worker(path, { workerData: { libraryPath: nativeLibraryPath() } satisfies ClipboardImageJob });
+			worker = new Worker(path, { name: "dev3-clipboard", workerData: { libraryPath: nativeLibraryPath() } satisfies ClipboardImageJob });
 		} catch (error) {
 			reject(new Error(`Clipboard worker did not start: ${String(error)}`));
 			return;

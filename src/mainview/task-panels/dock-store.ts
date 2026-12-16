@@ -19,6 +19,8 @@ export interface TaskDockState {
 interface Seat {
 	owner: object;
 	element: HTMLElement | null;
+	/** The pane has room for a dock, even while no panel is open in it. */
+	dockable: boolean;
 }
 
 const ACTIVE_KEY = "dev3-task-dock-active";
@@ -127,14 +129,14 @@ export function activateTaskPanel(taskId: string, panelId: string): void {
 }
 
 /** Claims the task's seat for `owner`; `undefined` releases it, but only `owner`'s own. */
-export function setTaskDockSeat(taskId: string, owner: object, element: HTMLElement | null | undefined): void {
+export function setTaskDockSeat(taskId: string, owner: object, element: HTMLElement | null | undefined, dockable = !!element): void {
 	const current = seats.get(taskId);
 	if (element === undefined) {
 		if (current?.owner !== owner) return;
 		seats.delete(taskId);
 	} else {
-		if (current?.owner === owner && current.element === element) return;
-		seats.set(taskId, { owner, element });
+		if (current?.owner === owner && current.element === element && current.dockable === dockable) return;
+		seats.set(taskId, { owner, element, dockable });
 	}
 	seatsVersion++;
 	for (const listener of listeners) listener();
@@ -144,6 +146,11 @@ export function setTaskDockSeat(taskId: string, owner: object, element: HTMLElem
 export function getTaskDockSeat(taskId: string): HTMLElement | null | undefined {
 	const seat = seats.get(taskId);
 	return seat ? seat.element : undefined;
+}
+
+/** The task is on screen in a pane that can show a dock: a panel opened now would be seen. */
+export function taskCanDock(taskId: string): boolean {
+	return seats.get(taskId)?.dockable ?? false;
 }
 
 /** Bumps whenever any seat changes, so a hook can re-read `getTaskDockSeat`. */

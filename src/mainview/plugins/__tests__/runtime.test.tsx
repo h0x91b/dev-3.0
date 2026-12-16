@@ -13,12 +13,13 @@ import {
 	setExtensionImporterForTests,
 	restartWithExtensionsOff,
 	startPlugins,
+	hasLoadedExtensions,
 	syncPlugins,
 } from "../runtime";
 import type { BuiltinBoardView } from "../../board-views/builtins";
 
 vi.mock("../../rpc", () => ({
-	api: { request: { listExtensions: vi.fn(), getExtensionSource: vi.fn(), setExtensionsEnabled: vi.fn() } },
+	api: { request: { listExtensions: vi.fn(), getExtensionSource: vi.fn(), setExtensionsEnabled: vi.fn(), getExtensionFailures: vi.fn(async () => ({})), reportExtensionFailure: vi.fn(async () => {}), reportExtensionLoaded: vi.fn(async () => {}) } },
 }));
 
 declare module "cordis" {
@@ -132,6 +133,15 @@ describe("extension loader", () => {
 		expect(getPluginsSnapshot().loads["focus-list"]).toBeUndefined();
 	});
 
+	it("loads nothing for an extension with only an agent part: dev3's turns run it, not this window (API 1.4.0)", async () => {
+		const agentOnly = extension("agent-only", []);
+		const { main: _main, ...noMain } = agentOnly.manifest!;
+		vi.mocked(api.request.listExtensions).mockResolvedValue(overview([{ ...agentOnly, manifest: { ...noMain, agent: "agent.js" } }]));
+		await syncPlugins();
+		expect(api.request.getExtensionSource).not.toHaveBeenCalled();
+		expect(hasLoadedExtensions()).toBe(false);
+	});
+
 	it("never runs an extension that is not active", async () => {
 		modules["shady"] = viewPlugin("shady", ["shady:v"]);
 		vi.mocked(api.request.listExtensions).mockResolvedValue(overview([extension("shady", ["v"], "untrusted")]));
@@ -178,6 +188,27 @@ describe("extension loader", () => {
 		await waitFor(() => expect(getPluginsSnapshot().loads["wide"]).toMatchObject({ state: "failed", error: 'registered an undeclared test item "wide:item"' }));
 		expect(getTestSlot().list()).toEqual([]);
 		errors.mockRestore();
+	});
+
+	it("unloads an extension that registers an undeclared item after it loaded, and leaves its neighbours alone", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		let later: Context | null = null;
+		modules["late"] = {
+			name: "late",
+			inject: ["runtimeTestSlot"],
+			apply(ctx: Context) {
+				later = ctx;
+			},
+		};
+		modules["calm"] = viewPlugin("calm", ["calm:view"]);
+		vi.mocked(api.request.listExtensions).mockResolvedValue(overview([extension("late", ["declared"]), extension("calm", ["view"])]));
+		await syncPlugins();
+		expect(getPluginsSnapshot().loads["late"]).toEqual({ state: "loaded" });
+		(later as unknown as Context).runtimeTestSlot.register({ id: "late:sneaky" });
+		await waitFor(() => expect(getPluginsSnapshot().loads["late"]).toMatchObject({ state: "failed", error: 'registered an undeclared test item "late:sneaky"' }));
+		await waitFor(() => expect(getTestSlot().list()).toEqual([]));
+		expect(getPluginsSnapshot().loads["calm"]).toEqual({ state: "loaded" });
+		expect(ids()).toContain("calm:view");
 	});
 
 	it("names a failed extension behind a view, and nothing for built-ins or healthy ones", () => {

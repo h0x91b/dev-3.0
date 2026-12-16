@@ -3,9 +3,11 @@ import { printTable, printDetail, exitError, exitAppNotRunning, exitInternalErro
 import {
 	CLI_EXIT_CODE_APP_NOT_RUNNING,
 	CLI_EXIT_CODE_COMMAND_FAILED,
+	CLI_EXIT_CODE_HARNESS_TASK_HIDDEN,
 	CLI_EXIT_CODE_INTERNAL_ERROR,
 	CLI_EXIT_CODE_USAGE_ERROR,
 } from "../../shared/cli-exit-codes";
+import { HARNESS_TASK_HIDDEN_PREFIX } from "../../shared/types/task-status";
 
 let stdoutOutput: string;
 let stderrOutput: string;
@@ -108,6 +110,12 @@ describe("exitError", () => {
 		expect(exitSpy).toHaveBeenCalledWith(CLI_EXIT_CODE_COMMAND_FAILED);
 		expect(() => exitError("bad input", undefined, 42)).toThrow("EXIT_42");
 		expect(exitSpy).toHaveBeenCalledWith(42);
+	});
+
+	it("gives any server error naming a hidden harness task its own code, without the marker", () => {
+		expect(() => exitError(`${HARNESS_TASK_HIDDEN_PREFIX}Task seq:7 is run by dev3's own harness`)).toThrow(`EXIT_${CLI_EXIT_CODE_HARNESS_TASK_HIDDEN}`);
+		expect(stderrOutput).toContain("error: Task seq:7 is run by dev3's own harness");
+		expect(stderrOutput).not.toContain(HARNESS_TASK_HIDDEN_PREFIX);
 	});
 
 	it("prints detail lines indented", () => {

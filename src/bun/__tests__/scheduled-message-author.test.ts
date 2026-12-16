@@ -712,6 +712,69 @@ describe("readPaneAgentIdentity — the agent a pane runs now", () => {
 	});
 });
 
+describe("an agent started through a wrapper script that does not `exec` it", () => {
+	const WRAPPER = "/Users/me/bin/claude-wrapper";
+	const wrapped = (paneId: string, conversation: string): PaneSessionEntry => ({ ...pane(paneId, conversation), agentCmd: WRAPPER });
+	const wrapperTask = () => task([wrapped("%1", "conv-a"), { ...wrapped("%2", "conv-b"), main: false }]);
+
+	/** `launch script → bash <wrapper> → claude`: the wrapper's shell is the launch script's only child. */
+	function wrapAgent(rootPid: number, conversation: string): void {
+		const agent = procs.find((p) => p.ppid === rootPid)!;
+		procs.push({ pid: rootPid + 50, ppid: rootPid, args: `/bin/bash ${WRAPPER} --session-id ${conversation}` });
+		agent.ppid = rootPid + 50;
+	}
+
+	beforeEach(() => {
+		wrapAgent(100, "conv-a");
+		wrapAgent(200, "conv-b");
+	});
+
+	it("names the agent behind the wrapper, in the main pane and in an extra one", async () => {
+		expect(await readPaneAgentIdentity(wrapperTask(), "%1")).toMatchObject({ ok: true, author: { paneId: "%1", sessionId: "conv-a", agentProcess: sig(101) } });
+		expect(await readPaneAgentIdentity(wrapperTask(), "%2")).toMatchObject({ ok: true, author: { paneId: "%2", sessionId: "conv-b", agentProcess: sig(201) } });
+	});
+
+	it("counts both panes as running an agent, and the main agent as alive", async () => {
+		expect(await liveAgentPaneIds(wrapperTask())).toEqual(["%1", "%2"]);
+		expect(await taskMainAgentLiveness(wrapperTask())).toBe("alive");
+	});
+
+	it("looks through nested shells the wrapper starts, up to the agent", async () => {
+		procs.push({ pid: 160, ppid: 150, args: "bash -c exec-later" });
+		procs.find((p) => p.pid === 101)!.ppid = 160;
+		expect(await readPaneAgentIdentity(wrapperTask(), "%1")).toMatchObject({ ok: true, author: { agentProcess: sig(101) } });
+	});
+
+	it("is unknown while the wrapper runs but has not started the agent yet", async () => {
+		procs = procs.filter((p) => p.pid !== 101 && p.ppid !== 101 && p.ppid !== 102);
+		expect(await readPaneAgentIdentity(wrapperTask(), "%1")).toMatchObject({ ok: false, reason: "unknown" });
+		expect(await taskMainAgentLiveness(wrapperTask())).toBe("unknown");
+	});
+
+	it("never looks through a shell child that runs something else, such as a setup script", async () => {
+		procs.find((p) => p.pid === 150)!.args = "/bin/bash /tmp/dev3-task-setup.sh";
+		expect(await readPaneAgentIdentity(wrapperTask(), "%1")).toMatchObject({ ok: false, reason: "unknown" });
+		expect(await liveAgentPaneIds(wrapperTask())).toEqual(["%2"]);
+	});
+
+	it("is unknown, never exited, while a wrapper started again by hand has not started its agent yet", async () => {
+		agentExits(100);
+		procs.push({ pid: 170, ppid: 100, args: `bash ${WRAPPER} --resume conv-a` });
+		expect(await readPaneAgentIdentity(wrapperTask(), "%1")).toMatchObject({ ok: false, reason: "unknown" });
+		expect(await taskMainAgentLiveness(wrapperTask())).toBe("unknown");
+		expect(await liveAgentPaneIds(wrapperTask())).toEqual(["%2"]);
+	});
+
+	it("names the agent when the user starts the wrapper again by hand in the leftover shell", async () => {
+		agentExits(100);
+		expect(await readPaneAgentIdentity(wrapperTask(), "%1")).toMatchObject({ ok: false, reason: "no-agent" });
+		procs.push({ pid: 170, ppid: 100, args: `bash ${WRAPPER} --resume conv-a` });
+		procs.push({ pid: 171, ppid: 170, args: "/Users/me/.local/bin/claude --resume conv-a" });
+		expect(await readPaneAgentIdentity(wrapperTask(), "%1")).toMatchObject({ ok: true, author: { agentProcess: sig(171) } });
+		expect(await taskMainAgentLiveness(wrapperTask())).toBe("alive");
+	});
+});
+
 describe("a native main agent that restarts keeps its scheduled messages", () => {
 	const nativeMain = (conversation = "conv-a") => task([pane(null, conversation)], { terminalBackend: "native" } as Partial<Task>);
 	const rootAt = (shellPid: number) =>
@@ -772,6 +835,12 @@ describe("a native main agent that restarts keeps its scheduled messages", () =>
 		expect(await resolveScheduledMessageAuthorPane(nativeMain(), legacy), "legacy").toMatchObject({ ok: false });
 		procs = procs.filter((p) => p.pid !== 151);
 		expect(await resolveScheduledMessageAuthorPane(nativeMain(), author), "no agent yet").toMatchObject({ ok: false });
+	});
+
+	it("names the main agent the user starts again by hand in pane-1's leftover shell, as on tmux", async () => {
+		agentRelaunchedByHand(100, "/Users/me/.local/bin/claude --resume conv-a");
+		expect(await readPaneAgentIdentity(nativeMain(), "pane-1")).toMatchObject({ ok: true, author: { paneId: "pane-1", sessionId: "conv-a", agentProcess: sig(170) } });
+		expect(await liveAgentPaneIds(nativeMain())).toContain("pane-1");
 	});
 
 	it("drops it when only the signature text differs, not the root process", async () => {

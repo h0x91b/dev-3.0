@@ -3,9 +3,9 @@ import { findAgentConfig } from "../shared/agent-live-models";
 import { ACTIVE_STATUSES, agentLaunchAutoApproveMs, buildTaskDialogSubject, DEFAULT_PRIORITY, getTaskTitle } from "../shared/types";
 import type { SpawnAgentResult } from "../shared/conversation-handoff-model";
 import { createAgentRequest, getAgentRequestState, setAgentRequestLaunchChoice, setAgentLaunchDialog } from "./agent-requests";
-import { launchRequesterSummary } from "./cli-session-approval";
+import { launchRequesterFields, launchRequesterSummary } from "./cli-session-approval";
 import { listAgentAccounts } from "./agent-accounts";
-import { isAutoAccountId, isRoutableAccountKind } from "../shared/agent-accounts";
+import { agentAccountKind, isAutoAccountId, isRoutableAccountKind } from "../shared/agent-accounts";
 import { applyBinaryPathOverride, getAllAgents } from "./agents";
 import { brokenCustomPath, customExecutableMessage, enforcedCustomBinaryPaths } from "./executable";
 import { getTask } from "./data";
@@ -14,8 +14,8 @@ import { loadSettings } from "./settings";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
 import { settingsConfigHandlers } from "./rpc-handlers/settings-config";
 import { taskTerminalAlive, tmuxPtyHandlers } from "./rpc-handlers/tmux-pty";
-import { agentKey } from "../shared/agent-adapters/families";
 import type { ApprovalReason } from "../shared/approval-reason";
+import { assertTaskHasTerminal, NO_EXTRA_AGENT_REFUSAL } from "./dev3-task-terminal";
 
 interface SpawnOptions {
 	project: Project;
@@ -48,7 +48,8 @@ export async function listCliAgents() {
 type SpawnOutcome = { approved: false; stale?: boolean } | { approved: true; spawn: SpawnAgentResult };
 const pendingSpawns = new Map<string, { signature: string; result: Promise<SpawnOutcome> }>();
 
-async function validateChoice(choice: LaunchVariant): Promise<LaunchVariant> {
+/** Check a launch variant, account included, against the installed agents; fills in the default agent and config. */
+export async function validateLaunchVariant(choice: LaunchVariant): Promise<LaunchVariant> {
 	const settings = await loadSettings();
 	const all = await getAllAgents();
 	const id = choice.agentId ?? settings.defaultAgentId;
@@ -60,8 +61,8 @@ async function validateChoice(choice: LaunchVariant): Promise<LaunchVariant> {
 	if (choice.accountId !== undefined) {
 		const config = findAgentConfig(agent, configId);
 		const agentWithPath = applyBinaryPathOverride(agent, settings.agentBinaryPaths, enforcedCustomBinaryPaths(settings));
-		const family = agentKey(config?.baseCommandOverride || agentWithPath.baseCommand, agentWithPath.agentFamily);
-		if (family !== "claude" && family !== "codex" && family !== "omp" && family !== "pi") throw new Error(`Agent "${id}" does not support managed accounts.`);
+		const family = agentAccountKind(config?.baseCommandOverride || agentWithPath.baseCommand, agentWithPath.agentFamily);
+		if (!family) throw new Error(`Agent "${id}" does not support managed accounts.`);
 		if (isAutoAccountId(choice.accountId)) {
 			if (!isRoutableAccountKind(family)) throw new Error(`Auto account balancing is not available for "${id}".`);
 		} else if (choice.accountId !== null && !(await listAgentAccounts())[family].accounts.some((a) => a.id === choice.accountId)) {
@@ -85,10 +86,11 @@ async function validateChoice(choice: LaunchVariant): Promise<LaunchVariant> {
  */
 export async function validateLaunchSuggestion(choice: Pick<LaunchVariant, "agentId" | "configId">): Promise<LaunchVariant> {
 	if (!choice.agentId) throw new Error("--config requires --agent (see dev3 agent list).");
-	return validateChoice({ agentId: choice.agentId, configId: choice.configId });
+	return validateLaunchVariant({ agentId: choice.agentId, configId: choice.configId });
 }
 
 async function assertRunning(task: Task): Promise<void> {
+	assertTaskHasTerminal(task, NO_EXTRA_AGENT_REFUSAL);
 	if (!task.worktreePath || task.hibernated || task.draft || !ACTIVE_STATUSES.includes(task.status)) throw new Error("The target task must have a running terminal and worktree — start or wake it first.");
 	// An active card can outlive its terminal (a machine restart); asking first would approve a split that cannot happen.
 	if (!(await taskTerminalAlive(task))) throw new Error("The target task's terminal is not running — resume it first with `dev3 agent resume`.");
@@ -102,7 +104,7 @@ async function performSpawn(opts: SpawnOptions): Promise<SpawnOutcome> {
 	if ((handoffFrom || asMain || closeSource) && taskTerminalBackendIdentity(task) === "native") throw new Error("--from, --as-main and --close-source need a tmux task terminal.");
 	const takeover = { ...(handoffFrom ? { handoffFrom } : {}), ...(asMain ? { asMain } : {}), ...(closeSource ? { closeSource } : {}) };
 	// Account overrides belong to the human approval response, never the caller.
-	let choice = await validateChoice({ agentId: opts.choice.agentId, configId: opts.choice.configId });
+	let choice = await validateLaunchVariant({ agentId: opts.choice.agentId, configId: opts.choice.configId });
 	// The new pane starts on the task's AWS account; the dialog seeds from this.
 	if (task.bedrockProfile !== undefined) choice = { ...choice, bedrockProfile: task.bedrockProfile };
 	if (requester) {
@@ -118,7 +120,7 @@ async function performSpawn(opts: SpawnOptions): Promise<SpawnOutcome> {
 		setAgentRequestLaunchChoice(requestId, { variants: [choice] });
 		const request: AgentLaunchRequest = {
 			requestId, taskId: task.id, projectId: project.id, taskTitle: getTaskTitle(task), targetStatus: task.status,
-			scratch: false, requesterSeq: requester.seq, requesterTitle: getTaskTitle(requester),
+			scratch: false, ...launchRequesterFields(requester),
 			subject, defaultPriority: task.priority ?? DEFAULT_PRIORITY,
 			canAddVariants: false, autoApproveAt, spawn: { choice, prompt, handoff, ...(window ? { window } : {}), ...takeover },
 			...(opts.reason ? { reason: opts.reason } : {}),
@@ -129,7 +131,7 @@ async function performSpawn(opts: SpawnOptions): Promise<SpawnOutcome> {
 		if (!answer.approved) return { approved: false, ...(answer.stale ? { stale: true } : {}) };
 		if (answer.launch) {
 			if (answer.launch.variants.length !== 1) throw new Error("Adding an agent requires exactly one agent choice.");
-			choice = await validateChoice(answer.launch.variants[0]);
+			choice = await validateLaunchVariant(answer.launch.variants[0]);
 		}
 	}
 	const current = await getTask(project, task.id);

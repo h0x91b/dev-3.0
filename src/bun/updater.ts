@@ -1,5 +1,5 @@
-import { accessSync, constants as fsConstants, readdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { findBundleReplaceObstacle } from "./bundle-replace-check";
 import { Updater } from "./electrobun-platform";
 import { createLogger } from "./logger";
 import { isNewerVersion } from "../shared/version";
@@ -34,18 +34,20 @@ function withUpdaterLock<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * The version already downloaded and waiting for a restart. Electrobun's own
+ * The build already downloaded and waiting for a restart. Electrobun's own
  * `updateReady` flag cannot be trusted for this (any later checkForUpdate wipes
  * it — decision 106), so we remember it ourselves: it gates re-downloads and
- * paces the "still waiting for restart" reminder.
+ * paces the "still waiting for restart" reminder. Keyed by build hash, because
+ * canary builds share major.minor.patch (`1.66.0+canary.<sha>`).
  */
-let readyUpdate: { version: string; remindedAt: number } | null = null;
+let readyUpdate: { hash: string; version: string; remindedAt: number } | null = null;
 
-export function markUpdateReady(version: string, now: number = Date.now()): void {
-	readyUpdate = { version, remindedAt: now };
+/** A build that replaces a ready one inherits its reminder clock, so the 4-hour cadence holds. */
+export function markUpdateReady(hash: string, version: string, now: number = Date.now()): void {
+	readyUpdate = { hash, version, remindedAt: readyUpdate?.remindedAt ?? now };
 }
 
-export function clearReadyUpdate(): void {
+export function resetReadyUpdateForTests(): void {
 	readyUpdate = null;
 }
 
@@ -53,9 +55,9 @@ export function getReadyUpdateVersion(): string | null {
 	return readyUpdate?.version ?? null;
 }
 
-/** True when `version` is already downloaded — a re-download would be wasted work. */
-export function isUpdateAlreadyReady(version: string): boolean {
-	return !!readyUpdate && !isNewerVersion(readyUpdate.version, version);
+/** True when the build with this hash is already downloaded — a re-download would be wasted work. */
+export function isUpdateAlreadyReady(hash: string | undefined): boolean {
+	return !!readyUpdate && !!hash && readyUpdate.hash === hash;
 }
 
 /**
@@ -70,6 +72,11 @@ export function shouldRemindAboutReadyUpdate(now: number = Date.now()): boolean 
 	return true;
 }
 
+/** A replacement re-announces only on the reminder cadence; announcing a replacement consumes the reminder slot (resets remindedAt), so call it once per finished download. */
+export function shouldAnnounceDownload(replacedReady: boolean, now: number = Date.now()): boolean {
+	return !replacedReady || shouldRemindAboutReadyUpdate(now);
+}
+
 type UpdateJson = UpdateManifest & { changelog?: UpdateChangelog | null };
 
 interface UpdateCheckResult {
@@ -82,6 +89,8 @@ interface UpdateCheckResult {
 	 * thing that can locate the artifact to install.
 	 */
 	sha?: string;
+	/** The offered build's hash — the identity of a downloaded build (canary builds share major.minor.patch). */
+	hash?: string;
 	changelog?: UpdateChangelog;
 	error?: string;
 	/** True when running a from-source "dev" build, where updates are disabled. */
@@ -181,6 +190,7 @@ export async function checkForUpdateWithChannel(channel: UpdateChannel): Promise
 				switchTo: decision.to,
 				installsOlderBuild: decision.installsOlderBuild,
 				...sha,
+				hash: remote.hash,
 				...changelog,
 			};
 		}
@@ -188,6 +198,7 @@ export async function checkForUpdateWithChannel(channel: UpdateChannel): Promise
 			updateAvailable: decision.kind === "update",
 			version: remote.version || "unknown",
 			...sha,
+			hash: remote.hash,
 			...changelog,
 		};
 	} catch (err) {
@@ -200,19 +211,18 @@ export async function checkForUpdateWithChannel(channel: UpdateChannel): Promise
 export function downloadUpdateForChannel(
 	channel: UpdateChannel,
 	onProgress?: (status: string, progress?: number) => void,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; replacedReady: boolean }> {
 	return withUpdaterLock(async () => {
-		attachUpdaterStatusLog();
+		const replacedReady = readyUpdate !== null;
 		const result = await doDownloadUpdateForChannel(channel, onProgress);
-		// Remember (or forget) the waiting-for-restart version here, so every
-		// caller — auto-check, menu, Settings RPC — feeds the same guard.
+		// Remember the waiting-for-restart build here, so every caller feeds the
+		// same guard. A failed download keeps the previous ready state; it may be stale,
+		// which is harmless because applyUpdate re-downloads the current build.
 		if (result.ok) {
-			const version = Updater.updateInfo?.()?.version;
-			if (version) markUpdateReady(version);
-		} else {
-			clearReadyUpdate();
+			const info = Updater.updateInfo?.();
+			if (info?.hash && info.version) markUpdateReady(info.hash, info.version);
 		}
-		return result;
+		return { ...result, replacedReady };
 	});
 }
 
@@ -313,10 +323,12 @@ async function doDownloadUpdateForChannel(
 	// THAT IS SAFE ON macOS AND NOT ELSEWHERE, and the asymmetry is not ours to wish away:
 	// `Updater.appDataFolder()` is `{appData}/{identifier}/{channel}`. On macOS that folder
 	// is only download scratch — the bundle swap targets `process.execPath`, i.e. the .app
-	// that is actually running, so a mutated channel cannot misdirect it. On Linux and
-	// Windows the running app IS `{appDataFolder}/app`, so a mutated channel would install
-	// the new bundle into a directory the launcher does not run from: the user restarts,
-	// sees no change, and nothing reports a failure. A silent no-op is worse than a refusal.
+	// that is actually running, so a mutated channel cannot misdirect it. On Windows the
+	// running app IS `{appDataFolder}/app`, so a mutated channel would install the new
+	// bundle into a directory the launcher does not run from: the user restarts, sees no
+	// change, and nothing reports a failure. A silent no-op is worse than a refusal. Linux
+	// now swaps the running bundle itself (linux-update/apply.ts), but a cross-channel
+	// tarball there has never been exercised, so it stays refused too.
 	if (process.platform !== "darwin") {
 		const msg =
 			"Switching channels in place is not supported on this platform yet — the update would install into a directory the launcher does not run from. Install the other channel's build once from the releases page; the channel setting is already saved.";
@@ -380,16 +392,48 @@ export function applyUpdate(): Promise<void> {
 
 type UpdaterStatusEntry = { status: string; message: string; details?: { errorMessage?: string; progress?: number } };
 
-let statusLogAttached = false;
+let statusFeedAttached = false;
+let progressListener: ((status: string, progress?: number) => void) | null = null;
+let lastForwardedPercent = -1;
+
+/**
+ * Receives the download lifecycle from Electrobun's status feed: ("downloading", percent)
+ * once per integer below 100, then ("complete", 100) or ("error"). Streaming progress
+ * reaches 100 before decompression ends, so only `download-complete` ends a download.
+ */
+export function onUpdaterDownloadProgress(cb: ((status: string, progress?: number) => void) | null): void {
+	progressListener = cb;
+	lastForwardedPercent = -1;
+}
+
+function forwardDownloadProgress(entry: UpdaterStatusEntry): void {
+	if (entry.status === "download-starting") {
+		lastForwardedPercent = -1;
+	} else if (entry.status === "download-complete") {
+		progressListener?.("complete", 100);
+	} else if (entry.status === "error") {
+		progressListener?.("error");
+	} else if (entry.status === "download-progress") {
+		// No percent (fetch start, or no Content-Length) still announces the download once, unmeasured.
+		const progress = entry.details?.progress;
+		if (typeof progress !== "number" && lastForwardedPercent >= 0) return;
+		const percent = typeof progress === "number" ? Math.round(progress) : 0;
+		if (percent >= 100 || percent === lastForwardedPercent) return;
+		lastForwardedPercent = percent;
+		progressListener?.("downloading", percent);
+	}
+}
 
 /**
  * Electrobun reports updater failures only through its status feed (and stdout), never by
  * throwing, so without this the dev3 log of a failed update ends at "Applying update...".
+ * The same feed drives the download progress UI. The GUI process attaches it once at startup.
  */
-export function attachUpdaterStatusLog(): void {
-	if (statusLogAttached || typeof Updater.onStatusChange !== "function") return;
-	statusLogAttached = true;
+export function attachUpdaterStatusFeed(): void {
+	if (statusFeedAttached || typeof Updater.onStatusChange !== "function") return;
+	statusFeedAttached = true;
 	Updater.onStatusChange((entry: UpdaterStatusEntry) => {
+		forwardDownloadProgress(entry);
 		// Progress fires every ~500 KB; keep only the line that names the URL and the final one.
 		if (entry.status === "download-progress" && entry.details?.progress !== undefined && entry.details.progress < 100)
 			return;
@@ -398,9 +442,9 @@ export function attachUpdaterStatusLog(): void {
 	});
 }
 
-/** Test seam: forget that the status log was attached. */
-export function resetUpdaterStatusLogForTests(): void {
-	statusLogAttached = false;
+/** Test seam: forget that the status feed was attached. */
+export function resetUpdaterStatusFeedForTests(): void {
+	statusFeedAttached = false;
 }
 
 /**
@@ -416,33 +460,10 @@ export function macBundleReplaceBlocker(bundlePath: string): string | null {
 	if (bundlePath.includes("/AppTranslocation/")) {
 		return "macOS is running dev3 from a temporary read-only copy (App Translocation), so it cannot update itself. Quit dev3, move dev-3.0.app into /Applications with Finder, open it from there and update again.";
 	}
-	const notWritable = (dir: string): boolean => {
-		try {
-			accessSync(dir, fsConstants.W_OK);
-			return false;
-		} catch {
-			return true;
-		}
-	};
-	const parent = dirname(bundlePath);
-	if (notWritable(parent)) {
-		return `dev3 cannot replace itself: ${parent} is not writable by this user. ${REINSTALL_HINT}`;
-	}
-	const pending = [bundlePath];
-	while (pending.length > 0) {
-		const dir = pending.pop() as string;
-		if (notWritable(dir)) {
-			return `dev3 cannot replace itself: ${dir} is not writable by this user. ${REINSTALL_HINT}`;
-		}
-		try {
-			for (const entry of readdirSync(dir, { withFileTypes: true })) {
-				if (entry.isDirectory()) pending.push(join(dir, entry.name));
-			}
-		} catch {
-			return `dev3 cannot replace itself: ${dir} cannot be read by this user.`;
-		}
-	}
-	return null;
+	const obstacle = findBundleReplaceObstacle(bundlePath);
+	if (!obstacle) return null;
+	if (obstacle.problem === "not-readable") return `dev3 cannot replace itself: ${obstacle.dir} cannot be read by this user.`;
+	return `dev3 cannot replace itself: ${obstacle.dir} is not writable by this user. ${REINSTALL_HINT}`;
 }
 
 /** Electrobun's applyUpdate returned instead of quitting — turn its status feed into an error. */
@@ -458,7 +479,6 @@ export function describeReturnedApply(history: UpdaterStatusEntry[]): string {
 }
 
 async function doApplyUpdate(): Promise<void> {
-	attachUpdaterStatusLog();
 	const info = Updater.updateInfo?.();
 	log.info("Applying update...", {
 		updateReady: info?.updateReady,
@@ -470,6 +490,14 @@ async function doApplyUpdate(): Promise<void> {
 		const blocker = macBundleReplaceBlocker(bundlePath);
 		if (blocker) {
 			log.error("applyUpdate: the running bundle cannot be replaced", { bundlePath, blocker });
+			throw new Error(blocker);
+		}
+	}
+	if (process.platform === "linux") {
+		const { linuxUpdatePreflight } = await import("./linux-update/apply");
+		const blocker = linuxUpdatePreflight();
+		if (blocker) {
+			log.error("applyUpdate: the running Linux bundle cannot be replaced", { blocker });
 			throw new Error(blocker);
 		}
 	}
@@ -512,6 +540,15 @@ async function doApplyUpdate(): Promise<void> {
 		return;
 	}
 
+	// Electrobun's Linux swap always targets `{appDataFolder}/app`, wherever the app
+	// actually runs from, so a `dev3 gui` install updated into a second bundle the
+	// desktop entry never starts (#2553). Ours replaces the bundle that is running.
+	if (process.platform === "linux") {
+		const { applyLinuxUpdate } = await import("./linux-update/apply");
+		await applyLinuxUpdate();
+		return;
+	}
+
 	await Updater.applyUpdate();
 	// A successful apply ends in quit(), which never returns. Getting here means it failed.
 	const reason = describeReturnedApply(Updater.getStatusHistory?.() ?? []);
@@ -522,7 +559,6 @@ async function doApplyUpdate(): Promise<void> {
 export function startAutoCheck(
 	getChannel: () => Promise<UpdateChannel>,
 	onUpdate: (version: string, changelog?: UpdateChangelog) => void,
-	onProgress?: (status: string, progress?: number) => void,
 	onRemind?: (version: string, changelog?: UpdateChangelog) => void,
 ): void {
 	const doCheck = async () => {
@@ -534,20 +570,15 @@ export function startAutoCheck(
 				return;
 			}
 
-			onProgress?.("checking");
 			const channel = await getChannel();
 			const result = await checkForUpdateWithChannel(channel);
 
-			if (!result.updateAvailable) {
-				onProgress?.("idle");
-				return;
-			}
+			if (!result.updateAvailable) return;
 
 			// Already downloaded and waiting for a restart: never re-download it
 			// (issue #1072), but keep reminding the user on a slower cadence so
 			// nobody sits on an old version for days.
-			if (isUpdateAlreadyReady(result.version)) {
-				onProgress?.("idle");
+			if (isUpdateAlreadyReady(result.hash)) {
 				if (shouldRemindAboutReadyUpdate()) {
 					log.info("Reminding about downloaded update", { version: getReadyUpdateVersion() });
 					onRemind?.(result.version, result.changelog);
@@ -561,7 +592,6 @@ export function startAutoCheck(
 			onUpdate(result.version, result.changelog);
 		} catch (err) {
 			log.error("Auto-check failed", { error: String(err) });
-			onProgress?.("idle");
 		}
 	};
 

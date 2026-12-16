@@ -1,4 +1,5 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { DEV3_AGENT_ID, parseDev3ConfigId } from "../shared/dev3-agent";
 import { randomUUID } from "node:crypto";
 import { normalizeAutoHibernateMinutes, normalizeAutoHibernateConfirmMinutes } from "../shared/auto-hibernate";
 import type { GlobalSettings, ShortcutOverride } from "../shared/types";
@@ -151,6 +152,7 @@ function normalizeAutoAccountDefault(raw: unknown): GlobalSettings["autoAccountD
 	const out: NonNullable<GlobalSettings["autoAccountDefault"]> = {
 		...(r.claude === true ? { claude: true as const } : {}),
 		...(r.codex === true ? { codex: true as const } : {}),
+		...(r.agy === true ? { agy: true as const } : {}),
 	};
 	return Object.keys(out).length ? out : undefined;
 }
@@ -185,12 +187,35 @@ function normalizeAgentEnvDefaults(val: unknown): Record<string, string> | undef
 	return Object.keys(env).length > 0 ? env : undefined;
 }
 
+/**
+ * dev3 never stays in `defaultAgentId`, which terminal paths and older builds read: a value an S2 build wrote there
+ * moves to the launch default, and the terminal default goes back to the builtin one.
+ */
+function normalizeDefaultAgents(d: Record<string, unknown>): Pick<GlobalSettings, "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId"> {
+	const str = (value: unknown) => (typeof value === "string" ? value : undefined);
+	if (d.defaultAgentId === DEV3_AGENT_ID) {
+		const configId = str(d.defaultConfigId);
+		return {
+			defaultAgentId: DEFAULT_SETTINGS.defaultAgentId,
+			defaultConfigId: resolveDefaultConfigId(undefined),
+			defaultLaunchAgentId: DEV3_AGENT_ID,
+			...(configId && parseDev3ConfigId(configId) ? { defaultLaunchConfigId: configId } : {}),
+		};
+	}
+	const launchConfigId = str(d.defaultLaunchConfigId);
+	return {
+		defaultAgentId: str(d.defaultAgentId) ?? DEFAULT_SETTINGS.defaultAgentId,
+		defaultConfigId: resolveDefaultConfigId(d.defaultConfigId as string | undefined),
+		...(d.defaultLaunchAgentId === DEV3_AGENT_ID ? { defaultLaunchAgentId: DEV3_AGENT_ID } : {}),
+		...(d.defaultLaunchAgentId === DEV3_AGENT_ID && launchConfigId && parseDev3ConfigId(launchConfigId) ? { defaultLaunchConfigId: launchConfigId } : {}),
+	};
+}
+
 function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const d = data as any;
 	return {
-		defaultAgentId: d.defaultAgentId ?? DEFAULT_SETTINGS.defaultAgentId,
-		defaultConfigId: resolveDefaultConfigId(d.defaultConfigId),
+		...normalizeDefaultAgents(d),
 		taskSortOrder: d.taskSortOrder === "newest-first" ? "newest-first" : "oldest-first",
 		updateChannel: coerceUpdateChannel(d.updateChannel, hostPublishesCanary()),
 		theme: d.theme === "light" || d.theme === "beige" || d.theme === "system" || d.theme === "dark" ? d.theme : undefined,
@@ -332,6 +357,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		leanAgentProtocol: d.leanAgentProtocol === true ? true : undefined,
 		// Default-off local diagnostics — only an explicit true is a stored opt-in.
 		freezeDiagnosticsEnabled: d.freezeDiagnosticsEnabled === true ? true : undefined,
+		// Default-off beta: only an explicit true shows harness tasks.
+		experimentalOwnHarness: d.experimentalOwnHarness === true ? true : undefined,
 		// Only a recorded pick survives; anything else falls back to the default view.
 		agentTrafficExperiment: d.agentTrafficExperiment === "1" || d.agentTrafficExperiment === "2"
 			? d.agentTrafficExperiment
@@ -396,8 +423,7 @@ function readAutoExclusionsSidecar(): string[] | null {
 /** The sidecar wins: settings.json may have lost its copy to an older build's save. */
 function withAutoExclusionsSidecar(settings: GlobalSettings): GlobalSettings {
 	const keys = readAutoExclusionsSidecar();
-	if (keys === null) return settings;
-	return { ...settings, autoAccountExclusions: keys.length ? keys : undefined };
+	return keys === null ? settings : { ...settings, autoAccountExclusions: keys.length ? keys : undefined };
 }
 
 export async function loadSettings(): Promise<GlobalSettings> {
@@ -407,7 +433,8 @@ export async function loadSettings(): Promise<GlobalSettings> {
 		return withAutoExclusionsSidecar(normalizeSettings(await file.json()));
 	} catch (err) {
 		log.error("Failed to load settings", { error: String(err) });
-		return { ...DEFAULT_SETTINGS };
+		// The sidecars still stand: defaults alone would make the next save write them off (review 2577 D3).
+		return withAutoExclusionsSidecar({ ...DEFAULT_SETTINGS });
 	}
 }
 
@@ -502,7 +529,7 @@ export function loadSettingsSync(): GlobalSettings {
 		return withAutoExclusionsSidecar(normalizeSettings(JSON.parse(readFileSync(SETTINGS_FILE, "utf-8"))));
 	} catch (err) {
 		log.error("Failed to load settings (sync)", { error: String(err) });
-		return { ...DEFAULT_SETTINGS };
+		return withAutoExclusionsSidecar({ ...DEFAULT_SETTINGS });
 	}
 }
 

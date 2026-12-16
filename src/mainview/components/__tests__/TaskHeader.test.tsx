@@ -356,6 +356,15 @@ describe("TaskHeader", () => {
 			expect(screen.queryByTestId("variant-switcher")).not.toBeInTheDocument();
 		});
 
+		it("offers neither tmux shortcuts nor full screen for a harness task, which has no terminal", async () => {
+			await act(async () => {
+				renderPanel(makeTask({ status: "in-progress", agentId: "builtin-dev3" }));
+			});
+			expect(screen.getByLabelText("Expand panel")).toBeInTheDocument();
+			expect(screen.queryByLabelText("Full screen")).not.toBeInTheDocument();
+			expect(screen.queryByLabelText("tmux Shortcuts")).not.toBeInTheDocument();
+		});
+
 		it("draws status, expand and full screen, and keeps labels and metadata off the collapsed bar", async () => {
 			await act(async () => {
 				renderPanel(makeTask({ status: "in-progress", description: "Some desc", labelIds: ["lbl1", "lbl2", "nonexistent"] }));
@@ -363,6 +372,7 @@ describe("TaskHeader", () => {
 			expect(screen.getByText("Agent is Working")).toBeInTheDocument();
 			expect(screen.getByLabelText("Expand panel")).toBeInTheDocument();
 			expect(screen.getByLabelText("Full screen")).toBeInTheDocument();
+			expect(screen.getByLabelText("tmux Shortcuts")).toBeInTheDocument();
 			// Labels live in the expanded metadata grid and the breadcrumb hover
 			// card; on the bar they only stole width from status and the diff.
 			expect(screen.queryByText("Bug")).not.toBeInTheDocument();

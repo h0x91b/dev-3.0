@@ -7,6 +7,7 @@ import { toast } from "../toast";
 import { PopupBlockedError, openFileInBrowser } from "../file-open-browser";
 import { isRemote } from "../utils/platform";
 import { downloadDataUrl } from "../utils/downloadBytes";
+import { copyImageDataUrl } from "../utils/copyImage";
 import ImageSaveMenu from "./ImageSaveMenu";
 import { cacheGet, cacheSet, retainDataUrl } from "../utils/imageDataUrlCache";
 
@@ -91,6 +92,19 @@ export function ImageLightbox({ paths, currentIndex, onClose }: ImageLightboxPro
 		} catch {
 			toast.error(t("imageViewer.saveFailed"));
 		}
+	}
+
+	function handleCopyImage() {
+		setMenu(null);
+		if (!dataUrl) return;
+		copyImageDataUrl(dataUrl)
+			.then(() => toast.success(t("imageViewer.imageCopied")))
+			.catch(() => toast.error(t("imageViewer.copyImageFailed")));
+	}
+
+	function handleReveal() {
+		setMenu(null);
+		api.request.revealImageFile({ path }).catch(() => toast.error(t("imageViewer.revealFailed")));
 	}
 
 	return createPortal(
@@ -182,7 +196,13 @@ export function ImageLightbox({ paths, currentIndex, onClose }: ImageLightboxPro
 				</div>
 
 				{menu && (
-					<ImageSaveMenu at={menu} onDownload={handleDownload} onClose={() => setMenu(null)} />
+					<ImageSaveMenu
+						at={menu}
+						onDownload={handleDownload}
+						onCopyImage={handleCopyImage}
+						onReveal={isRemote() ? undefined : handleReveal}
+						onClose={() => setMenu(null)}
+					/>
 				)}
 			</div>
 		</div>,

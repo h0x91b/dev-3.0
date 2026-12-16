@@ -1,5 +1,7 @@
 # Dialog keyboard guard: typed keys must not answer a dialog
 
+> Amended on 2026-12-14 by `decisions/2026/12/14/hold-unsolicited-dialogs-until-idle.md`: unsolicited dialogs now open only after 15 s without typing or clicking, and a character typed at one of their buttons disarms them again, so a blind Tab+Enter right after typing no longer approves.
+
 ## Context
 On 2026-10-16 an agent's cancellation request (`dev3 task move --status cancelled`) opened its confirm while the user was typing a reply in another task's terminal. The log shows the request created at 12:23:08.021 and declined by the renderer 176 ms later; the agent's CLI printed "User declined". That keystroke answered the safe way only because agent dialogs autofocus their decline button.
 

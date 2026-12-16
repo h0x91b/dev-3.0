@@ -1,5 +1,7 @@
 # Start after: a conditional launch beside "Start in"
 
+> Amended on 2026-12-07 by `decisions/2026/12/07/start-after-inherits-prerequisite-agent.md`: a condition with no agent starts on the prerequisite's agent and account, not the default one. A person can tick **Start without asking** on an agent-armed condition, which skips its launch dialog.
+
 > Amended on 2026-11-13 by `decisions/2026/11/13/task-dependencies-on-relations.md`: the cycle check is no longer a walk over `launchAfter` alone. A start-after prerequisite counts as a task dependency, and one shared check covers both links.
 
 ## Context

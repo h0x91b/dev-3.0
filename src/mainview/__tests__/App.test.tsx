@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import App from "../App";
 import { registerBoardViewCommandHandler, resetBoardViewCommandsForTests } from "../board-views/view-commands";
@@ -14,6 +15,7 @@ vi.mock("../rpc", () => ({
 		return rpcTransport.isElectrobun;
 	},
 	getRpcConnectionState: vi.fn(() => "connected"),
+	getRoundTripProbe: vi.fn(() => null),
 	reconnectRpc: vi.fn(),
 	api: {
 		request: {
@@ -38,6 +40,7 @@ vi.mock("../rpc", () => ({
 			quitApp: vi.fn().mockResolvedValue(undefined),
 			requestQuit: vi.fn().mockResolvedValue(undefined),
 			consumePendingQuitDialog: vi.fn().mockResolvedValue(false),
+			ackQuitDialog: vi.fn().mockResolvedValue(undefined),
 			openNewWindow: vi.fn().mockResolvedValue(undefined),
 			hideApp: vi.fn().mockResolvedValue(undefined),
 			setWindowTitleContext: vi.fn().mockResolvedValue(undefined),
@@ -248,12 +251,22 @@ vi.mock("../components/agent-traffic/AgentTrafficScreen", () => ({
 		/>
 	),
 }));
+vi.mock("../components/FilePreviewModal", () => ({
+	default: ({ onClose }: { onClose: () => void }) => (
+		<div aria-modal="true" data-viewer="file-preview">
+			<button type="button" onClick={onClose}>Close file preview</button>
+		</div>
+	),
+}));
 vi.mock("../components/TaskImageViewer", () => ({
-	default: ({ initialIndex, newIds }: { initialIndex: number; newIds?: string[] }) => (
-		<div data-testid="image-viewer" data-initial-index={initialIndex} data-new-ids={(newIds ?? []).join(",")} />
+	default: ({ initialIndex, newIds, onClose }: { initialIndex: number; newIds?: string[]; onClose: () => void }) => (
+		<div data-testid="image-viewer" aria-modal="true" data-viewer="image" data-initial-index={initialIndex} data-new-ids={(newIds ?? []).join(",")}>
+			<button type="button" onClick={onClose}>Close image viewer</button>
+		</div>
 	),
 }));
 
+import { subscribeTaskTerminalFocus } from "../terminal-focus-request";
 import { api } from "../rpc";
 import { _resetMixedOrderStore, commitMixedOrder } from "../mixed-order-store";
 import { confirm } from "../confirm";
@@ -274,10 +287,13 @@ vi.mock("../confirm", () => ({
 import { initTaskSoundPlayback, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "../task-sounds";
 import { adjustZoom, applyZoom, ZOOM_STEP, DEFAULT_ZOOM } from "../zoom";
 import { setStreamerMode } from "../streamer-mode";
+import { isProjectMaskedForDisplay, useProjectPrivacy } from "../sensitive-projects";
+import type { Project } from "../../shared/types";
 import { setAgentTrafficEnabledForTests, syncAgentTrafficFromGlobalSettings } from "../agent-traffic-flag";
 import { OPEN_AGENT_TRAFFIC_LOG_EVENT, openAgentTrafficLog } from "../agent-traffic-events";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { installTaskPanelBuiltins } from "../task-panels/__tests__/install-builtins";
+import { LAUNCH_REQUESTED_EVENT, type LaunchRequestedDetail } from "../utils/moveTaskToStatus";
 
 const mockedAdjustZoom = vi.mocked(adjustZoom);
 
@@ -534,6 +550,8 @@ describe("App keyboard shortcuts", () => {
 			await renderApp();
 			requestQuitDialog();
 			expect(screen.getByText("Sessions keep running")).toBeInTheDocument();
+			// The ack stops the host from quitting on its own after a bounded wait.
+			expect(api.request.ackQuitDialog).toHaveBeenCalledTimes(1);
 			await userEvent.keyboard("{Escape}");
 			expect(screen.queryByText("Sessions keep running")).not.toBeInTheDocument();
 			vi.useFakeTimers();
@@ -1303,6 +1321,27 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(screen.queryByTestId("terminal-immersive-chrome")).not.toBeInTheDocument();
 		});
 
+		it("is a no-op on a harness task, which has no terminal (review 2565)", async () => {
+			vi.mocked(api.request.getProjects).mockResolvedValue([
+				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+			]);
+			vi.mocked(api.request.getAllProjectTasks).mockResolvedValue([
+				{ id: "t1", seq: 1, projectId: "p1", title: "H", status: "in-progress", agentId: "builtin-dev3" } as never,
+			]);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "task", projectId: "p1", taskId: "t1" }),
+			});
+
+			await renderApp();
+			await waitFor(() => expect(api.request.getAllProjectTasks).toHaveBeenCalled());
+			await act(async () => {});
+			await userEvent.keyboard("{F11}");
+			await userEvent.keyboard("{Meta>}{Shift>}f{/Shift}{/Meta}");
+			expect(screen.queryByTestId("terminal-immersive-chrome")).not.toBeInTheDocument();
+			// `mockResolvedValue` outlives `clearAllMocks`: later tests reuse task t1 as a terminal task.
+			vi.mocked(api.request.getAllProjectTasks).mockResolvedValue([]);
+		});
+
 		it("is a no-op on Kanban routes", async () => {
 			await renderApp();
 			await userEvent.keyboard("{F11}");
@@ -1918,6 +1957,195 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 			expect(await screen.findByTestId("task-screen")).toBeInTheDocument();
 			expect(screen.getByTestId("image-viewer")).toBeInTheDocument();
+		});
+	});
+
+	describe("file preview focus", () => {
+		const oneProject = [
+			{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+		];
+		const openPreview = (taskId?: string, returnFocus?: "opener") => act(() => {
+			window.dispatchEvent(new CustomEvent("dev3:openFilePreview", { detail: { path: "/a/x.ts", taskId, returnFocus } }));
+		});
+
+		beforeEach(() => {
+			vi.mocked(api.request.getProjects).mockResolvedValue(oneProject);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "project", projectId: "p1", activeTaskId: "t-img" }),
+			});
+		});
+
+		it("hands the keyboard back to the task terminal on close even when focus was on body", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			openPreview("t-img");
+			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
+			await waitFor(() => expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true }));
+			unsubscribe();
+		});
+
+		it("leaves the keyboard with the opener when it asked for focus back", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			openPreview("t-img", "opener");
+			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
+			await waitFor(() => expect(screen.queryByRole("button", { name: "Close file preview" })).not.toBeInTheDocument());
+			await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+			unsubscribe();
+			expect(onFocusRequest).not.toHaveBeenCalled();
+		});
+
+		it("requests no terminal focus when the preview was opened over a modal", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			const modal = document.createElement("div");
+			modal.setAttribute("aria-modal", "true");
+			document.body.appendChild(modal);
+			try {
+				openPreview("t-img");
+				await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
+				await waitFor(() => expect(screen.queryByRole("button", { name: "Close file preview" })).not.toBeInTheDocument());
+				await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+				expect(onFocusRequest).not.toHaveBeenCalled();
+			} finally {
+				modal.remove();
+				unsubscribe();
+			}
+		});
+
+		it("hands the keyboard back when the modal under the preview is gone by the time it closes", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			const underOpen = document.createElement("div");
+			underOpen.setAttribute("aria-modal", "true");
+			document.body.appendChild(underOpen);
+			try {
+				openPreview("t-img");
+				await screen.findByRole("button", { name: "Close file preview" });
+				underOpen.remove();
+				await userEvent.click(screen.getByRole("button", { name: "Close file preview" }));
+				await waitFor(() => expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true }));
+			} finally {
+				underOpen.remove();
+				unsubscribe();
+			}
+		});
+
+		it("waits for the image viewer: closing the preview asks for nothing until the viewer closes too", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			openPreview("t-img");
+			act(() => {
+				window.dispatchEvent(new CustomEvent("dev3:openImageViewer", {
+					detail: { taskId: "t-img", projectId: "p1", images: [{ id: "a", isUnread: false, storedPath: "/a/a.png", originalPath: "/tmp/a.png", name: "a.png", mime: "image/png", bytes: 1, createdAt: 0 }] },
+				}));
+			});
+			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
+			await waitFor(() => expect(screen.queryByRole("button", { name: "Close file preview" })).not.toBeInTheDocument());
+			await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+			expect(onFocusRequest).not.toHaveBeenCalled();
+			await userEvent.click(await screen.findByRole("button", { name: "Close image viewer" }));
+			await waitFor(() => expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true }));
+			unsubscribe();
+		});
+
+		it("hands the keyboard back when one preview replaces another", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			openPreview("t-img");
+			await screen.findByRole("button", { name: "Close file preview" });
+			openPreview("t-img");
+			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
+			await waitFor(() => expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true }));
+			unsubscribe();
+		});
+
+		it("requests no terminal focus when the preview has no task", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			openPreview();
+			await userEvent.click(await screen.findByRole("button", { name: "Close file preview" }));
+			await waitFor(() => expect(screen.queryByRole("button", { name: "Close file preview" })).not.toBeInTheDocument());
+			await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+			unsubscribe();
+			expect(onFocusRequest).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("image viewer focus", () => {
+		const oneProject = [
+			{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+		];
+		const image = { id: "a", isUnread: false, storedPath: "/a/a.png", originalPath: "/tmp/a.png", name: "a.png", mime: "image/png", bytes: 1, createdAt: 0 };
+		const openViewer = () => act(() => {
+			window.dispatchEvent(new CustomEvent("dev3:openImageViewer", {
+				detail: { taskId: "t-img", projectId: "p1", images: [image] },
+			}));
+		});
+		const closeViewer = async () => {
+			await userEvent.click(await screen.findByRole("button", { name: "Close image viewer" }));
+			await waitFor(() => expect(screen.queryByTestId("image-viewer")).not.toBeInTheDocument());
+			await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+		};
+
+		beforeEach(() => {
+			vi.mocked(api.request.getProjects).mockResolvedValue(oneProject);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "project", projectId: "p1", activeTaskId: "t-img" }),
+			});
+		});
+
+		it("hands the keyboard back to the task terminal on close", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			openViewer();
+			await closeViewer();
+			unsubscribe();
+			expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true });
+		});
+
+		it("hands the keyboard back when the modal under the viewer is gone by the time it closes", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			const underOpen = document.createElement("div");
+			underOpen.setAttribute("aria-modal", "true");
+			document.body.appendChild(underOpen);
+			try {
+				openViewer();
+				await screen.findByTestId("image-viewer");
+				underOpen.remove();
+				await closeViewer();
+				expect(onFocusRequest).toHaveBeenCalledWith({ currentPane: true });
+			} finally {
+				underOpen.remove();
+				unsubscribe();
+			}
+		});
+
+		it("requests no terminal focus when the viewer was opened over a modal", async () => {
+			await renderApp();
+			const onFocusRequest = vi.fn();
+			const unsubscribe = subscribeTaskTerminalFocus("t-img", onFocusRequest);
+			const modal = document.createElement("div");
+			modal.setAttribute("aria-modal", "true");
+			document.body.appendChild(modal);
+			try {
+				openViewer();
+				await closeViewer();
+				expect(onFocusRequest).not.toHaveBeenCalled();
+			} finally {
+				modal.remove();
+				unsubscribe();
+			}
 		});
 	});
 
@@ -4674,7 +4902,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
 				const opts = vi.mocked(confirm).mock.calls[0][0];
-				expect(opts.title).toBe("•••••• #3 asks to cancel Alpha #12");
+				expect(plainTaskLinks(opts.title)).toBe("•••••• #3 asks to cancel Alpha #12");
 				expect(JSON.stringify(opts)).not.toMatch(/Secret|Groom/);
 				expect(opts.reason).toEqual({ text: "••••••", from: { seq: 3, title: "••••••" } });
 			});
@@ -4718,7 +4946,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
 				const opts = vi.mocked(confirm).mock.calls[0][0];
-				expect(opts.title).toBe("Alpha #3 asks to cancel •••••• #12");
+				expect(plainTaskLinks(opts.title)).toBe("Alpha #3 asks to cancel •••••• #12");
 				expect(`${opts.title} ${opts.message}`).not.toMatch(/Secret/);
 			});
 
@@ -4773,7 +5001,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
 				const opts = vi.mocked(confirm).mock.calls[0][0];
-				expect(opts.title).toBe("•••••• #3 asks to cancel Alpha #12");
+				expect(plainTaskLinks(opts.title)).toBe("•••••• #3 asks to cancel Alpha #12");
 				expect(JSON.stringify(opts)).not.toMatch(/Secret|Groom/);
 			});
 
@@ -4788,7 +5016,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				});
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
-				expect(vi.mocked(confirm).mock.calls[0][0].title).toBe("Secret #3 asks to cancel Alpha #12");
+				expect(plainTaskLinks(vi.mocked(confirm).mock.calls[0][0].title)).toBe("Secret #3 asks to cancel Alpha #12");
 			});
 		});
 
@@ -5540,5 +5768,77 @@ describe("Browser-mode Safari top band", () => {
 		const header = screen.getByRole("banner", { name: "Application header" });
 		expect(header).not.toHaveClass("sticky", "pt-[env(safe-area-inset-top,0px)]");
 		expect(header.querySelector(".glass-header")).not.toBeNull();
+	});
+});
+
+describe("App launch requests for a dev3 variant", () => {
+	const project = { id: "proj-h", name: "P", path: "/p" } as never;
+	const harnessTask = { id: "h-1", seq: 4, projectId: "proj-h", title: "H", status: "todo", agentId: "builtin-dev3" } as never;
+
+	beforeEach(() => {
+		(window as Window & { __electrobunWebviewId?: number }).__electrobunWebviewId = 1;
+		rpcTransport.isElectrobun = true;
+		vi.clearAllMocks();
+		vi.mocked(api.request.checkSystemRequirements).mockResolvedValue([]);
+		vi.mocked(api.request.getProjects).mockResolvedValue([]);
+		vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: null });
+		vi.mocked(api.request.listTmuxSessions).mockResolvedValue([]);
+	});
+
+	it("opens the launch dialog like any task: dev3 is one more harness in it", async () => {
+		await renderApp();
+		act(() => {
+			window.dispatchEvent(new CustomEvent(LAUNCH_REQUESTED_EVENT, {
+				detail: { task: harnessTask, project, targetStatus: "in-progress" } satisfies Partial<LaunchRequestedDetail>,
+			}));
+		});
+		await waitFor(() => expect(document.getElementById("launch-variants-title")).not.toBeNull());
+	});
+});
+
+/** Renders the hook's verdict for one board, the class every id-keyed mask uses. */
+function MaskProbe({ id }: { id: string }) {
+	return <span data-testid="mask-probe" className={useProjectPrivacy().maskClass(id)} />;
+}
+
+describe("App publishes the sensitive project ids", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(api.request.checkSystemRequirements).mockResolvedValue([]);
+		vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: null });
+		vi.mocked(api.request.listTmuxSessions).mockResolvedValue([]);
+		setStreamerMode(true);
+	});
+	afterEach(() => setStreamerMode(false));
+
+	it("keeps every board masked when the initial load and the dashboard refresh both fail", async () => {
+		vi.mocked(api.request.getProjects).mockRejectedValue(new Error("offline"));
+		await renderApp();
+		await waitFor(() => expect(api.request.getProjects).toHaveBeenCalledTimes(2));
+		await act(async () => {});
+		expect(isProjectMaskedForDisplay("p-open")).toBe(true);
+		render(<MaskProbe id="p-open" />);
+		expect(screen.getByTestId("mask-probe").className).toContain("streamer-private");
+	});
+
+	it("unmasks public boards when the dashboard refresh succeeds after a failed load", async () => {
+		vi.mocked(api.request.getProjects)
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValue([
+				{ id: "p-secret", name: "Secret", path: "/s", sensitive: true } as Project,
+				{ id: "p-open", name: "Open", path: "/o" } as Project,
+			]);
+		render(
+			<I18nProvider>
+				<MaskProbe id="p-open" />
+				<MaskProbe id="p-secret" />
+				<App />
+			</I18nProvider>,
+		);
+		const [open, secret] = screen.getAllByTestId("mask-probe");
+		// Mounted before any list arrives, so the hook starts fail-closed.
+		expect(open.className).toContain("streamer-private");
+		await waitFor(() => expect(open.className).toBe(""));
+		expect(secret.className).toContain("streamer-private");
 	});
 });

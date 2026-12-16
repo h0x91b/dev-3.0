@@ -1,5 +1,7 @@
 # Extra agent exit runs after the turn ends
 
+Superseded in part on 2026-12-14 by `decisions/2026/12/14/lone-agent-becomes-main.md`: a dead main still never promotes an extra while two or more remain, but a lone surviving agent now becomes the main.
+
 ## Context
 Extra "+ Agent" panes had no way to end their own session; the user closed each pane by hand. `dev3 agent exit` runs inside the agent's turn, so the pane cannot be killed at once (that cuts the CLI call) and `/exit` cannot be typed at once (a busy agent loses it).
 
