@@ -380,6 +380,17 @@ describe("the exit belongs to the agent it was asked for (B)", () => {
 		expect(vi.mocked(addNote).mock.calls[0]![3]).toBe(`Exit of extra agent Claude / Opus · auto in pane ${PANE} was dropped: the addressed agent is no longer running in this task`);
 	});
 
+	it("drops it, closing nothing, when the main pane left meanwhile and this agent became the task's main", async () => {
+		const promoted = { ...task, sessionState: { panes: [{ ...entry, main: true }] } } as Task;
+		vi.mocked(data.getTask).mockResolvedValue(promoted);
+		schedule(PANE, false);
+		await report("Stop");
+		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
+		expect(addNote).toHaveBeenCalledWith(expect.anything(), project, task.id, expect.stringContaining("is the task's main agent now"), expect.anything());
+	});
+
 	it("does not let the old deadline close a replacement", async () => {
 		replaceAgent("replaced");
 		schedule(PANE, true);

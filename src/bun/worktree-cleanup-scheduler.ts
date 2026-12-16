@@ -120,7 +120,7 @@ function readState(): WorktreeCleanupState {
 
 function runInWorker(path: string): Promise<WorktreeCleanupResult> {
 	return new Promise((resolve, reject) => {
-		const worker = new Worker(path, { workerData: { dev3Home: DEV3_HOME } });
+		const worker = new Worker(path, { name: "dev3-wt-cleanup", workerData: { dev3Home: DEV3_HOME } });
 		let settled = false;
 		const finish = (settle: () => void) => {
 			if (settled) return;

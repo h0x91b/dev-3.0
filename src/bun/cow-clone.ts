@@ -207,7 +207,7 @@ function runClonefileWorker(path: string, job: ClonefileJob): Promise<ClonefileR
 		let reply: ClonefileReply | null = null;
 		let worker: Worker;
 		try {
-			worker = new Worker(path, { workerData: job });
+			worker = new Worker(path, { name: "dev3-clonefile", workerData: job });
 		} catch (error) {
 			resolve({ ok: false, error: `clonefile worker did not start: ${String(error)}` });
 			return;

@@ -45,6 +45,7 @@ import { forgetRendererClient, recordRendererHeartbeat, type RendererBeat } from
 import { recordPageMemoryCounters } from "../page-memory";
 import { sanitizePageMemoryCounters } from "../../shared/page-memory";
 import { forgetClientBeat, recordClientBeat } from "../focus-tracker";
+import { forgetHeldAgentRequests, recordHeldAgentRequests } from "../agent-requests";
 import { consumeArtifactFreezeNotice } from "../artifact-freeze-recovery";
 import { consumeRunningPeerNotice } from "../launch-handoff";
 import { applyMenuContext, type MenuContext } from "../../shared/application-menu";
@@ -1224,10 +1225,12 @@ export const appHandlers = {
 	rendererHeartbeat: (beat: RendererBeat) => {
 		recordRendererHeartbeat(beat);
 		recordClientBeat(beat);
+		recordHeldAgentRequests(beat.clientId, beat.heldRequestIds);
 	},
 	rendererHeartbeatStop: ({ clientId }: { clientId: string }) => {
 		forgetRendererClient(clientId);
 		forgetClientBeat(clientId);
+		forgetHeldAgentRequests(clientId);
 	},
 	reportPageMemoryCounters: ({ clientId, counters }: { clientId: string; counters: unknown }) => {
 		const clean = sanitizePageMemoryCounters(counters);

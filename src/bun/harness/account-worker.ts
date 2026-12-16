@@ -180,6 +180,7 @@ export class HarnessAccountWorker {
 			quickjsWasmPath: options.quickjsWasmPath,
 		};
 		this.worker = new Worker(options.workerPath, {
+			name: "dev3-harness",
 			workerData,
 			env: harnessWorkerEnv(options.baseEnv ?? process.env, options.accountEnv, options.agentDir),
 		});
