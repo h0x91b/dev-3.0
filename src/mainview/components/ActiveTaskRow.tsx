@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type Dispatch } from "react";
+import { memo, useMemo, useState, type Dispatch, type SyntheticEvent } from "react";
 import { COORDINATOR_TITLE, TaskRoleChip } from "./TaskRoleBand";
 import { TaskRefText } from "./TaskRefText";
 import type { CodingAgent, Label, PortInfo, Project, Task, TaskPRBadgeInfo, TaskPriority, TaskStatus } from "../../shared/types";
@@ -207,9 +207,24 @@ function ActiveTaskRow({
 		}
 	}
 
+	// Over the backdrop, a press must neither reach the backdrop below (it would answer
+	// the ask) nor the row's own controls: swallow it in the capture phase.
+	const lifted = completionAskOnScreen === "lifted";
+	const swallow = lifted ? (e: SyntheticEvent) => {
+		e.preventDefault();
+		e.stopPropagation();
+	} : undefined;
+	const swallowQuietly = lifted ? (e: SyntheticEvent) => e.stopPropagation() : undefined;
+
 	return (
 		<div
 			data-hint-id={`task:${task.id}`}
+			onMouseDownCapture={swallow}
+			onClickCapture={swallow}
+			onDoubleClickCapture={swallow}
+			onContextMenuCapture={swallow}
+			onPointerDownCapture={swallowQuietly}
+			onTouchStartCapture={swallowQuietly}
 			role="button"
 			tabIndex={task.shuttingDown ? -1 : 0}
 			aria-disabled={task.shuttingDown || undefined}
@@ -246,7 +261,7 @@ function ActiveTaskRow({
 				}
 			}}
 			onMouseEnter={(e) => {
-				if (!task.shuttingDown) onMouseEnter(task.id, e.currentTarget, e.target);
+				if (!task.shuttingDown && !lifted) onMouseEnter(task.id, e.currentTarget, e.target);
 			}}
 			onMouseLeave={onMouseLeave}
 			data-completion-ask-on-screen={completionAskOnScreen}
@@ -254,8 +269,9 @@ function ActiveTaskRow({
 				task.shuttingDown
 					? "grayscale opacity-40 pointer-events-none"
 					: completionAskOnScreen
-						// Lifted: above the confirm backdrop (z-90) so it reads undimmed; inert while the modal owns input.
-						? `${completionAskOnScreen === "lifted" ? "z-[91] pointer-events-none " : ""}bg-accent/30 ring-[3px] ring-inset ring-accent-emphasis`
+						// Lifted: z-91 clears the confirm backdrop (z-90) only while no ancestor forms a stacking
+						// context; one that did would cap it and leave the row dimmed.
+						? `${lifted ? "z-[91] !cursor-default " : ""}bg-accent/30 ring-[3px] ring-inset ring-accent-emphasis`
 						: task.hibernated || agentless
 							? "grayscale opacity-60 hover:bg-elevated-hover"
 							: isActive

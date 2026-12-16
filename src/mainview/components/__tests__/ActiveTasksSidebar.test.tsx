@@ -180,6 +180,34 @@ function makeTask(overrides?: Partial<Task>): Task {
 		expect(lit()).toEqual([]);
 	});
 
+	it("a lifted row swallows presses, so they answer neither the dialog nor the row", async () => {
+		const { api } = await import("../../rpc");
+		const navigate = vi.fn();
+		// The panel is present and the rows have no layout, so the row counts as clear of it: lifted.
+		const panel = document.createElement("div");
+		panel.setAttribute("data-confirm-panel", "");
+		document.body.appendChild(panel);
+		render(
+			<I18nProvider>
+				<ActiveTasksSidebar project={project} tasks={[makeTask(), makeTask({ id: "t2", seq: 495 })]} dispatch={vi.fn()}
+					navigate={navigate} agents={[claudeAgent]} bellCounts={new Map()} taskPorts={new Map()} />
+			</I18nProvider>,
+		);
+		act(() => { showCompletionAskOnScreen({ taskId: "t2", projectId: "p1" }); });
+		const row = document.querySelector("[data-completion-ask-on-screen]") as HTMLElement;
+		expect(row.getAttribute("data-completion-ask-on-screen")).toBe("lifted");
+		expect(row.className).not.toContain("pointer-events-none");
+
+		const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+		row.dispatchEvent(press);
+		expect(press.defaultPrevented).toBe(true);
+		fireEvent.click(row);
+		fireEvent.click(screen.getByTestId("sidebar-task-hidden-toggle-t2"));
+		expect(navigate).not.toHaveBeenCalled();
+		expect(api.request.setTaskHidden).not.toHaveBeenCalled();
+		panel.remove();
+	});
+
 	it("explains how to reveal tasks when every active task is hidden", () => {
 		render(
 			<I18nProvider>
