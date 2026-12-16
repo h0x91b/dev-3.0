@@ -262,3 +262,67 @@ describe("useRevealRowWhile", () => {
 	});
 });
 
+describe("useRevealSelectedRow with useRevealRowWhile on one list", () => {
+	const BASE = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+	beforeEach(() => {
+		vi.stubGlobal("requestAnimationFrame", () => 0);
+		vi.stubGlobal("cancelAnimationFrame", () => {});
+		// Rows follow the list's live scrollTop, so both hooks measure the same layout.
+		vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+			const el = this as HTMLElement;
+			const list = el.closest<HTMLElement>("[data-testid=list]");
+			const index = el.dataset.index;
+			const top = index !== undefined && list ? Number(index) * ROW_HEIGHT - list.scrollTop : 0;
+			const bottom = index !== undefined ? top + ROW_HEIGHT : el === list ? CONTAINER_BOTTOM : 0;
+			return { top, bottom, height: bottom - top, left: 0, right: 240, width: 240, x: 0, y: top, toJSON() {} } as DOMRect;
+		});
+	});
+	afterEach(() => {
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	});
+
+	function Both({ order, askId, token }: { order: string[]; askId: string | null; token: object | null }) {
+		const listRef = useRef<HTMLDivElement>(null);
+		const selected = order.indexOf("a");
+		useRevealSelectedRow(listRef, "a", `a:${selected}`);
+		const ask = askId ? order.indexOf(askId) : -1;
+		useRevealRowWhile(listRef, askId, token, ask >= 0 ? `${askId}:${ask}` : null);
+		return (
+			<div ref={listRef} data-testid="list">
+				{order.map((id, i) => <div key={id} data-task-id={id} data-index={i} />)}
+			</div>
+		);
+	}
+
+	it("replays a reorder of the selected row that landed while the ask held the list", () => {
+		const token = {};
+		const view = render(<Both order={BASE} askId={null} token={null} />);
+		const list = screen.getByTestId("list") as HTMLDivElement;
+		view.rerender(<Both order={BASE} askId="k" token={token} />);
+		// Row k spans 400..440 against a 200px viewport.
+		expect(list.scrollTop).toBe(240);
+		// The browser reports the ask's own scroll; it must not read as the user leaving row a.
+		fireEvent.scroll(list);
+		// Row a sinks to index 9 while the dialog is up; k keeps its place and stays in view.
+		const moved = ["b", "c", "d", "e", "f", "g", "h", "i", "j", "a", "k", "l"];
+		view.rerender(<Both order={moved} askId="k" token={token} />);
+		expect(list.scrollTop).toBe(240);
+		// The dialog leaves: the old offset would put a at 360..400, so it is revealed instead.
+		view.rerender(<Both order={moved} askId={null} token={null} />);
+		expect(list.scrollTop).toBe(200);
+	});
+
+	it("leaves a row the user had scrolled away from before the ask", () => {
+		const token = {};
+		const view = render(<Both order={BASE} askId={null} token={null} />);
+		const list = screen.getByTestId("list") as HTMLDivElement;
+		list.scrollTop = 100;
+		fireEvent.scroll(list);
+		view.rerender(<Both order={BASE} askId="k" token={token} />);
+		const moved = ["b", "c", "d", "e", "f", "g", "h", "i", "j", "a", "k", "l"];
+		view.rerender(<Both order={moved} askId="k" token={token} />);
+		view.rerender(<Both order={moved} askId={null} token={null} />);
+		expect(list.scrollTop).toBe(100);
+	});
+});

@@ -50,6 +50,34 @@ export function measure(container: HTMLElement, selectedTaskId: string): RevealG
 	};
 }
 
+/** Lists a temporary reveal holds (useRevealRowWhile), and what runs when the last hold ends. */
+const holds = new WeakMap<HTMLElement, number>();
+const releaseListeners = new WeakMap<HTMLElement, Set<() => void>>();
+
+function isHeld(container: HTMLElement): boolean {
+	return (holds.get(container) ?? 0) > 0;
+}
+
+/**
+ * Marks the list's scroll as borrowed: the selected row's reveal waits and its
+ * scroll tracker ignores the moves. Call the result after restoring the scroll.
+ */
+export function holdSelectedRowReveal(container: HTMLElement): () => void {
+	holds.set(container, (holds.get(container) ?? 0) + 1);
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		const left = (holds.get(container) ?? 1) - 1;
+		if (left > 0) {
+			holds.set(container, left);
+			return;
+		}
+		holds.delete(container);
+		for (const listener of [...(releaseListeners.get(container) ?? [])]) listener();
+	};
+}
+
 /**
  * Scrolls the sidebar just enough to reveal the selected row again after a
  * status change reorders the list. It moves the container's own scrollTop —
@@ -71,65 +99,103 @@ export function useRevealSelectedRow(
 	const wasVisibleRef = useRef(true);
 	const lastSelectedRef = useRef<string | null>(null);
 	const retryRef = useRef<number | null>(null);
+	const stopRef = useRef<(byUser?: boolean) => void>(() => {});
+	// A move that landed while the list was held: replayed on release. `force` = a new pick.
+	const deferredRef = useRef<{ force: boolean } | null>(null);
+
+	// One pass is not enough: the rest of the list is often still laying out, so
+	// the browser clamps the scroll short and then shifts the row again. Follow it
+	// frame by frame until it is fully in view — and drop everything the moment
+	// the user touches the list themselves.
+	function startReveal(container: HTMLElement, taskId: string) {
+		stopRef.current();
+		let framesLeft = RETRY_FRAMES;
+		const onTakeover = () => stop(true);
+		const stop = (byUser = false) => {
+			if (retryRef.current !== null) cancelAnimationFrame(retryRef.current);
+			retryRef.current = null;
+			stopRef.current = () => {};
+			for (const event of TAKEOVER_EVENTS) container.removeEventListener(event, onTakeover);
+			// Our own scrolling fires scroll events mid-flight, so the tracker
+			// below may have recorded a half-scrolled frame. Only the user's own
+			// takeover decides that the row was left behind on purpose.
+			const g = byUser ? measure(container, taskId) : null;
+			wasVisibleRef.current = g ? computeRevealScrollTop(g) === null : true;
+		};
+		const step = () => {
+			retryRef.current = null;
+			if (isHeld(container)) {
+				// A temporary reveal took the list mid-flight: finish after it lets go.
+				deferredRef.current ??= { force: false };
+				stop();
+				return;
+			}
+			const g = measure(container, taskId);
+			const target = g ? computeRevealScrollTop(g) : null;
+			if (target === null || --framesLeft <= 0) {
+				stop();
+				return;
+			}
+			container.scrollTop = target;
+			retryRef.current = requestAnimationFrame(step);
+		};
+		for (const event of TAKEOVER_EVENTS) container.addEventListener(event, onTakeover, { passive: true });
+		stopRef.current = stop;
+		wasVisibleRef.current = true;
+		step();
+	}
 
 	useLayoutEffect(() => {
 		const container = containerRef.current;
 		if (!positionKey || !selectedTaskId || !container) return;
-		const geometry = measure(container, selectedTaskId);
-		if (!geometry) return;
+		const cleanup = () => stopRef.current();
 		const reselected = lastSelectedRef.current !== selectedTaskId;
+		if (isHeld(container)) {
+			lastSelectedRef.current = selectedTaskId;
+			deferredRef.current = { force: reselected || (deferredRef.current?.force ?? false) };
+			return cleanup;
+		}
+		const geometry = measure(container, selectedTaskId);
+		if (!geometry) return cleanup;
 		lastSelectedRef.current = selectedTaskId;
 		const needed = computeRevealScrollTop(geometry);
 		const allowed = reselected || wasVisibleRef.current;
-		let stop = (_byUser = false) => {};
-		if (needed !== null && allowed) {
-			// One pass is not enough: the rest of the list is often still laying
-			// out, so the browser clamps the scroll short and then shifts the row
-			// again. Follow it frame by frame until it is fully in view — and drop
-			// everything the moment the user touches the list themselves.
-			let framesLeft = RETRY_FRAMES;
-			const onTakeover = () => stop(true);
-			stop = (byUser = false) => {
-				if (retryRef.current !== null) cancelAnimationFrame(retryRef.current);
-				retryRef.current = null;
-				for (const event of TAKEOVER_EVENTS) container.removeEventListener(event, onTakeover);
-				// Our own scrolling fires scroll events mid-flight, so the tracker
-				// below may have recorded a half-scrolled frame. Only the user's own
-				// takeover decides that the row was left behind on purpose.
-				const g = byUser ? measure(container, selectedTaskId) : null;
-				wasVisibleRef.current = g ? computeRevealScrollTop(g) === null : true;
-			};
-			const step = () => {
-				const g = measure(container, selectedTaskId);
-				const target = g ? computeRevealScrollTop(g) : null;
-				if (target === null || --framesLeft <= 0) {
-					stop();
-					return;
-				}
-				container.scrollTop = target;
-				retryRef.current = requestAnimationFrame(step);
-			};
-			for (const event of TAKEOVER_EVENTS) container.addEventListener(event, onTakeover, { passive: true });
-			wasVisibleRef.current = true;
-			step();
-		} else {
-			wasVisibleRef.current = needed === null;
-		}
-		return () => stop();
+		if (needed !== null && allowed) startReveal(container, selectedTaskId);
+		else wasVisibleRef.current = needed === null;
+		return cleanup;
 		// containerRef is a stable ref; the position key is the only trigger.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [positionKey]);
 
-	// Manual scrolling is what tells us the user left the selected row behind.
+	// Manual scrolling is what tells us the user left the selected row behind;
+	// a held list's scroll is not the user's. On release, replay a deferred move.
 	useEffect(() => {
 		const container = containerRef.current;
 		if (!container) return;
 		function onScroll() {
-			if (!container || !selectedTaskId) return;
+			if (!container || !selectedTaskId || isHeld(container)) return;
 			const geometry = measure(container, selectedTaskId);
 			if (geometry) wasVisibleRef.current = computeRevealScrollTop(geometry) === null;
 		}
+		function onRelease() {
+			const deferred = deferredRef.current;
+			deferredRef.current = null;
+			if (!container || !selectedTaskId || !deferred) return;
+			const geometry = measure(container, selectedTaskId);
+			if (!geometry) return;
+			const needed = computeRevealScrollTop(geometry);
+			if (needed !== null && (deferred.force || wasVisibleRef.current)) startReveal(container, selectedTaskId);
+			else wasVisibleRef.current = needed === null;
+		}
+		let listeners = releaseListeners.get(container);
+		if (!listeners) releaseListeners.set(container, listeners = new Set());
+		listeners.add(onRelease);
 		container.addEventListener("scroll", onScroll, { passive: true });
-		return () => container.removeEventListener("scroll", onScroll);
+		return () => {
+			listeners.delete(onRelease);
+			container.removeEventListener("scroll", onScroll);
+		};
+		// startReveal only reads refs.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [containerRef, selectedTaskId]);
 }
