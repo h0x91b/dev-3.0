@@ -37,6 +37,7 @@ const common = {
 	"completionStrip.completeAnyway": "Concluir mesmo assim",
 	"completionStrip.showAgent": "Mostrar agente",
 	"completionStrip.showAgentHint": "Traz o painel do agente para a tela para você ler o que ele informa",
+	"completionStrip.openTaskHint": "Abre a tarefa sem responder. A pergunta espera por você lá.",
 	"completionStrip.showAgentFailed": "Não foi possível mostrar o agente: {error}",
 	"completionStrip.keepOpenMergeHint": "Mantenha aberta e pergunte de novo após o próximo merge.",
 	"completionStrip.keepOpenAgentHint": "Diz não ao agente. Ele continua trabalhando nesta sessão.",
