@@ -3,7 +3,7 @@ import { withoutDev3Agent } from "../../shared/dev3-agent";
 import { toast } from "../toast";
 import { confirm } from "../confirm";
 import { confirmCustomColumnDelete } from "../utils/confirmCustomColumnDelete";
-import type { CodingAgent, ColumnAgentConfig, Dev3RepoConfig, GitHubCliStatus, Label, Project, Task } from "../../shared/types";
+import type { AgentCheckResult, CodingAgent, ColumnAgentConfig, Dev3RepoConfig, GitHubCliStatus, Label, Project, Task } from "../../shared/types";
 import { ACTIVE_STATUSES, GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow, repoConfigEnabled, STORAGE_TRACKED_CONFLICT_ERROR, storageSwitchBlocker } from "../../shared/types";
 import { builtinCoordinatorPrompt, COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, DEFAULT_REVIEW_AGENT_ID, DEFAULT_REVIEW_CONFIG_ID, DEFAULT_REVIEW_PROMPT, resolveArtifactTemplate, resolvePresetPrompt, type ProjectSettingsUpdate, type ResolvedArtifactTemplate } from "../../shared/types";
 import { EXPLICIT_EMPTY_ARRAY_CONFIG_KEYS } from "../../shared/config-schema";
@@ -210,6 +210,7 @@ export function useProjectSettingsController({
 		prompt: reviewConfig?.prompt || DEFAULT_REVIEW_PROMPT,
 	});
 	const [availableAgents, setAvailableAgents] = useState<CodingAgent[]>([]);
+	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 
 	// Review-toggle prompt: blank = inherit the global setting (itself falling back
 	// to the localized built-in text).
@@ -227,6 +228,7 @@ export function useProjectSettingsController({
 	useEffect(() => {
 		// Column agents and the AI reviewer run in a terminal pane, which dev3 never does.
 		api.request.getAgents().then((a) => setAvailableAgents(withoutDev3Agent(a))).catch(() => {});
+		api.request.checkAgentAvailability().then(setAgentAvailability).catch(() => {});
 		api.request.getGlobalSettings().then((s) => {
 			setGlobalReviewModePrompt(s.reviewModePrompt);
 			setGlobalCoordinatorPrompt(s.coordinatorPrompt);
@@ -838,6 +840,7 @@ export function useProjectSettingsController({
 		initialAiReviewRef,
 		availableAgents,
 		setAvailableAgents,
+		agentAvailability,
 		reviewModePrompt,
 		setReviewModePrompt,
 		initialReviewModePromptRef,

@@ -37,6 +37,8 @@ const common = {
 	"completionStrip.completeAnyway": "Completar igual",
 	"completionStrip.showAgent": "Mostrar agente",
 	"completionStrip.showAgentHint": "Muestra el panel del agente para leer lo que informa",
+	"completionStrip.openTaskHint": "Abre la tarea sin responder. La pregunta te espera allí.",
+	"completionStrip.openRequesterHint": "Abre la tarea que pregunta sin responder. La pregunta te espera en la barra de la tarea a la que se refiere.",
 	"completionStrip.showAgentFailed": "No se pudo mostrar el agente: {error}",
 	"completionStrip.keepOpenMergeHint": "Mantenerla abierta y volver a preguntar tras la próxima fusión.",
 	"completionStrip.keepOpenAgentHint": "Decirle que no al agente. Sigue trabajando en esta sesión.",
@@ -148,6 +150,10 @@ const common = {
 	// Generic confirmation dialog (imperative confirm() service)
 	"confirmDialog.cancel": "Cancelar",
 	"confirmDialog.agentBadge": "Solicitud del agente de IA",
+	"confirmDialog.stackLabel": "Solicitudes de agentes pendientes",
+	"confirmDialog.stackPrevious": "Solicitud anterior",
+	"confirmDialog.stackNext": "Solicitud siguiente",
+	"confirmDialog.stackPosition": "{index} de {total}",
 	"approvalReason.label": "Motivo del agente",
 	"approvalReason.fromTask": "Motivo de la tarea #{seq} — {title}",
 
@@ -868,6 +874,7 @@ const common = {
 	"taskRef.prUnknownRepo": "No se encontró el repositorio de GitHub para {ref}.",
 	"taskRef.openFailed": "No se pudo abrir {ref}: {error}",
 	"taskRef.openTask": "Abrir tarea {ref}",
+	"taskRef.openBehindDialog": "Abre la tarea detrás de este diálogo, que sigue abierto.",
 	"taskRef.openPr": "Abrir PR {ref}",
 	"pathLink.openFile": "Haz clic para ver el archivo",
 	"pathLink.openFolder": "Haz clic para abrir la carpeta",

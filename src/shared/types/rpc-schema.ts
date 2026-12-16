@@ -695,9 +695,10 @@ export type AppRPCSchema = {
 				params: { kind: AgentAccountKind; accountId: string; label?: string; baseUrl?: string; apiKey?: string; model?: string; slotModels?: ClaudeSlotModels; envText?: string };
 				response: AgentAccount;
 			};
-			/** Start or join the in-app sign-in terminal for a managed account (one per CLI). `created`: this call made the record, it did not join one. */
+			/** Start or join the in-app sign-in terminal for a managed account (one per CLI). `created`: this call made the record, it did not join one.
+			 *  `accountId` (agy only): sign an existing account in again instead of staging a new one. */
 			startAccountLogin: {
-				params: { kind: AgentAccountKind; remoteViewer: boolean };
+				params: { kind: AgentAccountKind; remoteViewer: boolean; accountId?: string };
 				response: AccountLoginState & { created: boolean };
 			};
 			/** Run the login command of a sign-in that is still "ready"; nothing starts before this call. */
@@ -727,7 +728,7 @@ export type AppRPCSchema = {
 				params: { loginId: string };
 				response: AccountLoginState;
 			};
-			/** `accountId: "auto"` makes the usage-balanced router the default (claude/codex). */
+			/** `accountId: "auto"` makes the usage-balanced router the default (claude/codex/agy). */
 			setActiveAgentAccount: {
 				params: { kind: AgentAccountKind; accountId: string | null };
 				response: void;
@@ -739,7 +740,7 @@ export type AppRPCSchema = {
 			};
 			/** What Auto would pick for a launch right now; null for a harness Auto cannot route. */
 			previewAutoAccount: {
-				params: { kind: AgentAccountKind; projectId?: string | null };
+				params: { kind: AgentAccountKind; projectId?: string | null; model?: string | null };
 				response: AutoAccountPreview | null;
 			};
 			removeAgentAccount: {
@@ -1429,9 +1430,9 @@ export type AppRPCSchema = {
 				params: { url: string };
 				response: DeepLinkNav | null;
 			};
-			/** Resolve a `<seq:N>` / `<pr:N>` reference; a bare one uses `contextProjectId`. */
+			/** Resolve a `<seq:N>` / `<pr:N>` reference; a bare one uses `contextProjectId`, `taskId` names a variant. */
 			resolveTaskPrRef: {
-				params: { ref: string; contextProjectId?: string };
+				params: { ref: string; contextProjectId?: string; taskId?: string };
 				response: TaskPrRefResolution | null;
 			};
 			/** Hover preview of a reference; `fresh` re-reads a PR from GitHub. */

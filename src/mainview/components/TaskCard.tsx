@@ -7,6 +7,8 @@ import { earlierPullRequests } from "../../shared/task-pull-requests";
 import { getTaskOpenMode, type AppAction, type Route } from "../state";
 import { api } from "../rpc";
 import { confirm } from "../confirm";
+import { renderTaskLinks, taskLinkSlot } from "./TaskSeqLink";
+import { openTaskBySeq } from "../task-ref-open";
 import { useLocale, useT } from "../i18n";
 import { createProjectLabel } from "../utils/createProjectLabel";
 import { formatBytes } from "../utils/formatBytes";
@@ -200,6 +202,33 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 	// "Start after" — a todo task waiting on another one; same slot, same popover as "Start in".
 	const launchAfter = isTodo ? task.launchAfter : null;
 	const [afterPopoverOpen, setAfterPopoverOpen] = useState(false);
+	// Portaled above the chip: inside the card its overflow clipped every item but the first.
+	const [afterMenuPos, setAfterMenuPos] = useState<{ left: number; bottom: number } | null>(null);
+	const afterChipRef = useRef<HTMLButtonElement>(null);
+	const afterMenuRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (!afterPopoverOpen) return;
+		const onPointer = (e: MouseEvent) => {
+			const target = e.target as Node;
+			if (afterMenuRef.current?.contains(target) || afterChipRef.current?.contains(target)) return;
+			setAfterPopoverOpen(false);
+		};
+		const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setAfterPopoverOpen(false); };
+		// Fixed to where the chip was: only a scroll that moves the chip would leave it floating.
+		const onScroll = (e: Event) => {
+			const scrolled = e.target;
+			const chip = afterChipRef.current;
+			if (scrolled === document || (scrolled instanceof Node && chip && scrolled.contains(chip))) setAfterPopoverOpen(false);
+		};
+		document.addEventListener("mousedown", onPointer);
+		document.addEventListener("keydown", onKey);
+		window.addEventListener("scroll", onScroll, true);
+		return () => {
+			document.removeEventListener("mousedown", onPointer);
+			document.removeEventListener("keydown", onKey);
+			window.removeEventListener("scroll", onScroll, true);
+		};
+	}, [afterPopoverOpen]);
 
 	async function handleStartAfterNow(e: React.MouseEvent) {
 		e.stopPropagation();
@@ -218,7 +247,16 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 		setAfterPopoverOpen(false);
 		if (preApproved && !(await confirm({
 			title: t("task.startWithoutAskingConfirmTitle"),
-			message: t(launchAfter.until === "merged" ? "task.startWithoutAskingConfirmMerged" : "task.startWithoutAskingConfirm", { seq: String(launchAfter.seq), armedSeq: String(launchAfter.armedBy?.seq ?? "") }),
+			message: t(launchAfter.until === "merged" ? "task.startWithoutAskingConfirmMerged" : "task.startWithoutAskingConfirm", {
+				seq: taskLinkSlot("after", String(launchAfter.seq)),
+				armedSeq: launchAfter.armedBy ? taskLinkSlot("armed", String(launchAfter.armedBy.seq)) : "",
+			}),
+			taskLinks: {
+				after: { seq: launchAfter.seq, projectId: task.projectId, taskId: launchAfter.taskId, hint: t("taskRef.openBehindDialog") },
+				armed: launchAfter.armedBy?.projectId
+					? { seq: launchAfter.armedBy.seq, projectId: launchAfter.armedBy.projectId, taskId: launchAfter.armedBy.taskId, hint: t("taskRef.openBehindDialog") }
+					: null,
+			},
 			confirmLabel: t("task.startWithoutAsking"),
 		}))) return;
 		try {
@@ -709,19 +747,41 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 						data-until={launchAfter.until}
 						aria-haspopup="menu"
 						aria-expanded={afterPopoverOpen}
-						onClick={(e) => { e.stopPropagation(); setAfterPopoverOpen(!afterPopoverOpen); }}
+						ref={afterChipRef}
+						onClick={(e) => {
+							e.stopPropagation();
+							const rect = e.currentTarget.getBoundingClientRect();
+							setAfterMenuPos({ left: rect.left, bottom: window.innerHeight - rect.top + 4 });
+							setAfterPopoverOpen(!afterPopoverOpen);
+						}}
 						className="flex h-5 items-center gap-1 rounded px-1.5 text-micro text-accent transition-colors hover:bg-fg/5"
 					>
 						<AfterIcon className="w-3 h-3" />
 						{t(merged ? "task.startsAfterMerge" : "task.startsAfter", { seq: String(launchAfter.seq) })}
 					</button>
 				</Tooltip>
-				{afterPopoverOpen && (
+				{afterPopoverOpen && createPortal(
 					<div
+						ref={afterMenuRef}
 						role="menu"
-						className="absolute bottom-full left-0 mb-1 z-30 min-w-[10rem] whitespace-nowrap rounded-lg border border-edge bg-elevated shadow-lg py-1"
+						className="fixed z-50 flex min-w-[10rem] flex-col whitespace-nowrap rounded-lg border border-edge bg-elevated shadow-lg py-1"
+						style={afterMenuPos ? { left: afterMenuPos.left, bottom: afterMenuPos.bottom } : undefined}
 						onClick={(e) => e.stopPropagation()}
+						onMouseDown={(e) => e.stopPropagation()}
+						onPointerDown={(e) => e.stopPropagation()}
 					>
+						<button
+							role="menuitem"
+							data-testid="task-card-open-start-after-task"
+							onClick={(e) => {
+								e.stopPropagation();
+								setAfterPopoverOpen(false);
+								void openTaskBySeq({ seq: launchAfter.seq, projectId: task.projectId, taskId: launchAfter.taskId }, { t, taskId: task.id });
+							}}
+							className="w-full text-left px-3 py-1.5 text-xs text-fg hover:bg-fg/5 transition-colors"
+						>
+							{t("taskRef.openTask", { ref: `#${launchAfter.seq}` })}
+						</button>
 						<button
 							role="menuitem"
 							onClick={handleStartAfterNow}
@@ -752,7 +812,8 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 						>
 							{t("task.removeStartAfter")}
 						</button>
-					</div>
+					</div>,
+					document.body,
 				)}
 			</div>,
 		);
@@ -761,12 +822,14 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 	// The start-after prerequisite already has its own chip above.
 	const openDeps = task.status === "completed" || task.status === "cancelled" ? [] : (dependency?.open ?? []).filter((d) => d.taskId !== launchAfter?.taskId);
 	if (openDeps.length > 0) {
-		const shown = formatDependencyRefs(openDeps.slice(0, 3)) + (openDeps.length > 3 ? ", …" : "");
+		// Each shown seq opens its task; the tooltip keeps the full plain list.
+		const shown = openDeps.slice(0, 3).map((d, i) => `#${taskLinkSlot(`d${i}`, String(d.seq))}`).join(", ") + (openDeps.length > 3 ? ", …" : "");
+		const depLinks = Object.fromEntries(openDeps.slice(0, 3).map((d, i) => [`d${i}`, { seq: d.seq, projectId: task.projectId, taskId: d.taskId }]));
 		timeSignals.push(
 			<Tooltip key="blocked" content={t(isTodo ? "task.blockedByTooltip" : "task.blockedByTooltipStarted", { refs: formatDependencyRefs(openDeps) })}>
 				<span data-testid="task-card-blocked-chip" className="flex h-5 flex-shrink-0 items-center gap-1 rounded px-1.5 text-micro text-fg-3">
 					<DependencyBlockedIcon className="w-3 h-3" />
-					{t("task.blockedBy", { refs: shown })}
+					<span>{renderTaskLinks(t("task.blockedBy", { refs: shown }), depLinks)}</span>
 				</span>
 			</Tooltip>,
 		);
