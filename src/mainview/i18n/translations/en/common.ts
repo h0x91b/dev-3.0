@@ -150,6 +150,7 @@ const common = {
 	// Generic confirmation dialog (imperative confirm() service)
 	"confirmDialog.cancel": "Cancel",
 	"confirmDialog.agentBadge": "AI agent request",
+	"confirmDialog.openTaskLabel": "Open task: {title}",
 	"confirmDialog.stackLabel": "Pending agent requests",
 	"confirmDialog.stackPrevious": "Previous request",
 	"confirmDialog.stackNext": "Next request",

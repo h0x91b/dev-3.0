@@ -82,6 +82,7 @@ import { terminalThemeFor } from "./terminal-themes";
 import { installTerminalRefHover, type TerminalRefHover } from "./terminal-ref-hover";
 import { TaskRefFloatingPreview } from "./components/TaskRefPreviewCard";
 import { reloadPage } from "./tab-close-guard";
+import { isCompletionHandOffTarget } from "./completion-offers";
 
 /** How long past the claim window a Shift drag may still produce its copy before "nothing was copied" shows. */
 const QUOTE_NOTHING_COPIED_GRACE_MS = 2_500;
@@ -1430,7 +1431,8 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 							// Touch compose mode: never grab focus on entry — opening a
 							// task must not summon the on-screen keyboard. The composer
 							// (or the ⌨ raw toggle) asks for the keyboard explicitly.
-							if (!touchComposeModeRef.current) term.focus();
+							// A task opened from a completion dialog leaves first focus to its completion bar.
+							if (!touchComposeModeRef.current && !isCompletionHandOffTarget(taskId)) term.focus();
 							mouseCleanup = setupMouseTracking(term);
 							nativeSelectionClipboardCleanup = setupNativeSelectionClipboardBridge(term);
 

@@ -98,6 +98,7 @@ export const cursorAdapter: AgentAdapter = {
 	},
 
 	hooksReportPermissionWaits: false,
+	hooksReportPromptSubmissions: true,
 
 	hooksSpec() {
 		return { kind: "cursor" };
