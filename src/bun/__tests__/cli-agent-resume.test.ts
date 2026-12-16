@@ -97,6 +97,14 @@ describe("dev3 agent resume", () => {
 		expect(resumeTaskSession).toHaveBeenCalledWith(task.id, { refuseLive: true, refuseFresh: true, requireSessionIds: true });
 	});
 
+	it("names the asker's own board so streamer mode masks it, even when the target sits on another board", async () => {
+		const asker = { ...requester, projectId: "project-sensitive" } as Task;
+		const pending = resumeCliAgent({ project, task, requester: asker, allowAgentLatest: false });
+		await answer(false);
+		await pending;
+		expect(push.mock.calls[0][1]).toMatchObject({ requesterSeq: 9, requesterProjectId: "project-sensitive", projectId: project.id });
+	});
+
 	it("tells the dialog the main agent never started, so it offers a start again instead of a resume", async () => {
 		const failed = { ...task, launchFailure: { exitCode: 2, at: "t", output: null, neverStarted: true, sessionId: "s-main" } } as Task;
 		const pending = resumeCliAgent({ project, task: failed, requester, allowAgentLatest: false });
@@ -237,6 +245,7 @@ describe("dev3 agent resume --as-sender", () => {
 		const pending = resumeCliAgent({ project, task, requester: sender, allowAgentLatest: false });
 		await vi.waitFor(() => expect(push).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
 		expect(push.mock.calls[0][1]).toMatchObject({ requesterSender: sender, requesterTitle: "OpenClaw main (home)", resume: expect.anything() });
+		expect(push.mock.calls[0][1].requesterProjectId).toBeUndefined();
 		resolveAgentRequest(push.mock.calls[0][1].requestId, { approved: true } as any);
 		await expect(pending).resolves.toEqual({ outcome: "resumed", resume: resumed });
 	});

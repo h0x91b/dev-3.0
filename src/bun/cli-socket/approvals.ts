@@ -343,6 +343,17 @@ async function resolveLaunchPriority(task: Task, requester: AgentMessageSource |
 	}
 }
 
+/** The asker's own board. A start-after `armedBy` stored before the field existed has none: read it from the task. */
+async function resolveRequesterProjectId(requester: AgentMessageSource): Promise<string | undefined> {
+	if (requester.projectId) return requester.projectId;
+	try {
+		return (await resolveTaskAcrossProjects(requester.taskId))?.project.id;
+	} catch (err) {
+		log.warn("Could not resolve the launch requester's board", { taskId: requester.taskId, error: String(err) });
+		return undefined;
+	}
+}
+
 /**
  * Ask the user to approve an agent-initiated launch, then perform it with the
  * agent/config/account/priority they picked in the dialog. Blocks until the user
@@ -416,6 +427,7 @@ async function askLaunchApproval(opts: {
 	// A launch is reversible, so an unanswered dialog approves itself rather than
 	// pinning the requesting agent to a dead socket. The completion dialog
 	// deliberately does not do this — it destroys a worktree.
+	const askerProjectId = isExternalSenderRequester(requester) ? undefined : await resolveRequesterProjectId(requester);
 	const autoApproveAfterMs = agentLaunchAutoApproveMs(await loadSettings());
 	const joining = getAgentRequestState("launch", task.id).state === "pending";
 	const subject = buildTaskDialogSubject(task, project);
@@ -444,7 +456,7 @@ async function askLaunchApproval(opts: {
 		scratch: task.scratch === true,
 		...(isExternalSenderRequester(requester)
 			? { requesterSeq: 0, requesterTitle: requester.label, requesterSender: requester }
-			: { requesterSeq: requester.seq, requesterTitle: requester.title }),
+			: { requesterSeq: requester.seq, requesterTitle: requester.title, requesterProjectId: askerProjectId }),
 		// Same read-only context card as the completion dialog, so the user
 		// recognizes which task an agent wants to set running.
 		subject,

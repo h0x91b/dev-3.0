@@ -215,6 +215,8 @@ describe("task.move — agent-initiated launch approval", () => {
 	it("asks the user, then launches with the picked agent and hands off to the child", async () => {
 		const target = makeTask({ overview: "Fix the parser" });
 		setupBoard(target);
+		// The asker lives on its own board, so the mask assertion below cannot pass on the target's id.
+		vi.mocked(data.loadTasks).mockResolvedValue([target, { ...requester, projectId: "proj-asker" }]);
 		const pushFn = vi.fn();
 		vi.mocked(getPushMessage).mockReturnValue(pushFn);
 		const launched = { ...target, status: "in-progress" as const };
@@ -237,6 +239,8 @@ describe("task.move — agent-initiated launch approval", () => {
 		// The dialog names who is asking, so the user is not guessing.
 		expect(payload.requesterSeq).toBe(3);
 		expect(payload.requesterTitle).toBe("Asking task");
+		// Streamer mode masks the asker's text by its own board.
+		expect(payload.requesterProjectId).toBe("proj-asker");
 
 		const launch = { variants: [{ agentId: "builtin-claude", configId: "claude-auto", accountId: null }] };
 		resolveAgentRequest(payload.requestId as string, { approved: true, launch });
@@ -285,6 +289,31 @@ describe("task.move — agent-initiated launch approval", () => {
 		await expect(outcome).resolves.toMatchObject({ approved: true });
 		expect(launchTaskWithAgentChoice).toHaveBeenCalled();
 		expect(deliverLaunchHandoff).not.toHaveBeenCalled();
+	});
+
+	it("reads a start-after asker's board from its task when the stored record has none, never using the target's", async () => {
+		const target = makeTask();
+		const askerBoard = makeProject({ id: "proj-asker" });
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject(), askerBoard]);
+		vi.mocked(data.loadTasks).mockImplementation(async (p: Project) => p.id === "proj-asker" ? [{ ...requester, projectId: "proj-asker" }] : [target]);
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+		for (const [taskId, expected] of [[REQUESTER_ID, "proj-asker"], ["task-gone0000-1111-2222-3333-444444444444", undefined]] as const) {
+			pushFn.mockClear();
+			_resetAgentRequestsForTests();
+			const outcome = requestAgentLaunchApproval({
+				project: makeProject(),
+				task: target,
+				targetStatus: "in-progress",
+				requester: { taskId, seq: 3, title: "Asking task" },
+				handoff: false,
+			});
+			await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
+			const [, payload] = pushFn.mock.calls[0] as [string, Record<string, unknown>];
+			expect(payload.requesterProjectId).toBe(expected);
+			resolveAgentRequest(payload.requestId as string, { approved: false });
+			await outcome;
+		}
 	});
 
 	// 2026-11-01 incident: the launch answered "started" at dispatch, while another
@@ -997,6 +1026,7 @@ describe("task.moveAsSender — a start an external sender asks for", () => {
 		expect(event).toBe("agentLaunchRequested");
 		expect(payload.requesterSender).toEqual({ senderId: "openclaw:home:main", label: "OpenClaw main (home)" });
 		expect(payload.requesterTitle).toBe("OpenClaw main (home)");
+		expect(payload.requesterProjectId).toBeUndefined();
 		resolveAgentRequest(payload.requestId as string, { approved: true, launch: { variants: [{ agentId: null, configId: null }] } });
 
 		const resp = await respPromise;
