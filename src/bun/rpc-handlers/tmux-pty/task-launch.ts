@@ -38,6 +38,7 @@ import { hookCliSupports } from "../../hook-cli-capability";
 import { claudeSessionStartHookInstalled } from "../../../shared/agent-hooks";
 import { closeTaskPane, hasStablePaneIdentity, openAuxPane, type AuxPaneHandle } from "../../task-aux-panes";
 import { getPushMessage, AGENT_ENV_DEFAULTS, buildAgentEnv, buildAgentRetryWrapper, buildCmdScript, buildModelVersionGateWrapper, buildSetupStartupWrapper, buildScriptRunnerCommand, buildTaskLifecycleEnv, withResolvedCodexBinary, agentExitReportArgv, generatedScriptLaunch, generatedScriptName, log, writeLaunchScript } from "../shared-pure";
+import { agentLiveFlag } from "../../agent-live-flag";
 import { launchDialect } from "../../../shared/platform-launch";
 import { devViewerPaneIds, setTmuxSessionPortEnv } from "./dev-servers";
 import { dev3ShellPromptEnv } from "../../shell-init";
@@ -844,7 +845,7 @@ async function launchTaskPtyOnce(
 			log.warn("Agent binary not found, creating retry wrapper", { binaryName, installCmd });
 
 			const originalCmdPath = dev3TaskTempPath(task.id, `original-cmd${dialect.scriptExtension}`);
-			const originalCmd = buildCmdScript(tmuxCmd, env, { keepShell: true, shellPath: userShell, exitReport });
+			const originalCmd = buildCmdScript(tmuxCmd, env, { keepShell: true, shellPath: userShell, exitReport, agentLiveFlag: agentLiveFlag(resolvedBaseCmd) });
 			if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, originalCmdPath, originalCmd);
 			else await writeLaunchScript(originalCmdPath, originalCmd, { private: true });
 			// The retry wrapper hands over to that script; nothing outside it may report again.
@@ -881,7 +882,7 @@ async function launchTaskPtyOnce(
 		const startupPath = `${prefix}-startup${ext}`;
 
 		await writeLaunchScript(setupPath, project.setupScript + "\n");
-		const commandScript = buildCmdScript(tmuxCmd, env, { keepShell: true, shellPath: userShell, exitReport });
+		const commandScript = buildCmdScript(tmuxCmd, env, { keepShell: true, shellPath: userShell, exitReport, agentLiveFlag: agentLiveFlag(resolvedBaseCmd) });
 		if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, cmdPath, commandScript);
 		else await writeLaunchScript(cmdPath, commandScript, { private: true });
 		exitReport = undefined;
@@ -973,7 +974,12 @@ async function launchTaskPtyOnce(
 
 	const runScriptPath = launchRunScriptPath(task.id);
 	// A setup script and its fallback shell are not the agent: they keep the user's HOME, while the agent script above keeps the account's.
-	const runScript = buildCmdScript(tmuxCmd, isSetupWrapper ? taskSessionEnv(env) : env, { keepShell: !isSetupWrapper, shellPath: userShell, exitReport });
+	const runScript = buildCmdScript(tmuxCmd, isSetupWrapper ? taskSessionEnv(env) : env, {
+		keepShell: !isSetupWrapper,
+		shellPath: userShell,
+		exitReport,
+		agentLiveFlag: isSetupWrapper ? undefined : agentLiveFlag(resolvedBaseCmd),
+	});
 	if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, runScriptPath, runScript);
 	else await writeLaunchScript(runScriptPath, runScript, { private: true });
 	if (nativeBackend && openCodeSessionId) {
@@ -1201,6 +1207,7 @@ export async function launchColumnAgent(
 		const script = buildCmdScript(tmuxCmd, env, {
 			paneTitle: options.paneTitle,
 			onExitCommand: options.onExitCommand,
+			agentLiveFlag: agentLiveFlag(resolvedBaseCmd),
 		});
 		if (openCodeSessionId) await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, script);
 		else await writeLaunchScript(scriptPath, script, { private: true });

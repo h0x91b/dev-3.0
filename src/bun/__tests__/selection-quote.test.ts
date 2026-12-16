@@ -23,6 +23,7 @@ vi.mock("../pane-input", () => ({ pinTaskPane: mocks.pinTaskPane }));
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: mocks.backend }));
 vi.mock("../tmux", () => ({
 	DEFAULT_TMUX_SOCKET: "dev3",
+	TMUX_AGENT_LIVE_OPTION: "@dev3_agent_live",
 	tmux: {
 		sendKeysGuarded: mocks.sendKeysGuarded,
 		exitCopyMode: mocks.exitCopyMode,
@@ -162,8 +163,8 @@ describe("quoteSelectionIntoAgentPane", () => {
 		expect(call).toMatchObject({ pane: "%7", serverToken: "tok-1", session: "dev3-task1234", socket: "dev3" });
 		// Literal pastes only: an Enter key would submit the user's prompt.
 		expect(call.chunks).toEqual([{ literal: "> alpha\n" }, { literal: "> beta\n" }]);
-		// The not-an-app refusal rides the same guard as the paste.
-		expect(call.requireAppTracksMouse).toBe(true);
+		// The live-agent requirement rides the same guard as the paste.
+		expect(call.requirePaneFlag).toBe("@dev3_agent_live");
 		expect(mocks.selectPane).toHaveBeenCalledWith("%7", expect.objectContaining({ socket: "dev3" }));
 	});
 
@@ -201,8 +202,8 @@ describe("quoteSelectionIntoAgentPane", () => {
 
 	// The reviewer's repro: the agent exited, its keepShell pane now runs bash without bracketed
 	// paste, and `> victim.txt was changed` + LF would truncate victim.txt.
-	it("refuses a pane whose program is not an app tracking the mouse, and sends nothing more", async () => {
-		mocks.sendKeysGuarded.mockResolvedValue({ sent: false, inMode: false, refusedNoApp: true });
+	it("refuses a pane whose agent is not running, and sends nothing more", async () => {
+		mocks.sendKeysGuarded.mockResolvedValue({ sent: false, inMode: false, refusedNoFlag: true });
 
 		const result = await quoteSelectionIntoAgentPane(task, "victim.txt was changed\nother.txt too");
 
@@ -211,10 +212,20 @@ describe("quoteSelectionIntoAgentPane", () => {
 		expect(mocks.selectPane).not.toHaveBeenCalled();
 	});
 
+	// A scrolled-up shell left after the agent exited must not be kicked out of copy mode
+	// only to be refused anyway.
+	it("does not leave copy mode on a pane it refuses", async () => {
+		mocks.sendKeysGuarded.mockResolvedValue({ sent: false, inMode: true, refusedNoFlag: true });
+
+		expect(await quoteSelectionIntoAgentPane(task, "alpha")).toEqual({ delivered: false, reason: "not-an-agent" });
+		expect(mocks.exitCopyMode).not.toHaveBeenCalled();
+		expect(mocks.sendKeysGuarded).toHaveBeenCalledTimes(1);
+	});
+
 	it("reports a partial quote when a later batch is refused", async () => {
 		mocks.sendKeysGuarded
 			.mockResolvedValueOnce({ sent: true, inMode: false })
-			.mockResolvedValueOnce({ sent: false, inMode: false, refusedNoApp: true });
+			.mockResolvedValueOnce({ sent: false, inMode: false, refusedNoFlag: true });
 		const text = Array.from({ length: 120 }, (_, i) => `l${i}`).join("\n");
 
 		expect(await quoteSelectionIntoAgentPane(task, text)).toEqual({ delivered: false, reason: "partial" });

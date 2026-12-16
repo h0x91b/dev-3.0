@@ -1117,8 +1117,8 @@ describe("TerminalView – Shift+select quotes into the agent prompt", () => {
 		}
 
 		function waitOutWindow() {
-			now += 2_000;
-			act(() => { vi.advanceTimersByTime(2_000); });
+			now += 5_000;
+			act(() => { vi.advanceTimersByTime(5_000); });
 		}
 
 		afterEach(() => vi.useRealTimers());
@@ -1145,6 +1145,24 @@ describe("TerminalView – Shift+select quotes into the agent prompt", () => {
 				document.dispatchEvent(new MouseEvent("mouseup", { clientX: 20, clientY: 20 }));
 			});
 			waitOutWindow();
+			expect(vi.mocked(toast.info)).not.toHaveBeenCalledWith(expect.stringContaining("Nothing was copied"), expect.anything());
+		});
+
+		// The claim window is over, so nothing is quoted, but the clipboard did get the text.
+		it("stays quiet when the copy is merely late", async () => {
+			const { toast } = await import("../toast");
+			await renderTmux();
+			const { mouseDown, mouseMove } = canvasHandlers();
+			act(() => {
+				mouseDown(mouse(20, 20, true));
+				mouseMove(mouse(80, 40, true));
+				document.dispatchEvent(new MouseEvent("mouseup", { clientX: 80, clientY: 40 }));
+			});
+			now += 2_500;
+			act(() => { vi.advanceTimersByTime(2_500); });
+			await tmuxCopies("late copy");
+			waitOutWindow();
+			expect(mockedQuote).not.toHaveBeenCalled();
 			expect(vi.mocked(toast.info)).not.toHaveBeenCalledWith(expect.stringContaining("Nothing was copied"), expect.anything());
 		});
 

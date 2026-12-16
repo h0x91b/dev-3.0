@@ -6,6 +6,9 @@ import { toast } from "./toast";
 import { api, isElectrobun } from "./rpc";
 import { getTerminalKeyOverride } from "./terminal-key-overrides";
 import { createSelectionQuoteGesture, SELECTION_QUOTE_WINDOW_MS, selectionQuoteLines } from "../shared/selection-quote";
+
+/** How long past the claim window a Shift drag may still produce its copy before "nothing was copied" shows. */
+const QUOTE_NOTHING_COPIED_GRACE_MS = 2_500;
 import { pasteIntoTerminal, terminalBracketsPaste } from "./terminal-paste";
 import { inputTypesText, keyTypesText } from "./terminal-history-input";
 import { writeHoldingViewport } from "./terminal-scroll-hold";
@@ -1620,12 +1623,13 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					trackedButton = -1;
 					selectionQuoteRef.current.release(performance.now());
 					// An app that owns the mouse may select without copying; say so instead of doing nothing.
+					// Checked well after the claim window, so a copy that is merely late cancels it.
 					if (btn === 0 && mouseGestureDraggedRef.current) {
 						setTimeout(() => {
 							if (!disposed && selectionQuoteRef.current.expire(performance.now())) {
 								toast.info(tRef.current("terminal.quoteNothingCopied"), { taskId });
 							}
-						}, SELECTION_QUOTE_WINDOW_MS + 100);
+						}, SELECTION_QUOTE_WINDOW_MS + QUOTE_NOTHING_COPIED_GRACE_MS);
 					}
 					if (!term.hasMouseTracking()) return;
 					const [col, row] = cellCoords(e);
