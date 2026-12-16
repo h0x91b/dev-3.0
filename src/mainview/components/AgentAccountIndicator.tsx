@@ -160,7 +160,7 @@ export function useClaudeLoginScope(
 		if (!projectId) return;
 		let cancelled = false;
 		Promise.resolve()
-			.then(() => api.request.getProjectClaudeLogin({ projectId }))
+			.then(() => api.request.getProjectClaudeLogin({ projectId, purpose: "usage" }))
 			.then((res) => {
 				if (!cancelled) setPin({ projectId, configDir: res?.configDir ?? null });
 			})

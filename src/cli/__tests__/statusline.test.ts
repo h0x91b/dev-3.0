@@ -237,7 +237,7 @@ describe("claudeDumpOwner", () => {
 		const env = { CLAUDE_CONFIG_DIR: dir };
 		expect(claudeDumpOwner(env, home, tmp, dev3Home)).toEqual({ accountId: null, configDir: dir });
 		expect(claudeLoginDigest(readClaudeDumpIdentity(env, home, tmp))).toBe(claudeLoginDigest(parseClaudeIdentity(pinned)));
-		expect(statusLineAccountLabel(env, home, tmp, dev3Home)).toBe("pin@example.test");
+		expect(statusLineAccountLabel(env, home, tmp, dev3Home, readClaudeDumpIdentity(env, home, tmp))).toBe("pin@example.test");
 		expect(readClaudeDumpIdentity({ CLAUDE_CONFIG_DIR: ENV_UNSET }, home, tmp)).toEqual(parseClaudeIdentity(system));
 	});
 
@@ -266,6 +266,9 @@ describe("statusLineAccountLabel", () => {
 		writeFileSync(join(accountDir, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "me@work.test" } }));
 	});
 
+	const labelFor = (env: Record<string, string>) =>
+		statusLineAccountLabel(env, home, tmp, dev3Home, readClaudeDumpIdentity(env, home, tmp));
+
 	const writeRegistry = (label: string) =>
 		writeFileSync(
 			join(dev3Home, "agent-accounts", "accounts.json"),
@@ -274,21 +277,21 @@ describe("statusLineAccountLabel", () => {
 
 	it("prefers the managed account's label", () => {
 		writeRegistry("work");
-		expect(statusLineAccountLabel({ CLAUDE_CONFIG_DIR: accountDir }, home, tmp, dev3Home)).toBe("work");
+		expect(labelFor({ CLAUDE_CONFIG_DIR: accountDir })).toBe("work");
 		writeRegistry("  ");
-		expect(statusLineAccountLabel({ CLAUDE_CONFIG_DIR: accountDir }, home, tmp, dev3Home), "blank label").toBe("me@work.test");
+		expect(labelFor({ CLAUDE_CONFIG_DIR: accountDir }), "blank label").toBe("me@work.test");
 	});
 
 	it("falls back to the login's email when the registry is missing", () => {
-		expect(statusLineAccountLabel({ CLAUDE_CONFIG_DIR: accountDir }, home, tmp, dev3Home)).toBe("me@work.test");
+		expect(labelFor({ CLAUDE_CONFIG_DIR: accountDir })).toBe("me@work.test");
 	});
 
 	it("strips control characters and returns null when nothing names the login", () => {
 		writeRegistry("wo\u001b[31mrk\n");
-		expect(statusLineAccountLabel({ CLAUDE_CONFIG_DIR: accountDir }, home, tmp, dev3Home)).toBe("wo[31mrk");
-		expect(statusLineAccountLabel({}, home, tmp, dev3Home)).toBeNull();
+		expect(labelFor({ CLAUDE_CONFIG_DIR: accountDir })).toBe("wo[31mrk");
+		expect(labelFor({})).toBeNull();
 		writeFileSync(join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "me@home.test" } }));
-		expect(statusLineAccountLabel({}, home, tmp, dev3Home), "system login email").toBe("me@home.test");
+		expect(labelFor({}), "system login email").toBe("me@home.test");
 	});
 });
 

@@ -271,12 +271,19 @@ function projectClaudeBackend(env: Record<string, string>): ProjectClaudeBackend
 
 /** Which Claude login a project's sessions use. Read on demand so an edit to
  *  `.dev3/config*.json` shows on the next open of the launch dialog. */
-async function getProjectClaudeLogin(params: { projectId: string }): Promise<ProjectClaudeLogin> {
+async function getProjectClaudeLogin(params: { projectId: string; purpose?: "usage" }): Promise<ProjectClaudeLogin> {
 	try {
 		const project = await data.getProject(params.projectId);
 		const env = await resolveProjectEnv(project);
-		const { pinned, dir: configDir } = launchClaudeConfigLocation(env, {}, homedir(), project.path);
-		if (!pinned) return { configDir: null, identity: null };
+		// The picker follows launch policy. Usage follows the actual .claude.json, even for explicit ~/.claude.
+		let configDir: string | null;
+		if (params.purpose === "usage") {
+			const location = launchClaudeConfigLocation(env, {}, homedir(), project.path);
+			configDir = location.pinned ? location.dir : null;
+		} else {
+			configDir = pinnedClaudeConfigDir(env.CLAUDE_CONFIG_DIR, homedir(), project.path);
+		}
+		if (!configDir) return { configDir: null, identity: null };
 		return { configDir, identity: accounts.readClaudeConfigDirIdentity(configDir) };
 	} catch (err) {
 		log.warn("getProjectClaudeLogin failed", { projectId: params.projectId, error: String(err) });

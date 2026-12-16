@@ -148,7 +148,7 @@ export function findAgySnapshotByEmail(
 const CLAUDE_TIMED_WINDOW_IDS: readonly string[] = ["five_hour", "seven_day"];
 
 // A later reset starts a new window. Within an active window only usage can advance.
-function mergeClaudeWindow(current: RateLimitWindow | undefined, previous: RateLimitWindow | undefined, now: number) {
+function selectClaudeWindow(current: RateLimitWindow | undefined, previous: RateLimitWindow | undefined, now: number) {
 	if (previous?.resetsAt == null || previous.resetsAt <= now) return { window: current, accepted: !!current };
 	if (!current) return { window: previous, accepted: false };
 	if (current.resetsAt != null && current.resetsAt !== previous.resetsAt) {
@@ -159,13 +159,14 @@ function mergeClaudeWindow(current: RateLimitWindow | undefined, previous: RateL
 	return { window: { ...current, resetsAt: previous.resetsAt }, accepted: true };
 }
 
+/** Accept the receipt time if any window confirms usage or advances, or a spend limit arrives. */
 export function mergeClaudeWindows(current: AgentRateLimitSnapshot, previous: AgentRateLimitSnapshot, now: number) {
-	const other = current.windows.filter((window) => !CLAUDE_TIMED_WINDOW_IDS.includes(window.id));
-	if (other.length === current.windows.length) return { snapshot: current, accepted: true };
+	const untimedWindows = current.windows.filter((window) => !CLAUDE_TIMED_WINDOW_IDS.includes(window.id));
+	if (untimedWindows.length === current.windows.length) return { snapshot: current, accepted: true };
 	const windows: RateLimitWindow[] = [];
-	let accepted = other.length > 0;
+	let accepted = untimedWindows.length > 0;
 	for (const id of CLAUDE_TIMED_WINDOW_IDS) {
-		const result = mergeClaudeWindow(
+		const result = selectClaudeWindow(
 			current.windows.find((window) => window.id === id),
 			previous.windows.find((window) => window.id === id),
 			now,
@@ -174,7 +175,7 @@ export function mergeClaudeWindows(current: AgentRateLimitSnapshot, previous: Ag
 		if (result.accepted) accepted = true;
 	}
 	// A replay that lost every window must not make the account look freshly measured.
-	const snapshot = { ...current, windows: [...windows, ...other] };
+	const snapshot = { ...current, windows: [...windows, ...untimedWindows] };
 	if (!accepted) {
 		snapshot.capturedAt = previous.capturedAt;
 		snapshot.activeAt = previous.activeAt;

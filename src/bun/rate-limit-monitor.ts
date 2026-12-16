@@ -161,7 +161,7 @@ function listJsonFiles(dir: string): string[] {
 /** Parse the dump written by `dev3 statusline`. Null when absent/corrupt. */
 export function readClaudeSnapshot(
 	dumpPath: string,
-	source?: string | null | { pinned: true; accountForIdentity?: typeof claudeAccountForIdentity },
+	source: { kind: "system" } | { kind: "managed"; accountId: string } | { kind: "pinned" },
 ): AgentRateLimitSnapshot | null {
 	try {
 		if (!existsSync(dumpPath)) return null;
@@ -177,18 +177,18 @@ export function readClaudeSnapshot(
 		if (!snapshot) return null;
 		const dumpAccountId =
 			parsed.accountId === null ? null : typeof parsed.accountId === "string" && parsed.accountId.trim() ? parsed.accountId : undefined;
-		const pin = typeof source === "object" ? source : null;
-		const resolvedAccountId = source === undefined ? dumpAccountId : typeof source === "string" ? source : null;
+		// The legacy system file can carry the managed account that wrote it.
+		const resolvedAccountId = source.kind === "system" ? dumpAccountId : source.kind === "managed" ? source.accountId : null;
 		const attributed = resolvedAccountId === undefined ? snapshot : { ...snapshot, accountId: resolvedAccountId };
 		const configDir = typeof parsed.configDir === "string" && parsed.configDir.trim() ? parsed.configDir : null;
-		if (pin && !configDir) return null;
+		if (source.kind === "pinned" && !configDir) return null;
 		if (configDir && !resolvedAccountId) {
 			// Older wrappers wrote managed folders as pins. Other pins share a quota by login.
 			const managed = managedClaudeAccountIdForConfigDir(configDir, DEV3_HOME);
 			if (managed && !parsed.loginDigest) return { ...snapshot, accountId: managed };
 			const identity = readClaudeConfigDirIdentity(configDir);
 			if (parsed.loginDigest && parsed.loginDigest !== claudeLoginDigest(identity)) return null;
-			const owner = managed ?? (pin?.accountForIdentity ?? claudeAccountForIdentity)(identity);
+			const owner = managed ?? claudeAccountForIdentity(identity);
 			return owner ? { ...snapshot, accountId: owner } : { ...attributed, configDir };
 		}
 		if (parsed.loginDigest) {
@@ -561,14 +561,15 @@ export function combineLoginSnapshots(existing: AgentRateLimitSnapshot, snapshot
 }
 
 // An undated reading inherits the last active deadline, so apply readings in capture order.
-export function orderedClaudeSnapshots(root: string, accountIds: ReadonlySet<string>): AgentRateLimitSnapshot[] {
-	const readings = [readClaudeSnapshot(join(root, "claude.json"))];
+export function readClaudeSnapshotsInOrder(root: string, accountIds: ReadonlySet<string>): AgentRateLimitSnapshot[] {
+	// Only the dump owner distinguishes concurrent sessions. Never substitute the registry's active account.
+	const readings = [readClaudeSnapshot(join(root, "claude.json"), { kind: "system" })];
 	for (const accountId of accountIds) {
-		readings.push(readClaudeSnapshot(join(root, "claude", `${accountId}.json`), accountId));
+		readings.push(readClaudeSnapshot(join(root, "claude", `${accountId}.json`), { kind: "managed", accountId }));
 	}
 	const pins = join(root, "claude-config-dirs");
 	for (const name of listJsonFiles(pins).sort()) {
-		readings.push(readClaudeSnapshot(join(pins, name), { pinned: true }));
+		readings.push(readClaudeSnapshot(join(pins, name), { kind: "pinned" }));
 	}
 	return readings.filter((reading) => reading !== null).sort((first, second) => first.capturedAt - second.capturedAt);
 }
@@ -591,7 +592,7 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 		byAccount.set(key, existing ? combineLoginSnapshots(existing, snapshot, now) : snapshot);
 	};
 
-	orderedClaudeSnapshots(RATE_LIMITS_DIR, knownClaudeAccountIds).forEach(addSnapshot);
+	readClaudeSnapshotsInOrder(RATE_LIMITS_DIR, knownClaudeAccountIds).forEach(addSnapshot);
 
 	for (const name of listJsonFiles(AGY_RATE_LIMITS_DIR)) addSnapshot(readAgySnapshot(join(AGY_RATE_LIMITS_DIR, name)));
 

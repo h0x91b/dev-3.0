@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseClaudeIdentity } from "../../shared/agent-accounts";
 import { claudeLoginDigest } from "../../shared/claude-config-dir";
 import type { Project, Task, TaskStatus } from "../../shared/types";
@@ -14,12 +14,17 @@ import {
 	readClaudeSessionDumps,
 	readAgySnapshot,
 	readClaudeSnapshot,
-	orderedClaudeSnapshots,
+	readClaudeSnapshotsInOrder,
 	readCodexSnapshot,
 	combineLoginSnapshots,
 } from "../rate-limit-monitor";
 import { DEV3_HOME } from "../paths";
 import { isRateLimitSnapshotRecent } from "../../shared/rate-limits";
+
+vi.mock("../agent-accounts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../agent-accounts")>()),
+	claudeAccountForIdentity: (identity: ReturnType<typeof parseClaudeIdentity>) => identity?.accountId ?? null,
+}));
 
 let tmp: string;
 
@@ -65,7 +70,7 @@ describe("readClaudeSnapshot", () => {
 				payload: { rate_limits: { five_hour: { used_percentage: 12, resets_at: 1_783_246_800 } } },
 			}),
 		);
-		const snap = readClaudeSnapshot(dump);
+		const snap = readClaudeSnapshot(dump, { kind: "system" });
 		expect(snap!.capturedAt).toBe(1_783_200_000_000);
 		expect(snap!.activeAt).toBe(1_783_200_000_000);
 		expect(snap!.windows[0].usedPercent).toBe(12);
@@ -81,20 +86,20 @@ describe("readClaudeSnapshot", () => {
 				payload: { rate_limits: { five_hour: { used_percentage: 12 } } },
 			}),
 		);
-		expect(readClaudeSnapshot(dump)?.accountId).toBe("claude-account");
-		expect(readClaudeSnapshot(dump, "explicit-account")?.accountId).toBe("explicit-account");
+		expect(readClaudeSnapshot(dump, { kind: "system" })?.accountId).toBe("claude-account");
+		expect(readClaudeSnapshot(dump, { kind: "managed", accountId: "explicit-account" })?.accountId).toBe("explicit-account");
 	});
 
 	it("tags a pinned config dir's dump with that dir, and never a managed account's", () => {
 		const dump = join(tmp, "dir.json");
 		const payload = { rate_limits: { five_hour: { used_percentage: 40 } } };
 		writeFileSync(dump, JSON.stringify({ capturedAt: 1, accountId: null, configDir: tmp, payload }));
-		const snap = readClaudeSnapshot(dump, { pinned: true });
+		const snap = readClaudeSnapshot(dump, { kind: "pinned" });
 		expect(snap?.configDir).toBe(tmp);
 		expect(snap?.accountId).toBeNull();
 
 		writeFileSync(dump, JSON.stringify({ capturedAt: 1, accountId: "acc", configDir: tmp, payload }));
-		expect(readClaudeSnapshot(dump)?.configDir).toBeUndefined();
+		expect(readClaudeSnapshot(dump, { kind: "system" })?.configDir).toBeUndefined();
 	});
 
 	it("attributes a legacy pin for a managed account's own folder to that account", () => {
@@ -102,7 +107,7 @@ describe("readClaudeSnapshot", () => {
 		const configDir = join(DEV3_HOME, "agent-accounts", "claude", "acc-1");
 		const payload = { rate_limits: { five_hour: { used_percentage: 40 } } };
 		writeFileSync(dump, JSON.stringify({ capturedAt: 1, configDir, payload }));
-		const snapshot = readClaudeSnapshot(dump, { pinned: true });
+		const snapshot = readClaudeSnapshot(dump, { kind: "pinned" });
 		expect(snapshot?.accountId).toBe("acc-1");
 		expect(snapshot?.configDir).toBeUndefined();
 	});
@@ -115,7 +120,7 @@ describe("readClaudeSnapshot", () => {
 		const payload = { rate_limits: { five_hour: { used_percentage: 100, resets_at: 300 } } };
 		writeFileSync(dump, JSON.stringify({ capturedAt: 1, configDir: tmp, loginDigest, payload }));
 		writeFileSync(config, JSON.stringify(login("person-a")));
-		const readPin = () => readClaudeSnapshot(dump, { pinned: true, accountForIdentity: (identity) => identity?.accountId ?? null });
+		const readPin = () => readClaudeSnapshot(dump, { kind: "pinned" });
 		expect(readPin()?.accountId).toBe("person-a");
 		expect(readPin()).not.toHaveProperty("loginDigest");
 		writeFileSync(config, JSON.stringify(login("person-b")));
@@ -125,9 +130,8 @@ describe("readClaudeSnapshot", () => {
 	it("leaves a legacy system dump without a config dir", () => {
 		const dump = join(tmp, "claude.json");
 		writeFileSync(dump, JSON.stringify({ capturedAt: 1, payload: { rate_limits: { five_hour: { used_percentage: 1 } } } }));
-		expect(readClaudeSnapshot(dump)?.configDir).toBeUndefined();
-		expect(readClaudeSnapshot(dump, null)?.accountId).toBeNull();
-		expect(readClaudeSnapshot(dump, { pinned: true })).toBeNull();
+		expect(readClaudeSnapshot(dump, { kind: "system" })?.configDir).toBeUndefined();
+		expect(readClaudeSnapshot(dump, { kind: "pinned" })).toBeNull();
 	});
 
 	it("keeps each account's own reading apart when one plan reports no limits (h0x91b/dev-3.0#1948)", () => {
@@ -141,9 +145,9 @@ describe("readClaudeSnapshot", () => {
 			personal,
 			JSON.stringify({ capturedAt: 1_783_100_000_000, accountId: "max", payload: { rate_limits: { five_hour: { used_percentage: 34 } } } }),
 		);
-		const ent = readClaudeSnapshot(enterprise, "ent");
+		const ent = readClaudeSnapshot(enterprise, { kind: "managed", accountId: "ent" });
 		expect(ent).toMatchObject({ accountId: "ent", capturedAt: 1_783_200_000_000, windows: [] });
-		const max = readClaudeSnapshot(personal, "max");
+		const max = readClaudeSnapshot(personal, { kind: "managed", accountId: "max" });
 		expect(max).toMatchObject({ accountId: "max", capturedAt: 1_783_100_000_000 });
 		expect(max!.windows[0].usedPercent).toBe(34);
 	});
@@ -152,19 +156,19 @@ describe("readClaudeSnapshot", () => {
 		const dump = join(tmp, "claude.json");
 		const capturedAt = Date.now() - 8 * 24 * 60 * 60 * 1000;
 		writeFileSync(dump, JSON.stringify({ capturedAt, payload: { cost: { total_cost_usd: 3 } } }));
-		const snap = readClaudeSnapshot(dump)!;
+		const snap = readClaudeSnapshot(dump, { kind: "system" })!;
 		expect(snap.capturedAt).toBe(capturedAt);
 		expect(isRateLimitSnapshotRecent(snap, Date.now())).toBe(false);
 	});
 
 	it("returns null for a missing file", () => {
-		expect(readClaudeSnapshot(join(tmp, "nope.json"))).toBeNull();
+		expect(readClaudeSnapshot(join(tmp, "nope.json"), { kind: "system" })).toBeNull();
 	});
 
 	it("returns null for a torn/corrupt dump", () => {
 		const dump = join(tmp, "claude.json");
 		writeFileSync(dump, '{"capturedAt": 123, "payload": {"rate_li');
-		expect(readClaudeSnapshot(dump)).toBeNull();
+		expect(readClaudeSnapshot(dump, { kind: "system" })).toBeNull();
 	});
 });
 
@@ -375,7 +379,7 @@ describe("combineLoginSnapshots", () => {
 		for (const [first, second] of [[earlier, later], [later, earlier]]) {
 			writeFileSync(join(pins, "first.json"), first);
 			writeFileSync(join(pins, "second.json"), second);
-			const readings = orderedClaudeSnapshots(tmp, new Set(["acc-1"]));
+			const readings = readClaudeSnapshotsInOrder(tmp, new Set(["acc-1"]));
 			const result = readings.reduce((previous, current) => combineLoginSnapshots(previous, current, 4));
 			expect(result.windows[0]).toMatchObject({ usedPercent: 100, resetsAt: 200_000 });
 		}
@@ -391,10 +395,11 @@ describe("combineLoginSnapshots", () => {
 			},
 		});
 		writeFileSync(managedPath, JSON.stringify({ capturedAt: 1, accountId: "acc-1", payload: payload(100, 50, 100) }));
-		const managed = readClaudeSnapshot(managedPath)!;
+		const managed = readClaudeSnapshot(managedPath, { kind: "managed", accountId: "acc-1" })!;
+		writeFileSync(join(tmp, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "acc-1" } }));
 		const readPin = (reset: number) => {
 			writeFileSync(pinPath, JSON.stringify({ capturedAt: 2, configDir: tmp, payload: payload(2, 70, reset) }));
-			return readClaudeSnapshot(pinPath, { pinned: true, accountForIdentity: () => "acc-1" })!;
+			return readClaudeSnapshot(pinPath, { kind: "pinned" })!;
 		};
 		const pin = readPin(100);
 		expect(pin.accountId).toBe(managed.accountId);

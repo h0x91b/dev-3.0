@@ -167,7 +167,7 @@ export function statusLineAccountLabel(
 	home: string,
 	cwd: string,
 	dev3Home: string,
-	identity = readClaudeDumpIdentity(env, home, cwd),
+	identity: AgentAccountIdentity | null,
 ): string | null {
 	const { accountId } = claudeDumpOwner(env, home, cwd, dev3Home);
 	const registry = accountId ? readJsonFile(join(dev3Home, "agent-accounts", "accounts.json")) as
