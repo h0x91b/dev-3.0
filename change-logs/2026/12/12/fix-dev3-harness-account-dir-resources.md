@@ -1,0 +1,3 @@
+Short: dev3 tasks run nothing from account files
+
+A dev3 task's turn no longer loads extensions, packages, skills, prompt templates, themes, MCP servers or a `SYSTEM.md` from its harness account's folder, and no longer runs a package-manager command named in its `settings.json`: until now, a file an agent wrote there could run in every later turn of that account, review tasks included. An account whose `auth.json` or `models.json` resolves a key by a shell command (a value starting with `!`), or is not strict JSON, now gets a clear error in its turns, its model list and its sign-in instead of running it. The account's `AGENTS.md` still applies as standing instructions, and skills still come from `~/.agents/skills`, where dev3 installs its own.

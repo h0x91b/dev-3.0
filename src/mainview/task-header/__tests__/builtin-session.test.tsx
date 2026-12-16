@@ -93,6 +93,11 @@ describe("session items", () => {
 		expect(screen.getAllByRole("button")).toHaveLength(2);
 	});
 
+	it("draws only what a dev3 task's inbox serves: messages later, scheduled ones, and hibernate", () => {
+		renderSession({ task: { ...baseTask, agentId: "builtin-dev3" } as Task });
+		expect(labels()).toEqual(["Message agent", "Hibernate", "scheduled-chip"]);
+	});
+
 	it("shows only the pane controls once the task has no live session", () => {
 		renderSession({ task: { ...baseTask, status: "completed" } as Task });
 		expect(labels()).toEqual(["pane-controls"]);

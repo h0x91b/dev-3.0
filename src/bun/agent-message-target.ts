@@ -86,7 +86,7 @@ export async function withAgentPanes(task: Task, listing: PaneRunListing): Promi
 
 /**
  * The task's main agent pane. On tmux it is the `main` entry of `sessionState` (null
- * once only extras are left); a task with no registry, or whose main entry has no pane
+ * once two or more extras are left: a lone one is promoted); a task with no registry, or whose main entry has no pane
  * id yet (Codex before its hook), uses its oldest live pane. A swap reorders the list, but tmux never reuses a `%N`.
  */
 export function mainAgentPaneId(task: Task, live: string[]): string | null {

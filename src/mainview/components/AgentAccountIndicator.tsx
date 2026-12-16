@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type {
 	AgentAccount,
@@ -11,12 +11,14 @@ import type {
 	PinnedClaudeLogin,
 	ProjectClaudeLogin,
 } from "../../shared/agent-accounts";
-import { AUTO_ACCOUNT_ID, type ProjectClaudeBackend, codexWorkspaceIdNeeded, isAgentDirAccountKind, isAutoAccountId, isRoutableAccountKind, shortClaudeConfigDir, shortCodexWorkspaceId } from "../../shared/agent-accounts";
-import { exclusionKey } from "../../shared/account-routing";
+import { AUTO_ACCOUNT_ID, type ProjectClaudeBackend, agentAccountKind, codexWorkspaceIdNeeded, isAgentDirAccountKind, isAutoAccountId, isRoutableAccountKind, shortClaudeConfigDir, shortCodexWorkspaceId } from "../../shared/agent-accounts";
+import { agyQuotaFamily, exclusionKey, narrowAgySnapshot, type AgyQuotaFamily } from "../../shared/account-routing";
 import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./auto-account-ui";
 import type { CodingAgent } from "../../shared/types";
-import { agentKey } from "../../shared/agent-adapters/families";
 import { findAgentConfig } from "../../shared/agent-live-models";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
+import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessProviderName } from "../../shared/harness-accounts";
+import HarnessSignInModal from "./global-settings/HarnessSignInModal";
 import type {
 	AgentRateLimitSnapshot,
 	AgentRateLimitsReport,
@@ -26,6 +28,7 @@ import type {
 } from "../../shared/rate-limits";
 import {
 	RATE_LIMIT_DANGER_PERCENT,
+	findAgySnapshotByEmail,
 	findRateLimitSnapshot,
 	formatResetDelta,
 	hasReportedLimits,
@@ -64,25 +67,12 @@ export function leaveLaunchForAccountSettings(close: () => void, notice: string)
 	toast.info(notice, { source: "settings" });
 }
 
-/** Which account registry an agent's base command draws from. Handles path
- *  prefixes ("/opt/bin/claude") and wrapper args ("claude --foo"); anything
- *  that isn't claude/codex/omp/pi has no account switcher — the indicator hides. */
-export function agentAccountKindForCommand(baseCommand: string): AgentAccountKind | null {
-	const first = baseCommand.trim().split(/\s+/)[0] ?? "";
-	const name = first.split("/").pop() ?? "";
-	if (name === "claude") return "claude";
-	if (name === "codex") return "codex";
-	if (name === "omp") return "omp";
-	if (name === "pi") return "pi";
-	return null;
-}
-
 /** The registry a launch of `agent` with `configId` draws from: the config's command override,
  *  then the declared family — the same resolution `validateChoice` applies on the bun side. */
 export function agentAccountKindFor(agent: CodingAgent | null | undefined, configId?: string | null): AgentAccountKind | null {
 	if (!agent) return null;
 	const override = configId ? findAgentConfig(agent, configId)?.baseCommandOverride : undefined;
-	return agentAccountKindForCommand(agentKey(override || agent.baseCommand, agent.agentFamily));
+	return agentAccountKind(override || agent.baseCommand, agent.agentFamily);
 }
 
 export function useAgentAccountsState(enabled: boolean): AgentAccountsState | null {
@@ -239,6 +229,8 @@ interface RowUsage {
 	snap: AgentRateLimitSnapshot | null;
 	/** "unreported": a live reading from a plan that reports no limits. */
 	state: "used" | "unlimited" | "unreported" | "none";
+	/** agy only: the launch model's quota family; the "will fail" warning reads just its windows. */
+	agyFamily?: AgyQuotaFamily;
 }
 
 interface QuotaLine {
@@ -299,7 +291,8 @@ function RowQuota({ usage, now }: { usage: RowUsage; now: number }) {
 	if (!usage.snap || usage.state !== "used") return null;
 	const lines = quotaLines(usage.snap, labelOf, spendDetail);
 	if (lines.length === 0) return null;
-	const exhausted = lines.some((line) => line.usedPercent >= RATE_LIMIT_DANGER_PERCENT);
+	const launchLines = usage.agyFamily ? quotaLines(narrowAgySnapshot(usage.snap, usage.agyFamily), labelOf, spendDetail) : lines;
+	const exhausted = launchLines.some((line) => line.usedPercent >= RATE_LIMIT_DANGER_PERCENT);
 	const lastKey = lines[lines.length - 1]?.key;
 	return (
 		<span className="mt-1 block">
@@ -564,7 +557,7 @@ function SwitcherPopover({
 			    with several the action must not scroll out of reach. Settings owns the
 			    login flow — this is a link to it, never a second place to configure. */}
 			{onAddAccount ? (
-				<div className="border-t border-edge mt-1 pt-1 px-1.5">
+				<div className={`px-1.5 ${rows.length > 0 ? "border-t border-edge mt-1 pt-1" : ""}`}>
 					<button
 						type="button"
 						role="menuitem"
@@ -578,7 +571,7 @@ function SwitcherPopover({
 						<span aria-hidden className="text-sm leading-none">
 							+
 						</span>
-						<span className="truncate">{t("launch.accountAddAnother")}</span>
+						<span className="truncate">{t(rows.length > 0 ? "launch.accountAddAnother" : "settings.accountsAdd")}</span>
 					</button>
 				</div>
 			) : null}
@@ -588,6 +581,170 @@ function SwitcherPopover({
 		</div>,
 		document.body,
 	);
+}
+
+/** The dev3 harness accounts, kept current while `enabled`; null until read or when the read fails. */
+export function useHarnessAccounts(enabled: boolean): HarnessAccountsState | null {
+	const [state, setState] = useState<HarnessAccountsState | null>(null);
+	useEffect(() => {
+		if (!enabled) return;
+		let alive = true;
+		const load = () => {
+			Promise.resolve()
+				.then(() => api.request.listHarnessAccounts({}))
+				.then((next) => alive && setState(next), () => {});
+		};
+		load();
+		window.addEventListener("rpc:harnessAccountsChanged", load);
+		return () => {
+			alive = false;
+			window.removeEventListener("rpc:harnessAccountsChanged", load);
+		};
+	}, [enabled]);
+	return enabled ? state : null;
+}
+
+/** The account a dev3 launch with no pick runs on, as the host resolves it: the default, else the first signed in. */
+export function dev3LaunchAccount(state: HarnessAccountsState | null, value: string | null | undefined): HarnessAccountInfo | null {
+	if (!state) return null;
+	if (value) return state.accounts.find((account) => account.id === value) ?? null;
+	return dev3FallbackAccount(state.accounts, state.defaultId, (account) => account.signIns.length > 0);
+}
+
+/** An account a dev3 launch can run on: resolved as the host does, and signed in to at least one provider. */
+export function dev3AccountUsable(state: HarnessAccountsState | null, value: string | null | undefined): boolean {
+	return (dev3LaunchAccount(state, value)?.signIns.length ?? 0) > 0;
+}
+
+/**
+ * True once the accounts are read and some dev3 row has none it could run on: launching it would only fail at its
+ * first turn, so the dialog blocks it and the row's account line says why (review-2583 W5).
+ */
+export function useDev3LaunchBlocked(rows: ReadonlyArray<{ agentId: string | null; accountId?: string | null }>): boolean {
+	const dev3Rows = rows.filter((row) => row.agentId === DEV3_AGENT_ID);
+	const state = useHarnessAccounts(dev3Rows.length > 0);
+	return state !== null && dev3Rows.some((row) => !dev3AccountUsable(state, row.accountId));
+}
+
+/** Opens the dev3 harness sign-in in place: no trip to Settings, so nothing in the dialog is lost. */
+export function useHarnessSignIn(): { open: (account: HarnessAccountInfo | null) => void; modal: ReactNode } {
+	const t = useT();
+	const [session, setSession] = useState<{ state: HarnessSignInState; accountLabel: string | null } | null>(null);
+	const open = useCallback((account: HarnessAccountInfo | null) => {
+		api.request.openHarnessSignIn({ accountId: account?.id ?? null }).then(
+			(state) => setSession({ state, accountLabel: account?.label ?? null }),
+			(err) => toast.error(err instanceof Error ? err.message : String(err), { source: "settings" }),
+		);
+	}, []);
+	const modal = session ? (
+		<HarnessSignInModal key={session.state.sessionId} initial={session.state} accountLabel={session.accountLabel} onClosed={() => setSession(null)} t={t} />
+	) : null;
+	return { open, modal };
+}
+
+/**
+ * dev3's own harness draws from its own accounts (Settings → Accounts → dev3 harness), never a terminal agent's. One
+ * account per variant for its whole life, so there is no Auto; adding one signs in right here.
+ */
+function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSelect?: (accountId: string | null | undefined) => void }) {
+	const t = useT();
+	const state = useHarnessAccounts(true);
+	const signIn = useHarnessSignIn();
+	const [anchor, setAnchor] = useState<DOMRect | null>(null);
+	const [busy, setBusy] = useState(false);
+	const buttonRef = useRef<HTMLButtonElement>(null);
+	const isLocal = !!onSelect;
+	const closePopover = useCallback(() => {
+		setAnchor(null);
+		buttonRef.current?.focus();
+	}, []);
+	const active = isLocal ? dev3LaunchAccount(state, value) : dev3LaunchAccount(state, undefined);
+
+	async function select(account: HarnessAccountInfo) {
+		closePopover();
+		if (isLocal) {
+			onSelect?.(account.id);
+			return;
+		}
+		setBusy(true);
+		try {
+			await api.request.setDefaultHarnessAccount({ accountId: account.id });
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : String(err), { source: "settings" });
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	const rows: PopoverRow[] = (state?.accounts ?? []).map((account) => ({
+		key: account.id,
+		label: account.label,
+		sub: account.signIns.length > 0 ? account.signIns.map((signIn) => harnessProviderName(signIn.provider)).join(" · ") : t("harnessAccounts.notSignedIn"),
+		planLabel: null,
+		workspaceLabel: null,
+		isApi: false,
+		isActive: account.id === active?.id,
+		usage: null,
+		onSelect: () => void select(account),
+	}));
+	const label = active?.label ?? t("launch.dev3NoAccount");
+
+	return (
+		<>
+			<button
+				ref={buttonRef}
+				type="button"
+				data-testid="agent-account-trigger"
+				aria-haspopup="menu"
+				aria-expanded={anchor !== null}
+				onClick={() => setAnchor(buttonRef.current?.getBoundingClientRect() ?? null)}
+				className="mt-1 flex items-center gap-1 max-w-full text-micro text-fg-3 hover:text-fg transition-colors"
+				title={t("launch.dev3AccountTooltip")}
+			>
+				<span aria-hidden className="text-xs leading-none shrink-0" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
+					{"\u{F0004}"}
+				</span>
+				<span title={label} className={`truncate ${active ? "streamer-private" : ""}`}>
+					{label}
+				</span>
+				<span aria-hidden className="text-micro leading-none shrink-0 text-fg-muted" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
+					{"\u{F0140}"}
+				</span>
+			</button>
+			{isLocal && state && !dev3AccountUsable(state, value) ? (
+				<p className="mt-0.5 text-micro text-danger" data-testid="dev3-account-needed">
+					{t("launch.dev3NeedsAccount")}{" "}
+					<button type="button" onClick={() => signIn.open(active)} className="underline underline-offset-2 hover:text-fg transition-colors">
+						{active ? t("launch.dev3SignIn") : t("settings.accountsAdd")}
+					</button>
+				</p>
+			) : null}
+			{anchor ? (
+				<SwitcherPopover
+					anchor={anchor}
+					rows={rows}
+					busy={busy}
+					hint={t("launch.dev3AccountHint")}
+					title={isLocal ? t("launch.accountForLaunchTitle") : t("launch.accountActiveTitle")}
+					subtitle={isLocal ? t("launch.dev3AccountForLaunchSubtitle") : t("launch.accountGlobalSubtitle")}
+					onAddAccount={() => signIn.open(null)}
+					onClose={closePopover}
+					triggerRef={buttonRef}
+				/>
+			) : null}
+			{signIn.modal}
+		</>
+	);
+}
+
+/**
+ * The account line under a launch picker, for every agent with accounts of its own: dev3's harness accounts, or the
+ * claude/codex/omp/pi registries, keyed on the base command.
+ */
+export default function AgentAccountIndicator(props: Parameters<typeof TerminalAgentAccountIndicator>[0]) {
+	return props.agent?.id === DEV3_AGENT_ID
+		? <Dev3AccountIndicator value={props.value} onSelect={props.onSelect} />
+		: <TerminalAgentAccountIndicator {...props} />;
 }
 
 /**
@@ -606,7 +763,7 @@ function SwitcherPopover({
  * decisions/2026/09/14/always-show-the-launch-account-line.md). Anything that is
  * not claude/codex has no account registry and still renders nothing.
  */
-export default function AgentAccountIndicator({
+function TerminalAgentAccountIndicator({
 	agent,
 	configId,
 	value,
@@ -616,6 +773,7 @@ export default function AgentAccountIndicator({
 	allowAuto = true,
 	subtitle,
 	resume,
+	model,
 }: {
 	agent: CodingAgent | undefined | null;
 	/** The selected preset: its command override can point the launch at another registry. */
@@ -641,6 +799,8 @@ export default function AgentAccountIndicator({
 	/** Set on a resume: the task and its conversation decide where each pick runs. The account the
 	 *  project folder is signed in to keeps its own row, because the project row keeps the saved account. */
 	resume?: PickerResume;
+	/** The preset's model: Auto reads agy limits per model family. */
+	model?: string | null;
 }) {
 	const t = useT();
 	const kind = agentAccountKindFor(agent, configId);
@@ -663,7 +823,7 @@ export default function AgentAccountIndicator({
 	const autoSelected = routable && !keepsProjectLogin && (isLocal ? isAutoAccountId(value) || (value === undefined && autoDefault) : autoDefault);
 	// Fetched while the popover is open (to decide whether Auto is worth a row)
 	// and whenever Auto is the choice (the pill names the account it would use).
-	const preview = useAutoAccountPreview(kind, projectId, routable && (anchor !== null || autoSelected));
+	const preview = useAutoAccountPreview(kind, projectId, routable && (anchor !== null || autoSelected), model);
 
 	// Closing the popover hands focus back to the pill that opened it — the panel
 	// unmounts, and without this a keyboard user lands on <body>, outside the
@@ -745,7 +905,9 @@ export default function AgentAccountIndicator({
 				? t("settings.accountsOmpDefaultLogin")
 				: kind === "pi"
 					? t("settings.accountsPiDefaultLogin")
-					: t("settings.accountsUnmanaged");
+					: kind === "agy"
+						? t("settings.accountsAgyDefaultLogin")
+						: t("settings.accountsUnmanaged");
 	const accountLabel = keepsProjectLogin
 		? (projectLogin?.identity?.email ?? projectPinLabel ?? fallbackLabel)
 		: selectedAccount ? selectedAccount.label : (fallbackIdentity?.email ?? fallbackLabel);
@@ -768,13 +930,16 @@ export default function AgentAccountIndicator({
 
 	// Join the rate-limit report to a row's account: null accountId = the
 	// provider's system login. API profiles have no OAuth limit windows.
-	const usageFor = (accountId: string | null, isApi = false, configDir: string | null = null): RowUsage | null => {
+	// agy readings are matched by the login's email, not by account id; the system login has no email here.
+	const usageFor = (accountId: string | null, isApi = false, configDir: string | null = null, email: string | null = null): RowUsage | null => {
 		if (!report || isApi || isAgentDirAccountKind(kind)) return null;
-		const snap = findRateLimitSnapshot(report, kind, accountId, configDir);
+		if (kind === "agy" && !email) return null;
+		const snap = kind === "agy" ? findAgySnapshotByEmail(report, email) : findRateLimitSnapshot(report, kind, accountId, configDir);
 		if (!snap) return { snap: null, state: "none" };
 		if (isUnlimitedRateLimitSnapshot(snap)) return { snap, state: "unlimited" };
 		if (!hasReportedLimits(snap)) return { snap, state: "unreported" };
-		return { snap, state: snap.windows.length > 0 || snap.monthlyCredits ? "used" : "none" };
+		const agyFamily = kind === "agy" ? agyQuotaFamily(model) : undefined;
+		return { snap, state: snap.windows.length > 0 || snap.monthlyCredits ? "used" : "none", agyFamily };
 	};
 
 	const rows: PopoverRow[] = [];
@@ -866,7 +1031,7 @@ export default function AgentAccountIndicator({
 			workspaceLabel: workspaceLabel(account.identity),
 			isApi: account.auth === "api",
 			isActive: isRowActive(account.id),
-			usage: usageFor(account.id, account.auth === "api"),
+			usage: usageFor(account.id, account.auth === "api", null, account.identity?.email ?? null),
 			note: [folderNote(account), excludedNote(account.id)].filter(Boolean).join(" · ") || null,
 			onSelect: isLocal
 				? () => handleSelectLocal(account.id)

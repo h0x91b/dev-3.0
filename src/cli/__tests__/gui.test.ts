@@ -14,6 +14,7 @@ type SpawnSyncHandler = (args: readonly string[]) => SpawnSyncResult;
 interface FsState {
 	existing: Set<string>;
 	written: Map<string, string | Uint8Array>;
+	renamed: Array<[string, string]>;
 }
 
 interface SpawnState {
@@ -33,6 +34,23 @@ vi.mock("node:fs", () => ({
 		fsState.existing.add(p);
 	},
 	chmodSync: () => {},
+	readdirSync: (dir: string) => {
+		const names = new Set<string>();
+		for (const p of fsState.existing) {
+			if (p.startsWith(`${dir}/`)) names.add(p.slice(dir.length + 1).split("/")[0]);
+		}
+		return [...names];
+	},
+	renameSync: (from: string, to: string) => {
+		for (const p of [...fsState.existing]) {
+			if (p === from || p.startsWith(`${from}/`)) {
+				fsState.existing.delete(p);
+				fsState.existing.add(to + p.slice(from.length));
+			}
+		}
+		fsState.renamed.push([from, to]);
+	},
+	statSync: () => ({ mtimeMs: 0 }),
 	unlinkSync: (p: string) => {
 		fsState.existing.delete(p);
 		fsState.written.delete(p);
@@ -92,7 +110,7 @@ let sigIntBefore = 0;
 let sigTermBefore = 0;
 
 beforeEach(() => {
-	fsState = { existing: new Set(), written: new Map() };
+	fsState = { existing: new Set(), written: new Map(), renamed: [] };
 	spawnState = {
 		calls: [],
 		syncCalls: [],
@@ -232,6 +250,65 @@ describe("dev3 gui — Linux path", () => {
 		} finally {
 			fetchSpy.mockRestore();
 		}
+	});
+
+	it("restores the bundle an interrupted in-place update left beside a missing root, without downloading", async () => {
+		const previous = `${home}/.dev3.0/gui/.dev-3.0.previous-abcdef012345`;
+		fsState.existing.add(`${previous}/bin/launcher`);
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("nope"));
+
+		try {
+			await handleGui(undefined, args());
+			expect(fsState.renamed).toEqual([[previous, bundleRoot]]);
+			expect(fetchSpy).not.toHaveBeenCalled();
+			expect(spawnState.calls[spawnState.calls.length - 1]?.cmd).toBe(launcher);
+		} finally {
+			fetchSpy.mockRestore();
+		}
+	});
+
+	describe("follows the registered desktop entry (#2553)", () => {
+		const entryPath = `${home}/.local/share/applications/dev-3.0.desktop`;
+		const appDataRoot = `${home}/.local/share/dev3.electrobun.dev/stable/app`;
+		const appDataLauncher = `${appDataRoot}/bin/launcher`;
+
+		function registerEntry(execLauncher: string): void {
+			fsState.written.set(entryPath, `[Desktop Entry]\nName=dev-3.0\nExec=${execLauncher}\n`);
+			fsState.existing.add(entryPath);
+		}
+
+		it("launches the bundle the desktop entry runs, not the stale default root", async () => {
+			fsState.existing.add(launcher);
+			fsState.existing.add(appDataLauncher);
+			registerEntry(appDataLauncher);
+
+			await handleGui(undefined, args());
+
+			expect(spawnState.calls.map((c) => c.cmd)).toEqual([appDataLauncher]);
+		});
+
+		it("falls back to the default root when the entry's launcher is gone or is not a bundle launcher", async () => {
+			fsState.existing.add(launcher);
+			registerEntry(appDataLauncher);
+			await handleGui(undefined, args());
+			expect(spawnState.calls[spawnState.calls.length - 1]?.cmd).toBe(launcher);
+
+			registerEntry("/usr/local/bin/my-dev3-wrapper");
+			await handleGui(undefined, args());
+			expect(spawnState.calls[spawnState.calls.length - 1]?.cmd).toBe(launcher);
+		});
+
+		it("lets DEV3_GUI_BUNDLE_PATH win over the entry", async () => {
+			const custom = "/opt/dev-3.0";
+			fsState.existing.add(`${custom}/bin/launcher`);
+			fsState.existing.add(appDataLauncher);
+			registerEntry(appDataLauncher);
+			process.env.DEV3_GUI_BUNDLE_PATH = custom;
+
+			await handleGui(undefined, args());
+
+			expect(spawnState.calls[spawnState.calls.length - 1]?.cmd).toBe(`${custom}/bin/launcher`);
+		});
 	});
 
 	it("prints distro-specific install command and exits 5 when libs are missing", async () => {

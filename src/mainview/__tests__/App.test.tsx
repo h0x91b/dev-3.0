@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import App from "../App";
 import { registerBoardViewCommandHandler, resetBoardViewCommandsForTests } from "../board-views/view-commands";
@@ -14,6 +15,7 @@ vi.mock("../rpc", () => ({
 		return rpcTransport.isElectrobun;
 	},
 	getRpcConnectionState: vi.fn(() => "connected"),
+	getRoundTripProbe: vi.fn(() => null),
 	reconnectRpc: vi.fn(),
 	api: {
 		request: {
@@ -285,10 +287,13 @@ vi.mock("../confirm", () => ({
 import { initTaskSoundPlayback, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "../task-sounds";
 import { adjustZoom, applyZoom, ZOOM_STEP, DEFAULT_ZOOM } from "../zoom";
 import { setStreamerMode } from "../streamer-mode";
+import { isProjectMaskedForDisplay, useProjectPrivacy } from "../sensitive-projects";
+import type { Project } from "../../shared/types";
 import { setAgentTrafficEnabledForTests, syncAgentTrafficFromGlobalSettings } from "../agent-traffic-flag";
 import { OPEN_AGENT_TRAFFIC_LOG_EVENT, openAgentTrafficLog } from "../agent-traffic-events";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { installTaskPanelBuiltins } from "../task-panels/__tests__/install-builtins";
+import { LAUNCH_REQUESTED_EVENT, type LaunchRequestedDetail } from "../utils/moveTaskToStatus";
 
 const mockedAdjustZoom = vi.mocked(adjustZoom);
 
@@ -1314,6 +1319,27 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			fakePlatform("linux");
 			await userEvent.keyboard("{Control>}{Shift>}f{/Shift}{/Control}");
 			expect(screen.queryByTestId("terminal-immersive-chrome")).not.toBeInTheDocument();
+		});
+
+		it("is a no-op on a harness task, which has no terminal (review 2565)", async () => {
+			vi.mocked(api.request.getProjects).mockResolvedValue([
+				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+			]);
+			vi.mocked(api.request.getAllProjectTasks).mockResolvedValue([
+				{ id: "t1", seq: 1, projectId: "p1", title: "H", status: "in-progress", agentId: "builtin-dev3" } as never,
+			]);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "task", projectId: "p1", taskId: "t1" }),
+			});
+
+			await renderApp();
+			await waitFor(() => expect(api.request.getAllProjectTasks).toHaveBeenCalled());
+			await act(async () => {});
+			await userEvent.keyboard("{F11}");
+			await userEvent.keyboard("{Meta>}{Shift>}f{/Shift}{/Meta}");
+			expect(screen.queryByTestId("terminal-immersive-chrome")).not.toBeInTheDocument();
+			// `mockResolvedValue` outlives `clearAllMocks`: later tests reuse task t1 as a terminal task.
+			vi.mocked(api.request.getAllProjectTasks).mockResolvedValue([]);
 		});
 
 		it("is a no-op on Kanban routes", async () => {
@@ -4876,7 +4902,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
 				const opts = vi.mocked(confirm).mock.calls[0][0];
-				expect(opts.title).toBe("•••••• #3 asks to cancel Alpha #12");
+				expect(plainTaskLinks(opts.title)).toBe("•••••• #3 asks to cancel Alpha #12");
 				expect(JSON.stringify(opts)).not.toMatch(/Secret|Groom/);
 				expect(opts.reason).toEqual({ text: "••••••", from: { seq: 3, title: "••••••" } });
 			});
@@ -4920,7 +4946,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
 				const opts = vi.mocked(confirm).mock.calls[0][0];
-				expect(opts.title).toBe("Alpha #3 asks to cancel •••••• #12");
+				expect(plainTaskLinks(opts.title)).toBe("Alpha #3 asks to cancel •••••• #12");
 				expect(`${opts.title} ${opts.message}`).not.toMatch(/Secret/);
 			});
 
@@ -4975,7 +5001,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
 				const opts = vi.mocked(confirm).mock.calls[0][0];
-				expect(opts.title).toBe("•••••• #3 asks to cancel Alpha #12");
+				expect(plainTaskLinks(opts.title)).toBe("•••••• #3 asks to cancel Alpha #12");
 				expect(JSON.stringify(opts)).not.toMatch(/Secret|Groom/);
 			});
 
@@ -4990,7 +5016,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				});
 
 				await waitFor(() => expect(confirm).toHaveBeenCalled());
-				expect(vi.mocked(confirm).mock.calls[0][0].title).toBe("Secret #3 asks to cancel Alpha #12");
+				expect(plainTaskLinks(vi.mocked(confirm).mock.calls[0][0].title)).toBe("Secret #3 asks to cancel Alpha #12");
 			});
 		});
 
@@ -5742,5 +5768,77 @@ describe("Browser-mode Safari top band", () => {
 		const header = screen.getByRole("banner", { name: "Application header" });
 		expect(header).not.toHaveClass("sticky", "pt-[env(safe-area-inset-top,0px)]");
 		expect(header.querySelector(".glass-header")).not.toBeNull();
+	});
+});
+
+describe("App launch requests for a dev3 variant", () => {
+	const project = { id: "proj-h", name: "P", path: "/p" } as never;
+	const harnessTask = { id: "h-1", seq: 4, projectId: "proj-h", title: "H", status: "todo", agentId: "builtin-dev3" } as never;
+
+	beforeEach(() => {
+		(window as Window & { __electrobunWebviewId?: number }).__electrobunWebviewId = 1;
+		rpcTransport.isElectrobun = true;
+		vi.clearAllMocks();
+		vi.mocked(api.request.checkSystemRequirements).mockResolvedValue([]);
+		vi.mocked(api.request.getProjects).mockResolvedValue([]);
+		vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: null });
+		vi.mocked(api.request.listTmuxSessions).mockResolvedValue([]);
+	});
+
+	it("opens the launch dialog like any task: dev3 is one more harness in it", async () => {
+		await renderApp();
+		act(() => {
+			window.dispatchEvent(new CustomEvent(LAUNCH_REQUESTED_EVENT, {
+				detail: { task: harnessTask, project, targetStatus: "in-progress" } satisfies Partial<LaunchRequestedDetail>,
+			}));
+		});
+		await waitFor(() => expect(document.getElementById("launch-variants-title")).not.toBeNull());
+	});
+});
+
+/** Renders the hook's verdict for one board, the class every id-keyed mask uses. */
+function MaskProbe({ id }: { id: string }) {
+	return <span data-testid="mask-probe" className={useProjectPrivacy().maskClass(id)} />;
+}
+
+describe("App publishes the sensitive project ids", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(api.request.checkSystemRequirements).mockResolvedValue([]);
+		vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: null });
+		vi.mocked(api.request.listTmuxSessions).mockResolvedValue([]);
+		setStreamerMode(true);
+	});
+	afterEach(() => setStreamerMode(false));
+
+	it("keeps every board masked when the initial load and the dashboard refresh both fail", async () => {
+		vi.mocked(api.request.getProjects).mockRejectedValue(new Error("offline"));
+		await renderApp();
+		await waitFor(() => expect(api.request.getProjects).toHaveBeenCalledTimes(2));
+		await act(async () => {});
+		expect(isProjectMaskedForDisplay("p-open")).toBe(true);
+		render(<MaskProbe id="p-open" />);
+		expect(screen.getByTestId("mask-probe").className).toContain("streamer-private");
+	});
+
+	it("unmasks public boards when the dashboard refresh succeeds after a failed load", async () => {
+		vi.mocked(api.request.getProjects)
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValue([
+				{ id: "p-secret", name: "Secret", path: "/s", sensitive: true } as Project,
+				{ id: "p-open", name: "Open", path: "/o" } as Project,
+			]);
+		render(
+			<I18nProvider>
+				<MaskProbe id="p-open" />
+				<MaskProbe id="p-secret" />
+				<App />
+			</I18nProvider>,
+		);
+		const [open, secret] = screen.getAllByTestId("mask-probe");
+		// Mounted before any list arrives, so the hook starts fail-closed.
+		expect(open.className).toContain("streamer-private");
+		await waitFor(() => expect(open.className).toBe(""));
+		expect(secret.className).toContain("streamer-private");
 	});
 });

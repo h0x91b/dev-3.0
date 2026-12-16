@@ -35,6 +35,7 @@ const accounts = {
 	},
 	omp: { accounts: [], activeId: null },
 	pi: { accounts: [], activeId: null },
+	agy: { supported: true, accounts: [], activeId: null },
 } as AgentAccountsState;
 
 function pane(over: Partial<PaneSessionEntry>): PaneSessionEntry {
@@ -279,17 +280,31 @@ describe("describeTaskAgentAccounts", () => {
 
 		const ompAgent = { id: "builtin-omp", name: "Omp", baseCommand: "omp", configurations: [] } as CodingAgent;
 		const piAgent = { id: "builtin-pi", name: "Pi", baseCommand: "pi", configurations: [] } as CodingAgent;
+		const agyAgent = { id: "builtin-agy", name: "Antigravity", baseCommand: "agy", configurations: [] } as CodingAgent;
 		it.each([
 			["claude", "CLAUDE_CONFIG_DIR", claudeAgent],
 			["codex", "CODEX_HOME", codexAgent],
 			["omp", "PI_CODING_AGENT_DIR", ompAgent],
 			["pi", "PI_CODING_AGENT_DIR", piAgent],
+			["agy", "HOME", agyAgent],
 		])("reports the preset login for a %s config pinning %s", (cmd, envKey, agent) => {
 			const pinned = withEnv(agent, { [envKey]: "/home/me/.preset" });
 			const [row] = describeTaskAgentAccounts(
 				task({ sessionState: { panes: [pane({ agentCmd: cmd, agentId: agent.id, configId: "cfg", accountId: "c1" })] } }), [pinned], accounts,
 			);
 			expect(row.account).toEqual({ kind: "preset" });
+		});
+
+		it("names the agy account a pane runs on, and a deleted one", () => {
+			const withAgy = {
+				...accounts,
+				agy: { accounts: [{ id: "g1", kind: "agy" as const, label: "agy work", identity: { email: "agy@example.com", organization: null, plan: null, planLabel: null, accountId: null }, auth: "oauth" as const, api: null, createdAt: 0 }], activeId: null },
+			} as AgentAccountsState;
+			const rows = describeTaskAgentAccounts(
+				task({ sessionState: { panes: [pane({ agentCmd: "agy", agentId: "builtin-agy", accountId: "g1" }), pane({ agentCmd: "agy", agentId: "builtin-agy", accountId: "gone" })] } }), [agyAgent], withAgy,
+			);
+			expect(rows[0].account).toMatchObject({ kind: "managed", label: "agy work", email: "agy@example.com" });
+			expect(rows[1].account).toEqual({ kind: "deleted" });
 		});
 
 		it("ignores a pin key that belongs to another agent", () => {

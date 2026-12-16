@@ -7,6 +7,7 @@ import * as git from "./git";
 import { loadSettings } from "./settings";
 import { getPushMessage, log } from "./rpc-handlers/shared-pure";
 import { applyPrWatchOutcome, evaluatePrWatches, PINNED_PR_WATCH_GIT, upsertPrWatch, type PrWatchOutcome, type PrWatchSample } from "./pr-watch";
+import { isDev3Variant } from "../shared/dev3-agent";
 
 /** After a failed delivery the task is left alone this long, so a dead pane adds no log rows. */
 export const PR_WATCH_RETRY_BACKOFF_MS = 5 * 60_000;
@@ -43,8 +44,13 @@ function isTerminal(task: Task): boolean {
 
 /** Can the agent be typed into right now? Not while it waits on a question, sleeps, or has no pane. */
 function agentCanReceive(task: Task): boolean {
+	// A dev3 task has no panes: its inbox holds the message, even past a question, until the agent's next turn.
+	if (isDev3Variant(task)) return !task.hibernated;
 	return !task.hibernated && task.status !== "user-questions" && (task.sessionState?.panes?.length ?? 0) > 0;
 }
+
+/** The one "pane" every subscriber of a dev3 task shares: its inbox. */
+const DEV3_INBOX = "dev3-inbox";
 
 /** The agent's prompt-submit hook is the proof the merged text reached it; without a hook the 10-minute cap applies. */
 export function releaseMergeOfferHoldOnSubmission(taskId: string, submitted: string): void {
@@ -223,8 +229,8 @@ async function deliverFired(
 		const backoffKey = `${taskId}|${pinnedPr ?? "branch"}|${key}`;
 		if ((retryAfter.get(backoffKey) ?? 0) > Date.now()) continue;
 		const author = fired[0].watch.author;
-		let paneId: string | undefined;
-		if (author) {
+		let paneId: string | undefined = isDev3Variant(task) ? DEV3_INBOX : undefined;
+		if (author && !paneId) {
 			const { resolveScheduledMessageAuthorPane } = await import("./scheduled-message-author");
 			const resolved = await resolveScheduledMessageAuthorPane(task, author);
 			if (resolved.ok) paneId = resolved.paneId;
@@ -274,7 +280,8 @@ async function deliverFired(
 			const noOffer = taskCompletesManually(fresh) || (await loadSettings()).suggestCompletingTasksAfterMerge === false;
 			const completion = pinnedPr !== undefined ? "pinned" : noOffer ? "not-offered" : mergeCoversHead ? "offered" : "after-local-work";
 			text = wrapPrStatusMessage({ prNumber, url: prUrl, notices, remaining, completion });
-			const delivery = await sendMessageImmediately(fresh, text, { kind: "pane", paneId }, null, { subject: prStatusSubject(prNumber, notices), origin: "dev3" });
+			const target = paneId === DEV3_INBOX ? null : { kind: "pane" as const, paneId };
+			const delivery = await sendMessageImmediately(fresh, text, target, null, { subject: prStatusSubject(prNumber, notices), origin: "dev3" });
 			log.info("PR watch delivered", {
 				taskId: taskId.slice(0, 8), pr: prNumber, paneId, status: delivery.status, notices: notices.map(({ kind }) => kind).join(","),
 			});

@@ -59,6 +59,8 @@ import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow
 
 import { writeShellInit } from "../shell-init";
 import { previewShellPrompt } from "../shell-prompt-preview";
+import { applyOwnHarnessSetting, countHarnessTasks } from "../harness-visibility-switch";
+import { DEV3_AGENT_ID, withoutDev3Agent } from "../../shared/dev3-agent";
 
 /** Reject malformed env maps at the RPC boundary — the UI validates too, but
  *  saves must not depend on the client being well-behaved. */
@@ -134,7 +136,7 @@ async function getProjectConfigFiles(params: { projectId: string }): Promise<{ h
 }
 
 async function assertGitWorkflowSwitchAllowed(project: Project, next: boolean): Promise<void> {
-	const blocker = gitWorkflowSwitchBlocker(project, await data.loadTasks(project));
+	const blocker = gitWorkflowSwitchBlocker(project, await data.loadTasksUnfiltered(project));
 	if (blocker?.reason === "virtual") throw new Error("Operations boards have no git workflow to switch on");
 	if (blocker?.reason === "live-tasks") {
 		throw new Error(`Finish ${blocker.count} running task(s) or move them back to To Do before switching the git workflow`);
@@ -153,7 +155,7 @@ async function hasTrackedInProjectData(projectPath: string): Promise<boolean> {
 }
 
 async function assertStorageSwitchAllowed(project: Project, next: "project" | "home"): Promise<void> {
-	const blocker = storageSwitchBlocker(project, await data.loadTasks(project));
+	const blocker = storageSwitchBlocker(project, await data.loadTasksUnfiltered(project));
 	if (blocker?.reason === "virtual") throw new Error("Operations boards have no project folder to keep data in");
 	if (blocker?.reason === "live-tasks") {
 		throw new Error(`Finish ${blocker.count} running task(s) before switching where dev3 keeps this project's data`);
@@ -169,6 +171,7 @@ async function assertStorageSwitchAllowed(project: Project, next: "project" | "h
 async function switchProjectStorage(project: Project, next: "project" | "home"): Promise<"project" | undefined> {
 	await assertStorageSwitchAllowed(project, next);
 	const storageRoot = next === "project" ? "project" as const : undefined;
+	// The board file's lock is the one every task write takes.
 	const [from, to] = [projectTasksFile(DEV3_HOME, project), projectTasksFile(DEV3_HOME, { ...project, storageRoot })];
 	await Promise.all([from, to].map((file) => mkdir(dirname(file), { recursive: true })));
 	// Sorted like moveTaskToProject's locks, so the two can never deadlock.
@@ -459,8 +462,14 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		// Written only by setTmuxTheme (the Beige sliders), after the snapshot was taken.
 		beigeDepth: stored.beigeDepth,
 		beigeWarmth: stored.beigeWarmth,
+		// A payload without the key (a partial patch, a snapshot older than the switch) must not
+		// turn the beta off and hide every harness task: only an explicit value changes it.
+		experimentalOwnHarness: Object.prototype.hasOwnProperty.call(params, "experimentalOwnHarness")
+			? params.experimentalOwnHarness
+			: stored.experimentalOwnHarness,
 	};
 	await saveSettings(next);
+	await applyOwnHarnessSetting(next.experimentalOwnHarness === true, getPushMessage());
 	await noteInterfaceModeChange(stored.simplifiedMode === true, next.simplifiedMode === true, stored.simplifiedModeSource === "fresh");
 	// Turning the artifact popup off after a freeze recovery turned it on is the
 	// user overruling us; the recovery stands down for good rather than switching
@@ -611,7 +620,7 @@ async function installDev3Cli(): Promise<{ installedFrom: string; selfShimPath: 
 
 async function getAgents(): Promise<CodingAgent[]> {
 	log.info("→ getAgents");
-	const all = await agents.getAllAgents();
+	const all = await agents.getRendererAgents();
 	log.info(`← getAgents: ${all.length} agent(s)`);
 	return all;
 }
@@ -622,10 +631,11 @@ async function getAgentsStoreNotice() {
 
 async function saveAgents(params: { agents: CodingAgent[] }): Promise<void> {
 	log.info("→ saveAgents", { count: params.agents.length });
-	await agents.saveAllAgents(params.agents);
+	// The renderer lists the virtual dev3 agent; it is never a stored preset.
+	await agents.saveAllAgents(withoutDev3Agent(params.agents));
 	// The merged list, not what the caller sent: built-in presets and user
 	// overrides only exist merged, and every listener renders that view.
-	getPushMessage()?.("agentsUpdated", await agents.getAllAgents());
+	getPushMessage()?.("agentsUpdated", await agents.getRendererAgents());
 	log.info("← saveAgents done");
 }
 
@@ -645,6 +655,7 @@ async function getAgentLiveModels(params: {
 	accountId?: string | null;
 	refresh?: boolean;
 }): Promise<AgentLiveModels> {
+	if (params.agentId === DEV3_AGENT_ID) return (await import("./harness-conversation")).dev3LaunchModels(params.accountId);
 	const all = await agents.getAllAgents();
 	const agent = all.find((a) => a.id === params.agentId);
 	const kind = agent ? agentKey(agent.baseCommand, agent.agentFamily) : null;
@@ -687,7 +698,7 @@ async function downloadUpdate(): Promise<{ ok: boolean; error?: string }> {
 		},
 	);
 	log.info("<- downloadUpdate", result);
-	return result;
+	return { ok: result.ok, error: result.error };
 }
 
 async function applyUpdate(): Promise<{ restarting: boolean; message?: string }> {
@@ -705,7 +716,13 @@ async function applyUpdate(): Promise<{ restarting: boolean; message?: string }>
 		// with the sentence explaining the manual restart going nowhere.
 		return { restarting: outcome.restarting, message: outcome.message };
 	}
-	await updater.applyUpdate();
+	try {
+		await updater.applyUpdate();
+	} catch (err) {
+		// A click-time download may have left a progress indicator behind.
+		getPushMessage()?.("updateDownloadProgress", { status: "idle" });
+		throw err;
+	}
 	return { restarting: true };
 }
 
@@ -1055,7 +1072,12 @@ async function resolveAnalyticsDistinctId(params: { seed?: string; authoritative
 	return { distinctId: await resolveDistinctId(params?.seed, { authoritative: params?.authoritative }) };
 }
 
+async function getHarnessTaskCount(): Promise<{ count: number }> {
+	return { count: await countHarnessTasks() };
+}
+
 export const settingsConfigHandlers = {
+	getHarnessTaskCount,
 	getResolvedProject,
 	setFeatureFlags,
 	getFeatureFlags,

@@ -1,11 +1,12 @@
-import { isAutoAccountId, isRoutableAccountKind } from "../../shared/agent-accounts";
+import { isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentCheckResult, AgentConfiguration, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
 import { isFavorite } from "../../shared/favorites";
 import { useT } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
-import AgentAccountIndicator, { agentAccountKindFor } from "./AgentAccountIndicator";
+import AgentAccountIndicator, { agentAccountKindFor, dev3LaunchAccount, useHarnessAccounts, useHarnessSignIn } from "./AgentAccountIndicator";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
 import {
@@ -43,6 +44,12 @@ const NO_AWS_PROFILE = "";
 const INHERIT_AWS_PROFILE = "\u0000inherit";
 import ConnectProviderModal from "./ConnectProviderModal";
 import RecommendedUpdateModal from "./RecommendedUpdateModal";
+
+/** Which account registry a pick draws from; dev3 has its own, which no base command names. */
+function accountKindOf(agent: CodingAgent | undefined, configId: string | null): AgentAccountKind | "dev3" | null {
+	if (!agent) return null;
+	return agent.id === DEV3_AGENT_ID ? "dev3" : agentAccountKindFor(agent, configId);
+}
 
 export interface AgentConfigSelection {
 	agentId: string | null;
@@ -127,9 +134,6 @@ interface AgentConfigPickerProps {
 	onChange: (next: AgentConfigSelection) => void;
 	/** Availability results so the Provider dropdown can flag uninstalled agents. */
 	agentAvailability?: AgentCheckResult[];
-	/** List installed agents above the ones that are not (launch surfaces). The
-	 *  Settings pickers keep the configured order. */
-	installedFirst?: boolean;
 	/** Unique prefix for the three control ids (label htmlFor targets):
 	 *  `${idPrefix}-harness` / `-model` / `-mode`. */
 	idPrefix: string;
@@ -198,7 +202,6 @@ function AgentConfigPicker({
 	configId,
 	onChange,
 	agentAvailability = [],
-	installedFirst = false,
 	idPrefix,
 	className = "",
 	showLabels = true,
@@ -258,6 +261,10 @@ function AgentConfigPicker({
 	}
 
 	const storedAgent = agents.find((a) => a.id === agentId);
+	const isDev3 = agentId === DEV3_AGENT_ID;
+	const harnessAccounts = useHarnessAccounts(isDev3);
+	const dev3Account = isDev3 ? dev3LaunchAccount(harnessAccounts, accountId) : null;
+	const harnessSignIn = useHarnessSignIn();
 	// Same guard as the launcher: a preset's baseCommandOverride decides the CLI.
 	const awsProfiles = onBedrockProfileChange
 		? agentBedrockProfiles(storedAgent, storedAgent && configId ? findAgentConfig(storedAgent, configId)?.baseCommandOverride : undefined)
@@ -397,10 +404,10 @@ function AgentConfigPicker({
 		// An account belongs to one registry, so a Claude account cannot travel to a
 		// Codex launch: crossing registries drops back to the new harness's default.
 		const nextAgent = agents.find((a) => a.id === nextAgentId);
-		const prevKind = agentAccountKindFor(selectedAgent, configId);
-		const nextKind = agentAccountKindFor(nextAgent, nextConfigId);
+		const prevKind = accountKindOf(selectedAgent, configId);
+		const nextKind = accountKindOf(nextAgent, nextConfigId);
 		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
-		const autoTravels = isAutoAccountId(accountId) && isRoutableAccountKind(nextKind);
+		const autoTravels = isAutoAccountId(accountId) && nextKind !== "dev3" && isRoutableAccountKind(nextKind);
 		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);
 		onChange({ agentId: nextAgentId, configId: nextConfigId });
 	}
@@ -419,7 +426,9 @@ function AgentConfigPicker({
 		// Not a model: the row that exists so connecting is never more than one
 		// click away, whether or not anything is being advertised above it.
 		if (groupLabel === CONNECT_PROVIDER_VALUE) {
-			setConnectOpen(true);
+			// dev3 signs in to its own account here; every other agent connects a provider for its presets.
+			if (isDev3) harnessSignIn.open(dev3Account);
+			else setConnectOpen(true);
 			return;
 		}
 		// Switching Model keeps the current Mode *kind* when the new group has it
@@ -502,7 +511,7 @@ function AgentConfigPicker({
 					<Select
 						id={`${idPrefix}-harness`}
 						value={agentId ?? ""}
-						options={(installedFirst ? installedAgentsFirst(agents, agentAvailability) : agents).map((a) => ({ value: a.id, label: a.name }))}
+						options={installedAgentsFirst(agents, agentAvailability).map((a) => ({ value: a.id, label: a.name }))}
 						onChange={(val) => handleProviderChange(val || null)}
 						renderOption={renderAgentOption}
 					/>
@@ -645,6 +654,7 @@ function AgentConfigPicker({
 						onSelect={onAccountChange}
 						onAddAccount={onAddAccount}
 						projectId={projectId}
+						model={selectedAgent && configId ? findAgentConfig(selectedAgent, configId)?.model : undefined}
 					/>
 				</div>
 
@@ -697,6 +707,8 @@ function AgentConfigPicker({
 					onConnected={() => setCatalogVersion((v) => v + 1)}
 				/>
 			)}
+
+			{harnessSignIn.modal}
 
 			{updateOpen && revision && (
 				<RecommendedUpdateModal

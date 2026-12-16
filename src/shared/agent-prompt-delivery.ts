@@ -76,6 +76,9 @@ export function agentPromptHeld(delayMs: number, behindPrompt = false): AgentPro
  */
 export const AGENT_PROMPT_HELD_BEHIND_PROMPT = "behind-prompt";
 
+/** The `reason` of a `held` verdict for a harness task: the text waits in its inbox for the agent's next turn. */
+export const AGENT_PROMPT_QUEUED_FOR_HARNESS = "harness-inbox";
+
 /**
  * Whether the input may reach the agent without another send — the test a caller must
  * use before re-sending. `held` counts: it has not landed YET, but it will, and a

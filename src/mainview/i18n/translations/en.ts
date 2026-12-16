@@ -21,6 +21,7 @@ import nativePaneLab from "./en/nativePaneLab";
 import panes from "./en/panes";
 import tour from "./en/tour";
 import fileExplorer from "./en/fileExplorer";
+import harness from "./en/harness";
 
 const en = {
 	...common,
@@ -46,6 +47,7 @@ const en = {
 	...panes,
 	...tour,
 	...fileExplorer,
+	...harness,
 } as const;
 
 export type TranslationKey = keyof typeof en;
