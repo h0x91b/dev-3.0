@@ -124,6 +124,53 @@ describe("TaskImageViewer A/B compare — video", () => {
 		expect(follower.currentTime).toBeCloseTo(3.5);
 	});
 
+	it("re-syncs B when its own seek finishes, after a master seek it had to skip", async () => {
+		renderViewer(PAIR, 0, { newIds: ["a", "b"] });
+		const master = (await screen.findByTestId("compare-a-video")) as HTMLVideoElement;
+		const follower = (await screen.findByTestId("compare-b-video")) as HTMLVideoElement;
+		let seeking = false;
+		Object.defineProperty(follower, "seeking", { configurable: true, get: () => seeking });
+		const seekMaster = (time: number) => act(() => {
+			master.currentTime = time;
+			master.dispatchEvent(new Event("seeking"));
+			master.dispatchEvent(new Event("seeked"));
+		});
+		seekMaster(2);
+		expect(follower.currentTime).toBeCloseTo(2);
+		// A slow B is still decoding frame 2 when the scrub moves A on: that seek is skipped...
+		seeking = true;
+		seekMaster(5);
+		expect(follower.currentTime).toBeCloseTo(2);
+		// ...and caught up the moment B's own seek lands.
+		seeking = false;
+		act(() => { follower.dispatchEvent(new Event("seeked")); });
+		expect(follower.currentTime).toBeCloseTo(5);
+	});
+
+	it("keeps the playhead when compare opens and closes", async () => {
+		renderViewer(PAIR, 0);
+		const normal = (await screen.findByTestId("viewer-main-video")) as HTMLVideoElement;
+		act(() => { normal.currentTime = 7; });
+		key("v", "KeyV");
+		const master = (await screen.findByTestId("compare-a-video")) as HTMLVideoElement;
+		act(() => { master.dispatchEvent(new Event("loadedmetadata")); });
+		expect(master.currentTime).toBeCloseTo(7);
+		act(() => { master.currentTime = 9; });
+		key("v", "KeyV");
+		const back = (await screen.findByTestId("viewer-main-video")) as HTMLVideoElement;
+		act(() => { back.dispatchEvent(new Event("loadedmetadata")); });
+		expect(back.currentTime).toBeCloseTo(9);
+	});
+
+	it("says so when one side cannot be decoded instead of showing a black pane", async () => {
+		renderViewer(PAIR, 0, { newIds: ["a", "b"] });
+		const follower = await screen.findByTestId("compare-b-video");
+		act(() => { follower.dispatchEvent(new Event("error")); });
+		expect(await screen.findByText("Video unavailable")).toBeInTheDocument();
+		expect(screen.queryByTestId("compare-b-video")).toBeNull();
+		expect(screen.getByTestId("compare-a-video")).toBeInTheDocument();
+	});
+
 	it("does not open compared for a pair the reviewer has already seen", async () => {
 		renderViewer(PAIR, 1);
 		await screen.findByTestId("viewer-main-video");
@@ -135,12 +182,23 @@ describe("TaskImageViewer A/B compare — video", () => {
 		renderViewer(PAIR, 0, { newIds: ["a", "b"] });
 		const master = (await screen.findByTestId("compare-a-video")) as HTMLVideoElement;
 		const follower = (await screen.findByTestId("compare-b-video")) as HTMLVideoElement;
-		expect(master.volume).toBe(1);
+		expect(master.muted).toBe(false);
 		expect(follower.muted).toBe(true);
 		key("s", "KeyS");
 		await waitFor(() => expect(follower.muted).toBe(false));
-		expect(master.volume).toBe(0);
+		// Silenced with `muted`, not volume: iOS Safari ignores volume.
+		expect(master.muted).toBe(true);
+		expect(master.volume).toBe(1);
 		expect(screen.getByRole("radio", { name: "Hear B" })).toHaveAttribute("aria-checked", "true");
+		// The transport's mute is the user's and silences both, whichever side is chosen.
+		const muteButton = screen.getByTestId("video-mute");
+		expect(muteButton).toHaveAttribute("aria-pressed", "false");
+		await userEvent.click(muteButton);
+		expect(muteButton).toHaveAttribute("aria-pressed", "true");
+		expect(follower.muted).toBe(true);
+		expect(master.muted).toBe(true);
+		await userEvent.click(muteButton);
+		expect(follower.muted).toBe(false);
 	});
 
 	it("loops four seconds around the playhead with O and draws the range on the timeline", async () => {

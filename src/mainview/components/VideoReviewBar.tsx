@@ -344,6 +344,8 @@ interface VideoReviewBarProps {
 	markerTool?: { active: boolean; onToggle: () => void };
 	/** A compare loop's in/out points, drawn as a band on the timeline. */
 	loop?: { start: number; end: number } | null;
+	/** Who owns mute when the element's own `muted` is not the user's (compare silences a side with it). */
+	mute?: { muted: boolean; onToggle: () => void };
 }
 
 /**
@@ -351,9 +353,10 @@ interface VideoReviewBarProps {
  * scrubber that carries the review comments as markers. It replaces the native
  * controls because a native scrubber cannot draw markers.
  */
-export default function VideoReviewBar({ video, fps, markers, activeMarkerId, onMarker, onComment, hold = null, markerTool, loop = null }: VideoReviewBarProps) {
+export default function VideoReviewBar({ video, fps, markers, activeMarkerId, onMarker, onComment, hold = null, markerTool, loop = null, mute }: VideoReviewBarProps) {
 	const t = useT();
 	const state = usePlaybackState(video);
+	const muted = mute ? mute.muted : state.muted;
 	const trackRef = useRef<HTMLDivElement>(null);
 	const scrubbing = useRef(false);
 	const keys = (id: string) => paletteShortcutKeys(id, isMac(), isRemote());
@@ -564,14 +567,14 @@ export default function VideoReviewBar({ video, fps, markers, activeMarkerId, on
 					</label>
 					<button
 						type="button"
-						onClick={() => { video.muted = !video.muted; }}
-						title={state.muted ? t("imageViewer.unmute") : t("imageViewer.mute")}
-						aria-label={state.muted ? t("imageViewer.unmute") : t("imageViewer.mute")}
-						aria-pressed={state.muted}
+						onClick={() => { if (mute) mute.onToggle(); else video.muted = !video.muted; }}
+						title={muted ? t("imageViewer.unmute") : t("imageViewer.mute")}
+						aria-label={muted ? t("imageViewer.unmute") : t("imageViewer.mute")}
+						aria-pressed={muted}
 						data-testid="video-mute"
 						className={iconBtn}
 					>
-						<span aria-hidden="true" className="text-sm leading-none" style={{ fontFamily: ICON }}>{state.muted ? "\uf026" : "\uf028"}</span>
+						<span aria-hidden="true" className="text-sm leading-none" style={{ fontFamily: ICON }}>{muted ? "\uf026" : "\uf028"}</span>
 					</button>
 					{markerTool && (
 						<button

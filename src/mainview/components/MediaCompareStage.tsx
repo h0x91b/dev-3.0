@@ -25,7 +25,8 @@ const SPEAKER = "\uf028";
  * Keeps `follower` on `master`'s clock: play/pause/rate mirror at once, and while
  * playing a frame loop corrects drift (speed nudge, or a seek when it is large).
  * Also runs the loop: past the out point the master jumps back to the in point,
- * and a seek outside the range ends the loop.
+ * and a seek outside the range ends the loop. The follower's own `seeked` re-checks,
+ * because a master seek that lands while the follower is still seeking is skipped.
  */
 function useCompareSync(master: HTMLVideoElement | null, follower: HTMLVideoElement | null, loop: LoopRange | null, onLoopEnd: () => void) {
 	const loopRef = useRef(loop);
@@ -81,6 +82,7 @@ function useCompareSync(master: HTMLVideoElement | null, follower: HTMLVideoElem
 		master.addEventListener("ratechange", apply);
 		master.addEventListener("ended", onEnded);
 		follower.addEventListener("loadedmetadata", apply);
+		follower.addEventListener("seeked", apply);
 		if (master.paused) apply();
 		else start();
 		return () => {
@@ -92,27 +94,22 @@ function useCompareSync(master: HTMLVideoElement | null, follower: HTMLVideoElem
 			master.removeEventListener("ratechange", apply);
 			master.removeEventListener("ended", onEnded);
 			follower.removeEventListener("loadedmetadata", apply);
+			follower.removeEventListener("seeked", apply);
 			follower.pause();
 		};
 	}, [master, follower]);
 }
 
 /**
- * Only one side is heard. The master's `muted` stays the user's mute (the transport
- * bar owns it), so the master is silenced by volume and the follower by `muted`.
+ * Only one side is heard. Both are silenced with `muted`, never `volume`, which iOS
+ * Safari ignores; the user's own mute lives in the viewer and arrives as `muted`.
  */
-function useCompareAudio(master: HTMLVideoElement | null, follower: HTMLVideoElement | null, audible: CompareSide) {
+function useCompareAudio(master: HTMLVideoElement | null, follower: HTMLVideoElement | null, audible: CompareSide, muted: boolean) {
 	useEffect(() => {
 		if (!master || !follower) return;
-		const apply = () => {
-			master.volume = audible === "a" ? 1 : 0;
-			follower.volume = 1;
-			follower.muted = master.muted || audible !== "b";
-		};
-		apply();
-		master.addEventListener("volumechange", apply);
-		return () => master.removeEventListener("volumechange", apply);
-	}, [master, follower, audible]);
+		master.muted = muted || audible !== "a";
+		follower.muted = muted || audible !== "b";
+	}, [master, follower, audible, muted]);
 }
 
 interface MediaCompareStageProps {
@@ -124,10 +121,14 @@ interface MediaCompareStageProps {
 	bUrl?: string;
 	layout: CompareLayout;
 	audible: CompareSide;
+	/** The user's mute (the transport bar's button), on top of the A/B choice. */
+	muted: boolean;
 	loop: LoopRange | null;
 	onLoopEnd: () => void;
 	/** The A video is the master clock: the viewer's transport bar and keys drive it. */
 	attachMaster: (node: HTMLVideoElement | null) => void;
+	/** `onLoadedMetadata` of the master: puts it back on the playhead the stage had before it mounted. */
+	resumeMaster: (video: HTMLVideoElement) => void;
 	zoom: SharedZoom;
 	onDurations: (durations: { a: number; b: number } | null) => void;
 }
@@ -137,37 +138,22 @@ interface MediaCompareStageProps {
  * zoom and pan as one, or stacked in one frame with B clipped right of a
  * draggable divider. Videos follow A's clock (see {@link useCompareSync}).
  */
-export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audible, loop, onLoopEnd, attachMaster, zoom, onDurations }: MediaCompareStageProps) {
+export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audible, muted, loop, onLoopEnd, attachMaster, resumeMaster, zoom, onDurations }: MediaCompareStageProps) {
 	const t = useT();
 	const [master, setMaster] = useState<HTMLVideoElement | null>(null);
 	const [follower, setFollower] = useState<HTMLVideoElement | null>(null);
 	const [wipe, setWipe] = useState(0.5);
+	// Clips the engine could not decode, by item id: a black pane would read as a black frame.
+	const [undecodable, setUndecodable] = useState<ReadonlySet<string>>(() => new Set());
 	const zoomA = usePinchZoom(true, zoom);
 	const zoomB = usePinchZoom(true, zoom);
-	// A re-mounted master (layout switch, swap) resumes where the last one was.
-	const resumeRef = useRef<{ time: number; playing: boolean } | null>(null);
-	const masterRef = useRef<HTMLVideoElement | null>(null);
 	const bindMaster = useCallback((node: HTMLVideoElement | null) => {
-		const prev = masterRef.current;
-		if (prev && prev !== node) resumeRef.current = { time: prev.currentTime, playing: !prev.paused };
-		masterRef.current = node;
 		setMaster(node);
 		attachMaster(node);
 	}, [attachMaster]);
-	useEffect(() => () => {
-		const prev = masterRef.current;
-		if (prev) resumeRef.current = { time: prev.currentTime, playing: !prev.paused };
-	}, []);
-	const onMasterMetadata = (video: HTMLVideoElement) => {
-		const resume = resumeRef.current;
-		resumeRef.current = null;
-		if (!resume) { primeFirstFrame(video); return; }
-		video.currentTime = Math.min(resume.time, Number.isFinite(video.duration) ? video.duration : resume.time);
-		if (resume.playing) void video.play().catch(() => {});
-	};
 
 	useCompareSync(kind === "video" ? master : null, kind === "video" ? follower : null, loop, onLoopEnd);
-	useCompareAudio(kind === "video" ? master : null, kind === "video" ? follower : null, audible);
+	useCompareAudio(kind === "video" ? master : null, kind === "video" ? follower : null, audible, muted);
 	const onDurationsRef = useRef(onDurations);
 	onDurationsRef.current = onDurations;
 	useEffect(() => {
@@ -187,7 +173,7 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 	const renderMedia = (side: CompareSide) => {
 		const item = side === "a" ? a : b;
 		const url = side === "a" ? aUrl : bUrl;
-		if (url === "__error__") {
+		if (url === "__error__" || undecodable.has(item.id)) {
 			return (
 				<div className="absolute inset-0 flex items-center justify-center p-4 text-center text-sm text-fg-3">
 					{t(kind === "video" ? "imageViewer.videoLoadError" : "imageViewer.loadError")}
@@ -207,7 +193,8 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 				preload="auto"
 				aria-label={item.name}
 				data-testid={`compare-${side}-video`}
-				onLoadedMetadata={(e) => (side === "a" ? onMasterMetadata(e.currentTarget) : primeFirstFrame(e.currentTarget))}
+				onLoadedMetadata={(e) => (side === "a" ? resumeMaster(e.currentTarget) : primeFirstFrame(e.currentTarget))}
+				onError={() => setUndecodable((prev) => new Set(prev).add(item.id))}
 				style={mediaStyle}
 				className={mediaClass}
 			/>

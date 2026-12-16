@@ -3,6 +3,7 @@ import type { SharedImage } from "../../../shared/types";
 import {
 	SYNC_HARD_SEEK_S,
 	SYNC_MAX_NUDGE,
+	SYNC_NUDGE_STEP,
 	compareCandidates,
 	compareKind,
 	defaultComparePair,
@@ -39,6 +40,13 @@ describe("syncStep", () => {
 		expect(behind.rate).toBeGreaterThan(1);
 		const far = syncStep({ ...base, masterTime: 3, followerTime: 3 + SYNC_HARD_SEEK_S - 0.01 });
 		if (far.kind === "none") expect(far.rate).toBeGreaterThanOrEqual(1 - SYNC_MAX_NUDGE);
+	});
+
+	it("moves the nudge in whole steps, so small drift changes keep the same speed", () => {
+		const rates = [3.02, 3.03, 3.035, 3.04].map((followerTime) => syncStep({ ...base, masterTime: 3, followerTime }));
+		for (const action of rates) expect(action).toEqual({ kind: "none", rate: 1 - SYNC_NUDGE_STEP });
+		const larger = syncStep({ ...base, masterTime: 3, followerTime: 3.06 });
+		expect(larger).toEqual({ kind: "none", rate: 1 - 2 * SYNC_NUDGE_STEP });
 	});
 
 	it("scales the nudge with the master's playback speed", () => {

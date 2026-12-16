@@ -45,6 +45,8 @@ export const SYNC_TOLERANCE_S = 0.015;
 /** Largest speed correction applied to the follower, as a fraction of the master's rate. */
 export const SYNC_MAX_NUDGE = 0.08;
 const SYNC_GAIN = 0.5;
+/** Nudges move in whole steps, so the audible follower's speed changes a few times, not every frame. */
+export const SYNC_NUDGE_STEP = 0.02;
 
 export interface SyncInput {
 	masterTime: number;
@@ -84,7 +86,8 @@ export function syncStep(input: SyncInput): SyncAction {
 	if (masterPaused) return Math.abs(drift) > 0.001 ? { kind: "seek", time: target, rate: masterRate } : { kind: "none", rate: masterRate };
 	if (Math.abs(drift) > SYNC_HARD_SEEK_S) return { kind: "seek", time: target, rate: masterRate };
 	if (Math.abs(drift) <= SYNC_TOLERANCE_S) return { kind: "none", rate: masterRate };
-	const nudge = Math.min(SYNC_MAX_NUDGE, Math.max(-SYNC_MAX_NUDGE, drift * SYNC_GAIN));
+	const steps = Math.ceil((Math.abs(drift) * SYNC_GAIN) / SYNC_NUDGE_STEP - 1e-9);
+	const nudge = Math.sign(drift) * Math.min(SYNC_MAX_NUDGE, steps * SYNC_NUDGE_STEP);
 	return { kind: "none", rate: masterRate * (1 - nudge) };
 }
 

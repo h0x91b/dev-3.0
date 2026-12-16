@@ -165,10 +165,23 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// The video element as state: the transport bar and the frame-rate meter
 	// subscribe to it, so they must re-run when the clip on stage changes.
 	const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
+	// The stage swaps its <video> on compare on/off, layout switch and swap; the playhead goes along.
+	const handoffRef = useRef<{ src: string | null; time: number; playing: boolean } | null>(null);
 	const attachVideo = useCallback((node: HTMLVideoElement | null) => {
+		const prev = playerRef.current;
+		if (prev instanceof HTMLVideoElement && prev !== node) handoffRef.current = { src: prev.getAttribute("src"), time: prev.currentTime, playing: !prev.paused };
 		playerRef.current = node;
 		setVideoEl(node);
 	}, []);
+	/** `onLoadedMetadata`: resume the handed-off playhead (same clip, or any clip for the compare master), else paint frame one. */
+	const resumeVideo = useCallback((video: HTMLVideoElement, anyClip: boolean) => {
+		const handoff = handoffRef.current;
+		handoffRef.current = null;
+		if (!handoff || (!anyClip && handoff.src !== video.getAttribute("src"))) { primeFirstFrame(video); return; }
+		video.currentTime = Number.isFinite(video.duration) ? Math.min(handoff.time, video.duration) : handoff.time;
+		if (handoff.playing) void video.play().catch(() => {});
+	}, []);
+	const resumeCompareMaster = useCallback((video: HTMLVideoElement) => resumeVideo(video, true), [resumeVideo]);
 	// A moment picked for a video comment, waiting for its text.
 	const [pendingMoment, setPendingMoment] = useState<Pick<ReviewVideoTimeAnchor, "time" | "frame" | "fps"> | null>(null);
 	// Numbered markers of the comment being written, and the tool that places them.
@@ -207,7 +220,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const media = useMemo(() => images.map((item) => overrides[item.id] ?? item), [images, overrides]);
 	const cleanup = useOlderClipsCleanup({ projectId, taskId, media, t });
 	// A/B compare: the item on stage is A; B, the layout, the heard side and the loop live here.
-	const [compare, setCompare] = useState<{ bId: string; layout: CompareLayout; audible: CompareSide; loop: LoopRange | null } | null>(null);
+	const [compare, setCompare] = useState<{ bId: string; layout: CompareLayout; audible: CompareSide; loop: LoopRange | null; muted: boolean } | null>(null);
 	const [compareDurations, setCompareDurations] = useState<{ a: number; b: number } | null>(null);
 	const compareZoom = useSharedZoom();
 
@@ -246,11 +259,14 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const enterCompare = useCallback((item: SharedImage) => {
 		const pair = defaultComparePair(media, item);
 		if (!pair) return;
+		const player = playerRef.current;
 		setIndex(media.indexOf(pair.a));
-		setCompare({ bId: pair.b.id, layout: "side", audible: "a", loop: null });
+		setCompare({ bId: pair.b.id, layout: "side", audible: "a", loop: null, muted: player instanceof HTMLVideoElement && player.muted });
 		setCommentMode(false);
+		setPendingMoment(null);
+		clearMarks();
 		compareZoom.setT(IDENTITY);
-	}, [media, compareZoom.setT]);
+	}, [media, compareZoom.setT, clearMarks]);
 	const toggleCompare = useCallback(() => {
 		if (compare) { setCompare(null); return; }
 		if (current) enterCompare(current);
@@ -271,7 +287,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// A compare whose B is gone (deleted, or A moved to another kind) ends instead of lingering.
 	useEffect(() => { if (compare && !comparing) setCompare(null); }, [compare, comparing]);
 	// `--vs` arrivals open compared: on open when the first new item is half of a pair,
-	// and live when a new pair lands while the reviewer is not writing a comment.
+	// and live when a new pair lands while the reviewer is idle (not commenting or playing).
 	const seenNewRef = useRef<Set<string> | null>(null);
 	useEffect(() => {
 		const ids = newIds ?? [];
@@ -283,7 +299,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			return;
 		}
 		const fresh = new Set(ids.filter((id) => !seen.has(id)));
-		if (fresh.size === 0 || commentMode) return;
+		const playing = playerRef.current !== null && !playerRef.current.paused;
+		if (fresh.size === 0 || commentMode || playing || menu) return;
 		const b = [...media].reverse().find((item) => fresh.has(item.id) && item.compareWith && pairedPartner(media, item));
 		if (b) enterCompare(b);
 	// Arrivals are what this reacts to; the rest is read at that moment.
@@ -1009,9 +1026,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							bUrl={urls[compareB.id]}
 							layout={compare.layout}
 							audible={compare.audible}
+							muted={compare.muted}
 							loop={compare.loop}
 							onLoopEnd={() => setCompare((c) => (c ? { ...c, loop: null } : c))}
 							attachMaster={attachVideo}
+							resumeMaster={resumeCompareMaster}
 							zoom={compareZoom}
 							onDurations={setCompareDurations}
 						/>
@@ -1041,7 +1060,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								playsInline
 								onClick={(e) => (e.currentTarget.paused ? void e.currentTarget.play().catch(() => {}) : e.currentTarget.pause())}
 								preload="metadata"
-								onLoadedMetadata={(e) => primeFirstFrame(e.currentTarget)}
+								onLoadedMetadata={(e) => resumeVideo(e.currentTarget, false)}
 								aria-label={current.name}
 								data-testid="viewer-main-video"
 								onError={() => setClipError(true)}
@@ -1156,6 +1175,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						hold={frameHold}
 						markerTool={canComment && !comparing ? { active: videoMarking, onToggle: toggleVideoMarking } : undefined}
 						loop={comparing ? compare.loop : null}
+						mute={comparing ? { muted: compare.muted, onToggle: () => setCompare((c) => (c ? { ...c, muted: !c.muted } : c)) } : undefined}
 					/>
 				)}
 				</div>
