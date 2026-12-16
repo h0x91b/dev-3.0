@@ -85,10 +85,13 @@ function block(e: KeyboardEvent): void {
 	e.stopImmediatePropagation();
 }
 
-/** Swallows a key typed blind at a dialog nobody asked for: it was work elsewhere, not an answer. */
+/**
+ * Swallows a key that must not answer yet. Text typed at a dialog nobody asked for was
+ * meant for a terminal behind it: work. A hurried or held Enter/Escape is someone answering.
+ */
 function blockStray(e: KeyboardEvent, top: GuardEntry): void {
 	block(e);
-	if (top.quietMs > 0) noteWorkInput();
+	if (top.quietMs > 0 && isCharacter(e)) noteWorkInput();
 }
 
 function onKey(e: KeyboardEvent): void {

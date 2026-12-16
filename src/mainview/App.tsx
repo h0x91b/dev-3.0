@@ -4159,10 +4159,10 @@ function App() {
 			{/* Agents block on these answers, and confirm() declines when no host is
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />
+			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
 			{/* Answering these is not the user working elsewhere: the next queued request need not wait. */}
 			<AgentRequestDialogScope>
 				<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />
-				<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
 				{agentRequestOnScreen && ("env" in agentRequestOnScreen ? (
 					<SecretRequestModal key={agentRequestOnScreen.requestId} request={agentRequestOnScreen}
 						onDone={() => setAgentRequests((queue) => queue.filter((request) => request.requestId !== agentRequestOnScreen.requestId))} />

@@ -37,10 +37,10 @@ export function resetUnsolicitedDialogTurn(ms: number = UNSOLICITED_DIALOG_IDLE_
 
 /**
  * Milliseconds until the user has been quiet long enough; 0 = now. Input inside an artifact
- * frame counts too; with `answering`, so do keys and clicks inside an agent-request dialog.
+ * frame counts too; with `includeAnswers`, so do keys and clicks answering an agent's dialog.
  */
-export function msUntilUserIdle(now: number = clock(), answering = false): number {
-	const own = answering ? userInput.lastDeliberateInputAt : userInput.lastWorkInputAt;
+export function msUntilUserIdle(now: number = clock(), { includeAnswers = false }: { includeAnswers?: boolean } = {}): number {
+	const own = includeAnswers ? userInput.lastDeliberateInputAt : userInput.lastWorkInputAt;
 	const last = Math.max(own, artifactActivity.lastInputAt);
 	return last === 0 ? 0 : Math.max(0, last + idleMs - now);
 }
@@ -58,7 +58,7 @@ export const queuedAgentRequests: { ids: string[] } = { ids: [] };
  */
 export function agentRequestsHeldForInput(now: number = clock()): string[] {
 	if (owner !== null && !ownerHoldsQueue) return [];
-	if (msUntilUserIdle(now, owner !== null) === 0) return [];
+	if (msUntilUserIdle(now, { includeAnswers: owner !== null }) === 0) return [];
 	return queuedAgentRequests.ids;
 }
 

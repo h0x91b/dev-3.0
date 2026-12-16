@@ -4,7 +4,9 @@ import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost, confirm } from "../confirm";
 import { I18nProvider } from "../i18n";
-import { resetUserInputActivity } from "../user-input-activity";
+import { resetUserInputActivity, userInput } from "../user-input-activity";
+import { useEscapeKey } from "../hooks/useEscapeKey";
+import { useOverlayLayer } from "../utils/useOverlayLayer";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { artifactInputSeen, artifactViewerOpened, resetArtifactActivity } from "../artifact-activity";
@@ -172,6 +174,43 @@ describe("answering agent requests", () => {
 		press(screen.getByRole("button", { name: "Pick agent" }));
 		press(screen.getByRole("button", { name: "Approve" }));
 		expect(dialogText()).toBe("launch-2");
+	});
+
+	function key(el: HTMLElement, k: string, repeat = false) {
+		act(() => { el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, repeat })); });
+	}
+
+	it("does not count a hurried Enter the guard swallows on a freshly shown request as typing", () => {
+		render(<AgentRequestQueue ids={["launch-1", "launch-2", "launch-3"]} />);
+		advance(UNSOLICITED_DIALOG_QUIET_MS);
+		press(screen.getByRole("button", { name: "Approve" }));
+		expect(dialogText()).toBe("launch-2");
+		const approve = screen.getByRole("button", { name: "Approve" });
+		approve.focus();
+		key(approve, "Enter");
+		key(approve, "Enter", true);
+		advance(UNSOLICITED_DIALOG_QUIET_MS);
+		press(screen.getByRole("button", { name: "Approve" }));
+		expect(dialogText()).toBe("launch-3");
+	});
+
+	it("keeps Escape that closes a picker portalled out of the dialog off the work clock", () => {
+		function Picker() {
+			const ref = useRef<HTMLDivElement>(null);
+			useOverlayLayer(ref, { onDismiss: () => {} });
+			return createPortal(<div ref={ref}><button type="button">opt</button></div>, document.body);
+		}
+		function Dialog() {
+			// A window-level Escape handler that stops the key before React's root sees it.
+			useEscapeKey(() => {});
+			return <AgentRequestDialogScope><div role="dialog">x</div><Picker /></AgentRequestDialogScope>;
+		}
+		render(<Dialog />);
+		const option = screen.getByRole("button", { name: "opt" });
+		option.focus();
+		key(option, "Escape");
+		key(option, "ArrowDown");
+		expect(userInput.lastWorkInputAt).toBe(0);
 	});
 
 	it("still holds the next request when the user typed elsewhere before answering", () => {
@@ -347,6 +386,33 @@ describe("ConfirmHost with an agent's dialog", () => {
 		expect(agentRequestsHeldForInput()).toEqual(["launch-1"]);
 		advance(UNSOLICITED_DIALOG_IDLE_MS);
 		expect(agentRequestsHeldForInput()).toEqual([]);
+	});
+
+	it("does not count a held Enter on an armed agent ask as typing: the launch behind it still shows at once", async () => {
+		const { rerender } = renderHost();
+		const answer = ask("Complete #1");
+		rerender(<I18nProvider><ConfirmHost /><Probe id="launch" /></I18nProvider>);
+		advance(UNSOLICITED_DIALOG_QUIET_MS);
+		const complete = screen.getByRole("button", { name: "Complete" });
+		complete.focus();
+		act(() => { complete.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, repeat: true })); });
+		press(screen.getByRole("button", { name: "Complete" }));
+		await act(async () => { await answer; });
+		expect(screen.getByText("launch")).toBeInTheDocument();
+	});
+
+	it("holds the launch behind an agent's ask when the user typed in a terminal while it was up", async () => {
+		const { rerender } = renderHost();
+		const answer = ask("Complete #1");
+		rerender(<I18nProvider><ConfirmHost /><Probe id="launch" /></I18nProvider>);
+		advance(UNSOLICITED_DIALOG_QUIET_MS);
+		typeInTerminal();
+		advance(UNSOLICITED_DIALOG_QUIET_MS);
+		press(screen.getByRole("button", { name: "Complete" }));
+		await act(async () => { await answer; });
+		expect(screen.queryByText("launch")).toBeNull();
+		advance(UNSOLICITED_DIALOG_IDLE_MS);
+		expect(screen.getByText("launch")).toBeInTheDocument();
 	});
 
 	it("shows a launch request queued behind an agent's ask as soon as the user answers it", async () => {
