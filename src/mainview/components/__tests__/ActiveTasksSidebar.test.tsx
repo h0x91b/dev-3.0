@@ -182,6 +182,7 @@ function makeTask(overrides?: Partial<Task>): Task {
 
 	it("a lifted row swallows presses, so they answer neither the dialog nor the row", async () => {
 		const { api } = await import("../../rpc");
+		vi.mocked(api.request.setTaskHidden).mockClear();
 		const navigate = vi.fn();
 		// The panel is present and the rows have no layout, so the row counts as clear of it: lifted.
 		const panel = document.createElement("div");
