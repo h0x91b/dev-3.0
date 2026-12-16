@@ -305,6 +305,52 @@ describe("confirm service", () => {
 		expect(screen.queryByText("Branch merged")).not.toBeInTheDocument();
 	});
 
+	it("runs the subject's open action before closing, so a caller can withdraw its ask first", async () => {
+		const user = userEvent.setup();
+		const controller = new AbortController();
+		const order: string[] = [];
+		renderHost();
+		let result!: Promise<boolean>;
+		act(() => {
+			result = confirm({
+				title: "Agent requests completion",
+				message: "M",
+				confirmLabel: "Complete task",
+				agentInitiated: true,
+				signal: controller.signal,
+				info: { title: "Task to inspect", openHint: "Open the task without answering", onClick: () => { order.push("open"); controller.abort(); } },
+			});
+		});
+
+		const title = await screen.findByRole("button", { name: "Task to inspect" });
+		expect(title).toHaveAttribute("title", "Open the task without answering");
+		await user.click(title);
+
+		await expect(result.then((value) => { order.push("closed"); return value; })).resolves.toBe(false);
+		expect(order).toEqual(["open", "closed"]);
+		expect(controller.signal.aborted).toBe(true);
+		expect(screen.queryByText("Agent requests completion")).not.toBeInTheDocument();
+	});
+
+	it("still closes when the subject's open action throws", async () => {
+		const user = userEvent.setup();
+		const onError = (e: ErrorEvent) => e.preventDefault();
+		window.addEventListener("error", onError);
+		renderHost();
+		let result!: Promise<boolean>;
+		act(() => {
+			result = confirm({
+				title: "Asks",
+				message: "M",
+				confirmLabel: "Confirm",
+				info: { title: "Broken link", onClick: () => { throw new Error("navigation failed"); } },
+			});
+		});
+		await user.click(await screen.findByRole("button", { name: "Broken link" })).catch(() => {});
+		await expect(result).resolves.toBe(false);
+		window.removeEventListener("error", onError);
+	});
+
 	it("renders the info card without a body when body is omitted", async () => {
 		renderHost();
 		act(() => {

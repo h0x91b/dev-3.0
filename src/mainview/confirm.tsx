@@ -5,6 +5,7 @@ import { useT } from "./i18n";
 import { useProjectPrivacy } from "./sensitive-projects";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "./utils/dialog-keyboard-guard";
 import { useFocusTrap } from "./utils/useFocusTrap";
+import { useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
 import type { ApprovalReason } from "../shared/approval-reason";
 import ApprovalReasonNote from "./components/ApprovalReasonNote";
 
@@ -34,7 +35,8 @@ export interface ConfirmOptions {
 	/**
 	 * Mark the dialog as initiated by an AI agent, not by the user's own click:
 	 * shows a robot badge, an accent border, and autofocuses Cancel so muscle
-	 * memory cannot accidentally approve a session-destroying request.
+	 * memory cannot accidentally approve a session-destroying request. It also
+	 * waits until the user stops typing and clicking (`unsolicited-dialog-turn.ts`).
 	 */
 	agentInitiated?: boolean;
 	/**
@@ -69,8 +71,13 @@ export interface ConfirmOptions {
 		priority?: TaskPriority;
 		/** Resolved task labels; shown as read-only chips below the body. */
 		labels?: Label[];
-		/** Optional action for opening the subject task; resolves the dialog as "Not now". */
+		/**
+		 * Makes the card's title open the subject task. It runs before the dialog closes
+		 * as "Not now", so a caller that must not answer aborts `signal` here first.
+		 */
 		onClick?: () => void;
+		/** Tooltip on that title: what opening the task does to the question. */
+		openHint?: string;
 	};
 	/** Why the agent asks (`--reason`), shown under the subject card as plain text. */
 	reason?: ApprovalReason;
@@ -132,6 +139,10 @@ interface PendingConfirm extends ConfirmOptions {
 let listener: ((req: PendingConfirm) => void) | null = null;
 let counter = 0;
 
+function isUnsolicited(options: ConfirmOptions): boolean {
+	return options.agentInitiated === true;
+}
+
 /**
  * Imperative, promise-based confirmation dialog — the in-app replacement for
  * the old native `showConfirm` RPC (`Utils.showMessageBox`) and `window.confirm`.
@@ -187,10 +198,18 @@ export function whenConfirmHostMounted(timeoutMs = 10_000): Promise<boolean> {
  * Draws one dialog at a time and makes the rest wait their turn. A single slot
  * would let a second `confirm()` overwrite the first, whose promise then never
  * resolves — see `decisions/2026/09/08/queue-overlapping-confirm-dialogs.md`.
+ *
+ * A dialog nobody asked for waits for its turn among every unsolicited dialog of
+ * the page and for the user to go quiet; meanwhile one the user asked for goes
+ * ahead of it. Busy means a dialog is on screen, not that one is waiting.
  */
 export function ConfirmHost({ onBusyChange }: { onBusyChange?: (busy: boolean) => void } = {}) {
 	const [queue, setQueue] = useState<PendingConfirm[]>([]);
-	useEffect(() => { onBusyChange?.(queue.length > 0); }, [queue.length, onBusyChange]);
+	const firstUnsolicited = queue.find(isUnsolicited);
+	const firstAsked = queue.find((entry) => !isUnsolicited(entry));
+	const unsolicitedTurn = useUnsolicitedDialogTurn(firstUnsolicited ? `confirm:${firstUnsolicited.id}` : null, !firstAsked);
+	const pending = firstUnsolicited && unsolicitedTurn ? firstUnsolicited : firstAsked;
+	useEffect(() => { onBusyChange?.(pending !== undefined); }, [pending, onBusyChange]);
 
 	useEffect(() => {
 		listener = (req) => setQueue((current) => [...current, req]);
@@ -201,10 +220,10 @@ export function ConfirmHost({ onBusyChange }: { onBusyChange?: (busy: boolean) =
 
 	// A waiting entry whose caller aborted (the task was resolved on another
 	// window) has nothing left to ask. Resolve it where it stands rather than
-	// promoting a dialog nobody can act on. The head needs none of this — the
-	// mounted dialog watches its own signal.
+	// promoting a dialog nobody can act on. The one on screen needs none of
+	// this — the mounted dialog watches its own signal.
 	useEffect(() => {
-		const waiting = queue.slice(1).filter((entry) => entry.signal);
+		const waiting = queue.filter((entry) => entry !== pending && entry.signal);
 		const detach = waiting.map((entry) => {
 			const signal = entry.signal!;
 			const drop = () => {
@@ -221,9 +240,8 @@ export function ConfirmHost({ onBusyChange }: { onBusyChange?: (busy: boolean) =
 		return () => {
 			for (const off of detach) off();
 		};
-	}, [queue]);
+	}, [queue, pending]);
 
-	const pending = queue[0];
 	if (!pending) return null;
 
 	const close = (result: boolean | string) => {
@@ -332,7 +350,7 @@ function ConfirmDialog({ pending, close }: { pending: PendingConfirm; close: (re
 	// Repeats, keys held from before the dialog opened, IME and the quiet window
 	// for agent requests are all handled here, ahead of every handler below.
 	useDialogKeyboardGuard(trapRef, {
-		quietMs: pending.agentInitiated ? UNSOLICITED_DIALOG_QUIET_MS : 0,
+		quietMs: isUnsolicited(pending) ? UNSOLICITED_DIALOG_QUIET_MS : 0,
 		onEscape: () => close(false),
 	});
 
@@ -435,9 +453,13 @@ function ConfirmDialog({ pending, close }: { pending: PendingConfirm; close: (re
 						tone={dangerTone ? "danger" : pending.outcomeCards ? "neutral" : "accent"}
 						{...(pending.info.onClick ? {
 							onTitleClick: () => {
-								close(false);
-								pending.info?.onClick?.();
+								try {
+									pending.info?.onClick?.();
+								} finally {
+									close(false);
+								}
 							},
+							titleHint: pending.info.openHint,
 						} : {})}
 					/>
 				)}

@@ -50,6 +50,8 @@ export interface RendererBeat {
 	artifactInputIdleMs?: number;
 	projectId?: string | null;
 	taskId?: string | null;
+	/** Fed to `agent-requests.ts`: requests this page queued but has not drawn yet. */
+	heldRequestIds?: unknown;
 }
 
 /** How often each renderer is expected to beat. Keep in lockstep with the renderer. */
