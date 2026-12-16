@@ -41,6 +41,34 @@ const testProject: Project = {
 
 const MIN = 60_000;
 
+describe("usage limit", () => {
+	async function limitedTask() {
+		const task = await addTask(testProject, "Limited task");
+		return updateTask(testProject, task.id, { status: "user-questions", usageLimit: {} });
+	}
+
+	it("clears on resume, even after returning to questions", async () => {
+		const task = await limitedTask();
+		expect((await getTask(testProject, task.id))?.usageLimit).toEqual({});
+		await updateTask(testProject, task.id, { status: "in-progress" });
+		const next = await updateTask(testProject, task.id, { status: "user-questions" });
+		expect(next.usageLimit).toBeUndefined();
+	});
+
+	it("clears when only the custom column changes", async () => {
+		const task = await limitedTask();
+		const moved = await updateTask(testProject, task.id, { customColumnId: "waiting" });
+		expect(moved.status).toBe("user-questions");
+		expect(moved.usageLimit).toBeUndefined();
+	});
+
+	it("clears on hibernation", async () => {
+		const task = await limitedTask();
+		const sleeping = await updateTask(testProject, task.id, { hibernated: true });
+		expect(sleeping.usageLimit).toBeUndefined();
+	});
+});
+
 describe("status-duration accumulation", () => {
 	it("seeds statusEnteredAt at creation, then credits the leaving status on each transition", async () => {
 		vi.useFakeTimers();

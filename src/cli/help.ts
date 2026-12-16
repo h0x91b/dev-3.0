@@ -1250,10 +1250,12 @@ const COMMANDS: CommandHelp[] = [
 		name: "show-media",
 		summary: "Play video and audio clips in the task's image viewer.",
 		subcommands: [],
-		usage: 'dev3 show-media <file.mp4|.webm|.mp3|.m4a|.wav|.ogg> [--caption "..."] [<path> ...] [--task <id>]',
+		usage: 'dev3 show-media <file.mp4|.webm|.mp3|.m4a|.wav|.ogg> [--caption "..."] [--vs <path> [--caption "..."]] [<path> ...] [--task <id>]',
 		details: [
 			"Same history, badge and viewer as show-image: the viewer switches to a player for a clip.",
 			"Each --caption annotates the clip it immediately follows. Up to 20 files per call; video and audio may mix.",
+			"--vs <path>  After a video: a second version of it, opened A/B compared (side by side or wipe, synced playback).",
+			"             A --caption after the --vs path describes B. Two videos only; show-image takes --vs for two images.",
 			"Video: MP4 or WebM. Audio: MP3, M4A, WAV or OGG. Anything else (FLAC, Opus in WebM, MOV, MKV) — convert it first.",
 			`Up to ${formatMediaCap(MAX_SHARED_MEDIA_BYTES)} (${MAX_SHARED_MEDIA_BYTES.toLocaleString("en-US")} bytes) per file — trim or re-encode larger clips.`,
 			"The extension picks the container; the codec inside is the engine's call. H.264/AAC MP4 and MP3 are the safest.",

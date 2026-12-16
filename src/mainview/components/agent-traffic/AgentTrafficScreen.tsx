@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TaskRefText } from "../TaskRefText";
+import { TaskSeqLink, type TaskSeqLinkSpec } from "../TaskSeqLink";
 import { ACTIVE_STATUSES, getTaskOverview } from "../../../shared/types";
 import { markTrafficSeen } from "../../agent-traffic";
 import { useLocale, useT, type TFunction, type TranslationKey } from "../../i18n";
@@ -692,6 +693,13 @@ function TrafficView({ projectId, focus, onOpenTask }: AgentTrafficScreenProps) 
 	}, [allNodes, timeRows, scopeProjects, scopedTasks]);
 	const selectedNode = selected ? nodeMap.get(selected) : undefined;
 	const record = records.find((record) => record.key === recordKey);
+	// A message end links to its task only while that task is still on a board: a removed one promises nothing.
+	const recordFrom: TaskSeqLinkSpec | null = record && record.row.fromSeq !== null && record.row.fromTaskId && record.row.fromProjectId && nodeMap.get(fromKey(record.row) ?? "")?.task
+		? { seq: record.row.fromSeq, projectId: record.row.fromProjectId, taskId: record.row.fromTaskId }
+		: null;
+	const recordTo: TaskSeqLinkSpec | null = record && nodeMap.get(toKey(record.row))?.task
+		? { seq: record.row.toSeq, projectId: record.row.toProjectId, taskId: record.row.toTaskId }
+		: null;
 	const taskList = nodes
 		.filter((node) =>
 			`${nodeSeq(node)} ${node.title}`
@@ -895,7 +903,8 @@ function TrafficView({ projectId, focus, onOpenTask }: AgentTrafficScreenProps) 
 	 * One archived notification in the list.
 	 *
 	 * Not a button: there is nothing behind it to open — the archive row IS the
-	 * whole record, and a control that does nothing is worse than plain text. The
+	 * whole record, and a control that does nothing is worse than plain text.
+	 * Its endpoints' seqs are task links, though: those tasks do have somewhere to go. The
 	 * message is rendered in full rather than clipped, because a notification is
 	 * usually one short line and the clipped half is the half that mattered.
 	 *
@@ -905,7 +914,7 @@ function TrafficView({ projectId, focus, onOpenTask }: AgentTrafficScreenProps) 
 	function notificationRow(event: TrafficNotificationEvent) {
 		const row = event.row;
 		const seq = (end: typeof event.target) =>
-			end ? (end.seq === null ? "#?" : `#${end.seq}`) : null;
+			end ? (end.seq === null ? "#?" : <TaskSeqLink seq={end.seq} projectId={end.projectId} taskId={end.taskId} />) : null;
 		const from = seq(event.origin);
 		const to = seq(event.target);
 		return (
@@ -920,7 +929,7 @@ function TrafficView({ projectId, focus, onOpenTask }: AgentTrafficScreenProps) 
 				<span className="traffic-message-meta">
 					<b>
 						{from ?? t("traffic.notification.unrecordedSender")}
-						{to ? ` → ${to}` : ""}
+						{to && <>{" → "}{to}</>}
 					</b>
 					<time dateTime={row.at}>{format(row.at)}</time>
 				</span>
@@ -1284,7 +1293,9 @@ function TrafficView({ projectId, focus, onOpenTask }: AgentTrafficScreenProps) 
 							</div>
 							<div className="traffic-detail">
 								<b>
-									{senderLabel(record.row, t("traffic.node.you"))} → #{record.row.toSeq}
+									{recordFrom ? <TaskSeqLink {...recordFrom} /> : senderLabel(record.row, t("traffic.node.you"))}
+									{" → "}
+									{recordTo ? <TaskSeqLink {...recordTo} /> : `#${record.row.toSeq}`}
 								</b>
 								<h3 className="streamer-private">
 									{record.row.subject
@@ -1292,9 +1303,13 @@ function TrafficView({ projectId, focus, onOpenTask }: AgentTrafficScreenProps) 
 										: t("traffic.orbit.noSubject")}
 								</h3>
 								<p className="streamer-private">
-									{[record.row.fromTitle, record.row.toTitle]
-										.filter(Boolean)
-										.join(" → ")}
+									{record.row.fromTitle && (recordFrom
+										? <TaskSeqLink {...recordFrom} label={record.row.fromTitle} appearance="title" />
+										: record.row.fromTitle)}
+									{record.row.fromTitle && record.row.toTitle && " → "}
+									{record.row.toTitle && (recordTo
+										? <TaskSeqLink {...recordTo} label={record.row.toTitle} appearance="title" />
+										: record.row.toTitle)}
 								</p>
 								<time>{format(record.row.at)}</time>
 								{record.row.kind === "scheduled" && (

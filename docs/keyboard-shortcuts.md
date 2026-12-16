@@ -38,6 +38,9 @@ this page and the website all read from it.
 | Media viewer, video: comment on the current moment | C | C |
 | Media viewer, video: place numbered markers on the paused frame | M | M |
 | Media viewer, marker tool: point / box / arrow (switches on marking) | P / B / A | P / B / A |
+| Media viewer: compare two versions A/B (on / off) | V | V |
+| Media viewer, comparing: side by side ↔ wipe / swap A and B | W / X | W / X |
+| Media viewer, comparing video: hear A or B / loop 4 s around the playhead | S / O | S / O |
 | Agent requests dialog: previous / next waiting request | ← / → | ← / → |
 | Split pane vertically / horizontally | ⌘D / ⇧⌘D | Ctrl+Shift+E / Ctrl+Shift+O |
 | Zoom the focused pane (toggle) | ⇧⌘Enter | Ctrl+Shift+Enter |

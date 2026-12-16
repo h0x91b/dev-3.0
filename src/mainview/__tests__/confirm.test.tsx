@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
-import { taskLinkSlot } from "../components/TaskSeqLink";
+import { taskLinkSlot, taskTitleSlot } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import { ConfirmHost, STACK_ADVANCE_CLICK_GUARD_MS, confirm, placeBesideAnchor, whenConfirmHostMounted } from "../confirm";
@@ -933,6 +933,18 @@ describe("confirm service — keyboardChoice", () => {
 		expect(screen.getByText("Close pane 2?")).toBeInTheDocument();
 		await act(async () => { cancel.click(); });
 		await expect(result()).resolves.toBe(false);
+	});
+
+	it("leaves Enter to a focused task-title link, which is a button too", async () => {
+		renderHost();
+		let result!: Promise<boolean>;
+		act(() => {
+			result = confirm({ title: "Close pane 2?", confirmLabel: "Close pane", danger: true, keyboardChoice: true, message: `Pane of "${taskTitleSlot("s", "Old importer")}"`, taskLinks: { s: { seq: 5, projectId: "p1", onOpen: () => {} } } });
+		});
+		act(() => { screen.getByRole("button", { name: "Open task Old importer" }).focus(); });
+		press("Enter");
+		const settled = await Promise.race([result.then(() => "settled"), new Promise((r) => setTimeout(() => r("pending"), 20))]);
+		expect(settled).toBe("pending");
 	});
 
 	it("answers nothing on Y while a button holds focus", async () => {

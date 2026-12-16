@@ -11,7 +11,9 @@ import { isMac, isRemote } from "../utils/platform";
 import { useT } from "../i18n";
 import HelpSpot from "./HelpSpot";
 import { toast } from "../toast";
-import { usePinchZoom } from "../hooks/usePinchZoom";
+import { usePinchZoom, useSharedZoom, IDENTITY } from "../hooks/usePinchZoom";
+import MediaCompareStage, { MediaCompareToolbar } from "./MediaCompareStage";
+import { compareCandidates, compareKind, defaultComparePair, loopAround, pairedPartner, type CompareLayout, type CompareSide, type LoopRange } from "../utils/media-compare";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import { registerOverlayLayer } from "../utils/overlay-layers";
 import { downloadDataUrl, downloadUrl } from "../utils/downloadBytes";
@@ -24,7 +26,7 @@ import VideoReviewBar, { SEEK_STEP_SECONDS, jumpVideo, seekVideoBy, seekVideoToE
 import ReviewMarkerLayer, { MARKER_TOOLS, MarkerToolPicker, containedPictureBox, type MarkerShape, type SavedMarks, type StageBox } from "./ReviewMarkerLayer";
 import { frameAt, frameSeekTime, isAtMoment } from "../utils/video-playback";
 import { captureFrameStill, captureImageStill } from "../utils/frame-still";
-import { matchesShortcut } from "../keymap";
+import { matchesShortcut, paletteShortcutKeys } from "../keymap";
 import { confirmDeleteSharedMedia, useOlderClipsCleanup } from "../shared-media-delete";
 import { formatBytes } from "../utils/formatBytes";
 
@@ -163,10 +165,23 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// The video element as state: the transport bar and the frame-rate meter
 	// subscribe to it, so they must re-run when the clip on stage changes.
 	const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
+	// The stage swaps its <video> on compare on/off, layout switch and swap; the playhead goes along.
+	const handoffRef = useRef<{ src: string | null; time: number; playing: boolean } | null>(null);
 	const attachVideo = useCallback((node: HTMLVideoElement | null) => {
+		const prev = playerRef.current;
+		if (prev instanceof HTMLVideoElement && prev !== node) handoffRef.current = { src: prev.getAttribute("src"), time: prev.currentTime, playing: !prev.paused };
 		playerRef.current = node;
 		setVideoEl(node);
 	}, []);
+	/** `onLoadedMetadata`: resume the handed-off playhead (same clip, or any clip for the compare master), else paint frame one. */
+	const resumeVideo = useCallback((video: HTMLVideoElement, anyClip: boolean) => {
+		const handoff = handoffRef.current;
+		handoffRef.current = null;
+		if (!handoff || (!anyClip && handoff.src !== video.getAttribute("src"))) { primeFirstFrame(video); return; }
+		video.currentTime = Number.isFinite(video.duration) ? Math.min(handoff.time, video.duration) : handoff.time;
+		if (handoff.playing) void video.play().catch(() => {});
+	}, []);
+	const resumeCompareMaster = useCallback((video: HTMLVideoElement) => resumeVideo(video, true), [resumeVideo]);
 	// A moment picked for a video comment, waiting for its text.
 	const [pendingMoment, setPendingMoment] = useState<Pick<ReviewVideoTimeAnchor, "time" | "frame" | "fps"> | null>(null);
 	// Numbered markers of the comment being written, and the tool that places them.
@@ -204,6 +219,10 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const [overrides, setOverrides] = useState<Record<string, SharedImage>>({});
 	const media = useMemo(() => images.map((item) => overrides[item.id] ?? item), [images, overrides]);
 	const cleanup = useOlderClipsCleanup({ projectId, taskId, media, t });
+	// A/B compare: the item on stage is A; B, the layout, the heard side and the loop live here.
+	const [compare, setCompare] = useState<{ bId: string; layout: CompareLayout; audible: CompareSide; loop: LoopRange | null; muted: boolean } | null>(null);
+	const [compareDurations, setCompareDurations] = useState<{ a: number; b: number } | null>(null);
+	const compareZoom = useSharedZoom();
 
 	// Keep the active index valid when the image list changes (new arrivals).
 	useEffect(() => {
@@ -215,6 +234,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const clip = current && isSharedClip(current) ? (isSharedAudio(current) ? "audio" : "video") : null;
 	const isClip = clip !== null;
 	const hasClips = useMemo(() => images.some(isSharedClip), [images]);
+	const currentCompareKind = current ? compareKind(current) : null;
+	const compareChoices = useMemo(() => (current ? compareCandidates(media, current) : []), [media, current]);
+	const compareB = compare ? compareChoices.find((item) => item.id === compare.bId) ?? null : null;
+	const comparing = compare !== null && compareB !== null && currentCompareKind !== null;
+	const canCompare = compareChoices.length > 0;
 	// Aspect-driven display mode: tall captures scroll vertically ("width"),
 	// everything else is centred + contained ("fit") and gets pinch-to-zoom.
 	const isTall = natural ? natural.h / natural.w >= TALL_RATIO : false;
@@ -232,6 +256,56 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			: []),
 		[current, clip, review.comments],
 	);
+	const enterCompare = useCallback((item: SharedImage) => {
+		const pair = defaultComparePair(media, item);
+		if (!pair) return;
+		const player = playerRef.current;
+		setIndex(media.indexOf(pair.a));
+		setCompare({ bId: pair.b.id, layout: "side", audible: "a", loop: null, muted: player instanceof HTMLVideoElement && player.muted });
+		setCommentMode(false);
+		setPendingMoment(null);
+		clearMarks();
+		compareZoom.setT(IDENTITY);
+	}, [media, compareZoom.setT, clearMarks]);
+	const toggleCompare = useCallback(() => {
+		if (compare) { setCompare(null); return; }
+		if (current) enterCompare(current);
+	}, [compare, current, enterCompare]);
+	const swapCompare = useCallback(() => {
+		if (!compareB || !current) return;
+		setIndex(media.indexOf(compareB));
+		setCompare((c) => (c ? { ...c, bId: current.id, loop: c.loop } : c));
+	}, [compareB, current, media]);
+	const toggleCompareLoop = useCallback(() => {
+		const video = playerRef.current;
+		setCompare((c) => {
+			if (!c) return c;
+			if (c.loop || !(video instanceof HTMLVideoElement)) return { ...c, loop: null };
+			return { ...c, loop: loopAround(video.currentTime, video.duration) };
+		});
+	}, []);
+	// A compare whose B is gone (deleted, or A moved to another kind) ends instead of lingering.
+	useEffect(() => { if (compare && !comparing) setCompare(null); }, [compare, comparing]);
+	// `--vs` arrivals open compared: on open when the first new item is half of a pair,
+	// and live when a new pair lands while the reviewer is idle (not commenting or playing).
+	const seenNewRef = useRef<Set<string> | null>(null);
+	useEffect(() => {
+		const ids = newIds ?? [];
+		const seen = seenNewRef.current;
+		seenNewRef.current = new Set(ids);
+		if (seen === null) {
+			const item = media[index];
+			if (item && newSet.has(item.id) && pairedPartner(media, item)) enterCompare(item);
+			return;
+		}
+		const fresh = new Set(ids.filter((id) => !seen.has(id)));
+		const playing = playerRef.current !== null && !playerRef.current.paused;
+		if (fresh.size === 0 || commentMode || playing || menu) return;
+		const b = [...media].reverse().find((item) => fresh.has(item.id) && item.compareWith && pairedPartner(media, item));
+		if (b) enterCompare(b);
+	// Arrivals are what this reacts to; the rest is read at that moment.
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [newIds]);
 	const fps = useVideoFrameRate(clip === "video" ? videoEl : null, current?.id ?? null);
 	const frameHold = useFrameStepHold(clip === "video" ? videoEl : null, fps);
 	const pausedTime = usePausedTime(clip === "video" ? videoEl : null);
@@ -409,7 +483,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			if (j !== index && isSharedClip(images[j])) continue;
 			void loadImage(images[j]);
 		}
-	}, [index, images, loadImage]);
+		if (compareB) void loadImage(compareB);
+	}, [index, images, loadImage, compareB]);
 
 	// Background: eagerly load EVERY image (concurrency-capped) so the thumbnail
 	// rail always shows a real picture — never a lazy placeholder that only fills
@@ -451,6 +526,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		if (menu) setMenu(null);
 		else if (selectedMark !== null) setSelectedMark(null);
 		else if (commentMode) { setCommentMode(false); setPendingMoment(null); clearMarks(); }
+		else if (compare) setCompare(null);
 		else if (fullscreen) setFullscreen(false);
 		else onClose();
 	};
@@ -486,6 +562,16 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			// The scrubber and the speed menu own their arrows and Home/End.
 			if (target?.closest("[role='slider'], select") && (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End")) return;
 			const video = playerRef.current instanceof HTMLVideoElement ? playerRef.current : null;
+			const bare = { typing: false };
+			if ((canCompare || compare) && matchesShortcut(e, "media-compare", bare)) { consume(); toggleCompare(); return; }
+			if (comparing) {
+				if (matchesShortcut(e, "media-compare-layout", bare)) { consume(); setCompare((c) => (c ? { ...c, layout: c.layout === "side" ? "wipe" : "side" } : c)); return; }
+				if (matchesShortcut(e, "media-compare-swap", bare)) { consume(); swapCompare(); return; }
+				if (video && matchesShortcut(e, "media-compare-audio", bare)) { consume(); setCompare((c) => (c ? { ...c, audible: c.audible === "a" ? "b" : "a" } : c)); return; }
+				if (video && matchesShortcut(e, "media-compare-loop", bare)) { consume(); toggleCompareLoop(); return; }
+			}
+			// Comparing, the review tools are off: comments belong to one version at a time.
+			const reviewKeys = canComment && !comparing;
 			if (video) {
 				// The viewer is itself a dialog, which the matcher reads as "typing"; text
 				// fields already returned above, and the speed menu has no use for , . < > c j l.
@@ -501,19 +587,21 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				}
 				if (matchesShortcut(e, "media-seek-start", ctx)) { consume(); seekVideoToEdge(video, "start"); return; }
 				if (matchesShortcut(e, "media-seek-end", ctx)) { consume(); seekVideoToEdge(video, "end"); return; }
-				if (canComment && matchesShortcut(e, "media-markers", ctx)) { consume(); toggleVideoMarking(); return; }
+				if (reviewKeys && matchesShortcut(e, "media-markers", ctx)) { consume(); toggleVideoMarking(); return; }
 				if (matchesShortcut(e, "media-jump-back", ctx)) { consume(); jumpVideo(video, -1); return; }
 				if (matchesShortcut(e, "media-jump-forward", ctx)) { consume(); jumpVideo(video, 1); return; }
 				if (matchesShortcut(e, "media-speed-down", ctx)) { consume(); stepVideoRate(video, -1); return; }
 				if (matchesShortcut(e, "media-speed-up", ctx)) { consume(); stepVideoRate(video, 1); return; }
-				if (canComment && matchesShortcut(e, "media-comment-at-playhead", ctx)) { consume(); commentAtPlayhead(); return; }
+				if (reviewKeys && matchesShortcut(e, "media-comment-at-playhead", ctx)) { consume(); commentAtPlayhead(); return; }
 				// Arrows seek a video instead of leaving it: moving to another item would
 				// remount the clip at 0:00. The chevrons and the rail still change items.
 				if (e.key === "ArrowRight") { consume(); seekVideoBy(video, SEEK_STEP_SECONDS); return; }
 				if (e.key === "ArrowLeft") { consume(); seekVideoBy(video, -SEEK_STEP_SECONDS); return; }
 			}
-			const toolKey = canComment && clip !== "audio" ? MARKER_TOOLS.find(({ shortcut }) => matchesShortcut(e, shortcut, { typing: false })) : undefined;
+			const toolKey = reviewKeys && clip !== "audio" ? MARKER_TOOLS.find(({ shortcut }) => matchesShortcut(e, shortcut, { typing: false })) : undefined;
 			if (toolKey) { consume(); chooseMarkTool(toolKey.kind); return; }
+			// Comparing images, the rail picks A; arrows must not wander off into another kind.
+			if (comparing && (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End")) return;
 			if (e.key === "ArrowRight") { consume(); go(1); }
 			else if (e.key === "ArrowLeft") { consume(); go(-1); }
 			else if (e.key === "Home") { consume(); setIndex(0); }
@@ -531,7 +619,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			window.removeEventListener("keydown", onKey, { capture: true });
 			window.removeEventListener("keyup", onKeyUp, { capture: true });
 		};
-	}, [go, onClose, images.length, fullscreen, fps, canComment, clip, commentAtPlayhead, frameHold, toggleVideoMarking, chooseMarkTool]);
+	}, [go, onClose, images.length, fullscreen, fps, canComment, clip, commentAtPlayhead, frameHold, toggleVideoMarking, chooseMarkTool, canCompare, compare, comparing, toggleCompare, swapCompare, toggleCompareLoop]);
 
 	// Reset per-image derived state and scroll the active thumbnail into view.
 	useEffect(() => {
@@ -783,7 +871,22 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							</button>
 						</Tooltip>
 					)}
-					{canComment && clip !== "audio" && (
+					{(canCompare || comparing) && (
+						<Tooltip content={`${t(comparing ? "imageViewer.compareExit" : "imageViewer.compare")} (${paletteShortcutKeys("media-compare", isMac(), isRemote())})`}>
+							<button
+								type="button"
+								onClick={toggleCompare}
+								aria-label={t(comparing ? "imageViewer.compareExit" : "imageViewer.compare")}
+								aria-pressed={comparing}
+								aria-keyshortcuts="v"
+								data-testid="image-viewer-compare"
+								className={`${iconBtn} ${comparing ? "bg-accent/10 text-accent" : ""}`}
+							>
+								<span className="text-base leading-none" style={{ fontFamily: ICON }}>{"\uf0db"}</span>
+							</button>
+						</Tooltip>
+					)}
+					{canComment && clip !== "audio" && !comparing && (
 						<Tooltip content={t(clip === "video" ? "imageViewer.videoCommentMode" : "imageViewer.commentMode")}>
 							<button
 								type="button"
@@ -889,12 +992,49 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				{/* Stage (+ the review aside in comment mode) */}
 				<div className="flex flex-1 min-h-0">
 				<div className="flex flex-1 min-w-0 min-h-0 flex-col bg-base">
+				{comparing && compareB && currentCompareKind && (
+					<MediaCompareToolbar
+						kind={currentCompareKind}
+						layout={compare.layout}
+						onLayout={(layout) => setCompare((c) => (c ? { ...c, layout } : c))}
+						audible={compare.audible}
+						onAudible={(audible) => setCompare((c) => (c ? { ...c, audible } : c))}
+						loop={compare.loop}
+						onToggleLoop={toggleCompareLoop}
+						a={current}
+						b={compareB}
+						candidates={compareChoices}
+						onPickB={(bId) => setCompare((c) => (c ? { ...c, bId } : c))}
+						onSwap={swapCompare}
+						zoomed={compareZoom.t.scale > 1}
+						onResetZoom={() => { compareZoom.setAnimated(true); compareZoom.setT(IDENTITY); }}
+						durations={currentCompareKind === "video" ? compareDurations : null}
+					/>
+				)}
 				<div className="relative flex-1 min-h-0">
 					{clip !== "audio" && stageStatus && (
 						<div role="status" data-testid="video-stage-status" className="pointer-events-none absolute left-1/2 top-3 z-10 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full bg-black/75 px-3 py-1.5 text-center text-xs text-white shadow-[0_1px_4px_rgb(0_0_0/0.4)]">
 							{stageStatus}
 						</div>
 					)}
+					{comparing && compareB && currentCompareKind ? (
+						<MediaCompareStage
+							kind={currentCompareKind}
+							a={current}
+							b={compareB}
+							aUrl={currentUrl}
+							bUrl={urls[compareB.id]}
+							layout={compare.layout}
+							audible={compare.audible}
+							muted={compare.muted}
+							loop={compare.loop}
+							onLoopEnd={() => setCompare((c) => (c ? { ...c, loop: null } : c))}
+							attachMaster={attachVideo}
+							resumeMaster={resumeCompareMaster}
+							zoom={compareZoom}
+							onDurations={setCompareDurations}
+						/>
+					) : (<>
 					<div
 						ref={setStage}
 						onContextMenu={openMenu}
@@ -920,7 +1060,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								playsInline
 								onClick={(e) => (e.currentTarget.paused ? void e.currentTarget.play().catch(() => {}) : e.currentTarget.pause())}
 								preload="metadata"
-								onLoadedMetadata={(e) => primeFirstFrame(e.currentTarget)}
+								onLoadedMetadata={(e) => resumeVideo(e.currentTarget, false)}
 								aria-label={current.name}
 								data-testid="viewer-main-video"
 								onError={() => setClipError(true)}
@@ -1022,17 +1162,20 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							</button>
 						</>
 					)}
+					</>)}
 				</div>
 				{clip === "video" && videoEl && currentUrl && !isError && !clipError && (
 					<VideoReviewBar
 						video={videoEl}
 						fps={fps}
-						markers={markers}
+						markers={comparing ? [] : markers}
 						activeMarkerId={activeCommentId}
 						onMarker={(id) => { seekToComment(id); setCommentMode(true); }}
-						onComment={canComment ? commentAtPlayhead : undefined}
+						onComment={canComment && !comparing ? commentAtPlayhead : undefined}
 						hold={frameHold}
-						markerTool={canComment ? { active: videoMarking, onToggle: toggleVideoMarking } : undefined}
+						markerTool={canComment && !comparing ? { active: videoMarking, onToggle: toggleVideoMarking } : undefined}
+						loop={comparing ? compare.loop : null}
+						mute={comparing ? { muted: compare.muted, onToggle: () => setCompare((c) => (c ? { ...c, muted: !c.muted } : c)) } : undefined}
 					/>
 				)}
 				</div>
@@ -1075,8 +1218,19 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				)}
 				</div>
 
+				{/* Agent's notes on the two versions being compared */}
+				{comparing && compareB && (current.caption || compareB.caption) && (
+					<div data-testid="viewer-compare-captions" className="flex-shrink-0 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 px-4 py-2.5 text-sm leading-relaxed text-fg-2 border-t border-edge bg-raised max-h-28 overflow-y-auto whitespace-pre-wrap break-words">
+						{([["A", current.caption], ["B", compareB.caption]] as const).map(([side, caption]) => caption && (
+							<span key={side} className="contents">
+								<span className="font-semibold text-fg">{side}</span>
+								<span className="min-w-0">{caption}</span>
+							</span>
+						))}
+					</div>
+				)}
 				{/* Agent's note about the active image (what to look at here) */}
-				{current.caption && (
+				{!comparing && current.caption && (
 					<div
 						data-testid="viewer-caption"
 						className="flex-shrink-0 flex items-start gap-2 px-4 py-2.5 text-sm leading-relaxed text-fg-2 border-t border-edge bg-raised max-h-28 overflow-y-auto whitespace-pre-wrap break-words"
@@ -1104,13 +1258,17 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 									type="button"
 									data-thumb-index={i}
 									data-thumb-new={isNew ? "true" : undefined}
-									onClick={() => setIndex(i)}
+									onClick={() => (comparing && img.id === compareB?.id ? swapCompare() : setIndex(i))}
 									aria-label={isNew ? `${img.name} — ${t("imageViewer.newImage")}` : img.name}
 									aria-current={i === index}
-									className={`flex-shrink-0 h-16 w-16 rounded-lg overflow-hidden border-2 transition-colors ${
-										i === index ? "border-accent" : isNew ? "border-success" : "border-edge/50 hover:border-edge-active"
+									data-compare-side={comparing ? (i === index ? "a" : img.id === compareB?.id ? "b" : undefined) : undefined}
+									className={`relative flex-shrink-0 h-16 w-16 rounded-lg overflow-hidden border-2 transition-colors ${
+										i === index ? "border-accent" : comparing && img.id === compareB?.id ? "border-accent/60 border-dashed" : isNew ? "border-success" : "border-edge/50 hover:border-edge-active"
 									} ${isNew ? "ring-2 ring-success/60 ring-offset-1 ring-offset-raised" : ""}`}
 								>
+									{comparing && (i === index || img.id === compareB?.id) && (
+										<span aria-hidden="true" className="absolute left-0.5 top-0.5 z-10 rounded bg-black/75 px-1 text-micro font-semibold text-white">{i === index ? "A" : "B"}</span>
+									)}
 									{img.removedAt ? (
 										<span data-testid="viewer-thumb-removed" title={t("sharedMedia.removedBadge")} className="flex h-full w-full items-center justify-center bg-elevated text-fg-muted text-sm" style={{ fontFamily: ICON }}>{"\uf1f8"}</span>
 									) : thumbClip === "video" ? (

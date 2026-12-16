@@ -613,7 +613,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 			if (e.key !== "Enter" || e.metaKey || e.ctrlKey || e.altKey || gateActive) return;
 			// Enter on a focused button is that button's. Someone who tabbed to Cancel
 			// and pressed it must get Cancel, not the destructive default.
-			if (document.activeElement?.tagName === "BUTTON") return;
+			if (document.activeElement?.closest('button, [role="button"]')) return;
 			e.preventDefault();
 			e.stopPropagation();
 			answer(true);

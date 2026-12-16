@@ -24,7 +24,7 @@ export const secretCliHandlers: Record<string, Handler> = {
 			throw new Error("Secret commands need an active task worktree.");
 		}
 		return await requests.request({
-			projectId: project.id, taskId: task.id, taskTitle: getTaskTitle(task),
+			projectId: project.id, taskId: task.id, taskTitle: getTaskTitle(task), taskSeq: task.seq,
 			env: params.env as string, command: params.command, cwd: task.worktreePath, runStartedAt: task.lifecycleStartedAt ?? null,
 		}, ctx?.signal);
 	},
