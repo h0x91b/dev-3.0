@@ -12,6 +12,7 @@ import { createProjectLabel } from "../utils/createProjectLabel";
 import { confirmCustomColumnDelete } from "../utils/confirmCustomColumnDelete";
 import TaskContextMenu from "../components/TaskContextMenu";
 import type { BoardAllActions } from "./board-service";
+import { setTaskPriority } from "../utils/setTaskPriority";
 
 interface UseBoardActionsOptions {
 	tasks: readonly Task[];
@@ -92,12 +93,7 @@ export function useBoardActions({ tasks, projects, projectOf, dispatch, navigate
 			},
 			async setPriority(id, priority: TaskPriority) {
 				const { task, project, dispatch, t } = require(id);
-				try {
-					const changed = await api.request.setTaskPriority({ taskId: task.id, projectId: project.id, priority });
-					for (const changedTask of changed) dispatch({ type: "updateTask", task: changedTask });
-				} catch (err) {
-					toast.error(t("priority.failedSet", { error: String(err) }), { taskId: task.id });
-				}
+				await setTaskPriority({ taskId: task.id, projectId: project.id }, priority, t, dispatch);
 			},
 			async setLabels(id, labelIds) {
 				const { task, project, dispatch, t } = require(id);

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, rmSync, readFileSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 
@@ -141,6 +141,28 @@ describe("saveRepoConfig / saveRepoLocalConfig", () => {
 
 		const localPath = join(TEST_DIR, ".dev3", "config.local.json");
 		expect(JSON.parse(readFileSync(localPath, "utf-8")).setupScript).toBe("local-script");
+	});
+});
+
+// A reviewed branch controls its own `.dev3` and `.gitignore`: a committed symlink must not carry a save out of it.
+describe("writes stay inside the checkout", () => {
+	const outside = `${TEST_DIR}-outside`;
+	beforeEach(() => mkdirSync(outside, { recursive: true }));
+	afterEach(() => rmSync(outside, { recursive: true, force: true }));
+
+	it("refuses to save through a .dev3 symlink that leaves it", async () => {
+		symlinkSync(outside, join(TEST_DIR, ".dev3"));
+		await expect(saveRepoConfig(TEST_DIR, { setupScript: "x" })).rejects.toThrow(/symlink/);
+		await expect(saveRepoLocalConfig(TEST_DIR, { setupScript: "x" })).rejects.toThrow(/symlink/);
+		expect(existsSync(join(outside, "config.json"))).toBe(false);
+		expect(existsSync(join(outside, "config.local.json"))).toBe(false);
+	});
+
+	it("refuses to append to a .gitignore symlink that leaves it", async () => {
+		writeFileSync(join(outside, "gi"), "");
+		symlinkSync(join(outside, "gi"), join(TEST_DIR, ".gitignore"));
+		await expect(ensureGitignore(TEST_DIR)).rejects.toThrow(/symlink/);
+		expect(readFileSync(join(outside, "gi"), "utf-8")).toBe("");
 	});
 });
 

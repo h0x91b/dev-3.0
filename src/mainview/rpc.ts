@@ -92,12 +92,16 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	secretRequested: (payload) => window.dispatchEvent(new CustomEvent("rpc:secretRequested", { detail: payload })),
 	secretRequestResolved: (payload) => window.dispatchEvent(new CustomEvent("rpc:secretRequestResolved", { detail: payload })),
 	taskUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskUpdated", { detail: payload })),
+	harnessConversationEvent: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessConversationEvent", { detail: payload })),
+	harnessSignInChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSignInChanged", { detail: payload })),
+	harnessAccountsChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged", { detail: payload })),
 	autoHibernateSuggestionChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:autoHibernateSuggestionChanged", { detail: payload })),
 	taskAutoHibernated: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskAutoHibernated", { detail: payload })),
 	taskRemoved: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskRemoved", { detail: payload })),
 	projectUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:projectUpdated", { detail: payload })),
 	projectAdded: (payload) => window.dispatchEvent(new CustomEvent("rpc:projectAdded", { detail: payload })),
 	spacesUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:spacesUpdated", { detail: payload })),
+	extensionFailuresChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:extensionFailuresChanged", { detail: payload })),
 	epicsUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:epicsUpdated", { detail: payload })),
 	taskSound: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskSound", { detail: payload })),
 	ptyDied: (payload) => window.dispatchEvent(new CustomEvent("rpc:ptyDied", { detail: payload })),
@@ -748,6 +752,10 @@ function initBrowserApi(): ApiShape {
 
 		async requestQuit(): Promise<void> {
 			// No-op in browser — you don't quit the host app from a remote tab.
+		},
+
+		async ackQuitDialog(): Promise<void> {
+			// No-op in browser - the quit gate only asks desktop windows.
 		},
 
 		async consumePendingQuitDialog(): Promise<boolean> {

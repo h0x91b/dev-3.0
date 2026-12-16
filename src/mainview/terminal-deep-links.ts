@@ -1,12 +1,14 @@
 import type { ILink, ILinkProvider } from "ghostty-web";
 import { findDeepLinksInText } from "../shared/deep-link";
 import { findRefsInText } from "../shared/task-refs";
+import { findGitHubRefsInText } from "../shared/github-refs";
+import { findPathRefsInText } from "../shared/path-refs";
 import { covers, createRowScan, getLogicalLines, mapRangeToBuffer, type BufferRange, type RowScan, type ScanTerminal } from "./terminal-file-links";
 
 /**
- * Turns a bare `dev3://…` link — and a `<seq:N>` / `<pr:N>` reference — in
- * terminal output into a Cmd/Ctrl+Click link. Both are in-app targets the
- * caller tells apart with `parseRefUri`.
+ * Turns a bare `dev3://…` link, a `<seq:N>` / `<pr:N>` / `<path:…>` reference and an
+ * `owner/repo#N` mention in terminal output into a Cmd/Ctrl+Click link. The
+ * caller tells them apart (`parseRefUri`, `parsePathRefUri`, `parseGitHubRef`).
  *
  * ghostty-web's built-in URL provider only knows http(s), mailto, ftp, ssh,
  * git, tel, magnet, gemini, gopher and news — a custom scheme is invisible to
@@ -18,6 +20,8 @@ import { covers, createRowScan, getLogicalLines, mapRangeToBuffer, type BufferRa
 
 export interface DeepLinkProviderOptions {
 	term: ScanTerminal;
+	/** The cell a click landed on — see the re-resolve in `activate`. */
+	cellFromEvent?: (event: MouseEvent) => { y: number; x: number } | undefined;
 	onActivate: (uri: string, event: MouseEvent) => void;
 }
 
@@ -34,6 +38,14 @@ interface RowLink {
 }
 
 export function createDeepLinkProvider(options: DeepLinkProviderOptions): DeepLinkProvider {
+	function linkAt(y: number, x: number): string | undefined {
+		try {
+			return computeLinks(y).find(({ segments }) => segments.some((range) => covers(range, y, x)))?.uri;
+		} catch {
+			return undefined;
+		}
+	}
+
 	function computeLinks(y: number, scan = createRowScan(options.term)): RowLink[] {
 		const links: RowLink[] = [];
 		for (const logical of getLogicalLines(scan.getLine, y, scan.cache)) {
@@ -41,7 +53,11 @@ export function createDeepLinkProvider(options: DeepLinkProviderOptions): DeepLi
 				const segments = mapRangeToBuffer(logical.rows, match.start, match.end);
 				if (segments.length > 0) links.push({ uri: match.raw, segments });
 			}
-			for (const match of findRefsInText(logical.text)) {
+			for (const match of [...findRefsInText(logical.text), ...findPathRefsInText(logical.text)]) {
+				const segments = mapRangeToBuffer(logical.rows, match.start, match.end - 1);
+				if (segments.length > 0) links.push({ uri: match.raw, segments });
+			}
+			for (const match of findGitHubRefsInText(logical.text)) {
 				const segments = mapRangeToBuffer(logical.rows, match.start, match.end - 1);
 				if (segments.length > 0) links.push({ uri: match.raw, segments });
 			}
@@ -59,7 +75,12 @@ export function createDeepLinkProvider(options: DeepLinkProviderOptions): DeepLi
 						text: uri,
 						range,
 						activate: (event: MouseEvent) => {
-							if (event.ctrlKey || event.metaKey) options.onActivate(uri, event);
+							if (!(event.ctrlKey || event.metaKey)) return;
+							// Claude Code prints `<seq:N>` as an OSC 8 link, and ghostty-web caches
+							// links by hyperlink id, shared by every such link on screen — so this
+							// closure may be another ref's. The cell under the cursor decides.
+							const cell = options.cellFromEvent?.(event);
+							options.onActivate((cell && linkAt(cell.y, cell.x)) ?? uri, event);
 						},
 					})),
 				);
@@ -87,13 +108,7 @@ export function createDeepLinkProvider(options: DeepLinkProviderOptions): DeepLi
 			}
 			return ranges;
 		},
-		linkAt(y, x) {
-			try {
-				return computeLinks(y).find(({ segments }) => segments.some((range) => covers(range, y, x)))?.uri;
-			} catch {
-				return undefined;
-			}
-		},
+		linkAt,
 		dispose() {},
 	};
 }

@@ -7,34 +7,9 @@ import { toast } from "../toast";
 import { PopupBlockedError, openFileInBrowser } from "../file-open-browser";
 import { isRemote } from "../utils/platform";
 import { downloadDataUrl } from "../utils/downloadBytes";
+import { copyImageDataUrl } from "../utils/copyImage";
 import ImageSaveMenu from "./ImageSaveMenu";
-
-export const DATA_URL_CACHE_MAX = 30;
-export const dataUrlCache = new Map<string, string>();
-
-/** Move key to end (most-recently-used) and evict oldest if over limit. */
-export function cacheSet(key: string, value: string): void {
-	// Re-insert to move to end of iteration order
-	dataUrlCache.delete(key);
-	dataUrlCache.set(key, value);
-	// Evict oldest entries (first in iteration order)
-	while (dataUrlCache.size > DATA_URL_CACHE_MAX) {
-		const oldest = dataUrlCache.keys().next().value;
-		if (oldest !== undefined) dataUrlCache.delete(oldest);
-		else break;
-	}
-}
-
-/** Touch key to mark as recently used. */
-export function cacheGet(key: string): string | undefined {
-	const value = dataUrlCache.get(key);
-	if (value !== undefined) {
-		// Re-insert to move to end
-		dataUrlCache.delete(key);
-		dataUrlCache.set(key, value);
-	}
-	return value;
-}
+import { cacheGet, cacheSet, retainDataUrl } from "../utils/imageDataUrlCache";
 
 interface ImageLightboxProps {
 	paths: string[];
@@ -56,6 +31,8 @@ export function ImageLightbox({ paths, currentIndex, onClose }: ImageLightboxPro
 	useEffect(() => {
 		setIndex(currentIndex);
 	}, [currentIndex]);
+
+	useEffect(() => (path ? retainDataUrl(path) : undefined), [path]);
 
 	useEffect(() => {
 		const cached = cacheGet(path);
@@ -115,6 +92,19 @@ export function ImageLightbox({ paths, currentIndex, onClose }: ImageLightboxPro
 		} catch {
 			toast.error(t("imageViewer.saveFailed"));
 		}
+	}
+
+	function handleCopyImage() {
+		setMenu(null);
+		if (!dataUrl) return;
+		copyImageDataUrl(dataUrl)
+			.then(() => toast.success(t("imageViewer.imageCopied")))
+			.catch(() => toast.error(t("imageViewer.copyImageFailed")));
+	}
+
+	function handleReveal() {
+		setMenu(null);
+		api.request.revealImageFile({ path }).catch(() => toast.error(t("imageViewer.revealFailed")));
 	}
 
 	return createPortal(
@@ -206,7 +196,13 @@ export function ImageLightbox({ paths, currentIndex, onClose }: ImageLightboxPro
 				</div>
 
 				{menu && (
-					<ImageSaveMenu at={menu} onDownload={handleDownload} onClose={() => setMenu(null)} />
+					<ImageSaveMenu
+						at={menu}
+						onDownload={handleDownload}
+						onCopyImage={handleCopyImage}
+						onReveal={isRemote() ? undefined : handleReveal}
+						onClose={() => setMenu(null)}
+					/>
 				)}
 			</div>
 		</div>,

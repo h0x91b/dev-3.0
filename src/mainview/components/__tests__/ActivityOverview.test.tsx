@@ -21,6 +21,7 @@ vi.mock("../../rpc", () => ({
 			setDigitSlots: vi.fn(),
 			createSandboxProject: vi.fn(),
 			checkHarnessReadiness: vi.fn(() => Promise.resolve({ harnesses: [], usable: ["builtin-claude"], noneInstalled: false })),
+			setTaskPriority: vi.fn(async () => []),
 		},
 	},
 }));
@@ -138,6 +139,22 @@ describe("ActivityOverview — sensitive project in streamer mode", () => {
 
 		await screen.findByText("My Project");
 		expect(screen.queryByTestId("activity-row-complete")).not.toBeInTheDocument();
+	});
+
+	it("keeps the row's priority badge read-only so a blurred task cannot be re-prioritised", async () => {
+		setStreamerMode(true);
+		renderWithProjects([sensitive]);
+
+		await screen.findByText("My Project");
+		expect(screen.getByText("P3")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Priority P3/ })).not.toBeInTheDocument();
+	});
+
+	it("keeps the badge a picker on the same project with streamer mode off", async () => {
+		renderWithProjects([sensitive]);
+
+		await screen.findByText("My Project");
+		expect(screen.getByRole("button", { name: /^Priority P3/ })).toBeInTheDocument();
 	});
 
 	it("does not blur a project without the flag", async () => {
@@ -380,7 +397,8 @@ describe("ActivityOverview", () => {
 		const high = await screen.findByText("High priority");
 		const normal = screen.getByText("Normal priority");
 		const low = screen.getByText("Low priority");
-		const highRow = high.closest("button");
+		// The badge is the row's picker, so it sits beside the row button, not inside it.
+		const highRow = high.closest("button")?.parentElement;
 		if (!highRow) throw new Error("Expected high-priority task row");
 
 		expect(screen.getByText("P1")).toBeInTheDocument();
@@ -390,6 +408,22 @@ describe("ActivityOverview", () => {
 		expect(within(highRow).getAllByText("P1")).toHaveLength(1);
 		expect(high.compareDocumentPosition(normal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(normal.compareDocumentPosition(low) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("re-prioritises a row from its badge without opening the task", async () => {
+		mockedApi.request.getAllProjectTasks.mockResolvedValue([
+			{ projectId: "p1", todoCount: 0, tasks: [{ ...mockTask, id: "high", title: "High priority", priority: "P1" }] },
+		]);
+		const navigate = vi.fn();
+		const user = userEvent.setup();
+		renderActivityOverview(navigate);
+		await screen.findByText("High priority");
+
+		await user.click(screen.getByRole("button", { name: /P1/ }));
+		await user.click(screen.getByRole("menuitemradio", { name: /P0/ }));
+
+		expect(mockedApi.request.setTaskPriority).toHaveBeenCalledWith({ taskId: "high", projectId: "p1", priority: "P0" });
+		expect(navigate).not.toHaveBeenCalled();
 	});
 
 	it("sinks a hibernated task below every live one and labels it", async () => {
@@ -718,6 +752,90 @@ describe("ActivityOverview accessibility and copy regressions", () => {
 		expect(screen.queryByText(/\bai review\b/)).toBeNull();
 	});
 
+	it("does not count hibernated or agentless tasks as working", async () => {
+		vi.clearAllMocks();
+		mockedApi.request.getAllProjectTasks.mockResolvedValue([
+			{
+				projectId: "p1",
+				todoCount: 0,
+				tasks: [
+					{ ...mockTask, id: "t1", status: "in-progress" as const },
+					{ ...mockTask, id: "t2", status: "in-progress" as const, hibernated: true },
+					{ ...mockTask, id: "t3", status: "review-by-ai" as const, hibernated: true },
+					{ ...mockTask, id: "t4", status: "in-progress" as const, worktreePath: "/wt", agentExitedAt: "2026-11-13T10:00:00.000Z", runtimeState: { runtime: "running", updatedAt: 1 } },
+				],
+			},
+		]);
+
+		render(
+			<I18nProvider>
+				<ActivityOverview projects={[mockProject]} navigate={vi.fn()} dispatch={vi.fn()} bellCounts={new Map()} />
+			</I18nProvider>,
+		);
+
+		expect(await screen.findByText("1 agent working")).toBeInTheDocument();
+		expect(screen.queryByText(/in AI review/)).toBeNull();
+	});
+
+	it("lists hibernated and agentless tasks in a working status as parked rows, without a working label", async () => {
+		vi.clearAllMocks();
+		mockedApi.request.getAllProjectTasks.mockResolvedValue([
+			{
+				projectId: "p1",
+				todoCount: 0,
+				tasks: [
+					{ ...mockTask, id: "t1", title: "Live work", status: "in-progress" as const },
+					{ ...mockTask, id: "t2", title: "Sleeping work", status: "in-progress" as const, hibernated: true },
+					{ ...mockTask, id: "t3", title: "Sleeping review", status: "review-by-ai" as const, hibernated: true },
+					{ ...mockTask, id: "t4", title: "Exited work", status: "in-progress" as const, worktreePath: "/wt", agentExitedAt: "2026-11-13T10:00:00.000Z", runtimeState: { runtime: "running", updatedAt: 1 } },
+				],
+			},
+		]);
+
+		render(
+			<I18nProvider>
+				<ActivityOverview projects={[mockProject]} navigate={vi.fn()} dispatch={vi.fn()} bellCounts={new Map()} />
+			</I18nProvider>,
+		);
+
+		expect(await screen.findByText("Sleeping work")).toBeInTheDocument();
+		expect(screen.getByText("Sleeping review")).toBeInTheDocument();
+		expect(screen.getByText("Exited work")).toBeInTheDocument();
+		// The live task stays summarized, never a titled row.
+		expect(screen.queryByText("Live work")).toBeNull();
+		expect(screen.getAllByTestId("activity-hibernated-badge")).toHaveLength(2);
+		expect(screen.getByTestId("activity-no-agent-badge")).toBeInTheDocument();
+		expect(screen.getByText("1 agent working")).toBeInTheDocument();
+		// Parked rows keep their column label, muted instead of status-coloured; the live task is only in the summary.
+		const labels = [...screen.getAllByText("Agent is Working"), screen.getByText("AI Review")];
+		expect(labels).toHaveLength(3);
+		for (const label of labels) {
+			expect(label).toHaveClass("text-fg-muted");
+			expect(label.getAttribute("style") ?? "").not.toContain("color");
+		}
+	});
+
+	it("keeps a shutting-down in-progress task out of the rows", async () => {
+		vi.clearAllMocks();
+		mockedApi.request.getAllProjectTasks.mockResolvedValue([
+			{
+				projectId: "p1",
+				todoCount: 0,
+				tasks: [{ ...mockTask, id: "t1", title: "Closing work", status: "in-progress" as const, shuttingDown: true }],
+			},
+		]);
+
+		render(
+			<I18nProvider>
+				<ActivityOverview projects={[mockProject]} navigate={vi.fn()} dispatch={vi.fn()} bellCounts={new Map()} />
+			</I18nProvider>,
+		);
+
+		await screen.findByText("My Project");
+		expect(screen.queryByText("Closing work")).toBeNull();
+		expect(screen.queryByTestId("activity-row-complete")).toBeNull();
+	});
+
 	it("keeps the drag affordance out of the tab order and off the accessibility tree", async () => {
 		vi.clearAllMocks();
 		mockedApi.request.getAllProjectTasks.mockResolvedValue([{ projectId: "p1", tasks: [mockTask], todoCount: 0 }]);
@@ -873,6 +991,36 @@ describe("ActivityOverview — spaces grouping", () => {
 		await waitFor(() => expect(screen.getByTestId("space-header-sp_a")).toHaveTextContent("Client X"));
 		expect(within(screen.getByTestId("space-group-sp_a")).getByText("My Project")).toBeInTheDocument();
 		expect(within(screen.getByTestId("space-group-rest")).getByText("Loose Project")).toBeInTheDocument();
+	});
+
+	it("leaves hibernated tasks out of a space header's working count", async () => {
+		vi.clearAllMocks();
+		mockedApi.request.getAllProjectTasks.mockResolvedValue([
+			{
+				projectId: "p1",
+				todoCount: 0,
+				tasks: [
+					{ ...mockTask, id: "t1", status: "in-progress" as const },
+					{ ...mockTask, id: "t2", status: "in-progress" as const, hibernated: true },
+					{ ...mockTask, id: "t3", status: "review-by-ai" as const, hibernated: true },
+				],
+			},
+		]);
+		(mockedApi.request.getSpaces as ReturnType<typeof vi.fn>).mockResolvedValue({
+			version: 1,
+			spaces: [{ id: "sp_a", name: "Client X", parentId: null, projectIds: ["p1"], createdAt: 1 }],
+			order: ["sp_a"],
+		});
+
+		render(
+			<I18nProvider>
+				<ActivityOverview projects={[mockProject]} navigate={vi.fn()} dispatch={vi.fn()} bellCounts={new Map()} />
+			</I18nProvider>,
+		);
+
+		const header = await screen.findByTestId("space-header-sp_a");
+		await waitFor(() => expect(header).toHaveTextContent("1 working"));
+		expect(header).not.toHaveTextContent("3 working");
 	});
 });
 

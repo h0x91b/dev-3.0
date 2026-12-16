@@ -4,6 +4,7 @@ import { useNarrowViewport } from "./hooks/useNarrowViewport";
 import { useT } from "./i18n";
 import type { TranslationKey } from "./i18n";
 import { clearanceListeners, clearanceNodes } from "./toast-clearance";
+import { Z_LAYER } from "./z-layers";
 
 /**
  * `agent` is not a severity — it marks traffic between two agents with no human
@@ -621,8 +622,8 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 	return (
 		<div
 			data-toast-stack=""
-			className="fixed right-0 z-[55] flex flex-col gap-5 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-2 pb-4 pointer-events-none"
-			style={{ top: stackTop, maxHeight: `calc(100dvh - ${stackTop}px)` }}
+			className="fixed right-0 flex flex-col gap-5 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-2 pb-4 pointer-events-none"
+			style={{ top: stackTop, maxHeight: `calc(100dvh - ${stackTop}px)`, zIndex: Z_LAYER.toast }}
 		>
 			{/* Pinned above the transient pile, separated by twice the intra-group gap so
 			    the two read as "a decision waiting for you" and "things that just
@@ -659,6 +660,8 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 				<div className="flex justify-center">
 					<button
 						type="button"
+						// A press must not pull focus out of the modal the toasts float over.
+						onMouseDown={(event) => event.preventDefault()}
 						onClick={dismissAll}
 						onMouseEnter={() => setStackInteraction("hovered", true)}
 						onMouseLeave={() => setStackInteraction("hovered", false)}

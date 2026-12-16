@@ -16,6 +16,13 @@ vi.mock("../scheduled-message-scheduler", () => ({
 	sendMessageImmediately: (...args: unknown[]) => sendMessageImmediately(...args),
 }));
 
+const resolveTaskAcrossProjects = vi.fn();
+const isSeqSharedOnBoard = vi.fn();
+vi.mock("../cli-socket/task-resolution", () => ({
+	resolveTaskAcrossProjects: (...args: unknown[]) => resolveTaskAcrossProjects(...args),
+	isSeqSharedOnBoard: (...args: unknown[]) => isSeqSharedOnBoard(...args),
+}));
+
 const pushCliToast = vi.fn();
 const pushCliAttention = vi.fn();
 vi.mock("../rpc-handlers", () => ({
@@ -49,6 +56,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	resetAgentSessionRecordsForTests();
 	getProject.mockResolvedValue(project);
+	resolveTaskAcrossProjects.mockResolvedValue(null);
 	sendMessageImmediately.mockResolvedValue({ status: "delivered", spilledPath: null });
 });
 
@@ -266,7 +274,7 @@ describe("deliverLaunchHandoff — a launched Claude session", () => {
 
 	beforeEach(() => {
 		getTask.mockResolvedValue(claudeTask());
-		noteAgentLaunched("child-1234", SESSION, { startReceipts: true });
+		noteAgentLaunched("child-1234", SESSION, { startReceipts: true }, 0);
 	});
 
 	it("types nothing while the session has not started — badges the card, then gives up with a toast", async () => {
@@ -322,8 +330,8 @@ describe("deliverLaunchHandoff — a launched Claude session", () => {
 		const result = await runWithClock((elapsed) => {
 			if (elapsed === 10_000) {
 				getTask.mockResolvedValue(liveTask({ sessionState: { panes: [{ paneId: "%2", sessionId: "relaunch", agentCmd: "claude" }] } }));
-				noteAgentLaunched("child-1234", "relaunch", { startReceipts: true });
-				noteAgentSessionStarted("child-1234", "relaunch", "%2");
+				noteAgentLaunched("child-1234", "relaunch", { startReceipts: true }, 10_000);
+				noteAgentSessionStarted("child-1234", "relaunch", "%2", 10_000);
 			}
 		});
 		expect(result).toBe(false);
@@ -349,5 +357,300 @@ describe("deliverLaunchHandoff — a launched Claude session", () => {
 		resetAgentSessionRecordsForTests();
 		await expect(runWithClock()).resolves.toBe(true);
 		expect(sendMessageImmediately.mock.calls[0]![2]).toBeNull();
+	});
+});
+
+// A launched agent that dies at start leaves a bare shell in the pane. The note must never be
+// typed into it, and the launching agent must hear that its launch failed.
+describe("deliverLaunchHandoff — a launch without start receipts (Codex style)", () => {
+	const LAUNCH = "random-launch-id";
+	const codexTask = () => liveTask({ seq: 12, sessionState: { panes: [{ paneId: "%1", sessionId: "thread-1", agentCmd: "codex" }] } });
+	const launcher = { id: "parent", seq: 7, status: "in-progress" };
+
+	let clock = 0;
+	/** Clock at each send, so a test can say WHEN the note was typed. */
+	let sentAt: number[] = [];
+
+	function run(onTick: (elapsedMs: number) => void = () => {}) {
+		return deliverLaunchHandoff({
+			projectId: "p1",
+			childTaskId: "child-1234",
+			source,
+			sleep: async (ms) => {
+				clock += ms;
+				onTick(clock);
+			},
+			now: () => clock,
+		});
+	}
+	const handoffCalls = () => sendMessageImmediately.mock.calls.filter((call) => call[4]?.subject === HANDOFF_SUBJECT);
+	const launcherCalls = () => sendMessageImmediately.mock.calls.filter((call) => call[4]?.subject !== HANDOFF_SUBJECT);
+
+	beforeEach(() => {
+		clock = 0;
+		sentAt = [];
+		getTask.mockResolvedValue(codexTask());
+		resolveTaskAcrossProjects.mockResolvedValue({ project, task: launcher });
+		sendMessageImmediately.mockImplementation(async () => {
+			sentAt.push(clock);
+			return { status: "delivered", spilledPath: null };
+		});
+	});
+
+	it("types nothing when the wrapper exits with code 2 right after the start, and tells the launcher once", async () => {
+		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
+		const result = await run((elapsed) => {
+			if (elapsed === 1_000) noteAgentExited("child-1234", LAUNCH, 2, 1_000);
+		});
+
+		expect(result).toBe(false);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+		const [task, text, target, from, opts] = launcherCalls()[0]!;
+		expect(task).toBe(launcher);
+		expect(text).toContain("code 2");
+		expect(text).toContain("<seq:12>");
+		expect([target, from]).toEqual([null, null]);
+		expect(opts).toEqual({ subject: "Launch of <seq:12> failed", origin: "dev3" });
+		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "error", message: expect.stringContaining("exited") }));
+	});
+
+	// The launcher is usually a busy agent the user is typing into: its message queues like any other.
+	it("leaves the launcher message at the default hold", async () => {
+		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
+		noteAgentExited("child-1234", LAUNCH, 2, 0);
+		await run();
+		expect(launcherCalls()[0]![4]).not.toHaveProperty("hold");
+	});
+
+	it("qualifies the task reference when the launcher is on another project", async () => {
+		resolveTaskAcrossProjects.mockResolvedValue({ project: { id: "other-project" }, task: launcher });
+		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
+		noteAgentExited("child-1234", LAUNCH, 2, 0);
+		await run();
+		expect(launcherCalls()[0]![4].subject).toBe("Launch of <seq:p1/12> failed");
+	});
+
+	describe("for a variant task", () => {
+		beforeEach(() => {
+			getTask.mockResolvedValue({ ...codexTask(), variantIndex: 2 });
+			noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
+			noteAgentExited("child-1234", LAUNCH, 2, 0);
+		});
+
+		it("names the variant while its seq is shared with a sibling", async () => {
+			isSeqSharedOnBoard.mockResolvedValue(true);
+			await run();
+			expect(launcherCalls()[0]![4].subject).toBe("Launch of <seq:12> (variant 2) failed");
+			expect(launcherCalls()[0]![1]).toContain("<seq:12> (variant 2)");
+		});
+
+		it("keeps the plain ref once the survivor is the only task on its seq", async () => {
+			isSeqSharedOnBoard.mockResolvedValue(false);
+			await run();
+			expect(launcherCalls()[0]![4].subject).toBe("Launch of <seq:12> failed");
+		});
+	});
+
+	it("types into a live launch only after the settle window, with no pane to aim at", async () => {
+		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
+		await expect(run()).resolves.toBe(true);
+		expect(handoffCalls()).toHaveLength(1);
+		expect(sentAt).toEqual([5_000]);
+		expect(handoffCalls()[0]![2]).toBeNull();
+		expect(launcherCalls()).toHaveLength(0);
+	});
+
+	it("aims at the main agent, never at a pane a stray receipt named", async () => {
+		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
+		noteAgentSessionStarted("child-1234", LAUNCH, "%9", 100);
+		await expect(run()).resolves.toBe(true);
+		expect(handoffCalls()[0]![2]).toBeNull();
+	});
+
+	it("does not type if the agent dies inside the settle window", async () => {
+		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
+		const result = await run((elapsed) => {
+			if (elapsed === 4_000) noteAgentExited("child-1234", LAUNCH, 1, 4_000);
+		});
+		expect(result).toBe(false);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+	});
+
+	it("abandons, and tells the launcher, when a newer launch replaces the one it waited for", async () => {
+		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
+		const result = await run((elapsed) => {
+			if (elapsed === 2_000) noteAgentLaunched("child-1234", "newer-launch", { startReceipts: false }, 2_000);
+		});
+		expect(result).toBe(false);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()[0]![1]).toContain("restarted");
+	});
+
+	it("keeps today's rule when no launch was ever recorded: types at once, tells nobody", async () => {
+		await expect(run()).resolves.toBe(true);
+		expect(sentAt).toEqual([0]);
+		expect(handoffCalls()[0]![2]).toBeNull();
+		expect(launcherCalls()).toHaveLength(0);
+	});
+
+	it("messages the launcher when a fresh Claude launch exits before its SessionStart", async () => {
+		const SESSION = "11111111-2222-4333-8444-555555555555";
+		getTask.mockResolvedValue(liveTask({ seq: 12, sessionState: { panes: [{ paneId: "%1", sessionId: SESSION, agentCmd: "claude" }] } }));
+		noteAgentLaunched("child-1234", SESSION, { startReceipts: true }, 0);
+		await run((elapsed) => {
+			if (elapsed === 2_000) noteAgentExited("child-1234", SESSION, 1, 2_000);
+		});
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("code 1");
+	});
+
+	it("messages the launcher when the agent never becomes ready", async () => {
+		getTask.mockResolvedValue(liveTask({ seq: 12, preparing: true }));
+		await expect(run()).resolves.toBe(false);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("never became ready");
+	});
+
+	it("stays silent towards the launcher when the child itself was completed or cancelled", async () => {
+		getTask.mockResolvedValue(liveTask({ status: "cancelled" }));
+		await expect(run()).resolves.toBe(false);
+		expect(sendMessageImmediately).not.toHaveBeenCalled();
+	});
+
+	it("still toasts and returns false when the launcher cannot be messaged", async () => {
+		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
+		noteAgentExited("child-1234", LAUNCH, 2, 0);
+		sendMessageImmediately.mockRejectedValue(new Error("Cannot send a message to a completed or cancelled task"));
+		await expect(run()).resolves.toBe(false);
+		expect(pushCliToast).toHaveBeenCalledTimes(1);
+	});
+
+	it("skips the message when the launching task is gone", async () => {
+		resolveTaskAcrossProjects.mockResolvedValue(null);
+		noteAgentLaunched("child-1234", LAUNCH, { startReceipts: false }, 0);
+		noteAgentExited("child-1234", LAUNCH, 2, 0);
+		await expect(run()).resolves.toBe(false);
+		expect(sendMessageImmediately).not.toHaveBeenCalled();
+		expect(pushCliToast).toHaveBeenCalledTimes(1);
+	});
+});
+
+// A Claude resume sends no SessionStart (the hook matcher excludes it), so it is registered under a
+// launch id per invocation without start receipts and typed into after the settle window.
+describe("deliverLaunchHandoff — a Claude resume", () => {
+	const CONVERSATION = "99999999-2222-4333-8444-555555555555";
+	const resumedTask = () => liveTask({ seq: 12, sessionState: { panes: [{ paneId: "%1", sessionId: CONVERSATION, agentCmd: "claude" }] } });
+	const launcher = { id: "parent", seq: 7, status: "in-progress" };
+
+	let clock = 0;
+	let sentAt: number[] = [];
+
+	function run(onTick: (elapsedMs: number) => void = () => {}) {
+		return deliverLaunchHandoff({
+			projectId: "p1",
+			childTaskId: "child-1234",
+			source,
+			sleep: async (ms) => {
+				clock += ms;
+				onTick(clock);
+			},
+			now: () => clock,
+		});
+	}
+	const handoffCalls = () => sendMessageImmediately.mock.calls.filter((call) => call[4]?.subject === HANDOFF_SUBJECT);
+	const launcherCalls = () => sendMessageImmediately.mock.calls.filter((call) => call[4]?.subject !== HANDOFF_SUBJECT);
+
+	beforeEach(() => {
+		clock = 0;
+		sentAt = [];
+		getTask.mockResolvedValue(resumedTask());
+		resolveTaskAcrossProjects.mockResolvedValue({ project, task: launcher });
+		sendMessageImmediately.mockImplementation(async () => {
+			sentAt.push(clock);
+			return { status: "delivered", spilledPath: null };
+		});
+	});
+
+	it("types into the main agent after the settle window, whatever an earlier run of the same conversation left behind", async () => {
+		noteAgentLaunched("child-1234", CONVERSATION, { startReceipts: true }, 0);
+		noteAgentSessionStarted("child-1234", CONVERSATION, "%old", 100);
+		noteAgentExited("child-1234", CONVERSATION, 0, 200);
+		noteAgentLaunched("child-1234", "resume-launch-1", { startReceipts: false }, 1_000);
+		clock = 1_000;
+
+		await expect(run()).resolves.toBe(true);
+		expect(sentAt).toEqual([6_000]);
+		expect(handoffCalls()[0]![2]).toBeNull();
+		expect(launcherCalls()).toHaveLength(0);
+	});
+
+	it("abandons, and tells the launcher, when the resume exits inside the settle window", async () => {
+		noteAgentLaunched("child-1234", "resume-launch-1", { startReceipts: false }, 0);
+		await expect(run((elapsed) => {
+			if (elapsed === 2_000) noteAgentExited("child-1234", "resume-launch-1", 2, 2_000);
+		})).resolves.toBe(false);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("code 2");
+	});
+
+	// The same conversation resumed again gets a new launch id, even in the very same millisecond.
+	it("abandons as restarted when the task is resumed again under the same conversation", async () => {
+		noteAgentLaunched("child-1234", "resume-launch-1", { startReceipts: false }, 0);
+		const result = await run((elapsed) => {
+			if (elapsed === 3_000) noteAgentLaunched("child-1234", "resume-launch-2", { startReceipts: false }, 0);
+		});
+		expect(result).toBe(false);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()[0]![1]).toContain("restarted");
+	});
+});
+
+// A launch that ran no agent parks the task's panes or leaves none. Whatever the receipts say, nothing can take the note.
+describe("deliverLaunchHandoff — a launch that ran no agent", () => {
+	const launcher = { id: "parent", seq: 7, status: "in-progress" };
+	const parkedTask = (agentCmd = "claude") =>
+		liveTask({ seq: 12, sessionState: { panes: [{ paneId: null, parked: true, sessionId: "conv-1", agentCmd }] } });
+
+	beforeEach(() => {
+		resolveTaskAcrossProjects.mockResolvedValue({ project, task: launcher });
+	});
+
+	function run() {
+		let clock = 0;
+		return deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source, sleep: async (ms) => { clock += ms; }, now: () => clock });
+	}
+
+	it.each([
+		["with no launch record (an app restart)", () => {}],
+		["with a live-looking launch record", () => noteAgentLaunched("child-1234", "old-launch", { startReceipts: false }, 0)],
+	])("types nothing and tells the launcher, %s", async (_, arrange) => {
+		arrange();
+		getTask.mockResolvedValue(parkedTask());
+		await expect(run()).resolves.toBe(false);
+		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
+		const [, text, , , opts] = sendMessageImmediately.mock.calls[0]!;
+		expect(opts.subject).toBe("Launch of <seq:12> failed");
+		expect(text).toContain("no agent is running");
+		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "error", message: expect.stringContaining("no agent is running") }));
+	});
+
+	it("abandons at once when nothing is saved for the task, as after a reopen that fell back to a shell", async () => {
+		getTask.mockResolvedValue(liveTask({ seq: 12, sessionState: undefined }));
+		await expect(run()).resolves.toBe(false);
+		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
+		const [, text, , , opts] = sendMessageImmediately.mock.calls[0]!;
+		expect(opts.subject).toBe("Launch of <seq:12> failed");
+		expect(text).toContain("no agent is running");
+		expect(getTask).toHaveBeenCalledTimes(1);
+	});
+
+	it("covers an agy pane too, which would otherwise type into the shell on its saved session id", async () => {
+		getTask.mockResolvedValue(parkedTask("agy"));
+		await expect(run()).resolves.toBe(false);
+		expect(sendMessageImmediately.mock.calls.every((call) => call[4]?.subject !== HANDOFF_SUBJECT)).toBe(true);
 	});
 });

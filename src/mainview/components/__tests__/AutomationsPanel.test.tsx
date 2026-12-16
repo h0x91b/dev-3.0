@@ -13,6 +13,7 @@ vi.mock("../../rpc", () => ({
 			deleteAutomation: vi.fn(),
 			runAutomationNow: vi.fn(),
 			getAgents: vi.fn(() => Promise.resolve([])),
+			checkAgentAvailability: vi.fn(() => Promise.resolve([])),
 		},
 	},
 	isElectrobun: true,

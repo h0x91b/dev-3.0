@@ -16,8 +16,8 @@ import type {
 	ProjectClaudeLogin,
 } from "../../shared/agent-accounts";
 import type { ClaudeApiProfileDraft } from "../agent-accounts";
-import { isAgentDirAccountKind, isAutoAccountId, isRoutableAccountKind, parseEnvLines, shortCodexWorkspaceId, type ProjectClaudeBackend, type RoutableAccountKind } from "../../shared/agent-accounts";
-import { exclusionKey, systemLoginExclusionKey, type AutoAccountPreview } from "../../shared/account-routing";
+import { ROUTABLE_ACCOUNT_KINDS, isAgentDirAccountKind, isAutoAccountId, isRoutableAccountKind, parseEnvLines, shortCodexWorkspaceId, type ProjectClaudeBackend, type RoutableAccountKind } from "../../shared/agent-accounts";
+import { autoDefaultApplies, exclusionKey, systemLoginExclusionKey, type AutoAccountPreview } from "../../shared/account-routing";
 import { previewAutoAccount as previewAutoAccountNow } from "../account-router";
 import { loadSettings, saveSettings } from "../settings";
 import { pinnedClaudeConfigDir } from "../../shared/claude-config-dir";
@@ -45,11 +45,10 @@ function accountLogDetails(account: AgentAccount) {
 async function listAgentAccounts(): Promise<AgentAccountsState> {
 	log.info("→ listAgentAccounts");
 	const state = await accounts.listAgentAccounts();
-	const autoDefault = (await loadSettings()).autoAccountDefault;
-	if (autoDefault?.claude) state.claude.autoDefault = true;
-	if (autoDefault?.codex) state.codex.autoDefault = true;
-	const excluded = (await loadSettings()).autoAccountExclusions ?? [];
-	for (const kind of ["claude", "codex"] as const) {
+	const settings = await loadSettings();
+	const excluded = settings.autoAccountExclusions ?? [];
+	for (const kind of ROUTABLE_ACCOUNT_KINDS) {
+		if (autoDefaultApplies(kind, settings.autoAccountDefault?.[kind], state)) state[kind].autoDefault = true;
 		const keys = excluded.filter((key) => key === systemLoginExclusionKey(kind) || state[kind].accounts.some((a) => a.id === key));
 		if (keys.length) state[kind].autoExcluded = keys;
 	}
@@ -57,6 +56,7 @@ async function listAgentAccounts(): Promise<AgentAccountsState> {
 		claude: state.claude.accounts.length,
 		omp: state.omp.accounts.length,
 		pi: state.pi.accounts.length,
+		agy: state.agy.accounts.length,
 		codex: {
 			count: state.codex.accounts.length,
 			activeId: state.codex.activeId?.slice(0, 8) ?? null,
@@ -68,7 +68,7 @@ async function listAgentAccounts(): Promise<AgentAccountsState> {
 
 async function importAgentAccount(params: { kind: AgentAccountKind }): Promise<AgentAccount> {
 	log.info("→ importAgentAccount", params);
-	if (isAgentDirAccountKind(params.kind)) throw new Error(`${params.kind} accounts are added with a fresh login, not imported`);
+	if (isAgentDirAccountKind(params.kind) || params.kind === "agy") throw new Error(`${params.kind} accounts are added with a fresh login, not imported`);
 	const account =
 		params.kind === "claude"
 			? await accounts.importCurrentClaudeAccount()
@@ -109,6 +109,17 @@ async function getAgentApiProfileDraft(params: { kind: AgentAccountKind; account
 	return draft;
 }
 
+async function getAgentAccountEnv(params: { kind: AgentAccountKind; accountId: string }): Promise<{ envText: string }> {
+	log.info("→ getAgentAccountEnv", { kind: params.kind, accountId: params.accountId });
+	return { envText: accounts.getAgentAccountEnvText(params.kind, params.accountId) };
+}
+
+async function setAgentAccountEnv(params: { kind: AgentAccountKind; accountId: string; envText: string }): Promise<void> {
+	log.info("→ setAgentAccountEnv", { kind: params.kind, accountId: params.accountId });
+	accounts.setAgentAccountEnvText(params.kind, params.accountId, params.envText);
+	log.info("← setAgentAccountEnv done");
+}
+
 async function updateAgentApiProfile(params: {
 	kind: AgentAccountKind;
 	accountId: string;
@@ -136,10 +147,11 @@ async function updateAgentApiProfile(params: {
 
 /** Start (or join) the in-app sign-in for `kind`. `remoteViewer`: the page asking is
  *  not on the host, so a host-side browser callback cannot reach the user. */
-async function startAccountLogin(params: { kind: AgentAccountKind; remoteViewer: boolean }): Promise<AccountLoginState & { created: boolean }> {
-	log.info("→ startAccountLogin", params);
+async function startAccountLogin(params: { kind: AgentAccountKind; remoteViewer: boolean; accountId?: string }): Promise<AccountLoginState & { created: boolean }> {
+	log.info("→ startAccountLogin", { kind: params.kind, remoteViewer: params.remoteViewer, relogin: params.accountId !== undefined });
+	if (params.accountId !== undefined && params.kind !== "agy") throw new Error("Only an Antigravity account can be signed in again");
 	const before = accountLogins.get(params.kind);
-	const state = await accountLogins.start(params.kind, { remoteViewer: params.remoteViewer });
+	const state = await accountLogins.start(params.kind, { remoteViewer: params.remoteViewer, ...(params.accountId ? { accountId: params.accountId } : {}) });
 	const created = before?.loginId !== state.loginId;
 	log.info("← startAccountLogin", { loginId: state.loginId.slice(0, 8), phase: state.phase, created });
 	return { ...state, created };
@@ -193,6 +205,8 @@ async function setActiveAgentAccount(params: { kind: AgentAccountKind; accountId
 		await accounts.setActiveClaudeAccount(params.accountId);
 	} else if (isAgentDirAccountKind(params.kind)) {
 		await accounts.setActiveAgentDirAccount(params.kind, params.accountId);
+	} else if (params.kind === "agy") {
+		await accounts.setActiveAgyAccount(params.accountId);
 	} else {
 		await accounts.setActiveCodexAccount(params.accountId);
 	}
@@ -224,10 +238,10 @@ async function setAutoAccountExcluded(params: { kind: AgentAccountKind; accountI
 }
 
 /** What Auto would pick for a launch in this project right now. Reserves nothing. */
-async function previewAutoAccount(params: { kind: AgentAccountKind; projectId?: string | null }): Promise<AutoAccountPreview | null> {
+async function previewAutoAccount(params: { kind: AgentAccountKind; projectId?: string | null; model?: string | null }): Promise<AutoAccountPreview | null> {
 	if (!isRoutableAccountKind(params.kind)) return null;
 	const project = params.projectId ? await data.getProject(params.projectId).catch(() => null) : null;
-	return previewAutoAccountNow({ kind: params.kind, exclusions: project?.autoAccountExclusions ?? [] });
+	return previewAutoAccountNow({ kind: params.kind, exclusions: project?.autoAccountExclusions ?? [], model: params.model });
 }
 
 async function removeAgentAccount(params: { kind: AgentAccountKind; accountId: string }): Promise<void> {
@@ -283,7 +297,7 @@ async function getClaudePickLaunches(params: { projectId: string; taskId?: strin
 			? await resolveProjectEnv(await resolveLaunchProject(project, task, worktreePath), worktreePath, { foreignCode: task.foreignCode })
 			: await resolveProjectEnv(project);
 		const projectPath = task ? rootProjectFor(project, task).path : project.path;
-		const target = task && params.resume ? claudeResumePickTarget(task) : null;
+		const target = task && params.resume ? claudeResumePickTarget(project, task) : null;
 		const launch = { projectEnv, projectPath, worktreePath, resume: params.resume === true, sessionId: target?.sessionId ?? undefined };
 		const backend = pinnedClaudeConfigDir(projectEnv.CLAUDE_CONFIG_DIR, homedir(), projectPath) ? projectClaudeBackend(projectEnv) : null;
 		const resolve = async (accountId: string | null | undefined): Promise<ClaudePickLaunch> => {
@@ -340,6 +354,8 @@ export const agentAccountHandlers = {
 	importAgentAccount,
 	addAgentApiProfile,
 	getAgentApiProfileDraft,
+	getAgentAccountEnv,
+	setAgentAccountEnv,
 	updateAgentApiProfile,
 	startAccountLogin,
 	beginAccountLogin,

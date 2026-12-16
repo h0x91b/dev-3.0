@@ -33,6 +33,14 @@ function anyMenuOpen(): boolean {
 	return typeof document !== "undefined" && document.querySelector('[role="menu"], [data-menu-surface]') !== null;
 }
 
+// A `seq:N` / `pr:N` / `owner/repo#N` chip opens its own preview, so the anchor's preview steps aside while it is pointed at.
+// A chip rendered without a preview (`preview={false}`) has nothing to step aside for.
+const REF_CHIP_SELECTOR = ':is([data-task-ref], [data-github-ref]):not([data-task-ref-preview="off"])';
+
+function onRefChip(target: EventTarget | null | undefined): boolean {
+	return target instanceof Element && target.closest(REF_CHIP_SELECTOR) !== null;
+}
+
 function clampPosition(anchorRect: DOMRect) {
 	const vw = window.innerWidth;
 	const vh = window.innerHeight;
@@ -50,6 +58,11 @@ function clampPosition(anchorRect: DOMRect) {
 	if (top < PAD) top = PAD;
 
 	return { top, left };
+}
+
+export interface TerminalPreviewOptions {
+	/** Asked on every open attempt, the reopen after a ref chip yields included; read fresh each time. */
+	canOpen?: (taskId: string) => boolean;
 }
 
 export interface TerminalPreviewState {
@@ -73,7 +86,9 @@ export interface TerminalPreviewState {
  *
  * Attach `anchorRef` to the element used for positioning.
  */
-export function useTerminalPreview() {
+export function useTerminalPreview(options: TerminalPreviewOptions = {}) {
+	const canOpenRef = useRef(options.canOpen);
+	canOpenRef.current = options.canOpen;
 	const [open, setOpen] = useState(false);
 	const [html, setHtml] = useState<string | null>(null);
 	const [loading, setLoading] = useState(false);
@@ -89,6 +104,23 @@ export function useTerminalPreview() {
 	const activeTaskIdRef = useRef<string | null>(null);
 	const activeAnchorRef = useRef<HTMLElement | null>(null);
 	const isDraggingRef = useRef(false);
+	// The anchor whose preview yielded to a ref chip; it comes back when the pointer returns to that anchor's own content.
+	const yieldedRef = useRef<{ taskId: string; anchorEl: HTMLElement } | null>(null);
+	// The document mouseover listener lives only while an anchor is active or yielded, not once per mounted card.
+	const overListenerRef = useRef<((e: MouseEvent) => void) | null>(null);
+	const onOverRef = useRef<(e: MouseEvent) => void>(() => {});
+
+	const syncOverListener = useCallback(() => {
+		const wanted = activeAnchorRef.current !== null || yieldedRef.current !== null;
+		if (wanted && !overListenerRef.current) {
+			const listener = (e: MouseEvent) => onOverRef.current(e);
+			overListenerRef.current = listener;
+			document.addEventListener("mouseover", listener, true);
+		} else if (!wanted && overListenerRef.current) {
+			document.removeEventListener("mouseover", overListenerRef.current, true);
+			overListenerRef.current = null;
+		}
+	}, []);
 
 	const cancelTimers = useCallback(() => {
 		if (openTimerRef.current) {
@@ -115,7 +147,8 @@ export function useTerminalPreview() {
 		activeTaskIdRef.current = null;
 		activeAnchorRef.current = null;
 		setActiveTaskId(null);
-	}, [cancelTimers]);
+		syncOverListener();
+	}, [cancelTimers, syncOverListener]);
 
 	const scheduleClose = useCallback(() => {
 		if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
@@ -144,6 +177,12 @@ export function useTerminalPreview() {
 		// No hover preview on touch / narrow (mobile carousel) viewports.
 		if (!hoverPreviewEnabled()) return;
 		if (anyMenuOpen()) return;
+		if (canOpenRef.current && !canOpenRef.current(taskId)) return;
+		if (onRefChip(target)) {
+			yieldedRef.current = { taskId, anchorEl };
+			syncOverListener();
+			return;
+		}
 		// Already opening or open for this task: just keep it, never restart the poll.
 		if (activeTaskIdRef.current === taskId && activeAnchorRef.current === anchorEl) {
 			cancelClose();
@@ -155,11 +194,13 @@ export function useTerminalPreview() {
 		}
 		activeTaskIdRef.current = taskId;
 		activeAnchorRef.current = anchorEl;
+		syncOverListener();
 
 		openTimerRef.current = setTimeout(() => {
 			if (!anchorEl.isConnected || anyMenuOpen()) {
 				activeTaskIdRef.current = null;
 				activeAnchorRef.current = null;
+				syncOverListener();
 				return;
 			}
 			const gen = ++genRef.current;
@@ -192,6 +233,7 @@ export function useTerminalPreview() {
 	}
 
 	function onMouseLeave() {
+		yieldedRef.current = null;
 		if (openTimerRef.current) {
 			clearTimeout(openTimerRef.current);
 			openTimerRef.current = null;
@@ -202,6 +244,7 @@ export function useTerminalPreview() {
 			activeTaskIdRef.current = null;
 			activeAnchorRef.current = null;
 		}
+		syncOverListener();
 	}
 
 	// Cleanup on unmount
@@ -213,8 +256,30 @@ export function useTerminalPreview() {
 				clearTimeout(pollTimerRef.current);
 				pollTimerRef.current = null;
 			}
+			activeAnchorRef.current = null;
+			yieldedRef.current = null;
+			syncOverListener();
 		};
-	}, [cancelTimers]);
+	}, [cancelTimers, syncOverListener]);
+
+	// mouseenter fires once per anchor, so moves onto and off a ref chip inside it are tracked here.
+	onOverRef.current = (e: MouseEvent) => {
+		const target = e.target;
+		if (!(target instanceof Node)) return;
+		const anchorEl = activeAnchorRef.current;
+		const taskId = activeTaskIdRef.current;
+		if (anchorEl && taskId && anchorEl.contains(target) && onRefChip(target)) {
+			yieldedRef.current = { taskId, anchorEl };
+			close();
+			return;
+		}
+		const yielded = yieldedRef.current;
+		if (yielded && yielded.anchorEl.contains(target) && !onRefChip(target)) {
+			yieldedRef.current = null;
+			syncOverListener();
+			if (yielded.anchorEl.isConnected) onMouseEnter(yielded.taskId, yielded.anchorEl, target);
+		}
+	};
 
 	// Disable previews while a drag-and-drop is in progress.
 	useEffect(() => {

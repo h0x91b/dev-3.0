@@ -1,6 +1,6 @@
 # Narrow the dev3 permissions injected into Claude Code
 
-Superseded in part on 2026-11-15 by `decisions/2026/11/15/codex-dev3-execpolicy-rules.md`: Codex is no longer unchanged — dev3 now writes execpolicy rules that make Codex prompt on the same executing subcommands.
+Superseded in part: Codex is no longer unchanged. On Linux and Windows dev3 writes execpolicy rules that make Codex prompt on the same executing subcommands (`decisions/2026/11/15/codex-dev3-execpolicy-rules.md`); on macOS the dev3 CLI itself refuses them inside Codex's sandbox (`decisions/2026/12/05/codex-sandbox-guard-in-dev3-cli.md`).
 
 ## Context
 

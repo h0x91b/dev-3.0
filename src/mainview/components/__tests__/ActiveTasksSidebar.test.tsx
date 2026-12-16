@@ -292,6 +292,41 @@ function makeTask(overrides?: Partial<Task>): Task {
 			return { ...view, rerenderTasks };
 		}
 
+		it("says PAUSED on the rail word of a hibernated in-progress row", async () => {
+			vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+			vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+				{ height: 273, width: 20, top: 0, left: 0, right: 20, bottom: 273, x: 0, y: 0, toJSON: () => ({}) } as DOMRect,
+			);
+			try {
+				const user = userEvent.setup();
+				renderTasks([
+					makeTask({ id: "t1", status: "in-progress", groupId: null, variantIndex: null }),
+					makeTask({ id: "t2", status: "in-progress", hibernated: true, groupId: null, variantIndex: null }),
+				]);
+				await user.click(screen.getByTestId("sidebar-show-hidden"));
+
+				expect(within(screen.getByTestId("sidebar-status-rail-t1")).getByTestId("task-card-rail-word")).toHaveTextContent("WORKING");
+				expect(within(screen.getByTestId("sidebar-status-rail-t2")).getByTestId("task-card-rail-word")).toHaveTextContent("PAUSED");
+			} finally {
+				vi.restoreAllMocks();
+				vi.unstubAllGlobals();
+			}
+		});
+
+		it("shows no busy sheen on a hibernated task left in a working column", async () => {
+			const user = userEvent.setup();
+			renderTasks([
+				makeTask({ id: "t1", status: "in-progress", groupId: null, variantIndex: null }),
+				makeTask({ id: "t2", status: "in-progress", hibernated: true, groupId: null, variantIndex: null }),
+				makeTask({ id: "t3", status: "review-by-ai", hibernated: true, groupId: null, variantIndex: null }),
+			]);
+			await user.click(screen.getByTestId("sidebar-show-hidden"));
+
+			expect(screen.getByTestId("sidebar-status-rail-t1").querySelector(".animate-rail-flow")).not.toBeNull();
+			expect(screen.getByTestId("sidebar-status-rail-t2").querySelector(".animate-rail-flow")).toBeNull();
+			expect(screen.getByTestId("sidebar-status-rail-t3").querySelector(".animate-rail-flow")).toBeNull();
+		});
+
 		it("leaves hibernated tasks out by default and brings them back with the eye", async () => {
 			const { api } = await import("../../rpc");
 			vi.mocked(api.request.setTaskHidden).mockClear();
@@ -1811,13 +1846,13 @@ describe("ActiveTasksSidebar — space scope", () => {
 		};
 	}
 
-	function renderSidebarWith(allProjects: Project[], spaceId?: string) {
+	function renderSidebarWith(allProjects: Project[], spaceId?: string, tasks: Task[] = [makeTask()]) {
 		return render(
 			<I18nProvider>
 				<ActiveTasksSidebar
 					project={project}
 					spaceId={spaceId}
-					tasks={[makeTask()]}
+					tasks={tasks}
 					allProjects={allProjects}
 					activeTaskId="t1"
 					dispatch={vi.fn()}
@@ -2019,6 +2054,44 @@ describe("ActiveTasksSidebar — space scope", () => {
 		renderSidebarWith([project, otherProject]);
 		// The project's own task list (the props-driven project scope) renders.
 		await waitFor(() => expect(screen.getByText("Привет! как сам?")).toBeInTheDocument());
+	});
+
+	it("project scope lists only the current project's tasks from a mixed space-board store", async () => {
+		const { api } = await import("../../rpc");
+		localStorage.setItem("dev3-sidebar-scope", "project");
+		(api.request.getSpaces as ReturnType<typeof vi.fn>).mockResolvedValueOnce(mockSpaces([["p1", "p2"]]));
+		// Models the mixed space-board store, including tasks appended by taskUpdated pushes.
+		renderSidebarWith([project, otherProject], "sp_0", [
+			makeTask(),
+			makeTask({ id: "t-sibling", projectId: "p2", title: "Sibling task", groupId: "g2" }),
+			makeTask({ id: "t-foreign", projectId: "p3", title: "Foreign task", groupId: "g3" }),
+		]);
+		await waitFor(() => expect(screen.getByTestId("sidebar-scope-space")).not.toHaveAttribute("aria-disabled"));
+		expect(screen.getByText("Привет! как сам?")).toBeInTheDocument();
+		expect(screen.queryByText("Sibling task")).not.toBeInTheDocument();
+		expect(screen.queryByText("Foreign task")).not.toBeInTheDocument();
+	});
+
+	it("space scope shows no tasks while the spaces are still loading", async () => {
+		const { api } = await import("../../rpc");
+		localStorage.setItem("dev3-sidebar-scope", "space");
+		let resolveSpaces: (value: ReturnType<typeof mockSpaces>) => void = () => {};
+		(api.request.getSpaces as ReturnType<typeof vi.fn>).mockReturnValueOnce(
+			new Promise((resolve) => { resolveSpaces = resolve; }),
+		);
+		(api.request.getAllProjectTasks as ReturnType<typeof vi.fn>).mockResolvedValue([
+			{ projectId: "p1", todoCount: 0, tasks: [makeTask({ id: "t-in-space", projectId: "p1", title: "In-space task" })] },
+			{ projectId: "p3", todoCount: 0, tasks: [makeTask({ id: "t-foreign", projectId: "p3", title: "Foreign task" })] },
+		]);
+		renderSidebarWith([project, strangerProject], "sp_0");
+		await waitFor(() => expect(api.request.getAllProjectTasks).toHaveBeenCalled());
+		await act(async () => { await Promise.resolve(); });
+		expect(screen.getByText("Loading tasks from all projects…")).toBeInTheDocument();
+		expect(screen.queryByText("In-space task")).not.toBeInTheDocument();
+		expect(screen.queryByText("Foreign task")).not.toBeInTheDocument();
+		await act(async () => { resolveSpaces(mockSpaces([["p1"]])); });
+		await waitFor(() => expect(screen.getByText("In-space task")).toBeInTheDocument());
+		expect(screen.queryByText("Foreign task")).not.toBeInTheDocument();
 	});
 });
 

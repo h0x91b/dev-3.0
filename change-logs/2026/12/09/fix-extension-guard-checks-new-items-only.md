@@ -1,0 +1,1 @@
+The extension guard now checks only the item an extension just registered instead of rescanning every slot on each change, so loading many extensions no longer slows down quadratically. An undeclared item an extension registers after it has loaded is now removed together with the extension, instead of staying behind in its slot.

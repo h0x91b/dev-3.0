@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { DEV3_AGENT_ID, launchDefault, withoutDev3Agent } from "../../../shared/dev3-agent";
 import type {
 	AgentCheckResult,
 	AgentConfiguration,
@@ -24,7 +25,7 @@ import { toast } from "../../toast";
 import { api } from "../../rpc";
 import { openFilePicker } from "../../folder-picker";
 import type { TFunction, TranslationKey } from "../../i18n";
-import { buildPickerGroups, getModeLeafLabel, getModelGroupLabel, type PickerGroup } from "../../utils/agentPicker";
+import { buildPickerGroups, getModeLeafLabel, getModelGroupLabel, installedAgentsFirst, type PickerGroup } from "../../utils/agentPicker";
 import { useToggleFavorite } from "../../hooks/useToggleFavorite";
 import PresetModelRoles from "./PresetModelRoles";
 import AwsProfilesEditor from "./AwsProfilesEditor";
@@ -88,7 +89,7 @@ type LibrarySelection = { kind: "agent" } | { kind: "preset"; configId: string }
 
 export default function AgentSettingsSection({
 	t,
-	agents,
+	agents: launchAgents,
 	globalSettings,
 	onAgentsChange,
 	onDefaultAgentChange,
@@ -100,6 +101,8 @@ export default function AgentSettingsSection({
 	onFocusPresetHandled,
 }: AgentSettingsSectionProps) {
 	const toggleFavorite = useToggleFavorite(onGlobalSettingsChange);
+	// dev3 may be the default agent, but it has no command or presets to edit and never coordinates.
+	const agents = useMemo(() => withoutDev3Agent(launchAgents), [launchAgents]);
 	const [leanForcedByEnv, setLeanForcedByEnv] = useState(false);
 	useEffect(() => {
 		api.request
@@ -123,10 +126,12 @@ export default function AgentSettingsSection({
 	const [agentSavingId, setAgentSavingId] = useState<string | null>(null);
 	const [agentCopied, setAgentCopied] = useState<{ agentId: string; command: string } | null>(null);
 
-	const selectedDefaultAgent = agents.find(
-		(agent) => agent.id === globalSettings.defaultAgentId,
-	);
-	const defaultAgentConfigs = selectedDefaultAgent?.configurations || [];
+	const shownDefault = launchDefault(globalSettings, globalSettings.experimentalOwnHarness === true);
+	const selectedDefaultAgent = launchAgents.find((agent) => agent.id === shownDefault.agentId);
+	// dev3 has no command line to preview.
+	const defaultAgentConfigs = selectedDefaultAgent?.id === DEV3_AGENT_ID ? [] : selectedDefaultAgent?.configurations || [];
+	// While Own harness is off a dev3 default counts as unset: say which agent launches instead.
+	const dev3DefaultParked = globalSettings.defaultLaunchAgentId === DEV3_AGENT_ID && shownDefault.agentId !== DEV3_AGENT_ID;
 	const coordinatorDefault = coordinatorLaunchDefault(agents, globalSettings);
 
 	const activeAgent = agents.find((agent) => agent.id === activeAgentId) ?? agents[0];
@@ -328,13 +333,13 @@ export default function AgentSettingsSection({
 				</p>
 				<AgentConfigPicker
 					idPrefix="default-agent"
-					agents={agents}
-					agentId={globalSettings.defaultAgentId}
-					configId={globalSettings.defaultConfigId}
+					agents={launchAgents}
+					agentId={shownDefault.agentId}
+					configId={shownDefault.configId}
 					agentAvailability={agentAvailability}
 					pxpipeProxyEnabled={globalSettings.pxpipeProxyEnabled ?? false}
 					onChange={(next) => {
-						if (next.agentId && next.agentId !== globalSettings.defaultAgentId) {
+						if (next.agentId && next.agentId !== shownDefault.agentId) {
 							// Switching provider also resets the config to that agent's
 							// default — the same value the picker just computed, so a
 							// single persist keeps agent + config consistent.
@@ -344,11 +349,16 @@ export default function AgentSettingsSection({
 						}
 					}}
 				/>
+				{dev3DefaultParked && (
+					<p className="text-fg-3 text-xs mt-2" data-testid="default-agent-dev3-off">
+						{t("settings.defaultAgentDev3Off", { agent: selectedDefaultAgent?.name ?? shownDefault.agentId })}
+					</p>
+				)}
 
 {defaultAgentConfigs.length > 0 ? (() => {
 				const selectedConfig =
 					defaultAgentConfigs.find(
-						(config) => config.id === globalSettings.defaultConfigId,
+						(config) => config.id === shownDefault.configId,
 					) ?? defaultAgentConfigs[0];
 				if (!selectedConfig) return null;
 				return (
@@ -360,6 +370,7 @@ export default function AgentSettingsSection({
 							t={t}
 							llmProvider={selectedDefaultAgent?.llmProvider}
 							providerConfig={selectedDefaultAgent?.providerConfig}
+							opencodeProtocol={selectedDefaultAgent?.opencodeProtocol}
 						/>
 					</div>
 				);
@@ -396,7 +407,7 @@ export default function AgentSettingsSection({
 						<Select
 							id="agent-library-agent"
 							value={activeAgent?.id ?? ""}
-							options={agents.map((agent): SelectOption => ({ value: agent.id, label: agent.name }))}
+							options={installedAgentsFirst(agents, agentAvailability).map((agent): SelectOption => ({ value: agent.id, label: agent.name }))}
 							searchable={agents.length > 6}
 							searchPlaceholder={t("settings.filterAgents")}
 							emptyLabel={t("settings.presetSearchEmpty")}
@@ -646,6 +657,7 @@ function ConfigPreviewCard({
 	t,
 	llmProvider,
 	providerConfig,
+	opencodeProtocol,
 }: {
 	config: AgentConfiguration;
 	agentBaseCommand: string;
@@ -653,6 +665,7 @@ function ConfigPreviewCard({
 	t: TFunction;
 	llmProvider?: LlmProvider;
 	providerConfig?: ProviderConfig;
+	opencodeProtocol?: CodingAgent["opencodeProtocol"];
 }) {
 	const tags: { label: string; value: string }[] = [];
 	const isCodex = agentKey(config.baseCommandOverride || agentBaseCommand || "", agentFamily) === "codex";
@@ -691,7 +704,7 @@ function ConfigPreviewCard({
 		});
 	}
 
-	const { command, envLine } = buildCommandPreview(agentBaseCommand, config, llmProvider, providerConfig, agentFamily);
+	const { command, envLine } = buildCommandPreview(agentBaseCommand, config, llmProvider, providerConfig, agentFamily, undefined, opencodeProtocol);
 
 	return (
 		<div className="mt-3 bg-base border border-edge rounded-xl p-3 space-y-2">
@@ -823,6 +836,7 @@ function PresetEditor({
 		agent.providerConfig,
 		agent.agentFamily,
 		catalog ?? undefined,
+		agent.opencodeProtocol,
 	);
 	const baseCommandName = agent.baseCommand.split("/").pop() ?? agent.baseCommand;
 	const modelOptions: SelectOption[] = modelsForAgent(agent).map((model) => ({ value: model, label: model }));
@@ -1289,6 +1303,23 @@ function AgentPane({
 			</div>
 
 			<AgentFamilyField t={t} agent={agent} onChange={onChange} />
+			{agentKey(agent.baseCommand, agent.agentFamily) === "opencode" ? (
+				<Field
+					label={t("settings.openCodeProtocol")}
+					htmlFor={`agent-opencode-protocol-${agent.id}`}
+					hint={t("settings.openCodeProtocolHint")}
+				>
+					<Select
+						id={`agent-opencode-protocol-${agent.id}`}
+						value={agent.opencodeProtocol ?? "v1"}
+						options={[
+							{ value: "v1", label: t("settings.openCodeProtocolV1") },
+							{ value: "v2", label: t("settings.openCodeProtocolV2") },
+						]}
+						onChange={(value) => onChange({ opencodeProtocol: value === "v2" ? "v2" : undefined })}
+					/>
+				</Field>
+			) : null}
 
 			<ProviderSelector
 				t={t}

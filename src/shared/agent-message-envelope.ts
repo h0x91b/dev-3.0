@@ -55,15 +55,10 @@ export function wrapAgentMessage(
 	subject?: string,
 	senderAlone = false,
 ): string {
-	// A record queued before `seqShared` existed only knows it was a variant, so it
-	// keeps the old pessimistic address rather than risking an ambiguous seq.
 	const seqShared = source.seqShared ?? source.variantIndex != null;
-	// `<from-task>` is an address, not a command, so it cannot carry the
-	// `--variant` flag — it keeps the id whenever the seq alone is ambiguous.
-	const ref = seqShared ? source.taskId : formatTaskRefFor(source.seq, source.projectId ?? receiverProjectId, receiverProjectId);
-	// The sender's `<seq:N>` names its own board; the receiver resolves a bare one on its own.
-	const body = qualifyRefsFor(text, source.projectId, receiverProjectId);
-	const shownSubject = subject && qualifyRefsFor(subject, source.projectId, receiverProjectId);
+	const { ref, body: plainBody, subject: shownSubject } = agentMessageView(text, source, receiverProjectId, subject);
+	// A body that closed the envelope early could forge a second sender after it (review 2575 B1).
+	const body = neutralizeEnvelopeTags(plainBody);
 	const lines = [
 		"<dev3-ai-message>",
 		`<from-task>${ref}</from-task>`,
@@ -95,6 +90,28 @@ export function wrapAgentMessage(
 		"</dev3-ai-message>",
 	);
 	return lines.join("\n");
+}
+
+/**
+ * What the receiver is told about a task's message: the sender's address and the body and subject with
+ * `<seq:N>` refs resolved on the receiver's board. The envelope and the harness view's card share it.
+ */
+export function agentMessageView(
+	text: string,
+	source: AgentMessageSource,
+	receiverProjectId: string,
+	subject?: string,
+): { ref: string; body: string; subject?: string } {
+	// A record queued before `seqShared` existed only knows it was a variant, so it
+	// keeps the old pessimistic address rather than risking an ambiguous seq.
+	const seqShared = source.seqShared ?? source.variantIndex != null;
+	// `<from-task>` is an address, not a command, so it cannot carry the
+	// `--variant` flag — it keeps the id whenever the seq alone is ambiguous.
+	const ref = seqShared ? source.taskId : formatTaskRefFor(source.seq, source.projectId ?? receiverProjectId, receiverProjectId);
+	// The sender's `<seq:N>` names its own board; the receiver resolves a bare one on its own.
+	const body = qualifyRefsFor(text, source.projectId, receiverProjectId);
+	const shownSubject = subject ? qualifyRefsFor(subject, source.projectId, receiverProjectId) : undefined;
+	return { ref, body, ...(shownSubject ? { subject: shownSubject } : {}) };
 }
 
 /** An external sender's message as it reaches the envelope: who, and the id to reply to. */
@@ -161,9 +178,10 @@ export function wrapArtifactMessage(
 	].join("\n");
 }
 
-export type PrMergedCompletion = "offered" | "not-offered" | "after-local-work" | "pinned";
+export type PrMergedCompletion = "agent-decides" | "offered" | "not-offered" | "after-local-work" | "pinned";
 
 const PR_MERGED_SENTENCE: Record<PrMergedCompletion, (prNumber: number) => string> = {
+	"agent-decides": (n) => `${formatPrRef(n)} merged. dev3 leaves completing this task to you: if work remains after the merge (rollout, deploy checks, monitoring, a follow-up PR), do it first; once nothing is left, wrap up (final report, notes, report to whoever started you) and request completion with \`dev3 task move --status completed\`.`,
 	offered: (n) => `${formatPrRef(n)} merged. Wrap up now (final report, notes, report to whoever started you); dev3 offers the user task completion after your turn ends, so do not request it yourself.`,
 	"not-offered": (n) => `${formatPrRef(n)} merged. dev3 does not offer completion for this task; continue per your task rules.`,
 	"after-local-work": (n) => `${formatPrRef(n)} merged, but this worktree has uncommitted changes or commits the PR does not include; dev3 offers completion only once they are merged or dropped.`,
@@ -222,7 +240,7 @@ export function wrapPrStatusMessage(input: {
 	notices: readonly PrStatusNotice[];
 	/** Kinds of watch that remain on the task after this message. */
 	remaining: readonly PrWatchUntil[];
-	/** What the merge path does next: offer completion, only post a notice, or wait for local work to land. */
+	/** What the merge path does next: leave completion to the agent, offer it itself, only post a notice, or wait for local work to land. */
 	completion: PrMergedCompletion;
 }): string {
 	const sentences = [...new Set(input.notices.map((notice) => prNoticeSentence(input.prNumber, notice, input.completion)))];

@@ -1,6 +1,7 @@
 import type { Context, Fiber } from "cordis";
 import type { BuiltinPlugin } from "../plugins/runtime";
 import { ARTIFACT_PANEL_ID, ArtifactPanel } from "./artifact-panel";
+import { OUTPUT_PANEL_ID, OutputPanel } from "./output-panel";
 import "./registry";
 
 export const TASK_PANELS_BUILTIN_ID = "builtin:task-panels";
@@ -20,6 +21,13 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					title: (t) => t("artifactViewer.regionLabel"),
 					component: ArtifactPanel,
 					closable: false,
+				});
+				// A dev3 task's dev servers and scripts: opened when one starts, empty for any other task.
+				pluginCtx.taskPanels.register({
+					id: OUTPUT_PANEL_ID,
+					order: 10,
+					title: (t) => t("taskOutput.title"),
+					component: OutputPanel,
 				});
 			},
 		});

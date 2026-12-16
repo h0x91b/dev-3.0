@@ -7,21 +7,26 @@ import { digitTargets, isDigitTargetOnScreen, mixedEntryId, type MixedEntry } fr
 import { digitCoordinator, hasListedActiveTask } from "./utils/coordinatorFinder";
 import { useDigitSpacesFile } from "./mixed-order-store";
 import { api, isElectrobun, getRpcConnectionState } from "./rpc";
+import { onScreen } from "./renderer-heartbeat";
+import { queuedAgentRequests, useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
+import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
 import { useT, useLocale, type TranslationKey } from "./i18n";
 import { useStreamerMode } from "./streamer-mode";
-import { isProjectSilencedForDisplay, setSensitiveProjectIds } from "./sensitive-projects";
+import { isProjectSilencedForDisplay, releaseSensitiveProjectWaiters, setSensitiveProjectIds, whenSensitiveProjectsKnown } from "./sensitive-projects";
 import { statusKey } from "./i18n/status";
 import { columnAgentFailureCopy } from "./utils/columnAgentFailureToast";
 import { preparationFailureMessage } from "./utils/preparationFailureMessage";
 import { handleMenuAction } from "./menuRouter";
 import { trackPageView, trackEvent, registerAgents } from "./analytics";
-import type { AgentLaunchChoice, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus, UpdateChangelog } from "../shared/types";
+import type { AgentLaunchChoice, ApprovalRequester, AgentsStoreNotice, AgentLaunchRequest, AppRPCSchema, CliToastMessageKey, BoardCopyFailureReason, GlobalSettings as GlobalSettingsType, Project, RemoteAccessStatus, RemoteNetInterface, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, LiveArtifact, SharedArtifact, SharedImage, StaleTmuxServer, Task, TaskDialogSubject, TaskStatus } from "../shared/types";
+import { isDev3Variant } from "../shared/dev3-agent";
 import { ACTIVE_STATUSES, DEFAULT_COMPLETION_OFFER_STYLE, hasGitWorkflow, orderProjectsForDisplay, getTaskTitle } from "../shared/types";
 import type { DeepLinkNav } from "../shared/deep-link";
 import { useGlobalShortcut } from "./hooks/useGlobalShortcut";
 import { useAgents } from "./hooks/useAgents";
+import { useUpdateAnnouncements } from "./hooks/useUpdateAnnouncements";
 import { isRemote } from "./utils/platform";
 import { isTypingContext } from "./utils/typing-context";
 import { installHorizontalWheelBridge } from "./utils/horizontal-wheel";
@@ -52,10 +57,12 @@ import ViewportLab from "./components/ViewportLab";
 import NativePaneLayoutLab from "./labs/native-pane/NativePaneLayoutLab";
 import { setToastSuppressed, taskToastContext, ToastHost, toast, type ToastEntry, type ToastOrigin } from "./toast";
 import { toastClearanceRef } from "./toast-clearance";
-import { getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle } from "./completion-offers";
+import { completionOfferTitle, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
 import { agentMessageToast, type AgentMessageDetail, type AgentToastEnd } from "./agent-message-toast";
 import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agent-path-toast";
+import { getPluginsSnapshot, subscribePlugins } from "./plugins/runtime";
+import { showExtensionTrustNotice } from "./plugins/trust-notice";
 import { showAgentsStoreNoticeToast } from "./agents-store-notice-toast";
 import { useSpaces } from "./useSpaces";
 import { noteTrafficArrival } from "./agent-traffic";
@@ -94,6 +101,7 @@ import LaunchLocationGate from "./components/LaunchLocationGate";
 import { initTaskSoundPlayback, playTaskCompletionSound, playTaskSoundFromPush, setTaskCompletionSoundEnabled } from "./task-sounds";
 import { offerMergeCompletion } from "./utils/offerMergeCompletion";
 import { taskDialogInfoFromSubject } from "./utils/taskDialogInfo";
+import { approvalDialogLinks, approvalRequesterVars, maskSilencedRequester } from "./utils/approvalRequester";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { unsavedWorkWarning } from "./utils/confirmTaskCompletion";
 import { createAgentRequestAbort } from "./utils/agentRequestAbort";
@@ -105,7 +113,8 @@ import { useTaskSwitcher } from "./hooks/useTaskSwitcher";
 import TaskSwitcherOverlay from "./components/TaskSwitcherOverlay";
 import GoToPalette, { type GoToMode } from "./components/GoToPalette";
 import CommandPaletteModal from "./components/CommandPaletteModal";
-import { runCommandSafely, type CommandItem } from "./commands/registry";
+import { runCommandSafely, type PaletteCommand } from "./commands/registry";
+import { isHarnessTaskIn } from "./commands/public";
 import { isBoardMounted, runBoardViewCommand } from "./board-views/view-commands";
 import CoordinatorFinderModal from "./components/CoordinatorFinderModal";
 import OpenInPickerModal from "./components/OpenInPickerModal";
@@ -131,6 +140,7 @@ import { restoreFocusAfterViewer } from "./utils/viewer-focus";
 import { sharedArrivalNoun, type SharedArrivalKind } from "./utils/sharedArrivalNoun";
 import PushEnrollmentInvite from "./components/PushEnrollmentInvite";
 import ArtifactFreezeNotice from "./components/ArtifactFreezeNotice";
+import RunningPeerNotice from "./components/RunningPeerNotice";
 import { setTabCloseGuardEnabled } from "./tab-close-guard";
 import { setDesktopAutoFullscreen } from "./fullscreen";
 
@@ -217,9 +227,15 @@ function App() {
 		dispatch({ type: "addBell", taskId: entry.taskId, reason: entry.message, force: true });
 	}, [dispatch]);
 	const t = useT();
-	const [, setLocale] = useLocale();
+	const [locale, setLocale] = useLocale();
 	const [terminalImmersive, setTerminalImmersive] = useState(false);
-	const terminalImmersiveVisible = terminalImmersive && isTaskTerminalRoute(state.route);
+	const harnessTaskIds = useMemo(
+		() => new Set([state.currentProjectTasks, ...Object.values(state.taskSnapshots)].flat().filter(isDev3Variant).map((task) => task.id)),
+		[state.currentProjectTasks, state.taskSnapshots],
+	);
+	const harnessTaskIdsRef = useRef(harnessTaskIds);
+	harnessTaskIdsRef.current = harnessTaskIds;
+	const terminalImmersiveVisible = terminalImmersive && isTaskTerminalRoute(state.route, harnessTaskIds);
 	const skipNextTerminalCopyResetRef = useRef(false);
 	const skipTerminalCopyReset = terminalImmersiveVisible || skipNextTerminalCopyResetRef.current;
 	const setTerminalImmersiveActive = useCallback((active: boolean) => {
@@ -371,16 +387,26 @@ function App() {
 	const dontShowAgainRef = useRef(dontShowAgain);
 	dontShowAgainRef.current = dontShowAgain;
 
-	// Pending agent requests; only the head is on screen.
+	// Pending agent requests; only the head is ever on screen, and only once the
+	// user has stopped typing and clicking (see unsolicited-dialog-turn.ts).
 	const [agentRequests, setAgentRequests] = useState<(AgentLaunchRequest | SecretRequest)[]>([]);
 	const [confirmBusy, setConfirmBusy] = useState(false);
 	const pendingAgentRequest = agentRequests[0];
+	const agentRequestTurn = useUnsolicitedDialogTurn(pendingAgentRequest?.requestId ?? null, !confirmBusy);
+	const agentRequestOnScreen = !confirmBusy && agentRequestTurn ? pendingAgentRequest : undefined;
+	// Queued but not drawn: while the user's typing is what keeps them off screen,
+	// the heartbeat tells the host, which then keeps their auto-approval from firing.
+	useEffect(() => {
+		queuedAgentRequests.ids = agentRequests.filter((request) => request !== agentRequestOnScreen).map((request) => request.requestId);
+	}, [agentRequests, agentRequestOnScreen]);
+	useEffect(() => () => { queuedAgentRequests.ids = []; }, []);
 
 	// The bun `before-quit` gate asks us to confirm before the app actually quits
 	// (Cmd+Q, menu Quit, dock Quit). We just open the dialog; the real quit
 	// happens when the user confirms via `quitApp`.
 	useEffect(() => {
 		function onShowQuitDialog() {
+			api.request.ackQuitDialog().catch((err) => console.warn("[quit] ackQuitDialog failed; the host quits after its timeout", err));
 			setDontShowAgain(false);
 			setQuitTimerStopped(false);
 			setShowQuitDialog(true);
@@ -417,18 +443,7 @@ function App() {
 		() => localStorage.getItem(TERMINAL_PERF_KEY) === "1",
 	);
 
-	// Silent update indicator
-	const [updateVersion, setUpdateVersion] = useState<string | null>(null);
-	// "What's new" summary for the ready update (features-first), shown in the header popover
-	const [updateChangelog, setUpdateChangelog] = useState<UpdateChangelog | null>(null);
-	// Bumped on every update announcement so a repeat one (same version, user
-	// postponed earlier) re-opens the restart prompt instead of being swallowed
-	// by unchanged `updateVersion` state.
-	const [updateAnnouncement, setUpdateAnnouncement] = useState(0);
-	// Download progress: null = idle, "checking" | "downloading" | "error"
-	const [updateDownloadStatus, setUpdateDownloadStatus] = useState<string | null>(null);
-	const updateStatusShownAtRef = useRef<number>(0);
-	const updateClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const { updateVersion, updateChangelog, updateAnnouncement } = useUpdateAnnouncements();
 
 	// Remote access QR code modal
 	const [remoteQR, setRemoteQR] = useState<RemoteAccessQRData | null>(null);
@@ -551,7 +566,14 @@ function App() {
 	const closeImageViewer = useCallback(() => {
 		const taskId = imageViewerRef.current?.taskId;
 		setImageViewer(null);
-		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId);
+		if (taskId) restoreFocusAfterViewer(() => routeRef.current, taskId, "image");
+	}, []);
+	const filePreviewRef = useRef(filePreview);
+	filePreviewRef.current = filePreview;
+	const closeFilePreview = useCallback(() => {
+		const preview = filePreviewRef.current;
+		setFilePreview(null);
+		if (preview?.taskId && preview.returnFocus !== "opener") restoreFocusAfterViewer(() => routeRef.current, preview.taskId, "file-preview");
 	}, []);
 	// Live for the app's lifetime: the launch dialog this state feeds outlives
 	// every visit to Settings and every provider connect, so a fetch-once
@@ -837,6 +859,7 @@ function App() {
 	const routeRef = useRef<Route>(state.route);
 	useEffect(() => {
 		routeRef.current = state.route;
+		forgetCompletionHandOffUnlessOn(routeTaskId(state.route));
 	}, [state.route]);
 
 	// On the task, an offer waits on its task's strip. Where no strip is on screen
@@ -977,7 +1000,7 @@ function App() {
 	);
 
 	const toggleTerminalImmersive = useCallback(() => {
-		if (!isTaskTerminalRoute(routeRef.current)) return;
+		if (!isTaskTerminalRoute(routeRef.current, harnessTaskIdsRef.current)) return;
 		setTerminalImmersiveActive(!terminalImmersive);
 	}, [setTerminalImmersiveActive, terminalImmersive]);
 
@@ -997,6 +1020,30 @@ function App() {
 
 	const projectsRef = useRef(state.projects);
 	projectsRef.current = state.projects;
+	const taskSnapshotsRef = useRef(state.taskSnapshots);
+	taskSnapshotsRef.current = state.taskSnapshots;
+
+	// A completion dialog's title hands its ask to the task's bar; remember the task the user left.
+	const openTaskFromCompletionAsk = useCallback((taskId: string, projectId: string) => {
+		const fromTaskId = routeTaskId(routeRef.current);
+		startCompletionHandOff(taskId, fromTaskId && fromTaskId !== taskId ? routeRef.current : null);
+		openTaskFromNotification(taskId, projectId);
+	}, [openTaskFromNotification]);
+
+	/**
+	 * Where to go once the user completed `taskId` while viewing it: back to the task
+	 * they left for it through a completion dialog, else their configured home.
+	 */
+	const routeAfterCompletedHere = useCallback((taskId: string): Route | null => {
+		const home = routeAfterTaskClosed(routeRef.current, taskId, getTaskOpenMode());
+		if (!home) return null;
+		const back = takeCompletionReturnRoute(taskId, (id, projectId) => {
+			const task = taskSnapshotsRef.current[projectId]?.find((candidate) => candidate.id === id);
+			return !!task && ACTIVE_STATUSES.includes(task.status) && task.runtimeState?.runtime !== "tearing-down";
+		});
+		return back ?? home;
+	}, []);
+
 	/** True when finishing this task keeps its folder: it has no worktree of its own to destroy. */
 	const keepsTaskFolder = useCallback((projectId: string | undefined, subject: TaskDialogSubject | undefined) => {
 		if (subject?.keepsFolder !== undefined) return subject.keepsFolder;
@@ -1004,15 +1051,13 @@ function App() {
 		return !!project && !hasGitWorkflow(project);
 	}, []);
 
-	// One end of an agent-message toast, looked up at click time: the toast can
-	// outlive the task. A task that is gone says so instead of opening an empty
-	// screen; one that left the active columns opens as its board card, which is
-	// where a finished task lives. Opening never wakes or resumes anything.
-	const openAgentToastEnd = useCallback(
-		async (end: AgentToastEnd) => {
+	// The task a toast points at, looked up at click time (the toast can outlive it):
+	// gone says so, finished or tearing down opens its board card. Never wakes it.
+	const openToastTask = useCallback(
+		async (end: AgentToastEnd, opts?: { asCard?: boolean }) => {
 			const gone = () =>
-				toast.info(t("toast.agent.taskGone", { seq: end.seq }), {
-					context: [`#${end.seq}`, end.title].filter(Boolean).join(" "),
+				toast.info(end.seq ? t("toast.agent.taskGone", { seq: end.seq }) : t("toast.agent.taskGoneUnnumbered"), {
+					context: [end.seq ? `#${end.seq}` : "", end.title].filter(Boolean).join(" "),
 				});
 			if (!projectsRef.current.some((p) => p.id === end.projectId)) {
 				gone();
@@ -1030,7 +1075,9 @@ function App() {
 				gone();
 				return;
 			}
-			const archived = task ? !ACTIVE_STATUSES.includes(task.status) : false;
+			// A task still tearing down keeps an active status but has no workspace to open.
+			const archived = opts?.asCard
+				|| (task ? !ACTIVE_STATUSES.includes(task.status) || task.runtimeState?.runtime === "tearing-down" : false);
 			openTaskFromNotification(end.taskId, end.projectId, { archived });
 		},
 		[openTaskFromNotification, t],
@@ -1038,10 +1085,10 @@ function App() {
 
 
 	useEffect(() => {
-		if (terminalImmersive && !isTaskTerminalRoute(state.route)) {
+		if (terminalImmersive && !isTaskTerminalRoute(state.route, harnessTaskIds)) {
 			setTerminalImmersiveActive(false);
 		}
-	}, [state.route, setTerminalImmersiveActive, terminalImmersive]);
+	}, [state.route, harnessTaskIds, setTerminalImmersiveActive, terminalImmersive]);
 
 	// Deep-link into a Global Settings section (e.g. clicking a proxy-gated
 	// preset in the launch picker dispatches this). Kept as a window event so no
@@ -1399,11 +1446,11 @@ function App() {
 
 	// Run a command from the Cmd+Shift+P action palette against the current route.
 	const runCommand = useCallback(
-		(command: CommandItem) => {
+		(command: PaletteCommand) => {
 			closeNavPalette("command");
-			runCommandSafely(command, { state, dispatch, setLocale, t });
+			runCommandSafely(command, { state, dispatch, setLocale, t }, locale);
 		},
-		[state, dispatch, setLocale, closeNavPalette],
+		[state, dispatch, setLocale, closeNavPalette, locale],
 	);
 
 	// Browser-mode menu bar (`AppMenuBar`) dispatches through the same router as
@@ -1477,7 +1524,7 @@ function App() {
 	useGlobalShortcut(
 		(e) => {
 			if (!e.repeat && matchesShortcut(e, "terminal-fullscreen")) {
-				if (!isTaskTerminalRoute(state.route)) return;
+				if (!isTaskTerminalRoute(state.route, harnessTaskIdsRef.current)) return;
 				e.preventDefault();
 				e.stopPropagation();
 				toggleTerminalImmersive();
@@ -1865,11 +1912,14 @@ function App() {
 
 	// Load projects + restore the last route. Extracted from the mount effect so
 	// the bootstrap "Retry" button can re-run it when a load hangs (remote/mobile).
+	// A failed or hung load must not read as "no project is sensitive" (sensitive-projects.ts).
+	const [projectsFetched, setProjectsFetched] = useState(false);
 	const loadProjects = useCallback(async () => {
 		dispatch({ type: "setLoading", loading: true });
 		try {
 			const projects = await api.request.getProjects();
 			dispatch({ type: "setProjects", projects });
+			setProjectsFetched(true);
 
 			// Restore the last route the user was on (persisted across quit,
 			// reboot, and update restarts). Guard against a stale project route
@@ -1911,6 +1961,7 @@ function App() {
 			try {
 				const projects = await api.request.getProjects();
 				dispatch({ type: "setProjects", projects });
+				setProjectsFetched(true);
 			} catch (err) {
 				console.error("Failed to refresh projects:", err);
 			}
@@ -2044,6 +2095,15 @@ function App() {
 	}, [dispatch, t]);
 
 	useEffect(() => {
+		const notify = () => {
+			const { overview } = getPluginsSnapshot();
+			if (overview) showExtensionTrustNotice(overview, t);
+		};
+		notify();
+		return subscribePlugins(notify);
+	}, [t]);
+
+	useEffect(() => {
 		const onStaleAgentPath = (e: Event) => showStaleAgentPathToast((e as CustomEvent).detail as StaleAgentPathDetail, t);
 		window.addEventListener("rpc:staleAgentPath", onStaleAgentPath);
 		return () => window.removeEventListener("rpc:staleAgentPath", onStaleAgentPath);
@@ -2063,29 +2123,31 @@ function App() {
 	// is clickable and opens that task, honoring the user's task-open-mode.
 	useEffect(() => {
 		function onCliToast(e: Event) {
-			const { taskId, projectId, message, messageKey, level, durationMs, taskSeq, taskTitle, projectName } = (e as CustomEvent).detail as {
+			const { taskId, projectId, message, messageKey, messageParams, level, durationMs, taskSeq, taskTitle, projectName, openAsCard } = (e as CustomEvent).detail as {
 				taskId: string | null;
 				projectId: string | null;
 				message: string;
 				messageKey?: CliToastMessageKey;
+				messageParams?: Record<string, string | number>;
 				level: "info" | "success" | "error";
 				durationMs?: number;
 				taskSeq?: number;
 				taskTitle?: string;
 				projectName?: string;
+				openAsCard?: true;
 			};
 			if (!message) return;
 			if (isProjectSilencedForDisplay(projectId)) return;
 			const onClick =
 				taskId && projectId
-					? () => openTaskFromNotification(taskId, projectId)
+					? () => void openToastTask({ taskId, projectId, seq: String(taskSeq ?? ""), title: taskTitle }, { asCard: openAsCard })
 					: undefined;
 			const context = taskToastContext(taskSeq, projectName, taskTitle);
-			toast[level](messageKey ? t(messageKey) : message, { durationMs, onClick, context, taskId: taskId ?? undefined });
+			toast[level](messageKey ? t(messageKey, messageParams) : message, { durationMs, onClick, context, taskId: taskId ?? undefined });
 		}
 		window.addEventListener("rpc:cliToast", onCliToast);
 		return () => window.removeEventListener("rpc:cliToast", onCliToast);
-	}, [openTaskFromNotification, t]);
+	}, [openToastTask, t]);
 
 	// One agent wrote into another task's agent (`dev3 message` from a worktree).
 	// Its own violet variant and a two-identity source line — the only toast whose
@@ -2110,7 +2172,7 @@ function App() {
 			const trafficOffered = isAgentTrafficVisible();
 			const openTraffic = (recipient: AgentToastEnd) => {
 				if (!trafficOffered || !isAgentTrafficVisible()) {
-					void openAgentToastEnd(recipient);
+					void openToastTask(recipient);
 					return;
 				}
 				// Already there — the shortcut toggles, but a toast has nothing to
@@ -2129,14 +2191,14 @@ function App() {
 				t,
 				projectName: (id) => projectsRef.current.find((p) => p.id === id)?.name,
 				trafficOffered,
-				openEnd: (end) => void openAgentToastEnd(end),
+				openEnd: (end) => void openToastTask(end),
 				openTraffic,
 			});
 			toast.agent(message, opts);
 		}
 		window.addEventListener("rpc:agentMessage", onAgentMessage);
 		return () => window.removeEventListener("rpc:agentMessage", onAgentMessage);
-	}, [openAgentToastEnd, t]);
+	}, [openToastTask, t]);
 
 	useEffect(() => {
 		function onLogChanged(event: Event) {
@@ -2409,7 +2471,6 @@ function App() {
 					fingerprint: fingerprint ?? null,
 					shouldPrompt,
 					shouldNotify,
-					onOpenTask: () => openTaskFromNotification(taskId, projectId),
 					onOffered: () => {
 						withdrawBell = announceCompletionOffer({
 							taskId, projectId, taskTitle, subject,
@@ -2428,8 +2489,7 @@ function App() {
 						// configured home surface: fullscreen open-mode → the board, split
 						// open-mode → the split task view (task deselected). A Kanban board is
 						// left untouched.
-						const openMode = getTaskOpenMode();
-						const dest = routeAfterTaskClosed(routeRef.current, taskId, openMode);
+						const dest = routeAfterCompletedHere(taskId);
 						if (dest) navigate(dest);
 						dispatch({
 							type: "updateTask",
@@ -2484,7 +2544,7 @@ function App() {
 			window.removeEventListener("rpc:branchMerged", onBranchMerged);
 			window.removeEventListener(RPC_STATUS_EVENT, onRpcStatus);
 		};
-	}, [dispatch, navigate, openTaskFromNotification, t, settingsLoaded, completionOfferStyle]);
+	}, [dispatch, navigate, openTaskFromNotification, routeAfterCompletedHere, t, settingsLoaded, completionOfferStyle]);
 
 	// Agent-initiated changes are intentionally visible because they change how
 	// future merge events behave; user toggles in the inspector stay silent.
@@ -2533,9 +2593,13 @@ function App() {
 			taskTitle: string;
 			subject?: TaskDialogSubject;
 			reason?: ApprovalReason;
+			requester?: ApprovalRequester;
 			noTaskView?: boolean;
+			nothingToDestroy?: boolean;
 		}) {
-			const { requestId, taskId, projectId, taskTitle, subject, reason, noTaskView } = request;
+			// A startup replay can arrive before the project list: mask against the real verdict.
+			await whenSensitiveProjectsKnown();
+			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy } = maskSilencedRequester(request);
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
 			let approved = false;
@@ -2554,8 +2618,8 @@ function App() {
 			try {
 				const isNew = !hasCompletionOffer(taskId, "agent");
 				const answer = offerCompletion({
-					taskId, projectId, kind: "agent", ...(reason ? { reason } : {}),
-					dialogInfo: taskDialogInfoFromSubject(taskTitle, subject),
+					taskId, projectId, kind: "agent", ...(reason ? { reason } : {}), ...(requester ? { requester } : {}), ...(nothingToDestroy ? { nothingToDestroy } : {}),
+					dialogInfo: taskDialogInfoFromSubject(taskTitle, projectId, subject, taskId),
 					// Without its own worktree nothing is deleted: the folder outlives the task.
 					keepsFolder: keepsTaskFolder(projectId, subject),
 					...(noTaskView ? { noTaskView } : {}),
@@ -2568,7 +2632,7 @@ function App() {
 				// A dialog ask raises no bell or toast, in either style.
 				if (isNew && !noTaskView) withdrawBell = announceCompletionOffer({
 					taskId, projectId, taskTitle, subject,
-					reason: t("completionStrip.agentTitle"),
+					reason: completionOfferTitle({ kind: "agent", requester }, t),
 				});
 				const result = await answer;
 				// Unanswered on purpose: answering would decide an ask the user never saw. The
@@ -2590,9 +2654,8 @@ function App() {
 				// Leave the task's view BEFORE the worktree is destroyed (same
 				// reasoning as the branch-merged flow above). routeAfterTaskClosed sends
 				// the user to their configured home (fullscreen → board, split → split
-				// task view, deselected).
-				const openMode = getTaskOpenMode();
-				const dest = routeAfterTaskClosed(routeRef.current, taskId, openMode);
+				// task view, deselected), or back to the task they opened this one from.
+				const dest = routeAfterCompletedHere(taskId);
 				if (dest) navigate(dest);
 				dispatch({ type: "clearBell", taskId });
 				trackEvent("task_moved", { to_status: "completed", agent_requested: true });
@@ -2628,7 +2691,7 @@ function App() {
 			window.removeEventListener("rpc:agentCompletionRequested", onAgentCompletionRequested);
 			window.removeEventListener(RPC_STATUS_EVENT, onRpcStatus);
 		};
-	}, [dispatch, navigate, t, keepsTaskFolder]);
+	}, [dispatch, navigate, t, keepsTaskFolder, routeAfterCompletedHere]);
 
 	// Agent-initiated CANCELLATION and RESET requests. Same blocked-CLI contract as the
 	// completion effect above, deliberately its own dialog: cancelling throws the
@@ -2646,6 +2709,7 @@ function App() {
 				toStatus: "cancelled" as const,
 				copy: { title: "app.agentCancellationTitle", message: "app.agentCancellationMessage", confirm: "app.agentCancellationConfirm", cancel: "app.agentCancellationCancel" } as const,
 				folderCopy: { title: "app.agentCancellationTitle", message: "app.agentCancellationMessageFolder", confirm: "app.agentCancellationConfirmFolder", cancel: "app.agentCancellationCancel" } as const,
+				fromTaskCopy: { title: "app.agentCancellationTitleFromTask", intro: "app.agentCancellationIntroFromTask", boardTitle: "app.agentCancellationTitleFromBoard", boardIntro: "app.agentCancellationIntroFromBoard", effect: "app.agentCancellationEffect", folderEffect: "app.agentCancellationEffectFolder", ownIntro: "app.agentCancellationIntro" } as const,
 				listPending: () => api.request.listPendingCancellationRequests({}),
 				respond: (params: { requestId: string; approved: boolean; attachedRepo: string | null }) => api.request.respondToAgentCancellationRequest(params),
 			},
@@ -2654,13 +2718,15 @@ function App() {
 				toStatus: "todo" as const,
 				copy: { title: "app.agentResetTitle", message: "app.agentResetMessage", confirm: "app.agentResetConfirm", cancel: "app.agentResetCancel" } as const,
 				folderCopy: { title: "app.agentResetTitle", message: "task.confirmResetMessageVirtual", confirm: "app.agentResetConfirm", cancel: "app.agentResetCancel" } as const,
+				// Reset copy already says "a dev3 command" asks, so it needs no other-task wording.
+				fromTaskCopy: null,
 				listPending: () => api.request.listPendingResetRequests({}),
 				respond: (params: { requestId: string; approved: boolean; attachedRepo: string | null }) => api.request.respondToAgentResetRequest(params),
 			},
 		];
 		type DialogKind = (typeof kinds)[number];
 
-		async function showDestructiveDialog(kind: DialogKind, request: {
+		async function showDestructiveDialog(kind: DialogKind, pushed: {
 			requestId: string;
 			taskId: string;
 			projectId: string;
@@ -2668,7 +2734,12 @@ function App() {
 			subject?: TaskDialogSubject;
 			branchKept?: boolean;
 			reason?: ApprovalReason;
+			requester?: ApprovalRequester;
+			notRunning?: boolean;
+			nothingToDestroy?: boolean;
 		}) {
+			await whenSensitiveProjectsKnown();
+			const request = maskSilencedRequester(pushed);
 			const { requestId, taskId, projectId, taskTitle, subject, branchKept } = request;
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
@@ -2689,13 +2760,24 @@ function App() {
 					checkedAttachedRepo = expectedAttachedRepo;
 					return status;
 				});
+				const fromTask = request.requester && kind.fromTaskCopy && subject?.seqLabel ? { copy: kind.fromTaskCopy, ...approvalRequesterVars(request.requester, { ...subject, taskId }, projectId) } : null;
+				// No bar to wait on: a task link opens behind the dialog, which stays unanswered.
+				const taskLinks = fromTask ? approvalDialogLinks(fromTask.links, t) : undefined;
+				const nothingToDestroy = request.nothingToDestroy && kind.fromTaskCopy ? t("app.approvalNothingToDestroy") : "";
+				// Reset copy has its own wording for the task state, so only cancellation adds this line.
+				const notRunning = request.notRunning && kind.fromTaskCopy ? t("app.approvalTargetNotRunning") : "";
 				approved = await confirm({
-					title: t(copy.title),
-					message: t(branchKept && copy === kind.copy && kind.toStatus === "todo" ? "app.agentResetMessageBranchKept" : copy.message)
+					title: fromTask ? t(fromTask.crossBoard ? fromTask.copy.boardTitle : fromTask.copy.title, fromTask.vars) : t(copy.title),
+					message: (fromTask
+						? `${t(fromTask.crossBoard ? fromTask.copy.boardIntro : fromTask.copy.intro, fromTask.vars)}${notRunning && ` ${notRunning}`}\n\n${nothingToDestroy || t(copy === kind.copy ? fromTask.copy.effect : fromTask.copy.folderEffect)}`
+						: nothingToDestroy && kind.fromTaskCopy
+							? `${t(kind.fromTaskCopy.ownIntro)}${notRunning && ` ${notRunning}`}\n\n${nothingToDestroy}`
+							: t(branchKept && copy === kind.copy && kind.toStatus === "todo" ? "app.agentResetMessageBranchKept" : copy.message) + (notRunning && `\n\n${notRunning}`))
 						+ (subject?.attachedRepoInFolder ? `\n\n${t("task.attachedWorktreeNote")}` : ""),
-					info: taskDialogInfoFromSubject(taskTitle, subject),
+					info: taskDialogInfoFromSubject(taskTitle, projectId, subject, taskId),
 					...(request.reason ? { reason: request.reason } : {}),
-					confirmLabel: t(copy.confirm),
+					...(taskLinks ? { taskLinks, ...(request.reason?.from && taskLinks.from ? { reasonFrom: taskLinks.from } : {}) } : {}),
+					confirmLabel: t(nothingToDestroy ? kind.folderCopy.confirm : copy.confirm),
 					cancelLabel: t(copy.cancel),
 					danger: true,
 					tone: "danger",
@@ -2847,19 +2929,6 @@ function App() {
 		}).catch((err) => console.error("respondToAgentLaunchRequest failed:", err));
 	}, []);
 
-	// Listen for silent update ready notification
-	useEffect(() => {
-		function onUpdateAvailable(e: Event) {
-			const { version, changelog } = (e as CustomEvent).detail as { version: string; changelog?: UpdateChangelog };
-			setUpdateVersion(version);
-			setUpdateChangelog(changelog ?? null);
-			setUpdateDownloadStatus(null); // clear download indicator once ready
-			setUpdateAnnouncement((n) => n + 1);
-		}
-		window.addEventListener("rpc:updateAvailable", onUpdateAvailable);
-		return () => window.removeEventListener("rpc:updateAvailable", onUpdateAvailable);
-	}, []);
-
 	// Open the in-app About dialog when the native menu's "About" item is clicked.
 	useEffect(() => {
 		function onShowAbout(e: Event) {
@@ -2970,6 +3039,8 @@ function App() {
 				? route.projectId
 				: null;
 		const taskId = routeTaskId(route);
+		onScreen.projectId = projectId;
+		onScreen.taskId = taskId;
 		void api.request.setActiveContext?.({ projectId, taskId })?.catch?.(() => { /* best-effort */ });
 	}, [state.route]);
 
@@ -2977,8 +3048,9 @@ function App() {
 	// Publish the sensitive ids so surfaces that only know a projectId (tmux
 	// sessions, notification payloads) can ask for the privacy verdict.
 	useEffect(() => {
-		setSensitiveProjectIds(state.projects.filter((p) => p.sensitive).map((p) => p.id));
-	}, [state.projects]);
+		setSensitiveProjectIds(state.projects.filter((p) => p.sensitive).map((p) => p.id), projectsFetched);
+		if (!state.loading) releaseSensitiveProjectWaiters();
+	}, [state.projects, projectsFetched, state.loading]);
 
 	// Report streamer mode + the sensitive projects so the backend drops the OS
 	// notifications no renderer gate can intercept. Streamer mode is per-client
@@ -3070,37 +3142,6 @@ function App() {
 		}
 		window.addEventListener("rpc:automationRunsMissed", onAutomationRunsMissed);
 		return () => window.removeEventListener("rpc:automationRunsMissed", onAutomationRunsMissed);
-	}, []);
-
-	// Listen for update download progress (minimum 5s display time)
-	useEffect(() => {
-		const MIN_DISPLAY_MS = 5_000;
-		function onDownloadProgress(e: Event) {
-			const { status } = (e as CustomEvent).detail;
-			if (status === "complete" || status === "idle") {
-				// Clear after minimum display time
-				const elapsed = Date.now() - updateStatusShownAtRef.current;
-				const remaining = Math.max(0, MIN_DISPLAY_MS - elapsed);
-				if (updateClearTimerRef.current) clearTimeout(updateClearTimerRef.current);
-				updateClearTimerRef.current = setTimeout(() => {
-					setUpdateDownloadStatus(null);
-					updateClearTimerRef.current = null;
-				}, remaining);
-			} else {
-				// Show immediately, record timestamp
-				if (updateClearTimerRef.current) {
-					clearTimeout(updateClearTimerRef.current);
-					updateClearTimerRef.current = null;
-				}
-				updateStatusShownAtRef.current = Date.now();
-				setUpdateDownloadStatus(status); // "checking", "downloading", "error"
-			}
-		}
-		window.addEventListener("rpc:updateDownloadProgress", onDownloadProgress);
-		return () => {
-			window.removeEventListener("rpc:updateDownloadProgress", onDownloadProgress);
-			if (updateClearTimerRef.current) clearTimeout(updateClearTimerRef.current);
-		};
 	}, []);
 
 	// Listen for Cmd+, (Settings menu item)
@@ -3293,6 +3334,7 @@ function App() {
 	// project or task identifier goes into it (see AnalyticsLocation).
 	useEffect(() => {
 		trackPageView(state.route);
+		pageScreen.name = state.route.screen;
 	}, [state.route]);
 
 	// Escape: close quit dialog or navigate back from settings screens
@@ -3473,7 +3515,6 @@ function App() {
 						updateVersion={updateVersion}
 						updateAnnouncement={updateAnnouncement}
 						updateChangelog={updateChangelog}
-						updateDownloadStatus={updateDownloadStatus}
 						remoteAccessActive={remoteAccessActive}
 						helpDiscovered={globalSettings.helpModeDiscovered}
 						suppressHelpCallout={invitationVisible}
@@ -3555,6 +3596,9 @@ function App() {
 					context={{
 						hasProject: Boolean(getProjectIdForRoute(state.route)),
 						hasTask: Boolean(routeTaskId(state.route)),
+						projectId: getProjectIdForRoute(state.route) ?? null,
+						taskId: routeTaskId(state.route),
+						harnessTask: isHarnessTaskIn(state, routeTaskId(state.route)),
 						isVirtual: state.projects.find((p) => p.id === getProjectIdForRoute(state.route))?.kind === "virtual",
 						gitless: (() => {
 							const project = state.projects.find((p) => p.id === getProjectIdForRoute(state.route));
@@ -4127,15 +4171,15 @@ function App() {
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />
 			<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />
-			<CompletionOfferDialogHost ready={settingsLoaded} />
-			{!confirmBusy && pendingAgentRequest && ("env" in pendingAgentRequest ? (
-				<SecretRequestModal key={pendingAgentRequest.requestId} request={pendingAgentRequest}
-					onDone={() => setAgentRequests((queue) => queue.filter((request) => request.requestId !== pendingAgentRequest.requestId))} />
+			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
+			{agentRequestOnScreen && ("env" in agentRequestOnScreen ? (
+				<SecretRequestModal key={agentRequestOnScreen.requestId} request={agentRequestOnScreen}
+					onDone={() => setAgentRequests((queue) => queue.filter((request) => request.requestId !== agentRequestOnScreen.requestId))} />
 			) : (
 				<AgentLaunchRequestModal
-					key={pendingAgentRequest.requestId}
-					request={pendingAgentRequest}
-					onRespond={(approved, launch) => respondToLaunchRequest(pendingAgentRequest, approved, launch)}
+					key={agentRequestOnScreen.requestId}
+					request={agentRequestOnScreen}
+					onRespond={(approved, launch) => respondToLaunchRequest(agentRequestOnScreen, approved, launch)}
 				/>
 			))}
 			{/* File preview opens from Cmd/Ctrl+Click in ANY terminal, including the
@@ -4147,7 +4191,7 @@ function App() {
 					taskId={filePreview.taskId}
 					projectId={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)?.projectId}
 					task={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)}
-					onClose={() => setFilePreview(null)}
+					onClose={closeFilePreview}
 				/>
 			)}
 			{/* Transport health is not immersive chrome either — a dropped socket must
@@ -4158,6 +4202,7 @@ function App() {
 			    must remain clickable so their handler can exit fullscreen first. */}
 			<PushEnrollmentInvite t={t} />
 			<ArtifactFreezeNotice t={t} />
+			<RunningPeerNotice t={t} />
 			<ToastHost onTaskOverflow={handleToastOverflow} resolveOrigin={resolveToastOrigin} isTaskInView={isToastTaskInView} />
 		</div>
 	);

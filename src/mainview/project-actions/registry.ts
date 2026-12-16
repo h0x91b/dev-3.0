@@ -3,8 +3,7 @@ import type { Project } from "../../shared/types";
 import type { TFunction } from "../i18n";
 import type { Route } from "../state";
 import { defineAppSlot } from "../plugins/root";
-import { SlotRegistry, type SlotEntry } from "../plugins/slot-registry";
-import { isBuiltinItem } from "../plugins/SlotItems";
+import { isBuiltinItem, SlotRegistry, type SlotEntry } from "../plugins/slot-registry";
 import { reportResolveFailure, resolveMenuRow, type MenuRow, type MenuSlotItem } from "../plugins/menu-rows";
 
 // Internal for now: no manifest kind declares `projectActions`, so the extension guard

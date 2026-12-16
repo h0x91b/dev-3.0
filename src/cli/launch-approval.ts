@@ -1,5 +1,6 @@
 import { sendRequest } from "./socket-client";
 import { LAUNCH_PREPARATION_REPORT_BUDGET_MS } from "../shared/launch-preparation";
+import { UNSOLICITED_DIALOG_IDLE_MS } from "../shared/agent-approval";
 
 const BASE_TIMEOUT_MS = 10 * 60 * 1000;
 const GRACE_MS = 2 * 60 * 1000;
@@ -22,13 +23,21 @@ export async function launchAndPrepareTimeoutMs(socketPath: string): Promise<num
 }
 
 export const WAIT_HEARTBEAT_MS = 60_000;
+/** A wait still running after this is a dialog the user has to answer. */
+export const IDLE_HINT_AFTER_MS = 3_000;
 
 /**
  * Prints a line every minute while an approval wait runs. Gemini CLI kills a shell
  * command after 300 s without output, which would drop a ten-minute wait mid-way.
+ *
+ * Says once, early, why no dialog may be up yet: a person who typed the command in
+ * a task's own terminal would otherwise watch nothing happen for 15 s.
  */
 export async function withWaitHeartbeat<T>(wait: Promise<T>): Promise<T> {
 	const started = Date.now();
+	const hint = setTimeout(() => {
+		process.stderr.write(`The app shows the dialog once nobody has typed or clicked in it for ${UNSOLICITED_DIALOG_IDLE_MS / 1000} seconds.\n`);
+	}, IDLE_HINT_AFTER_MS);
 	const timer = setInterval(() => {
 		const minutes = Math.round((Date.now() - started) / 60_000);
 		process.stderr.write(`Still waiting for the user's answer in the dev-3.0 app (${minutes} min)...\n`);
@@ -36,6 +45,7 @@ export async function withWaitHeartbeat<T>(wait: Promise<T>): Promise<T> {
 	try {
 		return await wait;
 	} finally {
+		clearTimeout(hint);
 		clearInterval(timer);
 	}
 }

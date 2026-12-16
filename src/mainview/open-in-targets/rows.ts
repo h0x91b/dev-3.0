@@ -4,6 +4,7 @@ import { useAvailableApps } from "../hooks/useAvailableApps";
 import type { SlotEntry } from "../plugins/slot-registry";
 import { api } from "../rpc";
 import { getOpenInTargetRegistry, type OpenInCategory, type OpenInTarget } from "./registry";
+import { reportSlotItemFailure } from "../plugins/runtime";
 
 /** Fallback glyph for an app without a target icon (generic "open in new"). */
 export const OPEN_IN_ICON_FALLBACK = "\u{F0645}";
@@ -36,6 +37,7 @@ const reportedFailures = new Set<string>();
 
 /** Once per target: every open menu re-derives its rows on each render. */
 function reportOnce(id: string, err: unknown): void {
+	reportSlotItemFailure("openInTargets", id, "callback", "is malformed", err);
 	if (reportedFailures.has(id)) return;
 	reportedFailures.add(id);
 	console.error(`[slots] open-in target ${id} is malformed; ignoring it:`, err);

@@ -215,6 +215,8 @@ describe("task.move — agent-initiated launch approval", () => {
 	it("asks the user, then launches with the picked agent and hands off to the child", async () => {
 		const target = makeTask({ overview: "Fix the parser" });
 		setupBoard(target);
+		// The asker lives on its own board, so the mask assertion below cannot pass on the target's id.
+		vi.mocked(data.loadTasks).mockResolvedValue([target, { ...requester, projectId: "proj-asker" }]);
 		const pushFn = vi.fn();
 		vi.mocked(getPushMessage).mockReturnValue(pushFn);
 		const launched = { ...target, status: "in-progress" as const };
@@ -237,6 +239,9 @@ describe("task.move — agent-initiated launch approval", () => {
 		// The dialog names who is asking, so the user is not guessing.
 		expect(payload.requesterSeq).toBe(3);
 		expect(payload.requesterTitle).toBe("Asking task");
+		// Streamer mode masks the asker's text by its own board, and the dialog's #3 opens it there.
+		expect(payload.requesterProjectId).toBe("proj-asker");
+		expect(payload.requesterTaskId).toBe(REQUESTER_ID);
 
 		const launch = { variants: [{ agentId: "builtin-claude", configId: "claude-auto", accountId: null }] };
 		resolveAgentRequest(payload.requestId as string, { approved: true, launch });
@@ -285,6 +290,31 @@ describe("task.move — agent-initiated launch approval", () => {
 		await expect(outcome).resolves.toMatchObject({ approved: true });
 		expect(launchTaskWithAgentChoice).toHaveBeenCalled();
 		expect(deliverLaunchHandoff).not.toHaveBeenCalled();
+	});
+
+	it("reads a start-after asker's board from its task when the stored record has none, never using the target's", async () => {
+		const target = makeTask();
+		const askerBoard = makeProject({ id: "proj-asker" });
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject(), askerBoard]);
+		vi.mocked(data.loadTasks).mockImplementation(async (p: Project) => p.id === "proj-asker" ? [{ ...requester, projectId: "proj-asker" }] : [target]);
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+		for (const [taskId, expected] of [[REQUESTER_ID, "proj-asker"], ["task-gone0000-1111-2222-3333-444444444444", undefined]] as const) {
+			pushFn.mockClear();
+			_resetAgentRequestsForTests();
+			const outcome = requestAgentLaunchApproval({
+				project: makeProject(),
+				task: target,
+				targetStatus: "in-progress",
+				requester: { taskId, seq: 3, title: "Asking task" },
+				handoff: false,
+			});
+			await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
+			const [, payload] = pushFn.mock.calls[0] as [string, Record<string, unknown>];
+			expect(payload.requesterProjectId).toBe(expected);
+			resolveAgentRequest(payload.requestId as string, { approved: false });
+			await outcome;
+		}
 	});
 
 	// 2026-11-01 incident: the launch answered "started" at dispatch, while another
@@ -524,6 +554,67 @@ describe("task.move — agent-initiated launch approval", () => {
 		expect((resp.data as { launched: Array<{ replyCommand: string }> }).launched[0]!.replyCommand).toBe(
 			'dev3 message --task seq:7 --project proj-1 --subject "what your reply is about" "your message"',
 		);
+	});
+
+	it("a pre-approved start shows no dialog, launches the suggestion on the inherited priority, and still hands off", async () => {
+		// A start-after condition the user ticked "Start without asking" on, armed by a live agent.
+		const target = makeTask();
+		setupBoard(target);
+		vi.mocked(data.loadTasks).mockResolvedValue([target, { ...requester, priority: "P1" as const }]);
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+		vi.mocked(launchTaskWithAgentChoice).mockResolvedValue([{ ...target, status: "in-progress" as const }]);
+		const suggested = { agentId: "claude", configId: "opus", accountId: "work" };
+
+		const outcome = await requestAgentLaunchApproval({
+			project: makeProject(),
+			task: target,
+			targetStatus: "in-progress",
+			requester: { taskId: REQUESTER_ID, seq: 3, title: "Asking task", projectId: "proj-1" },
+			suggested,
+			preApproved: true,
+		});
+		expect(outcome).toMatchObject({ approved: true });
+		expect(pushFn).not.toHaveBeenCalledWith("agentLaunchRequested", expect.anything());
+		expect(launchTaskWithAgentChoice).toHaveBeenCalledWith(expect.objectContaining({ choice: { variants: [suggested], priority: "P1" } }));
+		expect(deliverLaunchHandoff).toHaveBeenCalledTimes(1);
+	});
+
+	it("a pre-approved start waits on a launch dialog already open for the task, so a decline there holds", async () => {
+		const target = makeTask();
+		setupBoard(target);
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+		vi.mocked(launchTaskWithAgentChoice).mockResolvedValue([{ ...target, status: "in-progress" as const }]);
+		// The target is still in To Do, so the open dialog is not voided as a run that already ended.
+		vi.mocked(data.getTask).mockResolvedValue(target);
+		const req = { project: makeProject(), task: target, targetStatus: "in-progress" as const, requester: { taskId: REQUESTER_ID, seq: 3, title: "Asking task", projectId: "proj-1" } };
+		const first = requestAgentLaunchApproval(req);
+		await vi.waitFor(() => expect(pushFn).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
+		const second = requestAgentLaunchApproval({ ...req, preApproved: true });
+		// A joined request is pushed again; the dialog on screen dedups it by requestId.
+		await vi.waitFor(() => expect(pushFn.mock.calls.filter(([name]) => name === "agentLaunchRequested")).toHaveLength(2));
+		expect(launchTaskWithAgentChoice).not.toHaveBeenCalled();
+		const [, payload] = pushFn.mock.calls.find(([name]) => name === "agentLaunchRequested") as [string, Record<string, unknown>];
+		resolveAgentRequest(payload.requestId as string, { approved: false });
+		await expect(second).resolves.toEqual({ approved: false });
+		await first;
+		expect(launchTaskWithAgentChoice).not.toHaveBeenCalled();
+	});
+
+	it("a pre-approved start needs no app window", async () => {
+		const target = makeTask();
+		setupBoard(target);
+		vi.mocked(getPushMessage).mockReturnValue(null);
+		vi.mocked(launchTaskWithAgentChoice).mockResolvedValue([{ ...target, status: "in-progress" as const }]);
+		await expect(requestAgentLaunchApproval({
+			project: makeProject(),
+			task: target,
+			targetStatus: "in-progress",
+			requester: { taskId: REQUESTER_ID, seq: 3, title: "Asking task", projectId: "proj-1" },
+			preApproved: true,
+		})).resolves.toMatchObject({ approved: true });
+		expect(launchTaskWithAgentChoice).toHaveBeenCalledWith(expect.objectContaining({ choice: expect.objectContaining({ variants: [{ agentId: null, configId: null }] }) }));
 	});
 
 	it("errors instead of launching when no app window can show the dialog", async () => {
@@ -936,6 +1027,7 @@ describe("task.moveAsSender — a start an external sender asks for", () => {
 		expect(event).toBe("agentLaunchRequested");
 		expect(payload.requesterSender).toEqual({ senderId: "openclaw:home:main", label: "OpenClaw main (home)" });
 		expect(payload.requesterTitle).toBe("OpenClaw main (home)");
+		expect(payload.requesterProjectId).toBeUndefined();
 		resolveAgentRequest(payload.requestId as string, { approved: true, launch: { variants: [{ agentId: null, configId: null }] } });
 
 		const resp = await respPromise;

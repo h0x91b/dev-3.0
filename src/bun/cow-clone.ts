@@ -75,9 +75,9 @@ function validatePath(p: string): void {
 }
 
 /** In-project board data and task dirs must never be cloned into a task's worktree. */
-function isInProjectStatePath(relative: string): boolean {
+export function isInProjectStatePath(relative: string): boolean {
 	const path = relative.replaceAll("\\", "/");
-	return [`${IN_PROJECT_DIR}/worktrees`, `${IN_PROJECT_DIR}/data`].some((dir) => path === dir || path.startsWith(`${dir}/`));
+	return [`${IN_PROJECT_DIR}/worktrees`, `${IN_PROJECT_DIR}/harness-worktrees`, `${IN_PROJECT_DIR}/data`].some((dir) => path === dir || path.startsWith(`${dir}/`));
 }
 
 /**
@@ -207,7 +207,7 @@ function runClonefileWorker(path: string, job: ClonefileJob): Promise<ClonefileR
 		let reply: ClonefileReply | null = null;
 		let worker: Worker;
 		try {
-			worker = new Worker(path, { workerData: job });
+			worker = new Worker(path, { name: "dev3-clonefile", workerData: job });
 		} catch (error) {
 			resolve({ ok: false, error: `clonefile worker did not start: ${String(error)}` });
 			return;

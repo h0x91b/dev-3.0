@@ -1,5 +1,7 @@
 # The agent protocol is rendered per task mode
 
+Superseded on 2026-12-03 by `decisions/2026/12/03/copilot-hook-protocol-per-task-mode.md`: the Copilot hook now picks the body by task mode, and the generic sections no longer say "worktree".
+
 ## Context
 The injected protocol assumed every task owns a git worktree on a `dev3/task-*` branch. A task in a project with the git workflow off runs in the shared project folder, so its agent was told to rename a branch it does not have, that the folder was its private isolation, and that `dev3 pr create` was the only way to open a PR. Agents mostly ignored those lines, at a reasoning cost every session.
 

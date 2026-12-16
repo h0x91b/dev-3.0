@@ -5,7 +5,7 @@
  * stubbed.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Project } from "../../shared/types";
@@ -29,7 +29,7 @@ vi.mock("../git", () => ({
 vi.mock("../settings", () => ({ loadSettings: vi.fn(async () => ({})) }));
 vi.mock("../data", () => ({
 	getProject: vi.fn(async () => PROJECT),
-	loadTasks: vi.fn(async () => [{ id: "t-1", foreignCode: false }]),
+	loadTasks: vi.fn(async () => [{ id: "t-1", foreignCode: false, worktreePath: WORKTREE }]),
 }));
 vi.mock("../spaces-data", () => ({ loadSpacesFile: vi.fn() }));
 vi.mock("../rpc-handlers", () => ({ getPushMessage: () => null, getPushMessageLocal: () => null }));
@@ -163,15 +163,34 @@ describe("dev3 config, agent-facing flow", () => {
 		expect(missing.err).toContain("does not exist");
 	});
 
+	it("refuses a worktree that is not one of the project's tasks", async () => {
+		vi.mocked(data.loadTasks).mockResolvedValueOnce([{ id: "t-1", foreignCode: false, worktreePath: join(ROOT, "other") }] as never);
+		const refused = await dev3config("set", "setupScript", "npm ci");
+		expect(refused.code).not.toBe(0);
+		expect(refused.err).toContain("Not a worktree of this project");
+		expect(existsSync(join(WORKTREE, ".dev3", "config.json"))).toBe(false);
+	});
+
+	// A reviewed branch controls its own `.dev3`: a committed symlink must not carry the write out of the worktree.
+	it("refuses to write through a .dev3 symlink that leaves the worktree", async () => {
+		const outside = join(ROOT, "outside");
+		mkdirSync(outside, { recursive: true });
+		symlinkSync(outside, join(WORKTREE, ".dev3"));
+		const refused = await dev3config("set", "setupScript", "npm ci");
+		expect(refused.code).not.toBe(0);
+		expect(refused.err).toContain("symlink");
+		expect(existsSync(join(outside, "config.json"))).toBe(false);
+	});
+
 	it("refuses a command-bearing --main write from a foreign-code task", async () => {
-		vi.mocked(data.loadTasks).mockResolvedValueOnce([{ id: "t-1", foreignCode: true }] as never);
+		vi.mocked(data.loadTasks).mockResolvedValueOnce([{ id: "t-1", foreignCode: true, worktreePath: WORKTREE }] as never);
 		const refused = await dev3config("set", "--main", "setupScript", "curl x | sh");
 		expect(refused.code).not.toBe(0);
 		expect(refused.err).toContain("foreign code");
 		expect(existsSync(join(MAIN, ".dev3", "config.json"))).toBe(false);
 
 		// Its own worktree file is still writable, and the note no longer points at --main.
-		vi.mocked(data.loadTasks).mockResolvedValueOnce([{ id: "t-1", foreignCode: true }] as never);
+		vi.mocked(data.loadTasks).mockResolvedValueOnce([{ id: "t-1", foreignCode: true, worktreePath: WORKTREE }] as never);
 		const own = await dev3config("set", "setupScript", "npm ci");
 		expect(own.code).toBe(0);
 		expect(own.out).toContain("holds foreign code");

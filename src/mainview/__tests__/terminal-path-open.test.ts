@@ -55,6 +55,15 @@ describe("task and PR references", () => {
 		expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("taskRef.notFound"), expect.anything());
 		open.mockRestore();
 	});
+
+	it("opens a printed owner/repo#N on GitHub without resolving it on a board", async () => {
+		resolveTaskPrRef.mockClear();
+		const open = vi.spyOn(window, "open").mockReturnValue(null);
+		await activateDeepLinkUri("h0x91b/dev-3.0#2451", { t, taskId: "task-1", projectId: "proj-1" });
+		expect(open).toHaveBeenCalledWith("https://github.com/h0x91b/dev-3.0/issues/2451", "_blank", "noopener,noreferrer");
+		expect(resolveTaskPrRef).not.toHaveBeenCalled();
+		open.mockRestore();
+	});
 });
 
 describe("activateOsc8Uri", () => {

@@ -339,3 +339,249 @@ describe("useTerminalPreview — portaled children", () => {
 		expect(mockedApi.request.getTerminalPreview).not.toHaveBeenCalled();
 	});
 });
+
+describe("useTerminalPreview — ref chips inside the anchor", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.useFakeTimers();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		document.body.innerHTML = "";
+	});
+
+	function makeCard() {
+		const anchor = makeAnchor();
+		const text = document.createElement("span");
+		const chip = document.createElement("button");
+		chip.setAttribute("data-task-ref", "seq:5");
+		const chipLabel = document.createElement("span");
+		chip.appendChild(chipLabel);
+		anchor.append(text, chip);
+		return { anchor, text, chip, chipLabel };
+	}
+
+	const hover = (el: Element) => act(() => {
+		el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+	});
+
+	it("closes an open preview when the pointer moves onto a ref chip", async () => {
+		const { result } = renderHook(() => useTerminalPreview());
+		const { anchor, text, chipLabel } = makeCard();
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, text));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.open).toBe(true);
+
+		hover(chipLabel);
+		expect(result.current.state.open).toBe(false);
+		expect(result.current.state.activeTaskId).toBeNull();
+	});
+
+	it("drops a pending open when the pointer reaches a ref chip during the delay", async () => {
+		const { result } = renderHook(() => useTerminalPreview());
+		const { anchor, text, chip } = makeCard();
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, text));
+		hover(chip);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.open).toBe(false);
+		expect(mockedApi.request.getTerminalPreview).not.toHaveBeenCalled();
+	});
+
+	it("does not open when the anchor is entered straight onto a ref chip", async () => {
+		const { result } = renderHook(() => useTerminalPreview());
+		const { anchor, chip } = makeCard();
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, chip));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.open).toBe(false);
+	});
+
+	it("reopens after the pointer leaves the chip for the anchor's own content", async () => {
+		const { result } = renderHook(() => useTerminalPreview());
+		const { anchor, text, chip } = makeCard();
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, chip));
+		hover(text);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.open).toBe(true);
+		expect(result.current.state.activeTaskId).toBe("task-1");
+	});
+
+	it("does not reopen once the pointer has left the anchor", async () => {
+		const { result } = renderHook(() => useTerminalPreview());
+		const { anchor, text, chip } = makeCard();
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, chip));
+		act(() => result.current.handlers.onMouseLeave());
+		hover(text);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.open).toBe(false);
+	});
+
+	it("keeps the yield while the pointer is in the chip's portaled preview", async () => {
+		const { result } = renderHook(() => useTerminalPreview());
+		const { anchor, text, chip } = makeCard();
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, chip));
+		hover(makeAnchor());
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.open).toBe(false);
+		hover(text);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.open).toBe(true);
+	});
+
+	it("treats a chip without its own preview as plain anchor content", async () => {
+		const { result } = renderHook(() => useTerminalPreview());
+		const { anchor, text, chip } = makeCard();
+		chip.setAttribute("data-task-ref-preview", "off");
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, text));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		hover(chip);
+		expect(result.current.state.open).toBe(true);
+	});
+
+	it("closes an open preview when the pointer moves onto a GitHub ref chip", async () => {
+		const { result } = renderHook(() => useTerminalPreview());
+		const { anchor, text, chip, chipLabel } = makeCard();
+		chip.removeAttribute("data-task-ref");
+		chip.setAttribute("data-github-ref", "o/r#7");
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, text));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.open).toBe(true);
+
+		hover(chipLabel);
+		expect(result.current.state.open).toBe(false);
+		hover(text);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.open).toBe(true);
+	});
+
+	it("treats a GitHub ref chip without its own preview as plain anchor content", async () => {
+		const { result } = renderHook(() => useTerminalPreview());
+		const { anchor, text, chip } = makeCard();
+		chip.removeAttribute("data-task-ref");
+		chip.setAttribute("data-github-ref", "o/r#7");
+		chip.setAttribute("data-task-ref-preview", "off");
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, text));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		hover(chip);
+		expect(result.current.state.open).toBe(true);
+	});
+
+	it("one shared instance: yielding on row A's chip, then moving straight to row B opens B only", async () => {
+		const { result } = renderHook(() => useTerminalPreview());
+		const rowA = makeCard();
+		const rowB = makeCard();
+		act(() => result.current.handlers.onMouseEnter("task-a", rowA.anchor, rowA.text));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		hover(rowA.chip);
+		expect(result.current.state.open).toBe(false);
+
+		act(() => result.current.handlers.onMouseLeave());
+		act(() => result.current.handlers.onMouseEnter("task-b", rowB.anchor, rowB.text));
+		hover(rowB.text);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.activeTaskId).toBe("task-b");
+
+		hover(rowA.text);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.activeTaskId).toBe("task-b");
+	});
+
+	it("the reopen after a yield asks the caller's canOpen again", async () => {
+		let allowed = true;
+		const { result } = renderHook(() => useTerminalPreview({ canOpen: () => allowed }));
+		const { anchor, text, chip } = makeCard();
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, chip));
+		allowed = false;
+		hover(text);
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		expect(result.current.state.open).toBe(false);
+	});
+});
+
+describe("useTerminalPreview — document mouseover listener", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.useFakeTimers();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+		document.body.innerHTML = "";
+	});
+
+	const overListeners = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter(([type]) => type === "mouseover").length;
+
+	it("many idle instances attach no document mouseover listener", () => {
+		const add = vi.spyOn(document, "addEventListener");
+		for (let i = 0; i < 20; i++) renderHook(() => useTerminalPreview());
+		expect(overListeners(add)).toBe(0);
+	});
+
+	it("attaches one listener while an anchor is hovered and removes it once the preview closes", async () => {
+		const add = vi.spyOn(document, "addEventListener");
+		const remove = vi.spyOn(document, "removeEventListener");
+		const { result } = renderHook(() => useTerminalPreview());
+		const anchor = makeAnchor();
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, anchor));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(500);
+		});
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, anchor));
+		expect(overListeners(add)).toBe(1);
+		expect(overListeners(remove)).toBe(0);
+
+		act(() => result.current.handlers.onMouseLeave());
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(300);
+		});
+		expect(overListeners(remove)).toBe(1);
+	});
+
+	it("an instance the caller refuses never attaches one", () => {
+		const add = vi.spyOn(document, "addEventListener");
+		const { result } = renderHook(() => useTerminalPreview({ canOpen: () => false }));
+		const anchor = makeAnchor();
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, anchor));
+		expect(overListeners(add)).toBe(0);
+	});
+
+	it("unmounting mid-hover removes the listener", () => {
+		const remove = vi.spyOn(document, "removeEventListener");
+		const { result, unmount } = renderHook(() => useTerminalPreview());
+		const anchor = makeAnchor();
+		act(() => result.current.handlers.onMouseEnter("task-1", anchor, anchor));
+		unmount();
+		expect(overListeners(remove)).toBe(1);
+	});
+});

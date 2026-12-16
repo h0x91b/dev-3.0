@@ -49,6 +49,10 @@ export const CLI_EXIT_CODE_CONFIG_INVALID = 47;
 export const CLI_EXIT_CODE_WORKTREE_HALF_REMOVED = 48;
 export const CLI_EXIT_CODE_PROJECT_SETTING_FORBIDDEN = 49;
 export const CLI_EXIT_CODE_PROJECT_SETTING_UNAVAILABLE = 50;
+export const CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT = 51;
+export const CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA = 52;
+export const CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED = 53;
+export const CLI_EXIT_CODE_HARNESS_TASK_HIDDEN = 54;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -110,7 +114,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_LAUNCH_DECLINED",
 		code: CLI_EXIT_CODE_LAUNCH_DECLINED,
 		description:
-			"An agent asked to start another task (`dev3 task move --task <other> --status in-progress`, or `dev3 task create --scratch --run`), to add an agent (`dev3 agent spawn`) or to resume a saved session (`dev3 agent resume`), and the user declined the approval dialog — or, for spawn and resume, the target task's run ended before anyone answered. Nothing was launched and the target task stays where it was.",
+			"An agent asked to start another task (`dev3 task move --task <other> --status in-progress`, or `dev3 task create --scratch --run`), to add an agent (`dev3 agent spawn`), to resume a saved session (`dev3 agent resume`) or to close an extra agent (`dev3 agent exit`), and the user declined the approval dialog — or, for spawn, resume and exit, the target task's run ended before anyone answered. Nothing was launched or closed and the target task stays where it was.",
 	},
 	{
 		constant: "CLI_EXIT_CODE_DELIVERY_UNCONFIRMED",
@@ -122,7 +126,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_PRUNE_INCOMPLETE",
 		code: CLI_EXIT_CODE_PRUNE_INCOMPLETE,
 		description:
-			"`dev3 doctor --worktrees` was asked to prune and at least one selected directory was NOT reclaimed: it was skipped (its `dev3/task-*` branch is not merged into the base branch and `--force-unmerged` was absent) or the deletion failed. Everything else in the run was still deleted. A report-only run always exits 0.",
+			"`dev3 doctor --worktrees` was asked to prune and at least one selected directory was NOT reclaimed: it was skipped (its `dev3/task-*` branch is not merged into the base branch and `--force-unmerged` was absent) or the deletion failed. `--prune-orphans` also exits 12 when it kept a dev3 conversation folder: a project or task record file could not be read (then no folder was considered at all), the folder changed within 24 h, or a task record names it again. Everything else in the run was still deleted. A report-only run always exits 0.",
 	},
 	{
 		constant: "CLI_EXIT_CODE_ARTIFACT_ASSET_MISSING",
@@ -158,7 +162,7 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		constant: "CLI_EXIT_CODE_TASK_REF_UNRESOLVED",
 		code: CLI_EXIT_CODE_TASK_REF_UNRESOLVED,
 		description:
-			"`dev3 task create --pr <n>` or `--branch <ref>` could not resolve what the task is about, so NOTHING was created: no such pull request, no such ref, the pull request's fork could not be fetched, `gh` is missing or unauthenticated, or the project is not a GitHub repo. The task is not created half-right on the base branch — fix the argument and run it again. Distinct from exit 1, which means the task itself failed to be created.",
+			"`dev3 task create --pr <n>` or `--branch <ref>` (or `dev3 task update --branch <ref>`) could not resolve what the task is about, so NOTHING was created or changed: no such pull request, no such ref, the pull request's fork could not be fetched, `gh` is missing or unauthenticated, or the project is not a GitHub repo. The task is not created half-right on the base branch — fix the argument and run it again. Distinct from exit 1, which means the task itself failed to be created.",
 	},
 	{
 		constant: "CLI_EXIT_CODE_EVENT_CURSOR_INVALID",
@@ -351,5 +355,29 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_PROJECT_SETTING_UNAVAILABLE,
 		description:
 			"`dev3 projects set` asked for a switch the project cannot take in its current state, so **nothing** was changed: `boardCopyMessages on` while `boardCopy` is off (turn `boardCopy` on first), or `boardCopy on` on an operations board, which has no project folder to copy into. Project Settings hides the same toggles in that state. Distinct from exit 1 so an agent changes the prerequisite instead of retrying.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT",
+		code: CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT,
+		description:
+			"`dev3 agent exit` named the task's main agent (its own pane, or one picked with `--agent`). The command only closes extra agents (\"+ Agent\" panes), so **nothing** was scheduled and no dialog was shown. A main agent finishes with `dev3 task move --status completed`. Distinct from exit 52 so an agent can tell \"wrong target, use task completion\" from \"not an agent pane at all\".",
+	},
+	{
+		constant: "CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA",
+		code: CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA,
+		description:
+			"`dev3 agent exit` found no extra agent to close, so **nothing** was scheduled: the calling pane is not an agent pane (a plain shell, a `dev3 pane run` pane, a dev server), the shell has no pane environment, the `--agent` handle names no live agent, or the target is the AI Review column's agent. Only extra agents started with `dev3 agent spawn` or \"+ Agent\" can be closed.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED",
+		code: CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED,
+		description:
+			"`dev3` ran inside Codex's sandbox (`CODEX_SANDBOX` is set) with a command that can start a process outside the sandbox (`pane run`, `agent spawn`, `dev-server start` and the rest of the commands outside `DEV3_AUTO_APPROVED_SUBCOMMANDS`), so **nothing** was run. Re-run the same command with escalated permissions (`sandbox_permissions=\"require_escalated\"`) so Codex asks the user. Distinct from exit 1 so an agent escalates instead of retrying in the sandbox.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_HARNESS_TASK_HIDDEN",
+		code: CLI_EXIT_CODE_HARNESS_TASK_HIDDEN,
+		description:
+			"The command named a task run by dev3's own harness while Settings → Advanced Experience → Own harness is off, so **nothing** was sent, queued or changed: `dev3 message` (now or `--in`/`--at`), `--start-after`, `pr watch` and every other command treat such a task as hidden. Nothing is queued silently, because nobody could see the queue. Turning the setting on makes the task addressable again. Distinct from exit 1 so an agent stops instead of retrying.",
 	},
 ] as const;

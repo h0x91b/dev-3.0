@@ -2,7 +2,8 @@ import ControlMenu, { type ControlMenuEntry } from "../components/ControlMenu";
 import { hideControl } from "../hidden-controls";
 import type { TaskHeaderItemId } from "../hideable-controls";
 import { useT } from "../i18n";
-import { isBuiltinItem, type SlotItemMenuRequest } from "../plugins/SlotItems";
+import { type SlotItemMenuRequest } from "../plugins/SlotItems";
+import { isBuiltinItem } from "../plugins/slot-registry";
 import { getTaskHeaderUserLayout, moveItem, saveTaskHeaderLayout, sendToMore, showInBar, swapTaskHeaderItems } from "./layout";
 import { getTaskHeaderRegistry, TASK_HEADER_ALWAYS_SHOWN, TASK_HEADER_BUDGET_EXCEPTIONS, TASK_HEADER_MORE_REGIONS } from "./registry";
 

@@ -3,6 +3,8 @@ import type { PaneSessionEntry } from "../../shared/types";
 import { cleanupTestIsolation, configureTestIsolation } from "../../../test-isolation";
 
 const testRoot = configureTestIsolation("pane-e2e");
+// Every tmux call of this run, incl. `-L dev3` and the attached python client, must hit a private server.
+process.env.TMUX_TMPDIR = process.env.DEV3_TEST_SOCKET_ROOT;
 process.once("exit", () => cleanupTestIsolation(testRoot));
 
 mock.module("electrobun/bun", () => ({
@@ -23,12 +25,17 @@ mock.module("../data", () => ({
 		if (updates.sessionState) (globalThis as any).__e2eSessionState = updates.sessionState;
 		return { ...(globalThis as any).__e2eTask, ...updates };
 	},
+	updateTaskWith: async (_proj: any, _taskId: string, mutator: (task: any) => any) => {
+		const { updates, result } = await mutator({ ...(globalThis as any).__e2eTask, sessionState: (globalThis as any).__e2eSessionState });
+		if (updates.sessionState) (globalThis as any).__e2eSessionState = updates.sessionState;
+		return { task: { ...(globalThis as any).__e2eTask, ...updates }, result };
+	},
 	getTask: async () => ({ ...(globalThis as any).__e2eTask, sessionState: (globalThis as any).__e2eSessionState }),
 	loadProjects: async () => [(globalThis as any).__e2eProject],
 	loadVirtualProjects: async () => [],
 	getProject: async () => (globalThis as any).__e2eProject,
 	addTask: async () => ({}),
-	loadTasks: async () => [],
+	loadTasks: async () => [{ ...(globalThis as any).__e2eTask, sessionState: (globalThis as any).__e2eSessionState }],
 }));
 
 // Spread the REAL module so the mock can never go stale: an enumerated export list

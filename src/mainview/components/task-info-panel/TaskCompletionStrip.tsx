@@ -3,10 +3,12 @@ import { isAttachedRepoInTaskFolder, taskUsesWorktree, type Project, type Task }
 import { useT, type TFunction } from "../../i18n";
 import { api } from "../../rpc";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../../state";
-import { keepTaskOpen, registerCompletionOverlayHost, registerCompletionStrip, useCompletionOverlayHosted, useTaskStripOffer, type CompletionOffer, type CompletionOfferAnswer } from "../../completion-offers";
+import { completionHandOffFocused, completionHandOffWantsFocus, completionOfferTitle, keepTaskOpen, registerCompletionOverlayHost, registerCompletionStrip, useCompletionOverlayHosted, useTaskStripOffer, type CompletionOffer, type CompletionOfferAnswer } from "../../completion-offers";
 import { WorktreeSettingsIcon } from "../TaskIcons";
 import { MergeIcon } from "./GitIcons";
 import ApprovalReasonNote from "../ApprovalReasonNote";
+import { renderTaskLinks } from "../TaskSeqLink";
+import { requesterLink } from "../../utils/approvalRequester";
 import { toastClearanceRef } from "../../toast-clearance";
 import { completionSkipsGitCheck, unsavedWorkWarning } from "../../utils/confirmTaskCompletion";
 import { useTaskPaneState } from "../../hooks/useTaskPaneState";
@@ -24,8 +26,8 @@ type GitCheck = { state: "skipped" } | { state: "checking" } | { state: "done"; 
 
 /**
  * The task's waiting merge or agent completion offer, when `completionOfferStyle`
- * is "inline". It never takes focus or keys, so an offer that lands while the user
- * types cannot steal a keystroke, and it never covers the board. `overlay` floats
+ * is "inline". It takes focus only when the user handed the ask over from the dialog,
+ * so an offer that lands while the user types cannot steal a keystroke, and it never covers the board. `overlay` floats
  * it as a one-line bar at the bottom-right of the agent's pane, next to its latest
  * output and prompt, so the terminal keeps its size. `inline` is the row under the
  * inspector, used only where no terminal viewport hosts the overlay.
@@ -76,6 +78,42 @@ export function agentPanePlacement(state: TaskPaneState | null): CSSProperties |
 	};
 }
 
+/**
+ * Focuses `target` once no modal is open, then for `ms` takes focus back from the page body or a
+ * terminal (a closing dialog's restore, ghostty's own focus on open). Any user click or key ends it.
+ */
+export function focusAfterDialogCloses(target: () => HTMLElement | null, onDone: () => void, ms = 1_500): () => void {
+	let raf = 0;
+	let focused = false;
+	const until = Date.now() + ms;
+	const cancel = () => {
+		cancelAnimationFrame(raf);
+		window.removeEventListener("pointerdown", finish, true);
+		window.removeEventListener("keydown", finish, true);
+	};
+	function finish() {
+		cancel();
+		onDone();
+	}
+	const step = () => {
+		const el = target();
+		// Gone: a remount of the bar (inline row to overlay) picks the claim up.
+		if (!el?.isConnected) return cancel();
+		if (Date.now() > until) return finish();
+		const active = document.activeElement;
+		const stolen = !active || active === document.body || !!active.closest("[data-terminal]");
+		if (active !== el && (!focused || stolen) && !document.querySelector("[aria-modal='true']")) {
+			el.focus({ preventScroll: true });
+			focused = document.activeElement === el;
+		}
+		raf = requestAnimationFrame(step);
+	};
+	window.addEventListener("pointerdown", finish, true);
+	window.addEventListener("keydown", finish, true);
+	raf = requestAnimationFrame(step);
+	return cancel;
+}
+
 /** What completing removes: the worktree and the session, the session, or the session but not the folder. */
 export function completionOfferNote(task: Task, project: Project, t: TFunction): string {
 	const note = t(!taskUsesWorktree(project, task) ? "completionStrip.folderNote" : task.worktreePath ? "completionStrip.worktreeNote" : "completionStrip.sessionNote");
@@ -98,6 +136,18 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 		});
 	};
 	const armedRef = useRef(false);
+	const keepOpenRef = useRef<HTMLButtonElement>(null);
+	// Only the user's own hand-off from the dialog moves focus here, and flashes the bar once.
+	const [highlight, setHighlight] = useState(() => completionHandOffWantsFocus(offer.taskId));
+	useEffect(() => {
+		if (!completionHandOffWantsFocus(offer.taskId)) return;
+		return focusAfterDialogCloses(() => keepOpenRef.current, () => completionHandOffFocused(offer.taskId));
+		// Once per offer: the strip is keyed by offer id.
+	}, []);
+	const highlightClass = highlight ? "motion-safe:animate-[dev3-handoff-ring_1s_ease-out]" : "";
+	const endHighlight = (event: { target: EventTarget; currentTarget: EventTarget }) => {
+		if (event.target === event.currentTarget) setHighlight(false);
+	};
 	const skipGit = completionSkipsGitCheck(task, project);
 	const [git, setGit] = useState<GitCheck>(skipGit ? { state: "skipped" } : { state: "checking" });
 	const [lossAcknowledged, setLossAcknowledged] = useState(false);
@@ -113,7 +163,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	const [announcement, setAnnouncement] = useState("");
 	useEffect(() => {
 		const timer = setTimeout(() => { armedRef.current = true; }, COMPLETION_STRIP_ARM_MS);
-		const announce = setTimeout(() => setAnnouncement(t(offer.kind === "agent" ? "completionStrip.agentTitle" : "completionStrip.mergedTitle")), 100);
+		const announce = setTimeout(() => setAnnouncement(completionOfferTitle(offer, t)), 100);
 		return () => { clearTimeout(timer); clearTimeout(announce); };
 		// One announcement per offer: the strip is keyed by offer id.
 	}, []);
@@ -163,7 +213,10 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	};
 	const isAgent = offer.kind === "agent";
 	const checking = git.state === "checking";
-	const title = t(isAgent ? "completionStrip.agentTitle" : "completionStrip.mergedTitle");
+	const title = completionOfferTitle(offer, t);
+	// The strip sits on the asked-about task, so its asker opens plainly and the ask stays here.
+	const fromLink = offer.requester ? requesterLink(offer.requester, offer.projectId) : null;
+	const linkedTitle = renderTaskLinks(completionOfferTitle(offer, t, true), { from: fromLink });
 	const note = completionOfferNote(task, project, t);
 	const warning = git.state === "done" ? git.warning : null;
 	const buttonPad = bar ? "py-1" : "py-1.5";
@@ -182,7 +235,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	const unknownLine = git.state === "unknown" && <div className="text-xs text-warning-strong">{t("task.branchStateUnknown")}</div>;
 	const warningLine = warning && <div className="text-xs text-danger whitespace-pre-line" data-testid="task-completion-strip-warning">{warning}</div>;
 	const noteLine = <div className="text-xs text-fg-3" data-testid="task-completion-strip-note">{note}</div>;
-	const reasonLine = offer.reason ? <ApprovalReasonNote reason={offer.reason} tone="danger" /> : null;
+	const reasonLine = offer.reason ? <ApprovalReasonNote reason={offer.reason} tone="danger" fromLink={offer.reason.from ? fromLink ?? undefined : undefined} /> : null;
 
 	const mergeControls = offer.kind === "merge" && (
 		<>
@@ -210,6 +263,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	const answerButtons = (
 		<>
 			<button
+				ref={keepOpenRef}
 				type="button"
 				title={t(isAgent ? "completionStrip.keepOpenAgentHint" : "completionStrip.keepOpenMergeHint")}
 				onClick={() => answer(false)}
@@ -220,7 +274,8 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 			<button
 				type="button"
 				data-testid="task-completion-strip-complete"
-				disabled={checking}
+				// Not `disabled`: that drops keyboard focus mid-check; complete() ignores clicks while checking.
+				aria-disabled={checking}
 				onClick={() => void complete()}
 				className={`px-3 ${buttonPad} max-md:min-h-11 text-xs whitespace-nowrap rounded-lg text-white transition-colors ${
 					checking ? "bg-fg-muted/40 cursor-not-allowed" : "bg-danger-fill hover:bg-danger-fill-hover"
@@ -234,7 +289,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 	if (bar) {
 		// The line holds what happened and the two answers; the question, the opt-out and the
 		// settings link wait in the panel, so no locale truncates the title.
-		const barTitle = isAgent ? title : t("completionStrip.mergedBarTitle");
+		const barTitle = isAgent ? linkedTitle : t("completionStrip.mergedBarTitle");
 		const alert = warning ? "text-danger" : git.state === "unknown" ? "text-warning-strong" : null;
 		// Opened at rest it would cover the input row, so the warning or the failed-check note opens on the first Complete click.
 		const detailsOpen = lossAcknowledged && (!!warning || git.state === "unknown");
@@ -251,8 +306,9 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 					hoverTimerRef.current = setTimeout(() => setHoverOpen(true), COMPLETION_BAR_HOVER_OPEN_MS);
 				}}
 				onMouseLeave={() => { cancelHoverOpen(); setHoverOpen(false); }}
+				onAnimationEnd={endHighlight}
 				// On a wide terminal the corner is far from the prompt, so the bar stops within 72rem of the pane's left edge.
-				className={`group absolute bottom-1 right-[max(0.75rem,calc(100%-72rem))] z-20 flex max-w-[min(40rem,calc(100%-1.5rem))] flex-col items-end text-sm px-2 py-1 rounded-xl border bg-overlay shadow-lg ${border}`}
+				className={`group absolute bottom-1 right-[max(0.75rem,calc(100%-72rem))] z-20 flex max-w-[min(40rem,calc(100%-1.5rem))] flex-col items-end text-sm px-2 py-1 rounded-xl border bg-overlay shadow-lg ${border} ${highlightClass}`}
 			>
 				{liveRegion}
 				{/* Opens upward after a short hover, on focus, and after a Complete click that would lose work; a pointer without hover always sees it. */}
@@ -308,13 +364,14 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 			data-testid="task-completion-strip"
 			data-help-id="task.completion-strip"
 			data-layout="row"
-			className={`group flex flex-wrap items-center gap-x-3 gap-y-2 text-sm px-3 py-2 flex-shrink-0 border-b bg-raised ${border}`}
+			onAnimationEnd={endHighlight}
+			className={`group flex flex-wrap items-center gap-x-3 gap-y-2 text-sm px-3 py-2 flex-shrink-0 border-b bg-raised ${border} ${highlightClass}`}
 		>
 			{liveRegion}
 			<div className="flex items-center basis-full md:basis-[18rem] gap-2 min-w-0 flex-1">
 				{mark}
 				<div className="min-w-0">
-					<div className="font-medium text-fg">{title}</div>
+					<div className="font-medium text-fg">{linkedTitle}</div>
 					{noteLine}
 					{reasonLine && <div className="pt-1">{reasonLine}</div>}
 					{checking && <div className="text-xs text-fg-3" role="status">{t("task.checkingBranchState")}</div>}

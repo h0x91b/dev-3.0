@@ -1,11 +1,12 @@
 {
   "id": "focus-list",
   "name": "Focus list",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "dev3 examples",
-  "engines": { "dev3": "^1.0.0" },
+  "engines": { "dev3": "^1.2.0" },
   "contributes": {
-    "boardViews": [{ "id": "focus", "label": "Focus list" }]
+    "boardViews": [{ "id": "focus", "label": "Focus list" }],
+    "commands": [{ "id": "open-top" }]
   },
   "main": "index.js"
 }

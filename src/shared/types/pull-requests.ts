@@ -60,6 +60,10 @@ export interface TaskPRStatusCache {
 	/** ISO committer date of the head commit; absent in older caches. */
 	lastCommitAt?: string | null;
 	headRefName?: string | null;
+	/**
+	 * When GitHub last confirmed this state. A poll that reads the same state again
+	 * does not re-save it, so this can lag the latest poll by up to 15 minutes.
+	 */
 	cachedAt: string;
 }
 

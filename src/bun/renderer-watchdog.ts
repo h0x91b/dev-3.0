@@ -43,6 +43,15 @@ export interface RendererBeat {
 	artifactOpen?: boolean;
 	/** Age of the last artifact open/close in this page load; null = none at all. */
 	artifactIdleMs?: number | null;
+	focused?: boolean;
+	/** The rest feeds the focus tracker (`focus-tracker.ts`), never a log line. */
+	inputIdleMs?: number;
+	/** Since input inside an artifact iframe; forgeable by the artifact, so weaker than `inputIdleMs`. */
+	artifactInputIdleMs?: number;
+	projectId?: string | null;
+	taskId?: string | null;
+	/** Fed to `agent-requests.ts`: requests this page queued but has not drawn yet. */
+	heldRequestIds?: unknown;
 }
 
 /** How often each renderer is expected to beat. Keep in lockstep with the renderer. */

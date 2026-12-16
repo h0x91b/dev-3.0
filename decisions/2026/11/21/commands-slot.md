@@ -1,5 +1,8 @@
 # Command palette on an internal `commands` slot
 
+> Superseded on 2026-12-09 by `decisions/2026/12/09/public-command-contract.md`: the slot is open to extensions
+> (manifest kind `contributes.commands`, a narrow public context); built-ins keep the internal path described here.
+
 ## Context
 Plan item 4.1 (`decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`): the ⇧⌘P palette listed a static
 `ALL_COMMANDS` array (`commands.ts`) of action-id strings, and running one went through `handleMenuAction` in

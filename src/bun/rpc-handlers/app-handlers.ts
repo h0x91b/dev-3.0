@@ -10,6 +10,7 @@ import { resolveDroppedFilePath as resolveDragPath, type DroppedFile } from "../
 import type { AgentSkillInfo, LaunchLocationIssue, AutoConfigureResult, BoardCopyOffer, ChangelogEntry, ExternalApp, FolderEntry, FolderListing, GitInitOffer, Project, SharedArtifact, TipState, UpdatePopoverPreview } from "../../shared/types";
 import { BUILTIN_OPS_BOARD_NAME, DEFAULT_EXTERNAL_APPS, STUCK_PREPARATION_FETCH_THRESHOLD_MS, extractRepoName } from "../../shared/types";
 import { parseChangelogCredits } from "../../shared/changelog-credits";
+import { launchableExternalApps } from "../../shared/external-apps";
 import { buildUpdateChangelog, changedKeysFromPaths, changelogEntryKey, countMergedPrs, resolvePrevTag, selectReleaseWindow } from "../../shared/update-changelog";
 import * as data from "../data";
 import * as spacesData from "../spaces-data";
@@ -18,10 +19,12 @@ import * as git from "../git";
 import * as pty from "../pty-server";
 import { ptyHttpUrl } from "../pty-server-access";
 import { loadSettings, saveSettings } from "../settings";
-import { consumeQuitDialogPending, markQuitConfirmed } from "../quit-manager";
+import { ackQuitDialog, consumeQuitDialogPending, markQuitConfirmed } from "../quit-manager";
 import { consumePendingDeepLinkNav as consumeDeepLinkNavPending } from "../deep-link-nav";
 import { parseDeepLink, type DeepLinkNav } from "../../shared/deep-link";
 import { resolveDeepLink as resolveDeepLinkTarget } from "../deep-link";
+import { previewGitHubRef as previewGitHubRefTarget } from "../github-refs";
+import type { GitHubRefPreview } from "../../shared/github-refs";
 import { previewTaskPrRef as previewTaskPrRefTarget, resolveTaskPrRef as resolveTaskPrRefTarget, type TaskPrRefPreview, type TaskPrRefResolution } from "../task-pr-refs";
 import { BUNDLED_CHANGELOG } from "../changelog-bundled";
 import * as repoConfig from "../repo-config";
@@ -38,8 +41,13 @@ import { listAgentSkills as scanAgentSkills } from "../skills-catalog";
 import { spawn, spawnSync } from "../spawn";
 import { writeSystemClipboard } from "../system-clipboard";
 import { getPushMessage, getUploadedImageExtension, hideAppNative, log, logRendererError, logRendererDiagnostic, setActiveContext, setAppForeground, setStreamerPrivacy, setTerminalFocus } from "./shared";
-import { forgetRendererClient, recordRendererHeartbeat } from "../renderer-watchdog";
+import { forgetRendererClient, recordRendererHeartbeat, type RendererBeat } from "../renderer-watchdog";
+import { recordPageMemoryCounters } from "../page-memory";
+import { sanitizePageMemoryCounters } from "../../shared/page-memory";
+import { forgetClientBeat, recordClientBeat } from "../focus-tracker";
+import { forgetHeldAgentRequests, recordHeldAgentRequests } from "../agent-requests";
 import { consumeArtifactFreezeNotice } from "../artifact-freeze-recovery";
+import { consumeRunningPeerNotice } from "../launch-handoff";
 import { applyMenuContext, type MenuContext } from "../../shared/application-menu";
 import { loadSharedArtifactContent, loadSharedArtifactDownload, sharedArtifactDownloadKind, sharedArtifactHtmlPath, sharedArtifactLinkScope } from "../shared-artifacts";
 import { mintFileLink } from "../file-links";
@@ -136,9 +144,13 @@ async function resolveDeepLinkNav(params: { url: string }): Promise<DeepLinkNav 
 }
 
 // A `<seq:N>` / `<pr:N>` reference clicked or hovered in agent-written text.
-// A bare reference resolves on `contextProjectId`, the project of the text.
-async function resolveTaskPrRef(params: { ref: string; contextProjectId?: string }): Promise<TaskPrRefResolution | null> {
-	return resolveTaskPrRefTarget(params.ref ?? "", params.contextProjectId);
+// A bare reference resolves on `contextProjectId`, the project of the text; `taskId` picks a variant.
+async function resolveTaskPrRef(params: { ref: string; contextProjectId?: string; taskId?: string }): Promise<TaskPrRefResolution | null> {
+	return resolveTaskPrRefTarget(params.ref ?? "", params.contextProjectId, params.taskId);
+}
+
+async function previewGitHubRef(params: { ref: string; contextProjectId?: string }): Promise<GitHubRefPreview | null> {
+	return previewGitHubRefTarget(params.ref ?? "", params.contextProjectId);
 }
 
 async function previewTaskPrRef(params: { ref: string; contextProjectId?: string; fresh?: boolean }): Promise<TaskPrRefPreview | null> {
@@ -993,6 +1005,27 @@ async function openImageFile(params: { path: string }): Promise<void> {
 	Utils.openPath(params.path);
 }
 
+async function revealImageFile(params: { path: string }): Promise<void> {
+	log.info("→ revealImageFile", { path: params.path });
+	if (!isFullyQualifiedPath(params.path, process.platform)) {
+		throw new Error("Invalid file path");
+	}
+	if (!existsSync(params.path)) throw new Error("File not found");
+	Utils.showItemInFolder(params.path);
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/** The renderer converts to PNG first: the native clipboard takes PNG only, and WKWebView's own clipboard write loses the click gesture across that async step. */
+async function copyImageToClipboard(params: { pngBase64: string }): Promise<void> {
+	const bytes = new Uint8Array(Buffer.from(params.pngBase64, "base64"));
+	if (bytes.length < PNG_SIGNATURE.length || PNG_SIGNATURE.some((b, i) => bytes[i] !== b)) {
+		throw new Error("Not a PNG image");
+	}
+	log.info("→ copyImageToClipboard", { bytes: bytes.length });
+	Utils.clipboardWriteImage(bytes);
+}
+
 async function openFolder(params: { path: string }): Promise<void> {
 	log.info("→ openFolder", { path: params.path });
 	if (!isFullyQualifiedPath(params.path, process.platform)) {
@@ -1053,10 +1086,13 @@ function resolveZedCli(): string | null {
 	return null;
 }
 
-/** The apps a path may open in: the built-in defaults, then the user's own from Settings. */
+/**
+ * The apps a path may open in: the built-in defaults, then the user's own from Settings. The user's are
+ * filtered again here, because an older dev3 on the machine writes the same file without checking them.
+ */
 async function knownExternalApps(): Promise<ExternalApp[]> {
 	const settings = await loadSettings();
-	return [...DEFAULT_EXTERNAL_APPS, ...(settings.externalApps ?? [])];
+	return [...DEFAULT_EXTERNAL_APPS, ...launchableExternalApps(settings.externalApps ?? [])];
 }
 
 /**
@@ -1073,9 +1109,6 @@ async function openInApp(params: { appId: string; path: string }): Promise<void>
 		throw new Error("Unknown app");
 	}
 	const appName = app.macAppName;
-	if (!appName || appName.includes("/")) {
-		throw new Error("Invalid app name");
-	}
 	if (appName === "Finder") {
 		spawn(["open", params.path], { stdout: "ignore", stderr: "ignore" });
 		return;
@@ -1194,18 +1227,33 @@ export const appHandlers = {
 	interfaceOnboarding,
 	logRendererError,
 	logRendererDiagnostic,
-	rendererHeartbeat: recordRendererHeartbeat,
-	rendererHeartbeatStop: ({ clientId }: { clientId: string }) => forgetRendererClient(clientId),
+	rendererHeartbeat: (beat: RendererBeat) => {
+		recordRendererHeartbeat(beat);
+		recordClientBeat(beat);
+		recordHeldAgentRequests(beat.clientId, beat.heldRequestIds);
+	},
+	rendererHeartbeatStop: ({ clientId }: { clientId: string }) => {
+		forgetRendererClient(clientId);
+		forgetClientBeat(clientId);
+		forgetHeldAgentRequests(clientId);
+	},
+	reportPageMemoryCounters: ({ clientId, counters }: { clientId: string; counters: unknown }) => {
+		const clean = sanitizePageMemoryCounters(counters);
+		if (clean && typeof clientId === "string") recordPageMemoryCounters(clientId.slice(0, 16), clean);
+	},
 	consumeArtifactFreezeNotice: () => consumeArtifactFreezeNotice(),
+	consumeRunningPeerNotice: () => consumeRunningPeerNotice(),
 	quitApp,
 	getLaunchLocationIssue,
 	moveAppToApplications,
 	requestQuit,
 	consumePendingQuitDialog,
+	ackQuitDialog: async () => ackQuitDialog(),
 	consumePendingDeepLinkNav,
 	resolveDeepLinkNav,
 	resolveTaskPrRef,
 	previewTaskPrRef,
+	previewGitHubRef,
 	openNewWindow,
 	hideApp,
 	setWindowForeground,
@@ -1245,6 +1293,8 @@ export const appHandlers = {
 	openArtifactInBrowser,
 	createArtifactLink,
 	openImageFile,
+	revealImageFile,
+	copyImageToClipboard,
 	openFolder,
 	openInApp,
 	openSystemSettings,

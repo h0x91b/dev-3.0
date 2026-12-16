@@ -54,7 +54,7 @@ export type ShortcutScope = "both" | "desktop" | "remote";
  * a combo because only one of them can be focused at a time — ⌘F is the terminal
  * search inside a terminal and the artifact search inside an artifact.
  */
-export type ShortcutConflictGroup = "app" | "terminal" | "artifact" | "file-preview" | "review-composer" | "media-viewer";
+export type ShortcutConflictGroup = "app" | "terminal" | "artifact" | "file-preview" | "review-composer" | "media-viewer" | "agent-request";
 
 export interface ShortcutSpec {
 	/** Stable, unique id. Also the persistence key for a user override. */
@@ -250,9 +250,16 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "media-speed-down", primary: [{ code: "Comma", mods: ["Shift"] }], descKey: "keymap.shortcut.mediaSpeedDown", category: "view", conflictGroup: "media-viewer" },
 	{ id: "media-speed-up", primary: [{ code: "Period", mods: ["Shift"] }], descKey: "keymap.shortcut.mediaSpeedUp", category: "view", conflictGroup: "media-viewer" },
 	{ id: "media-comment-at-playhead", primary: [{ code: "KeyC", mods: [] }], descKey: "keymap.shortcut.mediaCommentAtPlayhead", category: "create", conflictGroup: "media-viewer" },
-	{ id: "media-mark-spots", primary: [{ code: "KeyM", mods: [] }], descKey: "keymap.shortcut.mediaMarkSpots", category: "create", conflictGroup: "media-viewer" },
+	{ id: "media-markers", primary: [{ code: "KeyM", mods: [] }], descKey: "keymap.shortcut.mediaMarkers", category: "create", conflictGroup: "media-viewer" },
+	{ id: "media-marker-point", primary: [{ code: "KeyP", mods: [] }], descKey: "keymap.shortcut.mediaMarkerPoint", category: "create", conflictGroup: "media-viewer" },
+	{ id: "media-marker-box", primary: [{ code: "KeyB", mods: [] }], descKey: "keymap.shortcut.mediaMarkerBox", category: "create", conflictGroup: "media-viewer" },
+	{ id: "media-marker-arrow", primary: [{ code: "KeyA", mods: [] }], descKey: "keymap.shortcut.mediaMarkerArrow", category: "create", conflictGroup: "media-viewer" },
 	{ id: "media-seek-start", primary: [{ code: "Home", mods: [] }], descKey: "keymap.shortcut.mediaSeekStart", category: "view", conflictGroup: "media-viewer" },
 	{ id: "media-seek-end", primary: [{ code: "End", mods: [] }], descKey: "keymap.shortcut.mediaSeekEnd", category: "view", conflictGroup: "media-viewer" },
+
+	// A stack of waiting agent requests shares one dialog; only it listens, never in a field.
+	{ id: "agent-request-previous", primary: [{ code: "ArrowLeft", mods: [] }], descKey: "keymap.shortcut.agentRequestPrevious", category: "navigation", conflictGroup: "agent-request" },
+	{ id: "agent-request-next", primary: [{ code: "ArrowRight", mods: [] }], descKey: "keymap.shortcut.agentRequestNext", category: "navigation", conflictGroup: "agent-request" },
 
 	// ── Terminal ──
 	{ id: "toggle-project-terminal", primary: [mod("Backquote")], descKey: "keymap.shortcut.toggleProjectTerminal", category: "terminal" },

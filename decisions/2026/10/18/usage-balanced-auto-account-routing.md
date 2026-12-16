@@ -32,7 +32,8 @@ router `routeAccount` (`src/shared/account-routing.ts`) works in three steps:
   window left` (capped at 4, ties within 0.15 go to the lower short window).
 
 Windows are classified by their real `windowMinutes`, so Codex's primary is never
-assumed to be 5h.
+assumed to be 5h. A lone window longer than a day is the weekly one, never the short one
+(`decisions/2026/12/11/auto-routing-weekly-only-readings.md`).
 
 "Effective" usage is pessimistic and computed the same way every time:
 - the measured % is a floor;

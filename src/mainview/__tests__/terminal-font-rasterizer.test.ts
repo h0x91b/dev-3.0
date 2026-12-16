@@ -221,4 +221,58 @@ describe("native terminal rasterization", () => {
 			expect(images.get(sources[1])).toEqual(bitmap);
 		} finally { extra.remove(); }
 	});
+
+	// Each glyph canvas costs ~38 KB in WebKit's GPU process, whatever its pixels.
+	it("bounds live glyph canvases by their real cost, not their pixel bytes", async () => {
+		vi.resetModules();
+		const rasterizer = await import("../terminal-font-rasterizer");
+		await rasterizer.prepareTerminalFontRasterizer(FONT);
+		const ctx = document.createElement("canvas").getContext("2d")!;
+		ctx.font = `16px ${FONT}`;
+		const sources = new Set<HTMLCanvasElement>();
+		ctx.drawImage = ((source: HTMLCanvasElement) => { sources.add(source); }) as typeof ctx.drawImage;
+		for (let i = 0; i < 4000; i++) {
+			ctx.fillStyle = `#${(i * 2654435).toString(16).slice(-6).padStart(6, "0")}`;
+			rasterizer.drawNativeTerminalText(ctx, "H", 0, 16.8, 1.25);
+		}
+		const live = [...sources].filter((canvas) => canvas.width > 0 && canvas.height > 0).length;
+		expect(live).toBeLessThanOrEqual(Math.floor(rasterizer.MAX_GLYPH_BYTES / rasterizer.GLYPH_CANVAS_OVERHEAD_BYTES));
+		expect(rasterizer.nativeGlyphCacheStats()).toEqual({ glyphs: live, bytes: expect.any(Number) });
+		expect(rasterizer.nativeGlyphCacheStats().bytes).toBeLessThanOrEqual(rasterizer.MAX_GLYPH_BYTES);
+	});
+
+	it("keeps a glyph that is drawn every frame while the cache evicts", async () => {
+		vi.resetModules();
+		const rasterizer = await import("../terminal-font-rasterizer");
+		await rasterizer.prepareTerminalFontRasterizer(FONT);
+		const ctx = document.createElement("canvas").getContext("2d")!;
+		ctx.font = `16px ${FONT}`;
+		const drawn: HTMLCanvasElement[] = [];
+		ctx.drawImage = ((source: HTMLCanvasElement) => { drawn.push(source); }) as typeof ctx.drawImage;
+		const capacity = Math.floor(rasterizer.MAX_GLYPH_BYTES / rasterizer.GLYPH_CANVAS_OVERHEAD_BYTES);
+		ctx.fillStyle = "#cdd6f4";
+		rasterizer.drawNativeTerminalText(ctx, "H", 0, 16.8, 1.25);
+		const hot = drawn[0];
+		for (let i = 0; i < capacity * 2; i++) {
+			ctx.fillStyle = `#${(i * 2654435 + 1).toString(16).slice(-6).padStart(6, "0")}`;
+			rasterizer.drawNativeTerminalText(ctx, "H", 0, 16.8, 1.25);
+			ctx.fillStyle = "#cdd6f4";
+			rasterizer.drawNativeTerminalText(ctx, "H", 0, 16.8, 1.25);
+		}
+		expect(hot.width).toBeGreaterThan(0);
+		expect(drawn[drawn.length - 1]).toBe(hot);
+	});
+
+	it("charges a blank glyph's empty canvas nothing", async () => {
+		vi.resetModules();
+		const rasterizer = await import("../terminal-font-rasterizer");
+		await rasterizer.prepareTerminalFontRasterizer(FONT);
+		const ctx = document.createElement("canvas").getContext("2d")!;
+		ctx.font = `16px ${FONT}`;
+		for (let i = 0; i < 10; i++) {
+			ctx.fillStyle = `#0000${(i + 16).toString(16)}`;
+			rasterizer.drawNativeTerminalText(ctx, " ", 0, 16.8, 1.25);
+		}
+		expect(rasterizer.nativeGlyphCacheStats()).toEqual({ glyphs: 10, bytes: 0 });
+	});
 });

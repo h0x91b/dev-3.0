@@ -239,6 +239,29 @@ export const PANE_SPLIT_LAYOUT_FORMAT = tmuxFormat()
 	.build();
 
 /**
+ * Pane geometry with its window — what the extra-agent column needs to find the
+ * main pane, the column's bottom pane and its total height.
+ */
+export const AGENT_COLUMN_LAYOUT_FORMAT = tmuxFormat()
+	.string("windowId", "window_id")
+	.string("paneId", "pane_id")
+	.number("left", "pane_left")
+	.number("top", "pane_top")
+	.number("width", "pane_width")
+	.number("height", "pane_height")
+	.flag("dead", "pane_dead")
+	.flag("zoomed", "window_zoomed_flag")
+	.string("layout", "window_layout")
+	.build();
+
+/** A window's id and its size in cells. */
+export const WINDOW_SIZE_FORMAT = tmuxFormat()
+	.string("windowId", "window_id")
+	.number("width", "window_width")
+	.number("height", "window_height")
+	.build();
+
+/**
  * Everything a read-only pane capture must report about a pane, in one sweep. No free-text
  * field, so there is no tail slot: a capture deliberately carries no title, command, or any
  * other process fact.
@@ -314,6 +337,25 @@ export const WINDOW_SWITCHER_FORMAT = tmuxFormat()
 	.string("name", "window_name")
 	.string("customName", "@dev3_window_name")
 	.tail("title", "pane_title")
+	.build();
+
+/**
+ * What names a window: its `@dev3_window_name` and, only while automatic-rename is off,
+ * `window_name`. With it on, `window_name` is just the running command (`zsh`).
+ * Free text rides in `customName` and the tail, as in WINDOW_SWITCHER_FORMAT.
+ */
+export const WINDOW_NAME_FORMAT = tmuxFormat()
+	.string("windowId", "window_id")
+	.number("index", "window_index")
+	.flag("autoRename", "automatic-rename")
+	.string("customName", "@dev3_window_name")
+	.tail("name", "window_name")
+	.build();
+
+/** Which window each pane of a session sits in (`list-panes -s`). */
+export const PANE_WINDOW_FORMAT = tmuxFormat()
+	.string("paneId", "pane_id")
+	.string("windowId", "window_id")
 	.build();
 
 /** Session overview for the tmux sessions screen. */

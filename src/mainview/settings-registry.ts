@@ -268,6 +268,16 @@ export const SETTINGS_ENTRIES = [
 		storage: "global",
 	},
 	{
+		id: "confirm-extra-agent-close",
+		category: "tasks",
+		section: "behavior",
+		titleKey: "settings.confirmExtraAgentClose",
+		descriptionKey: "settings.confirmExtraAgentCloseDesc",
+		anchor: "confirm-extra-agent-close",
+		globalField: "confirmExtraAgentClose",
+		storage: "global",
+	},
+	{
 		id: "epics",
 		category: "tasks",
 		section: "epics",
@@ -861,6 +871,16 @@ export const SETTINGS_ENTRIES = [
 		storage: "global",
 	},
 	{
+		id: "experimental-own-harness",
+		category: "system",
+		section: "advanced-experience",
+		titleKey: "settings.ownHarness",
+		descriptionKey: "settings.ownHarnessDesc",
+		anchor: "experimental-own-harness",
+		globalField: "experimentalOwnHarness",
+		storage: "global",
+	},
+	{
 		id: "freeze-diagnostics",
 		category: "system",
 		section: "advanced-experience",
@@ -900,6 +920,9 @@ export type SettingsEntryAnchor = (typeof SETTINGS_ENTRIES)[number] extends infe
 
 /** GlobalSettings fields intentionally kept outside the visible settings registry. */
 export const SETTINGS_GLOBAL_FIELD_EXCLUSIONS = [
+	// Written by the Default agent row when it picks dev3; that row is registered under defaultAgentId.
+	"defaultLaunchAgentId",
+	"defaultLaunchConfigId",
 	"hiddenControls",
 	"personalHiddenControls",
 	"simplifiedModeSource",
@@ -949,6 +972,8 @@ export const SETTINGS_GLOBAL_FIELD_EXCLUSIONS = [
 export const GLOBAL_SETTINGS_FIELDS = [
 	"defaultAgentId",
 	"defaultConfigId",
+	"defaultLaunchAgentId",
+	"defaultLaunchConfigId",
 	"taskSortOrder",
 	"updateChannel",
 	"theme",
@@ -972,6 +997,7 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"taskHeaderLayout",
 	"experimentalAgentTraffic",
 	"freezeDiagnosticsEnabled",
+	"experimentalOwnHarness",
 	"agentTrafficExperiment",
 	"playSoundOnTaskComplete",
 	"playSoundOnTaskQuestions",
@@ -1014,6 +1040,7 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"completionOfferStyle",
 	"prOriginTaskLink",
 	"agentLaunchAutoApproveMinutes",
+	"confirmExtraAgentClose",
 	"resourceLevels",
 	"autoHibernateMinutes",
 	"autoHibernateConfirmMinutes",
