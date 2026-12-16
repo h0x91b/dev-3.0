@@ -52,9 +52,12 @@ export function TaskSeqLink({ seq, projectId, taskId, label, onOpen, hint, previ
 	);
 }
 
-const SLOT_OPEN = "\uE000";
+// Free text (a task title, a board name) is interpolated next to the slots, so a per-session
+// nonce keeps a title that happens to contain the delimiters from forging a link.
+const SLOT_NONCE = Math.random().toString(36).slice(2, 10);
+const SLOT_OPEN = `\uE000${SLOT_NONCE}`;
 const SLOT_CLOSE = "\uE001";
-const SLOT_PATTERN = /(#?)\uE000(\w+):([^\uE001]*)\uE001/g;
+const SLOT_PATTERN = new RegExp(`(#?)\uE000${SLOT_NONCE}(\\w+):([^\uE001]*)\uE001`, "g");
 
 /**
  * A placeholder to interpolate into translated copy in place of a seq label (`"7-2"`).

@@ -1060,6 +1060,25 @@ describe("a stack of agent requests", () => {
 		await expect(second).resolves.toBe(true);
 	});
 
+	it("drops a click on the next request's parking task link that lands right after the swap", async () => {
+		renderHost();
+		const park = vi.fn();
+		let first!: Promise<boolean>;
+		act(() => {
+			first = ask("Complete #1");
+			void ask(`Task #${taskLinkSlot("from", "4")} asks`, { taskLinks: { from: { seq: 4, projectId: "p1", onOpen: park } } });
+		});
+
+		press("Complete");
+		await expect(first).resolves.toBe(true);
+		press("Open task #4");
+		expect(park).not.toHaveBeenCalled();
+
+		later();
+		press("Open task #4");
+		expect(park).toHaveBeenCalledTimes(1);
+	});
+
 	it("pages with the arrow buttons and keys, and answers only the request on screen", async () => {
 		renderHost();
 		const answers: Promise<boolean>[] = [];

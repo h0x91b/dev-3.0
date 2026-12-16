@@ -57,19 +57,23 @@ export interface TaskSeqTarget {
 
 /**
  * Open a task the UI names as `#N`. The backend resolves the seq on its board (so
- * a finished task lands on its card), and a known id wins over the group's first variant.
+ * a finished task lands on its card); a known id names the variant, its status included.
  */
 export async function openTaskBySeq(target: TaskSeqTarget, ctx: Omit<TaskRefActivateContext, "contextProjectId">): Promise<void> {
 	const { t, taskId: errorTaskId } = ctx;
 	const label = `#${target.seq}`;
 	try {
-		const resolved = await api.request.resolveTaskPrRef({ ref: `seq:${target.seq}`, contextProjectId: target.projectId });
+		const resolved = await api.request.resolveTaskPrRef({
+			ref: `seq:${target.seq}`,
+			contextProjectId: target.projectId,
+			...(target.taskId ? { taskId: target.taskId } : {}),
+		});
 		if (!resolved || resolved.kind !== "task") {
 			toast.error(t("taskRef.notFound", { ref: label }), { taskId: errorTaskId });
 			return;
 		}
 		window.dispatchEvent(new CustomEvent("rpc:openDeepLink", {
-			detail: taskDeepLinkNav(target.taskId ?? resolved.taskId, resolved.projectId, resolved.status),
+			detail: taskDeepLinkNav(resolved.taskId, resolved.projectId, resolved.status),
 		}));
 	} catch (err) {
 		toast.error(t("taskRef.openFailed", { ref: label, error: String(err) }), { taskId: errorTaskId });

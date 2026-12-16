@@ -348,7 +348,10 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 								title: request.requesterTitle,
 							}), {
 								// The dialog stays: a launch has no bar to wait on, so the asker opens behind it.
-								from: { seq: request.requesterSeq, projectId: request.requesterProjectId ?? request.projectId, taskId: request.requesterTaskId, hint: t("taskRef.openBehindDialog") },
+								// An asker whose board is unknown stays plain text: its seq means nothing on the target's board.
+								from: request.requesterProjectId
+									? { seq: request.requesterSeq, projectId: request.requesterProjectId, taskId: request.requesterTaskId, hint: t("taskRef.openBehindDialog") }
+									: null,
 							})}
 					</p>
 

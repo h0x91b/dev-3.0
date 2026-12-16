@@ -33,17 +33,28 @@ describe("renderTaskLinks", () => {
 	it("reads back as the plain sentence", () => {
 		expect(plainTaskLinks(`Task #${taskLinkSlot("from", "1")} on ${taskLinkSlot("x", "9")}`)).toBe("Task #1 on 9");
 	});
+
+	it("never turns delimiters inside free text, such as a task title, into a link", () => {
+		const forged = "\uE000from:999\uE001";
+		const text = `Task #${taskLinkSlot("from", "7")} "${forged}" asks`;
+		render(<I18nProvider><p>{renderTaskLinks(text, { from: { seq: 7, projectId: "p1" } })}</p></I18nProvider>);
+		expect(screen.getAllByRole("button")).toHaveLength(1);
+		expect(screen.getByRole("button", { name: "Open task #7" })).toBeInTheDocument();
+	});
 });
 
 describe("TaskSeqLink", () => {
-	it("opens the task on its board, preferring the exact task over its variant group", async () => {
-		vi.mocked(api.request.resolveTaskPrRef).mockResolvedValue({ kind: "task", taskId: "t43-0", projectId: "p2", projectName: "auto-merchant", seq: 43, title: "Review", status: "completed" });
+	it("opens the exact variant on its board, with that variant's own status", async () => {
+		// The group's first member is completed; the running variant must open as a live task, not an archived one.
+		vi.mocked(api.request.resolveTaskPrRef).mockResolvedValue({ kind: "task", taskId: "t43-1", projectId: "p2", projectName: "auto-merchant", seq: 43, title: "Review", status: "in-progress" });
 		const links = captureDeepLinks();
 		const row = vi.fn();
 		render(<I18nProvider><div onClick={row}><TaskSeqLink seq={43} projectId="p2" taskId="t43-1" label="#43-1" /></div></I18nProvider>);
 		await userEvent.click(screen.getByRole("button", { name: "Open task #43-1" }));
-		expect(api.request.resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:43", contextProjectId: "p2" });
-		await waitFor(() => expect(links.seen).toEqual([{ kind: "task", taskId: "t43-1", projectId: "p2", archived: true }]));
+		expect(api.request.resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:43", contextProjectId: "p2", taskId: "t43-1" });
+		await waitFor(() => expect(links.seen).toHaveLength(1));
+		expect(links.seen[0]).toMatchObject({ kind: "task", taskId: "t43-1", projectId: "p2" });
+		expect(links.seen[0]).not.toHaveProperty("archived", true);
 		// The surrounding row or card does not also handle the click.
 		expect(row).not.toHaveBeenCalled();
 		links.stop();

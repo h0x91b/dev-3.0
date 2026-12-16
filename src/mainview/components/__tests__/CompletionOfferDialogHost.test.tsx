@@ -429,7 +429,7 @@ describe("CompletionOfferDialogHost", () => {
 			await act(async () => { asked.taskLinks!.from!.onOpen!(); });
 
 			expect(asked.signal?.aborted).toBe(true);
-			expect(api.request.resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:1", contextProjectId: "p9" });
+			expect(api.request.resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:1", contextProjectId: "p9", taskId: "t1" });
 			await waitFor(() => expect(listener).toHaveBeenCalledTimes(1));
 			expect((listener.mock.calls[0]![0] as CustomEvent).detail).toEqual({ kind: "task", taskId: "t1", projectId: "p9" });
 			expect(onOpenTask).not.toHaveBeenCalled();

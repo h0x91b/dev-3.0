@@ -369,6 +369,17 @@ describe("AgentLaunchRequestModal", () => {
 		expect(screen.getByText("dev-3.0")).toBeInTheDocument();
 	});
 
+	it("links the asking task's number only when its board is known", async () => {
+		const { unmount } = renderModal(makeRequest({ requesterProjectId: "asker-board" }));
+		const asker = (await screen.findByText(askedByTask3)).querySelector("[data-task-seq-link='3']");
+		expect(asker).toHaveTextContent("#3");
+		unmount();
+
+		// No board: `#3` on the target's board is a different task, so it stays plain text.
+		renderModal(makeRequest({ requesterProjectId: undefined }));
+		expect((await screen.findByText(askedByTask3)).querySelector("[data-task-seq-link]")).toBeNull();
+	});
+
 	it("names an external sender instead of a task when one asked", async () => {
 		renderModal(makeRequest({
 			requesterSeq: 0,

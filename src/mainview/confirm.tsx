@@ -565,6 +565,21 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 	const deferredState = useDeferredBlock(pending.deferred);
 	const gateActive = Boolean(pending.deferred?.gateConfirm) && !deferredState.settled;
 	const dangerTone = pending.tone === "danger";
+	// A link that parks the ask counts as an answer to the stack: same double-press guard as the subject title.
+	const guardLink = (spec: TaskSeqLinkSpec | null | undefined) => {
+		const open = spec?.onOpen;
+		if (!spec || !open) return spec;
+		return { ...spec, onOpen: () => {
+			if (!canAnswer()) return;
+			try {
+				open();
+			} finally {
+				onSubjectOpened?.();
+			}
+		} };
+	};
+	const taskLinks = pending.taskLinks && Object.fromEntries(Object.entries(pending.taskLinks).map(([name, spec]) => [name, guardLink(spec)]));
+	const reasonFrom = guardLink(pending.reasonFrom) ?? undefined;
 
 	useEffect(() => {
 		if (!pending.keyboardChoice) return;
@@ -605,10 +620,10 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 				</div>
 			)}
 			<h2 id="confirm-dialog-title" className={`font-semibold ${dangerTone ? "text-danger" : "text-fg"} ${pending.outcomeCards ? "text-xl tracking-[-0.015em]" : anchored ? "text-sm" : "text-lg"}`}>
-				{renderTaskLinks(pending.title, pending.taskLinks)}
+				{renderTaskLinks(pending.title, taskLinks)}
 			</h2>
 			{pending.outcomeCards && (
-				<p className="text-fg-2 text-sm leading-relaxed whitespace-pre-line">{renderTaskLinks(pending.message, pending.taskLinks)}</p>
+				<p className="text-fg-2 text-sm leading-relaxed whitespace-pre-line">{renderTaskLinks(pending.message, taskLinks)}</p>
 			)}
 			{pending.info && (
 				<TaskDialogSubjectCard
@@ -635,7 +650,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 					} : {})}
 				/>
 			)}
-			{pending.reason && <ApprovalReasonNote reason={pending.reason} tone={dangerTone ? "danger" : "accent"} projectId={pending.info?.projectId} fromLink={pending.reasonFrom} />}
+			{pending.reason && <ApprovalReasonNote reason={pending.reason} tone={dangerTone ? "danger" : "accent"} projectId={pending.info?.projectId} fromLink={reasonFrom} />}
 			{pending.outcomeCards && (
 				<div className="flex min-w-0 items-center gap-2 rounded-lg border border-success/25 bg-success/10 px-3 py-2 text-xs">
 					<span className="text-success" aria-hidden>✓</span>
@@ -643,7 +658,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 					<span className={`min-w-0 truncate font-mono text-fg-3 ${mask}`}>{pending.outcomeCards.statusValue}</span>
 				</div>
 			)}
-			{!pending.outcomeCards && <p className={`text-fg-2 leading-relaxed whitespace-pre-line ${anchored ? "text-xs" : "text-sm"}`}>{renderTaskLinks(pending.message, pending.taskLinks)}</p>}
+			{!pending.outcomeCards && <p className={`text-fg-2 leading-relaxed whitespace-pre-line ${anchored ? "text-xs" : "text-sm"}`}>{renderTaskLinks(pending.message, taskLinks)}</p>}
 			{deferredState.text !== null && (
 				<p
 					data-testid="confirm-deferred"

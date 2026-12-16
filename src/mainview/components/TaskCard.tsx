@@ -214,8 +214,12 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 			setAfterPopoverOpen(false);
 		};
 		const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setAfterPopoverOpen(false); };
-		// Fixed to where the chip was: a scroll would leave it floating over another card.
-		const onScroll = () => setAfterPopoverOpen(false);
+		// Fixed to where the chip was: only a scroll that moves the chip would leave it floating.
+		const onScroll = (e: Event) => {
+			const scrolled = e.target;
+			const chip = afterChipRef.current;
+			if (scrolled === document || (scrolled instanceof Node && chip && scrolled.contains(chip))) setAfterPopoverOpen(false);
+		};
 		document.addEventListener("mousedown", onPointer);
 		document.addEventListener("keydown", onKey);
 		window.addEventListener("scroll", onScroll, true);
@@ -249,8 +253,8 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 			}),
 			taskLinks: {
 				after: { seq: launchAfter.seq, projectId: task.projectId, taskId: launchAfter.taskId, hint: t("taskRef.openBehindDialog") },
-				armed: launchAfter.armedBy
-					? { seq: launchAfter.armedBy.seq, projectId: launchAfter.armedBy.projectId ?? task.projectId, taskId: launchAfter.armedBy.taskId, hint: t("taskRef.openBehindDialog") }
+				armed: launchAfter.armedBy?.projectId
+					? { seq: launchAfter.armedBy.seq, projectId: launchAfter.armedBy.projectId, taskId: launchAfter.armedBy.taskId, hint: t("taskRef.openBehindDialog") }
 					: null,
 			},
 			confirmLabel: t("task.startWithoutAsking"),
