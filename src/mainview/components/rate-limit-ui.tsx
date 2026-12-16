@@ -45,7 +45,7 @@ export interface AccountLine {
  * so surfacing it answers "whose limit is this?" at a glance.
  */
 export function resolveAccount(
-	source: Exclude<RateLimitSource, "kimi" | "agy">,
+	source: Exclude<RateLimitSource, "kimi">,
 	state: AgentAccountsState | null,
 	accountId?: string | null,
 ): AccountLine | null {
@@ -70,7 +70,7 @@ export function resolveAccount(
 	// when that account was removed or is still loading; that would mislabel the
 	// usage row. Null explicitly means the provider's system login.
 	if (accountId !== undefined && accountId !== null) return null;
-	const fallback = source === "claude" ? state.claude.systemIdentity : state.codex.currentIdentity;
+	const fallback = source === "claude" ? state.claude.systemIdentity : source === "codex" ? state.codex.currentIdentity : null;
 	if (fallback) {
 		return {
 			name: fallback.email,

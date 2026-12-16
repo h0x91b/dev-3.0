@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	kimiUsageUrl,
 	extractCodexSnapshotFromRolloutLines,
+	findAgySnapshotByEmail,
 	findRateLimitSnapshot,
 	rateLimitLoginKey,
 	formatResetDelta,
@@ -362,6 +363,24 @@ describe("findRateLimitSnapshot / rateLimitLoginKey", () => {
 		const keys = new Set([system, pinned, managed].map(rateLimitLoginKey));
 		expect(keys.size).toBe(3);
 		expect(rateLimitLoginKey(system)).toBe("claude:system");
+	});
+});
+
+describe("findAgySnapshotByEmail", () => {
+	const base = { capturedAt: 1, windows: [], creditsBalance: null, monthlyCredits: null, planType: null };
+	const agy = { ...base, source: "agy" as const, accountId: "hash-of-email", accountLabel: "Mixed@Example.com" };
+	const claudeSameLabel = { ...base, source: "claude" as const, accountId: null, accountLabel: "mixed@example.com" };
+	const report = { snapshots: [claudeSameLabel, agy], generatedAt: 1 };
+
+	it("matches the agy reading by email, case-insensitively, and only among agy readings", () => {
+		expect(findAgySnapshotByEmail(report, "mixed@example.com")).toBe(agy);
+		expect(findAgySnapshotByEmail(report, "other@example.com")).toBeNull();
+	});
+
+	it("returns null without a report or an email", () => {
+		expect(findAgySnapshotByEmail(null, "mixed@example.com")).toBeNull();
+		expect(findAgySnapshotByEmail(report, null)).toBeNull();
+		expect(findAgySnapshotByEmail(report, "")).toBeNull();
 	});
 });
 

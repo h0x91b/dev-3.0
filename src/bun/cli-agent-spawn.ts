@@ -5,7 +5,7 @@ import type { SpawnAgentResult } from "../shared/conversation-handoff-model";
 import { createAgentRequest, getAgentRequestState, setAgentRequestLaunchChoice, setAgentLaunchDialog } from "./agent-requests";
 import { launchRequesterSummary } from "./cli-session-approval";
 import { listAgentAccounts } from "./agent-accounts";
-import { isAutoAccountId, isRoutableAccountKind } from "../shared/agent-accounts";
+import { agentAccountKind, isAutoAccountId, isRoutableAccountKind } from "../shared/agent-accounts";
 import { applyBinaryPathOverride, getAllAgents } from "./agents";
 import { brokenCustomPath, customExecutableMessage, enforcedCustomBinaryPaths } from "./executable";
 import { getTask } from "./data";
@@ -14,7 +14,6 @@ import { loadSettings } from "./settings";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
 import { settingsConfigHandlers } from "./rpc-handlers/settings-config";
 import { taskTerminalAlive, tmuxPtyHandlers } from "./rpc-handlers/tmux-pty";
-import { agentKey } from "../shared/agent-adapters/families";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { assertTaskHasTerminal, NO_EXTRA_AGENT_REFUSAL } from "./dev3-task-terminal";
 
@@ -56,8 +55,8 @@ export async function validateLaunchVariant(choice: LaunchVariant): Promise<Laun
 	if (choice.accountId !== undefined) {
 		const config = findAgentConfig(agent, configId);
 		const agentWithPath = applyBinaryPathOverride(agent, settings.agentBinaryPaths, enforcedCustomBinaryPaths(settings));
-		const family = agentKey(config?.baseCommandOverride || agentWithPath.baseCommand, agentWithPath.agentFamily);
-		if (family !== "claude" && family !== "codex" && family !== "omp" && family !== "pi") throw new Error(`Agent "${id}" does not support managed accounts.`);
+		const family = agentAccountKind(config?.baseCommandOverride || agentWithPath.baseCommand, agentWithPath.agentFamily);
+		if (!family) throw new Error(`Agent "${id}" does not support managed accounts.`);
 		if (isAutoAccountId(choice.accountId)) {
 			if (!isRoutableAccountKind(family)) throw new Error(`Auto account balancing is not available for "${id}".`);
 		} else if (choice.accountId !== null && !(await listAgentAccounts())[family].accounts.some((a) => a.id === choice.accountId)) {
