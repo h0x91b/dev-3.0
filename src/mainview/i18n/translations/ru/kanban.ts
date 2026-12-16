@@ -216,6 +216,8 @@ const kanban = {
 	"task.age.unchangedSinceCreated": "В этой колонке с момента создания",
 	"task.confirmCancel": "Отменить задачу «{title}»?",
 	"task.variant": "#{n}",
+	"task.limit": "Лимит",
+	"task.limitUntil": "Лимит до {time}",
 	"task.attempt": "Вариант {n}",
 	"task.scratchSession": "Живая shell-сессия",
 	"task.liveConfig": "Сейчас работает: {live}",

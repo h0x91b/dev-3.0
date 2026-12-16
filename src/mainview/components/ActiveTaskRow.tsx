@@ -1,3 +1,4 @@
+import TurnLimitMark from "./TurnLimitMark";
 import { memo, useMemo, useState, type Dispatch } from "react";
 import { COORDINATOR_TITLE, TaskRoleChip } from "./TaskRoleBand";
 import { TaskRefText } from "./TaskRefText";
@@ -360,7 +361,10 @@ function ActiveTaskRow({
 				{/* SIGNALS — read-only facts, plus the priority picker. */}
 				<div className="mt-1.5 flex items-center gap-1 min-w-0 flex-wrap">
 					<PriorityBadge priority={task.priority} onChange={(priority) => onSetPriority(task, priority)} />
-					<div className="text-nano text-fg-3 font-mono shrink-0">#{task.seq}</div>
+					<div className="inline-flex items-center gap-1.5 text-fg-3 font-mono shrink-0 text-[11px] leading-4">
+						#{task.seq}
+						{task.status === "user-questions" && task.turnLimit && <TurnLimitMark limit={task.turnLimit} inline />}
+					</div>
 					<CompletionOfferMark task={task} testId={`sidebar-completion-offer-${task.id}`} />
 					{task.hidden && (
 						<Tooltip content={t("task.hiddenFromSidebar")}>

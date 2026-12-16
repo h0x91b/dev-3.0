@@ -1,3 +1,4 @@
+import TurnLimitMark from "./TurnLimitMark";
 import { Fragment, memo, useState, useRef, useEffect, useLayoutEffect, type Dispatch } from "react";
 import { toast } from "../toast";
 import { createPortal } from "react-dom";
@@ -1041,6 +1042,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 						</Tooltip>
 					)}
 				</span>
+				{task.status === "user-questions" && task.turnLimit && <TurnLimitMark limit={task.turnLimit} />}
 				{agent && hasLauncherIcon && <AgentLauncherBadge agent={agent} />}
 				{/* No launcher icon means the agent is unidentifiable from the glyph
 				    alone, so its name has to be spelled out. */}

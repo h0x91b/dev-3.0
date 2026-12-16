@@ -211,6 +211,8 @@ const kanban = {
 	"task.age.unchangedSinceCreated": "In this column since it was created",
 	"task.confirmCancel": "Cancel task \"{title}\"?",
 	"task.variant": "#{n}",
+	"task.limit": "Limit",
+	"task.limitUntil": "Limit until {time}",
 	"task.attempt": "Variant {n}",
 	"task.scratchSession": "Live shell session",
 	"task.liveConfig": "Now running: {live}",

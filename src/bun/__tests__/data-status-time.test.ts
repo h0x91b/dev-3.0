@@ -41,6 +41,15 @@ const testProject: Project = {
 
 const MIN = 60_000;
 
+it("clears the failed turn limit on resume, even after returning to questions", async () => {
+	const task = await addTask(testProject, "Limited task");
+	await updateTask(testProject, task.id, { status: "user-questions", turnLimit: {} });
+	expect((await getTask(testProject, task.id))?.turnLimit).toEqual({});
+	await updateTask(testProject, task.id, { status: "in-progress" });
+	const next = await updateTask(testProject, task.id, { status: "user-questions" });
+	expect(next.turnLimit).toBeUndefined();
+});
+
 describe("status-duration accumulation", () => {
 	it("seeds statusEnteredAt at creation, then credits the leaving status on each transition", async () => {
 		vi.useFakeTimers();

@@ -212,6 +212,15 @@ function moveTransition(
 		&& target.customColumnId === state.column.customColumnId
 	) {
 		if (event.preparation) return unchanged(state);
+		if (event.turnLimit && !state.facts.hibernated) {
+			return {
+				next: state,
+				effects: [
+					effect({ type: "persistColumn", column: target, patch: "status", guards: event.guards, turnLimit: event.turnLimit }, "abort"),
+					effect({ type: "push", message: "taskUpdated", view: "current" }),
+				],
+			};
+		}
 		if (!event.taskPatch) return unchanged(state);
 		return {
 			next: state,
@@ -453,6 +462,7 @@ function moveTransition(
 			effect({
 				type: "persistColumn",
 				column: target,
+				...(event.turnLimit ? { turnLimit: event.turnLimit } : {}),
 				patch: event.target.status
 					? (event.target.customColumnId === undefined ? "statusOnly" : "status")
 					: "custom",

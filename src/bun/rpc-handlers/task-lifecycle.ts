@@ -379,6 +379,7 @@ export async function moveTask(params: {
 	approvedAttachedRepo?: string | null;
 	/** The move raises no questions badge: the caller raises its own, or the user just acted. */
 	skipQuestionsBadge?: boolean;
+	turnLimit?: Task["turnLimit"];
 	enforceAllowedTransition?: boolean;
 	/** A deliberate start from outside the task — see `explicitLaunch` on the event. */
 	explicitLaunch?: boolean;
@@ -404,6 +405,7 @@ export async function moveTask(params: {
 		approvedAttachedRepo: params.approvedAttachedRepo,
 		clientPlayedSound: params.clientPlayedSound,
 		skipQuestionsBadge: params.skipQuestionsBadge,
+		turnLimit: params.turnLimit,
 		enforceAllowedTransition: params.enforceAllowedTransition,
 		explicitLaunch: params.explicitLaunch,
 	});

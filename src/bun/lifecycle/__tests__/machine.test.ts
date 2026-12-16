@@ -21,6 +21,16 @@ function state(
 }
 
 describe("task lifecycle transition table", () => {
+	it("publishes a late limit without repeating the status transition", () => {
+		const target = { status: "user-questions", customColumnId: null } as const;
+		for (const from of ["in-progress", "user-questions"] as const) {
+			const result = transition(state(from), { type: "moveRequested", target, turnLimit: { resetsAt: 123 } });
+			expect(result.effects).toContainEqual(expect.objectContaining({ type: "persistColumn", turnLimit: { resetsAt: 123 } }));
+			expect(result.effects).toContainEqual(expect.objectContaining({ type: "push", message: "taskUpdated" }));
+			if (from === "user-questions") expect(result.effects).toHaveLength(2);
+		}
+	});
+
 	it("keeps a late bell from overriding a Stop-hook review move", () => {
 		const reviewed = transition(state("in-progress"), {
 			type: "moveRequested",

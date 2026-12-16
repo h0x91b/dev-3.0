@@ -2473,6 +2473,11 @@ describe("ActiveTasksSidebar — row context menu", () => {
 		);
 	}
 
+	it("shows the limit next to the number without inventing a reset", () => {
+		renderRow(makeTask({ status: "user-questions", turnLimit: {}, seq: 41 }));
+		expect(screen.getByText("#41")).toContainElement(screen.getByRole("img", { name: "Limit" }));
+	});
+
 	it("opens the task menu on right-click and closes the terminal preview", async () => {
 		renderRow();
 		fireEvent.contextMenu(screen.getByTestId("sidebar-identity-t1"), { clientX: 30, clientY: 40 });

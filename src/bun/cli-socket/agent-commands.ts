@@ -1,3 +1,4 @@
+import { turnUsageLimit } from "../turn-limit";
 import { getPrimaryStopTarget } from "../../shared/types";
 import { AGENT_STATUS_HOOK_EVENTS, SELF_PARKING_HARNESSES, getAgentHookTargetStatus, hookEventStartsTurn, hookMoveKeepsCustomColumn, type AgentStatusHookEvent } from "../../shared/agent-hooks";
 import { CLAUDE_STOP_FAILURE_ERRORS, describeClaudeStopFailure, describeCodexTurnError, type ClaudeStopFailureError } from "../../shared/agent-stop-failure";
@@ -64,7 +65,7 @@ async function codexTurnFailed(failure: CodexTurnFailure): Promise<void> {
 		// A subagent's or `codex exec`'s failed turn says nothing about the user's own conversation.
 		if (!(await isInteractiveCodexConversation(failure.sessionId, await taskCodexHomes(project, task)))) return;
 		log.info("Codex turn ended on an error", { taskId: task.id.slice(0, 8), sessionId: failure.sessionId });
-		const updated = await parkFailedTurn(project, task, describeCodexTurnError(failure.message));
+		const updated = await parkFailedTurn(project, task, describeCodexTurnError(failure.message), turnUsageLimit("codex", failure.message));
 		if (updated.status === "user-questions") rememberResumeStatus(`${task.id}:${failure.sessionId}`, task.status);
 	});
 }
@@ -513,18 +514,20 @@ export const agentHandlers: Record<string, Handler> = {
 		const error: ClaudeStopFailureError = CLAUDE_STOP_FAILURE_ERRORS.includes(rawError as ClaudeStopFailureError)
 			? rawError as ClaudeStopFailureError
 			: "unknown";
-		const reason = describeClaudeStopFailure({
+		const failure = {
 			error,
 			...(typeof params.errorDetails === "string" ? { errorDetails: params.errorDetails } : {}),
 			...(typeof params.lastAssistantMessage === "string" ? { lastAssistantMessage: params.lastAssistantMessage } : {}),
-		});
+		};
+		const reason = describeClaudeStopFailure(failure);
 
 		// A To Do task has no turn to park: the failing agent outlived its run.
 		if (task.status === "completed" || task.status === "cancelled" || task.status === "todo") {
 			return { task, moved: false, reason };
 		}
 
-		const updated = await parkFailedTurn(project, task, reason);
+		const limit = error === "rate_limit" ? turnUsageLimit("claude", failure.lastAssistantMessage ?? failure.errorDetails ?? "") : undefined;
+		const updated = await parkFailedTurn(project, task, reason, limit);
 		return { task: updated, moved: updated.status === "user-questions", reason };
 	},
 };

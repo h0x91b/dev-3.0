@@ -14,10 +14,10 @@ export async function raiseTurnAttention(project: Project, task: Task, reason: s
 }
 
 /** Parks a task whose turn failed in Has Questions and raises its attention. */
-export async function parkFailedTurn(project: Project, task: Task, reason: string): Promise<Task> {
+export async function parkFailedTurn(project: Project, task: Task, reason: string, turnLimit?: Task["turnLimit"]): Promise<Task> {
 	let updated = task;
-	if (task.status !== "user-questions" || task.customColumnId != null) {
-		updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true });
+	if (turnLimit || task.status !== "user-questions" || task.customColumnId != null) {
+		updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true, turnLimit });
 	}
 	await raiseTurnAttention(project, updated, reason);
 	return updated;

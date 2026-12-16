@@ -105,6 +105,8 @@ export interface Task {
 	 */
 	titleEditedByUser?: boolean;
 	status: TaskStatus;
+	/** The failed turn hit a usage limit. Only valid while parked in Has Questions. */
+	turnLimit?: { resetsAt?: number };
 	/**
 	 * Task importance {@link TaskPriority}, `P0` (highest) … `P4` (lowest). The
 	 * topmost sort key on the board and sidebar (strict bands). Shared across a

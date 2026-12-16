@@ -1116,7 +1116,7 @@ describe("task.agentHook", () => {
 	describe("a Codex turn that ends on an API error", () => {
 		const ERROR = "unexpected status 403 Forbidden: This reasoning level isn't available for the selected model.";
 
-		async function armAndFail(sessionId: string, interactive = true): Promise<Task> {
+		async function armAndFail(sessionId: string, interactive = true, message = ERROR): Promise<Task> {
 			const project = makeProject();
 			const task = makeTask({ status: "in-progress" });
 			mockAtomicHookUpdate(project, task);
@@ -1127,7 +1127,7 @@ describe("task.agentHook", () => {
 			const [input, onFailure] = calls[calls.length - 1]!;
 			expect(input).toMatchObject({ taskId: task.id, sessionId, transcriptPath: `/tmp/rollout-${sessionId}.jsonl` });
 			vi.mocked(isInteractiveCodexConversation).mockResolvedValueOnce(interactive);
-			await onFailure({ ...input, message: ERROR });
+			await onFailure({ ...input, message });
 			return task;
 		}
 
@@ -1140,6 +1140,11 @@ describe("task.agentHook", () => {
 				taskId: task.id, projectId: project.id, sessionId: "own-session", event: "UserPromptSubmit", transcriptPath: "/etc/hosts",
 			}));
 			expect(codexTurnWatches.observe).not.toHaveBeenCalled();
+		});
+
+		it("attaches a limit only to the failed interactive task", async () => {
+			await armAndFail("limited-turn", true, "You’ve hit your usage limit. Try again later.");
+			expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", turnLimit: {} }));
 		});
 
 		it("parks the task in user-questions and names the error", async () => {
@@ -1397,7 +1402,7 @@ describe("task.claudeStopFailure", () => {
 		}));
 
 		expect((response.data as { task: Task }).task.status).toBe("user-questions");
-		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", skipQuestionsBadge: true }));
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", skipQuestionsBadge: true, turnLimit: expect.any(Object) }));
 		expect(pushCliAttention).not.toHaveBeenCalled(); // not suppressed → pushed live
 		expect(notifyFromCliDesktop).toHaveBeenCalledWith(expect.objectContaining({ body: LIMIT_MESSAGE }));
 	});
