@@ -180,23 +180,24 @@ export function readClaudeSnapshot(
 		// The legacy system file can carry the managed account that wrote it.
 		const resolvedAccountId = source.kind === "system" ? dumpAccountId : source.kind === "managed" ? source.accountId : null;
 		const attributed = resolvedAccountId === undefined ? snapshot : { ...snapshot, accountId: resolvedAccountId };
+		const savedDigest = typeof parsed.loginDigest === "string" ? parsed.loginDigest : undefined;
 		const configDir = typeof parsed.configDir === "string" && parsed.configDir.trim() ? parsed.configDir : null;
 		if (source.kind === "pinned" && !configDir) return null;
 		if (configDir && !resolvedAccountId) {
 			// Older wrappers wrote managed folders as pins. Other pins share a quota by login.
 			const managed = managedClaudeAccountIdForConfigDir(configDir, DEV3_HOME);
-			if (managed && !parsed.loginDigest) return { ...snapshot, accountId: managed };
+			if (managed && !savedDigest) return { ...snapshot, accountId: managed };
 			const identity = readClaudeConfigDirIdentity(configDir);
 			const currentDigest = claudeLoginDigest(identity);
-			if (parsed.loginDigest && currentDigest && parsed.loginDigest !== currentDigest) return null;
-			const owner = managed ?? claudeAccountForIdentity(identity);
+			if (savedDigest && currentDigest && savedDigest !== currentDigest) return null;
+			const owner = managed ?? claudeAccountForIdentity(identity, savedDigest);
 			return owner ? { ...snapshot, accountId: owner } : { ...attributed, configDir };
 		}
-		if (parsed.loginDigest) {
+		if (savedDigest) {
 			const dir = resolvedAccountId ? claudeAccountDir(resolvedAccountId) : homedir();
 			const currentDigest = claudeLoginDigest(readClaudeConfigDirIdentity(dir));
 			// Dropping a known limit on a failed identity read makes Auto treat the account as eligible.
-			if (currentDigest && parsed.loginDigest !== currentDigest) return null;
+			if (currentDigest && savedDigest !== currentDigest) return null;
 		}
 		return attributed;
 	} catch {

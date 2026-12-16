@@ -11,6 +11,8 @@ In `src/cli/commands/statusline.ts`, serialize account writes with `withFileLock
 
 Explicitly setting `CLAUDE_CONFIG_DIR=~/.claude` selects `~/.claude/.claude.json`. The wrapper keeps this reading separate from the default login in `~/.claude.json`. The usage scope requests this distinction explicitly so the picker still follows the launcher’s pin policy.
 
+If a project login becomes unreadable, the monitor matches the saved digest against registered Claude subscriptions so Auto still sees their exhausted quotas. API profiles never match. A known login change invalidates the dump before attribution.
+
 ## Risks
 A genuine downward correction with the same reset time stays hidden until rollover. Two unidentified readings still rely on folder identity. An unreadable identity leaves the existing quota in force until reset or a confirmed login change. A project pin without a verified owner keeps its own directory key. A legacy dump has no identity proof, so its first merge relies on the folder.
 

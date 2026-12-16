@@ -22,13 +22,27 @@ import {
 import { DEV3_HOME } from "../paths";
 import { isRateLimitSnapshotRecent } from "../../shared/rate-limits";
 
-vi.mock("../agent-accounts", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../agent-accounts")>()),
-	claudeAccountDir: (id: string) => join(tmp, id),
-	claudeAccountForIdentity: (identity: ReturnType<typeof parseClaudeIdentity>) => identity?.accountId ?? null,
-}));
+vi.mock("../agent-accounts", async (importOriginal) => {
+	const accounts = await importOriginal<typeof import("../agent-accounts")>();
+	return {
+		...accounts,
+		claudeAccountDir: (id: string) => join(tmp, id),
+		claudeAccountForIdentity: (identity: ReturnType<typeof parseClaudeIdentity>, digest: string | undefined) =>
+			accounts.claudeAccountForIdentity(identity, digest, { ...accounts.defaultAccountPaths(), accountsDir: tmp }),
+	};
+});
 
 let tmp: string;
+
+function registerClaudeLogins(...entries: { id: string; login: unknown; auth?: "api" }[]) {
+	const accounts = entries.map(({ id, login, auth }) => {
+		const dir = join(tmp, "claude", id);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, ".claude.json"), JSON.stringify(login));
+		return { id, auth };
+	});
+	writeFileSync(join(tmp, "accounts.json"), JSON.stringify({ claude: { accounts } }));
+}
 
 beforeEach(() => {
 	tmp = mkdtempSync(join(tmpdir(), "dev3-rl-test-"));
@@ -134,7 +148,7 @@ describe("readClaudeSnapshot", () => {
 		expect(read()).toBeNull();
 	});
 
-	it("drops a pinned dump before attributing it to a new login in the same folder", () => {
+	it("keeps a pinned quota on its subscription while the pin is unreadable, until a confirmed login change", () => {
 		const dump = join(tmp, "pin.json");
 		const config = join(tmp, ".claude.json");
 		const login = (accountUuid: string) => ({ oauthAccount: { accountUuid, organizationUuid: "org" } });
@@ -143,12 +157,31 @@ describe("readClaudeSnapshot", () => {
 		writeFileSync(dump, JSON.stringify({ capturedAt: 1, configDir: tmp, loginDigest, payload }));
 		writeFileSync(config, JSON.stringify(login("person-a")));
 		const readPin = () => readClaudeSnapshot(dump, { kind: "pinned" });
-		expect(readPin()?.accountId).toBe("person-a");
+		const id = "managed";
+		registerClaudeLogins({ id, login: login("person-a") });
+		expect(readPin()?.accountId).toBe(id);
 		expect(readPin()).not.toHaveProperty("loginDigest");
 		writeFileSync(config, "{");
-		expect(readPin()).toMatchObject({ configDir: tmp, accountId: null, windows: [{ usedPercent: 100 }] });
+		const snapshot = readPin();
+		expect(snapshot?.accountId).toBe(id);
+		expect(snapshot?.configDir).toBeUndefined();
+		const account = { id, label: id, excluded: false, metered: false, dedupeKey: null, snapshot };
+		expect(routeAccount({ accounts: [account], now: 2 }).picked).toBe(false);
 		writeFileSync(config, JSON.stringify(login("person-b")));
 		expect(readPin()).toBeNull();
+	});
+
+	it("keeps an unreadable pin separate without a matching registered subscription", () => {
+		const login = { oauthAccount: { accountUuid: "original", organizationUuid: "org" } };
+		const loginDigest = claudeLoginDigest(parseClaudeIdentity(login));
+		const dump = join(tmp, "pin.json");
+		const payload = { rate_limits: { five_hour: { used_percentage: 100 } } };
+		writeFileSync(dump, JSON.stringify({ capturedAt: 1, configDir: tmp, loginDigest, payload }));
+		registerClaudeLogins(
+			{ id: "api", auth: "api", login },
+			{ id: "other", login: { oauthAccount: { accountUuid: "original", organizationUuid: "another" } } },
+		);
+		expect(readClaudeSnapshot(dump, { kind: "pinned" })).toMatchObject({ configDir: tmp, accountId: null });
 	});
 
 	it("leaves a legacy system dump without a config dir", () => {
@@ -420,7 +453,9 @@ describe("combineLoginSnapshots", () => {
 		});
 		writeFileSync(managedPath, JSON.stringify({ capturedAt: 1, accountId: "acc-1", payload: payload(100, 50, 100) }));
 		const managed = readClaudeSnapshot(managedPath, { kind: "managed", accountId: "acc-1" })!;
-		writeFileSync(join(tmp, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "acc-1" } }));
+		const login = { oauthAccount: { accountUuid: "acc-1" } };
+		registerClaudeLogins({ id: "acc-1", login });
+		writeFileSync(join(tmp, ".claude.json"), JSON.stringify(login));
 		const readPin = (reset: number) => {
 			writeFileSync(pinPath, JSON.stringify({ capturedAt: 2, configDir: tmp, payload: payload(2, 70, reset) }));
 			return readClaudeSnapshot(pinPath, { kind: "pinned" })!;
