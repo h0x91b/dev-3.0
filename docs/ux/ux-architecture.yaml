@@ -283,12 +283,12 @@ ux_architecture:
       evidence: ["board-views/table/"]
     board_view_tree:
       purpose: "builtin:tree — lineage forest; variants one node, off-board parent a ghost root, collapsed by default; optional epic groups on top (archived closed, No epic last)."
-      allowed: ["expand_collapse", "open_task", "context_menu", "group_by_epic_lineage_only_and_expand_all_in_view_options"]
+      allowed: ["expand_collapse", "open_task", "context_menu", "priority_badge_picker", "group_by_epic_lineage_only_and_expand_all_in_view_options"]
       forbidden: ["reparenting", "durable_global_configuration"]
       evidence: ["board-views/tree/"]
     board_view_attention:
       purpose: "builtin:attention — buckets of named token queries; a task lands in the first match; capped rows."
-      allowed: ["open_task", "context_menu", "show_more", "bucket_editor_in_view_options"]
+      allowed: ["open_task", "context_menu", "priority_badge_picker", "show_more", "bucket_editor_in_view_options"]
       forbidden: ["durable_global_configuration"]
       evidence: ["board-views/attention/"]
     task_card:

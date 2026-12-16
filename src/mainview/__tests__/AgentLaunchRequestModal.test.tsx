@@ -44,6 +44,7 @@ vi.mock("../rpc", () => ({
 			// Reached by MemoryPressureBanner, which scales its forecast with the
 			// variant count; null = no pressure, so the banner renders nothing.
 			getSystemMemory: vi.fn(() => Promise.resolve(null)),
+			setTaskPriority: vi.fn(() => Promise.resolve([])),
 		},
 	},
 }));
@@ -115,7 +116,18 @@ function renderModal(request = makeRequest()) {
 describe("AgentLaunchRequestModal", () => {
 	beforeEach(() => vi.clearAllMocks());
 
-	it("shows an extra-agent request without task priority editing or variants", async () => {
+	it("lets an extra-agent request re-prioritise the running task in place, outside the answer", async () => {
+		const user = userEvent.setup();
+		const spawn = { choice: { agentId: "builtin-claude", configId: "claude-plan", accountId: null }, prompt: "Review this task", handoff: false };
+		const { onRespond } = renderModal(makeRequest({ defaultPriority: "P4", spawn }));
+		await user.click(await screen.findByRole("button", { name: /^Priority P2/ }));
+		await user.click(screen.getByRole("menuitemradio", { name: /P0/ }));
+		expect(api.request.setTaskPriority).toHaveBeenCalledWith({ taskId: "task-1", projectId: "proj-1", priority: "P0" });
+		expect(screen.getByRole("button", { name: /^Priority P0/ })).toBeInTheDocument();
+		expect(onRespond).not.toHaveBeenCalled();
+	});
+
+	it("shows an extra-agent request without variants", async () => {
 		const user = userEvent.setup();
 		const { onRespond } = renderModal(makeRequest({ spawn: { choice: { agentId: "builtin-claude", configId: "claude-plan", accountId: null }, prompt: "Review this task", handoff: true } }));
 		expect(await screen.findByRole("heading", { name: "Agent wants to add an agent to this task" })).toBeInTheDocument();

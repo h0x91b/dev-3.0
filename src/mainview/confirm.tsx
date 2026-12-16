@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import type { Label, TaskPriority } from "../shared/types";
 import TaskDialogSubjectCard from "./components/TaskDialogSubjectCard";
+import { useTaskPriorityEditor } from "./hooks/useTaskPriorityEditor";
 import { useT } from "./i18n";
 import { useProjectPrivacy } from "./sensitive-projects";
 import { UNSOLICITED_DIALOG_QUIET_MS, isTextField, useDialogKeyboardGuard } from "./utils/dialog-keyboard-guard";
@@ -69,9 +70,9 @@ export interface ConfirmOptions {
 		projectName?: string;
 		/** Owning project's id: a sensitive board blurs the card in streamer mode. */
 		projectId?: string;
-		/** The subject task, so its `#seq` opens exactly it (a variant group shares one seq). */
+		/** The subject task: its `#seq` opens exactly it, and with `projectId` the priority badge becomes a picker. */
 		taskId?: string;
-		/** Task importance band, shown as a static `P{n}` badge. */
+		/** Task importance band, shown as a `P{n}` badge. */
 		priority?: TaskPriority;
 		/** Resolved task labels; shown as read-only chips below the body. */
 		labels?: Label[];
@@ -559,6 +560,9 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 }) {
 	const t = useT();
 	const mask = useProjectPrivacy().maskClass(pending.info?.projectId);
+	const subjectTask = pending.info?.taskId && pending.info.projectId ? { taskId: pending.info.taskId, projectId: pending.info.projectId } : undefined;
+	// Re-prioritising the subject is a side edit, never an answer: the dialog stays open.
+	const [subjectPriority, changeSubjectPriority] = useTaskPriorityEditor(subjectTask, pending.info?.priority);
 
 	const confirmLabel = pending.confirmLabel;
 	const cancelLabel = pending.cancelLabel ?? t("confirmDialog.cancel");
@@ -633,7 +637,8 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 					projectName={pending.info.projectName}
 					projectId={pending.info.projectId}
 					taskId={pending.info.taskId}
-					priority={pending.info.priority}
+					priority={subjectPriority}
+					onPriorityChange={changeSubjectPriority}
 					labels={pending.info.labels}
 					tone={dangerTone ? "danger" : pending.outcomeCards ? "neutral" : "accent"}
 					{...(pending.info.onClick ? {
