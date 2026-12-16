@@ -485,6 +485,7 @@ function ConfirmDialog({ pending, close, pager, width, onSubjectOpened }: Confir
 				aria-labelledby="confirm-dialog-title"
 				tabIndex={-1}
 				data-tour-anchor="confirm.dialog"
+				data-confirm-panel
 				data-anchored={anchored || undefined}
 				style={anchored ? { top: popoverPos?.top ?? 0, left: popoverPos?.left ?? 0, visibility: popoverPos ? undefined : "hidden" } : undefined}
 				className={`bg-overlay border shadow-2xl max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] overflow-y-auto outline-none ${

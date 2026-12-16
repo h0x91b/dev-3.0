@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useRef } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { computeRevealScrollTop, useRevealRowWhile, useRevealSelectedRow } from "../useRevealSelectedRow";
+import { computeRevealScrollTop, useRevealSelectedRow } from "../useRevealSelectedRow";
+import { useRevealRowWhile } from "../useRevealRowWhile";
 
 /** Container viewport: 0..200 in client coords, with a 20px sticky tier header. */
 const CONTAINER_TOP = 0;
@@ -207,7 +208,7 @@ describe("useRevealRowWhile", () => {
 		return (
 			<>
 			{panelLeft !== undefined && (
-				<div data-tour-anchor="confirm.dialog" data-rect={JSON.stringify({ top: 100, bottom: 300, left: panelLeft, right: panelLeft + 544 })} />
+				<div data-confirm-panel data-rect={JSON.stringify({ top: 100, bottom: 300, left: panelLeft, right: panelLeft + 544 })} />
 			)}
 			<div
 				ref={(el) => {
@@ -260,3 +261,4 @@ describe("useRevealRowWhile", () => {
 		expect((screen.getByTestId("list") as HTMLDivElement).scrollTop).toBe(0);
 	});
 });
+

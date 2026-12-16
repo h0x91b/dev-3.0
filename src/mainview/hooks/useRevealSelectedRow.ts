@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 export interface RevealGeometry {
 	/** Scroll container's viewport edges, in client coordinates. */
@@ -29,12 +29,12 @@ export function computeRevealScrollTop(g: RevealGeometry): number | null {
 }
 
 /** An unfinished reveal keeps trying for ~60 frames (1s), then gives up. */
-const RETRY_FRAMES = 60;
+export const RETRY_FRAMES = 60;
 
 /** The user's own hands on the list — these call the whole reveal off. */
 const TAKEOVER_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
 
-function measure(container: HTMLElement, selectedTaskId: string): RevealGeometry | null {
+export function measure(container: HTMLElement, selectedTaskId: string): RevealGeometry | null {
 	const row = container.querySelector(`[data-task-id="${selectedTaskId}"]`);
 	if (!row) return null;
 	const containerRect = container.getBoundingClientRect();
@@ -132,63 +132,4 @@ export function useRevealSelectedRow(
 		container.addEventListener("scroll", onScroll, { passive: true });
 		return () => container.removeEventListener("scroll", onScroll);
 	}, [containerRef, selectedTaskId]);
-}
-
-/** True when the row sits wholly left or right of the confirm dialog's panel. */
-function clearOfConfirmPanel(container: HTMLElement, taskId: string): boolean {
-	const row = container.querySelector(`[data-task-id="${taskId}"]`);
-	const panel = document.querySelector('[data-tour-anchor="confirm.dialog"]');
-	if (!row || !panel) return false;
-	const r = row.getBoundingClientRect();
-	const p = panel.getBoundingClientRect();
-	return r.right <= p.left || r.left >= p.right;
-}
-
-/** Reveals a row while `token` holds (one completion dialog on screen), then restores the
- *  list's scroll so the selected row's reveal state is untouched. Returns whether the row
- *  clears the dialog panel sideways, so it may be drawn above it. */
-export function useRevealRowWhile(
-	containerRef: RefObject<HTMLElement | null>,
-	taskId: string | null,
-	token: unknown,
-	positionKey: string | null,
-): boolean {
-	const [clear, setClear] = useState(false);
-	useLayoutEffect(() => {
-		const container = containerRef.current;
-		if (!container || !taskId || token == null) {
-			setClear(false);
-			return;
-		}
-		const check = () => setClear(clearOfConfirmPanel(container, taskId));
-		check();
-		window.addEventListener("resize", check);
-		return () => window.removeEventListener("resize", check);
-		// containerRef is a stable ref; the dialog and the row's place are the triggers.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [token, positionKey]);
-
-	useLayoutEffect(() => {
-		const container = containerRef.current;
-		if (!container || !taskId || token == null || !positionKey) return;
-		const before = container.scrollTop;
-		let framesLeft = RETRY_FRAMES;
-		let frame: number | null = null;
-		const step = () => {
-			frame = null;
-			const g = measure(container, taskId);
-			const target = g ? computeRevealScrollTop(g) : null;
-			if (target === null || --framesLeft <= 0) return;
-			container.scrollTop = target;
-			frame = requestAnimationFrame(step);
-		};
-		step();
-		return () => {
-			if (frame !== null) cancelAnimationFrame(frame);
-			container.scrollTop = before;
-		};
-		// containerRef is a stable ref; the dialog and the row's place are the triggers.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [token, positionKey]);
-	return clear;
 }
