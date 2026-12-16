@@ -67,6 +67,8 @@ const keymap = {
 	"keymap.shortcut.mediaMarkerArrow": "Visualizador de mídia: ferramenta de marcador — seta (arraste do número até o ponto)",
 	"keymap.shortcut.mediaSeekStart": "Visualizador de mídia: ir para o início de um vídeo",
 	"keymap.shortcut.mediaSeekEnd": "Visualizador de mídia: ir para o fim de um vídeo",
+	"keymap.shortcut.agentRequestPrevious": "Diálogo de pedidos de agentes: pedido anterior",
+	"keymap.shortcut.agentRequestNext": "Diálogo de pedidos de agentes: próximo pedido",
 	"keymap.shortcut.toggleProjectTerminal": "Alternar Repo (terminal e arquivos do projeto)",
 	"keymap.shortcut.openQuickShell": "Abrir o Shell rápido",
 	"keymap.shortcut.terminalSearch": "Buscar no terminal em foco (scrollback)",
