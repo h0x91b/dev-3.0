@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type Dispatch } from "react";
+import { memo, useId, useMemo, useState, type Dispatch } from "react";
 import { COORDINATOR_TITLE, TaskRoleChip } from "./TaskRoleBand";
 import { TaskRefText } from "./TaskRefText";
 import type { CodingAgent, Label, PortInfo, Project, Task, TaskPRBadgeInfo, TaskPriority, TaskStatus } from "../../shared/types";
@@ -16,6 +16,7 @@ import { useReducedMotion } from "../utils/useReducedMotion";
 import type { AppAction, Route } from "../state";
 import AgentLauncherBadge from "./AgentLauncherBadge";
 import LabelChip from "./LabelChip";
+import UsageLimitMark, { taskUsageLimit } from "./UsageLimitMark";
 import { TaskMarkerItems, useTaskMarkerEntries } from "../task-markers/TaskMarkers";
 import { labelTaskMarkers, placeTaskMarkers } from "../task-markers/registry";
 import PipelineDropdown from "./PipelineDropdown";
@@ -124,6 +125,8 @@ function ActiveTaskRow({
 	const openTask = () => onOpen(task);
 
 	const displayTitle = getTaskTitle(task);
+	const limitId = useId();
+	const usageLimit = taskUsageLimit(task);
 	const agentSummary = [agent?.name, configLabel].filter(Boolean).join(" · ");
 	const busy = task.shuttingDown || task.preparing || moving;
 	const disabled = busy || task.hibernated;
@@ -209,6 +212,7 @@ function ActiveTaskRow({
 			role="button"
 			tabIndex={task.shuttingDown ? -1 : 0}
 			aria-disabled={task.shuttingDown || undefined}
+			aria-describedby={usageLimit ? limitId : undefined}
 			// The row's explicit name overrides its descendants, so the role and
 			// the markers only reach assistive tech from here.
 			aria-label={
@@ -360,7 +364,8 @@ function ActiveTaskRow({
 				{/* SIGNALS — read-only facts, plus the priority picker. */}
 				<div className="mt-1.5 flex items-center gap-1 min-w-0 flex-wrap">
 					<PriorityBadge priority={task.priority} onChange={(priority) => onSetPriority(task, priority)} />
-					<div className="text-nano text-fg-3 font-mono shrink-0">#{task.seq}</div>
+					<div className={usageLimit ? "text-micro leading-4 text-fg-3 font-mono shrink-0" : "text-nano text-fg-3 font-mono shrink-0"}>#{task.seq}</div>
+					{usageLimit && <UsageLimitMark limit={usageLimit} showLabel id={limitId} />}
 					<CompletionOfferMark task={task} testId={`sidebar-completion-offer-${task.id}`} />
 					{task.hidden && (
 						<Tooltip content={t("task.hiddenFromSidebar")}>
@@ -376,13 +381,9 @@ function ActiveTaskRow({
 						<TaskPrBadges prInfo={prInfo} projectId={task.projectId} taskId={task.id} earlierPullRequests={earlierPullRequests(task)} compact />
 					)}
 					{reviewedPr && <ReviewedPrLink pr={reviewedPr} testId={`sidebar-task-reviewed-pr-${task.id}`} />}
-					{assignedLabels.length > 0 && (
-						<div className="flex flex-wrap gap-0.5 min-w-0">
-							{assignedLabels.map((label) => (
-								<LabelChip key={label.id} label={label} size="xs" />
-							))}
-						</div>
-					)}
+					{assignedLabels.map((label) => (
+						<LabelChip key={label.id} label={label} size="compact" />
+					))}
 					<VariantDots
 						groupMembers={groupMembers}
 						currentTaskId={task.id}

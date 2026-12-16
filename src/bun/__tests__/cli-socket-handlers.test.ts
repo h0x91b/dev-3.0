@@ -1116,7 +1116,7 @@ describe("task.agentHook", () => {
 	describe("a Codex turn that ends on an API error", () => {
 		const ERROR = "unexpected status 403 Forbidden: This reasoning level isn't available for the selected model.";
 
-		async function armAndFail(sessionId: string, interactive = true): Promise<Task> {
+		async function armAndFail(sessionId: string, interactive = true, message = ERROR): Promise<Task> {
 			const project = makeProject();
 			const task = makeTask({ status: "in-progress" });
 			mockAtomicHookUpdate(project, task);
@@ -1127,7 +1127,7 @@ describe("task.agentHook", () => {
 			const [input, onFailure] = calls[calls.length - 1]!;
 			expect(input).toMatchObject({ taskId: task.id, sessionId, transcriptPath: `/tmp/rollout-${sessionId}.jsonl` });
 			vi.mocked(isInteractiveCodexConversation).mockResolvedValueOnce(interactive);
-			await onFailure({ ...input, message: ERROR });
+			await onFailure({ ...input, message });
 			return task;
 		}
 
@@ -1140,6 +1140,11 @@ describe("task.agentHook", () => {
 				taskId: task.id, projectId: project.id, sessionId: "own-session", event: "UserPromptSubmit", transcriptPath: "/etc/hosts",
 			}));
 			expect(codexTurnWatches.observe).not.toHaveBeenCalled();
+		});
+
+		it("attaches a usage limit when parking a failed Codex turn", async () => {
+			await armAndFail("limited-turn", true, "You’ve hit your usage limit. Try again later.");
+			expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", usageLimit: {} }));
 		});
 
 		it("parks the task in user-questions and names the error", async () => {
@@ -1397,9 +1402,39 @@ describe("task.claudeStopFailure", () => {
 		}));
 
 		expect((response.data as { task: Task }).task.status).toBe("user-questions");
-		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", skipQuestionsBadge: true }));
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", skipQuestionsBadge: true, usageLimit: expect.any(Object) }));
 		expect(pushCliAttention).not.toHaveBeenCalled(); // not suppressed → pushed live
 		expect(notifyFromCliDesktop).toHaveBeenCalledWith(expect.objectContaining({ body: LIMIT_MESSAGE }));
+	});
+
+	it("checks the error details when the last reply has no limit sentence", async () => {
+		const project = makeProject();
+		const task = makeTask({ status: "user-questions" });
+		stub(project, task);
+		await handleRequest(makeRequest("task.claudeStopFailure", {
+			taskId: task.id, projectId: project.id, error: "rate_limit",
+			lastAssistantMessage: "Working", errorDetails: LIMIT_MESSAGE,
+		}));
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ ifStatus: "user-questions", usageLimit: expect.any(Object) }));
+	});
+
+	it("fills a missing reset from the error details without losing the limit marker", async () => {
+		const project = makeProject();
+		const task = makeTask({ status: "user-questions" });
+		stub(project, task);
+		vi.setSystemTime(new Date("2026-12-16T10:00Z"));
+		try {
+			for (const errorDetails of [LIMIT_MESSAGE, "HTTP 429"]) {
+				await handleRequest(makeRequest("task.claudeStopFailure", {
+					taskId: task.id, projectId: project.id, error: "rate_limit",
+					lastAssistantMessage: "You've hit your session limit", errorDetails,
+				}));
+				const usageLimit = errorDetails === LIMIT_MESSAGE ? { resetsAt: Date.parse("2026-12-16T13:40Z") } : {};
+				expect(moveTask).toHaveBeenLastCalledWith(expect.objectContaining({ usageLimit }));
+			}
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("raises exactly one badge for a failed turn: its own reason, not the generic questions one", async () => {
