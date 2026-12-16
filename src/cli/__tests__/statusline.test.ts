@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -440,6 +440,15 @@ describe("saveClaudeUsage", () => {
 			five_hour: limits(90, 100).rate_limits.five_hour,
 			seven_day: weekly,
 		});
+	});
+
+	it("recovers a status line lock left by a cancelled writer", async () => {
+		const lock = account + ".lock";
+		mkdirSync(lock, { recursive: true });
+		const abandoned = new Date(Date.now() - 3000);
+		utimesSync(lock, abandoned, abandoned);
+		await write(dump(withWindows), account, null);
+		expect(JSON.parse(readFileSync(account, "utf8")).payload).toEqual(withWindows);
 	});
 
 	it("serializes concurrent sessions for the same account", async () => {

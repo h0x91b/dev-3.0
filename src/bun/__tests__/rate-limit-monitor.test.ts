@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { routeAccount } from "../../shared/account-routing";
 import { parseClaudeIdentity } from "../../shared/agent-accounts";
 import { claudeLoginDigest } from "../../shared/claude-config-dir";
 import type { Project, Task, TaskStatus } from "../../shared/types";
@@ -23,6 +24,7 @@ import { isRateLimitSnapshotRecent } from "../../shared/rate-limits";
 
 vi.mock("../agent-accounts", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../agent-accounts")>()),
+	claudeAccountDir: (id: string) => join(tmp, id),
 	claudeAccountForIdentity: (identity: ReturnType<typeof parseClaudeIdentity>) => identity?.accountId ?? null,
 }));
 
@@ -112,6 +114,26 @@ describe("readClaudeSnapshot", () => {
 		expect(snapshot?.configDir).toBeUndefined();
 	});
 
+	it("keeps an exhausted managed account out of Auto while its identity is unreadable", () => {
+		const id = "managed";
+		const dir = join(tmp, id);
+		mkdirSync(dir);
+		const dump = join(tmp, "quota.json");
+		const loginDigest = claudeLoginDigest(parseClaudeIdentity({ oauthAccount: { accountUuid: "original" } }));
+		const payload = { rate_limits: { five_hour: { used_percentage: 100, resets_at: 300 } } };
+		writeFileSync(dump, JSON.stringify({ capturedAt: 1, loginDigest, payload }));
+		const read = () => readClaudeSnapshot(dump, { kind: "managed", accountId: id });
+		for (const content of [undefined, "{", "{}"]) {
+			if (content) writeFileSync(join(dir, ".claude.json"), content);
+			const snapshot = read();
+			const account = { id, label: id, excluded: false, metered: false, dedupeKey: null, snapshot };
+			expect(routeAccount({ accounts: [account], now: 2 }).picked).toBe(false);
+			expect(snapshot).toMatchObject({ accountId: id, capturedAt: 1, windows: [{ usedPercent: 100 }] });
+		}
+		writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "different" } }));
+		expect(read()).toBeNull();
+	});
+
 	it("drops a pinned dump before attributing it to a new login in the same folder", () => {
 		const dump = join(tmp, "pin.json");
 		const config = join(tmp, ".claude.json");
@@ -123,6 +145,8 @@ describe("readClaudeSnapshot", () => {
 		const readPin = () => readClaudeSnapshot(dump, { kind: "pinned" });
 		expect(readPin()?.accountId).toBe("person-a");
 		expect(readPin()).not.toHaveProperty("loginDigest");
+		writeFileSync(config, "{");
+		expect(readPin()).toMatchObject({ configDir: tmp, accountId: null, windows: [{ usedPercent: 100 }] });
 		writeFileSync(config, JSON.stringify(login("person-b")));
 		expect(readPin()).toBeNull();
 	});

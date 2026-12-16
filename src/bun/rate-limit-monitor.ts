@@ -187,13 +187,16 @@ export function readClaudeSnapshot(
 			const managed = managedClaudeAccountIdForConfigDir(configDir, DEV3_HOME);
 			if (managed && !parsed.loginDigest) return { ...snapshot, accountId: managed };
 			const identity = readClaudeConfigDirIdentity(configDir);
-			if (parsed.loginDigest && parsed.loginDigest !== claudeLoginDigest(identity)) return null;
+			const currentDigest = claudeLoginDigest(identity);
+			if (parsed.loginDigest && currentDigest && parsed.loginDigest !== currentDigest) return null;
 			const owner = managed ?? claudeAccountForIdentity(identity);
 			return owner ? { ...snapshot, accountId: owner } : { ...attributed, configDir };
 		}
 		if (parsed.loginDigest) {
 			const dir = resolvedAccountId ? claudeAccountDir(resolvedAccountId) : homedir();
-			if (parsed.loginDigest !== claudeLoginDigest(readClaudeConfigDirIdentity(dir))) return null;
+			const currentDigest = claudeLoginDigest(readClaudeConfigDirIdentity(dir));
+			// Dropping a known limit on a failed identity read makes Auto treat the account as eligible.
+			if (currentDigest && parsed.loginDigest !== currentDigest) return null;
 		}
 		return attributed;
 	} catch {

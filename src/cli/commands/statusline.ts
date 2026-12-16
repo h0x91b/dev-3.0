@@ -6,9 +6,9 @@
  * sets `statusLine.command` to this command. Claude Code then pipes its
  * statusLine JSON (which includes `rate_limits` since v1.2.80) to us on every
  * refresh. We:
- *   1. dump the payload to ~/.dev3.0/data/rate-limits/claude.json (the app's
- *      rate-limit monitor reads it from there — no API calls anywhere), and
- *      inside a dev3 task also to rate-limits/sessions/<taskId>.json;
+ *   1. save usage locally per managed account or pinned directory, reserving
+ *      rate-limits/claude.json for the system login. Tasks also keep their
+ *      raw payload in rate-limits/sessions/<taskId>.json;
  *   2. DELEGATE to the user's original statusLine command (resolved from the
  *      normal settings precedence: worktree settings.local.json → project
  *      settings.json → user settings.json in $CLAUDE_CONFIG_DIR or ~/.claude), so injection never destroys
@@ -215,7 +215,7 @@ export async function saveClaudeUsage(
 		// The shared on-disk layout requires in-place writes, so never rename a temporary file over the dump.
 		writeFileSync(accountTarget, JSON.stringify({ ...dump, loginDigest: loginDigest ?? previousDigest, payload }));
 		return displayed;
-	}, { timeout: 250, retries: 0 });
+	}, { timeout: 250, retries: 0, staleThreshold: 2_000 });
 }
 
 export function readClaudeDumpIdentity(env: Record<string, string | undefined>, home: string, cwd: string): AgentAccountIdentity | null {
