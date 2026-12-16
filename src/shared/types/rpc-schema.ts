@@ -12,6 +12,7 @@ import type { Dev3RunKind, Dev3RunLog, Dev3RunView } from "../dev3-task-runs";
 import type { AutoAccountPreview } from "../account-routing";
 import type { AccountLoginState, AgentAccount, AgentAccountKind, AgentAccountsState, ClaudePickLaunches, ClaudeSlotModels, PinnedClaudeLogin, ProjectClaudeLogin } from "../agent-accounts";
 import type { TerminalBackendIdentity } from "../terminal-backend-identity";
+import type { SelectionQuoteResult } from "../selection-quote";
 import type { TaskPaneState, TaskPaneAction, TmuxCloseWindowResult } from "../task-panes";
 import type { DeepLinkNav } from "../deep-link";
 import type { TaskPrRefPreview, TaskPrRefResolution } from "../task-refs";
@@ -1803,6 +1804,10 @@ export type AppRPCSchema = {
 			exitCopyModeAllPanes: {
 				params: { taskId: string; typedKey?: boolean };
 				response: { panesExited: number; panesKept: number };
+			};
+			quoteTerminalSelection: {
+				params: { taskId: string; text: string };
+				response: SelectionQuoteResult;
 			};
 			tmuxPanesInMode: {
 				params: { taskId: string };

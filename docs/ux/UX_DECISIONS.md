@@ -10,6 +10,8 @@ reasoning (48 of 50 dates), so the record wins and this file stays an index. Wri
 in full only while no record exists — the case for 84 below, whose reasoning lives nowhere
 else, so never compact them by deleting it.
 
+2026-12-16 - A task's priority badge is its picker everywhere but the `#ref` preview (yaml `priority_badge_picker`). Why: decisions/2026/12/16/priority-badge-is-a-picker-everywhere.md.
+
 2026-11-21 - Named saved views are presets atop the board view `Select` (bible §5.11, yaml `board_view_host`). Why: decisions/2026/11/21/named-saved-views-are-presets.md.
 
 ## 2026-11-09 — Completion asks: dialog by default, a bar in the agent's pane on request
@@ -264,9 +266,7 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 - **Why:** reviewers want a comment delivered as soon as it is written, and a batch that still carries already-sent comments makes the agent re-handle them. Rejected: keeping send batch-only (the reported pain) and hiding sent comments from the card (they must stay visible and re-readable).
 - **Status:** Decided. Evidence: `src/mainview/components/TaskDiffViewer.tsx`, `src/mainview/components/pr-review/GithubThreadView.tsx`.
 
-## 2026-08-03 — A shortcut has a primary slot and an alias slot; presets are not a way to turn shortcuts off
-- **Rule:** every shortcut carries two independently-editable slots (primary + optional alias) rather than a flat binding list, and a per-shortcut editor replaces any "compatibility preset" toggle — the iTerm2 preset and its three checkboxes (Settings, ⓘ popover, native Terminal ▸ Keyboard Mode) are deleted, it.
-- **Why:** `decisions/2026/08/03/shortcut-slots-and-no-iterm2-preset.md`.
+2026-08-03 - Every shortcut has a primary + an alias slot; no compatibility presets (bible §5.2). Why: decisions/2026/08/03/shortcut-slots-and-no-iterm2-preset.md.
 
 2026-08-02 — `keymap.ts` dispatches (`matchesShortcut`); rebinding lives in Settings → Keyboard, the ⌘/ overlay stays read-only. Bible §5.2, yaml `surfaces.keyboard_shortcuts_editor`. Supersedes the dispatch half of 2026-06-19.
 
@@ -732,9 +732,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 - **Rule:** `<seq:N>` / `<pr:N>` become inline links in description, notes, overview, traffic detail, transcripts and the terminal; toasts and clickable list rows stay plain. Bible §10.
 - **Why:** one token beats four prose forms and `#N` collides with GitHub. Rejected chips under the text (loses the sentence). `decisions/2026/11/05/canonical-task-pr-reference-tokens.md`.
 
-## 2026-11-07 — Start after lives in Launch later, shown in the timer slot
-- **Rule:** "After task" is a third mode of the launch modal's Launch later panel (task picker + completed/merged, agent from the variant row); the card chip shares the deferred-timer slot with a Start now / Remove popover (agent-armed: plus a "Start without asking" checkbox, confirmed on enable), and the To Do context menu opens that panel or removes it. Yaml `deferred_timer_chip`.
-- **Why:** a deferred launch like Start in. The menu opens the same panel, never a second picker; no × on the chip (strip is full). `decisions/2026/11/05/start-after-conditional-launch.md`.
+2026-11-07 - Start after is a Launch later mode, shown in the deferred-timer slot (yaml `deferred_timer_chip`). Why: decisions/2026/11/05/start-after-conditional-launch.md.
 
 2026-11-09 — Number keys can follow spaces (opt-in): now bible §10 space order. Why: digits by project skipped grouped work. Rejected per-key pinning and slot-of-first-member.
 

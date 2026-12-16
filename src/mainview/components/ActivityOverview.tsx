@@ -42,6 +42,7 @@ import { useIsControlHidden } from "../hooks/useIsControlHidden";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import DashboardCoordinatorRows from "./DashboardCoordinatorRows";
 import { coordinatorCandidates } from "../utils/coordinatorFinder";
+import { setTaskPriority } from "../utils/setTaskPriority";
 
 interface ActivityOverviewProps {
 	projects: Project[];
@@ -323,6 +324,10 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 			}
 			return next;
 		});
+	}
+
+	function openTask(task: Task, project: Project) {
+		navigate({ screen: "project", projectId: project.id, activeTaskId: task.id });
 	}
 
 	/** The row's one object action. Always confirms: this is a one-click ✓ on a
@@ -840,23 +845,31 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 								key={task.id}
 								className={`group/row relative flex items-stretch hover:bg-raised-hover transition-colors border-b border-edge last:border-b-0 ${task.hibernated || isTaskAgentless(task) ? "grayscale" : ""}`}
 							>
-							<button
-								data-hint-id={`task:${task.id}`}
-								onClick={() => navigate({ screen: "project", projectId: project.id, activeTaskId: task.id })}
-								className={`min-w-0 flex-1 flex items-start md:items-center gap-3 pl-3 md:pl-5 py-3 md:py-2.5 min-h-[44px] text-left ${canComplete ? "pr-1" : "pr-3 md:pr-5"}`}
+							{/* "Your turn" accent strip — narrow only (keeps desktop intact). */}
+							{narrow && needsMe && (
+								<span
+									className="absolute left-0 top-0 bottom-0 w-0.5"
+									style={{ backgroundColor: rowColor }}
+								/>
+							)}
+							{/* Priority replaces the status dot in the leading marker slot. It is
+							    the row's picker, so it sits beside the row button, not inside it. */}
+							<span
+								className="flex flex-shrink-0 items-start md:items-center pl-3 md:pl-5 py-3 md:py-2.5"
+								onClick={() => openTask(task, project)}
 							>
-								{/* "Your turn" accent strip — narrow only (keeps desktop intact). */}
-								{narrow && needsMe && (
-									<span
-										className="absolute left-0 top-0 bottom-0 w-0.5"
-										style={{ backgroundColor: rowColor }}
-									/>
-								)}
-								{/* Priority replaces the status dot in the leading marker slot. */}
 								<PriorityBadge
 									priority={task.priority}
-									className={`flex-shrink-0 ${narrow ? "mt-0.5" : ""}`}
+									// Same rule as the ✓: a blurred row must not mutate a task the user cannot read.
+									onChange={locked ? undefined : (priority) => void setTaskPriority({ taskId: task.id, projectId: task.projectId }, priority, t, dispatch)}
+									className={narrow ? "mt-0.5" : ""}
 								/>
+							</span>
+							<button
+								data-hint-id={`task:${task.id}`}
+								onClick={() => openTask(task, project)}
+								className={`min-w-0 flex-1 flex items-start md:items-center gap-3 pl-3 py-3 md:py-2.5 min-h-[44px] text-left ${canComplete ? "pr-1" : "pr-3 md:pr-5"}`}
+							>
 								<span className="min-w-0 flex-1 flex flex-col md:flex-row md:items-center gap-0.5 md:gap-3">
 									<span
 										title={getTaskTitle(task)}

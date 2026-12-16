@@ -21,9 +21,8 @@ export interface TaskDialogSubjectCardProps {
 	/** Task importance band, shown as a `P{n}` badge in the identity row. */
 	priority?: TaskPriority;
 	/**
-	 * Makes that badge a picker. Only the launch dialog passes it: the priority a
-	 * task starts on is part of the decision being made there, so it is a field,
-	 * not a fact. Everywhere else the badge stays read-only.
+	 * Makes that badge a picker. A launch request holds the pick as part of its
+	 * answer; every other dialog writes the task at once without answering.
 	 */
 	onPriorityChange?: (priority: TaskPriority) => void;
 	/** Resolved task labels; read-only chips under the body. */
