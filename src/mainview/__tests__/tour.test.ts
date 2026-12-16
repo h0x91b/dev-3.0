@@ -2,9 +2,8 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { TOURS, tourAdvanceAnchor, tourById } from "../tour";
-import en from "../i18n/translations/en";
-import ru from "../i18n/translations/ru";
-import es from "../i18n/translations/es";
+import { ALL_LOCALES } from "../i18n";
+import { LOCALE_DICTIONARIES } from "../i18n/dictionaries";
 
 /**
  * A tour fails SILENTLY when an anchor is wrong: the card parks bottom-centre,
@@ -37,7 +36,8 @@ describe("tour registry", () => {
 
 	it("resolves every title/body key in all locales", () => {
 		for (const tour of TOURS) {
-			for (const [name, locale] of [["en", en], ["ru", ru], ["es", es]] as const) {
+			for (const name of ALL_LOCALES) {
+				const locale = LOCALE_DICTIONARIES[name];
 				expect(locale[tour.titleKey], `${tour.id} titleKey missing in ${name}`).toBeTruthy();
 				for (const step of tour.steps) {
 					expect(locale[step.titleKey], `${tour.id}/${step.id} titleKey missing in ${name}`).toBeTruthy();

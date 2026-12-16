@@ -1,6 +1,8 @@
-import { buildTaskDialogSubject, getTaskTitle } from "../../shared/types";
+import { buildTaskDialogSubject, getTaskTitle, taskSeqLabel } from "../../shared/types";
 import type { Project, Task, TaskDialogSubject } from "../../shared/types";
 import type { ConfirmOptions } from "../confirm";
+import { taskTitleSlot } from "../components/TaskSeqLink";
+import type { TFunction } from "../i18n";
 
 type ConfirmInfo = NonNullable<ConfirmOptions["info"]>;
 
@@ -35,4 +37,20 @@ export function taskDialogInfoFromSubject(taskTitle: string, projectId: string, 
 export function taskDialogInfo(task: Task, project: Project, onClick?: () => void): ConfirmInfo {
 	const info = taskDialogInfoFromSubject(getTaskTitle(task), project.id, buildTaskDialogSubject(task, project), task.id);
 	return onClick ? { ...info, onClick } : info;
+}
+
+/** The slim card a session prompt shows (title only), with the `#seq` that makes its title open the task behind the dialog. */
+export function taskIdentityInfo(task: Task): ConfirmInfo {
+	return { title: getTaskTitle(task), projectId: task.projectId, taskId: task.id, seqLabel: taskSeqLabel(task) };
+}
+
+/**
+ * The message of a confirm that names its task only inside its copy (`Delete task "{title}"?`),
+ * with that title as a link that opens the task behind the dialog.
+ */
+export function messageNamingTask(task: Task, title: string, t: TFunction, message: (title: string) => string): Pick<ConfirmOptions, "message" | "taskLinks"> {
+	return {
+		message: message(taskTitleSlot("subject", title)),
+		taskLinks: { subject: { seq: task.seq, projectId: task.projectId, taskId: task.id, hint: t("taskRef.openBehindDialog") } },
+	};
 }

@@ -65,7 +65,9 @@ const project: Project = {
 function makeTask(overrides: Partial<Task> = {}): Task {
 	return {
 		id: "t1",
+		seq: 1,
 		projectId: "p1",
+		title: "My task",
 		description: "My task",
 		status: "in-progress",
 		worktreePath: "/tmp/worktree",

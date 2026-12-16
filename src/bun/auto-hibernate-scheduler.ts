@@ -147,7 +147,7 @@ export class AutoHibernateScheduler {
 				this.setPending({
 					id: crypto.randomUUID(), held: false, autoConfirmAt: null,
 					tasks: candidates.map(({ project, task, lastActivityAt, timeoutMinutes }) => ({
-						taskId: task.id, projectId: project.id, title: task.customTitle ?? task.title,
+						taskId: task.id, projectId: project.id, seq: task.seq, title: task.customTitle ?? task.title,
 						projectName: project.name, lastActivityAt, timeoutMinutes,
 					})),
 				});
