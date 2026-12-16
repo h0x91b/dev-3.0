@@ -11,12 +11,22 @@ vi.mock("../../rpc", () => ({
 			getSharedMediaUrl: vi.fn(),
 			openImageFile: vi.fn().mockResolvedValue(undefined),
 			revealImageFile: vi.fn().mockResolvedValue(undefined),
+			uploadImageBase64: vi.fn(),
 		},
 	},
 }));
 
+const frameStill = vi.hoisted(() => ({
+	captureFrameStill: vi.fn(async (_url: string, _time: number, _markers: unknown[]) => "RkE=" as string | null),
+	captureImageStill: vi.fn(async (_url: string, _markers: unknown[]) => "SU1H" as string | null),
+	composeCompareStill: vi.fn(async (_a: string | null, _b: string | null) => "QUI=" as string | null),
+}));
+vi.mock("../../utils/frame-still", () => frameStill);
+
 import { api } from "../../rpc";
+import type { ReviewComment } from "../../../shared/review";
 const mockedApi = vi.mocked(api, true);
+const reviewApi = () => mockedApi.request as unknown as Record<string, ReturnType<typeof vi.fn>>;
 
 function img(id: string, name: string, extra: Partial<SharedImage> = {}): SharedImage {
 	return { id, storedPath: `/wt/shared-images/${id}.png`, originalPath: `/tmp/${name}`, name, mime: "image/png", bytes: 100, createdAt: 1, ...extra };
@@ -38,6 +48,13 @@ function renderViewer(images: SharedImage[], initialIndex: number, extra: Record
 const key = (k: string, code: string) => fireEvent.keyDown(window, { key: k, code });
 
 beforeEach(() => {
+	for (const name of ["addReviewComment", "setReviewCommentStill", "updateReviewComment", "deleteReviewComment", "markReviewCommentsSent", "reopenReviewComment", "sendAgentMessageNow"]) {
+		reviewApi()[name] = vi.fn().mockResolvedValue({ spilledPath: null });
+	}
+	(mockedApi.request.uploadImageBase64 as ReturnType<typeof vi.fn>).mockResolvedValue({ path: "/up/compare.png" });
+	frameStill.captureFrameStill.mockClear();
+	frameStill.captureImageStill.mockClear();
+	frameStill.composeCompareStill.mockClear();
 	(mockedApi.request.readImageBase64 as ReturnType<typeof vi.fn>).mockImplementation(async ({ path }: { path: string }) => ({ dataUrl: `data:image/png;base64,${path}` }));
 	(mockedApi.request.getSharedMediaUrl as ReturnType<typeof vi.fn>).mockImplementation(async ({ path }: { path: string }) => ({ url: `http://127.0.0.1:4242${path}`, path }));
 });
@@ -55,7 +72,7 @@ describe("TaskImageViewer A/B compare — images", () => {
 		await waitFor(() => expect(screen.getByTestId("compare-b-image")).toHaveAttribute("src", "data:image/png;base64,/wt/shared-images/two.png"));
 		expect(screen.getByTestId("viewer-compare-captions")).toHaveTextContent("first take");
 		expect(screen.getByTestId("viewer-compare-captions")).toHaveTextContent("second take");
-		// Comments belong to one version at a time.
+		// No task to store comments on, so no comment toggle.
 		expect(screen.queryByTestId("image-viewer-comment")).toBeNull();
 	});
 
@@ -105,7 +122,118 @@ describe("TaskImageViewer A/B compare — images", () => {
 	});
 });
 
+/** happy-dom lays nothing out: every box is a 400×300 rectangle at the origin, so a click maps to 0..1 directly. */
+function layoutAt400x300() {
+	vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect);
+	HTMLElement.prototype.setPointerCapture = () => {};
+}
+const sideLayerWrapper = (side: "a" | "b") => document.querySelector<HTMLElement>(`[data-compare-markers='${side}']`)!;
+const sideLayer = (side: "a" | "b") => sideLayerWrapper(side).querySelector<HTMLElement>("[data-testid='review-markers']")!;
+function dragOn(layer: HTMLElement, from: [number, number], to: [number, number]) {
+	fireEvent.pointerDown(layer, { button: 0, clientX: from[0], clientY: from[1], pointerId: 1 });
+	fireEvent.pointerMove(layer, { clientX: to[0], clientY: to[1], pointerId: 1 });
+	fireEvent.pointerUp(layer, { clientX: to[0], clientY: to[1], pointerId: 1 });
+}
+
+describe("TaskImageViewer A/B compare — comments on images", () => {
+	const IMAGES = [img("one", "v1.png", { caption: "first take" }), img("two", "v2.png")];
+
+	afterEach(() => vi.restoreAllMocks());
+
+	it("puts a click on the left pane on A and one on the right pane on B, and stores both in one compare comment", async () => {
+		layoutAt400x300();
+		const user = userEvent.setup();
+		renderViewer(IMAGES, 1, { taskId: "t1", projectId: "p1", task: { id: "t1", review: [] } });
+		key("v", "KeyV");
+		await screen.findByTestId("compare-stage");
+		await user.click(screen.getByTestId("image-viewer-comment"));
+		expect(screen.getByTestId("compare-review")).toHaveTextContent("Mark A and B where they differ");
+		expect(screen.getByTestId("marker-tools")).toBeInTheDocument();
+		fireEvent.pointerDown(sideLayer("a"), { button: 0, clientX: 100, clientY: 60 });
+		key("b", "KeyB");
+		dragOn(sideLayer("b"), [200, 30], [300, 120]);
+		expect(sideLayer("a").querySelectorAll("[data-testid='review-marker']")).toHaveLength(1);
+		expect(sideLayer("b").querySelectorAll("[data-testid='review-marker']")).toHaveLength(1);
+		expect(screen.getByTestId("compare-review-composer")).toHaveTextContent("A/B · 2 markers");
+		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "#2 is new on B");
+		await user.click(screen.getByRole("button", { name: "Add comment" }));
+
+		await waitFor(() => expect(reviewApi().addReviewComment).toHaveBeenCalled());
+		const { comment } = reviewApi().addReviewComment.mock.calls[0][0] as { comment: ReviewComment };
+		expect(comment.anchor).toEqual({
+			kind: "media-compare",
+			media: "image",
+			layout: "side",
+			a: { imageId: "one", name: "v1.png", path: "/wt/shared-images/one.png", caption: "first take", points: [{ n: 1, x: 0.25, y: 0.2 }] },
+			b: { imageId: "two", name: "v2.png", path: "/wt/shared-images/two.png", caption: null, points: [{ n: 2, kind: "box", x: 0.625, y: 0.25, w: 0.25, h: 0.3 }] },
+			excerpt: "A/B: v1.png vs v2.png",
+		});
+		expect(frameStill.captureImageStill).toHaveBeenCalledWith("data:image/png;base64,/wt/shared-images/one.png", [{ n: 1, x: 0.25, y: 0.2 }]);
+		expect(frameStill.captureImageStill).toHaveBeenCalledWith("data:image/png;base64,/wt/shared-images/two.png", [{ n: 2, kind: "box", x: 0.625, y: 0.25, w: 0.25, h: 0.3 }]);
+		await waitFor(() => expect(reviewApi().setReviewCommentStill).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", commentId: comment.id, still: "/up/compare.png" }));
+		expect(screen.getByTestId("compare-review-thread")).toHaveTextContent("#2 is new on B");
+	});
+
+	it("draws a stored compare comment's markers on the version they belong to, also after a swap", async () => {
+		layoutAt400x300();
+		const stored: ReviewComment = {
+			id: "c1",
+			body: "B moved the logo",
+			createdAt: "2026-12-16T00:00:00Z",
+			anchor: {
+				kind: "media-compare",
+				media: "image",
+				layout: "side",
+				a: { imageId: "one", name: "v1.png", path: "/wt/shared-images/one.png", caption: null },
+				b: { imageId: "two", name: "v2.png", path: "/wt/shared-images/two.png", caption: null, points: [{ n: 1, x: 0.5, y: 0.5 }] },
+				excerpt: "A/B: v1.png vs v2.png",
+			},
+		};
+		renderViewer(IMAGES, 1, { taskId: "t1", projectId: "p1", task: { id: "t1", review: [stored] } });
+		key("v", "KeyV");
+		await screen.findByTestId("compare-stage");
+		await userEvent.click(screen.getByTestId("image-viewer-comment"));
+		expect(screen.getByTestId("compare-review")).toHaveTextContent("B moved the logo");
+		expect(sideLayer("b").querySelectorAll("[data-testid='review-marker-saved']")).toHaveLength(1);
+		expect(sideLayer("a").querySelectorAll("[data-testid='review-marker-saved']")).toHaveLength(0);
+		key("x", "KeyX");
+		await waitFor(() => expect(screen.getByTestId("compare-a-label")).toHaveTextContent("v2.png"));
+		await waitFor(() => expect(sideLayer("a").querySelectorAll("[data-testid='review-marker-saved']")).toHaveLength(1));
+		expect(sideLayer("b").querySelectorAll("[data-testid='review-marker-saved']")).toHaveLength(0);
+	});
+
+	it("opening a wipe comment brings back its layout and divider, so B's markers show where they were placed", async () => {
+		layoutAt400x300();
+		const stored: ReviewComment = {
+			id: "c1",
+			body: "B's new badge",
+			createdAt: "2026-12-16T00:00:00Z",
+			anchor: {
+				kind: "media-compare",
+				media: "image",
+				layout: "wipe",
+				divider: 0.3,
+				a: { imageId: "one", name: "v1.png", path: "/wt/shared-images/one.png", caption: null },
+				b: { imageId: "two", name: "v2.png", path: "/wt/shared-images/two.png", caption: null, points: [{ n: 1, x: 0.4, y: 0.5 }] },
+				excerpt: "A/B: v1.png vs v2.png",
+			},
+		};
+		renderViewer(IMAGES, 1, { taskId: "t1", projectId: "p1", task: { id: "t1", review: [stored] } });
+		key("v", "KeyV");
+		await screen.findByTestId("compare-stage");
+		expect(screen.getByTestId("compare-stage").dataset.layout).toBe("side");
+		await userEvent.click(screen.getByTestId("image-viewer-comment"));
+		await userEvent.click(screen.getByTestId("compare-review-thread"));
+		await waitFor(() => expect(screen.getByTestId("compare-stage").dataset.layout).toBe("wipe"));
+		expect(screen.getByTestId("compare-wipe-b").style.clipPath).toBe("inset(0 0 0 30%)");
+		expect(sideLayerWrapper("b").style.clipPath).toBe("inset(0 0 0 30%)");
+		expect(sideLayer("b").querySelectorAll("[data-testid='review-marker-saved']")).toHaveLength(1);
+	});
+});
+
 describe("TaskImageViewer A/B compare — video", () => {
+	afterEach(() => vi.restoreAllMocks());
+
 	const PAIR = [vid("a", "v1.mp4", { isUnread: true }), vid("b", "v2.mp4", { isUnread: true, compareWith: "a" })];
 
 	it("opens a fresh --vs pair already compared, A driving the transport", async () => {
@@ -214,14 +342,49 @@ describe("TaskImageViewer A/B compare — video", () => {
 		expect(screen.getByTestId("compare-loop")).toHaveAttribute("aria-pressed", "false");
 	});
 
-	it("keeps the review keys off while comparing", async () => {
-		renderViewer(PAIR, 0, { newIds: ["a", "b"], taskId: "t1", projectId: "p1" });
-		await screen.findByTestId("compare-stage");
-		expect(screen.queryByTestId("video-comment")).toBeNull();
+	it("comments on both versions in wipe: markers left of the divider go to A, right of it to B, all numbered together", async () => {
+		layoutAt400x300();
+		const user = userEvent.setup();
+		renderViewer(PAIR, 0, { newIds: ["a", "b"], taskId: "t1", projectId: "p1", task: { id: "t1", review: [] } });
+		await screen.findByTestId("compare-a-video");
+		key("w", "KeyW");
+		await waitFor(() => expect(screen.getByTestId("compare-stage")).toHaveAttribute("data-layout", "wipe"));
+		// The layout switch remounts the players: A is a new element now.
+		const master = screen.getByTestId("compare-a-video") as HTMLVideoElement;
+		act(() => { master.currentTime = 6; });
 		key("c", "KeyC");
-		expect(screen.queryByTestId("video-review")).toBeNull();
-		key("v", "KeyV");
-		await waitFor(() => expect(screen.queryByTestId("compare-stage")).toBeNull());
-		expect(await screen.findByTestId("video-comment")).toBeInTheDocument();
+		expect(await screen.findByTestId("compare-review-composer")).toHaveTextContent("A/B · 0:06.000");
+		key("m", "KeyM");
+		// Each version's layer is clipped to its own side of the divider, which also limits where it takes clicks.
+		expect(sideLayerWrapper("a")).toHaveStyle({ clipPath: "inset(0 50% 0 0)" });
+		expect(sideLayerWrapper("b")).toHaveStyle({ clipPath: "inset(0 0 0 50%)" });
+		fireEvent.pointerDown(sideLayer("a"), { button: 0, clientX: 100, clientY: 60 });
+		key("a", "KeyA");
+		dragOn(sideLayer("b"), [240, 240], [320, 60]);
+		expect(screen.getByTestId("compare-review-composer")).toHaveTextContent("A/B · 0:06.000 · 2 markers");
+		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "#1 drifts on A, #2 overlaps on B");
+		await user.click(screen.getByRole("button", { name: "Add comment" }));
+
+		await waitFor(() => expect(reviewApi().addReviewComment).toHaveBeenCalled());
+		const { comment } = reviewApi().addReviewComment.mock.calls[0][0] as { comment: ReviewComment };
+		expect(comment.anchor).toEqual({
+			kind: "media-compare",
+			media: "video",
+			layout: "wipe",
+			divider: 0.5,
+			time: 6,
+			frame: null,
+			fps: null,
+			a: { imageId: "a", name: "v1.mp4", path: "/wt/shared-images/a.mp4", caption: null, points: [{ n: 1, x: 0.25, y: 0.2 }] },
+			b: { imageId: "b", name: "v2.mp4", path: "/wt/shared-images/b.mp4", caption: null, points: [{ n: 2, kind: "arrow", x: 0.8, y: 0.2, fx: 0.6, fy: 0.8 }] },
+			excerpt: "A/B: v1.mp4 vs v2.mp4 @ 0:06.000",
+		});
+		// One still with both versions at that moment, each with only its own markers.
+		expect(frameStill.captureFrameStill).toHaveBeenCalledWith("http://127.0.0.1:4242/wt/shared-images/a.mp4", 6, [{ n: 1, x: 0.25, y: 0.2 }]);
+		expect(frameStill.captureFrameStill).toHaveBeenCalledWith("http://127.0.0.1:4242/wt/shared-images/b.mp4", 6, [{ n: 2, kind: "arrow", x: 0.8, y: 0.2, fx: 0.6, fy: 0.8 }]);
+		await waitFor(() => expect(frameStill.composeCompareStill).toHaveBeenCalledWith("RkE=", "RkE="));
+		await waitFor(() => expect(reviewApi().setReviewCommentStill).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", commentId: comment.id, still: "/up/compare.png" }));
+		expect(mockedApi.request.uploadImageBase64).toHaveBeenCalledWith(expect.objectContaining({ base64: "QUI=", filename: "v1-vs-v2-6000ms-compare.png" }));
+		expect(await screen.findByTestId("video-marker")).toHaveAccessibleName("Comment 1 at 0:06.000: #1 drifts on A, #2 overlaps on B");
 	});
 });

@@ -702,6 +702,7 @@ const common = {
 	"imageViewer.compareResetZoom": "Reset zoom",
 	"imageViewer.compareToolbar": "Compare controls",
 	"imageViewer.compareLengths": "A runs {a}, B runs {b}: playback follows A",
+	"imageViewer.compareCommentHint": "Mark A and B where they differ: a marker belongs to the version you place it on, and numbers run across both. The agent gets both versions, each with its own markers.",
 	"imageViewer.commentModeHint": "Click, or drag a box or an arrow, to place numbered markers on the image, then write the comment: refer to them as #1, #2. Click a number, then Delete, to remove it. Esc leaves comment mode.",
 	"imageViewer.reviewEmpty": "No comments on this image yet.",
 	"imageViewer.videoPlay": "Play",

@@ -76,14 +76,20 @@ function ToolGlyph({ kind }: { kind: ReviewMarkerKind }) {
 }
 
 /** Point / box / arrow: which marker the next gesture on the picture draws. */
-export function MarkerToolPicker({ tool, onTool, at }: { tool: ReviewMarkerKind; onTool: (kind: ReviewMarkerKind) => void; at?: { left: number; top: number } }) {
+export function MarkerToolPicker({ tool, onTool, at, placement }: {
+	tool: ReviewMarkerKind;
+	onTool: (kind: ReviewMarkerKind) => void;
+	at?: { left: number; top: number };
+	/** Without `at`: the stage's top-left corner, or its bottom centre (compare: labels hold the corners, hints the top). */
+	placement?: "top-left" | "bottom-center";
+}) {
 	const t = useT();
 	return (
 		<div
 			role="toolbar"
 			aria-label={t("imageViewer.markerTools")}
 			data-testid="marker-tools"
-			className={`absolute z-10 flex items-center ${at ? "" : "left-3 top-3"} gap-0.5 rounded-lg bg-black/75 p-0.5 shadow-[0_1px_4px_rgb(0_0_0/0.4)]`}
+			className={`absolute flex items-center ${at ? "z-10" : placement === "bottom-center" ? "bottom-3 left-1/2 z-30 -translate-x-1/2" : "left-3 top-3 z-10"} gap-0.5 rounded-lg bg-black/75 p-0.5 shadow-[0_1px_4px_rgb(0_0_0/0.4)]`}
 			style={at ? { left: at.left + 8, top: at.top + 8 } : undefined}
 			onPointerDown={(e) => e.stopPropagation()}
 			onClick={(e) => e.stopPropagation()}

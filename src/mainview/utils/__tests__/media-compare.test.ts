@@ -16,6 +16,7 @@ import {
 	stepWipe,
 	syncStep,
 	wipeClipPath,
+	wipeClipPathA,
 	wipeFractionAt,
 } from "../media-compare";
 
@@ -134,6 +135,12 @@ describe("wipe", () => {
 		expect(wipeClipPath(0.25)).toBe("inset(0 0 0 25%)");
 		expect(wipeClipPath(0)).toBe("inset(0 0 0 0%)");
 		expect(wipeClipPath(1.5)).toBe("inset(0 0 0 100%)");
+	});
+
+	it("clips A's marker layer to the left of the divider, so the two regions meet exactly at it", () => {
+		expect(wipeClipPathA(0.25)).toBe("inset(0 75% 0 0)");
+		expect(wipeClipPathA(0.64)).toBe("inset(0 36% 0 0)");
+		expect(wipeClipPathA(-1)).toBe("inset(0 100% 0 0)");
 	});
 
 	it("steps 2% per arrow and 10% with Shift, without leaving the stage", () => {

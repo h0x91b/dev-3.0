@@ -142,3 +142,9 @@ export function wipeClipPath(fraction: number): string {
 	const left = Math.min(100, Math.max(0, fraction * 100));
 	return `inset(0 0 0 ${Number(left.toFixed(3))}%)`;
 }
+
+/** A's own region in wipe, left of the divider: where a marker placed on A can land. */
+export function wipeClipPathA(fraction: number): string {
+	const right = 100 - Math.min(100, Math.max(0, fraction * 100));
+	return `inset(0 ${Number(right.toFixed(3))}% 0 0)`;
+}
