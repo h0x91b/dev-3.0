@@ -141,6 +141,8 @@ describe("task move with several tasks", () => {
 		mockSend.mockResolvedValue(ok({ approved: false }));
 		await expect(handleTask("move", cli(["--task", "aaaaaaaa,bbbbbbbb", "--status", "cancelled"]), SOCKET, null))
 			.rejects.toThrow(`EXIT_${CLI_EXIT_CODE_CANCELLATION_DECLINED}`);
+		expect(stdout).toContain("task move: all 2 tasks failed; each was left as it was.");
+		expect(stdout).not.toContain("went ahead");
 	});
 
 	it("prints one machine-readable row per task with --json and exits 0 when all succeeded", async () => {
@@ -176,6 +178,7 @@ describe("task move with several tasks", () => {
 			.rejects.toThrow(`EXIT_${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE}`);
 		expect(stdout).toContain('would move <seq:12> "Task 12" (Agent is Working) → Cancelled — asks the user (one batch dialog)');
 		expect(stdout).toMatch(/failed\s+zzzzzzzz\s+Task not found/);
+		expect(stdout).toContain("1 of 3 tasks could not be resolved; dry run, nothing was changed.");
 	});
 
 	it("refuses a positional id next to a task list, and the hook-only flags", async () => {

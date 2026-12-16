@@ -273,6 +273,17 @@ export async function runBulkRows(opts: BulkOptions, rowRun: (ref: string, index
 	return results;
 }
 
+function summaryLine(total: number, failed: number, dryRun: boolean): string {
+	if (dryRun) {
+		return failed === 0
+			? `all ${total} tasks resolved; dry run, nothing was changed.`
+			: `${failed} of ${total} tasks could not be resolved; dry run, nothing was changed.`;
+	}
+	if (failed === 0) return `all ${total} tasks succeeded.`;
+	if (failed === total) return `all ${total} tasks failed; each was left as it was.`;
+	return `${total - failed} of ${total} succeeded, ${failed} failed. The failed tasks were left as they were; the rest went ahead.`;
+}
+
 function printResults(command: string, results: BulkRowResult[], json: boolean, extra: Record<string, unknown> = {}): number {
 	const exitCode = bulkExitCode(results);
 	const failed = results.filter((r) => !r.ok).length;
@@ -284,9 +295,7 @@ function printResults(command: string, results: BulkRowResult[], json: boolean, 
 	for (const r of results) {
 		process.stdout.write(`${r.ok ? "ok    " : "failed"}  ${r.task.padEnd(width)}  ${r.message}${r.ok ? "" : `  [exit ${r.exitCode}]`}\n`);
 	}
-	process.stdout.write(failed === 0
-		? `${command}: all ${results.length} tasks succeeded.\n`
-		: `${command}: ${results.length - failed} of ${results.length} succeeded, ${failed} failed. The failed tasks were left as they were; the rest went ahead.\n`);
+	process.stdout.write(`${command}: ${summaryLine(results.length, failed, extra.dryRun === true)}\n`);
 	return exitCode;
 }
 

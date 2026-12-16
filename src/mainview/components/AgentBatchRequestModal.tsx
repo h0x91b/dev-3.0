@@ -223,6 +223,7 @@ export function AgentBatchRequestModal({ batch, answer, onApproved }: { batch: B
 				aria-describedby="agent-batch-effect"
 				tabIndex={-1}
 				data-testid="agent-batch-dialog"
+				data-agent-request-dialog=""
 				data-batch-action={batch.action}
 				className={`bg-overlay rounded-2xl shadow-2xl border w-[34rem] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden outline-none ${
 					danger ? "border-danger ring-2 ring-danger/30" : "border-accent/40"
