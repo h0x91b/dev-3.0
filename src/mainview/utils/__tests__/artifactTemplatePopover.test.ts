@@ -94,6 +94,22 @@ describe("artifact starter popovers", () => {
 		expect(document.activeElement).toBe(byId("elsewhere"));
 	});
 
+	it("closes when focus leaves the panel and its trigger, as Tab out of a select does (review 2654 S5)", () => {
+		load(`${menu("m")}<button id="elsewhere">x</button>`);
+		const panel = byId("m");
+		byId("m-trigger").click();
+		const leave = (to: HTMLElement | null) => document.activeElement?.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: to }));
+		leave(byId("m-b"));
+		expect(panel.dataset.open).toBe("true");
+		leave(byId("m-trigger"));
+		expect(panel.dataset.open).toBe("true");
+		leave(null);
+		expect(panel.dataset.open).toBe("true");
+		leave(byId("elsewhere"));
+		expect(panel.dataset.open).toBeUndefined();
+		expect(byId("m-trigger").getAttribute("aria-expanded")).toBe("false");
+	});
+
 	it("flips above the trigger when there is more room there", () => {
 		load(menu("m"));
 		const trigger = byId("m-trigger");
