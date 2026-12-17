@@ -299,6 +299,22 @@ describe("TaskImageViewer A/B compare — video", () => {
 		expect(screen.getByTestId("compare-a-video")).toBeInTheDocument();
 	});
 
+	it("recovers a side whose URL failed once the host hands out a fresh one, on the master's moment", async () => {
+		renderViewer(PAIR, 0, { newIds: ["a", "b"] });
+		const master = (await screen.findByTestId("compare-a-video")) as HTMLVideoElement;
+		const follower = await screen.findByTestId("compare-b-video");
+		act(() => { master.currentTime = 6; });
+		const FRESH = "http://127.0.0.1:4242/shared-media/fresh-b";
+		(mockedApi.request.getSharedMediaUrl as ReturnType<typeof vi.fn>).mockImplementation(async ({ path }: { path: string }) => (
+			path.endsWith("b.mp4") ? { url: FRESH, path: "/shared-media/fresh-b" } : { url: `http://127.0.0.1:4242${path}`, path }
+		));
+		act(() => { follower.dispatchEvent(new Event("error")); });
+		await waitFor(() => expect(screen.getByTestId("compare-b-video")).toHaveAttribute("src", FRESH));
+		expect(screen.queryByText("Video unavailable")).toBeNull();
+		act(() => { screen.getByTestId("compare-b-video").dispatchEvent(new Event("loadedmetadata")); });
+		expect((screen.getByTestId("compare-b-video") as HTMLVideoElement).currentTime).toBeCloseTo(6);
+	});
+
 	it("does not open compared for a pair the reviewer has already seen", async () => {
 		renderViewer(PAIR, 1);
 		await screen.findByTestId("viewer-main-video");

@@ -8,6 +8,7 @@ import { primeFirstFrame } from "../utils/video-first-frame";
 import type { ReviewMarker, ReviewMarkerKind } from "../../shared/review";
 import ReviewMarkerLayer, { containedPictureBox, type MarkerShape, type SavedMarks, type StageBox } from "./ReviewMarkerLayer";
 import {
+	followerTarget,
 	formatCompareTime,
 	isInsideLoop,
 	loopWrap,
@@ -204,7 +205,8 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 	const [paneARef, paneA] = useElementSize();
 	const [paneBRef, paneB] = useElementSize();
 	const [frameRef, frame] = useElementSize();
-	// Clips the engine could not decode, by item id: a black pane would read as a black frame.
+	// URLs the engine could not play: a black pane would read as a black frame. Keyed by URL,
+	// so a re-minted URL for the same clip gets its chance.
 	const [undecodable, setUndecodable] = useState<ReadonlySet<string>>(() => new Set());
 	// Markers are drawn on the unzoomed picture, so zoom is off while any are shown.
 	const markersShown = Boolean(marking?.visible);
@@ -236,7 +238,7 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 	const renderMedia = (side: CompareSide) => {
 		const item = side === "a" ? a : b;
 		const url = side === "a" ? aUrl : bUrl;
-		if (url === "__error__" || undecodable.has(item.id)) {
+		if (url === "__error__" || (url && undecodable.has(url))) {
 			return (
 				<div className="absolute inset-0 flex items-center justify-center p-4 text-center text-sm text-fg-3">
 					{t(kind === "video" ? "imageViewer.videoLoadError" : "imageViewer.loadError")}
@@ -259,9 +261,10 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 				onLoadedMetadata={(e) => {
 					noteNatural(side, e.currentTarget.videoWidth, e.currentTarget.videoHeight);
 					if (side === "a") resumeMaster(e.currentTarget);
+					else if (master && master.currentTime > 0) e.currentTarget.currentTime = followerTarget(master.currentTime, e.currentTarget.duration);
 					else primeFirstFrame(e.currentTarget);
 				}}
-				onError={() => setUndecodable((prev) => new Set(prev).add(item.id))}
+				onError={() => setUndecodable((prev) => new Set(prev).add(url))}
 				style={mediaStyle}
 				className={mediaClass}
 			/>
