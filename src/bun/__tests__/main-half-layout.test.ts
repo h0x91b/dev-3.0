@@ -50,15 +50,15 @@ vi.mock("../native-task-panes", () => ({
 		return tree ? { tree, panes: (await mocks.nativeTaskPanesState(taskId))?.panes ?? [], mainHalf: mocks.baselines.get(taskId) } : null;
 	},
 	nativeTaskPanesState: mocks.nativeTaskPanesState,
-	setNativeTaskPaneLayout: async (taskId: string, tree: unknown, opts?: { mainHalf?: unknown }) => {
-		if (opts?.mainHalf) mocks.baselines.set(taskId, opts.mainHalf);
-		return mocks.setNativeTaskPaneLayout(taskId, tree, opts);
+	setNativeTaskPaneLayout: async (taskId: string, tree: unknown, options?: { mainHalf?: unknown }) => {
+		if (options?.mainHalf) mocks.baselines.set(taskId, options.mainHalf);
+		return mocks.setNativeTaskPaneLayout(taskId, tree, options);
 	},
 	setNativeMainHalf: async (taskId: string, baseline: unknown) => void (baseline === undefined ? mocks.baselines.delete(taskId) : mocks.baselines.set(taskId, baseline)),
 }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
-import { appendTargetFor, mainWindowId, markMainHalfManual, readMainHalfWindow, reapplyMainHalfLayout, withMainHalfLayout, type MainHalfWindow } from "../main-half-layout";
+import { appendTargetFor, mainWindowId, markTmuxMainHalfManual, readMainHalfWindow, reapplyMainHalfLayout, withMainHalfLayout, type MainHalfWindow } from "../main-half-layout";
 
 const TASK = { id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", seq: 7, projectId: "p1" } as unknown as Task;
 const SOCKET = "dev3";
@@ -392,7 +392,7 @@ describe("reapplyMainHalfLayout on tmux", () => {
 	it("a layout change the user made through dev3 keeps the window manual, so a later close does not re-cut it", async () => {
 		const stored = layoutOf(3);
 		mocks.listPanes.mockResolvedValue(windowRows(stored, { stored }));
-		await markMainHalfManual(TASK, SOCKET);
+		await markTmuxMainHalfManual(TASK, SOCKET);
 		expect(mocks.setWindowOption).toHaveBeenCalledWith("@1", "@dev3_main_half_layout", MAIN_HALF_MANUAL, { socket: SOCKET });
 
 		// split-then-close: the hand split is gone again and the window looks like dev3's cut, but it stays the user's
@@ -405,15 +405,15 @@ describe("reapplyMainHalfLayout on tmux", () => {
 
 	it("marking leaves a window the user is not looking at, and one already marked, alone", async () => {
 		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3), { stored: layoutOf(3), active: false }));
-		await markMainHalfManual(TASK, SOCKET);
+		await markTmuxMainHalfManual(TASK, SOCKET);
 		mocks.listPanes.mockResolvedValue(windowRows(layoutOf(3), { stored: MAIN_HALF_MANUAL }));
-		await markMainHalfManual(TASK, SOCKET);
+		await markTmuxMainHalfManual(TASK, SOCKET);
 		expect(mocks.setWindowOption).not.toHaveBeenCalled();
 	});
 
 	it("marking never throws", async () => {
 		mocks.listPanes.mockRejectedValue(new Error("no server"));
-		await expect(markMainHalfManual(TASK, SOCKET)).resolves.toBeUndefined();
+		await expect(markTmuxMainHalfManual(TASK, SOCKET)).resolves.toBeUndefined();
 	});
 
 	it("reapply uses the main pane the caller knows when the saved task has none yet", async () => {
@@ -503,6 +503,17 @@ describe("native backend", () => {
 		await withMainHalfLayout({ ...TASK, id: taskId }, SOCKET, async () => ({ paneId: "pane-9" }));
 		return mocks.setNativeTaskPaneLayout.mock.calls[0]?.[1] ?? after;
 	}
+
+	it.each(["vertical", "horizontal"] as const)("skips automatic writes when a manual %s split lands before apply", async (orientation) => {
+		const single = createSplitTree();
+		mocks.nativeTaskPaneLayout.mockResolvedValueOnce(single).mockResolvedValue(splitPane(single, "pane-1", orientation));
+		await withMainHalfLayout(TASK, SOCKET, async () => {
+			mocks.baselines.set(TASK.id, "manual");
+			return { paneId: "pane-2" };
+		});
+		expect(mocks.setNativeTaskPaneLayout).not.toHaveBeenCalled();
+		expect(mocks.baselines.get(TASK.id)).toBe("manual");
+	});
 
 	it("puts main on the left half and the rest as even rows after a split", async () => {
 		const single = createSplitTree();
@@ -635,10 +646,7 @@ describe("native backend", () => {
 
 	it("keeps a window the user reshaped through dev3 manual, even when it looks like dev3's cut again", async () => {
 		const first = applied(4);
-		await addTo(createSplitTree(), first, "native-13");
-		mocks.nativeTaskPaneLayout.mockResolvedValue(first);
-		await markMainHalfManual({ ...TASK, id: "native-13" }, SOCKET);
-
+		mocks.baselines.set("native-13", MAIN_HALF_MANUAL);
 		mocks.nativeTaskPaneLayout.mockResolvedValue(closePane(first, "pane-3"));
 		mocks.setNativeTaskPaneLayout.mockClear();
 		await reapplyMainHalfLayout({ ...TASK, id: "native-13" }, SOCKET);

@@ -6,7 +6,9 @@
 
 ## Decision
 
-The baseline is an optional `mainHalf` field of the pane set's `coordinator.json` record (`NativeMultipaneRecord`): `{ kind: "applied", layout, grid, reported }`, `{ kind: "manual" }` or `{ kind: "pending" }`, the tree serialized with `serializeSplitTree`. The schema version is not bumped. A missing, malformed or unknown value parses as absent and never makes the record unreadable. Every record write of the coordinator (split, close, geometry publish, focus, reconcile in `recoverPaneSet`) carries the field from the record read under the lock, so a write by another process is not overwritten from a stale copy; a new coordinator epoch writes none, and teardown removes the record with it. `publishGeometry(tree, { mainHalf })` writes the tree and the baseline in one atomic write, `setMainHalf` writes only the field under the same lock and epoch check, and `src/bun/main-half-layout.ts` reads the tree and the baseline together (`nativeTaskPaneWindow`). The in-memory map is deleted, so the disk is the only source of truth.
+The coordinator record is the only source of truth. In memory, `NativeMultipaneRecord.mainHalf` holds a decoded `NativeMainHalfBaseline`. Only `record.ts` converts it to and from the optional on-disk field in `coordinator.json` with kinds `applied` (serialized layout, grid and reported size), `manual` or `pending`. The schema version stays the same and missing, malformed or unknown values read as absent.
+
+`nativeTaskPaneWindow` recovers the tree, live panes and baseline together. The coordinator carries the baseline from the record under the file lock through each mutation and reconciliation. A user split or geometry change writes the manual marker atomically with the new tree. Automatic geometry and baseline writes respect a manual marker under the same lock, and a reset clears only a marker on a lone main pane. A new epoch starts without a baseline and teardown removes the record.
 
 ## Risks
 

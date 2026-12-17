@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSplitTree, listPaneIds } from "../../../shared/split-tree";
+import { createSplitTree, listPaneIds, setSplitRatio } from "../../../shared/split-tree";
 import { defineShellLaunchSpec } from "../../native-terminal-registry/shell-launch";
 import { NativeMultipaneCoordinator, type PaneLaunchSpec } from "../coordinator";
 import {
@@ -413,12 +413,12 @@ describe("native multipane coordinator main-half baseline", () => {
 		await coordinator.setMainHalf("pending");
 
 		const created = await coordinator.split("pane-1", "vertical", launchFor("pane-3"));
-		expect(stored()).toEqual({ kind: "pending" });
+		expect(stored()).toBe("pending");
 		await coordinator.closePane(created);
-		expect(stored()).toEqual({ kind: "pending" });
+		expect(stored()).toBe("pending");
 		await coordinator.publishGeometry({ ...coordinator.layout, activePaneId: "pane-2" });
-		expect(stored()).toEqual({ kind: "pending" });
-		expect((await NativeMultipaneCoordinator.recoverPaneSet(ID, deps))?.mainHalf).toEqual({ kind: "pending" });
+		expect(stored()).toBe("pending");
+		expect((await NativeMultipaneCoordinator.recoverPaneSet(ID, deps))?.mainHalf).toBe("pending");
 	});
 
 	it("carries the baseline another process wrote, not the one this controller last saw", async () => {
@@ -426,21 +426,57 @@ describe("native multipane coordinator main-half baseline", () => {
 		const other = (await NativeMultipaneCoordinator.recover(ID, deps))!;
 		await other.setMainHalf("manual");
 		await coordinator.publishGeometry({ ...coordinator.layout, activePaneId: "pane-2" });
-		expect(stored()).toEqual({ kind: "manual" });
+		expect(stored()).toBe("manual");
 	});
 
-	it("publishGeometry with a baseline writes tree and baseline in one record; setMainHalf(undefined) clears it", async () => {
+	it.each(["geometry", "applied", "pending"])("preserves another controller's manual layout during automatic %s", async (mode) => {
+		const coordinator = await createWithPanes(deps, 2);
+		const other = (await NativeMultipaneCoordinator.recover(ID, deps))!;
+		const tree = coordinator.layout;
+		const baseline = { tree, grid: { cols: 100, rows: 30 }, reported: null };
+		await other.publishGeometry(setSplitRatio(tree, "split-1", 0.7), { mainHalf: "manual" });
+		const manual = readMultipaneRecord(ID);
+		expect(manual?.mainHalf).toBe("manual");
+		expect(other.layout).not.toEqual(tree);
+
+		if (mode === "geometry") await coordinator.publishGeometry(tree, { mainHalf: baseline });
+		else await coordinator.setMainHalf(mode === "pending" ? "pending" : baseline);
+		expect(readMultipaneRecord(ID)).toEqual(manual);
+	});
+
+	it("a stale lone-pane reset cannot clear another controller's manual split", async () => {
+		const coordinator = await createWithPanes(deps, 1);
+		await coordinator.setMainHalf("pending");
+		const other = (await NativeMultipaneCoordinator.recover(ID, deps))!;
+		await other.split("pane-1", "vertical", launchFor("pane-2"), "manual");
+		await coordinator.setMainHalf(undefined);
+		expect(stored()).toBe("manual");
+	});
+
+	it("a reset leaves the marker alone when only a side pane remains", async () => {
+		const coordinator = await createWithPanes(deps, 2);
+		await coordinator.setMainHalf("manual");
+		await coordinator.closePane("pane-1");
+		await coordinator.setMainHalf(undefined);
+		expect(stored()).toBe("manual");
+	});
+
+	it("a stale marker reset preserves a lone pane's applied baseline", async () => {
+		const coordinator = await createWithPanes(deps, 1);
+		const baseline = { tree: coordinator.layout, grid: { cols: 100, rows: 30 }, reported: null };
+		await coordinator.setMainHalf(baseline);
+		await coordinator.setMainHalf(undefined);
+		expect(stored()).toEqual(baseline);
+	});
+
+	it("publishGeometry writes tree and baseline in one record", async () => {
 		const coordinator = await createWithPanes(deps, 2);
 		const tree = { ...coordinator.layout, activePaneId: "pane-2" };
 		const baseline = { tree, grid: { cols: 100, rows: 30 }, reported: null };
 		await coordinator.publishGeometry(tree, { mainHalf: baseline });
 		const record = readMultipaneRecord(ID)!;
 		expect(JSON.parse(record.layout).activePaneId).toBe("pane-2");
-		expect(record.mainHalf).toMatchObject({ kind: "applied", layout: record.layout, grid: baseline.grid, reported: null });
-
-		await coordinator.setMainHalf(undefined);
-		expect(stored()).toBeUndefined();
-		expect(readMultipaneRecord(ID)!.layout).toBe(record.layout);
+		expect(record.mainHalf).toEqual(baseline);
 	});
 
 	it("setMainHalf changes only the field and is refused once the coordinator was replaced", async () => {
@@ -462,7 +498,7 @@ describe("native multipane coordinator main-half baseline", () => {
 		deps.kill("mp-pane-3");
 		const recovered = await NativeMultipaneCoordinator.recover(ID, deps);
 		expect(recovered!.paneIds()).toHaveLength(2);
-		expect(stored()).toEqual({ kind: "manual" });
+		expect(stored()).toBe("manual");
 	});
 });
 

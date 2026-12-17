@@ -10,7 +10,7 @@ import { buildMainHalfTree } from "../shared/split-tree-layouts";
 import { NATIVE_FIRST_PANE_ID, getPaneRects, listPaneIds, windowCellsFromPane } from "../shared/split-tree";
 import { DEFAULT_PTY_SIZE } from "../shared/terminal-size";
 import * as data from "./data";
-import { nativeTaskPaneLayout, nativeTaskPaneWindow, setNativeMainHalf, setNativeTaskPaneLayout } from "./native-task-panes";
+import { nativeTaskPaneWindow, setNativeMainHalf, setNativeTaskPaneLayout } from "./native-task-panes";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { MAIN_HALF_LAYOUT_FORMAT, TMUX_MAIN_HALF_LAYOUT_OPTION, taskSessionName, tmux } from "./tmux";
 import { createLogger } from "./logger";
@@ -208,12 +208,9 @@ async function applyTmux(task: Task, socket: string, options: MainHalfOptions, a
 async function applyNative(task: Task, native: NonNullable<MainHalfWindow["native"]>): Promise<void> {
 	const stored = await nativeTaskPaneWindow(task.id);
 	const tree = stored?.tree;
-	if (!tree || !listPaneIds(tree).includes(NATIVE_FIRST_PANE_ID)) return;
+	if (!tree || stored.mainHalf === MAIN_HALF_MANUAL || !listPaneIds(tree).includes(NATIVE_FIRST_PANE_ID)) return;
 	const next = tree.zoomedPaneId === null ? buildMainHalfTree(tree, NATIVE_FIRST_PANE_ID, native.grid) : null;
-	if (!next) {
-		if (stored.mainHalf !== MAIN_HALF_MANUAL) await setNativeMainHalf(task.id, MAIN_HALF_PENDING);
-		return;
-	}
+	if (!next) return setNativeMainHalf(task.id, MAIN_HALF_PENDING);
 	const baseline = { tree: next, ...native };
 	if (sameSplitShape(next, tree)) await setNativeMainHalf(task.id, baseline);
 	else await setNativeTaskPaneLayout(task.id, next, { mainHalf: baseline });
@@ -259,17 +256,12 @@ export function reapplyMainHalfLayout<T = void>(task: Task, socket: string, leav
 }
 
 /**
- * The user changed the layout through dev3's own controls (split, resize, preset, swap): the main
+ * The user changed the tmux layout through dev3's own controls (split, resize, preset, swap): the main
  * window is theirs now, so a later close does not re-cut it. Never throws; other windows are left alone.
  */
-export function markMainHalfManual(task: Task, socket: string): Promise<void> {
+export function markTmuxMainHalfManual(task: Task, socket: string): Promise<void> {
 	return exclusive(task.id, async () => {
 		try {
-			if (taskTerminalBackendIdentity(task) === "native") {
-				const tree = await nativeTaskPaneLayout(task.id);
-				if (tree && listPaneIds(tree).includes(NATIVE_FIRST_PANE_ID)) await setNativeMainHalf(task.id, MAIN_HALF_MANUAL);
-				return;
-			}
 			const mainPaneId = await resolveMainPaneId(task, undefined);
 			const window = mainPaneId ? await readTmuxWindow(task, socket, mainPaneId) : null;
 			if (window?.windowActive && window.stored !== MAIN_HALF_MANUAL) {

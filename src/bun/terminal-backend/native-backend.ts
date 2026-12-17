@@ -32,7 +32,7 @@ import {
 	type ShellLaunchSpec,
 } from "../native-terminal-registry/shell-launch";
 import { snapshotCaptureLines } from "../native-terminal-adapter/view-reconstruction";
-import { mainHalfFromRecord, MultipaneRecordUnreadableError, listCoordinatorIds, readMultipaneRecord, readMultipaneRecordStrict } from "../native-terminal-multipane/record";
+import { MultipaneRecordUnreadableError, listCoordinatorIds, readMultipaneRecord, readMultipaneRecordStrict } from "../native-terminal-multipane/record";
 import { inspectRecordFile, readRecord, readToken, type RecordProblem } from "../native-terminal-registry/record";
 import { classifyOwnership, type OwnershipProbes, type OwnershipVerdict } from "../native-terminal-registry/ownership";
 import {
@@ -522,7 +522,7 @@ export class NativeTerminalBackend implements TerminalBackend {
 	async splitView(
 		id: TerminalSessionId,
 		from: TerminalViewId,
-		spec: TerminalViewSpec,
+		spec: TerminalViewSpec & { mainHalf?: "manual" },
 	): Promise<TerminalViewState> {
 		const coordinator = await this.requireCoordinator(id);
 		if (!coordinator.paneIds().includes(from)) throw viewNotFound(id, from);
@@ -537,7 +537,7 @@ export class NativeTerminalBackend implements TerminalBackend {
 
 		const orientation = spec.orientation ?? "horizontal";
 		const newPaneId = await this.guard("splitView", id, () =>
-			coordinator.split(from, orientation, paneSpec),
+			coordinator.split(from, orientation, paneSpec, spec.mainHalf),
 		);
 		return { id: newPaneId, focused: coordinator.layout.activePaneId === newPaneId };
 	}
@@ -616,7 +616,7 @@ export class NativeTerminalBackend implements TerminalBackend {
 			return null;
 		}
 		this.coordinators.set(id, recovered.coordinator);
-		return { panes: recovered.panes, layout: recovered.coordinator.layout, mainHalf: mainHalfFromRecord(recovered.mainHalf) };
+		return { panes: recovered.panes, layout: recovered.coordinator.layout, mainHalf: recovered.mainHalf };
 	}
 
 	/**
@@ -672,7 +672,7 @@ export class NativeTerminalBackend implements TerminalBackend {
 		return coordinator.layout;
 	}
 
-	/** Writes only the main-half baseline (`undefined` clears it). */
+	/** Writes only the main-half baseline (`undefined` clears a marker only on a lone main pane). */
 	async setPaneMainHalf(id: TerminalSessionId, baseline: NativeMainHalfBaseline | undefined): Promise<void> {
 		const coordinator = await this.getOrRecover(id);
 		if (!coordinator) throw sessionNotFound(id);
@@ -687,10 +687,10 @@ export class NativeTerminalBackend implements TerminalBackend {
 	}
 
 	/** Publish a geometry-only layout change via the coordinator. */
-	async publishPaneGeometry(id: TerminalSessionId, tree: SplitTree, opts: { mainHalf?: NativeMainHalfBaseline } = {}): Promise<void> {
+	async publishPaneGeometry(id: TerminalSessionId, tree: SplitTree, options: { mainHalf?: NativeMainHalfBaseline } = {}): Promise<void> {
 		const coordinator = await this.getOrRecover(id);
 		if (!coordinator) throw sessionNotFound(id);
-		await this.guard("publishPaneGeometry", id, () => coordinator.publishGeometry(tree, opts));
+		await this.guard("publishPaneGeometry", id, () => coordinator.publishGeometry(tree, options));
 	}
 
 	async dispose(): Promise<void> {

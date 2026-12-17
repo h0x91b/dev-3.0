@@ -39,20 +39,6 @@ export interface MultipanePaneEntry {
 	sessionId: string;
 }
 
-export interface MultipaneCellSize {
-	cols: number;
-	rows: number;
-}
-
-/**
- * What dev3 remembers of the main-half layout, as stored: the cut tree serialized,
- * or a marker. Optional in the record — an older build drops it, which reads as "no baseline".
- */
-export type MultipaneMainHalf =
-	| { kind: "applied"; layout: string; grid: MultipaneCellSize; reported: MultipaneCellSize | null }
-	| { kind: "manual" }
-	| { kind: "pending" };
-
 export interface NativeMultipaneRecord {
 	schemaVersion: typeof NATIVE_MULTIPANE_SCHEMA_VERSION;
 	coordinatorId: string;
@@ -63,25 +49,10 @@ export interface NativeMultipaneRecord {
 	layout: string;
 	panes: MultipanePaneEntry[];
 	/** The main-half baseline; carried through every rewrite of the record. */
-	mainHalf?: MultipaneMainHalf;
+	mainHalf?: NativeMainHalfBaseline;
 }
 
-export function mainHalfToRecord(baseline: NativeMainHalfBaseline): MultipaneMainHalf {
-	if (baseline === MAIN_HALF_MANUAL) return { kind: "manual" };
-	if (baseline === MAIN_HALF_PENDING) return { kind: "pending" };
-	return { kind: "applied", layout: serializeSplitTree(baseline.tree), grid: baseline.grid, reported: baseline.reported };
-}
-
-/** The stored baseline as dev3 uses it; `undefined` when the record holds none or one it cannot restore. */
-export function mainHalfFromRecord(stored: MultipaneMainHalf | undefined): NativeMainHalfBaseline | undefined {
-	if (!stored) return undefined;
-	if (stored.kind === "manual") return MAIN_HALF_MANUAL;
-	if (stored.kind === "pending") return MAIN_HALF_PENDING;
-	const tree = restoreSplitTree(stored.layout);
-	return tree ? { tree, grid: stored.grid, reported: stored.reported } : undefined;
-}
-
-function parseCellSize(value: unknown): MultipaneCellSize | null {
+function parseCellSize(value: unknown): { cols: number; rows: number } | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const { cols, rows } = value as Record<string, unknown>;
 	return Number.isInteger(cols) && Number.isInteger(rows) && (cols as number) > 0 && (rows as number) > 0
@@ -90,20 +61,24 @@ function parseCellSize(value: unknown): MultipaneCellSize | null {
 }
 
 /** Lenient: anything missing, malformed or of an unknown kind is absent, never a reason to reject the record. */
-function parseMainHalf(value: unknown): MultipaneMainHalf | undefined {
+function parseMainHalf(value: unknown): NativeMainHalfBaseline | undefined {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
 	const { kind, layout, grid, reported } = value as Record<string, unknown>;
-	if (kind === "manual" || kind === "pending") return { kind };
-	if (kind !== "applied" || typeof layout !== "string" || !restoreSplitTree(layout)) return undefined;
+	if (kind === MAIN_HALF_MANUAL || kind === MAIN_HALF_PENDING) return kind;
+	if (kind !== "applied" || typeof layout !== "string") return undefined;
+	const tree = restoreSplitTree(layout);
 	const parsedGrid = parseCellSize(grid);
-	if (!parsedGrid) return undefined;
-	if (reported === null) return { kind, layout, grid: parsedGrid, reported: null };
 	const parsedReported = parseCellSize(reported);
-	return parsedReported ? { kind, layout, grid: parsedGrid, reported: parsedReported } : undefined;
+	if (!tree || !parsedGrid || (reported !== null && !parsedReported)) return undefined;
+	return { tree, grid: parsedGrid, reported: parsedReported };
 }
 
 export function serializeMultipaneRecord(record: NativeMultipaneRecord): string {
-	return `${JSON.stringify(record, null, 2)}\n`;
+	const { mainHalf, ...rest } = record;
+	const stored = typeof mainHalf === "object"
+		? { kind: "applied", layout: serializeSplitTree(mainHalf.tree), grid: mainHalf.grid, reported: mainHalf.reported }
+		: mainHalf && { kind: mainHalf };
+	return `${JSON.stringify({ ...rest, mainHalf: stored }, null, 2)}\n`;
 }
 
 function parsePanes(value: unknown): MultipanePaneEntry[] | null {
