@@ -1,22 +1,7 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { buildKitCss } from "./src/shared/ui-kit/kit-css";
+import { dev3UiKitCss } from "./src/shared/ui-kit/vite-plugin";
 import { VITE_DEV_PORT_ENV, viteDevPort } from "./src/shared/vite-dev-server";
-
-// `app.css?dev3-ui-kit` is the artifact starter's stylesheet reduced to its
-// marked control regions and scoped to `.dev3-ui`: one source for both UIs.
-function dev3UiKitCss(): Plugin {
-	return {
-		name: "dev3-ui-kit-css",
-		enforce: "pre",
-		transform: {
-			filter: { id: /\/artifact-template\/app\.css\?dev3-ui-kit$/ },
-			handler(code) {
-				return { code: buildKitCss(code), map: null };
-			},
-		},
-	};
-}
 
 export default defineConfig(({ command }) => {
 	const port = viteDevPort(process.env);

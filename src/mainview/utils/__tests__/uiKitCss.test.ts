@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { KIT_SCOPE, buildKitCss, extractKitRegions, readKitTokens, scopeCss } from "../../../shared/ui-kit/kit-css";
+import { KIT_CSS_ID, STARTER_APP_CSS, dev3UiKitCss } from "../../../shared/ui-kit/vite-plugin";
 
 const root = resolve(import.meta.dirname, "../../../..");
 const appCss = readFileSync(resolve(root, "src/assets/artifact-template/app.css"), "utf8");
@@ -63,6 +64,31 @@ describe("scoping the UI kit's CSS (H7)", () => {
 		expect(() => extractKitRegions(".a {}")).toThrow(/no @dev3-ui-kit region/);
 		expect(() => extractKitRegions("/* @dev3-ui-kit:start */ .a {}")).toThrow(/without an end/);
 		expect(() => extractKitRegions(".a {} /* @dev3-ui-kit:end */")).toThrow(/without a start/);
+	});
+});
+
+describe("wiring the kit into the app build (review 2654 S4)", () => {
+	type Hook = (this: { addWatchFile: (file: string) => void }, id: string) => string | null;
+	const plugin = dev3UiKitCss();
+	const watched: string[] = [];
+	const context = { addWatchFile: (file: string) => watched.push(file) };
+
+	it("imports the kit by a virtual id that only the plugin resolves, so a missing plugin fails the build", () => {
+		const styles = readFileSync(resolve(root, "src/mainview/ui-kit/styles.ts"), "utf8");
+		expect(styles).toContain(`import "${KIT_CSS_ID}";`);
+		expect(styles).not.toMatch(/app\.css/);
+		expect(readFileSync(resolve(root, "vite.config.ts"), "utf8")).toMatch(/plugins: \[[^\]]*dev3UiKitCss\(\)/);
+	});
+
+	it("serves the scoped kit for that id and nothing else", () => {
+		const resolveId = plugin.resolveId as unknown as Hook;
+		const load = plugin.load as unknown as Hook;
+		const id = resolveId.call(context, KIT_CSS_ID);
+		expect(id).toBeTruthy();
+		expect(resolveId.call(context, STARTER_APP_CSS)).toBeNull();
+		expect(load.call(context, STARTER_APP_CSS)).toBeNull();
+		expect(load.call(context, id as string)).toBe(kitCss);
+		expect(watched).toEqual([STARTER_APP_CSS]);
 	});
 });
 
