@@ -1,0 +1,23 @@
+/* The UI kit reads `--dev3-*` tokens; inside the app they are the app's own
+   tokens, so the kit follows [data-theme] and [data-palette] with no palette of
+   its own. Put `.dev3-ui` on any subtree to render kit controls there. */
+.dev3-ui {
+	--dev3-surface-base: var(--surface-base);
+	--dev3-surface-raised: var(--surface-raised);
+	--dev3-surface-elevated: var(--surface-elevated);
+	--dev3-text-primary: var(--text-primary);
+	--dev3-text-secondary: var(--text-secondary);
+	--dev3-text-muted: var(--text-muted);
+	--dev3-border: var(--border-default);
+	--dev3-accent: var(--accent);
+	--dev3-accent-fill: var(--accent-fill);
+	--dev3-on-accent: 255 255 255;
+	--dev3-success: var(--success);
+	--dev3-warning: var(--warning);
+	--dev3-danger: var(--danger);
+	--dev3-shadow: 0 0 0;
+	--dev3-z-overlay: 900;
+}
+[data-theme="light"] .dev3-ui {
+	--dev3-shadow: 15 23 42;
+}

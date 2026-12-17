@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { init } from "ghostty-web";
 import "./posthog";
 import "./index.css";
+import "./ui-kit/styles";
 import "./rpc";
 import App from "./App";
 import { I18nProvider, resolveInitialLocale } from "./i18n";

@@ -141,6 +141,7 @@
       color: rgb(var(--dev3-accent));
     }
     .section-anchor { scroll-margin-top: max(4.25rem, 60px); }
+    /* @dev3-ui-kit:start */
     .status {
       display: inline-flex;
       align-items: center;
@@ -183,8 +184,8 @@
       outline-offset: 2px;
     }
     button.primary {
-      border-color: rgb(var(--dev3-accent));
-      background: rgb(var(--dev3-accent));
+      border-color: rgb(var(--dev3-accent-fill, var(--dev3-accent)));
+      background: rgb(var(--dev3-accent-fill, var(--dev3-accent)));
       color: rgb(var(--dev3-on-accent));
       font-weight: 600;
     }
@@ -194,6 +195,7 @@
       background: rgb(var(--dev3-accent) / .14);
       color: rgb(var(--dev3-accent));
     }
+    /* @dev3-ui-kit:end */
     /* One opt-in hue per panel: a KPI rail, heading marker, pill, bar, and
        evidence marker all read `--dev3-tone`, so no author writes a color. */
     .tone-1 { --dev3-tone: var(--dev3-viz-1); }
@@ -206,6 +208,7 @@
     .grid { display: grid; gap: 14px; }
     .kpis { grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
     .stack { display: grid; gap: 14px; }
+    /* @dev3-ui-kit:start */
     .card {
       padding: 16px;
       border: 1px solid rgb(var(--dev3-border));
@@ -217,6 +220,7 @@
        would otherwise stack on top of it and sink the text below the edge. */
     .card > :first-child { margin-top: 0; }
     .card > :last-child { margin-bottom: 0; }
+    /* @dev3-ui-kit:end */
     /* No widget carries its own margin, so sliders, presets, a chart, a table or a
        KPI grid stacked in one card would touch. */
     .card > :is(form, .controls, .option-group, .grid, .stack, .field, .check, .switch, .segmented, .choices, .form-actions, .chart-host, table, input, textarea, select) + *, .card > * + :is(form, .controls, .option-group, .grid, .stack, .field, .check, .switch, .segmented, .choices, .form-actions, .chart-host, table, input, textarea, select) { margin-top: 14px; }
@@ -343,6 +347,7 @@
       flex: none;
       white-space: nowrap;
     }
+    /* @dev3-ui-kit:start */
     /* One shell for every control, hung off the elements rather than off
        `.field`, so a bare <textarea> or <select> dropped into a hand-written
        panel matches the form above it instead of being a raw UA box. The
@@ -483,6 +488,7 @@
       letter-spacing: .04em;
       text-transform: uppercase;
     }
+    /* @dev3-ui-kit:end */
     input[type="range"] {
       height: 28px;
       padding: 0;
@@ -558,6 +564,7 @@
     .ui-range-control .noUi-value-horizontal { top: 6px; color: rgb(var(--dev3-text-muted)); font-size: .6875rem; transform: translateX(-50%); }
     .range-label { display: flex; justify-content: space-between; color: rgb(var(--dev3-text-secondary)); font-size: .75rem; }
     .choice-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    /* @dev3-ui-kit:start */
     .option-group { min-width: 0; padding: 0; margin: 0; border: 0; }
     .option-group legend { margin-bottom: 6px; }
     .check, .switch {
@@ -609,6 +616,7 @@
     .switch input:checked + span { background: rgb(var(--dev3-accent)); }
     .switch input:checked + span::after { background: rgb(var(--dev3-on-accent)); transform: translateX(1.33em); }
     .switch input:focus-visible + span { outline: 2px solid rgb(var(--dev3-accent)); outline-offset: 2px; }
+    /* @dev3-ui-kit:end */
     .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
     /* Choices sizes its own chips, search field, and select hint from these three
        variables, so handing it rem values is what makes a multi-select follow the
@@ -666,6 +674,7 @@
       margin: 0;
       padding: 0;
     }
+    /* @dev3-ui-kit:start */
     /* Nothing an author writes can clip a menu that is in the top layer: a card
        with overflow, a horizontal scroller, and a sticky header all stop
        mattering. Hand-rolled `position: absolute` panels are the bug this
@@ -720,6 +729,7 @@
     [data-popover-trigger] .caret, [data-popover-trigger] .popover-caret { transition: transform .16s ease; }
     [data-popover-trigger][aria-expanded="true"] .caret,
     [data-popover-trigger][aria-expanded="true"] .popover-caret { transform: rotate(180deg); }
+    /* @dev3-ui-kit:end */
     /* clip, not hidden: hidden makes the card a scrollport and unpins the header. */
     .table-card { --dev3-table-edge: 18px; padding: 0; overflow: clip; }
     /* Only the table runs edge to edge. A paragraph, list, chart or note an
@@ -816,14 +826,17 @@
     .evidence-table .wrap { text-align: left; line-height: 1.45; }
     .evidence-table tr.regime td { border-top: 2px solid rgb(var(--dev3-accent) / .55); }
     .evidence-table tr.total td { border-top: 2px solid rgb(var(--dev3-gold) / .5); color: rgb(var(--dev3-text-primary)); font-weight: 700; }
+    /* @dev3-ui-kit:start */
     /* A block box, so a label too long for its panel ends in an ellipsis instead
        of widening the panel; `middle` because a clipped box sits on its bottom edge. */
     .pill { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; padding: 4px 8px; border-radius: 999px; font-size: .75rem; font-weight: 600; line-height: 1.2; text-align: center; white-space: nowrap; }
     .pill.success { color: rgb(var(--dev3-success)); background: rgb(var(--dev3-success) / .1); }
     .pill.warning { color: rgb(var(--dev3-warning)); background: rgb(var(--dev3-warning) / .1); }
     .pill.accent { color: rgb(var(--dev3-accent)); background: rgb(var(--dev3-accent) / .1); }
+    .pill.danger { color: rgb(var(--dev3-danger)); background: rgb(var(--dev3-danger) / .1); }
     /* A category pill, not a verdict: it follows the panel's tone. */
     .pill.tone { color: rgb(var(--dev3-tone, var(--dev3-accent))); background: rgb(var(--dev3-tone, var(--dev3-accent)) / .12); }
+    /* @dev3-ui-kit:end */
     .bar-cell { display: flex; align-items: center; gap: 9px; }
     .mini-track { width: 4.75rem; height: 6px; overflow: hidden; border-radius: 99px; background: rgb(var(--dev3-border)); }
     .mini-fill { height: 100%; border-radius: 99px; background: rgb(var(--dev3-tone, var(--dev3-accent))); }
