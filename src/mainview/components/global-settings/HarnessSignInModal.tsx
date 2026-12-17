@@ -15,8 +15,11 @@ import { useFocusTrap } from "../../utils/useFocusTrap";
 import { registerOverlayLayer } from "../../utils/overlay-layers";
 
 const PRESS = "transition-[opacity,color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
-const PRIMARY = `px-3.5 py-2 rounded-xl bg-accent-fill text-white text-sm font-medium hover:bg-accent-fill-hover disabled:opacity-50 ${PRESS}`;
-const SECONDARY = `px-3.5 py-2 rounded-xl text-sm text-fg-2 hover:text-fg hover:bg-overlay-hover disabled:opacity-50 ${PRESS}`;
+/** The dialog's controls are UI kit controls: the panel carries `.dev3-ui`. */
+const PRIMARY = "primary px-3.5 text-sm";
+const SECONDARY = "ghost px-3.5 text-sm";
+/** A link that reads as the primary button; the kit styles buttons only. */
+const PRIMARY_LINK = `px-3.5 py-2 rounded-xl bg-accent-fill text-white text-sm font-medium hover:bg-accent-fill-hover ${PRESS}`;
 
 function errorText(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
@@ -38,7 +41,7 @@ function CopyButton({ value, label, t }: { value: string; label: string; t: TFun
 					() => toast.error(t("harnessSignIn.copyFailed"), { source: "settings" }),
 				)
 			}
-			className={`px-2.5 py-1 rounded-lg text-xs text-accent hover:text-accent-emphasis hover:bg-accent/10 ${PRESS}`}
+			className="ghost px-2.5 py-1 text-xs"
 		>
 			{copied ? t("harnessSignIn.copied") : label}
 		</button>
@@ -51,15 +54,15 @@ function PromptForm({ prompt, onAnswer, t }: { prompt: HarnessSignInPrompt; onAn
 	useEffect(() => setValue(""), [prompt.id]);
 	if (prompt.type === "select") {
 		return (
-			<fieldset className="space-y-2" data-testid="harness-sign-in-prompt">
-				<legend className="text-fg text-sm mb-2 text-pretty">{prompt.message}</legend>
+			<fieldset className="option-group space-y-2" data-testid="harness-sign-in-prompt">
+				<legend className="p-0 text-fg text-sm font-normal normal-case tracking-normal mb-2 text-pretty">{prompt.message}</legend>
 				{(prompt.options ?? []).map((option, i) => (
 					<button
 						key={option.id}
 						type="button"
 						autoFocus={i === 0}
 						onClick={() => onAnswer(option.id)}
-						className={`w-full text-left px-3.5 py-2.5 rounded-xl bg-elevated border border-edge hover:bg-elevated-hover ${PRESS}`}
+						className="w-full text-left px-3.5 py-2.5"
 					>
 						<span className="block text-fg text-sm">{option.label}</span>
 						{option.description ? <span className="block text-fg-3 text-xs mt-0.5">{option.description}</span> : null}
@@ -90,7 +93,7 @@ function PromptForm({ prompt, onAnswer, t }: { prompt: HarnessSignInPrompt; onAn
 					spellCheck={false}
 					placeholder={prompt.placeholder}
 					onChange={(event) => setValue(event.target.value)}
-					className="min-w-0 flex-1 px-3 py-2 bg-base border border-edge rounded-lg text-fg text-sm outline-none focus:border-accent/50 streamer-private"
+					className="min-w-0 flex-1 text-sm streamer-private"
 				/>
 				<button type="submit" disabled={!value.trim()} className={PRIMARY}>
 					{t("harnessSignIn.submit")}
@@ -120,7 +123,7 @@ function ChooseStep({ state, onStart, busy, t }: { state: HarnessSignInState; on
 								autoFocus={i === 0}
 								onClick={() => onStart(provider.id, "oauth")}
 								data-testid={`harness-sign-in-oauth-${provider.id}`}
-								className={`text-left px-3.5 py-2.5 rounded-xl bg-elevated border border-edge hover:bg-elevated-hover disabled:opacity-50 ${PRESS}`}
+								className="text-left px-3.5 py-2.5"
 							>
 								<span className="block text-fg text-sm font-medium">{t("harnessSignIn.signInWith", { name: harnessSignInLabel(provider) })}</span>
 								{harnessSignInDetail(provider) ? <span className="block text-fg-3 text-xs mt-0.5 truncate">{harnessSignInDetail(provider)}</span> : null}
@@ -139,7 +142,7 @@ function ChooseStep({ state, onStart, busy, t }: { state: HarnessSignInState; on
 							aria-label={t("harnessSignIn.apiKeyProvider")}
 							value={keyProvider}
 							onChange={(event) => setKeyProvider(event.target.value)}
-							className="min-w-0 flex-1 px-3 py-2 bg-base border border-edge rounded-lg text-fg text-sm outline-none focus:border-accent/50"
+							className="min-w-0 flex-1 text-sm"
 							data-testid="harness-sign-in-key-provider"
 						>
 							<option value="" disabled>
@@ -250,7 +253,7 @@ export default function HarnessSignInModal({
 				aria-modal="true"
 				aria-labelledby="harness-sign-in-title"
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[36rem] max-w-full max-h-full flex flex-col outline-none"
+				className="dev3-ui bg-overlay border border-edge rounded-2xl shadow-2xl w-[36rem] max-w-full max-h-full flex flex-col outline-none"
 			>
 				<div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
 					<h2 id="harness-sign-in-title" className="text-fg text-base font-semibold text-balance min-w-0">
@@ -262,7 +265,7 @@ export default function HarnessSignInModal({
 						type="button"
 						onClick={close}
 						aria-label={t("harnessSignIn.close")}
-						className={`text-fg-muted hover:text-fg p-1.5 -mr-1.5 rounded-lg hover:bg-fg/5 shrink-0 ${PRESS}`}
+						className="ghost p-1.5 -mr-1.5 shrink-0 text-fg-muted"
 						data-testid="harness-sign-in-close"
 					>
 						<svg aria-hidden className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round">
@@ -299,7 +302,7 @@ export default function HarnessSignInModal({
 							{state.authUrl ? (
 								<div className="rounded-xl bg-accent/10 px-3.5 py-3 space-y-2" data-testid="harness-sign-in-auth-url">
 									<div className="flex flex-wrap items-center gap-2">
-										<a href={state.authUrl.url} target="_blank" rel="noreferrer" className={`${PRIMARY} inline-block`}>
+										<a href={state.authUrl.url} target="_blank" rel="noreferrer" className={`${PRIMARY_LINK} inline-block`}>
 											{t("harnessSignIn.openLink")}
 										</a>
 										<CopyButton value={state.authUrl.url} label={t("harnessSignIn.copyLink")} t={t} />
