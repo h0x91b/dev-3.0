@@ -379,6 +379,7 @@ export async function moveTask(params: {
 	approvedAttachedRepo?: string | null;
 	/** The move raises no questions badge: the caller raises its own, or the user just acted. */
 	skipQuestionsBadge?: boolean;
+	usageLimit?: Task["usageLimit"];
 	enforceAllowedTransition?: boolean;
 	/** A deliberate start from outside the task — see `explicitLaunch` on the event. */
 	explicitLaunch?: boolean;
@@ -404,6 +405,7 @@ export async function moveTask(params: {
 		approvedAttachedRepo: params.approvedAttachedRepo,
 		clientPlayedSound: params.clientPlayedSound,
 		skipQuestionsBadge: params.skipQuestionsBadge,
+		usageLimit: params.usageLimit,
 		enforceAllowedTransition: params.enforceAllowedTransition,
 		explicitLaunch: params.explicitLaunch,
 	});
@@ -1153,13 +1155,14 @@ async function setTaskKeepAlive(params: { taskId: string; projectId: string; ena
 }
 
 /** The reason, asking task and task-state facts every replayed approval dialog carries. */
-function replayedDialogFacts(dialog: AgentRequestDialog): Pick<AgentCancellationRequest, "reason" | "requester" | "notRunning" | "nothingToDestroy"> {
+function replayedDialogFacts(dialog: AgentRequestDialog): Pick<AgentCancellationRequest, "reason" | "requester" | "notRunning" | "nothingToDestroy" | "batch"> {
 	const r = dialog.requester;
 	return {
 		...(dialog.reason ? { reason: dialog.reason } : {}),
 		...(r?.seq != null ? { requester: { seq: r.seq, title: r.title ?? "", ...(r.taskId ? { taskId: r.taskId } : {}), ...(r.variantIndex != null ? { variantIndex: r.variantIndex } : {}), ...(r.projectId ? { projectId: r.projectId } : {}), ...(r.projectName ? { projectName: r.projectName } : {}), ...(r.sameBoard ? { sameBoard: true } : {}) } } : {}),
 		...(dialog.notRunning ? { notRunning: true } : {}),
 		...(dialog.nothingToDestroy ? { nothingToDestroy: true } : {}),
+		...(dialog.batch ? { batch: dialog.batch } : {}),
 	};
 }
 

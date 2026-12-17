@@ -238,6 +238,13 @@ function renderCard(
 }
 
 describe("TaskCard", () => {
+	it("keeps the usage limit icon-only on the board", () => {
+		renderCard(makeTask({ status: "user-questions", usageLimit: {} }));
+		const mark = screen.getByRole("img", { name: "Usage limit reached" });
+		expect(mark.textContent).toBe("");
+		expect(screen.getByTestId("task-card-identity")).toContainElement(mark);
+	});
+
 	it("keeps the last preparation failure visible after a task returns to To Do", () => {
 		renderCard(makeTask({ preparationError: "tmux failed to spawn" }));
 

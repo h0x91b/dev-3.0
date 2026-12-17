@@ -1,4 +1,4 @@
-import { render, screen, act, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, act, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import StuckPreparationPopover, { computePosition, pickStuckTask } from "../StuckPreparationPopover";
 import { I18nProvider } from "../../i18n";
@@ -13,6 +13,7 @@ vi.mock("../../rpc", () => ({
 			// Default 60_000 mirrors STUCK_PREPARATION_FETCH_THRESHOLD_MS — kept
 			// inline because vi.mock hoists and cannot reference imports.
 			getStuckPreparationThresholdMs: vi.fn().mockResolvedValue({ ms: 60_000 }),
+			resolveTaskPrRef: vi.fn().mockResolvedValue(null),
 		},
 	},
 }));
@@ -165,6 +166,15 @@ describe("StuckPreparationPopover", () => {
 		await waitFor(() => {
 			expect(document.querySelector("[data-stuck-preparation-popover]")).not.toBeNull();
 		});
+	});
+
+	it("opens the stuck task from its title", async () => {
+		makeAnchor("task-aaaaaaaa");
+		const task = makeTask({ preparing: true, preparingStage: "fetching-origin", preparingStartedAt: isoAgoMs(STUCK_PREPARATION_FETCH_THRESHOLD_MS + 30_000) });
+		renderPopover([task]);
+		const title = await screen.findByRole("button", { name: "Open task Fix login" });
+		fireEvent.click(title);
+		expect(mockedApi.request.resolveTaskPrRef).toHaveBeenCalledWith({ ref: "seq:1", contextProjectId: "proj-1", taskId: "task-aaaaaaaa" });
 	});
 
 	it("does not render if the anchor card is missing", async () => {

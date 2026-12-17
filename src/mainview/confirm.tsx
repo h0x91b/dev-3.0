@@ -5,6 +5,8 @@ import { useTaskPriorityEditor } from "./hooks/useTaskPriorityEditor";
 import { useT } from "./i18n";
 import { useProjectPrivacy } from "./sensitive-projects";
 import { UNSOLICITED_DIALOG_QUIET_MS, isTextField, useDialogKeyboardGuard } from "./utils/dialog-keyboard-guard";
+import AgentRequestDialogScope from "./components/AgentRequestDialogScope";
+import { noteWorkInput } from "./user-input-activity";
 import { useFocusTrap } from "./utils/useFocusTrap";
 import { matchesShortcut, shortcutById, shortcutKeysFor } from "./keymap";
 import { useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
@@ -298,14 +300,19 @@ export function ConfirmHost({ onBusyChange }: { onBusyChange?: (busy: boolean) =
 	// lets useFocusTrap capture the right trigger element and restore focus when the
 	// dialog closes. A stack of agent requests is one dialog for as long as it lasts.
 	return (
-		<ConfirmDialog
-			key={inStack && stack ? `stack:${stack.start}:${stack.round}` : pending.id}
-			pending={pending}
-			close={close}
-			pager={pager}
-			width={stackWidth}
-			onSubjectOpened={inStack ? () => setStack((current) => current && { ...current, round: current.round + 1 }) : undefined}
-		/>
+		<AgentRequestDialogScope active={isUnsolicited(pending)}>
+			<ConfirmDialog
+				key={inStack && stack ? `stack:${stack.start}:${stack.round}` : pending.id}
+				pending={pending}
+				close={close}
+				pager={pager}
+				width={stackWidth}
+				onSubjectOpened={inStack ? () => {
+					noteWorkInput();
+					setStack((current) => current && { ...current, round: current.round + 1 });
+				} : undefined}
+			/>
+		</AgentRequestDialogScope>
 	);
 }
 
@@ -591,7 +598,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 			if (e.key !== "Enter" || e.metaKey || e.ctrlKey || e.altKey || gateActive) return;
 			// Enter on a focused button is that button's. Someone who tabbed to Cancel
 			// and pressed it must get Cancel, not the destructive default.
-			if (document.activeElement?.tagName === "BUTTON") return;
+			if (document.activeElement?.closest('button, [role="button"]')) return;
 			e.preventDefault();
 			e.stopPropagation();
 			answer(true);

@@ -1,5 +1,5 @@
 import { Electroview } from "electrobun/view";
-import type { AppRPCSchema } from "../shared/types";
+import type { AppRPCSchema, ProjectPtyAttach } from "../shared/types";
 import { adjustZoom, applyZoom, ZOOM_STEP, DEFAULT_ZOOM } from "./zoom";
 import { createWatchdogState, decidePingOutcome, shouldAllowReload } from "./rpc-watchdog";
 import { recordDiagnostic, RPC_STATUS_EVENT, type RpcConnectionState } from "./diagnostics";
@@ -706,13 +706,13 @@ function initBrowserApi(): ApiShape {
 			return { url: `${wsProtocol}//${window.location.host}/pty?session=${params.taskId}` };
 		},
 
-		async getProjectPtyUrl(params: { projectId: string }): Promise<string> {
+		async getProjectPtyUrl(params: { projectId: string }): Promise<ProjectPtyAttach> {
 			// Server-side: ensure the tmux session exists.
 			// We discard the URL it returns: it names the host's own loopback PTY
 			// server, which this device cannot reach and must not. Build the
 			// proxied `/pty` URL relative to window.location.
-			await rpcRequest("getProjectPtyUrl", params);
-			return `${wsProtocol}//${window.location.host}/pty?session=project-${params.projectId}`;
+			const { created } = await rpcRequest("getProjectPtyUrl", params);
+			return { url: `${wsProtocol}//${window.location.host}/pty?session=project-${params.projectId}`, created };
 		},
 
 		async getAccountLoginPtyUrl(params: { sessionKey: string }): Promise<string> {

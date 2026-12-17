@@ -5,6 +5,7 @@ import { useT } from "../i18n";
 import { useProjectPrivacy } from "../sensitive-projects";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import { UNSOLICITED_DIALOG_QUIET_MS, useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
+import { TaskSeqLink } from "./TaskSeqLink";
 
 export default function SecretRequestModal({ request, onDone }: { request: SecretRequest; onDone: () => void }) {
 	const t = useT();
@@ -54,7 +55,14 @@ export default function SecretRequestModal({ request, onDone }: { request: Secre
 					<div className="p-6 space-y-4 overflow-y-auto min-h-0">
 						<span className="inline-flex rounded-full px-2.5 py-1 bg-accent/15 text-accent text-xs font-medium">{t("confirmDialog.agentBadge")}</span>
 						<h2 id="secret-title" className="text-lg font-semibold text-fg">{t("secret.title")}</h2>
-						<p className={`text-sm text-fg-2 break-words ${mask}`}>{request.taskTitle}</p>
+						<p className={`text-sm text-fg-2 break-words ${mask}`}>
+							{request.taskSeq != null ? (
+								<>
+									<TaskSeqLink seq={request.taskSeq} projectId={request.projectId} taskId={request.taskId} hint={t("taskRef.openBehindDialog")} />{" "}
+									<TaskSeqLink seq={request.taskSeq} projectId={request.projectId} taskId={request.taskId} label={request.taskTitle} appearance="title" hint={t("taskRef.openBehindDialog")} />
+								</>
+							) : request.taskTitle}
+						</p>
 						<div className="space-y-1 text-sm">
 							<p className="text-fg-2">{t("secret.command")}</p>
 							<pre className={`bg-base rounded-lg p-3 text-xs text-fg whitespace-pre-wrap break-all max-h-36 overflow-auto ${mask}`}>{JSON.stringify(request.command, null, 2)}</pre>
