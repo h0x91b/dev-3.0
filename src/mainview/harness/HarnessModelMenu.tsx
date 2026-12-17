@@ -103,7 +103,7 @@ function HarnessModelMenu({ model, models, failed, onOpen, onChange, triggerClas
 								<button type="button" role="option" aria-selected={row.value === current} onClick={() => choose(row)}>
 									{row.name && row.name !== row.label ? (
 										<span className="flex min-w-0 items-baseline gap-2">
-											<span>{row.name}</span>
+											<span className="shrink-0">{row.name}</span>
 											<span className="truncate text-xs text-fg-muted">{row.label}</span>
 										</span>
 									) : (
