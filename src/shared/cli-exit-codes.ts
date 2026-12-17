@@ -54,6 +54,7 @@ export const CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA = 52;
 export const CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED = 53;
 export const CLI_EXIT_CODE_HARNESS_TASK_HIDDEN = 54;
 export const CLI_EXIT_CODE_ARTIFACT_TOO_LARGE = 55;
+export const CLI_EXIT_CODE_BULK_PARTIAL_FAILURE = 56;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -386,5 +387,11 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_ARTIFACT_TOO_LARGE,
 		description:
 			"`dev3 show-artifact` or `dev3 live publish` named files over the artifact size limits, so **nothing** was sent, stored or copied. Every file is checked before anything moves, and the message lists each offending file with its size and its cap: 25 MB per image, stylesheet or script, 16 MB per video or audio clip (48 MB for all clips together), 100 MB for all bundled files together, and 50 MB for the page itself. A report directory bundles every CSS, JS, image, video and audio file under it, so a raw render left in the folder counts too: move it out or name the files with `--assets`. Distinct from exit 3 so an agent shrinks the files instead of fixing the command line.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_BULK_PARTIAL_FAILURE",
+		code: CLI_EXIT_CODE_BULK_PARTIAL_FAILURE,
+		description:
+			"A bulk command (`--task a,b,c`, a repeated `--task` or `--tasks-from`) finished every task, but not all of them succeeded. Each task ran exactly as its single-task command would, one failure never stopped the rest, and the per-task results (`--json` for machine-readable rows) say which ones failed and why. When every task failed with the same code, the bulk command exits with that code instead (\"Decline all\" exits 6 like a single declined completion), so this code always means a mixed outcome.",
 	},
 ] as const;

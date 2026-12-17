@@ -4,6 +4,7 @@ import { _resetPendingToastsForTests, _setToastArmDelayForTests } from "./toast"
 import { storageIsWritable } from "./utils/storage";
 import { resetRememberedFiltersForTests } from "./hooks/useRememberedFilter";
 import { resetUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
+import { resetUserInputActivity } from "./user-input-activity";
 
 // Registered first so it runs last: the vm pool shares one window between files.
 afterAll(guardSharedRealm());
@@ -20,6 +21,8 @@ afterEach(() => {
 beforeEach(() => {
 	_setToastArmDelayForTests(0);
 	resetUnsolicitedDialogTurn(0);
+	// Input an earlier test left behind (some fake the clock forward) must not hold the next one's dialogs.
+	resetUserInputActivity();
 });
 
 // NOTE on transport detection in tests: happy-dom has no `__electrobunWebviewId`,

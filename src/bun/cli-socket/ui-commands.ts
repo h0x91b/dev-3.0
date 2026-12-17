@@ -1,6 +1,7 @@
 import type { Task, SharedArtifact, SharedImage } from "../../shared/types";
 import { isValidNotificationDurationMs, NOTIFICATION_MAX_DURATION_MS, NOTIFICATION_MIN_DURATION_MS } from "../../shared/duration";
-import { getTaskTitle, isSharedAudio, taskSharedMedia } from "../../shared/types";
+import { compareMismatch, getTaskTitle, isSharedAudio, taskSharedMedia, type SharedMediaRequestItem } from "../../shared/types";
+import { extname } from "node:path";
 import { SharedImageError, saveSharedClips, saveSharedImage } from "../shared-images";
 import { SharedArtifactError, saveSharedArtifact } from "../shared-artifacts";
 import { appendArtifactVersion, artifactVersions, latestArtifactVersion, recordGroupKey } from "../../shared/artifact-versions";
@@ -19,39 +20,67 @@ function clipBatchKind(incoming: SharedImage[]): "video" | "audio" | "media" {
 	return audio === 0 ? "video" : audio === incoming.length ? "audio" : "media";
 }
 
+const lowerExt = (path: string) => extname(path).replace(/^\./, "").toLowerCase();
+
+/** The request's files, each with its optional `--vs` version; malformed entries are skipped. */
+export function sharedMediaRequestItems(params: Record<string, unknown>): SharedMediaRequestItem[] {
+	const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+	const file = (raw: unknown): { path: string; caption?: string } | null => {
+		if (!raw || typeof raw !== "object") return null;
+		const rec = raw as { path?: unknown; caption?: unknown };
+		if (typeof rec.path !== "string" || rec.path.length === 0) return null;
+		const caption = text(rec.caption);
+		return caption ? { path: rec.path, caption } : { path: rec.path };
+	};
+	if (Array.isArray(params.images)) {
+		return (params.images as unknown[]).flatMap((raw) => {
+			const item = file(raw);
+			if (!item) return [];
+			const vs = file((raw as { vs?: unknown }).vs);
+			return [vs ? { ...item, vs } : item];
+		});
+	}
+	const caption = text(params.caption);
+	const rawPaths = Array.isArray(params.paths) ? (params.paths as unknown[]) : [];
+	return rawPaths.flatMap((p) => (typeof p === "string" && p.length > 0 ? [caption ? { path: p, caption } : { path: p }] : []));
+}
+
+/** Marks each `--vs` record with its A's id; `saved` is the flattened request, A before its B. */
+export function linkComparePairs(items: SharedMediaRequestItem[], saved: SharedImage[]): void {
+	let at = 0;
+	for (const it of items) {
+		const a = saved[at++];
+		if (!it.vs) continue;
+		const b = saved[at++];
+		if (a && b) b.compareWith = a.id;
+	}
+}
+
 /** `ui.show-image` / `ui.show-media`: copy files into the task's shared-media history and surface the viewer. */
 async function showSharedMedia(params: Record<string, unknown>, kind: "image" | "media") {
 	const { project, task } = await resolveTaskFromParams(params);
 	if ((await loadSettings()).focusMode) setFocusMode(true);
-	// Preferred shape: images: [{ path, caption? }] — one note per image.
+	// Preferred shape: images: [{ path, caption?, vs? }] — one note per image.
 	// Back-compat: paths: string[] + a single caption applied to all.
-	const items: { path: string; caption?: string }[] = [];
-	if (Array.isArray(params.images)) {
-		for (const raw of params.images as unknown[]) {
-			if (!raw || typeof raw !== "object") continue;
-			const rec = raw as { path?: unknown; caption?: unknown };
-			if (typeof rec.path !== "string" || rec.path.length === 0) continue;
-			const caption = typeof rec.caption === "string" && rec.caption.trim() ? rec.caption.trim() : undefined;
-			items.push({ path: rec.path, caption });
-		}
-	} else {
-		const rawPaths = Array.isArray(params.paths) ? (params.paths as unknown[]) : [];
-		const caption = typeof params.caption === "string" && params.caption.trim() ? params.caption.trim() : undefined;
-		for (const p of rawPaths) {
-			if (typeof p === "string" && p.length > 0) items.push({ path: p, caption });
-		}
-	}
+	const items = sharedMediaRequestItems(params);
 	if (items.length === 0) throw new Error(`At least one ${kind} path is required`);
+	for (const it of items) {
+		const mismatch = it.vs ? compareMismatch(lowerExt(it.path), lowerExt(it.vs.path)) : null;
+		if (mismatch) throw new SharedImageError(`Cannot compare ${it.path} with ${it.vs!.path}: ${mismatch}`);
+	}
+	// A `--vs` version travels right after its A, so the pair sits side by side in the history.
+	const flat = items.flatMap((it) => (it.vs ? [{ path: it.path, caption: it.caption }, it.vs] : [{ path: it.path, caption: it.caption }]));
 
 	// Copy every file into the worktree first — fail fast (usage error) if any
 	// path is invalid, so the agent gets a clear signal and nothing half-lands.
 	let incoming: SharedImage[];
 	try {
-		incoming = kind === "media" ? await saveSharedClips(project, items) : items.map((it) => saveSharedImage(project, it.path, it.caption));
+		incoming = kind === "media" ? await saveSharedClips(project, flat) : flat.map((it) => saveSharedImage(project, it.path, it.caption));
 	} catch (err) {
 		if (err instanceof SharedImageError) throw err;
 		throw new Error(`Failed to store ${kind}: ${err instanceof Error ? err.message : String(err)}`);
 	}
+	linkComparePairs(items, incoming);
 
 	// Append inside the file lock. The history is uncapped; the stored files sit in the
 	// per-project pool, freed by the user's delete or the media prune (doctor-media.ts).

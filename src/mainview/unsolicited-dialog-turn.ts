@@ -10,8 +10,10 @@ export { UNSOLICITED_DIALOG_IDLE_MS };
  * or cancel a task, or for a secret — take focus, so one that
  * opens while the user types steals the next keystrokes. They wait here for a turn:
  * at most one is on screen per page, and a new one opens only after the user has
- * neither typed nor clicked for {@link UNSOLICITED_DIALOG_IDLE_MS}. See
- * `decisions/2026/12/14/hold-unsolicited-dialogs-until-idle.md`.
+ * neither typed nor clicked for {@link UNSOLICITED_DIALOG_IDLE_MS}. Answering an
+ * agent's dialog is not typing elsewhere, so a run of requests shows back to back. See
+ * `decisions/2026/12/14/hold-unsolicited-dialogs-until-idle.md` and
+ * `decisions/2026/12/16/answering-agent-requests-is-not-activity.md`.
  */
 let idleMs = UNSOLICITED_DIALOG_IDLE_MS;
 let owner: string | null = null;
@@ -30,29 +32,38 @@ export function resetUnsolicitedDialogTurn(ms: number = UNSOLICITED_DIALOG_IDLE_
 	owner = null;
 	ownerHoldsQueue = false;
 	queuedAgentRequests.ids = [];
+	queuedAgentRequests.batchIds = [];
 	idleMs = ms;
 }
 
-/** Milliseconds until the user has been quiet long enough; 0 = now. Input inside an artifact frame counts too. */
-export function msUntilUserIdle(now: number = clock()): number {
-	const last = Math.max(userInput.lastDeliberateInputAt, artifactActivity.lastInputAt);
+/**
+ * Milliseconds until the user has been quiet long enough; 0 = now. Input inside an artifact
+ * frame counts too; with `includeAnswers`, so do keys and clicks answering an agent's dialog.
+ */
+export function msUntilUserIdle(now: number = clock(), { includeAnswers = false }: { includeAnswers?: boolean } = {}): number {
+	const own = includeAnswers ? userInput.lastDeliberateInputAt : userInput.lastWorkInputAt;
+	const last = Math.max(own, artifactActivity.lastInputAt);
 	return last === 0 ? 0 : Math.max(0, last + idleMs - now);
 }
 
-/** Agent launch/secret requests queued on this page but not drawn; `App.tsx` keeps it current. */
-export const queuedAgentRequests: { ids: string[] } = { ids: [] };
+/**
+ * Agent launch/secret requests queued on this page but not drawn; `App.tsx` keeps
+ * `ids` current, `AgentBatchRequestModal` the launch rows of batches not on screen.
+ */
+export const queuedAgentRequests: { ids: string[]; batchIds: string[] } = { ids: [], batchIds: [] };
 
 /**
  * The queued requests this page holds for its user's sake, asked at heartbeat time.
  * Only while the user is active and either nothing is on screen (the input gate keeps
  * them off) or a stack of agent requests is, which the user is answering one by one.
+ * Answering that stack counts as being active here, though it opens no turn.
  * A request waiting behind another dialog — one the user may have walked away from —
  * keeps its deadline, so an absent user's launches still approve themselves.
  */
 export function agentRequestsHeldForInput(now: number = clock()): string[] {
-	if (msUntilUserIdle(now) === 0) return [];
 	if (owner !== null && !ownerHoldsQueue) return [];
-	return queuedAgentRequests.ids;
+	if (msUntilUserIdle(now, { includeAnswers: owner !== null }) === 0) return [];
+	return [...queuedAgentRequests.ids, ...queuedAgentRequests.batchIds];
 }
 
 function tryTakeTurn(id: string, holdsQueue: boolean): boolean {

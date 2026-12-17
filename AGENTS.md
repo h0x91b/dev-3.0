@@ -430,6 +430,8 @@ bun run test:cli      # CLI only
 bun run test:watch    # watch mode
 ```
 
+Never run a bare `bun test`: Bun's runner skips these configs, so `HOME` stays real and the CLI suites delete the live `~/.dev3.0` stores. `bunfig.toml` preloads `test-bun-runner-guard.ts`, which refuses the run. A suite that deletes a store file under the data root calls `requireTestSandbox()` from `test-isolation.ts`.
+
 **Everything else about testing here — which config covers what, what a change needs covered, house style, mocking Electrobun RPC and `useT()`, reproducing flakes, coverage expectations — is the [`/verify-changes`](.claude/skills/verify-changes/SKILL.md) skill.** Load it when writing or fixing tests. The gates below apply whether or not you read it.
 
 ### Verification gates (MANDATORY)

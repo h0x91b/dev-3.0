@@ -1,3 +1,4 @@
+import type { ApprovalBatch } from "../shared/approval-batch";
 import type { AgentLaunchChoice, AgentLaunchRequest, TaskDialogSubject } from "../shared/types";
 import type { PendingApprovalSummary } from "../shared/agent-approval";
 import type { ApprovalReason } from "../shared/approval-reason";
@@ -42,6 +43,8 @@ export interface AgentRequestDialog {
 	notRunning?: boolean;
 	/** Not running and no worktree: approving deletes nothing. */
 	nothingToDestroy?: boolean;
+	/** Asked together with other tasks by one CLI call; replayed so the batch dialog regroups. */
+	batch?: ApprovalBatch;
 }
 
 /** A task asked (`taskId` set) or a registered external sender did (`senderId` set). */
