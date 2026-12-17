@@ -1,7 +1,7 @@
-import { useId, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useState, type KeyboardEvent } from "react";
 import type { HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import { useT } from "../i18n";
-import { usePopover } from "../ui-kit/usePopover";
+import { overlayKit, usePopover } from "../ui-kit/usePopover";
 
 const modelValue = (model: HarnessModelRef) => `${model.provider}/${model.id}`;
 
@@ -38,6 +38,8 @@ function HarnessModelMenu({ model, models, failed, onOpen, onChange, triggerClas
 	const { triggerRef, panelRef, close } = usePopover({ onOpen: () => { setQuery(""); onOpen(); } });
 	const listId = useId();
 	const current = model ? modelValue(model) : "";
+	// The list arrives after the menu opened: the kit sized the panel to what it held then.
+	useEffect(() => overlayKit().scheduleReposition(), [models, failed, query]);
 
 	const listed: Row[] = [
 		{ value: "", model: null, label: t("harness.modelDefault") },

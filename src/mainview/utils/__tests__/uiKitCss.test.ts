@@ -19,10 +19,10 @@ describe("scoping the UI kit's CSS (H7)", () => {
 			@keyframes spin { from { opacity: 0; } to { opacity: 1; } }
 		`;
 		expect(scopeCss(source, ".s")).toBe([
-			".s button, .s .card > :is(form, .grid) + * { color: red; }",
-			'.s .check:has(input:checked)::after { content: "a, b { c }"; }',
-			'.s [data-popover-trigger][aria-expanded="true"] .caret { transform: rotate(180deg); }',
-			"@media (max-width: 560px) {\n.s .pill { padding: 2px; }\n}",
+			".s button, button.s, .s .card > :is(form, .grid) + *, .card.s > :is(form, .grid) + * { color: red; }",
+			'.s .check:has(input:checked)::after, .check:has(input:checked).s::after { content: "a, b { c }"; }',
+			'.s [data-popover-trigger][aria-expanded="true"] .caret, [data-popover-trigger][aria-expanded="true"].s .caret { transform: rotate(180deg); }',
+			"@media (max-width: 560px) {\n.s .pill, .pill.s { padding: 2px; }\n}",
 			"@keyframes spin { from { opacity: 0; } to { opacity: 1; } }",
 		].join("\n"));
 	});
@@ -44,13 +44,11 @@ describe("scoping the UI kit's CSS (H7)", () => {
 describe("the UI kit built from the artifact starter's app.css", () => {
 	const rules = kitCss.split("\n").filter((line) => line.includes("{") && !line.startsWith("@") && !line.startsWith("}"));
 
-	it("scopes every rule under .dev3-ui", () => {
+	it("scopes every rule to .dev3-ui, which may also be the control itself", () => {
 		expect(rules.length).toBeGreaterThan(50);
-		for (const rule of rules) {
-			const selectors = rule.slice(0, rule.indexOf("{")).split(`${KIT_SCOPE} `).slice(1);
-			expect(selectors.length, rule).toBeGreaterThan(0);
-			expect(rule.startsWith(`${KIT_SCOPE} `), rule).toBe(true);
-		}
+		for (const rule of rules) expect(rule.startsWith(`${KIT_SCOPE} `), rule).toBe(true);
+		expect(kitCss).toContain(`${KIT_SCOPE} .card, .card${KIT_SCOPE} {`);
+		expect(kitCss).toContain(`${KIT_SCOPE} ::placeholder, ${KIT_SCOPE}::placeholder {`);
 	});
 
 	it("reads only tokens the app's bridge maps", () => {

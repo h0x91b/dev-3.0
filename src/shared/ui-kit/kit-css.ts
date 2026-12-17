@@ -1,5 +1,5 @@
 // Builds the app's copy of the UI kit from the artifact starter's app.css: the
-// marked control regions only, every selector scoped under `.dev3-ui`.
+// marked control regions only, every selector scoped to `.dev3-ui` and what it contains.
 // `:where()` adds zero specificity, so the kit keeps the starter's own cascade.
 
 export const KIT_REGION_START = "/* @dev3-ui-kit:start */";
@@ -76,11 +76,29 @@ function splitSelectors(prelude: string): string[] {
 	}
 }
 
+/** The selector with the scope joined to its first compound: the `.dev3-ui` element may be the control itself. */
+function selfScoped(selector: string, scope: string): string {
+	let depth = 0;
+	let end = selector.length;
+	let pseudoElement = -1;
+	for (let i = 0; i < selector.length; i++) {
+		const ch = selector[i];
+		if (ch === "(" || ch === "[") depth++;
+		else if (ch === ")" || ch === "]") depth--;
+		else if (depth === 0 && (/\s/.test(ch) || ch === ">" || ch === "+" || ch === "~")) {
+			end = i;
+			break;
+		} else if (depth === 0 && ch === ":" && selector[i + 1] === ":" && pseudoElement === -1) pseudoElement = i;
+	}
+	const at = pseudoElement === -1 ? end : pseudoElement;
+	return `${selector.slice(0, at)}${scope}${selector.slice(at)}`;
+}
+
 function scopeSelector(selector: string, scope: string): string {
 	if (DOCUMENT_SELECTOR.test(selector)) {
 		throw new Error(`ui kit: a kit region may not style the document (${selector})`);
 	}
-	return `${scope} ${selector}`;
+	return `${scope} ${selector}, ${selfScoped(selector, scope)}`;
 }
 
 export function scopeCss(css: string, scope: string = KIT_SCOPE): string {
