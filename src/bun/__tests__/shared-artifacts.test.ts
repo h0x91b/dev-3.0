@@ -870,9 +870,12 @@ describe("large assets shared across versions", () => {
 		}
 	});
 
-	it("never links to a folder that is merely named shared-artifacts, such as one inside a task worktree", () => {
-		const { html, clip } = publishPair("lookalike", Buffer.alloc(2 * MB, 9));
-		const lookalike = join(TEST_HOME, "worktrees", "some-slug", "abcd1234", "worktree", "shared-artifacts", "00000000-0000-4000-8000-000000000000", "hero.png");
+	it.each([
+		["another project's task worktree", "some-slug"],
+		["a task worktree of this same project", "my-project"],
+	])("never links to a folder that is merely named shared-artifacts, in %s", (_label, slug) => {
+		const { html, clip } = publishPair(`lookalike-${slug}`, Buffer.alloc(2 * MB, 9));
+		const lookalike = join(TEST_HOME, "worktrees", slug, "abcd1234", "worktree", "shared-artifacts", "00000000-0000-4000-8000-000000000000", "hero.png");
 		mkdirSync(dirname(lookalike), { recursive: true });
 		writeFileSync(lookalike, Buffer.alloc(2 * MB, 9));
 		const fake = [{ name: "hero.png", storedPath: lookalike, originalPath: clip, mime: "image/png", bytes: 2 * MB }];

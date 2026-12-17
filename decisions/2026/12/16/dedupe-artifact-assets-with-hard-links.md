@@ -33,8 +33,8 @@ or from the current live page (`live.publish`), and at most three distinct inode
 per asset, streamed in 1 MB chunks, to bound the synchronous cost of a miss. A candidate
 qualifies only after symlinks are resolved and only if it sits in `<root>/shared-artifacts/<uuid>/`
 of this project's own home or in-project store (`ownArtifactStoreFile`). A folder that merely
-has that name, such as one inside a task worktree, never qualifies. The record format and the directory layout are unchanged, so older versions see
-ordinary files. The CLI prints how many files were reused.
+has that name, such as one inside a task worktree, never qualifies. The record format and the
+directory layout are unchanged, so older versions see ordinary files. The CLI prints how many files were reused.
 
 ## Risks
 
