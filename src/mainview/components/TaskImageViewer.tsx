@@ -24,7 +24,8 @@ import VideoFrameThumb, { ClipPlayBadge } from "./VideoFrameThumb";
 import { primeFirstFrame } from "../utils/video-first-frame";
 import { watchMediaUrls } from "../utils/media-url-watch";
 import VideoReviewBar, { SEEK_STEP_SECONDS, jumpVideo, seekVideoBy, seekVideoToEdge, stepVideoFrame, stepVideoRate, useFrameStepHold, useVideoFrameRate, type VideoMarker } from "./VideoReviewBar";
-import ReviewMarkerLayer, { MARKER_TOOLS, MarkerToolPicker, containedPictureBox, type MarkerShape, type SavedMarks, type StageBox } from "./ReviewMarkerLayer";
+import ReviewMarkerLayer, { MARKER_TOOLS, containedPictureBox, type MarkerShape, type SavedMarks, type StageBox } from "./ReviewMarkerLayer";
+import MediaAnnotateBar, { type AnnotateSurface } from "./MediaAnnotateBar";
 import { frameAt, frameSeekTime, isAtMoment } from "../utils/video-playback";
 import { captureFrameStill, captureImageStill, composeCompareStill } from "../utils/frame-still";
 import { matchesShortcut, paletteShortcutKeys } from "../keymap";
@@ -89,6 +90,24 @@ type DraftMark = ReviewMarker & { side?: CompareSide };
 const stripSide = ({ side: _side, ...marker }: DraftMark): ReviewMarker => marker;
 const NO_MARKS: Record<CompareSide, SavedMarks[]> = { a: [], b: [] };
 const NO_COMMENTS: ReviewComment[] = [];
+
+/** The one remembered choice: annotating is on until the reviewer switches it off. */
+const ANNOTATE_PREF_KEY = "dev3-media-annotate";
+function readAnnotatePref(): boolean {
+	try {
+		return localStorage.getItem(ANNOTATE_PREF_KEY) !== "off";
+	} catch {
+		return true;
+	}
+}
+function writeAnnotatePref(on: boolean): void {
+	try {
+		if (on) localStorage.removeItem(ANNOTATE_PREF_KEY);
+		else localStorage.setItem(ANNOTATE_PREF_KEY, "off");
+	} catch {
+		// Storage unavailable (private mode): the choice lasts for this viewer only.
+	}
+}
 
 /** The playhead while the clip is paused (a seek counts as paused there); null while playing. */
 function usePausedTime(video: HTMLVideoElement | null): number | null {
@@ -192,10 +211,10 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// A moment picked for a video comment, waiting for its text.
 	const [pendingMoment, setPendingMoment] = useState<Pick<ReviewVideoTimeAnchor, "time" | "frame" | "fps"> | null>(null);
 	// Numbered markers of the comment being written, and the tool that places them.
-	// On a video marking is a mode of its own (the frame must be paused); on an
-	// image it is simply what comment mode does.
+	// Annotating is on by default: a gesture on an image, or on a paused video frame,
+	// places a marker and opens the comment. Turning it off is remembered.
 	const [draftMarks, setDraftMarks] = useState<DraftMark[]>([]);
-	const [videoMarking, setVideoMarking] = useState(false);
+	const [annotatePref, setAnnotatePref] = useState(readAnnotatePref);
 	const [markTool, setMarkTool] = useState<ReviewMarkerKind>("point");
 	const [selectedMark, setSelectedMark] = useState<number | null>(null);
 	// The composer autofocuses when a draft opens; handing focus back to the stage after that
@@ -203,7 +222,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const [stageFocusRequest, setStageFocusRequest] = useState(0);
 	const focusStage = useCallback(() => setStageFocusRequest((n) => n + 1), []);
 	useEffect(() => { if (stageFocusRequest) containerRef.current?.focus({ preventScroll: true }); }, [stageFocusRequest, containerRef]);
-	const clearMarks = useCallback(() => { setDraftMarks([]); setVideoMarking(false); setSelectedMark(null); setImageDraft(false); }, []);
+	const clearMarks = useCallback(() => { setDraftMarks([]); setSelectedMark(null); setImageDraft(false); }, []);
 	// Comments whose marked still is being captured and saved; nothing sends them meanwhile.
 	const [stillsInFlight, setStillsInFlight] = useState<string[]>([]);
 	// A short line over the stage: the lightbox sits above the app's toast layer.
@@ -250,7 +269,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// everything else is centred + contained ("fit") and gets pinch-to-zoom.
 	const isTall = natural ? natural.h / natural.w >= TALL_RATIO : false;
 	const fit: "fit" | "width" = fitOverride ?? (isTall ? "width" : "fit");
-	const zoom = usePinchZoom(fit === "fit" && !commentMode && !isClip);
+	const annotate = canComment && clip !== "audio" && annotatePref;
+	const zoom = usePinchZoom(fit === "fit" && !commentMode && !annotate && !isClip);
 	const imageComments = useMemo(
 		() => (current ? review.comments.filter((comment) => comment.anchor.kind === "image-region" && comment.anchor.imageId === current.id) : []),
 		[current, review.comments],
@@ -389,26 +409,25 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		setStageHint({ text: t("imageViewer.markersBackToDraft", { time: formatReviewMoment(pendingMoment) }) });
 		return true;
 	}, [pendingMoment, fps, t]);
-	const startVideoMarking = useCallback(() => {
+	// Switching annotating on means "I want to mark now": a playing video stops, and
+	// a draft's markers bring the playhead back to their frame.
+	const toggleAnnotate = useCallback(() => {
+		if (!canComment || clip === "audio") return;
+		const next = !annotatePref;
+		setAnnotatePref(next);
+		writeAnnotatePref(next);
+		if (!next) { setSelectedMark(null); return; }
 		const video = playerRef.current;
-		if (!canComment || clip !== "video" || !(video instanceof HTMLVideoElement)) return;
-		if (pendingMoment) returnToDraftFrame(video);
-		else commentAtPlayhead();
-		setVideoMarking(true);
+		if (clip === "video" && video instanceof HTMLVideoElement) returnToDraftFrame(video);
 		focusStage();
-	}, [canComment, clip, pendingMoment, commentAtPlayhead, returnToDraftFrame, focusStage]);
-	const toggleVideoMarking = useCallback(() => {
-		if (videoMarking) { setVideoMarking(false); setSelectedMark(null); return; }
-		startVideoMarking();
-	}, [videoMarking, startVideoMarking]);
-	// P / B / A pick a tool and switch marking on, so a tool key is all it takes to start.
+	}, [canComment, clip, annotatePref, returnToDraftFrame, focusStage]);
+	// P / B / E / A pick a tool and switch annotating on, so a tool key is all it takes to start.
 	const chooseMarkTool = useCallback((kind: ReviewMarkerKind) => {
 		if (!canComment || clip === "audio") return;
 		setMarkTool(kind);
-		if (clip === "video") { if (!videoMarking) startVideoMarking(); return; }
-		setCommentMode(true);
-		focusStage();
-	}, [canComment, clip, videoMarking, startVideoMarking, focusStage]);
+		if (!annotatePref) toggleAnnotate();
+		else focusStage();
+	}, [canComment, clip, annotatePref, toggleAnnotate, focusStage]);
 	// Set by the click that starts a draft, so markers left from an older one never join it.
 	const draftStartedRef = useRef(false);
 	useEffect(() => { if (!pendingMoment) draftStartedRef.current = false; }, [pendingMoment]);
@@ -430,6 +449,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const addImageMark = useCallback((shape: MarkerShape & { side?: CompareSide }) => {
 		if (!imageDraft) setActiveCommentId(null);
 		setImageDraft(true);
+		setCommentMode(true);
 		setDraftMarks((prev) => [...prev, { n: nextMarkerNumber(prev), ...shape }]);
 		setSelectedMark(null);
 		focusStage();
@@ -470,7 +490,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			return [{ commentId: comment.id, points: anchor.points, active: comment.id === activeCommentId }];
 		});
 	}, [pausedTime, videoComments, fps, activeCommentId]);
-	const showFrameMarks = clip === "video" && videoBox !== null && pausedTime !== null && (videoMarking || showDraftMarks || savedFrameMarks.length > 0);
+	const showFrameMarks = clip === "video" && videoBox !== null && pausedTime !== null && (annotate || showDraftMarks || savedFrameMarks.length > 0);
 	// Compare: stored markers land on the version they were placed on, found by file id, so a swap keeps them right.
 	const compareSaved = useMemo<Record<CompareSide, SavedMarks[]>>(() => {
 		if (!comparing || !current || compareComments.length === 0) return NO_MARKS;
@@ -488,7 +508,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	}, [comparing, current, compareComments, pausedTime, fps, activeCommentId, t]);
 	const compareSavedShown = compareSaved.a.length + compareSaved.b.length > 0;
 	const compareDraftShown = clip === "video" ? showDraftMarks : draftMarks.length > 0;
-	const comparePlacing = clip === "video" ? videoMarking : commentMode;
+	const comparePlacing = annotate && (clip !== "video" || pausedTime !== null);
 	// Images show their stored markers in comment mode only: shown markers switch zoom off.
 	const compareMarking: CompareMarking | undefined = canComment && comparing ? {
 		visible: comparePlacing || ((compareDraftShown || compareSavedShown) && (clip === "video" || commentMode)),
@@ -528,8 +548,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		};
 	}, [measurePicture, natural, fullscreen, commentMode, urls, index]);
 	useEffect(() => {
-		if (commentMode) zoom.reset();
-	}, [commentMode, zoom.reset]);
+		if (commentMode || annotate) zoom.reset();
+	}, [commentMode, annotate, zoom.reset]);
 	const setStage = useCallback((el: HTMLDivElement | null) => {
 		stageRef.current = el;
 		zoom.setNode(el);
@@ -704,7 +724,6 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				}
 				if (matchesShortcut(e, "media-seek-start", ctx)) { consume(); seekVideoToEdge(video, "start"); return; }
 				if (matchesShortcut(e, "media-seek-end", ctx)) { consume(); seekVideoToEdge(video, "end"); return; }
-				if (reviewKeys && matchesShortcut(e, "media-markers", ctx)) { consume(); toggleVideoMarking(); return; }
 				if (matchesShortcut(e, "media-jump-back", ctx)) { consume(); jumpVideo(video, -1); return; }
 				if (matchesShortcut(e, "media-jump-forward", ctx)) { consume(); jumpVideo(video, 1); return; }
 				if (matchesShortcut(e, "media-speed-down", ctx)) { consume(); stepVideoRate(video, -1); return; }
@@ -715,6 +734,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				if (e.key === "ArrowRight") { consume(); seekVideoBy(video, SEEK_STEP_SECONDS); return; }
 				if (e.key === "ArrowLeft") { consume(); seekVideoBy(video, -SEEK_STEP_SECONDS); return; }
 			}
+			if (reviewKeys && clip !== "audio" && matchesShortcut(e, "media-markers", bare)) { consume(); toggleAnnotate(); return; }
 			const toolKey = reviewKeys && clip !== "audio" ? MARKER_TOOLS.find(({ shortcut }) => matchesShortcut(e, shortcut, { typing: false })) : undefined;
 			if (toolKey) { consume(); chooseMarkTool(toolKey.kind); return; }
 			// Comparing images, the rail picks A; arrows must not wander off into another kind.
@@ -736,7 +756,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			window.removeEventListener("keydown", onKey, { capture: true });
 			window.removeEventListener("keyup", onKeyUp, { capture: true });
 		};
-	}, [go, onClose, images.length, fullscreen, fps, canComment, clip, commentAtPlayhead, frameHold, toggleVideoMarking, chooseMarkTool, canCompare, compare, comparing, toggleCompare, swapCompare, toggleCompareLoop]);
+	}, [go, onClose, images.length, fullscreen, fps, canComment, clip, commentAtPlayhead, frameHold, toggleAnnotate, chooseMarkTool, canCompare, compare, comparing, toggleCompare, swapCompare, toggleCompareLoop]);
 
 	// Reset per-image derived state and scroll the active thumbnail into view.
 	useEffect(() => {
@@ -965,7 +985,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const savingLabel = t(clip === "video" ? "imageViewer.savingFrame" : "imageViewer.savingImage");
 	const stageStatus = stageHint?.text ?? (stillsInFlight.length > 0 ? savingLabel : null);
 	const imageReady = !isClip && canComment && pictureBox !== null && Boolean(currentUrl) && !isError && !isRemoved;
-	const showOverlay = imageReady && (commentMode || imageComments.length > 0);
+	const showOverlay = imageReady && (annotate || commentMode || imageComments.length > 0);
 	// A comment with markers is always drawn as its markers, never as their bounding box,
 	// so leaving the image and coming back shows the same numbers; the active one stands out.
 	// While a new comment is being marked, every stored comment steps aside so numbers never mix.
@@ -976,10 +996,10 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		return [{ commentId: comment.id, points: anchor.points, active: comment.id === activeCommentId, label }];
 	});
 	const activateImageComment = (id: string) => { setActiveCommentId(id); setCommentMode(true); setImageDraft(false); setDraftMarks([]); setSelectedMark(null); };
-	const showMarkerTools = canComment && ((clip === "video" && videoMarking && showFrameMarks) || (imageReady && commentMode));
-	// On the picture's own corner; a scrolling tall capture keeps it on the stage's corner instead.
-	const markerToolsBox = clip === "video" ? videoBox : fit === "fit" ? pictureBox : null;
-	const markerToolsAt = markerToolsBox ? { left: markerToolsBox.left, top: markerToolsBox.top } : null;
+	const annotateSurface: AnnotateSurface = clip === "video"
+		? (pausedTime !== null && (comparing || videoBox !== null) ? "ready" : "playing")
+		: comparing || imageReady ? "ready" : "none";
+	const commentsHere = comparing ? compareComments : clip === "video" ? videoComments : imageComments;
 	const copyLabel = t(clip === "audio" ? "imageViewer.copyAudioPath" : clip === "video" ? "imageViewer.copyVideoPath" : "imageViewer.copyPath");
 	const downloadLabel = t(clip === "audio" ? "imageViewer.downloadAudio" : clip === "video" ? "imageViewer.downloadVideo" : "imageViewer.download");
 
@@ -1048,20 +1068,6 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								className={`${iconBtn} ${comparing ? "bg-accent/10 text-accent" : ""}`}
 							>
 								<span className="text-base leading-none" style={{ fontFamily: ICON }}>{"\uf0db"}</span>
-							</button>
-						</Tooltip>
-					)}
-					{canComment && clip !== "audio" && (
-						<Tooltip content={t(clip === "video" ? "imageViewer.videoCommentMode" : "imageViewer.commentMode")}>
-							<button
-								type="button"
-								onClick={() => { setCommentMode((on) => !on); setPendingMoment(null); clearMarks(); }}
-								aria-label={t(clip === "video" ? "imageViewer.videoCommentMode" : "imageViewer.commentMode")}
-								aria-pressed={commentMode}
-								data-testid="image-viewer-comment"
-								className={`${iconBtn} ${commentMode ? "bg-accent/10 text-accent" : ""}`}
-							>
-								<span className="text-base leading-none" style={{ fontFamily: ICON }}>{"\uf075"}</span>
 							</button>
 						</Tooltip>
 					)}
@@ -1176,7 +1182,20 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						durations={currentCompareKind === "video" ? compareDurations : null}
 					/>
 				)}
+				{canComment && clip !== "audio" && (
+					<MediaAnnotateBar
+						on={annotate}
+						onToggle={toggleAnnotate}
+						tool={markTool}
+						onTool={chooseMarkTool}
+						surface={annotateSurface}
+						comments={{ count: commentsHere.length, open: commentMode, onToggle: () => { setCommentMode((on) => !on); setPendingMoment(null); clearMarks(); } }}
+					/>
+				)}
 				<div className="relative flex-1 min-h-0">
+					{annotate && annotateSurface === "ready" && !isRemoved && (
+						<div aria-hidden="true" data-testid="annotate-stage-ring" className="pointer-events-none absolute inset-0 z-20 ring-2 ring-inset ring-accent/60" />
+					)}
 					{clip !== "audio" && stageStatus && (
 						<div role="status" data-testid="video-stage-status" className="pointer-events-none absolute left-1/2 top-3 z-10 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full bg-black/75 px-3 py-1.5 text-center text-xs text-white shadow-[0_1px_4px_rgb(0_0_0/0.4)]">
 							{stageStatus}
@@ -1202,7 +1221,6 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							wipe={compareWipe}
 							onWipe={setCompareWipe}
 						/>
-						{compareMarking?.placing && <MarkerToolPicker tool={markTool} onTool={setMarkTool} placement="bottom-center" />}
 					</>) : (<>
 					<div
 						ref={setStage}
@@ -1269,13 +1287,13 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						) : (
 							<div className="flex h-full w-full items-center justify-center text-fg-3 text-sm">{t("imageViewer.loading")}</div>
 						)}
-						{showOverlay && pictureBox && (commentMode || savedImageMarks.length > 0) && (
+						{showOverlay && pictureBox && (annotate || commentMode || savedImageMarks.length > 0) && (
 							<ReviewMarkerLayer
 								box={pictureBox}
 								draft={draftMarks}
 								saved={savedImageMarks}
 								onActivate={activateImageComment}
-								placing={commentMode}
+								placing={annotate}
 								tool={markTool}
 								selected={selectedMark}
 								onSelect={setSelectedMark}
@@ -1298,7 +1316,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								box={videoBox}
 								draft={showDraftMarks ? draftMarks : []}
 								saved={savedFrameMarks}
-								placing={videoMarking}
+								placing={annotate}
 								tool={markTool}
 								selected={selectedMark}
 								onSelect={setSelectedMark}
@@ -1307,7 +1325,6 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 							/>
 						)}
 					</div>
-					{showMarkerTools && <MarkerToolPicker tool={markTool} onTool={setMarkTool} at={markerToolsAt ?? undefined} />}
 
 					{images.length > 1 && (
 						<>
@@ -1342,7 +1359,6 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						onMarker={(id) => { seekToComment(id); setCommentMode(true); }}
 						onComment={canComment ? commentAtPlayhead : undefined}
 						hold={frameHold}
-						markerTool={canComment ? { active: videoMarking, onToggle: toggleVideoMarking } : undefined}
 						loop={comparing ? compare.loop : null}
 						mute={comparing ? { muted: compare.muted, onToggle: () => setCompare((c) => (c ? { ...c, muted: !c.muted } : c)) } : undefined}
 					/>

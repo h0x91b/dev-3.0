@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { markerBadgeAnchor, markerKind, type ReviewMarker, type ReviewMarkerKind } from "../../shared/review";
 import { useT } from "../i18n";
-import { paletteShortcutKeys } from "../keymap";
-import { isMac, isRemote } from "../utils/platform";
 
 const ICON = "'JetBrainsMono Nerd Font Mono'";
 
@@ -45,76 +43,50 @@ export function normalisedSpot(picture: StageBox, clientX: number, clientY: numb
 const DRAG_THRESHOLD_PX = 6;
 
 /**
- * The marker a gesture from `start` to `end` (both 0..1 of the picture) makes
- * with `tool`. A box or arrow that never really moved falls back to a point, so
- * a click is never lost.
+ * Where a drag that must stay square in pixels ends: the longer side wins, and it
+ * stops at the picture's edge so the shape stays square there too.
  */
-export function markerFromGesture(tool: ReviewMarkerKind, start: { x: number; y: number }, end: { x: number; y: number }, picture: { width: number; height: number }): MarkerShape {
+function squareEnd(start: { x: number; y: number }, end: { x: number; y: number }, picture: { width: number; height: number }): { x: number; y: number } {
+	const dx = (end.x - start.x) * picture.width;
+	const dy = (end.y - start.y) * picture.height;
+	const roomX = (dx >= 0 ? 1 - start.x : start.x) * picture.width;
+	const roomY = (dy >= 0 ? 1 - start.y : start.y) * picture.height;
+	const side = Math.min(Math.max(Math.abs(dx), Math.abs(dy)), roomX, roomY);
+	return { x: start.x + (Math.sign(dx) || 1) * (side / picture.width), y: start.y + (Math.sign(dy) || 1) * (side / picture.height) };
+}
+
+/**
+ * The marker a gesture from `start` to `end` (both 0..1 of the picture) makes
+ * with `tool`. A box, ellipse or arrow that never really moved falls back to a
+ * point, so a click is never lost. `square` (Shift held) turns a box into a
+ * square and an ellipse into a circle, measured in the picture's pixels.
+ */
+export function markerFromGesture(tool: ReviewMarkerKind, start: { x: number; y: number }, end: { x: number; y: number }, picture: { width: number; height: number }, square = false): MarkerShape {
 	const travel = Math.hypot((end.x - start.x) * picture.width, (end.y - start.y) * picture.height);
 	if (tool === "point" || travel < DRAG_THRESHOLD_PX) return { x: start.x, y: start.y };
 	if (tool === "arrow") return { kind: "arrow", x: round(end.x), y: round(end.y), fx: start.x, fy: start.y };
-	const w = Math.abs(end.x - start.x);
-	const h = Math.abs(end.y - start.y);
-	return { kind: "box", x: round((start.x + end.x) / 2), y: round((start.y + end.y) / 2), w: round(w), h: round(h) };
+	const to = square ? squareEnd(start, end, picture) : end;
+	const w = Math.abs(to.x - start.x);
+	const h = Math.abs(to.y - start.y);
+	return { kind: tool, x: round((start.x + to.x) / 2), y: round((start.y + to.y) / 2), w: round(w), h: round(h) };
 }
 
 export const MARKER_TOOLS: { kind: ReviewMarkerKind; shortcut: string }[] = [
 	{ kind: "point", shortcut: "media-marker-point" },
 	{ kind: "box", shortcut: "media-marker-box" },
+	{ kind: "ellipse", shortcut: "media-marker-ellipse" },
 	{ kind: "arrow", shortcut: "media-marker-arrow" },
 ];
 
-function ToolGlyph({ kind }: { kind: ReviewMarkerKind }) {
+export function ToolGlyph({ kind }: { kind: ReviewMarkerKind }) {
 	const common = { fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
 	return (
-		<svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4">
+		<svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4 flex-shrink-0">
 			{kind === "point" && <><circle cx="8" cy="8" r="1.6" {...common} /><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3" {...common} /></>}
 			{kind === "box" && <rect x="2.5" y="3.5" width="11" height="9" rx="1" {...common} />}
+			{kind === "ellipse" && <ellipse cx="8" cy="8" rx="6" ry="4.5" {...common} />}
 			{kind === "arrow" && <path d="M3 13L12.5 3.5M7 3.5h5.5V9" {...common} />}
 		</svg>
-	);
-}
-
-/** Point / box / arrow: which marker the next gesture on the picture draws. */
-export function MarkerToolPicker({ tool, onTool, at, placement }: {
-	tool: ReviewMarkerKind;
-	onTool: (kind: ReviewMarkerKind) => void;
-	at?: { left: number; top: number };
-	/** Without `at`: the stage's top-left corner, or its bottom centre (compare: labels hold the corners, hints the top). */
-	placement?: "top-left" | "bottom-center";
-}) {
-	const t = useT();
-	return (
-		<div
-			role="toolbar"
-			aria-label={t("imageViewer.markerTools")}
-			data-testid="marker-tools"
-			className={`absolute flex items-center ${at ? "z-10" : placement === "bottom-center" ? "bottom-3 left-1/2 z-30 -translate-x-1/2" : "left-3 top-3 z-10"} gap-0.5 rounded-lg bg-black/75 p-0.5 shadow-[0_1px_4px_rgb(0_0_0/0.4)]`}
-			style={at ? { left: at.left + 8, top: at.top + 8 } : undefined}
-			onPointerDown={(e) => e.stopPropagation()}
-			onClick={(e) => e.stopPropagation()}
-		>
-			{MARKER_TOOLS.map(({ kind, shortcut }) => {
-				const label = t(`imageViewer.markerTool.${kind}`);
-				const combo = paletteShortcutKeys(shortcut, isMac(), isRemote());
-				const active = tool === kind;
-				return (
-					<button
-						key={kind}
-						type="button"
-						aria-pressed={active}
-						aria-label={label}
-						aria-keyshortcuts={combo ? combo.toLowerCase() : undefined}
-						title={combo ? `${label} (${combo})` : label}
-						data-testid={`marker-tool-${kind}`}
-						onClick={() => onTool(kind)}
-						className={`flex h-7 w-7 items-center justify-center rounded-md transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${active ? "bg-white/20 text-white" : "text-white/70 hover:bg-white/10 hover:text-white"}`}
-					>
-						<ToolGlyph kind={kind} />
-					</button>
-				);
-			})}
-		</div>
 	);
 }
 
@@ -132,7 +104,7 @@ function Crosshair({ marker, tone }: { marker: ReviewMarker; tone: Tone }) {
 	);
 }
 
-/** Boxes and arrows, in the picture's own pixels so arrowheads are never stretched. */
+/** Boxes, ellipses and arrows, in the picture's own pixels so arrowheads are never stretched. */
 function MarkerShapes({ markers, box, dashed }: { markers: { marker: MarkerShape; tone: Tone; key: string }[]; box: StageBox; dashed?: boolean }) {
 	const shapes = markers.filter(({ marker }) => markerKind(marker) !== "point");
 	if (shapes.length === 0) return null;
@@ -141,6 +113,18 @@ function MarkerShapes({ markers, box, dashed }: { markers: { marker: MarkerShape
 			{shapes.map(({ marker, tone, key }) => {
 				const ink = tone === "quiet" ? "stroke-fg-muted" : "stroke-warning";
 				const dash = dashed ? "5 4" : undefined;
+				if (markerKind(marker) === "ellipse") {
+					const cx = marker.x * box.width;
+					const cy = marker.y * box.height;
+					const rx = ((marker.w ?? 0) * box.width) / 2;
+					const ry = ((marker.h ?? 0) * box.height) / 2;
+					return (
+						<g key={key} data-marker-shape="ellipse">
+							<ellipse cx={cx} cy={cy} rx={rx} ry={ry} className="fill-none stroke-black/60" strokeWidth={4} />
+							<ellipse cx={cx} cy={cy} rx={rx} ry={ry} className={`fill-none ${ink}`} strokeWidth={2} strokeDasharray={dash} />
+						</g>
+					);
+				}
 				if (markerKind(marker) === "box") {
 					const w = (marker.w ?? 0) * box.width;
 					const h = (marker.h ?? 0) * box.height;
@@ -171,7 +155,7 @@ function MarkerShapes({ markers, box, dashed }: { markers: { marker: MarkerShape
 	);
 }
 
-/** Where a marker's number is drawn: beside a point's crosshair, centred on a box corner or an arrow tail. */
+/** Where a marker's number is drawn: beside a point's crosshair, centred on a box corner, an ellipse's outline or an arrow tail. */
 function badgeStyle(marker: ReviewMarker): React.CSSProperties {
 	const at = markerBadgeAnchor(marker);
 	if (markerKind(marker) === "point") return { left: `calc(${at.x * 100}% + 10px)`, top: `calc(${at.y * 100}% - 26px)` };
@@ -207,17 +191,17 @@ interface ReviewMarkerLayerProps {
 }
 
 /**
- * Numbered markers — points, boxes, arrows — over an image or a paused video
+ * Numbered markers — points, boxes, ellipses, arrows — over an image or a paused video
  * frame. They are stored as 0..1 of the picture, so they land on the same pixel
  * at any size, in fullscreen and with letterboxing. A point is placed on press;
- * a box or arrow is dragged out. Markers of the comment being written can be
+ * a box, ellipse or arrow is dragged out (Shift keeps a box square and an ellipse round). Markers of the comment being written can be
  * selected and removed (click the number, then × or Delete); stored ones are only drawn.
  */
 export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placing, tool, selected, onSelect, onAdd, onRemove }: ReviewMarkerLayerProps) {
 	const t = useT();
 	const selectedRef = useRef<HTMLButtonElement | null>(null);
 	useEffect(() => { selectedRef.current?.focus(); }, [selected]);
-	const [drag, setDrag] = useState<{ start: { x: number; y: number }; end: { x: number; y: number } } | null>(null);
+	const [drag, setDrag] = useState<{ start: { x: number; y: number }; end: { x: number; y: number }; square: boolean } | null>(null);
 
 	const pointIn = (el: HTMLElement, clientX: number, clientY: number) => {
 		const rect = el.getBoundingClientRect();
@@ -229,7 +213,7 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 		...saved.flatMap(({ commentId, points, active }) => points.map((marker) => ({ marker, tone: (active ? "saved" : "quiet") as Tone, key: `${commentId}:${marker.n}` }))),
 		...draft.map((marker) => ({ marker, tone: "draft" as Tone, key: `draft:${marker.n}` })),
 	];
-	const preview = drag ? markerFromGesture(tool, drag.start, drag.end, box) : null;
+	const preview = drag ? markerFromGesture(tool, drag.start, drag.end, box, drag.square) : null;
 
 	return (
 		<div
@@ -245,17 +229,18 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 				e.preventDefault();
 				if (tool === "point") { onAdd(start); return; }
 				e.currentTarget.setPointerCapture?.(e.pointerId);
-				setDrag({ start, end: start });
+				setDrag({ start, end: start, square: e.shiftKey });
 			} : undefined}
 			onPointerMove={drag ? (e) => {
 				const end = pointIn(e.currentTarget, e.clientX, e.clientY);
-				setDrag((current) => (current ? { ...current, end } : current));
+				const square = e.shiftKey;
+				setDrag((current) => (current ? { ...current, end, square } : current));
 			} : undefined}
 			onPointerUp={drag ? (e) => {
 				const end = pointIn(e.currentTarget, e.clientX, e.clientY);
 				const { start } = drag;
 				setDrag(null);
-				onAdd(markerFromGesture(tool, start, end, box));
+				onAdd(markerFromGesture(tool, start, end, box, e.shiftKey));
 			} : undefined}
 			onPointerCancel={() => setDrag(null)}
 		>

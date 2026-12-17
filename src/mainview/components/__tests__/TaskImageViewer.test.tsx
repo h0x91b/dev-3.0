@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import TaskImageViewer from "../TaskImageViewer";
 import { I18nProvider } from "../../i18n";
@@ -71,6 +71,8 @@ afterEach(() => {
 });
 
 beforeEach(() => {
+	// Switching annotating off is remembered; every test starts from the default (on).
+	localStorage.removeItem("dev3-media-annotate");
 	(mockedApi.request.readImageBase64 as ReturnType<typeof vi.fn>).mockResolvedValue({
 		dataUrl: "data:image/png;base64,AAAA",
 	});
@@ -429,6 +431,81 @@ describe("TaskImageViewer comment mode", () => {
 		return user;
 	}
 
+	it("annotates out of the box: the tools sit in a strip above the stage, and the picture takes a marker at once", async () => {
+		renderCommentable({ id: "t1" });
+		await screen.findByTestId("viewer-main-image");
+		stubLayout();
+		const bar = screen.getByTestId("annotate-bar");
+		expect(bar).toHaveAttribute("data-annotate", "on");
+		expect(screen.getByTestId("annotate-toggle")).toHaveAttribute("aria-checked", "true");
+		// The tools and the comments toggle live in the strip, never over the picture.
+		expect(bar).toContainElement(screen.getByTestId("marker-tools"));
+		expect(bar).toContainElement(screen.getByTestId("image-viewer-comment"));
+		expect(screen.getByTestId("review-markers").parentElement).not.toContainElement(screen.getByTestId("marker-tools"));
+		expect(screen.getByTestId("annotate-stage-ring")).toBeInTheDocument();
+		expect(screen.getByTestId("annotate-hint")).toHaveTextContent("Click the picture to drop a numbered point");
+		expect(screen.getByTestId("image-viewer-comment")).toHaveAttribute("aria-pressed", "false");
+		fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
+		expect(markerNumbers()).toEqual([1]);
+		expect(screen.getByTestId("image-review-composer")).toHaveTextContent("one.png · 1 marker");
+	});
+
+	it("remembers switching annotating off, which frees the picture, and M switches it back on", async () => {
+		const user = userEvent.setup();
+		renderCommentable({ id: "t1" });
+		await screen.findByTestId("viewer-main-image");
+		stubLayout();
+		await user.click(screen.getByTestId("annotate-toggle"));
+		expect(screen.getByTestId("annotate-toggle")).toHaveAttribute("aria-checked", "false");
+		expect(screen.getByTestId("annotate-bar")).toHaveAttribute("data-annotate", "off");
+		expect(screen.queryByTestId("review-markers")).toBeNull();
+		expect(screen.queryByTestId("annotate-stage-ring")).toBeNull();
+		expect(screen.getByTestId("marker-tool-point")).toHaveAttribute("aria-pressed", "false");
+		expect(screen.getByTestId("annotate-hint")).toHaveTextContent("Switch on to mark the picture");
+		expect(localStorage.getItem("dev3-media-annotate")).toBe("off");
+		cleanup();
+
+		renderCommentable({ id: "t1" });
+		await screen.findByTestId("viewer-main-image");
+		stubLayout();
+		expect(screen.getByTestId("annotate-toggle")).toHaveAttribute("aria-checked", "false");
+		fireEvent.keyDown(window, { key: "m", code: "KeyM" });
+		expect(screen.getByTestId("annotate-toggle")).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByTestId("review-markers")).toHaveAttribute("data-placing", "true");
+		expect(localStorage.getItem("dev3-media-annotate")).toBeNull();
+		// A tool key while off switches annotating on with that tool.
+		fireEvent.keyDown(window, { key: "m", code: "KeyM" });
+		fireEvent.keyDown(window, { key: "e", code: "KeyE" });
+		expect(screen.getByTestId("annotate-toggle")).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByTestId("marker-tool-ellipse")).toHaveAttribute("aria-pressed", "true");
+	});
+
+	it("draws an ellipse with E, a circle with Shift, and stores both with the comment", async () => {
+		(mockedApi.request.uploadImageBase64 as ReturnType<typeof vi.fn>).mockResolvedValue({ path: "/up/one-markers.png" });
+		const user = userEvent.setup();
+		renderCommentable({ id: "t1" });
+		await screen.findByTestId("viewer-main-image");
+		stubLayout();
+		fireEvent.keyDown(window, { key: "e", code: "KeyE" });
+		expect(screen.getByTestId("annotate-hint")).toHaveTextContent("Drag on the picture to circle something");
+		drag(markerLayer(), [100, 60], [300, 120]);
+		const layer = markerLayer();
+		fireEvent.pointerDown(layer, { button: 0, clientX: 40, clientY: 150, pointerId: 1, shiftKey: true });
+		fireEvent.pointerMove(layer, { clientX: 100, clientY: 270, pointerId: 1, shiftKey: true });
+		fireEvent.pointerUp(layer, { clientX: 100, clientY: 270, pointerId: 1, shiftKey: true });
+		expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["ellipse", "ellipse"]);
+		expect(screen.getByRole("button", { name: "Ellipse 1" })).toBeInTheDocument();
+		await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "#1 and #2 are off");
+		await user.click(screen.getByRole("button", { name: "Add comment" }));
+		await waitFor(() => expect(reviewApi().addReviewComment).toHaveBeenCalled());
+		const { comment } = reviewApi().addReviewComment.mock.calls[0][0] as { comment: ReviewComment };
+		expect((comment.anchor as { points: unknown[] }).points).toEqual([
+			{ n: 1, kind: "ellipse", x: 0.5, y: 0.3, w: 0.5, h: 0.2 },
+			// 60 × 120 px of travel, Shift held: a 120 px circle.
+			{ n: 2, kind: "ellipse", x: 0.25, y: 0.7, w: 0.3, h: 0.4 },
+		]);
+	});
+
 	it("places a point, a box and an arrow numbered 1-3 and stores them with their bounding region", async () => {
 		(mockedApi.request.uploadImageBase64 as ReturnType<typeof vi.fn>).mockResolvedValue({ path: "/up/one-markers.png" });
 		const user = await openMarking();
@@ -487,15 +564,17 @@ describe("TaskImageViewer comment mode", () => {
 		expect(markerNumbers()).toEqual([1, 3, 2]);
 	});
 
-	it("starts comment mode with a tool key and treats a click with the box tool as a point", async () => {
+	it("picks a tool with its key, treats a click with the box tool as a point, and opens the comment on the first marker", async () => {
 		renderCommentable({ id: "t1" });
 		await screen.findByTestId("viewer-main-image");
 		stubLayout();
 		fireEvent.keyDown(window, { key: "b", code: "KeyB" });
-		expect(screen.getByTestId("image-viewer-comment")).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByTestId("image-viewer-comment")).toHaveAttribute("aria-pressed", "false");
 		expect(screen.getByTestId("marker-tool-box")).toHaveAttribute("aria-pressed", "true");
 		drag(markerLayer(), [200, 150], [202, 151]);
 		expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["point"]);
+		expect(screen.getByTestId("image-viewer-comment")).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByTestId("image-review-composer")).toHaveTextContent("one.png · 1 marker");
 	});
 
 	it("hands focus back to the stage after a marker, so the next tool key switches tools instead of typing", async () => {
@@ -653,7 +732,7 @@ describe("TaskImageViewer with a shared video", () => {
 		expect(video).toHaveAttribute("preload", "metadata");
 		expect(screen.queryByTestId("viewer-main-image")).toBeNull();
 		// A video takes comments pinned to a moment instead of a region.
-		expect(screen.getByTestId("image-viewer-comment")).toHaveAccessibleName("Comments on this video");
+		expect(screen.getByTestId("image-viewer-comment")).toHaveAccessibleName("Comments");
 		expect(screen.getByRole("dialog", { name: "Shared media" })).toBeInTheDocument();
 		expect(screen.getByText("2 / 3")).toBeInTheDocument();
 	});
@@ -1390,15 +1469,15 @@ describe("TaskImageViewer video review", () => {
 			frameStill.captureFrameStill.mockClear();
 		});
 
-		it("marks points 1-3 with M, keeps numbers when one is removed, and refills the lowest free number", async () => {
+		it("marks points 1-3 on a paused frame out of the box, keeps numbers when one is removed, and refills the lowest free number", async () => {
 			const { at } = await renderClip();
 			at(70.25);
 			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
-			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
-			expect(screen.getByTestId("video-markers")).toHaveAttribute("aria-pressed", "true");
-			expect(await screen.findByTestId("video-review-composer")).toBeInTheDocument();
+			expect(screen.getByTestId("annotate-toggle")).toHaveAttribute("aria-checked", "true");
+			expect(screen.getByTestId("annotate-stage-ring")).toBeInTheDocument();
 			const layer = markerLayer();
 			fireEvent.pointerDown(layer, { button: 0, clientX: 200, clientY: 90 });
+			expect(await screen.findByTestId("video-review-composer")).toBeInTheDocument();
 			fireEvent.pointerDown(layer, { button: 0, clientX: 400, clientY: 225 });
 			fireEvent.pointerDown(layer, { button: 0, clientX: 720, clientY: 405 });
 			expect(markerNumbers()).toEqual([1, 2, 3]);
@@ -1427,7 +1506,6 @@ describe("TaskImageViewer video review", () => {
 			const { at } = await renderClip();
 			at(70.25);
 			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
-			await user.click(screen.getByTestId("video-markers"));
 			const layer = markerLayer();
 			fireEvent.pointerDown(layer, { button: 0, clientX: 200, clientY: 90 });
 			fireEvent.pointerDown(layer, { button: 0, clientX: 400, clientY: 225 });
@@ -1453,7 +1531,8 @@ describe("TaskImageViewer video review", () => {
 			resolveStill("UE5H");
 			await waitFor(() => expect(reviewApi().setReviewCommentStill).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", commentId: comment.id, still: "/up/demo-70250ms-markers.png" }));
 			expect(mockedApi.request.uploadImageBase64).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", base64: "UE5H", mimeType: "image/png" }));
-			expect(screen.getByTestId("video-markers")).toHaveAttribute("aria-pressed", "false");
+			// The draft is gone; annotating stays on for the next frame.
+			expect(screen.getByTestId("annotate-toggle")).toHaveAttribute("aria-checked", "true");
 			expect(screen.queryAllByTestId("review-marker")).toHaveLength(0);
 			await waitFor(() => expect(screen.getByTestId("video-review-send-all")).toBeEnabled());
 			expect(screen.queryByTestId("video-stage-status")).toBeNull();
@@ -1471,9 +1550,8 @@ describe("TaskImageViewer video review", () => {
 			const { at } = await renderClip();
 			at(70.25);
 			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
-			// A tool key alone switches marking on.
 			fireEvent.keyDown(window, { key: "b", code: "KeyB" });
-			expect(screen.getByTestId("video-markers")).toHaveAttribute("aria-pressed", "true");
+			expect(screen.getByTestId("annotate-toggle")).toHaveAttribute("aria-checked", "true");
 			expect(screen.getByTestId("marker-tool-box")).toHaveAttribute("aria-pressed", "true");
 			const layer = markerLayer();
 			layer.setPointerCapture = () => {};
@@ -1497,12 +1575,12 @@ describe("TaskImageViewer video review", () => {
 			expect(text).toContain('<box n="1" left="25%" top="20%" width="25%" height="30%"/>\n<arrow n="2" from="10%,88.9%" to="75%,22.2%"/>\n</video>');
 		});
 
-		it("switches tools with B and A after M opened the composer, without typing them into it", async () => {
+		it("switches tools with B and A while the composer is open, without typing them into it", async () => {
 			const user = userEvent.setup();
 			const { at } = await renderClip();
 			at(70.25);
 			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
-			await user.keyboard("m");
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 100, clientY: 60 });
 			const box = await screen.findByPlaceholderText("Leave a comment on this line...");
 			await user.keyboard("b");
 			expect(screen.getByTestId("marker-tool-box")).toHaveAttribute("aria-pressed", "true");
@@ -1513,7 +1591,7 @@ describe("TaskImageViewer video review", () => {
 			fireEvent.pointerUp(layer, { clientX: 400, clientY: 225, pointerId: 1 });
 			await user.keyboard("a");
 			expect(screen.getByTestId("marker-tool-arrow")).toHaveAttribute("aria-pressed", "true");
-			expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["box"]);
+			expect(screen.getAllByTestId("review-marker").map((el) => el.dataset.kind)).toEqual(["point", "box"]);
 			expect(box).toHaveValue("");
 		});
 
@@ -1521,7 +1599,6 @@ describe("TaskImageViewer video review", () => {
 			const { video, at } = await renderClip();
 			at(70.25);
 			stageVideo(video);
-			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
 			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
 			expect(markerNumbers()).toEqual([1]);
 			at(80);
@@ -1542,19 +1619,18 @@ describe("TaskImageViewer video review", () => {
 			expect(video.currentTime).toBe(70.25);
 		});
 
-		it("drops the draft's markers when the header Comments toggle leaves comment mode", async () => {
+		it("drops the draft's markers when the Comments toggle closes the review", async () => {
 			const { video, at } = await renderClip();
 			at(70.25);
 			stageVideo(video);
-			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
 			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
 			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 400, clientY: 225 });
 			expect(markerNumbers()).toEqual([1, 2]);
 			await userEvent.click(screen.getByTestId("image-viewer-comment"));
-			expect(screen.getByTestId("video-markers")).toHaveAttribute("aria-pressed", "false");
+			expect(screen.queryByTestId("video-review")).toBeNull();
+			expect(screen.getByTestId("annotate-toggle")).toHaveAttribute("aria-checked", "true");
 			at(80);
 			fireEvent(video, new Event("seeked"));
-			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
 			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 720, clientY: 405 });
 			// A new draft on the new frame, holding only the marker placed on it.
 			expect(markerNumbers()).toEqual([1]);
@@ -1565,7 +1641,6 @@ describe("TaskImageViewer video review", () => {
 			const { video, at } = await renderClip();
 			at(70.25);
 			stageVideo(video);
-			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
 			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
 			vi.useFakeTimers();
 			const clickOffFrame = () => {
@@ -1590,7 +1665,6 @@ describe("TaskImageViewer video review", () => {
 			const { at } = await renderClip();
 			at(5);
 			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
-			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
 			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 400, clientY: 225 });
 			await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "here");
 			await user.click(screen.getByRole("button", { name: "Send now" }));
@@ -1608,7 +1682,6 @@ describe("TaskImageViewer video review", () => {
 			const { at } = await renderClip();
 			at(5);
 			stageVideo(screen.getByTestId("viewer-main-video") as HTMLVideoElement);
-			fireEvent.keyDown(window, { key: "m", code: "KeyM" });
 			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 400, clientY: 225 });
 			await user.type(screen.getByPlaceholderText("Leave a comment on this line..."), "here");
 			await user.click(screen.getByRole("button", { name: "Add comment" }));
@@ -1625,7 +1698,7 @@ describe("TaskImageViewer video review", () => {
 			const { video, at } = await renderClip([stored]);
 			at(30);
 			stageVideo(video);
-			expect(screen.queryByTestId("review-markers")).toBeNull();
+			expect(screen.queryAllByTestId("review-marker-saved")).toHaveLength(0);
 			await userEvent.click(await screen.findByTestId("video-marker"));
 			fireEvent(video, new Event("seeked"));
 			expect(screen.getAllByTestId("review-marker-saved")).toHaveLength(2);
@@ -1641,8 +1714,28 @@ describe("TaskImageViewer video review", () => {
 			const box = await screen.findByPlaceholderText("Leave a comment on this line...");
 			await user.type(box, "mm");
 			expect(box).toHaveValue("mm");
-			expect(screen.getByTestId("video-markers")).toHaveAttribute("aria-pressed", "false");
+			expect(screen.getByTestId("annotate-toggle")).toHaveAttribute("aria-checked", "true");
 		});
+	});
+
+	it("asks for a pause while the video plays, and takes markers on the frame once it is paused", async () => {
+		const { video, at } = await renderClip();
+		at(12);
+		Object.defineProperty(video, "videoWidth", { configurable: true, get: () => 1920 });
+		Object.defineProperty(video, "videoHeight", { configurable: true, get: () => 1080 });
+		video.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 450, right: 800, bottom: 450, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+		fireEvent(video, new Event("loadedmetadata"));
+		Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+		fireEvent(video, new Event("play"));
+		expect(screen.getByTestId("annotate-hint")).toHaveTextContent("Pause the video, then click or drag on the frame to mark it");
+		expect(screen.queryByTestId("review-markers")).toBeNull();
+		expect(screen.queryByTestId("annotate-stage-ring")).toBeNull();
+		// The crosshair button left the transport: the strip owns annotating now.
+		expect(screen.queryByTestId("video-markers")).toBeNull();
+		Object.defineProperty(video, "paused", { configurable: true, get: () => true });
+		fireEvent(video, new Event("pause"));
+		expect(screen.getByTestId("review-markers")).toHaveAttribute("data-placing", "true");
+		expect(screen.getByTestId("annotate-hint")).toHaveTextContent("Click the picture to drop a numbered point");
 	});
 
 	it("offers no comment action without a project to store it in", async () => {

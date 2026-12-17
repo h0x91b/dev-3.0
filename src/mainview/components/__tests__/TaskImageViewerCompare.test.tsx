@@ -48,6 +48,7 @@ function renderViewer(images: SharedImage[], initialIndex: number, extra: Record
 const key = (k: string, code: string) => fireEvent.keyDown(window, { key: k, code });
 
 beforeEach(() => {
+	localStorage.removeItem("dev3-media-annotate");
 	for (const name of ["addReviewComment", "setReviewCommentStill", "updateReviewComment", "deleteReviewComment", "markReviewCommentsSent", "reopenReviewComment", "sendAgentMessageNow"]) {
 		reviewApi()[name] = vi.fn().mockResolvedValue({ spilledPath: null });
 	}
@@ -370,7 +371,6 @@ describe("TaskImageViewer A/B compare — video", () => {
 		act(() => { master.currentTime = 6; });
 		key("c", "KeyC");
 		expect(await screen.findByTestId("compare-review-composer")).toHaveTextContent("A/B · 0:06.000");
-		key("m", "KeyM");
 		// Each version's layer is clipped to its own side of the divider, which also limits where it takes clicks.
 		expect(sideLayerWrapper("a")).toHaveStyle({ clipPath: "inset(0 50% 0 0)" });
 		expect(sideLayerWrapper("b")).toHaveStyle({ clipPath: "inset(0 0 0 50%)" });

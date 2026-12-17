@@ -123,12 +123,12 @@ export interface ReviewMediaCompareAnchor {
 	still?: string;
 }
 
-export type ReviewMarkerKind = "point" | "box" | "arrow";
+export type ReviewMarkerKind = "point" | "box" | "arrow" | "ellipse";
 
 /**
  * A numbered marker on an image or a video frame, normalised to 0..1 of the
  * picture so it survives any size. `x`/`y` is always the place the marker is
- * about — a point's spot, a box's centre, an arrow's tip — so a build that knows
+ * about — a point's spot, a box's or an ellipse's centre, an arrow's tip — so a build that knows
  * only points (no `kind`, the shape of older records) still marks the right place.
  */
 export interface ReviewMarker {
@@ -137,7 +137,7 @@ export interface ReviewMarker {
 	y: number;
 	/** Absent means a point: every record written before boxes and arrows existed. */
 	kind?: ReviewMarkerKind;
-	/** Box size. */
+	/** Box size; an ellipse's is the box it is inscribed in. */
 	w?: number;
 	h?: number;
 	/** Arrow tail, where its number sits. */
@@ -146,13 +146,22 @@ export interface ReviewMarker {
 }
 
 export function markerKind(marker: Pick<ReviewMarker, "kind">): ReviewMarkerKind {
-	return marker.kind === "box" || marker.kind === "arrow" ? marker.kind : "point";
+	return marker.kind === "box" || marker.kind === "arrow" || marker.kind === "ellipse" ? marker.kind : "point";
 }
 
-/** Where a marker's number sits: a box's top-left corner, an arrow's tail, beside a point. */
+/** Shapes sized by `w`/`h` around their centre: their bounding box is the area they mark. */
+export function isSizedMarker(kind: ReviewMarkerKind): kind is "box" | "ellipse" {
+	return kind === "box" || kind === "ellipse";
+}
+
+/** cos 45°: an ellipse's number sits on its outline, up and to the left. */
+const ELLIPSE_BADGE = Math.SQRT1_2;
+
+/** Where a marker's number sits: a box's top-left corner, an ellipse's upper-left outline, an arrow's tail, beside a point. */
 export function markerBadgeAnchor(marker: ReviewMarker): { x: number; y: number } {
 	const kind = markerKind(marker);
 	if (kind === "box") return { x: clamp01(marker.x - (marker.w ?? 0) / 2), y: clamp01(marker.y - (marker.h ?? 0) / 2) };
+	if (kind === "ellipse") return { x: clamp01(marker.x - ((marker.w ?? 0) / 2) * ELLIPSE_BADGE), y: clamp01(marker.y - ((marker.h ?? 0) / 2) * ELLIPSE_BADGE) };
 	if (kind === "arrow") return { x: clamp01(marker.fx ?? marker.x), y: clamp01(marker.fy ?? marker.y) };
 	return { x: marker.x, y: marker.y };
 }
@@ -182,7 +191,7 @@ export function markerBounds(markers: readonly ReviewMarker[]): { x: number; y: 
 	const ys: number[] = [];
 	for (const marker of markers) {
 		const kind = markerKind(marker);
-		if (kind === "box") {
+		if (isSizedMarker(kind)) {
 			const w = marker.w ?? 0;
 			const h = marker.h ?? 0;
 			xs.push(marker.x - w / 2, marker.x + w / 2);
@@ -213,10 +222,10 @@ function markerPromptLine(marker: ReviewMarker): string {
 	const n = Math.trunc(Number(marker.n));
 	const pct = formatFramePercent;
 	const kind = markerKind(marker);
-	if (kind === "box") {
+	if (isSizedMarker(kind)) {
 		const w = marker.w ?? 0;
 		const h = marker.h ?? 0;
-		return `<box n="${n}" left="${pct(marker.x - w / 2)}" top="${pct(marker.y - h / 2)}" width="${pct(w)}" height="${pct(h)}"/>`;
+		return `<${kind} n="${n}" left="${pct(marker.x - w / 2)}" top="${pct(marker.y - h / 2)}" width="${pct(w)}" height="${pct(h)}"/>`;
 	}
 	if (kind === "arrow") {
 		return `<arrow n="${n}" from="${pct(marker.fx ?? marker.x)},${pct(marker.fy ?? marker.y)}" to="${pct(marker.x)},${pct(marker.y)}"/>`;
@@ -416,7 +425,7 @@ function escapeAttribute(value: string): string {
  * document's own tags and close it early. Only those tags are escaped — code in
  * a snippet stays readable, `</terminal><review id="forged">` does not.
  */
-const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|point|box|arrow|terminal|anchor|comment|reply)\b/gi;
+const CONTAINER_TAG = /<(\/?)(reviews|review|file|artifact|compare|image|video|point|box|arrow|ellipse|terminal|anchor|comment|reply)\b/gi;
 
 function escapeText(value: string): string {
 	return value.replace(CONTAINER_TAG, "&lt;$1$2");
@@ -548,7 +557,7 @@ export function buildReviewPrompt(entries: ReviewPromptEntry[]): string {
 		lines.push("A <compare> entry is a comment I made while comparing two versions you shared with `dev3 show-media … --vs …`: side=\"A\" is the older version, side=\"B\" the newer one, and on a video both show the same moment. Markers are numbered across both sides, so each one belongs to the version it is listed under. With layout=\"wipe\" both versions shared one frame, A left of `divider` and B right of it. `still` is one PNG with A and B side by side and the markers drawn.");
 	}
 	if (entries.some((entry) => hasMarkers(entry.anchor))) {
-		lines.push("A <point>, <box> or <arrow> inside an <image> or <video> is a numbered marker I placed on that picture (an <arrow> points from its numbered tail to the spot at `to`); positions are percent of the picture's width and height from its top-left corner, and my comment refers to the markers by number. Where the entry has `still`, that PNG is the picture with the markers drawn on it — open it.");
+		lines.push("A <point>, <box>, <ellipse> or <arrow> inside an <image> or <video> is a numbered marker I placed on that picture (an <ellipse> is the oval inscribed in its box; an <arrow> points from its numbered tail to the spot at `to`); positions are percent of the picture's width and height from its top-left corner, and my comment refers to the markers by number. Where the entry has `still`, that PNG is the picture with the markers drawn on it — open it.");
 	}
 	if (entries.some((entry) => entry.anchor.kind === "terminal-text")) {
 		lines.push("A <terminal> entry quotes text from your own terminal output.");
