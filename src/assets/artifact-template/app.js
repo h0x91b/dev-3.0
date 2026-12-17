@@ -160,9 +160,6 @@
   }
 
   // ---- top-layer overlays and popover menus ----------------------------------
-  // The classic artifact bug is a menu nested in a card: the card clips it, a
-  // sticky header covers it, and the author is left tuning z-index numbers that
-  // cannot win. The UI kit lifts every panel into the browser top layer.
   // <dev3-ui-kit:overlay> generated from src/shared/ui-kit/overlay.js by scripts/build-artifact-shell.ts; edit that file
   // The dev3 UI kit's overlays and popover menus, shared by the artifact starter and the app.
   // Framework-free and without import-time side effects: scripts/build-artifact-shell.ts inlines
