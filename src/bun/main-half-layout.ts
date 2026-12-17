@@ -10,7 +10,7 @@ import { buildMainHalfTree } from "../shared/split-tree-layouts";
 import { NATIVE_FIRST_PANE_ID, getPaneRects, listPaneIds, windowCellsFromPane } from "../shared/split-tree";
 import { DEFAULT_PTY_SIZE } from "../shared/terminal-size";
 import * as data from "./data";
-import { forgetNativeMainHalf, nativeMainHalfBaseline, nativeTaskPaneLayout, nativeTaskPanesState, rememberNativeMainHalf, setNativeTaskPaneLayout } from "./native-task-panes";
+import { nativeTaskPaneLayout, nativeTaskPaneWindow, setNativeMainHalf, setNativeTaskPaneLayout } from "./native-task-panes";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { MAIN_HALF_LAYOUT_FORMAT, TMUX_MAIN_HALF_LAYOUT_OPTION, taskSessionName, tmux } from "./tmux";
 import { createLogger } from "./logger";
@@ -132,16 +132,17 @@ async function inspectTmux(task: Task, socket: string, mainPaneId: string): Prom
 }
 
 async function inspectNative(task: Task): Promise<MainHalfWindow> {
-	const tree = await nativeTaskPaneLayout(task.id);
+	const stored = await nativeTaskPaneWindow(task.id);
+	const tree = stored?.tree;
 	const ids = tree ? listPaneIds(tree) : [];
 	if (!tree || !ids.includes(NATIVE_FIRST_PANE_ID)) return UNKNOWN_WINDOW;
-	const mainPane = (await nativeTaskPanesState(task.id))?.panes.find((pane) => pane.paneId === NATIVE_FIRST_PANE_ID);
+	const mainPane = stored.panes.find((pane) => pane.paneId === NATIVE_FIRST_PANE_ID);
 	const reported = mainPane ? { cols: mainPane.cols, rows: mainPane.rows } : null;
 	const rects = getPaneRects(tree);
-	let baseline = nativeMainHalfBaseline(task.id);
+	let baseline = stored.mainHalf;
 	// A lone main drops the manual and pending markers; a remembered cut keeps its grid for a quick reopen.
 	if (ids.length <= 1 && typeof baseline === "string") {
-		forgetNativeMainHalf(task.id);
+		await setNativeMainHalf(task.id, undefined).catch((err) => log.warn("Could not clear the main-half marker", { taskId: task.id.slice(0, 8), error: String(err) }));
 		baseline = undefined;
 	}
 	const applied = typeof baseline === "object" ? baseline : undefined;
@@ -158,7 +159,9 @@ async function inspectNative(task: Task): Promise<MainHalfWindow> {
 			return { paneId, cols: Math.round(rect.width * grid.cols), rows: Math.round(rect.height * grid.rows) };
 		});
 	const shape = nativeMainHalfManaged({ stored: typeof baseline === "object" ? baseline.tree : baseline, current: tree });
-	if (!shape && baseline !== MAIN_HALF_MANUAL) rememberNativeMainHalf(task.id, MAIN_HALF_MANUAL);
+	if (!shape && baseline !== MAIN_HALF_MANUAL) {
+		await setNativeMainHalf(task.id, MAIN_HALF_MANUAL).catch((err) => log.warn("Could not remember that the window is manual", { taskId: task.id.slice(0, 8), error: String(err) }));
+	}
 	const zoomed = tree.zoomedPaneId !== null;
 	return { mainAlive: true, managed: shape && !zoomed, deferred: shape && zoomed, appendTarget: ids[ids.length - 1], mainWindowActive: true, paneIds: ids, others, size: grid, native: { grid, reported } };
 }
@@ -203,15 +206,17 @@ async function applyTmux(task: Task, socket: string, options: MainHalfOptions, a
 }
 
 async function applyNative(task: Task, native: NonNullable<MainHalfWindow["native"]>): Promise<void> {
-	const tree = await nativeTaskPaneLayout(task.id);
+	const stored = await nativeTaskPaneWindow(task.id);
+	const tree = stored?.tree;
 	if (!tree || !listPaneIds(tree).includes(NATIVE_FIRST_PANE_ID)) return;
 	const next = tree.zoomedPaneId === null ? buildMainHalfTree(tree, NATIVE_FIRST_PANE_ID, native.grid) : null;
 	if (!next) {
-		if (nativeMainHalfBaseline(task.id) !== MAIN_HALF_MANUAL) rememberNativeMainHalf(task.id, MAIN_HALF_PENDING);
+		if (stored.mainHalf !== MAIN_HALF_MANUAL) await setNativeMainHalf(task.id, MAIN_HALF_PENDING);
 		return;
 	}
-	if (!sameSplitShape(next, tree)) await setNativeTaskPaneLayout(task.id, next);
-	rememberNativeMainHalf(task.id, { tree: next, ...native });
+	const baseline = { tree: next, ...native };
+	if (sameSplitShape(next, tree)) await setNativeMainHalf(task.id, baseline);
+	else await setNativeTaskPaneLayout(task.id, next, { mainHalf: baseline });
 }
 
 async function apply(task: Task, socket: string, options: MainHalfOptions, window: MainHalfWindow, added?: string): Promise<void> {
@@ -262,7 +267,7 @@ export function markMainHalfManual(task: Task, socket: string): Promise<void> {
 		try {
 			if (taskTerminalBackendIdentity(task) === "native") {
 				const tree = await nativeTaskPaneLayout(task.id);
-				if (tree && listPaneIds(tree).includes(NATIVE_FIRST_PANE_ID)) rememberNativeMainHalf(task.id, MAIN_HALF_MANUAL);
+				if (tree && listPaneIds(tree).includes(NATIVE_FIRST_PANE_ID)) await setNativeMainHalf(task.id, MAIN_HALF_MANUAL);
 				return;
 			}
 			const mainPaneId = await resolveMainPaneId(task, undefined);

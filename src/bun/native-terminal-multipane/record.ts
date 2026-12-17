@@ -4,7 +4,8 @@
  *
  * MINIMAL BY DESIGN: the record holds only what a fresh controller cannot
  * rediscover on its own — the coordinator id, its epoch, the serialized shared
- * `SplitTree`, and the logical-pane → registry-session binding. Everything else
+ * `SplitTree`, the logical-pane → registry-session binding, and the optional main-half
+ * baseline (an older writer drops it, which reads as "no baseline"). Everything else
  * (host pid, shell pid, endpoint, ownership evidence, PTY size) already lives in
  * the per-pane registry record and is read from there, never duplicated here.
  *
@@ -19,7 +20,8 @@
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { listPaneIds, restoreSplitTree, type SplitTree } from "../../shared/split-tree";
+import { MAIN_HALF_MANUAL, MAIN_HALF_PENDING, type NativeMainHalfBaseline } from "../../shared/main-half-layout";
+import { listPaneIds, restoreSplitTree, serializeSplitTree, type SplitTree } from "../../shared/split-tree";
 import { isValidSessionId } from "../native-terminal-registry/paths";
 import {
 	coordinatorDir,
@@ -37,6 +39,20 @@ export interface MultipanePaneEntry {
 	sessionId: string;
 }
 
+export interface MultipaneCellSize {
+	cols: number;
+	rows: number;
+}
+
+/**
+ * What dev3 remembers of the main-half layout, as stored: the cut tree serialized,
+ * or a marker. Optional in the record — an older build drops it, which reads as "no baseline".
+ */
+export type MultipaneMainHalf =
+	| { kind: "applied"; layout: string; grid: MultipaneCellSize; reported: MultipaneCellSize | null }
+	| { kind: "manual" }
+	| { kind: "pending" };
+
 export interface NativeMultipaneRecord {
 	schemaVersion: typeof NATIVE_MULTIPANE_SCHEMA_VERSION;
 	coordinatorId: string;
@@ -46,6 +62,44 @@ export interface NativeMultipaneRecord {
 	/** Serialized shared SplitTree — membership and geometry, no client overlays. */
 	layout: string;
 	panes: MultipanePaneEntry[];
+	/** The main-half baseline; carried through every rewrite of the record. */
+	mainHalf?: MultipaneMainHalf;
+}
+
+export function mainHalfToRecord(baseline: NativeMainHalfBaseline): MultipaneMainHalf {
+	if (baseline === MAIN_HALF_MANUAL) return { kind: "manual" };
+	if (baseline === MAIN_HALF_PENDING) return { kind: "pending" };
+	return { kind: "applied", layout: serializeSplitTree(baseline.tree), grid: baseline.grid, reported: baseline.reported };
+}
+
+/** The stored baseline as dev3 uses it; `undefined` when the record holds none or one it cannot restore. */
+export function mainHalfFromRecord(stored: MultipaneMainHalf | undefined): NativeMainHalfBaseline | undefined {
+	if (!stored) return undefined;
+	if (stored.kind === "manual") return MAIN_HALF_MANUAL;
+	if (stored.kind === "pending") return MAIN_HALF_PENDING;
+	const tree = restoreSplitTree(stored.layout);
+	return tree ? { tree, grid: stored.grid, reported: stored.reported } : undefined;
+}
+
+function parseCellSize(value: unknown): MultipaneCellSize | null {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	const { cols, rows } = value as Record<string, unknown>;
+	return Number.isInteger(cols) && Number.isInteger(rows) && (cols as number) > 0 && (rows as number) > 0
+		? { cols: cols as number, rows: rows as number }
+		: null;
+}
+
+/** Lenient: anything missing, malformed or of an unknown kind is absent, never a reason to reject the record. */
+function parseMainHalf(value: unknown): MultipaneMainHalf | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	const { kind, layout, grid, reported } = value as Record<string, unknown>;
+	if (kind === "manual" || kind === "pending") return { kind };
+	if (kind !== "applied" || typeof layout !== "string" || !restoreSplitTree(layout)) return undefined;
+	const parsedGrid = parseCellSize(grid);
+	if (!parsedGrid) return undefined;
+	if (reported === null) return { kind, layout, grid: parsedGrid, reported: null };
+	const parsedReported = parseCellSize(reported);
+	return parsedReported ? { kind, layout, grid: parsedGrid, reported: parsedReported } : undefined;
 }
 
 export function serializeMultipaneRecord(record: NativeMultipaneRecord): string {
@@ -100,6 +154,7 @@ export function parseMultipaneRecord(text: string): NativeMultipaneRecord | null
 	const layoutPaneIds = listPaneIds(tree);
 	if (layoutPaneIds.length !== panes.length) return null;
 	if (layoutPaneIds.some((paneId, index) => panes[index]?.paneId !== paneId)) return null;
+	const mainHalf = parseMainHalf(r.mainHalf);
 	return {
 		schemaVersion: NATIVE_MULTIPANE_SCHEMA_VERSION,
 		coordinatorId: r.coordinatorId,
@@ -107,6 +162,7 @@ export function parseMultipaneRecord(text: string): NativeMultipaneRecord | null
 		updatedAt: r.updatedAt,
 		layout: r.layout,
 		panes,
+		...(mainHalf ? { mainHalf } : {}),
 	};
 }
 

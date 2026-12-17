@@ -8,6 +8,7 @@
  * only native abstraction this backend touches.
  */
 
+import type { NativeMainHalfBaseline } from "../../shared/main-half-layout";
 import { activatePane, type SplitTree } from "../../shared/split-tree";
 import {
 	NativeMultipaneCoordinator,
@@ -31,7 +32,7 @@ import {
 	type ShellLaunchSpec,
 } from "../native-terminal-registry/shell-launch";
 import { snapshotCaptureLines } from "../native-terminal-adapter/view-reconstruction";
-import { MultipaneRecordUnreadableError, listCoordinatorIds, readMultipaneRecord, readMultipaneRecordStrict } from "../native-terminal-multipane/record";
+import { mainHalfFromRecord, MultipaneRecordUnreadableError, listCoordinatorIds, readMultipaneRecord, readMultipaneRecordStrict } from "../native-terminal-multipane/record";
 import { inspectRecordFile, readRecord, readToken, type RecordProblem } from "../native-terminal-registry/record";
 import { classifyOwnership, type OwnershipProbes, type OwnershipVerdict } from "../native-terminal-registry/ownership";
 import {
@@ -80,6 +81,12 @@ import {
 	sessionNotFound,
 	viewNotFound,
 } from "./errors";
+
+interface PaneSet {
+	panes: PaneSnapshot[];
+	layout: SplitTree;
+	mainHalf?: NativeMainHalfBaseline;
+}
 
 export interface NativeTerminalBackendOptions {
 	/** Injectable coordinator seams — tests pass fakes, production uses the defaults. */
@@ -576,7 +583,7 @@ export class NativeTerminalBackend implements TerminalBackend {
 	 * same question with two sweeps, i.e. four `ps` probes per pane (seq 1388).
 	 * Returns `null` on the same condition as `describeSession`: no pane survives.
 	 */
-	async readPaneSet(id: TerminalSessionId): Promise<{ panes: PaneSnapshot[]; layout: SplitTree } | null> {
+	async readPaneSet(id: TerminalSessionId): Promise<PaneSet | null> {
 		try {
 			// Tolerant about the READ, not about ownership: a failed read reports "no pane
 			// set" rather than throwing, while recovery still keeps a pane it cannot
@@ -594,14 +601,14 @@ export class NativeTerminalBackend implements TerminalBackend {
 	 * replacement must never act on. `null` still means recovery RAN and no pane
 	 * survived, which is a real answer.
 	 */
-	async readPaneSetStrict(id: TerminalSessionId): Promise<{ panes: PaneSnapshot[]; layout: SplitTree } | null> {
+	async readPaneSetStrict(id: TerminalSessionId): Promise<PaneSet | null> {
 		return this.recoverPaneSetInto(id, true);
 	}
 
 	private async recoverPaneSetInto(
 		id: TerminalSessionId,
 		strict: boolean,
-	): Promise<{ panes: PaneSnapshot[]; layout: SplitTree } | null> {
+	): Promise<PaneSet | null> {
 		if (!isTerminalSessionId(id)) return null;
 		const recovered = await NativeMultipaneCoordinator.recoverPaneSet(id, this.deps, { strict });
 		if (!recovered) {
@@ -609,7 +616,7 @@ export class NativeTerminalBackend implements TerminalBackend {
 			return null;
 		}
 		this.coordinators.set(id, recovered.coordinator);
-		return { panes: recovered.panes, layout: recovered.coordinator.layout };
+		return { panes: recovered.panes, layout: recovered.coordinator.layout, mainHalf: mainHalfFromRecord(recovered.mainHalf) };
 	}
 
 	/**
@@ -665,6 +672,13 @@ export class NativeTerminalBackend implements TerminalBackend {
 		return coordinator.layout;
 	}
 
+	/** Writes only the main-half baseline (`undefined` clears it). */
+	async setPaneMainHalf(id: TerminalSessionId, baseline: NativeMainHalfBaseline | undefined): Promise<void> {
+		const coordinator = await this.getOrRecover(id);
+		if (!coordinator) throw sessionNotFound(id);
+		await this.guard("setPaneMainHalf", id, () => coordinator.setMainHalf(baseline));
+	}
+
 	/** Type into one pane without attaching a view (agent hand-off prompts). */
 	async writePane(id: TerminalSessionId, viewId: TerminalViewId, data: string): Promise<void> {
 		const coordinator = await this.getOrRecover(id);
@@ -673,10 +687,10 @@ export class NativeTerminalBackend implements TerminalBackend {
 	}
 
 	/** Publish a geometry-only layout change via the coordinator. */
-	async publishPaneGeometry(id: TerminalSessionId, tree: SplitTree): Promise<void> {
+	async publishPaneGeometry(id: TerminalSessionId, tree: SplitTree, opts: { mainHalf?: NativeMainHalfBaseline } = {}): Promise<void> {
 		const coordinator = await this.getOrRecover(id);
 		if (!coordinator) throw sessionNotFound(id);
-		await this.guard("publishPaneGeometry", id, () => coordinator.publishGeometry(tree));
+		await this.guard("publishPaneGeometry", id, () => coordinator.publishGeometry(tree, opts));
 	}
 
 	async dispose(): Promise<void> {

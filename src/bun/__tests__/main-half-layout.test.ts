@@ -3,7 +3,7 @@
  * window, and when the layout must stay out of the way.
  *
  * What must hold: one `select-layout` per event, and none when the geometry is already
- * right; the layout is remembered per window (tmux) or per task (native); a window the
+ * right; the layout is remembered per window (tmux) or in the pane set record (native); a window the
  * user rearranged stays manual until only main is left; a zoomed window is re-cut at the
  * next event; a window without a live main pane and every other window are never touched;
  * focus never moves; events of one task run one at a time.
@@ -45,11 +45,16 @@ vi.mock("../data", () => ({ getProject: mocks.getProject, getTask: mocks.getTask
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: mocks.backend }));
 vi.mock("../native-task-panes", () => ({
 	nativeTaskPaneLayout: mocks.nativeTaskPaneLayout,
+	nativeTaskPaneWindow: async (taskId: string) => {
+		const tree = await mocks.nativeTaskPaneLayout(taskId);
+		return tree ? { tree, panes: (await mocks.nativeTaskPanesState(taskId))?.panes ?? [], mainHalf: mocks.baselines.get(taskId) } : null;
+	},
 	nativeTaskPanesState: mocks.nativeTaskPanesState,
-	setNativeTaskPaneLayout: mocks.setNativeTaskPaneLayout,
-	nativeMainHalfBaseline: (taskId: string) => mocks.baselines.get(taskId),
-	rememberNativeMainHalf: (taskId: string, baseline: unknown) => void mocks.baselines.set(taskId, baseline),
-	forgetNativeMainHalf: (taskId: string) => void mocks.baselines.delete(taskId),
+	setNativeTaskPaneLayout: async (taskId: string, tree: unknown, opts?: { mainHalf?: unknown }) => {
+		if (opts?.mainHalf) mocks.baselines.set(taskId, opts.mainHalf);
+		return mocks.setNativeTaskPaneLayout(taskId, tree, opts);
+	},
+	setNativeMainHalf: async (taskId: string, baseline: unknown) => void (baseline === undefined ? mocks.baselines.delete(taskId) : mocks.baselines.set(taskId, baseline)),
 }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
