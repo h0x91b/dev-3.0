@@ -80,27 +80,44 @@ function mainHalfHasRoom(window: MainHalfWindow): boolean {
 	return !!grid && grid.columns.every((column) => column.width >= PANE_SPLIT_MIN_COLS && column.rows.every((rows) => rows >= PANE_SPLIT_MIN_ROWS));
 }
 
-/** `window` is the main window as `withMainHalfLayout` read it, so the room check and the split share one queue pass. */
+type SessionRows = Awaited<ReturnType<typeof listSessionRows>>;
+
+async function listSessionRows({ task, socket }: PaneRunPlacementRequest) {
+	return tmux.listPanes(PANE_SPLIT_LAYOUT_FORMAT, { target: taskSessionName(task.id), scope: "session", socket });
+}
+
+/**
+ * `window` is the main window as `withMainHalfLayout` read it, so the room check and the split share one queue pass.
+ * A caller that is a confirmed pane of another window of this task keeps that window's own rules; any other
+ * pane id (absent, or from a different task) counts as the main window, and its capacity applies.
+ */
 export async function decidePaneRunSplit(request: PaneRunPlacementRequest, window: MainHalfWindow): Promise<PaneRunSplitDecision> {
 	const native = taskTerminalBackendIdentity(request.task) === "native";
 	// A zoomed window is still laid out by dev3, so it gets the same capacity check.
 	const laidOut = (window.managed || window.deferred) && !!window.size;
-	// A caller in another tab keeps that tab's own rules: the main window's room is not its room.
-	const callerInMain = native || !request.selfPaneId || window.paneIds.includes(request.selfPaneId);
-	if (laidOut && callerInMain) {
-		if (mainHalfHasRoom(window) && window.appendTarget) return { kind: "append", paneId: window.appendTarget, alone: window.others.length === 0 };
-		// Never split a laid-out window locally: the re-cut would undo it. It is full, so look elsewhere.
-		if (!mainHalfHasRoom(window)) {
-			return native ? { kind: "no-room", plan: { kind: "no-room", closest: null } } : decideTmux(request, true);
+	if (!laidOut) return native ? decideNative(request) : decideTmux(request, false);
+
+	let rows: SessionRows | undefined;
+	const self = request.selfPaneId;
+	if (!native && self && !window.paneIds.includes(self)) {
+		try {
+			rows = await listSessionRows(request);
+		} catch (err) {
+			if (err instanceof TmuxError) return { kind: "unplanned", reason: `tmux could not list the session's panes: ${err.stderr || err.message}` };
+			throw err;
 		}
+		if (rows.some((row) => row.paneId === self)) return decideTmux(request, false, rows);
 	}
-	return native ? decideNative(request) : decideTmux(request, false);
+	if (mainHalfHasRoom(window)) return { kind: "append", paneId: window.paneIds[window.paneIds.length - 1], alone: window.others.length === 0 };
+	// Never split a laid-out window locally: the re-cut would undo it. It is full, so look elsewhere.
+	return native ? { kind: "no-room", plan: { kind: "no-room", closest: null } } : decideTmux(request, true, rows);
 }
 
-async function decideTmux({ task, socket, selfPaneId, below }: PaneRunPlacementRequest, mainWindowFull: boolean): Promise<PaneRunSplitDecision> {
+async function decideTmux(request: PaneRunPlacementRequest, mainWindowFull: boolean, loaded?: SessionRows): Promise<PaneRunSplitDecision> {
+	const { task, selfPaneId, below } = request;
 	let rows;
 	try {
-		rows = await tmux.listPanes(PANE_SPLIT_LAYOUT_FORMAT, { target: taskSessionName(task.id), scope: "session", socket });
+		rows = loaded ?? (await listSessionRows(request));
 	} catch (err) {
 		if (err instanceof TmuxError) return { kind: "unplanned", reason: `tmux could not list the session's panes: ${err.stderr || err.message}` };
 		throw err;

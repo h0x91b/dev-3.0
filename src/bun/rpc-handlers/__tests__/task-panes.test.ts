@@ -598,8 +598,8 @@ describe("taskPaneAction (native)", () => {
 	it("close: two panes close freely; the last pane is refused without force and torn down with it", async () => {
 		mocks.listNativeTaskAgents.mockResolvedValue([{ paneId: "pane-2", sessionId: "ses-2" }]);
 		mocks.closeNativeTaskPane.mockResolvedValue({ sessionTornDown: false, state: makeSingleNativeState() });
-		// The state is read again after the layout was re-cut around the closed pane.
-		mocks.nativeTaskPanesState.mockResolvedValueOnce(makeTwoPaneNativeState()).mockResolvedValue(makeSingleNativeState());
+		// The layout is read twice before the close (the action, then the guard inside the queue); the state is read again after the re-cut.
+		mocks.nativeTaskPanesState.mockResolvedValueOnce(makeTwoPaneNativeState()).mockResolvedValueOnce(makeTwoPaneNativeState()).mockResolvedValue(makeSingleNativeState());
 		const two = await act({ kind: "close", paneId: "pane-2" });
 		expect(mocks.closeNativeTaskPane).toHaveBeenCalledWith(TASK_ID, "pane-2");
 		expect(mocks.stopOpenCodeServer).toHaveBeenCalledWith(TASK_ID, "ses-2");
@@ -616,6 +616,28 @@ describe("taskPaneAction (native)", () => {
 		const forced = await act({ kind: "close", force: true });
 		expect(mocks.closeNativeTaskPane).toHaveBeenCalledWith(TASK_ID, "pane-1");
 		expect(forced.panes).toHaveLength(0);
+	});
+
+	it("close: two closes at once on the last two panes cannot both pass the last-pane guard, and a refusal is not a teardown", async () => {
+		let open = 2;
+		mocks.nativeTaskPanesState.mockImplementation(async () => (open === 2 ? makeTwoPaneNativeState() : makeSingleNativeState()));
+		mocks.closeNativeTaskPane.mockImplementation(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			open = 1;
+			return { sessionTornDown: false, state: makeSingleNativeState() };
+		});
+		let tail: Promise<unknown> = Promise.resolve();
+		mocks.reapplyMainHalfLayout.mockImplementation((_task: unknown, _socket: string, leave: () => Promise<unknown>) => {
+			const run = tail.then(leave);
+			tail = run.catch(() => {});
+			return run;
+		});
+		const [first, second] = await Promise.all([act({ kind: "close", paneId: "pane-2" }), act({ kind: "close", paneId: "pane-1" })]);
+		expect(mocks.closeNativeTaskPane).toHaveBeenCalledTimes(1);
+		expect(mocks.closeNativeTaskPane).toHaveBeenCalledWith(TASK_ID, "pane-2");
+		expect(first.panes).toHaveLength(1);
+		expect(second.panes).toHaveLength(1);
+		expect(mocks.stopOpenCodeServers).not.toHaveBeenCalled();
 	});
 
 	it("layoutPreset, layoutCycle and resize each write a new tree", async () => {

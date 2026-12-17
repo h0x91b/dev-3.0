@@ -511,17 +511,20 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 			break;
 		}
 		case "close": {
-			const paneId = action.paneId ?? activePaneId;
-			if (!paneId) throw new Error("No pane to close");
-
-			if (listPaneIds(tree).length <= 1 && !action.force) {
+			if (!action.paneId && !activePaneId) throw new Error("No pane to close");
+			// The guard and the pane to close are read inside the queue: two closes at once cannot both pass it.
+			const outcome = await reapplyMainHalfLayout(task, pty.getSessionSocket(taskId), async () => {
+				const live = await nativeTaskPaneLayout(taskId);
+				const paneId = action.paneId ?? live?.activePaneId;
+				if (!live || !paneId) return null;
 				// Refuse to close the last pane without force — report state unchanged.
-				break;
-			}
-
-			const openCodeSessionId = (await listNativeTaskAgents(task)).find((pane) => pane.paneId === paneId)?.sessionId;
-			const closed = await reapplyMainHalfLayout(task, pty.getSessionSocket(taskId), () => closeNativeTaskPane(taskId, paneId));
-			const state = closed?.state;
+				if (listPaneIds(live).length <= 1 && !action.force) return null;
+				const openCodeSessionId = (await listNativeTaskAgents(task)).find((pane) => pane.paneId === paneId)?.sessionId;
+				return { closed: await closeNativeTaskPane(taskId, paneId), openCodeSessionId };
+			});
+			if (!outcome) break;
+			const { closed, openCodeSessionId } = outcome;
+			const state = closed.state;
 			if (!state) {
 				await stopOpenCodeServers(taskId);
 				// Session torn down — return empty state
