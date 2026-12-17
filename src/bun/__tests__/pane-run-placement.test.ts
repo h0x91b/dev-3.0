@@ -153,6 +153,13 @@ describe("decidePaneRunSplit in a window dev3 lays out", () => {
 		expect(await decide({ task: TMUX_TASK, socket: "dev3", selfPaneId: null, below: false })).toMatchObject({ kind: "new-window" });
 	});
 
+	it("does not let a run started from a dev3 output pane in another window skip the main window's capacity", async () => {
+		// 72x24 with only main is full; the caller is a run in the Runs window, which cannot anchor a split.
+		layoutWindow = { ...managed({ cols: 72, rows: 24 }, 0), appendTarget: "%0" };
+		mocks.tmuxListPanes.mockResolvedValue([row("%0", 72, 24, "claude"), row("%5", 200, 50, RUN(5), { windowId: "@2" })]);
+		expect(await decide({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%5", below: false })).toMatchObject({ kind: "split", target: { paneId: "%5" } });
+	});
+
 	it("answers no-room on native at once when the window is full, without reading the pane set", async () => {
 		layoutWindow = { ...managed({ cols: 120, rows: 24 }, 3), native: { grid: { cols: 120, rows: 24 }, reported: null } };
 		expect(await decide({ task: NATIVE_TASK, socket: "dev3", selfPaneId: null, below: false })).toMatchObject({ kind: "no-room" });

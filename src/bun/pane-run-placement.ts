@@ -80,10 +80,18 @@ function mainHalfHasRoom(window: MainHalfWindow): boolean {
 	return !!grid && grid.columns.every((column) => column.width >= PANE_SPLIT_MIN_COLS && column.rows.every((rows) => rows >= PANE_SPLIT_MIN_ROWS));
 }
 
-type SessionRows = Awaited<ReturnType<typeof listSessionRows>>;
+const readSessionRows = ({ task, socket }: PaneRunPlacementRequest) =>
+	tmux.listPanes(PANE_SPLIT_LAYOUT_FORMAT, { target: taskSessionName(task.id), scope: "session", socket });
+type SessionRows = Awaited<ReturnType<typeof readSessionRows>>;
 
-async function listSessionRows({ task, socket }: PaneRunPlacementRequest) {
-	return tmux.listPanes(PANE_SPLIT_LAYOUT_FORMAT, { target: taskSessionName(task.id), scope: "session", socket });
+/** The session's panes, or the `unplanned` answer when tmux cannot list them. */
+async function listSessionRows(request: PaneRunPlacementRequest): Promise<SessionRows | Extract<PaneRunSplitDecision, { kind: "unplanned" }>> {
+	try {
+		return await readSessionRows(request);
+	} catch (err) {
+		if (err instanceof TmuxError) return { kind: "unplanned", reason: `tmux could not list the session's panes: ${err.stderr || err.message}` };
+		throw err;
+	}
 }
 
 /**
@@ -100,13 +108,12 @@ export async function decidePaneRunSplit(request: PaneRunPlacementRequest, windo
 	let rows: SessionRows | undefined;
 	const self = request.selfPaneId;
 	if (!native && self && !window.paneIds.includes(self)) {
-		try {
-			rows = await listSessionRows(request);
-		} catch (err) {
-			if (err instanceof TmuxError) return { kind: "unplanned", reason: `tmux could not list the session's panes: ${err.stderr || err.message}` };
-			throw err;
-		}
-		if (rows.some((row) => row.paneId === self)) return decideTmux(request, false, rows);
+		const listed = await listSessionRows(request);
+		if (!Array.isArray(listed)) return listed;
+		rows = listed;
+		// An output pane cannot anchor a split, so a run started from one counts as the main window's.
+		const caller = rows.find((row) => row.paneId === self);
+		if (caller && !isAuxiliaryOutputCommand(request.task.id, caller.startCommand)) return decideTmux(request, false, rows);
 	}
 	if (mainHalfHasRoom(window)) return { kind: "append", paneId: window.paneIds[window.paneIds.length - 1], alone: window.others.length === 0 };
 	// Never split a laid-out window locally: the re-cut would undo it. It is full, so look elsewhere.
@@ -115,13 +122,8 @@ export async function decidePaneRunSplit(request: PaneRunPlacementRequest, windo
 
 async function decideTmux(request: PaneRunPlacementRequest, mainWindowFull: boolean, loaded?: SessionRows): Promise<PaneRunSplitDecision> {
 	const { task, selfPaneId, below } = request;
-	let rows;
-	try {
-		rows = loaded ?? (await listSessionRows(request));
-	} catch (err) {
-		if (err instanceof TmuxError) return { kind: "unplanned", reason: `tmux could not list the session's panes: ${err.stderr || err.message}` };
-		throw err;
-	}
+	const rows = loaded ?? (await listSessionRows(request));
+	if (!Array.isArray(rows)) return rows;
 	const aux = new Set(rows.filter((row) => isAuxiliaryOutputCommand(task.id, row.startCommand)).map((row) => row.paneId));
 	const nonAux = rows.filter((row) => !aux.has(row.paneId) && !row.dead);
 	const byAge = [...nonAux].sort((a, b) => tmuxPaneOrdinal(a.paneId) - tmuxPaneOrdinal(b.paneId));
