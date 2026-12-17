@@ -113,6 +113,15 @@ describe("Option+key characters (macOS keyboard layouts)", () => {
 		expect(sent).toEqual(["å"]);
 	});
 
+	it("Option+Space types a plain space, not the layout's no-break space", () => {
+		// macOS layouts give U+00A0 for Option+Space; "| grep" typed on a German
+		// layout must not carry an invisible no-break space into the shell.
+		expect(getTerminalKeyOverride(keyEvent("Space", "\u00a0", ALT), true, true)).toBe(" ");
+		const { sent, fire } = setup();
+		fire(keyEvent("Space", "\u00a0", ALT));
+		expect(sent).toEqual([" "]);
+	});
+
 	it("is typed text for the tmux copy-mode guard, not a tmux history command", () => {
 		// keyTypesText() sees altKey and would hand the key to tmux; the override sends the
 		// layout character, and inputTypesText() decides that output is text.

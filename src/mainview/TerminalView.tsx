@@ -1450,7 +1450,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 									!(event.ctrlKey && event.shiftKey && event.code === "KeyC")) {
 									prepareInputForHistory(optionChar !== null ? true : keyTypesText(event));
 								}
-								const seq = optionChar ?? getTerminalKeyOverride(event, tmuxStreamRef.current);
+								const seq = getTerminalKeyOverride(event, tmuxStreamRef.current);
 								if (!seq) return false;
 								const hex = Array.from(seq, c => c.charCodeAt(0).toString(16).padStart(2, "0")).join(" ");
 								debugLog("terminal", `[KeyFix] intercepted ${event.code} → sending ${seq.length}B: ${hex}`);
@@ -2461,15 +2461,19 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 		function handleKeydown(e: KeyboardEvent) {
 			const active = document.activeElement;
 			if (active && active !== document.body) return;
-			if (e.ctrlKey || e.altKey || e.metaKey) return;
-			if (e.key.length !== 1) return;
+			const optionChar = getOptionCharacter(e);
+			if (optionChar === null) {
+				if (e.ctrlKey || e.altKey || e.metaKey) return;
+				if (e.key.length !== 1) return;
+			}
+			const char = optionChar ?? e.key;
 			const term = termRef.current;
 			if (!term) return;
 			// onData holds the key until a copy-mode exit this starts has reached tmux.
-			if (tmuxStreamRef.current) prepareInputForHistory(keyTypesText(e));
+			if (tmuxStreamRef.current) prepareInputForHistory(optionChar !== null ? true : keyTypesText(e));
 			try {
 				term.focus();
-				term.input(e.key, true);
+				term.input(char, true);
 			} catch { /* disposed */ }
 			e.preventDefault();
 		}

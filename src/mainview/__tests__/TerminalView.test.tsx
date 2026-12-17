@@ -581,6 +581,25 @@ describe("TerminalView – focus-on-type", () => {
 		expect(mockFocus).toHaveBeenCalledTimes(1);
 		expect(mockInput).toHaveBeenCalledWith(" ", true);
 	});
+
+	it("feeds an Option layout character while nothing is focused", async () => {
+		fakeMacPlatform();
+		try {
+			await renderAndSetup();
+			mockFocus.mockClear();
+			mockInput.mockClear();
+
+			await act(async () => {
+				// macOS typographic layout: Option+Hyphen produces an em dash (U+2014).
+				document.dispatchEvent(new KeyboardEvent("keydown", { key: "—", code: "Minus", altKey: true, bubbles: true }));
+			});
+
+			expect(mockFocus).toHaveBeenCalledTimes(1);
+			expect(mockInput).toHaveBeenCalledWith("—", true);
+		} finally {
+			Object.defineProperty(globalThis, "navigator", { value: realNavigator, writable: true, configurable: true });
+		}
+	});
 });
 
 // ── Terminal keymap shortcuts ─────────────────────────────────────────────────
