@@ -32,6 +32,7 @@ export function resetUnsolicitedDialogTurn(ms: number = UNSOLICITED_DIALOG_IDLE_
 	owner = null;
 	ownerHoldsQueue = false;
 	queuedAgentRequests.ids = [];
+	queuedAgentRequests.batchIds = [];
 	idleMs = ms;
 }
 
@@ -45,8 +46,11 @@ export function msUntilUserIdle(now: number = clock(), { includeAnswers = false 
 	return last === 0 ? 0 : Math.max(0, last + idleMs - now);
 }
 
-/** Agent launch/secret requests queued on this page but not drawn; `App.tsx` keeps it current. */
-export const queuedAgentRequests: { ids: string[] } = { ids: [] };
+/**
+ * Agent launch/secret requests queued on this page but not drawn; `App.tsx` keeps
+ * `ids` current, `AgentBatchRequestModal` the launch rows of batches not on screen.
+ */
+export const queuedAgentRequests: { ids: string[]; batchIds: string[] } = { ids: [], batchIds: [] };
 
 /**
  * The queued requests this page holds for its user's sake, asked at heartbeat time.
@@ -59,7 +63,7 @@ export const queuedAgentRequests: { ids: string[] } = { ids: [] };
 export function agentRequestsHeldForInput(now: number = clock()): string[] {
 	if (owner !== null && !ownerHoldsQueue) return [];
 	if (msUntilUserIdle(now, { includeAnswers: owner !== null }) === 0) return [];
-	return queuedAgentRequests.ids;
+	return [...queuedAgentRequests.ids, ...queuedAgentRequests.batchIds];
 }
 
 function tryTakeTurn(id: string, holdsQueue: boolean): boolean {

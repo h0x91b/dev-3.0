@@ -1155,13 +1155,14 @@ async function setTaskKeepAlive(params: { taskId: string; projectId: string; ena
 }
 
 /** The reason, asking task and task-state facts every replayed approval dialog carries. */
-function replayedDialogFacts(dialog: AgentRequestDialog): Pick<AgentCancellationRequest, "reason" | "requester" | "notRunning" | "nothingToDestroy"> {
+function replayedDialogFacts(dialog: AgentRequestDialog): Pick<AgentCancellationRequest, "reason" | "requester" | "notRunning" | "nothingToDestroy" | "batch"> {
 	const r = dialog.requester;
 	return {
 		...(dialog.reason ? { reason: dialog.reason } : {}),
 		...(r?.seq != null ? { requester: { seq: r.seq, title: r.title ?? "", ...(r.taskId ? { taskId: r.taskId } : {}), ...(r.variantIndex != null ? { variantIndex: r.variantIndex } : {}), ...(r.projectId ? { projectId: r.projectId } : {}), ...(r.projectName ? { projectName: r.projectName } : {}), ...(r.sameBoard ? { sameBoard: true } : {}) } } : {}),
 		...(dialog.notRunning ? { notRunning: true } : {}),
 		...(dialog.nothingToDestroy ? { nothingToDestroy: true } : {}),
+		...(dialog.batch ? { batch: dialog.batch } : {}),
 	};
 }
 
