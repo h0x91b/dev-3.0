@@ -342,7 +342,9 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		}
 		const fresh = new Set(ids.filter((id) => !seen.has(id)));
 		const playing = playerRef.current !== null && !playerRef.current.paused;
-		const drafting = imageDraft || pendingMoment !== null || draftMarks.length > 0;
+		// Reply, addition and edit text live inside the aside's own fields, so read them where they are.
+		const typing = Array.from(containerRef.current?.querySelectorAll<HTMLTextAreaElement>("aside textarea") ?? []).some((box) => box.value.trim() !== "");
+		const drafting = imageDraft || pendingMoment !== null || draftMarks.length > 0 || typing;
 		if (fresh.size === 0 || drafting || playing || menu) return;
 		const b = [...media].reverse().find((item) => fresh.has(item.id) && item.compareWith && pairedPartner(media, item));
 		if (b) enterCompare(b);

@@ -95,6 +95,25 @@ describe("TaskImageViewer A/B compare — images", () => {
 			expect(await screen.findByTestId("compare-stage")).toBeInTheDocument();
 		});
 
+		it("keeps the aside and its typed reply when a pair lands mid-sentence", async () => {
+			const user = userEvent.setup();
+			const sent = { id: "r1", body: "tighten the header", createdAt: "2026-12-17T00:00:00.000Z", sentAt: "2026-12-17T00:01:00.000Z", anchor: { kind: "image-region", imageId: "one", name: "v1.png", path: "/wt/shared-images/one.png", caption: null, x: 0.1, y: 0.1, w: 0.2, h: 0.2 } };
+			const withReview = (images: SharedImage[], newIds: string[]) => (
+				<I18nProvider>
+					<TaskImageViewer images={images} initialIndex={0} onClose={vi.fn()} newIds={newIds} taskId="t1" projectId="p1" task={{ id: "t1", review: [sent] } as never} />
+				</I18nProvider>
+			);
+			const { rerender } = render(withReview([ONE], []));
+			await screen.findByTestId("viewer-main-image");
+			await user.click(screen.getByTestId("image-viewer-comment"));
+			const reply = await screen.findByPlaceholderText("Add to this comment…");
+			await user.type(reply, "and the footer");
+			rerender(withReview([ONE, TWO], ["two"]));
+			await act(async () => {});
+			expect(screen.queryByTestId("compare-stage")).toBeNull();
+			expect(screen.getByPlaceholderText("Add to this comment…")).toHaveValue("and the footer");
+		});
+
 		it("keeps the stage while a marker is drafted on the picture", async () => {
 			const { rerender } = render(viewer([ONE], []));
 			const picture = (await screen.findByTestId("viewer-main-image")) as HTMLImageElement;
