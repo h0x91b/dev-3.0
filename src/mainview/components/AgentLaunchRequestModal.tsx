@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { renderTaskLinks, taskLinkSlot } from "./TaskSeqLink";
+import { renderTaskLinks, taskLinkSlot, taskTitleSlot } from "./TaskSeqLink";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, withoutDev3Agent } from "../../shared/dev3-agent";
 import { useDev3LaunchBlocked } from "./AgentAccountIndicator";
@@ -353,7 +353,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 							})
 							: renderTaskLinks(t("agentLaunch.requestedBy", {
 								seq: taskLinkSlot("from", String(request.requesterSeq)),
-								title: request.requesterTitle,
+								title: taskTitleSlot("from", request.requesterTitle),
 							}), {
 								// The dialog stays: a launch has no bar to wait on, so the asker opens behind it.
 								// An asker whose board is unknown stays plain text: its seq means nothing on the target's board.

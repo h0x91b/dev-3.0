@@ -1,5 +1,7 @@
 # Hold the merge-completion offer while a PR watch reports the merge
 
+Superseded on 2026-12-13 by `decisions/2026/12/13/agent-decides-completion-after-watched-merge.md`: the merged notice now leaves completion to the agent, and its proven arrival dismisses dev3's own offer instead of ending the hold.
+
 ## Context
 
 With `dev3 pr watch` an agent hears about its merged PR, but the merge path showed the user "complete the task?" in the same poll (`reportTaskPrStatus`), and the content poller (`checkMergedBranches`) could show it before the PR poll saw the merge at all. The user was asked before the agent wrote its final report, notes or coordinator message, and could not tell whether to wait for it.

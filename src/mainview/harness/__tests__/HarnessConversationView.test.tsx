@@ -1037,7 +1037,7 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		// What typing does is said on the card itself, not only in a placeholder that vanishes on the first key.
 		expect(within(asked).getByTestId("harness-approval-write")).toHaveTextContent("Writing to the agent instead counts as Don't run.");
 		expect(within(asked).getByTestId("harness-approval-write").className).toContain("text-fg-3");
-		expect(within(asked).getByTestId("harness-approval-deny").className).not.toContain(" bg-elevated ");
+		expect(within(asked).getByTestId("harness-approval-deny")).toHaveClass("ghost");
 		expect(screen.getByTestId("harness-agent-message").nextElementSibling).toBe(asked);
 		expect(document.activeElement).not.toBe(within(asked).getByRole("button", { name: "Run" }));
 		expect(input().placeholder).toBe("Or write instead: a message declines these calls");
@@ -1161,7 +1161,7 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		expect(asked.getByTestId("harness-approval-unshown")).toHaveTextContent("bash: rm -rf build");
 		expect([asked.getByTestId("harness-approval-too-large").className, asked.getByTestId("harness-approval-unshown").className].every((name) => name.includes("text-fg-3"))).toBe(true);
 		// Alone, Don't run takes a button's shape instead of reading as a line of text.
-		expect(asked.getByTestId("harness-approval-deny").className).toContain(" bg-elevated ");
+		expect(asked.getByTestId("harness-approval-deny")).not.toHaveClass("ghost");
 		fireEvent.click(asked.getByRole("button", { name: "Don't run" }));
 		await waitFor(() => expect(request.decideHarnessApproval).toHaveBeenCalledWith({ ...ids, ...binding, run: false }));
 	});

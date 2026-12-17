@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, launchDefault, withDev3Agent, withoutDev3Agent } from "../../shared/dev3-agent";
-import { useLocale, useT } from "../i18n";
+import { useLocale, useT, type Locale } from "../i18n";
 import { randomUUID } from "../uuid";
 import type {
 	CodingAgent,
@@ -1044,7 +1044,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		void flushPendingAgentsSave();
 	}, [flushPendingAgentsSave]);
 
-	const handleLocaleChange = useCallback((nextLocale: "en" | "ru" | "es") => {
+	const handleLocaleChange = useCallback((nextLocale: Locale) => {
 		setLocale(nextLocale);
 		trackEvent("locale_changed", { locale: nextLocale });
 	}, [setLocale]);

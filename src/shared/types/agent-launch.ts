@@ -9,6 +9,7 @@ import type { GlobalSettings } from "./global-settings";
 import { taskUsesWorktree, type Project } from "./project";
 import type { Label } from "./labels-columns";
 import { getTaskOverview, taskSeqLabel } from "./task-display";
+import type { ApprovalBatch } from "../approval-batch";
 import type { ApprovalReason } from "../approval-reason";
 
 /** One row of the Launch modal: the agent + configuration to run, plus the
@@ -151,6 +152,8 @@ export interface AgentCompletionRequest {
 	subject: TaskDialogSubject;
 	/** Why the agent asks (`--reason`), plain text. */
 	reason?: ApprovalReason;
+	/** Asked together with other tasks by one CLI call: shown in one batch dialog. */
+	batch?: ApprovalBatch;
 	/** Set when another task's agent asks, not this task's own. */
 	requester?: ApprovalRequester;
 	/** Not running and no worktree: approving deletes nothing. */
@@ -179,6 +182,8 @@ export interface AgentCancellationRequest {
 	branchKept?: boolean;
 	/** Why the agent asks (`--reason`), plain text. */
 	reason?: ApprovalReason;
+	/** Asked together with other tasks by one CLI call: shown in one batch dialog. */
+	batch?: ApprovalBatch;
 	/** Set when another task's agent asks, not this task's own. */
 	requester?: ApprovalRequester;
 	/** The task is not running (To Do and the like). */
@@ -250,6 +255,8 @@ export interface AgentLaunchRequest {
 	autoApproveAt: number | null;
 	/** Why the requester asks (`--reason`), plain text; the dialog already names who asked. */
 	reason?: ApprovalReason;
+	/** Asked together with other tasks by one CLI call: shown in one batch dialog. */
+	batch?: ApprovalBatch;
 }
 
 /**

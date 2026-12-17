@@ -12,7 +12,7 @@ vi.mock("../../rpc", () => ({ api: { request: { getUnsavedWork: vi.fn(), resolve
 
 import { confirm, type ConfirmOptions } from "../../confirm";
 import { api } from "../../rpc";
-import { _resetCompletionOffersForTests, getCompletionOfferStyle, hasCompletionOffer, offerAsksInDialog, offerCompletion, useCompletionOffers, setCompletionOfferStyle, type CompletionOfferAnswer, type CompletionOfferKind } from "../../completion-offers";
+import { _resetCompletionOffersForTests, getCompletionOfferStyle, useCompletionAskOnScreen, hasCompletionOffer, offerAsksInDialog, offerCompletion, useCompletionOffers, setCompletionOfferStyle, type CompletionOfferAnswer, type CompletionOfferKind } from "../../completion-offers";
 import CompletionOfferDialogHost from "../CompletionOfferDialogHost";
 import { setSensitiveProjectIds } from "../../sensitive-projects";
 import { setStreamerMode } from "../../streamer-mode";
@@ -382,6 +382,125 @@ describe("CompletionOfferDialogHost", () => {
 		await act(async () => { setCompletionOfferStyle("inline"); });
 		expect(signal.aborted).toBe(false);
 		expect(confirm).toHaveBeenCalledTimes(1);
+	});
+
+	describe("locating the asking task", () => {
+		function renderAskProbe() {
+			const seen: { current: ReturnType<typeof useCompletionAskOnScreen> } = { current: null };
+			function Probe() {
+				seen.current = useCompletionAskOnScreen();
+				return null;
+			}
+			render(<Probe />);
+			return seen;
+		}
+
+		it("marks the task while its dialog is on screen and clears it when the dialog leaves", async () => {
+			vi.mocked(confirm).mockReturnValue(new Promise(() => {}));
+			renderHost();
+			const seen = renderAskProbe();
+			await offer("agent");
+			await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+			// Queued, not yet drawn: nothing is marked until ConfirmHost shows it.
+			expect(seen.current).toBeNull();
+			let release!: (() => void) | void;
+			act(() => { release = lastConfirm().onShown!(); });
+			expect(seen.current).toEqual({ taskId: "t1", projectId: "p1" });
+			act(() => { release!(); });
+			expect(seen.current).toBeNull();
+		});
+
+		it("marks a merge offer's task too", async () => {
+			vi.mocked(confirm).mockReturnValue(new Promise(() => {}));
+			renderHost();
+			const seen = renderAskProbe();
+			await offer("merge");
+			await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+			act(() => { lastConfirm().onShown!(); });
+			expect(seen.current).toEqual({ taskId: "t1", projectId: "p1" });
+		});
+
+		it("a stale release leaves the next dialog's task marked", async () => {
+			vi.mocked(confirm).mockReturnValue(new Promise(() => {}));
+			renderHost();
+			const seen = renderAskProbe();
+			await offer("agent");
+			await act(async () => { void offerCompletion({ taskId: "t2", projectId: "p1", kind: "agent" }); });
+			await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+			const [first, second] = vi.mocked(confirm).mock.calls.map((call) => call[0]);
+			let releaseFirst!: (() => void) | void;
+			act(() => { releaseFirst = first!.onShown!(); });
+			act(() => { second!.onShown!(); });
+			act(() => { releaseFirst!(); });
+			expect(seen.current).toEqual({ taskId: "t2", projectId: "p1" });
+		});
+
+		const clickKeep = (options: ConfirmOptions) => {
+			options.onCancelClick?.();
+			return Promise.resolve(false);
+		};
+
+		it("opens the task after a click on Keep session on an agent's ask", async () => {
+			vi.mocked(confirm).mockImplementation(clickKeep);
+			const onOpenTask = vi.fn();
+			renderHost(true, onOpenTask);
+			const { answer } = await offer("agent");
+			await expect(answer).resolves.toBe(false);
+			await waitFor(() => expect(onOpenTask).toHaveBeenCalledWith("t1", "p1"));
+			expect(onOpenTask).toHaveBeenCalledTimes(1);
+		});
+
+		it("stays put when the agent's ask is dismissed with Esc", async () => {
+			vi.mocked(confirm).mockResolvedValue(false);
+			const onOpenTask = vi.fn();
+			renderHost(true, onOpenTask);
+			const { answer } = await offer("agent");
+			await expect(answer).resolves.toBe(false);
+			expect(onOpenTask).not.toHaveBeenCalled();
+		});
+
+		it("stays put when the agent's ask is approved", async () => {
+			vi.mocked(confirm).mockResolvedValue(true);
+			const onOpenTask = vi.fn();
+			renderHost(true, onOpenTask);
+			const { answer } = await offer("agent");
+			await expect(answer).resolves.toBe(true);
+			expect(onOpenTask).not.toHaveBeenCalled();
+		});
+
+		it("stays put after Not now on a merge offer", async () => {
+			vi.mocked(confirm).mockImplementation(clickKeep);
+			const onOpenTask = vi.fn();
+			renderHost(true, onOpenTask);
+			const { answer } = await offer("merge");
+			await expect(answer).resolves.toBe(false);
+			expect(onOpenTask).not.toHaveBeenCalled();
+		});
+
+		it("stays put after Keep session for a task with no terminal view", async () => {
+			vi.mocked(confirm).mockImplementation(clickKeep);
+			const onOpenTask = vi.fn();
+			renderHost(true, onOpenTask);
+			let answer!: Promise<CompletionOfferAnswer | null>;
+			await act(async () => { answer = offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent", noTaskView: true }); });
+			await expect(answer).resolves.toBe(false);
+			expect(onOpenTask).not.toHaveBeenCalled();
+		});
+
+		it("stays put when the ask was answered on another client", async () => {
+			vi.mocked(confirm).mockImplementation((options) => new Promise((resolve) => {
+				options.signal?.addEventListener("abort", () => resolve(false));
+			}));
+			const onOpenTask = vi.fn();
+			renderHost(true, onOpenTask);
+			const controller = new AbortController();
+			let answer!: Promise<CompletionOfferAnswer | null>;
+			await act(async () => { answer = offerCompletion({ taskId: "t1", projectId: "p1", kind: "agent", signal: controller.signal }); });
+			await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+			await act(async () => { controller.abort(); });
+			await expect(answer).resolves.toBe(false);
+			expect(onOpenTask).not.toHaveBeenCalled();
+		});
 	});
 
 	describe("task numbers in the dialog", () => {

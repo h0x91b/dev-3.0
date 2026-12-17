@@ -298,7 +298,8 @@ export interface RawTask {
 	sharedImages?: Array<{ storedPath?: string; pinnedAt?: number }>;
 	sharedVideos?: Array<{ storedPath?: string; pinnedAt?: number }>;
 	sharedAudio?: Array<{ storedPath?: string; pinnedAt?: number }>;
-	sharedArtifacts?: Array<{ storedPath?: string }>;
+	sharedArtifacts?: Array<{ storedPath?: string; previousVersions?: Array<{ storedPath?: string }> }>;
+	liveArtifact?: { page?: { storedPath?: string } };
 }
 
 /** Projects from both files; a virtual ("Operations") project has no worktrees. */

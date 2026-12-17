@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useT, type TFunction } from "../i18n";
 import { confirm, whenConfirmHostMounted, type ConfirmAlternativeAction, type ConfirmOptions } from "../confirm";
-import { moveOffersToTask, offerAsksInDialog, useCompletionOffers, useCompletionOfferStyle, type CompletionOffer } from "../completion-offers";
+import { moveOffersToTask, offerAsksInDialog, showCompletionAskOnScreen, useCompletionOffers, useCompletionOfferStyle, type CompletionOffer } from "../completion-offers";
 import { buildMergeCompletionDialogOptions } from "../utils/mergeCompletionPrompt";
 import { unsavedWorkWarning } from "../utils/confirmTaskCompletion";
 import { api } from "../rpc";
@@ -54,7 +54,11 @@ export default function CompletionOfferDialogHost({ ready, onOpenTask }: {
 					latestOpenTask.current?.(offer.taskId, offer.projectId);
 				}
 				: undefined;
-			void askInDialog(offer, controller.signal, latestT.current, openTask, park);
+			// Clicking Keep session on an agent's ask means the user stays with that task: take them to it.
+			const goToTask = latestOpenTask.current && !offer.noTaskView && offer.kind === "agent"
+				? () => latestOpenTask.current?.(offer.taskId, offer.projectId)
+				: undefined;
+			void askInDialog(offer, controller.signal, latestT.current, openTask, park, goToTask);
 		}
 	}, [offers, style, ready]);
 
@@ -113,15 +117,22 @@ function dialogOptions(offer: CompletionOffer, t: TFunction, signal: AbortSignal
 	};
 }
 
-async function askInDialog(offer: CompletionOffer, signal: AbortSignal, t: TFunction, openTask?: () => void, park?: () => void): Promise<void> {
+async function askInDialog(offer: CompletionOffer, signal: AbortSignal, t: TFunction, openTask?: () => void, park?: () => void, goToTask?: () => void): Promise<void> {
 	if (!await whenConfirmHostMounted()) {
 		console.error("[CompletionOfferDialogHost] ConfirmHost never mounted; the offer stays pending");
 		return;
 	}
 	if (signal.aborted) return;
-	const options = dialogOptions(offer, t, signal, openTask, park);
+	let keptByButton = false;
+	const options = {
+		...dialogOptions(offer, t, signal, openTask, park),
+		onShown: () => showCompletionAskOnScreen({ taskId: offer.taskId, projectId: offer.projectId }),
+		onCancelClick: () => { keptByButton = true; },
+	};
 	const { alternativeAction } = options;
 	const result = alternativeAction ? await confirm({ ...options, alternativeAction }) : await confirm(options);
 	if (signal.aborted) return;
 	offer.answer(result === "manual" ? "manual" : result === true);
+	// Esc and Enter only dismiss: tapping through a queue of asks must not hop between tasks.
+	if (result === false && keptByButton) goToTask?.();
 }

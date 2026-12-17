@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { HarnessAccountStatus, HarnessComposerState, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
-import Select, { type SelectOption } from "../components/Select";
 import { useT, type TranslationKey } from "../i18n";
 import { api } from "../rpc";
 import type { Route } from "../state";
 import { isTouchPrimary } from "../utils/platform";
+import HarnessModelMenu from "./HarnessModelMenu";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 
 const NO_ACCOUNT_MESSAGE = {
@@ -31,14 +31,6 @@ const modelCache = new Map<string, HarnessModelOption[]>();
 const MAX_INPUT_HEIGHT_PX = 200;
 /** Touch and narrow screens get a 44px target (bible §12), in px: the app scales rem down on a phone. */
 const TOUCH_TARGET = "max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
-const DEFAULT_MODEL = "";
-
-const modelValue = (model: HarnessModelRef | null) => (model ? `${model.provider}/${model.id}` : DEFAULT_MODEL);
-
-function parseModel(value: string): HarnessModelRef | null {
-	const slash = value.indexOf("/");
-	return slash > 0 ? { provider: value.slice(0, slash), id: value.slice(slash + 1) } : null;
-}
 
 interface HarnessComposerProps {
 	projectId: string;
@@ -175,25 +167,8 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 		}
 	};
 
-	const modelOptions: SelectOption[] = [
-		{ value: DEFAULT_MODEL, label: t("harness.modelDefault") },
-		...(models ?? []).map((model) => ({ value: modelValue(model), label: modelValue(model), section: model.provider })),
-	];
-	const modelNames = new Map((models ?? []).map((model) => [modelValue(model), model.name]));
-	// The list names each model; the trigger keeps provider/id, as it reads before any list is loaded.
-	const renderModel = (option: SelectOption, where: "row" | "trigger") => {
-		const name = modelNames.get(option.value);
-		if (where === "trigger" || !name || name === option.label) return option.label;
-		return (
-			<span className="flex min-w-0 items-baseline gap-2">
-				<span>{name}</span>
-				<span className="truncate text-xs text-fg-muted">{option.label}</span>
-			</span>
-		);
-	};
-
 	return (
-		<div className="border-t border-edge bg-base px-3 pb-3 pt-2" data-testid="harness-composer">
+		<div className="dev3-ui border-t border-edge bg-base px-3 pb-3 pt-2" data-testid="harness-composer">
 			<div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
 				{newerVersion && (
 					<p className="text-xs text-fg-2 text-pretty" data-testid="harness-newer-version">
@@ -207,7 +182,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 							<button
 								type="button"
 								disabled={waking}
-								className="text-accent hover:text-accent-emphasis underline-offset-2 hover:underline disabled:opacity-60"
+								className="px-2.5 py-1 text-xs"
 								onClick={() => void wake()}
 							>
 								{t("harness.wake")}
@@ -222,7 +197,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						{(!account || account.status === "signed-out") && (
 							<button
 								type="button"
-								className="text-accent hover:text-accent-emphasis underline-offset-2 hover:underline"
+								className="px-2.5 py-1 text-xs"
 								onClick={() => navigate({ screen: "settings", section: "accounts" })}
 							>
 								{t("harness.openAccounts")}
@@ -230,7 +205,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						)}
 					</div>
 				)}
-				<div className="flex items-end gap-2 rounded-xl bg-raised px-3 py-2 shadow-[0_0_0_1px_rgb(var(--border-default))] focus-within:shadow-[0_0_0_2px_rgb(var(--accent))]">
+				<div className="flex items-end gap-2">
 					<textarea
 						ref={inputRef}
 						rows={1}
@@ -241,14 +216,14 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						aria-label={t("harness.composerLabel")}
 						aria-describedby={error ? "harness-send-error" : undefined}
 						placeholder={t(questionPending ? "harness.answerPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : "harness.composerPlaceholder")}
-						className="min-h-[1.5rem] flex-1 resize-none bg-transparent text-base text-fg placeholder:text-fg-muted outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
+						className="min-h-[2.5rem] flex-1 resize-none text-base sm:text-sm"
 						data-testid="harness-composer-input"
 					/>
 					{running ? (
 						<button
 							type="button"
 							onClick={stop}
-							className={`flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-elevated px-3 text-sm text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-elevated-hover active:scale-[0.96] transition-transform ${TOUCH_TARGET}`}
+							className={`flex h-10 shrink-0 items-center gap-1.5 text-sm ${TOUCH_TARGET}`}
 							data-testid="harness-stop"
 						>
 							<span aria-hidden className="h-2.5 w-2.5 rounded-[2px] bg-fg-2" />
@@ -259,7 +234,7 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 							type="button"
 							onClick={() => void send()}
 							disabled={!canSend}
-							className={`h-9 shrink-0 rounded-lg bg-accent-fill px-3 text-sm font-medium text-white hover:bg-accent-fill-hover disabled:cursor-not-allowed disabled:opacity-40 active:scale-[0.96] transition-transform ${TOUCH_TARGET}`}
+							className={`primary h-10 shrink-0 text-sm ${TOUCH_TARGET}`}
 							data-testid="harness-send"
 						>
 							{t("harness.send")}
@@ -276,18 +251,13 @@ function HarnessComposer({ projectId, taskId, composer, runningRunId, newerVersi
 						)}
 						{choice && (
 							<div className="min-w-0 max-w-[18rem]">
-								<Select
-									value={modelValue(choice.model)}
-									options={modelOptions}
-									ariaLabel={t("harness.model")}
+								<HarnessModelMenu
+									model={choice.model}
+									models={models}
+									failed={modelsFailed}
 									triggerClassName={TOUCH_TARGET}
-									renderOption={renderModel}
 									onOpen={loadModels}
-									allowCustom
-									searchPlaceholder={t("harness.searchModels")}
-									searchLabel={t("harness.searchModels")}
-									emptyLabel={modelsFailed ? t("harness.modelsFailed") : models ? t("harness.noModels") : t("harness.modelsLoading")}
-									onChange={(value) => chooseModel(parseModel(value))}
+									onChange={chooseModel}
 								/>
 							</div>
 						)}

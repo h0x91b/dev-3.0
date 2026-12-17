@@ -9,6 +9,7 @@ import { useDigitSpacesFile } from "./mixed-order-store";
 import { api, isElectrobun, getRpcConnectionState } from "./rpc";
 import { onScreen } from "./renderer-heartbeat";
 import { queuedAgentRequests, useUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
+import AgentRequestDialogScope from "./components/AgentRequestDialogScope";
 import { pageScreen } from "./page-memory-report";
 import { ignoreStartupReadFailure, startupRead } from "./startup-read";
 import { setWebNotificationsSuppressed, showWebNotificationOrToast, type WebNotificationDetail } from "./utils/webNotification";
@@ -56,9 +57,13 @@ import { DestinationBody } from "./destination-bodies/DestinationBody";
 import ViewportLab from "./components/ViewportLab";
 import NativePaneLayoutLab from "./labs/native-pane/NativePaneLayoutLab";
 import { setToastSuppressed, taskToastContext, ToastHost, toast, type ToastEntry, type ToastOrigin } from "./toast";
+import { resolveToastOriginFrom } from "./utils/toastOrigin";
 import { toastClearanceRef } from "./toast-clearance";
-import { completionOfferTitle, getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle } from "./completion-offers";
+import { completionOfferTitle, forgetCompletionHandOffUnlessOn, getCompletionOfferStyle, hasCompletionOffer, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle, startCompletionHandOff, takeCompletionReturnRoute } from "./completion-offers";
 import CompletionOfferDialogHost from "./components/CompletionOfferDialogHost";
+import { AgentBatchRequestHost } from "./components/AgentBatchRequestModal";
+import { addBatchRow, type BatchAnswer, type BatchRow } from "./agent-batch-requests";
+import type { ApprovalBatch } from "../shared/approval-batch";
 import { agentMessageToast, type AgentMessageDetail, type AgentToastEnd } from "./agent-message-toast";
 import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agent-path-toast";
 import { getPluginsSnapshot, subscribePlugins } from "./plugins/runtime";
@@ -218,6 +223,15 @@ function findVisibleSearchInput(): HTMLElement | null {
 // Liquid Glass status bar instead of blurring the header. Nothing here scrolls: `sticky`
 // only satisfies WebKit's fixed/sticky heuristic. It also carries the status-bar inset.
 const MOBILE_BROWSER_TOP_BAND = "sticky top-0 z-30 w-full shrink-0 bg-base pt-[env(safe-area-inset-top,0px)]";
+
+/** A launch-kind request (start, hibernate, wake) as a row of its batch dialog. */
+function launchBatchRow(request: AgentLaunchRequest, batch: ApprovalBatch): Omit<BatchRow, "arrivedAt"> {
+	return {
+		requestId: request.requestId, kind: "launch", batch, taskId: request.taskId, projectId: request.projectId,
+		taskTitle: request.taskTitle, subject: request.subject, reason: request.reason, launch: request,
+		...(request.requesterTaskId ? { requester: { seq: request.requesterSeq, title: request.requesterTitle, taskId: request.requesterTaskId, ...(request.requesterProjectId ? { projectId: request.requesterProjectId } : {}) } } : {}),
+	};
+}
 
 function App() {
 	const [state, dispatch] = useAppState();
@@ -802,6 +816,7 @@ function App() {
 	const routeRef = useRef<Route>(state.route);
 	useEffect(() => {
 		routeRef.current = state.route;
+		forgetCompletionHandOffUnlessOn(routeTaskId(state.route));
 	}, [state.route]);
 
 	// On the task, an offer waits on its task's strip. Where no strip is on screen
@@ -919,7 +934,7 @@ function App() {
 		(route: Route, options?: NavigateOptions) => {
 			const projectId = projectIdForRoute(route);
 			if (projectId) recordProjectJump(projectId);
-			dispatch({ type: "navigate", route, inheritSpace: options?.inheritSpace });
+			dispatch({ type: "navigate", route, inheritSpace: options?.inheritSpace, replace: options?.replace });
 		},
 		[dispatch],
 	);
@@ -962,6 +977,30 @@ function App() {
 
 	const projectsRef = useRef(state.projects);
 	projectsRef.current = state.projects;
+	const taskSnapshotsRef = useRef(state.taskSnapshots);
+	taskSnapshotsRef.current = state.taskSnapshots;
+
+	// A completion dialog's title hands its ask to the task's bar; remember the task the user left.
+	const openTaskFromCompletionAsk = useCallback((taskId: string, projectId: string) => {
+		const fromTaskId = routeTaskId(routeRef.current);
+		startCompletionHandOff(taskId, fromTaskId && fromTaskId !== taskId ? routeRef.current : null);
+		openTaskFromNotification(taskId, projectId);
+	}, [openTaskFromNotification]);
+
+	/**
+	 * Where to go once the user completed `taskId` while viewing it: back to the task
+	 * they left for it through a completion dialog, else their configured home.
+	 */
+	const routeAfterCompletedHere = useCallback((taskId: string): Route | null => {
+		const home = routeAfterTaskClosed(routeRef.current, taskId, getTaskOpenMode());
+		if (!home) return null;
+		const back = takeCompletionReturnRoute(taskId, (id, projectId) => {
+			const task = taskSnapshotsRef.current[projectId]?.find((candidate) => candidate.id === id);
+			return !!task && ACTIVE_STATUSES.includes(task.status) && task.runtimeState?.runtime !== "tearing-down";
+		});
+		return back ?? home;
+	}, []);
+
 	/** True when finishing this task keeps its folder: it has no worktree of its own to destroy. */
 	const keepsTaskFolder = useCallback((projectId: string | undefined, subject: TaskDialogSubject | undefined) => {
 		if (subject?.keepsFolder !== undefined) return subject.keepsFolder;
@@ -1048,30 +1087,17 @@ function App() {
 		[navigate, state.route],
 	);
 
-	// Every toast has the same anatomy, so a call site only names where it came from
-	// — a task, a project, or an app area — and the source line plus the default
-	// click target are composed here. Task beats project; an app area needs no state
-	// and is localized by the host itself. An unknown id resolves to nothing rather
-	// than to a made-up source line.
+	// A call site only names where a toast came from; the source line and the default
+	// click are composed centrally. An app area is localized by the host itself.
 	const currentProjectTasks = state.currentProjectTasks;
 	const projects = state.projects;
 	const resolveToastOrigin = useCallback(
-		({ taskId, projectId }: ToastOrigin) => {
-			const task = taskId ? currentProjectTasks.find((candidate) => candidate.id === taskId) : undefined;
-			if (task) {
-				const projectName = projects.find((p) => p.id === task.projectId)?.name;
-				return {
-					// getTaskTitle, not task.title — the push path composes the same line
-					// through it, and the two must not disagree for the same task.
-					context: taskToastContext(task.seq, projectName, getTaskTitle(task)),
-					onClick: () => openTaskFromNotification(task.id, task.projectId),
-				};
-			}
-			const project = projectId ? projects.find((p) => p.id === projectId) : undefined;
-			if (project) return { context: project.name, onClick: () => navigateToProject(project.id) };
-			return undefined;
-		},
-		[currentProjectTasks, projects, openTaskFromNotification, navigateToProject],
+		(origin: ToastOrigin) => resolveToastOriginFrom(origin, currentProjectTasks, projects, {
+			task: openTaskFromNotification,
+			taskElsewhere: (taskId, projectId) => void openToastTask({ taskId, projectId, seq: "" }),
+			project: navigateToProject,
+		}),
+		[currentProjectTasks, projects, openTaskFromNotification, openToastTask, navigateToProject],
 	);
 
 	const isToastTaskInView = useCallback((taskId: string) => routeShowsTaskWorkspace(routeRef.current, taskId), []);
@@ -2407,8 +2433,7 @@ function App() {
 						// configured home surface: fullscreen open-mode → the board, split
 						// open-mode → the split task view (task deselected). A Kanban board is
 						// left untouched.
-						const openMode = getTaskOpenMode();
-						const dest = routeAfterTaskClosed(routeRef.current, taskId, openMode);
+						const dest = routeAfterCompletedHere(taskId);
 						if (dest) navigate(dest);
 						dispatch({
 							type: "updateTask",
@@ -2463,7 +2488,7 @@ function App() {
 			window.removeEventListener("rpc:branchMerged", onBranchMerged);
 			window.removeEventListener(RPC_STATUS_EVENT, onRpcStatus);
 		};
-	}, [dispatch, navigate, openTaskFromNotification, t, settingsLoaded, completionOfferStyle]);
+	}, [dispatch, navigate, openTaskFromNotification, routeAfterCompletedHere, t, settingsLoaded, completionOfferStyle]);
 
 	// Agent-initiated changes are intentionally visible because they change how
 	// future merge events behave; user toggles in the inspector stay silent.
@@ -2515,10 +2540,13 @@ function App() {
 			requester?: ApprovalRequester;
 			noTaskView?: boolean;
 			nothingToDestroy?: boolean;
+			batch?: ApprovalBatch;
 		}) {
 			// A startup replay can arrive before the project list: mask against the real verdict.
 			await whenSensitiveProjectsKnown();
-			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy } = maskSilencedRequester(request);
+			const { requestId, taskId, projectId, taskTitle, subject, reason, requester, noTaskView, nothingToDestroy, batch } = maskSilencedRequester(request);
+			// Asked together with other tasks by one CLI call: the batch dialog shows it.
+			if (batch && addBatchRow({ requestId, kind: "complete", batch, taskId, projectId, taskTitle, subject, requester, reason, nothingToDestroy })) return;
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
 			let approved = false;
@@ -2573,9 +2601,8 @@ function App() {
 				// Leave the task's view BEFORE the worktree is destroyed (same
 				// reasoning as the branch-merged flow above). routeAfterTaskClosed sends
 				// the user to their configured home (fullscreen → board, split → split
-				// task view, deselected).
-				const openMode = getTaskOpenMode();
-				const dest = routeAfterTaskClosed(routeRef.current, taskId, openMode);
+				// task view, deselected), or back to the task they opened this one from.
+				const dest = routeAfterCompletedHere(taskId);
 				if (dest) navigate(dest);
 				dispatch({ type: "clearBell", taskId });
 				trackEvent("task_moved", { to_status: "completed", agent_requested: true });
@@ -2611,7 +2638,7 @@ function App() {
 			window.removeEventListener("rpc:agentCompletionRequested", onAgentCompletionRequested);
 			window.removeEventListener(RPC_STATUS_EVENT, onRpcStatus);
 		};
-	}, [dispatch, navigate, t, keepsTaskFolder]);
+	}, [dispatch, navigate, t, keepsTaskFolder, routeAfterCompletedHere]);
 
 	// Agent-initiated CANCELLATION and RESET requests. Same blocked-CLI contract as the
 	// completion effect above, deliberately its own dialog: cancelling throws the
@@ -2657,10 +2684,15 @@ function App() {
 			requester?: ApprovalRequester;
 			notRunning?: boolean;
 			nothingToDestroy?: boolean;
+			batch?: ApprovalBatch;
 		}) {
 			await whenSensitiveProjectsKnown();
 			const request = maskSilencedRequester(pushed);
 			const { requestId, taskId, projectId, taskTitle, subject, branchKept } = request;
+			if (request.batch && addBatchRow({
+				requestId, kind: kind.toStatus === "cancelled" ? "cancel" : "reset", batch: request.batch, taskId, projectId, taskTitle, subject,
+				requester: request.requester, reason: request.reason, nothingToDestroy: request.nothingToDestroy,
+			})) return;
 			if (showing.has(requestId)) return;
 			showing.add(requestId);
 			let approved = false;
@@ -2772,6 +2804,7 @@ function App() {
 		function onAgentLaunchRequested(e: Event) {
 			const request = (e as CustomEvent).detail as AgentLaunchRequest;
 			if (resolvedRequestIds.has(request.requestId)) return;
+			if (request.batch && addBatchRow(launchBatchRow(request, request.batch))) return;
 			setAgentRequests((queue) => (
 				queue.some((r) => r.requestId === request.requestId) ? queue : [...queue, request]
 			));
@@ -2786,7 +2819,10 @@ function App() {
 		let cancelled = false;
 		function restoreLaunchRequests() {
 			startupRead("pending agent launch requests", () => api.request.getPendingAgentLaunchRequests({}), { isCancelled: () => cancelled }).then((requests) => {
-				if (!cancelled) setAgentRequests((queue) => [...queue, ...requests.filter((r) => !resolvedRequestIds.has(r.requestId) && !queue.some((q) => q.requestId === r.requestId))]);
+				if (cancelled) return;
+				const fresh = requests.filter((r) => !resolvedRequestIds.has(r.requestId));
+				const single = fresh.filter((r) => !r.batch || !addBatchRow(launchBatchRow(r, r.batch)));
+				setAgentRequests((queue) => [...queue, ...single.filter((r) => !queue.some((q) => q.requestId === r.requestId))]);
 			}).catch(ignoreStartupReadFailure);
 		}
 		window.addEventListener(RPC_STATUS_EVENT, restoreLaunchRequests);
@@ -2829,6 +2865,34 @@ function App() {
 			window.removeEventListener(RPC_STATUS_EVENT, restore);
 		};
 	}, []);
+
+	// One answer per row of a batch dialog, over the same RPC its single dialog uses.
+	const answerBatchRow = useCallback<BatchAnswer>((row, approved, { attachedRepo, launch }) => {
+		const { requestId } = row;
+		if (row.kind === "launch") {
+			if (approved && !row.launch?.sessionAction && !row.launch?.resume) trackEvent("task_moved", { to_status: "in-progress", agent_requested: true });
+			api.request.respondToAgentLaunchRequest({ requestId, approved, ...(approved && launch ? { launch } : {}) })
+				.catch((err) => console.error("respondToAgentLaunchRequest (batch) failed:", err));
+			return;
+		}
+		const respond = row.kind === "complete" ? api.request.respondToAgentCompletionRequest
+			: row.kind === "cancel" ? api.request.respondToAgentCancellationRequest
+				: api.request.respondToAgentResetRequest;
+		if (approved) trackEvent("task_moved", { to_status: row.kind === "complete" ? "completed" : row.kind === "cancel" ? "cancelled" : "todo", agent_requested: true });
+		respond({ requestId, approved, attachedRepo }).catch((err) => console.error(`answering a batch ${row.kind} request failed:`, err));
+	}, []);
+
+	// Leave a task's view BEFORE its worktree goes, as the single completion and cancel dialogs do.
+	const leaveApprovedBatchTasks = useCallback((rows: BatchRow[]) => {
+		const current = routeTaskId(routeRef.current);
+		for (const row of rows) {
+			if (row.kind === "launch") continue;
+			dispatch({ type: "clearBell", taskId: row.taskId });
+			if (row.taskId !== current) continue;
+			const dest = routeAfterTaskClosed(routeRef.current, row.taskId, getTaskOpenMode());
+			if (dest) navigate(dest);
+		}
+	}, [dispatch, navigate]);
 
 	const respondToLaunchRequest = useCallback((
 		request: AgentLaunchRequest,
@@ -3002,7 +3066,7 @@ function App() {
 			// where the task ended up is what stops a card moving on its own from
 			// reading as "the action did nothing".
 			const copy = columnAgentFailureCopy(payload, (status) => t(statusKey(status)));
-			toast.error(t(copy.key, copy.params), { taskId: payload.taskId });
+			toast.error(t(copy.key, copy.params), { taskId: payload.taskId, projectId: payload.projectId });
 		}
 		window.addEventListener("rpc:columnAgentFailed", onColumnAgentFailed);
 		return () => window.removeEventListener("rpc:columnAgentFailed", onColumnAgentFailed);
@@ -3032,13 +3096,13 @@ function App() {
 	// the real error so the user isn't left with a misleading "[session ended]".
 	useEffect(() => {
 		function onTaskPreparationFailed(e: Event) {
-			const { taskId, taskTitle, error } = (e as CustomEvent).detail as {
+			const { taskId, projectId, taskTitle, error } = (e as CustomEvent).detail as {
 				taskId: string;
 				projectId: string;
 				taskTitle: string;
 				error: string;
 			};
-			toast.error(t("kanban.taskPreparationFailed", { taskTitle, error: preparationFailureMessage(error, t) }), { taskId });
+			toast.error(t("kanban.taskPreparationFailed", { taskTitle, error: preparationFailureMessage(error, t) }), { taskId, projectId });
 		}
 		window.addEventListener("rpc:taskPreparationFailed", onTaskPreparationFailed);
 		return () => window.removeEventListener("rpc:taskPreparationFailed", onTaskPreparationFailed);
@@ -4090,18 +4154,22 @@ function App() {
 			{/* Agents block on these answers, and confirm() declines when no host is
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />
-			<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />
-			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromNotification} />
-			{agentRequestOnScreen && ("env" in agentRequestOnScreen ? (
-				<SecretRequestModal key={agentRequestOnScreen.requestId} request={agentRequestOnScreen}
-					onDone={() => setAgentRequests((queue) => queue.filter((request) => request.requestId !== agentRequestOnScreen.requestId))} />
-			) : (
-				<AgentLaunchRequestModal
-					key={agentRequestOnScreen.requestId}
-					request={agentRequestOnScreen}
-					onRespond={(approved, launch) => respondToLaunchRequest(agentRequestOnScreen, approved, launch)}
-				/>
-			))}
+			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
+			<AgentBatchRequestHost answer={answerBatchRow} onApproved={leaveApprovedBatchTasks} />
+			{/* Answering these is not the user working elsewhere: the next queued request need not wait. */}
+			<AgentRequestDialogScope>
+				<AutoHibernateSuggestions blocked={!settingsLoaded || confirmBusy || !!pendingAgentRequest} />
+				{agentRequestOnScreen && ("env" in agentRequestOnScreen ? (
+					<SecretRequestModal key={agentRequestOnScreen.requestId} request={agentRequestOnScreen}
+						onDone={() => setAgentRequests((queue) => queue.filter((request) => request.requestId !== agentRequestOnScreen.requestId))} />
+				) : (
+					<AgentLaunchRequestModal
+						key={agentRequestOnScreen.requestId}
+						request={agentRequestOnScreen}
+						onRespond={(approved, launch) => respondToLaunchRequest(agentRequestOnScreen, approved, launch)}
+					/>
+				))}
+			</AgentRequestDialogScope>
 			{/* File preview opens from Cmd/Ctrl+Click in ANY terminal, including the
 			    immersive fullscreen one, so it lives outside the chrome conditional. */}
 			{filePreview && (
@@ -4204,6 +4272,7 @@ function App() {
 							projectPath={proj.path}
 							projectName={proj.name}
 							onBack={() => navigate({ screen: "project", projectId: route.projectId })}
+							onSessionGone={() => navigate({ screen: "project", projectId: route.projectId }, { replace: true })}
 							onEditFolders={() => navigate({ screen: "project-settings", projectId: route.projectId, tab: "project" })}
 						/>
 					</div>

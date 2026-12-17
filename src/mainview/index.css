@@ -805,6 +805,13 @@ button {
 	to { transform: scale(1); opacity: 1; filter: blur(0); }
 }
 
+/* One accent ring on the completion bar after a dialog handed its ask over (motion-safe only). */
+@keyframes dev3-handoff-ring {
+	0% { outline: 2px solid rgb(var(--accent) / 0); outline-offset: 8px; }
+	25%, 70% { outline: 2px solid rgb(var(--accent) / 0.9); outline-offset: 2px; }
+	100% { outline: 2px solid rgb(var(--accent) / 0); outline-offset: 2px; }
+}
+
 /* ---- Bottom sheet (narrow-viewport primitive) ---- */
 
 @keyframes dev3-sheet-up {

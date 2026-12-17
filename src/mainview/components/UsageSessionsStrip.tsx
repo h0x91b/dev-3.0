@@ -26,7 +26,9 @@ function AttentionRow({ session, now }: { session: AgentSessionStats; now: numbe
 				className={`min-w-0 flex-1 truncate text-fg-2 ${privacy.maskClass(session.projectId)}`}
 				title={locked ? undefined : (session.taskTitle ?? undefined)}
 			>
-				{session.taskTitle}
+				{session.taskTitle && session.taskSeq != null && session.projectId
+					? <TaskSeqLink seq={session.taskSeq} projectId={session.projectId} taskId={session.taskId} label={session.taskTitle} appearance="title" />
+					: session.taskTitle}
 			</span>
 			<span className="shrink-0 whitespace-nowrap tabular-nums">
 				{reason === "cacheExpiring" ? (
