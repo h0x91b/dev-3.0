@@ -166,7 +166,7 @@
       box-shadow: 0 0 0 4px rgb(var(--dev3-success) / .12);
     }
     button, input, select, textarea { font: inherit; }
-    button {
+    button, a.button {
       padding: 8px 12px;
       border: 1px solid rgb(var(--dev3-border));
       border-radius: 10px;
@@ -175,7 +175,8 @@
       cursor: pointer;
       transition: .16s ease;
     }
-    button:hover { border-color: rgb(var(--dev3-accent) / .65); transform: translateY(-1px); }
+    a.button { display: inline-block; text-decoration: none; }
+    button:hover, a.button:hover { border-color: rgb(var(--dev3-accent) / .65); transform: translateY(-1px); }
     button:disabled { opacity: .42; cursor: default; }
     button:disabled:hover { border-color: rgb(var(--dev3-border)); transform: none; }
     button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, th:focus-visible,
@@ -183,7 +184,7 @@
       outline: 2px solid rgb(var(--dev3-accent));
       outline-offset: 2px;
     }
-    button.primary {
+    button.primary, a.button.primary {
       border-color: rgb(var(--dev3-accent-fill, var(--dev3-accent)));
       background: rgb(var(--dev3-accent-fill, var(--dev3-accent)));
       color: rgb(var(--dev3-on-accent));
@@ -193,7 +194,7 @@
     button.active {
       border-color: rgb(var(--dev3-accent) / .55);
       background: rgb(var(--dev3-accent) / .14);
-      color: rgb(var(--dev3-accent));
+      color: rgb(var(--dev3-accent-ink, var(--dev3-accent)));
     }
     /* @dev3-ui-kit:end */
     /* One opt-in hue per panel: a KPI rail, heading marker, pill, bar, and
@@ -605,15 +606,15 @@
     }
     input:where([type="checkbox"], [type="radio"]):hover { border-color: rgb(var(--dev3-accent) / .55); }
     input[type="radio"] { border-radius: 50%; }
-    input[type="radio"]:checked { border-color: rgb(var(--dev3-accent)); background: rgb(var(--dev3-accent)); box-shadow: inset 0 0 0 .33em rgb(var(--dev3-surface-raised)); }
-    input[type="checkbox"]:checked { border-color: rgb(var(--dev3-accent)); background: rgb(var(--dev3-accent)); }
+    input[type="radio"]:checked { border-color: rgb(var(--dev3-accent-fill, var(--dev3-accent))); background: rgb(var(--dev3-accent-fill, var(--dev3-accent))); box-shadow: inset 0 0 0 .33em rgb(var(--dev3-surface-raised)); }
+    input[type="checkbox"]:checked { border-color: rgb(var(--dev3-accent-fill, var(--dev3-accent))); background: rgb(var(--dev3-accent-fill, var(--dev3-accent))); }
     input[type="checkbox"]:checked::after { width: .66em; height: .33em; border: solid rgb(var(--dev3-on-accent)); border-width: 0 0 2px 2px; content: ""; transform: translateY(-1px) rotate(-45deg); }
-    input[type="checkbox"]:indeterminate { border-color: rgb(var(--dev3-accent)); background: rgb(var(--dev3-accent)); }
+    input[type="checkbox"]:indeterminate { border-color: rgb(var(--dev3-accent-fill, var(--dev3-accent))); background: rgb(var(--dev3-accent-fill, var(--dev3-accent))); }
     input[type="checkbox"]:indeterminate::after { width: .62em; border-top: 2px solid rgb(var(--dev3-on-accent)); content: ""; }
     .switch input { position: absolute; width: 1px; height: 1px; opacity: 0; }
     .switch > span { position: relative; flex: 0 0 auto; width: 3.17em; height: 1.83em; border-radius: 999px; background: rgb(var(--dev3-border)); transition: background .18s ease; }
     .switch > span::after { position: absolute; top: .25em; left: .25em; width: 1.33em; height: 1.33em; border-radius: 50%; background: rgb(var(--dev3-text-primary)); content: ""; transition: transform .18s ease; }
-    .switch input:checked + span { background: rgb(var(--dev3-accent)); }
+    .switch input:checked + span { background: rgb(var(--dev3-accent-fill, var(--dev3-accent))); }
     .switch input:checked + span::after { background: rgb(var(--dev3-on-accent)); transform: translateX(1.33em); }
     .switch input:focus-visible + span { outline: 2px solid rgb(var(--dev3-accent)); outline-offset: 2px; }
     /* @dev3-ui-kit:end */
@@ -723,7 +724,7 @@
     }
     .popover button:hover, .popover a:hover, .popover button:focus-visible, .popover a:focus-visible {
       background: rgb(var(--dev3-accent) / .14);
-      color: rgb(var(--dev3-accent));
+      color: rgb(var(--dev3-accent-ink, var(--dev3-accent)));
       transform: none;
     }
     [data-popover-trigger] .caret, [data-popover-trigger] .popover-caret { transition: transform .16s ease; }
@@ -832,7 +833,7 @@
     .pill { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; padding: 4px 8px; border-radius: 999px; font-size: .75rem; font-weight: 600; line-height: 1.2; text-align: center; white-space: nowrap; }
     .pill.success { color: rgb(var(--dev3-success)); background: rgb(var(--dev3-success) / .1); }
     .pill.warning { color: rgb(var(--dev3-warning)); background: rgb(var(--dev3-warning) / .1); }
-    .pill.accent { color: rgb(var(--dev3-accent)); background: rgb(var(--dev3-accent) / .1); }
+    .pill.accent { color: rgb(var(--dev3-accent-ink, var(--dev3-accent))); background: rgb(var(--dev3-accent) / .1); }
     .pill.danger { color: rgb(var(--dev3-danger)); background: rgb(var(--dev3-danger) / .1); }
     /* A category pill, not a verdict: it follows the panel's tone. */
     .pill.tone { color: rgb(var(--dev3-tone, var(--dev3-accent))); background: rgb(var(--dev3-tone, var(--dev3-accent)) / .12); }

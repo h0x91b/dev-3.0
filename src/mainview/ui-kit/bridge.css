@@ -11,10 +11,12 @@
 	--dev3-border: var(--border-default);
 	--dev3-accent: var(--accent);
 	--dev3-accent-fill: var(--accent-fill);
+	--dev3-accent-ink: var(--accent-emphasis);
 	--dev3-on-accent: 255 255 255;
-	--dev3-success: var(--success);
-	--dev3-warning: var(--warning);
-	--dev3-danger: var(--danger);
+	/* The kit writes text in these, so they take the app's ink tokens, not its fills. */
+	--dev3-success: var(--success-strong);
+	--dev3-warning: var(--warning-strong);
+	--dev3-danger: var(--danger-strong);
 	--dev3-shadow: 0 0 0;
 	--dev3-z-overlay: 900;
 }

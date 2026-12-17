@@ -6,6 +6,7 @@ import { KIT_SCOPE, buildKitCss, extractKitRegions, readKitTokens, scopeCss } fr
 const root = resolve(import.meta.dirname, "../../../..");
 const appCss = readFileSync(resolve(root, "src/assets/artifact-template/app.css"), "utf8");
 const bridgeCss = readFileSync(resolve(root, "src/mainview/ui-kit/bridge.css"), "utf8");
+const appTokensCss = readFileSync(resolve(root, "src/mainview/index.css"), "utf8");
 const kitCss = buildKitCss(appCss);
 
 describe("scoping the UI kit's CSS (H7)", () => {
@@ -61,7 +62,7 @@ describe("the UI kit built from the artifact starter's app.css", () => {
 	it("carries every control the harness renders with kit classes", () => {
 		for (const selector of [
 			"button", "button.primary", "button.ghost", "button:focus-visible", "textarea", ".card", ".status", ".dot",
-			".pill", ".pill.success", ".pill.warning", ".pill.accent", ".pill.danger", ".popover", ".popover button",
+			".pill", ".pill.success", ".pill.warning", ".pill.accent", ".pill.danger", ".popover", ".popover button", "a.button", "a.button.primary",
 		]) {
 			expect(kitCss, selector).toMatch(new RegExp(`${KIT_SCOPE.replace(/[().]/g, "\\$&")} ${selector.replace(/\./g, "\\.")}[ ,:{]`));
 		}
@@ -69,5 +70,59 @@ describe("the UI kit built from the artifact starter's app.css", () => {
 
 	it("keeps report-only styling out of the app", () => {
 		expect(kitCss).not.toMatch(/\.evidence-|\.kpi|\.chart-host|\.toast|\.section-nav/);
+	});
+
+	describe("text the kit writes in a status token stays readable in every app theme", () => {
+		type Rgb = [number, number, number];
+		const block = (css: string, selector: string) => {
+			const start = css.indexOf(`${selector} {`);
+			if (start === -1) throw new Error(`no ${selector} block`);
+			return css.slice(start, css.indexOf("\n}", start));
+		};
+		const triplets = (body: string) => Object.fromEntries(
+			[...body.matchAll(/(--[\w-]+):\s*(\d+) (\d+) (\d+);/g)].map((m) => [m[1], [Number(m[2]), Number(m[3]), Number(m[4])] as Rgb]),
+		);
+		const light = triplets(block(appTokensCss, '[data-theme="light"]'));
+		const themes: Record<string, Record<string, Rgb>> = {
+			dark: triplets(block(appTokensCss, '[data-theme="dark"]')),
+			light,
+			beige: { ...light, ...triplets(block(appTokensCss, '[data-theme="light"][data-palette="beige"]')) },
+		};
+		const bridge = Object.fromEntries([...block(bridgeCss, ".dev3-ui").matchAll(/(--dev3-[\w-]+):\s*var\((--[\w-]+)\)/g)].map((m) => [m[1], m[2]]));
+		const luminance = (rgb: Rgb) => {
+			const [r, g, b] = rgb.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+			return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+		};
+		const contrast = (a: Rgb, b: Rgb) => {
+			const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+			return (hi + 0.05) / (lo + 0.05);
+		};
+		const over = (base: Rgb, tint: Rgb, alpha: number): Rgb => base.map((v, i) => v * (1 - alpha) + tint[i] * alpha) as Rgb;
+		const STATUS = /^--dev3-(accent|accent-ink|success|warning|danger)$/;
+		const inkRules = kitCss.split("\n").flatMap((rule) => {
+			const ink = /[{;] color: rgb\(var\((--dev3-[\w-]+)(?:, var\((--dev3-[\w-]+)\))?\)\)/.exec(rule);
+			if (!ink || !STATUS.test(ink[1])) return [];
+			const tint = /background: rgb\(var\((--dev3-[\w-]+)\) \/ ([.\d]+)\)/.exec(rule);
+			return [{ rule: rule.slice(0, 60), ink: bridge[ink[1]] ? ink[1] : ink[2], tint: tint?.[1], alpha: Number(tint?.[2] ?? 0) }];
+		});
+
+		it("finds the kit's status-coloured text", () => {
+			expect(inkRules.map((r) => r.rule).join("\n")).toMatch(/\.pill\.warning/);
+			expect(inkRules.length).toBeGreaterThanOrEqual(6);
+		});
+
+		for (const [theme, tokens] of Object.entries(themes)) {
+			it(`reaches 4.5:1 in ${theme}`, () => {
+				const failures = inkRules.flatMap(({ rule, ink, tint, alpha }) => {
+					const text = tokens[bridge[ink]];
+					return ["--surface-raised", "--surface-elevated"].flatMap((surface) => {
+						const paper = tint ? over(tokens[surface], tokens[bridge[tint]], alpha) : tokens[surface];
+						const ratio = contrast(text, paper);
+						return ratio < 4.5 ? [`${rule} on ${surface}: ${ratio.toFixed(2)}:1`] : [];
+					});
+				});
+				expect(failures).toEqual([]);
+			});
+		}
 	});
 });

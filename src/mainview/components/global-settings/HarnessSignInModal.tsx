@@ -14,12 +14,11 @@ import { toast } from "../../toast";
 import { useFocusTrap } from "../../utils/useFocusTrap";
 import { registerOverlayLayer } from "../../utils/overlay-layers";
 
-const PRESS = "transition-[opacity,color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
 /** The dialog's controls are UI kit controls: the panel carries `.dev3-ui`. */
 const PRIMARY = "primary px-3.5 text-sm";
 const SECONDARY = "ghost px-3.5 text-sm";
-/** A link that reads as the primary button; the kit styles buttons only. */
-const PRIMARY_LINK = `px-3.5 py-2 rounded-xl bg-accent-fill text-white text-sm font-medium hover:bg-accent-fill-hover ${PRESS}`;
+/** A link that reads as the primary button: the kit's anchor button. */
+const PRIMARY_LINK = "button primary px-3.5 text-sm";
 
 function errorText(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
