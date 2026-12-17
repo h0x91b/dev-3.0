@@ -18,7 +18,7 @@ import { auxPurposeOfCommand } from "./task-aux-panes";
 import { nativeTaskPaneCommands, nativeTaskPanesState } from "./native-task-panes";
 import { PANE_RUN_VERB } from "./pane-run-store";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
-import { PANE_SPLIT_LAYOUT_FORMAT, taskSessionName, tmux, TmuxError } from "./tmux";
+import { PANE_SPLIT_LAYOUT_FORMAT, taskSessionName, tmux, TmuxError, type TmuxFormatRow } from "./tmux";
 
 export interface PaneRunSplitTarget {
 	/** The pane to split; on tmux a `%N` id, on native a SplitTree pane id. */
@@ -80,14 +80,12 @@ function mainHalfHasRoom(window: MainHalfWindow): boolean {
 	return !!grid && grid.columns.every((column) => column.width >= PANE_SPLIT_MIN_COLS && column.rows.every((rows) => rows >= PANE_SPLIT_MIN_ROWS));
 }
 
-const readSessionRows = ({ task, socket }: PaneRunPlacementRequest) =>
-	tmux.listPanes(PANE_SPLIT_LAYOUT_FORMAT, { target: taskSessionName(task.id), scope: "session", socket });
-type SessionRows = Awaited<ReturnType<typeof readSessionRows>>;
+type SessionRows = TmuxFormatRow<typeof PANE_SPLIT_LAYOUT_FORMAT>[];
 
 /** The session's panes, or the `unplanned` answer when tmux cannot list them. */
-async function listSessionRows(request: PaneRunPlacementRequest): Promise<SessionRows | Extract<PaneRunSplitDecision, { kind: "unplanned" }>> {
+async function listSessionRows({ task, socket }: PaneRunPlacementRequest): Promise<SessionRows | Extract<PaneRunSplitDecision, { kind: "unplanned" }>> {
 	try {
-		return await readSessionRows(request);
+		return await tmux.listPanes(PANE_SPLIT_LAYOUT_FORMAT, { target: taskSessionName(task.id), scope: "session", socket });
 	} catch (err) {
 		if (err instanceof TmuxError) return { kind: "unplanned", reason: `tmux could not list the session's panes: ${err.stderr || err.message}` };
 		throw err;
