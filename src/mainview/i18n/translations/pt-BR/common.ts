@@ -803,6 +803,7 @@ const common = {
 	"imageViewer.comments": "Comentários",
 	"imageViewer.annotateHintOff": "Ative para marcar na imagem pontos, caixas, elipses e setas para o agente",
 	"imageViewer.annotateHintPlaying": "Pause o vídeo e depois clique ou arraste no quadro para marcá-lo",
+	"imageViewer.annotateHintFresh": "Reproduza o vídeo ou escolha uma ferramenta para marcar este primeiro quadro",
 	"imageViewer.annotateHint.point": "Clique na imagem para colocar um ponto numerado",
 	"imageViewer.annotateHint.box": "Arraste na imagem para desenhar uma caixa · Shift a deixa quadrada",
 	"imageViewer.annotateHint.ellipse": "Arraste na imagem para circular algo · Shift a deixa redonda",

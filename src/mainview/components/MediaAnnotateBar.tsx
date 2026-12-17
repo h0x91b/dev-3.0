@@ -8,8 +8,8 @@ import Tooltip from "./Tooltip";
 const ICON = "'JetBrainsMono Nerd Font Mono'";
 const EASE = "duration-150 ease-[cubic-bezier(0.2,0,0,1)]";
 
-/** What a gesture on the stage can do right now. */
-export type AnnotateSurface = "ready" | "playing" | "none";
+/** What a gesture on the stage can do right now; "fresh" is a never-played clip, whose first click plays it. */
+export type AnnotateSurface = "ready" | "playing" | "fresh" | "none";
 
 interface MediaAnnotateBarProps {
 	on: boolean;
@@ -34,9 +34,11 @@ export default function MediaAnnotateBar({ on, onToggle, tool, onTool, surface, 
 		? t("imageViewer.annotateHintOff")
 		: surface === "playing"
 			? t("imageViewer.annotateHintPlaying")
-			: surface === "ready"
-				? t(`imageViewer.annotateHint.${tool}`)
-				: null;
+			: surface === "fresh"
+				? t("imageViewer.annotateHintFresh")
+				: surface === "ready"
+					? t(`imageViewer.annotateHint.${tool}`)
+					: null;
 	return (
 		<div
 			role="toolbar"

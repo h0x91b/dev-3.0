@@ -66,6 +66,7 @@ export function markerFromGesture(tool: ReviewMarkerKind, start: { x: number; y:
 	if (tool === "point" || travel < DRAG_THRESHOLD_PX) return { x: start.x, y: start.y };
 	if (tool === "arrow") return { kind: "arrow", x: round(end.x), y: round(end.y), fx: start.x, fy: start.y };
 	const to = square ? squareEnd(start, end, picture) : end;
+	if (Math.hypot((to.x - start.x) * picture.width, (to.y - start.y) * picture.height) < DRAG_THRESHOLD_PX) return { x: start.x, y: start.y };
 	const w = Math.abs(to.x - start.x);
 	const h = Math.abs(to.y - start.y);
 	return { kind: tool, x: round((start.x + to.x) / 2), y: round((start.y + to.y) / 2), w: round(w), h: round(h) };
@@ -193,15 +194,18 @@ interface ReviewMarkerLayerProps {
 /**
  * Numbered markers — points, boxes, ellipses, arrows — over an image or a paused video
  * frame. They are stored as 0..1 of the picture, so they land on the same pixel
- * at any size, in fullscreen and with letterboxing. A point is placed on press;
- * a box, ellipse or arrow is dragged out (Shift keeps a box square and an ellipse round). Markers of the comment being written can be
- * selected and removed (click the number, then × or Delete); stored ones are only drawn.
+ * at any size, in fullscreen and with letterboxing. A point is placed on press
+ * (on touch: on a tap, so a swipe still scrolls a tall picture); a box, ellipse or
+ * arrow is dragged out (Shift keeps a box square and an ellipse round). Markers of the
+ * comment being written can be selected and removed (click the number, then × or
+ * Delete); stored ones are only drawn.
  */
 export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placing, tool, selected, onSelect, onAdd, onRemove }: ReviewMarkerLayerProps) {
 	const t = useT();
 	const selectedRef = useRef<HTMLButtonElement | null>(null);
 	useEffect(() => { selectedRef.current?.focus(); }, [selected]);
 	const [drag, setDrag] = useState<{ start: { x: number; y: number }; end: { x: number; y: number }; square: boolean } | null>(null);
+	const tapRef = useRef<{ id: number; spot: { x: number; y: number }; clientX: number; clientY: number } | null>(null);
 
 	const pointIn = (el: HTMLElement, clientX: number, clientY: number) => {
 		const rect = el.getBoundingClientRect();
@@ -221,11 +225,16 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 			data-placing={placing ? "true" : undefined}
 			data-tool={placing ? tool : undefined}
 			className={`absolute select-none ${placing ? "cursor-crosshair" : "pointer-events-none"}`}
-			style={{ left: box.left, top: box.top, width: box.width, height: box.height, touchAction: placing ? "none" : undefined }}
+			// The point tool leaves one-finger panning to the browser; a deliberately picked drag tool needs the finger.
+			style={{ left: box.left, top: box.top, width: box.width, height: box.height, touchAction: placing ? (tool === "point" ? "pan-x pan-y" : "none") : undefined }}
 			onPointerDown={placing ? (e) => {
 				if (e.button !== 0 || e.target !== e.currentTarget) return;
 				const start = normalisedSpot(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
 				if (!start) return;
+				if (tool === "point" && e.pointerType === "touch") {
+					tapRef.current = { id: e.pointerId, spot: start, clientX: e.clientX, clientY: e.clientY };
+					return;
+				}
 				e.preventDefault();
 				if (tool === "point") { onAdd(start); return; }
 				e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -236,13 +245,20 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 				const square = e.shiftKey;
 				setDrag((current) => (current ? { ...current, end, square } : current));
 			} : undefined}
-			onPointerUp={drag ? (e) => {
+			onPointerUp={placing ? (e) => {
+				const tap = tapRef.current;
+				if (tap && tap.id === e.pointerId) {
+					tapRef.current = null;
+					if (Math.hypot(e.clientX - tap.clientX, e.clientY - tap.clientY) < DRAG_THRESHOLD_PX) onAdd(tap.spot);
+					return;
+				}
+				if (!drag) return;
 				const end = pointIn(e.currentTarget, e.clientX, e.clientY);
 				const { start } = drag;
 				setDrag(null);
 				onAdd(markerFromGesture(tool, start, end, box, e.shiftKey));
 			} : undefined}
-			onPointerCancel={() => setDrag(null)}
+			onPointerCancel={() => { tapRef.current = null; setDrag(null); }}
 		>
 			<MarkerShapes markers={shapes} box={box} />
 			{preview && markerKind(preview) !== "point" && <MarkerShapes markers={[{ marker: preview, tone: "draft", key: "preview" }]} box={box} dashed />}

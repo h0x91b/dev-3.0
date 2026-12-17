@@ -854,6 +854,7 @@ const common = {
 	"imageViewer.comments": "Комментарии",
 	"imageViewer.annotateHintOff": "Включите, чтобы отметить на картинке точки, рамки, эллипсы и стрелки для агента",
 	"imageViewer.annotateHintPlaying": "Поставьте видео на паузу, затем кликните или протяните по кадру, чтобы отметить",
+	"imageViewer.annotateHintFresh": "Запустите видео или выберите инструмент, чтобы отметить первый кадр",
 	"imageViewer.annotateHint.point": "Кликните по картинке — появится пронумерованная точка",
 	"imageViewer.annotateHint.box": "Протяните по картинке — получится рамка · Shift делает квадрат",
 	"imageViewer.annotateHint.ellipse": "Протяните по картинке, чтобы обвести · Shift делает круг",

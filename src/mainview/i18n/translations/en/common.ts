@@ -789,6 +789,7 @@ const common = {
 	"imageViewer.comments": "Comments",
 	"imageViewer.annotateHintOff": "Switch on to mark the picture with points, boxes, ellipses and arrows for the agent",
 	"imageViewer.annotateHintPlaying": "Pause the video, then click or drag on the frame to mark it",
+	"imageViewer.annotateHintFresh": "Play the video, or pick a tool to mark this first frame",
 	"imageViewer.annotateHint.point": "Click the picture to drop a numbered point",
 	"imageViewer.annotateHint.box": "Drag on the picture to draw a box · Shift keeps it square",
 	"imageViewer.annotateHint.ellipse": "Drag on the picture to circle something · Shift keeps it round",

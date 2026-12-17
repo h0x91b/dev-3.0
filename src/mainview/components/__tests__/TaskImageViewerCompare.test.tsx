@@ -77,6 +77,44 @@ describe("TaskImageViewer A/B compare — images", () => {
 		expect(screen.queryByTestId("image-viewer-comment")).toBeNull();
 	});
 
+	describe("a --vs pair arriving while the viewer is open", () => {
+		const ONE = img("one", "v1.png");
+		const TWO = img("two", "v2.png", { compareWith: "one" });
+		const viewer = (images: SharedImage[], newIds: string[]) => (
+			<I18nProvider>
+				<TaskImageViewer images={images} initialIndex={0} onClose={vi.fn()} newIds={newIds} taskId="t1" projectId="p1" task={{ id: "t1", review: [] } as never} />
+			</I18nProvider>
+		);
+
+		it("enters compare when the comments aside is merely open, with nothing drafted", async () => {
+			const { rerender } = render(viewer([ONE], []));
+			await screen.findByTestId("viewer-main-image");
+			await userEvent.click(screen.getByTestId("image-viewer-comment"));
+			expect(screen.getByTestId("image-viewer-comment")).toHaveAttribute("aria-pressed", "true");
+			rerender(viewer([ONE, TWO], ["two"]));
+			expect(await screen.findByTestId("compare-stage")).toBeInTheDocument();
+		});
+
+		it("keeps the stage while a marker is drafted on the picture", async () => {
+			const { rerender } = render(viewer([ONE], []));
+			const picture = (await screen.findByTestId("viewer-main-image")) as HTMLImageElement;
+			const rect = () => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+			Object.defineProperty(picture, "naturalWidth", { value: 400, configurable: true });
+			Object.defineProperty(picture, "naturalHeight", { value: 300, configurable: true });
+			picture.getBoundingClientRect = rect;
+			(picture.parentElement as HTMLElement).getBoundingClientRect = rect;
+			fireEvent.load(picture);
+			const layer = screen.getByTestId("review-markers");
+			layer.getBoundingClientRect = rect;
+			fireEvent.pointerDown(layer, { button: 0, clientX: 100, clientY: 60 });
+			expect(screen.getAllByTestId("review-marker")).toHaveLength(1);
+			rerender(viewer([ONE, TWO], ["two"]));
+			await act(async () => {});
+			expect(screen.queryByTestId("compare-stage")).toBeNull();
+			expect(screen.getAllByTestId("review-marker")).toHaveLength(1);
+		});
+	});
+
 	it("wipes with a divider that the keyboard moves, clipping B to its right", async () => {
 		renderViewer(IMAGES, 1);
 		key("v", "KeyV");

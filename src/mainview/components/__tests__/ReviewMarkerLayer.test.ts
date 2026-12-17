@@ -52,4 +52,11 @@ describe("review marker geometry", () => {
 		// Shift does not change a point or an arrow.
 		expect(markerFromGesture("arrow", start, { x: 0.75, y: 0.25 }, picture, true)).toEqual({ kind: "arrow", x: 0.75, y: 0.25, fx: 0.25, fy: 0.5 });
 	});
+
+	it("falls back to a point when Shift squeezes a drag from the edge to nothing", () => {
+		const picture = { width: 800, height: 400 };
+		// From the bottom or the right edge, the room past it is zero: the square would have no size at all.
+		expect(markerFromGesture("box", { x: 0.5, y: 1 }, { x: 0.75, y: 1 }, picture, true)).toEqual({ x: 0.5, y: 1 });
+		expect(markerFromGesture("ellipse", { x: 1, y: 0.5 }, { x: 1, y: 0.1 }, picture, true)).toEqual({ x: 1, y: 0.5 });
+	});
 });

@@ -123,6 +123,9 @@ function usePausedTime(video: HTMLVideoElement | null): number | null {
 	return time;
 }
 
+// Before this playhead a never-played clip still shows its first frame (primeFirstFrame seeks a hair in).
+const FRESH_FRAME_TIME = 0.05;
+
 // Above this height/width ratio an image is "tall" (e.g. a full-page capture) —
 // object-contain would squash it into a useless sliver, so we default such
 // images to fill-width + vertical scroll instead.
@@ -339,7 +342,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		}
 		const fresh = new Set(ids.filter((id) => !seen.has(id)));
 		const playing = playerRef.current !== null && !playerRef.current.paused;
-		if (fresh.size === 0 || commentMode || playing || menu) return;
+		const drafting = imageDraft || pendingMoment !== null || draftMarks.length > 0;
+		if (fresh.size === 0 || drafting || playing || menu) return;
 		const b = [...media].reverse().find((item) => fresh.has(item.id) && item.compareWith && pairedPartner(media, item));
 		if (b) enterCompare(b);
 	// Arrivals are what this reacts to; the rest is read at that moment.
@@ -348,15 +352,26 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const fps = useVideoFrameRate(clip === "video" ? videoEl : null, current?.id ?? null);
 	const frameHold = useFrameStepHold(clip === "video" ? videoEl : null, fps);
 	const pausedTime = usePausedTime(clip === "video" ? videoEl : null);
+	// A clip never played and still on its first frame takes the first click as Play, not as a marker.
+	// Playing it, or asking for annotating (M, a tool key, the strip), opens the frame for marking.
+	const [armedClipId, setArmedClipId] = useState<string | null>(null);
+	const armClip = useCallback(() => { if (current) setArmedClipId(current.id); }, [current]);
+	useEffect(() => {
+		if (!videoEl) return;
+		videoEl.addEventListener("play", armClip);
+		return () => videoEl.removeEventListener("play", armClip);
+	}, [videoEl, armClip]);
+	const freshFrame = clip === "video" && pausedTime !== null && pausedTime < FRESH_FRAME_TIME && armedClipId !== current?.id;
 	const commentAtPlayhead = useCallback(() => {
 		const video = playerRef.current;
 		if (!canComment || clip !== "video" || !(video instanceof HTMLVideoElement)) return;
 		video.pause();
+		armClip();
 		const time = video.currentTime;
 		setPendingMoment({ time, frame: fps === null ? null : frameAt(time, fps), fps });
 		setActiveCommentId(null);
 		setCommentMode(true);
-	}, [canComment, clip, fps]);
+	}, [canComment, clip, fps, armClip]);
 	// The moment a timeline comment points at: a clip comment's, or a video compare's.
 	const momentOf = (comment: ReviewComment): { time: number; frame: number | null; fps: number | null } | null => {
 		const anchor = comment.anchor;
@@ -384,10 +399,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		const moment = comment ? momentOf(comment) : null;
 		if (!moment || !(video instanceof HTMLVideoElement)) return;
 		video.pause();
+		armClip();
 		video.currentTime = moment.frame !== null && moment.fps ? frameSeekTime(moment.frame, moment.fps, video.duration) : moment.time;
 	// momentOf is pure.
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [timelineComments, restoreCompareView]);
+	}, [timelineComments, restoreCompareView, armClip]);
 	const markers = useMemo<VideoMarker[]>(() => timelineComments.flatMap((comment, i) => {
 		const moment = momentOf(comment);
 		if (!moment) return [];
@@ -418,16 +434,17 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		writeAnnotatePref(next);
 		if (!next) { setSelectedMark(null); return; }
 		const video = playerRef.current;
-		if (clip === "video" && video instanceof HTMLVideoElement) returnToDraftFrame(video);
+		if (clip === "video" && video instanceof HTMLVideoElement) { armClip(); returnToDraftFrame(video); }
 		focusStage();
-	}, [canComment, clip, annotatePref, returnToDraftFrame, focusStage]);
+	}, [canComment, clip, annotatePref, returnToDraftFrame, focusStage, armClip]);
 	// P / B / E / A pick a tool and switch annotating on, so a tool key is all it takes to start.
 	const chooseMarkTool = useCallback((kind: ReviewMarkerKind) => {
 		if (!canComment || clip === "audio") return;
 		setMarkTool(kind);
-		if (!annotatePref) toggleAnnotate();
-		else focusStage();
-	}, [canComment, clip, annotatePref, toggleAnnotate, focusStage]);
+		if (!annotatePref) { toggleAnnotate(); return; }
+		if (clip === "video") armClip();
+		focusStage();
+	}, [canComment, clip, annotatePref, toggleAnnotate, focusStage, armClip]);
 	// Set by the click that starts a draft, so markers left from an older one never join it.
 	const draftStartedRef = useRef(false);
 	useEffect(() => { if (!pendingMoment) draftStartedRef.current = false; }, [pendingMoment]);
@@ -490,7 +507,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			return [{ commentId: comment.id, points: anchor.points, active: comment.id === activeCommentId }];
 		});
 	}, [pausedTime, videoComments, fps, activeCommentId]);
-	const showFrameMarks = clip === "video" && videoBox !== null && pausedTime !== null && (annotate || showDraftMarks || savedFrameMarks.length > 0);
+	const framePlacing = annotate && !freshFrame;
+	const showFrameMarks = clip === "video" && videoBox !== null && pausedTime !== null && (framePlacing || showDraftMarks || savedFrameMarks.length > 0);
 	// Compare: stored markers land on the version they were placed on, found by file id, so a swap keeps them right.
 	const compareSaved = useMemo<Record<CompareSide, SavedMarks[]>>(() => {
 		if (!comparing || !current || compareComments.length === 0) return NO_MARKS;
@@ -508,7 +526,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	}, [comparing, current, compareComments, pausedTime, fps, activeCommentId, t]);
 	const compareSavedShown = compareSaved.a.length + compareSaved.b.length > 0;
 	const compareDraftShown = clip === "video" ? showDraftMarks : draftMarks.length > 0;
-	const comparePlacing = annotate && (clip !== "video" || pausedTime !== null);
+	const comparePlacing = clip === "video" ? framePlacing && pausedTime !== null : annotate;
 	// Images show their stored markers in comment mode only: shown markers switch zoom off.
 	const compareMarking: CompareMarking | undefined = canComment && comparing ? {
 		visible: comparePlacing || ((compareDraftShown || compareSavedShown) && (clip === "video" || commentMode)),
@@ -997,7 +1015,10 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	});
 	const activateImageComment = (id: string) => { setActiveCommentId(id); setCommentMode(true); setImageDraft(false); setDraftMarks([]); setSelectedMark(null); };
 	const annotateSurface: AnnotateSurface = clip === "video"
-		? (pausedTime !== null && (comparing || videoBox !== null) ? "ready" : "playing")
+		? (isRemoved || isError || clipError ? "none"
+			: pausedTime === null ? "playing"
+			: freshFrame ? "fresh"
+			: comparing || videoBox !== null ? "ready" : "playing")
 		: comparing || imageReady ? "ready" : "none";
 	const commentsHere = comparing ? compareComments : clip === "video" ? videoComments : imageComments;
 	const copyLabel = t(clip === "audio" ? "imageViewer.copyAudioPath" : clip === "video" ? "imageViewer.copyVideoPath" : "imageViewer.copyPath");
@@ -1316,7 +1337,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								box={videoBox}
 								draft={showDraftMarks ? draftMarks : []}
 								saved={savedFrameMarks}
-								placing={annotate}
+								placing={framePlacing}
 								tool={markTool}
 								selected={selectedMark}
 								onSelect={setSelectedMark}

@@ -450,6 +450,28 @@ describe("TaskImageViewer comment mode", () => {
 		expect(screen.getByTestId("image-review-composer")).toHaveTextContent("one.png · 1 marker");
 	});
 
+	it("leaves a one-finger swipe to scrolling and drops a point on a tap, so a tall picture still scrolls on touch", async () => {
+		renderCommentable({ id: "t1" });
+		await screen.findByTestId("viewer-main-image");
+		stubLayout();
+		const layer = markerLayer();
+		expect(layer.style.touchAction).toBe("pan-x pan-y");
+		// A swipe the browser took for a scroll: no marker, whether it ends in a cancel or a far pointerup.
+		fireEvent.pointerDown(layer, { button: 0, clientX: 100, clientY: 200, pointerId: 7, pointerType: "touch" });
+		fireEvent.pointerCancel(layer, { pointerId: 7, pointerType: "touch" });
+		fireEvent.pointerDown(layer, { button: 0, clientX: 100, clientY: 200, pointerId: 8, pointerType: "touch" });
+		fireEvent.pointerUp(layer, { clientX: 100, clientY: 80, pointerId: 8, pointerType: "touch" });
+		expect(markerNumbers()).toEqual([]);
+		// A tap marks where the finger first landed.
+		fireEvent.pointerDown(layer, { button: 0, clientX: 100, clientY: 60, pointerId: 9, pointerType: "touch" });
+		expect(markerNumbers()).toEqual([]);
+		fireEvent.pointerUp(layer, { clientX: 102, clientY: 61, pointerId: 9, pointerType: "touch" });
+		expect(markerNumbers()).toEqual([1]);
+		// A drag tool is picked on purpose and takes the finger for drawing.
+		fireEvent.keyDown(window, { key: "b", code: "KeyB" });
+		expect(markerLayer().style.touchAction).toBe("none");
+	});
+
 	it("remembers switching annotating off, which frees the picture, and M switches it back on", async () => {
 		const user = userEvent.setup();
 		renderCommentable({ id: "t1" });
@@ -1691,6 +1713,41 @@ describe("TaskImageViewer video review", () => {
 			expect(comment.anchor).not.toHaveProperty("still");
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			expect(reviewApi().setReviewCommentStill).not.toHaveBeenCalled();
+		});
+
+		it("takes the first click on a never-played clip as Play, and marks the frame once it has played", async () => {
+			const { video } = await renderClip();
+			stageVideo(video);
+			expect(screen.getByTestId("annotate-toggle")).toHaveAttribute("aria-checked", "true");
+			expect(screen.getByTestId("annotate-hint")).toHaveTextContent("Play the video, or pick a tool to mark this first frame");
+			expect(screen.queryByTestId("review-markers")).toBeNull();
+			expect(screen.queryByTestId("annotate-stage-ring")).toBeNull();
+			const play = vi.spyOn(video, "play").mockResolvedValue(undefined);
+			fireEvent.click(video);
+			expect(play).toHaveBeenCalledTimes(1);
+			fireEvent(video, new Event("play"));
+			fireEvent(video, new Event("pause"));
+			expect(markerLayer()).toHaveAttribute("data-placing", "true");
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
+			expect(markerNumbers()).toEqual([1]);
+		});
+
+		it("lets a tool key mark a never-played clip's first frame without playing it", async () => {
+			const { video } = await renderClip();
+			stageVideo(video);
+			expect(screen.queryByTestId("review-markers")).toBeNull();
+			fireEvent.keyDown(window, { key: "p", code: "KeyP" });
+			expect(markerLayer()).toHaveAttribute("data-placing", "true");
+			expect(screen.getByTestId("annotate-hint")).toHaveTextContent("Click the picture to drop a numbered point");
+			fireEvent.pointerDown(markerLayer(), { button: 0, clientX: 200, clientY: 90 });
+			expect(markerNumbers()).toEqual([1]);
+		});
+
+		it("says nothing about pausing a clip that cannot play", async () => {
+			const { video } = await renderClip();
+			fireEvent.error(video);
+			expect(await screen.findByTestId("viewer-media-error")).toBeInTheDocument();
+			expect(screen.getByTestId("annotate-hint")).toBeEmptyDOMElement();
 		});
 
 		it("shows a stored comment's markers when its moment is paused on, and hides them while playing", async () => {
