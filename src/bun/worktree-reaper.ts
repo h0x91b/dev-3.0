@@ -155,15 +155,17 @@ export async function reapWorktreeProcesses(
 	return { reaped: pids, leftovers };
 }
 
-const WORKTREES_ROOT = `${DEV3_HOME}/worktrees`;
+/** Terminal and harness task dirs alike: a harness task's leftovers are just as orphaned. */
+const WORKTREES_ROOTS: readonly string[] = [`${DEV3_HOME}/worktrees`, `${DEV3_HOME}/harness-worktrees`];
 
 /**
  * The task short id inside a worktree path, or null when the path is not one.
  * Layout is frozen (see the on-disk invariants in AGENTS.md):
  * `~/.dev3.0/worktrees/<project-slug>/<taskId8>/worktree/...`. Exported for tests.
  */
-export function taskShortIdFromWorktreePath(cwd: string, root = WORKTREES_ROOT): string | null {
-	if (!cwd.startsWith(`${root}/`)) return parseInProjectTaskPath(cwd)?.shortId ?? null;
+export function taskShortIdFromWorktreePath(cwd: string, roots: string | readonly string[] = WORKTREES_ROOTS): string | null {
+	const root = (typeof roots === "string" ? [roots] : roots).find((r) => cwd.startsWith(`${r}/`));
+	if (!root) return parseInProjectTaskPath(cwd)?.shortId ?? null;
 	const segments = cwd.slice(root.length + 1).split("/");
 	// [slug, taskId8, ...]; `uploads` / `shared-artifacts` / `live-artifacts` siblings have no id.
 	const shortId = segments[1];
@@ -191,7 +193,7 @@ export function selectOrphanGroups(
 	cwds: Map<number, string>,
 	info: Pick<ProcessInfoResult, "tree" | "resources" | "cmdlines">,
 	activeShortIds: Set<string>,
-	root = WORKTREES_ROOT,
+	root: string | readonly string[] = WORKTREES_ROOTS,
 ): WorktreeOrphanGroup[] {
 	const parents = new Map<number, number>();
 	for (const [ppid, children] of info.tree) {

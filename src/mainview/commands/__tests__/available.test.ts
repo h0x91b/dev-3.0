@@ -1,11 +1,12 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { availableCommands as filterCommands } from "../available";
 import { BUILTIN_COMMANDS_PLUGIN } from "../builtins";
-import { getCommandsRegistry, type CommandContext } from "../registry";
+import { getCommandsRegistry, type CommandContext, type PaletteCommand } from "../registry";
 import { applyBuiltinPlugins } from "../../plugins/runtime";
 import { setAgentTrafficEnabledForTests } from "../../agent-traffic-flag";
 import { shortcutById } from "../../keymap";
 
+const categoryOf = (c: PaletteCommand) => (c.origin === "builtin" ? c.category : undefined);
 const registered = () => getCommandsRegistry().list().map((entry) => entry.def);
 const availableCommands = (ctx: CommandContext) => filterCommands(registered(), ctx);
 
@@ -62,8 +63,8 @@ describe("availableCommands", () => {
 	it("hides git, dev-server, run-script, and project-terminal commands for a virtual (Operations) project", () => {
 		const cmds = availableCommands({ hasProject: true, hasTask: true, isVirtual: true });
 		const ids = cmds.map((c) => c.id);
-		expect(cmds.some((c) => c.category === "git")).toBe(false);
-		expect(cmds.some((c) => c.category === "devserver")).toBe(false);
+		expect(cmds.some((c) => categoryOf(c) === "git")).toBe(false);
+		expect(cmds.some((c) => categoryOf(c) === "devserver")).toBe(false);
 		expect(ids).not.toContain("builtin:task-run-script");
 		// Project terminal would throw "Project path does not exist" on a virtual
 		// board (its synthetic path is created lazily per-task) — hide it too.
@@ -77,8 +78,8 @@ describe("availableCommands", () => {
 
 	it("keeps git/dev-server/run-script/project-terminal commands for a normal (git) project", () => {
 		const cmds = availableCommands({ hasProject: true, hasTask: true, isVirtual: false });
-		expect(cmds.some((c) => c.category === "git")).toBe(true);
-		expect(cmds.some((c) => c.category === "devserver")).toBe(true);
+		expect(cmds.some((c) => categoryOf(c) === "git")).toBe(true);
+		expect(cmds.some((c) => categoryOf(c) === "devserver")).toBe(true);
 		expect(cmds.map((c) => c.id)).toContain("builtin:task-run-script");
 		expect(cmds.map((c) => c.id)).toContain("builtin:term-toggle-project-terminal");
 	});
@@ -86,10 +87,10 @@ describe("availableCommands", () => {
 	it("hides only git and import commands when the project's git workflow is off", () => {
 		const cmds = availableCommands({ hasProject: true, hasTask: true, gitless: true });
 		const ids = cmds.map((c) => c.id);
-		expect(cmds.some((c) => c.category === "git")).toBe(false);
-		expect(cmds.some((c) => c.category === "import")).toBe(false);
+		expect(cmds.some((c) => categoryOf(c) === "git")).toBe(false);
+		expect(cmds.some((c) => categoryOf(c) === "import")).toBe(false);
 		// The folder is real, so its terminal, scripts and dev server stay.
-		expect(cmds.some((c) => c.category === "devserver")).toBe(true);
+		expect(cmds.some((c) => categoryOf(c) === "devserver")).toBe(true);
 		expect(ids).toContain("builtin:task-run-script");
 		expect(ids).toContain("builtin:term-toggle-project-terminal");
 	});
@@ -121,7 +122,7 @@ describe("command shortcuts", () => {
 	beforeAll(() => applyBuiltinPlugins([], [BUILTIN_COMMANDS_PLUGIN]));
 
 	it("every shortcutId names a real keymap entry", () => {
-		const linked = registered().filter((c) => c.shortcutId);
+		const linked = registered().flatMap((c) => (c.origin === "builtin" && c.shortcutId ? [c] : []));
 		expect(linked.length).toBeGreaterThan(0);
 		for (const command of linked) expect(shortcutById(command.shortcutId!), command.id).toBeDefined();
 	});

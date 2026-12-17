@@ -90,8 +90,8 @@ export interface DevServerStatus {
 	tmuxSocket: string;
 	/** tmux only — empty on a native task, which has no tmux session of any kind. */
 	taskSessionName: string;
-	/** Which terminal backend hosts these dev servers. */
-	backend: TaskPaneBackendKind;
+	/** Which terminal backend hosts these dev servers; `headless` for a dev3 task, which has no terminal. */
+	backend: TaskPaneBackendKind | "headless";
 	/** Every pool port of the task: the positional block first, then the named ones. */
 	assignedPorts: number[];
 	/** The task's named ports and the pool port each resolved to — every server gets all of them. */

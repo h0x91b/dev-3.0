@@ -9,6 +9,7 @@ import type { GlobalSettings } from "./global-settings";
 import { taskUsesWorktree, type Project } from "./project";
 import type { Label } from "./labels-columns";
 import { getTaskOverview, taskSeqLabel } from "./task-display";
+import type { ApprovalBatch } from "../approval-batch";
 import type { ApprovalReason } from "../approval-reason";
 
 /** One row of the Launch modal: the agent + configuration to run, plus the
@@ -64,13 +65,21 @@ export interface LaunchAfter {
 	/** Prerequisite seq at arm time, for the card chip and CLI output. */
 	seq: number;
 	until: LaunchAfterUntil;
-	/** `--agent`/`--config` given at arm time; absent means the default agent. */
+	/**
+	 * `--agent`/`--config` given at arm time. Absent: the agent, config and
+	 * account the prerequisite ran on, else the default agent.
+	 */
 	variant?: LaunchVariant | null;
 	/**
 	 * The agent that armed it. Absent means a person at a terminal, whose launch
 	 * fires directly; an agent's launch goes through the launch approval dialog.
 	 */
 	armedBy?: AgentMessageSource | null;
+	/**
+	 * A person ticked "Start without asking" on an agent-armed condition: it
+	 * fires without the approval dialog. Only the board sets it; a re-arm drops it.
+	 */
+	preApproved?: boolean;
 	/** ISO timestamp of arming. */
 	armedAt: string;
 }
@@ -117,6 +126,8 @@ export interface PendingMergeOffer {
 
 /** Another task whose agent asks for this task's approval, with its board (seqs are per board). */
 export interface ApprovalRequester {
+	/** The asking task, so the dialog's `#seq` opens exactly it. */
+	taskId?: string;
 	seq: number;
 	/** Set when another task shares the asker's seq, so the dialog says "#7-2" the way the board does. */
 	variantIndex?: number;
@@ -141,6 +152,8 @@ export interface AgentCompletionRequest {
 	subject: TaskDialogSubject;
 	/** Why the agent asks (`--reason`), plain text. */
 	reason?: ApprovalReason;
+	/** Asked together with other tasks by one CLI call: shown in one batch dialog. */
+	batch?: ApprovalBatch;
 	/** Set when another task's agent asks, not this task's own. */
 	requester?: ApprovalRequester;
 	/** Not running and no worktree: approving deletes nothing. */
@@ -169,6 +182,8 @@ export interface AgentCancellationRequest {
 	branchKept?: boolean;
 	/** Why the agent asks (`--reason`), plain text. */
 	reason?: ApprovalReason;
+	/** Asked together with other tasks by one CLI call: shown in one batch dialog. */
+	batch?: ApprovalBatch;
 	/** Set when another task's agent asks, not this task's own. */
 	requester?: ApprovalRequester;
 	/** The task is not running (To Do and the like). */
@@ -207,6 +222,10 @@ export interface AgentLaunchRequest {
 	scratch: boolean;
 	requesterSeq: number;
 	requesterTitle: string;
+	/** The asking task, so the dialog's `#requesterSeq` opens exactly it. Absent for a sender. */
+	requesterTaskId?: string;
+	/** The asking task's board id: streamer mode masks its title and reason when that board is sensitive. */
+	requesterProjectId?: string;
 	/**
 	 * Set when a registered external sender asked (`--as-sender`) rather than a
 	 * task: the dialog names it instead of `#requesterSeq`. Self-asserted on a
@@ -236,6 +255,8 @@ export interface AgentLaunchRequest {
 	autoApproveAt: number | null;
 	/** Why the requester asks (`--reason`), plain text; the dialog already names who asked. */
 	reason?: ApprovalReason;
+	/** Asked together with other tasks by one CLI call: shown in one batch dialog. */
+	batch?: ApprovalBatch;
 }
 
 /**

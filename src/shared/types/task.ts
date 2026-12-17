@@ -105,6 +105,8 @@ export interface Task {
 	 */
 	titleEditedByUser?: boolean;
 	status: TaskStatus;
+	/** The failed turn hit a usage limit. Only valid while parked in Has Questions. */
+	usageLimit?: { resetsAt?: number };
 	/**
 	 * Task importance {@link TaskPriority}, `P0` (highest) … `P4` (lowest). The
 	 * topmost sort key on the board and sidebar (strict bands). Shared across a
@@ -148,6 +150,8 @@ export interface Task {
 	 * account the usage-balanced router picked.
 	 */
 	accountId?: string | null;
+	/** A dev3 task's harness account label, stamped with `accountId` at launch, so a removed account can still be named. */
+	accountLabel?: string | null;
 	/** AWS profile entry picked for a Bedrock agent (see LaunchVariant). Persisted so
 	 *  Retry, respawn and recovery launch on the same AWS account. */
 	bedrockProfile?: string | null;

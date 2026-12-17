@@ -24,6 +24,7 @@ vi.mock("../../preparation-runtime", () => ({
 		trackedProcessesExited: Promise.resolve(),
 		reentrant: false,
 	})),
+	markCurrentPreparationTree: vi.fn(),
 	reportCurrentPreparationStage: vi.fn(),
 	withTaskPreparationRunId: vi.fn(),
 }));

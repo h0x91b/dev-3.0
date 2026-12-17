@@ -212,6 +212,15 @@ function moveTransition(
 		&& target.customColumnId === state.column.customColumnId
 	) {
 		if (event.preparation) return unchanged(state);
+		if (event.usageLimit && !state.facts.hibernated) {
+			return {
+				next: state,
+				effects: [
+					effect({ type: "persistColumn", column: target, patch: "status", guards: event.guards, usageLimit: event.usageLimit }, "abort"),
+					effect({ type: "push", message: "taskUpdated", view: "current" }),
+				],
+			};
+		}
 		if (!event.taskPatch) return unchanged(state);
 		return {
 			next: state,
@@ -441,7 +450,12 @@ function moveTransition(
 	const nextRuntime = state.runtime.phase === "idle" && ACTIVE_STATUSES.has(target.status) && state.facts.hasWorktree
 		? { phase: "running" } as const
 		: state.runtime;
-	const launchAgentNow = state.runtime.phase !== "preparing" && event.launchColumnAgent !== false;
+	// A status change inside the custom column the card already sits in does not enter that column.
+	const staysInCustomColumn = target.customColumnId !== null && target.customColumnId === state.column.customColumnId;
+	const launchAgentNow = state.runtime.phase !== "preparing" && event.launchColumnAgent !== false && !staysInCustomColumn;
+	const patch = event.target.status
+		? (event.target.customColumnId === undefined ? "statusOnly" : "status")
+		: "custom";
 	return {
 		next: { ...state, column: target, runtime: nextRuntime },
 		effects: [
@@ -451,9 +465,8 @@ function moveTransition(
 			effect({
 				type: "persistColumn",
 				column: target,
-				patch: event.target.status
-					? (event.target.customColumnId === undefined ? "statusOnly" : "status")
-					: "custom",
+				...(patch === "status" && event.usageLimit ? { usageLimit: event.usageLimit } : {}),
+				patch,
 				guards: event.guards,
 				runtime: nextRuntime,
 			}, "abort"),
@@ -812,6 +825,7 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 					...(!event.columnReserved
 						? [effect({ type: "notifyStatusChange", from: event.origin.status, to: state.column.status })]
 						: []),
+					...(event.origin.status === "todo" ? [effect({ type: "queueLaunchPrompt" })] : []),
 					effect({ type: "launchColumnAgent", column: state.column }),
 				],
 			};

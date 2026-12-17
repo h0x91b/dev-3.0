@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import type { AccountPickReason, AssessedAccount, AutoAccountPreview } from "../../shared/account-routing";
-import type { AgentAccountKind } from "../../shared/agent-accounts";
+import { autoCandidateCount, buildRoutableAccounts, type AccountPickReason, type AssessedAccount, type AutoAccountPreview } from "../../shared/account-routing";
+import type { AgentAccountKind, AgentAccountsState, RoutableAccountKind } from "../../shared/agent-accounts";
 import { isRoutableAccountKind } from "../../shared/agent-accounts";
 import { formatResetDelta } from "../../shared/rate-limits";
 import type { useT } from "../i18n";
@@ -16,11 +16,18 @@ export function autoCandidateTotal(preview: AutoAccountPreview | null): number {
 	return preview ? preview.assessed.filter((a) => !NEVER_AUTO.has(a.status)).length : 0;
 }
 
+/** The Auto row earns its place at two distinct subscription logins, and keeps it while it is the default. */
+export function autoRowEarned(state: AgentAccountsState, kind: RoutableAccountKind): boolean {
+	return state[kind].autoDefault === true || autoCandidateCount(buildRoutableAccounts(kind, state, null)) >= 2;
+}
+
 /** What Auto would pick right now, refreshed on every new limit reading. */
 export function useAutoAccountPreview(
 	kind: AgentAccountKind | null,
 	projectId: string | undefined,
 	enabled: boolean,
+	/** The preset's model: agy limits are read per model family. */
+	model?: string | null,
 ): AutoAccountPreview | null {
 	const [preview, setPreview] = useState<AutoAccountPreview | null>(null);
 	const routable = isRoutableAccountKind(kind);
@@ -30,7 +37,7 @@ export function useAutoAccountPreview(
 		const load = () => {
 			// Promise.resolve also absorbs a missing RPC on plain-object api mocks.
 			Promise.resolve()
-				.then(() => api.request.previewAutoAccount({ kind: kind as AgentAccountKind, projectId: projectId ?? null }))
+				.then(() => api.request.previewAutoAccount({ kind: kind as AgentAccountKind, projectId: projectId ?? null, ...(model ? { model } : {}) }))
 				.then((next) => {
 					if (!cancelled) setPreview(next ?? null);
 				})
@@ -44,7 +51,7 @@ export function useAutoAccountPreview(
 			window.removeEventListener("rpc:agentRateLimitsUpdated", load);
 			window.removeEventListener("dev3:agentAccountsChanged", load);
 		};
-	}, [enabled, routable, kind, projectId]);
+	}, [enabled, routable, kind, projectId, model]);
 	return enabled && routable ? preview : null;
 }
 

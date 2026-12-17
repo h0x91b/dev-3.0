@@ -9,14 +9,13 @@ import {
 import { ALL_LOCALES, type Locale } from "./types";
 import type { TranslationKey } from "./translations/en";
 import en from "./translations/en";
-import ru from "./translations/ru";
-import es from "./translations/es";
+import { LOCALE_DICTIONARIES } from "./dictionaries";
 import { interpolate, getPluralForm } from "./interpolate";
 import { markMissingKey, warnMissingKey } from "./missing-key";
 
 const STORAGE_KEY = "dev3-locale";
 
-const translationSets: Record<Locale, Record<string, string>> = { en, ru, es };
+const translationSets = LOCALE_DICTIONARIES;
 
 export type TFunction = {
 	(key: TranslationKey, vars?: Record<string, string | number>): string;
@@ -38,6 +37,12 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 /** Live snapshot of the provider's `t`, kept for pure non-React modules that
  *  cannot call a hook (see `translate` below). */
 let activeT: TFunction | null = null;
+let activeLocale: Locale = "en";
+
+/** The provider's locale, for pure modules that hold only a `t` (a slot item's `title(t)`). */
+export function currentLocale(): Locale {
+	return activeLocale;
+}
 
 /** Locale-aware lookup for pure modules (e.g. `utils/agentPicker.ts`) that
  *  produce user-facing labels but hold no React context. Components must keep
@@ -55,6 +60,13 @@ export function translate(
 	return vars ? interpolate(template, vars) : template;
 }
 
+/** A lookup in one named locale, whatever the UI shows now: for text stored once in every language (a palette title). */
+export function translateIn(locale: Locale, key: TranslationKey, vars?: Record<string, string | number>): string {
+	const template = translationSets[locale][key] ?? (en as Record<string, string>)[key];
+	if (template === undefined) return markMissingKey(key);
+	return vars ? interpolate(template, vars) : template;
+}
+
 /**
  * The language the environment asks for, if we speak it.
  *
@@ -63,12 +75,16 @@ export function translate(
  * ordered by the user's own preference, so the first hit wins — a machine set to
  * Spanish-then-English gets Spanish, and the reverse gets English.
  */
+function primarySubtag(tag: string): string {
+	return tag.toLowerCase().split("-")[0];
+}
+
 function detectLocale(): Locale | null {
 	const nav = typeof navigator === "undefined" ? undefined : navigator;
 	const requested = nav?.languages?.length ? nav.languages : nav?.language ? [nav.language] : [];
 	for (const tag of requested) {
-		const primary = String(tag).toLowerCase().split("-")[0];
-		const match = ALL_LOCALES.find((locale) => locale === primary);
+		const primary = primarySubtag(String(tag));
+		const match = ALL_LOCALES.find((locale) => primarySubtag(locale) === primary);
 		if (match) return match;
 	}
 	return null;
@@ -84,7 +100,7 @@ function detectLocale(): Locale | null {
  */
 export function resolveInitialLocale(): Locale {
 	const saved = localStorage.getItem(STORAGE_KEY);
-	if (saved === "en" || saved === "ru" || saved === "es") return saved;
+	if (saved && (ALL_LOCALES as string[]).includes(saved)) return saved as Locale;
 	return detectLocale() ?? "en";
 }
 
@@ -146,6 +162,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 	};
 
 	activeT = t;
+	activeLocale = locale;
 	// A fresh object per render would re-render every translated component whenever the provider does.
 	const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
 

@@ -19,11 +19,13 @@ export interface OpenFilePreviewDetail {
 	line?: number;
 	/** Owning task, so the preview's toasts can name where they came from. */
 	taskId?: string;
+	/** "opener": on close the keyboard stays with the opener that remains on screen, not the task terminal. */
+	returnFocus?: "opener";
 }
 
-export function openFilePreview(path: string, line?: number, taskId?: string): void {
+export function openFilePreview(path: string, line?: number, taskId?: string, returnFocus?: OpenFilePreviewDetail["returnFocus"]): void {
 	window.dispatchEvent(
-		new CustomEvent<OpenFilePreviewDetail>(OPEN_FILE_PREVIEW_EVENT, { detail: { path, line, taskId } }),
+		new CustomEvent<OpenFilePreviewDetail>(OPEN_FILE_PREVIEW_EVENT, { detail: { path, line, taskId, returnFocus } }),
 	);
 }
 

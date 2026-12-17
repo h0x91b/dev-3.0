@@ -1,4 +1,5 @@
 import type { AgentLaunchRequest, Project, Task } from "../shared/types";
+import type { ApprovalBatch } from "../shared/approval-batch";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { agentLaunchAutoApproveMs, buildTaskDialogSubject, DEFAULT_PRIORITY, getTaskTitle } from "../shared/types";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../shared/external-senders";
@@ -10,12 +11,12 @@ import { getPushMessage } from "./rpc-handlers/shared-pure";
 /** Who asked: another task's agent, or a registered external sender. */
 export type LaunchRequester = Task | ExternalSenderRequester;
 
-/** The dialog's "asked by" fields. A sender has no seq, so the dialog names it instead. */
-export function launchRequesterFields(requester: LaunchRequester): Pick<AgentLaunchRequest, "requesterSeq" | "requesterTitle" | "requesterSender"> {
+/** The dialog's "asked by" fields. A sender has no seq or board, so the dialog names it instead. */
+export function launchRequesterFields(requester: LaunchRequester): Pick<AgentLaunchRequest, "requesterSeq" | "requesterTitle" | "requesterSender" | "requesterTaskId" | "requesterProjectId"> {
 	if (isExternalSenderRequester(requester)) {
 		return { requesterSeq: 0, requesterTitle: requester.label, requesterSender: requester };
 	}
-	return { requesterSeq: requester.seq, requesterTitle: getTaskTitle(requester) };
+	return { requesterSeq: requester.seq, requesterTitle: getTaskTitle(requester), requesterTaskId: requester.id, requesterProjectId: requester.projectId };
 }
 
 /** Who asked, as `dev3 approvals list` reports it. */
@@ -62,6 +63,8 @@ export async function askSessionApproval(opts: {
 	alreadyPending: string;
 	/** Why the requester asks (`--reason`). */
 	reason?: ApprovalReason;
+	/** Set when one CLI call asked for several tasks at once: the dialog groups them. */
+	batch?: ApprovalBatch;
 }): Promise<SessionApprovalAnswer> {
 	const { project, task, requester } = opts;
 	const push = getPushMessage();
@@ -80,6 +83,7 @@ export async function askSessionApproval(opts: {
 		scratch: false, ...launchRequesterFields(requester),
 		subject, defaultPriority: task.priority ?? DEFAULT_PRIORITY,
 		canAddVariants: false, autoApproveAt, ...opts.subject, ...reasonField,
+		...(opts.batch ? { batch: opts.batch } : {}),
 	};
 	setAgentLaunchDialog(request);
 	push("agentLaunchRequested", request);

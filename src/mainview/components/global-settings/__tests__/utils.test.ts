@@ -4,6 +4,7 @@ import { OMP_APPROVAL_MODE } from "../../../../shared/agent-adapters/omp-flags";
 import {
 	AUTO_DIFF_VIEW_WIDTH_THRESHOLD,
 	buildCommandPreview,
+	keepDraftExternalApps,
 	normalizeExternalApps,
 	reorderToTarget,
 	resolveAutoDiffViewMode,
@@ -390,5 +391,36 @@ describe("global-settings utils", () => {
 			const { envLine } = buildCommandPreview("claude", config, undefined, undefined, undefined, catalog);
 			expect(envLine).toContain("ANTHROPIC_BASE_URL=http://my-own-proxy");
 		});
+	});
+});
+
+// A pushed snapshot never holds a row still being typed (bun stores only launchable apps); adopting it must not delete it.
+describe("keepDraftExternalApps", () => {
+	const saved = { id: "s1", name: "Fork", macAppName: "Fork" };
+	it("keeps blank and unsavable rows from the local copy after the host's own", () => {
+		const blank = { id: "d1", name: "Mine", macAppName: "" };
+		const path = { id: "d2", name: "Path", macAppName: "/Applications/X.app" };
+		const merged = keepDraftExternalApps(
+			{ externalApps: [saved, blank, path] } as never,
+			{ externalApps: [saved], theme: "dark" } as never,
+		);
+		expect(merged.externalApps).toEqual([saved, blank, path]);
+		expect(merged.theme).toBe("dark");
+	});
+
+	it("keeps a row edited into an unsavable value in its place, so the saved order never swaps", () => {
+		const calc = { id: "s2", name: "Calc", macAppName: "Calculator" };
+		const editing = { ...saved, macAppName: "/Applications/Fork.app" };
+		const merged = keepDraftExternalApps(
+			{ externalApps: [calc, editing, { id: "s3", name: "Zed2", macAppName: "Zed" }] } as never,
+			{ externalApps: [calc, { id: "s3", name: "Zed2", macAppName: "Zed" }, { id: "s4", name: "New", macAppName: "Nova" }] } as never,
+		);
+		expect(merged.externalApps?.map((app) => app.id)).toEqual(["s2", "s1", "s3", "s4"]);
+		expect(merged.externalApps?.[1]).toBe(editing);
+	});
+
+	it("takes the host's list as is when nothing is being typed, so a removal elsewhere sticks", () => {
+		const host = { externalApps: [] } as never;
+		expect(keepDraftExternalApps({ externalApps: [saved] } as never, host)).toBe(host);
 	});
 });

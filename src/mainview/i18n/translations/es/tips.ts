@@ -220,7 +220,7 @@ const tips = {
 	"tip.terminalPathLinks.title": "Abre archivos que menciona el agente",
 	"tip.terminalPathLinks.body": "⌘-clic (Ctrl en Linux) en una ruta del terminal la previsualiza en dev3; en el ajuste puedes elegir abrirla o mostrarla.",
 	"tip.cliDoctorWorktrees.title": "Recupera gigas de worktrees",
-	"tip.cliDoctorWorktrees.body": "Ejecuta `dev3 doctor --worktrees` para ver qué guarda ~/.dev3.0 en disco; añade --prune-orphans para borrar carpetas sin tarea.",
+	"tip.cliDoctorWorktrees.body": "Ejecuta `dev3 doctor --worktrees` para ver qué guarda ~/.dev3.0 en disco; añade --prune-orphans para borrar carpetas sin tarea, conversaciones de dev3 incluidas.",
 	"tip.shareArtifactLink.title": "Comparte un informe como enlace",
 	"tip.shareArtifactLink.body": "Pide al agente que comparta un artefacto: publica el informe como gist secreto y devuelve un enlace que puedes abrir en el móvil.",
 	"tip.modelCatalogRoles.title": "Mezcla modelos en un agente",
@@ -235,6 +235,8 @@ const tips = {
 	"tip.remoteSelfUpdate.body": "Un servidor `dev3 remote` instala actualizaciones solo cuando la máquina está tranquila y conserva su enlace público — o ejecuta `dev3 update` tú mismo.",
 	"tip.renameTerminalWindow.title": "Pon nombre a tus pestañas",
 	"tip.renameTerminalWindow.body": "Haz doble clic en una pestaña sobre la terminal (o pulsa F2) para renombrarla; el nombre se queda hasta que lo borres.",
+	"tip.shiftSelectQuotes.title": "Cita con Shift",
+	"tip.shiftSelectQuotes.body": "Mantén Shift y selecciona texto en la terminal: llega al prompt del agente como cita > lista para tu comentario.",
 };
 
 export default tips;

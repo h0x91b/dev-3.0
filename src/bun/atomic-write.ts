@@ -28,7 +28,7 @@ const TRANSIENT_WRITE_ERROR_CODES = new Set(["ENOENT", "EPERM", "EACCES", "EBUSY
  * Lives in its own module so every data-layer sibling (data.ts,
  * automations-data.ts, task-blobs.ts) can use it without importing each other.
  */
-export async function atomicWriteFile(filePath: string, content: string): Promise<void> {
+export async function atomicWriteFile(filePath: string, content: string | Uint8Array): Promise<void> {
 	for (let attempt = 0; ; attempt++) {
 		const tmpPath = `${filePath}.tmp-${process.pid}-${atomicWriteSeq++}`;
 		try {

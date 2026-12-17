@@ -431,6 +431,15 @@ describe("pty-server", () => {
 			activeSessions.splice(activeSessions.indexOf(id), 1);
 		});
 
+		it("kills the dev3-pt session of a Repo key the map does not hold", () => {
+			mockSpawn.mockClear();
+			destroySession("project-abcdef12-3456-7890");
+			const killCall = mockSpawn.mock.calls.find(
+				(c) => Array.isArray(c[0]) && c[0].includes("kill-session"),
+			);
+			expect(killCall![0]).toContain("dev3-pt-abcdef12");
+		});
+
 		it("kills tmux session even when not in memory map (fallback socket)", () => {
 			mockSpawn.mockClear();
 

@@ -8,7 +8,7 @@ import { rejectUnknownFlags } from "../flag-validation";
 import { exitError, exitUsage, printTable } from "../output";
 import { sendRequest } from "../socket-client";
 import { readStdin } from "../stdin";
-import { resolveArtifactSource } from "./show-artifact";
+import { artifactReuseLine, resolveArtifactSource } from "./show-artifact";
 
 const USAGE = `Usage:
   dev3 live publish <report-dir | file.html> [asset...] [--title "..."]   Create or replace the task's live page (no versions)
@@ -86,8 +86,9 @@ export async function handleLive(subcommand: string | undefined, args: ParsedArg
 			const { htmlPath, assetPaths } = resolveArtifactSource(html, assets);
 			const params: Record<string, unknown> = { ...target(args, context), htmlPath, assetPaths };
 			if (args.flags.title?.trim()) params.title = args.flags.title.trim();
-			const result = await request<{ taskId: string; liveArtifact: LiveArtifact }>(socketPath, "live.publish", params);
+			const result = await request<{ taskId: string; liveArtifact: LiveArtifact; reusedAssets?: number; reusedBytes?: number }>(socketPath, "live.publish", params);
 			process.stdout.write(`Live page ${describePage(result.liveArtifact)} published to task ${result.taskId.slice(0, 8)}.\n`);
+			process.stdout.write(artifactReuseLine(result));
 			return;
 		}
 		case "adopt": {

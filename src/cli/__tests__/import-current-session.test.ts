@@ -18,6 +18,10 @@ import { projectSlug } from "../../shared/conversation-search-core";
 import { projectPathCandidates } from "../../bun/conversation-import";
 import { projectOwningCwd } from "../context";
 import { resolveImportTarget } from "../commands/conversations";
+import { requireTestSandbox } from "../../../test-isolation";
+
+// beforeEach deletes these store files, so the data root must be a sandbox.
+requireTestSandbox();
 
 const PROJECTS_FILE = `${resolveDev3Home()}/projects.json`;
 const VIRTUAL_PROJECTS_FILE = `${resolveDev3Home()}/virtual-projects.json`;

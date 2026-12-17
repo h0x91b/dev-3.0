@@ -7,7 +7,7 @@ export const DEFAULT_AUTO_HIBERNATE_CONFIRM_MINUTES = 30;
 
 export interface AutoHibernateSuggestion {
 	id: string;
-	tasks: Array<{ taskId: string; projectId: string; title: string; projectName: string; lastActivityAt: number; timeoutMinutes: number }>;
+	tasks: Array<{ taskId: string; projectId: string; seq?: number; title: string; projectName: string; lastActivityAt: number; timeoutMinutes: number }>;
 	autoConfirmAt: number | null;
 	held: boolean;
 }

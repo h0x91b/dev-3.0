@@ -18,7 +18,16 @@ import { lstatSync, readdirSync, readFileSync, rmSync, statSync, type Dirent } f
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { projectStorageKey } from "../../shared/project-storage-key";
-import { legacyProjectDataDir, projectTasksFile, projectWorktreesRoot } from "../../shared/project-storage";
+import {
+	HARNESS_TASKS_FILE_NAME,
+	TASKS_FILE_NAME,
+	harnessDataRoot,
+	legacyProjectDataDir,
+	projectHarnessWorktreesRoot,
+	projectHarnessTasksFile,
+	projectTasksFile,
+	projectWorktreesRoot,
+} from "../../shared/project-storage";
 import { DEV3_HOME } from "../../bun/paths";
 
 /** How a task directory relates to the task records dev3 still has. */
@@ -76,6 +85,25 @@ export interface WorktreeEntry {
 	recommendation: string;
 }
 
+/**
+ * A dev3 task's conversation folder (`<project data>/harness/<task id>/`): the only copy of its conversation, so it
+ * is kept until its task is deleted. Only an orphan, whose task record is gone, is ever pruned, and only by
+ * `--prune-orphans`; the daily cleanup never touches one. See decisions/2026/12/12/dev3-conversation-retention.md.
+ */
+export interface ConversationFolderEntry {
+	projectName: string | null;
+	slug: string;
+	taskId: string;
+	dir: string;
+	seq: string | null;
+	taskStatus: string | null;
+	/** No task record names this id, and every record file was read in full. */
+	orphaned: boolean;
+	/** An orphan changed within {@link CONVERSATION_ORPHAN_MIN_AGE_HOURS}: kept until older. */
+	recentlyChanged: boolean;
+	bytes: number;
+}
+
 export interface ProjectWorktreeTotals {
 	projectName: string | null;
 	slug: string;
@@ -96,6 +124,15 @@ export interface WorktreeReport {
 	roots: string[];
 	/** True when none of the candidate roots exists; `roots` then names the home one. */
 	rootMissing: boolean;
+	/** dev3 tasks' conversation folders (doctor only); their sizes are not in `totalBytes`, prunable orphans are in `totalReclaimableBytes`. */
+	conversations: ConversationFolderEntry[];
+	/** Record files that exist but could not be read in full: while any is listed, no conversation folder is an orphan. */
+	conversationRecordsUnreadable: string[];
+}
+
+export interface WorktreeReportOptions {
+	/** List dev3 conversation folders too. The daily cleanup never prunes them, so it skips the scan. */
+	conversations?: boolean;
 }
 
 /** Everything the scan and the prune touch outside themselves, injectable for tests. */
@@ -261,7 +298,8 @@ export interface RawTask {
 	sharedImages?: Array<{ storedPath?: string; pinnedAt?: number }>;
 	sharedVideos?: Array<{ storedPath?: string; pinnedAt?: number }>;
 	sharedAudio?: Array<{ storedPath?: string; pinnedAt?: number }>;
-	sharedArtifacts?: Array<{ storedPath?: string }>;
+	sharedArtifacts?: Array<{ storedPath?: string; previousVersions?: Array<{ storedPath?: string }> }>;
+	liveArtifact?: { page?: { storedPath?: string } };
 }
 
 /** Projects from both files; a virtual ("Operations") project has no worktrees. */
@@ -284,8 +322,10 @@ export function readProjects(deps: Pick<WorktreeScanDeps, "dev3Home" | "readFile
 
 function readTasksFile(deps: Pick<WorktreeScanDeps, "readFile">, file: string): RawTask[] {
 	try {
-		const parsed = JSON.parse(deps.readFile(file)) as RawTask[];
-		return Array.isArray(parsed) ? parsed : [];
+		// An imported harness file is an envelope, `{ importedInto, records }`.
+		const parsed = JSON.parse(deps.readFile(file)) as RawTask[] | { records?: unknown };
+		const records = Array.isArray(parsed) ? parsed : parsed?.records;
+		return Array.isArray(records) ? (records as RawTask[]) : [];
 	} catch {
 		return [];
 	}
@@ -296,11 +336,81 @@ function readTasksFile(deps: Pick<WorktreeScanDeps, "readFile">, file: string): 
  * The live file comes last so its records win over the copy a switch left behind.
  */
 export function readTasks(deps: Pick<WorktreeScanDeps, "dev3Home" | "readFile">, project: RawProject): RawTask[] {
-	const files = new Set([
-		`${legacyProjectDataDir(deps.dev3Home, project.path)}/tasks.json`,
-		projectTasksFile(deps.dev3Home, project),
-	]);
-	return [...files].flatMap((file) => readTasksFile(deps, file));
+	return taskRecordFiles(deps.dev3Home, project).flatMap((file) => readTasksFile(deps, file));
+}
+
+function taskRecordFiles(dev3Home: string, project: RawProject): string[] {
+	// Unfiltered on purpose: a dev3 task hidden by its setting still owns its dir. The harness file only until imported.
+	const legacy = legacyProjectDataDir(dev3Home, project.path);
+	return [
+		...new Set([
+			`${legacy}/${TASKS_FILE_NAME}`,
+			`${legacy}/${HARNESS_TASKS_FILE_NAME}`,
+			projectTasksFile(dev3Home, project),
+			projectHarnessTasksFile(dev3Home, project),
+		]),
+	];
+}
+
+/** Records of one file, `[]` when it does not exist, null when it exists but cannot be read in full. */
+function readRecordsStrict(deps: Pick<WorktreeScanDeps, "readFile" | "exists">, file: string, key: "id" | "path"): Record<string, unknown>[] | null {
+	let text: string;
+	try {
+		text = deps.readFile(file);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException)?.code;
+		if (code === "ENOENT" || code === "ENOTDIR") return [];
+		return code === undefined && !deps.exists(file) ? [] : null;
+	}
+	try {
+		const parsed = JSON.parse(text) as unknown;
+		const records = Array.isArray(parsed) ? parsed : (parsed as { records?: unknown } | null)?.records;
+		if (!Array.isArray(records)) return null;
+		const ok = records.every((r) => r !== null && typeof r === "object" && typeof (r as Record<string, unknown>)[key] === "string");
+		return ok ? (records as Record<string, unknown>[]) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Who owns a conversation folder: every task id any project records, or the files that make it unknowable. */
+interface ConversationOwnership {
+	tasksById: Map<string, RawTask>;
+	unreadable: string[];
+}
+
+/**
+ * Strict, unlike {@link readTasks}: a conversation folder is the only copy, so a record file that exists but cannot
+ * be read (a parse error, EACCES, a shape a newer build wrote) makes ownership unknown, never "no owner" (review 2589 B1).
+ */
+function readConversationOwnership(deps: Pick<WorktreeScanDeps, "dev3Home" | "readFile" | "exists">): ConversationOwnership {
+	const unreadable: string[] = [];
+	const projects: RawProject[] = [];
+	for (const file of [`${deps.dev3Home}/projects.json`, `${deps.dev3Home}/virtual-projects.json`]) {
+		const records = readRecordsStrict(deps, file, "path");
+		if (records) projects.push(...(records as unknown as RawProject[]));
+		else unreadable.push(file);
+	}
+	const tasksById = new Map<string, RawTask>();
+	for (const project of projects) {
+		for (const file of taskRecordFiles(deps.dev3Home, project)) {
+			const records = readRecordsStrict(deps, file, "id");
+			if (!records) unreadable.push(file);
+			else for (const task of records as unknown as RawTask[]) tasksById.set(task.id.toLowerCase(), task);
+		}
+	}
+	return { tasksById, unreadable: [...new Set(unreadable)] };
+}
+
+/** An orphan younger than this is kept: a crash-left folder loses nothing by waiting, a just-created task's would. */
+export const CONVERSATION_ORPHAN_MIN_AGE_HOURS = 24;
+
+/** True when the folder or anything in it changed within the minimum orphan age, or its age cannot be read. */
+function changedRecently(deps: WorktreeScanDeps, dir: string): boolean {
+	const own = deps.mtimeMs(dir);
+	if (own === null) return true;
+	const newest = deps.walkFiles(dir).reduce((max, file) => Math.max(max, file.changedMs), own);
+	return deps.now - newest < CONVERSATION_ORPHAN_MIN_AGE_HOURS * 60 * 60 * 1000;
 }
 
 /** Newest of the task's own timestamps — the closest thing to "last activity". */
@@ -391,27 +501,90 @@ function recommend(entry: Omit<WorktreeEntry, "recommendation">): string {
 	}
 }
 
+const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Every dev3 conversation folder in every project's data dir, both storage layouts. A folder is an orphan only when
+ * its id is in NO project's records: a move copies before it deletes, so a crash leaves a folder its task still owns.
+ * While any record file cannot be read, nothing is an orphan.
+ */
+function collectConversationFolders(deps: WorktreeScanDeps, projects: RawProject[]): { conversations: ConversationFolderEntry[]; unreadable: string[] } {
+	const { tasksById, unreadable } = readConversationOwnership(deps);
+	const found: Array<Omit<ConversationFolderEntry, "bytes">> = [];
+	const seen = new Set<string>();
+	for (const project of projects) {
+		const roots = new Set([`${legacyProjectDataDir(deps.dev3Home, project.path)}/harness`, harnessDataRoot(deps.dev3Home, project)]);
+		for (const root of roots) {
+			let names: string[];
+			try {
+				names = deps.listDirs(root);
+			} catch {
+				continue;
+			}
+			for (const name of names.filter((n) => TASK_ID.test(n)).sort()) {
+				const dir = join(root, name);
+				if (seen.has(dir)) continue;
+				seen.add(dir);
+				const task = tasksById.get(name.toLowerCase()) ?? null;
+				const orphaned = !task && unreadable.length === 0;
+				found.push({
+					projectName: project.name ?? null,
+					slug: projectStorageKey(project.path),
+					taskId: name,
+					dir,
+					seq: task?.seq === undefined || task?.seq === null ? null : String(task.seq),
+					taskStatus: task?.status ?? null,
+					orphaned,
+					recentlyChanged: orphaned && changedRecently(deps, dir),
+				});
+			}
+		}
+	}
+	const sizes = found.length > 0 ? deps.dirSizes(found.map((f) => f.dir)) : new Map<string, number>();
+	return { conversations: found.map((f) => ({ ...f, bytes: sizes.get(f.dir) ?? 0 })), unreadable };
+}
+
+function prunableOrphan(c: ConversationFolderEntry): boolean {
+	return c.orphaned && !c.recentlyChanged;
+}
+
+function sumOrphanBytes(conversations: ConversationFolderEntry[]): number {
+	return conversations.reduce((sum, c) => sum + (prunableOrphan(c) ? c.bytes : 0), 0);
+}
+
 /** Scan every project's worktree root and classify every task directory. */
-export function collectWorktreeReport(deps: WorktreeScanDeps): WorktreeReport {
+export function collectWorktreeReport(deps: WorktreeScanDeps, options: WorktreeReportOptions = {}): WorktreeReport {
 	const homeRoot = `${deps.dev3Home}/worktrees`;
+	// Where unreleased builds put harness task dirs; imported tasks still live there.
+	const harnessHomeRoot = `${deps.dev3Home}/harness-worktrees`;
 	const projects = readProjects(deps);
 	const inProjectRoots = projects
 		.filter((p) => p.kind !== "virtual")
-		.map((p) => ({ slug: projectStorageKey(p.path), root: projectWorktreesRoot(deps.dev3Home, p.path, "project") }))
+		.flatMap((p) => [
+			{ slug: projectStorageKey(p.path), root: projectWorktreesRoot(deps.dev3Home, p.path, "project") },
+			{ slug: projectStorageKey(p.path), root: projectHarnessWorktreesRoot(deps.dev3Home, p.path, "project") },
+		])
 		.filter(({ root }) => deps.exists(root));
+	const { conversations, unreadable: conversationRecordsUnreadable } = options.conversations
+		? collectConversationFolders(deps, projects)
+		: { conversations: [], unreadable: [] };
 	const homeExists = deps.exists(homeRoot);
-	if (!homeExists && inProjectRoots.length === 0) {
+	const harnessHomeExists = deps.exists(harnessHomeRoot);
+	if (!homeExists && !harnessHomeExists && inProjectRoots.length === 0) {
 		return {
 			projects: [],
 			entries: [],
 			totalBytes: 0,
-			totalReclaimableBytes: 0,
+			totalReclaimableBytes: sumOrphanBytes(conversations),
 			unmergedBytes: 0,
 			roots: [homeRoot],
 			rootMissing: true,
+			conversations,
+			conversationRecordsUnreadable,
 		};
 	}
-	const roots = [...(homeExists ? [homeRoot] : []), ...inProjectRoots.map(({ root }) => root)];
+	const homeRoots = [...(homeExists ? [homeRoot] : []), ...(harnessHomeExists ? [harnessHomeRoot] : [])];
+	const roots = [...homeRoots, ...inProjectRoots.map(({ root }) => root)];
 	const projectBySlug = new Map<string, RawProject>();
 	for (const project of projects) projectBySlug.set(projectStorageKey(project.path), project);
 
@@ -427,14 +600,14 @@ export function collectWorktreeReport(deps: WorktreeScanDeps): WorktreeReport {
 
 	// Each location is a directory holding `<shortId>/` task dirs for one slug.
 	const locations: Array<{ slug: string; parent: string }> = [];
-	if (homeExists) {
+	for (const root of homeRoots) {
 		let slugs: string[];
 		try {
-			slugs = deps.listDirs(homeRoot).sort();
+			slugs = deps.listDirs(root).sort();
 		} catch {
 			slugs = [];
 		}
-		for (const slug of slugs) locations.push({ slug, parent: join(homeRoot, slug) });
+		for (const slug of slugs) locations.push({ slug, parent: join(root, slug) });
 	}
 	for (const { slug, root } of inProjectRoots) locations.push({ slug, parent: root });
 
@@ -548,10 +721,12 @@ export function collectWorktreeReport(deps: WorktreeScanDeps): WorktreeReport {
 		projects: [...bySlug.values()].sort((a, b) => b.reclaimableBytes - a.reclaimableBytes || b.bytes - a.bytes),
 		entries: entries.sort((a, b) => b.reclaimableBytes - a.reclaimableBytes || b.bytes - a.bytes),
 		totalBytes: entries.reduce((sum, e) => sum + e.bytes, 0),
-		totalReclaimableBytes: entries.reduce((sum, e) => sum + e.reclaimableBytes, 0),
+		totalReclaimableBytes: entries.reduce((sum, e) => sum + e.reclaimableBytes, 0) + sumOrphanBytes(conversations),
 		unmergedBytes: entries.filter((e) => e.needsForce).reduce((sum, e) => sum + e.reclaimableBytes, 0),
 		roots,
 		rootMissing: false,
+		conversations,
+		conversationRecordsUnreadable,
 	};
 }
 
@@ -591,10 +766,37 @@ function projectLabel(project: ProjectWorktreeTotals): string {
 	return `(no project: ${slug})`;
 }
 
+/** One line for what dev3 conversations cost, then why none is an orphan, or the orphans when there are any. */
+function renderConversations(conversations: ConversationFolderEntry[], unreadable: string[]): string[] {
+	// An unreadable projects file can hide every folder: say so even when none was found.
+	if (conversations.length === 0 && unreadable.length === 0) return [];
+	const total = conversations.reduce((sum, c) => sum + c.bytes, 0);
+	const finished = conversations.filter((c) => c.taskStatus !== null && TERMINAL_STATUSES.has(c.taskStatus));
+	const finishedBytes = finished.reduce((sum, c) => sum + c.bytes, 0);
+	const folders = conversations.length === 1 ? "1 folder" : `${conversations.length} folders`;
+	const lines = [`dev3 conversations: ${folders}, ${formatBytes(total)} (${formatBytes(finishedBytes)} of finished tasks), kept until each task is deleted.`];
+	if (unreadable.length > 0) {
+		const more = unreadable.length > 1 ? ` and ${unreadable.length - 1} more` : "";
+		lines.push(`  Not checked for orphans: ${unreadable[0]}${more} could not be read, so --prune-orphans removes none of them.`);
+		return lines;
+	}
+	const orphans = conversations.filter((c) => c.orphaned);
+	if (orphans.length > 0) {
+		const bytes = formatBytes(orphans.reduce((sum, c) => sum + c.bytes, 0));
+		const recent = orphans.filter((c) => c.recentlyChanged).length;
+		const fix = recent < orphans.length ? ": dev3 doctor --worktrees --prune-orphans" : "";
+		const wait = recent > 0 ? `${fix ? ";" : ":"} ${recent} changed within ${CONVERSATION_ORPHAN_MIN_AGE_HOURS} h, kept until older` : "";
+		lines.push(`  ${orphans.length} with no task record found (${bytes})${fix}${wait}`);
+	}
+	return lines;
+}
+
 export function renderWorktreeReport(report: WorktreeReport): string {
 	const rootsLabel = report.roots.join(", ");
-	if (report.rootMissing) return `No worktree root at ${rootsLabel} — nothing on disk yet.\n`;
-	if (report.entries.length === 0) return `No task directories under ${rootsLabel}.\n`;
+	const conversations = renderConversations(report.conversations, report.conversationRecordsUnreadable);
+	const withConversations = (head: string) => [head, ...conversations].join("\n") + "\n";
+	if (report.rootMissing) return withConversations(`No worktree root at ${rootsLabel} — nothing on disk yet.`);
+	if (report.entries.length === 0) return withConversations(`No task directories under ${rootsLabel}.`);
 
 	const lines: string[] = [];
 	const shownProjects = report.projects.slice(0, TOP_PROJECTS);
@@ -657,6 +859,7 @@ export function renderWorktreeReport(report: WorktreeReport): string {
 		}
 		lines.push("  Everything of finished tasks older than N days (diffs/logs, orphans, teardowns): dev3 doctor --worktrees --prune-older-than 30d");
 	}
+	if (conversations.length > 0) lines.push("", ...conversations);
 	return lines.join("\n") + "\n";
 }
 
@@ -666,7 +869,7 @@ export interface PruneOutcome {
 	dir: string;
 	shortId: string;
 	projectName: string | null;
-	category: WorktreeCategory;
+	category: WorktreeCategory | "orphaned-conversation";
 	action: PruneAction;
 	/** Bytes actually freed (0 for skipped/failed). */
 	freedBytes: number;
@@ -797,7 +1000,26 @@ export function prune(report: WorktreeReport, options: PruneOptions, deps: Workt
 	}
 	// A plain rm leaves a stale entry in .git/worktrees; one prune per repo clears them.
 	for (const repo of touchedRepos) deps.git(repo, ["worktree", "prune"]);
+	// Never by age: a dev3 conversation is its only copy, so only one with no task record goes, and only when asked.
+	if (options.orphans) for (const folder of report.conversations.filter((c) => c.orphaned)) outcomes.push(pruneConversation(folder, deps));
 	return outcomes;
+}
+
+/** Ownership and age are read again right before the removal: the report may be minutes old (review 2589 W2). */
+function pruneConversation(folder: ConversationFolderEntry, deps: WorktreeScanDeps): PruneOutcome {
+	const common = { dir: folder.dir, shortId: folder.taskId.slice(0, 8), projectName: folder.projectName, category: "orphaned-conversation" as const };
+	const keep = (reason: string): PruneOutcome => ({ ...common, action: "skipped", freedBytes: 0, branchDeleted: null, reason });
+	const now = readConversationOwnership(deps);
+	if (now.unreadable.length > 0) return keep(`kept: ${now.unreadable[0]} could not be read, so its owner is unknown`);
+	const owner = now.tasksById.get(folder.taskId.toLowerCase());
+	if (owner) return keep(`kept: task ${owner.seq === undefined ? folder.taskId.slice(0, 8) : `<seq:${owner.seq}>`} records it now`);
+	if (changedRecently(deps, folder.dir)) return keep(`kept: changed within ${CONVERSATION_ORPHAN_MIN_AGE_HOURS} h`);
+	try {
+		deps.remove(folder.dir);
+	} catch (err) {
+		return { ...common, action: "failed", freedBytes: 0, branchDeleted: null, reason: `could not delete ${folder.dir}: ${(err as Error).message}` };
+	}
+	return { ...common, action: "removed-dir", freedBytes: folder.bytes, branchDeleted: null, reason: "dev3 conversation with no task record removed" };
 }
 
 export function renderPruneOutcomes(outcomes: PruneOutcome[]): string {

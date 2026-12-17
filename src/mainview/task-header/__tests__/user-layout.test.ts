@@ -1,6 +1,5 @@
-import en from "../../i18n/translations/en";
-import ru from "../../i18n/translations/ru";
-import es from "../../i18n/translations/es";
+import { ALL_LOCALES } from "../../i18n";
+import { LOCALE_DICTIONARIES } from "../../i18n/dictionaries";
 import { applyBuiltinPlugins, resetPluginsForTests } from "../../plugins/runtime";
 import { SIMPLIFY_VIEW_PRESET_IDS } from "../../hideable-controls";
 import { BUILTIN_TASK_HEADER_PLUGIN } from "../builtins";
@@ -17,11 +16,9 @@ beforeEach(() => {
 });
 
 describe("task-header items as layout ids", () => {
-	it("names every item in all three locales", () => {
+	it("names every item in every locale", () => {
 		for (const { def } of getTaskHeaderRegistry().list()) {
-			expect(en[def.label], def.id).toBeTruthy();
-			expect(ru[def.label], def.id).toBeTruthy();
-			expect(es[def.label], def.id).toBeTruthy();
+			for (const name of ALL_LOCALES) expect(LOCALE_DICTIONARIES[name][def.label], `${def.id} in ${name}`).toBeTruthy();
 		}
 	});
 

@@ -36,16 +36,20 @@ import { requestGracefulAgentExit } from "../agent-graceful-exit";
 import { clonePaths } from "../cow-clone";
 import { resolveLaunchProject, rootProjectFor } from "../ops-worktree";
 import { chooseTaskCodexConversations } from "../codex-task-selection";
+import { NoEligibleAccountError } from "../account-router";
 import { dumpTerminalTaskConversations } from "../conversation-archive";
 import * as data from "../data";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { recordPullRequestSighting } from "../../shared/task-pull-requests";
 import { PR_STATUS_CACHE_REFRESH_MS, samePrStatus } from "./pr-status-cache";
 import * as git from "../git";
+import { stopAllDev3Runs } from "../dev3-task-runs";
 import { folderWorkDir, taskOwnedFolder } from "../task-folder";
 import { DEV3_HOME, OPS_DIR } from "../paths";
 import * as portPool from "../port-pool";
 import {
 	assertTaskPreparationActive,
+	getTaskPreparationSnapshot,
 	markTaskPreparationCancelled,
 	reportCurrentPreparationStage,
 	withTaskPreparationRunId,
@@ -57,7 +61,8 @@ import * as repoConfig from "../repo-config";
 import { isTaskSoundEnabled, type TaskSoundStatus } from "../../shared/task-sound-statuses";
 import { loadSettingsSync } from "../settings";
 import { getUserShell } from "../shell-env";
-import { spawn } from "../spawn";
+import { forgetDev3TaskEnv } from "../harness-task-env";
+import { killProcessTree, signalPids } from "../process-reaper";
 import { stopOpenCodeServers } from "../opencode-server";
 import { reapWorktreeProcesses } from "../worktree-reaper";
 import { forgetWorktreeTrust } from "../worktree-trust";
@@ -78,6 +83,7 @@ import {
 	savedAgentVerdict,
 } from "../rpc-handlers/tmux-pty";
 import { resolveOperationalProjectConfig } from "../rpc-handlers/settings-config";
+import { reopenHarnessTask, stopHarnessTaskTurn, wakeHarnessTask } from "../rpc-handlers/harness-conversation";
 import {
 	buildGeneratedScriptRunnerCommand,
 	buildScriptRunnerCommand,
@@ -104,7 +110,10 @@ import {
 	readCleanupLogTail,
 	removeCleanupRunFiles,
 	type CleanupOutcome,
+	type CleanupScriptFiles,
 } from "./cleanup-script-run";
+import { headlessScriptFiles, runHeadlessScript, type HeadlessScriptFiles } from "./headless-script-run";
+import { runDev3Setup } from "./dev3-setup";
 import { getMergeCompletionFingerprint } from "./merge-fingerprint";
 import type {
 	LifecycleColumn,
@@ -365,6 +374,31 @@ async function reopenCodexLaunch(project: Project, task: Task, worktreePath: str
 }
 
 /**
+ * A reopen runs inside preparation, where a throw removes the worktree. A Claude pane that finds no
+ * Auto account opens as a plain shell with the reason and a badge instead.
+ */
+async function launchReopenedMain(
+	project: Project,
+	task: Task,
+	worktreePath: string,
+	agentId: string | null | undefined,
+	configId: string | null | undefined,
+	resume: boolean,
+	extraOpts: { branchName?: string },
+	opts: Parameters<typeof launchTaskPty>[7],
+): Promise<void> {
+	try {
+		await launchTaskPty(project, task, worktreePath, agentId, configId, true, resume, opts);
+	} catch (error) {
+		if (!(error instanceof NoEligibleAccountError)) throw error;
+		const reason = `${error.message}. ${error.reason === "conversation" ? "Pick an account in Resume Session, or use Start Fresh." : "Use Resume Session once an account has room."}`;
+		log.warn("Reopen found no account for Auto — opening a plain shell", { taskId: task.id.slice(0, 8), reason: error.message });
+		pushCliAttention({ taskId: task.id, projectId: task.projectId, reason });
+		await launchTaskPty(project, task, worktreePath, agentId, configId, true, false, { ...extraOpts, shellNotice: reason });
+	}
+}
+
+/**
  * Reopen brings back every agent saved at completion, each on its own agent, preset, account and
  * conversation. `task.agentId` is the card's agent — the last extra spawned — so it names no main:
  * the first saved slot (the main pane, else whichever pane is first) launches on its own agent.
@@ -378,7 +412,7 @@ async function launchReopenedPty(rootProject: Project, project: Project, task: T
 		if (saved.length) await data.updateTask(project, task.id, { sessionState: null });
 		const bare = saved.length ? { ...task, sessionState: undefined } : task;
 		const codex = await reopenCodexLaunch(project, bare, worktreePath, launch, undefined);
-		await launchTaskPty(project, taskWithLaunchDescription(bare, true), worktreePath, launch.agentId, launch.configId, true, !codex.shellNotice, { ...extraOpts, ...codex });
+		await launchReopenedMain(project, taskWithLaunchDescription(bare, true), worktreePath, launch.agentId, launch.configId, !codex.shellNotice, extraOpts, { ...extraOpts, ...codex });
 		return;
 	}
 	const first = mainPaneEntry(panes) ?? panes[0];
@@ -418,7 +452,7 @@ async function launchReopenedPty(rootProject: Project, project: Project, task: T
 			projectLogin: first.projectLogin,
 			...(targets[0].mode === "fresh-session" && !codex.codexHome ? { freshSessionId: crypto.randomUUID() } : {}),
 		} : { freshSessionId: crypto.randomUUID() };
-		await launchTaskPty(project, blank, worktreePath, mainLaunch.agentId, mainLaunch.configId, true, true, { ...extraOpts, ...conversation, ...codex, parkExtras: true });
+		await launchReopenedMain(project, blank, worktreePath, mainLaunch.agentId, mainLaunch.configId, true, extraOpts, { ...extraOpts, ...conversation, ...codex, parkExtras: true });
 	}
 	if (ordered.length > 1) await restoreReopenedExtraPanes(project, reopened, worktreePath, ordered, targets, { waitForSetup: !!project.setupScript.trim() });
 }
@@ -515,7 +549,11 @@ async function prepareTask(
 	return withTaskPreparationRunId(task.id, launch.label, effect.runId, async () => {
 		// The board/CLI move path reaches here without an RPC-side check; refuse
 		// before a worktree exists. A reopen keeps its retry pane (it may hold work).
-		if (!effect.isReopen) {
+		// A harness task gets its folder but never a terminal agent: nothing to check or launch.
+		const harness = isDev3Variant(task);
+		// Started or reopened: messages queued for it may go out again (a teardown held them).
+		if (harness) reopenHarnessTask(task.id);
+		if (!effect.isReopen && !harness) {
 			await preparationStep(task, effect.runId, "resolving-config", "checkAgentInstalled", () => (
 				assertLaunchAgentsInstalled([{ agentId: launch.agentId, configId: launch.configId }])
 			));
@@ -546,7 +584,10 @@ async function prepareTask(
 					runCowClones(launchProject, task, workDir, task.attachedRepo!)
 				));
 			}
-			await preparationStep(task, effect.runId, "launching-pty", "launchTaskPty", async () => {
+			if (harness) await preparationStep(task, effect.runId, "running-setup", "runDev3Setup", () => (
+				runDev3Setup(project, launchProject, task, workDir, effect.runId, opsWorktree?.branchName)
+			));
+			if (!harness) await preparationStep(task, effect.runId, "launching-pty", "launchTaskPty", async () => {
 				const extraOpts = opsWorktree ? { branchName: opsWorktree.branchName } : {};
 				if (effect.isReopen) {
 					await launchReopenedPty(project, launchProject, task, workDir, launch, extraOpts);
@@ -597,7 +638,10 @@ async function prepareTask(
 			"runCowClones",
 			() => runCowClones(resolved, task, worktree.worktreePath),
 		);
-		await preparationStep(
+		if (harness) await preparationStep(task, effect.runId, "running-setup", "runDev3Setup", () => (
+			runDev3Setup(project, resolved, task, worktree.worktreePath, effect.runId, worktree.branchName)
+		));
+		if (!harness) await preparationStep(
 			task,
 			effect.runId,
 			"launching-pty",
@@ -726,6 +770,7 @@ async function surfaceCleanupFailure(
 	transition: CleanupTransition,
 	outcome: Exclude<CleanupOutcome, { kind: "ok" }>,
 	logTail: string,
+	logPath?: string,
 ): Promise<void> {
 	const fields = { taskId: task.id.slice(0, 8) };
 	try {
@@ -751,7 +796,7 @@ async function surfaceCleanupFailure(
 			import("../board-operations/runtime"),
 			import("../board-operations/types"),
 		]);
-		await addNote({ ...boardPorts, push: () => {} }, project, task.id, cleanupNoteContent(outcome, logTail), AGENT_ACTOR);
+		await addNote({ ...boardPorts, push: () => {} }, project, task.id, cleanupNoteContent(outcome, logTail, logPath), AGENT_ACTOR);
 	} catch (error) {
 		log.warn("Could not record the cleanup-script failure note", { ...fields, error: String(error) });
 	}
@@ -775,11 +820,39 @@ export async function runCleanupScript(
 	const configuredScript = resolved.cleanupScript?.trim();
 	const script = configuredScript || 'echo "Task finished"';
 	const dialect = launchDialect();
-	const files = cleanupScriptFiles(task.id);
 	const cleanupEnv = {
 		...(resolved.env ?? {}),
 		...buildCleanupScriptEnv(task, rootProject, transition),
 	};
+	const taskId = task.id.slice(0, 8);
+	// A dev3 task has no pane and must never start a tmux server (own-harness D5): its cleanup runs headless,
+	// into a log in the task's folder that outlives the worktree. The tmux run's files are temporary.
+	const headless = isDev3Variant(task) ? headlessScriptFiles(task.id, git.taskDir(project, task), "cleanup") : null;
+	const files = cleanupScriptFiles(task.id);
+	const outcome = headless
+		? await runHeadlessCleanup(task, task.worktreePath, script, headless, cleanupEnv)
+		: await runCleanupInTmux(task, task.worktreePath, script, files, cleanupEnv, dialect);
+	// With no script configured the user asked for nothing, so a hiccup is only logged.
+	if (outcome.kind !== "ok" && !configuredScript) log.warn("Default cleanup run did not succeed", { taskId, outcome: outcome.kind });
+	else if (outcome.kind !== "ok") await surfaceCleanupFailure(task, project, transition, outcome, await readCleanupLogTail(headless ?? files), headless?.log);
+	if (!headless) removeCleanupRunFiles(files);
+}
+
+async function runHeadlessCleanup(task: Task, cwd: string, script: string, files: HeadlessScriptFiles, env: Record<string, string>): Promise<CleanupOutcome> {
+	log.info("Running cleanup script headless", { taskId: task.id.slice(0, 8) });
+	const outcome = await runHeadlessScript({ files, script, cwd, env, timeoutMs: CLEANUP_SCRIPT_HARD_TIMEOUT_MS });
+	log.info("Headless cleanup script finished", { taskId: task.id.slice(0, 8), outcome: outcome.kind });
+	return outcome;
+}
+
+async function runCleanupInTmux(
+	task: Task,
+	cwd: string,
+	script: string,
+	files: CleanupScriptFiles,
+	cleanupEnv: Record<string, string>,
+	dialect: ReturnType<typeof launchDialect>,
+): Promise<CleanupOutcome> {
 	// The cleanup script is shown in a throwaway tmux session — POSIX-only.
 	assertPosixLaunchDialect("the cleanup-script tmux session");
 	const shellPath = getUserShell();
@@ -799,7 +872,7 @@ export async function runCleanupScript(
 			socket,
 			configFile: activeTmuxConfigPath(),
 			sessionName,
-			cwd: task.worktreePath,
+			cwd,
 			envFlags: cleanupEnv,
 			command: buildGeneratedScriptRunnerCommand(files.wrapper),
 			// Session env only via `-e`: a client env would become the global env of
@@ -828,10 +901,7 @@ export async function runCleanupScript(
 		log.warn("Cleanup script could not start", { taskId, session: sessionName, error: String(error) });
 		outcome = { kind: "unfinished", reason: "could-not-start", detail: error instanceof Error ? error.message : String(error) };
 	}
-	// With no script configured the user asked for nothing, so a hiccup is only logged.
-	if (outcome.kind !== "ok" && !configuredScript) log.warn("Default cleanup run did not succeed", { taskId, outcome: outcome.kind });
-	else if (outcome.kind !== "ok") await surfaceCleanupFailure(task, project, transition, outcome, await readCleanupLogTail(files));
-	removeCleanupRunFiles(files);
+	return outcome;
 }
 
 export async function captureCompletedDiffStats(
@@ -905,6 +975,8 @@ export async function launchLifecycleColumnAgent(
 	column: LifecycleColumn,
 	customColumn?: CustomColumn,
 ): Promise<Extract<LifecycleEvent, { type: "columnAgentFailed" }> | null> {
+	// A harness task has no terminal to run a column agent in (review 2565 W1); its own turns move its card.
+	if (isDev3Variant(task)) return null;
 	const identity = columnAgentIdentity(project, column, customColumn);
 	try {
 		const configured = await columnAgentConfig(project, task, column, customColumn);
@@ -991,17 +1063,17 @@ export async function activateTask(
 async function killPreparationProcesses(taskId: string): Promise<void> {
 	const {
 		pids,
+		treePids,
 		settled,
 		trackedProcessesExited,
 		reentrant,
 	} = markTaskPreparationCancelled(taskId);
 	for (const pid of pids) {
-		try {
-			const proc = spawn(["kill", "-9", String(pid)], { stdout: "pipe", stderr: "pipe" });
-			await proc.exited;
-		} catch (error) {
-			log.warn("Failed to kill preparation process", { taskId: taskId.slice(0, 8), pid, error: String(error) });
-		}
+		// Exited since (an earlier kill in this loop took it): its pid may already belong to something else.
+		if (!getTaskPreparationSnapshot(taskId)?.pids.includes(pid)) continue;
+		// A tree too: an orphaned `git reset --hard` kept checking out into the folder the cleanup below judges and removes.
+		if (treePids.includes(pid)) await killProcessTree(pid);
+		else signalPids([pid], "SIGKILL");
 	}
 	let timeoutId: ReturnType<typeof setTimeout> | undefined;
 	const exited = await Promise.race([
@@ -1108,6 +1180,11 @@ function prStatusUnchanged(task: Task, payload: { prNumber?: number; prUrl?: str
 	return samePrStatus(fresh, saved);
 }
 
+/** A harness task woken from hibernation takes messages again, and sends what its teardown left queued. */
+function liftHarnessHoldOnWake(task: Task, patch: Partial<Task> | undefined): void {
+	if (patch?.hibernated === false && isDev3Variant(task)) wakeHarnessTask({ projectId: task.projectId, taskId: task.id });
+}
+
 export async function executeLifecycleEffect(
 	effect: LifecycleEffect,
 	ctx: LifecycleExecutionContext,
@@ -1136,6 +1213,8 @@ export async function executeLifecycleEffect(
 			return {};
 		case "releasePorts":
 			await portPool.releasePorts(ctx.task.id);
+			// A dev3 task's turns reuse the ports they were given: started again, it must ask anew.
+			forgetDev3TaskEnv(ctx.task.id);
 			return {};
 		case "sendEvent":
 			return { followUp: effect.event };
@@ -1168,6 +1247,7 @@ export async function executeLifecycleEffect(
 					return { stop: true };
 				}
 				ctx.task = taskAfterPersistedUpdate(previous, persisted, updates);
+				liftHarnessHoldOnWake(ctx.task, effect.taskPatch);
 			} else {
 				const updates = preparationRuntimeUpdates(effect.runtime);
 				const persisted = await data.updateTask(
@@ -1183,6 +1263,7 @@ export async function executeLifecycleEffect(
 			{
 				const persisted = await data.updateTask(ctx.project, ctx.task.id, effect.taskPatch);
 				ctx.task = taskAfterPersistedUpdate(ctx.task, persisted, effect.taskPatch);
+				liftHarnessHoldOnWake(ctx.task, effect.taskPatch);
 			}
 			ctx.stateTask = ctx.task;
 			return {};
@@ -1266,6 +1347,8 @@ export async function executeLifecycleEffect(
 			await requestGracefulAgentExit(ctx.sourceTask);
 			return {};
 		case "destroyTaskPty":
+			// A harness turn writes into the worktree from its worker: it ends before anything below removes it.
+			if (isDev3Variant(ctx.sourceTask)) await stopHarnessTaskTurn(ctx.sourceTask.id);
 			// Routed by the task's own backend identity, not by whatever happens to be
 			// in memory: teardown must stop the tree this task actually owns and touch
 			// no session — of either backend — belonging to anything else.
@@ -1298,6 +1381,8 @@ export async function executeLifecycleEffect(
 				ctx.sourceTask.tmuxSocket ?? DEFAULT_TMUX_SOCKET,
 				ctx.sourceTask.worktreePath,
 			);
+			// A dev3 task's scripts run headless beside its dev servers, in the worktree about to go.
+			if (isDev3Variant(ctx.sourceTask)) await stopAllDev3Runs(git.taskDir(ctx.project, ctx.sourceTask));
 			return {};
 		case "judgeFailureWorkspace": {
 			const worktreePath = ctx.sourceTask.worktreePath ?? derivedPreparationPath(ctx.project, ctx.sourceTask);
@@ -1507,6 +1592,7 @@ export async function executeLifecycleEffect(
 					break;
 				case "status":
 					updates = {
+						...(effect.usageLimit ? { usageLimit: effect.usageLimit } : {}),
 						status: effect.column.status,
 						customColumnId: effect.column.customColumnId,
 					};
@@ -1679,6 +1765,12 @@ export async function executeLifecycleEffect(
 			}
 			return {};
 		}
+		case "queueLaunchPrompt":
+			{
+				const fresh = await data.getTask(ctx.project, ctx.task.id);
+				if (isDev3Variant(fresh)) await (await import("../harness-launch-prompt")).queueHarnessLaunchPrompt(fresh);
+			}
+			return {};
 		case "launchColumnAgent":
 			return launchColumnAgentEffect(ctx, effect.column);
 		case "notifyStatusChange":

@@ -56,8 +56,34 @@ export function projectDataDir(dev3Home: string, project: StorageProject): strin
 	return storesInProject(project) ? inProjectDataDir(project.path) : legacyProjectDataDir(dev3Home, project.path);
 }
 
+export const TASKS_FILE_NAME = "tasks.json";
+/**
+ * Where unreleased main builds kept dev3 harness tasks (D5 of `decisions/2026/12/09/own-harness-design.md`). Read
+ * once, to import them into `tasks.json` (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`); never written
+ * again except to stamp `importedAt`.
+ */
+export const HARNESS_TASKS_FILE_NAME = "harness-tasks.json";
+
+/**
+ * One harness task's transcript folder (design D2): pi's session JSONL, dev3's `runs.jsonl`
+ * ledger and `run.lock`. A new path beside the board data, so it survives the worktree and
+ * moves with the storage switch's tree copy; nothing existing is renamed.
+ */
+export function harnessTaskDataDir(dev3Home: string, project: StorageProject, taskId: string): string {
+	return `${harnessDataRoot(dev3Home, project)}/${taskId}`;
+}
+
+/** The folder holding every dev3 task's conversation folder in a project, named by full task id. */
+export function harnessDataRoot(dev3Home: string, project: StorageProject): string {
+	return `${projectDataDir(dev3Home, project)}/harness`;
+}
+
 export function projectTasksFile(dev3Home: string, project: StorageProject): string {
-	return `${projectDataDir(dev3Home, project)}/tasks.json`;
+	return `${projectDataDir(dev3Home, project)}/${TASKS_FILE_NAME}`;
+}
+
+export function projectHarnessTasksFile(dev3Home: string, project: StorageProject): string {
+	return `${projectDataDir(dev3Home, project)}/${HARNESS_TASKS_FILE_NAME}`;
 }
 
 /** Parent of a project's task dirs, for task dirs created in `location`. */
@@ -67,9 +93,21 @@ export function projectWorktreesRoot(dev3Home: string, projectPath: string, loca
 		: `${dev3Home}/worktrees/${projectStorageKey(projectPath)}`;
 }
 
-/** Both roots a project's task dirs may sit under, whatever the current setting. */
+/** Where unreleased builds put harness task dirs. Imported tasks keep theirs; no new task is created there. */
+export function projectHarnessWorktreesRoot(dev3Home: string, projectPath: string, location?: "project"): string {
+	return location === "project"
+		? `${inProjectRoot(projectPath)}/harness-worktrees`
+		: `${dev3Home}/harness-worktrees/${projectStorageKey(projectPath)}`;
+}
+
+/** Every root a project's task dirs may sit under, whatever the current setting. */
 export function allProjectWorktreesRoots(dev3Home: string, projectPath: string): string[] {
-	return [projectWorktreesRoot(dev3Home, projectPath), projectWorktreesRoot(dev3Home, projectPath, "project")];
+	return [
+		projectWorktreesRoot(dev3Home, projectPath),
+		projectWorktreesRoot(dev3Home, projectPath, "project"),
+		projectHarnessWorktreesRoot(dev3Home, projectPath),
+		projectHarnessWorktreesRoot(dev3Home, projectPath, "project"),
+	];
 }
 
 /**
@@ -90,7 +128,7 @@ export function taskDirFor(dev3Home: string, project: StorageProject, task: Stor
 	return `${projectWorktreesRoot(dev3Home, project.path, task.taskDirLocation)}/${id}`;
 }
 
-const IN_PROJECT_TASK_PATH_RE = /^(.+)\/\.dev3\/worktrees\/([0-9a-f]{8})(?:\/(.*))?$/i;
+const IN_PROJECT_TASK_PATH_RE = /^(.+)\/\.dev3\/(worktrees|harness-worktrees)\/([0-9a-f]{8})(?:\/(.*))?$/i;
 
 /**
  * Recognise a path inside an in-project task dir. `inWorktree` is true for the
@@ -102,9 +140,9 @@ export function parseInProjectTaskPath(
 	const path = toPosixSeparators(rawPath).replace(/\/+$/, "");
 	const match = IN_PROJECT_TASK_PATH_RE.exec(path);
 	if (!match) return null;
-	const [, projectPath, id, rest = ""] = match;
+	const [, projectPath, rootName, id, rest = ""] = match;
 	const inWorktree = rest === "worktree" || rest.startsWith("worktree/");
-	return { projectPath, shortId: id.toLowerCase(), taskDir: `${projectPath}/${IN_PROJECT_DIR}/worktrees/${id}`, inWorktree };
+	return { projectPath, shortId: id.toLowerCase(), taskDir: `${projectPath}/${IN_PROJECT_DIR}/${rootName}/${id}`, inWorktree };
 }
 
 /** True for any path at or below an in-project task dir. */

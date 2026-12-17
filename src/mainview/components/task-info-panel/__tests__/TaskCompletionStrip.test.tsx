@@ -7,7 +7,7 @@ vi.mock("../../../rpc", () => ({ api: { request: { getUnsavedWork: vi.fn(), task
 vi.mock("../../../toast", () => ({ toast: { error: vi.fn() } }));
 
 import { api } from "../../../rpc";
-import { _resetCompletionOffersForTests, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle, type CompletionOfferAnswer } from "../../../completion-offers";
+import { _resetCompletionOffersForTests, HAND_OFF_FOCUS_MS, isCompletionStripMounted, offerCompletion, setCompletionOfferStyle, startCompletionHandOff, type CompletionOfferAnswer } from "../../../completion-offers";
 import TaskCompletionStrip, { COMPLETION_BAR_HOVER_OPEN_MS, COMPLETION_STRIP_ARM_MS, agentPanePlacement } from "../TaskCompletionStrip";
 import type { TaskPaneInfo, TaskPaneState } from "../../../../shared/task-panes";
 import { clearanceNodes } from "../../../toast-clearance";
@@ -65,6 +65,20 @@ describe("TaskCompletionStrip", () => {
 		expect(screen.getByTestId("approval-reason")).toHaveTextContent("<b>PR merged</b>");
 	});
 
+	it("links the asking task where its title and reason name it, leaving the ask on this task", async () => {
+		renderStrip();
+		await act(async () => {
+			void offerCompletion({
+				taskId: "t1", projectId: "p1", kind: "agent",
+				requester: { taskId: "t7", seq: 7, title: "Coordinate", sameBoard: true },
+				reason: { text: "merged", from: { seq: 7, title: "Coordinate" } },
+			});
+		});
+		const strip = screen.getByTestId("task-completion-strip");
+		expect(strip).toHaveAccessibleName("Task #7 reports this task is done");
+		expect(within(strip).getAllByRole("button", { name: "Open task #7" })).toHaveLength(2);
+	});
+
 	it("ignores a click that lands before the strip arms", async () => {
 		renderStrip();
 		const { answer } = await offer("merge");
@@ -82,9 +96,12 @@ describe("TaskCompletionStrip", () => {
 		renderStrip();
 		await offer("agent");
 		await arm();
-		expect(screen.getByTestId("task-completion-strip-complete")).toBeDisabled();
+		const complete = screen.getByTestId("task-completion-strip-complete");
+		expect(complete).toHaveAttribute("aria-disabled", "true");
+		fireEvent.click(complete);
 		await act(async () => release({ ...clean, insertions: 3, deletions: 1 }));
-		expect(screen.getByTestId("task-completion-strip-complete")).toBeEnabled();
+		expect(complete).toHaveAttribute("aria-disabled", "false");
+		expect(screen.getByTestId("task-completion-strip")).toBeInTheDocument();
 		expect(screen.getByTestId("task-completion-strip-warning")).toHaveTextContent("3");
 	});
 
@@ -249,6 +266,25 @@ describe("TaskCompletionStrip", () => {
 		await expect(answer).resolves.toBe(true);
 	});
 
+	it("keeps keyboard focus on Complete through the re-check, so the next Enter reaches Complete anyway", async () => {
+		vi.mocked(api.request.getUnsavedWork).mockResolvedValue({ ...clean, insertions: 3, deletions: 1 });
+		render(<I18nProvider><TaskCompletionStrip task={worktreeTask} project={project} variant="overlay" /></I18nProvider>);
+		const { answer } = await offer("agent");
+		await arm();
+		const complete = screen.getByTestId("task-completion-strip-complete");
+		complete.focus();
+		let release!: (w: UnsavedWork) => void;
+		vi.mocked(api.request.getUnsavedWork).mockReturnValueOnce(new Promise((r) => { release = r; }) as never);
+		await act(async () => { fireEvent.click(complete); });
+		expect(complete).toHaveAttribute("aria-disabled", "true");
+		expect(document.activeElement).toBe(complete);
+		await act(async () => release({ ...clean, insertions: 3, deletions: 1 }));
+		expect(document.activeElement).toBe(complete);
+		expect(complete).toHaveTextContent("Complete anyway");
+		await act(async () => { fireEvent.click(complete); });
+		await expect(answer).resolves.toBe(true);
+	});
+
 	it("opens the could-not-check note on the first Complete click when the check fails, and completes on the second", async () => {
 		vi.mocked(api.request.getUnsavedWork).mockRejectedValue(new Error("git gone"));
 		render(<I18nProvider><TaskCompletionStrip task={worktreeTask} project={project} variant="overlay" /></I18nProvider>);
@@ -357,6 +393,87 @@ describe("TaskCompletionStrip", () => {
 		await expect(agent.answer).resolves.toBe(false);
 		await expect(merge.answer).resolves.toBe(false);
 		expect(screen.queryByTestId("task-completion-strip")).not.toBeInTheDocument();
+	});
+
+	describe("after the user opened the task from the dialog", () => {
+		const keepOpen = () => screen.getByRole("button", { name: "Keep open" });
+		const frames = async (n = 10) => { await act(async () => { vi.advanceTimersByTime(n * 20); }); };
+
+		it("moves focus to Keep open and rings the bar once", async () => {
+			renderStrip();
+			startCompletionHandOff("t1", null);
+			await offer("agent");
+			expect(screen.getByTestId("task-completion-strip").className).toContain("animate-[dev3-handoff-ring");
+			await frames();
+			expect(document.activeElement).toBe(keepOpen());
+			fireEvent.animationEnd(screen.getByTestId("task-completion-strip"));
+			expect(screen.getByTestId("task-completion-strip").className).not.toContain("dev3-handoff-ring");
+		});
+
+		it("waits for the closing dialog, then takes focus back from its restore", async () => {
+			const modal = document.createElement("div");
+			modal.setAttribute("aria-modal", "true");
+			document.body.appendChild(modal);
+			const typing = document.createElement("textarea");
+			document.body.appendChild(typing);
+			renderStrip();
+			startCompletionHandOff("t1", null);
+			await offer("agent");
+			await frames();
+			expect(document.activeElement).not.toBe(keepOpen());
+			modal.remove();
+			typing.focus();
+			await frames();
+			expect(document.activeElement).toBe(keepOpen());
+			typing.remove();
+		});
+
+		it("takes focus back from the terminal opening behind it, until the user acts", async () => {
+			const terminal = document.createElement("div");
+			terminal.tabIndex = 0;
+			terminal.dataset.terminal = "true";
+			document.body.appendChild(terminal);
+			renderStrip();
+			startCompletionHandOff("t1", null);
+			await offer("agent");
+			await frames();
+			terminal.focus();
+			await frames();
+			expect(document.activeElement).toBe(keepOpen());
+			fireEvent.pointerDown(window);
+			terminal.focus();
+			await frames();
+			expect(document.activeElement).toBe(terminal);
+			terminal.remove();
+		});
+
+		it("takes focus once: a later mount of the bar leaves it alone", async () => {
+			const first = renderStrip();
+			startCompletionHandOff("t1", null);
+			await offer("agent");
+			await act(async () => { vi.advanceTimersByTime(HAND_OFF_FOCUS_MS); });
+			first.unmount();
+			(document.activeElement as HTMLElement | null)?.blur();
+			renderStrip();
+			await frames();
+			expect(document.activeElement).toBe(document.body);
+			expect(screen.getByTestId("task-completion-strip").className).not.toContain("dev3-handoff-ring");
+		});
+
+		it("never takes focus for a hand-off to another task, or one that is too old", async () => {
+			renderStrip();
+			startCompletionHandOff("t2", null);
+			await offer("agent");
+			await frames();
+			expect(document.activeElement).toBe(document.body);
+			_resetCompletionOffersForTests();
+			setCompletionOfferStyle("inline");
+			startCompletionHandOff("t1", null);
+			await act(async () => { vi.advanceTimersByTime(HAND_OFF_FOCUS_MS + 1); });
+			await offer("merge");
+			await frames();
+			expect(document.activeElement).toBe(document.body);
+		});
 	});
 
 	it("announces the offer to a screen reader once it is on screen", async () => {

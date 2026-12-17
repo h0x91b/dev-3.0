@@ -1,5 +1,6 @@
 import type { Context, Fiber } from "cordis";
 import type { Project, TaskPriority, TaskStatus } from "../../shared/types";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import { ACTIVE_STATUSES, getTaskTitle, isTaskDisconnected } from "../../shared/types";
 import { buildTaskDeepLink } from "../../shared/deep-link";
 import type { BuiltinPlugin } from "../plugins/runtime";
@@ -8,6 +9,7 @@ import { confirm } from "../confirm";
 import { toast } from "../toast";
 import { trackEvent, agentNameFromId } from "../analytics";
 import { createProjectLabel } from "../utils/createProjectLabel";
+import { messageNamingTask, taskIdentityInfo } from "../utils/taskDialogInfo";
 import { formatBytes } from "../utils/formatBytes";
 import { LAUNCH_REQUESTED_EVENT, moveTaskToStatus, type LaunchRequestedDetail } from "../utils/moveTaskToStatus";
 import BottomSheet from "../components/BottomSheet";
@@ -19,11 +21,17 @@ import PriorityPicker, { PriorityList } from "../components/PriorityPicker";
 // Defines the slot before the plugin injects it.
 import "./registry";
 import type { TaskMenuItem, TaskMenuScope } from "./registry";
+import { setTaskPriority } from "../utils/setTaskPriority";
 
 export const TASK_MENU_BUILTIN_ID = "builtin:task-menu";
 
 /** `TaskMenuItem` without what registration assigns; distributive, so run-or-submenu still holds. */
 type BuiltinItem = TaskMenuItem extends infer Item ? (Item extends TaskMenuItem ? Omit<Item, "id" | "order"> & { name: string } : never) : never;
+
+/** A harness task runs in dev3's own harness: no terminal to keep alive, no launch to wait for. */
+function runsInTerminal({ task }: TaskMenuScope): boolean {
+	return !isDev3Variant(task);
+}
 
 function hasSession({ task }: TaskMenuScope): boolean {
 	return !!task.worktreePath && !task.hibernated && !task.preparing && !task.shuttingDown && !isTaskDisconnected(task);
@@ -46,12 +54,7 @@ async function toggleLabel({ task, project, dispatch, t }: TaskMenuScope, labelI
 }
 
 async function setPriority({ task, project, dispatch, t }: TaskMenuScope, priority: TaskPriority) {
-	try {
-		const changed = await api.request.setTaskPriority({ taskId: task.id, projectId: project.id, priority });
-		for (const changedTask of changed) dispatch({ type: "updateTask", task: changedTask });
-	} catch (err) {
-		toast.error(t("priority.failedSet", { error: String(err) }), { taskId: task.id });
-	}
+	await setTaskPriority({ taskId: task.id, projectId: project.id }, priority, t, dispatch);
 }
 
 async function moveToCustomColumn({ task, project, dispatch, t }: TaskMenuScope, customColumnId: string) {
@@ -290,6 +293,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 		// The label names the action it will perform, so a checkmark would be redundant.
 		name: "keepAlive",
 		region: "session",
+		when: runsInTerminal,
 		label: ({ task, t }) => (task.keepAlive?.enabled ? t("task.keepAliveOff") : t("task.keepAliveOn")),
 		run: async ({ task, project, dispatch, t }) => {
 			try {
@@ -303,15 +307,31 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 	{
 		name: "restartSession",
 		region: "session",
-		label: ({ t }) => t("task.restartSession"),
+		label: ({ task, t }) => (isDev3Variant(task) ? t("task.restartConversation") : t("task.restartSession")),
 		disabled: (s) => !(hasSession(s) && ACTIVE_STATUSES.includes(s.task.status) && !s.task.draft),
-		run: async ({ task, t }) => {
+		run: async ({ task, project, dispatch, t }) => {
+			if (isDev3Variant(task)) {
+				if (!await confirm({
+					title: t("task.restartConversationTitle"),
+					message: t("task.restartConversationConfirm"),
+					confirmLabel: t("task.restartConversationCta"),
+					danger: true,
+					info: taskIdentityInfo(task),
+				})) return;
+				try {
+					dispatch({ type: "updateTask", task: await api.request.restartDev3Task({ taskId: task.id, projectId: project.id }) });
+					toast.success(t("task.restartedConversation"), { taskId: task.id });
+				} catch (err) {
+					toast.error(err instanceof Error ? err.message : String(err), { taskId: task.id });
+				}
+				return;
+			}
 			if (!await confirm({
 				title: t("task.restartSessionTitle"),
 				message: t("task.restartSessionConfirm"),
 				confirmLabel: t("task.restartSessionCta"),
 				danger: true,
-				info: { title: getTaskTitle(task), projectId: task.projectId },
+				info: taskIdentityInfo(task),
 			})) return;
 			try {
 				await api.request.resumeTask({ taskId: task.id, restart: true });
@@ -330,13 +350,14 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 			const paneCount = task.sessionState?.panes?.length ?? 0;
 			const confirmed = await confirm({
 				title: t("task.hibernateConfirmTitle"),
-				message:
-					paneCount > 1
+				message: isDev3Variant(task)
+					? t("task.hibernateConfirmBodyDev3")
+					: paneCount > 1
 						? `${t("task.hibernateConfirmBody")}\n\n${t("task.hibernateConfirmMulti", { count: String(paneCount) })}`
 						: t("task.hibernateConfirmBody"),
 				confirmLabel: t("task.hibernateConfirmCta"),
 				danger: true,
-				info: { title: getTaskTitle(task), projectId: task.projectId },
+				info: taskIdentityInfo(task),
 			});
 			if (!confirmed) return;
 			try {
@@ -361,7 +382,7 @@ const BUILTIN_ITEMS: readonly BuiltinItem[] = [
 		run: async ({ task, project, dispatch, t }) => {
 			const confirmed = await confirm({
 				title: t("task.delete"),
-				message: t("task.confirmDelete", { title: getTaskTitle(task) }),
+				...messageNamingTask(task, getTaskTitle(task), t, (title) => t("task.confirmDelete", { title })),
 				confirmLabel: t("task.deleteConfirmLabel"),
 				danger: true,
 			});

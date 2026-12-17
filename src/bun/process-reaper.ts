@@ -108,3 +108,49 @@ export async function getPidCwd(pid: number): Promise<string | null> {
 		return null;
 	}
 }
+
+/**
+ * Stops a process group the way closing its terminal would: SIGTERM to the group, up to `graceMs` for it to clean
+ * up (a `docker compose up` stops its containers), then SIGKILL whatever is left. POSIX only.
+ */
+export async function terminateProcessGroup(pid: number, graceMs: number, deps: ReaperDeps = defaultReaperDeps, pollMs = 100): Promise<void> {
+	try {
+		deps.kill(-pid, "SIGTERM");
+	} catch {
+		signalPids([pid], "SIGTERM", deps);
+	}
+	const left = await waitForPidsGone([-pid], graceMs, pollMs, deps);
+	if (left.length === 0) return;
+	try {
+		deps.kill(-pid, "SIGKILL");
+	} catch {
+		signalPids([pid], "SIGKILL", deps);
+	}
+}
+
+/** Spawn options that make a child lead its own process group on POSIX, so {@link killProcessTree} reaches what it starts. */
+export function ownProcessGroup(platform: NodeJS.Platform = process.platform): { detached?: true } {
+	return platform === "win32" ? {} : { detached: true };
+}
+
+/**
+ * SIGKILLs `pid` and everything it started: its process group on POSIX (spawn it with {@link ownProcessGroup}), its
+ * tree via `taskkill /T` on Windows. A script's `npm install` must not outlive the shell that ran it.
+ */
+export async function killProcessTree(pid: number, deps: ReaperDeps = defaultReaperDeps, platform: NodeJS.Platform = process.platform): Promise<void> {
+	if (platform === "win32") {
+		const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
+		const taskkill = systemRoot ? `${systemRoot}\\System32\\taskkill.exe` : "taskkill.exe";
+		try {
+			await spawn([taskkill, "/T", "/F", "/PID", String(pid)], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true }).exited;
+		} catch {
+			// Already gone.
+		}
+		return;
+	}
+	try {
+		deps.kill(-pid, "SIGKILL");
+	} catch {
+		signalPids([pid], "SIGKILL", deps);
+	}
+}

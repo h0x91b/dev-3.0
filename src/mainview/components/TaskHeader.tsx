@@ -4,6 +4,7 @@ import { toast } from "../toast";
 import { toastClearanceRef } from "../toast-clearance";
 import { confirm } from "../confirm";
 import type { Task, Project, PortInfo, ResourceUsage, TaskPRBadgeInfo } from "../../shared/types";
+import { isDev3Variant } from "../../shared/dev3-agent";
 import LabelChip from "./LabelChip";
 import { formatDate } from "./NoteItem";
 import { ACTIVE_STATUSES, getTaskTitle, resolveTaskCompareBaseBranch } from "../../shared/types";
@@ -137,6 +138,8 @@ function TaskHeaderFrame({
 	const panelWidth = useContainerWidth(panelRef);
 	const tight = panelWidth > 0 && panelWidth < TIGHT_PANEL_WIDTH;
 	const dragging = useRef(false);
+	// A harness task has no terminal: no tmux shortcuts, nothing to show full screen.
+	const hasTerminal = !isDev3Variant(task);
 	const terminalFullscreenActive = onToggleTerminalFullscreen
 		? Boolean(isTerminalFullscreen)
 		: Boolean(isFullPage);
@@ -635,18 +638,20 @@ function TaskHeaderFrame({
 				>
 					<div className="flex flex-col gap-4">
 						<div className="touch-actions flex flex-col gap-2">
-							<button
-								type="button"
-								data-testid="task-actions-fullscreen"
-								onClick={() => {
-									setActionsSheetOpen(false);
-									toggleTerminalFullscreen();
-								}}
-								className={SHEET_ROW_CLASS}
-							>
-								<FullscreenEnterIcon className="h-5 w-5 shrink-0 text-fg-3" />
-								<span className="flex-1 text-sm font-medium">{t("infoPanel.fullScreen")}</span>
-							</button>
+							{hasTerminal && (
+								<button
+									type="button"
+									data-testid="task-actions-fullscreen"
+									onClick={() => {
+										setActionsSheetOpen(false);
+										toggleTerminalFullscreen();
+									}}
+									className={SHEET_ROW_CLASS}
+								>
+									<FullscreenEnterIcon className="h-5 w-5 shrink-0 text-fg-3" />
+									<span className="flex-1 text-sm font-medium">{t("infoPanel.fullScreen")}</span>
+								</button>
+							)}
 							{/* Session closes the group: its last row is the one that stops the session. */}
 							<TaskHeaderRegionItems region="status" surface="sheet" />
 							<TaskHeaderRegionItems region="runtime" surface="sheet" />
@@ -698,7 +703,7 @@ function TaskHeaderFrame({
 							{collapsed && worktreeSettingsButton}
 							<PanelRestoreControl actions={restoreActions} />
 							<HelpSpot topicId="inspector.panel" className="ml-0.5" />
-							<TerminalShortcutsButton taskId={task.id} />
+							{hasTerminal && <TerminalShortcutsButton taskId={task.id} />}
 						</div>
 
 						<div className={`flex items-center gap-1.5 min-w-0${collapsed ? "" : " pb-1"}`}>
@@ -709,7 +714,7 @@ function TaskHeaderFrame({
 							<div className="flex-1" />
 							<div className="flex items-center gap-2 flex-shrink-0" data-help-id="inspector.runtime-bar">
 								<TaskHeaderRegionItems region="runtime" />
-								{terminalFullscreenButton}
+								{hasTerminal && terminalFullscreenButton}
 								{collapseToggleButton}
 							</div>
 						</div>

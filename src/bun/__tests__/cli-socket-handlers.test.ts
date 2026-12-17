@@ -113,6 +113,7 @@ vi.mock("../rpc-handlers", () => {
 		createTask: vi.fn(),
 		deleteTask: vi.fn(),
 		moveTask: vi.fn(),
+		setTaskStartBranch: vi.fn(),
 		runCleanupScript: vi.fn(),
 		emitTaskSound: vi.fn(),
 		getPushMessage: vi.fn(() => null),
@@ -284,7 +285,7 @@ import * as data from "../data";
 import * as git from "../git";
 import { rememberTaskSession } from "../task-sessions";
 import * as pty from "../pty-server";
-import { activateTask, createTask, deleteTask, moveTask, getPushMessage, notifyFromCliDesktop, isAppForeground, getActiveContext, isNotificationSuppressed, activeNotificationSuppression, isProjectSilenced, pushCliAttention, dropQueuedAttention, pushCliToast, pushCliShowImage, pushCliShowArtifact, setFocusMode, clearMergeNotification } from "../rpc-handlers";
+import { activateTask, createTask, deleteTask, moveTask, setTaskStartBranch, getPushMessage, notifyFromCliDesktop, isAppForeground, getActiveContext, isNotificationSuppressed, activeNotificationSuppression, isProjectSilenced, pushCliAttention, dropQueuedAttention, pushCliToast, pushCliShowImage, pushCliShowArtifact, setFocusMode, clearMergeNotification } from "../rpc-handlers";
 import { appendNotificationLog } from "../notification-log";
 import { loadSettings } from "../settings";
 import { deliverAgentPrompt } from "../agent-prompt-delivery";
@@ -407,7 +408,7 @@ beforeEach(() => {
 		const allowed = params.ifStatus?.split(",").map((value) => value.trim());
 		const blocked = params.ifStatusNot?.split(",").map((value) => value.trim());
 		if ((allowed && !allowed.includes(task.status)) || blocked?.includes(task.status)) return task;
-		if (params.newStatus === task.status && task.customColumnId == null) return task;
+		if (params.newStatus === task.status && (task.customColumnId == null || params.keepCustomColumn)) return task;
 		if (
 			params.enforceAllowedTransition
 			&& params.newStatus
@@ -417,7 +418,7 @@ beforeEach(() => {
 			throw new Error(`Cannot move task from "${task.status}" to "${params.newStatus}". Allowed: ${getAllowedTransitions(task.status).join(", ")}`);
 		}
 		if (params.newStatus) {
-			return { ...task, status: params.newStatus, customColumnId: params.customColumnId ?? null };
+			return { ...task, status: params.newStatus, customColumnId: params.keepCustomColumn ? task.customColumnId : params.customColumnId ?? null };
 		}
 		return {
 			...task,
@@ -449,6 +450,13 @@ describe("message.send / message.schedule — the subject gate", () => {
 		const resp = await send({ text: "ping", subject: "CI green on main" });
 		expect(resp.ok).toBe(true);
 		expect(vi.mocked(sendMessageImmediately).mock.calls[0]?.[4]).toMatchObject({ subject: "CI green on main" });
+	});
+
+	it("tells the CLI when a harness task queued the message for its next turn (H4a-2)", async () => {
+		vi.mocked(sendMessageImmediately).mockResolvedValueOnce({ status: "held", reason: "harness-inbox", messageId: "m1" } as never);
+		const resp = await send({ text: "ping", subject: "queued" });
+		expect(resp.data).toMatchObject({ status: "held", queuedForHarness: true });
+		expect(resp.data).not.toHaveProperty("heldBehindPrompt");
 	});
 
 	it("refuses a missing, blank or over-limit subject, and never reaches the send seam", async () => {
@@ -880,6 +888,50 @@ describe("task.agentHook", () => {
 		},
 	);
 
+	it("keeps a Codex card in the custom column its agent chose through the turn's Stop, until the next prompt", async () => {
+		const project = makeProject();
+		let storedTask = makeTask({ status: "in-progress", customColumnId: "col-pending-review" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockImplementation(async () => [storedTask]);
+		const move = vi.mocked(moveTask).getMockImplementation()!;
+		vi.mocked(moveTask).mockImplementation(async (params) => (storedTask = await move(params)));
+		const hook = async (event: string) => {
+			const response = await handleRequest(makeRequest("task.agentHook", {
+				taskId: storedTask.id, projectId: project.id, harness: "codex", sessionId: "codex-column", event,
+			}));
+			expect(response.ok).toBe(true);
+		};
+		await hook("PostToolUse");
+		await hook("Stop");
+		expect(storedTask).toMatchObject({ status: "review-by-user", customColumnId: "col-pending-review" });
+		await hook("UserPromptSubmit");
+		expect(storedTask).toMatchObject({ status: "in-progress", customColumnId: null });
+	});
+
+	it("counts only an agy PreInvocation after the pane's Stop as a new turn for the custom column", async () => {
+		const project = makeProject();
+		let storedTask = makeTask({ id: crypto.randomUUID(), status: "review-by-user" });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockImplementation(async () => [storedTask]);
+		const move = vi.mocked(moveTask).getMockImplementation()!;
+		vi.mocked(moveTask).mockImplementation(async (params) => (storedTask = await move(params)));
+		// agy reports each model invocation as `UserPromptSubmit` (agy-hook.ts).
+		const hook = async (event: string) => {
+			const response = await handleRequest(makeRequest("task.agentHook", {
+				taskId: storedTask.id, projectId: project.id, harness: "agy", paneId: "%9", sessionId: "agy-conv", event,
+			}));
+			expect(response.ok).toBe(true);
+		};
+		await hook("UserPromptSubmit");
+		storedTask = { ...storedTask, customColumnId: "col-pending-review" };
+		await hook("UserPromptSubmit");
+		expect(storedTask).toMatchObject({ status: "in-progress", customColumnId: "col-pending-review" });
+		await hook("Stop");
+		expect(storedTask).toMatchObject({ status: "review-by-user", customColumnId: "col-pending-review" });
+		await hook("UserPromptSubmit");
+		expect(storedTask).toMatchObject({ status: "in-progress", customColumnId: null });
+	});
+
 	it("moves a Cursor task back to work on the user's reply, and parks it at turn end the way the others do", async () => {
 		const project = makeProject();
 		let storedTask = makeTask({ status: "user-questions" });
@@ -1064,7 +1116,7 @@ describe("task.agentHook", () => {
 	describe("a Codex turn that ends on an API error", () => {
 		const ERROR = "unexpected status 403 Forbidden: This reasoning level isn't available for the selected model.";
 
-		async function armAndFail(sessionId: string, interactive = true): Promise<Task> {
+		async function armAndFail(sessionId: string, interactive = true, message = ERROR): Promise<Task> {
 			const project = makeProject();
 			const task = makeTask({ status: "in-progress" });
 			mockAtomicHookUpdate(project, task);
@@ -1075,7 +1127,7 @@ describe("task.agentHook", () => {
 			const [input, onFailure] = calls[calls.length - 1]!;
 			expect(input).toMatchObject({ taskId: task.id, sessionId, transcriptPath: `/tmp/rollout-${sessionId}.jsonl` });
 			vi.mocked(isInteractiveCodexConversation).mockResolvedValueOnce(interactive);
-			await onFailure({ ...input, message: ERROR });
+			await onFailure({ ...input, message });
 			return task;
 		}
 
@@ -1088,6 +1140,11 @@ describe("task.agentHook", () => {
 				taskId: task.id, projectId: project.id, sessionId: "own-session", event: "UserPromptSubmit", transcriptPath: "/etc/hosts",
 			}));
 			expect(codexTurnWatches.observe).not.toHaveBeenCalled();
+		});
+
+		it("attaches a usage limit when parking a failed Codex turn", async () => {
+			await armAndFail("limited-turn", true, "You’ve hit your usage limit. Try again later.");
+			expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", usageLimit: {} }));
 		});
 
 		it("parks the task in user-questions and names the error", async () => {
@@ -1345,9 +1402,39 @@ describe("task.claudeStopFailure", () => {
 		}));
 
 		expect((response.data as { task: Task }).task.status).toBe("user-questions");
-		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", skipQuestionsBadge: true }));
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", skipQuestionsBadge: true, usageLimit: expect.any(Object) }));
 		expect(pushCliAttention).not.toHaveBeenCalled(); // not suppressed → pushed live
 		expect(notifyFromCliDesktop).toHaveBeenCalledWith(expect.objectContaining({ body: LIMIT_MESSAGE }));
+	});
+
+	it("checks the error details when the last reply has no limit sentence", async () => {
+		const project = makeProject();
+		const task = makeTask({ status: "user-questions" });
+		stub(project, task);
+		await handleRequest(makeRequest("task.claudeStopFailure", {
+			taskId: task.id, projectId: project.id, error: "rate_limit",
+			lastAssistantMessage: "Working", errorDetails: LIMIT_MESSAGE,
+		}));
+		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ ifStatus: "user-questions", usageLimit: expect.any(Object) }));
+	});
+
+	it("fills a missing reset from the error details without losing the limit marker", async () => {
+		const project = makeProject();
+		const task = makeTask({ status: "user-questions" });
+		stub(project, task);
+		vi.setSystemTime(new Date("2026-12-16T10:00Z"));
+		try {
+			for (const errorDetails of [LIMIT_MESSAGE, "HTTP 429"]) {
+				await handleRequest(makeRequest("task.claudeStopFailure", {
+					taskId: task.id, projectId: project.id, error: "rate_limit",
+					lastAssistantMessage: "You've hit your session limit", errorDetails,
+				}));
+				const usageLimit = errorDetails === LIMIT_MESSAGE ? { resetsAt: Date.parse("2026-12-16T13:40Z") } : {};
+				expect(moveTask).toHaveBeenLastCalledWith(expect.objectContaining({ usageLimit }));
+			}
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("raises exactly one badge for a failed turn: its own reason, not the generic questions one", async () => {
@@ -1538,6 +1625,43 @@ describe("task.update — priority", () => {
 		expect(data.setTaskPriority).toHaveBeenCalledWith(project, task.id, "P0");
 		expect(pushFn).toHaveBeenCalledTimes(1);
 		expect((resp.data as { task: Task }).task.priority).toBe("P0");
+	});
+});
+
+describe("task.update: start branch", () => {
+	const project = makeProject();
+	const stranded = makeTask({ id: "stranded-11111111", seq: 21, status: "todo", worktreePath: null, branchName: null, existingBranch: "origin/gone" });
+
+	beforeEach(() => {
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockResolvedValue([stranded]);
+		vi.mocked(setTaskStartBranch).mockReset();
+		vi.mocked(setTaskStartBranch).mockResolvedValue({ ...stranded, existingBranch: null } as Task);
+	});
+
+	it("--no-branch clears the ref and --branch sets it, both through the shared operation", async () => {
+		const cleared = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", noBranch: true }));
+		expect(cleared.ok).toBe(true);
+		expect(setTaskStartBranch).toHaveBeenLastCalledWith(project, stranded.id, null);
+
+		const set = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", branch: " origin/feat/x " }));
+		expect(set.ok).toBe(true);
+		expect(setTaskStartBranch).toHaveBeenLastCalledWith(project, stranded.id, " origin/feat/x ");
+	});
+
+	it("refuses both flags together and an empty ref, and writes nothing", async () => {
+		const both = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", branch: "origin/x", noBranch: true }));
+		expect(both.ok).toBe(false);
+		const empty = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", branch: "  " }));
+		expect(empty.ok).toBe(false);
+		expect(setTaskStartBranch).not.toHaveBeenCalled();
+	});
+
+	it("passes the refusal of the shared operation back to the caller", async () => {
+		vi.mocked(setTaskStartBranch).mockRejectedValue(new Error("A review task starts on its pull request; create a new review task instead."));
+		const resp = await handleRequest(makeRequest("task.update", { taskId: "seq:21", projectId: "proj-1", noBranch: true }));
+		expect(resp.ok).toBe(false);
+		expect(resp.error).toContain("A review task starts on its pull request");
 	});
 });
 
@@ -2515,6 +2639,49 @@ describe("ui.show-image", () => {
 		expect(updates.sharedAudio?.map((a) => a.originalPath)).toEqual(["/tmp/b.mp3"]);
 	});
 
+	it("ui.show-media stores a --vs pair A then B and points B at A", async () => {
+		const project = makeProject();
+		const task = makeTask({ seq: 8 });
+		const pushFn = vi.fn();
+		wireShowImage(project, task, pushFn);
+		const videoSpy = vi.mocked(saveSharedClips);
+		videoSpy.mockClear();
+
+		const resp = await handleRequest(makeRequest("ui.show-media", {
+			taskId: task.id,
+			projectId: project.id,
+			images: [{ path: "/tmp/v1.mp4", caption: "old", vs: { path: "/tmp/v2.mp4", caption: "new" } }, { path: "/tmp/solo.mp4" }],
+		}));
+
+		expect(resp.ok).toBe(true);
+		expect(resp.data).toMatchObject({ stored: 3 });
+		expect(videoSpy).toHaveBeenCalledWith(project, [
+			{ path: "/tmp/v1.mp4", caption: "old" },
+			{ path: "/tmp/v2.mp4", caption: "new" },
+			{ path: "/tmp/solo.mp4", caption: undefined },
+		]);
+		const images = pushFn.mock.calls.find((c) => c[0] === "cliShowImage")?.[1].images as SharedImage[];
+		expect(images.map((i) => [i.originalPath, i.compareWith])).toEqual([
+			["/tmp/v1.mp4", undefined],
+			["/tmp/v2.mp4", "clip-/tmp/v1.mp4"],
+			["/tmp/solo.mp4", undefined],
+		]);
+	});
+
+	it("ui.show-media refuses to compare audio or unlike files before storing anything", async () => {
+		const project = makeProject();
+		const task = makeTask();
+		wireShowImage(project, task, vi.fn());
+		const videoSpy = vi.mocked(saveSharedClips);
+		videoSpy.mockClear();
+		for (const vs of ["/tmp/b.mp3", "/tmp/b.png"]) {
+			const resp = await handleRequest(makeRequest("ui.show-media", { taskId: task.id, projectId: project.id, images: [{ path: "/tmp/a.mp4", vs: { path: vs } }] }));
+			expect(resp.ok, vs).toBe(false);
+			expect(resp.error).toContain("Cannot compare");
+		}
+		expect(videoSpy).not.toHaveBeenCalled();
+	});
+
 	it("no longer answers ui.show-video", async () => {
 		const resp = await handleRequest(makeRequest("ui.show-video", { taskId: "t", images: [{ path: "/tmp/a.mp4" }] }));
 		expect(resp.ok).toBe(false);
@@ -2655,7 +2822,7 @@ describe("ui.show-artifact", () => {
 			"/tmp/report.html",
 			["/tmp/app.css", "/tmp/app.js", "/tmp/chart.png"],
 			"Metrics",
-			{ artifactId: undefined, forceNew: false },
+			expect.objectContaining({ artifactId: undefined, forceNew: false }),
 		);
 		expect(pushFn).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ projectId: project.id }));
 		expect(pushFn).toHaveBeenCalledWith(
@@ -2705,6 +2872,49 @@ describe("ui.show-artifact", () => {
 		expect(merged?.version).toBe(2);
 		expect(merged?.name).toBe("report.html");
 		expect(merged?.previousVersions?.map((entry) => entry.storedPath)).toEqual(["/wt/shared-artifacts/existing/old.html"]);
+	});
+
+	it("offers the same artifact's stored assets, newest version first, for reuse and reports what was reused", async () => {
+		const project = makeProject();
+		const asset = (dir: string) => ({ name: "clip.mp4", storedPath: `/wt/shared-artifacts/${dir}/clip.mp4`, originalPath: "/tmp/clip.mp4", mime: "video/mp4", bytes: 9 });
+		const task = makeTask({
+			sharedArtifacts: [
+				{
+					id: "metrics", groupKey: "title:metrics", version: 2, kind: "html", title: "Metrics", name: "r.html",
+					storedPath: "/wt/shared-artifacts/v2/r.html", originalPath: "/tmp/r.html", bytes: 5, createdAt: 2, assets: [asset("v2")],
+					previousVersions: [{ version: 1, name: "r.html", storedPath: "/wt/shared-artifacts/v1/r.html", originalPath: "/tmp/r.html", bytes: 5, createdAt: 1, assets: [asset("v1")] }],
+				},
+				{
+					id: "other", groupKey: "title:other", version: 1, kind: "html", title: "Other", name: "o.html",
+					storedPath: "/wt/shared-artifacts/o/o.html", originalPath: "/tmp/o.html", bytes: 5, createdAt: 3, assets: [asset("o")],
+				},
+			],
+		});
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
+		vi.mocked(data.updateTaskWith).mockImplementation(async (_project, _taskId, mutator) => {
+			const { updates, result } = await (mutator as (t: Task) => { updates: Partial<Task>; result: unknown })(task);
+			return { task: { ...task, ...updates }, result } as never;
+		});
+		let offered: string[] = [];
+		vi.mocked(saveSharedArtifact).mockImplementationOnce((_project, htmlPath, _assets, title, options) => {
+			offered = (options?.reuseFrom?.("title:metrics") ?? []).map((entry) => entry.storedPath);
+			options?.onReuse?.({ name: "clip.mp4", bytes: 9 });
+			return {
+				id: "artifact-new", groupKey: "title:metrics", version: 1, kind: "html", title: title ?? "Metrics", name: "r.html",
+				storedPath: "/wt/shared-artifacts/v3/r.html", originalPath: htmlPath, bytes: 5, createdAt: 4, assets: [],
+			};
+		});
+
+		const response = await handleRequest(makeRequest("ui.show-artifact", {
+			taskId: task.id,
+			projectId: project.id,
+			htmlPath: "/tmp/r.html",
+			title: "Metrics",
+		}));
+
+		expect(offered).toEqual(["/wt/shared-artifacts/v2/clip.mp4", "/wt/shared-artifacts/v1/clip.mp4"]);
+		expect(response.data).toMatchObject({ version: 3, reusedAssets: 1, reusedBytes: 9 });
 	});
 
 	it("collapses pre-versioning rows sharing a title on the next publish", async () => {
@@ -2787,7 +2997,7 @@ describe("ui.show-artifact", () => {
 			"/tmp/report.html",
 			[],
 			"Metrics",
-			{ artifactId: undefined, forceNew: true },
+			expect.objectContaining({ artifactId: undefined, forceNew: true }),
 		);
 		expect(persisted?.sharedArtifacts?.map((artifact) => artifact.id)).toEqual(["existing", "artifact-1"]);
 	});
@@ -4686,6 +4896,39 @@ describe("Claude approval ownership", () => {
 	it("reports continued teammate work after the parent has stopped", async () => {
 		stored = { ...stored, status: "review-by-user" };
 		expect(await hook("PreToolUse", "teammate")).toBe("in-progress");
+	});
+
+	describe("a custom column the agent chose during its turn", () => {
+		const column = "col-pending-review";
+		const stop = (stopTarget: string) => handleRequest(makeRequest("task.claudeTurnEnded", {
+			taskId: stored.id, projectId: project.id, sessionId: "session-1", paneId: "%1", stopTarget,
+		}));
+
+		beforeEach(() => {
+			stored = { ...stored, status: "in-progress", customColumnId: column };
+		});
+
+		it("survives the rest of the turn's tool calls and its Stop", async () => {
+			expect(await hook("PostToolUse")).toBe("in-progress");
+			expect(await hook("PreToolUse")).toBe("in-progress");
+			expect(stored.customColumnId).toBe(column);
+			expect((await stop("review-by-user")).ok).toBe(true);
+			expect(stored).toMatchObject({ status: "review-by-user", customColumnId: column });
+		});
+
+		it("is left by the next prompt, as a new turn always did", async () => {
+			await stop("review-by-user");
+			expect(await hook("UserPromptSubmit")).toBe("in-progress");
+			expect(stored.customColumnId).toBeNull();
+		});
+
+		it("is left for a wait on the user and for Automatic AI Review", async () => {
+			expect(await hook("PermissionRequest")).toBe("user-questions");
+			expect(stored.customColumnId).toBeNull();
+			stored = { ...stored, status: "in-progress", customColumnId: column };
+			await stop("review-by-ai");
+			expect(stored).toMatchObject({ status: "review-by-ai", customColumnId: null });
+		});
 	});
 
 	it("returns to the parent's stopped lane on the final SubagentStop or TeammateIdle", async () => {

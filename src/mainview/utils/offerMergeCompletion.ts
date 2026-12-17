@@ -1,6 +1,7 @@
 import { api } from "../rpc";
 import { hasCompletionOffer, offerCompletion } from "../completion-offers";
 import { toast } from "../toast";
+import { isProjectSilencedForDisplay } from "../sensitive-projects";
 import type { TFunction } from "../i18n";
 import type { Project, Task, TaskDialogSubject } from "../../shared/types";
 import { getTaskTitle } from "../../shared/types";
@@ -54,15 +55,14 @@ export interface OfferMergeCompletionParams {
 	 * completes the live task through `moveTaskToStatus`).
 	 */
 	onComplete: () => void;
-	/** Opens the task subject from the dialog and intentionally follows the Not now path. */
-	onOpenTask?: () => void;
 	/** Runs once the offer is on its task — the App path uses it to tell a user who is looking elsewhere. */
 	onOffered?: () => void;
 }
 
 /**
  * Outcome of a merge-completion offer. `notified` = downgraded to a passive
- * toast; `suppressed` = the reserve step declined to prompt; `manual` = the user
+ * toast; `suppressed` = the reserve step declined to prompt and no toast showed
+ * (none asked, or a sensitive board on camera); `manual` = the user
  * opted out of future prompts; `deduped` = an identical prompt was already in
  * flight; `aborted` = resolved on another client while open.
  */
@@ -91,7 +91,7 @@ function resolveContext(context: MergeCompletionContext) {
 		projectId: context.projectId,
 		taskTitle: context.taskTitle,
 		branchName: context.branchName,
-		info: taskDialogInfoFromSubject(context.taskTitle, context.projectId, context.subject),
+		info: taskDialogInfoFromSubject(context.taskTitle, context.projectId, context.subject, context.taskId),
 	};
 }
 
@@ -107,7 +107,7 @@ function resolveContext(context: MergeCompletionContext) {
 export async function offerMergeCompletion(
 	params: OfferMergeCompletionParams,
 ): Promise<OfferMergeCompletionOutcome> {
-	const { context, t, reserve = false, force = false, onComplete, onOpenTask, onOffered } = params;
+	const { context, t, reserve = false, force = false, onComplete, onOffered } = params;
 	const { taskId, projectId, taskTitle, branchName, info } = resolveContext(context);
 
 	let fingerprint = params.fingerprint;
@@ -123,8 +123,9 @@ export async function offerMergeCompletion(
 	// `shouldPrompt === false` (never `!shouldPrompt`): the wire path omits the
 	// field on the legacy happy path, which must still prompt.
 	if (shouldPrompt === false) {
-		if (shouldNotify) {
-			toast.info(t("app.branchMergedToast", { taskTitle }), { taskId });
+		// The toast names the task, so a sensitive board on camera gets none.
+		if (shouldNotify && !isProjectSilencedForDisplay(projectId)) {
+			toast.info(t("app.branchMergedToast", { taskTitle }), { taskId, projectId });
 			return "notified";
 		}
 		return "suppressed";
@@ -135,7 +136,7 @@ export async function offerMergeCompletion(
 		const isNew = !hasCompletionOffer(taskId, "merge");
 		const answer = offerCompletion({
 			taskId, projectId, kind: "merge", branchName,
-			dialogInfo: onOpenTask ? { ...info, onClick: onOpenTask } : info,
+			dialogInfo: info,
 			signal: abort.signal,
 		});
 		if (isNew) onOffered?.();
