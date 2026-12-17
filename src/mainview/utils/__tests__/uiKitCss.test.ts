@@ -35,6 +35,30 @@ describe("scoping the UI kit's CSS (H7)", () => {
 		expect(() => scopeCss(".htmlish, .bodyless { color: red; }")).not.toThrow();
 	});
 
+	it("scopes rules inside @starting-style and @scope, keeps selector-free at-rules, and refuses any other at-rule", () => {
+		expect(scopeCss("@starting-style { button { opacity: 0; } }", ".s")).toBe("@starting-style {\n.s button, button.s { opacity: 0; }\n}");
+		expect(scopeCss("@scope (.x) { button { color: red; } }", ".s")).toBe("@scope (.x) {\n.s button, button.s { color: red; }\n}");
+		expect(scopeCss("@font-face { font-family: X; }", ".s")).toBe("@font-face { font-family: X; }");
+		expect(() => scopeCss("@page { margin: 0; }")).toThrow(/@page is not allowed/);
+		expect(() => scopeCss("@document url(x) { button { color: red; } }")).toThrow(/@document is not allowed/);
+		expect(() => scopeCss('@import "x.css";')).toThrow(/is not allowed/);
+		expect(scopeCss("@layer kit;", ".s")).toBe("@layer kit;");
+	});
+
+	it("joins the scope before a legacy single-colon pseudo-element", () => {
+		expect(scopeCss(".a:before { content: ''; }", ".s")).toBe(".s .a:before, .a.s:before { content: ''; }");
+		expect(scopeCss(".a:first-letter { color: red; }", ".s")).toBe(".s .a:first-letter, .a.s:first-letter { color: red; }");
+	});
+
+	it("refuses a rule keyed on the app theme, which could never match under the scope", () => {
+		expect(() => scopeCss('[data-theme="light"] .switch { color: red; }')).toThrow(/through tokens/);
+		expect(() => scopeCss('.a, [data-palette="beige"] .b { color: red; }')).toThrow(/through tokens/);
+	});
+
+	it("keeps comment markers inside strings", () => {
+		expect(scopeCss('.a::after { content: "/*"; }', ".s")).toBe('.s .a::after, .a.s::after { content: "/*"; }');
+	});
+
 	it("refuses unbalanced region markers", () => {
 		expect(() => extractKitRegions(".a {}")).toThrow(/no @dev3-ui-kit region/);
 		expect(() => extractKitRegions("/* @dev3-ui-kit:start */ .a {}")).toThrow(/without an end/);
