@@ -14,7 +14,7 @@ export function overlayKit(): OverlayKit {
  * click come from the shared overlay module. Render the panel unconditionally
  * inside a `.dev3-ui` subtree; the kit hides it until it opens.
  */
-export function usePopover<T extends HTMLElement = HTMLButtonElement>({ onOpen }: { onOpen?: () => void } = {}) {
+export function usePopover<T extends HTMLElement = HTMLButtonElement>({ onOpen, haspopup }: { onOpen?: () => void; haspopup?: "menu" | "listbox" | "dialog" } = {}) {
 	const triggerRef = useRef<T>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
 	const onOpenRef = useRef(onOpen);
@@ -27,6 +27,8 @@ export function usePopover<T extends HTMLElement = HTMLButtonElement>({ onOpen }
 		const ui = overlayKit();
 		const controller = new AbortController();
 		ui.bindPopover(trigger, panel, controller.signal);
+		// The kit announces a menu; a panel that is a listbox or a dialog says so instead.
+		if (haspopup) trigger.setAttribute("aria-haspopup", haspopup);
 		const handle = ui.popoverHandle(panel);
 		// The kit's own click listener stops propagation, so React never sees this click.
 		trigger.addEventListener("click", () => {

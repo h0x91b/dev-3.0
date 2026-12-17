@@ -35,8 +35,9 @@ interface HarnessModelMenuProps {
 function HarnessModelMenu({ model, models, failed, onOpen, onChange, triggerClassName = "" }: HarnessModelMenuProps) {
 	const t = useT();
 	const [query, setQuery] = useState("");
-	const { triggerRef, panelRef, close } = usePopover({ onOpen: () => { setQuery(""); onOpen(); } });
+	const { triggerRef, panelRef, close } = usePopover({ haspopup: "listbox", onOpen: () => { setQuery(""); onOpen(); } });
 	const listId = useId();
+	const panelId = useId();
 	const current = model ? modelValue(model) : "";
 	// The list arrives after the menu opened: the kit sized the panel to what it held then.
 	useEffect(() => overlayKit().scheduleReposition(), [models, failed, query]);
@@ -61,14 +62,45 @@ function HarnessModelMenu({ model, models, failed, onOpen, onChange, triggerClas
 		if (row.value !== current) onChange(row.model);
 	};
 
-	const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
-		if (event.key !== "Enter" || event.nativeEvent.isComposing || rows.length === 0) return;
-		event.preventDefault();
-		choose(rows[0]);
+	// Enter commits what was typed: the exact row, then the typed provider/id, then the first match.
+	// An empty filter keeps the model, so opening the menu and pressing Enter changes nothing.
+	const enterRow = (): Row | undefined => {
+		const typedText = query.trim();
+		if (!typedText) return undefined;
+		const lower = typedText.toLowerCase();
+		const exact = rows.find((row) => row.value === typedText || row.label.toLowerCase() === lower || row.name?.toLowerCase() === lower);
+		return exact ?? (typedIsNew ? rows[rows.length - 1] : filtered[0]);
 	};
 
+	const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
+		if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+		event.preventDefault();
+		const row = enterRow();
+		if (row) choose(row);
+		else close();
+	};
+
+	const groups: { section?: string; rows: Row[] }[] = [];
+	for (const row of rows) {
+		const last = groups[groups.length - 1];
+		if (last && last.section === row.section) last.rows.push(row);
+		else groups.push({ section: row.section, rows: [row] });
+	}
+	const option = (row: Row) => (
+		<button key={row.value || "default"} type="button" role="option" aria-selected={row.value === current} onClick={() => choose(row)}>
+			{row.name && row.name !== row.label ? (
+				<span className="flex min-w-0 items-baseline gap-2">
+					<span className="shrink-0">{row.name}</span>
+					<span className="truncate text-xs text-fg-muted">{row.label}</span>
+				</span>
+			) : (
+				<span className="truncate">{row.label}</span>
+			)}
+			{row.value === current && <span aria-hidden className="ms-auto">✓</span>}
+		</button>
+	);
+
 	const empty = failed ? t("harness.modelsFailed") : models ? t("harness.noModels") : t("harness.modelsLoading");
-	let lastSection: string | undefined;
 
 	return (
 		<>
@@ -76,13 +108,14 @@ function HarnessModelMenu({ model, models, failed, onOpen, onChange, triggerClas
 				ref={triggerRef}
 				type="button"
 				aria-label={t("harness.model")}
+				aria-controls={panelId}
 				className={`flex min-w-0 max-w-full items-center gap-1.5 text-xs ${triggerClassName}`}
 				data-testid="harness-model-trigger"
 			>
 				<span className="truncate">{current || t("harness.modelDefault")}</span>
 				<span aria-hidden className="popover-caret text-fg-muted">▾</span>
 			</button>
-			<div ref={panelRef} className="popover" data-testid="harness-model-menu">
+			<div ref={panelRef} id={panelId} className="popover" data-testid="harness-model-menu">
 				<input
 					type="search"
 					value={query}
@@ -94,26 +127,16 @@ function HarnessModelMenu({ model, models, failed, onOpen, onChange, triggerClas
 					className="mb-1 w-full"
 				/>
 				<div id={listId} role="listbox" aria-label={t("harness.model")}>
-					{rows.map((row) => {
-						const heading = row.section && row.section !== lastSection ? row.section : null;
-						lastSection = row.section;
-						return (
-							<div key={row.value || "default"} role="presentation">
-								{heading && <div className="popover-title" role="presentation">{heading}</div>}
-								<button type="button" role="option" aria-selected={row.value === current} onClick={() => choose(row)}>
-									{row.name && row.name !== row.label ? (
-										<span className="flex min-w-0 items-baseline gap-2">
-											<span className="shrink-0">{row.name}</span>
-											<span className="truncate text-xs text-fg-muted">{row.label}</span>
-										</span>
-									) : (
-										<span className="truncate">{row.label}</span>
-									)}
-									{row.value === current && <span aria-hidden className="ms-auto">✓</span>}
-								</button>
+					{groups.map((group, index) =>
+						group.section ? (
+							<div key={`${group.section}-${index}`} role="group" aria-label={group.section}>
+								<div className="popover-title" aria-hidden="true">{group.section}</div>
+								{group.rows.map(option)}
 							</div>
-						);
-					})}
+						) : (
+							group.rows.map(option)
+						),
+					)}
 					{(failed || !models?.length || rows.length === 0) && <p className="px-2.5 py-2 text-xs text-fg-muted">{empty}</p>}
 				</div>
 			</div>
