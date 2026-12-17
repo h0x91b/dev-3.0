@@ -141,7 +141,7 @@ function QuestionCard({ question, onAnswer, projectId, taskId }: QuestionCardPro
 		}
 	};
 	return (
-		<section className="rounded-xl bg-raised px-3.5 py-3 shadow-[0_0_0_1px_rgb(var(--border-default))]" aria-labelledby={headingId} data-testid="harness-question">
+		<section className="dev3-ui card" aria-labelledby={headingId} data-testid="harness-question">
 			<h4 id={headingId} className="text-xs font-semibold text-fg-3">
 				{t("harness.questionHeading")}
 			</h4>
@@ -157,7 +157,7 @@ function QuestionCard({ question, onAnswer, projectId, taskId }: QuestionCardPro
 								type="button"
 								disabled={sending}
 								onClick={() => void answer(index)}
-								className="min-h-9 max-w-full rounded-lg bg-elevated px-3 py-1.5 text-left text-sm text-fg break-words shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-elevated-hover active:scale-[0.96] transition-transform disabled:cursor-not-allowed disabled:opacity-60 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
+								className="min-h-9 max-w-full text-left text-sm break-words max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]"
 								data-testid="harness-question-option"
 							>
 								{option}
@@ -325,15 +325,17 @@ function DisableExtension({ extension }: { extension: { id: string; name: string
 		);
 	}
 	return (
-		<button
-			type="button"
-			disabled={state === "busy"}
-			onClick={() => void disable()}
-			className="rounded-lg bg-raised px-3 py-1.5 text-xs text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] transition-transform hover:bg-raised-hover active:scale-[0.96] disabled:opacity-60"
-			data-testid="harness-disable-extension"
-		>
-			{t("harness.disableExtension", { name: extension.name })}
-		</button>
+		<span className="dev3-ui">
+			<button
+				type="button"
+				disabled={state === "busy"}
+				onClick={() => void disable()}
+				className="text-xs"
+				data-testid="harness-disable-extension"
+			>
+				{t("harness.disableExtension", { name: extension.name })}
+			</button>
+		</span>
 	);
 }
 
@@ -483,11 +485,11 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 	}
 	if (state.status === "failed") {
 		return (
-			<section data-testid="harness-conversation-view" className="flex h-full w-full flex-col items-center justify-center gap-2 bg-base px-6 text-center">
+			<section data-testid="harness-conversation-view" className="dev3-ui flex h-full w-full flex-col items-center justify-center gap-2 bg-base px-6 text-center">
 				<p role="alert" className="max-w-sm text-sm text-danger text-pretty">
 					{t("harness.loadFailed", { error: state.error })}
 				</p>
-				<button type="button" onClick={() => void reload()} className="rounded-lg bg-raised px-3 py-1.5 text-sm text-fg shadow-[0_0_0_1px_rgb(var(--border-default))] hover:bg-raised-hover">
+				<button type="button" onClick={() => void reload()} className="text-sm">
 					{t("harness.retry")}
 				</button>
 			</section>
@@ -577,8 +579,11 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 							)}
 							{liveApproval && <ApprovalCard approval={liveApproval} onDecide={decideApproval} />}
 							{activity && !liveApproval && (
-								<p className="text-xs text-fg-muted motion-safe:animate-pulse" data-testid="harness-working">
-									{activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
+								<p className="dev3-ui" data-testid="harness-working">
+									<span className="status text-xs">
+										<span aria-hidden="true" className="dot motion-safe:animate-pulse" />
+										{activity === "working" ? t("harness.working") : activity === "thinking" ? t("harness.activityThinking") : t("harness.activityTool", { tool: activity.tool })}
+									</span>
 								</p>
 							)}
 							{interrupted && !live && !ended && (
@@ -592,14 +597,11 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 					</OpenToolsContext.Provider>
 				</div>
 				{!stuck && !empty && (
-					<button
-						type="button"
-						onClick={jumpToLatest}
-						className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-elevated px-3 py-1 text-xs text-fg-2 shadow-[0_0_0_1px_rgb(var(--border-default)),0_4px_12px_rgb(0_0_0/0.25)] hover:bg-elevated-hover"
-						data-testid="harness-jump-latest"
-					>
-						{t("harness.jumpToLatest")}
-					</button>
+					<div className="dev3-ui absolute bottom-3 left-1/2 -translate-x-1/2">
+						<button type="button" onClick={jumpToLatest} className="rounded-full px-3 py-1 text-xs shadow-lg" data-testid="harness-jump-latest">
+							{t("harness.jumpToLatest")}
+						</button>
+					</div>
 				)}
 			</div>
 			{queued > 0 && (

@@ -34,12 +34,13 @@ Two different jobs, two different skills, and they are not interchangeable. `/ux
 
 ## Where dev3 overrides the better-family skills
 
-Three points where this repo has already decided and a `better-*` pass must not re-open them. Full reasoning: `decisions/2026/08/21/split-ux-principal-from-the-better-skills.md`.
+Four points where this repo has already decided and a `better-*` pass must not re-open them. Full reasoning: `decisions/2026/08/21/split-ux-principal-from-the-better-skills.md`.
 
 | Subject | Ruling |
 |---|---|
 | Borders vs shadows | **`better-ui` wins.** A border that exists only to fake depth becomes a layered transparent `box-shadow`. Borders that carry structure or state stay: dividers, layout separators, selection, focus, and the status-colour identity borders |
 | Looping hover animation on the `tmx-` / `gtx-` / `hdr-` / `th-` icon families | **dev3 wins, deliberately.** `better-ui`'s motion-restraint rule does not apply to them — the loop is the personality of those surfaces and runs only while the cursor rests on one icon. Do not file it as a finding |
+| Controls rendered from the dev3 UI kit (`.dev3-ui` subtrees: the harness conversation and its sign-in dialog) | **The Artifact kit wins, deliberately.** They keep the artifact starter's hover lift and border-plus-shadow depth instead of the two rulings above, so the app and artifacts share one implementation. See `decisions/2026/12/17/shared-artifact-ui-kit.md` |
 | Motion primitives (press feedback, icon transitions, entrance animations) | **`better-ui` wins.** Use its exact values — `scale(0.96)` on press, icon cross-fade `scale 0.25→1` / `opacity 0→1` / `blur 4px→0`, `cubic-bezier(0.2, 0, 0, 1)`. There is no motion library here, so use `better-ui`'s no-library CSS path; do not add `framer-motion` to satisfy the rule |
 
 ## No native dialogs — ever (remote/browser mode) (MANDATORY)
