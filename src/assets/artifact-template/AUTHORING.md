@@ -63,7 +63,7 @@ Keep `data-dev3-artifact-template="v1"` on `<html>`, the dev3 icon and a `DEV3 A
 
 Publish straight away. The shell already owns themes, text size, narrow-screen table stacking and print, so opening a browser, taking screenshots, or sweeping phone and desktop widths is **not** part of making or revising an ordinary report. Product UI browser checks do not apply to ordinary reports.
 
-What stays is seconds of work, no browser: `node --check report.js` (or `bun build report.js > /dev/null`) on every script you wrote, since one syntax error blanks the report; every `id` that `report.js` looks up exists in `index.html`; `show-artifact` exits 0.
+What stays is seconds of work, no browser: `node --check report.js` (or `bun build report.js > /dev/null`) on every script you wrote, since one syntax error blanks the report; every `id` that `report.js` looks up exists in `index.html`; `show-artifact` exits 0 (55 = a file over a size cap).
 
 Open it in a browser once, only for the part at risk, when one of these holds:
 
@@ -74,7 +74,7 @@ Open it in a browser once, only for the part at risk, when one of these holds:
 | Someone reported it rendering wrong | reproduce, fix, confirm that defect |
 | The user asked for a check, a phone view, a print, or a size | exactly what they asked |
 
-Being new is not a trigger for a small report, and a revision that only changes text, data or rows inside existing panels never is. One width, the one that shows the risk — a narrow one only when the risk is narrow layout. A later version gets a pass only if its change brings a new trigger. Open `index.html` straight from the directory and close the browser when done.
+Being new is not a trigger for a small report, and a revision that only changes text, data or rows inside existing panels never is. One width: the one that shows the risk, narrow only for a narrow-layout risk. A later version gets a pass only if its change brings a new trigger. Open `index.html` from the directory; close the browser after.
 
 ## When the report needs more — `REFERENCE.md`
 

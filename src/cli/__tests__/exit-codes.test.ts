@@ -51,6 +51,10 @@ describe("CLI exit code registry", () => {
 		expect(exitCodes.CLI_EXIT_CODE_BULK_PARTIAL_FAILURE).toBe(56);
 	});
 
+	it("gives an oversized artifact its own code", () => {
+		expect(exitCodes.CLI_EXIT_CODE_ARTIFACT_TOO_LARGE).toBe(55);
+	});
+
 	it("documents every registered exit code in docs/cli-exit-codes.md", () => {
 		const doc = readFileSync(DOC_PATH, "utf-8");
 

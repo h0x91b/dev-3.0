@@ -49,6 +49,21 @@ describe("live.publish / live.adopt", () => {
 		expect(push).toHaveBeenCalledWith("taskUpdated", expect.objectContaining({ projectId: "p1" }));
 	});
 
+	it("offers the current page's assets for reuse and reports what the new page shares with it", async () => {
+		const { saveSharedArtifact } = await import("../shared-artifacts");
+		const asset = { name: "clip.mp4", storedPath: "/x/old/clip.mp4", originalPath: "/src/clip.mp4", mime: "video/mp4", bytes: 9 };
+		state.task = { ...state.task, liveArtifact: { page: { ...page("old", "Plan"), assets: [asset] }, pageRev: 1 } } as Task;
+		let offered: unknown[] = [];
+		vi.mocked(saveSharedArtifact).mockImplementationOnce((_project, htmlPath, _assets, title, options) => {
+			offered = [...(options?.reuseFrom?.("new:x") ?? [])];
+			options?.onReuse?.({ name: "clip.mp4", bytes: 9 });
+			return page("saved-reuse", title ?? htmlPath);
+		});
+		const result = await call("live.publish", { htmlPath: "/src/a.html" });
+		expect(offered).toEqual([asset]);
+		expect(result).toMatchObject({ reusedAssets: 1, reusedBytes: 9 });
+	});
+
 	it("adopts a chosen version of an existing artifact without touching it", async () => {
 		const original: SharedArtifact = {
 			...page("art-123456", "Report v2"),
