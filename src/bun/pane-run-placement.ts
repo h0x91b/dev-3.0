@@ -13,7 +13,7 @@ import type { Task } from "../shared/types";
 import { NATIVE_FIRST_PANE_ID, getPaneRects, listPaneIds, restoreSplitTree, windowCellsFromPane, type SplitOrientation } from "../shared/split-tree";
 import { PANE_SPLIT_MIN_COLS, PANE_SPLIT_MIN_ROWS, planAuxiliarySplit, planPaneSplit, type PaneSplitCandidate, type PaneSplitPlan } from "../shared/pane-split-plan";
 import { planMainHalfGrid } from "../shared/main-half-layout";
-import { readMainHalfWindow, type MainHalfWindow } from "./main-half-layout";
+import type { MainHalfWindow } from "./main-half-layout";
 import { auxPurposeOfCommand } from "./task-aux-panes";
 import { nativeTaskPaneCommands, nativeTaskPanesState } from "./native-task-panes";
 import { PANE_RUN_VERB } from "./pane-run-store";
@@ -75,20 +75,26 @@ function nativePaneOrdinal(paneId: string): number {
 
 /** Whether one more pane keeps every right-half row and column at the usable minimum. */
 function mainHalfHasRoom(window: MainHalfWindow): boolean {
-	if (!window.managed || !window.size) return false;
+	if (!window.size) return false;
 	const grid = planMainHalfGrid({ cols: window.size.cols, rows: window.size.rows, others: window.others.length + 1, separator: window.native ? 0 : 1 });
 	return !!grid && grid.columns.every((column) => column.width >= PANE_SPLIT_MIN_COLS && column.rows.every((rows) => rows >= PANE_SPLIT_MIN_ROWS));
 }
 
-export async function decidePaneRunSplit(request: PaneRunPlacementRequest): Promise<PaneRunSplitDecision> {
-	const window = await readMainHalfWindow(request.task, request.socket);
-	const roomy = mainHalfHasRoom(window);
-	if (roomy && window.appendTarget) return { kind: "append", paneId: window.appendTarget, alone: window.others.length === 0 };
-	// A window dev3 lays out is never split locally: the re-cut would undo it. It is full, so look elsewhere.
-	const managedFull = window.managed && !!window.size && !roomy;
-	return taskTerminalBackendIdentity(request.task) === "native"
-		? decideNative(request, managedFull)
-		: decideTmux(request, managedFull);
+/** `window` is the main window as `withMainHalfLayout` read it, so the room check and the split share one queue pass. */
+export async function decidePaneRunSplit(request: PaneRunPlacementRequest, window: MainHalfWindow): Promise<PaneRunSplitDecision> {
+	const native = taskTerminalBackendIdentity(request.task) === "native";
+	// A zoomed window is still laid out by dev3, so it gets the same capacity check.
+	const laidOut = (window.managed || window.deferred) && !!window.size;
+	// A caller in another tab keeps that tab's own rules: the main window's room is not its room.
+	const callerInMain = native || !request.selfPaneId || window.paneIds.includes(request.selfPaneId);
+	if (laidOut && callerInMain) {
+		if (mainHalfHasRoom(window) && window.appendTarget) return { kind: "append", paneId: window.appendTarget, alone: window.others.length === 0 };
+		// Never split a laid-out window locally: the re-cut would undo it. It is full, so look elsewhere.
+		if (!mainHalfHasRoom(window)) {
+			return native ? { kind: "no-room", plan: { kind: "no-room", closest: null } } : decideTmux(request, true);
+		}
+	}
+	return native ? decideNative(request) : decideTmux(request, false);
 }
 
 async function decideTmux({ task, socket, selfPaneId, below }: PaneRunPlacementRequest, mainWindowFull: boolean): Promise<PaneRunSplitDecision> {
@@ -112,16 +118,14 @@ async function decideTmux({ task, socket, selfPaneId, below }: PaneRunPlacementR
 	if (!main) return { kind: "unplanned", reason: "the session has no pane that is not dev3 output" };
 
 	// Only the main pane's window: a split never lands on a tab the user is not
-	// looking at because some older output pane happens to live there.
-	const candidates: PaneSplitCandidate[] = rows
-		.filter((row) => aux.has(row.paneId) && !row.dead && row.windowId === main.windowId)
-		.map((row) => ({ paneId: row.paneId, cols: row.width, rows: row.height, order: tmuxPaneOrdinal(row.paneId) }));
-
+	// looking at because some older output pane happens to live there. A full laid-out window plans nothing.
 	const inMainWindow: PaneSplitPlan = mainWindowFull
 		? { kind: "no-room", closest: null }
 		: planPaneSplit({
 				main: { paneId: main.paneId, cols: main.width, rows: main.height, order: tmuxPaneOrdinal(main.paneId) },
-				auxiliary: candidates,
+				auxiliary: rows
+					.filter((row) => aux.has(row.paneId) && !row.dead && row.windowId === main.windowId)
+					.map((row) => ({ paneId: row.paneId, cols: row.width, rows: row.height, order: tmuxPaneOrdinal(row.paneId) })),
 				orientations: orientationsFor(below),
 				separator: 1,
 			});
@@ -138,7 +142,7 @@ async function decideTmux({ task, socket, selfPaneId, below }: PaneRunPlacementR
 	return { kind: "new-window", plan: inMainWindow };
 }
 
-async function decideNative({ task, selfPaneId, below }: PaneRunPlacementRequest, mainWindowFull: boolean): Promise<PaneRunSplitDecision> {
+async function decideNative({ task, selfPaneId, below }: PaneRunPlacementRequest): Promise<PaneRunSplitDecision> {
 	const state = await nativeTaskPanesState(task.id);
 	const tree = state ? restoreSplitTree(state.layout) : null;
 	if (!state || !tree) return { kind: "unplanned", reason: "the native pane set could not be read" };
@@ -169,7 +173,6 @@ async function decideNative({ task, selfPaneId, below }: PaneRunPlacementRequest
 		.filter((pane) => aux.has(pane.paneId) && pane.alive)
 		.map((pane) => ({ paneId: pane.paneId, ...cellsOf(pane.paneId), order: nativePaneOrdinal(pane.paneId) }));
 
-	if (mainWindowFull) return { kind: "no-room", plan: { kind: "no-room", closest: null } };
 	return decision(
 		planPaneSplit({
 			main: { paneId: main.paneId, ...cellsOf(main.paneId), order: nativePaneOrdinal(main.paneId) },

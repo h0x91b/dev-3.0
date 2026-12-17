@@ -27,6 +27,7 @@ import { normalizeWindowName } from "../../shared/window-name";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { buildTaskLifecycleEnv } from "./shared-pure";
 import { auxPaneTitle, auxPurposeOfCommand } from "../task-aux-panes";
+import { sameSplitShape } from "../../shared/main-half-layout";
 import { markMainHalfManual, reapplyMainHalfLayout } from "../main-half-layout";
 import { listNativeTaskAgents } from "../native-agent-attribution";
 import { stopOpenCodeServer, stopOpenCodeServers } from "../opencode-server";
@@ -327,15 +328,8 @@ async function taskPaneAction(params: { taskId: string; action: TaskPaneAction }
 	if (!task) throw new Error(`Task ${taskId.slice(0, 8)} not found`);
 
 	const identity = taskTerminalBackendIdentity(task);
-	const state = await (identity === "native" ? nativePaneAction(task, action) : tmuxPaneAction(task, action));
-	// tmux splits go through `tmuxAction`, which marks the window itself.
-	const markedByTmuxAction = identity !== "native" && (action.kind === "splitH" || action.kind === "splitV");
-	if (USER_LAYOUT_ACTIONS.has(action.kind) && !markedByTmuxAction) await markMainHalfManual(task, pty.getSessionSocket(taskId));
-	return state;
+	return identity === "native" ? nativePaneAction(task, action) : tmuxPaneAction(task, action);
 }
-
-/** Actions that reshape the window by hand: the main-half layout stops re-cutting after them. */
-const USER_LAYOUT_ACTIONS: ReadonlySet<TaskPaneAction["kind"]> = new Set(["splitH", "splitV", "swapStep", "resize", "setSplitRatio", "layoutPreset", "layoutCycle"]);
 
 // ── tmux pane action dispatch ─────────────────────────────────────────────────
 
@@ -392,6 +386,7 @@ async function tmuxPaneAction(task: Task, action: TaskPaneAction): Promise<TaskP
 			// bestEffort: a single-pane window has nobody to trade with and tmux says so
 			// rather than no-opping — that is not a failure worth surfacing.
 			await tmux.swapPaneStep(tmuxSession, action.step, { socket, bestEffort: true });
+			await markMainHalfManual(task, socket);
 			break;
 		}
 		case "close": {
@@ -404,16 +399,19 @@ async function tmuxPaneAction(task: Task, action: TaskPaneAction): Promise<TaskP
 		}
 		case "resize": {
 			await tmux.resizePaneDirection(tmuxSession, action.direction, action.amount ?? 5, { socket });
+			await markMainHalfManual(task, socket);
 			break;
 		}
 		case "layoutPreset": {
 			const layout = paneLayoutPresetToSplitPreset(action.preset);
 			// paneLayoutPresetToSplitPreset returns the SplitTree name which is also the tmux name
 			await tmux.selectLayout(tmuxSession, layout, { socket });
+			await markMainHalfManual(task, socket);
 			break;
 		}
 		case "layoutCycle": {
 			await tmux.nextLayout(tmuxSession, { socket });
+			await markMainHalfManual(task, socket);
 			break;
 		}
 	}
@@ -446,6 +444,12 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 	if (!tree) throw new Error(`No native pane set for task ${taskId.slice(0, 8)}`);
 	const activePaneId = tree.activePaneId ?? "";
 	let updatedState: NativeTaskPanesState | null = null;
+	/** Publishes a layout the user shaped by hand; the main window is theirs from then on, unless nothing changed. */
+	const publishByHand = async (next: SplitTree) => {
+		const state = await setNativeTaskPaneLayout(taskId, next);
+		if (!sameSplitShape(next, tree)) await markMainHalfManual(task, pty.getSessionSocket(taskId));
+		return state;
+	};
 
 	switch (action.kind) {
 		case "splitH":
@@ -454,6 +458,7 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 			const fromPaneId = action.paneId ?? activePaneId;
 			if (!fromPaneId) throw new Error("No active pane to split from");
 			const { state } = await splitNativeTaskPane(taskId, fromPaneId, orientation, await splitContext(taskId));
+			await markMainHalfManual(task, pty.getSessionSocket(taskId));
 			updatedState = state;
 			break;
 		}
@@ -502,7 +507,7 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 			const mover = action.paneId ?? activePaneId;
 			const partner = mover ? neighbourPaneId(tree, mover, action.step) : null;
 			if (!partner) break;
-			updatedState = await setNativeTaskPaneLayout(taskId, swapPanes(tree, mover, partner));
+			updatedState = await publishByHand(swapPanes(tree, mover, partner));
 			break;
 		}
 		case "close": {
@@ -544,8 +549,7 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 				action.direction === "right" || action.direction === "down"
 					? (action.amount ?? 5) / 100
 					: -(action.amount ?? 5) / 100;
-			const newTree = resizeSplit(tree, splitId, delta);
-			updatedState = await setNativeTaskPaneLayout(taskId, newTree);
+			updatedState = await publishByHand(resizeSplit(tree, splitId, delta));
 			break;
 		}
 		case "setSplitRatio": {
@@ -553,21 +557,19 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 			// so a stale divider from a layout that changed mid-drag cannot corrupt the tree.
 			const newTree = setSplitRatio(tree, action.splitId, action.ratio);
 			if (newTree === tree) break;
-			updatedState = await setNativeTaskPaneLayout(taskId, newTree);
+			updatedState = await publishByHand(newTree);
 			break;
 		}
 		case "layoutPreset": {
 			const splitPreset = paneLayoutPresetToSplitPreset(action.preset);
-			const newTree = applySplitLayout(tree, splitPreset);
-			updatedState = await setNativeTaskPaneLayout(taskId, newTree);
+			updatedState = await publishByHand(applySplitLayout(tree, splitPreset));
 			break;
 		}
 		case "layoutCycle": {
 			const currentPreset = detectLayoutPreset(tree);
 			const nextPreset = nextTaskPaneLayoutPreset(currentPreset);
 			const splitPreset = paneLayoutPresetToSplitPreset(nextPreset);
-			const newTree = applySplitLayout(tree, splitPreset);
-			updatedState = await setNativeTaskPaneLayout(taskId, newTree);
+			updatedState = await publishByHand(applySplitLayout(tree, splitPreset));
 			break;
 		}
 	}

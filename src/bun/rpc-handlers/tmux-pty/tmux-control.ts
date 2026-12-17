@@ -181,11 +181,33 @@ export async function killTmuxSession(params: { sessionName: string }): Promise<
 	log.info("← killTmuxSession done", { sessionName: params.sessionName });
 }
 
-/** The kill runs inside the task's layout queue, so a split never reads the window between the kill and the re-cut. */
-async function killInLayoutQueue(taskId: string, socket: string, kill: () => Promise<void>): Promise<void> {
-	const { task } = await findTaskAcrossProjects(taskId);
-	if (!task) return kill();
-	await reapplyMainHalfLayout(task, socket, kill);
+/**
+ * Kills one pane inside the task's layout queue, so a split never reads the window between the kill and
+ * the re-cut and two closes cannot both pass the last-pane guard. `paneId` null means the active pane,
+ * resolved here and not before the wait. Returns the pane killed, or null when the guard refused.
+ */
+async function killInLayoutQueue(params: { taskId: string; socket: string; tmuxSession: string; paneId: string | null; force: boolean; label: string }): Promise<string | null> {
+	const { socket, tmuxSession } = params;
+	const kill = async (): Promise<string | null> => {
+		if (!params.force) {
+			try {
+				const paneCount = (await tmux.listPanes(PANE_ID_FORMAT, { target: tmuxSession, scope: "session", socket })).length;
+				if (paneCount <= 1) {
+					log.info(`${params.label} refused — last pane in session`, { taskId: params.taskId.slice(0, 8), paneCount });
+					return null;
+				}
+			} catch { /* best effort — if counting fails, fall through to the normal kill */ }
+		}
+		const paneId = params.paneId ?? (await tmux.activePaneId(tmuxSession, { socket }).catch(() => null));
+		if (!paneId) {
+			log.warn(`${params.label} found no pane to kill`, { taskId: params.taskId.slice(0, 8) });
+			return null;
+		}
+		await tmux.killPane(paneId, { socket });
+		return paneId;
+	};
+	const { task } = await findTaskAcrossProjects(params.taskId);
+	return task ? ((await reapplyMainHalfLayout(task, socket, kill)) ?? null) : kill();
 }
 
 /** Actions that reshape the window by hand: the main-half layout stops re-cutting after them. */
@@ -196,26 +218,20 @@ export async function tmuxAction(params: { taskId: string; action: "splitH" | "s
 	const socket = pty.getSessionSocket(params.taskId);
 	const tmuxSession = pty.getSessionTmuxName(params.taskId);
 
-	// For killPane, capture the active pane ID before killing — kill-pane
-	// does NOT trigger tmux's pane-exited hook, so we must clean up sessionState here.
+	// kill-pane does NOT trigger tmux's pane-exited hook, so the killed pane is reconciled below.
 	// By default refuse to kill the last remaining pane in the session — otherwise an
 	// accidental click on the red button takes down the agent's own pane. The frontend
 	// can pass `force: true` after explicit user confirmation to allow it.
 	let killedPaneId: string | null = null;
 	if (params.action === "killPane") {
-		if (!params.force) {
-			try {
-				const paneCount = (await tmux.listPanes(PANE_ID_FORMAT, { target: tmuxSession, scope: "session", socket })).length;
-				if (paneCount <= 1) {
-					log.info("tmuxAction killPane refused — last pane in session", { taskId: params.taskId.slice(0, 8), paneCount });
-					return;
-				}
-			} catch { /* best effort — if counting fails, fall through to the normal kill */ }
-		}
-
 		try {
-			killedPaneId = await tmux.activePaneId(tmuxSession, { socket });
-		} catch { /* best effort */ }
+			killedPaneId = await killInLayoutQueue({ taskId: params.taskId, socket, tmuxSession, paneId: null, force: params.force === true, label: "tmuxAction killPane" });
+		} catch (err) {
+			if (!(err instanceof TmuxError)) throw err;
+			log.error("tmuxAction failed", { action: params.action, exitCode: err.exitCode, stderr: err.stderr });
+			throw new Error(`tmux ${params.action} failed: ${err.stderr || "unknown error"}`);
+		}
+		if (!killedPaneId) return;
 	}
 
 	try {
@@ -228,9 +244,6 @@ export async function tmuxAction(params: { taskId: string; action: "splitH" | "s
 				break;
 			case "zoom":
 				await tmux.toggleZoom(tmuxSession, { socket });
-				break;
-			case "killPane":
-				await killInLayoutQueue(params.taskId, socket, () => tmux.killPane(tmuxSession, { socket }));
 				break;
 			case "nextPane":
 				await tmux.selectPane(`${tmuxSession}:.+`, { socket });
@@ -315,18 +328,9 @@ export async function tmuxKillPane(params: { taskId: string; paneId: string; for
 	const socket = pty.getSessionSocket(params.taskId);
 	const tmuxSession = pty.getSessionTmuxName(params.taskId);
 
-	if (!params.force) {
-		try {
-			const paneCount = (await tmux.listPanes(PANE_ID_FORMAT, { target: tmuxSession, scope: "session", socket })).length;
-			if (paneCount <= 1) {
-				log.info("tmuxKillPane refused — last pane in session", { taskId: params.taskId.slice(0, 8), paneCount });
-				return { killed: false };
-			}
-		} catch { /* best effort — if counting fails, fall through to the normal kill */ }
-	}
-
 	try {
-		await killInLayoutQueue(params.taskId, socket, () => tmux.killPane(params.paneId, { socket }));
+		const killed = await killInLayoutQueue({ taskId: params.taskId, socket, tmuxSession, paneId: params.paneId, force: params.force === true, label: "tmuxKillPane" });
+		if (!killed) return { killed: false };
 	} catch (err) {
 		if (!(err instanceof TmuxError)) throw err;
 		log.error("tmuxKillPane failed", { paneId: params.paneId, exitCode: err.exitCode, stderr: err.stderr });

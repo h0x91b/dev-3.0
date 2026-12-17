@@ -272,6 +272,14 @@ describe("stopNativeTaskPanes always verifies (fix #3)", () => {
 	});
 });
 
+describe("startNativeTaskPanes starts from a clean main-half slate", () => {
+	it("drops the layout a dead session left behind", async () => {
+		rememberNativeMainHalf(TASK_ID, "manual");
+		await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
+		expect(nativeMainHalfBaseline(TASK_ID)).toBeUndefined();
+	});
+});
+
 describe("stopNativeTaskPanes forgets what the main-half layout remembered", () => {
 	it("drops the remembered tree, so a later pane set starts from a clean slate", async () => {
 		await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });

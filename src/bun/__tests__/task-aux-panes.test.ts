@@ -604,7 +604,7 @@ describe("openTaskPaneInNamedWindow", () => {
 		expect(mocks.tmuxSetWindowOption).not.toHaveBeenCalled();
 	});
 
-	it("splits below the last right-half pane when the named window is the managed main window", async () => {
+	it("splits the last right-half pane when the named window is the managed main window", async () => {
 		mocks.layoutWindow.managed = true;
 		mocks.layoutWindow.appendTarget = "%9";
 		mocks.tmuxListWindows.mockResolvedValue([row("@main", 0, "main", "Agents")]);

@@ -11308,7 +11308,7 @@ describe("tmuxAction", () => {
 		await tmuxAction({ taskId: "abcd1234-full-id", action: "killPane" });
 
 		expect(mockSpawn).toHaveBeenCalledWith(
-			["tmux", "-L", "dev3", "kill-pane", "-t", "dev3-abcd1234"],
+			["tmux", "-L", "dev3", "kill-pane", "-t", "%2"],
 			expect.any(Object),
 		);
 	});

@@ -88,6 +88,43 @@ describe("closing a tmux pane", () => {
 		expect(mocks.killPane).toHaveBeenNthCalledWith(2, "%1", { socket: "dev3" });
 	});
 
+	it("re-checks the last-pane guard inside the queue: two closes at once cannot both pass it", async () => {
+		const panes = ["%1", "%2"];
+		mocks.listPanes.mockImplementation(async () => panes.map((paneId) => ({ paneId })));
+		mocks.killPane.mockImplementation(async (paneId: string) => {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			panes.splice(panes.indexOf(paneId), 1);
+		});
+		let tail: Promise<unknown> = Promise.resolve();
+		mocks.reapplyMainHalfLayout.mockImplementation((_task: unknown, _socket: string, leave: () => Promise<unknown>) => {
+			const run = tail.then(leave);
+			tail = run.catch(() => {});
+			return run;
+		});
+		const results = await Promise.all([tmuxKillPane({ taskId: "task-1", paneId: "%1" }), tmuxKillPane({ taskId: "task-1", paneId: "%2" })]);
+		expect(results).toEqual([{ killed: true }, { killed: false }]);
+		expect(panes).toEqual(["%2"]);
+		expect(mocks.killPane).toHaveBeenCalledTimes(1);
+	});
+
+	it("kills the pane that is active when the kill runs and reconciles that same id, not the session target", async () => {
+		// The focus moves to %7 while the close waits its turn in the queue.
+		mocks.reapplyMainHalfLayout.mockImplementation(async (_task: unknown, _socket: string, leave: () => Promise<unknown>) => {
+			mocks.activePaneId.mockResolvedValue("%7");
+			return leave();
+		});
+		await tmuxAction({ taskId: "task-1", action: "killPane" });
+		expect(mocks.killPane).toHaveBeenCalledWith("%7", { socket: "dev3" });
+		expect(mocks.handlePaneExited).toHaveBeenCalledWith("task-1", "%7");
+	});
+
+	it("tmuxAction killPane refused on the last pane kills nothing and reconciles nothing", async () => {
+		mocks.listPanes.mockResolvedValue([{ paneId: "%1" }]);
+		await tmuxAction({ taskId: "task-1", action: "killPane" });
+		expect(mocks.killPane).not.toHaveBeenCalled();
+		expect(mocks.handlePaneExited).not.toHaveBeenCalled();
+	});
+
 	it("reports a failed kill, and does not reconcile an exit that never happened", async () => {
 		const { TmuxError } = await import("../../tmux");
 		mocks.killPane.mockRejectedValue(new TmuxError(["kill-pane"], 1, "can't find pane"));

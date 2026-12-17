@@ -458,7 +458,7 @@ describe("reapplyMainHalfLayout on tmux", () => {
 });
 
 describe("appendTargetFor", () => {
-	const window: MainHalfWindow = { mainAlive: true, managed: true, deferred: false, appendTarget: "%5", mainWindowActive: true, others: [], size: null, native: null };
+	const window: MainHalfWindow = { mainAlive: true, managed: true, deferred: false, appendTarget: "%5", mainWindowActive: true, paneIds: [], others: [], size: null, native: null };
 
 	it("aims an unspecific split at the end of a managed window the user is looking at", () => {
 		expect(appendTargetFor(window)).toBe("%5");

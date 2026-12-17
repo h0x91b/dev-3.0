@@ -477,7 +477,7 @@ export async function splitTaskPane(spec: SplitTaskPaneSpec): Promise<AuxPaneHan
 /**
  * Open ONE new pane in the task's terminal, on whichever backend that task runs,
  * without touching the layout around it. Its callers manage the layout themselves:
- * {@link splitTaskPane}, the agent column (`extra-agent-split.ts`) and the named window.
+ * {@link splitTaskPane}, the extra agent split (`extra-agent-split.ts`) and the named window.
  *
  * The native path never calls tmux and never probes a tmux socket; the tmux path
  * is byte-identical to the raw `split-window` it replaces. A backend that has no

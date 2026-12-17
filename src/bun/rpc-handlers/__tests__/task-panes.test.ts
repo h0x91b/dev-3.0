@@ -506,6 +506,13 @@ describe("taskPaneAction (native)", () => {
 		expect(mocks.splitNativeTaskPane).toHaveBeenLastCalledWith(TASK_ID, expect.any(String), "horizontal", expect.objectContaining({ cwd: "/tmp/wt" }));
 	});
 
+	it("does not mark the window when the action changed nothing: a ratio it already has, a stale split id", async () => {
+		const splitId = (restoreSplitTree(makeTwoPaneNativeState().layout)! as { root: { id: string } }).root.id;
+		await act({ kind: "setSplitRatio", splitId, ratio: 0.5 });
+		await act({ kind: "setSplitRatio", splitId: "gone", ratio: 0.3 });
+		expect(mocks.markMainHalfManual).not.toHaveBeenCalled();
+	});
+
 	it("marks the window as the user's own after a split, a resize, a ratio drag, a preset and a cycle, and not after a focus or a zoom", async () => {
 		const splitId = (restoreSplitTree(makeTwoPaneNativeState().layout)! as { root: { id: string } }).root.id;
 		for (const action of [{ kind: "splitV" }, { kind: "resize", direction: "right" }, { kind: "setSplitRatio", splitId, ratio: 0.4 }, { kind: "layoutPreset", preset: "evenH" }, { kind: "layoutCycle" }] as const) {

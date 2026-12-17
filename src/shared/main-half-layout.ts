@@ -244,10 +244,8 @@ export function mainHalfLayoutManaged(input: { stored: string; current: string }
 	return true;
 }
 
-type Rect = { left: number; top: number; width: number; height: number };
-
 /** A survivor may only have grown, within the span of the panes that left, along one axis. */
-function grewIntoGone(was: Rect, now: Rect, gone: readonly Rect[], axis: "x" | "y"): boolean {
+function grewIntoGone(was: CellRect, now: CellRect, gone: readonly CellRect[], axis: "x" | "y"): boolean {
 	const start = axis === "x" ? "left" : "top";
 	const size = axis === "x" ? "width" : "height";
 	const area = [was, ...gone];
@@ -257,7 +255,7 @@ function grewIntoGone(was: Rect, now: Rect, gone: readonly Rect[], axis: "x" | "
 	return grew && now[start] >= low && now[start] + now[size] <= high;
 }
 
-function axisUnchanged(was: Rect, now: Rect, gone: readonly Rect[], axis: "x" | "y"): boolean {
+function axisUnchanged(was: CellRect, now: CellRect, gone: readonly CellRect[], axis: "x" | "y"): boolean {
 	const start = axis === "x" ? "left" : "top";
 	const size = axis === "x" ? "width" : "height";
 	if (now[start] === was[start] && now[size] === was[size]) return true;

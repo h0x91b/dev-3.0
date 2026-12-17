@@ -35,6 +35,8 @@ export interface MainHalfWindow {
 	appendTarget: string | null;
 	/** tmux only: the user is looking at the main window, so a split aimed at "the session" lands in it. */
 	mainWindowActive: boolean;
+	/** Every pane of the window, main first, in pane-index order. */
+	paneIds: string[];
 	/** Every pane but main, in the order they fill the right half, with the cells they occupy now. */
 	others: MainHalfPane[];
 	/** The window in cells; native reads it before a split changes the main pane's share. */
@@ -43,7 +45,7 @@ export interface MainHalfWindow {
 	native: { grid: CellSize; reported: CellSize | null } | null;
 }
 
-const UNKNOWN_WINDOW: MainHalfWindow = { mainAlive: false, managed: false, deferred: false, appendTarget: null, mainWindowActive: false, others: [], size: null, native: null };
+const UNKNOWN_WINDOW: MainHalfWindow = { mainAlive: false, managed: false, deferred: false, appendTarget: null, mainWindowActive: false, paneIds: [], others: [], size: null, native: null };
 
 export interface MainHalfOptions {
 	/** The main pane when the caller knows it better than the saved task (wake, a just-written registry). `null` = no main pane. */
@@ -122,6 +124,7 @@ async function inspectTmux(task: Task, socket: string, mainPaneId: string): Prom
 		deferred: shape && window.zoomed,
 		appendTarget: window.paneIds[window.paneIds.length - 1],
 		mainWindowActive: window.windowActive,
+		paneIds: window.paneIds,
 		others,
 		size: { cols: parsed.width, rows: parsed.height },
 		native: null,
@@ -157,7 +160,7 @@ async function inspectNative(task: Task): Promise<MainHalfWindow> {
 	const shape = nativeMainHalfManaged({ stored: typeof baseline === "object" ? baseline.tree : baseline, current: tree });
 	if (!shape && baseline !== MAIN_HALF_MANUAL) rememberNativeMainHalf(task.id, MAIN_HALF_MANUAL);
 	const zoomed = tree.zoomedPaneId !== null;
-	return { mainAlive: true, managed: shape && !zoomed, deferred: shape && zoomed, appendTarget: ids[ids.length - 1], mainWindowActive: true, others, size: grid, native: { grid, reported } };
+	return { mainAlive: true, managed: shape && !zoomed, deferred: shape && zoomed, appendTarget: ids[ids.length - 1], mainWindowActive: true, paneIds: ids, others, size: grid, native: { grid, reported } };
 }
 
 const WHOLE_WINDOW = { x: 0, y: 0, width: 1, height: 1 };

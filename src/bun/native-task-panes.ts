@@ -175,6 +175,8 @@ export async function startNativeTaskPanes(spec: StartNativeTaskPanesSpec): Prom
 	const backend = getBackend();
 
 	log.info("Starting native task panes", { taskId: taskId.slice(0, 8), coordId });
+	// A dead session's remembered layout must not leak into the new pane set.
+	forgetNativeMainHalf(taskId);
 
 	// Sweep any orphaned pre-multipane session before creating the coordinator.
 	await sweepLegacySingleViewSession(taskId);
