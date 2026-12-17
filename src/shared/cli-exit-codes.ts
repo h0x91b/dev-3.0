@@ -53,6 +53,7 @@ export const CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT = 51;
 export const CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA = 52;
 export const CLI_EXIT_CODE_CODEX_SANDBOX_APPROVAL_REQUIRED = 53;
 export const CLI_EXIT_CODE_HARNESS_TASK_HIDDEN = 54;
+export const CLI_EXIT_CODE_BULK_PARTIAL_FAILURE = 56;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -379,5 +380,11 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_HARNESS_TASK_HIDDEN,
 		description:
 			"The command named a task run by dev3's own harness while Settings → Advanced Experience → Own harness is off, so **nothing** was sent, queued or changed: `dev3 message` (now or `--in`/`--at`), `--start-after`, `pr watch` and every other command treat such a task as hidden. Nothing is queued silently, because nobody could see the queue. Turning the setting on makes the task addressable again. Distinct from exit 1 so an agent stops instead of retrying.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_BULK_PARTIAL_FAILURE",
+		code: CLI_EXIT_CODE_BULK_PARTIAL_FAILURE,
+		description:
+			"A bulk command (`--task a,b,c`, a repeated `--task` or `--tasks-from`) finished every task, but not all of them succeeded. Each task ran exactly as its single-task command would, one failure never stopped the rest, and the per-task results (`--json` for machine-readable rows) say which ones failed and why. When every task failed with the same code, the bulk command exits with that code instead (\"Decline all\" exits 6 like a single declined completion), so this code always means a mixed outcome.",
 	},
 ] as const;

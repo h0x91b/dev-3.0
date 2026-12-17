@@ -1,5 +1,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { registerOverlayLayer } from "./overlay-layers";
+import { useInsideAgentRequestDialog } from "../components/AgentRequestDialogScope";
+import { AGENT_REQUEST_DIALOG_ATTR } from "../user-input-activity";
 
 /**
  * Wire a portalled panel (dropdown / anchored popover / menu) into the app's
@@ -33,12 +35,15 @@ export function useOverlayLayer(
 	// a stale dismiss callback.
 	const dismissRef = useRef(onDismiss);
 	dismissRef.current = onDismiss;
+	const insideAgentRequest = useInsideAgentRequestDialog();
 
 	useEffect(() => {
 		const panel = panelRef.current;
 		if (!panel) return;
 
 		const unregister = registerOverlayLayer(panel, () => dismissRef.current());
+		// Portalled out of the agent's dialog, so it carries the dialog's marker itself.
+		if (insideAgentRequest) panel.setAttribute(AGENT_REQUEST_DIALOG_ATTR, "");
 
 		if (autoFocus) {
 			panel.querySelector<HTMLElement>("[data-overlay-autofocus]")?.focus();

@@ -12,7 +12,15 @@ import { MAX_MESSAGE_SUBJECT_LENGTH, MESSAGE_SUBJECT_WORD_GUIDANCE } from "../sh
 import type { CliCommandSpec } from "../shared/codex-exec-policy";
 import { PANE_RUN_VERB } from "../bun/pane-run-store";
 import { DEV_SERVER_LOG_SINK_VERB } from "../shared/dev-server-log";
-import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_BULK_PARTIAL_FAILURE, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
+
+/** The bulk selectors every multi-task command shares (`src/cli/bulk.ts`). */
+const BULK_HELP = [
+	"Several tasks: --task a,b,c (repeatable) or --tasks-from <file|-> (one per line).",
+	"  Each runs exactly like the single command; one failing never stops the rest.",
+	"  Approval moves land in ONE dialog. --dry-run previews, --json prints a row",
+	`  per task. Exit 0 = all ok; a uniform failure keeps its code; mixed = ${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE}.`,
+];
 
 /** One subcommand of a command group (e.g. `task create`). */
 export interface SubcommandHelp {
@@ -257,9 +265,11 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "update",
-				usage: 'dev3 task update [<id>] [--title "..."] [--description "..." | --description -] [--priority P0..P4] [--manual-completion on|off] [--self-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>[,<id>...]]] [--start-after <id> [--until completed|merged] [--agent <id> [--config <id>]] | --no-start-after] [--branch <ref> | --no-branch]',
+				usage: 'dev3 task update [<id>|--task <id>[,<id>...]|--tasks-from <file|->] [--title "..."] [--description "..." | --description -] [--priority P0..P4] [--manual-completion on|off] [--self-completion on|off] [--type coordinator|pr-review|board-cleanup|standard] [--epic <name|id> | --no-epic] [--depends-on <id>[,<id>...]] [--no-depends-on [<id>[,<id>...]]] [--start-after <id> [--until completed|merged] [--agent <id> [--config <id>]] | --no-start-after] [--branch <ref> | --no-branch]',
 				summary: "Update a task's title, description, priority, completion policy, type, epic, dependencies, start-after condition, or start branch.",
 				details: [
+					...BULK_HELP,
+					"  In bulk, --title/--description/--force/--branch are refused: per-task fields.",
 					"--title <text>        New title (cannot be empty).",
 					'--description <text>  New description ("" clears it); use - to read it from stdin.',
 					"                      A running agent never sees this — the description is its first prompt at",
@@ -297,10 +307,11 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "move",
-				usage: "dev3 task move [<id>] --status <status> [--force] [--agent <id> [--config <id>]] [--as-sender <id>] [--reason <text>]",
+				usage: "dev3 task move [<id>|--task <id>[,<id>...]|--tasks-from <file|->] --status <status> [--force] [--agent <id> [--config <id>]] [--as-sender <id>] [--reason <text>] [--dry-run] [--json]",
 				summary: "Change a task's status / column.",
 				details: [
 					"--status <status>        Target status or custom column id (required).",
+					...BULK_HELP,
 					"--if-status <status>     Only move if the current status matches.",
 					"--if-status-not <s>      Only move if the current status differs.",
 					"--tolerate-app-offline   Exit 0 (with a stderr warning) when the app is not",
@@ -345,7 +356,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "hibernate",
-				usage: "dev3 task hibernate [<id>] [--task <id>] [--reason <text>] [--json]",
+				usage: "dev3 task hibernate [<id>|--task <id>[,<id>...]|--tasks-from <file|->] [--reason <text>] [--dry-run] [--json]",
 				summary: "Park a task to free memory — the session bar's Hibernate button.",
 				details: [
 					"Stops the agent, the terminal and the dev server and releases the ports. Keeps the",
@@ -362,7 +373,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "wake",
-				usage: "dev3 task wake [<id>] [--task <id>] --resume [--allow-agent-latest] [--account <id|system>] | --shell [--reason <text>] [--json]   (a dev3 task: no flag)",
+				usage: "dev3 task wake [<id>|--task <id>[,<id>...]|--tasks-from <file|->] --resume [--allow-agent-latest] [--account <id|system>] | --shell [--reason <text>] [--dry-run] [--json]   (a dev3 task: no flag)",
 				summary: "Wake a hibernated task — the wake screen's two buttons.",
 				details: [
 					"--resume        Wake and resume the agent's saved conversation; same outcome, output",
@@ -410,9 +421,10 @@ const COMMANDS: CommandHelp[] = [
 		subcommands: [
 			{
 				name: "add",
-				usage: 'dev3 note add ("..." | --content "..." | --content - | --content @file) [--task <id>] [--source user|ai]',
+				usage: 'dev3 note add ("..." | --content "..." | --content - | --content @file) [--task <id>[,<id>...]|--tasks-from <file|->] [--source user|ai] [--dry-run] [--json]',
 				summary: "Add a note to a task.",
 				details: [
+					...BULK_HELP,
 					"--content <text>  Instead of the positional text, never together with it; - reads stdin, @file a file.",
 					"                  Text with backticks or $ is safest via - or @file: a shell expands those before dev3 runs.",
 					"--source user|ai   Note author (default ai).",
@@ -659,8 +671,9 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "add",
-				usage: "dev3 label add <id> [<id>...] [--task <id>]",
+				usage: "dev3 label add <id> [<id>...] [--task <id>[,<id>...]|--tasks-from <file|->] [--dry-run] [--json]",
 				summary: "Add labels to a task, keeping the ones it already has.",
+				details: BULK_HELP,
 			},
 			{
 				name: "remove",

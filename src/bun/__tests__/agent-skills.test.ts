@@ -216,10 +216,10 @@ describe("dev3 skill content", () => {
 	it("teaches conservative and named dev-server control, and the notify forms", () => {
 		// adds conservative dev-server control guidance across agent variants
 		expect(getCodexSkillContent()).toContain("## Dev Server Control");
-		expect(getCodexSkillContent()).toContain("`dev3 dev-server status` and `logs` are low-risk");
+		expect(getCodexSkillContent()).toContain("`status`/`logs` are safe");
 		expect(getCodexSkillContent()).toContain("have visible side effects");
-		expect(CLAUDE_SKILL_BODY).toContain("say what you are about to do first");
-		expect(getGenericSkillContent()).toContain("stop it again afterwards unless asked to keep it running");
+		expect(CLAUDE_SKILL_BODY).toContain("say so first");
+		expect(getGenericSkillContent()).toContain("stop it afterwards unless asked to keep it");
 
 		// teaches the named dev-server commands in every agent variant
 		// A project can declare several dev servers, so "start the dev server" is no
