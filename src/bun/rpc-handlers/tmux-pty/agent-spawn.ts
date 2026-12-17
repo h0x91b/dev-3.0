@@ -1,3 +1,4 @@
+import { isSetupPending } from "../../setup-failure-watch";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import { getPrimaryStopTarget, taskProtocolMode } from "../../../shared/types";
 import * as data from "../../data";
@@ -142,6 +143,7 @@ export async function spawnAgentInTask(params: {
 		accountId: params.accountId,
 		projectEnv,
 		foreignCode: task.foreignCode,
+		setupPending: task.foreignCode && isSetupPending(task.id),
 		bedrockProfile: params.bedrockProfile !== undefined ? params.bedrockProfile : task.bedrockProfile,
 		autoRouting: await autoRoutingContext(project, reservationKey, projectEnv),
 		protocolMode: taskProtocolMode(project, task),

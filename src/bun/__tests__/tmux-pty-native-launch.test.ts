@@ -249,6 +249,8 @@ vi.mock("../rpc-handlers/settings-config", () => ({
 
 vi.mock("../setup-failure-watch", () => ({
 	watchSetupFailure: vi.fn(),
+	isSetupPending: vi.fn(() => false),
+	beginForeignSetup: vi.fn(() => "/tmp/setup-ready"),
 	stopSetupFailureWatch: vi.fn(),
 }));
 
@@ -557,6 +559,16 @@ describe("OpenCode V2 launch", () => {
 });
 
 describe("missing agent binary — hooks belong to the agent, not the retry wrapper", () => {
+	it("requires a fresh launch instead of saving a foreign agy grant for a delayed retry", async () => {
+		vi.mocked(agents.resolveCommandForProject).mockResolvedValueOnce({
+			command: "agy", extraEnv: {}, agent: { id: "builtin-agy", baseCommand: "agy" }, agentFamily: "agy",
+		} as never);
+		vi.mocked(getAgentAdapter).mockReturnValueOnce({ command: "agy", trustKinds: [] } as never);
+		vi.mocked(sharedPure.resolveBinaryPath).mockReturnValueOnce({ resolvedPath: undefined, customPathError: false });
+		await expect(launchTaskPty(makeProject(), makeTask({ foreignCode: true }), WORKTREE)).rejects.toThrow("agy");
+		expect(data.updateTask).not.toHaveBeenCalled();
+	});
+
 	it("splices --hook into the agent command the wrapper runs, never into the wrapper's shell", async () => {
 		vi.mocked(agents.resolveCommandForProject).mockResolvedValue({
 			command: "omp --approval-mode always-ask",
@@ -819,6 +831,12 @@ describe("native task — tmux is not involved at all", () => {
 describe("setup-script wrapper — one flavour per backend", () => {
 	const setupProject = (overrides: Partial<Project> = {}) =>
 		makeProject({ setupScript: "bun install\n", ...overrides });
+
+	it("withholds a foreign grant until setup has run", async () => {
+		await launchTaskPty(setupProject(), makeTask({ foreignCode: true }), WORKTREE, null, null, true);
+		expect(vi.mocked(agents.resolveCommandForProject).mock.lastCall?.[5]).toMatchObject({ setupPending: true });
+		expect(sharedPure.buildSetupStartupWrapper).toHaveBeenCalledWith(expect.objectContaining({ setupSuccessPath: expect.any(String) }));
+	});
 
 	it("asks for the native flavour and keeps the launch free of any tmux call", async () => {
 		await launchTaskPty(setupProject(), makeTask({ terminalBackend: "native" }), WORKTREE, null, null, true);
@@ -1199,6 +1217,7 @@ describe("launch registration of a fresh Claude session", () => {
 		const reconnect = beginSetupRestore(TASK_ID);
 		await launchTaskPty(makeProject(), makeTask(), WORKTREE, null, null, false, false, { skipSessionPersist: true });
 		expect(setupRestoreIsCurrent(TASK_ID, reconnect)).toBe(true);
+		expect(watch.stopSetupFailureWatch).not.toHaveBeenCalled();
 		await launchTaskPty(makeProject(), makeTask(), WORKTREE, null, null, false, false);
 		expect(setupRestoreIsCurrent(TASK_ID, reconnect)).toBe(false);
 	});

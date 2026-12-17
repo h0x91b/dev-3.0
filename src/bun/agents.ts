@@ -1,3 +1,4 @@
+import { canTrustForeignAgyWorkspace } from "./agy-workspace-trust";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -638,8 +639,9 @@ export interface CommandOptions {
 	leanProtocol?: boolean;
 	/** Global `agentRateLimitTracking` setting; agy's statusLine hook reads quota only while it is on. */
 	rateLimitTracking?: boolean;
-	/** The task stands on someone else's branch: nothing is pre-trusted for it (see ensureAgentTrust). */
+	/** The task stands on someone else's branch (see ensureAgentTrust). */
 	foreignCode?: boolean;
+	setupPending?: boolean;
 	/** Path to the generated settings file that routes the Claude statusLine
 	 *  through `dev3 statusline` (rate-limit capture + delegation to the user's
 	 *  original statusLine). Injected as `--settings <path>` for Claude-based
@@ -750,7 +752,12 @@ export async function resolveAgentCommandDetails(
 		codex: adapter.command === "codex" ? await codexLaunchRuntime() : undefined,
 		// agy trusts a workspace by its resolved path only, and resolving one touches the disk.
 		agy: adapter.command === "agy"
-			? { worktreeRealPath: await realWorktreePath(ctx.worktreePath), accountHome: resolveAccountHome(), trackRateLimits: options?.rateLimitTracking, foreignCode: options?.foreignCode }
+			? {
+				worktreeRealPath: await realWorktreePath(ctx.worktreePath),
+				accountHome: resolveAccountHome(),
+				trackRateLimits: options?.rateLimitTracking,
+				requireTrustPrompt: options?.foreignCode && (options.setupPending || !await canTrustForeignAgyWorkspace(ctx.worktreePath)),
+			}
 			: undefined,
 		// The protocol reaches Claude as a file on every platform: Windows cannot
 		// carry it on the command line, and POSIX argv is what `pkill -f` matches

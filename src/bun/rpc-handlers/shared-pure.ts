@@ -315,7 +315,7 @@ export function buildSetupStartupWrapper(opts: {
 	launchMode: "parallel" | "blocking";
 	/** Where the fail branch records the setup exit code for the app to read. */
 	setupExitPath: string;
-	/** OpenCode V2 only: where a successful setup leaves its marker, since the brief waits for it. */
+	/** A successful setup releases the OpenCode V2 brief and allows foreign workspace trust checks. */
 	setupSuccessPath?: string;
 	/** OpenCode V2 on tmux only: where the split records the exact pane it creates for the agent. */
 	setupAgentPanePath?: string;
@@ -381,6 +381,7 @@ export function buildSetupRerunScript(opts: {
 	setupPath: string;
 	shellPath: string;
 	setupExitPath: string;
+	setupSuccessPath?: string;
 }): string {
 	const d = launchDialect();
 	return [
@@ -394,6 +395,7 @@ export function buildSetupRerunScript(opts: {
 				d.execReplacing(d.interactiveShellCommand(opts.shellPath)),
 			]),
 		}),
+		...(opts.setupSuccessPath ? [d.writeExitCodeFile("S", opts.setupSuccessPath)] : []),
 		d.print(d.style("✓ Setup done", "success")),
 		d.print(d.style("Closing in 15s — press any key to close now", "dim")),
 		d.readKey({ timeoutSeconds: 15 }),

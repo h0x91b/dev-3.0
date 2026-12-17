@@ -17,9 +17,9 @@
  * watching its directory means watching the whole temp root.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createLogger } from "./logger";
-import { setupAgentPanePath, setupExitCodePath, setupSuccessPath } from "./temp-paths";
+import { dev3TaskTempPath, setupAgentPanePath, setupExitCodePath, setupSuccessPath } from "./temp-paths";
 
 const log = createLogger("setup-failure-watch");
 
@@ -43,6 +43,26 @@ export function stopSetupFailureWatch(taskId: string): void {
 	if (!timer) return;
 	clearInterval(timer);
 	timers.delete(taskId);
+}
+
+// Reruns can overlap startup. Each wrapper replaces its own pending marker with exit code zero.
+export function beginForeignSetup(taskId: string, run: "startup" | "rerun"): string {
+	const path = run === "startup" ? setupSuccessPath(taskId) : dev3TaskTempPath(taskId, "setup-rerun-ready");
+	rmSync(path, { force: true });
+	writeFileSync(path, "pending", { flag: "wx" });
+	return path;
+}
+
+function pendingMarker(path: string): boolean {
+	try {
+		return readFileSync(path, "utf8").trim() !== "0";
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code !== "ENOENT";
+	}
+}
+
+export function isSetupPending(taskId: string): boolean {
+	return pendingMarker(setupSuccessPath(taskId)) || pendingMarker(dev3TaskTempPath(taskId, "setup-rerun-ready"));
 }
 
 /** Tasks currently under watch — for tests and diagnostics. */
@@ -91,7 +111,7 @@ export function watchSetupFailure(
 			}
 			return;
 		}
-		if (opts?.onSuccess && existsSync(successPath)) {
+		if (opts?.onSuccess && existsSync(successPath) && !pendingMarker(successPath)) {
 			stopSetupFailureWatch(taskId);
 			void Promise.resolve(opts.onSuccess(readAgentPaneId())).catch((err) => {
 				log.warn("Failed to start the gated OpenCode prompt", { taskId: taskId.slice(0, 8), error: String(err) });

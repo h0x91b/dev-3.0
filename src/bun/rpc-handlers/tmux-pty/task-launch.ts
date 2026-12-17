@@ -21,7 +21,7 @@ import * as repoConfig from "../../repo-config";
 import { loadSettings } from "../../settings";
 import { getUserShell } from "../../shell-env";
 import { agentInstallCommand } from "../../../shared/agent-install";
-import { launchBinaryFor, resolveAgentLaunchBinary } from "../../agent-launch-availability";
+import { AgentNotInstalledError, launchBinaryFor, resolveAgentLaunchBinary } from "../../agent-launch-availability";
 import { setupAgentHooks } from "../../agent-hooks";
 import { CLAUDE_STATUSLINE_SETTINGS_PATH } from "../../rate-limit-monitor";
 import { quoteIfUnsafe } from "../../../shared/agent-adapters/shell";
@@ -30,7 +30,7 @@ import { tmux, DEFAULT_TMUX_SOCKET, TmuxError, taskSessionName } from "../../tmu
 import { markAgentPane } from "../../agent-prompt";
 import { noteDev3TypedPrompt } from "../../agent-typed-prompt-claims";
 import { clearSetupExitCode, clearSetupHandoff, dev3TaskTempPath, setupAgentPanePath, setupExitCodePath, setupSuccessPath } from "../../temp-paths";
-import { stopSetupFailureWatch, watchSetupFailure } from "../../setup-failure-watch";
+import { beginForeignSetup, isSetupPending, stopSetupFailureWatch, watchSetupFailure } from "../../setup-failure-watch";
 import { cancelSetupRestore } from "./setup-restore-gate";
 import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
 import { AGENT_EXITED_METHOD, AGENT_SESSION_STARTED_METHOD, noteAgentLaunched } from "../../agent-session-receipts";
@@ -525,16 +525,17 @@ async function launchTaskPtyOnce(
 		skipSessionPersist,
 	});
 
-	// Any launch supersedes the previous run's setup verdict — including the
-	// "start anyway" relaunch, which is itself the answer to that verdict.
-	if (task.setupFailedExitCode != null) {
-		await data.updateTask(project, task.id, { setupFailedExitCode: null, setupFailedAgentRunning: null });
-		task.setupFailedExitCode = null;
-		task.setupFailedAgentRunning = null;
+	// Reattaching to a live terminal leaves its setup script running.
+	if (!skipSessionPersist) {
+		if (task.setupFailedExitCode != null) {
+			await data.updateTask(project, task.id, { setupFailedExitCode: null, setupFailedAgentRunning: null });
+			task.setupFailedExitCode = null;
+			task.setupFailedAgentRunning = null;
+		}
+		stopSetupFailureWatch(task.id);
+		clearSetupExitCode(task.id);
+		clearSetupHandoff(task.id);
 	}
-	stopSetupFailureWatch(task.id);
-	clearSetupExitCode(task.id);
-	clearSetupHandoff(task.id);
 
 	const resumeFresh = resume && !!opts?.freshSessionId;
 	// A resume that reopens its own conversation keeps the pane's saved account unless Auto picks one; a fresh
@@ -574,6 +575,7 @@ async function launchTaskPtyOnce(
 	let agentFromDefault = false;
 	let launchBedrockProfile: string | null | undefined;
 	let paneConfigId: string | null | undefined;
+	let checkedBinary: ReturnType<typeof resolveAgentLaunchBinary> | undefined;
 
 	try {
 		// Recovery carries the pane's account alongside its session id. Older pane
@@ -584,6 +586,7 @@ async function launchTaskPtyOnce(
 			projectEnv,
 			bedrockProfile,
 			foreignCode: task.foreignCode,
+			setupPending: runSetup && !!project.setupScript.trim(),
 			protocolMode: taskProtocolMode(project, task),
 			...(opts?.projectLogin ? { projectLogin: true } : {}),
 		};
@@ -664,6 +667,18 @@ async function launchTaskPtyOnce(
 			}
 			launchBedrockProfile = resolved.resolvedBedrockProfile;
 			if (resolved.bedrockProfileMissing) await notifyBedrockProfileMissing(task);
+		}
+		// A delayed retry must not reuse a workspace grant. A reconnect needs no new executable.
+		if (!skipSessionPersist && task.foreignCode && resolvedBaseCmd && getAgentAdapter(resolvedBaseCmd, resolvedAgentFamily).command === "agy") {
+			checkedBinary = resolveAgentLaunchBinary(agentId ?? "", resolvedBaseCmd, await loadSettings());
+			if (!checkedBinary.resolvedPath && !checkedBinary.unverifiable) {
+				const agent = (await agents.getAllAgents()).find(candidate => candidate.id === agentId);
+				throw new AgentNotInstalledError({
+					agentId: agentId ?? "", agentName: agent?.name ?? resolvedBaseCmd,
+					binaryName: checkedBinary.binaryName, customPath: checkedBinary.customPath,
+					installCommand: agent && agentInstallCommand(agent, process.platform),
+				});
+			}
 		}
 		// A removed account the pin replaced must not be stored again.
 		if (staleAccountDropped && launchAccountId === accountId) launchAccountId = undefined;
@@ -839,7 +854,7 @@ async function launchTaskPtyOnce(
 			?? allAgents.find((agent) => agent.baseCommand === resolvedBaseCmd);
 		// A path cached for a previous base command must not vouch for the new
 		// one; a path the user set is theirs and always counts.
-		const { binaryName, resolvedPath: binaryPath, unverifiable } = resolveAgentLaunchBinary(matchedAgent?.id ?? launchedAgentId, resolvedBaseCmd, settings);
+		const { binaryName, resolvedPath: binaryPath, unverifiable } = checkedBinary ?? resolveAgentLaunchBinary(matchedAgent?.id ?? launchedAgentId, resolvedBaseCmd, settings);
 		launchBinary = binaryPath;
 		if (!binaryPath && !unverifiable) {
 			// Only reachable past the launch-boundary check (a resume, or a binary
@@ -900,7 +915,9 @@ async function launchTaskPtyOnce(
 			nativeBackend,
 			launchMode: setupScriptLaunchMode,
 			setupExitPath: setupExitCodePath(task.id),
-			...(openCodeSessionId ? { setupSuccessPath: setupSuccessPath(task.id), setupAgentPanePath: setupAgentPanePath(task.id) } : {}),
+			...(task.foreignCode ? { setupSuccessPath: beginForeignSetup(task.id, "startup") }
+				: openCodeSessionId ? { setupSuccessPath: setupSuccessPath(task.id) } : {}),
+			...(openCodeSessionId ? { setupAgentPanePath: setupAgentPanePath(task.id) } : {}),
 		});
 		await writeLaunchScript(startupPath, startupScript);
 		tmuxCmd = buildScriptRunnerCommand(startupPath, { shellPath: userShell });
@@ -1179,6 +1196,7 @@ export async function launchColumnAgent(
 			skipSystemPrompt: true,
 			projectEnv,
 			foreignCode: task.foreignCode,
+			setupPending: task.foreignCode && isSetupPending(task.id),
 			autoRouting: await autoRoutingContext(project, reservationKey, projectEnv),
 			// The column's own pick, else the AWS account the task itself runs on.
 			bedrockProfile: agentConfig.bedrockProfile !== undefined ? agentConfig.bedrockProfile : task.bedrockProfile,

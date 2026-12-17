@@ -193,6 +193,15 @@ describe("watchSetupFailure", () => {
 	const agentPanePath = () => join(dir, `dev3-${TASK}-setup-agent-pane`);
 	const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 
+	it("requires both startup and an overlapping rerun to finish before trust", () => {
+		const startup = watch.beginForeignSetup(TASK, "startup");
+		const rerun = watch.beginForeignSetup(TASK, "rerun");
+		writeFileSync(rerun, "0");
+		expect(watch.isSetupPending(TASK)).toBe(true);
+		writeFileSync(startup, "0");
+		expect(watch.isSetupPending(TASK)).toBe(false);
+	});
+
 	it("reports the recorded code once the file appears", async () => {
 		const seen: number[] = [];
 		watch.watchSetupFailure(TASK, (code) => void seen.push(code), { intervalMs: 5 });
@@ -208,8 +217,11 @@ describe("watchSetupFailure", () => {
 	it("runs the success callback once, with the recorded agent pane, when the setup-ready marker appears", async () => {
 		const onSuccess = vi.fn();
 		watch.watchSetupFailure(TASK, vi.fn(), { intervalMs: 5, onSuccess });
+		watch.beginForeignSetup(TASK, "startup");
+		expect(watch.isSetupPending(TASK)).toBe(true);
 		writeFileSync(agentPanePath(), "%42\n");
-		writeFileSync(successPath(), "S");
+		writeFileSync(successPath(), "0");
+		expect(watch.isSetupPending(TASK)).toBe(false);
 		await settle();
 		await settle();
 		expect(onSuccess).toHaveBeenCalledExactlyOnceWith("%42");
