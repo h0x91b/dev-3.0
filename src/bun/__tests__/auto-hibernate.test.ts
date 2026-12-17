@@ -297,17 +297,21 @@ describe("automatic hibernation", () => {
 			await vi.waitFor(() => expect(storedSnoozes.size).toBe(0));
 		});
 
-		it("reports a failed load and still works with no stored snoozes", async () => {
+		it("suggests nothing after a failed load until a retry succeeds, and then honours the stored snooze", async () => {
 			deps.loadSnoozes = async () => { throw new Error("unreadable"); };
 			now += 10 * MINUTE;
 			await scheduler.tick();
 			expect(deps.onError).toHaveBeenCalledWith(expect.objectContaining({ message: "unreadable" }));
-			expect(scheduler.getSuggestion()?.tasks).toHaveLength(1);
+			expect(scheduler.getSuggestion()).toBeNull();
+			storedSnoozes = new Map([[task.id, { until: now + 5 * MINUTE, activityAt: now - 11 * MINUTE }]]);
 			deps.loadSnoozes = vi.fn(async () => new Map(storedSnoozes));
 			await scheduler.tick();
-			expect(deps.loadSnoozes).toHaveBeenCalledTimes(1);
 			await scheduler.tick();
 			expect(deps.loadSnoozes).toHaveBeenCalledTimes(1);
+			expect(scheduler.getSuggestion()).toBeNull();
+			now += 5 * MINUTE;
+			await scheduler.tick();
+			expect(scheduler.getSuggestion()?.tasks).toHaveLength(1);
 		});
 
 		it("saves a whole suggestion once and answers only after the write", async () => {

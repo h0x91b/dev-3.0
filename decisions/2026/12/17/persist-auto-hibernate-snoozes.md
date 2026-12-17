@@ -6,7 +6,7 @@
 
 ## Decision
 
-Snoozes are stored in a new file, `~/.dev3.0/auto-hibernate-snoozes.json` (`auto-hibernate-snoozes.ts`), and nothing else on disk changes. The scheduler loads it lazily before the first use and retries on the next tick if the load fails. Each response and each change found by a check writes the whole map once, through an ordered chain; a "Not now" answer returns only after the write. Duration and reset rules are unchanged, and pending batches stay in memory.
+Snoozes are stored in a new file, `~/.dev3.0/auto-hibernate-snoozes.json` (`auto-hibernate-snoozes.ts`), and nothing else on disk changes. The scheduler loads it lazily before the first use and retries on the next tick if the load fails, and makes no suggestion until it succeeds. Each response and each change found by a check writes the whole map once, through an ordered chain; a "Not now" answer returns only after the write. Duration and reset rules are unchanged, and pending batches stay in memory.
 
 ## Risks
 

@@ -98,7 +98,7 @@ export class AutoHibernateScheduler {
 		this.confirmMinutes = confirmMinutes;
 		this.policyRevision = policyRevision;
 		if (!minutes) return [];
-		await this.loadSnoozes();
+		if (!await this.loadSnoozes()) return [];
 		let snoozesChanged = false;
 		const seen = new Set<string>();
 		const candidates: Candidate[] = [];
@@ -121,8 +121,7 @@ export class AutoHibernateScheduler {
 				if (snoozed && lastActivityAt > snoozed.activityAt) {
 					this.snoozed.delete(task.id);
 					snoozesChanged = true;
-				}
-				else if (snoozed && now < snoozed.until) continue;
+				} else if (snoozed && now < snoozed.until) continue;
 				if (now - lastActivityAt >= minutes * 60_000) candidates.push({ project, task, lastActivityAt, timeoutMinutes: minutes });
 			} catch (error) {
 				this.observed.set(task.id, this.deps.now());
@@ -141,14 +140,15 @@ export class AutoHibernateScheduler {
 		return candidates;
 	}
 
-	private async loadSnoozes(): Promise<void> {
-		if (this.snoozesLoaded) return;
+	private async loadSnoozes(): Promise<boolean> {
+		if (this.snoozesLoaded) return true;
 		try {
 			this.snoozed = await this.deps.loadSnoozes();
 			this.snoozesLoaded = true;
 		} catch (error) {
 			this.deps.onError(error);
 		}
+		return this.snoozesLoaded;
 	}
 
 	private persistSnoozes(): Promise<void> {
