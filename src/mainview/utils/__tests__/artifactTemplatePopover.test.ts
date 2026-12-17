@@ -108,6 +108,14 @@ describe("artifact starter popovers", () => {
 		leave(byId("elsewhere"));
 		expect(panel.dataset.open).toBeUndefined();
 		expect(byId("m-trigger").getAttribute("aria-expanded")).toBe("false");
+
+		// Shift+Tab from the panel lands on the trigger; one more leaves through it (delta review W1).
+		byId("m-trigger").click();
+		byId("m-trigger").focus();
+		leave(byId("m-a"));
+		expect(panel.dataset.open).toBe("true");
+		leave(byId("elsewhere"));
+		expect(panel.dataset.open).toBeUndefined();
 	});
 
 	it("flips above the trigger when there is more room there", () => {

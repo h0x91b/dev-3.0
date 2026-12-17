@@ -57,7 +57,9 @@ describe("scoping the UI kit's CSS (H7)", () => {
 	});
 
 	it("keeps comment markers inside strings", () => {
-		expect(scopeCss('.a::after { content: "/*"; }', ".s")).toBe('.s .a::after, .a.s::after { content: "/*"; }');
+		expect(scopeCss('.a::after { content: "/*"; } .b { color: red; } /* x */', ".s")).toBe(
+			'.s .a::after, .a.s::after { content: "/*"; }\n.s .b, .b.s { color: red; }',
+		);
 	});
 
 	it("refuses unbalanced region markers", () => {
@@ -116,6 +118,12 @@ describe("the UI kit built from the artifact starter's app.css", () => {
 		]) {
 			expect(kitCss, selector).toMatch(new RegExp(`${KIT_SCOPE.replace(/[().]/g, "\\$&")} ${selector.replace(/\./g, "\\.")}[ ,:{]`));
 		}
+	});
+
+	it("gives a link the whole button skin, not only its primary colours", () => {
+		const scoped = (selector: string) => `${KIT_SCOPE} ${selector}, ${selector}${KIT_SCOPE}`;
+		expect(kitCss).toContain(`${scoped("button")}, ${scoped("a.button")} { padding: 8px 12px; border: 1px solid`);
+		expect(kitCss).toContain(`${scoped("button.primary")}, ${scoped("a.button.primary")} {`);
 	});
 
 	it("keeps report-only styling out of the app", () => {

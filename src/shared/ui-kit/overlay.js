@@ -110,13 +110,15 @@ export function createOverlayKit(win) {
   }
 
   // Focus that leaves both the panel and its trigger closes the menu, as Tab out of a select does.
-  function closeOnFocusLeave(panel, signal) {
-    panel.addEventListener("focusout", (event) => {
+  function closeOnFocusLeave(panel, trigger, signal) {
+    const leave = (event) => {
       const to = event.relatedTarget;
-      const trigger = popoverTriggers.get(panel);
-      if (!panel.dataset.open || !to || panel.contains(to) || trigger?.contains(to)) return;
+      const current = popoverTriggers.get(panel);
+      if (!panel.dataset.open || !to || panel.contains(to) || current?.contains(to)) return;
       closePopover(panel, false);
-    }, { signal });
+    };
+    panel.addEventListener("focusout", leave, { signal });
+    trigger.addEventListener("focusout", leave, { signal });
   }
 
   /** Wires a trigger to its panel: ARIA state, click to toggle, arrow keys inside. Abort `signal` to unwire. */
@@ -130,7 +132,7 @@ export function createOverlayKit(win) {
       togglePopover(panel);
     }, { signal });
     closeOnItem(panel, signal);
-    closeOnFocusLeave(panel, signal);
+    closeOnFocusLeave(panel, trigger, signal);
     panel.addEventListener("keydown", (event) => {
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       const items = popoverItems(panel);
@@ -164,7 +166,7 @@ export function createOverlayKit(win) {
       if (!panel.dataset.popoverReady) {
         panel.dataset.popoverReady = "true";
         closeOnItem(panel);
-        closeOnFocusLeave(panel);
+        closeOnFocusLeave(panel, anchor);
       }
     }
     return {
