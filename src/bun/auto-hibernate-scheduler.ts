@@ -9,6 +9,8 @@ export interface AutoHibernateDependencies {
 	outputAt(task: Task): Promise<number | null>;
 	hibernate(project: Project, task: Task, inactivity: { lastActivityAt: number; timeoutMinutes: number }, timed: boolean, authorized: () => boolean): Promise<void>;
 	changed(suggestion: AutoHibernateSuggestion | null): void;
+	loadSnoozes(): Promise<Map<string, { until: number; activityAt: number }>>;
+	saveSnoozes(snoozes: Map<string, { until: number; activityAt: number }>): Promise<void>;
 	onError(error: unknown): void;
 	now(): number;
 }
@@ -18,6 +20,8 @@ type Candidate = { project: Project; task: Task; lastActivityAt: number; timeout
 export class AutoHibernateScheduler {
 	private observed = new Map<string, number>();
 	private snoozed = new Map<string, { until: number; activityAt: number }>();
+	private snoozesLoaded = false;
+	private saving: Promise<void> = Promise.resolve();
 	private minutes = 0;
 	private confirmMinutes = 0;
 	private policyRevision = lastAutoHibernatePolicyChange();
@@ -92,6 +96,8 @@ export class AutoHibernateScheduler {
 		this.confirmMinutes = confirmMinutes;
 		this.policyRevision = policyRevision;
 		if (!minutes) return [];
+		await this.loadSnoozes();
+		let snoozesChanged = false;
 		const seen = new Set<string>();
 		const candidates: Candidate[] = [];
 		for (const { project, task } of await this.deps.tasks()) {
@@ -110,7 +116,7 @@ export class AutoHibernateScheduler {
 				recordTaskActivity(task.id, outputAt);
 				const lastActivityAt = Math.max(since, lastTaskActivity(task.id), taskInactivityStateAt(task));
 				const snoozed = this.snoozed.get(task.id);
-				if (snoozed && lastActivityAt > snoozed.activityAt) this.snoozed.delete(task.id);
+				if (snoozed && lastActivityAt > snoozed.activityAt) { this.snoozed.delete(task.id); snoozesChanged = true; }
 				else if (snoozed && now < snoozed.until) continue;
 				if (now - lastActivityAt >= minutes * 60_000) candidates.push({ project, task, lastActivityAt, timeoutMinutes: minutes });
 			} catch (error) {
@@ -119,8 +125,28 @@ export class AutoHibernateScheduler {
 			}
 		}
 		for (const id of this.observed.keys()) if (!seen.has(id)) this.observed.delete(id);
-		for (const id of this.snoozed.keys()) if (!seen.has(id)) this.snoozed.delete(id);
+		const now = this.deps.now();
+		for (const [id, snooze] of this.snoozed) {
+			if (!seen.has(id) || now >= snooze.until) { this.snoozed.delete(id); snoozesChanged = true; }
+		}
+		if (snoozesChanged) this.saveSnoozes();
 		return candidates;
+	}
+
+	private async loadSnoozes(): Promise<void> {
+		if (this.snoozesLoaded) return;
+		try {
+			// In-memory entries are newer than the stored ones.
+			this.snoozed = new Map([...await this.deps.loadSnoozes(), ...this.snoozed]);
+		} catch (error) {
+			this.deps.onError(error);
+		}
+		this.snoozesLoaded = true;
+	}
+
+	private saveSnoozes(): void {
+		const snapshot = new Map(this.snoozed);
+		this.saving = this.saving.then(() => this.deps.saveSnoozes(snapshot)).catch(error => this.deps.onError(error));
 	}
 
 	private async check(): Promise<void> {
@@ -161,6 +187,7 @@ export class AutoHibernateScheduler {
 
 	private cooldown(task: AutoHibernateSuggestion["tasks"][number]): void {
 		this.snoozed.set(task.taskId, { until: this.deps.now() + task.timeoutMinutes * 60_000, activityAt: task.lastActivityAt });
+		this.saveSnoozes();
 	}
 
 	private async apply(taskIds: string[], timed: boolean): Promise<void> {

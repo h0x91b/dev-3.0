@@ -1,6 +1,7 @@
 import type { AutoHibernateSuggestion } from "../shared/auto-hibernate";
 import { readAutoHibernateOutputAt } from "./auto-hibernate-activity";
 import { AutoHibernateScheduler } from "./auto-hibernate-scheduler";
+import { loadAutoHibernateSnoozes, saveAutoHibernateSnoozes } from "./auto-hibernate-snoozes";
 import * as data from "./data";
 import { loadSettings } from "./settings";
 import { dispatchGuardedLifecycleEvent } from "./lifecycle/service";
@@ -33,6 +34,8 @@ export function startAutoHibernate(): void {
 				if (timed) getPushMessage()?.("taskAutoHibernated", { projectId: project.id, taskId: task.id });
 			}
 		},
+		loadSnoozes: loadAutoHibernateSnoozes,
+		saveSnoozes: saveAutoHibernateSnoozes,
 		onError: error => log.warn("Inactivity check failed", { error: String(error) }),
 		now: Date.now,
 	});

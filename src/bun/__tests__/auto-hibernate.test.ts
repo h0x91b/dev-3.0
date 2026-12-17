@@ -13,6 +13,7 @@ let output: number | null;
 let deps: AutoHibernateDependencies;
 let scheduler: AutoHibernateScheduler;
 let changed: AutoHibernateDependencies["changed"];
+let storedSnoozes: Awaited<ReturnType<AutoHibernateDependencies["loadSnoozes"]>>;
 
 beforeEach(() => {
 	now = Date.UTC(2026, 9, 26);
@@ -20,6 +21,7 @@ beforeEach(() => {
 	task = { id: "task", title: "Idle task", createdAt: new Date(now - MINUTE).toISOString(), status: "user-questions", worktreePath: "/worktree", updatedAt: new Date(now - MINUTE).toISOString() } as Task;
 	output = now - MINUTE;
 	changed = vi.fn();
+	storedSnoozes = new Map();
 	deps = {
 		confirmMinutes: async () => 30,
 		changed,
@@ -27,6 +29,8 @@ beforeEach(() => {
 		tasks: async () => [{ project, task }],
 		outputAt: vi.fn(async () => output),
 		hibernate: vi.fn(async () => {}),
+		loadSnoozes: async () => new Map(storedSnoozes),
+		saveSnoozes: async snoozes => { storedSnoozes = new Map(snoozes); },
 		onError: vi.fn(), now: () => now,
 	};
 	scheduler = new AutoHibernateScheduler(deps);
@@ -247,6 +251,70 @@ describe("automatic hibernation", () => {
 		now++;
 		await scheduler.tick();
 		expect(scheduler.getSuggestion()?.tasks[0].lastActivityAt).toBe(activityAt);
+	});
+
+	describe("snooze across an app restart", () => {
+		const restart = async () => {
+			scheduler.stop();
+			forgetTaskActivity(task.id);
+			scheduler = new AutoHibernateScheduler(deps);
+		};
+		const snoozeOnce = async () => {
+			now += 10 * MINUTE;
+			await scheduler.tick();
+			await scheduler.respond({ id: scheduler.getSuggestion()!.id, action: "snooze", taskIds: [] });
+			await vi.waitFor(() => expect(storedSnoozes.has(task.id)).toBe(true));
+		};
+
+		it("stays snoozed until its deadline, then suggests again", async () => {
+			await snoozeOnce();
+			await restart();
+			now += 10 * MINUTE - 1;
+			await scheduler.tick();
+			expect(scheduler.getSuggestion()).toBeNull();
+			now++;
+			await scheduler.tick();
+			expect(scheduler.getSuggestion()?.tasks.map(t => t.taskId)).toEqual([task.id]);
+			await vi.waitFor(() => expect(storedSnoozes.size).toBe(0));
+		});
+
+		it("drops the stored snooze when real activity arrives after the restart", async () => {
+			await snoozeOnce();
+			await restart();
+			now += MINUTE;
+			recordTaskActivity(task.id, now);
+			now += 10 * MINUTE;
+			await scheduler.tick();
+			expect(scheduler.getSuggestion()?.tasks).toHaveLength(1);
+			await vi.waitFor(() => expect(storedSnoozes.size).toBe(0));
+		});
+
+		it("prunes a snooze of a task that no longer exists", async () => {
+			await snoozeOnce();
+			await restart();
+			deps.tasks = async () => [];
+			await scheduler.tick();
+			await vi.waitFor(() => expect(storedSnoozes.size).toBe(0));
+		});
+
+		it("reports a failed load and still works with no stored snoozes", async () => {
+			deps.loadSnoozes = async () => { throw new Error("unreadable"); };
+			now += 10 * MINUTE;
+			await scheduler.tick();
+			expect(deps.onError).toHaveBeenCalledWith(expect.objectContaining({ message: "unreadable" }));
+			expect(scheduler.getSuggestion()?.tasks).toHaveLength(1);
+		});
+
+		it("reports a failed save without breaking the snooze", async () => {
+			deps.saveSnoozes = async () => { throw new Error("disk full"); };
+			now += 10 * MINUTE;
+			await scheduler.tick();
+			await scheduler.respond({ id: scheduler.getSuggestion()!.id, action: "snooze", taskIds: [] });
+			await vi.waitFor(() => expect(deps.onError).toHaveBeenCalledWith(expect.objectContaining({ message: "disk full" })));
+			now += MINUTE;
+			await scheduler.tick();
+			expect(scheduler.getSuggestion()).toBeNull();
+		});
 	});
 
 	it.each(["activity", "move", "working", "extra-pane"])("removes a pending task after %s before automatic confirmation", async change => {
