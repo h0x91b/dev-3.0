@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../agent-prompt-native", () => ({ NATIVE_AGENT_PANE_ID: "pane-1" }));
 vi.mock("../native-task-panes", () => ({ nativeTaskPanesState: vi.fn() }));
 vi.mock("../native-agent-attribution", () => ({ listNativeTaskAgents: vi.fn() }));
 vi.mock("../scheduled-message-author", () => ({

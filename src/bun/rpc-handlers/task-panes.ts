@@ -27,8 +27,7 @@ import { normalizeWindowName } from "../../shared/window-name";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { buildTaskLifecycleEnv } from "./shared-pure";
 import { auxPaneTitle, auxPurposeOfCommand } from "../task-aux-panes";
-import { reapplyMainHalfLayout } from "../main-half-layout";
-import { forgetNativeMainHalf } from "../main-half-native-memory";
+import { markMainHalfManual, reapplyMainHalfLayout } from "../main-half-layout";
 import { listNativeTaskAgents } from "../native-agent-attribution";
 import { stopOpenCodeServer, stopOpenCodeServers } from "../opencode-server";
 import {
@@ -328,12 +327,15 @@ async function taskPaneAction(params: { taskId: string; action: TaskPaneAction }
 	if (!task) throw new Error(`Task ${taskId.slice(0, 8)} not found`);
 
 	const identity = taskTerminalBackendIdentity(task);
-
-	if (identity === "native") {
-		return nativePaneAction(task, action);
-	}
-	return tmuxPaneAction(task, action);
+	const state = await (identity === "native" ? nativePaneAction(task, action) : tmuxPaneAction(task, action));
+	// tmux splits go through `tmuxAction`, which marks the window itself.
+	const markedByTmuxAction = identity !== "native" && (action.kind === "splitH" || action.kind === "splitV");
+	if (USER_LAYOUT_ACTIONS.has(action.kind) && !markedByTmuxAction) await markMainHalfManual(task, pty.getSessionSocket(taskId));
+	return state;
 }
+
+/** Actions that reshape the window by hand: the main-half layout stops re-cutting after them. */
+const USER_LAYOUT_ACTIONS: ReadonlySet<TaskPaneAction["kind"]> = new Set(["splitH", "splitV", "swapStep", "resize", "setSplitRatio", "layoutPreset", "layoutCycle"]);
 
 // ── tmux pane action dispatch ─────────────────────────────────────────────────
 
@@ -516,7 +518,6 @@ async function nativePaneAction(task: Task, action: TaskPaneAction): Promise<Tas
 			const closed = await reapplyMainHalfLayout(task, pty.getSessionSocket(taskId), () => closeNativeTaskPane(taskId, paneId));
 			const state = closed?.state;
 			if (!state) {
-				forgetNativeMainHalf(taskId);
 				await stopOpenCodeServers(taskId);
 				// Session torn down — return empty state
 				return {

@@ -29,8 +29,8 @@ export interface PaneRunSplitTarget {
 
 export type PaneRunSplitDecision =
 	| { kind: "split"; target: PaneRunSplitTarget }
-	/** The main window is laid out by dev3 and has room: the run opens last in the right half. */
-	| { kind: "append" }
+	/** The main window is laid out by dev3 and has room: split `paneId`, its last pane, so the run opens last in the right half. */
+	| { kind: "append"; paneId: string; alone: boolean }
 	| { kind: "no-room"; plan: Extract<PaneSplitPlan, { kind: "no-room" }> }
 	/** tmux only: no window has room, so the run gets a window of its own. */
 	| { kind: "new-window"; plan: Extract<PaneSplitPlan, { kind: "no-room" }> }
@@ -81,13 +81,17 @@ function mainHalfHasRoom(window: MainHalfWindow): boolean {
 }
 
 export async function decidePaneRunSplit(request: PaneRunPlacementRequest): Promise<PaneRunSplitDecision> {
-	if (mainHalfHasRoom(await readMainHalfWindow(request.task, request.socket))) return { kind: "append" };
+	const window = await readMainHalfWindow(request.task, request.socket);
+	const roomy = mainHalfHasRoom(window);
+	if (roomy && window.appendTarget) return { kind: "append", paneId: window.appendTarget, alone: window.others.length === 0 };
+	// A window dev3 lays out is never split locally: the re-cut would undo it. It is full, so look elsewhere.
+	const managedFull = window.managed && !!window.size && !roomy;
 	return taskTerminalBackendIdentity(request.task) === "native"
-		? decideNative(request)
-		: decideTmux(request);
+		? decideNative(request, managedFull)
+		: decideTmux(request, managedFull);
 }
 
-async function decideTmux({ task, socket, selfPaneId, below }: PaneRunPlacementRequest): Promise<PaneRunSplitDecision> {
+async function decideTmux({ task, socket, selfPaneId, below }: PaneRunPlacementRequest, mainWindowFull: boolean): Promise<PaneRunSplitDecision> {
 	let rows;
 	try {
 		rows = await tmux.listPanes(PANE_SPLIT_LAYOUT_FORMAT, { target: taskSessionName(task.id), scope: "session", socket });
@@ -113,12 +117,14 @@ async function decideTmux({ task, socket, selfPaneId, below }: PaneRunPlacementR
 		.filter((row) => aux.has(row.paneId) && !row.dead && row.windowId === main.windowId)
 		.map((row) => ({ paneId: row.paneId, cols: row.width, rows: row.height, order: tmuxPaneOrdinal(row.paneId) }));
 
-	const inMainWindow = planPaneSplit({
-		main: { paneId: main.paneId, cols: main.width, rows: main.height, order: tmuxPaneOrdinal(main.paneId) },
-		auxiliary: candidates,
-		orientations: orientationsFor(below),
-		separator: 1,
-	});
+	const inMainWindow: PaneSplitPlan = mainWindowFull
+		? { kind: "no-room", closest: null }
+		: planPaneSplit({
+				main: { paneId: main.paneId, cols: main.width, rows: main.height, order: tmuxPaneOrdinal(main.paneId) },
+				auxiliary: candidates,
+				orientations: orientationsFor(below),
+				separator: 1,
+			});
 	if (inMainWindow.kind === "split") return decision(inMainWindow);
 
 	// Overflow: a window holding nothing but dev3 output is a window dev3 opened for
@@ -132,7 +138,7 @@ async function decideTmux({ task, socket, selfPaneId, below }: PaneRunPlacementR
 	return { kind: "new-window", plan: inMainWindow };
 }
 
-async function decideNative({ task, selfPaneId, below }: PaneRunPlacementRequest): Promise<PaneRunSplitDecision> {
+async function decideNative({ task, selfPaneId, below }: PaneRunPlacementRequest, mainWindowFull: boolean): Promise<PaneRunSplitDecision> {
 	const state = await nativeTaskPanesState(task.id);
 	const tree = state ? restoreSplitTree(state.layout) : null;
 	if (!state || !tree) return { kind: "unplanned", reason: "the native pane set could not be read" };
@@ -163,6 +169,7 @@ async function decideNative({ task, selfPaneId, below }: PaneRunPlacementRequest
 		.filter((pane) => aux.has(pane.paneId) && pane.alive)
 		.map((pane) => ({ paneId: pane.paneId, ...cellsOf(pane.paneId), order: nativePaneOrdinal(pane.paneId) }));
 
+	if (mainWindowFull) return { kind: "no-room", plan: { kind: "no-room", closest: null } };
 	return decision(
 		planPaneSplit({
 			main: { paneId: main.paneId, ...cellsOf(main.paneId), order: nativePaneOrdinal(main.paneId) },

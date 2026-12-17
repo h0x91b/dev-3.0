@@ -51,7 +51,7 @@ export function createSplitTree(): SplitTree {
 	};
 }
 
-/** The pane a native task's agent runs in: the first pane of its SplitTree (`NATIVE_AGENT_PANE_ID` lives in pty-server's graph). */
+/** The pane a native task's agent runs in: the first pane of its SplitTree. */
 export const NATIVE_FIRST_PANE_ID = createSplitTree().root.id;
 
 function paneIds(node: SplitNode, out: string[]): void {

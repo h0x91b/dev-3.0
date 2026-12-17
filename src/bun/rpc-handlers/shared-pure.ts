@@ -6,6 +6,8 @@
 import type { Project, Task, TaskStatus } from "../../shared/types";
 import { ACTIVE_STATUSES, DEV3_REPO_CONFIG_KEYS, taskSeqLabel } from "../../shared/types";
 import { ENV_UNSET } from "../../shared/agent-accounts";
+import { MAIN_HALF_PENDING } from "../../shared/main-half-layout";
+import { TMUX_MAIN_HALF_LAYOUT_OPTION } from "../tmux/constants";
 import {
 	assertPosixLaunchDialect,
 	getLaunchShellPath,
@@ -345,11 +347,12 @@ export function buildSetupStartupWrapper(opts: {
 	// `-b` puts the agent ABOVE the wrapper's own pane, so the setup log sits at
 	// the bottom and the agent keeps the top slot it has without a setup script.
 	// Explicit `-d`: the server may still run a config without the split alias.
-	// `select-pane -U` then hands focus to the agent pane the split just opened.
+	// `select-pane -U` then hands focus to the agent pane the split just opened. The window now holds
+	// two panes dev3 never cut, so it is marked pending: the next pane event re-cuts it as managed.
 	const paneCapture = opts.setupAgentPanePath
 		? ` -P -F '#{pane_id}' > "${escapeForDoubleQuotes(opts.setupAgentPanePath)}"`
 		: "";
-	const splitCmd = `tmux split-window -d -v -b${paneCapture} -c "${escapeForDoubleQuotes(opts.worktreePath)}" "${escapeForDoubleQuotes(cmdRunner)}" \\; select-pane -U`;
+	const splitCmd = `tmux split-window -d -v -b${paneCapture} -c "${escapeForDoubleQuotes(opts.worktreePath)}" "${escapeForDoubleQuotes(cmdRunner)}" \\; select-pane -U \\; set-option -w ${TMUX_MAIN_HALF_LAYOUT_OPTION} ${MAIN_HALF_PENDING}`;
 	return [
 		...d.header(),
 		...(opts.launchMode === "parallel" ? [splitCmd] : []),

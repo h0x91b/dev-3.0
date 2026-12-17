@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { nativeMainHalfBaseline, rememberNativeMainHalf } from "../main-half-native-memory";
 
 vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
@@ -146,6 +145,8 @@ import {
 	stopNativeTaskPanes,
 	nativeTaskPanesAlive,
 	nativeTaskPanesState,
+	nativeMainHalfBaseline,
+	rememberNativeMainHalf,
 	type NativeTaskPanesState,
 } from "../native-task-panes";
 import { spawn } from "../spawn";
@@ -338,6 +339,17 @@ describe("closeNativeTaskPane teardown detection", () => {
 		const state = await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
 		const { sessionTornDown } = await closeNativeTaskPane(TASK_ID, state.panes[0]!.paneId);
 		expect(sessionTornDown).toBe(true);
+	});
+
+	it("forgets the remembered main-half layout when the last pane closes, and keeps it for any other close", async () => {
+		const state = await startNativeTaskPanes({ taskId: TASK_ID, cwd: "/work", env: {}, launch: LAUNCH, cols: 80, rows: 24 });
+		const first = state.panes[0]!.paneId;
+		const { paneId } = await splitNativeTaskPane(TASK_ID, first, "horizontal", { cwd: "/work", env: {} });
+		rememberNativeMainHalf(TASK_ID, "manual");
+		await closeNativeTaskPane(TASK_ID, paneId);
+		expect(nativeMainHalfBaseline(TASK_ID)).toBe("manual");
+		await closeNativeTaskPane(TASK_ID, first);
+		expect(nativeMainHalfBaseline(TASK_ID)).toBeUndefined();
 	});
 
 	it("drops `dev3 agent exit` state of the closed pane only; stopping the pane set drops the rest", async () => {

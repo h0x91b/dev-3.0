@@ -160,26 +160,26 @@ type LayoutNode = { id: string } | { orientation: "row" | "column"; children: La
 
 /** The nesting, orientation and pane order of a tmux layout string; sizes are dropped. */
 function parseLayoutTree(layout: string): LayoutNode | null {
-	let pos = layout.indexOf(",") + 1;
+	let position = layout.indexOf(",") + 1;
 	const node = (): LayoutNode | null => {
-		const head = /^\d+x\d+,\d+,\d+/.exec(layout.slice(pos));
+		const head = /^\d+x\d+,\d+,\d+/.exec(layout.slice(position));
 		if (!head) return null;
-		pos += head[0].length;
-		const open = layout[pos];
+		position += head[0].length;
+		const open = layout[position];
 		if (open === ",") {
-			const id = /^,(\d+)/.exec(layout.slice(pos));
+			const id = /^,(\d+)/.exec(layout.slice(position));
 			if (!id) return null;
-			pos += id[0].length;
+			position += id[0].length;
 			return { id: `%${id[1]}` };
 		}
 		if (open !== "{" && open !== "[") return null;
-		pos++;
+		position++;
 		const children: LayoutNode[] = [];
 		for (;;) {
 			const child = node();
 			if (!child) return null;
 			children.push(child);
-			const next = layout[pos++];
+			const next = layout[position++];
 			if (next === ",") continue;
 			if (next === (open === "{" ? "}" : "]")) return { orientation: open === "{" ? "row" : "column", children };
 			return null;
@@ -226,25 +226,42 @@ export function mainHalfLayoutManaged(input: { stored: string; current: string }
 	if (!stored) return false;
 
 	for (const id of current.panes.keys()) if (!stored.panes.has(id)) return false;
-	if (stored.width !== current.width || stored.height !== current.height) {
-		return sameTopology(input.stored, input.current, new Set(current.panes.keys()));
+	const gone = [...stored.panes].filter(([id]) => !current.panes.has(id)).map(([, rect]) => rect);
+	const widthSame = stored.width === current.width;
+	const heightSame = stored.height === current.height;
+	if (!widthSame || !heightSame) {
+		if (!sameTopology(input.stored, input.current, new Set(current.panes.keys()))) return false;
+		// An axis that did not resize must still match cell for cell.
+		const axes = [...(widthSame ? (["x"] as const) : []), ...(heightSame ? (["y"] as const) : [])];
+		return axes.every((axis) => [...current.panes].every(([id, now]) => axisUnchanged(stored.panes.get(id)!, now, gone, axis)));
 	}
 
-	const gone = [...stored.panes].filter(([id]) => !current.panes.has(id)).map(([, rect]) => rect);
 	for (const [id, now] of current.panes) {
 		const was = stored.panes.get(id)!;
 		if (now.left === was.left && now.top === was.top && now.width === was.width && now.height === was.height) continue;
-		// A survivor may only have grown into the room of panes that left.
-		const area = [was, ...gone];
-		const left = Math.min(...area.map((rect) => rect.left));
-		const top = Math.min(...area.map((rect) => rect.top));
-		const right = Math.max(...area.map((rect) => rect.left + rect.width));
-		const bottom = Math.max(...area.map((rect) => rect.top + rect.height));
-		const grew = now.left <= was.left && now.top <= was.top && now.left + now.width >= was.left + was.width && now.top + now.height >= was.top + was.height;
-		const inside = now.left >= left && now.top >= top && now.left + now.width <= right && now.top + now.height <= bottom;
-		if (gone.length === 0 || !grew || !inside) return false;
+		if (gone.length === 0 || !grewIntoGone(was, now, gone, "x") || !grewIntoGone(was, now, gone, "y")) return false;
 	}
 	return true;
+}
+
+type Rect = { left: number; top: number; width: number; height: number };
+
+/** A survivor may only have grown, within the span of the panes that left, along one axis. */
+function grewIntoGone(was: Rect, now: Rect, gone: readonly Rect[], axis: "x" | "y"): boolean {
+	const start = axis === "x" ? "left" : "top";
+	const size = axis === "x" ? "width" : "height";
+	const area = [was, ...gone];
+	const low = Math.min(...area.map((rect) => rect[start]));
+	const high = Math.max(...area.map((rect) => rect[start] + rect[size]));
+	const grew = now[start] <= was[start] && now[start] + now[size] >= was[start] + was[size];
+	return grew && now[start] >= low && now[start] + now[size] <= high;
+}
+
+function axisUnchanged(was: Rect, now: Rect, gone: readonly Rect[], axis: "x" | "y"): boolean {
+	const start = axis === "x" ? "left" : "top";
+	const size = axis === "x" ? "width" : "height";
+	if (now[start] === was[start] && now[size] === was[size]) return true;
+	return gone.length > 0 && grewIntoGone(was, now, gone, axis);
 }
 
 function prune(node: SplitNode, keep: ReadonlySet<string>): SplitNode | null {

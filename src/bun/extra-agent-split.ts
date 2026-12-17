@@ -12,20 +12,20 @@ import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { WINDOW_SIZE_FORMAT, taskSessionName, tmux } from "./tmux";
 import { createLogger } from "./logger";
 
-const log = createLogger("agent-column");
+const log = createLogger("extra-agent-split");
 
-export interface AgentColumnSplitSpec extends Omit<SplitTaskPaneSpec, "placement" | "size" | "tmuxTarget" | "nativeAnchor" | "full"> {
+export interface ExtraAgentSplitSpec extends Omit<SplitTaskPaneSpec, "placement" | "size" | "tmuxTarget" | "nativeAnchor" | "full"> {
 	/** The task's main agent pane; null when it is not known. */
 	mainPaneId: string | null;
 	/** The extra agent panes that already exist, oldest first; only a tie between equal panes to split follows this order. */
-	columnPaneIds: string[];
+	extraPaneIds: string[];
 }
 
-type PaneLaunch = Omit<AgentColumnSplitSpec, "mainPaneId" | "columnPaneIds">;
+type PaneLaunch = Omit<ExtraAgentSplitSpec, "mainPaneId" | "extraPaneIds">;
 
 /** Open one extra agent pane beside the main agent, on whichever backend the task runs. */
-export function splitAgentColumnPane(spec: AgentColumnSplitSpec): Promise<AuxPaneHandle> {
-	const { mainPaneId, columnPaneIds, ...launch } = spec;
+export function splitExtraAgentPane(spec: ExtraAgentSplitSpec): Promise<AuxPaneHandle> {
+	const { mainPaneId, extraPaneIds, ...launch } = spec;
 	return withMainHalfLayout(
 		launch.task,
 		launch.socket,
@@ -39,7 +39,7 @@ export function splitAgentColumnPane(spec: AgentColumnSplitSpec): Promise<AuxPan
 					log.warn("Could not split the last pane — falling back to a local split", { taskId: launch.task.id.slice(0, 8), error: String(err) });
 				}
 			}
-			const agents = window.others.flatMap((pane) => (columnPaneIds.includes(pane.paneId) ? [{ ...pane, order: columnPaneIds.indexOf(pane.paneId) }] : []));
+			const agents = window.others.flatMap((pane) => (extraPaneIds.includes(pane.paneId) ? [{ ...pane, order: extraPaneIds.indexOf(pane.paneId) }] : []));
 			return splitLocally(launch, mainPaneId, agents);
 		},
 		{ mainPaneId },
@@ -48,7 +48,7 @@ export function splitAgentColumnPane(spec: AgentColumnSplitSpec): Promise<AuxPan
 
 /** The old placement: split whatever pane is active, on its right. */
 function splitBesideActivePane(launch: PaneLaunch, reason: string): Promise<AuxPaneHandle> {
-	log.warn("Agent column anchor not found — splitting the active pane instead", { taskId: launch.task.id.slice(0, 8), reason });
+	log.warn("Extra agent anchor not found — splitting the active pane instead", { taskId: launch.task.id.slice(0, 8), reason });
 	return splitTaskPaneRaw({ ...launch, placement: "right", size: "" });
 }
 
@@ -69,7 +69,7 @@ function splitLocally(launch: PaneLaunch, mainPaneId: string, agents: PaneSplitC
 }
 
 /**
- * A fresh detached session is 80x24 until a client attaches, too small for a column
+ * A fresh detached session is 80x24 until a client attaches, too small for the main-half
  * layout. Grow the window to the default terminal size, and hand back the call that
  * returns it to automatic sizing. Best effort: failures are logged and the splits go on.
  */
@@ -86,7 +86,7 @@ export async function giveWindowRoom(taskId: string, socket: string): Promise<()
 			);
 		};
 	} catch (err) {
-		log.warn("Could not give the window room for the agent columns", { taskId: taskId.slice(0, 8), error: String(err) });
+		log.warn("Could not give the window room for the extra agent panes", { taskId: taskId.slice(0, 8), error: String(err) });
 		return async () => {};
 	}
 }

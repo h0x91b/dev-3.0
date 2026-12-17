@@ -476,8 +476,8 @@ export async function splitTaskPane(spec: SplitTaskPaneSpec): Promise<AuxPaneHan
 
 /**
  * Open ONE new pane in the task's terminal, on whichever backend that task runs,
- * without touching the layout around it. Only {@link splitTaskPane} and the
- * agent column placement (`agent-column.ts`) call it.
+ * without touching the layout around it. Its callers manage the layout themselves:
+ * {@link splitTaskPane}, the agent column (`extra-agent-split.ts`) and the named window.
  *
  * The native path never calls tmux and never probes a tmux socket; the tmux path
  * is byte-identical to the raw `split-window` it replaces. A backend that has no
@@ -609,8 +609,12 @@ export async function openTaskPaneInNamedWindow(spec: TaskPaneLaunch & { windowN
 		await nameCreatedWindow(handle.paneId, windowName, socket);
 		return handle;
 	}
+	if (windowId === (await mainWindowId(task, socket))) {
+		// The main window keeps its main-half layout: managed, the pane lands last in the right half.
+		return withMainHalfLayout(task, socket, (window) => splitTaskPaneRaw({ ...spec, tmuxTarget: window.managed && window.appendTarget ? window.appendTarget : windowId }));
+	}
 	const handle = await splitTaskPaneRaw({ ...spec, tmuxTarget: windowId });
-	if (windowId !== (await mainWindowId(task, socket))) await tmux.selectLayout(windowId, "tiled", { socket }).catch(() => {});
+	await tmux.selectLayout(windowId, "tiled", { socket }).catch(() => {});
 	return handle;
 }
 

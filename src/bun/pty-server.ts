@@ -1102,7 +1102,7 @@ function paneKilledHookCommand(tmuxSessionName: string): string {
  * so one unhooked tab silences it. `window-linked` covers windows that appear later (any command);
  * the loop covers those that exist. Why: decisions/2026/11/29/tmux-pane-exited-hook-every-window.md
  */
-export async function installPaneExitedHooks(tmuxSessionName: string, socket: string): Promise<void> {
+export async function installPaneHooks(tmuxSessionName: string, socket: string): Promise<void> {
 	const command = paneExitedHookCommand(tmuxSessionName);
 	try {
 		await tmux.setSessionHook(tmuxSessionName, "after-kill-pane", paneKilledHookCommand(tmuxSessionName), { socket, bestEffort: true });
@@ -1149,7 +1149,7 @@ async function hookPortOf(session: string, socket: string): Promise<number> {
  * app port can swallow another task's exit. Re-point such sessions at this app; a live
  * foreign instance keeps its own. `skipSession` was just refreshed by the caller. Best-effort.
  */
-export async function refreshStalePaneExitedHooks(socket: string = DEFAULT_TMUX_SOCKET, skipSession?: string): Promise<void> {
+export async function refreshStalePaneHooks(socket: string = DEFAULT_TMUX_SOCKET, skipSession?: string): Promise<void> {
 	const alive = new Map<number, Promise<boolean>>();
 	const rows = await tmux.listSessions(SESSION_OVERVIEW_FORMAT, { socket }).catch(() => []);
 	for (const { name } of rows) {
@@ -1162,7 +1162,7 @@ export async function refreshStalePaneExitedHooks(socket: string = DEFAULT_TMUX_
 				if (!alive.has(port)) alive.set(port, pingPaneExitedPort(port));
 				if (await alive.get(port)) continue;
 			}
-			await installPaneExitedHooks(name, socket);
+			await installPaneHooks(name, socket);
 		} catch (err) {
 			log.warn("Failed to check a session's pane-exited hook (non-fatal)", { tmuxSession: name, error: String(err) });
 		}
@@ -2128,7 +2128,7 @@ async function configureTmux(tmuxSessionName: string, socket: string): Promise<v
 	// the always-on window bar. Drop it so the session inherits the global value.
 	await tmux.unsetOption(`=${tmuxSessionName}:`, "status", { socket, bestEffort: true });
 
-	await installPaneExitedHooks(tmuxSessionName, socket);
+	await installPaneHooks(tmuxSessionName, socket);
 
 	log.info("tmux config applied", { tmuxSession: tmuxSessionName, configPath: activeTmuxConfigPath() });
 }

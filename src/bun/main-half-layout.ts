@@ -10,8 +10,7 @@ import { buildMainHalfTree } from "../shared/split-tree-layouts";
 import { NATIVE_FIRST_PANE_ID, getPaneRects, listPaneIds, windowCellsFromPane } from "../shared/split-tree";
 import { DEFAULT_PTY_SIZE } from "../shared/terminal-size";
 import * as data from "./data";
-import { forgetNativeMainHalf, nativeMainHalfBaseline, rememberNativeMainHalf } from "./main-half-native-memory";
-import { nativeTaskPaneLayout, nativeTaskPanesState, setNativeTaskPaneLayout } from "./native-task-panes";
+import { forgetNativeMainHalf, nativeMainHalfBaseline, nativeTaskPaneLayout, nativeTaskPanesState, rememberNativeMainHalf, setNativeTaskPaneLayout } from "./native-task-panes";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 import { MAIN_HALF_LAYOUT_FORMAT, TMUX_MAIN_HALF_LAYOUT_OPTION, taskSessionName, tmux } from "./tmux";
 import { createLogger } from "./logger";
@@ -40,8 +39,8 @@ export interface MainHalfWindow {
 	others: MainHalfPane[];
 	/** The window in cells; native reads it before a split changes the main pane's share. */
 	size: CellSize | null;
-	/** Native only: the main pane's reported size when `size` was read. */
-	native: { reported: CellSize | null } | null;
+	/** Native only: the grid `size` was read as, and the main pane's reported size at that moment. */
+	native: { grid: CellSize; reported: CellSize | null } | null;
 }
 
 const UNKNOWN_WINDOW: MainHalfWindow = { mainAlive: false, managed: false, deferred: false, appendTarget: null, mainWindowActive: false, others: [], size: null, native: null };
@@ -133,15 +132,22 @@ async function inspectNative(task: Task): Promise<MainHalfWindow> {
 	const tree = await nativeTaskPaneLayout(task.id);
 	const ids = tree ? listPaneIds(tree) : [];
 	if (!tree || !ids.includes(NATIVE_FIRST_PANE_ID)) return UNKNOWN_WINDOW;
-	if (ids.length <= 1) forgetNativeMainHalf(task.id);
 	const mainPane = (await nativeTaskPanesState(task.id))?.panes.find((pane) => pane.paneId === NATIVE_FIRST_PANE_ID);
 	const reported = mainPane ? { cols: mainPane.cols, rows: mainPane.rows } : null;
 	const rects = getPaneRects(tree);
-	const baseline = nativeMainHalfBaseline(task.id);
+	let baseline = nativeMainHalfBaseline(task.id);
+	// A lone main drops the manual and pending markers; a remembered cut keeps its grid for a quick reopen.
+	if (ids.length <= 1 && typeof baseline === "string") {
+		forgetNativeMainHalf(task.id);
+		baseline = undefined;
+	}
 	const applied = typeof baseline === "object" ? baseline : undefined;
 	// The main pane still reports the size the window was cut for: that cut size holds (a pane reports a resize late).
 	const cutSizeHolds = !!applied && (!reported || (applied.reported?.cols === reported.cols && applied.reported?.rows === reported.rows));
-	const grid = cutSizeHolds ? applied!.grid : mainPane ? roundCells(windowCellsFromPane(mainPane, rects.get(NATIVE_FIRST_PANE_ID)!)) : { ...DEFAULT_PTY_SIZE };
+	// A zoomed main pane fills the window, so its reported size is the window and not its share of the tree.
+	const share = tree.zoomedPaneId === NATIVE_FIRST_PANE_ID ? WHOLE_WINDOW : rects.get(NATIVE_FIRST_PANE_ID)!;
+	const measured = mainPane ? windowCellsFromPane(mainPane, share) : DEFAULT_PTY_SIZE;
+	const grid = cutSizeHolds ? applied!.grid : { cols: Math.round(measured.cols), rows: Math.round(measured.rows) };
 	const others = ids
 		.filter((paneId) => paneId !== NATIVE_FIRST_PANE_ID)
 		.map((paneId) => {
@@ -151,12 +157,10 @@ async function inspectNative(task: Task): Promise<MainHalfWindow> {
 	const shape = nativeMainHalfManaged({ stored: typeof baseline === "object" ? baseline.tree : baseline, current: tree });
 	if (!shape && baseline !== MAIN_HALF_MANUAL) rememberNativeMainHalf(task.id, MAIN_HALF_MANUAL);
 	const zoomed = tree.zoomedPaneId !== null;
-	return { mainAlive: true, managed: shape && !zoomed, deferred: shape && zoomed, appendTarget: ids[ids.length - 1], mainWindowActive: true, others, size: grid, native: { reported } };
+	return { mainAlive: true, managed: shape && !zoomed, deferred: shape && zoomed, appendTarget: ids[ids.length - 1], mainWindowActive: true, others, size: grid, native: { grid, reported } };
 }
 
-function roundCells(cells: CellSize): CellSize {
-	return { cols: Math.round(cells.cols), rows: Math.round(cells.rows) };
-}
+const WHOLE_WINDOW = { x: 0, y: 0, width: 1, height: 1 };
 
 /** Never throws: a window that cannot be read is simply not managed. */
 async function inspect(task: Task, socket: string, options: MainHalfOptions): Promise<MainHalfWindow> {
@@ -195,21 +199,21 @@ async function applyTmux(task: Task, socket: string, options: MainHalfOptions, a
 	if (window.stored !== plan.layout) await tmux.setWindowOption(window.windowId, TMUX_MAIN_HALF_LAYOUT_OPTION, plan.layout, { socket });
 }
 
-async function applyNative(task: Task, window: MainHalfWindow): Promise<void> {
+async function applyNative(task: Task, native: NonNullable<MainHalfWindow["native"]>): Promise<void> {
 	const tree = await nativeTaskPaneLayout(task.id);
 	if (!tree || !listPaneIds(tree).includes(NATIVE_FIRST_PANE_ID)) return;
-	const next = tree.zoomedPaneId === null ? window.size ? buildMainHalfTree(tree, NATIVE_FIRST_PANE_ID, window.size) : null : null;
+	const next = tree.zoomedPaneId === null ? buildMainHalfTree(tree, NATIVE_FIRST_PANE_ID, native.grid) : null;
 	if (!next) {
 		if (nativeMainHalfBaseline(task.id) !== MAIN_HALF_MANUAL) rememberNativeMainHalf(task.id, MAIN_HALF_PENDING);
 		return;
 	}
 	if (!sameSplitShape(next, tree)) await setNativeTaskPaneLayout(task.id, next);
-	rememberNativeMainHalf(task.id, { tree: next, grid: window.size!, reported: window.native?.reported ?? null });
+	rememberNativeMainHalf(task.id, { tree: next, ...native });
 }
 
 async function apply(task: Task, socket: string, options: MainHalfOptions, window: MainHalfWindow, added?: string): Promise<void> {
 	try {
-		if (window.native) await applyNative(task, window);
+		if (window.native) await applyNative(task, window.native);
 		else await applyTmux(task, socket, options, added);
 	} catch (err) {
 		log.warn("Could not apply the main-half layout", { taskId: task.id.slice(0, 8), error: String(err) });
@@ -235,13 +239,36 @@ export function withMainHalfLayout<T extends { paneId: string }>(
  * Re-cut the main window after panes left it, unless the user has rearranged it. `leave` is the
  * close itself: it runs inside the task's queue so a split never reads the window between the two.
  */
-export function reapplyMainHalfLayout<T = void>(task: Task, socket: string, leave?: () => Promise<T>): Promise<T | undefined> {
+export function reapplyMainHalfLayout<T = void>(task: Task, socket: string, leave?: () => Promise<T>, options: MainHalfOptions = {}): Promise<T | undefined> {
 	return exclusive(task.id, async () => {
 		try {
 			return await leave?.();
 		} finally {
-			const window = await inspect(task, socket, {});
-			if (window.managed || window.deferred) await apply(task, socket, {}, window);
+			const window = await inspect(task, socket, options);
+			if (window.managed || window.deferred) await apply(task, socket, options, window);
+		}
+	});
+}
+
+/**
+ * The user changed the layout through dev3's own controls (split, resize, preset, swap): the main
+ * window is theirs now, so a later close does not re-cut it. Never throws; other windows are left alone.
+ */
+export function markMainHalfManual(task: Task, socket: string): Promise<void> {
+	return exclusive(task.id, async () => {
+		try {
+			if (taskTerminalBackendIdentity(task) === "native") {
+				const tree = await nativeTaskPaneLayout(task.id);
+				if (tree && listPaneIds(tree).includes(NATIVE_FIRST_PANE_ID)) rememberNativeMainHalf(task.id, MAIN_HALF_MANUAL);
+				return;
+			}
+			const mainPaneId = await resolveMainPaneId(task, undefined);
+			const window = mainPaneId ? await readTmuxWindow(task, socket, mainPaneId) : null;
+			if (window?.windowActive && window.stored !== MAIN_HALF_MANUAL) {
+				await tmux.setWindowOption(window.windowId, TMUX_MAIN_HALF_LAYOUT_OPTION, MAIN_HALF_MANUAL, { socket });
+			}
+		} catch (err) {
+			log.warn("Could not mark the main window as the user's own", { taskId: task.id.slice(0, 8), error: String(err) });
 		}
 	});
 }

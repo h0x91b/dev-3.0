@@ -23,7 +23,7 @@
 import { basename } from "node:path";
 import { getAgentAdapter } from "../shared/agent-adapters";
 import type { PaneSessionEntry, Task } from "../shared/types";
-import { NATIVE_AGENT_PANE_ID } from "./agent-prompt-native";
+import { NATIVE_FIRST_PANE_ID } from "../shared/split-tree";
 import { createLogger } from "./logger";
 import { listNativeTaskAgents } from "./native-agent-attribution";
 import { nativeTaskPanesState } from "./native-task-panes";
@@ -140,7 +140,7 @@ export async function resolveAgentExitTargets(task: Task): Promise<AgentExitTarg
 	if (taskTerminalBackendIdentity(task) === "native") {
 		const state = await nativeTaskPanesState(task.id);
 		const targets: AgentExitTarget[] = [];
-		const agentPane = state?.panes.find((pane) => pane.paneId === NATIVE_AGENT_PANE_ID);
+		const agentPane = state?.panes.find((pane) => pane.paneId === NATIVE_FIRST_PANE_ID);
 		if (agentPane?.alive && entries[0]) {
 			targets.push({ paneId: agentPane.paneId, rootPid: agentPane.shellPid, entry: entries[0] });
 		}

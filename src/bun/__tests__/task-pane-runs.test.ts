@@ -160,13 +160,16 @@ describe("startPaneRun", () => {
 		expect(splitSpec()).toMatchObject({ placement: "below", size: "50%", nativeAnchor: "pane-3", tmuxTarget: "pane-3" });
 	});
 
-	it("names no pane when the layout appends the run, so the split lands last in the right half", async () => {
-		mocks.decidePaneRunSplit.mockResolvedValue({ kind: "append" });
+	it("splits the pane the layout named, below the last one, whichever tab the user looks at", async () => {
+		mocks.decidePaneRunSplit.mockResolvedValue({ kind: "append", paneId: "%5", alone: false });
 		await startPaneRun({ task: TMUX_TASK, command: "sleep 1", placement: "auto", cwd: "/wt", env: {} });
-		const spec = splitSpec();
-		expect(spec.placement).toBe("right");
-		expect(spec.tmuxTarget).toBeUndefined();
-		expect(spec.nativeAnchor).toBeUndefined();
+		expect(splitSpec()).toMatchObject({ placement: "below", tmuxTarget: "%5", nativeAnchor: "%5" });
+	});
+
+	it("splits a lone main pane to the right", async () => {
+		mocks.decidePaneRunSplit.mockResolvedValue({ kind: "append", paneId: "%0", alone: true });
+		await startPaneRun({ task: TMUX_TASK, command: "sleep 1", placement: "auto", cwd: "/wt", env: {} });
+		expect(splitSpec()).toMatchObject({ placement: "right", tmuxTarget: "%0" });
 	});
 
 	it("opens a new window when no window has room, and never splits for it", async () => {

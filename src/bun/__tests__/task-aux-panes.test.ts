@@ -604,10 +604,19 @@ describe("openTaskPaneInNamedWindow", () => {
 		expect(mocks.tmuxSetWindowOption).not.toHaveBeenCalled();
 	});
 
-	it("does not tile the window when it is the one holding the main pane", async () => {
+	it("splits below the last right-half pane when the named window is the managed main window", async () => {
+		mocks.layoutWindow.managed = true;
+		mocks.layoutWindow.appendTarget = "%9";
 		mocks.tmuxListWindows.mockResolvedValue([row("@main", 0, "main", "Agents")]);
 		await openTaskPaneInNamedWindow({ ...spec(tmuxTask, { placement: "right", size: "" }), windowName: "Agents" });
-		expect(mocks.tmuxSplitWindow).toHaveBeenCalledWith(expect.objectContaining({ target: "@main" }));
+		expect(mocks.tmuxSplitWindow.mock.calls[0][0].target).toBe("%9");
+		expect(mocks.tmuxSelectLayout).not.toHaveBeenCalled();
+	});
+
+	it("splits the window itself and never tiles it when the main window is user-arranged", async () => {
+		mocks.tmuxListWindows.mockResolvedValue([row("@main", 0, "main", "Agents")]);
+		await openTaskPaneInNamedWindow({ ...spec(tmuxTask, { placement: "right", size: "" }), windowName: "Agents" });
+		expect(mocks.tmuxSplitWindow.mock.calls[0][0].target).toBe("@main");
 		expect(mocks.tmuxSelectLayout).not.toHaveBeenCalled();
 	});
 

@@ -12,7 +12,6 @@ import { recordFavoriteUsages } from "../../settings";
 import { assertLaunchAgentsInstalled } from "../../agent-launch-availability";
 import { assertTerminalAgent } from "../../../shared/dev3-agent";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
-import { taskSessionName } from "../../tmux";
 import { dev3TaskTempPath } from "../../temp-paths";
 import { writeNativeAgentAttribution } from "../../native-agent-attribution";
 import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
@@ -82,7 +81,6 @@ async function spawnSingleBugHunterPane(opts: {
 	project: Project;
 	task: Task;
 	socket: string;
-	tmuxSession: string;
 	worktreePath: string;
 	agentId: string | null;
 	configId: string | null;
@@ -337,7 +335,6 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 	await assertLaunchAgentsInstalled([{ agentId: params.agentId, configId: params.configId }]);
 
 	const socket = pty.getSessionSocket(params.taskId);
-	const tmuxSession = taskSessionName(params.taskId);
 	const native = taskTerminalBackendIdentity(task) === "native";
 
 	// The pane that had focus before the hunters landed — the agent's own. Read
@@ -352,7 +349,6 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 		project,
 		task,
 		socket,
-		tmuxSession,
 		worktreePath: task.worktreePath,
 		agentId: params.agentId,
 		configId: params.configId,
@@ -376,7 +372,6 @@ export async function spawnBugHuntersInTask(params: { taskId: string; projectId:
 				project,
 				task,
 				socket,
-				tmuxSession,
 				worktreePath: task.worktreePath,
 				agentId: params.agentId,
 				configId: params.configId,

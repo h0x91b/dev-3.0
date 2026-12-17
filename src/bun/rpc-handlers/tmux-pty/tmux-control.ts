@@ -8,6 +8,7 @@ import { tmux, DEFAULT_TMUX_SOCKET, TmuxError, devServerSessionName, devServerSe
 import { buildWindowEntries } from "../../tmux/window-nav";
 import { log } from "../shared-pure";
 import { collectDevServerTreePids, reapDevServerTree } from "./dev-servers";
+import { markMainHalfManual, reapplyMainHalfLayout } from "../../main-half-layout";
 import { handlePaneExited } from "./task-launch";
 import { findTaskAcrossProjects } from "./task-state";
 import { quoteSelectionIntoAgentPane } from "../../selection-quote";
@@ -180,6 +181,16 @@ export async function killTmuxSession(params: { sessionName: string }): Promise<
 	log.info("← killTmuxSession done", { sessionName: params.sessionName });
 }
 
+/** The kill runs inside the task's layout queue, so a split never reads the window between the kill and the re-cut. */
+async function killInLayoutQueue(taskId: string, socket: string, kill: () => Promise<void>): Promise<void> {
+	const { task } = await findTaskAcrossProjects(taskId);
+	if (!task) return kill();
+	await reapplyMainHalfLayout(task, socket, kill);
+}
+
+/** Actions that reshape the window by hand: the main-half layout stops re-cutting after them. */
+const USER_LAYOUT_ACTIONS: ReadonlySet<string> = new Set(["splitH", "splitV", "nextLayout", "layoutTiled", "layoutEvenH", "layoutEvenV", "layoutMainH", "layoutMainV"]);
+
 export async function tmuxAction(params: { taskId: string; action: "splitH" | "splitV" | "zoom" | "killPane" | "nextPane" | "prevPane" | "newWindow" | "nextLayout" | "layoutTiled" | "layoutEvenH" | "layoutEvenV" | "layoutMainH" | "layoutMainV"; force?: boolean }): Promise<void> {
 	log.info("→ tmuxAction", { taskId: params.taskId.slice(0, 8), action: params.action, force: params.force === true });
 	const socket = pty.getSessionSocket(params.taskId);
@@ -219,7 +230,7 @@ export async function tmuxAction(params: { taskId: string; action: "splitH" | "s
 				await tmux.toggleZoom(tmuxSession, { socket });
 				break;
 			case "killPane":
-				await tmux.killPane(tmuxSession, { socket });
+				await killInLayoutQueue(params.taskId, socket, () => tmux.killPane(tmuxSession, { socket }));
 				break;
 			case "nextPane":
 				await tmux.selectPane(`${tmuxSession}:.+`, { socket });
@@ -253,6 +264,11 @@ export async function tmuxAction(params: { taskId: string; action: "splitH" | "s
 		if (!(err instanceof TmuxError)) throw err;
 		log.error("tmuxAction failed", { action: params.action, exitCode: err.exitCode, stderr: err.stderr });
 		throw new Error(`tmux ${params.action} failed: ${err.stderr || "unknown error"}`);
+	}
+
+	if (USER_LAYOUT_ACTIONS.has(params.action)) {
+		const { task } = await findTaskAcrossProjects(params.taskId);
+		if (task) await markMainHalfManual(task, socket);
 	}
 
 	// Remove killed pane from sessionState
@@ -310,7 +326,7 @@ export async function tmuxKillPane(params: { taskId: string; paneId: string; for
 	}
 
 	try {
-		await tmux.killPane(params.paneId, { socket });
+		await killInLayoutQueue(params.taskId, socket, () => tmux.killPane(params.paneId, { socket }));
 	} catch (err) {
 		if (!(err instanceof TmuxError)) throw err;
 		log.error("tmuxKillPane failed", { paneId: params.paneId, exitCode: err.exitCode, stderr: err.stderr });

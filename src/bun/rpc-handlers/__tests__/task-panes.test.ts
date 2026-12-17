@@ -7,7 +7,7 @@ import { applySplitLayout } from "../../../shared/split-tree-layouts";
 
 const mocks = vi.hoisted(() => ({
 	reapplyMainHalfLayout: vi.fn(),
-	forgetNativeMainHalf: vi.fn(),
+	markMainHalfManual: vi.fn(),
 	// data
 	loadProjects: vi.fn(),
 	loadVirtualProjects: vi.fn(),
@@ -124,8 +124,7 @@ vi.mock("../../native-task-panes", () => ({
 	setNativeTaskPaneLayout: mocks.setNativeTaskPaneLayout,
 }));
 
-vi.mock("../../main-half-layout", () => ({ reapplyMainHalfLayout: mocks.reapplyMainHalfLayout }));
-vi.mock("../../main-half-native-memory", () => ({ forgetNativeMainHalf: mocks.forgetNativeMainHalf }));
+vi.mock("../../main-half-layout", () => ({ reapplyMainHalfLayout: mocks.reapplyMainHalfLayout, markMainHalfManual: mocks.markMainHalfManual }));
 vi.mock("../../native-agent-attribution", () => ({ listNativeTaskAgents: mocks.listNativeTaskAgents }));
 vi.mock("../../opencode-server", () => ({
 	stopOpenCodeServer: mocks.stopOpenCodeServer,
@@ -397,6 +396,25 @@ describe("taskPaneAction (tmux)", () => {
 		expect(mocks.tmuxActionHelper).toHaveBeenCalledWith(expect.objectContaining({ action: "splitV" }));
 	});
 
+	it("marks the main window as the user's own after every action that reshapes it, and after no other", async () => {
+		for (const action of [{ kind: "swapStep", step: "next" }, { kind: "resize", direction: "left" }, { kind: "layoutPreset", preset: "evenH" }, { kind: "layoutCycle" }] as const) {
+			mocks.markMainHalfManual.mockClear();
+			await act(action);
+			expect(mocks.markMainHalfManual).toHaveBeenCalledTimes(1);
+		}
+		mocks.markMainHalfManual.mockClear();
+		await act({ kind: "focus", paneId: "%2" });
+		await act({ kind: "zoom" });
+		await act({ kind: "close", paneId: "%2" });
+		expect(mocks.markMainHalfManual).not.toHaveBeenCalled();
+	});
+
+	it("leaves the marking of a tmux split to tmuxAction, so the window is marked once", async () => {
+		await act({ kind: "splitH" });
+		await act({ kind: "splitV" });
+		expect(mocks.markMainHalfManual).not.toHaveBeenCalled();
+	});
+
 	it("focus, focusStep and focusDirection select the right tmux target", async () => {
 		await act({ kind: "focus", paneId: "%2" });
 		expect(mocks.tmuxSelectPane).toHaveBeenCalledWith("%2", expect.anything());
@@ -488,6 +506,19 @@ describe("taskPaneAction (native)", () => {
 		expect(mocks.splitNativeTaskPane).toHaveBeenLastCalledWith(TASK_ID, expect.any(String), "horizontal", expect.objectContaining({ cwd: "/tmp/wt" }));
 	});
 
+	it("marks the window as the user's own after a split, a resize, a ratio drag, a preset and a cycle, and not after a focus or a zoom", async () => {
+		const splitId = (restoreSplitTree(makeTwoPaneNativeState().layout)! as { root: { id: string } }).root.id;
+		for (const action of [{ kind: "splitV" }, { kind: "resize", direction: "right" }, { kind: "setSplitRatio", splitId, ratio: 0.4 }, { kind: "layoutPreset", preset: "evenH" }, { kind: "layoutCycle" }] as const) {
+			mocks.markMainHalfManual.mockClear();
+			await act(action);
+			expect(mocks.markMainHalfManual).toHaveBeenCalledTimes(1);
+		}
+		mocks.markMainHalfManual.mockClear();
+		await act({ kind: "focus", paneId: "pane-2" });
+		await act({ kind: "zoom" });
+		expect(mocks.markMainHalfManual).not.toHaveBeenCalled();
+	});
+
 	it("focus, focusStep (wrapping both ways) and focusDirection focus the right pane", async () => {
 		await act({ kind: "focus", paneId: "pane-2" });
 		expect(mocks.focusNativeTaskPane).toHaveBeenLastCalledWith(TASK_ID, "pane-2");
@@ -577,7 +608,6 @@ describe("taskPaneAction (native)", () => {
 		mocks.closeNativeTaskPane.mockResolvedValue({ sessionTornDown: true, state: null });
 		const forced = await act({ kind: "close", force: true });
 		expect(mocks.closeNativeTaskPane).toHaveBeenCalledWith(TASK_ID, "pane-1");
-		expect(mocks.forgetNativeMainHalf).toHaveBeenCalledWith(TASK_ID);
 		expect(forced.panes).toHaveLength(0);
 	});
 

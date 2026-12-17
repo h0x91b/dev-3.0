@@ -9,8 +9,8 @@ vi.mock("../pty-server", () => ({
 	tmuxSessionExists: vi.fn(async () => true),
 	listPaneIds: vi.fn(async () => ["%1"]),
 	getPtyPort: vi.fn(() => 9999),
-	installPaneExitedHooks: vi.fn(async () => {}),
-	refreshStalePaneExitedHooks: vi.fn(async () => {}),
+	installPaneHooks: vi.fn(async () => {}),
+	refreshStalePaneHooks: vi.fn(async () => {}),
 }));
 vi.mock("../agents", () => ({
 	isClaudeCommand: vi.fn((cmd: string) => cmd === "claude"),
@@ -74,9 +74,8 @@ vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(
 vi.mock("../native-task-panes", () => ({ nativeTaskPaneCommandsStrict: vi.fn(), nativeTaskPanesAlive: vi.fn(), stopNativeTaskPanes: vi.fn() }));
 vi.mock("../task-workspace-guard", () => ({ assertTaskWorkspacePresent: vi.fn() }));
 vi.mock("../scheduled-message-author", () => ({ taskMainAgentLiveness: vi.fn() }));
-vi.mock("../agent-prompt-native", () => ({ NATIVE_AGENT_PANE_ID: "agent" }));
-vi.mock("../agent-column", () => ({
-	splitAgentColumnPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })),
+vi.mock("../extra-agent-split", () => ({
+	splitExtraAgentPane: vi.fn(async () => ({ backend: "tmux", paneId: "%2" })),
 	giveWindowRoom: vi.fn(async () => restoreWindowSizing),
 }));
 vi.mock("../main-half-layout", () => ({
@@ -115,7 +114,7 @@ import { pushCliAttention } from "../rpc-handlers/shared";
 import { ensureAgentTrust } from "../rpc-handlers/tmux-pty/task-launch";
 import { resolveResumableSessionIds } from "../agent-transcripts";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
-import { splitAgentColumnPane } from "../agent-column";
+import { splitExtraAgentPane } from "../extra-agent-split";
 import { reapplyMainHalfLayout } from "../main-half-layout";
 import * as pty from "../pty-server";
 import { beginSetupRestore, cancelSetupRestore } from "../rpc-handlers/tmux-pty/setup-restore-gate";
@@ -154,7 +153,7 @@ const launchedSessionIds = () => vi.mocked(agents.resolveCommandForAgent).mock.c
 beforeEach(() => {
 	vi.clearAllMocks();
 	// Ids queued by an earlier case and never used must not reach the next one.
-	vi.mocked(splitAgentColumnPane).mockReset().mockResolvedValue({ backend: "tmux", paneId: "%2" } as never);
+	vi.mocked(splitExtraAgentPane).mockReset().mockResolvedValue({ backend: "tmux", paneId: "%2" } as never);
 	saved = [];
 	savedTask = {};
 	vi.mocked(pty.listPaneIds).mockResolvedValue(["%1"]);
@@ -181,7 +180,7 @@ describe("reopen restores the extra agents", () => {
 		expect(launchedAgents()).toEqual(["builtin-codex", "builtin-agy"]);
 		expect(launchedSessionIds()).toEqual([S2, S3]);
 		expect(vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3]).toMatchObject({ resume: true, accountId: "codex-acct" });
-		expect(splitAgentColumnPane).toHaveBeenCalledTimes(2);
+		expect(splitExtraAgentPane).toHaveBeenCalledTimes(2);
 		expect(savedPanes().map((pane) => [pane.agentId, pane.paneId, pane.parked])).toEqual([["builtin-claude", null, undefined], ["builtin-codex", "%2", undefined], ["builtin-agy", "%2", undefined]]);
 	});
 
@@ -189,7 +188,7 @@ describe("reopen restores the extra agents", () => {
 		await reopenExtras([claudeMain, codexExtra]);
 		expect(chooseTaskCodexConversations).toHaveBeenCalledWith(project, expect.objectContaining({ worktreePath: "/wt" }), [codexExtra], "reopen", { persist: false });
 		expect(vi.mocked(agents.resolveCommandForAgent).mock.calls[0][3]).toMatchObject({ sessionId: S2 });
-		expect(splitAgentColumnPane).toHaveBeenCalledOnce();
+		expect(splitExtraAgentPane).toHaveBeenCalledOnce();
 		expect(vi.mocked(buildCmdScript).mock.calls[0][1]).toMatchObject({ CODEX_HOME: "/codex-home" });
 		expect(vi.mocked(ensureAgentTrust).mock.calls[0][6]).toMatchObject({ CODEX_HOME: "/codex-home" });
 	});
@@ -214,18 +213,18 @@ describe("reopen restores the extra agents", () => {
 			panes.map((p, i) => ({ sessionId: i === 1 ? null : p.sessionId, substituted: false, startFresh: i === 1, verified: true }))) as never);
 		await reopenExtras([claudeMain, agyExtra]);
 		expect(launchedAgents()).toEqual([]);
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 	});
 
 	it("an extra on an agent that cannot resume is not restored", async () => {
 		await reopenExtras([claudeMain, { ...agyExtra, agentId: null, agentCmd: "my-script" }]);
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 	});
 
 	it("the native backend restores only the main pane and reads nothing else", async () => {
 		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
 		await reopenExtras([claudeMain, codexExtra, agyExtra]);
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		expect(agents.resolveCommandForAgent).not.toHaveBeenCalled();
 		expect(agents.getAllAgentsWithStoreState).not.toHaveBeenCalled();
 		expect(chooseTaskCodexConversations).not.toHaveBeenCalled();
@@ -331,7 +330,7 @@ describe("reopened extras that can never be resumed are dropped, the others stay
 		vi.mocked(agents.getAllAgentsWithStoreState).mockImplementationOnce(async () => ({ agents: await agents.getAllAgents(), storeUnreadable: true }));
 		await reopenExtras([claudeMain, agyExtra]);
 		expect(savedPanes()[1]).toMatchObject({ agentId: "builtin-agy", configId: "agy-default", paneId: null, parked: true });
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		await reopenExtras([claudeMain, agyExtra]);
 		expect(savedPanes()[1]).toMatchObject({ agentId: "builtin-agy", paneId: "%2" });
 	});
@@ -342,7 +341,7 @@ describe("reopened extras that can never be resumed are dropped, the others stay
 		const legacyExtra: PaneSessionEntry = { main: false, agentCmd: "agy", agentId: null, configId: null, sessionId: S2 };
 		await reopenExtras([claudeMain, agyExtra, legacyExtra]);
 		expect(savedPanes().slice(1)).toMatchObject([{ agentId: "builtin-agy", paneId: null, parked: true }, { agentId: null, paneId: null, parked: true }]);
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		expect(vi.mocked(pushCliAttention).mock.calls[0][0].reason).toBe("Reopen restored 0 of 2 extra agents: the agent list could not be read. Resume Session brings back the saved ones.");
 	});
 
@@ -356,7 +355,7 @@ describe("reopened extras that can never be resumed are dropped, the others stay
 	});
 
 	it("an extra whose pane could not be created stays parked", async () => {
-		vi.mocked(splitAgentColumnPane).mockRejectedValueOnce(new Error("no room"));
+		vi.mocked(splitExtraAgentPane).mockRejectedValueOnce(new Error("no room"));
 		await reopenExtras([claudeMain, codexExtra, agyExtra]);
 		const [, failed, restored] = savedPanes();
 		expect(failed).toMatchObject({ agentId: "builtin-codex", paneId: null, parked: true, sessionId: S2 });
@@ -378,7 +377,7 @@ describe("reopened extras that can never be resumed are dropped, the others stay
 			await vi.advanceTimersByTimeAsync(4000);
 			await done;
 			expect(savedPanes().slice(1).map((pane) => [pane.paneId, pane.parked])).toEqual([[null, true], [null, true]]);
-			expect(splitAgentColumnPane).not.toHaveBeenCalled();
+			expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		} finally {
 			vi.mocked(pty.tmuxSessionExists).mockResolvedValue(true);
 			vi.useRealTimers();
@@ -389,11 +388,11 @@ describe("reopened extras that can never be resumed are dropped, the others stay
 describe("reopened extras lay out in the agent column", () => {
 	it("each extra splits below the previous one, and the column hangs on the persisted main agent pane", async () => {
 		vi.mocked(pty.listPaneIds).mockResolvedValue(["%0", "%5"]);
-		vi.mocked(splitAgentColumnPane).mockResolvedValueOnce({ backend: "tmux", paneId: "%11" } as never).mockResolvedValueOnce({ backend: "tmux", paneId: "%12" } as never);
+		vi.mocked(splitExtraAgentPane).mockResolvedValueOnce({ backend: "tmux", paneId: "%11" } as never).mockResolvedValueOnce({ backend: "tmux", paneId: "%12" } as never);
 		await reopenExtras([claudeMain, codexExtra, agyExtra], {}, { mainPaneId: "%5" });
-		const calls = vi.mocked(splitAgentColumnPane).mock.calls.map((call) => call[0]);
+		const calls = vi.mocked(splitExtraAgentPane).mock.calls.map((call) => call[0]);
 		expect(calls.map((call) => call.mainPaneId)).toEqual(["%5", "%5"]);
-		expect(calls.map((call) => call.columnPaneIds)).toEqual([[], ["%11"]]);
+		expect(calls.map((call) => call.extraPaneIds)).toEqual([[], ["%11"]]);
 	});
 });
 
@@ -406,10 +405,10 @@ describe("reopened extras with a setup script", () => {
 		vi.mocked(tmux.listPanes).mockResolvedValueOnce([setupPane] as never).mockResolvedValueOnce([setupPane, mainAgentPane("%4")] as never).mockResolvedValue([mainAgentPane("%4")] as never);
 		await reopenExtras([claudeMain, codexExtra, agyExtra], { waitForSetup: true, setupWait: wait });
 
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		expect(savedPanes().slice(1).map((pane) => pane.parked)).toEqual([true, true]);
-		await vi.waitFor(() => expect(splitAgentColumnPane).toHaveBeenCalledTimes(2));
-		expect(vi.mocked(splitAgentColumnPane).mock.calls[0][0].mainPaneId).toBe("%4");
+		await vi.waitFor(() => expect(splitExtraAgentPane).toHaveBeenCalledTimes(2));
+		expect(vi.mocked(splitExtraAgentPane).mock.calls[0][0].mainPaneId).toBe("%4");
 		await vi.waitFor(() => expect(savedPanes().slice(1).map((pane) => pane.parked)).toEqual([undefined, undefined]));
 	});
 
@@ -418,11 +417,11 @@ describe("reopened extras with a setup script", () => {
 		vi.mocked(tmux.listPanes).mockResolvedValue([setupPane, mainAgentPane("%4")] as never);
 		await reopenExtras([claudeMain, codexExtra, agyExtra], { waitForSetup: true, setupWait: wait });
 		await new Promise((resolve) => setTimeout(resolve, 40));
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 
 		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
-		await vi.waitFor(() => expect(splitAgentColumnPane).toHaveBeenCalledTimes(2));
-		expect(vi.mocked(splitAgentColumnPane).mock.calls[0][0].mainPaneId).toBe("%4");
+		await vi.waitFor(() => expect(splitExtraAgentPane).toHaveBeenCalledTimes(2));
+		expect(vi.mocked(splitExtraAgentPane).mock.calls[0][0].mainPaneId).toBe("%4");
 	});
 
 	it("keep waiting for the setup pane to close past the agent-pane deadline, up to the overall cap", async () => {
@@ -430,11 +429,11 @@ describe("reopened extras with a setup script", () => {
 		vi.mocked(tmux.listPanes).mockResolvedValue([setupPane, mainAgentPane("%4")] as never);
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: { timeoutMs: 20, pollMs: 5, maxPollMs: 5 } });
 		await new Promise((resolve) => setTimeout(resolve, 80));
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		expect(log.warn).not.toHaveBeenCalledWith(expect.stringContaining("never came up"), expect.anything());
 
 		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
-		await vi.waitFor(() => expect(splitAgentColumnPane).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(splitExtraAgentPane).toHaveBeenCalledTimes(1));
 	});
 
 	it("a blocking setup still running past the agent-pane deadline keeps the wait alive, and the extras come back once the agent starts", async () => {
@@ -443,11 +442,11 @@ describe("reopened extras with a setup script", () => {
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: { timeoutMs: 20, pollMs: 5, maxPollMs: 5 } });
 		await new Promise((resolve) => setTimeout(resolve, 80));
 		expect(log.warn).not.toHaveBeenCalledWith(expect.stringContaining("never came up"), expect.anything());
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 
 		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
-		await vi.waitFor(() => expect(splitAgentColumnPane).toHaveBeenCalledTimes(1));
-		expect(vi.mocked(splitAgentColumnPane).mock.calls[0][0].mainPaneId).toBe("%4");
+		await vi.waitFor(() => expect(splitExtraAgentPane).toHaveBeenCalledTimes(1));
+		expect(vi.mocked(splitExtraAgentPane).mock.calls[0][0].mainPaneId).toBe("%4");
 		expect(pushCliAttention).not.toHaveBeenCalled();
 	});
 
@@ -455,7 +454,7 @@ describe("reopened extras with a setup script", () => {
 		vi.mocked(pty.listPaneIds).mockResolvedValue(["%0", "%4"]);
 		vi.mocked(tmux.listPanes).mockRejectedValueOnce(new Error("tmux hiccup")).mockResolvedValue([mainAgentPane("%4")] as never);
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: wait });
-		await vi.waitFor(() => expect(splitAgentColumnPane).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(splitExtraAgentPane).toHaveBeenCalledTimes(1));
 		expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("retrying"), expect.objectContaining({ error: expect.stringContaining("tmux hiccup") }));
 		expect(pushCliAttention).not.toHaveBeenCalled();
 	});
@@ -467,7 +466,7 @@ describe("reopened extras with a setup script", () => {
 		const reason = vi.mocked(pushCliAttention).mock.calls[0][0].reason;
 		expect(reason).toBe("Reopen restored 0 of 1 extra agents: the terminal could not be read. Resume Session brings back the saved ones.");
 		expect(reason).not.toContain("hiccup");
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 	});
 
 	it("read errors after the panes were seen end at the overall cap as an unreadable terminal", async () => {
@@ -476,14 +475,14 @@ describe("reopened extras with a setup script", () => {
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: { ...wait, timeoutMs: 20, totalMs: 60 } });
 		await vi.waitFor(() => expect(pushCliAttention).toHaveBeenCalledTimes(1));
 		expect(vi.mocked(pushCliAttention).mock.calls[0][0].reason).toBe("Reopen restored 0 of 1 extra agents: the terminal could not be read. Resume Session brings back the saved ones.");
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 	});
 
 	it("never start when the setup script failed, and stay parked", async () => {
 		vi.mocked(tmux.listPanes).mockResolvedValue([setupPane] as never);
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: wait }, { setupFailedExitCode: 3 });
 		await vi.waitFor(() => expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("never came up"), expect.objectContaining({ reason: "the setup script failed" })));
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		expect(savedPanes()[1]).toMatchObject({ paneId: null, parked: true, sessionId: S2 });
 	});
 
@@ -491,7 +490,7 @@ describe("reopened extras with a setup script", () => {
 		vi.mocked(tmux.listPanes).mockResolvedValue([] as never);
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: { timeoutMs: 30, pollMs: 5, maxPollMs: 5 } });
 		await vi.waitFor(() => expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("never came up"), expect.objectContaining({ reason: "the agent pane did not appear in time" })));
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		expect(savedPanes()[1]).toMatchObject({ paneId: null, parked: true });
 	});
 
@@ -501,7 +500,7 @@ describe("reopened extras with a setup script", () => {
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: wait });
 		await vi.waitFor(() => expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("never came up"), expect.objectContaining({ reason: "the session is gone" })));
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(true);
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 	});
 
 	it("give up at the overall cap while the setup script still runs, and stay parked", async () => {
@@ -509,7 +508,7 @@ describe("reopened extras with a setup script", () => {
 		vi.mocked(tmux.listPanes).mockResolvedValue([setupPane, mainAgentPane("%4")] as never);
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: { timeoutMs: 20, totalMs: 60, pollMs: 5, maxPollMs: 10 } });
 		await vi.waitFor(() => expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("never came up"), expect.objectContaining({ reason: "the setup script is still running" })));
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		expect(savedPanes()[1]).toMatchObject({ paneId: null, parked: true });
 	});
 
@@ -531,15 +530,15 @@ describe("reopened extras with a setup script", () => {
 		vi.mocked(pty.listPaneIds).mockResolvedValue(["%0", "%4"]);
 		vi.mocked(tmux.listPanes).mockResolvedValue([setupPane, mainAgentPane("%4")] as never);
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: wait }, { setupFailedExitCode: 3, setupFailedAgentRunning: true });
-		await vi.waitFor(() => expect(splitAgentColumnPane).toHaveBeenCalledTimes(1));
-		expect(vi.mocked(splitAgentColumnPane).mock.calls[0][0].mainPaneId).toBe("%4");
+		await vi.waitFor(() => expect(splitExtraAgentPane).toHaveBeenCalledTimes(1));
+		expect(vi.mocked(splitExtraAgentPane).mock.calls[0][0].mainPaneId).toBe("%4");
 	});
 
 	it("a failed setup in blocking mode still gives up, even with a pane of the agent's name around", async () => {
 		vi.mocked(tmux.listPanes).mockResolvedValue([setupPane, mainAgentPane("%4")] as never);
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: wait }, { setupFailedExitCode: 3, setupFailedAgentRunning: false });
 		await vi.waitFor(() => expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("never came up"), expect.objectContaining({ reason: "the setup script failed" })));
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 	});
 
 	it("do not wait on the native backend", async () => {
@@ -645,10 +644,10 @@ describe("a reopen waiting for setup gives way to anything that replaces the ses
 		await reopenExtras([claudeMain, codexExtra, agyExtra], { waitForSetup: true, setupWait: wait });
 		vi.mocked(tmux.listPanes).mockResolvedValue(agentPane as never);
 
-		await vi.waitFor(() => expect(splitAgentColumnPane).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(splitExtraAgentPane).toHaveBeenCalledTimes(2));
 		await vi.waitFor(() => expect(tookOver()).toBe(true));
 		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(splitAgentColumnPane).toHaveBeenCalledTimes(2);
+		expect(splitExtraAgentPane).toHaveBeenCalledTimes(2);
 	});
 
 	it("a launch or teardown that cancels the wait stops it, even when the agent pane appears afterwards", async () => {
@@ -659,7 +658,7 @@ describe("a reopen waiting for setup gives way to anything that replaces the ses
 
 		await vi.waitFor(() => expect(tookOver()).toBe(true));
 		await new Promise((resolve) => setTimeout(resolve, 30));
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		expect(savedPanes()[1]).toMatchObject({ paneId: null, parked: true });
 	});
 });
@@ -680,21 +679,21 @@ describe("a restore never spawns into a session that was replaced under it", () 
 		release();
 		await new Promise((resolve) => setTimeout(resolve, 30));
 
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		expect(agents.resolveCommandForAgent).toHaveBeenCalledTimes(1);
 		expect(savedPanes().slice(1).map((pane) => pane.parked)).toEqual([true, true]);
 	});
 
 	it("a pane split while the session was being replaced is closed again, and no further extra is split", async () => {
 		vi.mocked(tmux.listPanes).mockResolvedValue(agentPane as never);
-		vi.mocked(splitAgentColumnPane).mockImplementationOnce((async () => {
+		vi.mocked(splitExtraAgentPane).mockImplementationOnce((async () => {
 			cancelSetupRestore("t1");
 			return { backend: "tmux", paneId: "%11" };
 		}) as never);
 		await reopenExtras([claudeMain, codexExtra, agyExtra], { waitForSetup: true, setupWait: wait });
 
 		await vi.waitFor(() => expect(tmux.killPane).toHaveBeenCalledWith("%11", expect.objectContaining({ socket: "dev3" })));
-		expect(splitAgentColumnPane).toHaveBeenCalledTimes(1);
+		expect(splitExtraAgentPane).toHaveBeenCalledTimes(1);
 		expect(savedPanes().slice(1).map((pane) => [pane.paneId, pane.parked])).toEqual([[null, true], [null, true]]);
 	});
 });
@@ -707,7 +706,7 @@ describe("a restore replaced half way writes nothing", () => {
 			.mockImplementationOnce((async () => ({ command: "codex --resume", extraEnv: {} })) as never)
 			.mockImplementationOnce((() => new Promise((resolve) => { release = () => resolve({ command: "agy --resume", extraEnv: {} }); })) as never);
 		await reopenExtras([claudeMain, codexExtra, agyExtra], { waitForSetup: true, setupWait: { timeoutMs: 60_000, pollMs: 5, maxPollMs: 5 } });
-		await vi.waitFor(() => expect(splitAgentColumnPane).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(splitExtraAgentPane).toHaveBeenCalledTimes(1));
 		await vi.waitFor(() => expect(agents.resolveCommandForAgent).toHaveBeenCalledTimes(2));
 
 		cancelSetupRestore("t1");
@@ -715,7 +714,7 @@ describe("a restore replaced half way writes nothing", () => {
 		release();
 		await new Promise((resolve) => setTimeout(resolve, 40));
 
-		expect(splitAgentColumnPane).toHaveBeenCalledTimes(1);
+		expect(splitExtraAgentPane).toHaveBeenCalledTimes(1);
 		expect(savedPanes()).toEqual(left);
 	});
 });
@@ -745,7 +744,7 @@ describe("a replaced restore leaves no OpenCode V2 pane or server behind", () =>
 
 		await vi.waitFor(() => expect(tmux.killPane).toHaveBeenCalledWith("%2", expect.objectContaining({ socket: "dev3" })));
 		await vi.waitFor(() => expect(stopped()).toHaveLength(2));
-		expect(splitAgentColumnPane).toHaveBeenCalledTimes(1);
+		expect(splitExtraAgentPane).toHaveBeenCalledTimes(1);
 		expect(savedPanes().slice(1).map((pane) => [pane.paneId, pane.parked])).toEqual([[null, true], [null, true]]);
 	});
 
@@ -760,7 +759,7 @@ describe("a replaced restore leaves no OpenCode V2 pane or server behind", () =>
 		v2Launch();
 		secondServerSurvives();
 		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
-		vi.mocked(splitAgentColumnPane).mockReset()
+		vi.mocked(splitExtraAgentPane).mockReset()
 			.mockResolvedValueOnce({ backend: "tmux", paneId: "%11" } as never)
 			.mockImplementationOnce((async () => { cancelSetupRestore("t1"); return { backend: "tmux", paneId: "%12" }; }) as never);
 		await reopenExtras([claudeMain, v2("ses_a"), v2("ses_b")], { waitForSetup: true, setupWait: wait });
@@ -775,16 +774,17 @@ describe("a replaced restore leaves no OpenCode V2 pane or server behind", () =>
 		openCodeAgents();
 		v2Launch();
 		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
-		vi.mocked(splitAgentColumnPane).mockReset().mockResolvedValueOnce({ backend: "tmux", paneId: "%11" } as never);
+		vi.mocked(splitExtraAgentPane).mockReset().mockResolvedValueOnce({ backend: "tmux", paneId: "%11" } as never);
 		const original = vi.mocked(data.updateTaskWith).getMockImplementation()!;
 		vi.mocked(data.updateTaskWith).mockImplementation(((...args: Parameters<typeof data.updateTaskWith>) => {
-			if (vi.mocked(splitAgentColumnPane).mock.calls.length) throw new Error("disk full");
+			if (vi.mocked(splitExtraAgentPane).mock.calls.length) throw new Error("disk full");
 			return original(...args);
 		}) as never);
 		await reopenExtras([claudeMain, v2("ses_a")], { waitForSetup: true, setupWait: wait });
 
 		await vi.waitFor(() => expect(tmux.killPane).toHaveBeenCalledWith("%11", expect.objectContaining({ socket: "dev3" })));
-		expect(reapplyMainHalfLayout).toHaveBeenCalledWith(expect.objectContaining({ id: "t1" }), "dev3", expect.any(Function));
+		// The saved main pane id is still empty while a setup reopen runs: the main pane found in the live session is passed along.
+		expect(reapplyMainHalfLayout).toHaveBeenCalledWith(expect.objectContaining({ id: "t1" }), "dev3", expect.any(Function), { mainPaneId: "%1" });
 	});
 
 	it("replaced after the second server was prepared, before its pane opens, and it cannot stop: the first pane is still closed", async () => {
@@ -805,7 +805,7 @@ describe("a replaced restore leaves no OpenCode V2 pane or server behind", () =>
 		openCodeAgents();
 		v2Launch();
 		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
-		vi.mocked(splitAgentColumnPane).mockReset()
+		vi.mocked(splitExtraAgentPane).mockReset()
 			.mockResolvedValueOnce({ backend: "tmux", paneId: "%11" } as never)
 			.mockImplementationOnce((async () => {
 				vi.mocked(data.updateTaskWith).mockImplementationOnce((async (_p: unknown, _id: string, mutator: (current: Task) => { updates: Partial<Task>; result: unknown }) => {
@@ -827,7 +827,7 @@ describe("saved panes are rewritten on the stored list, not on a stale copy", ()
 	const restoreAs = async (stored: PaneSessionEntry[], panes: PaneSessionEntry[]) => {
 		saved = stored;
 		const targets = resolveResumeTargets(project, { ...task, sessionState: { panes } } as Task, panes);
-		vi.mocked(splitAgentColumnPane).mockResolvedValueOnce({ backend: "tmux", paneId: "%11" } as never).mockResolvedValueOnce({ backend: "tmux", paneId: "%12" } as never);
+		vi.mocked(splitExtraAgentPane).mockResolvedValueOnce({ backend: "tmux", paneId: "%11" } as never).mockResolvedValueOnce({ backend: "tmux", paneId: "%12" } as never);
 		await restoreReopenedExtraPanes(project, { ...task, sessionState: { panes } } as Task, "/wt", panes, targets);
 	};
 
@@ -877,7 +877,7 @@ describe("the user is told when fewer extras come back", () => {
 	});
 
 	it("is raised for an extra whose pane could not be created, and points at Resume Session", async () => {
-		vi.mocked(splitAgentColumnPane).mockRejectedValueOnce(new Error("no room"));
+		vi.mocked(splitExtraAgentPane).mockRejectedValueOnce(new Error("no room"));
 		await reopenExtras([claudeMain, codexExtra, agyExtra]);
 		expect(badge()).toHaveLength(1);
 		expect(badge()[0].reason).toBe("Reopen restored 1 of 2 extra agents: some could not be started. Resume Session brings back the saved ones.");
@@ -906,7 +906,7 @@ describe("the user is told when fewer extras come back", () => {
 	it("is not raised when the setup wait comes back with everything", async () => {
 		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
 		await reopenExtras([claudeMain, codexExtra, agyExtra], { waitForSetup: true, setupWait: wait });
-		await vi.waitFor(() => expect(splitAgentColumnPane).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(splitExtraAgentPane).toHaveBeenCalledTimes(2));
 		await new Promise((resolve) => setTimeout(resolve, 30));
 		expect(pushCliAttention).not.toHaveBeenCalled();
 	});
@@ -925,7 +925,7 @@ describe("the user is told when fewer extras come back", () => {
 
 	it("is not raised when the wait was cancelled while the restore ran", async () => {
 		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
-		vi.mocked(splitAgentColumnPane).mockImplementationOnce((async () => {
+		vi.mocked(splitExtraAgentPane).mockImplementationOnce((async () => {
 			cancelSetupRestore("t1");
 			return { backend: "tmux", paneId: "%11" };
 		}) as never);
@@ -957,7 +957,7 @@ describe("a pending wait ends when the session is torn down or its panes vanish"
 		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
 
 		await new Promise((resolve) => setTimeout(resolve, 40));
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		expect(pushCliAttention).not.toHaveBeenCalled();
 	});
 
@@ -966,7 +966,7 @@ describe("a pending wait ends when the session is torn down or its panes vanish"
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: wait });
 		await vi.waitFor(() => expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("never came up"), expect.objectContaining({ reason: "the setup and agent panes are gone" })));
 		expect(pushCliAttention).not.toHaveBeenCalled();
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 	});
 });
 
@@ -1011,7 +1011,7 @@ describe("an extra Claude pane restored with no saved account", () => {
 		await expect(reopenExtras([claudeMain, claudeExtra, agyExtra])).resolves.toBeUndefined();
 
 		expect(launchedAgents()).toEqual(["builtin-claude", "builtin-agy"]);
-		expect(splitAgentColumnPane).toHaveBeenCalledTimes(1);
+		expect(splitExtraAgentPane).toHaveBeenCalledTimes(1);
 		expect(log.warn).toHaveBeenCalledWith("Failed to resume extra pane", expect.objectContaining({ paneIndex: 1 }));
 		expect(savedPanes()[1].accountId).toBeUndefined();
 	});
@@ -1034,7 +1034,7 @@ describe("the Auto reservation of an extra Claude pane", () => {
 	it("is kept by a pane that spawned", async () => {
 		vi.mocked(agents.resolveCommandForAgent).mockImplementationOnce(routed());
 		await reopenExtras([claudeMain, claudeExtra]);
-		expect(splitAgentColumnPane).toHaveBeenCalledTimes(1);
+		expect(splitExtraAgentPane).toHaveBeenCalledTimes(1);
 		expect(released()).toEqual([]);
 	});
 
@@ -1045,13 +1045,13 @@ describe("the Auto reservation of an extra Claude pane", () => {
 
 		await vi.waitFor(() => expect(reservationKeys()).toHaveLength(1));
 		await vi.waitFor(() => expect(released()).toEqual(reservationKeys()));
-		expect(splitAgentColumnPane).not.toHaveBeenCalled();
+		expect(splitExtraAgentPane).not.toHaveBeenCalled();
 	});
 
 	it("is given back when the session is replaced right after the pane was split", async () => {
 		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
 		vi.mocked(agents.resolveCommandForAgent).mockImplementationOnce(routed());
-		vi.mocked(splitAgentColumnPane).mockReset().mockImplementationOnce((async () => { cancelSetupRestore("t1"); return { backend: "tmux", paneId: "%11" }; }) as never);
+		vi.mocked(splitExtraAgentPane).mockReset().mockImplementationOnce((async () => { cancelSetupRestore("t1"); return { backend: "tmux", paneId: "%11" }; }) as never);
 		await reopenExtras([claudeMain, claudeExtra], { waitForSetup: true, setupWait: wait });
 
 		await vi.waitFor(() => expect(reservationKeys()).toHaveLength(1));
@@ -1062,7 +1062,7 @@ describe("the Auto reservation of an extra Claude pane", () => {
 	it("is given back when a spawned pane is discarded because the session was replaced at the lock", async () => {
 		vi.mocked(tmux.listPanes).mockResolvedValue([mainAgentPane("%4")] as never);
 		vi.mocked(agents.resolveCommandForAgent).mockImplementationOnce(routed());
-		vi.mocked(splitAgentColumnPane).mockReset().mockImplementationOnce((async () => {
+		vi.mocked(splitExtraAgentPane).mockReset().mockImplementationOnce((async () => {
 			vi.mocked(data.updateTaskWith).mockImplementationOnce((async (_p: unknown, _id: string, mutator: (current: Task) => { updates: Partial<Task>; result: unknown }) => {
 				cancelSetupRestore("t1");
 				return { task, result: mutator({ ...task, sessionState: { panes: saved } } as Task).result };

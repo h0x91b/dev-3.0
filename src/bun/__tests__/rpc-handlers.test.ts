@@ -197,8 +197,8 @@ vi.mock("../pty-server", () => ({
 	tmuxSessionExists: vi.fn(() => true),
 	listPaneIds: vi.fn(() => Promise.resolve(["%5"])),
 	listPaneWindows: vi.fn(() => Promise.resolve([])),
-	installPaneExitedHooks: vi.fn(() => Promise.resolve()),
-	refreshStalePaneExitedHooks: vi.fn(() => Promise.resolve()),
+	installPaneHooks: vi.fn(() => Promise.resolve()),
+	refreshStalePaneHooks: vi.fn(() => Promise.resolve()),
 	getPtyPort: vi.fn(() => 9999),
 	getSessionProjectId: vi.fn(() => null),
 	getSessionSocket: vi.fn(() => "dev3"),
@@ -245,13 +245,22 @@ const mockNativePanes = {
 	closeNativeTaskPane: vi.fn(async (..._args: any[]) => ({ sessionTornDown: false, state: null }) as any),
 	focusNativeTaskPane: vi.fn(async (..._args: any[]) => null as any),
 	setNativeTaskPaneLayout: vi.fn(async (..._args: any[]) => null as any),
+	// The per-task main-half baseline: a plain map, as in the real module.
+	...(() => {
+		const baselines = new Map<string, any>();
+		return {
+			nativeMainHalfBaseline: (taskId: string) => baselines.get(taskId),
+			rememberNativeMainHalf: (taskId: string, baseline: any) => void baselines.set(taskId, baseline),
+			forgetNativeMainHalf: (taskId: string) => void baselines.delete(taskId),
+		};
+	})(),
 };
 vi.mock("../native-task-panes", () => mockNativePanes);
 
 // The real column splitter drives the tmux mock in spawn tests; wake tests stub it per describe.
-vi.mock("../agent-column", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../agent-column")>();
-	return { ...actual, splitAgentColumnPane: vi.fn(actual.splitAgentColumnPane) };
+vi.mock("../extra-agent-split", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../extra-agent-split")>();
+	return { ...actual, splitExtraAgentPane: vi.fn(actual.splitExtraAgentPane) };
 });
 
 /** The native arm of the seam: its best answer is `unconfirmed`, never `delivered`. */
@@ -261,7 +270,6 @@ vi.mock("../agent-prompt-native", () => ({
 	sendPromptToNativeAgentPane: vi.fn(async () => true),
 	resolveNativeAgentPane: vi.fn(async () => null),
 	deliverNativePromptAsOwner: vi.fn(async () => true),
-	NATIVE_AGENT_PANE_ID: "pane-1",
 	NATIVE_PROMPT_DELIVERY_METHOD: "_native.deliverPrompt",
 }));
 
@@ -579,8 +587,8 @@ const {
 	portableReadKey,
 	launchTaskWithAgentChoice,
 } = await import("../rpc-handlers");
-const { splitAgentColumnPane } = await import("../agent-column");
-const { forgetNativeMainHalf } = await import("../main-half-native-memory");
+const { splitExtraAgentPane } = await import("../extra-agent-split");
+const { forgetNativeMainHalf } = mockNativePanes;
 const { beginSetupRestore, setupRestoreIsCurrent } = await import("../rpc-handlers/tmux-pty/setup-restore-gate");
 const {
 	cleanupTaskTmuxState,
@@ -12262,14 +12270,14 @@ describe("handlers.spawnAgentInTask", () => {
 		(data.getProject as any).mockResolvedValue(project);
 		(data.getTask as any).mockResolvedValue(task);
 		(agents.resolveCommandForAgent as any).mockResolvedValue({ command: "claude", extraEnv: {} });
-		vi.mocked(splitAgentColumnPane).mockResolvedValueOnce({ backend: "tmux", paneId: "%7" });
+		vi.mocked(splitExtraAgentPane).mockResolvedValueOnce({ backend: "tmux", paneId: "%7" });
 		try {
 			await handlers.spawnAgentInTask({ taskId: "abcd1234-full-id", projectId: "proj-1", agentId: "builtin-claude", configId: "claude-default" });
-			expect(splitAgentColumnPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%4", columnPaneIds: [] }));
+			expect(splitExtraAgentPane).toHaveBeenCalledWith(expect.objectContaining({ mainPaneId: "%4", extraPaneIds: [] }));
 			const write = (data.updateTask as any).mock.calls.find((c: any[]) => c[2]?.sessionState);
 			expect(write[2].sessionState.panes).toEqual([{ ...lone, main: true }, expect.objectContaining({ paneId: "%7", main: false })]);
 		} finally {
-			vi.mocked(splitAgentColumnPane).mockReset();
+			vi.mocked(splitExtraAgentPane).mockReset();
 		}
 	});
 });
@@ -13732,7 +13740,7 @@ describe("resumeTaskSession — the Resume Session path dev3 agent resume reuses
 		const task = arrange([LIVE, DEAD], [`${LIVE}.jsonl`, `${DEAD}.jsonl`]);
 		vi.mocked(pty.hasSession).mockReturnValue(true);
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValueOnce(false).mockResolvedValueOnce(false);
-		vi.mocked(splitAgentColumnPane).mockRejectedValueOnce(new Error("split failed"));
+		vi.mocked(splitExtraAgentPane).mockRejectedValueOnce(new Error("split failed"));
 		await expect(handlers.resumeTask({ taskId: task.id, restart: true })).rejects.toThrow("some agent panes could not be restored");
 		expect(vi.mocked(data.updateTask).mock.calls.some((call) => call[2].sessionState?.panes[1]?.sessionId === DEAD)).toBe(true);
 	});
@@ -13769,11 +13777,11 @@ describe("resumeTask gives every Claude pane its own conversation (#1950)", () =
 		(pty.getPtyPort as any).mockReturnValue(9999);
 		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(true);
 		const ids = ["%2", "%3"];
-		vi.mocked(splitAgentColumnPane).mockImplementation(async () => ({ backend: "tmux", paneId: ids.shift() ?? "%9" }));
+		vi.mocked(splitExtraAgentPane).mockImplementation(async () => ({ backend: "tmux", paneId: ids.shift() ?? "%9" }));
 	});
 
 	afterEach(() => {
-		vi.mocked(splitAgentColumnPane).mockReset();
+		vi.mocked(splitExtraAgentPane).mockReset();
 		(readdirSync as any).mockImplementation(() => []);
 		(existsSync as any).mockImplementation(() => true);
 		(statSync as any).mockImplementation(() => ({ isDirectory: () => true, isFile: () => true, mode: 0o755, size: 0 }));
@@ -13959,7 +13967,7 @@ describe("resumeTask gives every Claude pane its own conversation (#1950)", () =
 				expect.objectContaining({ index: 0, status: "resumed" }),
 				expect.objectContaining({ index: 1, status: "failed", detail: expect.stringContaining("Agent not found: deleted-agent") }),
 			] } });
-			expect(splitAgentColumnPane).not.toHaveBeenCalled();
+			expect(splitExtraAgentPane).not.toHaveBeenCalled();
 		} finally {
 			resolve.mockImplementation(original);
 		}
@@ -14154,9 +14162,9 @@ describe("resume reuses the AWS profile a pane launched with", () => {
 describe("resume keeps a pane on the project folder's own login", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		vi.mocked(splitAgentColumnPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
+		vi.mocked(splitExtraAgentPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
 	});
-	afterEach(() => vi.mocked(splitAgentColumnPane).mockReset());
+	afterEach(() => vi.mocked(splitExtraAgentPane).mockReset());
 
 	it("passes the pane's mark to every resumed pane and keeps it on the panes", async () => {
 		const project = makeProject();
@@ -14185,10 +14193,10 @@ describe("resume keeps a pane on the project folder's own login", () => {
 });
 
 describe("restartTask and resume with a stored account or a refused launch", () => {
-	afterEach(() => vi.mocked(splitAgentColumnPane).mockReset());
+	afterEach(() => vi.mocked(splitExtraAgentPane).mockReset());
 	beforeEach(async () => {
 		vi.clearAllMocks();
-		vi.mocked(splitAgentColumnPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
+		vi.mocked(splitExtraAgentPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
 		(await import("../rpc-handlers/tmux-pty/task-launch")).resetStaleAccountNoticesForTests();
 	});
 	const claudePanes = [{ agentCmd: "claude", agentFamily: "claude", agentId: "builtin-claude", configId: "claude-default", sessionId: "00000000-0000-4000-8000-0000c0de2799", accountId: "removed-account" }];
@@ -14279,11 +14287,11 @@ describe("resumeTask resumes the Codex conversations the selection engine chose"
 		const original = resolve.getMockImplementation();
 		resolve.mockResolvedValue({ command: "codex", extraEnv: {}, agentFamily: "codex" } as any);
 		restoreResolve = () => resolve.mockImplementation(original!);
-		vi.mocked(splitAgentColumnPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
+		vi.mocked(splitExtraAgentPane).mockResolvedValue({ backend: "tmux", paneId: "%6" });
 	});
 	afterEach(() => {
 		restoreResolve();
-		vi.mocked(splitAgentColumnPane).mockReset();
+		vi.mocked(splitExtraAgentPane).mockReset();
 		vi.mocked(chooseTaskCodexConversations).mockReset().mockResolvedValue(new Map());
 	});
 	const sessionId = "00000000-0000-4000-8000-0000c0de2704";

@@ -85,19 +85,38 @@ describe("isAuxiliaryOutputCommand", () => {
 });
 
 describe("decidePaneRunSplit in a window dev3 lays out", () => {
-	it("appends the run to the right half while another row still fits, whatever the panes are", async () => {
+	it("appends the run after the window's last pane while another row still fits", async () => {
 		// 160x40 with main and three runs: a fourth right pane is still 9 rows tall.
 		mocks.readMainHalfWindow.mockResolvedValue(managed({ cols: 160, rows: 40 }, 3));
-		expect(await decidePaneRunSplit({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%0", below: false })).toEqual({ kind: "append" });
+		expect(await decidePaneRunSplit({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%0", below: false })).toEqual({ kind: "append", paneId: "%3", alone: false });
 		expect(mocks.tmuxListPanes).not.toHaveBeenCalled();
 	});
 
-	it("falls back to the usual rules when one more pane would be too short", async () => {
-		mocks.readMainHalfWindow.mockResolvedValue(managed({ cols: 160, rows: 40 }, 4));
-		mocks.tmuxListPanes.mockResolvedValue([row("%0", 80, 40, "claude")]);
-		const decision = await decidePaneRunSplit({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%0", below: false });
-		expect(decision.kind).not.toBe("append");
-		expect(mocks.tmuxListPanes).toHaveBeenCalled();
+	it("names the target even when the user is looking at another tab", async () => {
+		mocks.readMainHalfWindow.mockResolvedValue({ ...managed({ cols: 160, rows: 40 }, 2), mainWindowActive: false });
+		expect(await decidePaneRunSplit({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%0", below: false })).toEqual({ kind: "append", paneId: "%2", alone: false });
+	});
+
+	it("splits the lone main pane to the right", async () => {
+		mocks.readMainHalfWindow.mockResolvedValue({ ...managed({ cols: 160, rows: 40 }, 0), appendTarget: "%0" });
+		expect(await decidePaneRunSplit({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%0", below: false })).toEqual({ kind: "append", paneId: "%0", alone: true });
+	});
+
+	it("never splits inside a full managed window: the run goes to an overflow window, else a new one", async () => {
+		// 120x24 with two reviewers: a third right pane would leave rows of 7.
+		mocks.readMainHalfWindow.mockResolvedValue(managed({ cols: 120, rows: 24 }, 3));
+		const mainRows = [row("%0", 60, 24, "claude"), row("%2", 59, 11, RUN(1)), row("%3", 59, 12, RUN(2))];
+		mocks.tmuxListPanes.mockResolvedValue(mainRows);
+		expect(await decidePaneRunSplit({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%0", below: false })).toMatchObject({ kind: "new-window" });
+
+		mocks.tmuxListPanes.mockResolvedValue([...mainRows, row("%8", 200, 50, RUN(3), { windowId: "@2" })]);
+		expect(await decidePaneRunSplit({ task: TMUX_TASK, socket: "dev3", selfPaneId: "%0", below: false })).toMatchObject({ kind: "split", target: { paneId: "%8" } });
+	});
+
+	it("refuses on native when the managed window is full, since there is no other window", async () => {
+		mocks.readMainHalfWindow.mockResolvedValue({ ...managed({ cols: 120, rows: 24 }, 3), native: { grid: { cols: 120, rows: 24 }, reported: null } });
+		mocks.nativeTaskPanesState.mockResolvedValue({ layout: serializeSplitTree(createSplitTree()), panes: [{ paneId: "pane-1", cols: 120, rows: 24, alive: true }] });
+		expect(await decidePaneRunSplit({ task: NATIVE_TASK, socket: "dev3", selfPaneId: null, below: false })).toMatchObject({ kind: "no-room" });
 	});
 
 	it("keeps the usual rules in a window the user arranged", async () => {

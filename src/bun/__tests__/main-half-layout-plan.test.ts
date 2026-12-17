@@ -210,8 +210,21 @@ describe("mainHalfLayoutManaged", () => {
 
 	it("stays managed when a width change gives the whole delta to the first right column", () => {
 		// 220x50 with main + 6 has two right columns; at 240x50 tmux resizes only the first one: 64 and 54.
-		const resized = `0000,240x50,0,0{120x50,0,0,0,119x50,121,0{64x50,121,0[64x17,121,0,1,64x16,121,18,2,64x15,121,34,3],54x50,186,0[54x17,186,0,4,54x16,186,18,5,54x15,186,34,6]}}`;
+		const resized = `0000,240x50,0,0{120x50,0,0,0,119x50,121,0{64x50,121,0[64x16,121,0,1,64x16,121,17,2,64x16,121,34,3],54x50,186,0[54x16,186,0,4,54x16,186,17,5,54x16,186,34,6]}}`;
 		expect(mainHalfLayoutManaged({ stored: window(7, 220, 50), current: resized })).toBe(true);
+	});
+
+	it("is manual when only the height changed and a column width was dragged", () => {
+		// 160x40 to 160x41: the widths did not resize, so main going 80 to 110 columns is the user's drag.
+		const dragged = "0000,160x41,0,0{110x41,0,0,0,49x41,111,0[49x20,111,0,1,49x20,111,21,2]}";
+		expect(mainHalfLayoutManaged({ stored: window(3, 160, 40), current: dragged })).toBe(false);
+		const untouched = mustPlan({ width: 160, height: 41, paneIds: ids(3) }).layout;
+		expect(mainHalfLayoutManaged({ stored: window(3, 160, 40), current: untouched })).toBe(true);
+	});
+
+	it("is manual when only the width changed and a row height was dragged", () => {
+		const dragged = "0000,180x40,0,0{89x40,0,0,0,90x40,90,0[90x30,90,0,1,90x9,90,31,2]}";
+		expect(mainHalfLayoutManaged({ stored: window(3, 160, 40), current: dragged })).toBe(false);
 	});
 
 	it("is manual after a resize when the topology changed too", () => {
@@ -223,7 +236,7 @@ describe("mainHalfLayoutManaged", () => {
 
 	it("compares topology with closed panes collapsed after a resize", () => {
 		// The second right column is gone and the first one is left, at a new width.
-		const current = "0000,240x50,0,0{119x50,0,0,0,120x50,120,0[120x16,120,0,1,120x16,120,17,2,120x15,120,34,3]}";
+		const current = "0000,240x50,0,0{119x50,0,0,0,120x50,120,0[120x16,120,0,1,120x16,120,17,2,120x16,120,34,3]}";
 		expect(mainHalfLayoutManaged({ stored: window(7, 220, 50), current })).toBe(true);
 	});
 
