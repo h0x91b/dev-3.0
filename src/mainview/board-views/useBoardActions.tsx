@@ -4,6 +4,7 @@ import { ACTIVE_STATUSES, getTaskTitle } from "../../shared/types";
 import { getTaskOpenMode, taskOpenRoute, type AppAction, type Route } from "../state";
 import { api } from "../rpc";
 import { confirm } from "../confirm";
+import { messageNamingTask } from "../utils/taskDialogInfo";
 import { toast } from "../toast";
 import { useT } from "../i18n";
 import { trackEvent } from "../analytics";
@@ -12,6 +13,7 @@ import { createProjectLabel } from "../utils/createProjectLabel";
 import { confirmCustomColumnDelete } from "../utils/confirmCustomColumnDelete";
 import TaskContextMenu from "../components/TaskContextMenu";
 import type { BoardAllActions } from "./board-service";
+import { setTaskPriority } from "../utils/setTaskPriority";
 
 interface UseBoardActionsOptions {
 	tasks: readonly Task[];
@@ -92,12 +94,7 @@ export function useBoardActions({ tasks, projects, projectOf, dispatch, navigate
 			},
 			async setPriority(id, priority: TaskPriority) {
 				const { task, project, dispatch, t } = require(id);
-				try {
-					const changed = await api.request.setTaskPriority({ taskId: task.id, projectId: project.id, priority });
-					for (const changedTask of changed) dispatch({ type: "updateTask", task: changedTask });
-				} catch (err) {
-					toast.error(t("priority.failedSet", { error: String(err) }), { taskId: task.id });
-				}
+				await setTaskPriority({ taskId: task.id, projectId: project.id }, priority, t, dispatch);
 			},
 			async setLabels(id, labelIds) {
 				const { task, project, dispatch, t } = require(id);
@@ -129,7 +126,7 @@ export function useBoardActions({ tasks, projects, projectOf, dispatch, navigate
 				const { task, project, dispatch, t } = require(id);
 				const confirmed = await confirm({
 					title: t("task.delete"),
-					message: t("task.confirmDelete", { title: getTaskTitle(task) }),
+					...messageNamingTask(task, getTaskTitle(task), t, (title) => t("task.confirmDelete", { title })),
 					confirmLabel: t("task.deleteConfirmLabel"),
 					danger: true,
 				});

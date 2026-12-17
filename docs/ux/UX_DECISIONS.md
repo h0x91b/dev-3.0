@@ -10,6 +10,8 @@ reasoning (48 of 50 dates), so the record wins and this file stays an index. Wri
 in full only while no record exists — the case for 84 below, whose reasoning lives nowhere
 else, so never compact them by deleting it.
 
+2026-12-16 - A task's priority badge is its picker everywhere but the `#ref` preview (yaml `priority_badge_picker`). Why: decisions/2026/12/16/priority-badge-is-a-picker-everywhere.md.
+
 2026-11-21 - Named saved views are presets atop the board view `Select` (bible §5.11, yaml `board_view_host`). Why: decisions/2026/11/21/named-saved-views-are-presets.md.
 
 ## 2026-11-09 — Completion asks: dialog by default, a bar in the agent's pane on request
@@ -264,9 +266,7 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 - **Why:** reviewers want a comment delivered as soon as it is written, and a batch that still carries already-sent comments makes the agent re-handle them. Rejected: keeping send batch-only (the reported pain) and hiding sent comments from the card (they must stay visible and re-readable).
 - **Status:** Decided. Evidence: `src/mainview/components/TaskDiffViewer.tsx`, `src/mainview/components/pr-review/GithubThreadView.tsx`.
 
-## 2026-08-03 — A shortcut has a primary slot and an alias slot; presets are not a way to turn shortcuts off
-- **Rule:** every shortcut carries two independently-editable slots (primary + optional alias) rather than a flat binding list, and a per-shortcut editor replaces any "compatibility preset" toggle — the iTerm2 preset and its three checkboxes (Settings, ⓘ popover, native Terminal ▸ Keyboard Mode) are deleted, it.
-- **Why:** `decisions/2026/08/03/shortcut-slots-and-no-iterm2-preset.md`.
+2026-08-03 - Every shortcut has a primary + an alias slot; no compatibility presets (bible §5.2). Why: decisions/2026/08/03/shortcut-slots-and-no-iterm2-preset.md.
 
 2026-08-02 — `keymap.ts` dispatches (`matchesShortcut`); rebinding lives in Settings → Keyboard, the ⌘/ overlay stays read-only. Bible §5.2, yaml `surfaces.keyboard_shortcuts_editor`. Supersedes the dispatch half of 2026-06-19.
 
@@ -711,9 +711,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 
 2026-10-04 - Add Project auto-configure is an opt-in switch. Why: `decisions/2026/10/04/opt-in-project-auto-configure.md`.
 
-## 2026-10-12 — The file explorer lives beside a terminal, never on the board
-- **Rule:** yaml `file_explorer`: task terminal or the Repo screen (`project-terminal`, renamed); on a board ⇧⌘E opens Repo; auto-hide overlays, never reflows.
-- **Why:** "insert path" needs a terminal and the board is task triage. Rejected a Board/Files switch (a destination hidden in a toolbar, IDE drift) and a Files destination (budget spent). `decisions/2026/10/02/file-explorer-panel.md`.
+2026-10-12 — File explorer only beside a terminal, never on the board: yaml `file_explorer`. Why: `decisions/2026/10/02/file-explorer-panel.md`.
 
 ## 2026-10-02 — Desktop tmux windows get an in-app navigator: a tab row on top
 - **Rule:** a task terminal always shows a tab row on top instead of the tmux bar; agent ✦ first; new windows open in the background unless the user asked. Bible §12.
@@ -734,9 +732,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 - **Rule:** `<seq:N>` / `<pr:N>` become inline links in description, notes, overview, traffic detail, transcripts and the terminal; toasts and clickable list rows stay plain. Bible §10.
 - **Why:** one token beats four prose forms and `#N` collides with GitHub. Rejected chips under the text (loses the sentence). `decisions/2026/11/05/canonical-task-pr-reference-tokens.md`.
 
-## 2026-11-07 — Start after lives in Launch later, shown in the timer slot
-- **Rule:** "After task" is a third mode of the launch modal's Launch later panel (task picker + completed/merged, agent from the variant row); the card chip shares the deferred-timer slot with a Start now / Remove popover (agent-armed: plus a "Start without asking" checkbox, confirmed on enable), and the To Do context menu opens that panel or removes it. Yaml `deferred_timer_chip`.
-- **Why:** a deferred launch like Start in. The menu opens the same panel, never a second picker; no × on the chip (strip is full). `decisions/2026/11/05/start-after-conditional-launch.md`.
+2026-11-07 - Start after is a Launch later mode, shown in the deferred-timer slot (yaml `deferred_timer_chip`). Why: decisions/2026/11/05/start-after-conditional-launch.md.
 
 2026-11-09 — Number keys can follow spaces (opt-in): now bible §10 space order. Why: digits by project skipped grouped work. Rejected per-key pinning and slot-of-first-member.
 
@@ -760,10 +756,12 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 
 2026-12-02 - `owner/repo#N` in task text is the same chip, opening on GitHub; hover reads it through gh as the board's account. Bare `#N` stays text (bible §10). Why: decisions/2026/12/02/github-issue-refs-in-task-text.md.
 
+2026-12-07 - Repo End session, busy dot. Why: decisions/2026/12/07/repo-end.md.
 2026-12-12 — Harness conversation replaces the terminal slot; one docked composer (bible §5).
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
 2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, account row = its own harness accounts, no "Runs in" on New Task. Why: one launch pipeline; `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`.
 2026-12-12 — dev3 variant: account fixed (read-only label); the model is picked like `/model`, saved on the task, divider in the transcript. Rejected: per-message account.
 2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
+2026-12-16 — Requests one CLI call bundled (`--task a,b,c`) share one checklist modal with per-row exclude; unbundled asks keep the pager. Why: the agent framed them as one decision; unsaved-work rows start excluded. A row unfolds to its task's overview, description and notes; opening a task sets the modal aside into a bottom bar until Back to request. `batch-agent-approvals`.
 2026-12-16 — Agent confirms waiting together share one dialog: pager `N of M`, ‹ › and ←/→, answering shows the next in place. Rejected: a list, a bulk accept. `stack-agent-requests-in-one-dialog`.
 2026-12-16 — A `#N` naming another task in app copy is a link; following it never answers an agent ask (bible §10). Why: `decisions/2026/12/16/task-numbers-in-app-copy-are-links.md`.

@@ -30,6 +30,7 @@ import { hasStablePaneIdentity, openTaskPaneInNamedWindow, AuxPaneUnavailableErr
 import { splitAgentColumnPane } from "../../agent-column";
 import { NATIVE_AGENT_PANE_ID } from "../../agent-prompt-native";
 import { getPushMessage, AGENT_ENV_DEFAULTS, buildAgentEnv, buildCmdScript, generatedScriptLaunch, generatedScriptName, log, writeLaunchScript } from "../shared-pure";
+import { agentLiveFlag } from "../../agent-live-flag";
 import { applyAgentHooksToCommand, applyModelVersionNotice, discardOpenCodePane, ensureAgentTrust, notifyBedrockProfileMissing, openCodeServerEnv } from "./task-launch";
 import { rootProjectFor } from "../../ops-worktree";
 import { rememberVariantBedrockProfile } from "../../bedrock-profile-pref";
@@ -229,9 +230,9 @@ export async function spawnAgentInTask(params: {
 			tmuxCmd = prepared.command;
 			Object.assign(env, prepared.passwordEnv);
 			openCodeSessionId = prepared.sessionId;
-			await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, buildCmdScript(tmuxCmd, env));
+			await writeOpenCodeLaunchScript(task.id, openCodeSessionId, scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: taskTerminalBackendIdentity(task) === "tmux" }) }));
 		} else {
-			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env), { private: true });
+			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: taskTerminalBackendIdentity(task) === "tmux" }) }), { private: true });
 		}
 		// A surviving session may not have been reattached since the app restarted: re-point its hooks first.
 		if (params.window && taskTerminalBackendIdentity(task) === "tmux") {

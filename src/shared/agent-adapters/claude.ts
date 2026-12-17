@@ -95,6 +95,7 @@ export const claudeAdapter: AgentAdapter = {
 	},
 
 	hooksReportPermissionWaits: true,
+	hooksReportPromptSubmissions: true,
 
 	hooksSpec(options) {
 		return { kind: "claude", stopTarget: options?.stopTarget, permissionMode: options?.permissionMode };

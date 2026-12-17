@@ -211,14 +211,14 @@ describe("agent promote", () => {
 	});
 	it("maps a refusal to its own code and a decline to the launch-declined code", async () => {
 		respond({ outcome: "refused", message: "Pane %2 is a bug hunter" });
-		await expect(promote()).rejects.toThrow("EXIT_55");
+		await expect(promote()).rejects.toThrow("EXIT_57");
 		expect(stderr).toContain("bug hunter");
 		respond({ outcome: "declined", taskId: context.taskId, seq: 4 });
 		await expect(promote()).rejects.toThrow("EXIT_10");
 	});
 	it("refuses a shell with no pane id and bad arguments before sending", async () => {
 		vi.stubEnv("TMUX_PANE", "");
-		await expect(promote()).rejects.toThrow("EXIT_55");
+		await expect(promote()).rejects.toThrow("EXIT_57");
 		const cases: Record<string, string>[] = [{ agent: "true" }, { agent: "not-a-handle!" }, { yes: "true" }];
 		for (const flags of cases) {
 			await expect(promote(flags), JSON.stringify(flags)).rejects.toThrow("EXIT_3");

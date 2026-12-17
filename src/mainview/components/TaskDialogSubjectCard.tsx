@@ -3,6 +3,7 @@ import LabelChip from "./LabelChip";
 import PriorityBadge from "./PriorityBadge";
 import { useProjectPrivacy } from "../sensitive-projects";
 import { TaskSeqLink } from "./TaskSeqLink";
+import { openTaskBySeq } from "../task-ref-open";
 import { useT } from "../i18n";
 
 export interface TaskDialogSubjectCardProps {
@@ -21,9 +22,8 @@ export interface TaskDialogSubjectCardProps {
 	/** Task importance band, shown as a `P{n}` badge in the identity row. */
 	priority?: TaskPriority;
 	/**
-	 * Makes that badge a picker. Only the launch dialog passes it: the priority a
-	 * task starts on is part of the decision being made there, so it is a field,
-	 * not a fact. Everywhere else the badge stays read-only.
+	 * Makes that badge a picker. A launch request holds the pick as part of its
+	 * answer; every other dialog writes the task at once without answering.
 	 */
 	onPriorityChange?: (priority: TaskPriority) => void;
 	/** Resolved task labels; read-only chips under the body. */
@@ -34,7 +34,10 @@ export interface TaskDialogSubjectCardProps {
 	 * `danger` marks the task the dialog is about to destroy.
 	 */
 	tone?: "accent" | "neutral" | "danger";
-	/** Makes the title a button — e.g. to open the task. */
+	/**
+	 * Replaces what the title and `#seq` do: a dialog that can park its question passes
+	 * one that parks, then opens. Without it both open the task behind the dialog.
+	 */
 	onTitleClick?: () => void;
 	/** Tooltip on that button. */
 	titleHint?: string;
@@ -68,8 +71,14 @@ function TaskDialogSubjectCard({
 	// The seq opens the task: the title's own open when the dialog has one, else a plain open behind the dialog.
 	const parsedSeq = seqLabel ? Number.parseInt(seqLabel, 10) : Number.NaN;
 	const seqNumber = Number.isFinite(parsedSeq) ? parsedSeq : null;
+	const openBehind = seqNumber !== null && projectId
+		? () => void openTaskBySeq({ seq: seqNumber, projectId, ...(taskId ? { taskId } : {}) }, { t })
+		: undefined;
+	const openTitle = onTitleClick ?? openBehind;
+	const openHint = onTitleClick ? titleHint : t("taskRef.openBehindDialog");
 	const iconClass = tone === "neutral" ? "text-fg-3" : tone === "danger" ? "text-danger" : "text-accent";
 	const titleClass = tone === "neutral" ? "text-fg" : tone === "danger" ? "text-danger" : "text-accent";
+	const linkClass = tone === "neutral" ? "decoration-fg-3/60 hover:decoration-accent" : tone === "danger" ? "decoration-danger/40 hover:decoration-accent" : "decoration-accent/40 hover:decoration-accent";
 	const toneClasses = tone === "neutral"
 		? "bg-elevated/70 border-edge"
 		: tone === "danger"
@@ -81,7 +90,7 @@ function TaskDialogSubjectCard({
 			{hasIdentityRow && (
 				<div className="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-fg-3 text-xs">
 					{seqLabel && (seqNumber !== null && projectId
-						? <TaskSeqLink seq={seqNumber} projectId={projectId} taskId={taskId} label={`#${seqLabel}`} onOpen={onTitleClick} hint={onTitleClick ? titleHint : t("taskRef.openBehindDialog")} />
+						? <TaskSeqLink seq={seqNumber} projectId={projectId} taskId={taskId} label={`#${seqLabel}`} onOpen={onTitleClick} hint={openHint} />
 						: <span className="font-mono text-fg-2">{`#${seqLabel}`}</span>)}
 					{projectName && (
 						<>
@@ -109,13 +118,14 @@ function TaskDialogSubjectCard({
 				{/* `text-base` is unusable here: the project defines a `base` color
 				    token, so Tailwind also emits text-base as a COLOR utility that
 				    overrides text-accent. Use an arbitrary font-size instead. */}
-				{onTitleClick ? (
+				{/* Underlined at rest: every dialog card is accent, so colour alone does not read as a link. */}
+				{openTitle ? (
 					<button
 						type="button"
-						onClick={onTitleClick}
-						aria-label={title}
-						{...(titleHint ? { title: titleHint, "aria-description": titleHint } : {})}
-						className={`group/open ${titleClass} ${mask} min-w-0 rounded-sm text-left text-base-lg font-semibold leading-snug underline-offset-2 hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}
+						onClick={openTitle}
+						aria-label={t("confirmDialog.openTaskLabel", { title })}
+						{...(openHint ? { title: openHint, "aria-description": openHint } : {})}
+						className={`group/open ${titleClass} ${mask} min-w-0 rounded-sm text-left text-base-lg font-semibold leading-snug ${linkClass} underline decoration-1 underline-offset-[3px] hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}
 					>
 						{title}
 						<span

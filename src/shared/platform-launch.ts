@@ -132,6 +132,13 @@ export interface LaunchDialect {
 	saveTerminalState(): string[];
 	/** Undo what a killed full-screen program left on the terminal: tty settings and escape modes. */
 	restoreTerminalState(): string[];
+	/**
+	 * Set (`live`) or unset this tmux pane's agent-live option through `tmuxBinary`; a no-op
+	 * outside tmux. See `TMUX_AGENT_LIVE_OPTION` (`src/bun/tmux/constants.ts`).
+	 */
+	markAgentLive(tmuxBinary: string, option: string, live: boolean): string[];
+	/** Throw away terminal input typed or pasted but not yet read, so the next program never sees it. */
+	discardPendingInput(): string[];
 	/** Reference `varName` as a `print` argument expression. */
 	exitCodeArg(varName: string): string;
 	/** `if <varName> != 0 { fail } else { ok }`; `ok` empty omits the else arm. */
@@ -323,6 +330,11 @@ const posixDialect: LaunchDialect = {
 		'if [ -n "$__TTY" ]; then stty "$__TTY" 2>/dev/null; fi',
 		`printf '${TERMINAL_RESET_SEQUENCES.map((seq) => `\\033${seq}`).join("")}'`,
 	],
+	markAgentLive: (tmuxBinary, option, live) => [
+		`if [ -n "$TMUX_PANE" ]; then ${posixShellQuote(tmuxBinary)} set-option -p -t "$TMUX_PANE" ${live ? `${option} 1` : `-u ${option}`} 2>/dev/null; fi`,
+	],
+	// MIN=0 TIME=0 makes a read return at once with whatever is queued, so `cat` drains it and stops.
+	discardPendingInput: () => ['if [ -t 0 ] && stty -icanon min 0 time 0 2>/dev/null; then cat >/dev/null 2>&1; fi'],
 	exitCodeArg: (varName) => `"$${varName}"`,
 	branchOnFailure: (varName, arms) => [
 		`if [ $${varName} -ne 0 ]; then`,
@@ -516,6 +528,8 @@ const windowsDialect: LaunchDialect = {
 	restoreTerminalState: () => [
 		`Write-Host -NoNewline "${TERMINAL_RESET_SEQUENCES.map((seq) => `$([char]27)${seq}`).join("")}"`,
 	],
+	markAgentLive: () => [],
+	discardPendingInput: () => [],
 	exitCodeArg: (varName) => `$${varName}`,
 	branchOnFailure: (varName, arms) => [
 		`if ($${varName} -ne 0) {`,

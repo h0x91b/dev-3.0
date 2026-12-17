@@ -110,8 +110,11 @@ function openTaskHolds(deps: MediaScanDeps): { files: Set<string>; artifactDirs:
 			for (const media of [...(task.sharedImages ?? []), ...(task.sharedVideos ?? []), ...(task.sharedAudio ?? [])]) {
 				if (media?.storedPath) files.add(media.storedPath);
 			}
-			for (const artifact of task.sharedArtifacts ?? []) {
-				if (artifact?.storedPath) artifactDirs.add(dirname(artifact.storedPath));
+			// Every retained version and the live page: versions share hard-linked files,
+			// so pruning an older one frees nothing and only breaks that version.
+			const pages = (task.sharedArtifacts ?? []).flatMap((artifact) => [artifact, ...(artifact?.previousVersions ?? [])]);
+			for (const page of [...pages, task.liveArtifact?.page]) {
+				if (page?.storedPath) artifactDirs.add(dirname(page.storedPath));
 			}
 			if (task.description) descriptions.push(task.description);
 		}

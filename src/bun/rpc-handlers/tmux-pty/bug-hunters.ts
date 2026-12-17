@@ -22,6 +22,7 @@ import { deliverAgentPrompt } from "../../agent-prompt-delivery";
 import { agentPromptMayHaveLanded, type AgentPromptDelivery } from "../../../shared/agent-prompt-delivery";
 import { closeTaskPane, hasStablePaneIdentity, splitTaskPane, type AuxPaneHandle, type AuxPanePlacement } from "../../task-aux-panes";
 import { getPushMessage, AGENT_ENV_DEFAULTS, buildAgentEnv, buildCmdScript, generatedScriptLaunch, generatedScriptName, log, writeLaunchScript } from "../shared-pure";
+import { agentLiveFlag } from "../../agent-live-flag";
 import { applyAgentHooksToCommand, discardOpenCodePane, ensureAgentTrust, handlePaneExited, notifyBedrockProfileMissing, openCodeServerEnv } from "./task-launch";
 import { prepareOpenCodeLaunch, startOpenCodePrompt, writeOpenCodeLaunchScript } from "../../opencode-server";
 
@@ -181,9 +182,9 @@ async function spawnSingleBugHunterPane(opts: {
 			tmuxCmd = prepared.command;
 			Object.assign(env, prepared.passwordEnv);
 			openCodeSessionId = prepared.sessionId;
-			await writeOpenCodeLaunchScript(opts.task.id, openCodeSessionId, scriptPath, buildCmdScript(tmuxCmd, env));
+			await writeOpenCodeLaunchScript(opts.task.id, openCodeSessionId, scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: taskTerminalBackendIdentity(opts.task) === "tmux" }) }));
 		} else {
-			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env), { private: true });
+			await writeLaunchScript(scriptPath, buildCmdScript(tmuxCmd, env, { agentLiveFlag: agentLiveFlag({ baseCommand: resolvedBaseCmd, family: resolvedAgentFamily, tmuxBackend: taskTerminalBackendIdentity(opts.task) === "tmux" }) }), { private: true });
 		}
 
 		handle = await splitTaskPane({

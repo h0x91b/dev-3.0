@@ -48,10 +48,15 @@ describe("CLI exit code registry", () => {
 
 	it("gives a command naming a hidden harness task its own code", () => {
 		expect(exitCodes.CLI_EXIT_CODE_HARNESS_TASK_HIDDEN).toBe(54);
+		expect(exitCodes.CLI_EXIT_CODE_BULK_PARTIAL_FAILURE).toBe(56);
+	});
+
+	it("gives an oversized artifact its own code", () => {
+		expect(exitCodes.CLI_EXIT_CODE_ARTIFACT_TOO_LARGE).toBe(55);
 	});
 
 	it("gives a refused main-agent promotion its own code", () => {
-		expect(exitCodes.CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED).toBe(55);
+		expect(exitCodes.CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED).toBe(57);
 	});
 
 	it("documents every registered exit code in docs/cli-exit-codes.md", () => {
