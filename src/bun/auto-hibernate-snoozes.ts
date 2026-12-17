@@ -1,11 +1,11 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { atomicWriteFile } from "./atomic-write";
 import { withFileLock } from "./file-lock";
 import { DEV3_HOME } from "./paths";
 
 export type AutoHibernateSnoozes = Map<string, { until: number; activityAt: number }>;
 
-// A NEW file (AGENTS.md on-disk rules 2 and 5): older app versions never read it.
+// New file: older app versions never read it.
 const SNOOZES_FILE = `${DEV3_HOME}/auto-hibernate-snoozes.json`;
 
 export async function loadAutoHibernateSnoozes(): Promise<AutoHibernateSnoozes> {
@@ -13,15 +13,15 @@ export async function loadAutoHibernateSnoozes(): Promise<AutoHibernateSnoozes> 
 	let raw: string;
 	try {
 		raw = await readFile(SNOOZES_FILE, "utf8");
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return snoozes;
-		throw err;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return snoozes;
+		throw error;
 	}
 	let entries: unknown;
 	try {
 		entries = (JSON.parse(raw) as { snoozes?: unknown } | null)?.snoozes;
 	} catch {
-		// A torn or hand-edited file only costs the snoozes, never the scheduler.
+		// Hand-edited or foreign content only costs the snoozes, never the scheduler.
 		return snoozes;
 	}
 	if (!entries || typeof entries !== "object") return snoozes;
@@ -36,7 +36,6 @@ export async function loadAutoHibernateSnoozes(): Promise<AutoHibernateSnoozes> 
 
 export async function saveAutoHibernateSnoozes(snoozes: AutoHibernateSnoozes): Promise<void> {
 	await withFileLock(SNOOZES_FILE, async () => {
-		await mkdir(DEV3_HOME, { recursive: true });
 		await atomicWriteFile(SNOOZES_FILE, JSON.stringify({ snoozes: Object.fromEntries(snoozes) }, null, 2));
 	});
 }
