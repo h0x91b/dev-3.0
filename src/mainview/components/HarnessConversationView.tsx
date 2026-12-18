@@ -464,7 +464,7 @@ function messageKey(message: HarnessTranscriptMessage, index: number): string {
 /** A harness task's conversation, where other tasks have a terminal (design D4, bible §5). */
 function HarnessConversationView({ projectId, taskId, navigate, hibernated = false, onWake }: HarnessConversationViewProps) {
 	const t = useT();
-	const { state, live, tools, ended, reload, setModel } = useHarnessConversation(projectId, taskId);
+	const { state, live, tools, ended, reload, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
 	const decideApproval = useCallback(
 		async (binding: HarnessApprovalBinding, run: boolean) => {
 			const { decided } = await api.request.decideHarnessApproval({ projectId, taskId, ...binding, run });
@@ -741,7 +741,7 @@ function HarnessConversationView({ projectId, taskId, navigate, hibernated = fal
 			<p className="sr-only" aria-live="polite">
 				{announcement}
 			</p>
-			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} navigate={navigate} />
+			<HarnessComposer inputRef={composerInput} projectId={projectId} taskId={taskId} composer={composer} runningRunId={running} newerVersion={newerVersion} questionPending={pendingQuestion !== null} approvalPending={pendingApproval !== null && !pendingApproval.expired} lastEnd={shownEnd} hibernated={hibernated} onWake={onWake} onModel={setModel} onThinkingLevel={setThinkingLevel} navigate={navigate} />
 		</section>
 	);
 }

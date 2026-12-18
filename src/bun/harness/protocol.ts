@@ -23,6 +23,8 @@ export interface HarnessTurnRequest {
 	compact?: { instructions?: string };
 	/** Omitted: pi's own default from the account's settings. */
 	model?: { provider: string; id: string };
+	/** Reasoning effort for this turn; absent = the account's default, else pi's (never the session's last one). */
+	thinkingLevel?: string;
 	/** Branch code from someone else (a PR review): the project is never trusted. */
 	foreignCode: boolean;
 	/** The account's saved trust decision for this project; ignored for foreign code. Default false. */
@@ -203,6 +205,8 @@ export interface HarnessModelInfo {
 	id: string;
 	name: string;
 	contextWindow?: number;
+	/** pi's `getSupportedThinkingLevels`, only for a model with reasoning. */
+	thinkingLevels?: string[];
 }
 
 /** Taken after a full GC. `heapUsedMb` is informational: JIT code makes it swing by tens of MB. */

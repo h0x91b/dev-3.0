@@ -32,7 +32,7 @@ import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./ch
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessSubagentTranscript, HarnessUsage } from "../harness-conversation";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -929,6 +929,11 @@ export type AppRPCSchema = {
 			/** The model for the variant's next turns (null: the account's default); stored in `Task.configId`. */
 			setHarnessModel: {
 				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
+				response: HarnessComposerState;
+			};
+			/** The effort for the variant's next turns (null: the account's default); stored in `Task.harnessThinkingLevel`. */
+			setHarnessThinkingLevel: {
+				params: { taskId: string; projectId: string; level: HarnessThinkingLevel | null };
 				response: HarnessComposerState;
 			};
 			/** Wakes a hibernated dev3 task; what waited in its inbox is sent to its agent. */

@@ -163,6 +163,16 @@ export interface HarnessModelOption extends HarnessModelRef {
 	name: string;
 	/** The model's context window in tokens, when the runtime knows it. */
 	contextWindow?: number;
+	/** The effort levels pi offers for it, `off` first; absent for a model without reasoning. */
+	thinkingLevels?: HarnessThinkingLevel[];
+}
+
+/** pi's reasoning effort levels (`ThinkingLevel`), lowest first. */
+export const HARNESS_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type HarnessThinkingLevel = (typeof HARNESS_THINKING_LEVELS)[number];
+
+export function isHarnessThinkingLevel(value: unknown): value is HarnessThinkingLevel {
+	return typeof value === "string" && (HARNESS_THINKING_LEVELS as readonly string[]).includes(value);
 }
 
 /** A conversation's token and cost totals (`/usage`), over the whole active branch, compacted turns included. */
@@ -192,6 +202,8 @@ export interface HarnessComposerChoice {
 	accountId: string;
 	/** Null: pi starts on the account's own default. */
 	model: HarnessModelRef | null;
+	/** Null: the account's default effort (its settings), else pi's. */
+	thinkingLevel: HarnessThinkingLevel | null;
 }
 
 export type HarnessAccountStatus = "ready" | "signed-out" | "removed" | "not-harness";

@@ -4,7 +4,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { HarnessAgentMessagePart, HarnessModelRef } from "../../shared/harness-conversation";
+import type { HarnessAgentMessagePart, HarnessModelRef, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -92,6 +92,10 @@ const defaultDeps: ConversationDeps = {
 	saveConfigId: async (ids, configId) => {
 		const { project } = await loadHarnessTask(ids);
 		await data.updateTask(project, ids.taskId, { configId });
+	},
+	saveThinkingLevel: async (ids, level) => {
+		const { project } = await loadHarnessTask(ids);
+		await data.updateTask(project, ids.taskId, { harnessThinkingLevel: level });
 	},
 	saveAccount: async (ids, account) => {
 		const { project } = await loadHarnessTask(ids);
@@ -217,6 +221,10 @@ export const harnessConversationHandlers = {
 	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
 		const { project, task } = await harnessTask(params);
 		return conversations.setModel(project, task, params.model ?? null);
+	},
+	async setHarnessThinkingLevel(params: { projectId: string; taskId: string; level: HarnessThinkingLevel | null }) {
+		const { project, task } = await harnessTask(params);
+		return conversations.setThinkingLevel(project, task, params.level ?? null);
 	},
 	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string }) {
 		const { project, task } = await harnessTask(params);

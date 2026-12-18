@@ -67,7 +67,7 @@ interface FakeScript {
 	/** A live confirm the turn opens after the deltas (H4b-2b); `confirmTo` reaches the host's handler. */
 	confirm?: HarnessConfirmMessage;
 	/** What the account lists; a function may throw, as a worker that cannot list does. */
-	models?: () => Array<{ provider: string; id: string; name: string }>;
+	models?: () => Array<{ provider: string; id: string; name: string; thinkingLevels?: string[] }>;
 }
 
 /** The running turn's live-confirm handler, as the host passed it to the worker. */
@@ -183,6 +183,24 @@ describe("harness conversations", () => {
 		expect(requests[0].model).toEqual({ provider: "openai-codex", id: "gpt-6.3-astra" });
 	});
 
+	it("lists the models in that order, so the composer reads a no-model task's levels off the head (review 2678 S2)", async () => {
+		const listed = [
+			{ provider: "openai-codex", id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
+			{ provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", thinkingLevels: ["off", "low", "high"] },
+		];
+		const { conversations } = service({ defaultModel: () => null }, undefined, null, { models: () => listed });
+		const models = await conversations.models("acc-1");
+		expect(models.map((model) => model.id)).toEqual(["gpt-6.3-astra", "gpt-6.2-sol"]);
+		expect(models[0]).toEqual({ provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", thinkingLevels: ["off", "low", "high"] });
+		await conversations.send(project, task, "hi");
+		release();
+		await settledPushes();
+		expect(requests[0].model).toEqual({ provider: models[0].provider, id: models[0].id });
+		// The account's startup model leads when it has one.
+		const startup = service({ defaultModel: () => ({ provider: "openai-codex", id: "gpt-6.2-sol" }) }, undefined, null, { models: () => listed });
+		expect((await startup.conversations.models("acc-1"))[0].id).toBe("gpt-6.2-sol");
+	});
+
 	it("leaves the model to pi when the account's list cannot be read", async () => {
 		const { conversations } = service({ defaultModel: () => null }, undefined, null, {
 			models: () => {
@@ -279,10 +297,10 @@ describe("harness conversations", () => {
 		const variant = { ...task, accountId: "acc-2", configId: "dev3-ask-changes" };
 		expect(await conversations.composer(variant)).toEqual({
 			account: { id: "acc-2", label: "Two", email: null, signedIn: true, status: "ready" },
-			choice: { accountId: "acc-2", model: { provider: "default", id: "model-of-acc-2" } },
+			choice: { accountId: "acc-2", model: { provider: "default", id: "model-of-acc-2" }, thinkingLevel: null },
 		});
 		const picked = { provider: "openrouter", id: "vendor/model-x" };
-		expect((await conversations.setModel(project, variant, picked)).choice).toEqual({ accountId: "acc-2", model: picked });
+		expect((await conversations.setModel(project, variant, picked)).choice).toEqual({ accountId: "acc-2", model: picked, thinkingLevel: null });
 		expect(saved).toEqual(["dev3-ask-changes|model=openrouter/vendor/model-x"]);
 		await conversations.send(project, { ...variant, configId: saved[0] }, "hi");
 		expect(requests[0]).toMatchObject({ model: picked, approvals: true });
@@ -292,6 +310,29 @@ describe("harness conversations", () => {
 		// No memory of its own: nothing but the task records the pick.
 		expect(readdirSync(taskDir()).filter((name) => name.endsWith(".json"))).toEqual([]);
 		expect(readdirSync(join(dev3Home, "data")).filter((name) => name.endsWith(".json"))).toEqual([]);
+	});
+
+	it("keeps the effort on the task in its own field, reads an old task without it as the default, and runs turns with it (H8 item 4)", async () => {
+		const accounts = [{ id: "acc-2", label: "Two", email: null, signedIn: true }];
+		const saved: (string | null)[] = [];
+		const { conversations } = service({ saveThinkingLevel: async (_ids, level) => void saved.push(level) }, accounts, "acc-2");
+		// A task written before the field existed, or by an older dev3, has no effort: the account's default.
+		const old = { ...task, accountId: "acc-2", configId: "dev3-ask-changes" };
+		expect((await conversations.composer(old)).choice?.thinkingLevel).toBeNull();
+		expect((await conversations.composer({ ...old, harnessThinkingLevel: "bogus" })).choice?.thinkingLevel).toBeNull();
+		expect((await conversations.setThinkingLevel(project, old, "high")).choice?.thinkingLevel).toBe("high");
+		await conversations.setThinkingLevel(project, old, null);
+		expect(saved).toEqual(["high", null]);
+		await expect(conversations.setThinkingLevel(project, old, "extreme" as never)).rejects.toThrow("Unknown effort");
+		// The mode stays in configId, untouched by the effort.
+		await conversations.send(project, { ...old, harnessThinkingLevel: "high" }, "hi");
+		expect(requests[0]).toMatchObject({ thinkingLevel: "high", approvals: true });
+		release();
+		await settledPushes();
+		await conversations.send(project, old, "again");
+		expect(requests[1]).not.toHaveProperty("thinkingLevel");
+		release();
+		await settledPushes();
 	});
 
 	it("gives a variant launched without an account the one a launch picks: the default, else the first signed in; a fixed one never falls back", async () => {
@@ -304,6 +345,7 @@ describe("harness conversations", () => {
 		expect((await service({}, accounts, "acc-2").conversations.composer(launchedOnDefault)).choice).toEqual({
 			accountId: "acc-2",
 			model: { provider: "default", id: "model-of-acc-2" },
+			thinkingLevel: null,
 		});
 		const signedOut = service({}, accounts, "acc-1").conversations;
 		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toEqual({ account: { id: "signed-out", label: "Out", email: null, signedIn: false, status: "signed-out" }, choice: null });
