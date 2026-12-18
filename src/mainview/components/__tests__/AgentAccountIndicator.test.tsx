@@ -26,7 +26,7 @@ import { api } from "../../rpc";
 import { confirm } from "../../confirm";
 import { I18nProvider } from "../../i18n";
 import { agentAccountKind } from "../../../shared/agent-accounts";
-import AgentAccountIndicator from "../AgentAccountIndicator";
+import AgentAccountIndicator, { agentAccountKindFor } from "../AgentAccountIndicator";
 import ResumeAccountPicker from "../ResumeAccountPicker";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../../state";
 
@@ -112,6 +112,7 @@ function renderIndicator(
 		onSelect?: (accountId: string | null | undefined) => void;
 		onAddAccount?: () => void;
 		projectId?: string;
+		configId?: string;
 		model?: string;
 	},
 ) {
@@ -119,6 +120,7 @@ function renderIndicator(
 		<I18nProvider>
 			<AgentAccountIndicator
 				agent={agent}
+				configId={opts?.configId}
 				value={opts?.value}
 				onSelect={opts?.onSelect}
 				onAddAccount={opts?.onAddAccount}
@@ -351,7 +353,30 @@ describe("agentAccountKind", () => {
 	});
 });
 
+// A Claude preset whose command override launches Codex: its accounts come from Codex's registry.
+const claudeWithCodexPreset: CodingAgent = {
+	...claudeAgent,
+	configurations: [{ id: "via-codex", name: "Via Codex", baseCommandOverride: "codex" }],
+};
+
+describe("agentAccountKindFor", () => {
+	it("resolves the registry like the launch does: preset override, then declared family", () => {
+		expect(agentAccountKindFor(claudeWithCodexPreset, "via-codex")).toBe("codex");
+		expect(agentAccountKindFor(claudeWithCodexPreset, null)).toBe("claude");
+		expect(agentAccountKindFor({ ...codexAgent, baseCommand: "my-wrapper", agentFamily: "claude" })).toBe("claude");
+		expect(agentAccountKindFor({ ...claudeAgent, agentFamily: "none" })).toBeNull();
+		expect(agentAccountKindFor(null)).toBeNull();
+	});
+});
+
 describe("AgentAccountIndicator", () => {
+	it("offers the registry of the selected preset's command override, not the agent's base command", async () => {
+		renderIndicator(claudeWithCodexPreset, { configId: "via-codex", value: undefined, onSelect: vi.fn() });
+		const trigger = await screen.findByTestId("agent-account-trigger");
+		expect(trigger.textContent).toContain("Unmanaged login");
+		expect(trigger.textContent).not.toContain("work@example.com");
+	});
+
 	it("omp: lists its own accounts with their providers and picks per launch", async () => {
 		mockedApi.request.listAgentAccounts.mockResolvedValue(
 			makeState({

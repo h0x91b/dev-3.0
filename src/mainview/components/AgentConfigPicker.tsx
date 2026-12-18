@@ -1,11 +1,11 @@
-import { agentAccountKind, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
+import { isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../../shared/agent-accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentCheckResult, AgentConfiguration, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
 import { isFavorite } from "../../shared/favorites";
 import { useT } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
-import AgentAccountIndicator, { dev3LaunchAccount, useHarnessAccounts, useHarnessSignIn } from "./AgentAccountIndicator";
+import AgentAccountIndicator, { agentAccountKindFor, dev3LaunchAccount, useHarnessAccounts, useHarnessSignIn } from "./AgentAccountIndicator";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
@@ -46,9 +46,9 @@ import ConnectProviderModal from "./ConnectProviderModal";
 import RecommendedUpdateModal from "./RecommendedUpdateModal";
 
 /** Which account registry a pick draws from; dev3 has its own, which no base command names. */
-function accountKindOf(agent: CodingAgent | undefined): AgentAccountKind | "dev3" | null {
+function accountKindOf(agent: CodingAgent | undefined, configId: string | null): AgentAccountKind | "dev3" | null {
 	if (!agent) return null;
-	return agent.id === DEV3_AGENT_ID ? "dev3" : agentAccountKind(agent.baseCommand, agent.agentFamily);
+	return agent.id === DEV3_AGENT_ID ? "dev3" : agentAccountKindFor(agent, configId);
 }
 
 export interface AgentConfigSelection {
@@ -400,20 +400,25 @@ function AgentConfigPicker({
 		revision?.updates.some((update) => update.configId === editablePreset.id)
 	);
 
+	function emitSelection(nextAgentId: string | null, nextConfigId: string | null) {
+		// An account belongs to one registry, so a Claude account cannot travel to a
+		// Codex launch: crossing registries drops back to the new harness's default.
+		const nextAgent = agents.find((a) => a.id === nextAgentId);
+		const prevKind = accountKindOf(selectedAgent, configId);
+		const nextKind = accountKindOf(nextAgent, nextConfigId);
+		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
+		const autoTravels = isAutoAccountId(accountId) && nextKind !== "dev3" && isRoutableAccountKind(nextKind);
+		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);
+		onChange({ agentId: nextAgentId, configId: nextConfigId });
+	}
+
 	function handleProviderChange(nextAgentId: string | null) {
 		// Reset config to the new harness's default (which also picks its default
 		// Model group + Mode via decomposition on render).
 		const agent = agents.find((a) => a.id === nextAgentId);
 		const nextConfigId = agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null;
-		// An account belongs to one registry, so a Claude account cannot travel to a
-		// Codex launch: crossing registries drops back to the new harness's default.
-		const prevKind = accountKindOf(selectedAgent);
-		const nextKind = accountKindOf(agent);
-		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
-		const autoTravels = isAutoAccountId(accountId) && nextKind !== "dev3" && isRoutableAccountKind(nextKind);
-		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);
 		modelPickedByHand.current = false;
-		onChange({ agentId: nextAgentId, configId: nextConfigId });
+		emitSelection(nextAgentId, nextConfigId);
 	}
 
 	function handleModelChange(groupLabel: string) {
@@ -432,11 +437,11 @@ function AgentConfigPicker({
 		if (!group) return;
 		const prev = (selectedAgent && findAgentConfig(selectedAgent, configId)) ?? null;
 		const next = pickConfigForModelChange(group, prev);
-		onChange({ agentId, configId: next?.id ?? group.configs[0]?.id ?? null });
+		emitSelection(agentId, next?.id ?? group.configs[0]?.id ?? null);
 	}
 
 	function handleModeChange(nextConfigId: string) {
-		onChange({ agentId, configId: nextConfigId || null });
+		emitSelection(agentId, nextConfigId || null);
 	}
 
 	// Favorites quick-pick: ordered/resolved chips for the popover list + whether
@@ -644,6 +649,7 @@ function AgentConfigPicker({
 				<div className="col-span-full min-w-0 empty:hidden">
 					<AgentAccountIndicator
 						agent={selectedAgent}
+						configId={configId}
 						value={accountId}
 						onSelect={onAccountChange}
 						onAddAccount={onAddAccount}
@@ -683,7 +689,8 @@ function AgentConfigPicker({
 					anchorEl={favCaretRef.current}
 					triggerRef={favCaretRef}
 					onApply={(a, c) => {
-						onChange({ agentId: a, configId: c });
+						modelPickedByHand.current = false;
+						emitSelection(a, c);
 						setFavMenuOpen(false);
 					}}
 					onRemove={(a, c) => onToggleFavorite?.(a, c)}
