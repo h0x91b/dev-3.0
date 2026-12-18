@@ -13,6 +13,8 @@ import type { TaskInlineDiffRequest } from "./task-inline-diff";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import TaskDock from "../task-panels/TaskDock";
+import { openTaskPanel } from "../task-panels/dock-store";
+import { SESSION_PANEL_ID } from "../task-panels/session-panel";
 import { TerminalCompanion } from "../terminal-companion/TerminalCompanion";
 import { useYaziLauncher } from "./task-info-panel/useYaziLauncher";
 
@@ -92,6 +94,11 @@ function TaskWorkspacePane({
 		});
 	}, [skipCopyModeReset, taskId, terminalVisible]);
 
+	// A dev3 task opens with its Session tab in the dock, behind whatever the user had in front.
+	useEffect(() => {
+		if (harness) openTaskPanel(taskId, SESSION_PANEL_ID, { activate: false });
+	}, [harness, taskId]);
+
 	// The diff is an in-place overlay, so closing it reveals the already-mounted
 	// terminal instead of remounting it. Restore DOM focus explicitly; otherwise
 	// keyboard shortcuts such as Cmd+V stay on <body> and never reach ghostty.
@@ -108,7 +115,7 @@ function TaskWorkspacePane({
 	}, [inlineDiffRequest]);
 
 	return (
-		<div ref={workspaceRef} className="h-full w-full relative overflow-hidden" data-help-id={immersive ? undefined : "terminal.task"} data-tour-anchor={immersive ? undefined : "task.terminal"}>
+		<div ref={workspaceRef} className="h-full w-full relative overflow-hidden" data-task-workspace={taskId} data-help-id={immersive ? undefined : "terminal.task"} data-tour-anchor={immersive ? undefined : "task.terminal"}>
 			<div className={inlineDiffRequest ? "h-full hidden" : "h-full flex min-w-0"}>
 				{/* key={taskId} forces a fresh TaskTerminal instance per task.
 				   Without it, the previous task's cached `ptyUrl` state is
@@ -164,7 +171,7 @@ function TaskWorkspacePane({
 						{yazi.dialog}
 					</div>
 				)}
-				<TaskDock taskId={taskId} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} />
+				<TaskDock taskId={taskId} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} task={task} dev3={harness} />
 			</div>
 
 			{inlineDiffRequest && task && project && (

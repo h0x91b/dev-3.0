@@ -46,6 +46,7 @@ const keymap = {
 	"keymap.shortcut.helpMode": "Explicar esta pantalla (modo ayuda)",
 	"keymap.shortcut.agentTrafficLog": "Tráfico de agentes",
 	"keymap.shortcut.toggleFileExplorer": "Mostrar u ocultar el explorador",
+	"keymap.shortcut.toggleSidePanels": "Mostrar u ocultar los paneles laterales",
 	"keymap.shortcut.trafficReplayPlayPause": "Reproducir o pausar la repetición del tráfico",
 	"keymap.shortcut.terminalFullscreen": "Alternar pantalla inmersiva del terminal (solo en terminal de tarea)",
 	"keymap.shortcut.artifactSearch": "Buscar en el artefacto HTML abierto",
