@@ -4,6 +4,7 @@ import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { useLastSeenMarker } from "../harness/last-seen";
+import { runCallMessages } from "../harness/run-scope";
 import { carryLiveItemTabs, ItemScopeContext, liveItemScope, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import HarnessComposer from "../harness/HarnessComposer";
 import { type HarnessLiveBlock, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
@@ -537,12 +538,14 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		return cut >= 0 ? transcript.slice(0, cut) : transcript;
 	}, [stored, replaces]);
 	const [editing, setEditing] = useState<HarnessEdit | null>(null);
+	// When each run the view saw began: how stored messages are told apart by run (`run-scope.ts`).
+	const runStarts = useRef(new Map<string, string>()).current;
+	if (live?.startedAt && !runStarts.has(live.runId)) runStarts.set(live.runId, live.startedAt);
 	// pi stores a message with its tool calls at its end, before the first starts: a view that opened in between
-	// already shows those calls from the transcript, so their live starts add nothing (review 2571 W1).
-	const storedToolIds = useMemo(
-		() => new Set(messages.flatMap((message) => (message.role === "assistant" ? message.blocks.flatMap((block) => (block.kind === "tool" ? [block.id] : [])) : []))),
-		[messages],
-	);
+	// already shows those calls from the transcript, so their live starts add nothing (review 2571 W1). Only this
+	// run's messages count: a provider may repeat a call id from an earlier turn (review 2687 W2).
+	const liveRunId = live?.runId ?? null;
+	const storedToolIds = useMemo(() => (liveRunId ? new Set(runCallMessages(messages, liveRunId, runStarts).keys()) : new Set<string>()), [messages, liveRunId, runStarts]);
 	const livePrompt = live?.prompt ? live : null;
 	const { answers, folded, liveFolded } = useMemo(
 		() => questionAnswers(messages, livePrompt && { text: livePrompt.prompt, parts: livePrompt.parts }),
@@ -552,26 +555,26 @@ function TaskConversation({ projectId, taskId, navigate, hibernated = false, onW
 		() => live && { ...live, blocks: live.blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
 		[live, storedToolIds],
 	);
-	// The newest stored message holding each call: where a call's rows, and a tab opened on the live turn, belong.
-	const callMessages = useMemo(() => {
-		const byCall = new Map<string, string>();
-		for (const message of messages) if (message.role === "assistant") for (const block of message.blocks) if (block.kind === "tool") byCall.set(block.id, message.id);
-		return byCall;
-	}, [messages]);
 
-	const turnLive = live !== null;
+	const latestRunId = useRef(liveRunId);
+	latestRunId.current = liveRunId;
 	const [openTools, setOpenTools] = useState<ReadonlySet<string>>(() => new Set());
-	// A row opened, in place or as a tab, while its message streamed stays open once that message is stored.
-	// Before paint, so the row never shows a frame closed.
+	// On each transcript read, a row opened (in place or as a tab) while its run streamed moves to where that run
+	// stored its call, and a tab of a run that ended unstored stops spinning. Before paint: no frame shows it closed.
 	useLayoutEffect(() => {
-		const storedMessageOf = (callId: string) => callMessages.get(callId);
+		const byRun = new Map<string, Map<string, string>>();
+		const storedMessageOf = (runId: string, callId: string) => {
+			let calls = byRun.get(runId);
+			if (!calls) byRun.set(runId, (calls = runCallMessages(messages, runId, runStarts)));
+			return calls.get(callId);
+		};
 		carryLiveItemTabs(taskId, storedMessageOf);
-		if (!turnLive) settleLiveItemTabs(taskId);
+		settleLiveItemTabs(taskId, latestRunId.current);
 		setOpenTools((current) => {
 			const carried = [...current].map((key) => storedItemIdOf(key, storedMessageOf) ?? key);
 			return carried.some((key) => !current.has(key)) ? new Set(carried) : current;
 		});
-	}, [taskId, callMessages, turnLive]);
+	}, [taskId, messages, runStarts]);
 	const openToolsValue = useMemo<OpenTools>(
 		() => ({
 			open: openTools,

@@ -38,7 +38,10 @@ export function subagentItemId(scopedKey: string): string {
 	return `subagent/${scopedKey}`;
 }
 
-const LIVE_ITEM = /^(subagent\/)?run:[^/]+\/(.+)$/;
+const LIVE_ITEM = /^(subagent\/)?run:([^/]+)\/(.+)$/;
+
+/** Where a run's call is stored: the message id, or undefined while that run has not stored it. */
+export type StoredMessageOf = (runId: string, callId: string) => string | undefined;
 
 /** True inside an item tab: rows there open in place, never as more tabs. */
 export const InlineToolsContext = createContext(false);
@@ -162,18 +165,18 @@ export function openHarnessItem(item: HarnessItem, { from, keyboard = false }: {
 	return true;
 }
 
-/** A live turn's item id as the stored message now holding its call names it; null when it is not live or not stored yet. */
-export function storedItemIdOf(itemId: string, storedMessageOf: (callId: string) => string | undefined): string | null {
+/** A live turn's item id as its run's stored message now holding the call names it; null when it is not live or not stored yet. */
+export function storedItemIdOf(itemId: string, storedMessageOf: StoredMessageOf): string | null {
 	const match = LIVE_ITEM.exec(itemId);
-	const messageId = match && storedMessageOf(match[2]);
-	return match && messageId ? `${match[1] ?? ""}${scopedItemId(storedItemScope(messageId), match[2])}` : null;
+	const messageId = match && storedMessageOf(match[2], match[3]);
+	return match && messageId ? `${match[1] ?? ""}${scopedItemId(storedItemScope(messageId), match[3])}` : null;
 }
 
 /**
  * Once pi stores the streaming message, its rows render from the transcript under the stored scope. An open tab
  * of the live turn moves there in place, to the newest stored message holding its call, and keeps following it.
  */
-export function carryLiveItemTabs(taskId: string, storedMessageOf: (callId: string) => string | undefined): void {
+export function carryLiveItemTabs(taskId: string, storedMessageOf: StoredMessageOf): void {
 	if (!registrar) return;
 	const prefix = itemPanelId(taskId, "");
 	for (const panelId of getTaskDock(taskId).open) {
@@ -193,15 +196,16 @@ export function carryLiveItemTabs(taskId: string, storedMessageOf: (callId: stri
 }
 
 /**
- * Once no turn runs, a live turn's tab whose call never reached the transcript (a turn that failed or stopped
- * first) has no row left to update it: it stops showing Running and says there is no result.
+ * After a transcript read, a tab of a run that no longer runs and whose call was never stored (the run failed or
+ * stopped first) has no row left to update it: it stops showing Running and says there is no result.
  */
-export function settleLiveItemTabs(taskId: string): void {
+export function settleLiveItemTabs(taskId: string, runningRunId: string | null): void {
 	const prefix = itemPanelId(taskId, "");
 	let changed = false;
 	for (const panelId of getTaskDock(taskId).open) {
 		const item = items.get(panelId);
-		if (!item || item.state !== "running" || !panelId.startsWith(prefix) || !LIVE_ITEM.test(panelId.slice(prefix.length))) continue;
+		const run = panelId.startsWith(prefix) ? LIVE_ITEM.exec(panelId.slice(prefix.length))?.[2] : undefined;
+		if (!item || item.state !== "running" || !run || run === runningRunId) continue;
 		items.set(panelId, { ...item, state: "unfinished" });
 		changed = true;
 	}
