@@ -948,6 +948,7 @@ const common = {
 	"sessionPanel.waiting": "Esperando tu respuesta",
 	"sessionPanel.waitingCount": "Esperando tu respuesta · {count}",
 	"sessionPanel.approval": "Aprobar o denegar {call}",
+	"sessionPanel.approvalFromSubagent": "El subagente «{label}» pregunta: aprobar o denegar {call}",
 	"sessionPanel.question": "Responder: {question}",
 	"sessionPanel.running": "El agente está trabajando",
 	"sessionPanel.queued_one": "{count} mensaje en cola",

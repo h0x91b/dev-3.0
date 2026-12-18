@@ -32,7 +32,7 @@ import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./ch
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessUsage } from "../harness-conversation";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessSubagentTranscript, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -972,6 +972,11 @@ export type AppRPCSchema = {
 			getHarnessUsage: {
 				params: { taskId: string; projectId: string };
 				response: HarnessUsage;
+			};
+			/** One subagent's own transcript (H9), by the `subagentId` its events carry; null when the conversation has none such. */
+			getHarnessSubagentTranscript: {
+				params: { taskId: string; projectId: string; subagentId: string };
+				response: HarnessSubagentTranscript | null;
 			};
 			/** The skills a dev3 turn loads, offered after `/skill:` in the composer. */
 			listHarnessSkills: {

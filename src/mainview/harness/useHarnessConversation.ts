@@ -133,6 +133,8 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				setTools((current) => ({ ...current, [event.toolCallId]: { ...current[event.toolCallId], ...update } }));
 				return;
 			}
+			// A subagent's events (H9) feed its own block, which this view does not draw yet.
+			if (event.kind !== "assistant-delta" && event.kind !== "thinking-delta" && event.kind !== "assistant-done" && event.kind !== "tool-started") return;
 			setLive((current) => {
 				if (!current || current.runId !== event.runId) return current;
 				if (event.kind === "assistant-delta") return appendDelta(current, "text", event.delta);
