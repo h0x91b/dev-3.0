@@ -35,6 +35,7 @@ const harness = {
 	"harness.effortXhigh": "Очень высокие",
 	"harness.effortMax": "Максимум",
 	"harness.effortNoMatch": "Нет уровня «{query}»: default, off, minimal, low, medium, high, xhigh или max",
+	"harness.effortNone": "У этой модели нет уровней рассуждений",
 	"harness.effortChangeFailed": "Не удалось изменить глубину рассуждений: {error}",
 	"harness.usageLoading": "Читаю расход…",
 	"harness.suggestions": "Команды и навыки",

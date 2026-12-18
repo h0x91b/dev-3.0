@@ -6,6 +6,7 @@ import { api } from "../rpc";
 import type { Route } from "../state";
 import { isTouchPrimary } from "../utils/platform";
 import { type ComposerCommandName, composerSuggestions, matchModel, matchThinkingLevel, parseComposerCommand, suggestionQuery, type ComposerSuggestion } from "./composer-commands";
+import { TOUCH_TARGET } from "./touch-target";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 
@@ -42,8 +43,6 @@ function harnessSkills(): Promise<AgentSkillInfo[]> {
 }
 
 const MAX_INPUT_HEIGHT_PX = 200;
-/** Touch and narrow screens get a 44px target (bible §12), in px: the app scales rem down on a phone. */
-const TOUCH_TARGET = "max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
 
 interface HarnessComposerProps {
 	projectId: string;

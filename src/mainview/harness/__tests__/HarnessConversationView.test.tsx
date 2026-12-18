@@ -1784,12 +1784,12 @@ describe("composer commands and skills (H8 item 6)", () => {
 
 		it("offers Default and the model's levels, saves a pick on the task, and moves with the arrow keys", async () => {
 			request.listHarnessModels.mockResolvedValue([reasoning]);
-			request.setHarnessThinkingLevel.mockResolvedValueOnce(composerWith("high")).mockResolvedValueOnce(composerWith(null));
+			request.setHarnessThinkingLevel.mockResolvedValueOnce(composerWith("high")).mockResolvedValueOnce(composerWith(null)).mockResolvedValueOnce(composerWith("off"));
 			renderView();
 			await screen.findByTestId("harness-composer");
 			fireEvent.click(screen.getByTestId("harness-settings-chip"));
 			await waitFor(() => expect(screen.getByTestId("harness-effort")).toBeInTheDocument());
-			expect(within(screen.getByTestId("harness-effort")).getAllByRole("radio").map((option) => option.textContent)).toEqual(["Default", "Off", "Low", "High"]);
+			expect(within(screen.getByTestId("harness-effort")).getAllByRole("radio").map((option) => option.textContent)).toEqual(["✓Default", "Off", "Low", "High"]);
 			expect(radio("Default")).toHaveAttribute("aria-checked", "true");
 			// The kit caps the panel at the height it measured: a saved choice places it again.
 			const reposition = vi.spyOn(overlayKit(), "scheduleReposition");
@@ -1805,6 +1805,24 @@ describe("composer commands and skills (H8 item 6)", () => {
 			fireEvent.keyDown(radio("High"), { key: "ArrowRight" });
 			expect(radio("Default")).toHaveFocus();
 			expect(request.setHarnessThinkingLevel).toHaveBeenLastCalledWith({ ...ids, level: null });
+			// Up/Down step once too: the kit's own panel keys must not move focus first (review 2678 S1).
+			await waitFor(() => expect(radio("Default")).toHaveAttribute("aria-checked", "true"));
+			fireEvent.keyDown(radio("Default"), { key: "ArrowDown" });
+			expect(radio("Off")).toHaveFocus();
+			expect(request.setHarnessThinkingLevel).toHaveBeenLastCalledWith({ ...ids, level: "off" });
+			// A 44px target on touch, like the chip (review 2678 S3).
+			expect(radio("Off").className).toContain("max-sm:min-h-[44px]");
+			expect(radio("Off").className).toContain("[@media(pointer:coarse)]:min-h-[44px]");
+		});
+
+		it("offers the levels of the launch default when the task picked no model (review 2678 S2)", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { ...conversation().composer, choice: { ...choice, model: null } } }));
+			request.listHarnessModels.mockResolvedValue([{ ...reasoning, id: "fake-newest" }, { provider: "fake", id: "fake-old", name: "Old" }]);
+			renderView();
+			await screen.findByTestId("harness-composer");
+			fireEvent.click(screen.getByTestId("harness-settings-chip"));
+			await waitFor(() => expect(screen.getByTestId("harness-effort")).toBeInTheDocument());
+			expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Account default");
 		});
 
 		it("shows no effort for a model without reasoning levels", async () => {
@@ -1814,6 +1832,28 @@ describe("composer commands and skills (H8 item 6)", () => {
 			fireEvent.click(screen.getByTestId("harness-settings-chip"));
 			await waitFor(() => expect(screen.getByTestId("harness-settings-model")).toHaveTextContent("Fake"));
 			expect(screen.queryByTestId("harness-effort")).toBeNull();
+			// Says why, and a bare /thinking lands there (review 2678 N2).
+			expect(screen.getByTestId("harness-effort-none")).toHaveTextContent("This model takes no effort setting");
+			fireEvent.keyDown(screen.getByTestId("harness-settings"), { key: "Escape" });
+			type("/thinking");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			await waitFor(() => expect(screen.getByTestId("harness-effort-none")).toHaveFocus());
+		});
+
+		it("goes back from the model list on Escape, and closes from the settings on Escape with focus back on the chip", async () => {
+			request.listHarnessModels.mockResolvedValue([reasoning]);
+			renderView();
+			await screen.findByTestId("harness-composer");
+			const chip = screen.getByTestId("harness-settings-chip");
+			fireEvent.click(chip);
+			fireEvent.click(screen.getByTestId("harness-settings-model"));
+			const search = await screen.findByRole("searchbox");
+			fireEvent.keyDown(search, { key: "Escape" });
+			expect(chip).toHaveAttribute("aria-expanded", "true");
+			await waitFor(() => expect(screen.getByTestId("harness-settings-model")).toHaveFocus());
+			fireEvent.keyDown(screen.getByTestId("harness-settings-model"), { key: "Escape" });
+			expect(chip).toHaveAttribute("aria-expanded", "false");
+			await waitFor(() => expect(chip).toHaveFocus());
 		});
 
 		it("sets the level /thinking names, opens the effort for a bare /thinking, and says when no level matches", async () => {

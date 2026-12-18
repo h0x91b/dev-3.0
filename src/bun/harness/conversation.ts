@@ -388,7 +388,9 @@ export class HarnessConversations {
 		this.assertEnabled();
 		// Listing models loads no extension: the plain worker answers, and the extension store stays off this read path.
 		const models = await this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: "" }).models();
-		return models.map(({ thinkingLevels, ...model }) => {
+		// In launch order, so the head is what a task with no model runs (`launchDefault`), and the chip can say so.
+		const ordered = dev3ModelOrder(models.map((model) => ({ ...model, selector: `${model.provider}/${model.id}` })), this.deps.defaultModel(accountId));
+		return ordered.map(({ thinkingLevels, selector: _selector, ...model }) => {
 			const levels = (thinkingLevels ?? []).filter(isHarnessThinkingLevel);
 			return levels.length > 1 ? { ...model, thinkingLevels: levels } : model;
 		});

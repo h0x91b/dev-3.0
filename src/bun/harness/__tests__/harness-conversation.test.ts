@@ -67,7 +67,7 @@ interface FakeScript {
 	/** A live confirm the turn opens after the deltas (H4b-2b); `confirmTo` reaches the host's handler. */
 	confirm?: HarnessConfirmMessage;
 	/** What the account lists; a function may throw, as a worker that cannot list does. */
-	models?: () => Array<{ provider: string; id: string; name: string }>;
+	models?: () => Array<{ provider: string; id: string; name: string; thinkingLevels?: string[] }>;
 }
 
 /** The running turn's live-confirm handler, as the host passed it to the worker. */
@@ -181,6 +181,24 @@ describe("harness conversations", () => {
 		release();
 		await settledPushes();
 		expect(requests[0].model).toEqual({ provider: "openai-codex", id: "gpt-6.3-astra" });
+	});
+
+	it("lists the models in that order, so the composer reads a no-model task's levels off the head (review 2678 S2)", async () => {
+		const listed = [
+			{ provider: "openai-codex", id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
+			{ provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", thinkingLevels: ["off", "low", "high"] },
+		];
+		const { conversations } = service({ defaultModel: () => null }, undefined, null, { models: () => listed });
+		const models = await conversations.models("acc-1");
+		expect(models.map((model) => model.id)).toEqual(["gpt-6.3-astra", "gpt-6.2-sol"]);
+		expect(models[0]).toEqual({ provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", thinkingLevels: ["off", "low", "high"] });
+		await conversations.send(project, task, "hi");
+		release();
+		await settledPushes();
+		expect(requests[0].model).toEqual({ provider: models[0].provider, id: models[0].id });
+		// The account's startup model leads when it has one.
+		const startup = service({ defaultModel: () => ({ provider: "openai-codex", id: "gpt-6.2-sol" }) }, undefined, null, { models: () => listed });
+		expect((await startup.conversations.models("acc-1"))[0].id).toBe("gpt-6.2-sol");
 	});
 
 	it("leaves the model to pi when the account's list cannot be read", async () => {

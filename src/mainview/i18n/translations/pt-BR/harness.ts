@@ -35,6 +35,7 @@ const harness = {
 	"harness.effortXhigh": "Muito alto",
 	"harness.effortMax": "Máximo",
 	"harness.effortNoMatch": "Não há nível “{query}”: use default, off, minimal, low, medium, high, xhigh ou max",
+	"harness.effortNone": "Este modelo não aceita ajuste de esforço",
 	"harness.effortChangeFailed": "Não foi possível mudar o esforço: {error}",
 	"harness.usageLoading": "Lendo o uso…",
 	"harness.suggestions": "Comandos e habilidades",
